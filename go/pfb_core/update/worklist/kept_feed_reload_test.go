@@ -55,8 +55,8 @@ func TestAReloadFetchesNothingForAKeptFeed(t *testing.T) {
 
 // Scenario Outline: a kept feed whose credential has no value is not reported by an Update that asks its source nothing (issue #5857)
 // GIVEN a feed set to Never or on Hold that has its list, with or without its saved download, and a credential without a value
-// WHEN any Update but a forced download runs THEN the feed is not stopped, waits for nothing and keeps its list.
-func TestAKeptFeedsMissingCredentialIsReportedOnlyByAForcedDownload(t *testing.T) {
+// WHEN any Update but a forced download of all feeds runs THEN the feed is not stopped, waits for nothing and keeps its list.
+func TestAKeptFeedsMissingCredentialIsReportedOnlyByForcingAllFeeds(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		for when, in := range quiet {

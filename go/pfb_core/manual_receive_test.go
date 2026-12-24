@@ -17,7 +17,7 @@ func TestAManualUpdateAfterAReceiveCarriesItsTokenAndBuildsItsGroup(t *testing.T
 		`"platform":{"pendingToken":"rx1","pendingApply":true}}`)
 	flags, _ := loopFlags(t)
 	c := startCore(t, scratchDir(t), append([]string{"--update-cmd", f.path, "--update-loop", "--settings-backend-cmd", adapter.path}, flags...)...)
-	wantJSON(t, c.post("StartUpdate", `{"requestId":"run-now","trigger":"manual","scope":"both","force":"none"}`), http.StatusOK, `{}`)
+	wantJSON(t, c.post("StartUpdate", `{"requestId":"run-now","trigger":"manual","scope":"both"}`), http.StatusOK, `{}`)
 	if end := c.waitFinished("manual"); end.Update.Result != "success" {
 		t.Fatalf("the manual Update ended %q, want success\n%s", end.Update.Result, end.Log)
 	}

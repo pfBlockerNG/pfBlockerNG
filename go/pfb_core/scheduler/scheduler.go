@@ -278,7 +278,7 @@ func (s *Scheduler) Start(trigger, scope, force string) error {
 	return s.StartWith(update.Request{Trigger: trigger, Scope: scope, Force: force})
 }
 
-// StartWith is Start of asked's trigger, scope and force, whose Lifecycle and PkgOp the Update's request carries.
+// StartWith is Start of asked's trigger, scope, force and reach, whose Lifecycle and PkgOp the Update's request carries.
 func (s *Scheduler) StartWith(asked update.Request) error {
 	trigger, scope, force := asked.Trigger, asked.Scope, asked.Force
 	req := update.Request{Trigger: trigger, Scope: "both", Force: "none", Lifecycle: asked.Lifecycle, PkgOp: asked.PkgOp}
@@ -290,7 +290,7 @@ func (s *Scheduler) StartWith(asked update.Request) error {
 		if !slices.Contains(scopes, scope) || !slices.Contains(forces, force) {
 			return fmt.Errorf("scheduler: a manual Update takes a scope of %v and a force of %v, not %q and %q", scopes, forces, scope, force)
 		}
-		req.Scope, req.Force = scope, force
+		req.Scope, req.Force, req.Reach = scope, force, asked.Reach
 	default:
 		return fmt.Errorf("scheduler: %q is not a trigger an Update can be asked for", trigger)
 	}

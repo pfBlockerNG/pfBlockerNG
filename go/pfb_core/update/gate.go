@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ type Request struct {
 	Trigger string   `json:"trigger"`         // "scheduled", "manual", "apply" or "retry"
 	Scope   string   `json:"scope,omitempty"` // "ip", "dnsbl", "both"
 	Force   string   `json:"force,omitempty"` // "none", "parse", "download", "both"
+	Reach   string   `json:"reach,omitempty"` // of a forced download: "" the scheduled feeds, "feeds" all feeds (issue #5857)
 	Feeds   []string `json:"feeds,omitempty"`
 	Extras  []string `json:"extras,omitempty"`
 	// The package operation the Update runs for (StartUpdate), which its hooks see as PFB_POST_INSTALL and PFB_PKG_OP
@@ -63,12 +65,43 @@ type View struct {
 
 // Status is an Update's own record: it is set at Start and completed when the Update ends.
 type Status struct {
-	Trigger    string `json:"trigger"`
-	Scope      string `json:"scope,omitempty"`
-	Force      string `json:"force,omitempty"`
-	StartedAt  int64  `json:"startedAt"`
-	FinishedAt *int64 `json:"finishedAt,omitempty"`
-	Result     string `json:"result,omitempty"` // "success" when run returned nil, "skipped" for ErrDeferred, else "failed"
+	Trigger string `json:"trigger"`
+	Scope   string `json:"scope,omitempty"`
+	// ForceParse and ForceDownload are the request's force and reach as StartUpdate takes them.
+	ForceParse    bool   `json:"forceParse"`
+	ForceDownload string `json:"forceDownload"`
+	StartedAt     int64  `json:"startedAt"`
+	FinishedAt    *int64 `json:"finishedAt,omitempty"`
+	Result        string `json:"result,omitempty"` // "success" when run returned nil, "skipped" for ErrDeferred, else "failed"
+}
+
+// ForceDownloads are StartUpdate's values of forceDownload.
+var ForceDownloads = []string{"none", "scheduled", "feeds"}
+
+// SetForce sets the force and the reach that StartUpdate's two settings ask for (issue #5906). The request keeps them apart from the
+// settings, so that a Core reads the receipt of an Update that an earlier version started.
+func (r *Request) SetForce(parse bool, download string) {
+	r.Force, r.Reach = "none", ""
+	switch forced := download != "none"; {
+	case forced && parse:
+		r.Force = "both"
+	case forced:
+		r.Force = "download"
+	case parse:
+		r.Force = "parse"
+	}
+	if download != "none" && download != "scheduled" {
+		r.Reach = download
+	}
+}
+
+// status is the record of an Update of r that started at startedAt.
+func (r Request) status(startedAt int64) *Status {
+	download := "none"
+	if r.Force == "download" || r.Force == "both" {
+		download = cmp.Or(r.Reach, "scheduled")
+	}
+	return &Status{Trigger: r.Trigger, Scope: r.Scope, ForceParse: r.Force == "parse" || r.Force == "both", ForceDownload: download, StartedAt: startedAt}
 }
 
 // Gate admits one Update at a time.
@@ -215,7 +248,7 @@ func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error
 			g.mu.Unlock()
 		}
 	}
-	g.status = &Status{Trigger: req.Trigger, Scope: req.Scope, Force: req.Force, StartedAt: time.Now().Unix()}
+	g.status = req.status(time.Now().Unix())
 	if lease != nil {
 		lease.startedAt = g.status.StartedAt
 	}
@@ -291,7 +324,7 @@ func (g *Gate) View(after int64, max int) (View, error) {
 	if g.status != nil && g.status.FinishedAt == nil && state.FinishedAt != nil {
 		return g.viewLocked(g.status, true, after, max), nil
 	}
-	status := &Status{Trigger: state.Request.Trigger, Scope: state.Request.Scope, Force: state.Request.Force, StartedAt: state.StartedAt}
+	status := state.Request.status(state.StartedAt)
 	if state.FinishedAt != nil && !observed.running { // an exiting worker's completion is shown once it releases the lock
 		status.FinishedAt = state.FinishedAt
 		_, runErr := state.outcome()

@@ -336,29 +336,33 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 		}},
 		"StartUpdate": {mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 			var p struct {
-				RequestID string  `json:"requestId"`
-				Trigger   string  `json:"trigger"`
-				Scope     *string `json:"scope"`
-				Force     *string `json:"force"`
-				Lifecycle *string `json:"lifecycle"`
-				PkgOp     *string `json:"pkgOp"`
+				RequestID     string  `json:"requestId"`
+				Trigger       string  `json:"trigger"`
+				Scope         *string `json:"scope"`
+				ForceParse    *bool   `json:"forceParse"`
+				ForceDownload *string `json:"forceDownload"`
+				Lifecycle     *string `json:"lifecycle"`
+				PkgOp         *string `json:"pkgOp"`
 			}
 			if err := decodeParams(params, &p); err != nil {
 				return nil, err
 			}
-			scope, force, bad := "both", "none", []fieldError(nil)
+			scope, download, bad := "both", "none", []fieldError(nil)
 			switch p.Trigger {
 			case "manual":
-				var scopeErr, forceErr []fieldError
+				var scopeErr, downloadErr []fieldError
 				scope, scopeErr = pick("scope", p.Scope, scope, "ip", "dnsbl", "both")
-				force, forceErr = pick("force", p.Force, force, "none", "parse", "download", "both")
-				bad = append(scopeErr, forceErr...)
+				download, downloadErr = pick("forceDownload", p.ForceDownload, download, update.ForceDownloads...)
+				bad = append(scopeErr, downloadErr...)
 			case "apply", "retry":
 				if p.Scope != nil {
 					bad = append(bad, fieldError{Field: "scope", Message: "only a manual Update takes a scope"})
 				}
-				if p.Force != nil {
-					bad = append(bad, fieldError{Field: "force", Message: "only a manual Update takes a force"})
+				if p.ForceParse != nil {
+					bad = append(bad, fieldError{Field: "forceParse", Message: "only a manual Update takes forceParse"})
+				}
+				if p.ForceDownload != nil {
+					bad = append(bad, fieldError{Field: "forceDownload", Message: "only a manual Update takes forceDownload"})
 				}
 			case "":
 				bad = []fieldError{{Field: "trigger", Message: "required"}}
@@ -374,8 +378,9 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 			if bad != nil {
 				return nil, newError(codeInvalidArgument, "the Update request is not valid; nothing was started", bad...)
 			}
-			err := sched.StartWith(update.Request{Trigger: p.Trigger, Scope: scope, Force: force, Lifecycle: lifecycle,
-				PkgOp: pkgOp})
+			req := update.Request{Trigger: p.Trigger, Scope: scope, Lifecycle: lifecycle, PkgOp: pkgOp}
+			req.SetForce(p.ForceParse != nil && *p.ForceParse, download)
+			err := sched.StartWith(req)
 			switch {
 			case errors.Is(err, update.ErrRunning):
 				return nil, newError(codeConflict, err.Error())

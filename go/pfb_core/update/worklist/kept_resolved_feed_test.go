@@ -10,9 +10,9 @@ import (
 
 // Scenario Outline: a whois or asn feed set to Never or on Hold is resolved once (issue #5857)
 // GIVEN such a feed that an Update resolved once, whose answer changed
-// WHEN any Update but a forced download runs THEN the list holds the first answer, also after a Reload and a changed setting;
-// WHEN a forced download runs THEN it holds the new one.
-func TestOnlyAForcedDownloadResolvesAKeptFeedAgain(t *testing.T) {
+// WHEN any Update but a forced download of all feeds runs THEN the list holds the first answer, also after a Reload and a changed setting;
+// WHEN a forced download of all feeds runs THEN it holds the new one.
+func TestOnlyForcingAllFeedsResolvesAKeptFeedAgain(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		for _, format := range []string{"whois", "asn"} {
@@ -56,7 +56,7 @@ func TestOnlyAForcedDownloadResolvesAKeptFeedAgain(t *testing.T) {
 					if asked != 0 {
 						t.Errorf("expected no lookup, actual %d", asked)
 					}
-					f.update(t, forcedDownload(force))
+					f.update(t, allFeeds("ip", force))
 					f.wantList(t, "the forced download", "93.184.216.2\n")
 				})
 			}

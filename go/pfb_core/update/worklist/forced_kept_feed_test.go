@@ -58,22 +58,28 @@ func (f *fixture) wantList(t *testing.T, when, want string) {
 	}
 }
 
-func forcedDownload(force string) Input { return Input{Trigger: "manual", Scope: "ip", Force: force} }
+// allFeeds is the one Update that fetches such a feed again: a forced download of all feeds (issue #5857), force download or both.
+func allFeeds(scope, force string) Input {
+	return Input{Trigger: "manual", Scope: scope, Force: force, AllFeeds: true}
+}
 
-// quiet are the Updates that nobody asked to download: a check that names the feed, a retry and a plain Update.
+// quiet are the other Updates, a forced download of the scheduled feeds included.
 var quiet = map[string]Input{
 	"a scheduled check": {Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}},
 	"a retry":           {Trigger: "retry"},
 	"an apply":          {Trigger: "apply"},
 	"a plain Update":    {Trigger: "manual", Scope: "both", Force: "none"},
 	"a Reload":          {Trigger: "manual", Scope: "both", Force: "parse"},
+	"scheduled feeds":   {Trigger: "manual", Scope: "both", Force: "download"},
+	"and parse":         {Trigger: "manual", Scope: "both", Force: "both"},
+	"and parse, IP":     {Trigger: "manual", Scope: "ip", Force: "both"},
 }
 
-// Scenario Outline: only a forced download fetches a feed set to Never or on Hold again (issue #5857)
+// Scenario Outline: only a forced download of all feeds fetches a feed set to Never or on Hold again (issue #5857)
 // GIVEN such a feed that has its list, whose source changed
 // WHEN any other Update runs THEN the source is not asked and the list stays;
-// WHEN a forced download runs THEN the new list is there.
-func TestOnlyAForcedDownloadFetchesAKeptFeed(t *testing.T) {
+// WHEN a forced download of all feeds runs THEN the new list is there.
+func TestOnlyForcingAllFeedsFetchesAKeptFeed(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		for _, force := range []string{"download", "both"} {
@@ -87,20 +93,20 @@ func TestOnlyAForcedDownloadFetchesAKeptFeed(t *testing.T) {
 					}
 					f.wantList(t, when, "1.2.3.4\n")
 				}
-				if _, results := f.update(t, forcedDownload(force)); len(results) != 1 || results[0].Disposition != "changed" {
+				if _, results := f.update(t, allFeeds("ip", force)); len(results) != 1 || results[0].Disposition != "changed" {
 					t.Errorf("expected the feed downloaded, actual %+v", results)
 				}
-				f.wantList(t, "the forced download", "5.6.7.8\n")
+				f.wantList(t, "the forced download of all feeds", "5.6.7.8\n")
 			})
 		}
 	}
 }
 
-// Scenario Outline: a failed forced download of such a feed starts no retry (issue #5857)
+// Scenario Outline: a forced download of all feeds that fails for such a feed starts no retry (issue #5857)
 // GIVEN a feed set to Never or on Hold that has its list, and a server that is down
-// WHEN a forced download runs THEN the feed fails, keeps its list and leaves no fail marker, which would ask for a retry each quarter hour;
+// WHEN a forced download of all feeds runs THEN the feed fails, keeps its list and leaves no fail marker, which would ask for a retry each quarter hour;
 // WHEN any other Update follows THEN the source is not asked again.
-func TestAFailedForcedDownloadOfAKeptFeedStartsNoRetry(t *testing.T) {
+func TestAFailedRedownloadOfAKeptFeedStartsNoRetry(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		for _, force := range []string{"download", "both"} {
@@ -108,7 +114,7 @@ func TestAFailedForcedDownloadOfAKeptFeedStartsNoRetry(t *testing.T) {
 				t.Parallel()
 				f, hits, down := keptFixture(t, keep)
 				down.Store(true)
-				plan, results := f.update(t, forcedDownload(force))
+				plan, results := f.update(t, allFeeds("ip", force))
 				if len(results) != 1 || results[0].Disposition != "failed" || hits.Load() == 0 {
 					t.Fatalf("expected a failed download, actual %+v after %d requests", results, hits.Load())
 				}
@@ -132,9 +138,9 @@ func TestAFailedForcedDownloadOfAKeptFeedStartsNoRetry(t *testing.T) {
 	}
 }
 
-// WHEN the forced download of such a feed fails and it has no list yet THEN its fail marker stands, as for every feed: it is still to be
+// WHEN a forced download of all feeds fails for such a feed and it has no list yet THEN its fail marker stands, as for every feed: it is still to be
 // downloaded once.
-func TestAFailedForcedDownloadOfAFeedWithoutAListLeavesItsMarker(t *testing.T) {
+func TestAFailedRedownloadOfAFeedWithoutAListLeavesItsMarker(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		t.Run(name, func(t *testing.T) {
@@ -146,7 +152,7 @@ func TestAFailedForcedDownloadOfAFeedWithoutAListLeavesItsMarker(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, results := f.update(t, forcedDownload("download")); len(results) != 1 || results[0].Disposition != "failed" {
+			if _, results := f.update(t, allFeeds("ip", "download")); len(results) != 1 || results[0].Disposition != "failed" {
 				t.Fatalf("expected a failed download, actual %+v", results)
 			}
 			if !present(f.path(".fail")) {
@@ -159,7 +165,7 @@ func TestAFailedForcedDownloadOfAFeedWithoutAListLeavesItsMarker(t *testing.T) {
 // Scenario Outline: what an earlier Update left does not download such a feed again (issue #5857)
 // GIVEN a feed set to Never or on Hold that has its list, and is pending after an apply that failed, or has the fail marker of a time when
 // it was checked
-// WHEN any Update but a forced download runs THEN the source is not asked, and the feed is not left pending.
+// WHEN any Update but a forced download of all feeds runs THEN the source is not asked, and the feed is not left pending.
 func TestLeftoversOfAnEarlierUpdateDoNotDownloadAKeptFeed(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
@@ -188,8 +194,8 @@ func TestLeftoversOfAnEarlierUpdateDoNotDownloadAKeptFeed(t *testing.T) {
 	}
 }
 
-// Scenario Outline: a forced download takes such a feed of every kind of its scope, but not a disabled one (issue #5857).
-func TestAForcedDownloadTakesKeptFeedsOfEveryKind(t *testing.T) {
+// Scenario Outline: a forced download of all feeds takes such a feed of every kind of its scope, but not a disabled one (issue #5857).
+func TestForcingAllFeedsTakesKeptFeedsOfEveryKind(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		for _, c := range []struct{ kind, format, source, action string }{
@@ -208,7 +214,7 @@ func TestAForcedDownloadTakesKeptFeedsOfEveryKind(t *testing.T) {
 					writeFile(t, filepath.Join(f.dir, list), "")
 				}
 				run := func(force, scope string) (ids []string) {
-					in := f.input(Input{Trigger: "manual", Scope: scope, Force: force})
+					in := f.input(allFeeds(scope, force))
 					own := in.Settings["feeds/ipv4"]
 					in.Settings["feeds/ipv4"] = map[string]any{"groups": []any{}}
 					in.Settings["feeds/"+c.kind] = own
@@ -246,15 +252,15 @@ func TestAForcedDownloadTakesKeptFeedsOfEveryKind(t *testing.T) {
 	}
 }
 
-// WHEN a forced download comes to such a feed whose credential has no value THEN it is reported without a request, and does not wait: the
+// WHEN a forced download of all feeds comes to such a feed whose credential has no value THEN it is reported without a request, and does not wait: the
 // value filled in later must not download it.
-func TestAForcedDownloadReportsAKeptFeedsMissingCredential(t *testing.T) {
+func TestForcingAllFeedsReportsAKeptFeedsMissingCredential(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f, hits, _ := keptFixture(t, keep)
-			plan := build(t, f.withSet(forcedDownload("download"), ""))
+			plan := build(t, f.withSet(allFeeds("ip", "download"), ""))
 			if item := onlyItem(t, plan); item.Stopped != "credential_missing" || hits.Load() != 0 {
 				t.Errorf("expected credential_missing and no request, actual %+v after %d", item, hits.Load())
 			}
@@ -262,6 +268,21 @@ func TestAForcedDownloadReportsAKeptFeedsMissingCredential(t *testing.T) {
 				t.Errorf("expected nothing pending, actual %s", strings.Join(plan.PendingFeeds, ", "))
 			}
 		})
+	}
+}
+
+// WHEN a forced download of all feeds finds such a feed unchanged THEN it is parsed again only with force both, as any feed.
+func TestForcingAllFeedsParsesAnUnchangedFeedOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+	for name, keep := range keptBy {
+		f, hits, _ := keptFixture(t, keep)
+		f.update(t, allFeeds("ip", "download"))
+		for force, want := range map[string]string{"download": "unchanged", "both": "changed"} {
+			asked := hits.Load()
+			if _, results := f.update(t, allFeeds("ip", force)); len(results) != 1 || results[0].Disposition != want || hits.Load() == asked {
+				t.Errorf("%s, %s: expected a request and %q, actual %d and %+v", name, force, want, hits.Load()-asked, results)
+			}
+		}
 	}
 }
 

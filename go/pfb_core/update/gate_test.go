@@ -123,7 +123,7 @@ func TestStartAdmitsAnUpdateAndAViewReadsItWhileItHoldsTheGate(t *testing.T) {
 		t.Fatalf("View = %s, want a running Update", jsonOf(t, v))
 	}
 	u := v.Update
-	if u.Trigger != "manual" || u.Scope != "ip" || u.Force != "parse" || u.FinishedAt != nil || u.Result != "" {
+	if u.Trigger != "manual" || u.Scope != "ip" || !u.ForceParse || u.ForceDownload != "none" || u.FinishedAt != nil || u.Result != "" {
 		t.Errorf("the running Update = %s, want manual/ip/parse with no finish and no result", jsonOf(t, u))
 	}
 	if u.StartedAt < before || u.StartedAt > time.Now().Unix() {

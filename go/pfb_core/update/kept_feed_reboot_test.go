@@ -10,9 +10,9 @@ import (
 
 // Scenario Outline: a reboot that takes the database folder does not download a feed set to Never or on Hold again (issue #5857)
 // GIVEN such feeds that an Update downloaded, whose sources have new content, and a reboot
-// WHEN Updates run that nobody asked to download, a Reload too, also after a setting that the parse reads changed or a list script was set
+// WHEN any Update but a forced download of all feeds runs, a Reload and a forced download of the scheduled feeds too, also after a setting that the parse reads changed or a list script was set
 // THEN the lists put back stay whole;
-// WHEN a forced download fails THEN they stay, no retry is asked for, and the next one that works brings the new lists.
+// WHEN a forced download of all feeds fails THEN they stay, no retry is asked for, and the next one that works brings the new lists.
 func TestAFeedDownloadedOnceStaysAsItWasAfterAReboot(t *testing.T) {
 	for name, set := range map[string]func(group map[string]any){
 		"Never": func(group map[string]any) { group["updateFrequency"] = "Never" },
@@ -54,6 +54,11 @@ func TestAFeedDownloadedOnceStaysAsItWasAfterAReboot(t *testing.T) {
 			fx.reboot(t)
 			fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "parse"})
 			same("a Reload after another reboot")
+			for _, force := range []string{"download", "both"} {
+				fx.reboot(t)
+				fx.update(t, Request{Trigger: "manual", Scope: "both", Force: force})
+				same("a force " + force + " after another reboot")
+			}
 			fx.settings["ingest"]["suppression"] = true
 			groupOf(fx.loopFixture, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
 			fx.reply(t)
@@ -62,8 +67,8 @@ func TestAFeedDownloadedOnceStaysAsItWasAfterAReboot(t *testing.T) {
 
 			fx.reboot(t)
 			fx.down("A", "B", "D", "E")
-			fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "download"})
-			same("a failed forced download")
+			fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "download", Reach: "feeds"})
+			same("a failed forced download of all feeds")
 			for _, marker := range []string{"original/A_v4.fail", "dnsbl/D.fail"} {
 				if _, err := os.Stat(filepath.Join(fx.db, marker)); !os.IsNotExist(err) {
 					t.Errorf("%s: %v, want none, as it asks for a retry", marker, err)
@@ -75,7 +80,7 @@ func TestAFeedDownloadedOnceStaysAsItWasAfterAReboot(t *testing.T) {
 			fx.serve("B", "93.184.217.1\n")
 			fx.serve("D", "new.example\n")
 			fx.serve("E", "more.example\n")
-			fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "download"})
+			fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "download", Reach: "feeds"})
 			fx.want(t, "ip-set/Abuse/ipv4", "93.184.216.3", "93.184.217.1")
 			fx.want(t, dnsbl.FeedPrefix+"D", "new.example")
 		})

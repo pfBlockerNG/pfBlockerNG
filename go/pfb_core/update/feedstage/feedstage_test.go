@@ -140,8 +140,8 @@ func TestProbeReuseAndForceModes(t *testing.T) {
 	} {
 		writeFile(t, filepath.Join(dir, "feed_v4"+suffix), body)
 	}
-	if got := run(stage, feed, "download"); got.Disposition != "changed" || requests.Load() != 3 || conditional.Load() != 1 {
-		t.Fatalf("download force = %+v after %d requests (%d conditional), want one unconditional fetch", got, requests.Load(), conditional.Load())
+	if got := run(stage, feed, "download"); got.Disposition != "unchanged" || requests.Load() != 3 || conditional.Load() != 1 {
+		t.Fatalf("download force = %+v after %d requests (%d conditional), want one unconditional fetch and no parse", got, requests.Load(), conditional.Load())
 	}
 	for _, suffix := range []string{".probe", ".probe.etag", ".probe.lastmod", ".probe.size"} {
 		if _, err := os.Stat(filepath.Join(dir, "feed_v4"+suffix)); !os.IsNotExist(err) {

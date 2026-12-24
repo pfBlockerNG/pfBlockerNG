@@ -519,7 +519,7 @@ func (u *updater) changeDetection() error {
 	}
 	waiting := PendingApply(u.stateDir, u.settings)
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
-		Force: cmp.Or(u.req.Force, "none"),
+		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
 		ExtrasChanged: u.extrasOut.Changed, PendingApply: waiting,

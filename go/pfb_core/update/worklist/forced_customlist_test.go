@@ -15,7 +15,7 @@ import (
 // Scenario Outline: a forced download takes the Custom Lists as the settings hold them (issue #5718)
 // GIVEN a list of this frequency and action with a feed and a changed Custom List
 // WHEN a manual Update of this scope and force runs
-// THEN it runs the feed and the Custom List with that force, also in a list set to Never (issue #5857), but not for another scope or a
+// THEN it runs the Custom List with that force, also in a list set to Never, whose feed stays out, but not for another scope or a
 // disabled list.
 func TestAForcedDownloadRunsTheCustomLists(t *testing.T) {
 	t.Parallel()
@@ -26,12 +26,12 @@ func TestAForcedDownloadRunsTheCustomLists(t *testing.T) {
 		{"scope ip", "01hour", "Deny_Inbound", "ip", []string{"ipv4:A_v4", "custom:ipv4:G4"}},
 		{"scope both", "01hour", "Deny_Inbound", "both", []string{"ipv4:A_v4", "custom:ipv4:G4"}},
 		{"another scope", "01hour", "Deny_Inbound", "dnsbl", nil},
-		{"a list set to Never", "Never", "Deny_Inbound", "ip", []string{"ipv4:A_v4", "custom:ipv4:G4"}},
+		{"a list set to Never", "Never", "Deny_Inbound", "ip", []string{"custom:ipv4:G4"}},
 		{"a disabled list", "01hour", "Disabled", "ip", nil},
 		{"DNSBL, scope dnsbl", "01hour", "unbound", "dnsbl", []string{"dnsbl:A", "custom:dnsbl:G4"}},
 		{"DNSBL, scope both", "01hour", "unbound", "both", []string{"dnsbl:A", "custom:dnsbl:G4"}},
 		{"DNSBL, another scope", "01hour", "unbound", "ip", nil},
-		{"DNSBL, a list set to Never", "Never", "unbound", "dnsbl", []string{"dnsbl:A", "custom:dnsbl:G4"}},
+		{"DNSBL, a list set to Never", "Never", "unbound", "dnsbl", []string{"custom:dnsbl:G4"}},
 	} {
 		for _, force := range []string{"download", "both"} {
 			t.Run(c.name+", "+force, func(t *testing.T) {
@@ -100,11 +100,11 @@ func TestAForcedDownloadBuildsAChangedCustomList(t *testing.T) {
 	}
 }
 
-// WHEN a list set to Never has a feed without its saved download, or without its published list, THEN a forced download runs it, of both
-// scopes (issue #5831) or of its own (issue #5857).
-func TestAForcedDownloadRunsANeverListsNewFeed(t *testing.T) {
+// WHEN a list set to Never has a feed without its saved download, or without its published list, THEN a forced download of both scopes runs it, and one of a single
+// scope, which settles no change, leaves it (issue #5831).
+func TestAForcedDownloadRunsANeverListsNewFeedInBothScopes(t *testing.T) {
 	t.Parallel()
-	for scope, want := range map[string]int{"both": 1, "ip": 1, "dnsbl": 0} {
+	for scope, want := range map[string]int{"both": 1, "ip": 0} {
 		for _, missing := range []string{".orig", ".parsed.ip"} {
 			f := newFixture(t, "http://192.0.2.1/list")
 			f.group["updateFrequency"] = "Never"

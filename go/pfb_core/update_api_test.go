@@ -137,12 +137,13 @@ func startUpdateCore(t *testing.T) (*runningCore, *fakeUpdate) {
 type updateView struct {
 	Running bool `json:"running"`
 	Update  *struct {
-		Trigger    string `json:"trigger"`
-		Scope      string `json:"scope"`
-		Force      string `json:"force"`
-		StartedAt  int64  `json:"startedAt"`
-		FinishedAt *int64 `json:"finishedAt"`
-		Result     string `json:"result"`
+		Trigger       string `json:"trigger"`
+		Scope         string `json:"scope"`
+		ForceParse    bool   `json:"forceParse"`
+		ForceDownload string `json:"forceDownload"`
+		StartedAt     int64  `json:"startedAt"`
+		FinishedAt    *int64 `json:"finishedAt"`
+		Result        string `json:"result"`
 	} `json:"update"`
 	Log  string `json:"log"`
 	Next string `json:"next"` // an opaque cursor: a JSON string
@@ -235,9 +236,9 @@ func TestAManualUpdateRunsTheProgramAndGetUpdateShowsIt(t *testing.T) {
 	c, f := startUpdateCore(t)
 	wantJSON(t, c.post("GetUpdate", `{}`), http.StatusOK, `{"running":false,"update":null,"log":"","next":"0"}`)
 
-	wantJSON(t, c.post("StartUpdate", `{"requestId":"m1","trigger":"manual","scope":"dnsbl","force":"parse"}`), http.StatusOK, `{}`)
+	wantJSON(t, c.post("StartUpdate", `{"requestId":"m1","trigger":"manual","scope":"dnsbl","forceParse":true}`), http.StatusOK, `{}`)
 	v := c.waitLog("", "update program started")
-	if !v.Running || v.Update == nil || v.Update.Trigger != "manual" || v.Update.Scope != "dnsbl" || v.Update.Force != "parse" ||
+	if !v.Running || v.Update == nil || v.Update.Trigger != "manual" || v.Update.Scope != "dnsbl" || !v.Update.ForceParse || v.Update.ForceDownload != "none" ||
 		v.Update.StartedAt <= 0 || v.Update.FinishedAt != nil || v.Update.Result != "" {
 		t.Errorf("GetUpdate while it runs = %+v, want it running with its trigger, scope and force and no end", v)
 	}
@@ -259,7 +260,7 @@ func TestGetUpdateWhileTheLockIsHeldOverARecordedReceiptShowsItEnded(t *testing.
 	c, _ := startUpdateCore(t)
 	logPath := filepath.Join(c.state, "update.log")
 	receipt := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true",` +
-		`"request":{"trigger":"manual","scope":"both","force":"none"},"startedAt":100,"finishedAt":200,"exitCode":0,"settled":true,` +
+		`"request":{"trigger":"manual","scope":"both","force":"both"},"startedAt":100,"finishedAt":200,"exitCode":0,"settled":true,` +
 		`"result":{"outcomes":null,"attempted":null,"geoipReady":null}}`
 	if err := os.WriteFile(logPath+".status", []byte(receipt), 0o600); err != nil {
 		t.Fatal(err)
@@ -276,8 +277,9 @@ func TestGetUpdateWhileTheLockIsHeldOverARecordedReceiptShowsItEnded(t *testing.
 	got := c.post("GetUpdate", `{}`)
 	var view updateView
 	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Running || view.Update == nil ||
-		view.Update.StartedAt != 100 || view.Update.FinishedAt == nil || *view.Update.FinishedAt != 200 || view.Update.Result != "success" {
-		t.Errorf("GetUpdate while the lock is held over a recorded receipt = %d %s, want it ended in success", got.status, got.body)
+		view.Update.StartedAt != 100 || view.Update.FinishedAt == nil || *view.Update.FinishedAt != 200 || view.Update.Result != "success" ||
+		!view.Update.ForceParse || view.Update.ForceDownload != "scheduled" { // the receipt of a version before the two settings (issue #5906)
+		t.Errorf("GetUpdate while the lock is held over a recorded receipt = %d %s, want it ended in success, both settings forced", got.status, got.body)
 	}
 }
 
@@ -326,11 +328,36 @@ func TestConcurrentGetUpdatesOfAReleasedReceiptAllShowTheView(t *testing.T) {
 	}
 }
 
+// Scenario Outline: the two force settings (issue #5906)
+// WHEN a manual Update is asked for with forceParse and forceDownload THEN the program gets the force and the reach they mean, and
+// GetUpdate shows the settings as they were given.
+func TestAManualUpdateTakesForceParseAndForceDownload(t *testing.T) {
+	for _, tc := range []struct {
+		parse                  bool
+		download, force, reach string
+	}{
+		{false, "none", "none", ""}, {true, "none", "parse", ""},
+		{false, "scheduled", "download", ""}, {true, "scheduled", "both", ""},
+		{false, "feeds", "download", `,"reach":"feeds"`}, {true, "feeds", "both", `,"reach":"feeds"`},
+	} {
+		t.Run(fmt.Sprintf("%s, parse %v", tc.download, tc.parse), func(t *testing.T) {
+			c, f := startUpdateCore(t)
+			f.release()
+			wantJSON(t, c.post("StartUpdate", fmt.Sprintf(`{"requestId":"f1","trigger":"manual","scope":"ip","forceParse":%v,"forceDownload":%q}`,
+				tc.parse, tc.download)), http.StatusOK, `{}`)
+			if v := c.waitFinished("manual"); v.Update.ForceParse != tc.parse || v.Update.ForceDownload != tc.download {
+				t.Errorf("GetUpdate = %+v, want forceParse %v and forceDownload %s", v.Update, tc.parse, tc.download)
+			}
+			sameJSON(t, f.request(), fmt.Sprintf(`{"version":1,"trigger":"manual","scope":"ip","force":%q%s}`, tc.force, tc.reach))
+		})
+	}
+}
+
 func TestAManualUpdateDefaultsToBothScopesAndNoForce(t *testing.T) {
 	c, f := startUpdateCore(t)
 	f.release()
 	wantJSON(t, c.post("StartUpdate", `{"requestId":"d1","trigger":"manual"}`), http.StatusOK, `{}`)
-	if v := c.waitFinished("manual"); v.Update.Scope != "both" || v.Update.Force != "none" {
+	if v := c.waitFinished("manual"); v.Update.Scope != "both" || v.Update.ForceParse || v.Update.ForceDownload != "none" {
 		t.Errorf("GetUpdate = %+v, want scope both and force none", v)
 	}
 	sameJSON(t, f.request(), `{"version":1,"trigger":"manual","scope":"both","force":"none"}`)
@@ -369,12 +396,14 @@ func TestStartUpdateRefusesWhatItCannotRun(t *testing.T) {
 		{``, []string{"trigger"}},
 		{`"trigger":"nosuch"`, []string{"trigger"}},
 		{`"trigger":"scheduled"`, []string{"trigger"}}, // Core's own trigger, never asked for
-		{`"trigger":"manual","scope":"all","force":"always"`, []string{"scope", "force"}},
+		{`"trigger":"manual","scope":"all","forceDownload":"always"`, []string{"scope", "forceDownload"}},
+		{`"trigger":"manual","forceParse":"yes"`, []string{"forceParse"}},
+		{`"trigger":"manual","force":"none"`, []string{"force"}},
 		{`"trigger":"manual","scope":""`, []string{"scope"}},
 		{`"trigger":"manual","scope":5`, []string{"scope"}},
 		{`"trigger":"apply","scope":"ip"`, []string{"scope"}},
-		{`"trigger":"apply","force":"parse"`, []string{"force"}},
-		{`"trigger":"retry","scope":"ip","force":"none"`, []string{"scope", "force"}},
+		{`"trigger":"apply","forceParse":false`, []string{"forceParse"}},
+		{`"trigger":"retry","scope":"ip","forceDownload":"none"`, []string{"scope", "forceDownload"}},
 	} {
 		params := tc.params
 		if params != "" {
