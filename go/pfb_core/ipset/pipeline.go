@@ -56,7 +56,7 @@ type Settings struct {
 }
 
 // PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set, Text its first parse and Scope
-// what it blocks.
+// what it blocks. Country is Feed's.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
 // as it is. NoSuppress: the list is never suppressed (a continent: today's alias loop reads it beside the
 // suppression pass). In a typed Custom List, Suppression opens only what a stage added (suppressTyped).
@@ -65,6 +65,7 @@ type PipelineFeed struct {
 	Prepared, NoSuppress bool
 	Scope                Scope
 	Kind                 Kind
+	Country              bool
 }
 
 // PipelineConfig is a run: Feeds in config order (the priority order), the suppression lists of both families (nil for no
@@ -156,7 +157,7 @@ func (p *Pipeline) folder() []Feed {
 	var out []Feed
 	for _, f := range p.cfg.Feeds {
 		if text, ok := p.deny[f.Name]; ok {
-			out = append(out, Feed{Name: f.Name, Text: text, Scope: f.Scope, Kind: f.Kind})
+			out = append(out, Feed{Name: f.Name, Text: text, Scope: f.Scope, Kind: f.Kind, Country: f.Country})
 		}
 	}
 	return out
@@ -210,8 +211,8 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			// A stage that leaves the rows as they are leaves the file as it is.
 			feedRep := rep
 			feedRep.Max = cfg.Max
-			pre := Preprocess(text, PrepIn{Dup: cfg.Dup, Agg: cfg.Agg, Rep: cfg.Rep, DRep: cfg.DRep, Reputation: feedRep})
-			noCountry = noCountry || cfg.Rep && cfg.Geo == nil
+			pre := Preprocess(text, PrepIn{Dup: cfg.Dup, Agg: cfg.Agg, Rep: cfg.Rep && !f.Country, DRep: cfg.DRep, Reputation: feedRep})
+			noCountry = noCountry || cfg.Rep && !f.Country && cfg.Geo == nil
 			if !slices.Equal(pre.Members, textRows(text)) {
 				text = fileOf(pre.Members)
 			}
@@ -242,7 +243,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			}
 			// A feed that never changed has no snapshot and no deny file, and is left out.
 			if snap, ok := p.snap[f.Name]; ok {
-				in.Feeds = append(in.Feeds, Feed{Name: f.Name, Text: snap, Scope: f.Scope, Kind: f.Kind})
+				in.Feeds = append(in.Feeds, Feed{Name: f.Name, Text: snap, Scope: f.Scope, Kind: f.Kind, Country: f.Country})
 			}
 		}
 		rec := Recompute(in)

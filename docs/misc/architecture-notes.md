@@ -1204,8 +1204,9 @@ first list that held one, and in each later one no earlier holder of it stands i
 DNSBLIP comes last, since a dnsbl Update builds its set from its own list alone. With De-Duplication on, the same row kept
 in two lists for two directions counts once towards the /24's limit; a host in one list and a network that holds it in another
 count as two rows, and with De-Duplication off every row counts. The closing check reports a repeated row only within one
-scope. A continent and DNSBLIP follow their own action. The rows of a continent neither count towards the collective limit
-(dMax, pMax) nor are replaced by a /24. Core does not know a group's advanced rule settings (ports, protocol, addresses,
+scope. A continent and DNSBLIP follow their own action. The networks of a continent, and of a GeoIP row in a list, neither count
+towards the limit of Max, dMax and pMax nor are replaced by a /24 (`Country`, issue #5862): they say where addresses are, not that
+they misbehave. The other feeds of such a list still count, whatever their name (issue #5753). Core does not know a group's advanced rule settings (ports, protocol, addresses,
 gateway), so a group whose rule they narrow still stands in for another one.
 
 **Custom Lists (issues #5316, #5332, #5516, #5552, #5746).** A group's Custom List holds addresses the user typed, or, with Enable
@@ -1217,7 +1218,7 @@ Domain/AS, what its domains and AS numbers resolve to. `ipset.Kind` tells the tw
 | Keeps its rows instead of getting the /24 of dMax or pMax | no | when a feed that gets it covers its directions | when a feed or a resolved list that gets it does |
 | Suppression takes the addresses of the Suppression list | yes | yes | only those not typed, from a /24 that Core made |
 | Suppression leaves out private and reserved addresses | yes | yes | no |
-| The Suppression CIDR Limit applies | yes | no | no |
+| The Suppression CIDR Limit applies | yes, but for a GeoIP row (issue #5861) | no | no |
 
 The rows of a Custom List still count for the lists after it: a feed gives up a row that an earlier Custom List covers. A row that a
 Custom List keeps although an earlier list covers it does not count towards the limit of dMax or pMax (`RecomputeOut.Covered`), and
@@ -1234,7 +1235,7 @@ resolves to `0.0.0.0` alone leaves the last IPv4 list in place. Permit, Match an
 list is Native, are not filtered.
 
 Lists stored by a Core without these rules change by themselves. The first Update that builds the IP lists recomputes every Deny
-list, as the stored digest of each names no kind. The private and reserved addresses leave a Domain/AS list when it is next
+list, as the stored digest of each names no kind and does not say whether it is a country's. The private and reserved addresses leave a Domain/AS list when it is next
 resolved, as a manual Update without a force and an apply do; a Reload filters the stored answer. The parse setting is new in the
 digest of every IP feed, so each is parsed once more from its stored download when it next runs, a held one at the next Reload.
 

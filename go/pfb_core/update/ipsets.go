@@ -85,6 +85,7 @@ type ipList struct {
 	geo, changed    bool
 	custom, dnsblip bool
 	resolved        bool // a custom list with Enable Domain/AS
+	country         bool // a GeoIP row
 }
 
 // kind is how De-Duplication, Reputation and Suppression treat the list.
@@ -175,13 +176,13 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 		for _, l := range g.lists {
 			cfg.Feeds = append(cfg.Feeds, ipset.PipelineFeed{Name: l.name, Alias: strconv.Itoa(i), Text: l.text, Prepared: l.geo,
-				NoSuppress: l.geo, Scope: scope, Kind: l.kind()})
+				NoSuppress: l.geo, Scope: scope, Kind: l.kind(), Country: l.geo || l.country})
 			order = append(order, l.name)
 			// a change the caller did not name (an Update that failed before its state was saved) is found here, and so is a
 			// member whose processing flags changed with its list unchanged (a feed that became a custom list, or whose group's
-			// action did): the recompute that one changed member starts covers every list. A state saved before issue #5552 knows no
-			// kind, so its lists are recomputed
-			if inputs[l.name] = digestOf(fmt.Sprintf("prepared=%t kind=%d action=%s group=%q\n", l.geo, l.kind(), action, g.group) + l.text); l.changed || st.Inputs[l.name] != inputs[l.name] {
+			// action did): the recompute that one changed member starts covers every list. A state saved before issues #5552 and #5862
+			// knows no kind and no country, so its lists are recomputed
+			if inputs[l.name] = digestOf(fmt.Sprintf("prepared=%t country=%t kind=%d action=%s group=%q\n", l.geo, l.country, l.kind(), action, g.group) + l.text); l.changed || st.Inputs[l.name] != inputs[l.name] {
 				changed = append(changed, l.name)
 			}
 		}
@@ -511,7 +512,7 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 		}
 		for _, row := range rows(group["feeds"]) {
 			if str(row, "state") != "disabled" && str(row, "url") != "" {
-				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix})
+				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix, country: str(row, "format") == "geoip"})
 			}
 		}
 		if str(group, "customList") != "" {
