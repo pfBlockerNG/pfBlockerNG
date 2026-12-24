@@ -859,6 +859,64 @@ def test_changed_v6_continent_starts_the_recompute(deployed_vm: SmokeVM) -> None
         h.seed_geoip_dataset(deployed_vm)
 
 
+@pytest.mark.parametrize("fault", ["empty-alias-file", "empty-table-and-publication-fails"])
+def test_a_continent_table_keeps_its_addresses_when_its_alias_file_is_empty_or_cannot_be_published(
+    deployed_vm: SmokeVM, fault: str
+) -> None:
+    """issue #5952: a GeoIP continent table is loaded from its alias file data, also after the faults below.
+
+    Given an IPv4 Deny continent whose country file lists two addresses, published and loaded,
+    When its alias file is cut to 0 bytes, and an Update and a filter reload run,
+    Or its table is flushed and its alias file cannot be replaced (schg), and an Update runs,
+    Then the table holds both addresses.
+    """
+    # Suppression drops documentation addresses, so these are ordinary ones.
+    first, second = "172.104.95.10", "172.104.95.11"
+    country = "/usr/local/share/GeoIP/cc/GI_v4.txt"
+    continent = "pfB_Europe_v4"
+    alias_file = f"/var/db/aliastables/{continent}.txt"
+    # Each case starts without the files and table an earlier case left behind.
+    fresh = (
+        f"rm -f {alias_file} /var/db/pfblockerng/original/{continent}.orig /var/db/pfblockerng/deny/{continent}.txt;"
+        f" pfctl -t {continent} -T flush 2>/dev/null; true"
+    )
+    deployed_vm.ssh("/bin/sh", "-c", fresh)
+    h.seed_geoip_dataset(deployed_vm)
+    written = deployed_vm.ssh("/bin/sh", "-c", f"printf '%s\\n' {first} {second} > {country}")
+    assert written.returncode == 0, written.stderr
+    # An IP group turns the IP side on, which builds the continents.
+    feed = h.write_local_feed(deployed_vm, "geo4_feed_v4.txt", "172.104.95.20\n")
+    h.inject_ip_lists(deployed_vm, [h.IpCase(aliasname="geo4", feed_url=feed, header="geo4", action="Deny_Both")])
+    h.set_ip_continent(deployed_vm, "Europe", action="Deny_Both", countries4="GI")
+    try:
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+        members = h.pfctl_table_members(deployed_vm, continent)
+        assert h.member_present(members, first) and h.member_present(members, second), f"given: loaded: {members}"
+
+        if fault == "empty-alias-file":
+            deployed_vm.ssh("/bin/sh", "-c", f"true > {alias_file}")
+            h.reload(deployed_vm, "update", wait_unbound=False)
+            size = deployed_vm.ssh("/bin/sh", "-c", f"wc -c < {alias_file}").stdout.strip()
+            assert size not in ("", "0"), "the Update left the 0-byte alias file as it was"
+            h.apply_filter_sync(deployed_vm)
+        else:
+            deployed_vm.ssh("/bin/sh", "-c", f"pfctl -t {continent} -T flush; chflags schg {alias_file}")
+            try:
+                h.reload(deployed_vm, "update", wait_unbound=False)
+            finally:
+                deployed_vm.ssh("/bin/sh", "-c", f"chflags noschg {alias_file}")
+
+        members = h.pfctl_table_members(deployed_vm, continent)
+        assert h.member_present(members, first) and h.member_present(members, second), (
+            f"after {fault}, the continent table lost its addresses: {members}"
+        )
+    finally:
+        h.set_ip_continent(deployed_vm, "Europe", action="Disabled")
+        deployed_vm.ssh("/bin/sh", "-c", fresh)
+        h.seed_geoip_dataset(deployed_vm)
+
+
 # --------------------------------------------------------------------------- #
 # R8-outage -- GeoIP unavailable this pass: preserve the previous reputation
 # match artifacts, never swap/remove them (issue #1228 tracks the restored leg)

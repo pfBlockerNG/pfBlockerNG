@@ -264,6 +264,8 @@ final class AliasMirrorPublishFailureTest extends TestCase
 			[
 				'pfctlck' => 0, 'cc_alias' => 'pfB_Europe_v4', 'pfb_alias_lists' => [],
 				'pfborig' => "{$this->dir}/orig", 'pfbfolder' => "{$this->dir}/folder", 'pfb' => ['aliasdir' => "{$this->dir}/alias"],
+				// issue #5952: the alias file path is set above this branch
+				'pfb_alias_file' => "{$this->dir}/alias/pfB_Europe_v4.txt",
 			]
 		);
 	}

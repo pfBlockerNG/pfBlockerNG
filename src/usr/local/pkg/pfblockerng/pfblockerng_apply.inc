@@ -4568,7 +4568,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$pfctlck = pfb_pfctl_table_count($cc_alias);
 
 						// issue #5460: a missing alias file is published like an empty table.
-						if (!file_exists("{$pfb['aliasdir']}/{$cc_alias}.txt")) {
+						// issue #5952: a 0-byte file counts as missing. A valid file holds addresses or the placeholder, never nothing.
+						$pfb_alias_file = "{$pfb['aliasdir']}/{$cc_alias}.txt";
+						$pfb_alias_exists = file_exists($pfb_alias_file);
+						$pfb_alias_empty = $pfb_alias_exists && @filesize($pfb_alias_file) === 0;
+						if (!$pfb_alias_exists || $pfb_alias_empty) {
 							$pfctlck = 0;
 						}
 						// issue #5211: whether this pass published the alias file (into an empty table, its data, or the placeholder); a later
@@ -4576,9 +4580,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$geoip_published = FALSE;
 						if (empty($pfctlck) && file_exists("{$pfbfolder}/{$cc_alias}.txt")) {
 							// issue #4191: a mirror that cannot be published drops the baseline, so the next pass publishes again
-							$geoip_published = pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt");
+							$geoip_published = pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", $pfb_alias_file);
 							if (!$geoip_published) {
 								unlink_if_exists("{$pfborig}/{$cc_alias}.orig");
+								// issue #5952: the earlier alias file still holds the data, so the empty table is loaded from it
+								if (is_file($pfb_alias_file) && @filesize($pfb_alias_file) > 0) {
+									$geoip_published = TRUE;
+								}
 							}
 							// Collect updated alias lists ('Reputation' disabled)
 							$pfb_alias_lists[] = "{$cc_alias}";
