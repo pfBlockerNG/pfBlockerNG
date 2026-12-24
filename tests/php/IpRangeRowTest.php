@@ -246,24 +246,38 @@ final class IpRangeRowTest extends TestCase
 			'address, then a range'       => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9']],
 			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
 			'text, then a tab column'     => ["name\t2001:db8::1\t-\t2001:db8::5", ['2001:db8::1', '2001:db8::5']],
-			// A name may end in a word of hex digits ('List A:'): the range is the one its two ends write, never one that
-			// takes that word as its first group of digits.
-			'name ends in a hex word'     => ['List A:2607:f8b0:4000::1-2607:f8b0:4000::5', ['2607:f8b0:4000::1/128', '2607:f8b0:4000::2/127', '2607:f8b0:4000::4/127']],
-			'name ends in a number'       => ['Level 3:2001:db8::1-2001:db8::5', $range],
-			'name ends in two digits'     => ['Server 10:2001:db8::1-2001:db8::5', $range],
-			'name ends in a hex letter'   => ['Company A:2001:db8::1-2001:db8::5', $range],
-			'name with a comma'           => ['List, A:2001:db8::1-2001:db8::5', $range],
-			'name ends in a hex word, F'  => ['Group F:2607:f8b0:4000::1-2607:f8b0:4000::5', ['2607:f8b0:4000::1/128', '2607:f8b0:4000::2/127', '2607:f8b0:4000::4/127']],
-			'name ends in BEEF'           => ['Node BEEF:2607:f8b0:4000::1-2607:f8b0:4000::5', ['2607:f8b0:4000::1/128', '2607:f8b0:4000::2/127', '2607:f8b0:4000::4/127']],
-			'hex word after a blank'      => ['My ACE:2607:f8b0:4000::1-2607:f8b0:4000::5', ['2607:f8b0:4000::1/128', '2607:f8b0:4000::2/127', '2607:f8b0:4000::4/127']],
-			'hex word after a tag'        => ['<td>ACE:2607:f8b0:4000::1-2607:f8b0:4000::5</td>', ['2607:f8b0:4000::1/128', '2607:f8b0:4000::2/127', '2607:f8b0:4000::4/127']],
-			'hex word name, then a column' => ['Beef:2001:db8::1-2001:db8::5,x', $range],
-			'hex name in a hex spelling'  => ['List A:2a01:4f8::c633:6400-2a01:4f8::c633:64ff', ['2a01:4f8::c633:6400/120']],
-			// Hex digits glued to the start of an address are no name: such a row loads as before.
+			// A range that shares its row loads only when its two ends share their first four groups of hex digits, so no
+			// reading of the row loads more than a /64. A row whose range does not is read as before: a name whose last word
+			// is hex digits ('List A:') may stand for the first group of the start.
+			'name ends in a hex word'     => ['List A:2607:f8b0:4000::1-2607:f8b0:4000::5', ['a:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'name ends in a number'       => ['Level 3:2001:db8::1-2001:db8::5', ['3:2001:db8::1', '2001:db8::5']],
+			'name ends in two digits'     => ['Server 10:2001:db8::1-2001:db8::5', ['10:2001:db8::1', '2001:db8::5']],
+			'name ends in a hex letter'   => ['Company A:2001:db8::1-2001:db8::5', ['a:2001:db8::1', '2001:db8::5']],
+			'name with a comma'           => ['List, A:2001:db8::1-2001:db8::5', ['a:2001:db8::1', '2001:db8::5']],
+			'name ends in a hex word, F'  => ['Group F:2607:f8b0:4000::1-2607:f8b0:4000::5', ['f:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'name ends in BEEF'           => ['Node BEEF:2607:f8b0:4000::1-2607:f8b0:4000::5', ['beef:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'hex word after a blank'      => ['My ACE:2607:f8b0:4000::1-2607:f8b0:4000::5', ['ace:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'hex word after a tag'        => ['<td>ACE:2607:f8b0:4000::1-2607:f8b0:4000::5</td>', ['ace:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'hex word name, then a column' => ['Beef:2001:db8::1-2001:db8::5,x', ['beef:2001:db8::1', '2001:db8::5']],
+			'hex name in a hex spelling'  => ['List A:2a01:4f8::c633:6400-2a01:4f8::c633:64ff', ['a:2a01:4f8::c633:6400', '2a01:4f8::c633:64ff']],
+			'two hex words in a name'     => ['Node AB:CD:2607:f8b0:4000::1-2607:f8b0:4000::5', ['ab:cd:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'two hex words, then a column' => ['Dead:Beef:2607:f8b0:4000::1-2607:f8b0:4000::5,x', ['dead:beef:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'hex word, ends apart'        => ['List A:2001:ffff::1-2002::1', ['a:2001:ffff::1', '2002::1']],
+			'ends in two first groups'    => ['2001:ffff:ffff:ffff:ffff:ffff:ffff:fffe-2002::1,x', ['2001:ffff:ffff:ffff:ffff:ffff:ffff:fffe', '2002::1']],
+			'end shorter than the start'  => ['2607:f8b0::1-f8b0::5,x', ['2607:f8b0::1', 'f8b0::5']],
+			'such ends reversed'          => ['2607:f8b0::5-f8b0::1,x', ['2607:f8b0::5', 'f8b0::1']],
+			'such ends after text'        => ['note 2607:f8b0::1-f8b0::5', ['2607:f8b0::1', 'f8b0::5']],
+			'such ends after a name'      => ['Org:2607:f8b0::1-f8b0::5', ['f8b0::5']],
+			'such ends, name and column'  => ['Org:2607:f8b0::1-f8b0::5,x', ['f8b0::5']],
+			'a short end, then a column'  => ['2001:db8::1-db8::5,x', ['2001:db8::1', 'db8::5']],
+			'a word that is a group'      => ['Org 2001:2001:db8::1-2001:db8::5', ['2001:2001:db8::1', '2001:db8::5']],
+			'a range of one /64'          => ['2001:db8::-2001:db8::ffff:ffff:ffff:ffff,x', ['2001:db8::/64']],
+			// Hex digits glued to the start of an address are no name when the end begins as the start does with them.
 			'letters, then the address'   => ['ip2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'letters, then the address 2' => ['net2001:db8::1-2001:db8::5', ['2001:db8::5']],
-			// Ends that differ in their first group load the range they write.
-			'ends in two first groups'    => ['2001:ffff:ffff:ffff:ffff:ffff:ffff:fffe-2002::1,x', ['2001:ffff:ffff:ffff:ffff:ffff:ffff:fffe/127', '2002::/127']],
+			'letters, then ends apart'    => ['ip2001:db8::1-2002:db8::1', ['2002:db8::1']],
+			// Otherwise they end the name, as in 'Org: Second:' and 'Ltd:'.
+			'letters and digits as a name' => ['net2001:db8::1-db8::5', ['db8::1/128', 'db8::2/127', 'db8::4/127']],
 			// A Cloudflare error page footer is no list data, also when it holds a range.
 			'range in a Cloudflare footer' => ['<div class="cf-footer-item">2607:f8b0:4000::1-2607:f8b0:4000::5</div>', []],
 		];
