@@ -95,8 +95,9 @@ function pfb_ip_regex_config(): array {
 		// Blanks may stand round the hyphen, as in ipfilter.dat (issue #5506); a tab separates columns. A network is no end.
 		'range' => '/(?<![\w.])(' . $quad . ') *- *(' . $quad . ')(?![\w.]|\/\d)/',
 		'ipv4'  => '/(?<![\w.])' . $host . $quad . $mask('\d|[12]\d|3[0-2]') . '(?![\w.])/',
-		// An IPv6 range that shares its row (issue #5579); as for 'range', a tab separates columns.
-		'range6' => '/(?<![\w:.])(' . $v6 . ') *- *(' . $v6 . ')(?![\w:.%\/])/',
+		// An IPv6 range in a column or an HTML tag of its own (issue #5579): the start of the row or a separator stands on each
+		// side. A colon is none, so a range after a name ('Org:') is read as before. As for 'range', a tab separates columns.
+		'range6' => '/(?<![^\s,;|>"\'(])(' . $v6 . ') *- *(' . $v6 . ')(?![^\s,;|<"\')])/',
 		'ipv6'  => '/(?<![\w:.])' . $host . $v6 . '(?:%[^\s,;|"\'<>\[\]]+)?' . $mask('1(?:2[0-8]|[01]\d)|[1-9]?\d') . '(?![\w:.])/',
 	];
 }
@@ -894,22 +895,6 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		}
 	}
 
-	// The same name before an IPv6 range (issue #5579). A row that starts with an address or a URL has no name, and the
-	// colon that ends a name follows no hex digit: one before it ('Ltd:', 'net2001:') may be part of the start. Only a
-	// range that loads (its ends in one /64 network) ends a name.
-	static $pfb_range6_built = NULL;
-	$pfb_range6 = $config['range6'] ?? ($pfb_range6_built ??= pfb_ip_regex_config()['range6']);
-	if ($vtype == '_v6' && str_contains($line, '-')) {
-		$pfb_ends = substr($pfb_range6, strlen('/(?<![\w:.])'), -1);	// the pattern without its boundary; it has no flags
-		if (preg_match('/^(?![[:xdigit:]]*:|\[|[a-z][a-z0-9+.\-]*:\/\/).*?(?<![[:xdigit:]:]):' .
-		    '(?=' . $pfb_ends . '(?!:' . $pfb_ends . '))/i', $line, $pfb_name) && pfb_ipv6_same_64($pfb_name[1], $pfb_name[2])) {
-			$raw_line = substr($line, strlen($pfb_name[0]));
-			if ($pftype == 'auto') {
-				$line = $raw_line;
-			}
-		}
-	}
-
 	if ($vtype == '_v4' && $pftype == 'auto') {
 		if (strpos($line, ' ') !== FALSE) {
 			// A range that starts the row stays whole when blanks stand round its hyphen (issue #5506).
@@ -1178,6 +1163,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		}
 
 		// The first entry decides (issue #5579), as on an IPv4 list: a range loads only when no address comes before it.
+		static $pfb_range6_built = NULL;
+		$pfb_range6 = $config['range6'] ?? ($pfb_range6_built ??= pfb_ip_regex_config()['range6']);
 		$pfb_range = [];
 		// Its ends reach ip_range_to_subnet_array() in eight hex groups; one inet_pton() cannot read makes it no range, and
 		// the row is searched as one that holds no range is (issue #5632). So is a row whose ends lie in two /64 networks:
