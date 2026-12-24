@@ -76,7 +76,8 @@ func (s *server) killListed(ctx context.Context, request []byte) (ended int, err
 	return ended, errors.Join(append(failed, err)...)
 }
 
-// uplink is an interface that a default route of family leaves through: a WAN.
+// uplink is an interface that a default route of family leaves through: a WAN, unless it is a bridge, which has hosts behind the
+// platform in the same network.
 type uplink struct {
 	family uint8
 	index  int
@@ -112,18 +113,24 @@ func ownNetworks(ctx context.Context) (own []net.Addr, err error) {
 	return own, nil
 }
 
-// uplinks reads the kernel's default routes, of every routing table, again when its answer is incomplete.
+// uplinks reads the kernel's default routes, of every routing table, and its interfaces, again when an answer is incomplete.
 func uplinks(ctx context.Context) (found map[uplink]bool, err error) {
 	for try := 0; try == 0 || err == errIncomplete && try < dumpTries; try++ {
 		found = map[uplink]bool{}
 		err = withConntrack(ctx, func() (netfilter, error) { return openNetlink(unix.NETLINK_ROUTE) }, func(c *conntrack) error {
-			request := append(netfilterRequest(unix.RTM_GETROUTE, unix.NLM_F_DUMP, unix.AF_UNSPEC, 0), make([]byte, unix.SizeofRtMsg-sizeofNfgenmsg)...)
-			binary.NativeEndian.PutUint32(request, uint32(len(request)))
-			return c.ask(request, func(body []byte) error { addUplinks(found, body); return nil })
+			dump := func(kind uint16, header int, entry func(map[uplink]bool, []byte)) error {
+				request := append(netfilterRequest(kind, unix.NLM_F_DUMP, unix.AF_UNSPEC, 0), make([]byte, header-sizeofNfgenmsg)...)
+				binary.NativeEndian.PutUint32(request, uint32(len(request)))
+				return c.ask(request, func(body []byte) error { entry(found, body); return nil })
+			}
+			if err := dump(unix.RTM_GETROUTE, unix.SizeofRtMsg, addUplinks); err != nil {
+				return err
+			}
+			return dump(unix.RTM_GETLINK, unix.SizeofIfInfomsg, dropBridge)
 		})
 	}
 	if err != nil {
-		return nil, fmt.Errorf("cannot read the routes: %w", err)
+		return nil, fmt.Errorf("cannot read the routes and the interfaces: %w", err)
 	}
 	return found, nil
 }
@@ -146,6 +153,25 @@ func addUplinks(found map[uplink]bool, body []byte) {
 				}
 				add(value[4:])
 				value = value[min(len(value), aligned(size)):]
+			}
+		}
+	}
+}
+
+// dropBridge takes the interface in body out of found when it is a bridge.
+func dropBridge(found map[uplink]bool, body []byte) {
+	if len(body) < unix.SizeofIfInfomsg {
+		return
+	}
+	for kind, value := range attributes(body[unix.SizeofIfInfomsg:]) {
+		if kind != unix.IFLA_LINKINFO {
+			continue
+		}
+		for kind, value := range attributes(value) {
+			if kind == unix.IFLA_INFO_KIND && unix.ByteSliceToString(value) == "bridge" {
+				index := int(binary.NativeEndian.Uint32(body[4:]))
+				delete(found, uplink{unix.AF_INET, index})
+				delete(found, uplink{unix.AF_INET6, index})
 			}
 		}
 	}

@@ -194,8 +194,9 @@ Any other line refuses the whole request before the kernel is asked anything.
   sets hold their addresses too), and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country
   also lists the LAN's public IPv6 addresses, whose connections to unlisted addresses therefore go on.
 - **A WAN's network is not exempt**, only the host's own addresses in it: a listed neighbour there loses its connections. An interface is a WAN of
-  IPv4 or IPv6 when a default route of that family, in any routing table, leaves through it. An interface with a prefix length of 0 exempts its
-  address alone too. When the routes cannot be read, the request fails and nothing ends.
+  IPv4 or IPv6 when a default route of that family, in any routing table, leaves through it, unless it is a bridge: a bridge puts hosts behind the
+  firewall in the same network, so its network is exempt. An interface with a prefix length of 0 exempts its address alone too. When the routes or
+  the interfaces cannot be read, the request fails and nothing ends.
 - **What is ended:** the Outpost reads the connection tracking table for the four addresses of each entry and tests each address once. When some are
   listed and not exempt, it ends their connections as `kill` does, whatever the other addresses of each are. That reads the table a second time, so a
   connection that such an address made meanwhile ends too. An incomplete read and the bounds are those of `kill`.
@@ -213,10 +214,11 @@ How it differs from pfSense's Kill States (`pfb_remove_states()`):
   the interface it was made on.
 - It follows a list's action, not the firewall's rules: an alias that an administrator's own rule blocks is not tested.
 - The DNS servers of the system are not exempt: nothing names them to Core or to this Outpost. Put a listed one that is in use on a suppression list.
-- A WAN is an interface with a default route. On pfSense it is an interface with a gateway, but for an OpenVPN server's
+- A WAN is an interface with a default route that is no bridge. On pfSense it is an interface with a gateway, but for an OpenVPN server's
   and one that is a bridge or a member of one.
-- Aliases, port forward targets, the addresses of outbound and 1:1 NAT and networks behind another router of the LAN are not exempt beyond the
-  ranges above: a listed public address in one of them ends its connections. Such networks belong on a suppression list.
+- Aliases, the targets and external addresses of port forwards, the addresses of outbound and 1:1 NAT, the external prefixes of NPt
+  and networks behind another router of the LAN are not exempt beyond the ranges above: a listed public address in one of them ends its connections.
+  Such networks belong on a suppression list.
 
 ## The apply job
 

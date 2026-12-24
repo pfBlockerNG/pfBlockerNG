@@ -171,7 +171,7 @@ func (c *conntrack) ask(request []byte, entry func(body []byte) error) error {
 					return errno
 				}
 				return nil
-			case unix.NFNL_SUBSYS_CTNETLINK<<8 | ctMsgNew, unix.RTM_NEWROUTE:
+			case unix.NFNL_SUBSYS_CTNETLINK<<8 | ctMsgNew, unix.RTM_NEWROUTE, unix.RTM_NEWLINK:
 				if err := entry(m.body); err != nil {
 					return err
 				}
