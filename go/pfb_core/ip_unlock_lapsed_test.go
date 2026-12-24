@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -349,7 +350,7 @@ func TestCoreEndsAnUnlockThatLiftsNothingWhenItsUpdateEnds(t *testing.T) {
 //
 // GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4, which an Update left to Spam's Custom List alone, and the check's put-back running
 // WHEN the page sends back the unlock it read, with a new one of 198.51.100.7, and the put-back then ends
-// THEN Core answers conflict and holds the unlock of 198.51.100.7 alone, and 192.0.2.1 is not punched again.
+// THEN Core carries the Set out and holds the unlock of 198.51.100.7 alone, and 192.0.2.1 is not punched again.
 func TestASetSentWhileTheCheckEndsAnUnlockDoesNotBringItBack(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
 	useWallClock(t, now)
@@ -363,6 +364,8 @@ func TestASetSentWhileTheCheckEndsAnUnlockDoesNotBringItBack(t *testing.T) {
 	}
 	n := len(tables.did())
 	started, release := make(chan struct{}, 8), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free) // before the worker is closed: a failed check still lets the job end
 	tables.mu.Lock()
 	tables.seen = func(op, _, _ string) {
 		if op == "restore" {
@@ -383,10 +386,9 @@ func TestASetSentWhileTheCheckEndsAnUnlockDoesNotBringItBack(t *testing.T) {
 		answer <- err
 	}()
 	waitFor(t, func() bool { _, queued, _ := h.get(); return queued }) // the Set is kept: its own check has passed
-	close(release)
-	var refused *apiError
-	if err := <-answer; !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "192.0.2.1") {
-		t.Errorf("the Set = %v, want %s naming 192.0.2.1", err, codeConflict)
+	free()
+	if err := <-answer; err != nil {
+		t.Errorf("the Set = %v, want it carried out: 192.0.2.1 is not what it changes", err)
 	}
 	if got := storedHoles(t, store); !slices.Equal(got, []update.IPHole{hole("198.51.100.7", "pfB_Clean_v4", now.Add(time.Hour))}) {
 		t.Errorf("Core holds %v, want the unlock of 198.51.100.7 alone", got)
@@ -396,18 +398,34 @@ func TestASetSentWhileTheCheckEndsAnUnlockDoesNotBringItBack(t *testing.T) {
 	}
 }
 
-// Scenario: a Set that extends an unlock, carried out before the check after the Update has run, says that the unlock ended.
+// setWithTheCheck starts h, whose job the test set, with req waiting, so that one try carries it out and checks the unlocks, as
+// when a Set comes before the worker saw that the Update ended. between runs once req is kept.
+func setWithTheCheck(t *testing.T, h *ipHoles, store *resources.Store, req ipUnlockRequest, between func()) error {
+	t.Helper()
+	h.answerWait = watchdog
+	answer := make(chan error, 1)
+	go func() {
+		_, err := h.set(req)
+		answer <- err
+	}()
+	waitFor(t, func() bool { _, queued, _ := h.get(); return queued })
+	between()
+	startHoles(t, h, store)
+	return <-answer
+}
+
+// Scenario: a Set that extends an unlock the check ends in the same try says that the unlock ended.
 func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
 	useWallClock(t, now)
 	store := tablesStore(t)
-	h, _ := newHoles(t, store, nil, &fakeTables{}, t.TempDir())
-	if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(now.Add(time.Hour), "pfB_Abuse_v4")}); err != nil {
+	if err := update.SetIPHoles(store, fromTables(now.Add(time.Hour), "pfB_Abuse_v4")); err != nil {
 		t.Fatal(err)
 	}
-	lapse(t, store)
-	h.built.Store(true) // the Update ended, and the Set comes before the worker woke
-	if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(now.Add(2*time.Hour), "pfB_Abuse_v4")}); !errors.Is(err, errIPKept) {
+	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+	h.job = (&fakeTables{}).job
+	err := setWithTheCheck(t, h, store, ipUnlockRequest{Unlocks: fromTables(now.Add(2*time.Hour), "pfB_Abuse_v4")}, func() { lapse(t, store) })
+	if !errors.Is(err, errIPKept) {
 		t.Errorf("set = %v, want it refused for the Custom List", err)
 	}
 	if got := storedHoles(t, store); len(got) != 0 {
@@ -415,22 +433,83 @@ func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
 	}
 }
 
-// Scenario: a Set that names an unlock just as Core holds it changes nothing about it, so its early end is no failure of the Set.
+// Scenario: a Set that sends an unlock back as Core holds it changes nothing about it: neither its early end nor a put-back that
+// fails then is a failure of the Set.
 func TestASetThatSendsAnUnlockTheUpdateEndedAsHeldIsTaken(t *testing.T) {
-	now := time.Unix(time.Now().Unix(), 0)
-	useWallClock(t, now)
+	for name, fail := range map[string]error{"put back": nil} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Unix(time.Now().Unix(), 0)
+			useWallClock(t, now)
+			store := tablesStore(t)
+			held, clean := fromTables(now.Add(time.Hour), "pfB_Abuse_v4"), hole("198.51.100.7", "pfB_Clean_v4", now.Add(time.Hour))
+			if err := update.SetIPHoles(store, held); err != nil {
+				t.Fatal(err)
+			}
+			var log syncBuffer
+			h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), func(f string, a ...any) { fmt.Fprintf(&log, f+"\n", a...) })
+			h.job = (&fakeTables{fail: fail, failOn: "restore"}).job
+			if err := setWithTheCheck(t, h, store, ipUnlockRequest{Unlocks: append(held, clean)}, func() { lapse(t, store) }); err != nil {
+				t.Errorf("set = %v, want it taken", err)
+			}
+			want := []update.IPHole{clean}
+			if fail != nil {
+				want = append(held, clean)
+				if !strings.Contains(log.String(), "pfctl failed") {
+					t.Errorf("Core logged %q, want the failed put-back", log.String())
+				}
+			}
+			if got := storedHoles(t, store); !slices.Equal(got, want) {
+				t.Errorf("Core holds %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Scenario: Core logs once that the check ended an unlock.
+func TestCoreLogsOnceThatAnUnlockThatLiftsNothingEnded(t *testing.T) {
+	clk := useWallClock(t, unlockTime)
 	store := tablesStore(t)
-	h, _ := newHoles(t, store, nil, &fakeTables{}, t.TempDir())
-	held, clean := fromTables(now.Add(time.Hour), "pfB_Abuse_v4"), hole("198.51.100.7", "pfB_Clean_v4", now.Add(time.Hour))
-	if _, err := h.set(ipUnlockRequest{Unlocks: held}); err != nil {
+	stays := hole("198.51.100.7", "pfB_Clean_v4", unlockTime.Add(time.Hour))
+	if err := update.SetIPHoles(store, append(fromTables(unlockTime.Add(time.Hour), "pfB_Abuse_v4"), stays)); err != nil {
 		t.Fatal(err)
 	}
 	lapse(t, store)
-	h.built.Store(true) // the Update ended, and the Set comes before the worker woke
-	if _, err := h.set(ipUnlockRequest{Unlocks: append(held, clean)}); err != nil {
-		t.Errorf("set = %v, want it taken", err)
+	c := startUnlocksCore(t, clk, store, &fakeTables{}, t.TempDir())
+	waitFor(t, func() bool { return slices.Equal(storedHoles(t, store), []update.IPHole{stays}) })
+	if _, err := c.set(ipUnlockRequest{Unlocks: []update.IPHole{stays}}); err != nil { // behind the check, which has logged by then
+		t.Fatal(err)
 	}
-	if got := storedHoles(t, store); !slices.Equal(got, []update.IPHole{clean}) {
-		t.Errorf("Core holds %v, want %v alone", got, clean)
+	if got := strings.TrimSpace(c.log.String()); strings.Count(got, "\n") != 0 || !strings.Contains(got, "192.0.2.1") || !strings.Contains(got, "pfB_Abuse_v4") {
+		t.Errorf("Core logged %q, want one line about 192.0.2.1", got)
+	}
+}
+
+// Scenario: an unlock stays while the check cannot read a set that would settle it, and Core logs why.
+func TestAnUnlockStaysWhileTheCheckCannotReadASet(t *testing.T) {
+	clk := useWallClock(t, unlockTime)
+	store := tablesStore(t)
+	held := fromTables(unlockTime.Add(time.Hour), "pfB_Abuse_v4")
+	if err := update.SetIPHoles(store, held); err != nil {
+		t.Fatal(err)
+	}
+	dropFrom(t, store, "ip-set/Abuse/ipv4")
+	dropFrom(t, store, "ip-aggregate/deny/ipv4")
+	unreadable := t.TempDir() // a directory in the list's place: a read of it fails for root too
+	if _, err := store.Publish("ip-set/Spam/ipv4", []string{"192.0.2.1"}, map[string]any{"listClass": "deny", "kept": []string{unreadable}}); err != nil {
+		t.Fatal(err)
+	}
+	tables := &fakeTables{}
+	c := startUnlocksCore(t, clk, store, tables, t.TempDir())
+	if _, err := c.set(ipUnlockRequest{Unlocks: held}); err != nil { // behind the check, or with it
+		t.Errorf("the unlock sent back = %v, want it taken", err)
+	}
+	if got := c.log.String(); !strings.Contains(got, "192.0.2.1") || !strings.Contains(got, unreadable) {
+		t.Errorf("Core logged %q, want why 192.0.2.1 stays", got)
+	}
+	if got := storedHoles(t, store); !slices.Equal(got, held) {
+		t.Errorf("Core holds %v, want %v", got, held)
+	}
+	if got := tables.did(); len(got) != 0 {
+		t.Errorf("the Outpost ran %q, want nothing", got)
 	}
 }

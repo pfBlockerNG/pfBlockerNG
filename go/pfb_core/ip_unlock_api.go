@@ -324,8 +324,8 @@ func sameHole(a, b update.IPHole) bool { return a.Address == b.Address && a.Tabl
 // retries. A ctx that ends stops it between jobs with update.ErrStopped, and the Set stays queued for the next start.
 //
 // With built, an Update ended since the last try: a wanted unlock that lifts nothing any more (update.Lapsed) ends as if the Set
-// did not name it. One Core does not hold is checked always, since Core may have ended it after set checked the Set. The reply names
-// one that is new, or that the Set gives another expiry, with errIPKept.
+// did not name it. One Core does not hold is checked always, since Core may have ended it after set checked the Set, and is left
+// out. The reply names, with errIPKept, only one that the Set gives a later end than Core holds; the rest is logged.
 func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) error {
 	return h.temp.hold(func() error {
 		held, err := update.IPHoles(h.store)
@@ -335,18 +335,26 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 		now := clockNow()
 		want, live := update.LiveIPHoles(req.Unlocks, now), update.LiveIPHoles(held, now)
 		var errs []error
+		var ended []update.IPHole // the wanted unlocks that the check ends
 		want = slices.DeleteFunc(want, func(w update.IPHole) bool {
-			if !built && slices.ContainsFunc(live, func(o update.IPHole) bool { return sameHole(o, w) }) {
+			i := slices.IndexFunc(live, func(o update.IPHole) bool { return sameHole(o, w) })
+			if !built && i >= 0 {
 				return false
 			}
 			lapsed, err := update.Lapsed(h.store, w)
 			if err != nil {
 				h.logf("the temporary IP unlock of %s from %s stays, as Core cannot tell whether it still lifts a block: %v", w.Address, w.Table, err)
 			}
-			if lapsed && !slices.Contains(live, w) {
+			if !lapsed {
+				return false
+			}
+			ended = append(ended, w)
+			if i < 0 {
+				h.logf("the temporary IP unlock of %s from %s is not carried out: only GeoIP or a Custom List blocks the address now", w.Address, w.Table)
+			} else if live[i].Expires < w.Expires {
 				errs = append(errs, fmt.Errorf("%w: only GeoIP or a Custom List blocks %s now, so it is not unlocked from %s", errIPKept, w.Address, w.Table))
 			}
-			return lapsed
+			return true
 		})
 		var punch []update.IPHole // every wanted unlock Core does not hold live yet, and those a try before kept
 		fresh := false
@@ -420,6 +428,9 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 			}
 			if err := drop(o); err != nil {
 				return err
+			}
+			if slices.ContainsFunc(ended, func(w update.IPHole) bool { return sameHole(w, o) }) {
+				h.logf("the temporary IP unlock of %s from %s has ended: only GeoIP or a Custom List blocks the address now", o.Address, o.Table)
 			}
 		}
 		next := slices.Clone(held)

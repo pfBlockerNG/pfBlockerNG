@@ -2228,14 +2228,14 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   unlock it holds, and each one of a request queued behind the Update, against the sets as last built. One ends when GeoIP or a Custom List
   holds its address in every table that holds it, of its own `table` and the Deny tables: it lifts nothing any more. It ends as if a
   request left it out: the `iphole` job puts the address back into each table whose set covers it, and Core drops the unlock; a new one of
-  a queued request is not carried out, which Core logs. An unlock that still lifts a block in one of those tables stays, also when its own `table`
+  a request is not carried out, which Core logs. An unlock that still lifts a block in one of those tables stays, also when its own `table`
   blocks the address again, and so does one whose address none of them holds, as a feed can bring it back, and one Core cannot check because a set does
   not read (logged). A put-back that finds an Update running, the Outpost busy, or no Outpost is tried again with the ledger's backoff; one that fails
   otherwise is logged, and the unlock stays held until the check after the next Update, or its end. Until the check has run, `GetTemporaryIPUnlocks` still names
-  the unlock. A request that names one ended this way, as a page that read it before sends, is refused with `conflict` as a new one is. When Core finds that only while it carries the request out (the
-  check was ending the unlock as the request came, or the request gives that unlock another `expires`), the answer is `conflict` too, but the rest of the request
-  has been carried out. It is `conflict` also when an address could not be punched or restored in the same request, and the message names both. A request answered
-  `{"queued": true}` gets no such answer: Core logs that the unlock ended. Without an unlock the check reads `ip-holes` alone.
+  the unlock. Core logs each unlock it ends so. A request that comes once Core has ended an unlock, and
+  names it, is refused with `conflict` when a new unlock of that address would be. When the unlock ends only after Core took the request, the request is carried out without it: Core logs that, and
+  the answer is `conflict` only when the request gives that unlock a later `expires` than Core holds. It is `conflict` also when an address could not be punched
+  or restored in the same request, and the message names both. A request answered `{"queued": true}` gets no such answer, only the log. Without an unlock the check reads `ip-holes` alone.
 
 ### GetTemporaryIPUnlocks
 
