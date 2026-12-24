@@ -154,6 +154,8 @@ They are node-local. Core clamps nothing: the page refuses a value out of range,
 config.xml. A changed limit restarts pfB-DNS, as a changed listener does. The handshake limits, the DoH header cap, the
 message size and the wait for an upstream are fixed. The rest of this document uses the defaults.
 
+With pfB-ZTA (#5744), a UDP reply that waits for its pinhole, 250 ms at most, counts as a query in flight too.
+
 ## One address and the caps
 
 The caps in the table are global, and one client address may hold the whole of each (#5245). No budget has a share per
