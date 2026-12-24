@@ -463,6 +463,34 @@ func TestNoReplyWaitsForAnOutpostThatHangs(t *testing.T) {
 	})
 }
 
+// A reply whose pinhole made room before the firewall had it waits no longer than the request on its way, and keeps no other from waiting.
+func TestAReplyWhosePinholeMadeRoomWaitsForNothing(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		for i := 0; i < maxClient; i += 256 {
+			k.reply(clientA, 60, func() (d []netip.Addr) {
+				for _, rr := range block(i) {
+					d = append(d, netip.AddrFrom4(rr.Body.(*dnsmessage.AResource).A))
+				}
+				return d
+			}()...)
+		}
+		k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+		k.Reply(clientB, answers(t, address(dest1, 60))) // a request is on its way
+		k.settle()
+		began := time.Now()
+		first := k.Reply(clientA, answers(t, address(dest1, 0)))
+		k.Reply(clientA, answers(t, address(dest2, 60)))
+		if <-first; time.Since(began) != 100*time.Millisecond {
+			t.Errorf("the reply was held back %v, want the 100ms of the request on its way", time.Since(began))
+		}
+		time.Sleep(time.Second)
+		if held := k.reply(clientB, 60, dest2); held != 100*time.Millisecond {
+			t.Errorf("another client's reply was held back %v, want 100ms", held)
+		}
+	})
+}
+
 // Addresses of the family that a client did not ask over take no room from those it can connect to.
 func TestTheOtherFamilyTakesNoRoom(t *testing.T) {
 	keeping(t, func(k *kept) {

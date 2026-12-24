@@ -284,8 +284,8 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 		}
 	}
 	now := time.Now()
-	k.end(func(w *waiting) bool {
-		return !slices.ContainsFunc(w.pairs, func(p key) bool { return !k.held[p].After(now) })
+	k.end(func(w *waiting) bool { // a pair that made room again will not come
+		return !slices.ContainsFunc(w.pairs, func(p key) bool { return !k.held[p].After(now) && k.table.open[p] != nil })
 	})
 }
 

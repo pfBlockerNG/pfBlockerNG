@@ -138,6 +138,13 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
         assert net.reaches(src, net.one) and net.reaches(src, net.two), f"{src} is blocked with pfB-ZTA off"
     assert not net.reaches(CLIENT_LAN_IP, net.one, net.blocked_port), "the administrator's port rule does not block"
 
+    # As the Outpost relies on: pfctl lists the tables of an anchor that holds no other yet
+    anchor = "/sbin/pfctl -q -a smoke5744"
+    listed = net.box.ssh(
+        f"echo 'anchor \"*\"' | {anchor} -f - && /sbin/pfctl -a 'smoke5744/*' -vsT; rc=$?; {anchor} -F rules; exit $rc"
+    )
+    assert (listed.returncode, listed.stdout) == (0, ""), listed.stdout + listed.stderr
+
     # When the LAN is protected, before any lookup: nothing outside can be reached, and what is on the network can
     h.config_set(net.box, ZTA, "lan")
     h.await_pfb_dns_settings(net.box)
@@ -147,8 +154,6 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert 'anchor "pfb_zta"' in net.box.ssh("/sbin/pfctl -sr").stdout
     held = net.pf()
     assert "pfb_zta_denied" in held, f"Core set up no tagging:\n{held}"
-    listed = net.box.ssh("/sbin/pfctl -a 'pfb_zta/*' -vsT")
-    assert listed.returncode == 0, f"the Outpost cannot list the clients while there is none: {listed.stderr}"
     assert not net.reaches(CLIENT_LAN_IP, net.one), f"a connection without a lookup is not denied:\n{held}"
     assert net.on_client(f"ping -c 1 -W 2 {FIREWALL} >/dev/null; echo rc=$?").endswith("rc=0")
     lan6 = h.get_lan_ipv6(net.box)

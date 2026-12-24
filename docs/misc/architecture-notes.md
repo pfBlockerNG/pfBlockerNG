@@ -400,8 +400,9 @@ on it is tagged by whether pfB-DNS gave that client that address. Nothing is blo
   pf keeps no time for a table's addresses: a Core that starts gives the pinholes it finds there the longest time there is, 24 hours and 10 minutes.*
 - *Which clients. Every client of pfB-DNS gets pinholes and waits for them, also one on an interface that is not protected: Core knows a client's
   address, not the interface its connections will come in on (a router can stand between them).*
-- *Closed on failure. The tagging follows the settings, not the state of the gateway: while pfB-DNS is on but cannot start, no reply opens an
-  address, and a new connection is tagged as denied. With pfB-DNS off nothing is tagged.*
+- *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot
+  start, no reply opens an address, and a new connection is tagged as denied. Nothing is tagged without one: pfB-DNS is off, or it forwards to a
+  DNS Resolver that is disabled. After a boot nothing is tagged until Core has read the platform document.*
 - *pf (`go/pfb_outpost/pinholes.go`). The anchor `pfb_zta`, which `pfb_crowdsec_rules()` names in the ruleset, tags a connection
   `pfb_zta_denied`, and one of 64 anchors inside it, which the clients share, tags it `pfb_zta_allowed` when the client's own table holds the
   destination, on the protected interfaces only. A filter reload keeps an anchor's rules and tables. What goes to the firewall itself, broadcast, multicast and IPv6 link-local are
