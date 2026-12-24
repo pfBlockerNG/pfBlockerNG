@@ -12,6 +12,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * A User Group that is gone stays selected in the form of a policy, so that a save cannot drop it unseen.
 * A policy whose Schedule is gone says that it does not apply.
 * Baseline stores the DNSBL groups that only Group Policies use.
+* The pickers select the stored names alone when two names are equal numbers.
 """
 
 from __future__ import annotations
@@ -342,3 +343,32 @@ def test_the_pages_say_that_the_stored_policies_cannot_be_read(webui: WebUI, pol
     _php(policies_vm, f"config_set_path('{KEY}', 'bm90IGpzb24=');")
     for page in (GROUPS, POLICIES):
         assert "cannot be read" in (input_errors_block(webui.get(page).text) or ""), page
+
+
+def test_the_pickers_select_the_stored_names_alone_when_two_names_are_equal_numbers(
+    webui: WebUI, policies_vm: helpers.SmokeVM
+) -> None:
+    """pfSense's Form_Select takes the names `1` and `01` as one value (#5806)."""
+    vm = policies_vm
+    _php(
+        vm,
+        f"config_set_path('{DNSBL_GROUPS}', array_map(fn($n) => ['aliasname' => $n, 'action' => 'unbound', "
+        "'row' => []], ['1', '01']));\n"
+        f"config_set_path('{SCHEDULES}', array_map(fn($n) => ['name' => $n, 'descr' => '', "
+        "'timerange' => [['position' => '1,2', 'hour' => '8:00-17:00']]], ['1', '01']));",
+    )
+    for name, address in (("1", "198.51.100.1"), ("01", "198.51.100.2")):
+        _post(webui, f"{GROUPS}?act=user", {"name": name, "identifiers": address})
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "users[]": ["1"]})
+    group = stored(vm)["userGroups"][0]["id"]
+    chosen = {"userGroups[]": [group], "schedule": "1", "dnsblGroups[]": ["1"]}
+    _post(webui, POLICY, {"name": "Evening"} | chosen)
+    before = stored(vm)
+
+    page = webui.get(f"{GROUPS}?act=group&id={group}").text
+    assert selected_options(page, "users[]") == ["1"]
+    policy = webui.get(f"{POLICY}&id={before['policies'][0]['id']}").text
+    for field in chosen:
+        assert selected_options(policy, field) == ([group] if field == "userGroups[]" else ["1"]), field
+    _post(webui, f"{POLICIES}?act=baseline", {"policyOnlyGroups[]": ["01"]})
+    assert selected_options(webui.get(f"{POLICIES}?act=baseline").text, "policyOnlyGroups[]") == ["01"]
