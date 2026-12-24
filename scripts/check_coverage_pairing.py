@@ -10,9 +10,9 @@ The checker enforces three path rules:
    ``.github/**`` requires a changed non-documentation ``tests/**`` path.
 
 ``scripts/*.md``, ``.github/ISSUE_TEMPLATE/**``, documentation, ``.agents/**``,
-``.claude/**``, and ``legacy/**`` are neutral. ``tests/smoke/**`` is test-side:
-tests, helpers, fixtures, and shell harnesses can satisfy pairing but never
-trigger a production rule themselves.
+``.claude/**``, ``legacy/**``, and the language files of the interface are neutral.
+``tests/smoke/**`` is test-side: tests, helpers, fixtures, and shell harnesses can
+satisfy pairing but never trigger a production rule themselves.
 
 When ``--pr-body-file`` is supplied, a release-plane change must also carry at
 least one frozen-RED record using the landing evidence fields in one Markdown
@@ -53,6 +53,9 @@ _DATA_ONLY = frozenset(
     }
 )
 
+# Interface texts, one file per language; InterfaceTextsTest checks every file there.
+_LANGUAGE_FILE = re.compile(r"src/usr/local/pkg/pfblockerng/i18n/[A-Za-z_]+\.json")
+
 _NEUTRAL_PREFIXES = (
     ".agents/",
     ".claude/",
@@ -68,7 +71,12 @@ def _is_docs(path: str) -> bool:
 
 def _is_neutral(path: str) -> bool:
     """True if ``path`` counts toward neither side of any pairing rule."""
-    return _is_docs(path) or path in _DATA_ONLY or path.startswith(_NEUTRAL_PREFIXES)
+    return (
+        _is_docs(path)
+        or path in _DATA_ONLY
+        or _LANGUAGE_FILE.fullmatch(path) is not None
+        or path.startswith(_NEUTRAL_PREFIXES)
+    )
 
 
 def _is_src(path: str) -> bool:

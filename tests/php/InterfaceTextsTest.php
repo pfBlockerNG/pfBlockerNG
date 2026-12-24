@@ -1,0 +1,252 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #2767 -- the texts of the interface in pkg/pfblockerng/i18n/<locale>.json: how a key becomes text, and that the files and the
+ * keys the code uses fit each other.
+ */
+#[CoversFunction('pfb_text')]
+#[CoversFunction('pfb_text_find')]
+#[CoversFunction('pfb_text_html')]
+final class InterfaceTextsTest extends TestCase
+{
+	private const SRC = __DIR__ . '/../../src';
+	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
+
+	private mixed $priorConfig;
+	private string $dir;
+
+	protected function setUp(): void
+	{
+		$this->priorConfig = $GLOBALS['config'] ?? NULL;
+		$GLOBALS['config'] = [];
+		$this->dir = sys_get_temp_dir() . '/pfb_texts_' . bin2hex(random_bytes(6)) . '/i18n';
+		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['config'] = $this->priorConfig;
+		rmdir_recursive(dirname($this->dir));
+	}
+
+	/** The language of the UI, then its base language, then English, then none. */
+	#[TestWith(['', ['One', 'Two', 'Three', NULL]])]
+	#[TestWith(['pt', ['Um', 'Dois', 'Three', NULL]])]
+	#[TestWith(['pt_BR', ['Uma', 'Dois', 'Three', NULL]])]
+	#[TestWith(['fr', ['One', 'Two', 'Three', NULL]])]
+	#[TestWith(['../outside', ['One', 'Two', 'Three', NULL]])]
+	public function testATextIsFoundInTheLanguageOfTheUi(string $language, array $texts): void
+	{
+		file_put_contents("{$this->dir}/en.json", '{"one": "One", "two": "Two", "three": "Three"}');
+		file_put_contents("{$this->dir}/pt.json", '{"one": "Um", "two": "Dois", "three": ""}');
+		file_put_contents("{$this->dir}/pt_BR.json", '{"one": "Uma"}');
+		file_put_contents(dirname($this->dir) . '/outside.json', '{"one": "Outside"}');
+		config_set_path('system/language', $language);
+		$this->assertSame($texts, array_map(fn(string $key): ?string => pfb_text_find($this->dir, $key), ['one', 'two', 'three', 'none']));
+	}
+
+	/** Both read the i18n/ beside their own file, so copies of them run beside the files of this test. */
+	public function testBothFunctionsFollowTheLanguageOfTheUi(): void
+	{
+		file_put_contents("{$this->dir}/en.json", '{"one": "**One** {value}"}');
+		file_put_contents("{$this->dir}/pt.json", '{"one": "**Um** {value}"}');
+		$code = "<?php\nnamespace InterfaceTextsCopy;\n";
+		foreach (['pfb_text_find', 'pfb_text_fill', 'pfb_text', 'pfb_text_html'] as $name) {
+			$function = new ReflectionFunction($name);
+			$code .= implode('', array_slice(file($function->getFileName()), $function->getStartLine() - 1, $function->getEndLine() - $function->getStartLine() + 1));
+		}
+		file_put_contents(dirname($this->dir) . '/copy.inc', $code);
+		require dirname($this->dir) . '/copy.inc';
+		foreach (['pt_BR' => 'Um', '' => 'One'] as $language => $text) {
+			config_set_path('system/language', $language);
+			$this->assertSame("**{$text}** 1", \InterfaceTextsCopy\pfb_text('one', ['value' => '1']));
+			$this->assertSame("<strong>{$text}</strong> 1", \InterfaceTextsCopy\pfb_text_html('one', ['value' => '1']));
+		}
+	}
+
+	public function testAFileIsReadOnce(): void
+	{
+		file_put_contents("{$this->dir}/en.json", '{"one": "One"}');
+		$this->assertSame('One', pfb_text_find($this->dir, 'one'));
+		file_put_contents("{$this->dir}/en.json", '{"one": "Changed"}');
+		$this->assertSame('One', pfb_text_find($this->dir, 'one'));
+	}
+
+	public function testAnUnreadableFileHoldsNoText(): void
+	{
+		file_put_contents("{$this->dir}/en.json", '{"one": ');
+		$this->assertNull(pfb_text_find($this->dir, 'one'));
+	}
+
+	/** A key without a text is shown itself, so these keys are the texts. */
+	public function testATextTakesItsValues(): void
+	{
+		$this->assertSame('ip.no_such_key', pfb_text('ip.no_such_key'));
+		$this->assertSame('From <1> to {max}: {min}', pfb_text('From {min} to {max}: {other}', ['min' => '<1>', 'max' => '{max}', 'other' => '{min}']));
+	}
+
+	public function testATextIsEscapedForHtmlAndItsEmphasisIsMarkup(): void
+	{
+		$this->assertSame('a &lt;b&gt; &amp; &quot;c&quot;', pfb_text_html('a <b> & "c"'));
+		$this->assertSame('<strong>One</strong> and <strong>two <code>&lt;x&gt;</code></strong>', pfb_text_html('**One** and **two `<x>`**'));
+		$this->assertSame('<code>&lt;i&gt; &quot;`**&quot;</code>', pfb_text_html('`{value}`', ['value' => '<i> "`**"']), 'a value is escaped and is no markup');
+		$this->assertSame('See <a href="/x">it</a>.', pfb_text_html('See {link}.', [], ['link' => '<a href="/x">it</a>']), 'the markup the page builds stays');
+	}
+
+	public function testEveryKeyInUseHasAnEnglishTextAndNoKeyIsUnused(): void
+	{
+		$used = array_unique(array_column(self::calls(), 'key'));
+		sort($used, SORT_STRING);
+		$this->assertSame($used, array_keys(self::english()));
+	}
+
+	public function testACallGivesEveryValueItsTextTakes(): void
+	{
+		$english = self::english();
+		foreach (self::calls() as $call) {
+			$this->assertSame([], array_diff(self::placeholders($english[$call['key']] ?? ''), $call['strings']), $call['key']);
+		}
+	}
+
+	public function testTheEnglishFileIsFlatAndSorted(): void
+	{
+		$english = self::english();
+		$sorted = $english;
+		ksort($sorted, SORT_STRING);
+		$this->assertSame(array_keys($sorted), array_keys($english));
+		foreach ($english as $key => $text) {
+			$this->assertMatchesRegularExpression('/^[a-z][a-z0-9_]*(?:\.[A-Za-z0-9_-]+)+$/D', $key);
+			$this->assertIsString($text, $key);
+			$this->assertNotSame('', trim($text), $key);
+		}
+	}
+
+	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void
+	{
+		$plain = array_column(array_filter(self::calls(), static fn(array $call): bool => $call['function'] === 'pfb_text'), 'key');
+		$files = glob(self::TEXTS . '/*.json') ?: [];
+		$this->assertNotSame([], $files);
+		foreach ($files as $file) {
+			$this->assertSame([], self::faults($file, self::english(), $plain), basename($file));
+		}
+	}
+
+	#[TestWith(['{"range": "Até {max}, de {min}: `<port>`"}', []])]
+	#[TestWith(['{"range": "De {min} (sim, {min}) a {max}"}', []])]
+	#[TestWith(['{"range": "De {min}"}', ['range: placeholders']])]
+	#[TestWith(['{"label": "Nome \\"label\\": x", "label" : "Nome"}', ['label: twice']])]
+	#[TestWith(['{"label": "Nome"}', ['pt-BR.json: a name that is never read'], 'pt-BR.json'])]
+	#[TestWith(['{"other": "Outro"}', ['other: unknown']])]
+	#[TestWith(['{"label": ["Nome"]}', ['label: no text']])]
+	#[TestWith(['{"help": "Um <b>nome</b>"}', ['help: HTML']])]
+	#[TestWith(['{"help": "Um nome<br />"}', ['help: HTML']])]
+	#[TestWith(['{"help": "L&#039;adresse"}', ['help: HTML']])]
+	#[TestWith(['{"help": "Um **nome"}', ['help: markup that does not end']])]
+	#[TestWith(['{"help": "Um `nome"}', ['help: markup that does not end']])]
+	#[TestWith(['{"label": "**Nome**"}', ['label: markup in plain text']])]
+	#[TestWith(['{"label": "`Nome`"}', ['label: markup in plain text']])]
+	public function testABadLanguageFileIsRefused(string $json, array $faults, string $name = 'pt.json'): void
+	{
+		file_put_contents("{$this->dir}/{$name}", $json);
+		$english = ['range' => 'From {min} to {max}: `<port>`', 'help' => 'A **name**', 'label' => 'Name'];
+		$this->assertSame($faults, self::faults("{$this->dir}/{$name}", $english, ['label']));
+	}
+
+	/**
+	 * What is wrong with the language file $file.
+	 *
+	 * @param list<string> $plain the keys that pfb_text() reads, which shows markup as it is
+	 * @return list<string>
+	 */
+	private static function faults(string $file, array $english, array $plain): array
+	{
+		$faults = [];
+		if (preg_match('/^[A-Za-z_]+\.json$/D', basename($file)) !== 1) {
+			$faults[] = basename($file) . ': a name that is never read';
+		}
+		// json_decode() keeps only the last of two equal keys
+		preg_match_all('/"((?:[^"\\\\]|\\\\.)*+)"(\s*:)?/', (string) file_get_contents($file), $strings, PREG_SET_ORDER);
+		$keys = array_column(array_filter($strings, static fn(array $string): bool => isset($string[2])), 1);
+		foreach (array_unique(array_diff_key($keys, array_unique($keys))) as $key) {
+			$faults[] = "{$key}: twice";
+		}
+		foreach (self::read($file) as $key => $text) {
+			if (!isset($english[$key])) {
+				$faults[] = "{$key}: unknown";
+				continue;
+			}
+			if (!is_string($text)) {
+				$faults[] = "{$key}: no text";
+				continue;
+			}
+			if (self::placeholders($text) !== self::placeholders($english[$key])) {
+				$faults[] = "{$key}: placeholders";
+			}
+			// `<port>` and the like are text, which the code escapes
+			if (preg_match('~</|/>|<(?:a|b|br|code|div|em|i|li|ol|p|small|span|strong|ul)\b|&(?:#\d+|[a-z]+);|[\r\n\t]~i', $text) === 1) {
+				$faults[] = "{$key}: HTML";
+			}
+			if (preg_match('/\*\*|`/', (string) preg_replace(['/`[^`]+`/', '/\*\*.+?\*\*/'], '', $text)) === 1) {
+				$faults[] = "{$key}: markup that does not end";
+			} elseif (in_array($key, $plain, TRUE) && preg_match('/\*\*|`/', $text) === 1) {
+				$faults[] = "{$key}: markup in plain text";
+			}
+		}
+		return $faults;
+	}
+
+	/** @return list<string> the names, each once */
+	private static function placeholders(string $text): array
+	{
+		preg_match_all('/\{(\w+)\}/', $text, $found);
+		$names = array_unique($found[1]);
+		sort($names);
+		return $names;
+	}
+
+	/** @return array<string, string> */
+	private static function read(string $file): array
+	{
+		return json_decode((string) file_get_contents($file), TRUE, 512, JSON_THROW_ON_ERROR);
+	}
+
+	/** @return array<string, string> */
+	private static function english(): array
+	{
+		return self::read(self::TEXTS . '/en.json');
+	}
+
+	/** @return list<array{function: string, key: string, strings: list<string>}> every call in src, with the string literals it holds */
+	private static function calls(): array
+	{
+		$calls = [];
+		foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(self::SRC, FilesystemIterator::SKIP_DOTS)) as $file) {
+			if (!in_array($file->getExtension(), ['php', 'inc'], TRUE) || !str_contains($code = (string) file_get_contents($file->getPathname()), 'pfb_text')) {
+				continue;
+			}
+			$tokens = array_values(array_filter(PhpToken::tokenize($code), static fn(PhpToken $token): bool => !$token->isIgnorable()));
+			foreach ($tokens as $i => $token) {
+				if (!$token->is(['pfb_text', 'pfb_text_html']) || $tokens[$i - 1]->is(T_FUNCTION)) {
+					continue;
+				}
+				self::assertTrue($tokens[$i + 2]->is(T_CONSTANT_ENCAPSED_STRING) && $tokens[$i + 3]->is([',', ')']),
+					"{$file->getFilename()}:{$token->line}: the key must be a string literal, so that this test sees it");
+				$strings = [];
+				for ($depth = 0, $j = $i + 1; $depth > 0 || $j === $i + 1; $j++) {
+					$depth += $tokens[$j]->is('(') ? 1 : ($tokens[$j]->is(')') ? -1 : 0);
+					if ($tokens[$j]->is(T_CONSTANT_ENCAPSED_STRING)) {
+						$strings[] = substr($tokens[$j]->text, 1, -1);
+					}
+				}
+				$calls[] = ['function' => $token->text, 'key' => $strings[0], 'strings' => $strings];
+			}
+		}
+		return $calls;
+	}
+}
