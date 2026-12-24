@@ -149,6 +149,7 @@ final class CategoryEditAutoSortTest extends TestCase
 			'both enabled'          => [[['dup', 'Enabled', 'first'], ['dup', 'Enabled', 'second']], ['first', 'second']],
 			'both disabled'         => [[['dup', 'Disabled', 'first'], ['dup', 'Disabled', 'second']], ['first', 'second']],
 			'a disabled copy first' => [[['dup', 'Disabled', 'copy'], ['dup', 'Enabled', 'used']], ['used', 'copy']],
+			'every state'           => [[['dup', 'Disabled', 'off'], ['dup', 'Hold', 'held'], ['dup', 'Flex', 'flex']], ['held', 'flex', 'off']],
 			'disabled, no header'   => [[['', 'Disabled', 'first'], ['Alpha', 'Enabled', 'used'], ['', 'Disabled', 'second']], ['used', 'first', 'second']],
 		];
 	}

@@ -593,9 +593,10 @@ if ($_POST && isset($_POST['save'])) {
 					$input_errors[] = "{$type} Source Definitions, Line {$line}: {$pfb_header_reserved}";
 				}
 
-				// issue #5823: a header names the feed's file, and Core runs only the first feed that has it
+				// issue #5823: a header names the feed's file, so Core runs one feed for each header
 				if (isset($pfb_headers_seen[$_POST["header-{$key_1}"]])) {
-					$input_errors[] = "{$type} Source Definitions, Line {$line}: Header field is already used by another feed of this group.";
+					$input_errors[] = "{$type} Source Definitions, Line {$line}: "
+								. "Header field [ " . htmlspecialchars($_POST["header-{$key_1}"]) . " ] is already used by another feed of this group.";
 				}
 				$pfb_headers_seen[$_POST["header-{$key_1}"]] = TRUE;
 			}
@@ -1167,7 +1168,6 @@ if (empty($rowdata[$rowid]['row'])) {
 // issue #1496: $input_errors is now unconditionally an array -- isset() would
 // always be TRUE and permanently disable the sort/rebuild below; empty()
 // preserves the original "no errors were recorded" semantics.
-// Sort row by Enabled/Disabled State settings, then by Header/Label field
 // issue #5823: keep every row, also those that share a header -- the save deletes a stored row that is not posted
 if (empty($input_errors) && (empty($rowdata[$rowid]['sort']) || $rowdata[$rowid]['sort'] == 'sort')) {
 	$final = $rowdata[$rowid]['row'];

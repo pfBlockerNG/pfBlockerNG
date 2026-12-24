@@ -436,7 +436,8 @@ def test_feeds_that_share_a_header_are_all_shown_and_saved_only_with_their_own(
         assert [form.get(f"url-{i}") for i in range(2)] == urls, "a stored feed is not shown"
 
         shown = {k: v for k, v in form.items() if k[-2:] in ("-0", "-1") and isinstance(v, str)}
-        _post_form(webui, _dnsbl_payload(rowid, "smokedup", **shown), expect_rejection="already used by another feed")
+        refused = _dnsbl_payload(rowid, "smokedup", **(shown | {"url-1": f"{urls[1]}/new"}))
+        _post_form(webui, refused, expect_rejection="[ SmokeDup ] is already used by another feed")
         assert stored("url") == urls, "a refused save changed config"
 
         _post_form(webui, _dnsbl_payload(rowid, "smokedup", **(shown | {"header-1": "SmokeDupC"})))
