@@ -2358,7 +2358,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   only a walk of every feed of that snapshot builds all a pending change added. A Reload (`force` `parse`) of scope `both` hands none
   while a change waits and an enabled group has a Domain/AS list (issue #5831): it does not resolve the list, and Core has no record
   of the names the list was last resolved from, so the change may be that list's. A `retry`, `scheduled` or one-scope
-  `manual` Update hands none, and the apply of an Update that hands none for these reasons settles nothing and moves no HA apply record; the change stays pending for the
+  `manual` Update hands none, and the apply of an Update that hands none for these reasons settles nothing while its marker is pending and moves no HA apply record; the change stays pending for the
   `apply` Update it asks for (issue #4621). The apply replaces a pending-changes marker that holds no valid token with a
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was

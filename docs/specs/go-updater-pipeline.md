@@ -227,7 +227,8 @@ Before, it left the Custom Lists as an earlier Update had built them (`go/pfb_co
 hold. With `force` `parse` it takes a typed Custom List from the settings, not from the stored text. It does not resolve a Domain/AS list
 again, and nothing records which names the stored answer came from: while a change waits and an enabled group has such a list, it
 hands no token, and the `apply` Update the change asks for builds and settles it. With `force` `download` or `both` it also runs a feed
-of a group updated `Never` that has no list or no saved download, as an `apply` Update does. A feed whose source changed still waits
+of a group updated `Never` that has no list or no saved download, and reports one it
+cannot run, which an `apply` Update leaves out. A feed whose source changed still waits
 for its next check. An Update of one scope settles nothing and works as before (`go/pfb_core/update/worklist/worklist.go` `pass` and `walk`,
 `go/pfb_core/update/stages.go` `changeDetection`).*
 

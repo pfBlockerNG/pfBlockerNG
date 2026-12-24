@@ -514,11 +514,12 @@ func (u *updater) changeDetection() error {
 		}
 		return nil
 	}
+	waiting := PendingApply(u.stateDir, u.settings)
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: PendingApply(u.stateDir, u.settings),
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: waiting,
 		// work held back for the apply (issue #5486) makes a quiet scheduled Update inside the window build, as an owed apply does
 		ApplyOwed: u.state.ApplyOwed || u.state.ApplyHeld && u.inWindow,
 		SkipFeed:  num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
@@ -530,7 +531,7 @@ func (u *updater) changeDetection() error {
 	u.plan = plan
 	// A Reload resolves nothing, and no record says which names a Domain/AS list was last resolved from: a change that waits may
 	// be that list's, so it is left to the apply Update it asks for (issue #5831).
-	if u.req.Force == "parse" && PendingApply(u.stateDir, u.settings) &&
+	if u.req.Force == "parse" && waiting &&
 		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {
 		u.token, u.fileToken = nil, ""
 	}
