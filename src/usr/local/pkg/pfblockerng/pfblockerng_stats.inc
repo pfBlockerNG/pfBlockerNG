@@ -357,11 +357,9 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								$filter_value = "^{$tld}$|\\.{$tld}$";
 							}
 							elseif ($stat_type == 'ipsrcport' || $stat_type == 'ipdstport' ||
-								$stat_type == 'replyorec' || $stat_type == 'replyrec') {
-								$filter_value = '^' . pfb_stats_filter_literal($data, $stat_type) . '$';
-							}
-							elseif ($stat_type == 'replyttl') {
-								// issue #5801: a row counts one exact TTL, however many digits it has.
+								$stat_type == 'replyorec' || $stat_type == 'replyrec' ||
+								$stat_type == 'replyttl') {
+								// issue #5801: a TTL row counts one exact TTL, however many digits it has.
 								$filter_value = '^' . pfb_stats_filter_literal($data, $stat_type) . '$';
 							}
 							elseif ($stat_type == 'ipasn') {
