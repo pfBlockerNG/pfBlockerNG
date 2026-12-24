@@ -876,13 +876,19 @@ if (isset($_POST) && !empty($_POST)) {
 	// Add Domain to DNSBL Customlist
 	elseif (isset($_POST['dnsbl_add']) && !empty($_POST['dnsbl_add'])) {
 
+		// $alert_view is this page's view (the switch above). Only one of those goes back on the redirect.
+		$return_page = 'alert';
+		if (in_array($alert_view, array('dnsbl_stat', 'dnsbl_reply_stat', 'ip_block_stat', 'ip_permit_stat', 'ip_match_stat', 'reply', 'unified', 'alert'), TRUE)) {
+			$return_page = $alert_view;
+		}
+
 		$domain	= pfb_filter($_POST['domain'], PFB_FILTER_DOMAIN, 'alerts dnsbl_add');
 		$list	= pfb_filter($_POST['dnsbl_customlist'], PFB_FILTER_WORD, 'alerts dnsbl_add');
 
 		// If Domain or customlist field is empty, exit.
 		if (empty($domain) || empty($list)) {
 			$savemsg = gettext('Cannot Add domain to DNSBL Group customlist - Domain name or customlist value missing');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg) . "&view={$return_page}");
 			exit;
 		}
 		// A report row spells the name as it was queried; the keys of the stored lists are lower case.
@@ -890,7 +896,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		if (pfb_alerts_user_config_readonly()) {
 			$savemsg = pfb_alerts_config_readonly_msg("domain [ {$domain} ]");
-			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg) . "&view={$return_page}");
 			exit;
 		}
 		// issue #5519: the first entry must not give the group a Custom List whose name a source has as its Header.
@@ -899,7 +905,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$clists['dnsbl'][$list]['base64_idx']);
 			if (!empty($pair_errors)) {
 				$savemsg = gettext("Domain [ {$domain} ] was not added to the DNSBL Group [ {$list} ] Custom List: ") . $pair_errors[0];
-				header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
+				header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg) . "&view={$return_page}");
 				exit;
 			}
 		}
@@ -975,11 +981,6 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 		else {
 			$savemsg = gettext("Domain [ {$domain} ] already exists in DNSBL Group [ $list ] customlist");
-		}
-
-		$return_page = pfb_filter($_POST['alert_view'], PFB_FILTER_HTML, 'alerts dnsbl_add');
-		if (!in_array($return_page, array('', 'dnsbl_stat', 'dnsbl_reply_stat', 'ip_block_stat', 'ip_permit_stat', 'ip_match_stat', 'reply', 'unified', 'alert'))) {
-			$return_page = 'alert';
 		}
 
 		// Unbound's data changes only once config.xml holds the change.
