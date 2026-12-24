@@ -13993,6 +13993,7 @@ function pfb_ip_recompute_write_snapshot(string $src, string $header, string $sn
 // deny-file removal ('remove x x x' call sites) and feed the next recompute
 // pass phantom content.
 function pfb_ip_recompute_forget_header(string $header, string $snapdir, string $origdir): void {
+	unlink_if_exists("{$snapdir}/{$header}.typed");
 	unlink_if_exists(pfb_ip_recompute_snapshot_path($snapdir, $header));
 	unlink_if_exists("{$origdir}/{$header}.aggcount");
 	unlink_if_exists("{$snapdir}/{$header}.rec");

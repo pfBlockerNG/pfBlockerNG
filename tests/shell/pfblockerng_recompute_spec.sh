@@ -1419,11 +1419,11 @@ Describe 'pfb_recompute() continent/Uber alias exclusion from reputation (issue 
 End
 
 Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or dMAX collapses their /24'
-	# Suppression carves feed lists, never a group's typed Custom List (the update names the
-	# Custom Lists' deny files in ${pfbcustomlists}; the examples of a resolved one are last).
-	# A collapsed /24 must therefore land in a feed list, and the Custom List keeps its
-	# own rows: folded into a feed's /24 they would be carved away, and a /24 left in
-	# the Custom List would never be carved.
+	# Suppression never takes what is typed into a group's Custom List out of that list (the update
+	# names the Custom Lists' deny files in ${pfbcustomlists}; the examples of a resolved one are last).
+	# So the Custom List keeps its own rows: folded into a feed's /24, a suppressed one would be
+	# carved away with the rest. The /24 goes to a feed list; one left in a typed Custom List is
+	# carved too, except for what is typed there (issue #5746).
 	# shellcheck disable=SC2034  # consumed by the sourced pfb_recompute()
 	setup() {
 		work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/reccustom.XXXXXX")"
@@ -2165,5 +2165,31 @@ Describe 'pfb_recompute_finish() skips identical member swap (issue #3158)'
 		The contents of file "${pfbdeny}Keep_v4.txt" should equal "$(printf '192.0.2.2/31\n9.9.9.9')"
 		The path "${pfbdeny}Keep_v4.txt.new" should not be exist
 		The path "${pfbdeny}Keep_v4.txt.rec" should not be exist
+	End
+
+	# What Suppression left of a typed Custom List does not stand for the recompute's result: Suppression makes it anew
+	# from that result (issue #5746). Its placeholder does, while the result is empty.
+	Describe 'the file of a Custom List with a matching stamp'
+		Parameters
+			'typed'    'Keep_v4'          '192.0.2.0/25'        '192.0.2.0/24' '192.0.2.0/24'
+			'typed'    'Keep_v4'          '240.0.0.0'           ''             '240.0.0.0'
+			'typed'    'Keep_v4'          '240.0.0.0'           '192.0.2.0/24' '192.0.2.0/24'
+			'typed'    'Keep_v4'          '240.0.0.0 192.0.2.7' ''             ''
+			'resolved' 'Keep_v4 resolved' '192.0.2.0/25'        '192.0.2.0/24' '192.0.2.0/25'
+		End
+
+		It "of a $1 list that holds '$3', with the result '$4', ends as '$5'"
+			ip_placeholder='240.0.0.0'
+			pfbcustomlists="${work}/custom.lists"; printf '%s\n' "$2" > "$pfbcustomlists"
+			printf '%s\n' "$3" | tr ' ' '\n' > "${pfbdeny}Keep_v4.txt"
+			if [ -n "$4" ]; then printf '%s\n' "$4"; fi > "${pfbdeny}Keep_v4.txt.new"
+			printf '192.0.2.1\n' > "${pfbsnap}Keep_v4.snap"
+			pfb_recompute_stamp < "${pfbdeny}Keep_v4.txt.new" > "${pfbsnap}Keep_v4.rec"
+
+			When call silently pfb_recompute_finish
+			The status should be success
+			The contents of file "${pfbdeny}Keep_v4.txt" should equal "$5"
+			The path "${pfbdeny}Keep_v4.txt.new" should not be exist
+		End
 	End
 End

@@ -1,9 +1,9 @@
 #shellcheck shell=sh
 # reputation_pmax() (the pMAX pass run after dMAX when both are on) collapses a /24
 # over the limit into the first deny file, in name order, that holds it. Suppression
-# carves feed lists, never a group's typed Custom List (the update names the Custom Lists' deny
+# never takes what is typed into a group's Custom List out of that list (the update names the Custom Lists' deny
 # files in ${pfbcustomlists}; the examples of a resolved one are last), so the /24 must go to a feed list and the Custom List
-# keeps its own rows. A /24 held only by Custom Lists collapses as before. Addresses
+# keeps its own rows: folded into the feed's /24, a suppressed one would be carved away with the rest. A /24 held only by Custom Lists collapses as before. Addresses
 # are RFC 5737 documentation ranges.
 
 Describe 'reputation_pmax() keeps Custom List rows in their own list'

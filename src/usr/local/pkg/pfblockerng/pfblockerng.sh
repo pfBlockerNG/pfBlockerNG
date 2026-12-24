@@ -157,7 +157,7 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	mastercat=/var/db/pfblockerng/mastercat
 	# The Deny Custom Lists, one name per line, "<name> resolved" for one with Enable Domain/AS (written
 	# by each update). pMAX/dMAX give a /24 to a feed, else to a resolved list, else to a typed one, and
-	# the rows of the later kinds stay in their list: Suppression carves every list but a typed one.
+	# the rows of the later kinds stay in their list: Suppression never takes a typed row out of a typed one.
 	# De-Duplication never drops a row of a list named here.
 	pfbcustomlists=/var/db/pfblockerng/pfb_recompute_custom.lists
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
@@ -486,6 +486,12 @@ emptyfiles() {
 }
 
 
+# True when $1 holds the placeholder emptyfiles() writes, and nothing else.
+pfb_holds_placeholder() { # $1 file
+	printf '%s\n' "${ip_placeholder}" | cmp -s - "$1"
+}
+
+
 # Function to remove lists from masterfiles and delete associated files.
 remove() {
 	echo; echo
@@ -589,7 +595,17 @@ EOF
 # remainder, so a suppressed host is carved out of ANY containing entry (not
 # just the exact /24 the old grep -F explode required) -- with no per-hole
 # dedup bookkeeping, since iprange subtracts every hole in one pass.
+# $1 'typed': a typed Custom List. Its rows (${pfbsnap}<alias>.typed) stay in it whole, so only the rest of a
+# /24 made of them is suppressed (issue #5746), and a suppressed one that went into another list's /24 comes back.
 suppress() {
+	suppresstyped=''
+	if [ "${1:-}" = 'typed' ]; then
+		suppresstyped="${pfbsnap}${alias}.typed"
+		# A list an earlier version parsed has no .typed yet: its snapshot stands in, though a /24 of Max or
+		# process255() in it then counts as typed. An empty .typed is a list whose rows were resolved, not typed.
+		[ -e "${suppresstyped}" ] || suppresstyped="${pfbsnap}${alias}.snap"
+		[ -e "${suppresstyped}" ] || return 0
+	fi
 	if [ ! -x "${pathaggregate}" ]; then
 		log="Application [ iprange ] Not found. Cannot proceed."
 		echo "${log}" | tee -a "${errorlog}"
@@ -612,7 +628,7 @@ suppress() {
 			if [ -n "${alias}" ]; then
 				countg="$(grep -c ^ "${pfbfolder}${alias}.txt")"
 
-				# Strict-shape pre-filter on BOTH inputs before either reaches iprange
+				# Strict-shape pre-filter on EVERY input before it reaches iprange
 				# (ADR-53 §1.2): a malformed token is NOT rejected by iprange -- it is
 				# silently treated as a HOSTNAME and DNS-resolved (rc=0, no opt-out
 				# flag), so anything not a bare IPv4 host or IPv4 CIDR must never
@@ -646,6 +662,8 @@ EOF
 				# to a stricter dotted-quad pattern, the function itself is lax.
 				grep -E '^[0-9.]+(/[0-9]+)?$' "${pfbfolder}${alias}.txt" > "${dedupfile}"
 				countd="$(grep -c ^ "${dedupfile}")"
+				# The placeholder of an empty list is not a row beside the typed addresses it gets back.
+				if [ -n "${suppresstyped}" ] && pfb_holds_placeholder "${dedupfile}"; then true > "${dedupfile}"; fi
 				if [ "${countd}" -lt "${countg}" ]; then
 					log=" Suppression ${alias}: dropped $((countg - countd)) malformed member-file line(s) before iprange"
 					echo "${log}" | tee -a "${errorlog}"
@@ -661,6 +679,18 @@ EOF
 				# intact and log, mirroring the #713 fail-safe pattern.
 				"${pathaggregate}" "${dedupfile}" --except "${dupfile}" > "${tempfile2}"
 				irc=$?
+				if [ "${irc}" -eq 0 ] && [ -n "${suppresstyped}" ]; then
+					# The same filter for the typed rows. grep ends with 1 when it finds none, with 2 when it fails.
+					true > "${tempfile}" &&
+						{ grep -E '^[0-9.]+(/[0-9]+)?$' "${suppresstyped}" >> "${tempfile}" || [ "$?" -eq 1 ]; } &&
+						"${pathaggregate}" "${tempfile}" --common "${dupfile}" >> "${tempfile2}" &&
+						"${pathaggregate}" "${tempfile2}" > "${tempfile}" && mv -f "${tempfile}" "${tempfile2}"
+					irc=$?
+					# Nothing to take out or give back: the list keeps its file as it is, not regrouped.
+					if [ "${irc}" -eq 0 ] && "${pathaggregate}" "${dedupfile}" | cmp -s - "${tempfile2}"; then
+						cp -f "${pfbfolder}${alias}.txt" "${tempfile2}" || irc=1
+					fi
+				fi
 				if [ "${irc}" -eq 0 ]; then
 					# issue #3158: identical remainder must not move mtime.
 					if cmp -s "${tempfile2}" "${pfbfolder}${alias}.txt"; then
@@ -676,18 +706,17 @@ EOF
 
 				# Update masterfiles. Don't execute if duplication process is disabled
 				if [ "${dedup}" = 'on' ]; then
-					# Don't execute if alias doesn't exist in masterfile
+					# Don't execute if alias doesn't exist in masterfile (a typed Custom List may get its first row here)
 					lcheck="$(grep -m1 "${alias}" "${masterfile}")"
 
-					if [ -n "${lcheck}" ]; then
-						# Replace masterfile with changes to list. Anchored (^) --
+					if [ -n "${lcheck}" ] || [ -n "${suppresstyped}" ]; then
+						# Replace masterfile with changes to list. The whole name is compared:
 						# see remove()'s sibling grep for the suffix-over-match
 						# rationale (issue #714).
-						grep "^${alias}[[:space:]]" "${masterfile}" > "${tempfile}"
 						# #713: gate the publish on awk's own exit status (awk has no "empty
 						# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
 						# can't truncate masterfile via an unconditional mv.
-						awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile}" "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
+						awk -v a="${alias}" '$1 "" != a ""' "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
 						sed -e 's/^/'"$alias"' /' "${pfbfolder}${alias}.txt" >> "${masterfile}"
 						cut -d ' ' -f2 "${masterfile}" > "${mastercat}"
 					fi
@@ -1274,6 +1303,12 @@ pfb_recompute_is_custom() { # $1 alias
 	[ -f "${pfbcustomlists:-}" ] && LC_ALL=C awk -v a="$1" '$1 == a { f = 1; exit } END { exit !f }' "${pfbcustomlists}"
 }
 
+# True when $1 is a typed Deny Custom List of IPv4, the kind `suppress typed` handles.
+pfb_recompute_is_typed() { # $1 alias
+	[ "${rec_family}" = 'v4' ] && [ -f "${pfbcustomlists:-}" ] &&
+		LC_ALL=C awk -v a="$1" '$1 "" == a "" { f = ($2 != "resolved"); exit } END { exit !f }' "${pfbcustomlists}"
+}
+
 # One alias's final emit: per-alias sort into the .txt.new sibling, masterfile
 # row append (dedup=on), and the counts line. grep -c ^ counts an unterminated
 # final line (wc -l undercounts; grepcidr/cp both preserve one).
@@ -1656,6 +1691,9 @@ pfb_recompute_finish() {
 	# A stamp may preserve suppressed output, but not raw parse output (#3221).
 	# Snapshots are copies of that raw live file; a missing/unreadable snapshot
 	# cannot authorize a stamp-only skip. Stamps stay outside filterlog's denydir.
+	# Nor may a stamp preserve what Suppression left of a typed Custom List (issue #5746): the pMAX pass would count
+	# its remainder as rows, and an address typed in another list, whose Suppression entry is gone, would stay out of the
+	# /24. Suppression runs after every recompute. Only the placeholder of a list whose result is still empty is kept.
 	while IFS=' ' read -r rec_alias _; do
 		rec_new="${pfbdeny}${rec_alias}.txt.new"
 		rec_live="${pfbdeny}${rec_alias}.txt"
@@ -1664,7 +1702,9 @@ pfb_recompute_finish() {
 		if [ -f "${rec_live}" ] && {
 			cmp -s "${rec_new}" "${rec_live}" ||
 				{ [ -n "${rec_sum}" ] && [ -f "${rec_stamp}" ] && [ "$(cat "${rec_stamp}")" = "${rec_sum}" ] &&
-					{ cmp -s "${rec_live}" "${pfbsnap}${rec_alias}.snap"; [ "$?" -eq 1 ]; }; }
+					{ cmp -s "${rec_live}" "${pfbsnap}${rec_alias}.snap"; [ "$?" -eq 1 ]; } &&
+					{ ! pfb_recompute_is_typed "${rec_alias}" ||
+						{ [ ! -s "${rec_new}" ] && pfb_holds_placeholder "${rec_live}"; }; }; }
 		}; then
 			printf '%s\n' "${rec_sum}" > "${rec_stamp}"
 			rm -f "${rec_new}"
@@ -2956,8 +2996,9 @@ case "${1}" in
 		asn_table
 		;;
 	suppress)
+		# pfblockerng.sh suppress <header> <folder> <on|off> [typed]
 		pfb_ensure_tmpdir
-		suppress
+		suppress "${5:-}"
 		;;
 	pmax)
 		pfb_ensure_tmpdir
