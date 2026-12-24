@@ -68,6 +68,7 @@ reason).
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Iterator
 
 import pytest
@@ -684,3 +685,86 @@ def test_abp_no_regression_plain_feed(deployed_vm: SmokeVM, client_vm: SmokeVM, 
         assert h.is_vip(ans), f"plain feed {domain} expected VIP block (no regression), got {ans}"
         count = h.py_loaded_count(deployed_vm)
         assert count is not None and count >= 1, f"pfb_py_count must render >=1, got {count!r}"
+
+
+def _write_tld_blacklist(vm: SmokeVM, tld: str) -> None:
+    """Store one TLD Blacklist row with Wildcard Blocking on, and leave the rest of the case."""
+    snippet = (
+        f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
+        "$s['tld_wildcard'] = 'on';\n"
+        f"$s['tld_wildcard_blacklist'] = {h._php_str(h._b64_textarea([tld]))};\n"
+        f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
+        "write_config('pfBlockerNG smoke: issue #5895 TLD Blacklist');\n"
+        "echo 'OK';"
+    )
+    result = h.php_eval(vm, snippet, timeout=90)
+    if result.returncode != 0 or "OK" not in result.stdout:
+        raise RuntimeError(f"_write_tld_blacklist failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
+
+
+def test_user_blocks_stay_closed_when_a_feed_exempts_the_name(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """Issue #5895: a feed exception leaves the TLD Blacklist and a Custom List closed.
+
+    A whitelisted name stays open. A feed exception still opens one feed block,
+    and a second name of that block stays closed.
+    """
+    # Synthetic TLD, same shape as _tld_label() in test_smoke_dnsbl_builtin_mechanism.py.
+    tld = f"pfb5895{uuid.uuid4().hex}"
+    shop = f"shop.{tld}"
+    listed = f"listed.{tld}"
+    listed_www = f"www.{listed}"
+    whitelisted = f"open.{tld}"
+    base = h.unique_domain("pfb5895com")
+    exempted = f"good.{base}"
+    still_blocked = f"bad.{base}"
+    block_url = h.write_local_feed(deployed_vm, "smoke_5895_block.txt", h.abp_feed(f"||{base}^"))
+    exempt_url = h.write_local_feed(
+        deployed_vm,
+        "smoke_5895_exc.txt",
+        h.abp_feed(f"@@||{shop}^", f"@@||{listed_www}^", f"@@||{whitelisted}^", f"@@||{exempted}^"),
+    )
+    spec = h.DnsblCase(
+        aliasname="smoke5895",
+        feed_url=block_url,
+        header="smoke5895blk",
+        mode=h.DnsblMode.VIP,
+        extra_rows=[("smoke5895exc", exempt_url)],
+        whitelist=[whitelisted],
+        custom_domains=[listed],
+        tld_enabled=True,
+    )
+    h.unblock_egress()
+    try:
+        h.inject(deployed_vm, spec)
+        _write_tld_blacklist(deployed_vm, tld)
+        wildcard = h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard")
+        assert wildcard == "on", f"Wildcard Blocking: expected 'on', got {wildcard!r}"
+        stored = h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard_blacklist")
+        expect_stored = h._b64_textarea([tld])
+        assert stored == expect_stored, f"TLD Blacklist: expected {expect_stored!r}, got {stored!r}"
+        h.reload(deployed_vm, "updatednsbl")
+        h.unblock_egress()
+        probes = (
+            (shop, "blocked"),
+            (listed_www, "blocked"),
+            (whitelisted, "opened"),
+            (exempted, "opened"),
+            (still_blocked, "blocked"),
+        )
+        mismatches: list[str] = []
+        for name, want in probes:
+            answer = h.dns_probe_client(client_vm, name, "A")
+            if want == "blocked":
+                ok = h.is_vip(answer)
+                expect = "blocked (VIP)"
+            else:
+                ok = h.resolves_to(answer, STUB_DNS_A) and not h.is_vip(answer)
+                expect = f"open ({STUB_DNS_A})"
+            if not ok:
+                mismatches.append(f"{name}: expected {expect}, got {answer}")
+        assert not mismatches, "expected vs actual:\n" + "\n".join(mismatches)
+    finally:
+        h.unblock_egress()
+        h.reset(deployed_vm)

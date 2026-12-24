@@ -106,12 +106,35 @@ def test_a_losing_regex_row_keeps_its_mark_on_the_winning_exact_entry() -> None:
         assert result.data_db[HOST]["regex"] is True, order
 
 
-def test_a_feed_row_replaces_a_whole_tld_block() -> None:
-    # The TLD Blacklist entry belongs to no row, so a listed group still names the block and picks the reply.
-    config: dict[str, Any] = {"psl_rules": PSL_RULES, "tld_wildcard_blacklist": ["co.uk"]}
-    feeds = [{"feed": "F", "group": "G", "log_flag": "3", "raw": "r"}]
-    result = P.build({"feeds": feeds}, config, line_reader=lambda _: ["||co.uk^"])
-    assert (_group(result, result.zone_db["co.uk"]), result.zone_db["co.uk"]["log"]) == ("G", "3")
+def test_the_tld_blacklist_beats_a_feed_and_a_custom_list_keeps_the_name() -> None:
+    # The TLD Blacklist keeps co.uk against a feed's ||co.uk^, plain and with $important.
+    # A Custom List entry is the same level, so the row listed first keeps the name.
+    config: dict[str, Any] = {
+        "psl_rules": PSL_RULES,
+        "tld_wildcard_blacklist": ["co.uk"],
+        "builtin_log_flag": "0",
+    }
+    mismatches: list[str] = []
+    for line in ("||co.uk^", "||co.uk^$important"):
+        result = P.build(
+            {"feeds": [{"feed": "F", "group": "G", "log_flag": "3", "raw": "r"}]},
+            config,
+            line_reader=lambda _raw, line=line: [line],
+        )
+        entry = result.zone_db.get("co.uk")
+        got = (_group(result, entry), None if entry is None else entry["log"])
+        if got != ("DNSBL_TLD", "0"):
+            mismatches.append(f"{line}: expected ('DNSBL_TLD', '0'), got {got}")
+    result = P.build(
+        {"feeds": [{"feed": "C", "group": "Custom", "log_flag": "1", "provenance": "user", "raw": "r"}]},
+        config,
+        line_reader=lambda _raw: ["||co.uk^"],
+    )
+    entry = result.zone_db.get("co.uk")
+    got = (_group(result, entry), None if entry is None else entry["log"])
+    if got != ("Custom", "1"):
+        mismatches.append(f"custom list: expected ('Custom', '1'), got {got}")
+    assert not mismatches, "expected vs actual:\n" + "\n".join(mismatches)
 
 
 def _answer(
