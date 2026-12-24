@@ -15,7 +15,8 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
-// A pinholes request does not wait for a tables request, and one that nft fails is an error with nft's own words.
+// A pinholes request does not wait for a tables request, and one that nft fails is an error with nft's own words, without the
+// addresses of the script's line, which nft repeats: they would be in Core's log.
 func TestAPinholesRequestHasAQueueOfItsOwn(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := newTestServer(t, dir)
@@ -30,7 +31,7 @@ func TestAPinholesRequestHasAQueueOfItsOwn(t *testing.T) {
 		}
 		b, err := os.ReadFile(args[len(args)-1])
 		if script = string(b); fail || err != nil {
-			return []byte("Error: Could not process rule: No such file or directory\n"), errors.New("exit status 1")
+			return []byte("/x/.pinholes-1.nft:2:1-9: Error: Could not process rule: No such file or directory\n" + script + "\n^^^^\n"), errors.New("exit status 1")
 		}
 		return nil, nil
 	}
@@ -49,8 +50,8 @@ func TestAPinholesRequestHasAQueueOfItsOwn(t *testing.T) {
 		t.Errorf("a patch beside a tables request that runs = %v, script %q; want it carried out", err, script)
 	}
 	fail = true
-	if _, err := link.AskPinholes(ctx, dial(), link.PinholesPatch, change); err == nil || !strings.Contains(err.Error(), "No such file or directory") {
-		t.Errorf("a patch that nft fails = %v; want nft's reason", err)
+	if _, err := link.AskPinholes(ctx, dial(), link.PinholesPatch, change); err == nil || !strings.Contains(err.Error(), "No such file or directory") || strings.Contains(err.Error(), "10.0.0.1") {
+		t.Errorf("a patch that nft fails = %v; want nft's reason, without an address", err)
 	}
 	close(release)
 	<-counted

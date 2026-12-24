@@ -127,8 +127,8 @@ func (s *server) runScript(ctx context.Context, script string) error {
 	}
 	out, err := s.runNft(ctx, "-f", f.Name())
 	if err != nil {
-		out = bytes.TrimSpace(out)
-		return fmt.Errorf("nft: %v: %s", err, out[:min(len(out), 1000)]) // nft repeats the script's line in its error
+		reason, _, _ := bytes.Cut(bytes.TrimSpace(out), []byte("\n")) // then the script's lines, with the clients' addresses
+		return fmt.Errorf("nft: %v: %s", err, reason)
 	}
 	return nil
 }
