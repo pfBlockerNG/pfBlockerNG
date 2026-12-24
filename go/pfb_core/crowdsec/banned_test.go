@@ -44,3 +44,21 @@ func TestTheBouncerSaysWhichBanHoldsAnAddress(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#4300): Core asks about a ban while the bouncer takes a pull's decisions.
+func TestABanIsAskedAboutDuringAPull(t *testing.T) {
+	h := newHarness(t, ok(startupBody), ok(emptyDelta), ok(startupBody), ok(emptyDelta))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 1000 {
+			(&Bouncer{d: h.d}).Banned(netip.MustParseAddr("203.0.113.9"))
+		}
+	}()
+	for range 4 {
+		if err := h.d.pull(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}
+	<-done
+}

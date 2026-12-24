@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io/fs"
 	"net/netip"
 	"path/filepath"
 	"strconv"
@@ -35,6 +36,7 @@ const reasonNotLoaded = "not_loaded"
 type lister struct {
 	store    *resources.Store // nil without --resource-dir
 	settings *settings.Store
+	stateDir string
 	dbDir    string        // "" without --db-dir
 	geoipDir string        // "" without --geoip-dir
 	events   *eventlog.Log // nil without --firewall-events: no feed is known
@@ -70,15 +72,15 @@ type listedFeed struct {
 
 // listedDomain is what LookupListed says of a domain: the trace's step that decides it before anything is resolved (docs/misc/dns-trace.md).
 type listedDomain struct {
-	Domain string      `json:"domain"`
-	Result dns.Segment `json:"result"`
+	Domain     string      `json:"domain"`
+	Result     dns.Segment `json:"result"`
+	Generation string      `json:"generation,omitempty"` // of the DNSBL snapshot that it was looked up in
 }
 
 type listedAnswer struct {
-	Addresses  []listedAddress `json:"addresses"`
-	Domains    []listedDomain  `json:"domains"`
-	Client     *dns.Segment    `json:"client,omitempty"`     // who the domains were looked up for: the trace's step
-	Generation string          `json:"generation,omitempty"` // of the DNSBL snapshot that the domains were looked up in
+	Addresses []listedAddress `json:"addresses"`
+	Domains   []listedDomain  `json:"domains"`
+	Client    *dns.Segment    `json:"client,omitempty"` // who the domains were looked up for: the trace's step
 }
 
 func (l *lister) wrap(methods map[string]method) {
@@ -129,16 +131,13 @@ func (l *lister) wrap(methods map[string]method) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		answer := listedAnswer{Domains: make([]listedDomain, len(p.Domains))}
+		answer := listedAnswer{}
 		var err error
 		if answer.Addresses, err = l.addresses(ctx, addrs); err != nil {
 			return nil, err
 		}
-		for i, name := range p.Domains {
-			answer.Domains[i].Domain = name
-			if err := l.domain(ctx, &answer, i, client, at); err != nil {
-				return nil, err
-			}
+		if answer.Domains, answer.Client, err = l.domains(ctx, p.Domains, client, at); err != nil {
+			return nil, err
 		}
 		return answer, nil
 	}}
@@ -152,13 +151,22 @@ func plainAddress(field, s string) (netip.Addr, error) {
 	return a.Unmap(), nil
 }
 
-// plainDomain is s as DNS writes it, in lower case and without the trailing dot.
+// plainDomain is s as DNS writes it, in lower case and without the trailing dot. A name of ASCII alone stays as it is: clients also ask names
+// that no registry has, and the logs that a page shows have them.
 func plainDomain(field, s string) (string, error) {
-	name, ok := feedparse.IDNToASCII(s)
-	if name = strings.ToLower(strings.TrimSuffix(name, ".")); ok && name != "" && !strings.ContainsFunc(name, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return name, nil
+	name, ok := s, true
+	if strings.ContainsFunc(s, func(r rune) bool { return r > '~' }) {
+		name, ok = feedparse.IDNToASCII(s)
 	}
-	return "", newError(codeInvalidArgument, "not a domain", fieldError{Field: field, Message: "must be a domain name"})
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	ok = ok && len(name) <= 253 && !strings.ContainsFunc(name, func(r rune) bool { return r <= ' ' || r > '~' })
+	for label := range strings.SplitSeq(name, ".") {
+		ok = ok && label != "" && len(label) <= 63
+	}
+	if !ok {
+		return "", newError(codeInvalidArgument, "not a domain", fieldError{Field: field, Message: "must be a domain name"})
+	}
+	return name, nil
 }
 
 // addresses is what the sets, the feeds and the GeoIP databases say of each of addrs.
@@ -175,10 +183,12 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 	var sets map[netip.Addr][]update.SetEntry
 	var suppressed map[netip.Addr][]update.SuppressedList
 	setsUnknown := l.store == nil
-	if !setsUnknown {
+	off, _ := conf["ingest"]["packageDisabled"].(bool) // the firewall then has no set of an Update, though the store keeps them
+	if !setsUnknown && !off {
+		var tables map[string]bool
 		var err error
-		if sets, err = update.SetsHolding(ctx, l.store, addrs, l.now()); err == nil && l.dbDir != "" {
-			suppressed, err = update.SuppressedLists(ctx, conf, filepath.Join(l.dbDir, "original"), addrs)
+		if sets, tables, err = update.SetsHolding(ctx, l.store, l.stateDir, addrs, l.now()); err == nil && l.dbDir != "" {
+			suppressed, err = update.SuppressedLists(ctx, conf, filepath.Join(l.dbDir, "original"), tables, addrs)
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -189,6 +199,9 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 	defer country.Close()
 	defer asn.Close()
 	for i, a := range addrs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		r := listedAddress{Address: a.String(), Sets: []listedSet{}, Unknown: []string{}}
 		if setsUnknown {
 			r.Unknown = append(r.Unknown, "sets")
@@ -203,12 +216,18 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 		if s, ok := l.crowdSecSet(a); ok {
 			r.Sets = append(r.Sets, s)
 		}
-		var err error
-		if r.Country, err = country.Country(r.Address); l.geoipDir == "" || err != nil {
-			r.Country, r.Unknown = "", append(r.Unknown, "country")
+		err := fs.ErrNotExist // without the folder nothing is read against the working directory
+		if l.geoipDir != "" {
+			r.Country, err = country.Country(r.Address)
 		}
-		if r.ASN, err = asn.ASN(r.Address); l.geoipDir == "" || err != nil {
-			r.ASN, r.Unknown = "", append(r.Unknown, "asn")
+		if err != nil {
+			r.Unknown = append(r.Unknown, "country")
+		}
+		if l.geoipDir != "" {
+			r.ASN, err = asn.ASN(r.Address)
+		}
+		if err != nil {
+			r.Unknown = append(r.Unknown, "asn")
 		}
 		out[i] = r
 	}
@@ -274,28 +293,39 @@ func (l *lister) crowdSecSet(a netip.Addr) (listedSet, bool) {
 	return s, true
 }
 
-// domain is what the policies of client at at, or Baseline for no client, say of the domain i of answer.
-func (l *lister) domain(ctx context.Context, answer *listedAnswer, i int, client netip.Addr, at time.Time) error {
-	d := &answer.Domains[i]
+// domains is what the policies of client at at, or Baseline for no client, say of each of names, and the trace's step that says who the
+// client is, nil when no name came as far.
+func (l *lister) domains(ctx context.Context, names []string, client netip.Addr, at time.Time) (domains []listedDomain, who *dns.Segment, err error) {
+	domains = make([]listedDomain, len(names))
+	if len(names) == 0 {
+		return domains, nil, nil
+	}
 	if l.dns == nil {
-		d.Result = dns.Segment{ID: dns.SegmentAccess, Status: dns.Unknown, Code: "not_serving"}
-		return nil
+		for i, name := range names {
+			domains[i] = listedDomain{Domain: name, Result: dns.Segment{ID: dns.SegmentAccess, Status: dns.Unknown, Code: "not_serving"}}
+		}
+		return domains, nil, nil
 	}
-	trace, err := l.dns.trace(ctx, dns.TraceQuery{Name: d.Domain, Type: uint16(dnsmessage.TypeA), Client: client, NoUpstream: true}, at)
-	if err != nil { // plainDomain has let no name through that is none
-		return err
-	}
-	for _, s := range trace.Segments {
-		switch s.ID {
-		case dns.SegmentClients:
-			answer.Client = cmp.Or(answer.Client, &s)
-		case dns.SegmentAccess, dns.SegmentOwnAnswer, dns.SegmentLayers:
-			d.Result = s
-		case dns.SegmentAnswer:
-			if a, _ := s.Details.(dns.Answer); a.Generation != 0 {
-				answer.Generation = strconv.FormatInt(a.Generation, 10)
+	trace := l.dns.tracer(at)
+	for i, name := range names {
+		d := &domains[i]
+		d.Domain = name
+		t, err := trace(ctx, dns.TraceQuery{Name: name, Type: uint16(dnsmessage.TypeA), Client: client, NoUpstream: true})
+		if err != nil { // plainDomain has let no name through that is none
+			return nil, nil, err
+		}
+		for _, s := range t.Segments {
+			switch s.ID {
+			case dns.SegmentClients:
+				who = cmp.Or(who, &s)
+			case dns.SegmentAccess, dns.SegmentOwnAnswer, dns.SegmentLayers:
+				d.Result = s
+			case dns.SegmentAnswer:
+				if a, _ := s.Details.(dns.Answer); a.Generation != 0 {
+					d.Generation = strconv.FormatInt(a.Generation, 10)
+				}
 			}
 		}
 	}
-	return nil
+	return domains, who, nil
 }

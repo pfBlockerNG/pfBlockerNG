@@ -560,34 +560,53 @@ func (s *Store) CurrentMembers(id string) (Reply, *os.File, error) {
 	}
 }
 
-// AppliedMembers is the generation of id that its consumer applied last, with its body: what the consumer has now, also while a newer
-// one waits (behind). ErrNotFound: the store does not hold id, or none of it was applied. With an error applied has the metadata alone, of
-// the current generation when none was applied. It is a reader. The caller closes the file.
+// AppliedIDs is each id under prefix that the store holds, or that its consumer still has: an id marked removed counts until the removal is
+// applied, unless nothing of it ever was. It is a reader: an index that cannot be read is an error, and a store that does not exist holds none.
+func (s *Store) AppliedIDs(prefix string) ([]string, error) {
+	idx, err := s.load()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, id := range slices.Sorted(maps.Keys(idx.Resources)) {
+		if e := idx.Resources[id]; e != nil && strings.HasPrefix(id, prefix) && (!e.Removed || e.Applied != nil) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// AppliedMembers is the generation of an id of AppliedIDs that its consumer applied last, with its body: what the consumer has now, also
+// while a newer one or its removal waits (behind). ErrNotFound: there is no such id, or none of it was applied. With an error applied has
+// the metadata alone, the current generation's when none was applied. It is a reader. The caller closes the file.
 func (s *Store) AppliedMembers(id string) (applied Reply, behind bool, f *os.File, err error) {
-	for range maxRounds {
+	var tried uint64
+	for {
 		idx, err := s.load()
 		if err != nil {
 			return Reply{}, false, nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 		}
 		e := idx.Resources[id]
-		if e == nil || e.Removed {
+		if e == nil || e.Removed && e.Applied == nil {
 			return Reply{}, false, nil, fmt.Errorf("%w: %q", ErrNotFound, id)
 		}
 		a := e.Applied
 		if a == nil {
 			return Reply{Metadata: e.Current.Metadata}, true, nil, fmt.Errorf("%w: no generation of %q was applied", ErrNotFound, id)
 		}
-		f, _, err := s.Body(id, a.Generation, PartMembers, 0)
-		switch {
-		case errors.Is(err, ErrNotFound): // another was applied since
-			continue
-		case err != nil:
-			return Reply{Metadata: a.Metadata}, false, nil, err
+		behind = e.Removed || a.Generation != e.Current.Generation
+		f, err := openVerified(s.bodyPath(id, a.Generation), a.file())
+		if err == nil {
+			return Reply{Kind: KindFull, Generation: a.Generation, Digest: a.Digest, Entries: a.Entries, Metadata: a.Metadata}, behind, f, nil
 		}
-		return Reply{Kind: KindFull, Generation: a.Generation, Digest: a.Digest, Entries: a.Entries, Metadata: a.Metadata},
-			a.Generation != e.Current.Generation, f, nil
+		if tried == a.Generation { // else another may have been applied since the index was read
+			return Reply{Metadata: a.Metadata}, behind, nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+		tried = a.Generation
 	}
-	return Reply{}, false, nil, fmt.Errorf("%w: %q kept changing", ErrUnavailable, id)
 }
 
 // PublishJSON publishes each of rows as one JSON member of id, with no metadata.

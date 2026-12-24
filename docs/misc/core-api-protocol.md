@@ -265,7 +265,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
 | `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom List, as published, holds the address: no unlock opens that list, and Suppression only its addresses that nobody typed. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
-| `LookupListed` | `addresses`, `domains` (at least one, at most 1024 together); `client`, `time` (optional, for the domains) | `{"addresses": [{"address", "sets", "country", "asn", "unknown"}], "domains": [{"domain", "result"}], "client", "generation"}`: every set that holds each address, with its feeds, and what the DNSBL and the client's policies say of each domain ([LookupListed](#lookuplisted)). Nothing is resolved. Read-only (issue #4300) |
+| `LookupListed` | `addresses`, `domains` (at least one, at most 1024 together); `client`, `time` (optional, for the domains) | `{"addresses": [{"address", "sets", "country", "asn", "unknown"}], "domains": [{"domain", "result", "generation"}], "client"}`: every set that holds each address, with its feeds, and what the DNSBL and the client's policies say of each domain ([LookupListed](#lookuplisted)). Nothing is resolved. Read-only (issue #4300) |
 | `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
@@ -2033,26 +2033,28 @@ it does or may too, or the anchor is stepped into again and matches there, pf's 
 Read-only. Issue #4300: what the lists in force say of up to 1024 addresses and domains, for a page that shows many. It resolves nothing and
 changes nothing. One lookup runs at a time; another waits for it. The answers are in the order asked. An address or a domain that is none is
 `invalid_argument`, naming it (`addresses[<index>]`, `domains[<index>]`), and nothing is looked up. An IDN may be given as text or in its `xn--` form.
+A domain is any name that a client can ask: a URL or an address among them is taken as a name, which no list has.
 
 ```json
 {"addresses": [{"address": "192.0.2.5", "country": "NL", "asn": "  ASN:  AS64500 | domain:  example.com |", "unknown": [],
    "sets": [{"table": "pfB_Abuse_v4", "class": "deny", "action": "deny", "direction": ["egress", "ingress"], "state": "held",
      "entry": "192.0.2.0/25", "generation": "12", "feeds": [{"feed": "A1_v4", "kind": "feed", "entry": "192.0.2.0/25"}]}]}],
- "domains": [{"domain": "ads.example", "result": {"id": "layers", "status": "blocked", "code": "block", "params": {"policy": "p.kids"}, "details": [...]}}],
- "client": {"id": "clients", "status": "pass", "code": "policies", "details": {...}}, "generation": "7"}
+ "domains": [{"domain": "ads.example", "result": {"id": "layers", "status": "blocked", "code": "block", "params": {"policy": "p.kids"}, "details": [...]}, "generation": "7"}],
+ "client": {"id": "clients", "status": "pass", "code": "policies", "details": {...}}}
 ```
 
 **Addresses.** `sets` has each set that says something of the address, by its table in the firewall: the groups' sets, the combined ones and
 CrowdSec's. It is empty when none does. A set is judged as the firewall has it: the generation that was applied last (`generation`), less
-the temporary unlocks of now. `pending` is `true` while a newer one waits to be applied.
+the temporary unlocks of now. `pending` is `true` while a newer one, or the removal of the set, waits to be applied; `feeds` may then
+be those of the newer one. While the package is off, the firewall has no set of an Update, and none is named.
 
 | Key of a set | Meaning |
 |---|---|
 | `class` | `deny`, `permit`, `match`, `native`, or `crowdsec` |
 | `action`, `direction` | what pfBlockerNG's own rules do with the set: `deny`, `permit` or `match`, for new connections that go out (`egress`) or come in (`ingress`). `alias_only`: it has no rule of pfBlockerNG's, and only the administrator's rules say what it does. CrowdSec's set has neither key |
 | `state` | `held`; `unlocked`: a temporary unlock keeps the address out of it until `expires` (Unix seconds); `suppressed`: a feed lists the address and Suppression keeps it out; `unknown`, with `reason` |
-| `reason` | `not_applied`: the firewall was never given the set; `unreadable`; `not_loaded`: CrowdSec's bouncer has read no decisions since it started, or does not run although it is on, so its table keeps what it had |
-| `entry` | the set's own row that holds the address, which Aggregation can have made wider than the feed's |
+| `reason` | `not_applied`: the firewall was never given the set; `unreadable`; `not_loaded`: CrowdSec's bouncer has read no decisions since it started, does not run although it is on, or is off with its tables not emptied yet, so its table keeps what it had |
+| `entry` | the set's own row that holds the address, which Aggregation can have made wider than the feed's; of a `suppressed` one, the feed's |
 | `feeds` | the lists that the set was made from and that have the address, each with its `entry` as the last Update published it and its `kind`: `feed`, `geoip`, `custom` (the group's Custom List) or `dnsbl` (DNSBLIP). `feed` of a continent's set is the country's list that has the address, else the continent's. De-Duplication leaves an address in one list of several |
 | `reputation` | `{"network", "feed", "entry"}`, only for a /24 that Reputation blocks as a whole: the feed that lists the address itself, or the word `Reputation` and the /24 |
 | `origin`, `scenario` | of CrowdSec's decision |
@@ -2061,13 +2063,14 @@ the temporary unlocks of now. `pending` is `true` while a newer one waits to be 
 Core evaluates no firewall rule here: a set that holds an address blocks it only where a rule uses the set.
 
 `unknown` of an address names what Core cannot tell, so that its absence from the answer means nothing: `sets` (no resource store, one that
-cannot be read, or no Update yet), `feeds` (a Core without the event log), `country` and `asn` (the database is missing or cannot be read).
+cannot be read, a feed's list that cannot be read, or no Update of the IP lists yet), `feeds` (a Core without the event log), `country` and `asn` (the database is missing or cannot be read).
 
 **Domains.** `result` is the step of [the DNS trace](dns-trace.md) that decides the name before anything is resolved, mostly `layers`, for an
 A query: its codes and details are listed there. A CNAME target is not judged, as that takes an answer. `client` is the address whose Group
 Policies apply, and `time` (Unix seconds, default now) the moment their Schedules are read at. The answer's `client` is the trace's `clients`
 step: without a client its code is `no_client`, and the domains were looked up for Baseline alone. `mac_unknown` there means that the client
-may be a User whose policies are not in the answer. The answer's `generation` is that of the DNSBL snapshot. Without pfB-DNS each `result` is
+may be a User whose policies are not in the answer. It is left out when no domain came as far, as when pfB-DNS refuses the client. `generation`
+is that of the DNSBL snapshot that the domain was looked up in. Without pfB-DNS each `result` is
 `unknown` with the code `not_serving`.
 
 A Core started with `--dns-only` answers too. It runs no event log and no bouncer, so `feeds` is unknown, and so is CrowdSec's set while the bouncer is on in the settings.

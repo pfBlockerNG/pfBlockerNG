@@ -3,7 +3,7 @@ package eventlog
 import (
 	"net/netip"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
 // Holder is a list, as the last Update published it, that has an address, and its entry. GeoIP: the list of a country, or of a continent
@@ -21,24 +21,24 @@ type Reputed struct {
 	Entry   string `json:"entry"`
 }
 
-// combined are the tables that hold the lists of every alias of their class.
-var combined = map[string]bool{"pfB_Deny_Aggregated_v4": true, "pfB_Deny_Aggregated_v6": true, "pfB_Permit_Aggregated_v4": true, "pfB_Permit_Aggregated_v6": true,
-	"pfB_Match_Aggregated_v4": true, "pfB_Match_Aggregated_v6": true, "pfB_Native_Aggregated_v4": true, "pfB_Native_Aggregated_v6": true}
-
 // Holders are the lists that the table alias, of the list class class (deny, permit, match or native), was made from and that have addr.
 func (l *Log) Holders(class, alias string, addr netip.Addr) (holders []Holder, reputed Reputed) {
 	x := l.index()
-	lists := map[string]*table{"deny": x.classes[firewall.Block], "permit": x.classes[firewall.Permit], "match": x.classes[firewall.Match], "native": x.native}[class]
-	if lists == nil {
-		return nil, Reputed{}
+	family := "ipv6"
+	if addr.Is4() {
+		family = "ipv4"
 	}
+	combined, _ := apply.Alias("ip-aggregate/" + class + "/" + family) // it has the lists of every alias of its class
 	for _, p := range x.published {
-		if p.table != lists || p.alias != alias && !combined[alias] {
+		if p.table != x.folder(class) || p.alias != alias && alias != combined {
 			continue
 		}
 		h := Holder{}
 		if h.Feed, h.Entry = p.table.find(addr, []uint32{p.list}); h.Feed == "" {
 			continue
+		}
+		if class == "deny" && reputed == (Reputed{}) {
+			reputed = x.reputedIn(p, addr)
 		}
 		if h.Feed == p.alias && ofContinent(p.alias) {
 			h.GeoIP = true
@@ -48,10 +48,22 @@ func (l *Log) Holders(class, alias string, addr netip.Addr) (holders []Holder, r
 		}
 		holders = append(holders, h)
 	}
-	if class == "deny" {
-		if now, _ := x.reputationOf(firewall.Block, alias, addr); now.Reputation != "" {
-			reputed = Reputed{now.Reputation, now.Feed, now.Entry}
-		}
-	}
 	return holders, reputed
+}
+
+// reputedIn is the network of Reputation by which the list p has addr; the zero one when p has it by an entry of its own, or not at all.
+func (x *index) reputedIn(p published, addr netip.Addr) Reputed {
+	net := netip.PrefixFrom(addr, 24).Masked()
+	for _, r := range x.reputation[net] {
+		name := p.table.names[p.list]
+		if _, entry := p.table.network(addr, []uint32{p.list}); r.alias != p.alias || entry == "" || r.read.has(name, entry) {
+			continue
+		}
+		feed, entry := r.read.find(addr, nil)
+		if feed == "" {
+			feed, entry = reputationFeed, net.String()
+		}
+		return Reputed{net.String(), feed, entry}
+	}
+	return Reputed{}
 }

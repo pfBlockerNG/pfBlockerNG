@@ -923,6 +923,15 @@ func TestAppliedMembersIsWhatTheConsumerHas(t *testing.T) {
 	if err := s.Remove(id); err != nil {
 		t.Fatal(err)
 	}
+	if ids, err := s.AppliedIDs(""); err != nil || !slices.Equal(ids, []string{id}) {
+		t.Errorf("a removed one that the consumer still has: %v, %v", ids, err)
+	}
+	if err := s.RemovalApplied(id); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := s.AppliedIDs(""); err != nil || len(ids) != 0 {
+		t.Errorf("a removed one: %v, %v", ids, err)
+	}
 	if _, _, _, err := s.AppliedMembers(id); !errors.Is(err, resources.ErrNotFound) {
 		t.Errorf("a removed one: %v", err)
 	}

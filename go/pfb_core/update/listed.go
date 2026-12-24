@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -45,40 +46,42 @@ type SetEntry struct {
 	Pending    bool     `json:"pending,omitempty"`    // an Update has published a newer one that is not applied yet
 }
 
-// SetsHolding are the sets that say something of each of addrs, by table: those the firewall was last given, less the unlocks of now. An
-// error means that nothing is known of any set. It writes nothing.
-func SetsHolding(ctx context.Context, store *resources.Store, addrs []netip.Addr, now time.Time) (map[netip.Addr][]SetEntry, error) {
-	all, err := store.Entries("")
+// errNoSets: no Update has built the IP sets yet.
+var errNoSets = errors.New("no Update has built the IP sets")
+
+// SetsHolding are the sets that say something of each of addrs, by table: those the firewall was last given, less the unlocks of now; and
+// tables is every table it was given of their families. An error means that nothing is known of any set. It writes nothing.
+func SetsHolding(ctx context.Context, store *resources.Store, stateDir string, addrs []netip.Addr, now time.Time) (says map[netip.Addr][]SetEntry, tables map[string]bool, err error) {
+	ids, err := store.AppliedIDs("ip-")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if len(all) == 0 {
-		return nil, errors.New("no Update has published a set")
+	ids = slices.DeleteFunc(ids, func(id string) bool { _, ok := apply.Alias(id); return !ok })
+	if len(ids) == 0 {
+		if _, err := os.Stat(filepath.Join(stateDir, ipStateName)); err != nil {
+			return nil, nil, errNoSets
+		}
 	}
 	holes, err := IPHoles(store)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	holes = LiveIPHoles(holes, now)
-	says := map[netip.Addr][]SetEntry{}
-	for id := range all {
-		table, ok := apply.Alias(id)
-		if !ok {
-			continue
-		}
+	says, tables = map[netip.Addr][]SetEntry{}, map[string]bool{}
+	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		family := id[strings.LastIndex(id, "/")+1:]
 		asked := slices.DeleteFunc(slices.Clone(addrs), func(a netip.Addr) bool { return a.Is4() != (family == "ipv4") })
 		if len(asked) == 0 {
 			continue
 		}
-		set := SetEntry{Table: table}
-		entries, err := set.holding(store, id, family, asked, holes)
+		set, entries, err := setHolding(store, id, family, asked, holes)
+		tables[set.Table] = !errors.Is(err, resources.ErrNotFound)
 		if err != nil {
 			set.State, set.Reason = SetUnknown, ReasonUnreadable
-			if errors.Is(err, resources.ErrNotFound) {
+			if !tables[set.Table] {
 				set.Reason = ReasonNotApplied
 			}
 			for _, a := range asked {
@@ -92,22 +95,23 @@ func SetsHolding(ctx context.Context, store *resources.Store, addrs []netip.Addr
 	for _, entries := range says {
 		slices.SortFunc(entries, func(a, b SetEntry) int { return cmp.Compare(a.Table, b.Table) })
 	}
-	return says, nil
+	return says, tables, nil
 }
 
-// holding fills s, but for what it says of one address, from the set id, and is that for each of addrs the set says something of.
-func (s *SetEntry) holding(store *resources.Store, id, family string, addrs []netip.Addr, holes []IPHole) (map[netip.Addr]SetEntry, error) {
-	set, behind, f, err := store.AppliedMembers(id)
-	meta := metaOf(set.Metadata)
-	s.Class, s.Action, s.Direction = meta.ListClass, meta.Action, meta.Direction
+// setHolding is the set id without what it says of an address, and that of each of addrs it says something of.
+func setHolding(store *resources.Store, id, family string, addrs []netip.Addr, holes []IPHole) (set SetEntry, says map[netip.Addr]SetEntry, err error) {
+	set.Table, _ = apply.Alias(id)
+	applied, behind, f, err := store.AppliedMembers(id)
+	meta := metaOf(applied.Metadata)
+	set.Class, set.Action, set.Direction, set.Pending = meta.ListClass, meta.Action, meta.Direction, behind
 	if err != nil {
-		return nil, err
+		return set, nil, err
 	}
 	defer f.Close()
-	s.Generation, s.Pending = strconv.FormatUint(set.Generation, 10), behind
+	set.Generation = strconv.FormatUint(applied.Generation, 10)
 	rows, err := heldBy(f, family, addrs)
 	if err != nil {
-		return nil, err
+		return set, nil, err
 	}
 	// an unlock changes the firewall's table at once, and the set at the next Update alone: the set may hold what the table does not, and
 	// leave out what the table has again
@@ -119,24 +123,24 @@ func (s *SetEntry) holding(store *resources.Store, id, family string, addrs []ne
 	var unlocked []netip.Addr
 	ends := map[netip.Addr]int64{}
 	for _, h := range holes {
-		if a, err := netip.ParseAddr(h.Address); err == nil && rows[a].IsValid() && (meta.ListClass == denyClass || h.Table == s.Table) {
+		if a, err := netip.ParseAddr(h.Address); err == nil && rows[a].IsValid() && (meta.ListClass == denyClass || h.Table == set.Table) {
 			unlocked, ends[a] = append(unlocked, a), max(ends[a], h.Expires)
 		}
 	}
 	kept, err := keptOf(meta.Kept, family, unlocked)
 	if err != nil {
-		return nil, err
+		return set, nil, err
 	}
-	says := map[netip.Addr]SetEntry{}
+	says = map[netip.Addr]SetEntry{}
 	for a, row := range rows {
-		e := *s
+		e := set
 		e.State, e.Entry = SetHeld, apply.Spell(row)
 		if ends[a] != 0 && !kept[a].IsValid() {
 			e.State, e.Expires = SetUnlocked, ends[a]
 		}
 		says[a] = e
 	}
-	return says, nil
+	return set, says, nil
 }
 
 // The kinds of a list.
@@ -172,9 +176,9 @@ type SuppressedList struct {
 	List, Entry          string
 }
 
-// SuppressedLists are the lists, as they were parsed into feedDir, that have each of addrs in spite of Suppression, by the settings. A set
-// can hold such an address all the same: Suppression counts from the next Update on, and De-Duplication may have left it to another set.
-func SuppressedLists(ctx context.Context, settings map[string]map[string]any, feedDir string, addrs []netip.Addr) (map[netip.Addr][]SuppressedList, error) {
+// SuppressedLists are the lists of tables, as they were parsed into feedDir, that have each of addrs in spite of Suppression, by the
+// settings. A set can hold such an address all the same: Suppression counts from the next Update on.
+func SuppressedLists(ctx context.Context, settings map[string]map[string]any, feedDir string, tables map[string]bool, addrs []netip.Addr) (map[netip.Addr][]SuppressedList, error) {
 	if !flag(settings["ingest"], "suppression") {
 		return nil, nil
 	}
@@ -192,8 +196,8 @@ func SuppressedLists(ctx context.Context, settings map[string]map[string]any, fe
 			continue
 		}
 		for _, g := range configuredGroups(settings, family) {
-			table, ok := apply.Alias("ip-set/" + g.group + "/" + family)
-			if g.class != denyClass || !ok {
+			table, _ := apply.Alias("ip-set/" + g.group + "/" + family)
+			if g.class != denyClass || !tables[table] {
 				continue
 			}
 			for _, l := range g.lists {

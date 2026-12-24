@@ -112,12 +112,11 @@ func (x *index) readGroups(path string) error {
 	if err := json.Unmarshal(b, &aliases); err != nil {
 		return err
 	}
-	folders := map[string]*table{"deny": x.classes[firewall.Block], "permit": x.classes[firewall.Permit], "match": x.classes[firewall.Match], "native": x.native}
 	for _, alias := range slices.Sorted(maps.Keys(aliases)) {
 		var g group
 		for _, l := range aliases[alias] { // all of one folder
 			folder, name, _ := strings.Cut(l, "/")
-			if t := folders[folder]; t != nil {
+			if t := x.folder(folder); t != nil {
 				if i := slices.Index(t.names, name); i >= 0 {
 					x.published = append(x.published, published{alias, t, uint32(i)})
 					if name != alias || !ofContinent(alias) {
@@ -130,6 +129,21 @@ func (x *index) readGroups(path string) error {
 			slices.Sort(g.lists)
 			x.groups[alias] = g
 		}
+	}
+	return nil
+}
+
+// folder is the lists of a class by its folder's name, nil for none.
+func (x *index) folder(name string) *table {
+	switch name {
+	case "deny":
+		return x.classes[firewall.Block]
+	case "permit":
+		return x.classes[firewall.Permit]
+	case "match":
+		return x.classes[firewall.Match]
+	case "native":
+		return x.native
 	}
 	return nil
 }
