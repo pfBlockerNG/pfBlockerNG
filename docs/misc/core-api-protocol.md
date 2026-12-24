@@ -1547,8 +1547,8 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
-| `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it leaves them no whole /24 of either, only the listed addresses |
-| `country_lookup_failed` | dedup | the GeoIP database cannot be opened: the reputation checks run without countries |
+| `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
+| `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
 | `custom_source_unavailable` | download | the text of a custom list could not be stored |

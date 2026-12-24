@@ -906,7 +906,7 @@ func (u *updater) publishIP() error {
 		missing = true
 	default:
 		u.issues = append(u.issues, apply.Issue{Resource: "geoip", Stage: "dedup", Code: "country_lookup_failed",
-			Message: "the MaxMind country database cannot be opened: dMax and the reputation stage run without a country lookup"})
+			Message: "the MaxMind country database cannot be opened: until it can, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"})
 	}
 	holes, err := IPHoles(u.store)
 	if err != nil { // as an unreadable manifest's DNSBL unlocks: built without them
@@ -922,7 +922,7 @@ func (u *updater) publishIP() error {
 	needed := reputationSettings(u.snap["policy/ip"]).NeedsCountry()
 	if missing && needed {
 		issue := apply.Issue{Resource: "geoip", Stage: "dedup", Code: "country_database_missing",
-			Message: "there is no MaxMind country database: lists made without it have no whole /24 of dMax, nor of Max while countries are excluded"}
+			Message: "there is no MaxMind country database: until there is one, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"}
 		u.issues = append(u.issues, issue)
 		u.did(countryWork, u.buildFailures([]apply.Issue{issue})...)
 	}

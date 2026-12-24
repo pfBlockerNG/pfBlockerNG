@@ -513,7 +513,7 @@ $action_txt = "Default: <strong>Disabled</strong>
 				<dt>Aliases only</dt><dd><strong>Alias Deny</strong>, <strong>Alias Permit</strong>, <strong>Alias Match</strong> and <strong>Alias Native</strong>
 					create an alias for use in your own rules. No automatic rule is added.</dd>
 			</dl>
-			<p><strong>Alias Deny</strong> can use <strong>De-Duplication</strong> and Reputation processing if configured.
+			<p><strong>Alias Deny</strong> can use <strong>De-Duplication</strong> if configured. Reputation does not apply to GeoIP networks.
 				<strong>Alias Permit</strong> and <strong>Alias Match</strong> use the same folders as their automatic-rule counterparts.
 				<strong>Alias Native</strong> keeps the original list format without modification.</p>
 			<p>Deny rules do not change pass rules on other interfaces. A session started in the other direction can still pass.
@@ -1036,7 +1036,8 @@ $section->addInput(new Form_StaticText(
 	. ' <code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Rep_&lt;Header&gt;_v4.txt</code></li>'
 	. '</ul>'
 	. '<p><strong>Note:</strong> Country Code options require a MaxMind key and a downloaded, updated MaxMind database. '
-	. 'Without the database, dMax blocks no whole range, and neither does Max while countries are excluded.</p>'
+	. 'An Update without the database makes no whole range for dMax, nor for Max while countries are excluded. '
+	. 'A feed that did not change keeps the ranges Max made earlier.</p>'
 	. '</div>'
 ));
 
