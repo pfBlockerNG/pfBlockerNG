@@ -4873,6 +4873,16 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						}
 						// A list whose own steps an ended Update did not finish is built again from its last download, due or not.
 						$pfb_unfinished	= pfb_ip_row_unfinished($alias, $header, $pfbfolder, "{$pfborig}/{$header}.orig");
+						// issue #5774: a missing snapshot is never seeded from a live file a later step rewrote.
+						// The last download is parsed again, with no fetch.
+						$pfb_seed_reparse = FALSE;
+						$pfb_seed_snap = pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header);
+						if (!$pfb_unfinished && $pfbfolder === $pfb['denydir'] && !is_file($pfb_seed_snap)
+						    && pfb_ip_recompute_live_rewritten($header, $pfb['snapdir'])
+						    && is_file("{$pfborig}/{$header}.orig")) {
+							$pfb_seed_reparse = TRUE;
+							$pfb_unfinished = TRUE;
+						}
 						$scheduled_selected = $pfb_unstaged || $pfb_unfinished || $pfb_feed_due;
 						$pfb_unstaged_not_due = $pfb_unstaged && !$pfb_feed_due;
 						if (!$scheduled_selected) {
@@ -4924,7 +4934,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// local '.orig' baseline reuses it (never a network refetch).
 							// A Hold row with nothing staged is rebuilt from its previous download; with none it has no copy left to hold and is fetched below.
 							$pfbreuse_on = $pfbreuse == 'on' || $pfb_script_reparse || $pfb_unstaged_not_due || ($pfb_unstaged && $row['state'] == 'Hold')
-							    || ($pfb_unfinished && (!$pfb_feed_due || !file_exists("{$pfbfolder}/{$header}.update")));
+							    || ($pfb_unfinished && (!$pfb_feed_due || !file_exists("{$pfbfolder}/{$header}.update")))
+							    || $pfb_seed_reparse;
 							if ($pfb_unstaged && !empty($pfb['scheduled_runtime_cron']) && !$custom
 							    && !file_exists("{$pfborig}/{$header}.orig")
 							    && pfb_unstaged_fetch_skipped($header, $logtab, $pfb_feed_due)) {
