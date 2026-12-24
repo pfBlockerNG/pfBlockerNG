@@ -180,9 +180,11 @@ func Plan(groups []Group, def Schedule, now int64, loc *time.Location) PlanResul
 	return res
 }
 
-// lastRun is the ledger's last_run of an item.
+// lastRun is the ledger's last_run of an item: its last successful check, or a later occurrence completed without one.
 func lastRun(it Item) int64 {
 	switch {
+	case it.LastSuccessfulCheck != nil && it.LastCompletedOccurrence != nil:
+		return max(*it.LastSuccessfulCheck, *it.LastCompletedOccurrence)
 	case it.LastSuccessfulCheck != nil:
 		return *it.LastSuccessfulCheck
 	case it.LastCompletedOccurrence != nil:

@@ -175,7 +175,8 @@ ticks, subject to the existing `skipfeed` daily threshold. Fresh installs defaul
 values, including `0`. A successful unchanged or conditional source check counts as successful
 execution even though feed content was not modified, and completes that occurrence even if later
 processing fails. Retry-cap exhaustion completes the occurrence with outcome
-`retry-cap-reached`; failures below the cap do not complete it.
+`retry-cap-reached`; failures below the cap do not complete it. A due `extra:dcc` that succeeds without
+asking MaxMind completes its occurrence with the same outcome, which records no source check (#5863).
 
 The scheduled-feed master switch does not discard pending applies. Changing the Automatic Apply
 Window does not rephase feed cadence; pending work is reconsidered on the next fixed tick.
@@ -189,7 +190,8 @@ removed.
 When `dcc` or `bl` and feeds share a slot, all due Extras refreshes finish before feed processing,
 so feeds consume the newest successful data. An Extras refresh failure keeps and consumes the
 last-known-good data, never clears or partially replaces good data, and never blocks the feed pass.
-It retries at its next scheduled occurrence, not the next fixed tick.
+It retries at its next scheduled occurrence, not the next fixed tick; sooner only in an Update, other than an `apply`, that
+finds MaxMind, TOP1M or Blacklist data missing which the settings ask for.
 
 ### Automatic Apply Window
 

@@ -19,9 +19,10 @@ import (
 // is missing runs though the schedule did not name it, which folds in today's on-demand fetches: MaxMind
 // (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
 // (apply.inc:2466-2520: the Blacklist enabled, the provider selected with a category, its folder missing or empty; only
-// those providers are fetched). Such a run is not reported as an outcome: the scheduler did not capture its id, and
-// today's on-demand fetches report nothing. The country conversion runs only when its source changed: after a new
-// MaxMind download (the geoip.update marker the download leaves) or when the country folder lacks its data.
+// those providers are fetched). Of such a run only a successful MaxMind download is reported, as the check of the country
+// data it is (#5863): the scheduler did not capture its id. The country conversion runs only when its source changed: after a new
+// MaxMind download (the geoip.update marker the download leaves) or when the country folder lacks its data. It is left out
+// when there is neither MaxMind access nor a CSV to convert.
 //
 // The stage never removes geoip.update: the continent sets and the geoip-format feeds read it later in the Update, as
 // today (apply.inc:3844; removed at the end of the pass, :4282). The caller clears it with ClearGeoIPUpdate once those
@@ -48,9 +49,10 @@ type Extras struct {
 
 // ExtrasOutcome is what stage 5 did.
 type ExtrasOutcome struct {
-	// Succeeded and Attempted are the Extras ids that ran to success and those that failed or had nothing to run, in run
-	// order: the feed outcomes of the Update.
-	Succeeded, Attempted []string
+	// The outcomes, in run order. Succeeded: an extra:dcc, due or not, whose MaxMind downloads all succeeded, whatever else
+	// failed, and a due extra:bl that succeeded. Unchecked: a due extra:dcc that succeeded without asking MaxMind. Attempted:
+	// the other due ones, which failed or had nothing to run.
+	Succeeded, Unchecked, Attempted []string
 	// GeoIPChanged: the country conversion published new country lists (worklist.Input.GeoIPChanged, GeoSets.GeoIPChanged).
 	GeoIPChanged bool
 	// Changed: extra:dcc changed Extras data (today's $dcc_changed, worklist.Input.ExtrasChanged).
@@ -60,8 +62,8 @@ type ExtrasOutcome struct {
 	Converted *bool
 }
 
-// Stage runs the Extras of due (schedule.ExtraPlan's ids) and those whose data is missing, extra:dcc first. A failed
-// due Extra is attempted, keeps its previous data and does not stop the stage.
+// Stage runs the Extras of due (schedule.ExtraPlan's ids) and those whose data is missing, extra:dcc first. A download
+// that fails keeps its previous data and does not stop the stage; ExtrasOutcome says what is reported of each Extra.
 func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	var out ExtrasOutcome
 	convert := func(ctx context.Context) bool {
@@ -94,7 +96,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			v.Args = append(v.Args, strings.Join(providers, ","))
 		} else {
 			v.Convert = func(ctx context.Context) bool {
-				if !exists(marker) && !x.countriesMissing() {
+				if !exists(marker) && !x.countriesMissing() || x.nothingToConvert() {
 					return true
 				}
 				converted = x.Convert != nil && convert(ctx)
@@ -105,13 +107,18 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		out.Rows = append(out.Rows, res.Rows...)
 		out.GeoIPChanged = out.GeoIPChanged || converted
 		out.Changed = out.Changed || id == "extra:dcc" && (code == 2 || code == 3)
-		if !isDue {
-			continue
-		}
-		if code == 0 || code == 2 {
+		maxmind := slices.ContainsFunc(res.Rows, func(r feedfetch.ExtrasRow) bool { return r.Kind == "geoip" })
+		failed := slices.ContainsFunc(res.Rows, func(r feedfetch.ExtrasRow) bool { return r.Kind == "geoip" && !r.OK })
+		switch {
+		case maxmind && !failed:
 			out.Succeeded = append(out.Succeeded, id)
-		} else {
+		case !isDue:
+		case code != 0 && code != 2:
 			out.Attempted = append(out.Attempted, id)
+		case id == "extra:dcc":
+			out.Unchecked = append(out.Unchecked, id)
+		default:
+			out.Succeeded = append(out.Succeeded, id)
 		}
 	}
 	// #3977: a changed MaxMind locale converts the country lists again from the local CSVs, with no download.
@@ -158,6 +165,12 @@ func (x Extras) geoIPUpdate() string { return filepath.Join(x.DBDir, "geoip.upda
 // countriesMissing: the country folder lacks the ISO list or the Top Spammers list the conversion publishes.
 func (x Extras) countriesMissing() bool {
 	return !exists(filepath.Join(x.CCDir, ".geoip_isos")) || !exists(filepath.Join(x.CCDir, "Top_Spammers_v4.info"))
+}
+
+// nothingToConvert: there is no MaxMind access to download with, and no GeoLite2 CSV in the share.
+func (x Extras) nothingToConvert() bool {
+	csvs, _ := filepath.Glob(filepath.Join(x.GeoIPShare, "GeoLite2-Country-*.csv"))
+	return (x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "") && len(csvs) == 0
 }
 
 // dccMissing: MaxMind is configured and its data is missing (the Blocks CSV only when the CSV is not skipped), or TOP1M

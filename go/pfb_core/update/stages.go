@@ -459,6 +459,9 @@ func (u *updater) extrasStage() error {
 	for _, id := range u.extrasOut.Succeeded {
 		line.Outcomes[id] = worklist.OutcomeSuccess
 	}
+	for _, id := range u.extrasOut.Unchecked {
+		line.Outcomes[id] = worklist.OutcomeRetryCapReach // completes the occurrence and leaves the last check's time
+	}
 	if line.Attempted == nil {
 		line.Attempted = []string{}
 	}
