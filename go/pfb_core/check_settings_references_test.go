@@ -128,6 +128,7 @@ func TestCheckSettingsRefusesAListScriptThatDoesNotExist(t *testing.T) {
 		"one of the other type":       {referring("Deny_Both", pre("dnsbl_pre_mine.py")+feedOf(on)), "preScript", "dnsbl_pre_mine.py"},
 		"for the group's entries":     {referring("Deny_Both", pre("ip_pre_gone.star")+`"customList":"192.0.2.1"`), "preScript", "ip_pre_gone.star"},
 		"a group that is off":         {referring("Disabled", pre("ip_pre_gone.star")+feedOf(on)), "", ""},
+		"a feed on hold":              {referring("Deny_Both", pre("ip_pre_gone.star")+feedOf(on+`,"state":"hold"`)), "preScript", "ip_pre_gone.star"},
 		"a group whose feeds are off": {referring("Deny_Both", pre("ip_pre_gone.star")+feedOf(on+`,"state":"disabled"`)), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -164,6 +165,18 @@ func TestCheckSettingsRefusesListScriptsItCannotUse(t *testing.T) {
 		return path
 	}
 	good, missing := names(`[]`), filepath.Join(t.TempDir(), "missing.json")
+	here, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(here, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badBundle := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badBundle, feedsBundle), []byte("no bundle"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		share string
 		args  []string
@@ -173,8 +186,9 @@ func TestCheckSettingsRefusesListScriptsItCannotUse(t *testing.T) {
 		"no list of names":         {packageShare, []string{"--check-settings", "--list-scripts", names(`[1]`)}},
 		"more after the list":      {packageShare, []string{"--check-settings", "--list-scripts", names(`[] []`)}},
 		"a missing file":           {packageShare, []string{"--check-settings", "--list-scripts", missing}},
-		"a relative path":          {packageShare, []string{"--check-settings", "--list-scripts", "scripts.json"}},
+		"a relative path":          {packageShare, []string{"--check-settings", "--list-scripts", relative}},
 		"no feeds bundle":          {t.TempDir(), []string{"--check-settings", "--list-scripts", good}},
+		"a feeds bundle not valid": {badBundle, []string{"--check-settings", "--list-scripts", good}},
 		"without --check-settings": {packageShare, coreArgs(scratchDir(t), "run", "--list-scripts", good)},
 	} {
 		coreShare = func() (string, error) { return tc.share, nil }
@@ -202,4 +216,52 @@ func TestAMissingReferenceNamesTheRowOfTheDocument(t *testing.T) {
 	doc := `{"feeds/dnsbl":{"groups":[{"name":"!!!"},{"name":"g","action":"unbound","feeds":[{"header":"!!!"},{"header":"h","url":"https://a.example/l","credential":"gone"}]}]}}`
 	exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
 	wantVerdict(t, exit, stdout, stderr, "feeds/dnsbl.groups[1].feeds[1].credential", "unknown_credential_set", map[string]any{"set": "gone"})
+}
+
+// #4549: every feed type is checked, in the candidate and in the settings in force, and a missing set and a missing script are both reported.
+func TestCheckSettingsChecksTheReferencesOfEveryFeedType(t *testing.T) {
+	saved := coreShare
+	defer func() { coreShare = saved }()
+	coreShare = func() (string, error) { return packageShare, nil }
+	scripts, current := filepath.Join(t.TempDir(), "scripts.json"), filepath.Join(t.TempDir(), "current.json")
+	for kind, tc := range map[string]struct{ action, mine, gone string }{
+		"ipv4":  {"Deny_Both", "ip_post_mine.star", "ip_pre_gone.star"},
+		"ipv6":  {"Deny_Both", "ip_post_mine.star", "ip_pre_gone.star"},
+		"dnsbl": {"unbound", "dnsbl_post_mine.star", "dnsbl_pre_gone.star"},
+	} {
+		doc := `{"feeds/` + kind + `":{"groups":[{"name":"g","action":"` + tc.action + `","preScript":"` + tc.gone + `","postScript":"` + tc.mine + `",` +
+			feedOf(`"url":"https://a.example/l","credential":"gone"`) + `}]}}`
+		for path, content := range map[string]string{scripts: `["` + tc.mine + `"]`, current: doc} {
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set, script := "feeds/"+kind+".groups[0].feeds[0].credential", "feeds/"+kind+".groups[0].preScript"
+		for _, run := range []struct {
+			args []string
+			want []string
+		}{
+			{[]string{"--check-settings", "--list-scripts", scripts}, []string{set, script}},
+			{[]string{"--check-settings", "--list-scripts", scripts, "--current-settings", current}, []string{script}},
+		} {
+			_, stdout, _ := runCheckSettings(t, run.args, doc)
+			var fields []string
+			for _, e := range report(t, stdout).FieldErrors {
+				fields = append(fields, e.Field)
+			}
+			if !reflect.DeepEqual(fields, run.want) {
+				t.Errorf("%s, %v: refuses %q, want %q", kind, run.args, fields, run.want)
+			}
+		}
+	}
+}
+
+// #4549: a reference is looked up once every field is valid on its own.
+func TestAFieldErrorComesBeforeAMissingReference(t *testing.T) {
+	doc := strings.Replace(referring("Deny_Both", feedOf(`"url":"https://a.example/l","credential":"gone"`)), "{", `{"dns":{"decisionCacheMax":"x"},`, 1)
+	_, stdout, _ := runCheckSettings(t, []string{"--check-settings"}, doc)
+	errs := report(t, stdout).FieldErrors
+	if len(errs) != 1 || errs[0].Field != "dns.decisionCacheMax" {
+		t.Errorf("field errors %+v, want the invalid field's alone", errs)
+	}
 }

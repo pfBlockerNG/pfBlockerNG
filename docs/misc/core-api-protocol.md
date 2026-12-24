@@ -616,7 +616,7 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   under such a name. With every document it puts in force, an imported or restored one included, checked against the one before it,
   from `{}` on, no such group can be in force. A group already in force is accepted, so a platform that took its first
   settings without this check has no such guarantee. CrowdSec's sets are not named. A document that does not pass has `"sets": []`.
-- **Exit status.** 0 when Core would load the document, the references above are there, and with `--current-settings` a write would take what it adds; 1 when
+- **Exit status.** 0 when Core would load the document, no reference above is refused, and with `--current-settings` a write would take what it adds; 1 when
   not; 2 for a usage error (any other flag or an argument), input that is not such an object (nothing on stdout, the reason on
   stderr; nothing is read past the refused value), settings in force that cannot be read or that Core would not load (likewise),
   list-script names that cannot be read or a `feeds.bundle` of Core's share that is not valid, with `--list-scripts` (likewise),
