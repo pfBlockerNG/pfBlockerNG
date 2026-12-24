@@ -14,7 +14,7 @@
     },
     "scripts": {
         "test": "phpunit",
-        "phpstan": "phpstan analyse --no-progress --memory-limit=2G",
+        "phpstan": "phpstan analyse --no-progress --memory-limit=4G",
         "phpcs": "phpcs -d memory_limit=1G"
     }
 }
