@@ -443,7 +443,8 @@ SHIM
 
     It 'keeps the PRIOR member list unchanged when iprange errors (rc!=0, e.g. a missing/unloadable ipset file), and logs the error'
       When call silently suppress
-      The status should be success
+      # A zero status would advance the applied record and leave this list uncarved until its feed changes.
+      The status should be failure
       The contents of file "${member}" should equal "$(printf '203.0.113.5\n203.0.113.7\n203.0.113.9')"
       The contents of file "${errorlog}" should include 'iprange error'
     End
@@ -546,7 +547,8 @@ SHIM
 
     It 'returns early: member file byte-identical, "Not found" error logged'
       When call silently suppress
-      The status should be success
+      # A missing iprange is a failed suppression. The member file is still left as it is.
+      The status should be failure
       The contents of file "${member}" should equal "$(printf '203.0.113.5\n203.0.113.7\n203.0.113.9')"
       The contents of file "${errorlog}" should include 'Not found'
     End
