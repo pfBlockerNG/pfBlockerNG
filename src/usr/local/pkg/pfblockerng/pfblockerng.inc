@@ -29671,25 +29671,22 @@ function pfb_open_sqlite($table, $message) {
 		// readers/writers (widget, alerts, pfBlockerNG_clearsqlite counter resets)
 		// coexist without 'database is locked'. WAL is a sticky property of the
 		// database file and must be set outside of a transaction.
-		try {
-			// querySingle both sets and returns the effective journal mode, so we
-			// can confirm WAL stuck (exec() returns only success, not the mode).
-			$journal_mode = strtolower((string) $db_handle->querySingle('PRAGMA journal_mode = WAL;'));
-			if ($journal_mode !== 'wal') {
-				pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL ({$journal_mode}) - {$message}");
-			}
-		}
-		catch (Exception $e) {
-			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL - {$message}");
+		// issue #5603: SQLite3 throws no exception here (exceptions are off), so each statement below is judged by what it
+		// returns: FALSE is a failure, and lastErrorMsg() says why.
+		// querySingle both sets and returns the effective journal mode, so we
+		// can confirm WAL stuck (exec() returns only success, not the mode).
+		$journal_mode = $db_handle->querySingle('PRAGMA journal_mode = WAL;');
+		if ($journal_mode === FALSE) {
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL ({$db_handle->lastErrorMsg()}) - {$message}");
+		} elseif (($journal_mode = strtolower((string) $journal_mode)) !== 'wal') {
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL ({$journal_mode}) - {$message}");
 		}
 
 		// Validate database integrity
-		$validate = $pfb_validate = FALSE;
-		try {
-			$validate = $db_handle->query("PRAGMA integrity_check;");
-		}
-		catch (Exception $e) {
-			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to validate database - {$message}");
+		$pfb_validate = FALSE;
+		$validate = $db_handle->query("PRAGMA integrity_check;");
+		if ($validate === FALSE) {
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to validate database ({$db_handle->lastErrorMsg()}) - {$message}");
 		}
 
 		if ($validate) {
@@ -29701,7 +29698,6 @@ function pfb_open_sqlite($table, $message) {
 		}
 
 		if (!$pfb_validate) {
-			logger(LOG_WARNING, localize_text("DNSBL SQLite3 database [ %s ] corrupt. Table deletion/re-creation completed.", $db_table), LOG_PREFIX_PKG_PFBLOCKERNG);
 			@copy("{$database}", "{$database}.invalid");
 			// IF EXISTS: the table may already be absent (e.g. a fresh/never-created
 			// DB, or exactly the table-6 'stats'/'lastclear' name mismatch this fix
@@ -29711,14 +29707,18 @@ function pfb_open_sqlite($table, $message) {
 			$db_create = "DROP TABLE IF EXISTS {$db_table}; {$db_create}";
 		}
 
-		try {
-			$db_handle->exec("BEGIN TRANSACTION;"
-					. "{$db_create}"
-					. "END TRANSACTION;");
+		if (!$db_handle->exec("BEGIN TRANSACTION;"
+				. "{$db_create}"
+				. "END TRANSACTION;")) {
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Database failure ({$db_handle->lastErrorMsg()}) - {$message}");
+			if (!$pfb_validate) {
+				logger(LOG_WARNING, localize_text("DNSBL SQLite3 database [ %s ] corrupt. Table deletion/re-creation failed.", $db_table), LOG_PREFIX_PKG_PFBLOCKERNG);
+			}
+			$db_handle->close();
+			return FALSE;
 		}
-		catch (Exception $e) {
-			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Database failure - {$message}");
-			return;
+		if (!$pfb_validate) {
+			logger(LOG_WARNING, localize_text("DNSBL SQLite3 database [ %s ] corrupt. Table deletion/re-creation completed.", $db_table), LOG_PREFIX_PKG_PFBLOCKERNG);
 		}
 
 		if ($table <= 4 && file_exists($database)) {

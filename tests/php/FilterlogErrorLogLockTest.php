@@ -80,7 +80,7 @@ final class FilterlogErrorLogLockTest extends TestCase
 	{
 		return [
 			'a folder' => ['folder', ['DNSBL_SQL: Failed to open DB - Query ip cache', 'DNSBL_SQL: Failed to open DB 2nd attempt - Query ip cache']],
-			'a file that is not a database' => ['not a database', ['DNSBL_SQL: Failed to enable WAL () - Query ip cache']],
+			'a file that is not a database' => ['not a database', ['DNSBL_SQL: Failed to enable WAL (file is not a database) - Query ip cache', 'DNSBL_SQL: Database failure (file is not a database) - Query ip cache']],
 		];
 	}
 
