@@ -111,7 +111,8 @@ type ipHoles struct {
 	mu   sync.Mutex // the pending file, seq, next and unpunched
 	seq  int        // the Sets kept so far: a try drops the pending file only when no Set came after it read it
 	next *ipRound   // the try that will read the pending file next
-	// the held unlocks whose punch, or whose put-back by a Lock, failed in a table: a Set that names one again has it punched again.
+	// the held unlocks whose punch, or whose put-back by a Lock, failed in a table: a Set that gives one another expiry, as the
+	// page's Unlock does, has it punched again. One sent back as held is no click on it, and stays as it is.
 	// shortcut: a restarted Core forgets them and takes such a Set as done; store them if that shows, the next Update opens the tables
 	unpunched []update.IPHole
 	wakeC     chan struct{}
@@ -245,8 +246,8 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	for _, w := range req.Unlocks { // the flush, under the hold, works out what to punch
 		known := func(o update.IPHole) bool { return sameHole(o, w) }
 		carried := slices.ContainsFunc(prev.Punch, known)
-		if carried || slices.ContainsFunc(h.unpunched, known) {
-			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet, or one that failed
+		if carried || slices.ContainsFunc(h.unpunched, known) && !slices.Contains(live, w) {
+			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet, or the user's Unlock after one that failed
 		}
 		fresh := carried || !slices.ContainsFunc(live, known)
 		asLong := func(o update.IPHole) bool { return sameHole(o, w) && o.Expires >= w.Expires }
@@ -406,7 +407,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 					if o.Expires > now.Unix() {
 						errs = append(errs, fmt.Errorf("%w; %s", err, kept))
 						h.setUnpunched(o, true)
-						// some of its tables may have the address back: a Set that names it again punches it again (set)
+						// some of its tables may have the address back: a queued Set that names it punches it again
 						if err := h.keepPunch([]update.IPHole{o}); err != nil {
 							errs = append(errs, err)
 						}
@@ -488,7 +489,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 	})
 }
 
-// setUnpunched keeps whether a Set that names o again has it punched again.
+// setUnpunched keeps whether a Set that gives o another expiry has it punched again.
 func (h *ipHoles) setUnpunched(o update.IPHole, unpunched bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
