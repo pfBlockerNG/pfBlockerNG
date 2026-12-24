@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `dd24b98c9`  core: take the feeds catalog and the built-in list scripts from the signed bundle  (#5820) — two quota notices, no review; Leveret triaged
 - `ca8e69be9`  dnsbl (4.0): release the startup lists on a data reload  (#5817) — two quota notices, no review; Codex and Leveret triaged
 - `d38fe5419`  dns: follow no redirect from an upstream DoH server (#5759)  (#5803) — not requested (owner); Codex and Leveret triaged
 - `68a94a3ef`  dns: refuse an upstream DoH body longer than a DNS message (#5346)  (#5751) — not requested (owner); Codex and Leveret triaged
