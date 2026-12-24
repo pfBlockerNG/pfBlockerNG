@@ -374,14 +374,18 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	defer cancel()
 	var (
 		hungUp  atomic.Bool // a deny ended the connection: nothing more is written to it
+		wmu     sync.Mutex  // frames are written one at a time, each by one Write
+		broken  bool        // a reply could not be written, or close_notify is being sent; guarded by wmu
 		dmu     sync.Mutex  // orders a deny's deadline before the one tls.Conn.Close sets for close_notify
 		closing bool        // close_notify is being sent: a deny leaves the deadline alone; guarded by dmu
+		cut     *time.Timer // a deny's TCP-level close of a DoT connection; guarded by dmu
+		endTLS  func()      // sends close_notify, once; nil until the DoT handshake completed
 	)
 	// A deny served from now on ends the connection at once. What is in flight is given up: its forwards fail, and nothing
 	// more is written. A plain TCP connection is closed. A DoT connection is never closed under its session: the deny moves
 	// its deadline back, which ends a handshake, a read or a reply being written, and a session that is up then ends with
-	// close_notify; whatever is still open closeBound after the deny (a reply write cut off cannot send the alert) is closed
-	// at the TCP level.
+	// close_notify at once, before the decider has given back the queries it still holds. Only a reply write that set its
+	// own deadline after the deny's can hold the alert back; closeBound after the deny it is cut off at the TCP level.
 	unwatch, denied := g.watchPeer(peer.Addr, func() {
 		hungUp.Store(true)
 		cancel()
@@ -394,7 +398,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		if !closing {
 			_ = conn.SetDeadline(time.Unix(1, 0))
 		}
-		time.AfterFunc(g.closeBound, func() { _ = conn.Close() }) // a reply write that set its own deadline after this one
+		cut = time.AfterFunc(g.closeBound, func() { _ = conn.Close() }) // a reply write that set its own deadline after this one
 	})
 	defer unwatch()
 	if denied {
@@ -413,12 +417,19 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		if g.dotHandshaken != nil {
 			g.dotHandshaken()
 		}
-		defer func() {
+		endTLS = sync.OnceFunc(func() {
+			wmu.Lock() // a reply being written finishes or is cut off first, and none starts after
+			broken = true
+			wmu.Unlock()
 			dmu.Lock()
 			closing = true
+			if cut != nil {
+				cut.Stop()
+			}
 			dmu.Unlock()
 			closeTLS(tc, conn, g.closeBound)
-		}()
+		})
+		defer endTLS()
 		stream = tc
 	}
 	listener := conn.LocalAddr().(*net.TCPAddr).AddrPort()
@@ -442,12 +453,13 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	})
 	var (
 		handlers sync.WaitGroup
-		wmu      sync.Mutex // frames are written one at a time, each by one Write
-		broken   bool       // a reply could not be written; guarded by wmu
 		slots    = make(chan struct{}, g.limits.ConnQueries)
 	)
 	defer func() { // the handlers end before the stream closes: a Close during a Write sends no close_notify
 		cancel()
+		if hungUp.Load() && endTLS != nil { // a denied session ends now: nothing more is written to it
+			endTLS()
+		}
 		handlers.Wait()
 		pool.close()
 	}()
