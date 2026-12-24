@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/support/AwaitsKilledProcess.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
@@ -41,6 +43,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfBlockerNG_clearsqlite')]
 final class UnboundControlIpcBoundTest extends TestCase
 {
+	use AwaitsKilledProcess;
+
 	/** Per-command and whole-batch budget every isolated row runs under. */
 	private const BUDGET = 2;
 
@@ -118,12 +122,13 @@ final class UnboundControlIpcBoundTest extends TestCase
 			'slow' => "\tsleep 8\n\tprintf 'completed %s\\n' \"\$*\" >> {$log}\n",
 			// Answers, but slowly enough that a per-name loop multiplies without a batch bound.
 			'crawl' => "\tsleep 0.7\n\tprintf 'completed %s\\n' \"\$*\" >> {$log}\n",
-			// Ignores SIGTERM and holds a descendant the expiry must also reap. The wait
-			// loop is pure shell (no child to signal), so only SIGKILL ends it, and the
-			// descendant's stdio is detached from the inherited capture pipe so its
-			// liveness is what the row observes -- not exec()'s wait for pipe EOF.
+			// Ignores SIGTERM and holds a sleep 300 descendant the expiry must also reap.
+			// The wait loop is pure shell (no child to signal), so only SIGKILL ends it,
+			// and the descendant's stdio is detached from the inherited capture pipe so
+			// its liveness is what the row observes -- not exec()'s wait for pipe EOF.
+			// 300 s is longer than the wait, so a descendant that was not killed is still there.
 			'termproof' => "\ttrap '' TERM\n"
-				. "\tsleep 30 > /dev/null 2>&1 < /dev/null &\n"
+				. "\tsleep 300 > /dev/null 2>&1 < /dev/null &\n"
 				. "\tprintf 'descendant %s\\n' \"\$!\" >> {$log}\n"
 				. "\tend=\$(( \$(date +%s) + 8 ))\n"
 				. "\twhile [ \"\$(date +%s)\" -lt \"\$end\" ]; do :; done\n"
@@ -403,17 +408,16 @@ final class UnboundControlIpcBoundTest extends TestCase
 
 	/**
 	 * Scenario: a transient control child that ignores SIGTERM and holds a descendant.
-	 *   Given a double that traps TERM, publishes a `sleep 30` descendant and busy-waits
+	 *   Given a double that traps TERM, publishes a `sleep 300` descendant and busy-waits
 	 *     past the budget
 	 *   When pfb_unbound_py_ccache_flush() runs
 	 *   Then the kill grace ends the command anyway and nothing of the control tree is
 	 *     left behind.
 	 *
 	 * The mode itself is pinned by testShippedControlBudgetAndReaperModeArePinned, not
-	 * here: whether an orphaned descendant outlives the run long enough for the liveness
-	 * check is scheduling-dependent off-appliance, so that pin is the deterministic
-	 * guard. What this row proves is the kill grace — the child neither completes nor
-	 * survives its budget, and no descendant is left when the pass returns.
+	 * here. This row waits until the published descendant has left the process table.
+	 * The descendant sleeps for 300 seconds, longer than that wait, so one that was not
+	 * killed is still there when the wait ends.
 	 */
 	public function testTermIgnoringControlChildIsKilledAndLeavesNoDescendant(): void
 	{
@@ -435,7 +439,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$this->assertNotContains('completed flush example.com', $run['control'],
 			'a TERM-ignoring control child must be SIGKILLed after the grace, not waited out');
 		foreach ($descendants as $pid) {
-			$this->assertFalse(@posix_kill($pid, 0),
+			$this->assertTrue($this->processIsGoneWithin($pid),
 				"the expiry must reap the whole transient control tree; PID {$pid} outlived it");
 		}
 	}
