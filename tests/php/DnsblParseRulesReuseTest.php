@@ -11,8 +11,10 @@ use PHPUnit\Framework\TestCase;
  * and the rules file beside the download ({header}.rules, same place as
  * {header}.norm.src.xxhash128) holds the active stamp ["g", mode, parser generation].
  * The stamp is not a row of the list. A missing file is one reparse from the last
- * download, and not a fetch. The shell "DNSBL Domain/IP Counts" table reads the
- * same .txt lines pfb_dnsbl_feed_count() counts.
+ * download when that list and the download are both on disk, and not a fetch.
+ * An empty list stays current when it has no rules file; with one, the stamp decides.
+ * Without either, the answer is the #1083 check. The shell "DNSBL Domain/IP Counts"
+ * table reads the same .txt lines pfb_dnsbl_feed_count() counts.
  */
 #[CoversFunction('pfb_dnsbl_parse_rules_stamp')]
 #[CoversFunction('pfb_dnsbl_rules_current')]
@@ -199,19 +201,64 @@ final class DnsblParseRulesReuseTest extends TestCase
 		$orig = "{$this->dir}/feed.orig";
 		$this->assertSame('', pfb_dnsbl_staging_first_line($txt));
 		$before = $this->current($txt);
-		$this->assertFalse($before, 'an empty list with no rules file would rebuild, got ' . var_export($before, TRUE));
-		$this->assertFalse(pfb_dnsbl_verbatim_reuse_active(TRUE, FALSE, FALSE, TRUE, $before));
+		$this->assertTrue($before, 'an empty list has nothing to parse again, got ' . var_export($before, TRUE));
+		$this->assertTrue(pfb_dnsbl_verbatim_reuse_active(TRUE, FALSE, FALSE, TRUE, $before));
+		$this->assertFalse($this->staleRebuild($before), 'a missing stamp must not rebuild an empty list');
 
 		pfb_dnsbl_rules_write($orig);
 		$this->assertSame('', file_get_contents($txt), 'no domains still leaves an empty list, not a stamp row');
+		file_put_contents($this->rulesPath(), '["g","strict",2]' . "\n");
 		$pass = $this->current($txt);
-		$this->assertTrue($pass, 'the rules file makes the empty list current, got ' . var_export($pass, TRUE));
-		$this->assertTrue(pfb_dnsbl_verbatim_reuse_active(TRUE, FALSE, FALSE, TRUE, $pass));
+		$this->assertFalse($pass, 'a rules file of another generation is parsed again, got ' . var_export($pass, TRUE));
+		$this->assertTrue($this->staleRebuild($pass), 'that parse is one rebuild from the last download');
+		$this->assertFalse(pfb_dnsbl_verbatim_reuse_active(TRUE, FALSE, FALSE, TRUE, $pass));
 
+		pfb_dnsbl_rules_write($orig);
 		$again = $this->current($txt);
-		$this->assertTrue($again, 'the next pass must not rebuild, got ' . var_export($again, TRUE));
+		$this->assertTrue($again, 'after that parse the next pass must not rebuild, got ' . var_export($again, TRUE));
 		$this->assertFalse($this->staleRebuild($again));
 		$this->assertSame(0, pfb_dnsbl_feed_count($this->dir));
+	}
+
+	public function testAnEmptyListWithAnotherModesStampIsParsedOnceThenReused(): void
+	{
+		global $pfb;
+		$txt = $this->stage('', "strict-dropped.example\n");
+		$orig = "{$this->dir}/feed.orig";
+		$this->assertSame('', pfb_dnsbl_staging_first_line($txt));
+		$this->assertFileDoesNotExist($this->rulesPath());
+
+		// Without a rules file the empty list stays current, even with a last download.
+		$plain = $this->current($txt);
+		$this->assertTrue($plain, 'an empty list with no rules file stays current, got ' . var_export($plain, TRUE));
+		$this->assertTrue(pfb_dnsbl_verbatim_reuse_active(TRUE, FALSE, FALSE, TRUE, $plain));
+		$this->assertFalse($this->staleRebuild($plain), 'a missing rules file must not parse an empty list again');
+
+		// Strict left no names. Lenient is another mode, so that stamp is parsed again once.
+		file_put_contents($this->rulesPath(), self::STAMP_STRICT . "\n");
+		$pfb['dnsbl_parse_mode'] = PfbDnsblParseMode::Lenient;
+		$changed = $this->current($txt);
+		$this->assertFalse($changed, 'a stamp of another mode must be parsed again, got ' . var_export($changed, TRUE));
+		$this->assertFalse(pfb_dnsbl_verbatim_reuse_active(TRUE, FALSE, FALSE, TRUE, $changed));
+		$this->assertFalse(pfb_dnsbl_norm_reuse_skip(TRUE, FALSE, FALSE, FALSE, TRUE, $changed, FALSE));
+		$stale = $this->staleRebuild($changed);
+		$this->assertTrue($stale, 'that parse happens once from the last download, got ' . var_export($stale, TRUE));
+		$this->assertFileExists($orig);
+		$this->assertFalse(
+			pfb_dnsbl_hold_stale_rebuild_skip($stale, FALSE, TRUE),
+			'the reparse is not a fetch'
+		);
+
+		$before = file_get_contents($txt);
+		pfb_dnsbl_rules_write($orig);
+		$this->assertSame('', $before);
+		$this->assertSame($before, file_get_contents($txt), 'recording the stamp must not add a row');
+		$this->assertSame(self::STAMP_LENIENT . "\n", file_get_contents($this->rulesPath()));
+		$next = $this->current($txt);
+		$this->assertTrue($next, 'the next Update must reuse the empty list, got ' . var_export($next, TRUE));
+		$this->assertTrue(pfb_dnsbl_verbatim_reuse_active(TRUE, FALSE, FALSE, TRUE, $next));
+		$this->assertTrue(pfb_dnsbl_norm_reuse_skip(TRUE, FALSE, FALSE, FALSE, TRUE, $next, FALSE));
+		$this->assertFalse($this->staleRebuild($next), 'the next Update must not parse it again');
 	}
 
 	/** @return array<string, array{string}> */
@@ -315,15 +362,26 @@ final class DnsblParseRulesReuseTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/feed.orig");
 
 		$current = $this->current($txt);
-		$this->assertFalse($current, 'no rules file is not current, got ' . var_export($current, TRUE));
+		$this->assertTrue($current, 'without a download the stamp does not apply, got ' . var_export($current, TRUE));
 		$stale = $this->staleRebuild($current);
-		$this->assertTrue($stale);
-		$this->assertTrue(
+		$this->assertFalse($stale, 'a current-generation list with no download is not dropped');
+		$this->assertFalse(
 			pfb_dnsbl_hold_stale_rebuild_skip($stale, TRUE, FALSE),
+			'Hold with a staged list and no download stays in the manifest'
+		);
+		$this->assertTrue(pfb_dnsbl_verbatim_reuse_active(TRUE, FALSE, FALSE, TRUE, $current));
+
+		// A pre-NDJSON list is still the #1083 stale generation. Hold does not fetch; anything else does.
+		$csv = pfb_dnsbl_rules_current(',x.example.com,,1,F,ALIAS', $this->rulesPath());
+		$this->assertFalse($csv, 'a pre-NDJSON list with no download stays stale, got ' . var_export($csv, TRUE));
+		$csvStale = $this->staleRebuild($csv);
+		$this->assertTrue($csvStale);
+		$this->assertTrue(
+			pfb_dnsbl_hold_stale_rebuild_skip($csvStale, TRUE, FALSE),
 			'Hold with no download stays held and does not fetch'
 		);
 		$this->assertFalse(
-			pfb_dnsbl_hold_stale_rebuild_skip($stale, FALSE, FALSE),
+			pfb_dnsbl_hold_stale_rebuild_skip($csvStale, FALSE, FALSE),
 			'without Hold, no download keeps today\'s stale-generation fetch'
 		);
 

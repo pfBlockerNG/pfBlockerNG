@@ -316,6 +316,7 @@ test_smoke_dnsbl_control.py::test_legacy_dns_txt_control_inert_by_default[ipv6] 
 test_smoke_dnsbl_empty_scheme_ip.py 30.24
 test_smoke_dnsbl_empty_scheme_ip.py::test_empty_scheme_ip_collected_and_embedded_url_ignored[lenient] 8.62
 test_smoke_dnsbl_empty_scheme_ip.py::test_empty_scheme_ip_collected_and_embedded_url_ignored[strict] 21.62
+test_smoke_dnsbl_parse_mode_change.py 92.00
 test_smoke_dnsbl_plain_cidr.py 35.68
 test_smoke_dnsbl_plain_cidr.py::test_plain_cidr_lines_collected_as_ranges_and_bad_mask_rejected[lenient] 15.30
 test_smoke_dnsbl_plain_cidr.py::test_plain_cidr_lines_collected_as_ranges_and_bad_mask_rejected[strict] 20.38
