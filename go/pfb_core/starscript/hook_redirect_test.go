@@ -103,6 +103,26 @@ func TestAHooksRequestIsNotRedirectedFromHTTPSToHTTP(t *testing.T) {
 	}
 }
 
+// Issue #5835: a hook that does not ask to follow redirects is told why one from HTTPS to HTTP fails, not to give an option that
+// would not help.
+func TestAHookIsNotToldToFollowARedirectFromHTTPSToHTTP(t *testing.T) {
+	secure, clear, _, plain := redirectServices(t)
+	_, err := ask(t, "get", fmt.Sprintf("%s/to?302&%s/end", secure, clear), "")
+	if err == nil || !strings.Contains(err.Error(), "redirect from HTTPS to HTTP") || plain.Load() != 0 {
+		t.Errorf("error %v, the HTTP service was asked %d times, want the redirect refused for its reason", err, plain.Load())
+	}
+}
+
+// Issue #5835: a Referer the hook gives is a header like any other: a followed redirect keeps it.
+func TestAHooksOwnRefererIsKept(t *testing.T) {
+	secure, _, _, _ := redirectServices(t)
+	call := fmt.Sprintf(`http.get("%[1]s/to?302&%[1]s/end", headers = {"Referer": "https://portal.test/"}, follow_redirects = True)["body"]`, secure)
+	v, err := starlark.Eval(new(starlark.Thread), "hook.star", call, hookBuiltins())
+	if err != nil || !strings.Contains(v.String(), "referer=https://portal.test/") {
+		t.Errorf("body %v, error %v, want the hook's Referer", v, err)
+	}
+}
+
 // Issue #5835: a hook that asks to follow redirects follows every other one, 10 requests at most. The address it is sent to gets the
 // hook's header, and the body where the status keeps it, but not the address before it, which can hold a secret.
 func TestAHooksRequestFollowsRedirectsWhenAsked(t *testing.T) {

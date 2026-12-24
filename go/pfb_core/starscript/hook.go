@@ -80,7 +80,7 @@ func removedRun(err error) string {
 }
 
 // redirects is the redirect rule of a hook's request, whose address, headers and body can hold a secret: a redirect is followed only
-// when the hook asks for it, never from HTTPS to HTTP, and without the Referer Go adds, the address before it.
+// when the hook asks for it, never from HTTPS to HTTP, and without the Referer Go adds when the hook gave none: the address before it.
 func redirects(follow bool) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		switch {
@@ -91,7 +91,9 @@ func redirects(follow bool) func(*http.Request, []*http.Request) error {
 		case len(via) >= 10:
 			return errors.New("stopped after 10 redirects")
 		}
-		req.Header.Del("Referer")
+		if via[0].Header.Get("Referer") == "" {
+			req.Header.Del("Referer")
+		}
 		return nil
 	}
 }
