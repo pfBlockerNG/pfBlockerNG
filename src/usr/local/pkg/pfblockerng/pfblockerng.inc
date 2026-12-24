@@ -14108,7 +14108,7 @@ function pfb_pfctl_test_match_count(string $output): int {
 	return (int) $output;
 }
 
-// Parse `pfctl -t <table> -T test -v -f <file> 2>&1` output. FreeBSD pfctl prints one
+// Parse the trimmed lines of `pfctl -t <table> -T test -v -f <file> 2>&1`. FreeBSD pfctl prints one
 // "M  <address>" line per matched address, then the "N/M addresses match." summary;
 // an entry matched only by a negated table entry prints nothing. Returns the matched
 // addresses as keys.
@@ -14117,7 +14117,7 @@ function pfb_pfctl_test_match_count(string $output): int {
 function pfb_pfctl_test_verbose_matches(array $output): array {
 	$matched = [];
 	foreach ($output as $line) {
-		if (preg_match('/^M\s+([0-9A-Fa-f.:]+)$/', trim($line), $match) === 1) {
+		if (preg_match('/^M\s+([0-9A-Fa-f.:]+)$/', $line, $match) === 1) {
 			$matched[$match[1]] = TRUE;
 		}
 	}
@@ -14143,8 +14143,9 @@ function pfb_pfctl_table_test(string $table, array $addrs, string $pfctl_bin, st
 		$output = [];
 		exec($command, $output);
 		$output = array_values(array_filter(array_map('trim', $output), static fn (string $l): bool => $l !== ''));
+		$total = count($batch);
 		foreach ($output as $line) {
-			if (preg_match('/^([0-9]+)\/' . count($batch) . ' addresses match\.$/', $line, $m) === 1 && (int) $m[1] <= count($batch)) {
+			if (preg_match("/^([0-9]+)\/{$total} addresses match\.$/", $line, $m) === 1 && (int) $m[1] <= $total) {
 				return [(int) $m[1], pfb_pfctl_test_verbose_matches($output), ''];
 			}
 		}
@@ -28075,7 +28076,7 @@ function pfb_collect_localip(bool $wan_neighbours = TRUE) {
 		$pfb_local[] = $onetoone['source']['address'];
 	}
 
-	// Replace each 'Firewall Alias' with its addresses and subnets; a host name or a range is left out.
+	// Replace each 'Firewall Alias' with its addresses and subnets (#782, #784); a host name or a range is left out.
 	$pfb_alias_addrs = array();
 	foreach (config_get_path('aliases/alias', []) as $alias) {
 		if (is_array($alias) && isset($alias['name'])) {
@@ -28131,12 +28132,9 @@ function pfb_collect_localip(bool $wan_neighbours = TRUE) {
 	}
 
 	// Collect runtime IPv6 addresses for inbound/outbound list matching.
-	// pfSense stores an interface's IPv6 assignment under ['ipaddrv6']/['subnetv6'];
-	// ['ipaddr'] (read by the interface loop above) only ever holds the IPv4 value or a
-	// mode keyword (dhcp/pppoe/…) — never an IPv6 literal, static or dynamic. So this
-	// runtime block is the SOLE source of interface-IPv6 locality, for every assignment
-	// mode (static as well as track6/dhcp6/SLAAC): get_configured_ipv6_addresses()
-	// returns the actual runtime addresses (keyed by friendly interface name).
+	// ['ipaddr'] (read by the interface loop above) never holds an IPv6 address, so the IPv6
+	// networks of the interfaces come from here alone, for every assignment mode:
+	// get_configured_ipv6_addresses() returns one runtime address for each interface name.
 	$pfb_v6 = get_configured_ipv6_addresses();
 	if (!empty($pfb_v6)) {
 		foreach ($pfb_v6 as $iface => $v6addr) {
