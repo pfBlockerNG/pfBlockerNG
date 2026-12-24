@@ -61,6 +61,38 @@ func TestDenyEndsOpenTCPAndDoTConnectionsThatSendNothing(t *testing.T) {
 	}
 }
 
+// A deny ends a TCP or DoT connection that waits with its pipeline full and gives up the queries the decider still holds:
+// what they forward from then on fails at once, so they end and the connection's slot is freed, instead of running on for
+// a client that is gone.
+func TestDenyGivesUpTheQueriesOfAConnectionWaitingWithItsPipelineFull(t *testing.T) {
+	for _, dot := range []bool{false, true} {
+		t.Run(streamName(dot), func(t *testing.T) {
+			r := newRig(t, rigConfig{acl: "access-control: 127.0.0.0/8 allow\n"})
+			c := streamDialer(t, r, dot)("127.0.0.1")
+			held := make([]decidedQuery, 0, r.g.limits.ConnQueries)
+			for i := range r.g.limits.ConnQueries {
+				tcpSend(t, c, buildQuery(t, uint16(i+1), "held.example.", true))
+				held = append(held, r.recvQuery()) // the decider holds it
+			}
+			tcpSend(t, c, buildQuery(t, uint16(r.g.limits.ConnQueries+1), "unread.example.", true)) // not read: the pipeline is full
+			if n := r.g.tcpConns.Load(); n != 1 {
+				t.Fatalf("before the deny: %d TCP and DoT slots are held, want the connection's 1", n)
+			}
+
+			rewriteACL(t, r, "access-control: 127.0.0.1/32 deny\n")
+			requireHungUp(t, c, "the deny, with its pipeline full")
+			for _, q := range held {
+				r.p.forward(q.id, q.wire)
+				if e := r.p.recvEvent(); e.reply != nil {
+					t.Fatalf("after the deny a held query still forwarded and got %d bytes back: its work was not given up", len(e.reply))
+				}
+				r.p.drop(q.id)
+			}
+			eventually(t, "the denied connection's slot to be freed", func() bool { return r.g.tcpConns.Load() == 0 })
+		})
+	}
+}
+
 func TestDenyEndsOpenDoHConnectionsButNotATrustedFrontEnds(t *testing.T) {
 	for _, h2 := range []bool{false, true} {
 		t.Run(protoName(h2), func(t *testing.T) {
