@@ -224,12 +224,12 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	public function testAPolicysEntriesAreAddedToBaselines(): void
 	{
 		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::On;
-		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,,Lan';
+		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,,Lan,net';
 		$this->policies([['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com'], ['tld' => 'lan'], ['tld' => 'org']]]]);
 
 		$this->update();
 
-		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '3'], $this->entries());
+		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '4'], $this->entries());
 	}
 
 	/** Scenario (#5821): two policies have the same Deny rule and the same TLD, and one more of each: an entry that both have counts once. */
@@ -262,6 +262,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	/** Scenario (#5192): a policy that is off, or has no Deny rule and its features off or left to Baseline, makes no built-in group active. */
 	public function testAPolicyThatBlocksByNoBuiltInGroupHandsNoneOver(): void
 	{
+		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com';	// Baseline's list is kept while its TLD Allow is off
 		$this->policies([
 			['bypassAll' => TRUE],
 			['permit' => [['domain' => 'a.example']], 'tldAllow' => 'off', 'tldAllowList' => [['tld' => 'com']], 'idnMode' => 'off', 'regex' => 'fallthrough', 'denyRegex' => [['pattern' => '^ads']]],

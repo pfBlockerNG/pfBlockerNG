@@ -7320,7 +7320,7 @@ function pfb_outpost_list_script_notices(array $issues): void
  * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
  * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as $regexes, the count of
  * the snapshot this Update wrote, the policies' included (issue #5667), else of the one the decider serves, else the configured
- * list's. Each Group Policy that applies adds its own: its IDN mode, its TLDs and its Deny rules, an entry that several have once
+ * list's. Each enabled Group Policy in the snapshot adds its own: its IDN mode, its TLDs and its Deny rules, an entry that several have once
  * (issue #5821). Core reports each policy that it left out of the snapshot in $issues.
  * Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
  *
