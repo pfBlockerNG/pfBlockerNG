@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `1a20acfd1`  www: read the IP page's texts from i18n/en.json  (#5819) — `924080a08` reviewed; devel merged in and one conflict resolved since
+- `f76aa5335`  ip: Kill States tests every state address  (#5825) — `b54e2f109` reviewed; one test tightened since
 - `66a0008b1`  www: keep every feed of a group that shares its header with another  (#5833) — quota twice
 - `c01fd02c7`  pfB-ZTA step 2: pinholes and tags in both Outposts  (#5839) — quota notice only, no review; Leveret triaged
 - `1ec93533e`  www: set pfB-DNS's concurrency limits in DNS General  (#5757) — finished review of `7d1255bf4` only; later heads unreviewed; Leveret triaged
