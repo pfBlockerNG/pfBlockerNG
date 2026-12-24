@@ -134,7 +134,7 @@ func TestAnISCThreatListHasNoParseError(t *testing.T) {
 
 // GIVEN a feed whose list came from a web page while the setting was off
 // WHEN the setting is turned on and off again, and its source has not changed
-// THEN each run follows the setting on the stored download, and the list stays throughout; a script that is gone is none.
+// THEN each run follows the setting on the stored download, and the list stays throughout; a script that is gone fails it first.
 func TestTheSettingTakesEffectOnAStoredDownload(t *testing.T) {
 	t.Parallel()
 	stage, _, source := localStage(t)

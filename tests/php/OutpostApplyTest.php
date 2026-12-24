@@ -1292,7 +1292,7 @@ final class OutpostApplyTest extends TestCase
 	}
 
 	private const REFUSED = ['resource' => self::ABUSE, 'stage' => 'script', 'code' => 'list_script_refused',
-		'message' => "[ Abuse ] pre-script 'pfblockerng.sh' is not a list script of this group type and slot, or its file no longer exists; it was skipped"];
+		'message' => "[ Abuse ] pre-script 'pfblockerng.sh' is not a list script of this group type and slot, or its file no longer exists; the group's lists are not updated and their last ones stay"];
 
 	/** The refused-list-script notices an apply raised, and the notifications sent for them. */
 	private static function listScriptNotices(array $r): array

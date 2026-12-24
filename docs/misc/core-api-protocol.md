@@ -2849,8 +2849,8 @@ space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then the rest of th
 format character; anything else is `invalid_argument` (`name`). A feed stores the bare name, so a saved reference survives
 the move. A name with `pfB_` after the group prefix (`ip_pre_pfB_AWS_EU.star`), in any letter case, is reserved for the built-ins
 (issue #5137): `SaveListScript` refuses it, so a script shipped later never takes the name of one of the admin's.
-That holds for the import below too: a 4.0 script with such a name stays where it is, and a list that names it runs
-without it, until the admin renames the script and selects it in the list again.
+That holds for the import below too: a 4.0 script with such a name stays where it is, and a list that names it
+as its pre-script fails and keeps its last list (a post-script is skipped), until the admin renames the script and selects it in the list again.
 
 On pfSense, the Edit List Scripts page calls these methods, and the IP and DNSBL list pages offer the names
 `ListListScripts` gives and the scripts the list already names, so saving a list keeps them while Core does not answer or

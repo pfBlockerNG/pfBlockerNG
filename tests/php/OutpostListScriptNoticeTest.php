@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Owner decision: an Update that skips a group's stored list script raises a GUI notice that names the group and the
+ * Owner decision: an Update that refuses a group's stored list script raises a GUI notice that names the group and the
  * script, and sends it through the box's notification channels, once per Update. Core reports each refused group and
  * script once per Update as a `list_script_refused` issue in the apply request; the apply files the notice from it
  * (pfSense's file_notice() sends a notice that is not local-only through the channels itself), and the issue ledger
@@ -37,7 +37,8 @@ final class OutpostListScriptNoticeTest extends TestCase
 	private static function refused(string $group, string $slot, string $name): array
 	{
 		return ['resource' => "feed/ipv4:{$group}_v4", 'stage' => 'script', 'code' => 'list_script_refused',
-			'message' => "[ {$group} ] {$slot}-script '{$name}' is not a list script of this group type and slot, or its file no longer exists; it was skipped"];
+			'message' => "[ {$group} ] {$slot}-script '{$name}' is not a list script of this group type and slot, or its file no longer exists; "
+				. ($slot === 'pre' ? "the group's lists are not updated and their last ones stay" : 'it was skipped')];
 	}
 
 	/**

@@ -202,6 +202,7 @@ func TestHoldsDisabledBaselineAndWithoutBaseline(t *testing.T) {
 		{name: "held with a list and a download", state: "hold", hasList: true, hasOrig: true, want: "held"},
 		{name: "held baseline with a pre-script", state: "hold", preScript: "ip_pre_test.sh", hasOrig: true, hasList: true, want: "reparsed"},
 		{name: "held baseline with a post-script", state: "hold", postScript: "ip_post_test.sh", hasOrig: true, hasList: true, want: "reparsed"},
+		{name: "held with a list and a pre-script that is gone", state: "hold", preScript: "ip_pre_gone.sh", hasOrig: true, hasList: true, want: "held"},
 		{name: "hold without a list parses its download", state: "hold", hasOrig: true, want: "reparsed"},
 		{name: "hold never downloaded downloads once", state: "hold", verdict: VerdictChanged, want: "changed", requests: 1},
 		{name: "disabled row", state: "disabled", hasOrig: true, hasList: true, want: "held"},
@@ -226,7 +227,7 @@ func TestHoldsDisabledBaselineAndWithoutBaseline(t *testing.T) {
 			scripts := t.TempDir()
 			stage.Paths.ScriptDirs = []string{scripts}
 			for _, name := range []string{tc.preScript, tc.postScript} {
-				if name != "" {
+				if name != "" && name != "ip_pre_gone.sh" {
 					if err := os.WriteFile(filepath.Join(scripts, name), []byte("#!/bin/sh\ntrue\n"), 0o755); err != nil {
 						t.Fatal(err)
 					}
