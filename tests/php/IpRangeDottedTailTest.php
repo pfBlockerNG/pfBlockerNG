@@ -329,7 +329,8 @@ final class IpRangeDottedTailTest extends TestCase
 		return [
 			'address, then a name with a hyphen'  => ['2001:db8::5 mail-server.example.com', ['2001:db8::5']],
 			'network, then a remark with one'     => ['2001:db8::/32 ; SBL-123 example.org', ['2001:db8::/32']],
-			'range, then a name'                  => ['2001:db8::10-2001:db8::1f example.com', ['2001:db8::10', '2001:db8::1f']],
+			// A range that shares its row loads as such (issue #5579).
+			'range, then a name'                  => ['2001:db8::10-2001:db8::1f example.com', ['2001:db8::10/124']],
 			'address, then a remark with one'     => ['2001:db8::5 # mail-server.example.com', ['2001:db8::5']],
 			'two networks with dotted tails'      => ['2001:db8::1.2.3.0/120-2001:db8::1.2.4.0/120', ['2001:db8::102:300/120', '2001:db8::102:400/120']],
 			'two networks, one octet padded'      => ['2001:db8::1.2.3.000/120-2001:db8::1.2.4.0/120', ['2001:db8::102:400/120']],
@@ -364,5 +365,41 @@ final class IpRangeDottedTailTest extends TestCase
 		$row = '::1.2.3.0:1-::1.2.3.255:1';
 		$results = $this->parseOnAppliance([$row], 'auto', 'off')['results'];
 		$this->assertSame(['entries' => [], 'suppressed' => FALSE, 'parse_fail_delta' => 1], $results[$row]);
+	}
+
+	/** @return array<string, array{string, string}> dotted row, hex row */
+	public static function rangesThatShareTheirRow(): array
+	{
+		return [
+			'range, then an address'   => ['2a01:4f8::198.51.100.0-2a01:4f8::198.51.100.255,2a00:1450::9', '2a01:4f8::c633:6400-2a01:4f8::c633:64ff,2a00:1450::9'],
+			'short tails in a tag'     => ['<td>2a01:4f8::99.74.0.0 - 2a01:4f8::99.74.0.255</td>', '<td>2a01:4f8::634a:0 - 2a01:4f8::634a:ff</td>'],
+			'IPv4-mapped, a column'    => ['::ffff:1.2.3.0-::ffff:1.2.3.255,x', '::ffff:102:300-::ffff:102:3ff,x'],
+			'IPv4-compatible, a column' => ['::1.2.3.0-::1.2.3.255;x', '::102:300-::102:3ff;x'],
+			'a name, then a range'     => ['Org:2a01:4f8::198.51.100.0-2a01:4f8::198.51.100.255', 'Org:2a01:4f8::c633:6400-2a01:4f8::c633:64ff'],
+			'one dotted end'           => ['2a01:4f8::198.51.100.0-2a01:4f8::c633:64ff x', '2a01:4f8::c633:6400-2a01:4f8::c633:64ff x'],
+			'a name ending in hex'     => ['List A:2a01:4f8::198.51.100.0-2a01:4f8::198.51.100.255', 'List A:2a01:4f8::c633:6400-2a01:4f8::c633:64ff'],
+		];
+	}
+
+	/**
+	 * Given an IPv6 range with dotted IPv4 tails that shares its row with other text (issue #5579),
+	 * When it is parsed on an IPv6 list, in Auto and Regex,
+	 * Then no error ends the run and it loads what the same row written in hex loads.
+	 */
+	public function testARangeThatSharesItsRowLoadsWhatItsHexSpellingLoads(): void
+	{
+		$rows = [];
+		foreach (self::rangesThatShareTheirRow() as [$dotted, $hex]) {
+			array_push($rows, $dotted, $hex);
+		}
+		foreach (['auto', 'regex'] as $pftype) {
+			$results = $this->parseOnAppliance($rows, $pftype, 'off')['results'];
+			foreach (self::rangesThatShareTheirRow() as $name => [$dotted, $hex]) {
+				$this->assertArrayNotHasKey('error', $results[$hex], "{$name}, {$pftype}: {$hex}");
+				$this->assertSame($results[$hex], $results[$dotted], "{$name}, {$pftype}: {$dotted}");
+			}
+		}
+		$this->assertSame(['2a01:4f8::c633:6400/120', '2a00:1450::9'],
+			$this->parseOnAppliance([$rows[0]], 'auto', 'off')['results'][$rows[0]]['entries']);
 	}
 }
