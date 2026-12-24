@@ -360,7 +360,7 @@ final class SyncPassInventoryResetTest extends TestCase
 	 * Given an IPv4 Deny group with a feed and a typed Custom List, and a Permit group with a Custom List
 	 * When  a pass parses the lists
 	 * Then  the rows typed into the Deny Custom List are kept beside its snapshot for the Suppression step, those of no
-	 *       other list are, and a list that Enable Domain/AS resolves from now on loses its copy.
+	 *       other list are, and the copy of a list that Enable Domain/AS resolves from now on is empty.
 	 */
 	public function testAPassKeepsWhatIsTypedIntoADenyCustomList(): void
 	{
@@ -390,7 +390,7 @@ final class SyncPassInventoryResetTest extends TestCase
 		touch("{$this->root}/deny/GroupA_custom_v4.update");
 		sync_package_pfblockerng();
 		$this->assertSame("45.66.77.11\n", file_get_contents("{$this->root}/deny/GroupA_custom_v4.txt"), 'precondition: the pass resolved the list');
-		$this->assertSame([], glob("{$this->root}/snapshot/*.typed"));
+		$this->assertSame('', file_get_contents("{$this->root}/snapshot/GroupA_custom_v4.typed"), 'nothing in it is typed');
 	}
 
 	/**

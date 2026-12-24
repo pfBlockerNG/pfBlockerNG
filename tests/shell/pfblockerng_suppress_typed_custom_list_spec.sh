@@ -19,7 +19,7 @@ Describe 'suppress() on a typed Custom List'
 		tempfile="${work}/t1"; tempfile2="${work}/t2"; dupfile="${work}/t3"; dedupfile="${work}/t4"
 		masterfile="${work}/master"; mastercat="${work}/mastercat"; errorlog="${work}/err.log"
 		true > "$masterfile"; true > "$errorlog"
-		dedup='off'
+		dedup='off'; ip_placeholder='240.0.0.0'
 		pathaggregate="$(real_iprange)"
 	}
 	cleanup() { rm -rf "$work"; }
@@ -74,6 +74,18 @@ Describe 'suppress() on a typed Custom List'
 		The contents of file "$list" should equal "$(printf '192.0.2.0/24\n198.51.100.1\n198.51.100.128/25')"
 	End
 
+	It 'with an empty copy (the list was resolved at its last parse), does not take the snapshot for typed rows'
+		Skip if 'iprange is not installed' no_iprange
+		printf '192.0.2.100\n198.51.100.1\n' > "$list"
+		cp "$list" "${work}/snap/Own_custom_v4.snap"
+		true > "$typed"
+
+		When call suppress typed
+		The status should be success
+		The stdout should start with 'Own_custom_v4'
+		The contents of file "$list" should equal '198.51.100.1'
+	End
+
 	It 'with neither, keeps the list whole'
 		Skip if 'iprange is not installed' no_iprange
 		printf '192.0.2.0/24\n' > "$list"
@@ -116,6 +128,40 @@ Describe 'suppress() on a typed Custom List'
 		The stdout should include 'keeping previous list'
 		The contents of file "$list" should equal '192.0.2.0/24'
 		The contents of file "$errorlog" should include 'iprange error'
+	End
+
+	Describe 'when the typed rows cannot be copied'
+		Parameters
+			'the read'
+			'the write'
+		End
+		# grep ends with 2 when it cannot read a file, and with 1 when no row matches.
+		grep() { case "$*" in *' /'*.typed) [ "$fail" = 'the read' ] && return 2 ;; esac; command grep "$@"; }
+
+		It "keeps the list whole when $1 fails"
+			Skip if 'iprange is not installed' no_iprange
+			fail="$1"
+			[ "$fail" = 'the read' ] || tempfile="${work}/none/t1"
+			printf '192.0.2.0/24\n' > "$list"
+			printf '192.0.2.100\n' > "$typed"
+
+			When call suppress typed
+			The status should be success
+			The stdout should include 'keeping previous list'
+			The stderr should be defined
+			The contents of file "$list" should equal '192.0.2.0/24'
+		End
+	End
+
+	It 'suppresses the list when no typed row is an address'
+		Skip if 'iprange is not installed' no_iprange
+		printf '192.0.2.100\n198.51.100.1\n' > "$list"
+		printf 'localhost\n' > "$typed"
+
+		When call suppress typed
+		The status should be success
+		The stdout should start with 'Own_custom_v4'
+		The contents of file "$list" should equal '198.51.100.1'
 	End
 
 	# The recompute writes the masterfile rows of a list it leaves as Suppression left it: they follow the list, as a feed's do.

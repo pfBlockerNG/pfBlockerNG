@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
 final class ReputationTypedCustomListSuppressionTest extends TestCase
 {
 	private const PKG = __DIR__ . '/../../src/usr/local/pkg/pfblockerng';
+	private const PLACEHOLDER = '240.0.0.0';
 	private const SUPPRESSED = '198.51.100.100';
 	private const SIX = ['198.51.100.3', '198.51.100.41', '198.51.100.77', '198.51.100.130', '198.51.100.190', '198.51.100.222'];
 
@@ -80,6 +81,7 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 				_rep) reputation_max ;;
 				recompute) pfb_recompute "\$@" ;;
 				pmax) reputation_pmax ;;
+				closing) emptyfiles ;;
 				suppress) suppress "\${5:-}" ;;
 			esac
 			SH);
@@ -142,7 +144,7 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 	/**
 	 * One Update of Deny groups that hold a Custom List only, in priority order.
 	 *
-	 * @param string $step 'max', 'pmax', 'dmax' or 'dmax+pmax' (dMAX leaves the /24 to the pMAX pass after it)
+	 * @param string $step 'max', 'pmax', 'dmax', 'dmax+pmax' (dMAX leaves the /24 to the pMAX pass after it) or 'dmax=pmax' (the same limit)
 	 * @param array<string,list<string>> $groups each group's typed rows
 	 * @param list<string> $parsed the groups this Update parses; the others keep what the last one left
 	 * @param list<string> $resolved the groups with Enable Domain/AS
@@ -171,10 +173,10 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 		file_put_contents("{$r}/members", $members);
 		$recomputed = $step !== 'max' || $this->dedup === 'on';
 		if ($recomputed) {
-			[$mode, $max] = ['max' => ['off', 0], 'pmax' => ['pmax', 5], 'dmax' => ['dmax', 5], 'dmax+pmax' => ['dmax', 50]][$step];
+			[$mode, $max] = ['max' => ['off', 0], 'pmax' => ['pmax', 5], 'dmax' => ['dmax', 5], 'dmax+pmax' => ['dmax', 50], 'dmax=pmax' => ['dmax', 5]][$step];
 			$this->runScript("recompute v4 {$r}/members {$r}/counts {$this->dedup} {$mode} {$max} US off block");
 		}
-		if ($step === 'dmax+pmax') {
+		if ($step === 'dmax+pmax' || $step === 'dmax=pmax') {
 			$this->runScript('pmax x 5');
 		}
 		foreach (array_keys($groups) as $group) {
@@ -183,9 +185,16 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 		if ($this->dedup === 'on') {
 			$this->assertMasterfileHoldsTheDenyLists(array_keys($groups));
 		}
+		if ($recomputed) {
+			$this->runScript('closing');
+		}
 	}
 
-	/** @param list<string> $groups */
+	/**
+	 * The placeholder row of an empty list is left out, as in the sanity check of the closing report.
+	 *
+	 * @param list<string> $groups
+	 */
 	private function assertMasterfileHoldsTheDenyLists(array $groups): void
 	{
 		$rows = static fn(string $file): array => file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
@@ -195,10 +204,12 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 				$expected[] = "{$group}_custom_v4 {$row}";
 			}
 		}
+		$listed = static fn(string $row): bool => !str_ends_with($row, ' ' . self::PLACEHOLDER);
+		$expected = array_filter($expected, $listed);
 		$this->assertNotEmpty($expected);
-		$master = $rows("{$this->root}/master");
+		$master = array_values(array_filter($rows("{$this->root}/master"), $listed));
 		$this->assertEqualsCanonicalizing($expected, $master, 'the masterfile holds the rows of the deny lists');
-		$this->assertSame(array_map(static fn(string $row): string => explode(' ', $row)[1], $master), $rows("{$this->root}/mastercat"));
+		$this->assertSame(array_map(static fn(string $row): string => explode(' ', $row)[1], $master), array_values(array_diff($rows("{$this->root}/mastercat"), [self::PLACEHOLDER])));
 	}
 
 	/** The alias build of one group, as the Update runs it. */
@@ -324,6 +335,77 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 			$this->assertTrue($this->blocks('Btwo', self::SUPPRESSED), "Update {$n}: typed in this list");
 			$this->assertFalse($this->blocks('Aone', self::SUPPRESSED), "Update {$n}: not typed in this list");
 			$this->assertTrue($this->blocks('Aone', '198.51.100.200'), "Update {$n}: the /24 stays with the first list");
+		}
+	}
+
+	/**
+	 * Given two typed Custom Lists that share a /24, which goes to the first, and the only row of the second suppressed
+	 * When  its entry leaves the Suppression list, or the list is emptied, and the Updates after that parse neither list
+	 * Then  the typed address stays blocked.
+	 */
+	#[DataProvider('crossListProvider')]
+	public function testATypedAddressStaysBlockedWhenItsSuppressionEntryIsRemoved(string $step, string $dedup): void
+	{
+		$this->dedup($dedup);
+		$groups = ['Aone' => array_slice(self::SIX, 0, 5), 'Btwo' => [self::SUPPRESSED]];
+		foreach ([['203.0.113.9/32'], []] as $n => $entries) {
+			$this->suppress(self::SUPPRESSED . '/32');
+			$this->update($step, $groups, ['Aone', 'Btwo']);
+			$this->assertTrue($this->blocks('Btwo', self::SUPPRESSED), "List {$n}: precondition: blocked where it is typed");
+			$this->assertFalse($this->blocks('Aone', self::SUPPRESSED), "List {$n}: precondition: suppressed in the /24");
+
+			$this->suppress(...$entries);
+			foreach ([1, 2] as $update) {
+				$this->update($step, $groups, []);
+				$this->assertTrue($this->blocks('Aone', self::SUPPRESSED) || $this->blocks('Btwo', self::SUPPRESSED), "List {$n}, Update {$update}: blocked by one of the lists");
+				$this->assertTrue($this->blocks('Aone', self::SUPPRESSED), "List {$n}, Update {$update}: the /24 is whole again");
+				$this->assertTrue($this->blocks('Aone', self::SIX[0]), "List {$n}, Update {$update}: and holds the other rows");
+			}
+		}
+	}
+
+	/** With the same limit for dMAX and pMAX, what Suppression left of a /24 is not counted as rows of the list: the /24 keeps its owner. */
+	#[DataProvider('dedupProvider')]
+	public function testTheRangeKeepsItsOwnerWhenPMaxRunsAfterDMax(string $dedup): void
+	{
+		$this->dedup($dedup);
+		$groups = ['Zed' => self::SIX, 'Abc' => [self::SUPPRESSED]];
+		foreach ([['Zed', 'Abc'], [], []] as $n => $parsed) {
+			$this->update('dmax=pmax', $groups, $parsed);
+			$this->assertTrue($this->blocks('Zed', '198.51.100.200'), "Update {$n}: the /24 stays with the first list");
+			$this->assertFalse($this->blocks('Abc', '198.51.100.200'), "Update {$n}: and does not go to the other");
+			$this->assertTrue($this->blocks('Zed', self::SIX[0]), "Update {$n}: a typed address is blocked");
+			$this->assertTrue($this->blocks('Abc', self::SUPPRESSED), "Update {$n}: typed in this list");
+			$this->assertFalse($this->blocks('Zed', self::SUPPRESSED), "Update {$n}: not typed in this list");
+		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function dedupProvider(): array
+	{
+		return ['De-Duplication off' => ['off'], 'De-Duplication on' => ['on']];
+	}
+
+	/** A list that gave up its rows holds the placeholder of an empty list, until Suppression gives a typed address back to it. */
+	#[DataProvider('crossListProvider')]
+	public function testAnAddressGivenBackReplacesThePlaceholder(string $step, string $dedup): void
+	{
+		$this->dedup($dedup);
+		$groups = ['Aone' => array_slice(self::SIX, 0, 5), 'Btwo' => [self::SIX[5]]];
+		$list = "{$this->root}/deny/Btwo_custom_v4.txt";
+		foreach ([['Aone', 'Btwo'], [], []] as $n => $parsed) {
+			$this->update($step, $groups, $parsed);
+			$this->assertSame(self::PLACEHOLDER . "\n", file_get_contents($list), "Update {$n}: nothing is given back");
+		}
+		$built = (string) file_get_contents("{$this->root}/aliases/pfB_Btwo_v4.txt");
+
+		$this->update($step, $groups, []);
+		$this->assertSame($built, file_get_contents("{$this->root}/aliases/pfB_Btwo_v4.txt"), 'the next Update changes nothing');
+
+		$this->suppress(self::SIX[5] . '/32');
+		foreach ([1, 2] as $n) {
+			$this->update($step, $groups, []);
+			$this->assertSame(self::SIX[5] . "\n", file_get_contents($list), "Update {$n} with its address suppressed");
 		}
 	}
 

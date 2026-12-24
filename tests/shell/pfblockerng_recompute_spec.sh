@@ -2166,4 +2166,30 @@ Describe 'pfb_recompute_finish() skips identical member swap (issue #3158)'
 		The path "${pfbdeny}Keep_v4.txt.new" should not be exist
 		The path "${pfbdeny}Keep_v4.txt.rec" should not be exist
 	End
+
+	# What Suppression left of a typed Custom List does not stand for the recompute's result: Suppression makes it anew
+	# from that result (issue #5746). Its placeholder does, while the result is empty.
+	Describe 'the file of a Custom List with a matching stamp'
+		Parameters
+			'typed'    'Keep_v4'          '192.0.2.0/25'        '192.0.2.0/24' '192.0.2.0/24'
+			'typed'    'Keep_v4'          '240.0.0.0'           ''             '240.0.0.0'
+			'typed'    'Keep_v4'          '240.0.0.0'           '192.0.2.0/24' '192.0.2.0/24'
+			'typed'    'Keep_v4'          '240.0.0.0 192.0.2.7' ''             ''
+			'resolved' 'Keep_v4 resolved' '192.0.2.0/25'        '192.0.2.0/24' '192.0.2.0/25'
+		End
+
+		It "of a $1 list that holds '$3', with the result '$4', ends as '$5'"
+			ip_placeholder='240.0.0.0'
+			pfbcustomlists="${work}/custom.lists"; printf '%s\n' "$2" > "$pfbcustomlists"
+			printf '%s\n' "$3" | tr ' ' '\n' > "${pfbdeny}Keep_v4.txt"
+			if [ -n "$4" ]; then printf '%s\n' "$4"; fi > "${pfbdeny}Keep_v4.txt.new"
+			printf '192.0.2.1\n' > "${pfbsnap}Keep_v4.snap"
+			pfb_recompute_stamp < "${pfbdeny}Keep_v4.txt.new" > "${pfbsnap}Keep_v4.rec"
+
+			When call silently pfb_recompute_finish
+			The status should be success
+			The contents of file "${pfbdeny}Keep_v4.txt" should equal "$5"
+			The path "${pfbdeny}Keep_v4.txt.new" should not be exist
+		End
+	End
 End
