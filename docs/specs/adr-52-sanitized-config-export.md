@@ -15,7 +15,7 @@ pfSense stores them beside the settings Core holds. The sections below carry thi
 **Privacy option (owner, 2026-12-24).** Secrets are always removed. The names and addresses of
 users and devices are not secrets, but the file is made to be attached to public issues. A
 checkbox on the page, on by default, replaces them with stand-ins; a user who turns it off
-gets the real ones. The same revision closes four leaks that the older text left open:
+gets the real ones, except for MAC addresses, which are always replaced. The same revision closes four leaks that the older text left open:
 credential sets, feed request headers, keys in the path of a feed URL, and settings stored
 as encoded text.
 
@@ -90,6 +90,7 @@ table does not name is written as `REDACTED`**, so a new or forgotten field cann
 | secret | anything that signs in somewhere | `REDACTED` | `REDACTED` |
 | URL | feed sources and service addresses | see URLs | see URLs |
 | personal | names and addresses of users and devices | stand-in | kept |
+| MAC address | an identifier of a user | stand-in | stand-in |
 | free text | descriptions, and the comments in lists | `REDACTED` when not empty | kept |
 
 - **Wholesale drops** (before anything else): the entire `pfblockerngsync` node (sync
@@ -136,8 +137,9 @@ parses, like real settings. One value gets one stand-in in the whole file, in bo
   range, such as `10.0.0.0/8`, loopback and the unspecified address stay as they are.
 - **Public IP addresses** in personal settings get addresses in turn from `198.18.0.0/15` and
   `2001:db8::/32`. Public addresses elsewhere, such as in a custom list, stay.
-- **MAC addresses** occur only as identifiers of users: `02:00:00:00:00:01` and on (locally
-  administered, so no vendor's).
+- **MAC addresses** occur only as identifiers of users, and get `02:00:00:00:00:01` and on
+  (locally administered, so no vendor's) in **both** states of the checkbox: which user has
+  one matters for a diagnosis, the address itself does not.
 - **Names**: `user-1`, `user-group-1`, `policy-1`, `host-1.home.arpa`.
 - **Limits**, stated on the page: a name typed into the name of a feed or an alias stays, and an
   address range keeps its ends in order but not its size. Two exports of one box have different
@@ -163,7 +165,7 @@ makes the author classify it when it is added, one line each.
   to this page and reconcile to this location (ADR-34's "under Reports" draft is
   superseded). #4301 adds its card here too; whichever lands first adds the page.
 - **Checkbox** "Replace the names and addresses of users and devices", checked on every load
-  and not stored. Its help says what is replaced, that secrets are removed either way, and to
+  and not stored. Its help says what is replaced, that secrets and MAC addresses are removed either way, and to
   look through the file before attaching it.
 - **Download**: POST handler streams the string using the existing `pfblockerng_log.php`
   attachment pattern (`Content-Type: application/octet-stream` + `Content-Length` +
@@ -196,7 +198,8 @@ makes the author classify it when it is added, one line each.
    **Stand-in tests**: with the checkbox on, no seeded name, address, MAC address or local host
    name appears in either part, encoded lists included. One value has one stand-in in both
    parts, two clients never share one, a client stays inside its network, and a public address
-   in a custom list stays. With it off, the real values are there.
+   in a custom list stays. With it off, the real values are there, but
+   for the MAC addresses, which stay stand-ins.
 6. The export reads `/conf/config.xml`, the feeds catalog and Core's settings only, and emits only
    the `installedpackages/pfblockerng*` sections and Core's settings. The Core part carries
    every Core setting, no secret value, and a clear marker when Core cannot be reached.
