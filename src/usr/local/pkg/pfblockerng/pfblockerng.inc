@@ -16797,12 +16797,18 @@ function pfb_dnsbl_strip_bom(string $line): string {
 // EVERYWHERE (a lone CR embeds mid-row after fgets()); the trim charlist is
 // ASCII-only so a byte-wise trim can never slice a multi-byte character and
 // create invalid UTF-8. Unicode whitespace hygiene (trailing NBSP etc.) is
-// the whole-file normalize stage's job. Contract pinned by DnsblScrubLineTest.
+// the whole-file normalize stage's job. An interior NUL is dropped with the
+// row: ip2long() throws on it (issue #4282). A NUL only at an end is trimmed.
+// Contract pinned by DnsblScrubLineTest.
 function pfb_dnsbl_scrub_line(string $line): string {
 	if (strpos($line, "\r") !== FALSE) {
 		$line = str_replace("\r", '', $line);
 	}
-	return trim($line, " \t\n\0\x0B");
+	$line = trim($line, " \t\n\0\x0B");
+	if (strpos($line, "\0") !== FALSE) {
+		return '';
+	}
+	return $line;
 }
 
 

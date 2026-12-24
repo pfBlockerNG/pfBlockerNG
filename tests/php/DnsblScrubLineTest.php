@@ -68,4 +68,25 @@ final class DnsblScrubLineTest extends TestCase
 		// ASCII-only so it can never slice a multi-byte sequence.
 		$this->assertSame("x\xC2\xA0", pfb_dnsbl_scrub_line("x\xC2\xA0\n"));
 	}
+
+	public function testInteriorNulDropsTheRow(): void
+	{
+		// issue #4282: an interior NUL is not end-of-line noise. ip2long() throws
+		// on it, so the row is dropped. A NUL only at an end is trimmed below.
+		foreach (array(
+			'first field'  => "1.2.3.4\0 x.com",
+			'non-IP field' => "a\0b x.com",
+			'target field' => "0.0.0.0 ex\0ample.com",
+			'anchor host'  => "||1.2.3.4\0^",
+		) as $label => $raw) {
+			$out = pfb_dnsbl_scrub_line($raw);
+			$this->assertSame('', $out, $label . ' got ' . bin2hex($out));
+		}
+	}
+
+	public function testNulOnlyAtTheEndsIsTrimmed(): void
+	{
+		$this->assertSame('example.com', pfb_dnsbl_scrub_line("example.com\0\n"));
+		$this->assertSame('||1.2.3.4^', pfb_dnsbl_scrub_line("||1.2.3.4^\0\n"));
+	}
 }
