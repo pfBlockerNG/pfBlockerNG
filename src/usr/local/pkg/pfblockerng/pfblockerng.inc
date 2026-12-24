@@ -14629,6 +14629,8 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 			// CIDR Aggregation state: with it ON every member feed is already CIDR-collapsed, so
 			// the shell skips the union's redundant iprange for v4 and just sort -u's it (like v6).
 			$agg_esc	= escapeshellarg((($pfb['agg'] ?? PfbToggle::Off) === PfbToggle::On) ? 'on' : 'off');
+			$waits = in_array($aliasname, pfb_ip_unapplied(), TRUE);	// an earlier pass ended before it loaded this table
+			pfb_ip_unapplied_mark($aliasname);
 			exec("{$pfb['script']} aggregate {$family_esc} {$memberlist_esc} {$aggout_esc} {$consumer_esc} {$agg_esc} 2>&1");
 
 			// Register the Native urltable alias (mirror the member-alias shape).
@@ -14659,7 +14661,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 			$want_empty  = empty($new_set);
 			$table_empty = ((int) ($table_stats[$aliasname]['addresses'] ?? 0)) === 0;
 
-			if (($new_set !== $prev_set) || ($want_empty !== $table_empty)) {
+			if (($new_set !== $prev_set) || ($want_empty !== $table_empty) || $waits) {
 				// Pushed here, well before the ADR-12 post-hook, so a hook consumer (e.g. an
 				// HAProxy graceful reload) sees the fresh aggregate.
 				if ($want_empty) {
@@ -14675,6 +14677,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 				// no longer exists, so both stash [] and take that site's full-replace branch.
 				$pfb_alias_prev_sets[$aliasname] = ($table_empty || $want_empty) ? array() : $prev_set;
 			}
+			pfb_ip_unapplied_drop($aliasname);
 
 			// Member list is transient scratch; the never-empty consumer + the alias file
 			// persist for downstream use.

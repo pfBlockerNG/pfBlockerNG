@@ -1857,6 +1857,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
 	$pfb_ip_unwritten	= array();		// IP aliases whose alias file could not be written: they wait for the next pass.
+	$pfb_ip_unapplied_before = pfb_ip_unapplied();	// The aliases that wait since an earlier pass; this one adds its own.
 	$pfb_alias_member_files_now	= array();	// IP alias => its members that have a member file this pass.
 
 	$ip_types		= array( 'pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6');
@@ -4572,6 +4573,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						if ($continent == $continent_ex && !empty($pfctlck)
 						    && $pfb['reuse'] == ''
 						    && file_exists("{$pfbfolder}/{$cc_alias}.txt")
+						    && !in_array($cc_alias, $pfb_ip_unapplied_before, TRUE)
 						    && !file_exists("{$pfb['dbdir']}/geoip.update")) {
 							if (!$pfb['save']) {
 								$log = "\n[ {$cc_alias} ]{$logtab} exists.";
@@ -4582,6 +4584,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							if (!$pfb['save']) {
 								$log = "\n[ {$cc_alias} ]{$logtab} Changes found... Updating\n";
 								pfb_logger("{$log}", 1);
+								pfb_ip_unapplied_mark($cc_alias);
 
 								// Execute Reputation functions, when changes are found.
 								if ($pfbadv && $vtype == '_v4') {
@@ -4693,7 +4696,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb['ipv4'] = $pfb_ip_regex['ipv4'];
 	$pfb['ipv6'] = $pfb_ip_regex['ipv6'];
 
-	$pfb_ip_unapplied_before = pfb_ip_unapplied();	// read before this pass adds its own aliases
 	if ($pfb['enable'] === PfbToggle::On && !$pfb['save']) {
 
 		// issue #1840: init moved to the function's unconditional seeds (near
@@ -5432,7 +5434,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	}
 
 	// An alias an earlier Update did not get to apply (it ended partway) counts as changed, as if its lists were built in this pass.
-	$pfb_ip_unapplied = array_values(array_intersect($pfb_ip_unapplied_before, $pfb_alias_lists_all));
+	// Not in a Save: it loads no table, so the alias waits for the next Update.
+	$pfb_ip_unapplied = $pfb['save'] ? array() : array_values(array_intersect($pfb_ip_unapplied_before, $pfb_alias_lists_all));
 	if (!empty($pfb_ip_unapplied)) {
 		$pfb_alias_lists = array_merge($pfb_alias_lists, $pfb_ip_unapplied);
 		$pfb['repcheck'] = TRUE;
