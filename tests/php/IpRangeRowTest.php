@@ -236,15 +236,25 @@ final class IpRangeRowTest extends TestCase
 	{
 		$range = ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127'];
 		return [
-			// An IPv6 range that shares its row loads, as on an IPv4 list; the first entry decides (issue #5579).
+			// An IPv6 range in a column or an HTML tag of its own loads, as on an IPv4 list; the first entry decides (issue #5579).
 			'range, then a column'        => ['2001:db8::1-2001:db8::5,2a00:1450::9', [...$range, '2a00:1450::9']],
 			'range, then an address'      => ['2001:db8::1-2001:db8::5 2a00:1450::9', [...$range, '2a00:1450::9']],
 			'range with blanks in a tag'  => ['<td>2001:db8::1 - 2001:db8::5</td>', $range],
 			'text, then a range'          => ['name,2001:db8::1-2001:db8::5', $range],
-			'PeerGuardian row'            => ['Org:2001:db8::1-2001:db8::5', $range],
 			'name, then a blank'          => ['Org 2001:db8::1-2001:db8::5', $range],
-			// A name ends at a colon after a letter that is no hex digit; after a hex digit ('Second:', 'Ltd:'), the
-			// colon may be one of the start, and the row reads as before.
+			'range in quotes'             => ['"2001:db8::1-2001:db8::5"', $range],
+			'range in single quotes'      => ["'2001:db8::1-2001:db8::5'", $range],
+			'range in parentheses'        => ['(2001:db8::1-2001:db8::5)', $range],
+			'range between semicolons'    => ['a;2001:db8::1-2001:db8::5;b', $range],
+			'range between pipes'         => ['a|2001:db8::1-2001:db8::5|b', $range],
+			'range between tabs'          => ["a\t2001:db8::1-2001:db8::5\tb", $range],
+			// Any other character next to the range is no column separator, and the row reads as before: a range after a
+			// PeerGuardian name ('Org:'), in brackets or after '=' loads its ends as addresses, or the end only.
+			'PeerGuardian row'            => ['Org:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'PeerGuardian row, column'    => ['Org:2001:db8::1-2001:db8::5,x', ['2001:db8::5']],
+			'column, PeerGuardian row'    => ['x,Org:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'range in brackets'           => ['[2001:db8::1-2001:db8::5]', ['2001:db8::1', '2001:db8::5']],
+			'range after an equals sign'  => ['key=2001:db8::1-2001:db8::5', ['2001:db8::1', '2001:db8::5']],
 			'name with a colon'           => ['Org: Second:2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'name ending in a-f'          => ['Ltd:2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'name ending in a-f, column'  => ['Ltd:2001:db8::1-2001:db8::5,x', ['2001:db8::5']],
@@ -253,9 +263,9 @@ final class IpRangeRowTest extends TestCase
 			'address, then a range'       => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9']],
 			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
 			'text, then a tab column'     => ["name\t2001:db8::1\t-\t2001:db8::5", ['2001:db8::1', '2001:db8::5']],
-			// A range that shares its row loads only when its two ends share their first four groups of hex digits, so no
-			// reading of the row loads more than a /64. A row whose range does not is read as before: a name whose last word
-			// is hex digits ('List A:') may stand for the first group of the start.
+			// Such a range loads only when its two ends share their first four groups of hex digits, so no reading of the row
+			// loads more than a /64. A row whose range does not is read as before: a name whose last word is hex digits
+			// ('List A:') may stand for the first group of the start.
 			'name ends in a hex word'     => ['List A:2607:f8b0:4000::1-2607:f8b0:4000::5', ['a:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
 			'name ends in a number'       => ['Level 3:2001:db8::1-2001:db8::5', ['3:2001:db8::1', '2001:db8::5']],
 			'name ends in two digits'     => ['Server 10:2001:db8::1-2001:db8::5', ['10:2001:db8::1', '2001:db8::5']],
@@ -279,7 +289,7 @@ final class IpRangeRowTest extends TestCase
 			'a short end, then a column'  => ['2001:db8::1-db8::5,x', ['2001:db8::1', 'db8::5']],
 			'a word that is a group'      => ['Org 2001:2001:db8::1-2001:db8::5', ['2001:2001:db8::1', '2001:db8::5']],
 			'a range of one /64'          => ['2001:db8::-2001:db8::ffff:ffff:ffff:ffff,x', ['2001:db8::/64']],
-			// Letters glued to hex digits are no name: no separator stands between them and the address.
+			// Letters glued to hex digits stand next to no separator.
 			'letters, then the address'   => ['ip2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'letters, then the address 2' => ['net2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'letters, then ends apart'    => ['ip2001:db8::1-2002:db8::1', ['2002:db8::1']],
