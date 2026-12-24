@@ -55,6 +55,7 @@ echo 'OK';
 """
 PORTAL = """
 require_once('captiveportal.inc');
+global $cpzone, $cpzoneid;  // pfSsh.php runs this inside a function
 $cpzone = 'smoke5744';
 $cpzoneid = 5744;
 $zone = ['zone' => $cpzone, 'zoneid' => $cpzoneid, 'interface' => 'lan', 'auth_method' => 'none', 'enable' => '',
@@ -66,6 +67,7 @@ echo 'OK';
 """
 RESTORE = """
 require_once('captiveportal.inc');
+global $cpzone, $cpzoneid;  // pfSsh.php runs this inside a function
 $cpzone = 'smoke5744';
 $cpzoneid = 5744;
 if (config_get_path("captiveportal/{$cpzone}") !== NULL) {
@@ -111,6 +113,11 @@ class Net:
         return self.box.ssh(
             "a=userrules/pfb_zta; /sbin/pfctl -a $a -sr; for b in $(jot 64 0); do /sbin/pfctl -a $a/b$b -sr; done;"
             ' /sbin/pfctl -a "$a/*" -vsT'
+        ).stdout
+
+    def portal(self) -> str:
+        return self.box.ssh(
+            "/sbin/pfctl -a 'cpzoneid_5744_allowedhosts/*' -se; /sbin/pfctl -se; /sbin/pfctl -sr | grep -i portal"
         ).stdout
 
 
@@ -208,15 +215,6 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert net.reaches(CLIENT_LAN_IP, net.one), f"the reload lost the pinhole:\n{before}"
     assert not net.reaches(SECOND, net.one), f"the reload opened the pinhole to another client:\n{before}"
 
-    # and a Captive Portal that lets the client through, by a tag of its own, still does; one it does not know stays out
-    done = h.php_eval(net.box, PORTAL % CLIENT_LAN_IP)
-    assert "OK" in done.stdout, done.stdout + done.stderr
-    h.apply_filter_sync(net.box)
-    rules = net.box.ssh("/sbin/pfctl -sr").stdout
-    assert "! tagged cpzoneid_5744_auth" in rules, f"the portal is not on:\n{rules}"
-    assert net.reaches(CLIENT_LAN_IP, net.one), f"the portal blocks a client it knows:\n{rules}"
-    assert not net.reaches(CLIENT_LAN_IP, net.two), "another address is open behind the portal"
-
     # and so does the next Core, which knows no lookup; it opens more
     pid = h.pfb_core_pid(net.box)
     assert pid, "no Core runs"
@@ -235,11 +233,24 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert net.pf().strip() == ""
     assert net.reaches(SECOND, net.one), "a connection is denied after the removal"
 
-    # When it is turned off: nothing is tagged, and pf holds no rule and no table of it
-    h.config_set(net.box, ZTA, "opt1")
+    # Given a Captive Portal that knows one client: it lets that one through by a tag of its own
+    h.config_set(net.box, ZTA, "")
+    h.await_pfb_dns_settings(net.box)
+    done = h.php_eval(net.box, PORTAL % CLIENT_LAN_IP)
+    assert "OK" in done.stdout, done.stdout + done.stderr
+    h.apply_filter_sync(net.box)
+    assert net.reaches(CLIENT_LAN_IP, net.one), f"the portal blocks a client it knows:\n{net.portal()}"
+    assert not net.reaches(SECOND, net.one), f"the portal lets a client through that it does not know:\n{net.portal()}"
+
+    # When the LAN is protected again: the portal still lets it through, to the address from the reply only
+    h.config_set(net.box, ZTA, "lan")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1)
-    assert "pfb_zta_denied" in net.pf(), "Core set up no tagging again"
+    said = net.on_client(asked + net.curl(CLIENT_LAN_IP, net.one, net.port))
+    assert said.split() == [net.one, "rc=0"], f"{said}\n{net.portal()}\n{net.pf()}"
+    assert not net.reaches(CLIENT_LAN_IP, net.two), "another address is open behind the portal"
+
+    # When it is turned off: nothing is tagged, and pf holds no rule and no table of it
     h.config_set(net.box, ZTA, "")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1)
