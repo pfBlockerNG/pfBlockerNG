@@ -1,6 +1,7 @@
 package update
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -21,6 +22,11 @@ func TestASharedRowSuppressedFromItsFeedStaysInTheCustomList(t *testing.T) {
 	build(t, s, IPInput{Settings: settings})
 	if got := body(t, s.Store, "ip-set/G/ipv4"); !slices.Equal(got, []string{"192.0.2.1", "198.51.100.1"}) {
 		t.Errorf("G = %q, want the shared row too, from the custom list", got)
+	}
+	for name, want := range map[string]string{"A_v4.txt": "198.51.100.1\n", "G_custom_v4.txt": "192.0.2.1\n"} {
+		if got, err := readList(filepath.Join(s.Folders["deny"], name)); err != nil || got != want {
+			t.Errorf("%s = %q (%v), want %q", name, got, err, want)
+		}
 	}
 }
 
