@@ -187,11 +187,12 @@ func TestAnRsyncLoginWithALineBreakIsRefused(t *testing.T) {
 }
 
 // The settings keep a login apart from the URL. One left in it would be an argument, and with a password rsync takes such a URL for a
-// remote shell's; after ? or # rsync still reads an @ as the end of a user, and a : as the end of the host.
+// remote shell's; after ? or # rsync still reads an @ as the end of a user, and a : as the end of the host,
+// so a bare IPv6 address is a remote shell's too.
 func TestAnRsyncURLWithALoginInItIsNoSource(t *testing.T) {
 	for _, filter := range []bool{true, false} {
 		for _, url := range []string{"rsync://bob@feed.example/m/l", " rsync://bob:s3cret@feed.example/m/l", "rsync://feed.example?@evil.example/m/l", "rsync://feed.example#@evil.example/m/l",
-			"rsync://feed.example?q/m/l", "rsync://feed.example#f/m/l"} {
+			"rsync://feed.example?q/m/l", "rsync://feed.example#f/m/l", "rsync://2001:db8::1:873/m/l", "rsync://2001:db8::1/m/l"} {
 			bin, recorded := recordingRsync(t)
 			f, feed := quickFetcher(t)
 			f.RsyncBin, f.NoFilter = bin, !filter
