@@ -6803,13 +6803,6 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
 			}
 			$headers[$header] = TRUE;
 		}
-		// The apply path ignores every row of a group whose first row has no source: a feed added to one would never be downloaded
-		$n = $byName[$name] ?? NULL;
-		$first = $n === NULL ? NULL : ($section[$n]['row'][0] ?? NULL);
-		if (is_array($first) && ($first['url'] ?? '') === ''
-		    && array_diff(array_column(array_filter($feeds, 'is_array'), 'header'), array_column($current[$n]['feeds'], 'header')) !== []) {
-			$faults[] = ['field' => "{$prefix}.feeds", 'message' => 'the group\'s first row has no source, so pfBlockerNG ignores every row of it: remove that row on the Groups page before adding a feed'];
-		}
 	}
 	return $faults;
 }

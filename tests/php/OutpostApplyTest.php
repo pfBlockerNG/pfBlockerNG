@@ -599,6 +599,74 @@ final class OutpostApplyTest extends TestCase
 		$this->assertNotContains('pfB_Beta_v4', array_column($r['aliases'], 'name'));
 	}
 
+	/** The config of Beta with $rows for its feeds and no custom list, beside Abuse. */
+	private static function betaWithFeeds(array ...$rows): array
+	{
+		$row = static fn (string $state, string $header, string $url): array => ['format' => 'auto', 'state' => $state, 'url' => $url, 'header' => $header];
+		return ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'),
+			['custom' => '', 'row' => array_map(static fn (array $r): array => $row(...$r), $rows)] + self::group('Beta')]];
+	}
+
+	/**
+	 * Issue #4656: a group whose feeds are all off is no alias, as in Core, so its removal is applied and its blocking ends.
+	 *
+	 * Scenario: GIVEN Beta's table filled, WHEN its feeds are set to Disabled, their URLs kept, and Core's request removes its set
+	 * THEN the table, the mirror and the alias go, and the apply exits 0.
+	 */
+	public function testAGroupWhoseFeedsAreAllOffIsTornDown(): void
+	{
+		$r = $this->applyOnce(self::at([self::BETA => ['3', self::OLD]]) + [
+			'config' => self::betaWithFeeds(['Disabled', 'One', 'https://one.test/l'], ['Disabled', 'Two', 'https://two.test/l']),
+			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]], ['Abuse', 'Beta']);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame([self::BETA], $r['resultLines'][0]['removed'] ?? NULL);
+		$this->assertArrayNotHasKey('pfB_Beta_v4', $r['kernel']);
+		$this->assertArrayNotHasKey('pfB_Beta_v4.txt', $r['mirrors']);
+		$this->assertNotContains('pfB_Beta_v4', array_column($r['aliases'], 'name'));
+	}
+
+	/**
+	 * Issue #4656: a group with a feed that is on is an alias, as in Core, also below a row that is off or has no URL.
+	 *
+	 * Scenario: GIVEN Beta's first row off, WHEN Core's request holds the set of its second, enabled feed THEN the set is applied.
+	 */
+	#[DataProvider('firstRowsThatAreOff')]
+	public function testAGroupWithOneFeedOnIsApplied(string $url): void
+	{
+		$r = $this->applyOnce(['config' => self::betaWithFeeds(['Disabled', 'One', $url], ['Enabled', 'Two', 'https://two.test/l']),
+			'apply' => ['request' => self::request([self::resource(self::BETA, '4', 3)]),
+				'core' => [self::full(self::BETA, '4', self::NEW), self::text(self::NEW)]]], ['Abuse', 'Beta']);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame([self::BETA => '4'], $r['resultLines'][0]['applied']);
+		$this->assertSame(self::NEW, $r['mirrors']['pfB_Beta_v4.txt'] ?? NULL);
+	}
+
+	/** @return array<string, array{string}> the URL of the first row */
+	public static function firstRowsThatAreOff(): array
+	{
+		return ['with a URL' => ['https://one.test/l'], 'without a URL' => ['']];
+	}
+
+	/** Issue #4656: a custom list alone makes the group, also when config.xml holds an empty <row></row> beside it, however it is read back. */
+	#[DataProvider('emptyRows')]
+	public function testACustomListBesideAnEmptyRowIsApplied(mixed $row): void
+	{
+		$r = $this->applyOnce(['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), ['row' => $row] + self::group('Beta')]],
+			'apply' => ['request' => self::request([self::resource(self::BETA, '4', 3)]),
+				'core' => [self::full(self::BETA, '4', self::NEW), self::text(self::NEW)]]], ['Abuse', 'Beta']);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame([self::BETA => '4'], $r['resultLines'][0]['applied']);
+	}
+
+	/** @return array<string, array{mixed}> */
+	public static function emptyRows(): array
+	{
+		return ['one empty row' => [['']], 'no list of rows' => ['']];
+	}
+
 	// ---- what a later apply keeps ----------------------------------------------------------------
 
 	/** A later apply keeps the alias objects the first one registered for the aliases it holds. */

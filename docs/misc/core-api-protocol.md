@@ -816,8 +816,7 @@ header with characters that are no word characters is answered as stored, for Co
 `policy/dnsbl` and `schedule` leave such a group out until Core wrote its clean name back. A write changes only the config.xml keys
 whose value changed. Groups and feeds are matched by key: a rename is a delete and an add (the Outpost-only fields of
 the old one go); the ones Core keeps take their slots in Core's order, one that does not project keeps its slot; a
-deleted name or header goes with every stored duplicate of it. A feed added to a group whose first row has no source
-is refused (pfBlockerNG ignores every row of such a group). The revision is keyed (HMAC with a per-box key, root's
+deleted name or header goes with every stored duplicate of it. The revision is keyed (HMAC with a per-box key, root's
 alone, in `/var/db/pfb_outpost/core_revision.key`), so it confirms no guess of a credential. `bindAddress` is the
 interface's IPv4 address, so a changed interface address moves the revision.
 
