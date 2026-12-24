@@ -3276,7 +3276,7 @@ function pfb_get_vip_options(int $family, bool $pkg_xml_format = FALSE) {
 
 // [ADR-13] Pure decision: is a v6 sinkhole VIP WANTED for this DNSBL config? True iff the DNS
 // Resolver listens on IPv6 AND auto-provisioning is off (manual mode) — a NON-BLOCKING
-// recommendation (ADR-13 §7): pfb_global logs a warning, DNSBL keeps running on IPv4. NOT a hard
+// recommendation (ADR-13 §7): the update pass logs a warning, DNSBL keeps running on IPv4. NOT a hard
 // requirement — a v6-listening resolver without a v6 VIP is a common, valid manual setup. Pure:
 // no global/config access, single directly-testable source of truth.
 function pfb_dnsbl_v6_vip_required(bool $listens_v6, bool $auto): bool {
@@ -5288,6 +5288,8 @@ function pfb_global() {
 	$pfb['dnsbl_vip_demand']	= pfb_dnsbl_vip_demand($pfb['dnsblconfig'], $pfb_dnsbl_groups, is_array($pfb['blconfig']) ? $pfb['blconfig'] : []);
 	// Effective-policy facts (#3453): reset each pass so a past force-disable never leaks into the next.
 	$pfb['dnsbl_vip_disabled']	= FALSE;
+	// issue #4102: recorded here; sync_package_pfblockerng() logs it once per update pass.
+	$pfb['dnsbl_vip_finding']	= '';
 	// issue #3539: no block answers with the VIP -> no VIP to validate, DNSBL stays on.
 	if ($pfb['dnsbl'] === PfbToggle::On && $pfb['dnsbl_vip_demand']) {
 		// VIP validation: force-disable DNSBL on a genuinely invalid/missing/overlapping
@@ -5302,16 +5304,12 @@ function pfb_global() {
 				// interface during this same update pass. A stale / missing / wrong-interface
 				// manual reference must NOT force-disable DNSBL here, or the auto bootstrap
 				// can never run (mode would compute to 'disabled' and creation would be skipped).
-				pfb_logger("\nDNSBL auto-VIP: VIP validation deferred to auto-create ({$vips_valid_result[1]})", 1);
+				$pfb['dnsbl_vip_finding'] = "DNSBL auto-VIP: VIP validation deferred to auto-create ({$vips_valid_result[1]})";
 			} else {
 				// Manual mode: a genuinely invalid/missing/mismatched VIP disables DNSBL.
 				$pfb['dnsbl'] = PfbToggle::Off;
 				$pfb['dnsbl_vip_disabled'] = TRUE;
-				$vip_notice = "DNSBL disabled: {$vips_valid_result[1]}";
-				pfb_logger("\n{$vip_notice}", 1);
-				// issue #331: this was log-only, invisible in the GUI. Surface it like
-				// the MaxMind/ASN credential notices below.
-				file_notice('pfBlockerNG DNSBL', $vip_notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
+				$pfb['dnsbl_vip_finding'] = "DNSBL disabled: {$vips_valid_result[1]}";
 			}
 		} elseif (pfb_dnsbl_v6_vip_required(pfb_unbound_listens_v6(), ($pfb['dnsbl_vip_auto'] === PfbToggle::On))
 		    && (empty($pfb['dnsblconfig']['pfb_dnsvip6']) || $pfb['dnsblconfig']['pfb_dnsvip6'] === 'none')) {
@@ -5320,7 +5318,7 @@ function pfb_global() {
 			// sinkhole VIP is configured (manual mode). DNSBL stays enabled on IPv4;
 			// AAAA blocks simply are not sinkholed. Recommend auto-create or a v6 VIP.
 			// (In auto mode pfb_manage_dnsbl_vip provisions the v6 VIP, so this never fires.)
-			pfb_logger("\nDNSBL: the DNS Resolver listens on IPv6 but no IPv6 sinkhole VIP is configured; AAAA blocks will not be sinkholed. Enable 'Create VIPs automatically' or add an IPv6 VIP.", 1);
+			$pfb['dnsbl_vip_finding'] = "DNSBL: the DNS Resolver listens on IPv6 but no IPv6 sinkhole VIP is configured; AAAA blocks will not be sinkholed. Enable 'Create VIPs automatically' or add an IPv6 VIP.";
 		}
 	}
 
