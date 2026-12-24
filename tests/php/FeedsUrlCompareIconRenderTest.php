@@ -248,6 +248,8 @@ final class FeedsUrlCompareIconRenderTest extends TestCase
 			foreach (['feed', 'website', 'header', 'url', 'info', 'about', 'group', 'register', 'donate', ...$case === 'the alternate stored' ? ['alternate', 'note', 'join'] : []] as $part) {
 				$this->assertStringContainsString("{$part}&#039;&quot;&gt;&lt;b&gt;&amp;", $html, "{$case}: {$part}");
 			}
+			// the page prints this list later, as the value of a form field
+			$this->assertSame($case === 'the alternate stored' ? 'header&#039;&quot;&gt;&lt;b&gt;&amp;,' : '', $GLOBALS['alt_selected'], $case);
 			// the message of the download's question is a JavaScript string that holds the address as it is
 			$this->assertGreaterThan(0, preg_match_all('/onclick="return confirm\((.*?)\)"/', $html, $asked));
 			foreach ($asked[1] as $message) {

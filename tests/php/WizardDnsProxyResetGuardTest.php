@@ -103,6 +103,25 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertNull(config_get_path('installedpackages/pfblockerngdns/config/0/canary'), 'the old package section is gone');
 	}
 
+	/** A catalog without a group that the wizard adds is refused before the reset sweeps anything. */
+	#[DataProvider('missingGroups')]
+	public function testACatalogWithoutADefaultGroupRefusesTheReset(array $catalog): void
+	{
+		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle($catalog, ['en' => ['t' => 'T']]));
+		config_set_path('installedpackages/pfblockerngdns/config/0/canary', 'x');
+		step4_submitphpaction();
+		$this->assertStringContainsString('Feeds database missing', (string) $GLOBALS['input_errors'][0]);
+		$this->assertSame(3, $GLOBALS['stepid']);
+		$this->assertSame('x', config_get_path('installedpackages/pfblockerngdns/config/0/canary'));
+	}
+
+	/** @return array<string, array{0: array<string, mixed>}> */
+	public static function missingGroups(): array
+	{
+		$group = ['description' => ['i18n' => 't'], 'feeds' => []];
+		return ['no PRI1' => [['ipv4' => [], 'dnsbl' => ['ADs_Basic' => $group]]], 'no ADs_Basic' => [['ipv4' => ['PRI1' => $group], 'dnsbl' => []]]];
+	}
+
 	/** A Resolver in this request's copy and in config.xml and the two default feed groups. */
 	private function seedResolverOnDisk(): void
 	{

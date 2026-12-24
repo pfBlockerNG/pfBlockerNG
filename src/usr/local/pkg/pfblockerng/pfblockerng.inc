@@ -18196,13 +18196,15 @@ function pfb_runlog_begin() {
 
 /**
  * The feeds catalog (docs/misc/feeds-catalog.md) with its texts in the language of the interface, as plain text: the one Core uses, or
- * without $core, and while Core does not answer, the one of the package. [] when there is none. A request asks Core once.
+ * without $core, while Core does not answer, and during an installation, when a Core of the former package may still run, the one of
+ * the package. [] when there is none. A request asks Core once.
  *
  * @return array<string, mixed>
  */
 function pfb_feeds_catalog(bool $core = TRUE): array {
-	global $pfb;
+	global $g, $pfb;
 
+	$core = $core && empty($g['pfblockerng_install']);
 	$language = (string) config_get_path('system/language', '');
 	$known = &$pfb['feeds_catalog']["{$pfb['feeds']} {$language}"];
 	if ($core && isset($known)) {
@@ -18213,12 +18215,9 @@ function pfb_feeds_catalog(bool $core = TRUE): array {
 	if (!is_array($answer['catalog'] ?? NULL) || !is_array($texts)) {
 		// line 1 is the signature: Core checks it, and this copy came with the package
 		$answer = json_decode(explode("\n", (string) @file_get_contents($pfb['feeds']), 2)[1] ?? '', TRUE);
-		if (!is_array($answer['catalog'] ?? NULL)) {
-			return [];
-		}
 		$texts = array_replace(...array_map(static fn(string $locale): array => $answer['texts'][$locale] ?? [], ['en', explode('_', $language)[0], $language]));
 	}
-	$catalog = pfb_feeds_catalog_texts($answer['catalog'], $texts);
+	$catalog = pfb_feeds_catalog_texts($answer['catalog'] ?? [], $texts);
 	if ($core) {
 		$known = $catalog;
 	}

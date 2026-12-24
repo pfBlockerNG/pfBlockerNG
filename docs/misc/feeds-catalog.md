@@ -10,7 +10,8 @@ as one signed file (issue #5692). The package ships a release as `src/usr/local/
 it, takes the list scripts from it and serves the catalog and the texts through `GetFeedCatalog`
 ([core-api-protocol.md](core-api-protocol.md#the-feeds-bundle)).
 
-The pages of pfSense get the catalog from `pfb_feeds_catalog()`: the one that Core serves, or the shipped one while Core does not answer.
+The pages of pfSense get the catalog from `pfb_feeds_catalog()`: the one that Core serves, or the shipped one while Core does not answer and
+during an installation, when the Core that runs may still be the former package's.
 Its texts are then plain text. The program that Core runs for its settings reads the shipped one, because Core waits for it.
 
 Change a feed, a script or a text in pfBlockerNG/feeds. Its checks refuse a catalog that does not hold together.

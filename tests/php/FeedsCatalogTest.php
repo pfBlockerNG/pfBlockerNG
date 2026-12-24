@@ -50,7 +50,8 @@ final class FeedsCatalogTest extends TestCase
 
 	private function core(array $answer): void
 	{
-		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params) use ($answer): array {
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params, int $timeout) use ($answer): array {
+			$this->assertSame(PFB_CORE_PAGE_TIMEOUT, $timeout, 'a Core that hangs holds a page no longer than any other call');
 			$this->calls[] = [$method, $params];
 			return $answer;
 		};
@@ -64,6 +65,21 @@ final class FeedsCatalogTest extends TestCase
 		$this->assertSame(['ipv4' => ['New' => ['description' => 'Novo', 'feeds' => []]]], pfb_feeds_catalog());
 		$this->assertSame('Novo', convert_feeds_json()['ipv4']['New']['description']);
 		$this->assertSame([['GetFeedCatalog', ['locale' => 'pt_BR']]], $this->calls);
+	}
+
+	/** During an upgrade the Core that runs may still be the former one, with the former catalog: the upgrade steps need the new package's. */
+	public function testAnInstallationReadsTheCatalogOfItsPackageAndNotOfARunningCore(): void
+	{
+		$this->core(['status' => 200, 'error' => NULL, 'body' => ['catalog' => ['ipv4' => []], 'texts' => []]]);
+		$prior = $GLOBALS['g'] ?? NULL;
+		$GLOBALS['g']['pfblockerng_install'] = TRUE;
+		try {
+			$this->assertArrayHasKey('PRI1', pfb_feeds_catalog()['ipv4']);
+			$this->assertSame([], $this->calls);
+		} finally {
+			$GLOBALS['g'] = $prior;
+		}
+		$this->assertSame(['ipv4' => []], pfb_feeds_catalog(), 'the pages ask Core again');
 	}
 
 	/** @return array<string, array{0: array<string, mixed>}> */
