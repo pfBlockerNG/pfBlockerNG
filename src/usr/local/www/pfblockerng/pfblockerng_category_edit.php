@@ -846,13 +846,7 @@ if ($_POST && isset($_POST['save'])) {
 			pfb_dnsbl_policy_upgrade();
 		}
 
-		// issue #1014/#1019/#2060: close the OLD alias's alias-pass-managed ledger entries
-		// (download, script) before aliasname is overwritten -- a rename must not orphan them.
 		$pfb_old_aliasname = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '');
-		if ($pfb_old_aliasname !== '' && $pfb_old_aliasname !== ($_POST['aliasname'] ?: '')) {
-			pfb_sync_status_close_removed_alias($gtype, $pfb_old_aliasname, $pfb['dbdir']);
-		}
-
 		// foreign structure: pfblockernglistsv4/v6/dnsbl per-row keys are not in registry
 		config_set_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", $_POST['aliasname'] ?: '');
 
@@ -910,20 +904,9 @@ if ($_POST && isset($_POST['save'])) {
 			config_set_path("installedpackages/{$conf_type}/config/{$rowid}/filter_top1m", pfb_filter($_POST['filter_top1m'], PFB_FILTER_ON_OFF, 'Category_edit'));
 		}
 
-		// Set flag to update CustomList on the next update pass
 		// foreign key: installedpackages/{conf_type} list structure not in registry
 		// issue #1768: no default -> config_get_path() returns NULL on a fresh row -> base64_decode(NULL) deprecation.
-		if (base64_decode(config_get_path("installedpackages/{$conf_type}/config/{$rowid}/custom", '')) != $_POST['custom']) {
-			$action = $_POST['action'];
-			$aname  = $_POST['aliasname'];
-
-			pfb_determine_list_detail($action, '', $conf_type, $rowid);
-			// issue #1080: an action with no list folder (Disabled) leaves the
-			// detail array empty; an unguarded touch() landed the flag at "/".
-			if (!empty($pfbarr['folder'])) {
-				touch("{$pfbarr['folder']}/{$aname}_custom{$suffix}.update");
-			}
-		}
+		$pfb_custom_changed = base64_decode(config_get_path("installedpackages/{$conf_type}/config/{$rowid}/custom", '')) != $_POST['custom'];
 
 		config_set_path("installedpackages/{$conf_type}/config/{$rowid}/custom", base64_encode($_POST['custom'] ?? ''));
 
@@ -962,7 +945,31 @@ if ($_POST && isset($_POST['save'])) {
 
 		$name = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname") ?: 'Unknown';
 		$savemsg = "Saved [ Type:{$type}, Name:{$name} ] configuration";
-		write_config("pfBlockerNG: {$savemsg}");
+		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$savemsg}"))) {
+			$input_errors[] = gettext('Group: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+		}
+	}
+
+	if (!$input_errors) {
+		// issue #1014/#1019/#2060: close the OLD alias's alias-pass-managed ledger entries
+		// (download, script) -- a rename must not orphan them.
+		if ($pfb_old_aliasname !== '' && $pfb_old_aliasname !== ($_POST['aliasname'] ?: '')) {
+			pfb_sync_status_close_removed_alias($gtype, $pfb_old_aliasname, $pfb['dbdir']);
+		}
+
+		// Set flag to update CustomList on the next update pass
+		if ($pfb_custom_changed) {
+			$action = $_POST['action'];
+			$aname  = $_POST['aliasname'];
+
+			pfb_determine_list_detail($action, '', $conf_type, $rowid);
+			// issue #1080: an action with no list folder (Disabled) leaves the
+			// detail array empty; an unguarded touch() landed the flag at "/".
+			if (!empty($pfbarr['folder'])) {
+				touch("{$pfbarr['folder']}/{$aname}_custom{$suffix}.update");
+			}
+		}
+
 		$runtime_model = pfb_schedule_runtime_config();
 		$runtime_state = pfb_schedule_state_read($pfb['schedule_state_dir'] ?? '/usr/local/etc');
 		$runtime_timezone = $pfb['schedule_timezone'] ?? date_default_timezone_get();

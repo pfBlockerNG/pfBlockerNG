@@ -171,7 +171,13 @@ if ($_POST) {
 				config_set_path('installedpackages/pfblockerng/config/0/hooks/row', $hooks);
 			}
 
-			write_config('[pfBlockerNG] save Update Hooks settings');
+			if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Update Hooks settings'))) {
+				$input_errors[] = gettext('Hooks: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+				$pfb['gconfig']['hooks'] = array('row' => $hooks);	// show what was typed
+			}
+		}
+
+		if (!$input_errors) {
 			pfb_mark_pending_changes();	// hooks run during the Update, not on save
 			header('Location: /pfblockerng/pfblockerng_hooks.php');
 			exit;
