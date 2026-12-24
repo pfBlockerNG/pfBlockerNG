@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"net"
 	"net/http"
@@ -63,12 +64,18 @@ func TestDenyEndsOpenTCPAndDoTConnectionsThatSendNothing(t *testing.T) {
 
 // A deny ends a TCP or DoT connection that waits with its pipeline full and gives up the queries the decider still holds:
 // what they forward from then on fails at once, so they end and the connection's slot is freed, instead of running on for
-// a client that is gone.
+// a client that is gone. A DoT session ends with close_notify while the decider still holds them.
 func TestDenyGivesUpTheQueriesOfAConnectionWaitingWithItsPipelineFull(t *testing.T) {
 	for _, dot := range []bool{false, true} {
 		t.Run(streamName(dot), func(t *testing.T) {
 			r := newRig(t, rigConfig{acl: "access-control: 127.0.0.0/8 allow\n"})
-			c := streamDialer(t, r, dot)("127.0.0.1")
+			var c net.Conn
+			var tap *tapConn
+			if dot {
+				c, tap = dialTappedDoT(t, r)
+			} else {
+				c = r.tcpClient("127.0.0.1")
+			}
 			held := make([]decidedQuery, 0, r.g.limits.ConnQueries)
 			for i := range r.g.limits.ConnQueries {
 				tcpSend(t, c, buildQuery(t, uint16(i+1), "held.example.", true))
@@ -81,6 +88,12 @@ func TestDenyGivesUpTheQueriesOfAConnectionWaitingWithItsPipelineFull(t *testing
 
 			rewriteACL(t, r, "access-control: 127.0.0.1/32 deny\n")
 			requireHungUp(t, c, "the deny, with its pipeline full")
+			if dot {
+				if types := recordTypes(t, tap.bytes()); len(types) == 0 || types[len(types)-1] != tlsAlertRecord {
+					t.Fatalf("the denied DoT connection ended after %v TLS records with no alert last while the decider holds its "+
+						"queries: close_notify was not sent", types)
+				}
+			}
 			for _, q := range held {
 				r.p.forward(q.id, q.wire)
 				if e := r.p.recvEvent(); e.reply != nil {
@@ -168,4 +181,24 @@ func TestDenyEndsAStreamlessDoQConnectionKeptUpByPings(t *testing.T) {
 	}
 	requireConnClosed(t, conn, rfcDoQRequestCancelled)
 	eventually(t, "the denied connection to free its slot", func() bool { return r.g.doqConns.n.Load() == 0 })
+}
+
+// dialTappedDoT is a TLS 1.2 DoT client of a DoT listener it starts on r, from 127.0.0.1, whose record types tap shows.
+func dialTappedDoT(t *testing.T, r *rig) (*tls.Conn, *tapConn) {
+	t.Helper()
+	m := newTLSMaterial(t)
+	addr := r.serveDoT(m)
+	raw, err := net.DialTimeout("tcp4", addr.String(), watchdog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	tap := &tapConn{Conn: raw}
+	conf := m.clientConfig()
+	conf.MaxVersion = tls.VersionTLS12 // record types in the clear
+	c := tls.Client(tap, conf)
+	if err := c.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	return c, tap
 }
