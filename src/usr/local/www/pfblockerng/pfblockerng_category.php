@@ -152,16 +152,19 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 			// Delete Table row (via POST)
 			$name = pfb_filter($rowdata[$rowid]['aliasname'], PFB_FILTER_WORD, 'Category');
 			if (!empty($name) && isset($rowdata[$rowid])) {
-				// issue #1014/#1019/#2060: close the deleted alias's alias-pass-managed
-				// ledger entries (download, script) before the row config node is gone.
-				pfb_sync_status_close_removed_alias($gtype, $name, $pfb['dbdir']);
 				unset($rowdata[$rowid]);
 				if (isset($rowdata_path)) {
 					config_del_path("{$rowdata_path}/{$rowid}");
 				}
-				write_config("pfBlockerNG: Removed [ {$type} | {$name} ]", FALSE);
-				pfb_mark_pending_changes();	// applies on the next Update, not on save
-				$savemsg = "Removed [ Type: {$type}, Name: {$name} ]";
+				if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Removed [ {$type} | {$name} ]", FALSE))) {
+					$savemsg = "Could not delete [ Type: {$type}, Name: {$name} ]: the configuration could not be written, so nothing was changed.";
+				} else {
+					// issue #1014/#1019/#2060: close the deleted alias's alias-pass-managed
+					// ledger entries (download, script).
+					pfb_sync_status_close_removed_alias($gtype, $name, $pfb['dbdir']);
+					pfb_mark_pending_changes();	// applies on the next Update, not on save
+					$savemsg = "Removed [ Type: {$type}, Name: {$name} ]";
+				}
 			} else {
 				$savemsg = "Could not delete [ Type: {$type}, Name: {$name} ], not found";
 			}
@@ -314,8 +317,10 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 				}
 
 				// Save postdata and Table re-ordering
+				if (!$input_errors && pfb_dns_config_write_failed(write_config("pfBlockerNG: Saved page order format/settings for [ {$type} ]", FALSE))) {
+					$input_errors[] = gettext('Group list: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+				}
 				if (!$input_errors) {
-					write_config("pfBlockerNG: Saved page order format/settings for [ {$type} ]", FALSE);
 					pfb_mark_pending_changes();	// applies on the next Update, not on save
 				} else {
 					// return errors to AJAX request
@@ -375,7 +380,7 @@ display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
 if (($savemsg = pfb_savemsg_read()) !== '') {
-	print_info_box($savemsg, 'success');
+	print_info_box($savemsg, str_starts_with($savemsg, 'Could not delete') ? 'danger' : 'success');
 }
 
 ?>

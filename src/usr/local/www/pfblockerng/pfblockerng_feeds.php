@@ -157,8 +157,18 @@ if ($_POST) {
 		}
 
 		if ($config_mod) {
+			if (!$input_errors && pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Feed settings'))) {
+				$input_errors[] = gettext('Feeds: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+				$feed_alt_selected = array();
+				foreach ($fconfig as $key => $line) {	// show what was typed
+					if (str_starts_with($key, 'feed_alt_')) {
+						$feed_alt_selected[] = str_replace('alt_', '', $line);
+					} elseif (isset($pconfig[$key])) {
+						$pconfig[$key] = $line;
+					}
+				}
+			}
 			if (!$input_errors) {
-				write_config('[pfBlockerNG] save Feed settings');
 				pfb_mark_pending_changes();	// applies on the next Update, not on save
 				header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}");
 				exit;
