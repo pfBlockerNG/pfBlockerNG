@@ -1,6 +1,7 @@
-"""Tier-B proof that the Custom Gateway pickers select the stored gateway alone (issue #5908).
+"""Live proof that the Custom Gateway pickers select the stored gateway alone (issue #5908).
 
-Marker ``ui_e2e``: the pages are read from the smoke VM, with pfSense's own form classes. pfSense's ``Form_Select``
+Markers ``ui_render`` and ``ui_e2e``: the test reads the pages, and stores settings for them first. The pages use
+pfSense's own form classes. pfSense's ``Form_Select``
 takes the names ``1e1`` and ``10e0`` as one value, and a browser submits the last selected option.
 """
 
@@ -18,7 +19,7 @@ from .webui import selected_options
 if TYPE_CHECKING:
     from .webui import WebUI
 
-pytestmark = pytest.mark.ui_e2e
+pytestmark = [pytest.mark.ui_render, pytest.mark.ui_e2e]
 
 GATEWAY_GROUPS = "gateways/gateway_group"
 DNSBL = "installedpackages/pfblockerngdnsblsettings/config/0"
