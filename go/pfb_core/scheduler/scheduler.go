@@ -72,7 +72,8 @@ type Config struct {
 	// scheduled-work off switch says (issue #4599), without the work held back for it: that is scheduled work (issue #5486).
 	NoticeApply func() bool
 	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off or scheduled work
-	// is disabled (issue #5029), and whether a change waits for an apply that may start (issue #4563). It is called without the scheduler's lock, as Model is.
+	// is disabled (issue #5029), and whether a change waits for an apply that may start (issue #4563). It is called without the
+	// scheduler's lock, as Model is.
 	Off func() (off, pendingApply bool)
 }
 
@@ -132,8 +133,9 @@ func (s *Scheduler) zone() *time.Location {
 }
 
 // Tick is one quarter-hour evaluation. It starts nothing and writes nothing when nothing is due, and an Update already
-// running skips it without an error. While Config.Off reports true it starts nothing but the apply of a change that waits for
-// one: the save that turned the package off could not start it (issue #4563).
+// running skips it without an error. While scheduled work is disabled it starts nothing (issue #5029). While the package is off
+// it starts nothing but the apply of a change that waits for one: the save that turned the package off could not start it
+// (issue #4563).
 func (s *Scheduler) Tick() error {
 	if s.cfg.Off != nil {
 		if off, pending := s.cfg.Off(); off {

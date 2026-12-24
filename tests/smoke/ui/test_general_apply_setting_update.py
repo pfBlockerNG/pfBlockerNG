@@ -110,8 +110,7 @@ def test_a_general_save_of_any_other_field_starts_no_update(smoke_vm: SmokeVM, w
 
         assert helpers.config_get(vm, TRIM_MARGIN_CFG) == "37", "before-state: the save was written"
         after = helpers.core_update_view(vm)["update"]
-        # Core may start a scheduled Update meanwhile; with nothing pending, only the save asks for an apply
-        assert after == before or after["trigger"] != "apply", f"a save of another field started an Update: {after}"
+        assert after == before, f"a save of another field started an Update: {after}"
     finally:
         _last_update(vm)
         helpers.config_restore_state(vm, TRIM_MARGIN_CFG, state)

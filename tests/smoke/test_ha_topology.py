@@ -177,13 +177,14 @@ def test_core_automatic_ha_sync_reaches_secondary(ha_pair: HaPair) -> None:
             "$aliases = config_get_path('aliases/alias', array());\n"
             f"$aliases[] = {_alias_entry(sentinel, '192.0.2.78')};\n"
             "config_set_path('aliases/alias', $aliases);\n"
-            "write_config('pfBlockerNG smoke: HA sync sentinel alias');\n"
+            # the file only ($write_config_only): pfSense's own sync would race the one below (issue #5029)
+            "write_config('pfBlockerNG smoke: HA sync sentinel alias', TRUE, TRUE);\n"
             "echo 'OK';",
         )
         assert added.returncode == 0 and "OK" in added.stdout, f"could not add the sentinel alias: {added}"
         assert h.guest_file_contains(primary, CONFIG, sentinel), f"sentinel {sentinel} not on the primary"
+        assert not h.guest_file_contains(secondary, CONFIG, sentinel), f"sentinel {sentinel} already on the secondary"
 
-        # write_config() starts pfSense's own filter sync, so the secondary may have the alias already (issue #5029)
         synced = primary.ssh("/etc/rc.filter_synchronize", timeout=300.0)
 
         assert synced.returncode == 0, f"rc.filter_synchronize failed: rc={synced.returncode} {synced.stderr!r}"

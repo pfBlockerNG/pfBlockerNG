@@ -13,22 +13,24 @@ import (
 // the quarter hour starts a `retry` Update though no feed or Extra is due (the PHP tick's rule, which the cutover moved to
 // Core: the Updater's work list makes such an Update walk, ManifestMissing). Issue #4599: a change that waits for an apply
 // comes first, as the tick's apply did; the apply builds the DNSBL data too (#4598), and a retry would settle the pending
-// change without building it.
+// change without building it. Issue #5029: the scheduled-work off switch holds the retry back.
 func TestAQuarterHourStartsARetryUpdateWhileDNSBLIsOnAndTheStoreHoldsNoManifest(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		pending bool
-		want    string
+		name         string
+		pending, off bool
+		want         string // the trigger of the Update the quarter hour started, "" for none
 	}{
 		{name: "nothing waits", want: "retry"},
 		{name: "a change waits for an apply", pending: true, want: "apply"},
+		{name: "scheduled work is off", off: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := holdQuarters(t)
 			f := newFakeUpdate(t)
 			f.release()
 			doc := map[string]any{"version": 1, "revision": 5, "settings": map[string]any{
-				"dns": map[string]any{"pfbDnsEnabled": true}, "policy/dnsbl": map[string]any{"enabled": true}}}
+				"ingest": map[string]any{"scheduledWorkDisabled": tc.off},
+				"dns":    map[string]any{"pfbDnsEnabled": true}, "policy/dnsbl": map[string]any{"enabled": true}}}
 			if tc.pending {
 				doc["platform"] = map[string]any{"pendingToken": "tok", "pendingApply": true}
 			}
@@ -57,10 +59,16 @@ func TestAQuarterHourStartsARetryUpdateWhileDNSBLIsOnAndTheStoreHoldsNoManifest(
 				t.Fatalf("STUCK: the scheduler loop did not take the quarter hour within the %v watchdog", watchdog)
 			}
 			waitFor(t, func() bool { return q.armed.Load() == 2 }) // the evaluation is over: what it started is admitted
-			if v := c.getUpdate(""); v.Update == nil || v.Update.Trigger != tc.want {
-				t.Fatalf("GetUpdate after the quarter hour = %+v, want a %s Update", v.Update, tc.want)
+			v, got := c.getUpdate(""), ""
+			if v.Update != nil {
+				got = v.Update.Trigger
 			}
-			c.waitFinished(tc.want)
+			if got != tc.want {
+				t.Fatalf("the quarter hour started an Update of trigger %q, want %q", got, tc.want)
+			}
+			if got != "" {
+				c.waitFinished(got)
+			}
 		})
 	}
 }
