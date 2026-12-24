@@ -3,6 +3,8 @@ package update
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
 // Scenario: after an Update, an unlock lifts nothing any more when GeoIP or a Custom List holds the address in every table that
@@ -68,5 +70,27 @@ func TestAnUnlockLapsesWhenItLiftsNothing(t *testing.T) {
 				t.Errorf("Lapsed = %v, %v; want %v", got, err, c.want)
 			}
 		})
+	}
+}
+
+// Scenario: an unlock that lifts the block of one table stays, without an error, also when another table's set cannot be read; when
+// nothing else tells, the error is given.
+func TestASetThatCannotBeReadDoesNotLapseAnUnlock(t *testing.T) {
+	t.Parallel()
+	store := resources.Open(t.TempDir())
+	publish := func(id, row string, kept ...string) {
+		if _, err := store.Publish(id, []string{row}, map[string]any{"listClass": "deny", "kept": kept}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("ip-set/Own/ipv4", unlockedIP)
+	publish("ip-set/Bad/ipv4", unlockedIP, t.TempDir()) // a directory in the list's place: a read of it fails for root too
+	h := IPHole{Address: unlockedIP, Table: "pfB_Own_v4"}
+	if got, err := Lapsed(store, h); got || err != nil {
+		t.Errorf("beside a table it lifts, Lapsed = %v, %v; want false, nil", got, err)
+	}
+	publish("ip-set/Own/ipv4", "198.51.100.1")
+	if got, err := Lapsed(store, h); got || err == nil {
+		t.Errorf("with the unreadable set alone, Lapsed = %v, %v; want false and the error", got, err)
 	}
 }

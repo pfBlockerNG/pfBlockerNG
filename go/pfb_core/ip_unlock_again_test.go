@@ -143,3 +143,34 @@ func TestAnUnlockWhoseLockFailedPartwayIsPunchedWhenSentAgain(t *testing.T) {
 	}
 	ran(t, tables, n, "punch")
 }
+
+// Scenario: Core forgets a failed punch once its unlock is no longer held, at the next Set.
+func TestCoreForgetsAFailedPunchOfAnUnlockItNoLongerHolds(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	store := tablesStore(t)
+	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+	h.job = func(op, table, _ string) error {
+		if op == "punch" && table == "pfB_Spam_v4" {
+			return errors.New("pfctl failed")
+		}
+		return nil
+	}
+	startHoles(t, h, store)
+	remembered := func() int {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.unpunched)
+	}
+	if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(now.Add(time.Hour), "pfB_Abuse_v4")}); err == nil || remembered() != 1 {
+		t.Fatalf("set = %v and Core remembers %d failed punches, want the failure and one", err, remembered())
+	}
+	for range 2 { // the Lock drops the unlock, the Set after it finds it gone
+		if _, err := h.set(ipUnlockRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := remembered(); got != 0 {
+		t.Errorf("Core remembers %d failed punches, want none", got)
+	}
+}

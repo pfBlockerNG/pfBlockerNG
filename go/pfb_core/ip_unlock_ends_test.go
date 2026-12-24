@@ -128,3 +128,35 @@ func TestOneFailedRestoreAtTheExpiryKeepsItsOwnUnlockAlone(t *testing.T) {
 		})
 	}
 }
+
+// Scenario: a Lock of several unlocks of an address asks for each table once, also when one of them cannot be restored.
+func TestALockOfSeveralUnlocksAsksForEachTableOnceWhenOneFails(t *testing.T) {
+	for _, failing := range []string{"pfB_Own_v4", "pfB_Other_v4", "pfB_Spam_v4"} {
+		t.Run(failing, func(t *testing.T) {
+			now := time.Unix(time.Now().Unix(), 0)
+			useWallClock(t, now)
+			store := tablesStore(t)
+			tables := &fakeTables{} // every job asked for, the failed one too
+			h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+			h.job = func(op, table, address string) error {
+				_ = tables.job(op, table, address)
+				if op == "restore" && table == failing {
+					return errors.New("pfctl failed")
+				}
+				return nil
+			}
+			startHoles(t, h, store)
+			if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(now.Add(time.Hour), "pfB_Own_v4", "pfB_Other_v4")}); err != nil {
+				t.Fatal(err)
+			}
+			n := len(tables.did())
+			if _, err := h.set(ipUnlockRequest{}); err == nil {
+				t.Error("the Lock = nil, want the failed put-back")
+			}
+			ran(t, tables, n, "restore", "pfB_Own_v4", "pfB_Other_v4", "pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4")
+			if got := storedHoles(t, store); len(got) != 1 {
+				t.Errorf("Core holds %v, want the one whose table failed", got)
+			}
+		})
+	}
+}
