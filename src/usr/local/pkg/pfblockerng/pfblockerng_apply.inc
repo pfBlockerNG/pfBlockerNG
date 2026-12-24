@@ -6211,7 +6211,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			}
 			// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not pf's table order.
 			foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $pfb_presync, $pfb_dedup_families,
-			    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets ?? array()) as $pfb_table) {
+			    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets) as $pfb_table) {
 				pfb_pfctl_table_op($pfb_table, 'replace', '-f ' . escapeshellarg("{$pfb['aliasdir']}/{$pfb_table}.txt"));
 			}
 		}
@@ -6265,7 +6265,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not this list's order.
 				$pfb_ip_open = pfb_ip_apply_open($pfb['dbdir']);
 				foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $final_alias, $pfb_dedup_families,
-				    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets ?? array()) as $final) {
+				    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets) as $final) {
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
 						// ADR-40: compute delta from the stashed previous canonical set.
 						// Four cases always get force_rpl = TRUE here:
