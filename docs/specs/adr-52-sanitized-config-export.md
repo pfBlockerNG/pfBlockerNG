@@ -12,6 +12,13 @@ pfSense `config.xml`, and every Core setting. Secrets and sensitive information 
 redacted from both. Diagnosing the Outpost and the platform drivers needs the settings as
 pfSense stores them beside the settings Core holds. The sections below carry this change.
 
+**Privacy option (owner, 2026-12-24).** Secrets are always removed. The names and addresses of
+users and devices are not secrets, but the file is made to be attached to public issues. A
+checkbox on the page, on by default, replaces them with stand-ins; a user who turns it off
+gets the real ones. The same revision closes four leaks that the older text left open:
+credential sets, feed request headers, keys in the path of a feed URL, and settings stored
+as encoded text.
+
 ## Goal
 
 Give users a one-click, read-only **"Export sanitized configuration"** action on a new
@@ -27,7 +34,7 @@ Today the bug-report template asks users to redact `config.xml` by hand — erro
 ## Fixed constraints
 
 - PHP 8.3 (pfSense CE 2.8). No Python, no shell on the appliance.
-- **Read-only**: the export reads `/conf/config.xml` and Core's settings, mutates nothing,
+- **Read-only**: the export reads `/conf/config.xml`, the feeds catalog and Core's settings, mutates nothing,
   writes nothing, triggers no reload.
 - **Scope**: only the `installedpackages/pfblockerng*` sections of `config.xml` and Core's
   settings are ever emitted — nothing else from `config.xml` (interfaces, VPN, certs, users,
@@ -63,47 +70,89 @@ Today the bug-report template asks users to redact `config.xml` by hand — erro
     **stored XML text** (preserves the on-disk form; no config-array round-trip); applies
     the wholesale drops; returns the nodes wrapped in a single
     `<pfblockerng_sanitized_export>` root (valid standalone XML).
-  - `pfb_diag_redact(string $xml): string` — the redaction passes below.
-  - `pfb_diag_export_sanitized_config(string $path = '/conf/config.xml'): string` —
-    extract, then redact, then append the Core part.
-- **Core part**: read through `pfb_core_call('GetSettings')`. Core already reads a field its
-  schema marks `Secret` back only as set or unset; the export keeps that and runs the same
-  tag-name word pass over the Core part's field names, so a secret field missing its
-  `Secret` mark is still redacted.
+  - `pfb_diag_redact(string $xml, …): string` — the redaction model below, stand-ins on or off.
+  - `pfb_diag_export_sanitized_config(bool $stand_ins = TRUE, string $path = '/conf/config.xml'): string`
+    — extract, append the Core part, then redact both.
+- **Core part**: read through `pfb_core_call('GetSettings')` and written as JSON text in one
+  `<core>` element of the same document. Core already reads a field its schema marks `Secret`
+  back only as set or unset. The export keeps that and applies the rules below to the Core
+  part too, since some fields that can hold a secret are not marked (`headers[].value`,
+  `basicPassword`, `basicUser`, `proxyUser`, `maxmindAccount`).
 
-### Redaction model (hybrid)
+### Redaction model: every setting has a class
 
-- **Wholesale drops** (before redaction): the entire `pfblockerngsync` node (sync
-  password + peer firewall addresses) and the `hooks` subtree under
-  `pfblockerng/config` (free-text
-  shell that can embed arbitrary credentials).
-- **Tag-name pass — DOM-walk, never regex-over-serialized-text**: traverse the built
-  `DOMDocument`; for any element whose tag name ends in one of the sensitive words
-  (case-insensitive, optional trailing plural `s`), replace its **text AND CDATA** children
-  with `REDACTED`. The regex form is **rejected**: pfSense's `$cdata_fields` serialization
-  (`<password><![CDATA[…]]></password>`) survives `(<tag>)[^<]*` patterns. Over-redaction
-  is safe; under-redaction is not.
-- **Word set**: a superset of the proven harness scrubber's `_SENSITIVE_TAG_WORDS`
-  (`tests/smoke/helpers.py` — `password`/`passwd`/`secret`/`token`/`apikey`/`authkey`/
-  `privatekey`/`passphrase`/`psk`/`credential`/`key`). The harness scrubber is the
-  reference floor, not a shippable library (it is Python `sed`-program code).
-- **Explicit rule**: `maxmind_account` → `REDACTED` (not caught by the suffix set).
-  Premise fix carried from #1441: `maxmind_account` lives in `pfblockerng.inc`
-  (`pfb_maxmind_credential_notice()`, and the global-load assignment near
-  `asn_token`) — not in `pfblockerng_install.inc` as the ADR cited.
-- **Feed URLs** (fork resolved in #1441): in `<url>` values, strip the **entire query
-  string** (`?…` → `?REDACTED`) and any userinfo (`://user:pass@` → `://REDACTED@`).
-  Host and path survive. Fail-closed by construction: no per-parameter denylist to drift,
-  and bare-token query strings (`?ABCDEF`, no `=`) cannot leak.
+One table in the engine gives each known setting of both parts a class. **A setting that the
+table does not name is written as `REDACTED`**, so a new or forgotten field cannot leak.
 
-### Fail-closed inventory test (fork resolved in #1441: adopted)
+| Class | Holds | Stand-ins on (default) | Stand-ins off |
+|---|---|---|---|
+| plain | switches, numbers, choices, names of feeds, feed groups and aliases, public domains | kept | kept |
+| secret | anything that signs in somewhere | `REDACTED` | `REDACTED` |
+| URL | feed sources and service addresses | see URLs | see URLs |
+| personal | names and addresses of users and devices | stand-in | kept |
+| free text | descriptions, and the comments in lists | `REDACTED` when not empty | kept |
 
-A CI test walks `pfb_cfg_registry()` (`pfblockerng_extra.inc`) plus the known
-`installedpackages/pfblockerng*` section keys and **fails when any field is neither on an
-explicit known-non-secret allowlist nor provably redacted** by the engine. Adding a config
-field forces a secret-or-not classification at add time; an innocuously-named secret (the
-`maxmind_account` class) can no longer leak silently. The allowlist is the maintenance
-cost, one line per new field, named by the failing test.
+- **Wholesale drops** (before anything else): the entire `pfblockerngsync` node (sync
+  password and peer firewall addresses) and the `hooks` subtree under `pfblockerng/config`.
+- **DOM walk, never a regex over serialized text**: the engine walks the `DOMDocument` and
+  replaces an element's text **and CDATA** children. pfSense's `$cdata_fields` form
+  (`<password><![CDATA[…]]></password>`) survives a `(<tag>)[^<]*` pattern.
+- **Word pass on top of the table**: an element or JSON field whose name ends in one of the
+  harness scrubber's `_SENSITIVE_TAG_WORDS` (`tests/smoke/helpers.py`; any case, optional
+  plural `s`) is `REDACTED`, whatever the table says. The harness list is the floor. The one
+  exception is a feed's `credential`, which only names a credential set.
+- **Always secret, though the names do not say so**: `maxmind_account`, the user names of
+  proxies, feeds and category providers, every `value` of a credential set
+  (`pfblockerngcredentials`), and every `value` of a feed's request header. The names of the
+  sets, of their values and of the headers stay.
+- **Encoded text**: a setting stored as base64 (custom lists, suppression lists, the
+  whitelist, the regex list, `pfb_client_policies`) is decoded, treated line by line or as
+  JSON, and written as readable text. One that cannot be decoded is `REDACTED`.
+- **URLs**: userinfo becomes `REDACTED@` and the entire query string `?REDACTED`, with no list
+  of parameter names to keep current. The path of a source stays only when the feeds catalog
+  holds the same address; any other path becomes `/REDACTED`, since some providers put the key
+  there. The host stays, unless it is personal (below). An rsync, FTP or local source follows
+  the same rule. A custom DNS server is an address or `REDACTED`: some providers put the
+  account's id into the host name.
+
+### Stand-ins
+
+A stand-in is a **fake but valid value of the same kind**, so the file still reads, and
+parses, like real settings. One value gets one stand-in in the whole file, in both parts.
+
+- **Which values**: every value of a personal setting (users and their identifiers, User
+  Groups and Group Policies with their ids, networks, the Group Policy bypass list, the box's
+  own addresses, the proxy's host, the pfB-DNS name). Beyond those settings: every private
+  address and every local host name found in a kept value. An address that a personal setting
+  holds is replaced wherever it appears.
+- **A local host name** has no dot, is under the box's own domain, or ends in `.local`,
+  `.lan`, `.internal` or `.home.arpa`. The engine reads `system/domain` for this test alone and
+  never writes it.
+- **Private IP addresses** (RFC 1918, 100.64.0.0/10, link-local, IPv6 ULA) get another address
+  of the same private range. The mapping keeps shared prefixes: two addresses that share their
+  first n bits still share exactly n after it. A client stays inside its network, and a network
+  keeps its prefix length. Each bit after the range's own prefix is flipped or not by an HMAC of
+  the bits before it, under a random key made for each export and never written. A whole private
+  range, such as `10.0.0.0/8`, loopback and the unspecified address stay as they are.
+- **Public IP addresses** in personal settings get addresses in turn from `198.18.0.0/15` and
+  `2001:db8::/32`. Public addresses elsewhere, such as in a custom list, stay.
+- **MAC addresses** occur only as identifiers of users: `02:00:00:00:00:01` and on (locally
+  administered, so no vendor's).
+- **Names**: `user-1`, `user-group-1`, `policy-1`, `host-1.home.arpa`.
+- **Limits**, stated on the page: a name typed into the name of a feed or an alias stays, and an
+  address range keeps its ends in order but not its size. Two exports of one box have different
+  stand-ins, so they cannot be compared address by address.
+
+The document's root carries `stand-ins="on"` or `"off"`, so that a reader knows whether the
+addresses are real.
+
+### Inventory test (fork resolved in #1441: adopted)
+
+A CI test walks `pfb_cfg_registry()` (`pfblockerng_extra.inc`), the other known
+`installedpackages/pfblockerng*` keys and Core's schema (`GetSettingsSchema`), and **fails when
+the engine's table does not name a setting**, or when it calls a field plain, personal, URL or
+free text that Core marks `Secret`. At run time such a setting is only `REDACTED`; the test
+makes the author classify it when it is added, one line each.
 
 ### Page, tab, ACL, download
 
@@ -112,7 +161,10 @@ cost, one line per new field, named by the failing test.
   to every page's `$tab_array` (the bar is per-page — no shared tab list). The export is
   the page's first card; the ADR-34 triangulator and the #364 rule-lookup later add cards
   to this page and reconcile to this location (ADR-34's "under Reports" draft is
-  superseded).
+  superseded). #4301 adds its card here too; whichever lands first adds the page.
+- **Checkbox** "Replace the names and addresses of users and devices", checked on every load
+  and not stored. Its help says what is replaced, that secrets are removed either way, and to
+  look through the file before attaching it.
 - **Download**: POST handler streams the string using the existing `pfblockerng_log.php`
   attachment pattern (`Content-Type: application/octet-stream` + `Content-Length` +
   `Content-Disposition: attachment`); filename `pfblockerng-config-sanitized.xml`.
@@ -126,27 +178,32 @@ cost, one line per new field, named by the failing test.
 2. The Export action returns a downloadable XML file
    (`Content-Disposition: attachment`, filename `pfblockerng-config-sanitized.xml`).
 3. **Adversarial fixture (PHPUnit, red→green, branch-covered)**: against a config fixture
-   seeding every known secret — `maxmind_key`, `maxmind_account`, `asn_token`, a feed
-   `<url>` with `?token=…`, a basic-auth feed `<url>`, `varsyncpassword`, an update-hook
-   with an `Authorization` header, and generic `<password>`/`<secret>`/`<apikey>`/
-   `<…token>` tags — each seeded in **both** plain entity-escaped text AND the pfSense
-   `$cdata_fields` CDATA form, **no secret value appears in the output**. Every expected
-   non-secret field is present (feed alias names, formats, actions, list/mode settings,
-   `maxmind_locale`, feed-URL host+path). Each redaction rule has a positive case AND a
-   kept near-miss (`maxmind_locale` kept vs `maxmind_account` redacted; a clean `<url>`
-   intact vs a `?token=` URL stripped). The wholesale-dropped sections are wholly absent.
-4. **Parity test**: the shipped word-set is a superset of the harness
+   seeding every known secret — `maxmind_key`, `maxmind_account`, `asn_token`, a credential
+   set, a feed's request header, basic-auth fields, a feed `<url>` with `?token=…`, with
+   userinfo and with a key in its path, `varsyncpassword`, a hook, and generic
+   `<password>`/`<secret>`/`<apikey>`/`<…token>` tags — each seeded in **both** plain
+   entity-escaped text AND the CDATA form, and the same for the Core part, **no secret value
+   appears in the output**, in either state of the checkbox. Every expected non-secret is
+   present (feed alias names, formats, actions, list and mode settings, `maxmind_locale`, the
+   host of each public feed). Each rule has a positive case AND a kept near-miss
+   (`maxmind_locale` kept, `maxmind_account` redacted; a catalog feed's path kept, another
+   path hidden). The dropped sections are wholly absent.
+4. **Parity test**: the shipped word set is a superset of the harness
    `_SENSITIVE_TAG_WORDS` (Python test parsing the `.inc`), so the product never redacts
    less than the smoke diagnostics already do.
-5. **Inventory test**: the fail-closed `pfb_cfg_registry()`-walk test is green, and
-   demonstrably red when a field is neither allowlisted nor redacted. The same rule covers
-   Core's schema (`GetSettingsSchema`): every field is `Secret`, allowlisted, or redacted.
-6. The export reads `/conf/config.xml` and Core's settings only, and emits only
+5. **Inventory test**: green, and demonstrably red when a setting of `pfb_cfg_registry()` or of
+   Core's schema is missing from the table. An unknown setting reads `REDACTED`.
+   **Stand-in tests**: with the checkbox on, no seeded name, address, MAC address or local host
+   name appears in either part, encoded lists included. One value has one stand-in in both
+   parts, two clients never share one, a client stays inside its network, and a public address
+   in a custom list stays. With it off, the real values are there.
+6. The export reads `/conf/config.xml`, the feeds catalog and Core's settings only, and emits only
    the `installedpackages/pfblockerng*` sections and Core's settings. The Core part carries
    every Core setting, no secret value, and a clear marker when Core cannot be reached.
 7. Access is governed by the existing `page-firewall-pfblockerng` priv.
 8. Green CE+Plus Tier A fan-out; Tier B POSTs the export and asserts the attachment header,
-   a seeded non-secret present, and a seeded secret absent from the downloaded body.
+   a seeded non-secret present, and a seeded secret absent from the downloaded body. It does so
+   in both states of the checkbox, and finds a seeded client address only with it off.
 9. `scripts/build-pkg-portable.py --dry-run` passes with both new files wired into all
    three ports (lockstep landing).
 
