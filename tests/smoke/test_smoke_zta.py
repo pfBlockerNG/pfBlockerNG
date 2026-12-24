@@ -6,6 +6,7 @@
 * it opens nothing for another client, nor another address, and the administrator's other rules still decide;
 * DNS, the firewall itself, IPv6 neighbour discovery, broadcast and multicast are never denied;
 * the pinholes outlive a filter reload and a restart of Core;
+* a client that a Captive Portal lets through still gets through it: our tag does not take the place of pfSense's;
 * turned off, nothing is tagged and nothing is left in pf.
 
 Run it on the pool::
@@ -32,24 +33,45 @@ FIREWALL = "192.168.1.1"
 SECOND = "192.168.1.11"  # a second client, on the LAN client's own interface
 ZTA = h.dns_config_path("pfb_zta_interfaces")
 SAVED = "/var/tmp/smoke5744.json"
-PATHS = json.dumps([ZTA, h.dns_config_path("pfb_dns"), f"{h.CFG_GLOBAL}/enable_cb", "filter/rule", "unbound/hosts"])
+DOMAIN = h.unique_domain("zta")
+PATHS = json.dumps(
+    [ZTA, h.dns_config_path("pfb_dns"), f"{h.CFG_GLOBAL}/enable_cb", "filter/rule", "unbound/hosts", "captiveportal"]
+)
 SETUP = """
 require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 file_put_contents('%(saved)s', json_encode(array_map(fn($p) => config_get_path($p), json_decode('%(paths)s'))));
-$block = ['type' => 'block', 'interface' => 'lan', 'source' => ['any' => ''], 'destination' => ['any' => '']];
+$block = ['type' => 'reject', 'interface' => 'lan', 'source' => ['any' => ''], 'destination' => ['any' => '']];
 $rules = config_get_path('filter/rule', []);
 $denied = ['ipprotocol' => 'inet46', 'tagged' => 'pfb_zta_denied', 'log' => '', 'descr' => 'smoke5744 denied'] + $block;
 $port = ['destination' => ['any' => '', 'port' => '%(port)d'], 'ipprotocol' => 'inet', 'protocol' => 'tcp'] + $block;
 array_unshift($rules, $denied, $port);
 config_set_path('filter/rule', $rules);
-config_set_path('unbound/hosts', [['host' => 'one', 'domain' => 'smoke5744.example', 'ip' => '%(one)s'],
-    ['host' => 'two', 'domain' => 'smoke5744.example', 'ip' => '%(two)s']]);
+config_set_path('unbound/hosts', [['host' => 'one', 'domain' => '%(domain)s', 'ip' => '%(one)s'],
+    ['host' => 'two', 'domain' => '%(domain)s', 'ip' => '%(two)s']]);
 config_set_path('%(enable)s', 'on');
 config_set_path('%(pfb_dns)s', 'on');
 write_config('smoke 5744');
 echo 'OK';
 """
+PORTAL = """
+require_once('captiveportal.inc');
+$cpzone = 'smoke5744';
+$cpzoneid = 5744;
+$zone = ['zone' => $cpzone, 'zoneid' => $cpzoneid, 'interface' => 'lan', 'auth_method' => 'none', 'enable' => '',
+    'allowedip' => [['ip' => '%s', 'sn' => '32', 'dir' => 'both']]];
+config_set_path("captiveportal/{$cpzone}", $zone);
+write_config('smoke 5744: portal');
+captiveportal_configure_zone($zone);
+echo 'OK';
+"""
 RESTORE = """
+require_once('captiveportal.inc');
+$cpzone = 'smoke5744';
+$cpzoneid = 5744;
+if (config_get_path("captiveportal/{$cpzone}") !== NULL) {
+    config_del_path("captiveportal/{$cpzone}/enable");
+    captiveportal_configure_zone(config_get_path("captiveportal/{$cpzone}"));
+}
 foreach (array_combine(json_decode('%(paths)s'), json_decode(file_get_contents('%(saved)s'), TRUE)) as $path => $was) {
     if ($was === NULL) { config_del_path($path); } else { config_set_path($path, $was); }
 }
@@ -107,6 +129,7 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         "port": blocked_port,
         "one": GUEST_TO_HOST_ALIAS,
         "two": two,
+        "domain": DOMAIN,
         "enable": f"{h.CFG_GLOBAL}/enable_cb",
         "pfb_dns": h.dns_config_path("pfb_dns"),
     }
@@ -123,12 +146,15 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         h.await_pfb_dns_settings(smoke_vm)
         yield n
     finally:
-        n.on_client(f"ip addr del {SECOND}/24 dev $dev; for d in {hosts}; do ip route del $d/32; done")
-        h.php_eval(smoke_vm, RESTORE % values)
-        h.tell_core_the_settings_changed(smoke_vm)
-        h.apply_filter_sync(smoke_vm)
-        for server in servers:
-            server.shutdown()
+        try:
+            n.on_client(f"ip addr del {SECOND}/24 dev $dev; for d in {hosts}; do ip route del $d/32; done")
+        finally:
+            for server in servers:
+                server.shutdown()
+            done = h.php_eval(smoke_vm, RESTORE % values)
+            h.tell_core_the_settings_changed(smoke_vm)
+            h.apply_filter_sync(smoke_vm)
+        assert "OK" in done.stdout, done.stdout + done.stderr
 
 
 def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
@@ -169,7 +195,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
         assert f",{CLIENT_LAN_IP},{to}," not in logged, f"broadcast or multicast is denied:\n{logged}"
 
     # When the client asks for a name: its address is open as soon as the reply is there, for it alone
-    asked = f"dig +short +tries=1 +time=5 -b {CLIENT_LAN_IP} @{FIREWALL} one.smoke5744.example; "
+    asked = f"dig +short +tries=1 +time=5 -b {CLIENT_LAN_IP} @{FIREWALL} one.{DOMAIN}; "
     said = net.on_client(asked + net.curl(CLIENT_LAN_IP, net.one, net.port))
     assert said.split() == [net.one, "rc=0"], f"{said}\n{net.pf()}"
     assert not net.reaches(SECOND, net.one), "another client can use the pinhole"
@@ -180,7 +206,17 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     before = net.pf()
     h.apply_filter_sync(net.box)
     assert net.pf() == before
-    assert net.reaches(CLIENT_LAN_IP, net.one) and not net.reaches(SECOND, net.one)
+    assert net.reaches(CLIENT_LAN_IP, net.one), f"the reload lost the pinhole:\n{before}"
+    assert not net.reaches(SECOND, net.one), f"the reload opened the pinhole to another client:\n{before}"
+
+    # and a Captive Portal that lets the client through, by a tag of its own, still does; one it does not know stays out
+    done = h.php_eval(net.box, PORTAL % CLIENT_LAN_IP)
+    assert "OK" in done.stdout, done.stdout + done.stderr
+    h.apply_filter_sync(net.box)
+    rules = net.box.ssh("/sbin/pfctl -sr").stdout
+    assert "! tagged cpzoneid_5744_auth" in rules, f"the portal is not on:\n{rules}"
+    assert net.reaches(CLIENT_LAN_IP, net.one), f"the portal blocks a client it knows:\n{rules}"
+    assert not net.reaches(CLIENT_LAN_IP, net.two), "another address is open behind the portal"
 
     # and so does the next Core, which knows no lookup; it opens more
     pid = h.pfb_core_pid(net.box)
@@ -193,13 +229,13 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     said = net.on_client(asked.replace("one.", "two.") + net.curl(CLIENT_LAN_IP, net.two, net.port))
     assert said.split() == [net.two, "rc=0"], f"{said}\n{net.pf()}"
     assert net.reaches(CLIENT_LAN_IP, net.one), f"the new Core lost the pinhole:\n{net.pf()}"
-    assert not net.reaches(SECOND, net.one)
+    assert not net.reaches(SECOND, net.one), f"the new Core opened the pinhole to another client:\n{net.pf()}"
 
     # When it is turned off: nothing is tagged, and pf holds no rule and no table of it
     h.config_set(net.box, ZTA, "")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1)
     assert net.pf().strip() == ""
-    assert net.reaches(SECOND, net.one)
+    assert net.reaches(CLIENT_LAN_IP, net.two), "a connection is denied with pfB-ZTA off"
     h.apply_filter_sync(net.box)
     assert 'anchor "pfb_zta"' not in net.box.ssh("/sbin/pfctl -sr").stdout
