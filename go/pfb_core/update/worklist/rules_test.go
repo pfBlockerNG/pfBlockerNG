@@ -131,15 +131,14 @@ func TestProbeSourceRecordBehindALinkIsNotRead(t *testing.T) {
 	}
 }
 
-// A Force Check runs a held feed with its list (the stage holds it) and consumes its fail marker, unchecked.
+// A Force Check runs a held feed with its list, unchecked, and the stage downloads it (issue #5857), which settles its fail marker.
 func TestForceCheckRunsAHeldFeed(t *testing.T) {
 	f := newFixture(t, "http://192.0.2.1/list")
 	f.row()["state"] = "hold"
 	writeFile(t, f.path(".fail"), "")
 	item := onlyItem(t, build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: "download"})))
-	if item.Change.Force != "download" || item.Checked || present(f.path(".fail")) {
-		t.Fatalf("item = %+v, fail marker stands %v; want it run with the force, unchecked, its marker gone", item,
-			present(f.path(".fail")))
+	if item.Change.Force != "download" || item.Checked || !item.Feed.SkipFeedPassed {
+		t.Fatalf("item = %+v; want it run with the force, unchecked, and no fail marker left by a failure", item)
 	}
 }
 

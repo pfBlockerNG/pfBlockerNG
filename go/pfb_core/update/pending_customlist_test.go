@@ -204,14 +204,14 @@ func TestAReloadLeavesASettingsFilesDomainASChangeWaiting(t *testing.T) {
 	}
 }
 
-// Scenario Outline: a forced download of both scopes downloads a new feed of a list updated Never
+// Scenario Outline: a forced download of both scopes downloads a new feed of a list updated Never, and its other feeds again (issue #5857)
 // GIVEN lists updated Never, one feed of which an Update downloaded
 // WHEN a feed is added, the first one's source has new content, and an Update with force download or both runs
-// THEN the new feed is published, the first one stays as it was, and the apply carries the token.
-func TestAForcedDownloadBuildsANewFeedOfANeverList(t *testing.T) {
-	for _, tc := range []struct{ kind, folder, first, second, old, added, addedList string }{
-		{"ipv4", "original", "A_v4.parsed.ip", "N_v4.parsed.ip", "93.184.216.1", "93.184.218.1", "93.184.218.1"},
-		{"dnsbl", "dnsbl", "D.parsed.ndjson", "N.parsed.ndjson", `["d","ads.example"]`, "new.example", `["d","new.example"]`},
+// THEN the new feed and the first one's new content are published, and the apply carries the token.
+func TestAForcedDownloadBuildsEveryFeedOfANeverList(t *testing.T) {
+	for _, tc := range []struct{ kind, folder, first, second, again, added, addedList string }{
+		{"ipv4", "original", "A_v4.parsed.ip", "N_v4.parsed.ip", "93.184.219.1", "93.184.218.1", "93.184.218.1"},
+		{"dnsbl", "dnsbl", "D.parsed.ndjson", "N.parsed.ndjson", `["d","other.example"]`, "new.example", `["d","new.example"]`},
 	} {
 		for _, force := range []string{"download", "both"} {
 			t.Run(tc.kind+", "+force, func(t *testing.T) {
@@ -229,8 +229,8 @@ func TestAForcedDownloadBuildsANewFeedOfANeverList(t *testing.T) {
 					map[string]any{"header": "N", "state": "enabled", "url": "file://" + filepath.Join(fx.src, "N.txt")})
 				fx.answer(t, "tok-B", true)
 				fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: force})
-				if got := fx.published(t, tc.folder, tc.first); got != tc.old {
-					t.Errorf("the feed downloaded before: entries %q, want %q", got, tc.old)
+				if got := fx.published(t, tc.folder, tc.first); got != tc.again {
+					t.Errorf("the feed downloaded before: entries %q, want %q", got, tc.again)
 				}
 				if b, err := os.ReadFile(filepath.Join(fx.db, tc.folder, tc.second)); err != nil || strings.TrimSpace(string(b)) != tc.addedList {
 					t.Errorf("the new feed: entries %q (%v), want %q", b, err, tc.addedList)

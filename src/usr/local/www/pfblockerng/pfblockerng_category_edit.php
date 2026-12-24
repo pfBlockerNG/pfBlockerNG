@@ -1380,7 +1380,7 @@ $infotxt .= '	<dt>State:</dt>
 			<dl class="dl-horizontal">
 				<dt><strong>ON</strong></dt><dd>Enable List</dd>
 				<dt><strong>OFF</strong></dt><dd>Disable List</dd>
-				<dt><strong>HOLD</strong></dt><dd>Download List only once</dd>
+				<dt><strong>HOLD</strong></dt><dd>Download List only once. To download it again, use <strong>Force: Download</strong> or <strong>Both</strong> on <strong>Update</strong>.</dd>
 				<dt><strong>FLEX</strong></dt><dd>After a TLS failure, retry this feed with certificate verification disabled and a widened cipher list (Not Recommended). Only for feeds whose server has a broken certificate chain — the feed\'s contents are then unauthenticated.</dd>
 			</dl>
 		</dd>

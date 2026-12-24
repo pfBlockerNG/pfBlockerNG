@@ -2660,8 +2660,8 @@ none/parse/download/both) feeding one **Run now**, which is `StartUpdate {trigge
 (`pfb_update_start()`). An Update already running is Core's `conflict`: the page says "An Update is running." and views it. The
 Outpost's `core_update` verb runs the request: **None** — plain detector-respecting pass. **Parse** — reparse cached lists without
 re-downloading. **Download** — clear `.etag`/`.lastmod` sidecars for in-scope feeds, then run the per-feed detector
-on-demand (bypassing the hour-gate) so every feed is re-fetched; feeds
-whose body is unchanged are still skipped. **Both** — also clears `.xxhash128`/`.md5` hash sidecars
+on-demand (bypassing the hour-gate) so every enabled feed is re-fetched, also in a group whose Update Frequency is Never and on Hold
+(issue #5857); feeds whose body is unchanged are still skipped. **Both** — also clears `.xxhash128`/`.md5` hash sidecars
 so every re-fetched feed re-ingests regardless of content. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque
 `next` string, and `update.startedAt` changing starts a clean log. A read-only **Schedule** view is Core's `GetSchedule`

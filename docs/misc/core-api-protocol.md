@@ -1443,6 +1443,9 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope` and `force` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
 
+With `force` `download` or `both`, a `manual` Update downloads every enabled feed of its scope, also one of a group whose
+`updateFrequency` is `Never` and one whose `state` is `hold` (issue #5857); one of these that fails keeps its list and is not retried.
+
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `force`) and nothing
 starts. `conflict` means an Update is running. `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like

@@ -235,6 +235,14 @@ cannot run, which an `apply` Update leaves out. A feed whose source changed stil
 for its next check. An Update of one scope settles nothing and works as before (`go/pfb_core/update/worklist/worklist.go` `pass` and `walk`,
 `go/pfb_core/update/stages.go` `changeDetection`).*
 
+*Amendment 2026-12-24 (issue #5857): a `manual` Update with `force` `download` or `both` runs every enabled feed of its scope with
+that force, in a group updated `Never` and on Hold too, which replaces what the amendments for issues #5718 and #5831 say of the
+feeds of a `Never` group. It changes no setting. When the download of such a feed fails and the feed has its list, the feed keeps the list and
+leaves no `.fail` marker, so nothing retries it. In any other Update neither a `.fail` marker nor a pending mark downloads
+such a feed again while its list and its saved download are there (on Hold: while its list is there); a group updated `Never` still
+rebuilds a `geoip` feed when the country data changed
+(`go/pfb_core/update/worklist/worklist.go` `walk` and `keepsList`, `go/pfb_core/update/feedstage/feedstage.go` `Run`).*
+
 ### 4. Locks
 
 | Lock today | Where | After |

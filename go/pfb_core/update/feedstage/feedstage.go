@@ -86,7 +86,8 @@ type Feed struct {
 	SuppressionCIDR int    // the group's IPv4 Suppression CIDR Limit, over Config.FloorV4 when set; no limit cuts a geoip feed
 	// SkipFeedPassed: the feed's failures today are past the skipfeed threshold, so a failed transfer removes the fail marker
 	// instead of creating it (pfb_download_failure()). The caller computes it from today's failure count: the skipfeed
-	// setting against $pfb['failed'][$header], as pfb_download_failure() does (worklist.Build).
+	// setting against $pfb['failed'][$header], as pfb_download_failure() does (worklist.Build). It sets it too for the forced
+	// download of a feed on Hold or updated Never that has its list, which nothing retries (issue #5857).
 	SkipFeedPassed bool
 }
 
@@ -215,8 +216,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// As today, a script that does not resolve is no script, for reuse as for Hold (apply.inc:4071, :2641).
 	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
 	post, _ := s.listScript(f.PostScript, f.Kind, "post")
-	// A Reload (force parse) is never held, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
-	if f.State == "hold" && change.Force != "parse" {
+	// A Reload (force parse) is never held, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800), nor is a
+	// forced download, which fetches every feed (issue #5857).
+	if f.State == "hold" && change.Force == "none" {
 		// Hold is download once: held while its published list stands, unless a script asks for the download to be parsed
 		// again; a list that is gone is parsed again from the download, and a feed never downloaded downloads once.
 		switch {
