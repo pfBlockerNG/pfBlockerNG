@@ -373,3 +373,23 @@ func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
 		t.Errorf("Core holds %v, want nothing", got)
 	}
 }
+
+// Scenario: a Set that names an unlock just as Core holds it changes nothing about it, so its early end is no failure of the Set.
+func TestASetThatSendsAnUnlockTheUpdateEndedAsHeldIsTaken(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	store := tablesStore(t)
+	h, _ := newHoles(t, store, nil, &fakeTables{}, t.TempDir())
+	held, clean := fromTables(now.Add(time.Hour), "pfB_Abuse_v4"), hole("198.51.100.7", "pfB_Clean_v4", now.Add(time.Hour))
+	if _, err := h.set(ipUnlockRequest{Unlocks: held}); err != nil {
+		t.Fatal(err)
+	}
+	lapse(t, store)
+	h.built.Store(true) // the Update ended, and the Set comes before the worker woke
+	if _, err := h.set(ipUnlockRequest{Unlocks: append(held, clean)}); err != nil {
+		t.Errorf("set = %v, want it taken", err)
+	}
+	if got := storedHoles(t, store); !slices.Equal(got, []update.IPHole{clean}) {
+		t.Errorf("Core holds %v, want %v alone", got, clean)
+	}
+}

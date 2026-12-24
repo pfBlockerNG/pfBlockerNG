@@ -2234,7 +2234,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   otherwise is logged, and the unlock stays held until the check after the next Update, or its end. Until the check has run, `GetTemporaryIPUnlocks` still names
   the unlock. A request that names one ended this way, as a page that read it before sends, is refused with `conflict` as a new one is. When Core finds that only while it carries the request out (the
   check was ending the unlock as the request came, or the request gives that unlock another `expires`), the answer is `conflict` too, but the rest of the request
-  has been carried out. Without an unlock the check reads `ip-holes` alone.
+  has been carried out. It is `conflict` also when an address could not be punched or restored in the same request, and the message names both. A request answered
+  `{"queued": true}` gets no such answer: Core logs that the unlock ended. Without an unlock the check reads `ip-holes` alone.
 
 ### GetTemporaryIPUnlocks
 
