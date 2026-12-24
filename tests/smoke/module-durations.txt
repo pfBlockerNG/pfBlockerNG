@@ -477,7 +477,8 @@ test_smoke_ip_feed_numeric_host.py 11.73
 test_smoke_ip_feed_numeric_host.py::test_ip_feed_numeric_host_collects_decoded_ipv4 11.73
 test_smoke_ip_obfuscation.py 35.32
 test_smoke_ip_obfuscation.py::test_ip_obfuscation_spellings_collect_into_dnsblip_tables 35.32
-test_smoke_ip_recompute.py 49.50
+test_smoke_ip_recompute.py 64.17
+test_smoke_ip_recompute.py::test_changed_v6_continent_starts_the_recompute 14.67
 test_smoke_ip_recompute.py::test_continent_only_geoip_rows_build_correct_aliases 3.78
 test_smoke_ip_recompute.py::test_find_reported_header_attributes_relocated_match_rep_artifact 4.52
 test_smoke_ip_recompute.py::test_prep_off_gives_each_list_its_rows_back 6.63

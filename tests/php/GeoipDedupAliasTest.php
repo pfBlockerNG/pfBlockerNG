@@ -14,6 +14,9 @@ require_once __DIR__ . '/UpdatePassTrait.php';
  * Real passes on a temp tree (UpdatePassTrait) plus the real recompute. Top Spammers is the earlier Deny continent,
  * Africa the later one. A booting process returns before GeoIP, so the empty-table pass is the one that runs once the
  * tables are gone. A save does not itself recompute or write a continent alias file.
+ *
+ * issue #5917: a changed IPv6 Deny continent requests that pass only when De-Duplication is on.
+ * With it off, an IPv6 change does not start it. Only an earlier continent can empty a later one.
  */
 #[CoversFunction('sync_package_pfblockerng')]
 final class GeoipDedupAliasTest extends TestCase
@@ -420,5 +423,208 @@ SH);
 		    'the alias file holds that result; it is [' . implode(' ', $this->setOf("{$this->dir}/aliastables/pfB_Africa_v4.txt")) . ']');
 		$this->assertSame($continent, $this->setOf("{$this->dir}/loaded.pfB_Africa_v4"),
 		    'the table was loaded from it; it is [' . implode(' ', $this->setOf("{$this->dir}/loaded.pfB_Africa_v4")) . ']');
+	}
+
+	/**
+	 * An IPv6 Deny feed whose file is $body. A feed loses a row an earlier list holds; a custom list keeps every row.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v6Group(string $name, string $body): array
+	{
+		$url = "{$this->dir}/{$name}.src";
+		file_put_contents($url, $body);
+		$group            = self::group($name, 'Alias_Deny');
+		$group['custom']  = '';
+		$group['row']     = [['format' => 'auto', 'state' => 'Enabled', 'url' => $url, 'header' => $name]];
+
+		return $group;
+	}
+
+	/** Whether this pass's log shows the recompute verb for each family. */
+	private function assertRecompute(bool $v4, bool $v6): void
+	{
+		$log = $this->log();
+		$this->assertSame($v4, str_contains($log, 'recompute [ v4 ]'), 'the v4 recompute verb');
+		$this->assertSame($v6, str_contains($log, 'recompute [ v6 ]'), 'the v6 recompute verb');
+	}
+
+	/**
+	 * De-Duplication on. Six is settled holding 2001:db8::7; Africa then gains that row and 2001:db8::8.
+	 * The second pass is $cron. Continents are collected first, so Africa keeps the shared row.
+	 */
+	private function changeIpv6ContinentOntoTheFeed(string $cron): void
+	{
+		$this->deDuplicationOn();
+		$this->continent('Africa', 'ZZ', "2001:db8::9\n", '_v6');
+		$this->arm();
+		config_set_path('installedpackages/pfblockernglistsv6/config', [$this->v6Group('Six', "2001:db8::7\n2001:db8::1\n")]);
+		$this->pass('');
+		$this->assertSame(['2001:db8::1', '2001:db8::7'], $this->setOf("{$this->dir}/aliastables/pfB_Six_v6.txt"), 'before: the feed holds the shared address');
+		$this->assertSame(['2001:db8::9'], $this->setOf("{$this->dir}/aliastables/pfB_Africa_v6.txt"), 'before: the continent does not');
+
+		$this->hold('pfB_Africa_v6', 'pfB_Six_v6');
+		file_put_contents("{$this->dir}/cc/ZZ_v6.txt", "2001:db8::7\n2001:db8::8\n");
+		@unlink("{$this->dir}/loaded.pfB_Africa_v6");
+		@unlink("{$this->dir}/loaded.pfB_Six_v6");
+		$this->pass($cron);
+	}
+
+	/** The shared row is in the continent only: its file, its alias and the table loaded from it. The new row is loaded. */
+	private function assertTheSharedRowAndTheNewRow(): void
+	{
+		$shared = '2001:db8::7';
+		$africa = "{$this->dir}/aliastables/pfB_Africa_v6.txt";
+		$six    = "{$this->dir}/aliastables/pfB_Six_v6.txt";
+		$this->assertContains($shared, $this->setOf($africa), 'the earlier continent keeps the shared address');
+		$this->assertNotContains($shared, $this->setOf($six), 'the feed drops it, so one alias file holds it; the feed is [' . implode(' ', $this->setOf($six)) . ']');
+		$this->assertContains($shared, $this->setOf("{$this->dir}/deny/pfB_Africa_v6.txt"), 'and it is in that continent file');
+		$this->assertContains($shared, $this->setOf("{$this->dir}/loaded.pfB_Africa_v6"), 'and in the table loaded from it');
+		$this->assertContains('2001:db8::8', $this->setOf("{$this->dir}/loaded.pfB_Africa_v6"), 'the new address is loaded');
+		$this->assertContains('2001:db8::1', $this->setOf($six), 'the feed keeps the address only it holds');
+	}
+
+	public function testAnIpv6ContinentChangeKeepsASharedAddressInOneAlias(): void
+	{
+		$this->changeIpv6ContinentOntoTheFeed('');
+		$this->assertTheSharedRowAndTheNewRow();
+	}
+
+	public function testAScheduledIpv6ContinentChangeKeepsASharedAddressInOneAlias(): void
+	{
+		$this->changeIpv6ContinentOntoTheFeed('cron');
+		$this->assertTheSharedRowAndTheNewRow();
+	}
+
+	public function testAnIpv6ContinentChangeKeepsASuppressedAddressOutOfAnUnchangedList(): void
+	{
+		$GLOBALS['pfb']['supptxt']    = "{$this->dir}/pfbsuppression.txt";
+		$GLOBALS['pfb']['supptxt_v6'] = "{$this->dir}/pfbsuppression_v6.txt";
+		$this->deDuplicationOn();
+		PfbConfig::write('ip/suppression', PfbToggle::On);
+		PfbConfig::write('ip/v6suppression', base64_encode("2606:4700:4700::1111/128\n"));
+		$this->continent('Africa', 'ZZ', "2001:db8::9\n", '_v6');
+		$this->arm();
+		// 2001:db8::/32 is dropped from a feed while Suppression is on, so these rows are public addresses.
+		$hidden = '2606:4700:4700::1111';
+		$shared = '2606:4700:4700::7';
+		$own    = '2606:4700:4700::1';
+		config_set_path('installedpackages/pfblockernglistsv6/config', [
+			$this->v6Group('Hold', "{$hidden}\n{$shared}\n{$own}\n"),
+		]);
+		$this->pass('');
+		$denied = "{$this->dir}/deny/Hold_v6.txt";
+		$alias  = "{$this->dir}/aliastables/pfB_Hold_v6.txt";
+		$this->assertAddressOut($denied, $hidden, 'before: suppression removed the address from the list');
+		$this->assertAddressOut($alias, $hidden, 'before: and from its alias');
+		$this->assertAddressIn($alias, $shared, 'before: the list holds the address the continent will take');
+		$this->assertAddressIn($alias, $own, 'before: and the address only it holds');
+
+		$this->hold('pfB_Africa_v6', 'pfB_Hold_v6');
+		file_put_contents("{$this->dir}/cc/ZZ_v6.txt", "{$shared}\n2001:db8::8\n");
+		$this->pass('');
+
+		$this->assertRecompute(TRUE, TRUE);
+		$this->assertAddressOut($denied, $shared, 'the continent took the shared row out of the list');
+		$this->assertAddressOut($alias, $shared, 'and out of its alias');
+		$this->assertAddressIn($denied, $own, 'the list keeps its own row');
+		$this->assertAddressIn($alias, $own, 'and so does its alias');
+		$this->assertAddressOut($denied, $hidden, 'the suppressed address stays out of the list');
+		$this->assertAddressOut($alias, $hidden, 'and out of its alias');
+	}
+
+	/** $address is present as a host or as a CIDR. */
+	private function assertAddressIn(string $path, string $address, string $why): void
+	{
+		$hit = $this->addressRows($path, $address);
+		$this->assertNotSame([], $hit, $why . '; the file is [' . implode(' ', $this->setOf($path)) . ']');
+	}
+
+	/** $address is in neither host nor CIDR form. Suppression writes a bare IPv6 host as /128. */
+	private function assertAddressOut(string $path, string $address, string $why): void
+	{
+		$set = $this->setOf($path);
+		$this->assertSame([], $this->addressRows($path, $address), $why . '; the file is [' . implode(' ', $set) . ']');
+	}
+
+	/** @return list<string> */
+	private function addressRows(string $path, string $address): array
+	{
+		return array_values(array_filter(
+			$this->setOf($path),
+			static fn (string $row): bool => $row === $address || str_starts_with($row, $address . '/')
+		));
+	}
+
+	public function testAnIpv6ContinentWhoseRowsAnEarlierContinentHoldsPublishesThePlaceholder(): void
+	{
+		// A Deny group is collected after the continents, so it cannot empty one. Top Spammers is the holder.
+		$this->deDuplicationOn();
+		$this->continent('Top Spammers', 'TS', "2001:db8::7\n", '_v6');
+		$this->continent('Africa', 'ZZ', "2001:db8::9\n", '_v6');
+		$this->arm();
+		$this->pass('');
+		$this->assertSame(['2001:db8::9'], $this->setOf("{$this->dir}/aliastables/pfB_Africa_v6.txt"), 'before: Africa holds its own address');
+
+		$this->hold('pfB_Top_v6', 'pfB_Africa_v6');
+		file_put_contents("{$this->dir}/cc/ZZ_v6.txt", "2001:db8::7\n");
+		@unlink("{$this->dir}/loaded.pfB_Africa_v6");
+		$this->pass('');
+
+		$loaded = $this->setOf("{$this->dir}/loaded.pfB_Africa_v6");
+		$this->assertNotEmpty($loaded, 'its table is not empty');
+		$this->assertSame(['::127.1.7.7'], $this->setOf("{$this->dir}/aliastables/pfB_Africa_v6.txt"),
+		    'every row is held by the earlier continent, so Africa publishes the placeholder; it is [' . implode(' ', $this->setOf("{$this->dir}/aliastables/pfB_Africa_v6.txt")) . ']');
+		$this->assertSame(['::127.1.7.7'], $loaded, 'and the table is loaded from that placeholder');
+	}
+
+	/** A settled IPv6 continent and custom list. $dup selects De-Duplication. The next pass's log is that pass only. */
+	private function settleIpv6(bool $dup): void
+	{
+		if ($dup) {
+			$this->deDuplicationOn();
+		}
+		$this->continent('Africa', 'ZZ', "2001:db8::9\n", '_v6');
+		$this->arm();
+		config_set_path('installedpackages/pfblockernglistsv6/config', [self::group('Six', 'Alias_Deny', '2001:db8::1')]);
+		$this->pass('');
+		$this->hold('pfB_Africa_v6', 'pfB_Six_v6');
+	}
+
+	public function testAnUnchangedIpv6PassDoesNotRecompute(): void
+	{
+		$this->settleIpv6(TRUE);
+		$this->pass('');
+
+		$this->assertRecompute(FALSE, FALSE);
+	}
+
+	public function testASaveAfterAnIpv6ContinentChangeDoesNotRecompute(): void
+	{
+		$this->settleIpv6(TRUE);
+		file_put_contents("{$this->dir}/cc/ZZ_v6.txt", "2001:db8::9\n2001:db8::8\n");
+		$GLOBALS['pfb']['save'] = TRUE;
+		$this->pass('');
+
+		$this->assertRecompute(FALSE, FALSE);
+	}
+
+	public function testAnIpv6ContinentChangeWithDeDuplicationOffDoesNotRecompute(): void
+	{
+		$this->settleIpv6(FALSE);
+		file_put_contents("{$this->dir}/cc/ZZ_v6.txt", "2001:db8::9\n2001:db8::8\n");
+		$this->pass('');
+
+		$this->assertRecompute(FALSE, FALSE);
+	}
+
+	public function testAnIpv6ContinentChangeWithDeDuplicationOffAndReputationOnDoesNotRecompute(): void
+	{
+		$this->reputationOn();
+		$this->settleIpv6(FALSE);
+		file_put_contents("{$this->dir}/cc/ZZ_v6.txt", "2001:db8::9\n2001:db8::8\n");
+		$this->pass('');
+
+		$this->assertRecompute(FALSE, FALSE);
 	}
 }
