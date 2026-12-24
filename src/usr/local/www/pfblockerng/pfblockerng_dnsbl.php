@@ -2674,13 +2674,13 @@ $dnsbl_text = '<div class="infoblock">'
 		. 'Feed exact and wildcard matching (1–2) run only while DNSBL blocking is enabled; TLD Allow, IDN, and Regex (3–5) still run.<br /><br />'
 		. '<strong>Which rule wins, strongest first:</strong>'
 		. '<ol>'
-		. '<li>Your <strong>DNSBL Whitelist</strong> always opens a site. So does your own <code>@@</code> line in a <strong>Custom List</strong>.</li>'
+		. '<li>Your <strong>DNSBL Whitelist</strong> always opens a site. So do a temporary unlock on the <strong>Alerts</strong> tab and your own <code>@@</code> line in a <strong>Custom List</strong>.</li>'
 		. '<li>Your own blocks: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong>, and <strong>IDN Blocking</strong> set to <strong>Always</strong>.</li>'
 		. '<li>Exceptions of a feed (<code>@@</code>), and the domains of a source set to <strong>Permit</strong>.</li>'
 		. '<li>Blocks of a feed.</li>'
 		. '</ol>'
 		. 'Example: <code>xyz</code> is on the <strong>TLD Blacklist</strong>, and a feed has an exception for <code>shop.xyz</code>. The site stays blocked; add it to the <strong>DNSBL Whitelist</strong> to open it.<br /><br />'
-		. '<strong>IDN Blocking</strong> set to <strong>Confusable</strong> judges a name by its look and can be wrong, so an exception of a feed can still open such a name. Between feeds, a rule marked <code>$important</code> counts more than one without. When several rules match, the strongest one is reported and decides the reply.<br /><br />'
+		. '<strong>IDN Blocking</strong> set to <strong>Confusable</strong> judges a name by its look and can be wrong, so an exception of a feed can still open such a name. Between feeds, a rule marked <code>$important</code> counts more than one without. When several rules match, the strongest one decides whether the site opens.<br /><br />'
 		. 'If the name is still blocked, the reply is shaped last: HSTS may use null-blocking to avoid browser certificate errors; NXDOMAIN and NODATA replies (logged or silent) replace a VIP or null answer; a hit via a CNAME chain is tagged <code>_CNAME</code>. Null-blocking is not a property of which stage matched.<br /><br />'
 		. '<strong>CNAME Validation</strong> and <strong>no-AAAA</strong> are separate features, not steps in this order. Feed-at-suffix (PSL) policies, the regex cap, and <strong>Download Schemes</strong> shape what is loaded, not the per-query order.'
 		. '</div><br /><br />'
@@ -3601,7 +3601,7 @@ $section = new Form_Section('TLD Blacklist', 'TLD_BW_list', COLLAPSIBLE|SEC_CLOS
 
 $section->addInput(new Form_StaticText(
 	'Alerts',
-	'Blocks every name under each listed TLD, for example <code>pw</code>. Responses and logging follow <strong>Global Logging/Blocking Mode</strong>. Requires <strong>Wildcard Blocking</strong>. Only the <strong>DNSBL Whitelist</strong> or your own <code>@@</code> line opens such a name, not an exception of a feed.'
+	'Blocks every name under each listed TLD, for example <code>pw</code>. Responses and logging follow <strong>Global Logging/Blocking Mode</strong>. Requires <strong>Wildcard Blocking</strong>. Only the <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab or your own <code>@@</code> line opens such a name, not an exception of a feed.'
 ));
 
 $tld_blacklist_text = 'Enter TLDs to block.
