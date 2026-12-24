@@ -199,6 +199,9 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 		}
 	}
 
+	if n.remembered {
+		return t
+	}
 	lasting := *l.snap // without what is temporary
 	lasting.whiteDB, lasting.lockDB = lasting.ownWhiteDB, nil
 	tld := getTld(q.qstate)

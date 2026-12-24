@@ -52,7 +52,8 @@ A block with `remembered` in its details is by a CNAME target of an earlier answ
 the name's CNAMEs are now, so the client still gets it.
 
 `not_judged`: CNAME Validation is on, but the decider judges no target of this answer: a CNAME that is its only record, the answer of an
-`in-addr.arpa` name, or any answer while blocking is switched off. `too_long`: the trace follows 16 CNAMEs, whatever the client gets.
+`in-addr.arpa` name, any answer while blocking is switched off, or a DS or DNSKEY
+answer of a name that only an exact-match entry lists. `too_long`: the trace follows 16 CNAMEs, whatever the client gets.
 
 `unknown` means that Core cannot say what the step would do. The answer then is `unknown` too, and its details are what is known so far.
 `mac_unknown`: a User is identified by a MAC address, and the client's is not in the neighbour table. The client may be that User.

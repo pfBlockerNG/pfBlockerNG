@@ -258,7 +258,7 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	t.aliases(tr, res, chainEnd)
 
 	answer := Answer{}
-	if !asked || !t.q.NoUpstream {
+	if !tr.Control && !(asked && t.q.NoUpstream) {
 		reply := tr.Reply
 		if late {
 			reply = buildServfail(t.wire) // as a client's query that took too long

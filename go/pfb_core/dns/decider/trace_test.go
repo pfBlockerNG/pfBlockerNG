@@ -275,6 +275,32 @@ func TestATraceKnowsABlockThatIsRemembered(t *testing.T) {
 	}
 }
 
+// Scenario (#4299): a policy's TOP1M list spares the name asked, not its CNAME targets, so a target's block is remembered for it. No lock is
+// the reason; and once DNSBL Control has blocking off, no client gets the block, so the trace does not name it.
+func TestARememberedBlockIsNoLockAndEndsWithBlocking(t *testing.T) {
+	b := baseline("tracker.example")
+	b.dns["control"] = true
+	b.with(kid, layer("p.kid", []string{"tracker.example"}, func(l *Layer) {
+		l.DNS["cnameValidation"] = true
+		l.Set.Feeds[0].Top1m, l.Set.Top1mEnabled, l.Set.Top1m = true, true, []string{"shop.example"}
+	}))
+	f := b.open(t)
+	policies := func([]byte, netip.Addr) []string { return b.of[kid] }
+	f.Resolve(qtypeWire(t, "shop.example.", RR_TYPE_A), kid, upstream(t), "TCP", "", "")
+	trace := func() LayerTrace {
+		return tracesIn(t, f, kid, "shop.example", RR_TYPE_A, upstream(t), policies).Layers[0]
+	}
+	if l := trace(); !l.Remembered || !l.Blocked || l.Temporary != "" {
+		t.Errorf("a remembered block: %+v", l)
+	}
+	if ok, text, err := f.Control("disable"); !ok || err != nil {
+		t.Fatal(text, err)
+	}
+	if l := trace(); l.Remembered || l.Match != nil {
+		t.Errorf("with blocking off: %+v", l)
+	}
+}
+
 // Scenario (#4299): a feed's exception allows a name in Baseline, where the TOP1M list, which holds the name too, permits nothing. The trace
 // names the exception.
 func TestATraceNamesNoTOP1MInBaseline(t *testing.T) {

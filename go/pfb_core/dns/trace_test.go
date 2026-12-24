@@ -422,7 +422,14 @@ func TestATraceRefusesWhatIsNoQuery(t *testing.T) {
 func TestATraceOfAControlCommandIsUnknown(t *testing.T) {
 	r := newTraceRig(t, func(r *traceRig) { r.dns["controlLegacy"] = true })
 	r.g.SetACL(aclRows(t, "access-control: 127.0.0.1/32 allow"))
-	got := steps(r.trace(TraceQuery{Name: "python_control.disable", Type: uint16(dnsmessage.TypeTXT), Client: netip.MustParseAddr("127.0.0.1")}))
+	tr := r.trace(TraceQuery{Name: "python_control.disable", Type: uint16(dnsmessage.TypeTXT), Client: netip.MustParseAddr("127.0.0.1")})
+	if a := lastAnswer(tr); a.Rcode != "" || a.Records != nil {
+		t.Errorf("the answer that no client gets is %+v", a)
+	}
+	if after := steps(r.trace(TraceQuery{Name: "ads.example"})); !strings.HasSuffix(after, "answer blocked blocked") {
+		t.Errorf("after it, %s", after)
+	}
+	got := steps(tr)
 	if !strings.Contains(got, "layers unknown control_command") || !strings.HasSuffix(got, "answer unknown unknown because=layers") {
 		t.Error(got)
 	}
