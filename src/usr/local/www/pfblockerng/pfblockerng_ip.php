@@ -500,7 +500,9 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp('Default: <strong>Off</strong><br />'
 		. 'Perform a reverse DNS (PTR) lookup to resolve the hostname of each blocked IP address shown in the Alerts and logs.<br />'
-		. 'Enabling this increases the number of DNS queries performed, though the impact is usually negligible.');
+		. 'Enabling this increases the number of DNS queries performed, though the impact is usually negligible.<br />'
+		. 'A lookup waits up to ' . PFB_RDNS_WAIT . ' seconds for each DNS server. When lookups have used ' . PFB_RDNS_BUDGET
+		. ' of the last ' . PFB_RDNS_PERIOD . ' seconds, new IP addresses are logged with the hostname <strong>Unknown</strong>, so that slow DNS does not hold up the logs.');
 
 $section->addInput(new Form_Checkbox(
 	'killstates',
