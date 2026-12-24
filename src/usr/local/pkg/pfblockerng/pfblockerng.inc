@@ -9814,6 +9814,9 @@ function pfb_log_sweep_stale_temps(string $dir): int {
 // the kept lines. The log is truncated in place (#264: a remote syslog shipper keyed on inode and
 // offset must not see a rotation), and only after every step of the candidate succeeded. $age_step
 // is the age scan (pfb_log_age_trim_temp(); tests hand in one that fails).
+// issue #4737: one r+ handle, never created or truncated. The line cap holds LOCK_EX from tail
+// through cat. A nolimit age trim locks only to read the size, then again to append rows that
+// arrived and copy back. pfb_logger() runs after the unlock (it writes this log too).
 function pfb_log_trim_one(string $path, $logmax, int $agedays, string $logtype, $margin_raw, ?callable $age_step = NULL): void {
 	global $g;
 
@@ -9828,27 +9831,94 @@ function pfb_log_trim_one(string $path, $logmax, int $agedays, string $logtype, 
 		pfb_logger("\npfb_log_mgmt: failed to produce {$path}'s truncation candidate", 2);
 		return;
 	}
-	if ($logmax === 'nolimit') {
+
+	// A log that cannot be opened for writing keeps today's tail/cat: the refused copy-back keeps the candidate.
+	$log = @fopen($path, 'r+');
+	$note = '';
+	$keep = FALSE;
+	$ret = 0;
+	$prefix = NULL;
+	$dev = NULL;
+	$ino = NULL;
+	if ($log !== FALSE && !pfb_flock_bounded($log, LOCK_EX, 5.0)) {
+		$ret = 1;
+		$note = "\npfb_log_mgmt: {$path} stayed locked; truncation skipped";
+	} elseif ($logmax === 'nolimit' && $log !== FALSE) {
+		// The daemon appends whole rows under this lock, so the size is a line boundary.
+		$st = @fstat($log);
+		@flock($log, LOCK_UN);
+		$dst = @fopen($temp, 'wb');
+		if (is_array($st) && $dst !== FALSE && @fseek($log, 0, SEEK_SET) === 0) {
+			$prefix = (int) $st['size'];
+			$dev = $st['dev'];
+			$ino = $st['ino'];
+			$n = ($prefix === 0) ? 0 : @stream_copy_to_stream($log, $dst, $prefix);
+			$ret = ($n === $prefix) ? 0 : 1;
+		} else {
+			$ret = 1;
+		}
+		if (is_resource($dst)) {
+			fclose($dst);
+		}
+	} elseif ($logmax === 'nolimit') {
 		// No line-count candidate exists (ADR-60 S2.2): age-cutoff scans the whole file instead.
 		$ret = @copy($path, $temp) ? 0 : 1;
 	} else {
 		exec('/usr/bin/tail -n ' . escapeshellarg((string) $logmax) . ' ' . escapeshellarg($path) . ' > ' . escapeshellarg($temp), $out, $ret);
 	}
 	if ($ret !== 0) {
-		pfb_logger("\npfb_log_mgmt: failed to produce {$path}'s truncation candidate", 2);
+		if ($note === '') {
+			$note = "\npfb_log_mgmt: failed to produce {$path}'s truncation candidate";
+		}
 	} elseif ($agedays > 0 && !($age_step ?? 'pfb_log_age_trim_temp')($temp, $agedays, $logtype)) {
-		pfb_logger("\npfb_log_mgmt: failed to age-trim {$path}'s truncation candidate", 2);
 		$ret = 1;
+		$note = "\npfb_log_mgmt: failed to age-trim {$path}'s truncation candidate";
+	} elseif ($prefix !== NULL) {
+		if (!pfb_flock_bounded($log, LOCK_EX, 5.0)) {
+			$ret = 1;
+			$note = "\npfb_log_mgmt: {$path} stayed locked; truncation skipped";
+		} else {
+			$now = @fstat($log);
+			clearstatcache(TRUE, $path);
+			$named = @stat($path);
+			$grew = is_array($now) ? (int) $now['size'] : -1;
+			if ($now === FALSE || $named === FALSE || $grew < $prefix
+				|| $now['dev'] !== $dev || $now['ino'] !== $ino
+				|| $named['dev'] !== $now['dev'] || $named['ino'] !== $now['ino']) {
+				$ret = 1;
+				$note = "\npfb_log_mgmt: {$path} changed during truncation; left untouched";
+			} elseif ($grew > $prefix) {
+				$dst = @fopen($temp, 'ab');
+				$n = ($dst !== FALSE && @fseek($log, $prefix, SEEK_SET) === 0)
+					? @stream_copy_to_stream($log, $dst, $grew - $prefix) : FALSE;
+				if (is_resource($dst)) {
+					fclose($dst);
+				}
+				if ($n !== $grew - $prefix) {
+					$ret = 1;
+					$note = "\npfb_log_mgmt: failed to produce {$path}'s truncation candidate";
+				}
+			}
+		}
 	}
 	if ($ret === 0) {
 		exec('/bin/cat ' . escapeshellarg($temp) . ' > ' . escapeshellarg($path), $out, $ret);
 		if ($ret !== 0) {
 			// The log may already be cut short: the trimmed copy is kept (the stale-scratch sweep removes it after an hour)
-			pfb_logger("\npfb_log_mgmt: failed to overwrite {$path} during truncation; its trimmed copy is kept at {$temp}", 2);
-			return;
+			$keep = TRUE;
+			$note = "\npfb_log_mgmt: failed to overwrite {$path} during truncation; its trimmed copy is kept at {$temp}";
 		}
 	}
-	unlink_if_exists($temp);
+	if (is_resource($log)) {
+		@flock($log, LOCK_UN);
+		fclose($log);
+	}
+	if ($note !== '') {
+		pfb_logger($note, 2);
+	}
+	if (!$keep) {
+		unlink_if_exists($temp);
+	}
 }
 
 // Manage log files line limit + age-based retention (ADR-60)
