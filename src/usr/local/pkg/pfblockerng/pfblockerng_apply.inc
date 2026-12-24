@@ -2974,8 +2974,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							$scheduled_selected = !$txt_exists || $pfb_feed_due;
 							$pfb_unstaged_not_due = !$txt_exists && !$pfb_feed_due;
 							$reuse_unset	= $pfbreuse == '';
-							$staging_current_generation = pfb_dnsbl_staging_is_current_generation(
-								pfb_dnsbl_staging_first_line("{$pfbfolder}/{$header}.txt"));
+							$staging_current_generation = pfb_dnsbl_rules_current(
+								pfb_dnsbl_staging_first_line("{$pfbfolder}/{$header}.txt"),
+								"{$pfborig}/{$header}.rules");
 							if (!$scheduled_selected) {
 								$pfb_row_script_pre = $pfb_row_script_post = FALSE;
 								$staging_current_generation = TRUE;
@@ -3180,6 +3181,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									unlink_if_exists("{$pfbfolder}/{$header}.update");
 									// The staged list already matches this normalization: restore the record the
 									// deferred call dropped, so the next download of the same bytes is not parsed again.
+									pfb_dnsbl_rules_write("{$file_dwn}.orig");
 									pfb_feed_normalize_commit($pfb_norm);
 									continue;
 								}
@@ -3715,6 +3717,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 								// The list parsed from this normalization is staged: record its
 								// source digest only now, so a pass killed or failed earlier parses again.
+								pfb_dnsbl_rules_write("{$file_dwn}.orig");
 								pfb_feed_normalize_commit($pfb_norm);
 
 								// issue #1162/#1261: pfb_count_lines() returns NULL on a read
