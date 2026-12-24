@@ -43,7 +43,7 @@ _PERMIT = (
 
 
 def _text(body: str) -> str:
-    return " ".join(re.sub(r"<[^>]+>", " ", body).split())
+    return " ".join(re.sub(r"<[^>]+>", "", body).split())
 
 
 def test_the_dnsbl_page_shows_which_rule_wins(webui: WebUI) -> None:
