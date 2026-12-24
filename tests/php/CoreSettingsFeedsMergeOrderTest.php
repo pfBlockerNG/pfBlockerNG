@@ -13,8 +13,7 @@ use PHPUnit\Framework\TestCase;
  *     a group or row that does not project keeps its own slot.
  *   - Deleting a name or header deletes every stored occurrence of it, so a duplicate the read left out never takes its place.
  *   - Headers are unique across the groups of a type: each names one file in the type's directory.
- *   - A feed Core adds to a group whose first row has no source is refused: the apply path ignores every row of such a group, so
- *     it would never be downloaded; the rows already there are left as they are.
+ *   - A feed Core adds to a group whose first row has no source is stored (issue #4656): the other rows of such a group count.
  */
 #[CoversFunction('pfb_core_settings_backend')]
 final class CoreSettingsFeedsMergeOrderTest extends TestCase
@@ -117,22 +116,17 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 		$this->assertSame(['G'], array_column($stored[0]['row'], 'header'), 'no feed F is left to become the projected F');
 	}
 
-	public function testAFeedCoreAddsToAGroupWhoseFirstRowHasNoSourceIsRefusedAndNothingIsWritten(): void
+	public function testAFeedCoreAddsToAGroupWhoseFirstRowHasNoSourceIsStored(): void
 	{
-		$placeholder = ['format' => 'Auto', 'state' => 'Disabled', 'url' => '', 'header' => ''];
-		config_set_path(self::V4, [self::group('A', [$placeholder, self::row('Old')])]);
-		$this->configXmlOnDisk();
-		$before = $GLOBALS['config'];
-		$read = $this->backend(['version' => 1, 'op' => 'read']);
-		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'New', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
+		$placeholder = ['format' => 'auto', 'state' => 'Disabled', 'url' => '', 'header' => ''];
+		$new = ['header' => 'New', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
+		$stored = $this->writeV4([self::group('A', [$placeholder, self::row('Old')])], static function (array $g) use ($new): array {
+			$g[0]['feeds'][] = $new;
+			return $g;
+		});
 
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
-
-		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertSame('feeds/ipv4.groups[0].feeds', $reply['error']['fieldErrors'][0]['field'] ?? NULL, json_encode($reply));
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
-		$this->assertSame($before, $GLOBALS['config']);
+		$this->assertSame(['', 'Old', 'New'], array_column($stored[0]['row'], 'header'));
+		$this->assertSame('https://example.org/new.txt', $stored[0]['row'][2]['url']);
 	}
 
 	public function testAHeaderRepeatedInAnotherGroupOfTheTypeIsRefused(): void

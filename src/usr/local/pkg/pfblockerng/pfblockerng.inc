@@ -6803,13 +6803,6 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
 			}
 			$headers[$header] = TRUE;
 		}
-		// The apply path ignores every row of a group whose first row has no source: a feed added to one would never be downloaded
-		$n = $byName[$name] ?? NULL;
-		$first = $n === NULL ? NULL : ($section[$n]['row'][0] ?? NULL);
-		if (is_array($first) && ($first['url'] ?? '') === ''
-		    && array_diff(array_column(array_filter($feeds, 'is_array'), 'header'), array_column($current[$n]['feeds'], 'header')) !== []) {
-			$faults[] = ['field' => "{$prefix}.feeds", 'message' => 'the group\'s first row has no source, so pfBlockerNG ignores every row of it: remove that row on the Groups page before adding a feed'];
-		}
 	}
 	return $faults;
 }
@@ -20629,11 +20622,14 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 			$lists = config_get_path("installedpackages/{$section}/config", array());
 			foreach (is_array($lists) ? $lists : array() as $list) {
 				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, $gtype) || $list['action'] === 'Disabled'
-				    || !is_array($list['row'] ?? NULL) || empty($list['row'][0]['url'])) {
-					continue;	// a custom list alone has no row the pass read
+				    || !is_array($list['row'] ?? NULL)) {
+					continue;
 				}
 				foreach ($list['row'] as $row) {
-					$header = pfb_normalize_row_header(is_array($row) ? (string) ($row['header'] ?? '') : '');
+					if (empty($row['url'])) {
+						continue;
+					}
+					$header = pfb_normalize_row_header((string) ($row['header'] ?? ''));
 					if ($header['reserved_error'] !== '') {
 						$reserved[] = "{$header['header']} ({$section})";
 					}

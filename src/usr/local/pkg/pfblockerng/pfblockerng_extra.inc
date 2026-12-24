@@ -7195,7 +7195,8 @@ function pfb_outpost_expected_aliases(): array
 				continue;
 			}
 			$alias = "pfB_{$list['aliasname']}{$vtype}";
-			if (empty(pfb_filter($alias, PFB_FILTER_WORD, 'Outpost apply')) || (empty($list['row'][0]['url']) && empty($list['custom']))) {
+			// As configuredGroups() in ipsets.go: a feed that is on, in any row, or a custom list makes the group
+			if (empty(pfb_filter($alias, PFB_FILTER_WORD, 'Outpost apply')) || (!pfb_schedule_group_active_rows($list['row'] ?? NULL) && empty($list['custom']))) {
 				continue;
 			}
 			pfb_determine_list_detail($list['action'], '', isset($list['dnsblip']) ? 'pfblockerngdnsblsettings' : $ip_type, $list['key'] ?? $key);

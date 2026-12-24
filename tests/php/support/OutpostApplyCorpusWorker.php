@@ -17,9 +17,8 @@ declare(strict_types=1);
  *
  * Some host paths the pass names literally rather than through $pfb. Those that reach unlink_if_exists()
  * (/usr/local/sbin/lighttpd_pfb, /usr/local/etc/rc.d/pfb_dnsbl.sh, /var/tmp/node_exporter/pfblockerng.prom,
- * /var/unbound/pfb_py_ss.*) are removed under {work}/host instead, as production removes them on the host. Two have no
- * seam: /var/unbound/pfb_py_ss.raw, written when SafeSearch is on, and /tmp/Error_<feed>_<date>.orig, written when a
- * DNSBL feed yields no domains; the worker refuses a scenario that enables SafeSearch or configures a feed to download.
+ * /var/unbound/pfb_py_ss.*) are removed under {work}/host instead, as production removes them on the host. One has no
+ * seam: /var/unbound/pfb_py_ss.raw, written when SafeSearch is on; the worker refuses a scenario that enables it.
  *
  * Seams, all existing: `pfctl` is $pfb['pfctl'], here a shell double that keeps each kernel table as a sorted file and
  * logs every call with the lines of its -f file; a file `pfctl-fail/<table>.<verb>` makes that call fail as pfctl does,
@@ -420,14 +419,6 @@ function corpus_refuse_unsandboxed(): void
 	foreach (['ss/safesearch_enable', 'ss/safesearch_youtube', 'ss/safesearch_doh'] as $key) {
 		if (PfbConfig::read($key) !== 'Disable') {	// the test of pfb_global() that turns SafeSearch on
 			throw new RuntimeException("the scenario enables SafeSearch ({$key}): the pass would write /var/unbound/pfb_py_ss.raw on the host");
-		}
-	}
-	foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
-		'installedpackages/pfblockerngdnsbl/config'] as $path) {
-		foreach (config_get_path($path, []) as $list) {
-			if (!empty($list['row'])) {
-				throw new RuntimeException("the scenario configures a feed to download ({$path}): the pass may write /tmp/Error_*.orig on the host");
-			}
 		}
 	}
 	if (config_get_path('installedpackages/pfblockerngblacklist/blacklist_enable') !== 'Disable') {
