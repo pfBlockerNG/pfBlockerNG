@@ -107,6 +107,9 @@ case "\$op" in
     replace) sort -u "\$file" > "\$T/.new" ;;
     *)       echo "pfctl: unknown op \$op" >&2; exit 1 ;;
 esac
+if [ "\$op" != delete ] && [ -f '{$this->tmp}/refuse.'"\$table" ]; then
+    rm -f "\$T/.new"; echo 'pfctl: Cannot allocate memory.' >&2; exit 1
+fi
 if [ "\$op" != delete ]; then
     others=0
     for f in "\$T"/*; do
@@ -228,6 +231,7 @@ SH
 			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($unlock): void {
 				global $pfb;
 				$pfb_ip_unlock_forced = $unlock;
+				$pfb_alias_last_sets = array();		// set before the region, as sync_package_pfblockerng() does
 				eval(self::$loadRegion);
 			};
 		} else {
@@ -235,6 +239,7 @@ SH
 				global $pfb;
 				$pfb_active_aliases = $active ?? $all;
 				$new_aliases_list = $all;
+				$pfb_alias_last_sets = array();		// set before the region, as sync_package_pfblockerng() does
 				eval(self::$ruleChangeRegion);
 			};
 		}
@@ -801,5 +806,101 @@ SH
 
 		$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA));
 		$this->assertSame([self::FEEDA], $this->openApply());
+	}
+
+	public function testATableAnEarlierPassLeftShortThatLoadsNowKeepsWhatItsTableHeldForTheTableThatTakesItOver(): void
+	{
+		// An earlier pass wanted FeedA to hold 10.3.0.1 and 10.3.0.2 and was refused: FeedA's table still holds
+		// 10.0.0.1-10.0.0.3. This pass FeedA shrinks to 10.2.0.1 and loads, while FeedB, which now lists FeedA's old
+		// entries, grows past the limit and is refused.
+		$this->setLimit(7);
+		$this->setTable(self::FEEDA, ['10.0.0.1', '10.0.0.2', '10.0.0.3']);
+		$this->setMirror(self::FEEDA, ['10.2.0.1']);
+		pfb_sync_status_open('ip', self::FEEDA, 'apply', 'earlier pass refused', $this->tmp);
+		$this->setTable(self::FEEDB, ['10.1.0.1', '10.1.0.2', '10.1.0.3']);
+		$this->setMirror(self::FEEDB, ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4', '10.1.0.5']);
+		$prev = [self::FEEDA => ['10.3.0.1', '10.3.0.2'], self::FEEDB => ['10.1.0.1', '10.1.0.2', '10.1.0.3']];
+
+		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB], $prev, [self::FEEDA => '_v4', self::FEEDB => '_v4']);
+
+		$this->assertSame(['10.1.0.1', '10.1.0.2', '10.1.0.3'], $this->table(self::FEEDB), 'given: pf refuses the grown FeedB table');
+		foreach (['10.0.0.1', '10.0.0.2', '10.0.0.3'] as $address) {
+			$this->assertSame(self::FEEDA, $this->blockedBy($address), "FeedA must keep {$address}, which its table held (not the set the earlier pass wanted)");
+		}
+		$this->assertContains('10.2.0.1', $this->table(self::FEEDA), 'FeedA holds its new set');
+		$this->assertSame([self::FEEDB], $this->openApply());
+	}
+
+	/** @return list<string> */
+	private function savedCopies(): array
+	{
+		return glob("{$this->tmp}/pfb_held_*") ?: [];
+	}
+
+	public function testTheSavedTableCopiesAreKeptInTheDatabaseFolderAndNoneIsLeftBehind(): void
+	{
+		// A copy a pass that died left behind.
+		file_put_contents("{$this->tmp}/pfb_held_left", "198.51.100.9\n");
+		$this->growFeedA();
+		$this->setLimit(self::LIMIT);
+		$pfb = $GLOBALS['pfb'];
+		$elsewhere = glob(sys_get_temp_dir() . '/pfb_held_*') ?: [];
+
+		$copiesDuringWalk = [];
+		foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], [self::FEEDA, self::FEEDB, self::CUSTOM],
+		    self::family(), []) as $alias) {
+			$copiesDuringWalk[$alias] = $this->savedCopies();
+			pfb_pfctl_table_op($alias, 'replace', '-f ' . escapeshellarg("{$pfb['aliasdir']}/{$alias}.txt"), $pfb['pfctl']);
+		}
+
+		$this->assertNotContains("{$this->tmp}/pfb_held_left", $copiesDuringWalk[self::FEEDA], 'a copy an earlier pass left is removed when the walk starts');
+		$this->assertCount(3, $copiesDuringWalk[self::CUSTOM], 'FeedA, FeedB and Custom, with no previous set, are saved to the database folder before their loads');
+		$this->assertSame([], $this->savedCopies(), 'no saved copy is left once the walk ends');
+		$this->assertSame($elsewhere, glob(sys_get_temp_dir() . '/pfb_held_*') ?: [], 'no copy goes to the temporary folder');
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'given: the saved copies were read for the refused FeedA');
+	}
+
+	/**
+	 * pf refuses FeedA, which takes 198.51.100.0/24 over. FeedB and Custom, with no previous set, are saved from pf before
+	 * their loads and read for the refused FeedA once every table has loaded; the $big of them hold 50000 more entries.
+	 * @return int the memory the walk took at its peak, in bytes
+	 */
+	private function walkPeakWithLargeSavedTables(string ...$big): int
+	{
+		$this->setLimit(1000000);
+		file_put_contents("{$this->tmp}/refuse." . self::FEEDA, '');
+		$this->setTable(self::FEEDA, ['203.0.113.94']);
+		$this->setMirror(self::FEEDA, self::FEEDA_GROWN);
+		foreach ([self::FEEDB => 10, self::CUSTOM => 11] as $alias => $octet) {
+			$entries = ['198.51.100.' . $octet];
+			for ($i = 0; in_array($alias, $big, TRUE) && $i < 50000; $i++) {
+				$entries[] = "{$octet}." . intdiv($i, 65536) . '.' . (intdiv($i, 256) % 256) . '.' . ($i % 256);
+			}
+			$this->setTable($alias, $entries);
+			$this->setMirror($alias, ['127.1.7.7']);
+		}
+		unset($entries);
+		gc_collect_cycles();
+		$pfb = $GLOBALS['pfb'];
+		$before = memory_get_usage();
+		memory_reset_peak_usage();
+
+		foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], [self::FEEDA, self::FEEDB, self::CUSTOM],
+		    self::family(), []) as $alias) {
+			pfb_pfctl_table_op($alias, 'replace', '-f ' . escapeshellarg("{$pfb['aliasdir']}/{$alias}.txt"), $pfb['pfctl']);
+		}
+		$peak = memory_get_peak_usage() - $before;
+
+		$this->assertSame(['127.1.7.7', '198.51.100.10'], $this->table(self::FEEDB), 'given: FeedB keeps what the refused FeedA lacks');
+		$this->assertSame(['127.1.7.7', '198.51.100.11'], $this->table(self::CUSTOM));
+		return $peak;
+	}
+
+	public function testEachSavedTableIsFreedOnceItsStepIsDone(): void
+	{
+		$one = $this->walkPeakWithLargeSavedTables(self::FEEDB);
+		$two = $this->walkPeakWithLargeSavedTables(self::FEEDB, self::CUSTOM);
+
+		$this->assertLessThan(1.2 * $one, $two, "with two large saved tables the walk took {$two} bytes, with one {$one}: it held both at once");
 	}
 }

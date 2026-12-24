@@ -132,7 +132,7 @@ final class AliasMirrorPublishFailureTest extends TestCase
 				"\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tif (file_exists(\"{\$pfbfolder}/{\$cc_alias}.txt\")) {")
 			: pfb_test_page_region(self::APPLY, "if (\$continent != 'md5_0') {", '// Check if file exists and is > 0 in size and save alias file');
 		$vars = [
-			'continent' => 'new md5', 'cc_alias' => 'pfB_Europe_v4', 'vtype' => '_v4', 'elog' => '', 'pfbadv' => FALSE,
+			'continent' => 'new md5', 'cc_alias' => 'pfB_Europe_v4', 'vtype' => '_v4', 'elog' => '', 'pfbadv' => FALSE, 'geoip_published' => FALSE,
 			'pfborig' => "{$this->dir}/orig", 'pfbfolder' => "{$this->dir}/folder",
 			'pfb' => [
 				'geoip_tmp' => $tmp, 'aliasdir' => "{$this->dir}/alias", 'agg' => PfbToggle::Off, 'script' => '/nonexistent',
@@ -229,7 +229,7 @@ final class AliasMirrorPublishFailureTest extends TestCase
 			pfb_test_page_region(self::APPLY, 'if ($file_chk == 0',
 				"\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tif (file_exists(\"{\$pfbfolder}/{\$cc_alias}.txt\")) {"),
 			[
-				'file_chk' => 0, 'geoip_saved' => TRUE, 'vtype' => '_v4', 'cc_alias' => 'pfB_Europe_v4',
+				'file_chk' => 0, 'geoip_saved' => TRUE, 'geoip_published' => FALSE, 'vtype' => '_v4', 'cc_alias' => 'pfB_Europe_v4',
 				'pfborig' => "{$this->dir}/orig", 'pfbfolder' => "{$this->dir}/folder",
 				'pfb' => ['ip_ph' => '127.1.7.7', 'aliasdir' => "{$this->dir}/alias"],
 			]
