@@ -1131,8 +1131,9 @@ function pfb_apply_findings_refresh(): void {
  * Settles what a real Update pass applied; $pfb_pending_seen is the pending mark it saw at its start. $pfb_failure, when given,
  * is why the apply did not complete (the version 2 apply's failures), recorded as the apply record's reason; it keeps the
  * due-ledger flag. Returns TRUE when the apply is settled as applied (or for a settings save), FALSE when it is recorded failed.
- * $pfb_settles is FALSE for a retry, scheduled or one-scope manual Update (issue #4621): its walk did not build all a pending
- * change added, so it settles nothing and moves no apply record; it returns whether its apply completed.
+ * $pfb_settles is FALSE for a retry, scheduled or one-scope manual Update (issue #4621), and for a manual one that hands no token
+ * while a change is pending (issue #5831): its walk did not build all a pending change added, or may not have, so it settles
+ * nothing and moves no apply record; it returns whether its apply completed.
  */
 function pfb_apply_settle(bool $pfb_accounting_pending, bool $pfb_filter_reload_unknown, ?string $pfb_pending_seen,
     int $pfb_pass_started, ?string $pfb_failure = NULL, bool $pfb_settles = TRUE): bool {

@@ -352,6 +352,8 @@ final class OutpostApplyTest extends TestCase
 			'a scheduled walk takes its due feeds'   => ['scheduled', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
 			'a manual Update walks every feed'       => ['manual', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
 			'a manual Update of one scope'           => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'ip'],
+			// issue #5831: a Reload beside a Domain/AS list, which it does not resolve
+			'a manual Update that hands no token'    => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
 			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
 		];
 	}
