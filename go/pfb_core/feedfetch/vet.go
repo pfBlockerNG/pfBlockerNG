@@ -336,7 +336,7 @@ func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 		case req.Rsync && r.scheme == "rsync":
 			// rsync reads the host up to the first '/', after the last '@', and may take a URL with a password for a remote shell's.
 			if authority, _, _ := strings.Cut(raw[len("rsync://"):], "/"); strings.ContainsAny(authority, "@?#") {
-				return nil, ""
+				return nil, "feed rsync URL holds a login, ?, # or an IPv6 address"
 			}
 			src.kind = kindRsync
 		case req.Rsync || (r.scheme != "http" && r.scheme != "https" && r.scheme != "ftp"):

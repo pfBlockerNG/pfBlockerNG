@@ -780,7 +780,7 @@ func TestTheWordsOfADownloadHaveTheirCodes(t *testing.T) {
 		"feed_redirect_refused": {"feed redirect has no target", "feed redirect target could not be resolved", "feed redirect target is not an http(s) URL",
 			"too many redirects"},
 		"feed_source_invalid": {"feed ftp URL has a type suffix", "feed ftp URL names no file", "feed ftp credentials contain a control character",
-			"feed ftp path contains a control character", "invalid feed URL"},
+			"feed ftp path contains a control character", "feed rsync URL holds a login, ?, # or an IPv6 address", "invalid feed URL"},
 		"rsync_failed": {"rsync could not run: ", "rsync exit ", "rsync needs a Unix host", "rsync password is longer than 511 bytes", "rsync transfer timed out",
 			"rsync user or password holds a line break or a NUL"},
 		"local_feed_failed": {"local feed answered with ", "local feed body incomplete (%d of %d bytes)", "local feed changed during the check",

@@ -196,8 +196,8 @@ func TestAnRsyncURLWithALoginInItIsNoSource(t *testing.T) {
 			f, feed := quickFetcher(t)
 			f.RsyncBin, f.NoFilter = bin, !filter
 			res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: url, Rsync: true, Timeout: 30 * time.Second})
-			if res.OK || recorded("args") != "<none>" {
-				t.Errorf("%q, filter %t: %+v, rsync arguments %q, want it refused before rsync starts", url, filter, res, recorded("args"))
+			if res.Reason != "feed rsync URL holds a login, ?, # or an IPv6 address" || recorded("args") != "<none>" {
+				t.Errorf("%q, filter %t: %+v, rsync arguments %q, want it refused by name before rsync starts", url, filter, res, recorded("args"))
 			}
 		}
 	}

@@ -71,7 +71,7 @@ func failureCode(reason, other string) (code string, params map[string]any) {
 		return "http_status", map[string]any{"status": status}
 	}
 	for _, words := range [...]struct{ start, code string }{{"feed host did not resolve", "feed_host_unresolved"}, {"feed host ", "feed_host_refused"},
-		{"feed redirect ", "feed_redirect_refused"}, {"too many redirects", "feed_redirect_refused"}, {"feed ftp ", "feed_source_invalid"},
+		{"feed redirect ", "feed_redirect_refused"}, {"too many redirects", "feed_redirect_refused"}, {"feed ftp ", "feed_source_invalid"}, {"feed rsync ", "feed_source_invalid"},
 		{"invalid feed URL", "feed_source_invalid"}, {"rsync ", "rsync_failed"}, {"local feed ", "local_feed_failed"}} {
 		if strings.HasPrefix(reason, words.start) {
 			return words.code, nil
