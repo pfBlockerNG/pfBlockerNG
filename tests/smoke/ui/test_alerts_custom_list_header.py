@@ -69,9 +69,9 @@ def test_block_into_a_new_custom_list_names_the_header_in_the_way(
 ) -> None:
     """Given a DNSBL Group "Uiclh" with no Custom List, and another group with a source whose Header is ``header``,
 
-    When  a name is blocked from a report row into the Custom List of "Uiclh",
+    When  a name is blocked from a DNS Reply report row into the Custom List of "Uiclh",
     Then  with the Header ``Uiclh_custom`` the Custom List stays empty and the page names that Header;
-          with another Header the name is added.
+          with another Header the name is added. Either way the browser stays on the DNS Reply view.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uiclh")
@@ -92,6 +92,7 @@ def test_block_into_a_new_custom_list_names_the_header_in_the_way(
             },
         )
         assert not looks_like_login_page(resp.text), "dnsbl_add POST returned the login form (session lost)"
+        assert "view=reply" in resp.url, f"a Block from the DNS Reply view returned elsewhere: {resp.url}"
 
         custom = _suppression_entries(vm, f"{helpers.CFG_DNSBL_LISTS}/{rowids[0]}/custom")
         page = html.unescape(resp.text)
