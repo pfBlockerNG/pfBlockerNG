@@ -15,7 +15,7 @@ same ``pfblockerng.php <scope>`` CLI the GUI/cron use, which calls
 ``sync_package_pfblockerng`` and therefore fires the hooks. We observe each hook by
 having it dump ``/usr/bin/env`` to a ``/tmp`` marker on the guest (host context, so
 readable straight back over SSH) and parsing its ``PFB_*`` vars, plus exit-code /
-timeout markers for the safety branches.
+timeout markers for the safety branches. The Starlark hook reports to an HTTP sink instead.
 
 WHAT THIS FILE AUTOMATES (ADR §7 manual-smoke checklist):
 
@@ -249,15 +249,21 @@ def test_hooks_pre_and_post_fire_with_context(deployed_vm: SmokeVM, mock_feeds: 
     h.clear_update_hooks(deployed_vm)
 
 
-def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
+def test_starlark_post_hook_gets_typed_context(
+    deployed_vm: SmokeVM, mock_feeds: _MockFeedServer, webhook_sink: _MockCallbackSink
+) -> None:
     """A ``.star`` post hook runs on the box with its context as typed values (issue #4365).
 
-    The hook's ``hook(ctx)`` writes its context through the ``run()`` builtin, so the marker proves the hook
-    ran, that what it started is Core's account and not root (issue #5107), that ``ip_changed`` is a bool and that
-    the changed IP aliases are a list holding the updated table.
+    The hook's ``hook(ctx)`` sends its context to the sink with ``http.post()``, so the callback proves the hook
+    ran, that ``ip_changed`` is a bool and that the changed IP aliases are a list holding the updated table. While
+    the hook waits for the answer, ``ps`` says that its process is Core's account's and not root's (issue #5107).
     """
     token = "star"
-    marker = h.hook_marker_path(token, "post")
+    script = f"hook_post_{token}.star"
+    processes: list[str] = []
+    webhook_sink.before_reply = lambda: processes.extend(
+        line for line in deployed_vm.ssh("ps -axww -o user= -o args=").stdout.splitlines() if script in line
+    )
     feed_url = h.write_local_feed(deployed_vm, "smoke_hook_star_ip.txt", "198.51.100.7\n")
     spec = h.IpCase(aliasname="smokehookstar", feed_url=feed_url, header="smokehookstar")
     h.inject(deployed_vm, spec)
@@ -265,15 +271,12 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
         deployed_vm,
         [
             {
-                "script": f"hook_post_{token}.star",
+                "script": script,
                 "_body": (
                     "def hook(ctx):\n"
                     '    lines = ["PFB_WHEN=" + ctx["when"], "PFB_IP_CHANGED_TYPE=" + type(ctx["ip_changed"]),\n'
                     '             "PFB_ALIASES=" + json.encode(ctx["changed_ip_aliases"])]\n'
-                    '    lines.append("PFB_USER=" + run(["/usr/bin/id", "-un"])["output"].strip())\n'
-                    f'    r = run(["/bin/sh", "-c", "printf \'%s\\\\n\' \\"$@\\" > {marker}", "sh"] + lines)\n'
-                    '    if r["status"] != 0:\n'
-                    '        fail(r["output"])\n'
+                    f'    http.post("{webhook_sink.guest_url("/star")}", "&".join(lines))\n'
                 ),
                 "when": "post",
                 "enabled": "on",
@@ -282,16 +285,18 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
             }
         ],
     )
-    h.clear_hook_markers(deployed_vm, token)
 
     h.reload(deployed_vm, "updateip")
 
-    env = h.read_hook_env(deployed_vm, marker)
-    assert env is not None, "the Starlark post hook did not run (no marker)"
-    assert env.get("PFB_WHEN") == "post", f"Starlark hook ctx wrong: {env}"
-    assert env.get("PFB_USER") == "_pfblockerng", f"the Starlark hook's program is not Core's account: {env}"
-    assert env.get("PFB_IP_CHANGED_TYPE") == "bool", f"ip_changed is not a bool: {env}"
-    aliases = json.loads(env.get("PFB_ALIASES", "null"))
+    callbacks = webhook_sink.callbacks
+    assert len(callbacks) == 1, f"expected one callback of the Starlark post hook, got {callbacks}"
+    env = callbacks[0].form
+    assert env.get("PFB_WHEN") == ["post"], f"Starlark hook ctx wrong: {env}"
+    assert [line.split()[0] for line in processes] == ["_pfblockerng"], (
+        f"the Starlark hook is not one process of Core's account: {processes}"
+    )
+    assert env.get("PFB_IP_CHANGED_TYPE") == ["bool"], f"ip_changed is not a bool: {env}"
+    aliases = json.loads(env.get("PFB_ALIASES", ["null"])[0])
     assert isinstance(aliases, list), f"changed_ip_aliases is not a list: {env}"
     assert spec.alias in aliases, f"{spec.alias} not in changed_ip_aliases: {env}"
 

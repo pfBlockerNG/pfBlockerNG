@@ -84,7 +84,7 @@
 //	--hook-dir PATH     the absolute folder of the update hooks (hook_pre_*, hook_post_*). With --update-loop, of the Starlark ones
 //	                    (.star) alone, which an Update runs itself, as Core's user, who has to be able to read them (#5107); without it
 //	                    an Update runs none. The other hooks of an Update run on the Outpost, from a folder of its own (#4452)
-//	--hook-user NAME    with --run-hooks: the account root's one-shot runs the Starlark hooks, and all they start, as; it runs none
+//	--hook-user NAME    with --run-hooks: the account root's one-shot runs the Starlark hooks as; it runs none
 //	                    of them as root, so without an unprivileged NAME it skips them. Not used when the one-shot is not root
 //	--run-hooks pre|post
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin

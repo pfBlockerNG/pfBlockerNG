@@ -576,6 +576,9 @@ def test_hooks_says_which_account_each_kind_of_hook_runs_as(webui: WebUI) -> Non
     assert "runs as the <code>_pfblockerng</code> account" in body, (
         "the warning does not name a Starlark hook's account"
     )
+    assert "A Starlark script starts no program" in body, (
+        "the warning does not say that a Starlark hook starts no program"
+    )
 
 
 @pytest.mark.parametrize("path", _PFB_JS_PAGES, ids=lambda v: v)

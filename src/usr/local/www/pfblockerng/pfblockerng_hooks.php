@@ -276,7 +276,7 @@ $section->addInput(new Form_StaticText(
 	'<span class="text-danger"><strong>' . gettext('Warning:') . '</strong></span> '
 	. '<small>'
 	. gettext('A shell or Python script runs <strong>as root</strong>. Anyone who can use <strong>Edit Hooks</strong> or a '
-		. 'root shell can create such a script. A Starlark script, and what its <code>run()</code> starts, runs as the '
+		. 'root shell can create such a script. A Starlark script starts no program and runs as the '
 		. '<code>_pfblockerng</code> account, which must be able to read the file. Each hook is stopped at its '
 		. 'timeout (SIGTERM, then SIGKILL after a short grace period). A non-zero exit or a timeout is logged to the '
 		. 'pfBlockerNG log and the update continues: a hook cannot abort or stall an update. Hooks run in the listed '

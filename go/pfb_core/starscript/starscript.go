@@ -23,7 +23,6 @@ import (
 	"go.starlark.net/syntax"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
 // Arg is the argument that makes pfb-core run Main; Arg HookArg PATH runs the update hook PATH instead of a Request.
@@ -35,8 +34,8 @@ const (
 // Request is Main's input: Script's function Call applied to Args (a JSON array), with load() of bare .star names
 // resolved in Dirs. Input, when set, is a file whose bytes are the first argument, before Args; Output, when set, is the
 // file the returned list of strings is written to, one per line, instead of JSON on stdout. Hook (HookArg only) makes it an
-// update hook: the one argument is the hook context (Context) with its Secrets, the script also gets run() and http, and its
-// return value is dropped.
+// update hook: the one argument is the hook context (Context) with its Secrets, the script also gets http, and its return value
+// is dropped.
 type Request struct {
 	Script string          `json:"script"`
 	Dirs   []string        `json:"dirs,omitempty"`
@@ -65,7 +64,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Reso
 	var req Request
 	var err error
 	if len(args) == 2 && args[0] == HookArg {
-		process.KeepDescriptors() // the Update's lock among them (#5107)
 		req = Request{Script: args[1], Dirs: []string{filepath.Dir(args[1])}, Args: json.RawMessage("[]"), Call: "hook", Hook: true}
 		if req.Secrets, err = readSecrets(stdin); len(req.Secrets) > 0 {
 			stdout, stderr = hide(stdout, req.Secrets), hide(stderr, req.Secrets)
@@ -85,7 +83,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Reso
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "Starlark script %s failed: %v\n", req.Script, err)
+		hint := ""
+		if req.Hook {
+			hint = removedRun(err)
+		}
+		fmt.Fprintf(stderr, "Starlark script %s failed: %v%s\n", req.Script, err, hint)
 		return 1
 	}
 	return 0

@@ -12,8 +12,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -183,30 +186,54 @@ def hook(ctx):
 	}
 }
 
-// A program the hook starts with run() finds no value of its sets: not in its stdin, its environment or its descriptors, nor in
-// the hook's own command line or environment.
-func TestAProgramAStarlarkHookRunsFindsNoSecretItWasNotHanded(t *testing.T) {
+// The values of a hook's sets are in neither its process's command line nor its environment, which other processes of its account
+// can read.
+func TestASecretIsInNeitherTheCommandLineNorTheEnvironmentOfItsHook(t *testing.T) {
 	if hookstest.AsUser(t) {
 		return
 	}
-	log, _, _ := secretRun(t, [][2]string{{"hook_pre_a.star", `
+	var seen string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		seen, _ = hookProcess("hook_pre_held.star", "cmdline", "environ")
+	}))
+	defer srv.Close()
+	log, _, _ := secretRun(t, [][2]string{{"hook_pre_held.star", `
 def hook(ctx):
-    out = run(["/bin/sh", "-c", "cat; env; tr '\\0' '\\n' < /proc/$PPID/cmdline; tr '\\0' '\\n' < /proc/$PPID/environ"])["output"]
-    print("leak=%r read=%r" % (ctx["secrets"]["telegram"]["token"] in out, "--hook" in out and "PFB_WHEN=pre" in out))
-    print(run(["/bin/ls", "-l", "/proc/self/fd/"])["output"])
+    http.get("` + srv.URL + `")
+    print("token matches=%r" % (ctx["secrets"]["telegram"]["token"] == "` + token + `"))
 `}}, [][]string{{"telegram"}})
-	if !strings.Contains(log, "leak=False read=True") {
-		t.Errorf("log:\n%s\nwant no value found where the program looked", log)
+	if !strings.Contains(log, "token matches=True") {
+		t.Fatalf("log:\n%s\nwant the hook to have its set", log)
 	}
-	var fds []string
-	for _, line := range strings.Split(log, "\n") {
-		if _, target, ok := strings.Cut(line, " -> "); ok {
-			fields := strings.Fields(line)
-			fds = append(fds, fields[len(fields)-3]+" "+target)
+	if !strings.Contains(seen, "\n--hook\n") || !strings.Contains(seen, "\nPFB_WHEN=pre\n") || strings.Contains(seen, token) {
+		t.Errorf("the hook's command line and environment:\n%s\nwant them, without a value", seen)
+	}
+}
+
+// hookProcess is the files of /proc/<pid> of the process that runs the .star hook script now, each on lines of its own, and what
+// each of its descriptors leads to.
+func hookProcess(script string, files ...string) (content, descriptors string) {
+	paths, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, path := range paths {
+		if line, _ := os.ReadFile(path); !strings.Contains(string(line), "\x00--hook\x00") || !strings.HasSuffix(string(line), "/"+script+"\x00") {
+			continue
 		}
+		dir := filepath.Dir(path)
+		// Read as the process's own user: root in a container may not look into another user's process.
+		read := func(name string, args ...string) string {
+			cmd := exec.Command(name, args...)
+			if info, err := os.Stat(dir); err == nil && os.Geteuid() == 0 {
+				owner := info.Sys().(*syscall.Stat_t)
+				cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: owner.Uid, Gid: owner.Gid}}
+			}
+			out, _ := cmd.Output()
+			return string(out)
+		}
+		for _, file := range files {
+			content += "\n" + strings.ReplaceAll(read("cat", filepath.Join(dir, file)), "\x00", "\n") + "\n"
+		}
+		descriptors = read("ls", "-l", filepath.Join(dir, "fd"))
+		return content, descriptors
 	}
-	if len(fds) != 4 || fds[0] != "0 /dev/null" || !strings.HasPrefix(fds[1], "1 pipe:") || !strings.HasPrefix(fds[2], "2 pipe:") ||
-		!strings.HasPrefix(fds[3], "3 /proc/") {
-		t.Errorf("the program's descriptors %q, want stdin /dev/null, its output and the folder ls reads", fds)
-	}
+	return "no process runs " + script, ""
 }
