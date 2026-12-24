@@ -84,13 +84,16 @@ func TestCheckSettingsAcceptsAMissingCredentialThatWasInForce(t *testing.T) {
 		current, candidate, code string
 		params                   map[string]any
 	}{
-		"the same set":               {feed("l", "gone"), feed("other", "gone"), "", nil},
-		"another set":                {feed("l", "gone"), feed("l", "lost"), "unknown_credential_set", map[string]any{"set": "lost"}},
-		"the same field":             {feed("{a}", "acme"), feed("{a}?x", "acme"), "", nil},
-		"fewer fields":               {feed("{a}/{b}", "acme"), feed("{b}", "acme"), "", nil},
-		"one more field":             {feed("{a}", "acme"), feed("{a}/{b}", "acme"), "credential_fields_missing", map[string]any{"set": "acme", "fields": []any{"b"}}},
-		"the set removed":            {feed("{key}", "acme"), noSets(feed("{key}", "acme")), "unknown_credential_set", map[string]any{"set": "acme"}},
-		"the feed was off and is on": {strings.Replace(feed("l", "gone"), `"header"`, `"state":"disabled","header"`, 1), feed("l", "gone"), "unknown_credential_set", map[string]any{"set": "gone"}},
+		"the same set":                  {feed("l", "gone"), feed("other", "gone"), "", nil},
+		"another set":                   {feed("l", "gone"), feed("l", "lost"), "unknown_credential_set", map[string]any{"set": "lost"}},
+		"the same field":                {feed("{a}", "acme"), feed("{a}?x", "acme"), "", nil},
+		"fewer fields":                  {feed("{a}/{b}", "acme"), feed("{b}", "acme"), "", nil},
+		"one more field":                {feed("{a}", "acme"), feed("{a}/{b}", "acme"), "credential_fields_missing", map[string]any{"set": "acme", "fields": []any{"b"}}},
+		"the set removed":               {feed("{key}", "acme"), noSets(feed("{key}", "acme")), "unknown_credential_set", map[string]any{"set": "acme"}},
+		"the feed was off and is on":    {strings.Replace(feed("l", "gone"), `"header"`, `"state":"disabled","header"`, 1), feed("l", "gone"), "unknown_credential_set", map[string]any{"set": "gone"}},
+		"the group was off and is on":   {strings.Replace(feed("l", "gone"), "Deny_Both", "Disabled", 1), feed("l", "gone"), "unknown_credential_set", map[string]any{"set": "gone"}},
+		"the feed renamed":              {feed("l", "gone"), strings.Replace(feed("l", "gone"), `"header":"h"`, `"header":"i"`, 1), "unknown_credential_set", map[string]any{"set": "gone"}},
+		"the same name in another type": {strings.Replace(feed("l", "gone"), "feeds/ipv4", "feeds/ipv6", 1), feed("l", "gone"), "unknown_credential_set", map[string]any{"set": "gone"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			exit, stdout, stderr := checkAgainst(t, tc.current, tc.candidate)

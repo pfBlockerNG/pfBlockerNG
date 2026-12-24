@@ -579,11 +579,11 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   validated. A field the candidate leaves out is still its default, never the value in force.
 - **References** (issue #4549). The check also refuses what Core loads and `SaveSettings` takes, and an Update finds only when it
   runs a feed. It looks for them once every field is valid on its own. Core's own read and the API's methods do not refuse
-  them, so a node with a leftover goes on, and each Update reports it.
+  them, so a node with a leftover goes on, and an Update that has to run such a feed reports it.
   - A feed that is not `disabled`, in a group that is not `Disabled`, whose `credential` names no set of the `credentials` projection
     (`unknown_credential_set`), or a set without a usable value for a field that the feed's `basicUser`, `basicPassword`, `url` or
-    headers name (`credential_fields_missing`): the ones an Update reports as `credential_missing`. Both are at the feed's
-    `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
+    headers name (`credential_fields_missing`): what makes an Update report `credential_missing` when the feed has to run. A
+    feed on `hold` that has its list makes no request and reports nothing, but is refused all the same. Both are at the feed's `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
     group were on, is accepted.
   - With `--list-scripts`, which names a file (an absolute path) with the names of the administrator's list scripts as a JSON list of strings
     (`["ip_pre_mine.star"]`), a `preScript` or `postScript` (`unknown_list_script`) that is not the name of a script of the group's
