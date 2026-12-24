@@ -2065,10 +2065,11 @@ whoisconvert() {
 		*)
 			asnok=false
 			# Download IPinfo asn databases on first use, at most once an hour, as in iptoasn()
-			# (issue #5691): no try when the marker cannot be written.
+			# (issue #5691): no try when the marker cannot be written. A mark left only by
+			# the daemon's deferred try does not count: this Update holds the lock.
 			if [ ! -f "${pathasncsv}" ]; then
 				_asn_now="$(date +%s)"
-				if asn_retry_due "${_asn_now}" && asn_retry_mark "${_asn_now}"; then
+				if asn_retry_due "${_asn_now}" update && asn_retry_mark "${_asn_now}"; then
 					printf 'Downloading [ IPinfo databases ] [ %s ]' "${now}"
 					pfb_reentry asn_shell scheduled
 					printf "... completed"
@@ -2162,14 +2163,26 @@ EOF
 }
 
 
-# issue #5634: true when the last first-use ASN download try, the epoch second in
-# ${pathasnretry}, is 3600 s or more before $1 or after it, or the marker holds no number.
+# issue #5634: true when the last real try, the epoch second in ${pathasnretry}, is
+# 3600 s or more before $1 or after it, or the marker holds no number. A deferred
+# try is "d" plus that second: due after 300 s, or at once when it lies ahead or $2 is update.
 asn_retry_due() {
 	_asn_last=''
 	if [ -f "${pathasnretry}" ]; then
 		read -r _asn_last 2>/dev/null < "${pathasnretry}" || :
 	fi
 	case "${_asn_last}" in
+	d*)
+		_asn_last="${_asn_last#d}"
+		case "${_asn_last}" in
+		''|0*|*[!0-9]*|?????????????*) return 0 ;;
+		esac
+		if [ "${2:-}" = update ]; then
+			return 0
+		fi
+		[ "${_asn_last}" -gt "$1" ] || [ "$(( $1 - _asn_last ))" -ge 300 ]
+		return
+		;;
 	''|0*|*[!0-9]*|?????????????*) return 0 ;;
 	esac
 	[ "${_asn_last}" -gt "$1" ] || [ "$(( $1 - _asn_last ))" -ge 3600 ]
@@ -2179,6 +2192,26 @@ asn_retry_due() {
 # issue #5634: write the epoch second $1 to ${pathasnretry}; false when it cannot be written.
 asn_retry_mark() {
 	{ printf '%s\n' "$1" > "${pathasnretry}"; } 2>/dev/null
+}
+
+
+# issue #5800: the first-use IPinfo download that iptoasn() starts in the background at epoch second $1.
+# The hour until the next try starts here; a try a feed pass deferred (exit 1) is marked d<epoch>
+# and tried again after 5 minutes.
+asn_first_download() {
+	asn_retry_mark "$1"
+	echo "Downloading [ IPinfo databases ] in the background [ ${now} ]" >> "${extraslog}"
+	pfb_reentry asn
+	_asn_rc=$?
+	if [ "${_asn_rc}" -eq 1 ]; then
+		asn_retry_mark "d${1}"
+		_asn_end='deferred by a running update, next try in 5 minutes'
+	elif [ -f "${pathasndat}" ]; then
+		_asn_end='done'
+	else
+		_asn_end="failed (exit ${_asn_rc}), next try in an hour"
+	fi
+	echo "Download of [ IPinfo databases ] ended: ${_asn_end} [ $(date +'%Y-%m-%d %T') ]" >> "${extraslog}"
 }
 
 
@@ -2192,17 +2225,18 @@ iptoasn() {
 		return
 	fi
 
-	# Download IPinfo asn databases on first use, at most once an hour (issue #5634):
-	# no try when the marker cannot be written; a try a feed pass deferred (exit 1)
-	# is tried again after 5 minutes.
+	# Download IPinfo asn databases on first use, at most once an hour (issue #5634): no try when
+	# the marker cannot be written. The filter-log daemon waits for this script, so the download runs
+	# in the background and holds none of its files (issue #5800). The marker first gives a retry after
+	# 5 minutes, for a start that fails; the shell then ends with its message in the error log.
 	if [ ! -f "${pathasndat}" ]; then
 		_asn_now="$(date +%s)"
-		if asn_retry_due "${_asn_now}" && asn_retry_mark "${_asn_now}"; then
-			echo "Downloading [ IPinfo databases ] [ ${now} ]" >> "${extraslog}"
-			pfb_reentry asn
-			if [ "$?" -eq 1 ]; then
-				asn_retry_mark "$((_asn_now - 3300))"
-			fi
+		if asn_retry_due "${_asn_now}" && asn_retry_mark "$((_asn_now - 3300))"; then
+			# exec, not a redirection on the call: for that the shell keeps a copy of the daemon's pipe open.
+			# 3 to 9 are files of the daemon this script got from it, its copy of the log input among them;
+			# the shell cannot name a higher one.
+			exec 2>> "${errorlog}"
+			{ exec < /dev/null > /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; asn_first_download "${_asn_now}"; } &
 		fi
 	fi
 

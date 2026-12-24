@@ -29684,11 +29684,15 @@ function pfb_daemon_filterlog() {
 						if ($db_handle) {
 
 							// Clear cached entries older than defined cache setting, and an 'Unknown' after 1 hour (issue #5634)
+							// or when the ASN database file is newer (issue #5800). The change time: a download keeps the server's mtime.
+							clearstatcache(TRUE, "{$pfb['geoipshare']}/asn.mmdb");
 							$db_update = "DELETE FROM asncache WHERE timestamp <= datetime('now', 'localtime', :asn_cache)"
-							    . " OR (asn = 'Unknown' AND timestamp <= datetime('now', 'localtime', '-1 hour'))";
+							    . " OR (asn = 'Unknown' AND (timestamp <= datetime('now', 'localtime', '-1 hour')"
+							    . " OR timestamp <= datetime(:asn_db, 'unixepoch', 'localtime')))";
 							$stmt = $db_handle->prepare($db_update);
 							if ($stmt) {
 								$stmt->bindValue(':asn_cache', $asn_cache, SQLITE3_TEXT);
+								$stmt->bindValue(':asn_db', (int) @filectime("{$pfb['geoipshare']}/asn.mmdb"), SQLITE3_INTEGER);
 								$stmt->execute();
 							}
 
@@ -31755,6 +31759,15 @@ function pfb_install_step_rerun(): bool {
 	}
 }
 
+// Ends the IPinfo download iptoasn() (pfblockerng.sh) runs in the background, so that it holds up no package removal and writes
+// nothing after one. timeout(1) passes the signal on to the download (issue #5800).
+function pfb_asn_download_stop(): void {
+	global $pfb;
+
+	$cmd = '(^| )' . preg_quote($pfb['timeout'] ?? '/usr/bin/timeout') . ' -s TERM -k 5 [0-9]+ .*/pfblockerng\\.php asn$';
+	exec('/bin/pkill -TERM -f -- ' . escapeshellarg($cmd));
+}
+
 /**
  * Function to De-Install pfBlockerNG.
  *
@@ -31784,6 +31797,8 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		update_status("Keeping pfBlockerNG active across the package {$pfb_pkg_op} (not a removal).\n");
 		return TRUE;
 	}
+
+	pfb_asn_download_stop();
 
 	// issue #3090: hold the feed-pass lock across the whole removal -- the disable pass below only
 	// DEFERS on contention (#3062 install shape; architecture-notes.md "The uninstall holds it too").
