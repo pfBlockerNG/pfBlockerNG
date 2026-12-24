@@ -1246,21 +1246,31 @@ func opEvilCname(s *snapshot) {
 	opFeed(s, 0, "F", "G")
 }
 
-func TestOperateCnameTargetBlocksAndMarksTheOriginal(t *testing.T) {
+func TestOperateCnameTargetBlocksTheOriginal(t *testing.T) {
 	m := opCnameModule(t, opEvilCname, true)
 	q := opQstate("orig.com.", RR_TYPE_A, "192.0.2.1")
 	q.returnMsg = opCnameReply(t, "orig.com", "evil-cname.com")
 
 	opWantState(t, "cname chain", opOperate(m, MODULE_EVENT_NEW, q), MODULE_FINISHED)
 
-	// The block is recorded against the ORIGINAL name and the reply is built for it.
-	if d := opMemo(t, m, "orig.com"); !opIsBlock(d) {
-		t.Errorf("memo for orig.com = %+v, want the block recorded against the original name", d)
-	}
-	if opIsBlock(opMemo(t, m, "evil-cname.com")) {
-		t.Errorf("memo for evil-cname.com is a block, want it keyed on the original only")
+	// The reply is built for the ORIGINAL name, and the block is recorded against neither: it holds for this answer alone (#5932).
+	for _, name := range []string{"orig.com", "evil-cname.com"} {
+		if d := opMemo(t, m, name); opIsBlock(d) {
+			t.Errorf("memo for %s = %+v, want no block", name, d)
+		}
 	}
 	opSections(t, "cname block", q, []string{"orig.com. 3600 IN A 0.0.0.0"}, nil)
+}
+
+// An unlisted target's verdict is recorded under its own name, so a chain asked again does not evaluate it again.
+func TestOperateCnameUnlistedTargetIsMemoized(t *testing.T) {
+	m := opCnameModule(t, opEvilCname, true)
+	q := opQstate("orig.com.", RR_TYPE_A, "192.0.2.1")
+	q.returnMsg = opCnameReply(t, "orig.com", "fine-cname.com")
+	opWantState(t, "unlisted target", opOperate(m, MODULE_EVENT_NEW, q), MODULE_WAIT_MODULE)
+	if d := opMemo(t, m, "fine-cname.com"); d == nil || d.isFound {
+		t.Errorf("memo for fine-cname.com = %+v, want its own verdict, not listed", d)
+	}
 }
 
 func TestOperateCnameValidationIsOffByDefault(t *testing.T) {
@@ -1277,9 +1287,7 @@ func TestOperateCnameWalkDecodesTheRealRdata(t *testing.T) {
 	q := opQstate("orig.com.", RR_TYPE_A, "192.0.2.1")
 	q.returnMsg = opCnameReply(t, "orig.com", "www.googleadservices.com")
 	opWantState(t, "long label", opOperate(m, MODULE_EVENT_NEW, q), MODULE_FINISHED)
-	if d := opMemo(t, m, "orig.com"); !opIsBlock(d) {
-		t.Errorf("memo for orig.com = %+v, want a block", d)
-	}
+	opSections(t, "long label", q, []string{"orig.com. 3600 IN A 0.0.0.0"}, nil)
 }
 
 func TestOperateCnameWalkSkipsAMalformedTargetAndNeedsTwoRrsets(t *testing.T) {
@@ -1320,8 +1328,8 @@ func TestOperateCnameMemoizedTargetAnswersInTheOriginalsBailiwick(t *testing.T) 
 		} else {
 			opSections(t, "log "+log, q, nil, []string{"orig.com. 3600 IN SOA " + opSOA})
 		}
-		if d := opMemo(t, m, "orig.com"); !opIsBlock(d) {
-			t.Errorf("log %s: orig.com memo = %+v, want it memoized as a block", log, d)
+		if d := opMemo(t, m, "orig.com"); opIsBlock(d) {
+			t.Errorf("log %s: orig.com memo = %+v, want no block", log, d)
 		}
 		https := opQstate("orig.com.", 65, "192.0.2.1")
 		https.returnMsg = opCnameReply(t, "orig.com", "evil-cname.com")

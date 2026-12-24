@@ -1008,7 +1008,6 @@ type layerVerdict struct {
 	action string
 	rule   string          // what the action is by: the name asked, or the Permit that matched; a block's is in dnsbl
 	dnsbl  *dnsblDecision  // of the name asked, or of the alias that a block is by; nil when it was not validated
-	name   string          // the name that a block answers with
 	safe   safeSearchEntry // of safesearch
 	alias  string          // the Permit of an alias, which no later layer judges
 	alerts []nameAlert     // those of verdicts that were not memoized yet
@@ -1017,9 +1016,8 @@ type layerVerdict struct {
 
 // judgedName is one name with what a layer says of it.
 type judgedName struct {
-	name       string
-	dnsbl      *dnsblDecision
-	remembered bool
+	name  string
+	dnsbl *dnsblDecision
 }
 
 // nameAlert is an IDN alert for a name that is not blocked.
@@ -1088,7 +1086,7 @@ func (m *pfbUnbound) act(q *layerQuery, l *queryLayer, v layerVerdict) (answered
 		q.decided(l, "permit", v.alias)
 	}
 	if v.action == "block" {
-		m.block(q, v.name, v.dnsbl)
+		m.block(q, v.dnsbl)
 		return true, true
 	}
 	if v.action == "" {
@@ -1210,7 +1208,6 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 		if dec, ok := m.decisionDB.get(l.key + qName); ok && dec.snapGen == snap.gen {
 			memo = dec.getDnsbl()
 		}
-		target, remembered := qName, false
 		var dnsbl *dnsblDecision
 		if memo == UNSET {
 			// The original query's TLD comes from qstate; a CNAME target has its own TLD, so derive it from the target
@@ -1222,24 +1219,11 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 				tld = getTld(qstate)
 			}
 			dnsbl = evaluateDomain(qName, qNameOriginal, tld, isCNAME, cfg, snap.containers())
-			if m.trace != nil && blocks && !isCNAME {
-				if block := m.trace.remembered(l.key+qName, snap.gen); block != nil && (!dnsbl.isFound || dnsbl.inWhitelist || block.bEval != dnsbl.bEval) {
-					dnsbl, remembered = block, true
-				}
-			}
 
-			// A block found via a CNAME chain is recorded against the ORIGINAL queried name, so a later query for it
-			// short-circuits on this entry.
-			if dnsbl.isFound && !dnsbl.inWhitelist && isCNAME {
-				qName = qNameOriginal
-			}
-
-			// Memoize the verdict on the name's Decision (block OR allow), stamped with this query's generation.
-			// Bug #3775 is not reproduced: the allow of a CNAME chain whose original name is whitelisted is the
-			// chain's verdict, not the target's own, so it is not memoized under the target's name (a direct query for
-			// the target would resolve for every client); the cost is evaluating that target again.
-			// Nor is one with an alert that is not raised now, as DNSBL Control has DNSBL off.
-			if !(isCNAME && dnsbl.inWhitelist) && (blocks || dnsbl.idnAlert == nil) {
+			// Memoize the verdict on the name's Decision, stamped with this query's generation. Not that of a listed CNAME target:
+			// under its own name an allow would hold for whoever asks for it (bug #3775), under the name asked a block would
+			// outlive the CNAME (issue #5932). Nor one with an alert that is not raised now, as DNSBL Control has DNSBL off.
+			if !(isCNAME && dnsbl.isFound) && (blocks || dnsbl.idnAlert == nil) {
 				decisionFor(m.decisionDB, l.key+qName, snap.gen).setDnsbl(dnsbl)
 			}
 
@@ -1253,22 +1237,17 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 			dnsbl = memo.(*dnsblDecision)
 			if isCNAME && dnsbl.isFound && (!dnsbl.inWhitelist || lockedDomain(qNameOriginal, snap.lockDB)) {
 				// Memo hit on the CNAME *target*: re-evaluate in the original QNAME's CNAME-chain context so the
-				// original's whitelist (issue #3222) and temporary lock (issue #1508) still apply, then answer in the
-				// original's bailiwick only if that context is still a block.
+				// original's whitelist (issue #3222) and temporary lock (issue #1508) still apply.
 				dnsbl = evaluateDomain(qName, qNameOriginal, getTldFromName(qName), true, cfg, snap.containers())
-				if dnsbl.isFound && !dnsbl.inWhitelist {
-					qName = qNameOriginal
-					decisionFor(m.decisionDB, l.key+qNameOriginal, snap.gen).setDnsbl(dnsbl)
-				}
 			}
 		}
 
 		if m.trace != nil {
-			v.names = append(v.names, judgedName{target, dnsbl, remembered})
+			v.names = append(v.names, judgedName{qName, dnsbl})
 		}
 		// Block iff found and not whitelisted; an allow decision falls through to the resolver.
 		if blocks && dnsbl.isFound && !dnsbl.inWhitelist {
-			v.action, v.name, v.dnsbl = "block", qName, dnsbl
+			v.action, v.dnsbl = "block", dnsbl
 			return ""
 		}
 		if !isCNAME {
@@ -1278,7 +1257,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 		case dnsbl.permit == "":
 		case isCNAME && lockedDomain(qNameOriginal, snap.lockDB):
 		case isCNAME:
-			q.settled, v.alias = append(q.settled, target), dnsbl.permit
+			q.settled, v.alias = append(q.settled, qName), dnsbl.permit
 		default:
 			permit = dnsbl.permit
 		}
@@ -1286,8 +1265,8 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 	return permit
 }
 
-// block answers the query with the block dnsbl of name, and logs it.
-func (m *pfbUnbound) block(q *layerQuery, name string, dnsbl *dnsblDecision) {
+// block answers the query with the block dnsbl, for the name asked also where a CNAME target is listed, and logs it.
+func (m *pfbUnbound) block(q *layerQuery, dnsbl *dnsblDecision) {
 	qstate := q.qstate
 	qstate.by = decidedBy{} // what decided before the aliases were known; the block has its own log
 	// Do not store the synthetic block reply in Unbound's C message cache (#43): a cached block is served ahead
@@ -1302,14 +1281,14 @@ func (m *pfbUnbound) block(q *layerQuery, name string, dnsbl *dnsblDecision) {
 		msg := newDNSMessage(qstate.qinfo.qnameStr, q.qType, RR_CLASS_IN, PKT_QR|PKT_RA)
 		if dnsbl.logType != "5" && dnsbl.logType != "6" {
 			if q.qType == RR_TYPE_A || q.qType == RR_TYPE_ANY {
-				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN A 0.0.0.0", name))
+				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN A 0.0.0.0", q.name))
 			}
 			if q.qType == RR_TYPE_AAAA || q.qType == RR_TYPE_ANY {
-				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN AAAA ::", name))
+				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN AAAA ::", q.name))
 			}
 		}
 		if len(msg.answer) == 0 {
-			noData(msg, name)
+			noData(msg, q.name)
 		}
 		if q.answer(msg); qstate.extState[q.id] == MODULE_ERROR {
 			return
