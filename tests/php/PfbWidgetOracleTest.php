@@ -617,9 +617,11 @@ final class PfbWidgetOracleTest extends TestCase
 	{
 		pfb_sync_status_open('ip', 'pfB_Example_v4', 'apply', 'ip apply failure msg', $this->dir);
 		pfb_sync_status_open('dnsbl', 'dnsbl', 'apply', 'dnsbl apply failure msg', $this->dir);
+		pfb_sync_status_open('dnsbl', 'dnsbl', 'publish', 'dnsbl refusal msg', $this->dir);
 
 		$html = $this->renderFailed();
 
+		$this->assertStringContainsString('dnsbl refusal msg', $html, 'the refused update must be listed');
 		$this->assertStringContainsString('ip apply failure msg', $html, 'the ip apply entry must still be listed');
 		$this->assertStringContainsString('dnsbl apply failure msg', $html, 'the dnsbl apply entry must still be listed');
 		$this->assertSame(0, substr_count($html, 'pfblockerngackicon'), "the click leaves apply entries open, so no icon:\n{$html}");
