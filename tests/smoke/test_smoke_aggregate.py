@@ -73,7 +73,7 @@ smoke deps; without them they skip cleanly.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -528,3 +528,87 @@ def test_aggregate_deny_includes_dnsblip(deployed_vm: SmokeVM) -> None:
     # supernet (e.g. .16 + .17 -> .16/31) — present in the set, but not as its bare literal.
     agg_members = h.pfctl_table_members(deployed_vm, agg)
     assert h.member_covers(agg_members, dnsblip), f"DNSBLIP {dnsblip} did not fold into {agg}: {agg_members}"
+
+
+# --------------------------------------------------------------------------- #
+# issue #5700: an Update that ends between the alias file and the pf table
+# --------------------------------------------------------------------------- #
+
+
+def _update_ended_before_the_table(vm: SmokeVM, alias: str, change: Callable[[str], None], prefix: str) -> str:
+    """Run Updates that are killed once ``alias``'s file holds a new address, until one ends before its table does.
+
+    ``change(ip)`` puts the address into the alias's source. The window is short, so an Update that got as far as
+    the table is followed by another with the next address. Returns the address in the file and not in the table.
+    """
+    mirror = f"/var/db/aliastables/{alias}.txt"
+    for host in range(1, 13):
+        ip = f"{prefix}.{host * 2}"  # even hosts only: two neighbors would collapse into one network
+        change(ip)
+        script = (
+            f"{h.PHP_BIN} {h.PFB_CLI} pfb_trigger scope=both force=false trigger=cron > /dev/null 2>&1 & p=$!\n"
+            f"while kill -0 $p 2>/dev/null; do\n"
+            f"  grep -qF {ip} {mirror} 2>/dev/null && {{ kill -9 $p; pkill -9 -f pfblockerng.sh; break; }}\n"
+            f"done\n"
+            f"wait $p 2>/dev/null\n"
+            f"grep -qF {ip} {mirror} && echo in-file\n"
+        )
+        result = vm.ssh("/bin/sh", "-c", script, timeout=300.0)
+        assert "in-file" in result.stdout, f"{ip} never reached {mirror}: {result.stdout!r} {result.stderr!r}"
+        if not h.member_covers(h.pfctl_table_members(vm, alias), ip):
+            return ip
+    pytest.fail(f"no Update ended between {mirror} and its table in 12 tries")
+
+
+def test_an_aggregated_alias_an_ended_update_built_is_loaded_by_the_next(deployed_vm: SmokeVM) -> None:
+    """Given an Update killed after it wrote the Aggregated alias file and before it loaded the table,
+    When the next Update runs and no feed changed,
+    Then the table holds the address, and the Update after that loads it no more.
+    """
+    agg = h.aggregate_table("Deny", "v4")
+    feed = h.write_local_feed(deployed_vm, "agg_ended.txt", "203.0.113.200\n")
+    h.inject(deployed_vm, h.IpCase(aliasname="aggended", feed_url=feed, header="aggended", action="Deny_Both"))
+    h.set_aggregate_types(deployed_vm, ["Deny"])
+    h.reload(deployed_vm, "update")
+    h.apply_filter_sync(deployed_vm)
+    assert h.member_covers(h.pfctl_table_members(deployed_vm, agg), "203.0.113.200"), "given: the aggregate is loaded"
+
+    def change(ip: str) -> None:
+        h.write_local_feed(deployed_vm, "agg_ended.txt", f"203.0.113.200\n{ip}\n")
+        deployed_vm.ssh("/usr/bin/touch", "/var/db/pfblockerng/deny/aggended_v4.update")
+
+    ip = _update_ended_before_the_table(deployed_vm, agg, change, "198.51.100")
+
+    h.reload(deployed_vm, "update")
+
+    members = h.pfctl_table_members(deployed_vm, agg)
+    assert h.member_covers(members, ip), f"{ip} is in the alias file and not in the table: {members}"
+    waiting = h.read_log_file(deployed_vm, "/var/db/pfblockerng/pfb_ip_unapplied")
+    assert waiting == "", f"nothing waits after a whole Update: {waiting!r}"
+
+
+def test_a_continent_an_ended_update_built_is_loaded_by_the_next(deployed_vm: SmokeVM) -> None:
+    """The same for a GeoIP continent, whose source is its country file."""
+    alias = "pfB_NAmerica_v4"
+    country = "/usr/local/share/GeoIP/cc/US_v4.txt"
+    h.seed_geoip_dataset(deployed_vm)
+    rows = h.read_log_file(deployed_vm, country)
+    assert rows, f"given: {country} is there"
+    h.set_ip_continent(deployed_vm, "North America", action="Alias_Deny", countries4="US")
+    try:
+        h.reload(deployed_vm, "update")
+        assert h.pfctl_table_members(deployed_vm, alias), "given: the continent is loaded"
+
+        def change(ip: str) -> None:
+            result = deployed_vm.ssh("/bin/sh", "-c", f"echo {ip}/32 >> {country}")
+            assert result.returncode == 0, result.stderr
+
+        ip = _update_ended_before_the_table(deployed_vm, alias, change, "192.0.2")
+
+        h.reload(deployed_vm, "update")
+
+        members = h.pfctl_table_members(deployed_vm, alias)
+        assert h.member_covers(members, ip), f"{ip} is in the alias file and not in the table: {members}"
+    finally:
+        h.set_ip_continent(deployed_vm, "North America", action="Disabled")
+        h.php_eval(deployed_vm, f"file_put_contents({h._php_str(country)}, {h._php_str(rows)}); echo 'OK';")  # noqa: SLF001

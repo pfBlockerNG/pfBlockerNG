@@ -176,7 +176,8 @@ test_smoke_adr65.py::test_manifest_absent_fails_loud_and_force_reload_self_heals
 test_smoke_adr65.py::test_notice_teardown_closes_every_row_of_its_id 1.50
 test_smoke_adr65.py::test_query_channel_verdict_matches_block_with_no_side_effects 13.78
 test_smoke_adr65.py::test_vip_hit_increments_widget_counter_with_query_group 30.04
-test_smoke_aggregate.py 58.57
+test_smoke_aggregate.py 128.57
+test_smoke_aggregate.py::test_a_continent_an_ended_update_built_is_loaded_by_the_next 40.00
 test_smoke_aggregate.py::test_aggregate_additive_across_combination 3.81
 test_smoke_aggregate.py::test_aggregate_deny_builds_table_native_no_rule 2.21
 test_smoke_aggregate.py::test_aggregate_deny_includes_dnsblip 22.65
@@ -185,6 +186,7 @@ test_smoke_aggregate.py::test_aggregate_none_selected_is_noop 18.28
 test_smoke_aggregate.py::test_aggregate_permit_does_not_leak_into_deny 2.12
 test_smoke_aggregate.py::test_aggregate_post_hook_sees_fresh_table_and_changed_alias 4.57
 test_smoke_aggregate.py::test_aggregate_teardown_on_deselect 3.31
+test_smoke_aggregate.py::test_an_aggregated_alias_an_ended_update_built_is_loaded_by_the_next 30.00
 test_smoke_alias_member_list.py 73.13
 test_smoke_alias_member_list.py::test_deleted_feed_leaves_its_alias 71.24
 test_smoke_alias_rename.py 12.80
