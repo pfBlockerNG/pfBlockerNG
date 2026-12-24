@@ -377,6 +377,7 @@ final class IpRangeDottedTailTest extends TestCase
 			'IPv4-compatible, a column' => ['::1.2.3.0-::1.2.3.255;x', '::102:300-::102:3ff;x'],
 			'a name, then a range'     => ['Org:2a01:4f8::198.51.100.0-2a01:4f8::198.51.100.255', 'Org:2a01:4f8::c633:6400-2a01:4f8::c633:64ff'],
 			'one dotted end'           => ['2a01:4f8::198.51.100.0-2a01:4f8::c633:64ff x', '2a01:4f8::c633:6400-2a01:4f8::c633:64ff x'],
+			'a name ending in hex'     => ['List A:2a01:4f8::198.51.100.0-2a01:4f8::198.51.100.255', 'List A:2a01:4f8::c633:6400-2a01:4f8::c633:64ff'],
 		];
 	}
 
