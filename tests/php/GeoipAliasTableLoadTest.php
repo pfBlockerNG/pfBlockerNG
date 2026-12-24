@@ -256,4 +256,71 @@ final class GeoipAliasTableLoadTest extends TestCase
 		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(),
 		    'the continent\'s empty table is loaded from its last data in the same pass; log: ' . $this->log());
 	}
+
+	public function testAnEmptyContinentTableIsLoadedFromItsAliasFileWhenThePublicationFails(): void
+	{
+		$this->africa('192.0.2.8');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		// pf holds the group's table but not the continent's; the alias file holds the continent's data.
+		$this->tablesHold('192.0.2.1', self::ALIAS);
+		$folder = "{$this->dir}/deny/" . self::CONTINENT . '.txt';
+		unlink($folder);
+		$this->assertTrue(mkdir($folder), 'setup: a folder in the place of the list makes the publication fail');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'given: no rule changed, so no filter reload; log: ' . $this->log());
+
+		$this->assertSame('192.0.2.8', trim((string) @file_get_contents("{$this->dir}/aliastables/" . self::CONTINENT . '.txt')),
+		    'given: the alias file still holds the continent\'s data');
+		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(),
+		    'the empty table is loaded from the alias file it already has; log: ' . $this->log());
+
+		rmdir($folder);
+		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", "192.0.2.9\n");
+		@unlink("{$this->dir}/pfctl.log");
+		$this->updatePass(TRUE, $group);
+		$this->assertSame('192.0.2.9', trim((string) @file_get_contents("{$this->dir}/aliastables/" . self::CONTINENT . '.txt')),
+		    'the next pass publishes again; log: ' . $this->log());
+		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(), 'and loads it; log: ' . $this->log());
+	}
+
+	public function testAZeroByteAliasFileBesideAPopulatedTableIsPublishedAgain(): void
+	{
+		$this->africa('192.0.2.8');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$this->tablesHold('192.0.2.8', self::CONTINENT, self::ALIAS);
+		$this->updatePass(TRUE, $group);
+		$file = "{$this->dir}/aliastables/" . self::CONTINENT . '.txt';
+		file_put_contents($file, '');
+		@unlink("{$this->dir}/pfctl.log");
+
+		$reload = $this->updatePass(TRUE, $group);
+
+		$this->assertSame('192.0.2.8', trim((string) @file_get_contents($file)),
+		    'a 0-byte alias file is published again, as a missing one is; log: ' . $this->log());
+		// A filled alias file that was empty before the pass also starts a filter reload (issue #5460), which loads the table too.
+		$this->assertTrue($reload === 1 || str_contains($this->pfctlLog(), $this->continentLoad()),
+		    'and the table is loaded from it; log: ' . $this->log());
+	}
+
+	public function testAContinentWithoutAddressesIsNotPublishedAgainEachPass(): void
+	{
+		$this->africa('192.0.2.8');
+		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", '');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$file = "{$this->dir}/aliastables/" . self::CONTINENT . '.txt';
+		$placeholder = trim((string) @file_get_contents($file));
+		$this->assertNotSame('', $placeholder, 'given: the continent without addresses got the placeholder');
+		$this->tablesHold($placeholder, self::CONTINENT, self::ALIAS);
+
+		foreach ([1, 2] as $pass) {
+			@unlink("{$this->dir}/pfctl.log");
+			$this->updatePass(TRUE, $group);
+			$this->assertStringNotContainsString('Changes found', $this->log(), "pass {$pass}: nothing changed");
+			$this->assertStringNotContainsString($this->continentLoad(), $this->pfctlLog(), "pass {$pass}: the table is not loaded again");
+		}
+		$this->assertSame($placeholder, trim((string) @file_get_contents($file)), 'the alias file keeps the placeholder');
+	}
 }
