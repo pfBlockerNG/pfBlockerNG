@@ -2454,19 +2454,22 @@ function dnsbl_log_details($fields) {
 		$pfb_python	= "&nbsp;<i class=\"fa-solid fa-bolt\" title=\"" . pfb_hsc($fields[5]) . "\"></i>";
 	}
 
-	// Select blocked Domain or Evaluated Domain
+	// Select blocked Domain or Evaluated Domain.
+	// Issue #5919: a TLD Blacklist row (Group DNSBL_TLD) is lifted by the queried name; the TLD Exclusion does not apply.
 	$qdomain = $fields[2];
-	if ($isTLD || $isCNAME) {
+	$isTldBlacklist = ($fields[6] ?? '') === 'DNSBL_TLD';
+	if (($isTLD || $isCNAME) && !$isTldBlacklist) {
 		$qdomain = $fields[7];
 	}
 
 	// Determine if blocked Domain is a TLD Exclusion
-	if ($isTLD && isset($clists['tld_wildcard_exclusion']['data'][$fields[7]])) {
+	if ($isTLD && !$isTldBlacklist && isset($clists['tld_wildcard_exclusion']['data'][$fields[7]])) {
 		$wt_line = rtrim($clists['tld_wildcard_exclusion']['data'][$fields[7]], "\x00..\x1F");
 		$isExclusion = TRUE;
 	}
 
-	return array($isTLD, $isCNAME, $isPython, $isExclusion, $pfb_python, $qdomain, $wt_line);
+	// Appended last: callers that list() fewer items keep their positions (issue #5919).
+	return array($isTLD, $isCNAME, $isPython, $isExclusion, $pfb_python, $qdomain, $wt_line, $isTldBlacklist);
 }
 
 
@@ -2491,9 +2494,11 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 	$isZoneRow	= in_array($fields[5], array('TLD', 'TLD_CNAME'), TRUE);
 	$h_tld_name	= ($isCNAME || $isZoneRow) ? $h_f7 : $h_f2;
 
+	// Issue #5919: Group DNSBL_TLD is the TLD Blacklist. Its "+" and wildcard lookup use the queried name, not the zone.
+	$isTldBlacklist = ($fields[6] ?? '') === 'DNSBL_TLD';
 	// Issue #5689: a direct IDN block or alert row logs the dual form ("xn--... [decoded] script") as its evaluated
 	// domain; its "+" and wildcard lookup use the queried name. Every other row keeps its evaluated domain.
-	$wl_name	= in_array($fields[5], array('Python', 'Homoglyph_Alert'), TRUE) ? $fields[2] : $fields[7];
+	$wl_name	= ($isTldBlacklist || in_array($fields[5], array('Python', 'Homoglyph_Alert'), TRUE)) ? $fields[2] : $fields[7];
 
 	$ex_dom = $s_txt = '';
 	if ($isExclusion) {
@@ -2509,8 +2514,22 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 	}
 
 	$supp_dom = $s_txt = '';
+	// Shared by every Whitelist confirm in this function (TLD, plain name, TLD Blacklist).
+	$cname_note = "Note:&emsp;This will immediately remove the blocked Domain\n"
+		. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
+		. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
+		. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n";
+	// A TLD Blacklist row offers the queried name only: its wildcard, or the name, never the TLD or its Exclusion.
+	if ($isTldBlacklist) {
+		$s_txt = "Note:&emsp;The following Domain was blocked by a 'TLD Blacklist' entry:\n\n"
+			. "Blocked Domain:&emsp;&emsp;[ {$h_f2} ]\n\n"
+			. "Whitelisting Options:\n\n"
+			. "1) Wildcard whitelist [ .{$h_f2} ]\n"
+			. "2) Whitelist only [ {$h_f2} ]\n\n"
+			. $cname_note;
+	}
 	// Default Whitelist text for DNSBL/TLD domains
-	if ($isTLD) {
+	elseif ($isTLD) {
 		$s_txt  = "Note:&emsp;The following Domain was blocked by Wildcard Blocking.\n\n"
 			. "Blocked Domain:&emsp;&emsp;[ {$h_f2} ]\n"
 			. "Evaluated Domain:&emsp;&nbsp;[ {$h_f7} ]\n\n"
@@ -2518,10 +2537,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. "DNSBL Feedname:&emsp;&nbsp;&nbsp;[ {$h_f8} ]\n\n";
 
 		$s_txt .= "Whitelist [ {$h_tld_name} ]\n\n"
-			. "Note:&emsp;This will immediately remove the blocked Domain\n"
-			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
-			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
-			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
+			. $cname_note
 			. "Whitelisting Options:\n\n"
 			. "1) Wildcard whitelist [ .{$h_tld_name} ]\n";
 		// An exact entry of the zone leaves the names below it blocked.
@@ -2535,16 +2551,13 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 	}
 	else {
 		$s_txt = "Whitelist [ {$h_qdomain} ]\n\n"
-			. "Note:&emsp;This will immediately remove the blocked Domain\n"
-			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
-			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
-			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
+			. $cname_note
 			. "Whitelisting Options:\n\n"
 			. "1) Wildcard whitelist [ .{$h_qdomain} ]\n"
 			. "2) Whitelist only [ {$h_qdomain} ]\n";
 	}
 
-	// Determine if Domain is blocked via TLD Blacklist
+	// Legacy Mode string 'DNSBL_TLD' (the hand icon). A TLD Blacklist row is Group DNSBL_TLD and stays in this branch.
 	if ($fields[5] != 'DNSBL_TLD') {
 
 		// Remove Whitelist Icon for 'Unknown'
@@ -2600,7 +2613,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 					$h_d_query = pfb_hsc($d_query);
 					$isWhitelist_found = TRUE;
 
-					if ($d_query === strtolower($qdomain) || $fields[6] == 'Unknown') {
+					if ($d_query === strtolower($qdomain) || $fields[6] == 'Unknown' || $isTldBlacklist) {
 						$s_txt = "Note:&emsp;The following Domain exists"
 							. " in the DNSBL Whitelist:\n\n"
 							. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
@@ -2624,8 +2637,8 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			}
 		}
 
-		// Root Domain blocking all Sub-Domains and is not in whitelist and not in TLD Exclusion
-		if ($isTLD && !$isWhitelist_found && !$isExclusion) {
+		// A feed zone's "+" offers the zone dialog. A TLD Blacklist row keeps the plain-name "+" above (issue #5919).
+		if ($isTLD && !$isTldBlacklist && !$isWhitelist_found && !$isExclusion) {
 			$supp_dom = '<i class="fa-solid fa-plus-circle icon-pointer" id="DNSBLWT|' . 'add|'
 				. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '|' . pfb_alerts_id_token($fields[5])
 				. '" title="' . $s_txt . '"></i>';
@@ -2790,7 +2803,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$isUpstream = ($fields[5] === 'Upstream_Block');
 
 	// Determine event parameters
-	list ( $isTLD, $isCNAME, $isPython, $isExclusion, $pfb_python, $qdomain, $wt_line ) = dnsbl_log_details($fields);
+	list ( $isTLD, $isCNAME, $isPython, $isExclusion, $pfb_python, $qdomain, $wt_line, $isTldBlacklist ) = dnsbl_log_details($fields);
 
 	// Determine Whitelist type
 	list ( $supp_dom, $ex_dom, $isWhitelist_found ) = dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain);
@@ -2951,6 +2964,9 @@ function convert_dnsbl_log($mode, $fields) {
 
 	if ($isPython) {
 		$unlock_type = 'python';
+	} elseif ($isTldBlacklist) {
+		// Group DNSBL_TLD is not a feed zone: '|TLD' would open TLD Exclusion, which does not lift this block.
+		$unlock_type = 'DNSBL';
 	} else {
 		$unlock_type = $fields[5];
 	}
@@ -3146,7 +3162,8 @@ function convert_dns_reply_log($mode, $fields) {
 		// implicit-NULL read at its own call site:
 		//   - key 5 (DNSBL Mode, gates the != 'DNSBL_TLD' branch split): '' keeps
 		//     the pre-fix branch selection byte-for-byte, since NULL != 'DNSBL_TLD'
-		//     is also TRUE.
+		//     is also TRUE. That compare is the legacy Mode string, not Group
+		//     DNSBL_TLD (issue #5919), which stays on this side of the split.
 		//   - key 7 (Evaluated Domain): '' -- NOT $fields[6]. A prior fix set this
 		//     to $fields[6] (the replied domain) reasoning only about the
 		//     exclusion-icon id; it missed that dnsbl_whitelist_type() ALSO feeds
