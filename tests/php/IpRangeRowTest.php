@@ -242,7 +242,14 @@ final class IpRangeRowTest extends TestCase
 			'range with blanks in a tag'  => ['<td>2001:db8::1 - 2001:db8::5</td>', $range],
 			'text, then a range'          => ['name,2001:db8::1-2001:db8::5', $range],
 			'PeerGuardian row'            => ['Org:2001:db8::1-2001:db8::5', $range],
-			'name with a colon'           => ['Org: Second:2001:db8::1-2001:db8::5', $range],
+			'name, then a blank'          => ['Org 2001:db8::1-2001:db8::5', $range],
+			// A name ends at a colon after a letter that is no hex digit; after a hex digit ('Second:', 'Ltd:'), the
+			// colon may be one of the start, and the row reads as before.
+			'name with a colon'           => ['Org: Second:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'name ending in a-f'          => ['Ltd:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'name ending in a-f, column'  => ['Ltd:2001:db8::1-2001:db8::5,x', ['2001:db8::5']],
+			'name ending in C'            => ['Name, LLC:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'name ending in digits'       => ['AS112:2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'address, then a range'       => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9']],
 			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
 			'text, then a tab column'     => ["name\t2001:db8::1\t-\t2001:db8::5", ['2001:db8::1', '2001:db8::5']],
@@ -272,12 +279,13 @@ final class IpRangeRowTest extends TestCase
 			'a short end, then a column'  => ['2001:db8::1-db8::5,x', ['2001:db8::1', 'db8::5']],
 			'a word that is a group'      => ['Org 2001:2001:db8::1-2001:db8::5', ['2001:2001:db8::1', '2001:db8::5']],
 			'a range of one /64'          => ['2001:db8::-2001:db8::ffff:ffff:ffff:ffff,x', ['2001:db8::/64']],
-			// Hex digits glued to the start of an address are no name when the end begins as the start does with them.
+			// Letters glued to hex digits are no name: no separator stands between them and the address.
 			'letters, then the address'   => ['ip2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'letters, then the address 2' => ['net2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'letters, then ends apart'    => ['ip2001:db8::1-2002:db8::1', ['2002:db8::1']],
-			// Otherwise they end the name, as in 'Org: Second:' and 'Ltd:'.
-			'letters and digits as a name' => ['net2001:db8::1-db8::5', ['db8::1/128', 'db8::2/127', 'db8::4/127']],
+			'net, then a short start'     => ['net2001:db8::1-db8::5', ['db8::5']],
+			'ip, then a short start'      => ['ip2001:db8::1-db8::5', ['db8::5']],
+			'a word ending in a-f, glued' => ['Shed2001:db8::1-db8::5', ['db8::5']],
 			// A Cloudflare error page footer is no list data, also when it holds a range.
 			'range in a Cloudflare footer' => ['<div class="cf-footer-item">2607:f8b0:4000::1-2607:f8b0:4000::5</div>', []],
 		];
