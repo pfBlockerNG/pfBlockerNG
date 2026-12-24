@@ -3921,10 +3921,15 @@ function pfb_dnsbl_staging_is_current_generation(string $first_line): bool {
 }
 
 // issue #4281: #1083's first line, and {base}.rules beside the download holds the active stamp.
-// A missing file is not current.
+// The stamp applies only when that list and its last download are both on disk.
+// An empty list stays current when it has no rules file; with one, the stamp decides.
 function pfb_dnsbl_rules_current(string $first_line, string $rules_path): bool {
 	if (!pfb_dnsbl_staging_is_current_generation($first_line)) {
 		return FALSE;
+	}
+	$orig = str_ends_with($rules_path, '.rules') ? substr($rules_path, 0, -strlen('.rules')) . '.orig' : '';
+	if ($orig === '' || !is_file($orig) || ($first_line === '' && !is_file($rules_path))) {
+		return TRUE;
 	}
 	$held = @file_get_contents($rules_path);
 	return is_string($held) && rtrim($held, "\r\n") === pfb_dnsbl_parse_rules_stamp();
