@@ -124,6 +124,28 @@ func TestDenyEndsADoTSessionReadingItsNextQueryWithCloseNotifyWhileAQueryIsHeld(
 	eventually(t, "the denied connection's slot to be freed", func() bool { return r.g.tcpConns.Load() == 0 })
 }
 
+// A DoT client that half-closes is still owed the answer to its held query, so the connection waits for it; a deny served
+// during that wait ends the session with close_notify at once, not once the decider gives the query back.
+func TestDenyEndsAHalfClosedDoTSessionWaitingForItsHeldQueryWithCloseNotify(t *testing.T) {
+	r := newRig(t, rigConfig{acl: "access-control: 127.0.0.0/8 allow\n"})
+	c, tap := dialTappedDoT(t, r)
+	tcpSend(t, c, buildQuery(t, 1, "held.example.", true))
+	held := r.recvQuery() // the decider holds it
+	if err := c.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // the gateway reads the end and waits for the held query; nothing it does can be seen
+
+	rewriteACL(t, r, "access-control: 127.0.0.1/32 deny\n")
+	requireHungUp(t, c, "the deny, while the half-closed connection waits for its held query")
+	if types := recordTypes(t, tap.bytes()); len(types) == 0 || types[len(types)-1] != tlsAlertRecord {
+		t.Fatalf("the denied half-closed DoT connection ended after %v TLS records with no alert last while the decider holds "+
+			"its query: close_notify was not sent", types)
+	}
+	r.p.drop(held.id)
+	eventually(t, "the denied connection's slot to be freed", func() bool { return r.g.tcpConns.Load() == 0 })
+}
+
 func TestDenyEndsOpenDoHConnectionsButNotATrustedFrontEnds(t *testing.T) {
 	for _, h2 := range []bool{false, true} {
 		t.Run(protoName(h2), func(t *testing.T) {
