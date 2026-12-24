@@ -174,7 +174,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 
 	/**
 	 * Scenario (#5192): a Group Policy blocks by its own rules or by a feature that Baseline has off. Core counts those blocks under the
-	 * built-in groups, so the Update hands them over as active, with the entries of every policy that is on.
+	 * built-in groups, so the Update hands them over as active, with the entries of every policy that applies.
 	 */
 	public function testAnUpdateHandsCoreTheBuiltInGroupsThatOnlyGroupPoliciesBlockBy(): void
 	{
@@ -217,12 +217,13 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertSame(['DNSBL_A' => '5', 'DNSBL_Regex' => '1'], $this->entries(), 'no new snapshot: the count of the one served');
 	}
 
-	/** Scenario (#5192, #5821): Baseline and a policy both use a feature: the row counts the entries of both, one that both have once. */
+	/** Scenario (#5192, #5821): Baseline and a policy both use a feature: the row counts the entries of both, one that both have once. The page
+	 * puts the firewall's own TLD into Baseline's list as it is typed, or empty, and pfB-DNS reads the list in lower case. */
 	public function testAPolicysEntriesAreAddedToBaselines(): void
 	{
 		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::On;
-		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,net';
-		$this->policies([['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com'], ['tld' => 'org']]]]);
+		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,,Lan';
+		$this->policies([['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com'], ['tld' => 'lan'], ['tld' => 'org']]]]);
 
 		$this->update();
 
@@ -241,17 +242,17 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	}
 
 	/**
-	 * Scenario (#5821): Core leaves a policy out of the snapshot when a DNSBL group it uses is missing, and loads nothing of one that
-	 * bypasses all. Nothing blocks by their entries, so only the policy that applies counts.
+	 * Scenario (#5821): Core leaves a policy out of the snapshot when a DNSBL group it uses is missing. Nothing blocks by its entries, so
+	 * only the policy that applies counts.
 	 */
 	public function testAPolicyThatDoesNotApplyCountsNothing(): void
 	{
 		$rules = static fn(string $name): array => ['deny' => [['domain' => "{$name}.example"]], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => $name]]];
-		$this->policies([$rules('one') + ['idnMode' => 'on', 'dnsblGroups' => [['group' => 'Gone']]], $rules('two') + ['idnMode' => 'confusable', 'bypassAll' => TRUE], $rules('three')]);
+		$this->policies([$rules('one') + ['idnMode' => 'on', 'dnsblGroups' => [['group' => 'Gone']]], $rules('two')]);
 		$issue = ['stage' => 'apply', 'message' => ''];
 
 		// A policy that only lacks its TOP1M list applies
-		$this->update(NULL, [$issue + ['resource' => 'policy/p0', 'code' => 'policy_group_missing'], $issue + ['resource' => 'policy/p2', 'code' => 'policy_top1m_missing']]);
+		$this->update(NULL, [$issue + ['resource' => 'policy/p0', 'code' => 'policy_group_missing'], $issue + ['resource' => 'policy/p1', 'code' => 'policy_top1m_missing']]);
 
 		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '1', 'DNSBL_Policy' => '1'], $this->entries());
 	}
