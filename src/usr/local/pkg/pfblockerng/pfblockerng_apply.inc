@@ -4604,8 +4604,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								pfb_logger("{$log}", 1);
 								pfb_ip_unapplied_mark($cc_alias);
 
-								// Execute Reputation functions, when changes are found.
-								if ($pfbadv && $vtype == '_v4') {
+								// A changed Deny continent starts the recompute. IPv6 does so only with De-Duplication on.
+								if ($pfbadv && ($vtype == '_v4' || $pfb['dup'] === PfbToggle::On)) {
 									pfb_ip_recompute_request($pfb, $pfbadv);
 								}
 

@@ -15234,9 +15234,9 @@ function pfb_supp_update_active(bool $pfbadv, bool $supp_enabled): bool {
 }
 
 /**
- * Start the recompute pass for a Deny list change that is not a feed update (a list removal, a GeoIP IPv4 Deny
- * update, a priority change). The recompute republishes each list whose result changed from its snapshot, taken
- * before Suppression, so Suppression runs on that pass too, as it does after a Deny feed update.
+ * Start the recompute for a Deny change that is not a feed update (list removal, GeoIP Deny, priority change).
+ * An IPv6 GeoIP update requests it only when De-Duplication is on. Lists are republished from the snapshot
+ * taken before Suppression, so Suppression runs on that pass too, as it does after a Deny feed update.
  */
 function pfb_ip_recompute_request(array &$pfb_state, bool $pfbadv): void {
 	$pfb_state['repcheck'] = TRUE;
