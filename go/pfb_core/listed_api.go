@@ -176,18 +176,20 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 		return out, nil
 	}
 	conf := map[string]map[string]any{}
+	setsUnknown := l.store == nil
 	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "policy/ip", "ingest"} {
-		conf[id], _ = l.settings.GetClear(id) // none while the settings are not initialized: no group, and no Suppression
+		var err error
+		conf[id], err = l.settings.GetClear(id)
+		setsUnknown = setsUnknown || err != nil // not initialized
 	}
 	kind := update.ListKind(conf)
 	var sets map[netip.Addr][]update.SetEntry
 	var suppressed map[netip.Addr][]update.SuppressedList
-	setsUnknown := l.store == nil
-	off, _ := conf["ingest"]["packageDisabled"].(bool) // the firewall then has no set of an Update, though the store keeps them
-	if !setsUnknown && !off {
+	if !setsUnknown {
+		off, _ := conf["ingest"]["packageDisabled"].(bool)
 		var tables map[string]bool
 		var err error
-		if sets, tables, err = update.SetsHolding(ctx, l.store, l.stateDir, addrs, l.now()); err == nil && l.dbDir != "" {
+		if sets, tables, err = update.SetsHolding(ctx, l.store, l.stateDir, off, addrs, l.now()); err == nil && l.dbDir != "" {
 			suppressed, err = update.SuppressedLists(ctx, conf, filepath.Join(l.dbDir, "original"), tables, addrs)
 		}
 		if ctx.Err() != nil {

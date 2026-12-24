@@ -54,6 +54,11 @@ func listedSettings() map[string]map[string]any {
 	}
 }
 
+// bareBackend has no settings yet.
+type bareBackend struct{ *csBackend }
+
+func (bareBackend) Read(context.Context) (settings.Stored, error) { return settings.Stored{}, nil }
+
 func newListedRig(t *testing.T) *listedRig {
 	t.Helper()
 	r := &listedRig{t: t, backend: &csBackend{values: listedSettings()}, dir: t.TempDir()}
@@ -97,6 +102,7 @@ func newListedRig(t *testing.T) *listedRig {
 	r.set("ip-set/Own/ipv4", map[string]any{"action": "alias_only", "listClass": "native"}, "100.64.0.0/10")
 	r.set("ip-set/Seen/ipv4", map[string]any{"action": "match", "listClass": "match"}, "100.64.0.1")
 	r.set("ip-aggregate/deny/ipv4", map[string]any{"action": "alias_only", "listClass": "deny"}, "192.0.2.0/25", "198.51.100.0/24", "2.125.160.0/24")
+	r.write("state/updater.json", `{"requested":{"geo-catalog":1,"ip-set/Abuse/ipv4":1}}`)
 	return r
 }
 
@@ -212,6 +218,8 @@ func TestLookupListedNamesEverySetOfAnAddress(t *testing.T) {
 		"pfB_DNSBLIP_v4 held 192.0.2.77 [DNSBLIP_v4 dnsbl 192.0.2.77]",
 		"pfB_Deny_Aggregated_v4 held 192.0.2.0/25 [A1_v4 feed 192.0.2.0/25, DNSBLIP_v4 dnsbl 192.0.2.77]")
 	r.wants("2001:db8::9", "pfB_Abuse_v6 held 2001:db8::/32 [A1_v6 feed 2001:db8::/32]")
+	r.set("ip-aggregate/deny/ipv6", map[string]any{"action": "alias_only", "listClass": "deny"}, "2001:db8::/32")
+	r.wants("2001:db8::9", "pfB_Abuse_v6 held 2001:db8::/32 [A1_v6 feed 2001:db8::/32]", "pfB_Deny_Aggregated_v6 held 2001:db8::/32 [A1_v6 feed 2001:db8::/32]")
 	r.wants("100.64.0.1", "pfB_Own_v4 held 100.64.0.0/10 [N1_v4 feed 100.64.0.0/10]", "pfB_Seen_v4 held 100.64.0.1 [M1_v4 feed 100.64.0.1]")
 	r.wants("::ffff:192.0.2.77", r.said("192.0.2.77")...)
 	r.wants("192.0.2.200")
@@ -315,6 +323,11 @@ func TestLookupListedNamesReputationsNetwork(t *testing.T) {
 	if rep := r.lookup(`{"addresses": ["192.0.2.5"]}`).Addresses[0].Sets[0].Reputation; rep != nil {
 		t.Errorf("an address of no such network: %+v", rep)
 	}
+	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"A1_v4":["198.51.100.0/24"]}}}`)
+	r.events.ListsChanged()
+	if rep := r.lookup(`{"addresses": ["198.51.100.8"]}`).Addresses[0].Sets[0].Reputation; rep != nil {
+		t.Errorf("a network that the feed lists itself: %+v", rep)
+	}
 }
 
 // Scenario (#4300): only the sets that Reputation's network is in name it: not another set that holds the address, and no matter what
@@ -379,20 +392,39 @@ func TestLookupListedAnswersByTheSetThatIsApplied(t *testing.T) {
 	}
 }
 
-// Scenario (#4300): while the package is off the firewall has none of its sets, though Core keeps them.
-func TestLookupListedNamesNoSetWhileThePackageIsOff(t *testing.T) {
+// Scenario (#4300): turning the package off takes its sets out of the firewall, and on puts them back, only once an Update has applied it.
+// Core keeps the sets all the while.
+func TestLookupListedFollowsThePackageOffAndOnAsApplied(t *testing.T) {
 	r := newListedRig(t)
 	r.write("db/original/S1_v4.parsed.ip", "203.0.113.0/24")
-	r.backend.mu.Lock()
-	r.backend.values["ingest"]["packageDisabled"] = true
-	r.backend.mu.Unlock()
-	if _, err := r.settings.Reload(t.Context()); err != nil {
-		t.Fatal(err)
+	for _, c := range []struct {
+		why       string
+		off       bool
+		requested string
+		held      bool
+		unknown   string
+	}{
+		{"on", false, `"geo-catalog":1,"ip-set/Abuse/ipv4":1`, true, ""},
+		{"off, not applied yet", true, `"geo-catalog":1,"ip-set/Abuse/ipv4":1`, true, ""},
+		{"off", true, "", false, ""},
+		{"on, not applied yet", false, "", false, "sets"},
+	} {
+		r.backend.mu.Lock()
+		r.backend.values["ingest"]["packageDisabled"] = c.off
+		r.backend.mu.Unlock()
+		if _, err := r.settings.Reload(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.write("state/updater.json", `{"requested":{`+c.requested+`}}`)
+		for _, a := range r.lookup(`{"addresses": ["192.0.2.5", "203.0.113.8"]}`).Addresses {
+			if got := strings.Join(a.Unknown, " "); len(a.Sets) > 0 != c.held || got != c.unknown {
+				t.Errorf("%s: %s: %d sets, unknown %q", c.why, a.Address, len(a.Sets), got)
+			}
+		}
 	}
-	r.wants("192.0.2.5")
-	r.wants("203.0.113.8")
-	if u := r.lookup(`{"addresses": ["192.0.2.5"]}`).Addresses[0].Unknown; len(u) != 0 {
-		t.Errorf("unknown: %q", u)
+	r.write("state/updater.json", "damaged")
+	if a := r.lookup(`{"addresses": ["192.0.2.5"]}`).Addresses[0]; len(a.Sets) > 0 || strings.Join(a.Unknown, " ") != "sets" {
+		t.Errorf("with a damaged state: %+v", a)
 	}
 }
 
@@ -474,7 +506,13 @@ func TestLookupListedSaysWhatItCannotTell(t *testing.T) {
 	if err := os.WriteFile(body[0], []byte("192.0.2.200\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.store.Publish("ip-set/Spam/ipv4", []string{"192.0.2.6"}, map[string]any{"action": "deny", "listClass": "deny"}); err != nil {
+		t.Fatal(err)
+	}
 	r.wants("192.0.2.200", "pfB_New_v4 unknown not_applied []", "pfB_Spam_v4 unknown unreadable []")
+	if spam := r.lookup(`{"addresses": ["192.0.2.200"]}`).Addresses[0].Sets[1]; !spam.Pending {
+		t.Errorf("a set that cannot be read, with a newer one to come: %+v", spam)
+	}
 
 	r.store = resources.Open(filepath.Join(r.dir, "none"))
 	if got := unknown(r, "192.0.2.5"); got != "sets" {
@@ -503,6 +541,15 @@ func TestLookupListedSaysWhatItCannotTell(t *testing.T) {
 	r.store = nil
 	if got := unknown(r, "192.0.2.5"); got != "sets" {
 		t.Errorf("without a store: %q", got)
+	}
+	r = newListedRig(t)
+	bare, err := settings.Load(bareBackend{r.backend}, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settings = bare
+	if got := unknown(r, "192.0.2.5"); got != "sets" {
+		t.Errorf("without settings: %q", got)
 	}
 	reply := r.lookup(`{"domains": ["bad.example"]}`)
 	if d := reply.Domains[0]; d.Result.Status != dns.Unknown || d.Result.Code != "not_serving" || reply.Client != nil {
@@ -596,6 +643,7 @@ func TestLookupListedReadsTheNeighboursOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.update()
+	waitFor(t, func() bool { return r.h.clients.Load().policies.NeedsMAC() })
 	reads := 0
 	r.h.neighbours.read = func(context.Context) (map[netip.Addr]string, error) { reads++; return nil, nil }
 	l := &lister{settings: r.store, dns: r.h, crowdSec: &crowdSecHost{settings: r.store}, now: time.Now, turn: make(chan struct{}, 1)}
@@ -690,6 +738,7 @@ func TestCoreAnswersLookupListed(t *testing.T) {
 		if g, err := store.Publish("ip-set/A/ipv4", []string{"192.0.2.0/24"}, map[string]any{"action": "deny", "listClass": "deny"}); err != nil || store.Applied("ip-set/A/ipv4", g) != nil {
 			t.Fatal(err)
 		}
+		writeFile(t, filepath.Join(dir, "state", "updater.json"), `{"requested":{"ip-set/A/ipv4":1}}`)
 		args, want := dnsOnlyFlags(t, dir), "country asn"
 		if safe {
 			args, want = append(args, "--dns-only"), "feeds country asn"
@@ -703,6 +752,9 @@ func TestCoreAnswersLookupListed(t *testing.T) {
 		a, d := reply.Addresses[0], reply.Domains[0]
 		if len(a.Sets) == 0 || a.Sets[0].Table != "pfB_A_v4" || strings.Join(a.Unknown, " ") != want || d.Result.Code != "block" {
 			t.Errorf("safe mode %t: %s", safe, got.body)
+		}
+		if last := a.Sets[len(a.Sets)-1]; safe && (last.Table != "crowdsec_v4" || last.Reason != "not_loaded") { // no bouncer ever emptied its tables
+			t.Errorf("safe mode: %s", got.body)
 		}
 		c.stop()
 	}

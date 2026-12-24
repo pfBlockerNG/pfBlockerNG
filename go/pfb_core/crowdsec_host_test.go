@@ -306,6 +306,21 @@ func TestOffStopsAndFlushesButCoreStoppingOnlyStops(t *testing.T) {
 	h.quiet()
 }
 
+// A bouncer turned on again fills the tables again, so the next off empties them again; until then nobody knows what they hold.
+func TestEachOffEmptiesTheTables(t *testing.T) {
+	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
+	h.next()
+	for range 2 {
+		<-h.started
+		h.set(map[string]any{}, true)
+		if e := h.next(); e != "flush" {
+			t.Fatalf("event = %q; want the tables emptied", e)
+		}
+		h.set(bouncerOn("https://lapi.test/"), true)
+		h.next()
+	}
+}
+
 // A Core that starts with the bouncer off empties the tables once: it may have been down when the bouncer was turned off.
 func TestACoreStartingWithTheBouncerOffEmptiesTheTablesOnce(t *testing.T) {
 	h := newCSHarness(t, map[string]any{}, true)

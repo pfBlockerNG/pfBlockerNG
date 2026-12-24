@@ -2033,7 +2033,7 @@ it does or may too, or the anchor is stepped into again and matches there, pf's 
 Read-only. Issue #4300: what the lists in force say of up to 1024 addresses and domains, for a page that shows many. It resolves nothing and
 changes nothing. One lookup runs at a time; another waits for it. The answers are in the order asked. An address or a domain that is none is
 `invalid_argument`, naming it (`addresses[<index>]`, `domains[<index>]`), and nothing is looked up. An IDN may be given as text or in its `xn--` form.
-A domain is any name that a client can ask: a URL or an address among them is taken as a name, which no list has.
+A domain is any name that a client can ask: a URL or an address among them is taken as a name.
 
 ```json
 {"addresses": [{"address": "192.0.2.5", "country": "NL", "asn": "  ASN:  AS64500 | domain:  example.com |", "unknown": [],
@@ -2046,7 +2046,7 @@ A domain is any name that a client can ask: a URL or an address among them is ta
 **Addresses.** `sets` has each set that says something of the address, by its table in the firewall: the groups' sets, the combined ones and
 CrowdSec's. It is empty when none does. A set is judged as the firewall has it: the generation that was applied last (`generation`), less
 the temporary unlocks of now. `pending` is `true` while a newer one, or the removal of the set, waits to be applied; `feeds` may then
-be those of the newer one. While the package is off, the firewall has no set of an Update, and none is named.
+be those of the newer one. Once an Update has applied that the package is off, the firewall has none of these sets, and none is named.
 
 | Key of a set | Meaning |
 |---|---|
@@ -2063,7 +2063,8 @@ be those of the newer one. While the package is off, the firewall has no set of 
 Core evaluates no firewall rule here: a set that holds an address blocks it only where a rule uses the set.
 
 `unknown` of an address names what Core cannot tell, so that its absence from the answer means nothing: `sets` (no resource store, one that
-cannot be read, a feed's list that cannot be read, or no Update of the IP lists yet), `feeds` (a Core without the event log), `country` and `asn` (the database is missing or cannot be read).
+cannot be read, a feed's list that cannot be read, or no Update that gave the firewall its IP sets,
+yet or since the package was turned on), `feeds` (a Core without the event log), `country` and `asn` (the database is missing or cannot be read).
 
 **Domains.** `result` is the step of [the DNS trace](dns-trace.md) that decides the name before anything is resolved, mostly `layers`, for an
 A query: its codes and details are listed there. A CNAME target is not judged, as that takes an answer. `client` is the address whose Group
@@ -2073,7 +2074,7 @@ may be a User whose policies are not in the answer. It is left out when no domai
 is that of the DNSBL snapshot that the domain was looked up in. Without pfB-DNS each `result` is
 `unknown` with the code `not_serving`.
 
-A Core started with `--dns-only` answers too. It runs no event log and no bouncer, so `feeds` is unknown, and so is CrowdSec's set while the bouncer is on in the settings.
+A Core started with `--dns-only` answers too. It runs no event log and no bouncer, so `feeds` is unknown, and so is CrowdSec's set for every address: its tables keep what they had.
 
 ### FirewallEvents
 
