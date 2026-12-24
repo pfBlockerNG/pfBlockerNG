@@ -361,14 +361,14 @@ def test_the_pickers_select_the_stored_names_alone_when_two_names_are_equal_numb
         _post(webui, f"{GROUPS}?act=user", {"name": name, "identifiers": address})
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "users[]": ["1"]})
     group = stored(vm)["userGroups"][0]["id"]
-    chosen = {"userGroups[]": [group], "schedule": "1", "dnsblGroups[]": ["1"]}
+    chosen = {"userGroups[]": [group], "schedule": ["1"], "dnsblGroups[]": ["1"]}
     _post(webui, POLICY, {"name": "Evening"} | chosen)
-    before = stored(vm)
+    policy_id = stored(vm)["policies"][0]["id"]
 
     page = webui.get(f"{GROUPS}?act=group&id={group}").text
     assert selected_options(page, "users[]") == ["1"]
-    policy = webui.get(f"{POLICY}&id={before['policies'][0]['id']}").text
-    for field in chosen:
-        assert selected_options(policy, field) == ([group] if field == "userGroups[]" else ["1"]), field
+    policy = webui.get(f"{POLICY}&id={policy_id}").text
+    for field, names in chosen.items():
+        assert selected_options(policy, field) == names, field
     _post(webui, f"{POLICIES}?act=baseline", {"policyOnlyGroups[]": ["01"]})
     assert selected_options(webui.get(f"{POLICIES}?act=baseline").text, "policyOnlyGroups[]") == ["01"]

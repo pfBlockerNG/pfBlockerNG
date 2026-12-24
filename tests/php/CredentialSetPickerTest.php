@@ -91,6 +91,12 @@ final class CredentialSetPickerTest extends TestCase
 		$this->assertPicker('credential-0', [$want], ['', '1', '01', '10', '1e1', 'telegram'], (string) $group->input);
 	}
 
+	/** pfSense shows the title as the label of the picker's row. */
+	public function testAPickerKeepsItsTitle(): void
+	{
+		$this->assertSame('Users', pfb_name_select('users', 'Users', [], [])->title);
+	}
+
 	/** The picker posts the names of the sets as they are, each with its label, and only $want are selected. */
 	private function assertPicker(string $name, array $want, array $offered, string $html): void
 	{
