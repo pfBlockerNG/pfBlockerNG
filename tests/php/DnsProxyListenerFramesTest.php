@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/support/LiveListenerStandIn.php';
 
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -235,7 +236,7 @@ final class DnsProxyListenerFramesTest extends TestCase
 	public function testAnAddressInUseIsAReasonAndNothingStaysBound(): void
 	{
 		// Given a TCP port something else holds (before: a bind of it fails as in use)
-		$this->hold("127.0.0.1:{$this->port}");
+		$this->port = $this->hold("127.0.0.1:{$this->port}");
 		$this->assertStringContainsStringIgnoringCase('in use', self::bindError("127.0.0.1:{$this->port}"));
 
 		// When the plain DNS pair is bound there
@@ -249,7 +250,7 @@ final class DnsProxyListenerFramesTest extends TestCase
 	public function testAUdpBindThatFailsClosesTheTcpSocketItAlreadyBound(): void
 	{
 		// Given a UDP port something else holds exclusively, and a TCP port that is free
-		$this->holdUdp('127.0.0.1', $this->port);
+		$this->port = $this->holdUdp('127.0.0.1', $this->port);
 		$this->assertSame('', self::bindError("127.0.0.1:{$this->port}"), 'before: the TCP port is free');
 
 		// When the plain DNS pair is bound there: TCP first, then UDP
@@ -259,6 +260,55 @@ final class DnsProxyListenerFramesTest extends TestCase
 		$this->assertNull($sockets);
 		$this->assertStringContainsStringIgnoringCase('in use', (string) $why);
 		$this->assertSame('', self::bindError("127.0.0.1:{$this->port}"), 'the TCP port is free again');
+	}
+
+	/** The port freePorts() found is taken before hold() binds it again: hold() keeps another port of the same host. */
+	public function testAPortTakenBetweenTheProbeAndTheHoldIsHeldOnAnotherPort(): void
+	{
+		// Given the port a closed probe would hand back is already bound on the address hold() uses
+		$busy = stream_socket_server('tcp://0.0.0.0:0', $errno, $errstr);
+		$this->assertNotFalse($busy, (string) $errstr);
+		$name = (string) stream_socket_get_name($busy, FALSE);
+		$port = (int) substr($name, (int) strrpos($name, ':') + 1);
+
+		// When the test holds that port
+		$held = $this->hold("0.0.0.0:{$port}");
+
+		// Then the open socket is a different port, and a bind of it fails as in use
+		$this->assertNotSame($port, $held);
+		$this->assertGreaterThan(1024, $held);
+		$this->assertStringContainsStringIgnoringCase('in use', self::bindError("0.0.0.0:{$held}"));
+		fclose($busy);
+	}
+
+	/** Same race for the UDP socket holdUdp() binds again after freePorts() closed its probe. */
+	public function testAUdpPortTakenBetweenTheProbeAndTheHoldIsHeldOnAnotherPort(): void
+	{
+		// Given a UDP port something already holds
+		$busy = socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
+		$this->assertNotFalse($busy);
+		$this->assertTrue(socket_bind($busy, '127.0.0.1', 0));
+		$this->assertTrue(socket_getsockname($busy, $addr, $port));
+
+		// When the test holds that UDP port
+		$held = $this->holdUdp('127.0.0.1', (int) $port);
+
+		// Then it keeps a different port, and a PHP UDP bind of it fails as in use
+		$this->assertNotSame((int) $port, $held);
+		$this->assertGreaterThan(1024, $held);
+		$streamErrno = 0;
+		$streamErr = '';
+		$stream = @stream_socket_server("udp://127.0.0.1:{$held}", $streamErrno, $streamErr, STREAM_SERVER_BIND);
+		$this->assertFalse($stream, 'a PHP UDP bind of the held port must fail');
+		$this->assertStringContainsStringIgnoringCase('in use', (string) $streamErr);
+		socket_close($busy);
+	}
+
+	public function testAnAddressThatCannotBeAssignedIsStillAFailure(): void
+	{
+		$this->expectException(AssertionFailedError::class);
+		$this->expectExceptionMessage('Cannot assign requested address');
+		$this->hold('192.0.2.99:9');
 	}
 
 	/** @return array<string,array{string}> hosts a bind would take (resolving them) and inet_pton() does not */

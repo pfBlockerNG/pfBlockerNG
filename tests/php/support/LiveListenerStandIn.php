@@ -13,6 +13,8 @@ trait LiveListenerStandIn
 	private array $standIns = [];
 	/** @var list<resource|Socket> sockets a test holds so that a bind of their address fails */
 	private array $held = [];
+	/** Tries to take a new port after "address already in use". A real bind error fails on the first one. */
+	private const HOLD_TRIES = 8;
 
 	/**
 	 * A gateway that takes frames on $socket until $this->standInsStop(), and replies per $replies and $served (see ListenerControlServer.php).
@@ -156,20 +158,110 @@ trait LiveListenerStandIn
 		return TRUE;
 	}
 
-	/** Hold the TCP port of $at, so that a bind of it fails with `address in use` until standInsStop(). */
-	private function hold(string $at): void
+	/**
+	 * Hold TCP $at ("host:port") until standInsStop(). Returns the port kept open.
+	 * "Address already in use" binds $host:0 and keeps that socket, at most HOLD_TRIES times. Any other error fails at once.
+	 */
+	private function hold(string $at): int
 	{
-		$socket = @stream_socket_server("tcp://{$at}", $errno, $errstr);
-		$this->assertNotFalse($socket, "the test could not take {$at}: {$errstr}");
-		$this->held[] = $socket;
+		[$host, $port] = self::hostAndPort($at);
+		$lastAt = $at;
+		$last = 'address already in use';
+		for ($try = 0; $try < self::HOLD_TRIES; $try++) {
+			$want = ($try === 0) ? $port : 0;
+			$lastAt = "{$host}:{$want}";
+			$errno = 0;
+			$errstr = '';
+			$socket = @stream_socket_server("tcp://{$lastAt}", $errno, $errstr);
+			if ($socket === FALSE) {
+				$last = (string) $errstr;
+				if (self::addressAlreadyInUse((int) $errno, $last)) {
+					continue;
+				}
+				$this->fail("the test could not take {$lastAt}: {$last}");
+			}
+			$got = self::boundPort($socket);
+			if ($got <= 1024) {
+				fclose($socket);
+				$last = "port {$got}";
+				continue;
+			}
+			$this->held[] = $socket;
+			return $got;
+		}
+		$this->fail("the test could not take {$lastAt}: {$last}");
 	}
 
-	/** Hold the UDP port of $host: unlike PHP's own binds this socket does not allow the address to be shared, so a UDP bind of it fails. */
-	private function holdUdp(string $host, int $port): void
+	/**
+	 * Hold UDP $host:$port until standInsStop(), without address reuse, and return the port kept open.
+	 * "Address already in use" takes a new port the same way as hold(). Any other error fails at once.
+	 */
+	private function holdUdp(string $host, int $port): int
 	{
-		$socket = socket_create(str_contains($host, ':') ? AF_INET6 : AF_INET, SOCK_DGRAM, SOL_UDP);
-		$this->assertTrue(@socket_bind($socket, trim($host, '[]'), $port), "the test could not take udp {$host}:{$port}");
-		$this->held[] = $socket;
+		$ip = trim($host, '[]');
+		$domain = str_contains($host, ':') ? AF_INET6 : AF_INET;
+		$last = 'address already in use';
+		$shown = $port;
+		for ($try = 0; $try < self::HOLD_TRIES; $try++) {
+			$want = ($try === 0) ? $port : 0;
+			$shown = $want;
+			$socket = socket_create($domain, SOCK_DGRAM, SOL_UDP);
+			if ($socket === FALSE) {
+				$this->fail('the test could not take udp ' . $host . ':' . $want . ': ' . socket_strerror(socket_last_error()));
+			}
+			if (!@socket_bind($socket, $ip, $want)) {
+				$code = socket_last_error($socket);
+				$last = socket_strerror($code);
+				socket_close($socket);
+				if (self::addressAlreadyInUse($code, $last)) {
+					continue;
+				}
+				$this->fail("the test could not take udp {$host}:{$want}: {$last}");
+			}
+			$got = $want;
+			if ($want === 0) {
+				$bound = '';
+				$got = 0;
+				if (!@socket_getsockname($socket, $bound, $got)) {
+					$last = socket_strerror(socket_last_error($socket));
+					socket_close($socket);
+					$this->fail("the test could not take udp {$host}:0: {$last}");
+				}
+			}
+			if ((int) $got <= 1024) {
+				socket_close($socket);
+				$last = "port {$got}";
+				continue;
+			}
+			$this->held[] = $socket;
+			return (int) $got;
+		}
+		$this->fail("the test could not take udp {$host}:{$shown}: {$last}");
+	}
+
+	/** @return array{string,int} host (IPv6 still bracketed) and port of "host:port" */
+	private static function hostAndPort(string $at): array
+	{
+		$colon = (int) strrpos($at, ':');
+		return [substr($at, 0, $colon), (int) substr($at, $colon + 1)];
+	}
+
+	/** @param resource $socket */
+	private static function boundPort($socket): int
+	{
+		$name = stream_socket_get_name($socket, FALSE);
+		if ($name === FALSE) {
+			return 0;
+		}
+		return (int) substr($name, (int) strrpos($name, ':') + 1);
+	}
+
+	private static function addressAlreadyInUse(int $errno, string $errstr): bool
+	{
+		if (stripos($errstr, 'address already in use') !== FALSE) {
+			return TRUE;
+		}
+		return $errno === 98 || $errno === 48 || (defined('SOCKET_EADDRINUSE') && $errno === SOCKET_EADDRINUSE);
 	}
 
 	/** Why a TCP bind of $at ("host:port") fails now, as PHP words it; '' when it binds. */
