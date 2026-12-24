@@ -114,7 +114,7 @@ final class PfbDiagExport
 	private const IPV4 = '(?:(?<![\w.])|(?<=\\\\[a-z]))\d{1,3}(?:\\\\?\.\d{1,3}){3}(?:/\d{1,3})?(?!\w|\\\\?\.\w)';
 	private const IPV6 = '(?<![\w:.])[0-9a-f]{0,4}:[0-9a-f:]*:(?:[0-9a-f]{0,4}|\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,3})?(?![\w:]|\.\w)';
 	// a word can touch a MAC address, but another group of an IPv6 address cannot
-	private const MAC = '(?<![^\W_]|[:-][:-]|\b[0-9a-f][:-]|\b[0-9a-f]{2}[:-]|\b[0-9a-f]{3}[:-]|\b[0-9a-f]{4}[:-])(?:[0-9a-f]{2}([:-])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})(?![^\W_]|[:-][0-9a-f]{1,4}(?!\w))';
+	private const MAC = '(?<![^\W_]|::|\b[0-9a-f]:|\b[0-9a-f]{2}:|\b[0-9a-f]{3}:|\b[0-9a-f]{4}:)(?:[0-9a-f]{2}([:-])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})(?![^\W_]|:[0-9a-f]{1,4}(?!\w))';
 
 	private readonly string $key;
 	private string $domain = '';
@@ -390,18 +390,18 @@ final class PfbDiagExport
 			$local[] = $this->domain;	// one word is no name by itself: it can be any setting's value
 		}
 		$pattern = static fn(string $name): string => str_replace('\.', '\\\\?\.', preg_quote($name, '~'));
-		$label = '[\w-]+\\\\?\.';
+		$label = '(?:[\w-]|\\\\-)+\\\\?\.';
 		$names = "(?:{$label})+(?:" . implode('|', array_map($pattern, $local)) . ')'
 			. ($dotted && !in_array($this->domain, $local, TRUE) ? "|(?:{$label})*" . $pattern($this->domain) : '');
 		return preg_replace_callback("~(?:(?<![\\w\\\\-])|(?<=\\\\[a-z]))(?:{$names})(?![\\w-]|\\\\?\\.\\w)~iu",
 			fn(array $m): string => self::unescaped($m[0], $this->localHost(...)), $text) ?? self::REDACTED;
 	}
 
-	/** What $standIn makes of $text without the backslashes before its dots, which it gets back. */
+	/** What $standIn makes of $text without the backslashes before its dots and hyphens; the dots get theirs back. */
 	private static function unescaped(string $text, callable $standIn): string
 	{
-		$plain = str_replace('\\.', '.', $text);
-		return $plain === $text ? $standIn($text) : str_replace('.', '\\.', $standIn($plain));
+		$fake = $standIn(str_replace(['\\.', '\\-'], ['.', '-'], $text));
+		return str_contains($text, '\\.') ? str_replace('.', '\\.', $fake) : $fake;
 	}
 
 	/**

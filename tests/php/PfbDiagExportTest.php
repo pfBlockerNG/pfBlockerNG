@@ -262,6 +262,7 @@ final class PfbDiagExportTest extends TestCase
 			'escaped name' => ['^alice-pc\.lan$', '~^\^host-1\\\.home\\\.arpa\$$~'], 'accented name' => ['büro-josé.lan', '~^host-1\.home\.arpa$~'],
 			'escaped address after \b' => ['\b192\.168\.7\.20\b', '~^\\\b192\\\.168\\\.(?!7\\\.20)\d+\\\.\d+\\\b$~'],
 			'escaped name after \b' => ['\bnas\.lan\b', '~^\\\bhost-1\\\.home\\\.arpa\\\b$~'],
+			'escaped hyphen' => ["^alice\-pc\.lan$\nalice-pc.lan\nalice\-pc.acme.lan", '~^\^host-1\\\.home\\\.arpa\$\nhost-1\.home\.arpa\nhost-2\.home\.arpa$~'],
 			'router of a home' => ['nas.fritz.box', '~^host-1\.home\.arpa$~'],
 			'a longer name' => ['nas.lan.example.com', '~^nas\.lan\.example\.com$~'],
 			'no address' => ['1.2.3.4.example.com', '~^1\.2\.3\.4\.example\.com$~'], 'a TLD' => ['lan', '~^lan$~']];
@@ -302,6 +303,9 @@ final class PfbDiagExportTest extends TestCase
 		return ['a label' => ['MAC:a4:83:e7:11:22:33', "MAC:{$fake}"], 'a label, hyphens' => ['MAC-a4-83-e7-11-22-33', "MAC-{$fake}"],
 			'a colon after it' => ['a4:83:e7:11:22:33: Bobs phone', "{$fake}: Bobs phone"], 'a word after it' => ['a4:83:e7:11:22:33-desk', "{$fake}-desk"],
 			'a word before it' => ['phone-a4:83:e7:11:22:33', "phone-{$fake}"], 'an underscore' => ['mac_a4:83:e7:11:22:33_x', "mac_{$fake}_x"],
+			'an IP address before it' => ['192.168.1.5-a4:83:e7:11:22:33-2', "192.168.1.5-{$fake}-2"],
+			'IPv6, one digit before' => ['2001:1:11:22:33:44:55:66', '2001:1:11:22:33:44:55:66'], 'IPv6, four before' => ['1:2001:11:22:33:44:55:66', '1:2001:11:22:33:44:55:66'],
+			'IPv6, four after' => ['11:22:33:44:55:66:abcd:1', '11:22:33:44:55:66:abcd:1'],
 			'dots' => ['mac:a483.e711.2233: x', "mac:{$fake}: x"],
 			'an IPv6 address' => ['2001:db8:11:22:33:44:55:66', '2001:db8:11:22:33:44:55:66'], 'a short IPv6 address' => ['fe80::11:22:33:44:55:66', 'fe80::11:22:33:44:55:66'],
 			'IPv6, pairs only' => ['11:22:33:44:55:66:77:88', '11:22:33:44:55:66:77:88'], 'mixed separators' => ['11:22-33:44-55:66', '11:22-33:44-55:66']];
