@@ -148,7 +148,7 @@ final class IpRecomputeSuppressionRerunTest extends TestCase
 		// Each site is a Deny list change: the GeoIP one sits inside its own Deny folder check.
 		$sites = array(
 			'list removal'         => array($this->block('pfb_ip_recompute_forget_header(', '$pfb[\'summary\'] = $pfb[\'remove\'] = TRUE;'), 'pfb_ip_recompute_request($pfb, TRUE);'),
-			'GeoIP IPv4 Deny'      => array($this->block('// Execute Reputation functions, when changes are found.', '// Collect updated alias lists'), 'pfb_ip_recompute_request($pfb, $pfbadv);'),
+			'GeoIP IPv4 Deny'      => array($this->block('// A changed Deny continent starts the recompute. IPv6 does so only with De-Duplication on.', '// Collect updated alias lists'), 'pfb_ip_recompute_request($pfb, $pfbadv);'),
 			'Deny priority change' => array($this->block('if (pfb_ip_recompute_order_changed(', 'break;'), 'pfb_ip_recompute_request($pfb, TRUE);'),
 		);
 		foreach ($sites as $name => [$code, $call]) {
