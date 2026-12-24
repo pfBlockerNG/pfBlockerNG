@@ -95,7 +95,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			continue
 		}
 		v := feedfetch.ExtrasVerb{Name: strings.TrimPrefix(id, "extra:"), Args: []string{"scheduled"}, GeoIPShare: x.GeoIPShare,
-			DBDir: x.DBDir, Settings: settings, Force: again, Log: x.Log, Errors: x.Errors, ASNTable: x.ASNTable}
+			DBDir: x.DBDir, Settings: settings, Force: again && x.Redownload != "ip", Log: x.Log, Errors: x.Errors, ASNTable: x.ASNTable}
 		converted := false
 		if id == "extra:bl" {
 			if !x.Enabled || len(providers) == 0 {

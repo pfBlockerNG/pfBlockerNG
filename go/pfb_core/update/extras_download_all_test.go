@@ -78,7 +78,10 @@ func TestAllDownloadableDataIsTheScopesSourcesInUse(t *testing.T) {
 		{"DNSBL Category off", "dnsbl", func(x *Extras) { x.Settings.BlacklistEnabled = false }, "top1m!"},
 		{"no provider selected", "dnsbl", func(x *Extras) { x.Settings.Providers = nil }, "top1m!"},
 		// The run for the missing data downloads every source of extra:dcc, whatever the scope, as it does without a force.
-		{"missing data", "ip", func(x *Extras) { os.Remove(filepath.Join(x.DBDir, "top-1m.csv")) }, "geoip top1m! asn"},
+		{"missing data", "ip", func(x *Extras) { os.Remove(filepath.Join(x.DBDir, "top-1m.csv")) }, "geoip top1m asn"},
+		{"missing MaxMind data", "ip", func(x *Extras) { os.Remove(filepath.Join(x.CCDir, ".geoip_isos")) }, "geoip top1m asn"},
+		{"missing MaxMind data, both", "both", func(x *Extras) { os.Remove(filepath.Join(x.CCDir, ".geoip_isos")) },
+			"geoip top1m! asn blacklist/ut1 blacklist/olbat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
