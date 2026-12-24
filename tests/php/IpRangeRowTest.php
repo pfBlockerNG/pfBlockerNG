@@ -260,7 +260,16 @@ final class IpRangeRowTest extends TestCase
 			'name ending in a-f, column'  => ['Ltd:2001:db8::1-2001:db8::5,x', ['2001:db8::5']],
 			'name ending in C'            => ['Name, LLC:2001:db8::1-2001:db8::5', ['2001:db8::5']],
 			'name ending in digits'       => ['AS112:2001:db8::1-2001:db8::5', ['2001:db8::5']],
-			'address, then a range'       => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9']],
+			// A range that does not come first loads its two ends, as today; so does every range after the first.
+			'address, then a range'       => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9', '2001:db8::1', '2001:db8::5']],
+			'unread range, then a range'  => ['key=2001:4860:4860::1-2001:4860:4860:1::1,2607:f8b0:4000::1-2607:f8b0:4000::5',
+			    ['2001:4860:4860::1', '2001:4860:4860:1::1', '2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'the same, then a blank'      => ['key=2001:4860:4860::1-2001:4860:4860:1::1 2607:f8b0:4000::1-2607:f8b0:4000::5',
+			    ['2001:4860:4860::1', '2001:4860:4860:1::1', '2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'range in brackets, a range'  => ['[2001:ffff::1-2002::1],2607:f8b0:4000::1-2607:f8b0:4000::5',
+			    ['2001:ffff::1', '2002::1', '2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'two ranges in columns'       => ['2001:db8::1-2001:db8::5,2001:db8::10-2001:db8::15', [...$range, '2001:db8::10', '2001:db8::15']],
+			'two ranges in tags'          => ['<td>2001:db8::1-2001:db8::5</td><td>2001:db8::10-2001:db8::12</td>', [...$range, '2001:db8::10', '2001:db8::12']],
 			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
 			'text, then a tab column'     => ["name\t2001:db8::1\t-\t2001:db8::5", ['2001:db8::1', '2001:db8::5']],
 			// Such a range loads only when its two ends share their first four groups of hex digits, so no reading of the row
@@ -315,6 +324,37 @@ final class IpRangeRowTest extends TestCase
 				'suppression'   => 'off',
 			]);
 			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
+		}
+	}
+
+	/** @return array<string, array{string, list<string>}> line, entries in both formats with Suppression on */
+	public static function ipv6RangeNotFirstSuppressedRows(): array
+	{
+		return [
+			'address, then a documentation range' => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9']],
+			'unread range, then such a range'     => ['key=2001:ffff::1-2002::1,2001:db8::1-2001:db8::5', ['2001:ffff::1', '2002::1']],
+		];
+	}
+
+	/**
+	 * With Suppression on, the ends of a range that does not load are dropped as single addresses are, and the row says so.
+	 *
+	 * @param list<string> $entries
+	 */
+	#[DataProvider('ipv6RangeNotFirstSuppressedRows')]
+	public function testTheEndsOfAnIpv6RangeThatDoesNotLoadAreSuppressed(string $line, array $entries): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line($line, pfb_ip_regex_config() + [
+				'vtype'         => '_v6',
+				'pftype'        => $pftype,
+				'custom'        => FALSE,
+				'cidr_floor_v4' => 'Disabled',
+				'cidr_floor_v6' => 'Disabled',
+				'suppression'   => 'on',
+			]);
+			$this->assertSame([$entries, TRUE, 0], [$result['entries'], $result['suppressed'], $result['parse_fail_delta']],
+			    "{$pftype}: {$line}");
 		}
 	}
 }
