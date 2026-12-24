@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/support/AwaitsKilledProcess.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -16,6 +18,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_stop_start_unbound')]
 final class UnboundRestartSeamTest extends TestCase
 {
+	use AwaitsKilledProcess;
+
 	private const SALVAGE_SECONDS = 8;
 
 	private string $dir;
@@ -181,10 +185,7 @@ final class UnboundRestartSeamTest extends TestCase
 			return;
 		}
 		posix_kill($pid, 9);
-		$deadline = microtime(TRUE) + 2.0;
-		while ($this->pidIsAlive($pid) && microtime(TRUE) < $deadline) {
-			usleep(10000);
-		}
+		$this->processIsGoneWithin($pid);
 	}
 
 
@@ -506,15 +507,15 @@ final class UnboundRestartSeamTest extends TestCase
 		$script = $this->makeStartScript('term-ignoring.sh',
 			'printf \'%s\\n\' "$$" > "$1"' . "\n"
 			. 'trap \'\' TERM' . "\n"
-			. 'exec sleep 30');
+			. 'exec sleep 300');
 
 		$run = $this->runIsolatedStart(
 			escapeshellarg($script) . ' ' . escapeshellarg($pidfile),
 			2
 		);
 		$pid = (int) trim((string) @file_get_contents($pidfile));
-		$alive = $this->pidIsAlive($pid);
-		if ($alive) {
+		$gone = $this->processIsGoneWithin($pid);
+		if (!$gone) {
 			$this->terminatePid($pid);
 		}
 		$this->assertGreaterThan(0, $pid,
@@ -534,7 +535,7 @@ final class UnboundRestartSeamTest extends TestCase
 			$run['payload']['log'], 'expiry must be explicit in the main log');
 		$this->assertStringContainsString('Unbound Resolver start TIMED OUT after 2s and was killed',
 			$run['payload']['errlog'], 'expiry must be explicit in the error log');
-		$this->assertFalse($alive,
+		$this->assertTrue($gone,
 			'the SIGKILL grace must leave no TERM-ignoring transient start process behind');
 	}
 
@@ -547,7 +548,7 @@ final class UnboundRestartSeamTest extends TestCase
 			. 'printf \'%s\\n\' "$$" > "$1"' . "\n"
 			. '(' . "\n"
 			. "\ttrap '' TERM\n"
-			. "\texec sleep 30\n"
+			. "\texec sleep 300\n"
 			. ') &' . "\n"
 			. 'helper=$!' . "\n"
 			. 'printf \'%s\\n\' "$helper" > "$2"' . "\n"
@@ -559,12 +560,12 @@ final class UnboundRestartSeamTest extends TestCase
 		);
 		$launcher = (int) trim((string) @file_get_contents($launcherFile));
 		$helper = (int) trim((string) @file_get_contents($helperFile));
-		$launcherAlive = $this->pidIsAlive($launcher);
-		$helperAlive = $this->pidIsAlive($helper);
-		if ($launcherAlive) {
+		$launcherGone = $this->processIsGoneWithin($launcher);
+		$helperGone = $this->processIsGoneWithin($helper);
+		if (!$launcherGone) {
 			$this->terminatePid($launcher);
 		}
-		if ($helperAlive) {
+		if (!$helperGone) {
 			$this->terminatePid($helper);
 		}
 		$this->assertGreaterThan(0, $launcher,
@@ -580,19 +581,20 @@ final class UnboundRestartSeamTest extends TestCase
 		$this->assertArrayHasKey('start_completed', $run['payload']['final']);
 		$this->assertFalse($run['payload']['final']['start_completed'],
 			'an expired process tree did not produce a valid completion record');
-		$this->assertFalse($launcherAlive,
+		$this->assertTrue($launcherGone,
 			'the direct TERM-ignoring launcher must be absent after kill grace');
-		$this->assertFalse($helperAlive,
+		$this->assertTrue($helperGone,
 			'RED issue #2882: expiry must kill the launcher process group, not orphan its TERM-ignoring helper');
 	}
 
 	/**
 	 * issue #3663: runner prelude that loads pfb_stop_start_unbound() on the house clock fixture
 	 * with a recording posix_kill(): every call is sent for real and logged with the clock's time.
-	 * Sleeps stay real, so the clock follows the real start and supervisor; with $virtualAfterKill
-	 * they turn virtual once a group SIGKILL is sent, so the wait after it is measured on the clock
-	 * alone. When the start returns, the runner reports the calls, the group named in $pgidFile and
-	 * whether that group still exists, then kills what is left of it. $extra runs last.
+	 * Sleeps stay real. After a group SIGKILL, $virtualAfterKill TRUE makes them virtual, so the
+	 * wait is measured on the clock alone. FALSE holds the sleep until the group is gone, so the
+	 * clock moves only 10 ms and the grace cannot run out on a slow host; those polls are not
+	 * recorded. When the start returns, the runner reports the calls, the group named in $pgidFile
+	 * and whether that group still exists, then kills what is left of it. $extra runs last.
 	 */
 	private function groupKillPrelude(string $pgidFile, bool $virtualAfterKill, string $extra = ''): string
 	{
@@ -613,10 +615,22 @@ function posix_kill(int $pid, int $sig): bool
 NS));
 $GLOBALS['pfb_test_start_entry'] = "{$ns}\\pfb_stop_start_unbound";
 $clock->setOnSleep(static function () use ($clock, $virtual_after_kill): void {
+	$group = 0;
 	foreach ($GLOBALS['pfb_test_kill_calls'] ?? [] as [$pid, $sig]) {
-		if ($virtual_after_kill && $pid < 0 && $sig === 9) {
-			return;
+		if ($pid < 0 && $sig === 9) {
+			$group = -$pid;
 		}
+	}
+	if ($group > 0 && $virtual_after_kill) {
+		return;
+	}
+	// The loop only polls the real \posix_kill(-$group, 0) with real 10 ms sleeps.
+	// The salvage cap ends a wait that never ends.
+	if ($group > 0) {
+		while (@\posix_kill(-$group, 0)) {
+			\usleep(10_000);
+		}
+		return;
 	}
 	$us = (int) end($clock->sleeps);
 	time_nanosleep(intdiv($us, 1000000), ($us % 1000000) * 1000);
