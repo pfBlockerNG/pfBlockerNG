@@ -210,7 +210,8 @@ func liveKillListed(t *testing.T, s *server, dial func() *net.UnixConn) {
 		t.Errorf("kill-listed on a WAN: %v", err)
 	}
 	for _, c := range conns {
-		if err := answered(c); strings.HasPrefix(c.name, "a LAN host") != (errors.Is(err, unix.ECONNRESET) || errors.Is(err, unix.EPIPE)) {
+		err := answered(c)
+		if reset := errors.Is(err, unix.ECONNRESET) || errors.Is(err, unix.EPIPE); reset != strings.HasPrefix(c.name, "a LAN host") || err != nil && !reset {
 			t.Errorf("after the request on a WAN the connection of %s: %v", c.name, err)
 		}
 	}
