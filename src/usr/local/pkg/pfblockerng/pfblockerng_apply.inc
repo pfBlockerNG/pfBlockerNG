@@ -1185,7 +1185,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			foreach (ip_range_to_subnet_array($pfb_range[0], $pfb_range[1]) ?: [] as $cidr) {
 				$sanitized = pfb_sanitize_ipaddr_v6($cidr, $custom, $pfbcidr_v6, $suppression);
 				$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
-				if (!empty($sanitized['address'])) {
+				if (!pfb_is_empty($sanitized['address'])) {
 					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 				} elseif (pfb_ipv6_loads_unsuppressed($cidr)) {
 					$result['suppressed'] = TRUE;
