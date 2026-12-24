@@ -12788,33 +12788,77 @@ function pfb_pfctl_test_verbose_matches(array $output): array {
 }
 
 // Test $addrs against pf table $table with one `pfctl -T test -v -f` per $chunk
-// addresses, so the fork count no longer grows with the address count. $tmpfile holds
+// addresses, so the fork count no longer grows with the address count (it grows with the
+// matches where pfctl does not name them, pfb_pfctl_matches_by_count()). $tmpfile holds
 // each chunk and is removed before returning. 'error' is the first line of pfctl's
 // output when a chunk did not report its "addresses match" summary (the test did not
 // run); the remaining chunks are then skipped.
 function pfb_pfctl_table_test(string $table, array $addrs, string $pfctl_bin, string $tmpfile, int $chunk = 4096): array {
 	$matched	= [];
 	$error		= '';
-	$table_esc	= escapeshellarg($table);
-	$file_esc	= escapeshellarg($tmpfile);
+	$command	= "{$pfctl_bin} -t " . escapeshellarg($table) . ' -T test -v -f ' . escapeshellarg($tmpfile) . ' 2>&1';
 
-	foreach (array_chunk(array_values($addrs), max(1, $chunk)) as $batch) {
+	// One pfctl run: [how many of $batch match, those it names, '']; without a count, [NULL, [], the reason].
+	$run = static function (array $batch) use ($command, $tmpfile): array {
 		if (@file_put_contents($tmpfile, implode("\n", $batch) . "\n") === FALSE) {
-			$error = "could not write {$tmpfile}";
-			break;
+			return [NULL, [], "could not write {$tmpfile}"];
 		}
 		$output = [];
-		exec("{$pfctl_bin} -t {$table_esc} -T test -v -f {$file_esc} 2>&1", $output);
-		$output = array_map('trim', $output);
-		if (preg_grep('/^[0-9]+\/[0-9]+ addresses match\.$/', $output) === []) {
-			$lines = array_values(array_filter($output, static fn (string $l): bool => $l !== ''));
-			$error = $lines[0] ?? 'no output';
+		exec($command, $output);
+		$output = array_values(array_filter(array_map('trim', $output), static fn (string $l): bool => $l !== ''));
+		foreach ($output as $line) {
+			if (preg_match('/^([0-9]+)\/' . count($batch) . ' addresses match\.$/', $line, $m) === 1 && (int) $m[1] <= count($batch)) {
+				return [(int) $m[1], pfb_pfctl_test_verbose_matches($output), ''];
+			}
+		}
+		return [NULL, [], $output[0] ?? 'no output'];
+	};
+
+	foreach (array_chunk(array_values($addrs), max(1, $chunk)) as $batch) {
+		[$count, $found, $error] = $run($batch);
+		if ($count !== NULL && count($found) !== $count) {
+			[$found, $error] = pfb_pfctl_matches_by_count($batch, $count, $run);
+		}
+		if ($error !== '') {
 			break;
 		}
-		$matched += pfb_pfctl_test_verbose_matches($output);
+		$matched += $found;
 	}
 	unlink_if_exists($tmpfile);
 	return ['matched' => $matched, 'error' => $error];
+}
+
+
+// The $count addresses of $batch that match, as keys, from a pfctl that counts them without naming them: FreeBSD between
+// 281282e9357b and f05af59fba69 (CE 2.9, Plus 26.07). It halves $batch; $run is one run of pfb_pfctl_table_test().
+// Returns [matches, '']; when a run fails or the counts do not agree, [[], the reason].
+function pfb_pfctl_matches_by_count(array $batch, int $count, callable $run): array {
+	$changed = [[], 'the table changed during the test'];
+	$found	= [];
+	$todo	= [[$batch, $count]];
+	while ($todo !== []) {
+		[$part, $count] = array_pop($todo);
+		if ($count === count($part)) {
+			$found += array_fill_keys($part, TRUE);
+		} elseif ($count > 0) {
+			[$first, $second] = array_chunk($part, intdiv(count($part) + 1, 2));
+			[$in_first, , $error] = $run($first);
+			if ($in_first === NULL) {
+				return [[], $error];
+			}
+			// The rest is in the second half, which needs no run of its own.
+			if ($in_first > $count || $count - $in_first > count($second)) {
+				return $changed;
+			}
+			array_push($todo, [$first, $in_first], [$second, $count - $in_first]);
+		}
+	}
+	// Only what one run confirms is a match: the counts come from a table that can change between the runs.
+	[$count, , $error] = $run(array_keys($found));
+	if ($count === NULL) {
+		return [[], $error];
+	}
+	return $count === count($found) ? [$found, ''] : $changed;
 }
 
 // Addresses the firewall owns through enabled NAT rules without a VIP ("Do not NAT" / "Do not BINAT"
