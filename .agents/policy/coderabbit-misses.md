@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `ee6566c44`  Core: trace one DNS query through pfB-DNS (#4299)  (#5900) — two quota notices, no review; Leveret triaged, Codex out of quota
 - `0b37c5790`  hooks: a Starlark hook asks to follow redirects, and never from HTTPS to HTTP  (#5860) — not requested (owner); Leveret triaged, Codex out of quota
 - `82db31667`  dnsbl: count an entry of several Group Policies once  (#5834) — two quota notices, no review; Codex and Leveret triaged
 - `1a20acfd1`  www: read the IP page's texts from i18n/en.json  (#5819) — `924080a08` reviewed; devel merged in and one conflict resolved since
