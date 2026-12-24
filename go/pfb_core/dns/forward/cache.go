@@ -30,8 +30,9 @@ type Clock interface{ NowNano() int64 }
 // cache is the reply cache: bounded by size, each entry kept for min(its TTL, max) from when it was stored. A read never extends
 // an entry, and a hit's TTLs follow the time it has left.
 type cache struct {
-	c   *otter.Cache[cacheKey, cached]
-	max time.Duration
+	c      *otter.Cache[cacheKey, cached]
+	max    time.Duration
+	traced bool // a trace's view of the router's cache: it reads without a mark, and stores nothing
 }
 
 // otterClock is Clock as otter takes it, with no periodic clean-up of its own: expired entries go as they are read or evicted.
@@ -56,7 +57,11 @@ func newCache(size int, max time.Duration, clock Clock) *cache {
 
 // get is the reply cached for key, readied for query: query's id and question spelling, every TTL at most the time left; nil on a miss.
 func (c *cache) get(key cacheKey, query []byte) []byte {
-	e, ok := c.c.GetEntry(key)
+	read := c.c.GetEntry
+	if c.traced {
+		read = c.c.GetEntryQuietly
+	}
+	e, ok := read(key)
 	if !ok {
 		return nil
 	}
@@ -80,7 +85,7 @@ const maxCached = 4096
 // negative TTL (RFC 2308: min of its TTL and MINIMUM), never SERVFAIL, REFUSED, a truncated reply, one without that SOA or one
 // over maxCached bytes.
 func (c *cache) put(key cacheKey, reply []byte) {
-	if len(reply) > maxCached {
+	if c.traced || len(reply) > maxCached {
 		return
 	}
 	if ttl, ok := cacheTTL(reply); ok && ttl > 0 {

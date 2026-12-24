@@ -1,0 +1,112 @@
+package forward
+
+import (
+	"context"
+	"net/netip"
+	"reflect"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+// traced is one exchange of a trace of r: the first answer's address, "" without one, and where it came from.
+func traced(t *testing.T, r *Router, name string, unbound []byte) (string, Hop) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), watchdog)
+	defer cancel()
+	tr := r.Tracer()
+	defer tr.Close()
+	out, hop := tr.Exchange(ctx, query(t, name, dnsmessage.TypeA, false, false), func(context.Context, []byte) []byte { return unbound })
+	var m dnsmessage.Message
+	if out == nil || m.Unpack(out) != nil || len(m.Answers) == 0 {
+		return "", hop
+	}
+	return netip.AddrFrom4(m.Answers[0].Body.(*dnsmessage.AResource).A).String(), hop
+}
+
+// Scenario (#4299): a trace goes where a client's query goes, names the route and each server it asked, and leaves the router as it was:
+// its reply cache, the servers' health and transports, and the fallback.
+func TestATraceAsksAsTheRouterDoesAndLeavesNoMark(t *testing.T) {
+	dead := newPlainServer(t, rcodeOnly(dnsmessage.RCodeServerFailure, false, 0, 0))
+	up, corp := newPlainServer(t, aRecord("192.0.2.1", 300)), newPlainServer(t, aRecord("192.0.2.2", 300))
+	at := func(s *plainServer) Server { return Server{Transport: UDP, Addr: s.addr} }
+	clock := newClock()
+	r := newRouter(t, Config{Servers: []Server{at(dead), at(up)}, Domains: []DomainRoute{{"corp.example", []Server{at(corp)}}},
+		CacheMax: time.Hour, CacheSize: 10}, clock, Seams{})
+	before := r.State()
+
+	got, hop := traced(t, r, "a.example.", nil)
+	want := Hop{Route: "default", Servers: []Asked{{Server: at(dead).String(), Transport: UDP, Rcode: "SERVFAIL"}, {Server: at(up).String(), Transport: UDP, Rcode: "NOERROR"}}}
+	if got != "192.0.2.1" || !reflect.DeepEqual(hop, want) {
+		t.Errorf("a.example: %s by %+v, want 192.0.2.1 by %+v", got, hop, want)
+	}
+	if got, hop := traced(t, r, "a.corp.example.", nil); got != "192.0.2.2" || hop.Route != "domain:corp.example" {
+		t.Errorf("a.corp.example: %s by %+v", got, hop)
+	}
+	if n := r.CacheStats().Entries; n != 0 {
+		t.Errorf("the traces left %d replies in the cache", n)
+	}
+	if after := r.State(); !reflect.DeepEqual(after, before) {
+		t.Errorf("the traces changed the servers' state: %+v, before %+v", after, before)
+	}
+
+	ask(t, r, query(t, "a.example.", dnsmessage.TypeA, false, false)) // a client's
+	asked := up.asked.Load()
+	if got, hop := traced(t, r, "a.example.", nil); got != "192.0.2.1" || !reflect.DeepEqual(hop, Hop{Route: "default", Cached: true}) || up.asked.Load() != asked {
+		t.Errorf("a cached name: %s by %+v, %d queries sent", got, hop, up.asked.Load()-asked)
+	}
+}
+
+// Scenario (#4299): Unbound does not answer. The trace names the fallback server that does, starts no fallback and tells nobody, however
+// often it is asked; and once the router fell back, the trace does not ask Unbound.
+func TestATraceNamesTheFallbackAndStartsNone(t *testing.T) {
+	up := newPlainServer(t, aRecord("192.0.2.3", 300))
+	server := Server{Transport: UDP, Addr: up.addr}
+	told := make(chan string, 10)
+	r := NewWith(Config{Unbound: true, Fallback: []Server{server}, Timeout: time.Second}, func(context.Context, []byte) []byte { return nil },
+		func(text string) { told <- text }, t.Logf, Seams{ProbeEvery: time.Hour})
+	defer r.Close()
+	fallback := Asked{Server: server.String(), Transport: UDP, Rcode: "NOERROR"}
+	for range unboundDownAfter + 1 {
+		got, hop := traced(t, r, "a.example.", nil)
+		want := Hop{Route: "fallback", Servers: []Asked{{Server: "unbound", Error: "no answer"}, fallback}}
+		if got != "192.0.2.3" || !reflect.DeepEqual(hop, want) {
+			t.Fatalf("%s by %+v, want 192.0.2.3 by %+v", got, hop, want)
+		}
+	}
+	if len(told) != 0 || r.State().FallbackActive || r.unboundMisses.Load() != 0 {
+		t.Fatalf("the traces told %d notices, left %d misses, and the fallback is active: %t", len(told), r.unboundMisses.Load(), r.State().FallbackActive)
+	}
+	answer := reply(aRecord("192.0.2.4", 300), query(t, "a.example.", dnsmessage.TypeA, false, false))
+	if got, hop := traced(t, r, "a.example.", answer); got != "192.0.2.4" || !reflect.DeepEqual(hop, Hop{Route: "unbound", Servers: []Asked{{Server: "unbound", Rcode: "NOERROR"}}}) {
+		t.Errorf("Unbound answers: %s by %+v", got, hop)
+	}
+	for range unboundDownAfter {
+		ask(t, r, query(t, "a.example.", dnsmessage.TypeA, false, false)) // clients' queries make the router fall back
+	}
+	if !r.State().FallbackActive {
+		t.Fatal("the router did not fall back")
+	}
+	if _, hop := traced(t, r, "a.example.", answer); !reflect.DeepEqual(hop, Hop{Route: "fallback", Servers: []Asked{fallback}}) {
+		t.Errorf("fallen back: %+v", hop)
+	}
+}
+
+// Scenario (#4299): a server that rests is asked after the others, as for a client, and one that does not answer is named with why.
+func TestATraceKnowsWhichServerRests(t *testing.T) {
+	up := newPlainServer(t, aRecord("192.0.2.1", 0))
+	clock := newClock()
+	gone := Server{Transport: TCP, Addr: netip.MustParseAddrPort("127.0.0.1:1")}
+	good := Server{Transport: UDP, Addr: up.addr}
+	r := newRouter(t, Config{Servers: []Server{gone, good}}, clock, Seams{})
+	if _, hop := traced(t, r, "a.example.", nil); len(hop.Servers) != 2 || hop.Servers[0].Error == "" || hop.Servers[0].Rcode != "" {
+		t.Errorf("a server that is gone: %+v", hop)
+	}
+	for range 2 {
+		ask(t, r, query(t, "a.example.", dnsmessage.TypeA, false, false))
+	}
+	if _, hop := traced(t, r, "a.example.", nil); len(hop.Servers) != 1 || hop.Servers[0].Server != good.String() {
+		t.Errorf("while it rests: %+v", hop)
+	}
+}

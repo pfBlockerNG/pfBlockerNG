@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -678,91 +677,6 @@ func TestNoAlertWhileDNSBLIsOff(t *testing.T) {
 	asks(t, f, kid, name, RR_TYPE_A)
 	if rows := alerts(); len(rows) != 1 || !strings.Contains(rows[0], ",Homoglyph_Alert,") || !strings.HasSuffix(rows[0], ",p.kid") {
 		t.Errorf("%q once it is on again, want 1 alert that names the policy", rows)
-	}
-}
-
-// Issue #4299 asks the same evaluator what each layer says: the steps end in what the client gets, name the rule, the feed and the group
-// also of a name that is allowed, and leave no row, counter, warning or verdict behind.
-func TestTheStepsOfAnEvaluation(t *testing.T) {
-	b := baseline("ads.example", "spared.example", "tracker.example")
-	b.dns["noAaaa"], b.dns["noAaaaList"], b.dns["cnameValidation"] = true, listOf("domain", "v4.example"), true
-	b.set.Whitelist = []string{".spared.example"}
-	b.set.SafeSearch = search
-	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) { l.Off = FeatureSafeSearch; l.PermitRegex = []string{`^cdn\.example$`} }))
-	b.with(kid, layer("p.second", []string{"fine.example"}, func(l *Layer) {
-		l.DNS["cnameValidation"], l.DNS["idnMode"], l.DNS["idnBlockMalicious"] = true, "confusable", false
-		l.Set.Whitelist = []string{"fine.example"}
-	}))
-	b.with(parent, layer("p.alias", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Set.Whitelist = []string{"tracker.example"} }))
-	f := b.open(t)
-	m := f.module
-	m.regexRuntime.timedSearch = func(re *regexp.Regexp, name string) (bool, float64) {
-		return re.MatchString(name), 2 * REGEX_WARN_MS_DEFAULT
-	}
-	say := func(steps []layerVerdict) (said []string) {
-		for _, v := range steps {
-			text := v.policyID + ":" + v.action + ":" + v.rule
-			if d := v.dnsbl; d != nil && d.isFound {
-				text += fmt.Sprintf("[%s %s %s]", d.feed, d.group, d.permit)
-			}
-			if v.alias != "" {
-				text += "[alias " + v.alias + "]"
-			}
-			if len(v.alerts) > 0 {
-				text += "[alert]"
-			}
-			said = append(said, text)
-		}
-		return said
-	}
-	for _, c := range []struct {
-		client, name string
-		qtype        uint16
-		alias        string // what Unbound's answer is an alias of; "" asks before there is one
-		want         string
-	}{
-		{kid, "games.example", RR_TYPE_A, "", "p.first:block:[Kids DNSBL_Kids ]"},
-		{kid, "cdn.example", RR_TYPE_A, "", "p.first:permit:permit_regex_1"},
-		{kid, "fine.example", RR_TYPE_A, "", "p.first::, p.second:permit:fine.example[Kids DNSBL_Kids fine.example]"},
-		{kid, "ads.example", RR_TYPE_A, "", "p.first::, p.second::, :block:[Base DNSBL_Base ]"},
-		{kid, "a.spared.example", RR_TYPE_A, "", "p.first::, p.second::, ::"},
-		{kid, "spared.example", RR_TYPE_A, "", "p.first::, p.second::, ::[Base DNSBL_Base .spared.example]"},
-		{kid, "v4.example", RR_TYPE_AAAA, "", "p.first::, p.second::, :noaaaa:v4.example"},
-		{kid, "search.example", RR_TYPE_A, "", "p.first::, p.second::, ::"},
-		{other, "search.example", RR_TYPE_A, "", ":safesearch:search.example"},
-		{kid, "xn--pple-43d.example", RR_TYPE_A, "", "p.first::, p.second::[alert], ::"},
-		{kid, "shop.example", RR_TYPE_A, "tracker.example", "p.first::, p.second::, :block:[Base DNSBL_Base ]"},
-		{parent, "shop.example", RR_TYPE_A, "tracker.example", "p.alias::[alias tracker.example], ::"},
-	} {
-		qstate := newModuleQstate(queryInfo{c.name + ".", c.qtype, RR_CLASS_IN}, c.client, 0, dnswire.RD, "UDP", "192.0.2.1", "em0")
-		qstate.snap = m.snapshot.Load()
-		qstate.layers, _ = m.layersOf(qstate.snap, qstate)
-		q := &layerQuery{qstate: qstate, event: MODULE_EVENT_NEW, qType: c.qtype, name: c.name, client: c.client}
-		if c.alias != "" {
-			msg := newDNSMessage(c.name+".", c.qtype, RR_CLASS_IN, PKT_QR|PKT_RA)
-			msg.answer = []string{c.name + ". 300 IN CNAME " + c.alias + ".", c.alias + ". 300 IN A " + real}
-			if !msg.setReturnMsg(qstate) {
-				t.Fatal(c.name)
-			}
-			q.event = MODULE_EVENT_MODDONE
-		}
-		if got := strings.Join(say(m.steps(q, qstate.layers)), ", "); got != c.want {
-			t.Errorf("%s asks %s: %s, want %s", c.client, c.name, got, c.want)
-		}
-		if n := len(m.decisionDB.items); n != 0 || len(b.rows) != 0 || len(m.regexRuntime.warned) != 0 || qstate.by != (decidedBy{}) {
-			t.Fatalf("%s: the steps left %d verdicts, the rows %q, the warnings %v and %v behind", c.name, n, b.rows, m.regexRuntime.warned, qstate.by)
-		}
-	}
-	for _, c := range []struct{ client, name, want string }{
-		{kid, "games.example", "block"}, {kid, "cdn.example", real}, {kid, "fine.example", real}, {kid, "ads.example", "block"}, {kid, "spared.example", real},
-		{kid, "search.example", real}, {other, "search.example", safe}, {kid, "shop.example", "block"}, {parent, "shop.example", "tracker.example " + real},
-	} {
-		if got := asks(t, f, c.client, c.name, RR_TYPE_A); got != c.want {
-			t.Errorf("%s gets %s for %s, and the steps end in %s", c.client, got, c.name, c.want)
-		}
-	}
-	if len(m.decisionDB.items) == 0 || len(b.rows) == 0 || len(m.regexRuntime.warned) == 0 {
-		t.Error("the queries left nothing behind, so this test shows nothing")
 	}
 }
 

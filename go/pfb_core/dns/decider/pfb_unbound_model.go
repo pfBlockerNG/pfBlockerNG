@@ -222,8 +222,8 @@ type snapshot struct {
 	// policyID is the Group Policy whose layer this is, "" for Baseline; off is what it switches off in the layers after it.
 	policyID string
 	off      Features
-	// ownWhiteDB and permitExact are the Permits of a policy's layer: whiteDB without the temporary unlocks, and the administrator's
-	// Permits of one name alone, which do not cover its www. name.
+	// ownWhiteDB is whiteDB without the temporary unlocks. It and permitExact, the administrator's Permits of one name alone, which do
+	// not cover its www. name, are the Permits of a policy's layer.
 	ownWhiteDB  map[string]whiteEntry
 	permitExact map[string]bool
 	top1m       map[string]struct{}    // the build's TOP1M set: in a policy's layer, names it permits

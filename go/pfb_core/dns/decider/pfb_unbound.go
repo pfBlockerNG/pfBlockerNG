@@ -133,6 +133,7 @@ type pfbUnbound struct {
 	held *Held
 	// policiesOf is Options.PoliciesOf.
 	policiesOf func(clients []byte, client netip.Addr) []string
+	trace      *Trace // what a trace's module writes down (Frontend.Trace); nil in one that answers clients
 
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	statsDir, maxmindDB string
@@ -915,8 +916,15 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		// A bypassed answer stays out of the shared cache, so it never reaches another client (issue #3508).
 		qstate.noCacheStore = 1
 	}
+	if m.trace != nil {
+		m.trace.begin(q)
+	}
 	for i := range qstate.layers {
-		answered, decided := m.act(q, &qstate.layers[i], m.evaluateLayer(q, &qstate.layers[i]))
+		v := m.evaluateLayer(q, &qstate.layers[i])
+		if m.trace != nil {
+			m.trace.layer(m, q, i, v)
+		}
+		answered, decided := m.act(q, &qstate.layers[i], v)
 		if answered {
 			return true
 		}
@@ -1002,6 +1010,13 @@ type layerVerdict struct {
 	safe   safeSearchEntry // of safesearch
 	alias  string          // the Permit of an alias, which no later layer judges
 	alerts []nameAlert     // those of verdicts that were not memoized yet
+	names  []judgedName    // for a trace alone: every name judged, the one asked first
+}
+
+// judgedName is one name with what a layer says of it.
+type judgedName struct {
+	name  string
+	dnsbl *dnsblDecision
 }
 
 // nameAlert is an IDN alert for a name that is not blocked.
@@ -1109,30 +1124,6 @@ func (m *pfbUnbound) act(q *layerQuery, l *queryLayer, v layerVerdict) (answered
 		q.answer(msg)
 	}
 	return true, true
-}
-
-// steps is what each layer that q reaches says of it, for a trace: the last one decides, or all fall through. It writes no log row, counter
-// or warning, and leaves the decision cache alone. A layer's verdict says by which rule a listed name is allowed, in Baseline too.
-func (m *pfbUnbound) steps(q *layerQuery, layers []queryLayer) (steps []layerVerdict) {
-	q.memo, q.regex = newLruCache[*decision](0), &regexRuntime{timedSearch: regexTimedSearch}
-	for i := range layers {
-		v := m.evaluateLayer(q, &layers[i])
-		if d := v.dnsbl; d != nil && d.inWhitelist && d.permit == "" {
-			snap, allowed := layers[i].snap, *d
-			cfg, tables := q.config(m, &layers[i]), snap.containers()
-			tables.ownWhiteDB = snap.whiteDB
-			_, allowed.permit = layerPermit(q.name, cfg, tables)
-			v.dnsbl = &allowed
-		}
-		if steps = append(steps, v); v.action != "" {
-			return steps
-		}
-	}
-	// A bypass list's policy ends the layers it is in front of: its clients skip every later one, Baseline too.
-	if _, bypassed := m.layersOf(q.qstate.snap, q.qstate); bypassed != "" {
-		steps = append(steps, layerVerdict{policyID: bypassed, action: "bypass"})
-	}
-	return steps
 }
 
 // config is what the layer l evaluates q's names by.
@@ -1267,6 +1258,9 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 			}
 		}
 
+		if m.trace != nil {
+			v.names = append(v.names, judgedName{target, dnsbl})
+		}
 		// Block iff found and not whitelisted; an allow decision falls through to the resolver.
 		if blocks && dnsbl.isFound && !dnsbl.inWhitelist {
 			v.action, v.name, v.dnsbl = "block", qName, dnsbl

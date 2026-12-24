@@ -17,7 +17,7 @@ type Generation struct {
 	nets       bart.Table[held] // what each network holds; an address is its full-length network
 	groups     []string         // IDs
 	userGroups [][]int          // each User's groups
-	policies   []compiled       // those that can apply, in order
+	policies   []compiled       // in order
 }
 
 // held is the User (-1 for none) and the groups a network is an identifier or a member of.
@@ -30,6 +30,8 @@ type compiled struct {
 	id       string
 	groups   []int
 	schedule *schedule // nil: always
+	never    Why       // why it applies to nobody; "" when it can
+	problems []Problem
 }
 
 // Compile makes the Generation of a Config that Validate accepts, with Schedules read in the zone loc. A policy that refers to
@@ -88,9 +90,13 @@ func Compile(c Config, p Platform, loc *time.Location) (*Generation, []Problem) 
 				problems = append(problems, Problem{Policy: cp.ID, Kind: MissingGroup, Name: name})
 			}
 		}
-		if cp.Enabled && len(problems) == before {
-			g.policies = append(g.policies, policy)
+		switch policy.problems = problems[before:len(problems):len(problems)]; {
+		case !cp.Enabled:
+			policy.never = Disabled
+		case len(policy.problems) > 0:
+			policy.never = NotThere
 		}
+		g.policies = append(g.policies, policy)
 	}
 	return g, problems
 }
@@ -115,6 +121,24 @@ func (g *Generation) join(p netip.Prefix, group int) {
 // Resolve is the client at addr at now. mac is its MAC address as net.HardwareAddr prints it, "" when it is not known. The
 // client's User is the one with the most specific identifier: the MAC address, then the address, then the smallest network.
 func (g *Generation) Resolve(addr netip.Addr, mac string, now time.Time) Client {
+	return g.resolve(addr, mac, now, nil)
+}
+
+// Explain is Resolve with why the other policies do not apply (issue #4299).
+func (g *Generation) Explain(addr netip.Addr, mac string, now time.Time) Explanation {
+	e := Explanation{MACUnknown: mac == "" && g.NeedsMAC()}
+	e.Client = g.resolve(addr, mac, now, func(p *compiled, why Why) {
+		s := Skipped{Policy: p.id, Why: why}
+		if why == NotThere {
+			s.Missing = p.problems
+		}
+		e.Skipped = append(e.Skipped, s)
+	})
+	return e
+}
+
+// resolve is Resolve; skipped, unless it is nil, is told of each policy that does not apply.
+func (g *Generation) resolve(addr netip.Addr, mac string, now time.Time, skipped func(*compiled, Why)) Client {
 	user := -1
 	if i, found := g.macs[mac]; found {
 		user = i
@@ -138,11 +162,27 @@ func (g *Generation) Resolve(addr netip.Addr, mac string, now time.Time) Client 
 	for _, i := range in {
 		c.Groups = append(c.Groups, g.groups[i])
 	}
-	for _, p := range g.policies {
-		if slices.ContainsFunc(p.groups, func(group int) bool { return slices.Contains(in, group) }) && (p.schedule == nil || p.schedule.active(now, g.loc)) {
+	for i := range g.policies {
+		p := &g.policies[i]
+		if why := g.whyNot(p, in, now); why == "" {
 			c.Policies = append(c.Policies, p.id)
+		} else if skipped != nil {
+			skipped(p, why)
 		}
 	}
 	c.Policies = append(c.Policies, Baseline)
 	return c
+}
+
+// whyNot is why p does not apply at now to a client in the groups in; "" when it does.
+func (g *Generation) whyNot(p *compiled, in []int, now time.Time) Why {
+	switch {
+	case p.never != "":
+		return p.never
+	case !slices.ContainsFunc(p.groups, func(group int) bool { return slices.Contains(in, group) }):
+		return NotInGroup
+	case p.schedule != nil && !p.schedule.active(now, g.loc):
+		return OutsideSchedule
+	}
+	return ""
 }

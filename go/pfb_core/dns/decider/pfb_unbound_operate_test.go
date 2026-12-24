@@ -817,7 +817,7 @@ func TestSnapshotIsStoredOnlyByRebuildAndSwapAndThePublishControlStep(t *testing
 			stores[file] = n
 		}
 	}
-	want := map[string]int{"pfb_unbound.go": 1, "pfb_unbound_control.go": 1}
+	want := map[string]int{"pfb_unbound.go": 1, "pfb_unbound_control.go": 1, "trace.go": 1} // a trace's is the served one, in a module of its own
 	if !reflect.DeepEqual(stores, want) {
 		t.Errorf("production code binds the snapshot at %v, want %v (rebuildAndSwap and publishControl)", stores, want)
 	}
