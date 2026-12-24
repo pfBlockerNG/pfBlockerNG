@@ -1,4 +1,4 @@
-// Package pinhole tracks which addresses each client got in a DNS reply (#5744, pfB-ZTA). A pinhole is the permission for
+// Package pinhole tracks which addresses each device got in a DNS reply (#5744, pfB-ZTA). A pinhole is the permission for
 // one client address to connect to one address; a lookup opens it for every address of the client's device. The table decides what is
 // open; it opens nothing in a firewall itself.
 package pinhole

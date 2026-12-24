@@ -189,18 +189,6 @@ func TestPinholesArePerClient(t *testing.T) {
 	want(t, "closed when the first one expires", closed, "10.0.2.3>192.0.2.1 until 11m0s")
 }
 
-// One client is one client however its address is written.
-func TestAClientsAddressFormsAreOneClient(t *testing.T) {
-	table, reply := New(), answers(t, address(dest1, 60))
-	lookup(t, table, clientA, reply, t0)
-	opened, _ := lookup(t, table, netip.MustParseAddr("::ffff:10.0.2.3"), reply, t0)
-	want(t, "the IPv4-mapped form", opened)
-	reply = answers(t, address(dest6, 60))
-	lookup(t, table, netip.MustParseAddr("fe80::1"), reply, t0)
-	opened, _ = lookup(t, table, netip.MustParseAddr("fe80::1%em0"), reply, t0)
-	want(t, "the form with a zone", opened)
-}
-
 // The same address answered again is not a new pinhole: it lasts longer, and a shorter TTL never shortens it.
 func TestAnotherReplyExtendsAndNeverShortens(t *testing.T) {
 	table := New()

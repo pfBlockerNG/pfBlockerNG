@@ -152,11 +152,12 @@ func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
 	}
 }
 
-// devicePlatform is a pinholePlatform with one device at two addresses, whose requests tell what they open.
+// devicePlatform is a pinholePlatform with two devices at two addresses each, whose requests tell what they open.
 type devicePlatform struct{ pinholePlatform }
 
 func (p devicePlatform) Neighbours(context.Context) (map[netip.Addr]string, error) {
-	return map[netip.Addr]string{phoneAddr: phoneMAC, otherAddr: phoneMAC, netip.MustParseAddr("192.0.2.9"): otherMAC}, nil
+	return map[netip.Addr]string{phoneAddr: phoneMAC, otherAddr: phoneMAC,
+		netip.MustParseAddr("192.0.2.9"): otherMAC, netip.MustParseAddr("192.0.2.10"): otherMAC}, nil
 }
 
 func (p devicePlatform) Pinholes(_ context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
@@ -167,7 +168,8 @@ func (p devicePlatform) Pinholes(_ context.Context, op string, c link.PinholeCha
 	slices.Sort(open)
 	p.asked <- strings.TrimSpace(op + " " + strings.Join(open, " "))
 	if op == link.PinholesList {
-		return []link.Pinhole{{Client: phoneAddr, Destination: netip.MustParseAddr("198.51.100.1")}}, nil
+		return []link.Pinhole{{Client: phoneAddr, Destination: netip.MustParseAddr("198.51.100.1")},
+			{Client: netip.MustParseAddr("192.0.2.10"), Destination: netip.MustParseAddr("198.51.100.1")}}, nil
 	}
 	return nil, nil
 }
@@ -200,16 +202,15 @@ func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
 		}
 	}
 	next("list")
-	next("replace " + phoneAddr.String())
+	next("replace 192.0.2.10 " + phoneAddr.String())
 	event := blocked("198.51.100.1")
 	event.Source = otherAddr
 	h.denied([]firewall.Event{event})
-	select {
-	case got := <-asked:
-		t.Fatalf("a block by an address list had Core ask the firewall for %q", got)
-	case <-time.After(200 * time.Millisecond):
-	}
+	event.Source = netip.MustParseAddr("192.0.2.9") // a new address of another device; its patch comes after the other's, if there was one
 	event.Rule.List = link.ZTAList
+	h.denied([]firewall.Event{event})
+	next("patch 192.0.2.9")
+	event.Source = otherAddr
 	h.denied([]firewall.Event{event})
 	next("patch " + otherAddr.String())
 }

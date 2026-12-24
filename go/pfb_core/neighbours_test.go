@@ -142,6 +142,25 @@ func TestADevicesAddresses(t *testing.T) {
 	})
 }
 
+// Scenario (#5744): a host that changes its address all the time does not fill Core's memory. What the firewall has now stays known.
+func TestTheNeighboursKeptAreBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		for i := range 20 {
+			table := map[netip.Addr]string{phoneAddr: phoneMAC}
+			for j := range 1000 {
+				table[netip.AddrFrom4([4]byte{10, byte(i), byte(j >> 8), byte(j)})] = otherMAC
+			}
+			r.set(table, nil)
+			time.Sleep(neighboursFor)
+			r.mac(t.Context(), phoneAddr)
+			if n := len(r.neighbours.table); n > 16384 || r.neighbours.table[phoneAddr].mac != phoneMAC || i == 5 && n != 6001 {
+				t.Fatalf("after %d reads, %d addresses are kept", i+1, n)
+			}
+		}
+	})
+}
+
 // Scenario (#1621): the queries that wait for a table share one read made after they came.
 func TestQueriesAtOnceShareARead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

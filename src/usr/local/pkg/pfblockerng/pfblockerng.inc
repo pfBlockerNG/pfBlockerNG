@@ -16448,7 +16448,7 @@ function pfb_ip_render_attribution(array $fields): array {
 	if (!pfb_ip_row_of_a_list($fields)) {
 		$row['pfb_geoip'] = FALSE;
 		if ($fields[13] === PFB_ZTA_LIST) {
-			$row['pfb_matchtitle'] = gettext('pfB-DNS did not give this client this address');
+			$row['pfb_matchtitle'] = gettext('pfB-DNS did not give this device this address');
 		}
 		return $row;
 	}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -695,7 +696,9 @@ func TestALookupOverALinkLocalAddress(t *testing.T) {
 		k.Protect(lan, false)
 		k.reply(local.WithZone("em1"), 60, dest1, dest6)
 		k.wantOpen("answered", pairA1, "2001:db8:1::7>2001:db8:2::1")
-		k.reply(netip.MustParseAddr("fe80::9"), 60, dest1, dest6)
+		if held := k.reply(netip.MustParseAddr("fe80::9"), 60, dest1, dest6); held != 0 {
+			t.Errorf("a reply that opens nothing was held back %v", held)
+		}
 		k.wantOpen("a device that is not known", pairA1, "2001:db8:1::7>2001:db8:2::1")
 		// asked before the firewall knows another address of the device
 		k.macs = map[netip.Addr]string{local: laptop}
@@ -758,7 +761,9 @@ func TestALookAtTheNeighboursThatHangs(t *testing.T) {
 		if <-slow; time.Since(began) != 250*time.Millisecond {
 			t.Errorf("the reply was held back %v, want 250ms", time.Since(began))
 		}
-		k.reply(clientA, 60, dest2) // no reply waits after one that waited in vain
+		if held := k.reply(clientA, 60, dest2); held != 0 {
+			t.Errorf("a reply after one that waited in vain was held back %v, want not at all", held)
+		}
 		time.Sleep(time.Second)
 		k.wantOpen("later", pairA1, pairA2, pairB1)
 		look = time.Second
@@ -799,6 +804,39 @@ func TestAPinholeThatLastsLongerByAnotherAddress(t *testing.T) {
 				t.Errorf("the firewall closes it in %v, want as late as the other address's, in over 2 hours", left)
 			}
 		})
+	})
+}
+
+// With as many pinholes being opened as Core has room for, the next reply waits for one of them: a flood of lookups is not kept in memory.
+func TestAFloodOfRepliesIsBounded(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan, false)
+		k.settle()
+		var running, most atomic.Int32
+		k.wait = func(netip.Addr) {
+			most.Store(max(most.Load(), running.Add(1)))
+			time.Sleep(100 * time.Millisecond)
+			running.Add(-1)
+		}
+		for range 3000 {
+			k.Reply(clientA, answers(t, address(dest1, 60)))
+		}
+		time.Sleep(time.Second)
+		if most.Load() != 1024 {
+			t.Errorf("%d were opened at once, want 1024", most.Load())
+		}
+		k.wantOpen("after the flood", pairA1)
+	})
+}
+
+// A reply without an address is sent at once, whatever the look at its client takes.
+func TestAReplyWithoutAnAddressDoesNotWait(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan, false)
+		k.wait = func(netip.Addr) { time.Sleep(100 * time.Millisecond) }
+		if held := k.reply(clientA, 60); held != 0 {
+			t.Errorf("the reply was held back %v, want not at all", held)
+		}
 	})
 }
 

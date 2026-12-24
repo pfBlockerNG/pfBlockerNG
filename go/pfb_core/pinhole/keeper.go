@@ -15,21 +15,23 @@ const (
 	replyWait = 250 * time.Millisecond // how long a reply waits for the firewall at most
 	// spare is how much longer than Core the firewall holds a pinhole: Core closes each one itself, and a repeated lookup asks for
 	// nothing until its time passes what the firewall holds.
-	spare     = 5 * time.Minute
-	askWait   = 4 * time.Minute // bounds one request, past the Outposts' own bounds: one given up on would still run
-	retryMost = time.Minute     // a failing Outpost is asked again after a second, then after twice as long each time, up to this
+	spare      = 5 * time.Minute
+	askWait    = 4 * time.Minute // bounds one request, past the Outposts' own bounds: one given up on would still run
+	maxOpening = 1024            // replies whose addresses are being opened at once
+	retryMost  = time.Minute     // a failing Outpost is asked again after a second, then after twice as long each time, up to this
 )
 
 // Keeper keeps the firewall's pinholes as its table has them. One request runs at a time and takes all that changed meanwhile. After
 // a failed one it sends the whole table, as nothing tells what the firewall still has.
 type Keeper struct {
-	ask    func(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error)
-	look   func(client netip.Addr) func() Device
-	logf   func(string, ...any)
-	kick   chan struct{} // there is something to ask for
-	denied chan netip.Addr
-	on     atomic.Bool   // table is not nil
-	done   chan struct{} // closed once run has returned
+	ask     func(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error)
+	look    func(client netip.Addr) func() Device
+	logf    func(string, ...any)
+	kick    chan struct{} // there is something to ask for
+	denied  chan netip.Addr
+	opening chan struct{} // holds a token for each reply that open works on
+	on      atomic.Bool   // table is not nil
+	done    chan struct{} // closed once run has returned
 
 	order      sync.Mutex // taken before mu: devices are told and applied one at a time, and Reply does not wait for a big neighbour table
 	mu         sync.Mutex
@@ -56,7 +58,7 @@ type waiting struct {
 // the device, with that address first, and does not wait: called one at a time, each tells no less than the one before.
 func NewKeeper(ctx context.Context, ask func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error), look func(netip.Addr) func() Device,
 	logf func(string, ...any)) *Keeper {
-	k := &Keeper{ask: ask, look: look, logf: logf, kick: make(chan struct{}, 1), denied: make(chan netip.Addr, 64), done: make(chan struct{}), changed: map[key]bool{}, held: map[key]time.Time{}}
+	k := &Keeper{ask: ask, look: look, logf: logf, kick: make(chan struct{}, 1), denied: make(chan netip.Addr, 64), done: make(chan struct{}), opening: make(chan struct{}, maxOpening), changed: map[key]bool{}, held: map[key]time.Time{}}
 	go k.run(ctx)
 	go func() {
 		for {
@@ -102,8 +104,8 @@ func (k *Keeper) Protect(interfaces []string, monitor bool) {
 	k.wake()
 }
 
-// Reply opens the addresses in reply's answer to client, for all addresses of its device, and does not wait for it. The reply is to be
-// sent once the channel it returns is closed, replyWait later at the latest; nil: at once.
+// Reply opens the addresses in reply's answer to client, for all addresses of its device, and does not wait for it unless
+// maxOpening others are being opened. The reply is to be sent once the channel it returns is closed, replyWait later at the latest; nil: at once.
 func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	if client = client.Unmap().WithZone(""); !k.on.Load() || !client.IsValid() || client.IsLoopback() {
 		return nil
@@ -112,10 +114,15 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	if len(found) == 0 {
 		return nil
 	}
+	k.opening <- struct{}{}
+	open := func(w *waiting) {
+		k.open(client, found, w)
+		<-k.opening
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.failed || k.late {
-		go k.open(client, found, nil)
+		go open(nil)
 		return nil
 	}
 	w := &waiting{done: make(chan struct{})}
@@ -126,7 +133,7 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 		k.late = k.late || w.pairs != nil && slices.Contains(k.waiting, w)
 		k.end(func(other *waiting) bool { return other == w })
 	})
-	go k.open(client, found, w)
+	go open(w)
 	return w.done
 }
 

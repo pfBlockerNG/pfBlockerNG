@@ -16,11 +16,12 @@ import (
 const (
 	neighboursFor  = 5 * time.Second        // how long an answer about an address holds, and a failed read is not tried again
 	neighboursKept = 24 * time.Hour         // how long an address without an entry stays its last device's
+	neighboursMost = 16384                  // with more addresses than this, those without an entry are forgotten
 	neighboursWait = 250 * time.Millisecond // how long the table may hold a query back
 )
 
 // neighbours is which MAC address holds each client address (#1621), from the platform's neighbour table. It is read when a query
-// needs it and not on a clock: a new address is known at its first query, as the client asked for the platform's own MAC address before
+// or a denied connection (#5744) needs it and not on a clock: a new address is known at its first query, as the client asked for the platform's own MAC address before
 // it. A client that was silent for a while may ask without that, and the kernel has dropped its entry meanwhile: the address stays its.
 type neighbours struct {
 	read    func(context.Context) (map[netip.Addr]string, error)
@@ -31,7 +32,7 @@ type neighbours struct {
 	at     time.Time // when the last read began
 	failed bool      // it failed: table is as before
 	table  map[netip.Addr]holder
-	absent map[netip.Addr]time.Time // the addresses a query asked for and the table read then did not hold
+	absent map[netip.Addr]time.Time // the addresses asked for that the table read then did not hold
 }
 
 // holder is the device that held an address, and the read that saw it last.
@@ -128,7 +129,10 @@ func (n *neighbours) took(began time.Time, table map[netip.Addr]string, err erro
 			n.table[addr] = holder{mac, began}
 		}
 	}
-	maps.DeleteFunc(n.table, func(_ netip.Addr, h holder) bool { return began.Sub(h.at) >= neighboursKept })
+	full := err == nil && len(n.table) > neighboursMost
+	maps.DeleteFunc(n.table, func(_ netip.Addr, h holder) bool {
+		return began.Sub(h.at) >= neighboursKept || full && h.at.Before(began)
+	})
 	maps.DeleteFunc(n.absent, func(_ netip.Addr, at time.Time) bool { return began.Sub(at) >= neighboursFor })
 }
 

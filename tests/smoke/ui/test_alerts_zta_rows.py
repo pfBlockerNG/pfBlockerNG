@@ -44,7 +44,7 @@ def test_a_monitored_connection_is_shown_as_logged(smoke_vm: helpers.SmokeVM, we
         assert page.status_code == 200
         row = row_containing(page.text, UNANSWERED)
         assert "pfB-ZTA<br /><small>Unknown</small>" in row, row
-        assert "pfB-DNS did not give this client this address" in row, row
+        assert "pfB-DNS did not give this device this address" in row, row
         for marker in ("<s>", "Not listed"):
             assert marker not in row, f"{marker!r}: {row}"
     finally:

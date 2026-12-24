@@ -405,7 +405,7 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
 - *Devices. A pinhole is a pair of a client address and a destination, and a lookup opens it for every address of the client's device of the
   destination's family: the addresses with its MAC address in the neighbour table (`neighbours.device()`), those of the last 24 hours, 64 at
   most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. The table keeps the destinations of each device beside its addresses, also,
-  for a device with a MAC address, destinations of a family that it has no address of yet. An address that moves to another device loses its pinholes. The look at the neighbour table
+  for a device with a MAC address, destinations of a family that it has no address of yet. An address that moves to another device loses its pinholes once Core sees that in the neighbour table: at a lookup or a logged denied connection of one of the two. What it sees is up to 5 seconds old. The look at the neighbour table
   runs beside the reply, within the same 250 ms. Core
   learns a new address at the device's next lookup, or when Monitor logs a denied connection of it (`Keeper.Denied()`): pfSense 2.9 and 26.10 know the
   MAC address of a client whose connection they rejected, but not always after a silent drop. A client without a MAC address, for example behind another router, is a
