@@ -592,14 +592,12 @@ if ($_POST && isset($_POST['save'])) {
 				if ($pfb_header_reserved !== '') {
 					$input_errors[] = "{$type} Source Definitions, Line {$line}: {$pfb_header_reserved}";
 				}
-			}
 
-			// issue #5823: a header names the feed's file, and Core runs only the first feed that has it
-			if (!empty($_POST["header-{$key_1}"])) {
-				if (in_array($_POST["header-{$key_1}"], $pfb_headers_seen ?? array(), TRUE)) {
+				// issue #5823: a header names the feed's file, and Core runs only the first feed that has it
+				if (isset($pfb_headers_seen[$_POST["header-{$key_1}"]])) {
 					$input_errors[] = "{$type} Source Definitions, Line {$line}: Header field is already used by another feed of this group.";
 				}
-				$pfb_headers_seen[] = $_POST["header-{$key_1}"];
+				$pfb_headers_seen[$_POST["header-{$key_1}"]] = TRUE;
 			}
 
 			foreach (pfb_feed_credential_errors(pfb_feed_posted_row($_POST, $key_1)) as $pfb_credential_error) {

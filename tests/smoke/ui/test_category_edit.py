@@ -430,9 +430,7 @@ def test_feeds_that_share_a_header_are_all_shown_and_saved_only_with_their_own(
     try:
         _post_form(webui, _dnsbl_payload(rowid, "smokedup", **rows))
         # the pair as an earlier version saved it
-        path = helpers._php_str(f"{base}/row/1/header")
-        result = helpers.php_eval(vm, f"config_set_path({path}, 'SmokeDup');\nwrite_config('smoke');\necho 'OK';")
-        assert result.returncode == 0 and "OK" in result.stdout, result.stderr
+        helpers.config_set(vm, f"{base}/row/1/header", "SmokeDup")
 
         form = scrape_form_fields(webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)}).text)
         assert [form.get(f"url-{i}") for i in range(2)] == urls, "a stored feed is not shown"
