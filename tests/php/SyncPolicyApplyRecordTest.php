@@ -414,6 +414,7 @@ final class SyncPolicyApplyRecordTest extends TestCase
 			}
 		}
 		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
+		$GLOBALS['pfb']['unbound_py_top1m'] = "{$this->dir}/pfb_py_top1m.txt";
 		PfbConfig::write('dnsbl/pfb_dnsbl', 'on');
 		PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
 		foreach (['whitelist' => '', 'tld_wildcard' => 'on', 'tld_wildcard_blacklist' => '', 'tld_wildcard_exclusion' => ''] as $key => $value) {
@@ -509,6 +510,281 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		}
 
 		$this->assertSame(array_map(static fn (string $name): string => "DNSBL_{$name}/1", $names), self::manifestRows($this->updateWith($groups)));
+	}
+
+	/** @return list<string> the messages of the sync-status ledger's open DNSBL publish entries */
+	private function refusals(): array
+	{
+		return array_column(array_filter(pfb_sync_status_list_open($this->dir, 'dnsbl'), static fn (array $e): bool => $e['stage'] === 'publish'), 'message');
+	}
+
+	/** Two groups are published; then an Update adds a third while RAM is too small for any list. @return list<array<string,mixed>> the three groups */
+	private function refuseAThirdGroup(): array
+	{
+		$this->seedDnsblEnvironment();
+		$groups = [self::customGroup('A'), self::customGroup('B')];
+		$this->updateWith($groups);
+		$this->assertSame([], $this->refusals(), 'before-state: no open entry');
+		$groups[] = self::customGroup('C');
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		$this->assertSame(['DNSBL_A/1', 'DNSBL_B/1'], self::manifestRows($this->updateWith($groups)), 'before-state: the new lists are refused');
+		return $groups;
+	}
+
+	/**
+	 * Given a publication refused because the lists do not fit in RAM
+	 * When the lists in use are found converged, as the tick does
+	 * Then the ledger still says that an update waits and why, until an Update publishes it.
+	 */
+	public function testARefusedPublicationStaysInTheLedgerUntilItGoesOut(): void
+	{
+		try {
+			$groups = $this->refuseAThirdGroup();
+			$refused = $this->refusals();
+			$this->assertCount(1, $refused);
+			$this->assertStringContainsString('the new lists do not fit in RAM even on their own', $refused[0]);
+
+			file_put_contents("{$this->dir}/unbound.conf", "python-script: pfb_unbound.py\n");
+			$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;
+			$this->assertTrue(pfb_dnsbl_apply_ledger_update(), 'given: the lists in use are converged');
+			$this->assertSame($refused, $this->refusals(), 'converged lists say nothing about the ones that wait');
+			$this->updateWith($groups);
+			$this->assertSame($refused, $this->refusals(), 'refused again: one entry');
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem'], $GLOBALS['pfb_test_process_running']);
+		}
+
+		$this->assertCount(3, self::manifestRows($this->updateWith($groups)), 'given: it fits now');
+		$this->assertSame([], $this->refusals());
+	}
+
+	/** @return iterable<string,array{0:string,1:string}> a published file, and a path it cannot be written to */
+	public static function unwritableFiles(): iterable
+	{
+		yield 'the manifest'                      => ['unbound_py_sources', 'missing/file'];
+		yield 'the folder of the lists'           => ['unbound_py_rawdir', 'missing/file'];
+		yield 'the TOP1M list'                    => ['unbound_py_top1m', 'missing/file'];
+		yield 'a folder instead of the TOP1M list' => ['unbound_py_top1m', 'folder'];
+	}
+
+	/** The entry names the cause that holds the lists back now, not the one that did first. */
+	#[DataProvider('unwritableFiles')]
+	public function testTheEntryNamesTheCauseOfTheLastTry(string $file, string $unwritable): void
+	{
+		try {
+			$groups = $this->refuseAThirdGroup();
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		}
+		mkdir("{$this->dir}/folder");
+		file_put_contents("{$this->dir}/pfbalexawhitelist.txt", "example.com\n");
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/top1m_enable', $file === 'unbound_py_top1m' ? 'on' : '');
+		$path = $GLOBALS['pfb'][$file];
+		$GLOBALS['pfb'][$file] = "{$this->dir}/{$unwritable}";	// room now, but this file cannot be written
+		config_set_path('installedpackages/pfblockerngdnsbl/config', $groups);
+		sync_package_pfblockerng();
+		$GLOBALS['pfb'][$file] = $path;
+
+		$this->assertSame([PFB_DNSBL_UPDATE_FAILED_NOTICE], $this->refusals());
+
+		$this->updateWith($groups, ['top1m_enable' => '']);
+		$this->assertSame([], $this->refusals(), 'published: closed');
+	}
+
+	/** @return iterable<string,array{0:bool}> */
+	public static function refusedChanges(): iterable
+	{
+		yield 'a new list'        => [TRUE];
+		yield 'a new group order' => [FALSE];	// no list is built, so none is recorded as waiting
+	}
+
+	/** With every group removed an Update publishes the empty manifest. When that fails, the published lists are not what is configured. */
+	#[DataProvider('refusedChanges')]
+	public function testTheEntryStaysWhenTheEmptyPublicationFails(bool $new_list): void
+	{
+		try {
+			$new_list ? $this->refuseAThirdGroup() : $this->refuseTheReversedOrder();
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		}
+		config_set_path('installedpackages/pfblockerngdnsbl/config', []);
+		$raw = $GLOBALS['pfb']['unbound_py_rawdir'];
+		$GLOBALS['pfb']['unbound_py_rawdir'] = "{$this->dir}/missing/raw";
+		sync_package_pfblockerng();
+		$GLOBALS['pfb']['unbound_py_rawdir'] = $raw;
+		$this->assertSame($new_list, file_exists("{$this->dir}/pfb_dnsbl_unapplied"), 'given');
+		$this->assertCount(1, $this->refusals());
+
+		$this->assertSame([], $this->updateWith([])['feeds']);
+		$this->assertSame([], $this->refusals(), 'the empty manifest is published: closed');
+	}
+
+	/** Without a group an Update publishes the empty manifest again. While that fails, its notice comes once. */
+	public function testARepeatedFailureOfTheEmptyPublicationIsToldOnce(): void
+	{
+		$this->seedDnsblEnvironment();
+		$this->updateWith([self::customGroup('A')]);
+		$this->assertSame([], $this->updateWith([])['feeds'], 'given: the empty manifest is published');
+		$raw = $GLOBALS['pfb']['unbound_py_rawdir'];
+		$GLOBALS['pfb']['unbound_py_rawdir'] = "{$this->dir}/missing/raw";
+		$GLOBALS['pfb_test_file_notices'] = [];
+
+		sync_package_pfblockerng();
+		sync_package_pfblockerng();
+
+		$this->assertCount(1, $this->refusals());
+		$this->assertCount(1, array_filter($GLOBALS['pfb_test_file_notices'], static fn (array $n): bool => in_array(PFB_DNSBL_UPDATE_FAILED_NOTICE, $n, TRUE)));
+		$GLOBALS['pfb']['unbound_py_rawdir'] = $raw;
+		$this->updateWith([]);
+		$this->assertSame([], $this->refusals(), 'published: closed');
+	}
+
+	/** An older release wrote a feed without its provenance: such a manifest is not what is configured, and is written again. */
+	public function testAManifestWithoutAProvenanceIsPublishedAgain(): void
+	{
+		$this->seedDnsblEnvironment();
+		$manifest = $this->updateWith([self::customGroup('A')]);
+		unset($manifest['feeds'][0]['provenance']);
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], json_encode($manifest));
+
+		$this->assertSame('user', $this->updateWith([self::customGroup('A')])['feeds'][0]['provenance'] ?? NULL);
+	}
+
+	/** Two groups are published; then an Update with their order reversed is refused. @return list<array<string,mixed>> the published order */
+	private function refuseTheReversedOrder(): array
+	{
+		$this->seedDnsblEnvironment();
+		$groups = [self::customGroup('A'), self::customGroup('B')];
+		$this->updateWith($groups);
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		$this->updateWith(array_reverse($groups));
+		$this->assertCount(1, $this->refusals(), 'before-state: the new group order is refused');
+		return $groups;
+	}
+
+	/** @return iterable<string,array{0:bool}> */
+	public static function updateKinds(): iterable
+	{
+		yield 'full Update'      => [FALSE];
+		yield 'scheduled Update' => [TRUE];
+	}
+
+	/** Without its TOP1M list an Update publishes no group order or setting (issue #5497). The change still waits. */
+	#[DataProvider('updateKinds')]
+	public function testTheEntryStaysWhileTheTop1mListIsMissing(bool $scheduled): void
+	{
+		try {
+			$groups = $this->refuseTheReversedOrder();
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		}
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/top1m_enable', 'on');
+		if ($scheduled) {
+			$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
+		}
+
+		sync_package_pfblockerng();
+
+		$manifest = json_decode((string) file_get_contents($GLOBALS['pfb']['unbound_py_sources']), TRUE);
+		$this->assertSame(['DNSBL_A/1', 'DNSBL_B/1'], self::manifestRows($manifest), 'given: the reversed order is not published');
+		$this->assertCount(1, $this->refusals());
+
+		unset($GLOBALS['pfb']['scheduled_runtime_cron']);
+		$this->assertSame(['DNSBL_B/1', 'DNSBL_A/1'], self::manifestRows($this->updateWith(array_reverse($groups), ['top1m_enable' => ''])), 'TOP1M is off');
+		$this->assertSame([], $this->refusals());
+	}
+
+	/** @return iterable<string,array{0:string}> */
+	public static function withdrawals(): iterable
+	{
+		yield 'the change is taken back' => ['revert'];
+		yield 'DNSBL is turned off'      => ['off'];
+	}
+
+	/** A refused change that no longer waits leaves no entry behind. */
+	#[DataProvider('withdrawals')]
+	public function testARefusedChangeThatIsWithdrawnLeavesTheLedger(string $how): void
+	{
+		$this->seedDnsblEnvironment();
+		$groups = [self::customGroup('A'), self::customGroup('B')];
+		$this->updateWith($groups);
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		try {
+			$this->updateWith(array_reverse($groups));
+			$this->assertCount(1, $this->refusals(), 'before-state: the new group order is refused');
+			if ($how === 'off') {
+				PfbConfig::write('dnsbl/pfb_dnsbl', '');
+				$GLOBALS['pfb']['save'] = TRUE;	// the DNSBL page saves
+			} else {
+				config_set_path('installedpackages/pfblockerngdnsbl/config', $groups);
+			}
+
+			pfb_mark_pending_changes();
+			sync_package_pfblockerng();
+
+			$this->assertSame([], $this->refusals());
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		}
+	}
+
+	/** A scheduled pass tries no saved change, so a refused one still waits after it. */
+	public function testAScheduledPassKeepsTheEntryOfARefusedSavedChange(): void
+	{
+		$this->seedDnsblEnvironment();
+		$groups = [self::customGroup('A'), self::customGroup('B')];
+		$this->updateWith($groups);
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		try {
+			$this->updateWith(array_reverse($groups));
+			$this->assertCount(1, $this->refusals(), 'before-state: the new group order is refused');
+			$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
+
+			sync_package_pfblockerng();
+
+			$this->assertCount(1, $this->refusals());
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		}
+	}
+
+	/** @return iterable<string,array{0:callable(list<array<string,mixed>>): list<array<string,mixed>>,1:int}> what the configuration becomes, the entries left */
+	public static function reverts(): iterable
+	{
+		yield 'to what is published' => [static fn (array $groups): array => $groups, 0];
+		yield 'to a third state, neither refused nor published' => [static fn (array $groups): array => [$groups[0], self::customGroup('B', 'nxdomain_log')], 1];
+		// C has no list yet and its download is refused, so the pass has the published rows and no row for C.
+		yield 'to what is published plus a feed the pass has no list of' => [static fn (array $groups): array => [...$groups, ['custom' => '',
+			'row' => [['url' => 'http://127.0.0.1:9/list.txt', 'state' => 'Enabled', 'header' => 'C_feed', 'format' => 'auto']]] + self::customGroup('C')], 1];
+	}
+
+	/**
+	 * Given a refused group order, and a configuration history revert, which marks nothing pending, so no full Update comes for it
+	 * When a scheduled Update runs
+	 * Then it closes the entry only when the whole configuration is what is published.
+	 */
+	#[DataProvider('reverts')]
+	public function testAScheduledPassClosesTheEntryOnlyWhenTheConfigurationIsWhatIsPublished(callable $revert, int $left): void
+	{
+		$this->seedDnsblEnvironment();
+		$groups = [self::customGroup('A'), self::customGroup('B')];
+		$this->updateWith($groups);
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		try {
+			$this->updateWith(array_reverse($groups));
+			$this->assertCount(1, $this->refusals(), 'before-state: the new group order is refused');
+			config_set_path('installedpackages/pfblockerngdnsbl/config', $revert($groups));
+			$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
+
+			sync_package_pfblockerng();
+
+			$this->assertCount($left, $this->refusals());
+			$this->assertSame($left === 1, file_exists("{$this->dir}/pfb_dnsbl_told"), 'closed with its record, so the same change is told again');
+			$rows = self::manifestRows(json_decode((string) file_get_contents($GLOBALS['pfb']['unbound_py_sources']), TRUE));
+			$this->assertSame(['DNSBL_A/1', 'DNSBL_B/1'], $rows, 'given: the pass published nothing');
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		}
 	}
 
 	/** issue #5497: a publication that fails for another reason, here no room for the new lists, holds no other change either. */
