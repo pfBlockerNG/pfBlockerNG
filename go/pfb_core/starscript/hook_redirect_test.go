@@ -151,3 +151,31 @@ func TestAHooksRequestFollowsRedirectsWhenAsked(t *testing.T) {
 		t.Errorf("a redirect loop: %d requests, error %v, want it stopped after 10", asked.Load(), err)
 	}
 }
+
+// Issue #5836: a Host header the hook gives, in any case, is the request's host, so that a web service behind a reverse proxy can be
+// asked by the proxy's address. Without one the host is the address's, also at another address that a redirect leads to.
+func TestAHooksHostHeaderIsTheRequestsHost(t *testing.T) {
+	host := func(w http.ResponseWriter, r *http.Request) {
+		if to := r.URL.Query().Get("to"); to != "" {
+			w.Header().Set("Location", to)
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		fmt.Fprint(w, r.Host)
+	}
+	first, second := httptest.NewServer(http.HandlerFunc(host)), httptest.NewServer(http.HandlerFunc(host))
+	t.Cleanup(func() { first.Close(); second.Close() })
+	address := func(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
+	for call, want := range map[string]string{
+		fmt.Sprintf(`http.get(%q, {"Host": "hooks.lan"})`, first.URL):                                                   "hooks.lan",
+		fmt.Sprintf(`http.post(%q, "", {"host": "hooks.lan"})`, first.URL):                                              "hooks.lan",
+		fmt.Sprintf(`http.get(%q, {"X-Token": "t1"})`, first.URL):                                                       address(first),
+		fmt.Sprintf(`http.get("%s/?to=/end", {"Host": "hooks.lan"}, follow_redirects = True)`, first.URL):               "hooks.lan",
+		fmt.Sprintf(`http.get("%s/?to=%s/end", {"Host": "hooks.lan"}, follow_redirects = True)`, first.URL, second.URL): address(second),
+	} {
+		v, err := starlark.Eval(new(starlark.Thread), "hook.star", call+`["body"]`, hookBuiltins())
+		if got, _ := starlark.AsString(v); err != nil || got != want {
+			t.Errorf("%s: host %q, error %v, want %q", call, got, err, want)
+		}
+	}
+}

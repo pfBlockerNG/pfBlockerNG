@@ -133,6 +133,7 @@ func httpCall(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 			}
 			req.Header.Set(k, v)
 		}
+		req.Host = req.Header.Get("Host") // Go sends this one and leaves the header out; "" is the address's host
 	}
 	resp, err := (&http.Client{CheckRedirect: redirects(follow)}).Do(req)
 	if err != nil {
