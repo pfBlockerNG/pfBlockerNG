@@ -23,7 +23,7 @@ final class DnsblFeedExceptionHelpTest extends TestCase
 	{
 		$source = self::page('pfblockerng_dnsbl.php');
 		$this->assertStringContainsString(
-			'Requires <strong>Wildcard Blocking</strong>. Only the <strong>DNSBL Whitelist</strong> or your own <code>@@</code> line opens such a name, not an exception of a feed.',
+			'Requires <strong>Wildcard Blocking</strong>. Only the <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab or your own <code>@@</code> line opens such a name, not an exception of a feed.',
 			$source
 		);
 	}
@@ -49,7 +49,7 @@ final class DnsblFeedExceptionHelpTest extends TestCase
 	public function testPermitNeverOpensWhatYouBlockYourself(): void
 	{
 		$source = self::page('pfblockerng_category_edit.php');
-		$sentence = 'It never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> set to <strong>Always</strong>. Rules marked <code>$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.';
+		$sentence = '<strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> set to <strong>Always</strong>. Rules marked <code>$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.';
 		$this->assertStringContainsString($sentence, $source);
 		$this->assertStringContainsString(str_replace('$important', '\\$important', $sentence), $source);
 	}

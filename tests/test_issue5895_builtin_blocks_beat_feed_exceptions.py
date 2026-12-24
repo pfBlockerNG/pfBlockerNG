@@ -6,7 +6,7 @@ IDN Confusable stays a check a feed can correct.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
@@ -37,19 +37,20 @@ class _Case:
     idn_mode: P.IdnMode | None = None
     python_idn_block_malicious: bool = True
     expects_regex: bool = False
-    reported: tuple[str, str] | None = None
+    regex_list: str | None = None
+    reported: tuple[str, ...] | None = None
 
 
 def _rows(
     title: str,
     name: str,
     regex_line: str,
-    reported: tuple[str, str],
+    reported: tuple[str, ...],
     *,
     tld_allow: tuple[str, ...] = (),
     idn_mode: P.IdnMode | None = None,
 ) -> tuple[_Case, ...]:
-    """The shared rows for one built-in block. ``reported`` is that block's group and flag."""
+    """The shared rows for one built-in block. ``reported`` is what the log says for it, as in ``_report``."""
     block = f"||{name}^"
     allow = f"@@||{name}^"
 
@@ -62,7 +63,7 @@ def _rows(
         whitelist: tuple[str, ...] = (),
         unlock: tuple[str, ...] = (),
         expects_regex: bool = False,
-        reported_rule: tuple[str, str] | None = None,
+        reported_rule: tuple[str, ...] | None = None,
     ) -> _Case:
         return _Case(
             f"{title}: {label}",
@@ -108,7 +109,7 @@ def _rows(
             f"{name} listed only by feed A stays blocked and is named after feed A",
             "blocked",
             {"A": [block]},
-            reported_rule=("A", "1"),
+            reported_rule=("A", "A", "1", "TLD", name, "A", "custom"),
         ),
         row(
             f"the user's own exception opens {name} when a feed also exempts it",
@@ -128,12 +129,42 @@ def _rows(
             {"F": [allow]},
             unlock=(name,),
         ),
+        row(
+            f"the user's own exception opens {name} when a feed lists it and a feed exempts it",
+            "opened",
+            {"A": [block], "custom": [allow], "F": [allow]},
+            user_feeds=("custom",),
+        ),
+        row(
+            f"the whitelist opens {name} when a feed lists it and a feed exempts it",
+            "opened",
+            {"A": [block], "F": [allow]},
+            whitelist=(name,),
+        ),
+        row(
+            f"an alerts unlock opens {name} when a feed lists it and a feed exempts it",
+            "opened",
+            {"A": [block], "F": [allow]},
+            unlock=(name,),
+        ),
     )
 
 
 _CASES = (
-    *_rows("TLD Allow", _RU, r"@@/^sh[o]p\.ru$/", ("DNSBL_TLD_Allow", "0"), tld_allow=_COM),
-    *_rows("IDN Always", _IDN, r"@@/^xn--m[n]chen-3ya\.de$/", ("DNSBL_IDN", "0"), idn_mode=P.IdnMode.All),
+    *_rows(
+        "TLD Allow",
+        _RU,
+        r"@@/^sh[o]p\.ru$/",
+        ("TLD_Allow", "DNSBL_TLD_Allow", "0", "Python", _RU, "DNSBL_TLD_Allow", "builtin"),
+        tld_allow=_COM,
+    ),
+    *_rows(
+        "IDN Always",
+        _IDN,
+        r"@@/^xn--m[n]chen-3ya\.de$/",
+        ("IDN", "DNSBL_IDN", "0", "Python", _IDN, "DNSBL_IDN", "builtin"),
+        idn_mode=P.IdnMode.All,
+    ),
     _Case(
         "TLD Allow: a feed exception for the alias leaves its target shop.ru blocked",
         _RU,
@@ -220,6 +251,22 @@ _CASES = (
         tld_allow=_COM,
     ),
     _Case(
+        "a Permit source leaves an xn-- name blocked with IDN Always",
+        _IDN,
+        "blocked",
+        {"permit": [_IDN]},
+        permit_feeds=("permit",),
+        idn_mode=P.IdnMode.All,
+    ),
+    _Case(
+        "a Permit source leaves shop.com blocked by the Regex List",
+        _ORDINARY,
+        "blocked",
+        {"permit": ["shop.com"]},
+        permit_feeds=("permit",),
+        regex_list=r"^shop\.com$",
+    ),
+    _Case(
         "a Permit source opens shop.com over a feed block",
         _ORDINARY,
         "opened",
@@ -242,8 +289,7 @@ def _cfg(result: P.BuildResult, case: _Case) -> dict[str, Any]:
     if case.tld_allow:
         cfg["tld_allow"] = True
         cfg["tld_allow_list"] = list(case.tld_allow)
-    if case.idn_mode is not None:
-        cfg["idn_mode"] = case.idn_mode
+    cfg["idn_mode"] = case.idn_mode or P.IdnMode.Off
     cfg["python_idn_block_malicious"] = case.python_idn_block_malicious
     return cfg
 
@@ -261,6 +307,12 @@ def _decision(result: P.BuildResult, case: _Case) -> P.DnsblDecision:
     )
 
 
+def _report(decision: P.DnsblDecision) -> tuple[str, ...]:
+    """Feed, group, log flag, block type, evaluated name, group owner and its origin."""
+    d = decision
+    return (d.feed, d.group, d.log_type, d.b_type, d.b_eval, d.group_owner, d.group_origin)
+
+
 def _answer(decision: P.DnsblDecision) -> str:
     # "opened" is a block an allow lifted. A name no rule names is "not listed".
     if not decision.is_found:
@@ -271,7 +323,7 @@ def _answer(decision: P.DnsblDecision) -> str:
 
 
 def _build_case(case: _Case) -> P.BuildResult:
-    return _build(
+    result = _build(
         case.feeds,
         user_feeds=case.user_feeds,
         user_whitelist=case.whitelist,
@@ -279,6 +331,9 @@ def _build_case(case: _Case) -> P.BuildResult:
         permit_feeds=case.permit_feeds,
         tld_blacklist=case.tld_blacklist,
     )
+    if case.regex_list is None:
+        return result
+    return replace(result, user_regex_db=P._dnsbl_compile_user_regex([("Mine", case.regex_list)], False))
 
 
 @pytest.mark.parametrize("case", _CASES, ids=[case.name for case in _CASES])
@@ -300,11 +355,8 @@ def test_the_user_gets_this_answer(case: _Case) -> None:
     got = _answer(decision)
     assert got == case.answer, f"{case.query}: expected {case.answer}, got {got}"
     if case.reported is not None:
-        got_rule = (decision.group, decision.log_type)
-        assert got_rule == case.reported, (
-            f"{case.query}: expected group {case.reported[0]} flag {case.reported[1]}, "
-            f"got group {got_rule[0]!r} flag {got_rule[1]!r}"
-        )
+        got_report = _report(decision)
+        assert got_report == case.reported, f"{case.query}: expected {case.reported}, got {got_report}"
 
 
 @pytest.mark.parametrize(

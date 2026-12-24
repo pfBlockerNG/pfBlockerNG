@@ -122,7 +122,7 @@ final class DnsblEvalOrderHelpTest extends TestCase
 		$this->assertSame(2, preg_match_all('/<ol>(.*?)<\/ol>/s', $block, $lists), 'the block keeps the discovery list and adds which rule wins');
 		$this->assertStringContainsString('Feed lists, exact name', $lists[1][0]);
 		$levels = [
-			'Your <strong>DNSBL Whitelist</strong> always opens a site. So does your own <code>@@</code> line in a <strong>Custom List</strong>.',
+			'Your <strong>DNSBL Whitelist</strong> always opens a site. So do a temporary unlock on the <strong>Alerts</strong> tab and your own <code>@@</code> line in a <strong>Custom List</strong>.',
 			'Your own blocks: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong>, and <strong>IDN Blocking</strong> set to <strong>Always</strong>.',
 			'Exceptions of a feed (<code>@@</code>), and the domains of a source set to <strong>Permit</strong>.',
 			'Blocks of a feed.',
@@ -151,6 +151,6 @@ final class DnsblEvalOrderHelpTest extends TestCase
 			$block
 		);
 		$this->assertStringContainsString('Between feeds, a rule marked <code>$important</code> counts more than one without.', $block);
-		$this->assertStringContainsString('When several rules match, the strongest one is reported and decides the reply.', $block);
+		$this->assertStringContainsString('When several rules match, the strongest one decides whether the site opens.', $block);
 	}
 }
