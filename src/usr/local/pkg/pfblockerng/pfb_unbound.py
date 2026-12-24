@@ -6868,7 +6868,7 @@ def build(
                     permit_allow_inserted = True
                 elif not _white_entry_wildcard(existing):
                     # issue #5920: the exact entry stays; this row still covers names below it.
-                    # The kept cover must engage the numeric path, or the fast path lifts a user block.
+                    # The kept cover has a level; only the band check reads it, so turn it on.
                     _white_note_cover(existing, PRIO_FEED_ALLOW)
                     permit_allow_inserted = True
                 # Same or higher wildcard: keep existing (monotonic widen — never downgrade).
@@ -7004,8 +7004,9 @@ def build(
                     _white_note_cover(allow_entry, _white_entry_cover_band(existing))
                 elif existing_band == a.band:
                     # Same key, SAME band: a key can carry both an exact (reduced @@/^d$/)
-                    # and a wildcard (@@||d^) allow. The suffix-walk only honours wildcard
-                    # entries, so first-writer-wins would silently drop subdomain coverage.
+                    # and a wildcard (@@||d^) allow. The suffix walks cover names below a key
+                    # through a wildcard entry (the band walk also through ``wildcard_band``), so
+                    # first-writer-wins would silently drop subdomain coverage.
                     # Merge monotonically (widen) -- keep the strongest of each field.
                     allow_entry = {
                         "wildcard": _white_entry_wildcard(existing) or a.wildcard,
