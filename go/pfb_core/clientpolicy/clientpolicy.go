@@ -60,9 +60,9 @@ type PlatformRange = platform.ScheduleRange
 // Client is what Resolve answers: the User's name ("" for none), the IDs of the groups in their configured order, and the IDs of
 // the policies that apply, in order, Baseline last.
 type Client struct {
-	User     string
-	Groups   []string
-	Policies []string
+	User     string   `json:"user,omitempty"`
+	Groups   []string `json:"groups,omitempty"`
+	Policies []string `json:"policies"`
 }
 
 // ProblemKind says what a policy refers to that is not there.
@@ -76,9 +76,35 @@ const (
 
 // Problem is why a policy does not apply at all, enabled or not. Group is the group that names the alias.
 type Problem struct {
-	Policy, Group string
-	Kind          ProblemKind
-	Name          string
+	Policy string      `json:"policy"`
+	Group  string      `json:"group,omitempty"`
+	Kind   ProblemKind `json:"kind"`
+	Name   string      `json:"name"`
+}
+
+// Why says why a policy does not apply to a client.
+type Why string
+
+const (
+	Disabled        Why = "disabled"
+	NotThere        Why = "missing" // what it refers to: its Problems
+	NotInGroup      Why = "not-in-group"
+	OutsideSchedule Why = "outside-schedule"
+)
+
+// Skipped is a policy that does not apply to a client.
+type Skipped struct {
+	Policy  string    `json:"policy"`
+	Why     Why       `json:"why"`
+	Missing []Problem `json:"missing,omitempty"`
+}
+
+// Explanation is what Explain answers: Resolve's Client, the policies that do not apply to it, in order, and whether a User has a MAC
+// address and the client's is not known, so that it may be another User.
+type Explanation struct {
+	Client
+	Skipped    []Skipped `json:"skipped,omitempty"`
+	MACUnknown bool      `json:"macUnknown,omitempty"`
 }
 
 // FieldError is one refused field of a Config, named as the settings projection policy/clients names it, and why.

@@ -145,6 +145,7 @@ type Frontend struct {
 	replyLogFailed sync.Once // ReplyLog._failed: a row that cannot be written is reported once
 	closeOnce      sync.Once
 	monotonic      func() time.Duration
+	silent         bool // a trace's: it logs no line about a reply
 
 	mu sync.Mutex
 	// when "no reply from Unbound", an oversized SafeSearch chase and a reply of Unbound's that does not parse were last logged
@@ -159,6 +160,9 @@ type logLatch struct {
 
 // due is whether the line that l guards may be logged now; it is then taken.
 func (f *Frontend) due(l *logLatch) bool {
+	if f.silent {
+		return false
+	}
 	now := f.monotonic()
 	f.mu.Lock()
 	defer f.mu.Unlock()

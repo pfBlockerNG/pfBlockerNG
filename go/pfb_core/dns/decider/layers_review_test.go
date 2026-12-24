@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
@@ -90,27 +89,6 @@ func TestTheNoAAAARowNamesTheEntry(t *testing.T) {
 	f := b.open(t)
 	if rows := rowsOf(t, b, f, kid, "sub.v4all.example", RR_TYPE_AAAA); len(rows) != 1 || !strings.HasSuffix(rows[0], ",p.kid,noaaaa,.v4all.example") {
 		t.Errorf("reply rows %q, want one that ends in p.kid,noaaaa,.v4all.example", rows)
-	}
-}
-
-// Scenario (#4299): the steps of a client that a Bypass all policy bypasses end with that policy, after the ones before it.
-func TestTheStepsEndWithTheBypassAll(t *testing.T) {
-	b := baseline("ads.example")
-	b.with(kid, layer("p.first", nil, nil)).with(kid, Layer{ID: "p.bypass", Bypass: true})
-	b.with(parent, Layer{ID: "p.lead", Bypass: true})
-	m := b.open(t).module
-	for client, want := range map[string][]string{kid: {"p.first:", "p.bypass:bypass"}, parent: {"p.lead:bypass"}} {
-		qstate := newModuleQstate(queryInfo{"ads.example.", RR_TYPE_A, RR_CLASS_IN}, client, 0, dnswire.RD, "UDP", "192.0.2.1", "em0")
-		qstate.snap = m.snapshot.Load()
-		layers, _ := m.layersOf(qstate.snap, qstate)
-		q := &layerQuery{qstate: qstate, event: MODULE_EVENT_NEW, qType: RR_TYPE_A, name: "ads.example", client: client}
-		var said []string
-		for _, v := range m.steps(q, layers) {
-			said = append(said, v.policyID+":"+v.action)
-		}
-		if !slices.Equal(said, want) {
-			t.Errorf("%s: steps %q, want %q", client, said, want)
-		}
 	}
 }
 

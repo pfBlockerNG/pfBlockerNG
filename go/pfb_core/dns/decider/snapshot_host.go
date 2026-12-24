@@ -76,7 +76,7 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 		}
 		return white
 	}
-	next.whiteDB = unlocked(o.base.whiteDB)
+	next.whiteDB, next.ownWhiteDB = unlocked(o.base.whiteDB), o.base.whiteDB
 	set := *o.set
 	if live := m.snapshot.Load(); carry && live != nil {
 		set = *live.settings

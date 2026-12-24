@@ -339,8 +339,8 @@ with the upstream's answer: no block, SafeSearch or No AAAA, and so does a tempo
 layer after it, except Wildcard Blocking, whose Off is for that layer's groups alone. A name that no policy decides gets Baseline's answer; a client without policies asks Baseline alone. A layer's answer is
 remembered per name and policies asked so far. A name of a CNAME chain is asked the same way. Temporary unlocks and locks count in every
 layer. `dnsbl.log` and `dns_reply.log` name the policy that decided ([alerts-reports-pipeline.md](alerts-reports-pipeline.md)).
-`evaluateLayer` only says what a layer decides; `act` answers, logs and counts. A trace (issue #4299) asks the same evaluator through `steps`, which
-keeps the verdict of each layer and leaves nothing behind.
+`evaluateLayer` only says what a layer decides; `act` answers, logs and counts. A trace (issue #4299, [dns-trace.md](dns-trace.md)) resolves a
+query with the same code in a module of its own, which keeps the verdict of each layer and leaves nothing behind.
 
 The bypass list that versions before this had on the DNSBL page becomes a User Group and a first policy with `Bypass all`
 (`settings.MigrateBypass`): the Update builds the policy into its snapshot, and Core stores it and empties the list once it serves that

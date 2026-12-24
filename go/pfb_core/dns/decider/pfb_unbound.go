@@ -133,6 +133,7 @@ type pfbUnbound struct {
 	held *Held
 	// policiesOf is Options.PoliciesOf.
 	policiesOf func(clients []byte, client netip.Addr) []string
+	trace      *Trace // what a trace's module writes down (Frontend.Trace); nil in one that answers clients
 
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	statsDir, maxmindDB string
@@ -498,6 +499,9 @@ func (m *pfbUnbound) layersOf(snap *snapshot, qstate *moduleQstate) (layers []qu
 	return append(layers, queryLayer{snap, off, key}), ""
 }
 
+// listFeatures are the features that turn a list of the SafeSearch table off.
+var listFeatures = map[string]Features{"safesearch": FeatureSafeSearch, "youtube": FeatureYouTube, "doh": FeatureDoH}
+
 // safesearchEntry looks up, and memoizes on the Decision, the SafeSearch entry for a name in a layer: the matched entry, or
 // false for no match. The verdict lives on the name's Decision (safesearch axis): UNSET = not yet evaluated, an entry
 // = rewrite, nil = no match. The pre-resolution (NEW) and post-resolution (MODDONE) passes share it.
@@ -513,7 +517,7 @@ func safesearchEntry(memo *lruCache[*decision], l *queryLayer, qNameOriginal str
 		if !found && !strings.HasPrefix(qNameOriginal, "www.") {
 			entry, found = snap.safeSearchDB["www."+qNameOriginal]
 		}
-		if found && l.off&map[string]Features{"safesearch": FeatureSafeSearch, "youtube": FeatureYouTube, "doh": FeatureDoH}[entry.list] == 0 {
+		if found && l.off&listFeatures[entry.list] == 0 {
 			dec.setSafesearch(entry)
 		} else {
 			dec.setSafesearch(nil)
@@ -900,7 +904,7 @@ func safesearchCnameRedirect(id int, qstate *moduleQstate, qType uint16, isSafeS
 //
 // The layers are evaluated in order, Baseline last, and the first that decides ends it (issue #1617): evaluateLayer says what a layer decides, and act does it.
 func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any) bool {
-	q := &layerQuery{memo: m.decisionDB, regex: m.regexRuntime, qstate: qstate, id: id, event: event, qType: qstate.qinfo.qtype, name: pysem.Lower(getQNameQstate(qstate)), client: getQIp(qstate)}
+	q := &layerQuery{qstate: qstate, id: id, event: event, qType: qstate.qinfo.qtype, name: pysem.Lower(getQNameQstate(qstate)), client: getQIp(qstate)}
 	if qstate.snap == nil {
 		qstate.snap = m.snapshot.Load()
 		var bypassed string
@@ -909,14 +913,24 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		}
 	}
 	if q.unresolved() && m.legacyControl(q) {
+		if m.trace != nil {
+			m.trace.Control = true
+		}
 		return true
 	}
 	if len(qstate.layers) == 0 {
 		// A bypassed answer stays out of the shared cache, so it never reaches another client (issue #3508).
 		qstate.noCacheStore = 1
 	}
+	if m.trace != nil {
+		m.trace.begin(q)
+	}
 	for i := range qstate.layers {
-		answered, decided := m.act(q, &qstate.layers[i], m.evaluateLayer(q, &qstate.layers[i]))
+		v := m.evaluateLayer(q, &qstate.layers[i])
+		if m.trace != nil {
+			m.trace.layer(m, q, i, v)
+		}
+		answered, decided := m.act(q, &qstate.layers[i], v)
 		if answered {
 			return true
 		}
@@ -943,10 +957,8 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 	return true
 }
 
-// layerQuery is one event of a query on its way through the layers. The evaluation writes to memo and regex, and to settled, alone.
+// layerQuery is one event of a query on its way through the layers.
 type layerQuery struct {
-	memo         *lruCache[*decision]
-	regex        *regexRuntime
 	qstate       *moduleQstate
 	id, event    int
 	qType        uint16
@@ -992,8 +1004,6 @@ func (q *layerQuery) decided(l *queryLayer, action, rule string) {
 
 // layerVerdict is what one layer says of a query: evaluateLayer works it out and act does it.
 type layerVerdict struct {
-	policyID string   // "" for Baseline
-	off      Features // what the policies before it turned off in it
 	// action ends the evaluation: noaaaa, block, safesearch or permit. "" is a layer that falls through to the next one.
 	action string
 	rule   string          // what the action is by: the name asked, or the Permit that matched; a block's is in dnsbl
@@ -1002,6 +1012,14 @@ type layerVerdict struct {
 	safe   safeSearchEntry // of safesearch
 	alias  string          // the Permit of an alias, which no later layer judges
 	alerts []nameAlert     // those of verdicts that were not memoized yet
+	names  []judgedName    // for a trace alone: every name judged, the one asked first
+}
+
+// judgedName is one name with what a layer says of it.
+type judgedName struct {
+	name       string
+	dnsbl      *dnsblDecision
+	remembered bool
 }
 
 // nameAlert is an IDN alert for a name that is not blocked.
@@ -1010,15 +1028,14 @@ type nameAlert struct {
 	idnAlert
 }
 
-// evaluateLayer evaluates one layer: noAAAA, then a block that stands, then SafeSearch, then, in a policy, a Permit. It changes nothing
-// but q, so that a trace can ask it too (issue #4299).
+// evaluateLayer evaluates one layer: noAAAA, then a block that stands, then SafeSearch, then, in a policy, a Permit. act does what it says.
 // The names asked while Unbound resolves are judged again with its answer, so a decision must come out the same both times.
 func (m *pfbUnbound) evaluateLayer(q *layerQuery, l *queryLayer) layerVerdict {
 	snap := l.snap
-	v := layerVerdict{policyID: snap.policyID, off: l.off}
+	v := layerVerdict{}
 	// The verdict is memoized on the name's Decision (noaaaa axis): UNSET = not yet evaluated, true = block, false = allow.
 	if q.unresolved() && q.qType == RR_TYPE_AAAA && snap.settings.noAAAADB && l.off&FeatureNoAAAA == 0 {
-		dec := decisionFor(q.memo, l.key+q.name, snap.gen)
+		dec := decisionFor(m.decisionDB, l.key+q.name, snap.gen)
 		if dec.getNoaaaa() == UNSET {
 			dec.setNoaaaa(evaluateNoaaaa(q.name, snap.noAAAADB))
 		}
@@ -1038,7 +1055,7 @@ func (m *pfbUnbound) evaluateLayer(q *layerQuery, l *queryLayer) layerVerdict {
 		return v
 	}
 
-	if entry, found := safesearchEntry(q.memo, l, q.name); found {
+	if entry, found := safesearchEntry(m.decisionDB, l, q.name); found {
 		address := q.qType == RR_TYPE_A || q.qType == RR_TYPE_AAAA
 		applies := address && q.unresolved() && (q.qType == RR_TYPE_AAAA || entry.a != "")
 		switch entry.a {
@@ -1111,35 +1128,9 @@ func (m *pfbUnbound) act(q *layerQuery, l *queryLayer, v layerVerdict) (answered
 	return true, true
 }
 
-// steps is what each layer that q reaches says of it, for a trace: the last one decides, or all fall through. It writes no log row, counter
-// or warning, and leaves the decision cache alone. A layer's verdict says by which rule a listed name is allowed, in Baseline too.
-func (m *pfbUnbound) steps(q *layerQuery, layers []queryLayer) (steps []layerVerdict) {
-	q.memo, q.regex = newLruCache[*decision](0), &regexRuntime{timedSearch: regexTimedSearch}
-	for i := range layers {
-		v := m.evaluateLayer(q, &layers[i])
-		if d := v.dnsbl; d != nil && d.inWhitelist && d.permit == "" {
-			snap, allowed := layers[i].snap, *d
-			cfg, tables := q.config(m, &layers[i]), snap.containers()
-			tables.ownWhiteDB = snap.whiteDB
-			_, allowed.permit = layerPermit(q.name, cfg, tables)
-			v.dnsbl = &allowed
-		}
-		if steps = append(steps, v); v.action != "" {
-			return steps
-		}
-	}
-	// A bypass list's policy ends the layers it is in front of: its clients skip every later one, Baseline too.
-	if _, bypassed := m.layersOf(q.qstate.snap, q.qstate); bypassed != "" {
-		steps = append(steps, layerVerdict{policyID: bypassed, action: "bypass"})
-	}
-	return steps
-}
-
-// config is what the layer l evaluates q's names by.
-func (q *layerQuery) config(m *pfbUnbound, l *queryLayer) evaluateConfig {
-	cfg := m.evaluateCfg(l.snap).turnOff(l.off)
-	cfg.regex = q.regex
-	return cfg
+// config is what the layer l evaluates names by.
+func (m *pfbUnbound) config(l *queryLayer) evaluateConfig {
+	return m.evaluateCfg(l.snap).turnOff(l.off)
 }
 
 // legacyControl is Python_control: TXT commands from pfSense's local IP; whether it answered the query.
@@ -1180,7 +1171,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 	} else if !blocks {
 		return ""
 	}
-	cfg := q.config(m, l)
+	cfg := m.config(l)
 	// Not evaluated, nor the CNAMES of its answer: an 'in-addr.arpa' name, and DS or DNSKEY of a name only an exact-match entry
 	// lists: those go to Unbound (issue #4606).
 	if strings.HasSuffix(qNameOriginal, ".in-addr.arpa") {
@@ -1216,10 +1207,10 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 		// both memoized. issue #1074: a foreign-generation memo is stale, so the stamp, not mere presence, decides
 		// validity.
 		var memo any = UNSET
-		if dec, ok := q.memo.get(l.key + qName); ok && dec.snapGen == snap.gen {
+		if dec, ok := m.decisionDB.get(l.key + qName); ok && dec.snapGen == snap.gen {
 			memo = dec.getDnsbl()
 		}
-		target := qName
+		target, remembered := qName, false
 		var dnsbl *dnsblDecision
 		if memo == UNSET {
 			// The original query's TLD comes from qstate; a CNAME target has its own TLD, so derive it from the target
@@ -1231,6 +1222,11 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 				tld = getTld(qstate)
 			}
 			dnsbl = evaluateDomain(qName, qNameOriginal, tld, isCNAME, cfg, snap.containers())
+			if m.trace != nil && blocks && !isCNAME {
+				if block := m.trace.remembered(l.key+qName, snap.gen); block != nil && (!dnsbl.isFound || dnsbl.inWhitelist || block.bEval != dnsbl.bEval) {
+					dnsbl, remembered = block, true
+				}
+			}
 
 			// A block found via a CNAME chain is recorded against the ORIGINAL queried name, so a later query for it
 			// short-circuits on this entry.
@@ -1244,7 +1240,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 			// the target would resolve for every client); the cost is evaluating that target again.
 			// Nor is one with an alert that is not raised now, as DNSBL Control has DNSBL off.
 			if !(isCNAME && dnsbl.inWhitelist) && (blocks || dnsbl.idnAlert == nil) {
-				decisionFor(q.memo, l.key+qName, snap.gen).setDnsbl(dnsbl)
+				decisionFor(m.decisionDB, l.key+qName, snap.gen).setDnsbl(dnsbl)
 			}
 
 			// ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with block disabled) does NOT block but is
@@ -1262,11 +1258,14 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 				dnsbl = evaluateDomain(qName, qNameOriginal, getTldFromName(qName), true, cfg, snap.containers())
 				if dnsbl.isFound && !dnsbl.inWhitelist {
 					qName = qNameOriginal
-					decisionFor(q.memo, l.key+qNameOriginal, snap.gen).setDnsbl(dnsbl)
+					decisionFor(m.decisionDB, l.key+qNameOriginal, snap.gen).setDnsbl(dnsbl)
 				}
 			}
 		}
 
+		if m.trace != nil {
+			v.names = append(v.names, judgedName{target, dnsbl, remembered})
+		}
 		// Block iff found and not whitelisted; an allow decision falls through to the resolver.
 		if blocks && dnsbl.isFound && !dnsbl.inWhitelist {
 			v.action, v.name, v.dnsbl = "block", qName, dnsbl

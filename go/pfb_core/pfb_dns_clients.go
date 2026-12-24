@@ -207,18 +207,19 @@ func (h *pfbDNS) refuseClients(projection string, before, values map[string]any)
 // policiesOf is decider.Options.PoliciesOf: text is of the snapshot the query is decided by, which a reload may not have told Core of yet, or
 // have replaced since.
 func (h *pfbDNS) policiesOf(text []byte, addr netip.Addr) []string {
+	return h.client(h.ctx, h.compiled(text), addr, time.Now()).Policies
+}
+
+// compiled is text's policies, as compiled last when it was the same text.
+func (h *pfbDNS) compiled(text []byte) *clientpolicy.Generation {
 	c := h.clients.Load()
 	if c == nil || !bytes.Equal(c.text, text) {
 		c = h.compile(text, false)
 	}
-	return h.client(h.ctx, c.policies, addr, time.Now()).Policies
+	return c.policies
 }
 
 // client is who the client at addr is at now, and the policies of g that apply to it.
 func (h *pfbDNS) client(ctx context.Context, g *clientpolicy.Generation, addr netip.Addr, now time.Time) clientpolicy.Client {
-	mac := ""
-	if g.NeedsMAC() {
-		mac = h.neighbours.mac(ctx, addr)
-	}
-	return g.Resolve(addr, mac, now)
+	return g.Resolve(addr, h.neighbours.macFor(ctx, g, addr), now)
 }

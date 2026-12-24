@@ -74,6 +74,8 @@ type Router struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	probing       sync.WaitGroup
+
+	hop *Hop // of a trace's router: where its exchange went; nil: nobody asks
 }
 
 // New is the Router of cfg; probe asks Unbound one query (nil reply: no answer), notify tells the user of a fallback and of the
@@ -134,12 +136,14 @@ func (r *Router) Close() {
 	if r.down.Load() && r.notify != nil {
 		r.notify("")
 	}
-	for _, rt := range append([]*route{r.def, r.fallback}, r.domains...) {
+	for _, rt := range r.routes() {
 		for _, u := range rt.upstreams {
 			u.close()
 		}
 	}
 }
+
+func (r *Router) routes() []*route { return append([]*route{r.def, r.fallback}, r.domains...) }
 
 // ClearCache empties the reply cache.
 func (r *Router) ClearCache() {
@@ -168,7 +172,9 @@ func (r *Router) Exchange(ctx context.Context, wire []byte, unbound func(context
 		return r.ask(ctx, r.def, wire)
 	}
 	if !r.down.Load() {
-		if reply := unbound(ctx, wire); reply != nil {
+		reply := unbound(ctx, wire)
+		r.saw("unbound", unboundAsked(reply))
+		if reply != nil {
 			r.unboundMisses.Store(0)
 			return reply
 		}
@@ -255,6 +261,9 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 	key, keyed := keyOf(wire, rt.id)
 	if keyed && r.cache != nil {
 		if hit := r.cache.get(key, wire); hit != nil {
+			if r.hop != nil {
+				r.hop.Route, r.hop.Cached = rt.id, true
+			}
 			return hit
 		}
 	}
@@ -329,6 +338,9 @@ func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 			break
 		}
 		reply := u.exchange(ctx, wire)
+		if u.r.hop != nil {
+			u.r.saw(rt.id, u.asked(reply))
+		}
 		if reply == nil {
 			continue
 		}

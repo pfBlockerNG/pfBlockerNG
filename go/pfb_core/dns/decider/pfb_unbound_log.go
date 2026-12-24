@@ -398,6 +398,9 @@ func withPolicy(row []string, policyID string, more ...string) []string {
 // MODDONE), or the callback that fired: reply-x (only python_control names, noAAAA AAAA queries and what a Group Policy
 // answered pass), cache, local, servfail.
 func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *moduleQstate, rep *replyInfo, kwargs *logKwargs) {
+	if m.trace != nil { // nothing to log or count, nor an error in what the row would say
+		return
+	}
 	var qName string
 	switch {
 	case qstate != nil:
