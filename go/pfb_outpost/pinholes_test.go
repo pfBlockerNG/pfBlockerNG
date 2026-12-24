@@ -262,7 +262,6 @@ func TestPinholesOpenAndCloseInPf(t *testing.T) {
 	}
 }
 
-// Whatever client addresses there are, no two share a table, and its name fits pf's 31 characters.
 // Monitor logs what stays tagged as denied, so its rule comes after every pinhole's; without it no rule logs.
 func TestMonitorLogsWhatStaysDenied(t *testing.T) {
 	p, f := newAnchorTables(t)
@@ -279,6 +278,7 @@ func TestMonitorLogsWhatStaysDenied(t *testing.T) {
 	}
 }
 
+// Whatever client addresses there are, no two share a table, and its name fits pf's 31 characters.
 func TestEachPinholeClientHasItsOwnTable(t *testing.T) {
 	names := map[string]netip.Addr{}
 	for _, c := range []string{"0.0.0.1", "10.0.0.1", "::a00:1", "255.255.255.255", "2001:db8::1", "2001:db8::1:0", "fbff:fbff:fbff:fbff:fbff:fbff:fbff:fbff", "ffff:ffff::ffff"} {

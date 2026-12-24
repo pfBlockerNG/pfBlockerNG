@@ -136,6 +136,14 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
             for value in ("monitor", "lan"):
                 assert re.search(rf'<option value="{value}" selected', section), f"{value} is not shown as selected"
             assert 'value="wan"' not in section.split("Advanced Settings", 1)[0], "the WAN is offered for protection"
+
+            # an interface that is disabled now is still offered, so that another save does not end its protection
+            _write_config_paths(vm, {interfaces: "lan,opt99"})
+            section = webui.get(DNS_GENERAL_PAGE).text.split("Zero Trust (pfB-ZTA)", 1)[1]
+            assert re.search(r'<option value="opt99" selected', section), "the disabled interface is not on offer"
+            kept = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "monitor"}, timeout=SAVE_TIMEOUT)
+            assert _errors_text(kept.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(kept.text)}"
+            assert _stored(vm, [interfaces]) == {interfaces: "lan,opt99"}
     finally:
         _write_config_paths(vm, priors)
 

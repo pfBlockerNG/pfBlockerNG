@@ -284,13 +284,16 @@ func TestTheEventsThatComeTogetherAfterOneOfCrowdSecHaveTheSameLists(t *testing.
 // Issue #5744: a connection that pfB-ZTA would deny is of its rule and of no feed: no list holds the address, whichever has it too.
 func TestAConnectionThatZTAWouldDenyIsOfItsRule(t *testing.T) {
 	r := start(t, func(r *rig, _ *Config) {
-		writeLists(t, r.dir, map[string][]string{"match/Watch_v4.txt": {"192.0.2.1"}})
+		writeLists(t, r.dir, map[string][]string{"match/Watch_v4.txt": {"192.168.89.2"}})
 	})
 	e := block("192.0.2.1", 1)
-	e.Action, e.Rule = firewall.Match, firewall.Rule{ID: "177400701", List: "pfb_zta", Side: firewall.Source}
+	e.Action, e.Rule = firewall.Match, firewall.Rule{ID: "177400701", List: "pfb_zta", Side: firewall.Destination}
 	r.Events([]firewall.Event{e})
 	rows := r.rows("ip_match.log", 1)
 	if list, entry, feed := column(rows, 14), column(rows, 15), column(rows, 16); list[0] != "pfb_zta" || entry[0] != unknown || feed[0] != "pfB-ZTA" {
 		t.Errorf("rule %q, entry %q, feed %q; want pfb_zta, Unknown, pfB-ZTA", list, entry, feed)
+	}
+	if dir := column(rows, 12); dir[0] != "out" {
+		t.Errorf("the direction is %q; want out: the address is the destination", dir[0])
 	}
 }

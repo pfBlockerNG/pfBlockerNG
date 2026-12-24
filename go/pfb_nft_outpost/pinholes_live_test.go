@@ -189,23 +189,27 @@ table inet admin {
 		t.Fatalf("%v: %s", err, out)
 	}
 	_, _ = lan("timeout", "1", "bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/9")
+	// a flow that nobody answers stays new to conntrack: when nothing drops it, as with Monitor alone, it is logged once, not for each packet
+	nftRun(t, nftPath, strings.Replace(platform, "denied drop", "denied accept", 1))
+	_, _ = lan("timeout", "2", "bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/10")
+	_, _ = lan("bash", "-c", "exec 3<>/dev/udp/198.18.0.8/514; for i in 1 2 3 4 5; do echo x >&3; done")
 	wants("with Monitor", map[[2]string]string{{"10.9.0.10", "198.18.0.7"}: "allowed", {"10.9.0.10", "198.18.0.8"}: "denied", {"2001:db8:9::11", "2001:db8:8::7"}: "denied"})
 	seen := map[string]int{}
-	for deadline := time.After(20 * time.Second); len(seen) < 2; {
+	for deadline := time.After(20 * time.Second); len(seen) < 4; {
 		select {
 		case c := <-calls:
 			for _, e := range c.Events {
-				if e.Rule != (firewall.Rule{ID: link.ZTAMonitorRule, List: link.ZTAList, Side: firewall.Destination}) || e.Action != firewall.Match || e.Interface != "lan0" || e.TCPFlags != "" {
+				if e.Rule != (firewall.Rule{ID: link.ZTAMonitorRule, List: link.ZTAList, Side: firewall.Destination}) || e.Action != firewall.Match || e.Interface != "lan0" || (e.TCPFlags == "S") != (e.Protocol.Name == "tcp") {
 					t.Errorf("Monitor logged %+v", e)
 				}
-				seen[e.Source.String()+" "+e.Destination.String()]++
+				seen[e.Protocol.Name+" "+e.Source.String()+" "+e.Destination.String()]++
 			}
 		case <-deadline:
-			t.Fatalf("Monitor logged %v; want both denied pings", seen)
+			t.Fatalf("Monitor logged %v; want both denied pings, the connection and the flow", seen)
 		}
 	}
 	stop()
-	if want := map[string]int{"10.9.0.10 198.18.0.8": 1, "2001:db8:9::11 2001:db8:8::7": 1}; !maps.Equal(seen, want) {
+	if want := map[string]int{"icmp 10.9.0.10 198.18.0.8": 1, "tcp 10.9.0.10 198.18.0.8": 1, "udp 10.9.0.10 198.18.0.8": 1, "icmpv6 2001:db8:9::11 2001:db8:8::7": 1}; !maps.Equal(seen, want) {
 		t.Errorf("Monitor logged %v; want %v", seen, want)
 	}
 	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Open: open})

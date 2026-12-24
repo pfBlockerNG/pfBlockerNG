@@ -169,18 +169,19 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 		return nil
 	}
 	// What goes to the firewall itself, and what no router forwards, is never denied.
-	on := "match in on { " + strings.Join(c.Interfaces, " ") + " }"
+	devices := "{ " + strings.Join(c.Interfaces, " ") + " }"
+	on := "match in on " + devices
 	broadcast := "(" + strings.Join(c.Interfaces, ":broadcast) (") + ":broadcast)"
 	monitor := ""
 	if c.Monitor { // only what opens a TCP connection: a late packet of one that is over is denied too
-		monitor = fmt.Sprintf("match in log on { %s } flags S/SA tagged \"%s\" ridentifier %s\n", strings.Join(c.Interfaces, " "), ztaDenied, link.ZTAMonitorRule)
+		monitor = fmt.Sprintf("match in log on %s flags S/SA tagged \"%s\" ridentifier %s\n", devices, ztaDenied, link.ZTAMonitorRule)
 	}
 	return p.withFile(ctx, fmt.Sprintf(`%[1]s tag "%[2]s"
 %[1]s to (self) tag "%[3]s"
 %[1]s inet to { 255.255.255.255 224.0.0.0/4 %[4]s } tag "%[3]s"
 %[1]s inet6 to { fe80::/10 ff00::/8 } tag "%[3]s"
-anchor "*" in on { %[5]s }
-%[6]s`, on, ztaDenied, ztaAllowed, broadcast, strings.Join(c.Interfaces, " "), monitor), "-q", "-a", ztaAnchor)
+anchor "*" in on %[5]s
+%[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor), "-q", "-a", ztaAnchor)
 }
 
 // patchPinholes closes c.Close, then opens c.Open.

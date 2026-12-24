@@ -117,7 +117,7 @@ if ($_POST && isset($_POST['save'])) {
 
 	// issue #4298: the forwarding settings (sanitized at ingestion, then validated); issue #4410: the custom servers are rows
 	$pfb_dns_rows = pfb_dns_custom_rows_post($_POST);
-	$pfb_dns_text_fields = ['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', ...array_keys(pfb_dns_limits())];
+	$pfb_dns_text_fields = ['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', 'pfb_zta_mode', ...array_keys(pfb_dns_limits())];
 	foreach ($pfb_dns_text_fields as $pfb_text_field) {
 		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? NULL) ? $_POST[$pfb_text_field] : ''));
 	}
@@ -225,7 +225,7 @@ if ($_POST && isset($_POST['save'])) {
 	foreach (array('pfb_dns_dot', 'pfb_dns_dot_port', 'pfb_dns_dot_port6', 'pfb_dns_doh', 'pfb_dns_doh_port', 'pfb_dns_doh_port6', 'pfb_dns_doh_trusted', 'pfb_dns_doq', 'pfb_dns_doq_port', 'pfb_dns_doq_port6', 'pfb_dns_ddr', 'pfb_dns_sslcertref', 'pfb_dns_name') as $pfb_dns_field) {
 		$pconfig[$pfb_dns_field] = $_POST[$pfb_dns_field] ?? '';
 	}
-	foreach (array('pfb_dns_interface', 'pfb_dns_dot_interface', 'pfb_dns_doh_interface', 'pfb_dns_doq_interface', 'pfb_dns_ddr_doh_443_interfaces') as $pfb_dns_field) {
+	foreach (array('pfb_dns_interface', 'pfb_dns_dot_interface', 'pfb_dns_doh_interface', 'pfb_dns_doq_interface', 'pfb_dns_ddr_doh_443_interfaces', 'pfb_zta_interfaces') as $pfb_dns_field) {
 		$pconfig[$pfb_dns_field] = array_filter((array) ($_POST[$pfb_dns_field] ?? array()), 'is_string');
 	}
 	if (!is_string($pconfig['pfb_dns_name'])) {
@@ -235,8 +235,6 @@ if ($_POST && isset($_POST['save'])) {
 		$pconfig[$pfb_dns_field] = $_POST[$pfb_dns_field];
 	}
 	$pconfig['pfb_dns_custom_rows'] = $pfb_dns_rows;
-	$pconfig['pfb_zta_mode'] = is_string($_POST['pfb_zta_mode'] ?? NULL) ? $_POST['pfb_zta_mode'] : 'off';
-	$pconfig['pfb_zta_interfaces'] = array_filter((array) ($_POST['pfb_zta_interfaces'] ?? []), 'is_string');
 }
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('General'));
@@ -751,10 +749,10 @@ $section->addInput(new Form_Select(
 ))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
   ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the client. It blocks nothing. Default: <strong>Disabled</strong>.')
 		. '<div class="infoblock"><ul>'
-		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection, for your own firewall rules.') . '</li>'
+		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
 		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>.') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('To use the tags, enter one of them in <strong>Tagged</strong>, under <strong>Advanced Options</strong> of a firewall rule:') . '</p>'
+		. '<p>' . gettext('Your own firewall rules can match the tags. Enter one in <strong>Tagged</strong>, under the rule\'s <strong>Advanced Options</strong>:') . '</p>'
 		. '<ul>'
 		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this client this address.') . '</li>'
 		. '<li>' . gettext('<code>pfb_zta_denied</code>: it did not.') . '</li>'
@@ -765,7 +763,7 @@ $section->addInput(new Form_Select(
 		. '<li>' . gettext('A port forward, 1:1 NAT or NAT reflection changes the destination.') . '</li>'
 		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on.') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('pfB-ZTA works only while <strong>pfB-DNS</strong> serves. Its settings are not synced.') . '</p></div>');
+		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled.') . '</p></div>');
 $section->addInput(new Form_Select(
 	'pfb_zta_interfaces',
 	gettext('Protected interfaces'),
@@ -775,7 +773,7 @@ $section->addInput(new Form_Select(
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_zta_interfaces) ?: '1')
   ->setAttribute('aria-label', gettext('Protected interfaces'))
-  ->setHelp(gettext('The interfaces your clients are on. Every Mode but <strong>Disabled</strong> needs at least one.'));
+  ->setHelp(gettext('The interfaces your clients are on. At least one is required unless <strong>Mode</strong> is <strong>Disabled</strong>.'));
 $form->add($section);
 
 // issue #5728

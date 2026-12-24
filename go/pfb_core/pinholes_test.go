@@ -83,42 +83,46 @@ func (p pinholePlatform) Pinholes(_ context.Context, op string, c link.PinholeCh
 // Scenario (#5744): pfB-DNS serving with a protected interface has Core take over what the firewall holds and then set it up for the
 // interface's device; pfB-DNS turned off protects nothing.
 func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
-	dir := scratchDir(t)
-	state := filepath.Join(dir, "state")
-	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
-	storeOwnSettings(t, state, 1, map[string]any{"ztaMode": "monitor", "ztaInterfaces": "lan"})
-	storeOwnPlatform(t, state, freeDNSPort(t), fakeResolver(t))
-	doc := filepath.Join(state, "dns_platform.json")
-	b, err := os.ReadFile(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replaceFile(t, doc, strings.Replace(string(b), `"lo0":{`, `"lan":{"state":"up","addresses":[],"device":"em1"},"lo0":{`, 1), 0o600)
-	store, err := settings.Open(state, settings.Production())
-	if err != nil {
-		t.Fatal(err)
-	}
-	logger := log.New(io.Discard, "", 0)
-	asked := make(chan string, 8)
-	h := newPfbDNS(t.Context(), dns.Paths{StatsDir: dir, LogDir: dir}, state, pinholePlatform{fileDNS{dir: state, logger: logger}, asked},
-		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, store, nil, nil, nil, nil, logger)
-	t.Cleanup(h.stop)
-	next := func(want string) {
-		t.Helper()
-		select {
-		case got := <-asked:
-			if got != want {
-				t.Fatalf("Core asked the firewall for %q; want %q", got, want)
+	for mode, replace := range map[string]string{"tag": "replace em1", "monitor": "replace monitor em1"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := scratchDir(t)
+			state := filepath.Join(dir, "state")
+			writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
+			storeOwnSettings(t, state, 1, map[string]any{"ztaMode": mode, "ztaInterfaces": "lan"})
+			storeOwnPlatform(t, state, freeDNSPort(t), fakeResolver(t))
+			doc := filepath.Join(state, "dns_platform.json")
+			b, err := os.ReadFile(doc)
+			if err != nil {
+				t.Fatal(err)
 			}
-		case <-time.After(20 * time.Second):
-			t.Fatalf("Core did not ask the firewall for %q", want)
-		}
+			replaceFile(t, doc, strings.Replace(string(b), `"lo0":{`, `"lan":{"state":"up","addresses":[],"device":"em1"},"lo0":{`, 1), 0o600)
+			store, err := settings.Open(state, settings.Production())
+			if err != nil {
+				t.Fatal(err)
+			}
+			logger := log.New(io.Discard, "", 0)
+			asked := make(chan string, 8)
+			h := newPfbDNS(t.Context(), dns.Paths{StatsDir: dir, LogDir: dir}, state, pinholePlatform{fileDNS{dir: state, logger: logger}, asked},
+				&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, store, nil, nil, nil, nil, logger)
+			t.Cleanup(h.stop)
+			next := func(want string) {
+				t.Helper()
+				select {
+				case got := <-asked:
+					if got != want {
+						t.Fatalf("Core asked the firewall for %q; want %q", got, want)
+					}
+				case <-time.After(20 * time.Second):
+					t.Fatalf("Core did not ask the firewall for %q", want)
+				}
+			}
+			next("list ")
+			next(replace)
+			replaceFile(t, doc, strings.Replace(string(b), `"enabled":true`, `"enabled":false`, 1), 0o600) // no Resolver: pfB-DNS serves nothing
+			h.platformChanged()
+			next("replace ")
+		})
 	}
-	next("list ")
-	next("replace monitor em1")
-	replaceFile(t, doc, strings.Replace(string(b), `"enabled":true`, `"enabled":false`, 1), 0o600) // no Resolver: pfB-DNS serves nothing
-	h.platformChanged()
-	next("replace ")
 }
 
 // Scenario (#5744): a Core that stops still opens the pinholes of the replies that its gateway sends until it stops too, and none after that.

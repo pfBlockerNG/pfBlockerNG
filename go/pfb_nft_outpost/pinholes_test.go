@@ -59,3 +59,17 @@ func TestAPinholesRequestHasAQueueOfItsOwn(t *testing.T) {
 		t.Errorf("the set folder after it = %v, %v; want no script left", left, err)
 	}
 }
+
+// Monitor logs to the group whose packets the Outpost reads. Without one there is nothing to log to, and the tagging stays.
+func TestMonitorLogsToTheGroupThatIsRead(t *testing.T) {
+	for _, c := range []struct {
+		monitor bool
+		group   string
+		logs    bool
+	}{{true, "7", true}, {true, "", false}, {false, "7", false}} {
+		script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: c.monitor}, c.group)
+		if strings.Contains(script, " log ") != c.logs || c.logs && !strings.Contains(script, ` log group 7 prefix "pfB match pfb_zta destination 177400701"`) || !strings.Contains(script, "| 0x80000000") {
+			t.Errorf("monitor %v with group %q; want logging %v:\n%s", c.monitor, c.group, c.logs, script)
+		}
+	}
+}

@@ -52,8 +52,11 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 			return b.String()
 		}
 		monitor := ""
-		if c.Monitor && logGroup != "" { // only what opens a TCP connection: a late packet of one that is over is denied too
+		if c.Monitor && logGroup != "" {
+			// Each connection once: conntrack calls one that nobody answers new for as long as it lasts, but has confirmed it once its
+			// first packet was let through. For TCP only what opens it: a late packet of one that is over is denied too.
 			monitor = fmt.Sprintf(`
+		ct status confirmed return
 		tcp flags & (syn | ack) != syn return
 		meta mark & 0x%08x != 0 log group %s prefix "pfB match %s destination %s"`, markDenied, logGroup, link.ZTAList, link.ZTAMonitorRule)
 		}

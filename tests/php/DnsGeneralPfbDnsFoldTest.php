@@ -157,7 +157,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertStringContainsString('memory', $m[1]);
 	}
 
-	public function testDnsGeneralHoldsOneFormWithOneSaveDnsSettingsButtonAndItsNineSectionsInOrder(): void
+	public function testDnsGeneralHoldsOneFormWithOneSaveDnsSettingsButtonAndItsTenSectionsInOrder(): void
 	{
 		$page = self::page();
 
@@ -172,6 +172,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			"/new Form_Section\\('Discovery of Designated Resolvers \\(DDR\\)'\\)/",
 			"/new Form_Section\\('DNS Reply Logging'\\)/",
 			"/new Form_Section\\('Resolver addresses'\\)/",
+			"/new Form_Section\\('Zero Trust \\(pfB-ZTA\\)'\\)/",
 			"/new Form_Section\\('Advanced Settings', 'dns_advanced', COLLAPSIBLE\\|SEC_CLOSED\\)/",
 			'/print \(\$form\);/',
 			"/include\\('foot\\.inc'\\);/",	// issue #4410: the status panel is on DNS > Status
