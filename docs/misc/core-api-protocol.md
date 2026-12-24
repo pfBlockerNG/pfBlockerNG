@@ -823,7 +823,8 @@ interface's IPv4 address, so a changed interface address moves the revision.
 Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the password on its standard input
 (`--password-file=-`), so neither is an argument (issue #5865). rsync never asks for a password: without one it sends an empty one
 to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so do a password of more than 511
-bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path. The reason of a failed transfer quotes rsync's output, but not when that holds the password.
+bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path. The reason of a failed transfer quotes rsync's output, but not when that
+holds the password verbatim or as rsync escapes it, or fills the 4096 bytes Core keeps of it, which may cut the password.
 
 `bindAddress` is the source address of the group's HTTP, FTP and rsync downloads (rsync's `--address`, issue #5329). A feed host that
 is reached by an IPv6 address fails from an IPv4 one. With `0.0.0.0` or `::`, which bind nothing, every such feed fails
@@ -2923,8 +2924,9 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   its template, `{field}` and all, so that no value of the set shows in it however short: as sent, as Go's client writes it, and without its
   query, its path decoded or not, from its host on (so also when a server names it with https after a redirect), an IDN host
   in its ASCII form too. Only these known secrets
-  are hidden (#5492): any other URL shows as it is stored, its path and query too. A key or a login typed into a feed's URL, or into its
-  rsync source, is no known secret and shows in the logs; keep it in a credential set where the source can take one.
+  are hidden (#5492): any other URL shows as it is stored, its path and query too. A key or a login typed into a feed's URL
+  is no known secret and shows in the logs; keep it in a credential set where the source can take one. An rsync source with a login in it is
+  refused: the login of an `rsync://` feed goes into `credentials`.
 
   The third field of a parse-error row, the parser's own form of the line, is `[redacted]` whole when the line holds any of these.
 
