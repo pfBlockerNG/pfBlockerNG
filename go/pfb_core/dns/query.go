@@ -135,6 +135,7 @@ type gateway struct {
 	stopBound         time.Duration // limit for each of stop()'s waits for the serving goroutines
 	logf              func(format string, args ...any)
 	doqAccepted       func() // test seam: DoQ's accept loop calls it with a connection taken and not yet registered
+	dotHandshaken     func() // test seam: serveConn calls it once a DoT handshake has completed, before it serves
 	doqListenerClosed func() // test seam: DoQ's closer calls it once ln.Close() has returned, before it waits for the accept loop
 	clientsClosed     func() // test seam: stop() calls it once it has closed the client connections, before its second wait
 

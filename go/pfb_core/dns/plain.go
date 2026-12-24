@@ -380,6 +380,9 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		if !g.handshakeTLS(tc) {
 			return
 		}
+		if g.dotHandshaken != nil {
+			g.dotHandshaken()
+		}
 		defer closeTLS(tc, conn, g.closeBound)
 		stream = tc
 	}
