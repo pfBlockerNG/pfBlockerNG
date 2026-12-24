@@ -51,15 +51,22 @@ func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
 // GIVEN feeds never published, of a group whose pre-script cannot run
 // WHEN the scheduler names them
 // THEN a missing script completes their occurrence, as a missing credential set does (#4381): else each quarter hour downloads them
-// and notifies the user again. One that runs and fails leaves it pending, for the retry.
+// and notifies the user again. One that runs and fails leaves it pending, for the retry. The next apply with a script that works
+// builds the feed.
 func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
-	for name, want := range map[string]string{"ip_pre_gone.sh": "retry-cap-reached", "ip_pre_fails.sh": ""} {
-		t.Run(name, func(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		open       []string
+	}{
+		{"ip_pre_gone.sh", "retry-cap-reached", []string{"feed/ipv4:A_v4 script script_failed 0", "group/ipv4:Abuse script list_script_refused 0"}},
+		{"ip_pre_fails.sh", "", []string{"feed/ipv4:A_v4 script script_failed 0"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
 			scripts := filepath.Join(fx.root, "scripts")
 			mkdirs(t, scripts)
 			script(t, filepath.Join(scripts, "ip_pre_fails.sh"), "exit 1")
-			groupOf(fx, "feeds/ipv4")["preScript"] = name
+			groupOf(fx, "feeds/ipv4")["preScript"] = c.name
 			fx.reply(t)
 			loop := fx.loop()
 			loop.ScriptDirs = []string{scripts}
@@ -67,13 +74,15 @@ func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := res.Outcomes["ipv4:A_v4"]; got != want {
-				t.Errorf("outcome %q of %v, want %q", got, res.Outcomes, want)
+			if got := res.Outcomes["ipv4:A_v4"]; got != c.want {
+				t.Errorf("outcome %q of %v, want %q", got, res.Outcomes, c.want)
 			}
-			wantOpen(t, fx, "after the Update", map[bool][]string{
-				true:  {"feed/ipv4:A_v4 script script_failed 0", "group/ipv4:Abuse script list_script_refused 0"},
-				false: {"feed/ipv4:A_v4 script script_failed 0"},
-			}[want != ""]...)
+			wantOpen(t, fx, "after the Update", c.open...)
+			script(t, filepath.Join(scripts, c.name), `cat "$1"`)
+			if _, err := fx.runLoop(t, loop, Request{Trigger: "apply"}); err != nil {
+				t.Fatal(err)
+			}
+			wantOpen(t, fx, "after the next apply with a script that works")
 		})
 	}
 }

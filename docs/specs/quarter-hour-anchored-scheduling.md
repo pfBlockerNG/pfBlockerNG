@@ -177,6 +177,7 @@ execution even though feed content was not modified, and completes that occurren
 processing fails. Retry-cap exhaustion completes the occurrence with outcome
 `retry-cap-reached`; failures below the cap do not complete it. A due `extra:dcc` that succeeds without
 asking MaxMind completes its occurrence with the same outcome, which records no source check (#5863).
+So does a feed whose pre-script is missing (#4381).
 
 The scheduled-feed master switch does not discard pending applies. Changing the Automatic Apply
 Window does not rephase feed cadence; pending work is reconsidered on the next fixed tick.

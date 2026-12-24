@@ -2317,7 +2317,7 @@ The worker receives this request on stdin and reports progress and results as fo
   program writes each outcome as it finishes. Complete lines are preserved for recovery; if the final unterminated line is invalid,
   that line is dropped and the Update fails while earlier complete lines remain settleable. Any malformed complete line or more than
   1 MiB in all fails validation without a usable result. `retry-cap-reached` completes the item's reserved occurrence without a
-  successful check: a feed past its retry cap or without its credential set, and a due `extra:dcc` that succeeded
+  successful check: a feed past its retry cap, or without its credential set or its pre-script, and a due `extra:dcc` that succeeded
   without asking MaxMind. The
   result file remains after the run and is replaced by the next admission.
 - **Exit status:** 0 is success. A non-zero exit fails the Update, and a valid result it wrote still counts. **75** means the
