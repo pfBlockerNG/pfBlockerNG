@@ -214,6 +214,37 @@ func liveKillListed(t *testing.T, s *server, dial func() *net.UnixConn) {
 			t.Errorf("after the request on a WAN the connection of %s: %v", c.name, err)
 		}
 	}
+	liveBridge(t)
+}
+
+// liveBridge gives the host a bridge with a default route beside the loopback interface's: only of that one are the neighbours not local.
+func liveBridge(t *testing.T) {
+	t.Helper()
+	const index = 77
+	link := binary.NativeEndian.AppendUint32([]byte{unix.AF_UNSPEC, 0, 0, 0}, index)
+	link = binary.NativeEndian.AppendUint32(binary.NativeEndian.AppendUint32(link, unix.IFF_UP), unix.IFF_UP)
+	routeRequest(t, unix.RTM_NEWLINK, join(link, attribute(unix.IFLA_IFNAME, []byte("wanbr\x00")...),
+		attribute(unix.IFLA_LINKINFO, attribute(unix.IFLA_INFO_KIND, []byte("bridge")...)...)))
+	for _, n := range []string{"198.18.0.1/24", "2001:db8:4::1/64"} {
+		p := netip.MustParsePrefix(n)
+		family := familyOf(p.Addr())
+		routeRequest(t, unix.RTM_NEWADDR, join([]byte{family, byte(p.Bits()), unix.IFA_F_NODAD, 0}, native32(index),
+			attribute(unix.IFA_LOCAL, p.Addr().AsSlice()...), attribute(unix.IFA_ADDRESS, p.Addr().AsSlice()...)))
+		routeRequest(t, unix.RTM_NEWROUTE, routeOf(family, 0, unix.RTN_UNICAST, attribute(unix.RTA_OIF, native32(index)...), attribute(unix.RTA_PRIORITY, native32(9)...)))
+	}
+	own, err := ownNetworks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range own {
+		got = append(got, a.String())
+	}
+	for _, want := range []string{"192.0.2.1/32", "2001:db8:1::1/128", "198.18.0.1/24", "2001:db8:4::1/64"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("the platform's own networks are %q, want %s among them", got, want)
+		}
+	}
 }
 
 // localNetwork makes the addresses of network the host's, without an interface that has them.
