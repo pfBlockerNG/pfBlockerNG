@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -42,7 +43,8 @@ func TestMaxWithoutTheCountryDatabase(t *testing.T) {
 
 // Scenario Outline: a missing country database is open while Max or dMax needs it
 // GIVEN no country database
-// WHEN an Update builds the lists THEN the failure is open when dMax is on, or Max with a country excluded, and only then.
+// WHEN an Update builds the lists THEN the failure is open, and in the apply request, when dMax has a limit, or Max has one and a
+// country is excluded, and only then.
 func TestAMissingCountryDatabaseIsOpenWhileReputationNeedsIt(t *testing.T) {
 	cn := []any{map[string]any{"code": "CN"}}
 	for _, tc := range []struct {
@@ -54,6 +56,7 @@ func TestAMissingCountryDatabaseIsOpenWhileReputationNeedsIt(t *testing.T) {
 		{"Max with none excluded", map[string]any{"max": true, "maxLimit": int64(2)}, false},
 		{"Max without a limit", map[string]any{"max": true, "countryWhitelist": cn}, false},
 		{"dMax with none excluded", map[string]any{"dMax": true, "dMaxLimit": int64(2)}, true},
+		{"dMax without a limit", map[string]any{"dMax": true}, false},
 		{"pMax", map[string]any{"pMax": true, "pMaxLimit": int64(2), "countryWhitelist": cn}, false},
 		{"Reputation off", map[string]any{"countryWhitelist": cn}, false},
 	} {
@@ -67,6 +70,9 @@ func TestAMissingCountryDatabaseIsOpenWhileReputationNeedsIt(t *testing.T) {
 			}
 			must(t, fx, manual(), 1000, false)
 			wantOpen(t, fx, "without the database", want...)
+			if issues := jsonText(t, fx.request(t)["issues"]); strings.Contains(issues, "country_database_missing") != tc.open {
+				t.Errorf("the apply request has the issues %s, want country_database_missing in them: %t", issues, tc.open)
+			}
 			fx.settings["policy/ip"] = map[string]any{}
 			fx.reply(t)
 			must(t, fx, Request{Trigger: "apply"}, 2000, false)
@@ -82,7 +88,8 @@ const databaseMissing = "geoip dedup country_database_missing"
 // WHEN the database is there, and a DNSBL Update and a scheduled one outside the apply window run, which leave the lists as they are
 // THEN the failure stays open
 // WHEN the database is damaged, missing again, and back
-// THEN the failure gives way to that of a damaged one, is open again, and is closed by the Update that recomputes the lists.
+// THEN the failure gives way to that of a damaged one, is open again, and is closed by the Update that recomputes the lists
+// WHEN the database is missing and back while nothing changes THEN the failure opens, and closes without a recompute.
 func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
 	fx := newLoopFixture(t)
 	policy := maps.Clone(dMaxOf5)
@@ -115,4 +122,10 @@ func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
 	wantOpen(t, fx, "after an Update that recomputed the lists")
 	must(t, fx, manual(), 5000, false)
 	wantOpen(t, fx, "after another one")
+	lose(t, path)
+	must(t, fx, manual(), 6000, false)
+	wantOpen(t, fx, "without the database, and nothing changed", databaseMissing+" 6000")
+	touch(t, path, string(mmdb))
+	must(t, fx, manual(), 7000, false)
+	wantOpen(t, fx, "with lists that were already built with the database")
 }

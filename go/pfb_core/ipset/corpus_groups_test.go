@@ -869,7 +869,7 @@ func runPipeline(t *testing.T, c *corpusCase) {
 		cfg.SuppV6 = &s
 	}
 	for _, f := range in.feeds {
-		cfg.Feeds = append(cfg.Feeds, PipelineFeed{Name: f.name, Alias: f.alias, Text: f.text.String()})
+		cfg.Feeds = append(cfg.Feeds, PipelineFeed{Name: f.name, Alias: f.alias, Text: f.text.String(), Country: countryName(f.name)})
 	}
 	var expected []json.RawMessage
 	c.Expect.fail("passes", json.Unmarshal(c.Expect.m["passes"], &expected))
