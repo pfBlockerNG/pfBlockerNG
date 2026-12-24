@@ -159,6 +159,27 @@ final class GeoipNavigationUpgradeTest extends TestCase
 		$this->assertSame($expected, $this->read($page), 'a second run adds no second subtab');
 	}
 
+	/** #1485: a page written before the Diagnostics tab existed gets it after Logs, once. */
+	#[TestWith(['FALSE'])]
+	#[TestWith(['false'])] // Stable 3.3.x
+	public function testAPageOnDiskGetsTheDiagnosticsTab(string $unselected): void
+	{
+		$this->generateCurrentPages();
+		$expected = [];
+		foreach ($this->pages() as $page) {
+			$expected[$page] = preg_replace("/('(?:Logs|Sync)'\\),\\t+)FALSE/", "\${1}{$unselected}", $this->read($page));
+			$old = preg_replace('/^.*pfblockerng_diagnostics\.php.*\n/m', '', $expected[$page], -1, $matches);
+			$this->assertSame(1, $matches, 'the generator writes the tab');
+			$this->assertNotFalse(file_put_contents($page, $old));
+		}
+		foreach (['the first run adds the tab', 'a second run adds no second tab'] as $run) {
+			$this->assertTrue($this->refresh($this->output));
+			foreach ($expected as $page => $content) {
+				$this->assertSame($content, $this->read($page), $run);
+			}
+		}
+	}
+
 	public function testAtomicPublicationKeepsExistingReadersOnTheCompleteOriginalPage(): void
 	{
 		$this->generateCurrentPages();

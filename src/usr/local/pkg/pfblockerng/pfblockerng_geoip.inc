@@ -76,6 +76,15 @@ function pfb_geoip_refresh_navigation(string $output_root = '/usr/local/www/pfbl
 	$ipv4 = "\$tab_array[]\t= array(gettext('IPv4'),";
 	$legacy[] = "\$tab_array\t= array();\n" . $ipv4;
 	$current[] = "\$tab_array\t= array();\n\$tab_array[]\t= array(gettext('General'),\tFALSE,\t'/pfblockerng/pfblockerng_ip.php');\n" . $ipv4;
+	// #1485: Diagnostics is between Logs and Sync, whose row bounds the old layout.
+	foreach (["\t\t", "\t"] as $tabs) {
+		foreach (['FALSE', 'false'] as $unselected) {
+			$logs = "\$tab_array[]\t= array(gettext('Logs'),{$tabs}{$unselected},\t'/pfblockerng/pfblockerng_log.php');\n";
+			$sync = "\$tab_array[]\t= array(gettext('Sync'),{$tabs}{$unselected},\t'/pfblockerng/pfblockerng_sync.php');\n";
+			$legacy[] = $logs . $sync;
+			$current[] = $logs . "\$tab_array[]\t= array(gettext('Diagnostics'),{$tabs}FALSE,\t'/pfblockerng/pfblockerng_diagnostics.php');\n" . $sync;
+		}
+	}
 	$success = TRUE;
 	foreach (PFB_GEOIP_PAGES as $page) {
 		$path = "{$output_root}/pfblockerng_{$page}.php";

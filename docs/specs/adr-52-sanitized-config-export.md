@@ -116,7 +116,7 @@ name of a setting, and by its parent's name too where its own says too little (`
   `@` after its host is `REDACTED` whole: its login has a `/`, `?` or `#` of its own. So is a
   source that is no URL, such as an rsync module or a local file, unless it is an AS number, a
   country, a continent, a domain or a file of the GeoIP database. The name of a custom DNS server is `REDACTED`: some providers put the
-  account's id into it.
+  account's id into it. So is the server's IPv6 address, for the same reason.
 
 ### Stand-ins
 
@@ -128,7 +128,11 @@ parses, like real settings. One value gets one stand-in in the whole file, in bo
   own addresses, the proxy's host, the pfB-DNS name). Beyond those settings: every private
   address and every local host name found in a kept value, also one escaped for a regular
   expression. A public address that a personal setting holds, or that is in a network it holds,
-  is replaced wherever it appears; so is a public IPv6 address made from a MAC address.
+  is replaced wherever it appears; so is a public IPv6 address made from a MAC address. A
+  public name of the box, its proxy or its CrowdSec server is replaced the same way. A public
+  network around such an address, or a neighbour in it, stays unless a personal setting holds
+  the network: nothing says how large the user's network is. A regular expression that writes a
+  dot in another way than `\.` keeps what it names.
 - **A local host name** is under the box's own domain, or ends in `.local`, `.localdomain`,
   `.lan`, `.internal`, `.fritz.box`, `.home.arpa`, `.in-addr.arpa` or `.ip6.arpa`. The host of a URL is local
   without a dot too. The engine reads `system/domain` for this test alone and

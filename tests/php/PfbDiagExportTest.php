@@ -258,9 +258,12 @@ final class PfbDiagExportTest extends TestCase
 			'host bits, a wide prefix' => ['10.9.8.7/8', '~^10\.(?!9\.8\.7/)[\d.]+/8$~'], 'mapped, with a prefix' => ['::ffff:10.4.4.4/128', '~^::ffff:10\.(?!4\.4\.4/)[\d.]+/128$~'],
 			'a MAC address in a link-local network' => ['fe80::a683:e7ff:fe11:2233/64', '~^fe80::(?!a683)[0-9a-f:]+/64$~'],
 			'a MAC address in a public address' => ['2001:470:1::a683:e7ff:fe11:2233', '~^2001:db8:(?!.*e7ff:fe11)[0-9a-f:]+$~'],
-			'escaped address' => ['^192\.168\.7\.20$', '~^\^192\\\.168\\\.(?!7\\\.20)\d+\\\.\d+\$$~'],
+			'escaped address' => ['^192\.168\.7\.20$', '~^\^192\\\.168\\\.(?!7\\\.20\$)\d+\\\.\d+\$$~'],
 			'escaped name' => ['^alice-pc\.lan$', '~^\^host-1\\\.home\\\.arpa\$$~'], 'accented name' => ['büro-josé.lan', '~^host-1\.home\.arpa$~'],
-			'escaped address after \b' => ['\b192\.168\.7\.20\b', '~^\\\b192\\\.168\\\.(?!7\\\.20)\d+\\\.\d+\\\b$~'],
+			'escaped address after \b' => ['\b192\.168\.7\.20\b', '~^\\\b192\\\.168\\\.(?!7\\\.20\\\b)\d+\\\.\d+\\\b$~'],
+			'escaped range' => ['192\.168\.7\.20-192\.168\.9\.30', '~^(?!.*7\\\.20(?!\d))(?!.*9\\\.30(?!\d))192\\\.168\\\.\d+\\\.\d+-192\\\.168\\\.\d+\\\.\d+$~'],
+			'leading zeros' => ['010.004.004.004', '~^10\.(?!4\.4\.4$)[\d.]+$~'], 'an empty comment' => ['example.net #', '~^example\.net #$~'],
+			'a wildcard' => ['.nas.lan', '~^\.host-1\.home\.arpa$~'], 'a phone' => ['alices-iphone.local', '~^host-1\.home\.arpa$~'],
 			'escaped name after \b' => ['\bnas\.lan\b', '~^\\\bhost-1\\\.home\\\.arpa\\\b$~'],
 			'escaped hyphen' => ["^alice\-pc\.lan$\nalice-pc.lan\nalice\-pc.acme.lan", '~^\^host-1\\\.home\\\.arpa\$\nhost-1\.home\.arpa\nhost-2\.home\.arpa$~'],
 			'router of a home' => ['nas.fritz.box', '~^host-1\.home\.arpa$~'],
@@ -326,6 +329,94 @@ final class PfbDiagExportTest extends TestCase
 	{
 		$this->assertSame($want, $this->value($this->export(FALSE, FALSE, '<pfsense><installedpackages><pfblockernglistsv4><config>'
 			. self::xml('description', $note, FALSE) . '</config></pfblockernglistsv4></installedpackages></pfsense>'), 'description'));
+	}
+
+	/** Core keeps a description after a regular expression (pfb_core_regex_entry()). */
+	public function testADescriptionInCoresRegularExpressionsIsHidden(): void
+	{
+		$policy = ['name' => 'x', 'denyRegex' => [['pattern' => 'ads[0-9]+ # my private note']], 'permitRegex' => [['pattern' => 'ok # my private note']]];
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['revision' => 1, 'projections' => [
+			['resourceId' => 'settings/dns', 'value' => ['regexList' => [['pattern' => '(^|\.)tiktok\.com$ # my private note']]]],
+			['resourceId' => 'settings/policy/clients', 'value' => ['policies' => [$policy]]]]]];
+		$core = $this->coreOf($this->export(TRUE));
+		$this->assertSame('(^|\.)tiktok\.com$ # REDACTED', $core['dns']['regexList'][0]['pattern']);
+		$this->assertSame('ads[0-9]+ # REDACTED', $core['policy/clients']['policies'][0]['denyRegex'][0]['pattern']);
+		$this->assertSame('ok # REDACTED', $core['policy/clients']['policies'][0]['permitRegex'][0]['pattern']);
+		$this->assertStringContainsString('my private note', (string) json_encode($this->coreOf($this->export(FALSE))));
+	}
+
+	/** A public name of the box, its proxy or its CrowdSec server is replaced wherever it is, as an address is. */
+	public function testAPublicNameOfTheBoxIsReplacedWhereverItIs(): void
+	{
+		$xml = $this->export(TRUE, FALSE, '<pfsense><system><domain>home.arpa</domain></system><installedpackages><pfblockernglistsv4><config><custom>'
+			. base64_encode("dns.smith.example\n^dns\\.smith\\.example$\nsmith.example") . '</custom><row><url>https://dns.smith.example/list</url></row></config></pfblockernglistsv4>'
+			. '<pfblockerngdns><config><pfb_dns_name>DNS.smith.example</pfb_dns_name></config></pfblockerngdns></installedpackages></pfsense>');
+		$name = (string) $this->value($xml, 'pfb_dns_name');
+		$this->assertMatchesRegularExpression('/^host-\d+\.home\.arpa$/', $name);
+		$this->assertSame("{$name}\n^" . str_replace('.', '\\.', $name) . "$\nsmith.example", $this->value($xml, 'custom'));
+		$this->assertSame("https://{$name}/REDACTED", $this->value($xml, 'url'));
+	}
+
+	/** The Resolver's own VIP is an address of the box, also when Core is not there to say so. */
+	public function testAPublicVipIsReplacedWithoutCore(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 0, 'error' => 'connection refused', 'body' => NULL];
+		$xml = $this->export(TRUE, FALSE, '<pfsense><installedpackages><pfblockerng><config><pfb_dns_listen_auto4>203.0.113.5</pfb_dns_listen_auto4>'
+			. '<pfb_dns_listen_auto6>2001:470:9::53</pfb_dns_listen_auto6><pfb_dns_listen_added>{"lan":"2001:470:9::54"}</pfb_dns_listen_added></config></pfblockerng>'
+			. '</installedpackages></pfsense>');
+		$this->assertStringNotContainsString('203.0.113.5', $xml);
+		$this->assertStringNotContainsString('2001:470:9', $xml);
+	}
+
+	/** Some providers put the account's id into the IPv6 address of their server, such as 2a07:a8c0::ab:cdef. */
+	#[DataProvider('states')]
+	public function testTheIpv6AddressOfACustomDnsServerIsHidden(bool $standIns, bool $cdata): void
+	{
+		$servers = base64_encode((string) json_encode([['transport' => 'dot', 'host' => '', 'address' => '2a07:a8c0::ab:cdef']]));
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['revision' => 1, 'projections' => [
+			['resourceId' => 'settings/pfbdns', 'value' => ['customServers' => "dot 2a07:a8c0::ab:cdef\ndot 9.9.9.9"]]]]];
+		$xml = $this->export($standIns, $cdata, '<pfsense><installedpackages><pfblockerngdns><config>' . self::xml('pfb_dns_custom_servers', $servers, $cdata)
+			. '</config></pfblockerngdns></installedpackages></pfsense>');
+		$this->assertStringNotContainsString('ab:cdef', $xml);
+		$this->assertSame("dot REDACTED\ndot 9.9.9.9", $this->coreOf($xml)['pfbdns']['customServers']);
+	}
+
+	/** The Group Policy bypass list takes an address with its network's prefix, and Core reads it as the network. */
+	public function testAnAddressWithAPrefixStandsForItsNetwork(): void
+	{
+		$xml = $this->export(TRUE, FALSE, '<pfsense><installedpackages><pfblockerngipsettings><config><v4suppression>' . base64_encode("2001:470:7::9\n2001:470:8::9")
+			. '</v4suppression></config></pfblockerngipsettings><pfblockerngdnsblsettings><config><pfb_gp_bypass_list>' . base64_encode('2001:470:7::5/64')
+			. '</pfb_gp_bypass_list></config></pfblockerngdnsblsettings></installedpackages></pfsense>');
+		[$in, $out] = explode("\n", (string) $this->value($xml, 'v4suppression'));
+		$this->assertStringStartsWith('2001:db8:', $in);
+		$this->assertSame('2001:470:8::9', $out);
+		$this->assertStringStartsWith('2001:db8:', (string) $this->value($xml, 'pfb_gp_bypass_list'));
+	}
+
+	public function testTwoExportsHaveDifferentStandIns(): void
+	{
+		$this->assertNotSame($this->value($this->export(TRUE), 'pfb_gp_bypass_list'), $this->value($this->export(TRUE), 'pfb_gp_bypass_list'));
+	}
+
+	public function testEachMacAddressHasItsOwnStandIn(): void
+	{
+		$xml = $this->export(FALSE, FALSE, '<pfsense><installedpackages><pfblockernglistsv4><config><description>a4:83:e7:11:22:33 a4:83:e7:11:22:34 A4-83-E7-11-22-33'
+			. '</description><custom></custom></config></pfblockernglistsv4></installedpackages></pfsense>');
+		$this->assertSame('02:00:00:00:00:01 02:00:00:00:00:02 02:00:00:00:00:01', $this->value($xml, 'description'));
+		$this->assertSame('', $this->value($xml, 'custom'), 'a setting that is not set reads so');
+	}
+
+	/** The settings that hold a user, a device, the box or a service of the user: 'plain' would show a public one. */
+	public function testPersonalSettingsKeepTheirClass(): void
+	{
+		$classes = ['address' => ['dohTrusted', 'pfb_dns_doh_trusted', 'bindAddress', 'groupPolicyBypassList.cidr', 'feedHostAllowlist.cidr', 'selfAddresses.address'],
+			'address64' => ['pfb_gp_bypass_list', 'pfb_feed_internal_allowlist'], 'text' => ['scheduleLabel', 'label', 'description', 'descr'],
+			'server' => ['lapiUrl', 'appsecUrl', 'proxyUrl'], 'url' => ['categoryProviders.feed']];
+		foreach ($classes as $class => $names) {
+			foreach ($names as $name) {
+				$this->assertSame($class, PfbDiagExport::classOf(['', ...explode('.', $name)]), $name);
+			}
+		}
 	}
 
 	public function testLoopbackAndAPublicDnsServerStayInPersonalSettings(): void

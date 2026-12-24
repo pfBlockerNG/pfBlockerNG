@@ -71,8 +71,8 @@ $form = new Form(FALSE);
 $section = new Form_Section('Sanitized Settings Export');
 $section->addInput(new Form_StaticText(
 	NULL,
-	'Downloads the settings of pfBlockerNG, as pfSense stores them and as its service uses them, in one file to attach to a bug report.'
-	. ' Passwords, keys and tokens are always removed, and the export changes nothing.'
+	'Downloads the settings of pfBlockerNG in one file to attach to a bug report, and changes nothing. Every setting for a password, key or token is'
+	. ' hidden. <strong>Look through the file before you share it.</strong>'
 ));
 $section->addInput(new Form_Checkbox(
 	'stand_ins',
@@ -80,8 +80,11 @@ $section->addInput(new Form_Checkbox(
 	'Replace the names and addresses of users and devices',
 	TRUE,
 	'on'
-))->setHelp('Each one gets a made-up stand-in, the same in the whole file, and your descriptions and comments are removed. Without this, the file has the'
-	. ' real ones; MAC addresses are replaced either way. A name in the name of a feed or an alias stays: look through the file before you share it.');
+))->setHelp('Gives each one a made-up stand-in, and removes your descriptions and comments. Default: on.<div class="infoblock"><ul>'
+	. '<li>The name of a feed or an alias stays, also with a person\'s name in it, and so does the host name in a feed\'s address.</li>'
+	. '<li>A range of addresses keeps its order, but not its size. Two exports have different stand-ins.</li>'
+	. '<li>Off: the file has the real names, addresses, descriptions and comments, and any key that you wrote in one. MAC addresses are still replaced.</li>'
+	. '</ul></div>');
 $form->add($section);
 $form->addGlobal(new Form_Button(
 	'export',

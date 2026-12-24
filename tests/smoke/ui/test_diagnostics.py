@@ -9,7 +9,6 @@ from __future__ import annotations
 import base64
 import json
 import uuid
-from collections.abc import Iterator
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
@@ -31,32 +30,21 @@ SECRET = f"smoke{uuid.uuid4().hex}"
 
 
 @pytest.fixture
-def seeded(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
-    """A credential set with SECRET, and CLIENT on the Group Policy bypass list; the former values come back after."""
+def seeded(smoke_vm: helpers.SmokeVM) -> None:
+    """A credential set with SECRET, and CLIENT on the Group Policy bypass list, in config.xml and in Core.
+
+    The suite puts the settings back (``_ui_pfb_isolation``).
+    """
     sets = json.dumps([{"id": "smokeset", "item": [{"name": "field", "value": SECRET}]}])
     client = base64.b64encode(CLIENT.encode()).decode()
-    read = f"config_get_path({helpers._php_str(BYPASS)}, '')"
-    former = helpers._php_read_scalar(smoke_vm, "", read)
-    write = (
-        "config_set_path({section}, json_decode({sets}, TRUE));\nconfig_set_path({bypass}, {client});\n"
-        "write_config('pfBlockerNG smoke: sanitized export');\necho 'OK';"
+    result = helpers.php_eval(
+        smoke_vm,
+        f"config_set_path({helpers._php_str(f'{SECTION}/config')}, json_decode({helpers._php_str(sets)}, TRUE));\n"
+        f"config_set_path({helpers._php_str(BYPASS)}, {helpers._php_str(client)});\n"
+        "write_config('pfBlockerNG smoke: sanitized export');\necho 'OK';",
     )
-
-    def store(sets: str, client: str) -> None:
-        code = write.format(
-            section=helpers._php_str(f"{SECTION}/config"),
-            sets=helpers._php_str(sets),
-            bypass=helpers._php_str(BYPASS),
-            client=helpers._php_str(client),
-        )
-        result = helpers.php_eval(smoke_vm, code)
-        assert result.returncode == 0 and "OK" in result.stdout, result.stderr
-
-    try:
-        store(sets, client)
-        yield
-    finally:
-        store("[]", former)
+    assert result.returncode == 0 and "OK" in result.stdout, result.stderr
+    helpers.tell_core_the_settings_changed(smoke_vm)
 
 
 @pytest.mark.parametrize("stand_ins", [True, False])
@@ -83,3 +71,4 @@ def test_the_export_downloads_without_secrets(webui: WebUI, seeded: None, stand_
     core = json.loads(root.findtext("core") or "null")
     assert core is not None, f"Core's settings are missing: {root.find('core').attrib}"  # type: ignore[union-attr]
     assert isinstance(core["projections"]["maintenance"]["enabled"], bool)
+    assert (CLIENT in json.dumps(core)) is not stand_ins

@@ -34,8 +34,8 @@ final class PfbDiagExport
 	 * names ending in * are the start of a name.
 	 *
 	 * plain: kept. secret: always REDACTED. text: free text of the administrator. url: a source, whose path is kept only for a catalog
-	 * feed. server: a URL of the user's own service. host: a name of the box. address: one of a user or the box. servers: Core's DNS
-	 * servers. list: lines of text. json: a JSON document, whose settings have their own class. *64: stored as base64. name:*: a name
+	 * feed. server: a URL of the user's own service. host: a name of the box. address: one of a user or the box. server-address: a
+	 * DNS server's. servers: Core's DNS servers. list: lines of text. json: a JSON document, whose settings have their own class. *64: stored as base64. name:*: a name
 	 * whose stand-ins are called so.
 	 */
 	private const CLASSES = [
@@ -43,7 +43,7 @@ final class PfbDiagExport
 			pfb_agg_types log_max_* log_maxlines pfb_log_trim_margin_pct pfb_reentry_timeout pfb_software_check pfb_feed_internal_filter pfb_feed_sanity pfb_feeds_catalog_updates
 			pfb_require_converter_scripts pfb_metrics_export pfb_metrics_client_ip pfb_alias_delta_mode pfb_alias_delta_batch pfb_quiet_hours
 			pfb_syntax_highlight log_syslog pfb_wizard_skip pfb_dns_listen_vip pfb_dns_listen_vip_only pfb_dns_listen_vip4 pfb_dns_listen_vip6
-			pfb_dns_listen_auto4 pfb_dns_listen_auto6 pfb_dns_listen_interface pfb_dns_listen_added
+			pfb_dns_listen_interface
 			pfb_dnsbl top1m_enable top1m_source top1m_count top1m_inclusion global_log global_log_mode pfb_dnsbl_parse_mode pfb_py_reply pfb_idn
 			pfb_idn_block_malicious pfb_idn_escalate_suspicious pfb_regex pfb_regex_cap pfb_cname tld_allow pfb_psl_include_private
 			pfb_psl_allow_private pfb_psl_feed_private_policy pfb_psl_feed_icann_policy tld_allow_sort tld_allow_gtld tld_allow_cctld tld_allow_itld
@@ -65,7 +65,7 @@ final class PfbDiagExport
 			pfb_dns_doq_port6 pfb_dns_doq_interface pfb_dns_ddr pfb_dns_interface pfb_dns_dot pfb_dns_dot_port pfb_dns_dot_port6
 			pfb_dns_dot_interface pfb_dns_sslcertref pfb_dns_ddr_doh_443_interfaces pfb_zta_interfaces pfb_zta_mode pfb_dns_mode pfb_dns_servers pfb_dns_transport
 			pfb_dns_cache_max pfb_dns_cache_size pfb_dns_max_* pfb_dns_idle_timeout
-			enable log_level rules_all_interfaces rules_interfaces rules_log rules_tag pfb_dns_custom_servers.address rule_v4 rule_v6 appsec_timeout appsec_failure_action captcha_provider
+			enable log_level rules_all_interfaces rules_interfaces rules_log rules_tag rule_v4 rule_v6 appsec_timeout appsec_failure_action captcha_provider
 			aliasname format state header credential script_pre script_post cron dow order sort logging srcint filter_top1m whois_convert stateremoval
 			schedule_override schedule_weekday schedule_hour schedule_minute config.id item.name
 			blacklist_enable blacklist_lang blacklist_freq blacklist_logging blacklist_selected title xml size selected
@@ -73,7 +73,7 @@ final class PfbDiagExport
 			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader maxmindLocale top1mProvider postScript
 			preScript updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
-			transport ztaInterfaces ztaMode cnameValidation deny.domain denyRegex.pattern permit.domain permitRegex.pattern regexList.pattern whitelist.domain
+			transport ztaInterfaces ztaMode cnameValidation deny.domain permit.domain whitelist.domain
 			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
 			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldBlacklist.tld tldExclusions.domain tldWildcard
 			top1m top1mInclusions.tld aliases.alias blacklistLogging dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
@@ -85,11 +85,12 @@ final class PfbDiagExport
 		'url' => 'url feed',
 		'server' => 'lapi_url appsec_url lapiUrl appsecUrl proxyUrl',
 		'host' => 'pfb_dns_name dnsName',
-		'address' => 'spoa_listen pfb_dns_doh_trusted dohTrusted bindAddress groupPolicyBypassList.cidr feedHostAllowlist.cidr selfAddresses.address
+		'address' => 'pfb_dns_listen_auto4 pfb_dns_listen_auto6 pfb_dns_listen_added spoa_listen pfb_dns_doh_trusted dohTrusted bindAddress groupPolicyBypassList.cidr feedHostAllowlist.cidr selfAddresses.address
 			networks.network identifiers.identifier',
+		'server-address' => 'pfb_dns_custom_servers.address',
 		'servers' => 'customServers',
 		'json64' => 'pfb_dns_custom_servers pfb_client_policies',
-		'list' => 'customList',
+		'list' => 'customList denyRegex.pattern permitRegex.pattern regexList.pattern',
 		'list64' => 'custom v4suppression v6suppression whitelist pfb_regex_list pfb_noaaaa_list tld_wildcard_blacklist tld_wildcard_exclusion',
 		'address64' => 'pfb_gp_bypass_list pfb_feed_internal_allowlist',
 		'name:user' => 'users.name users.user',
@@ -118,6 +119,8 @@ final class PfbDiagExport
 
 	private readonly string $key;
 	private string $domain = '';
+	/** @var array<string, true> the public names of the box and of the user's own services */
+	private array $hosts = [];
 	/** @var array<string, array<string, string>> the stand-ins given so far, by kind and real value */
 	private array $given = [];
 	/** @var array<int, array<string, true>> the public addresses and networks that a user or the box has: their first bits, by how many */
@@ -279,6 +282,7 @@ final class PfbDiagExport
 			'address' => $this->scan($value, TRUE),
 			'list', 'list64' => $this->lines($value, FALSE),
 			'address64' => $this->lines($value, TRUE),
+			'server-address' => $this->serverAddress($value),
 			'servers' => $this->servers($value),
 			'json64' => $this->document64($path, $value),
 			default => self::REDACTED,
@@ -297,7 +301,7 @@ final class PfbDiagExport
 		$lines = [];
 		foreach (explode("\n", $text) as $line) {
 			[$entry, $comment] = explode('#', $line, 2) + [1 => NULL];
-			$lines[] = $this->scan($entry, $own) . ($comment === NULL ? '' : '#' . ($this->standIns ? ' ' . self::REDACTED : $comment));
+			$lines[] = $this->scan($entry, $own) . ($comment === NULL ? '' : '#' . ($this->standIns && trim($comment) !== '' ? ' ' . self::REDACTED : $comment));
 		}
 		return implode("\n", $lines);
 	}
@@ -308,10 +312,16 @@ final class PfbDiagExport
 		return implode("\n", array_map(function (string $line): string {
 			$words = explode(' ', $line);
 			foreach ($words as $i => $word) {
-				$words[$i] = $i === 0 || @inet_pton($word) !== FALSE ? $this->scan($word) : self::REDACTED;
+				$words[$i] = $i === 0 ? $this->scan($word) : (@inet_pton($word) !== FALSE ? $this->serverAddress($word) : self::REDACTED);
 			}
 			return implode(' ', $words);
 		}, explode("\n", $text)));
+	}
+
+	/** The address of a DNS server: a provider can put the account's id into an IPv6 one, as into the server's name. */
+	private function serverAddress(string $address): string
+	{
+		return str_contains($address, ':') ? self::REDACTED : $this->scan($address);
 	}
 
 	/** $url without a login, a query, or a path the catalog does not have: a provider can take its key in any of them. */
@@ -341,6 +351,9 @@ final class PfbDiagExport
 		}
 		if (@inet_pton($bare) !== FALSE) {
 			return str_replace($bare, $this->address($bare, $own), $host);
+		}
+		if ($own && str_contains($host, '.')) {
+			$this->hosts[strtolower($host)] = TRUE;
 		}
 		return $own || !str_contains($host, '.') ? $this->localHost($host) : $this->scan($host);
 	}
@@ -381,18 +394,17 @@ final class PfbDiagExport
 				if (!isset($m[3])) {
 					return $from;
 				}
-				$to = $this->address($m[3], $own);
+				$to = self::unescaped($m[3], fn(string $address): string => $this->address($address, $own));
 				return strcmp((string) @inet_pton($from), (string) @inet_pton($to)) > 0 ? $to . $m[2] . $from : $from . $m[2] . $to;
 			}, $text) ?? self::REDACTED;
 		$local = ['local', 'localdomain', 'lan', 'internal', 'home.arpa', 'in-addr.arpa', 'ip6.arpa', 'fritz.box'];
-		$dotted = str_contains($this->domain, '.');
-		if ($this->domain !== '' && !$dotted) {
-			$local[] = $this->domain;	// one word is no name by itself: it can be any setting's value
-		}
+		$domains = array_diff([$this->domain, ...array_keys($this->hosts)], ['', ...$local]);
+		// one word is no name by itself: it can be any setting's value
+		$local = [...$local, ...array_filter($domains, static fn(string $name): bool => !str_contains($name, '.'))];
 		$pattern = static fn(string $name): string => str_replace(['\.', '\-'], ['\\\\?\.', '\\\\?-'], preg_quote($name, '~'));
 		$label = '(?:[\w-]|\\\\-)++\\\\?\.';
 		$names = "(?:{$label})+(?:" . implode('|', array_map($pattern, $local)) . ')'
-			. ($dotted && !in_array($this->domain, $local, TRUE) ? "|(?:{$label})*" . $pattern($this->domain) : '');
+			. "|(?:{$label})*(?:" . implode('|', array_map($pattern, array_diff($domains, $local)) ?: ['(?!)']) . ')';
 		return preg_replace_callback("~(?:(?<![\\w\\\\-])|(?<=\\\\[a-z]))(?:{$names})(?![\\w-]|\\\\?\\.\\w)~iu",
 			fn(array $m): string => self::unescaped($m[0], $this->localHost(...)), $text) ?? self::REDACTED;
 	}
@@ -411,7 +423,7 @@ final class PfbDiagExport
 	private function address(string $text, bool $own): string
 	{
 		[$address, $length] = explode('/', $text, 2) + [1 => NULL];
-		$bytes = @inet_pton($address);
+		$bytes = @inet_pton((string) preg_replace('/\b0+(?=[0-9a-f])/i', '', $address));	// it takes no leading zero in an IPv4 address
 		if ($bytes === FALSE) {
 			return $text;
 		}
@@ -432,7 +444,8 @@ final class PfbDiagExport
 			// the addresses for tests and for documentation: 198.18.0.0/15 and 2001:db8::/32
 			$fake = $size === 32 ? sprintf('%08b%07b', 198, 9) : sprintf('%016b%016b', 0x2001, 0xdb8);
 			$loopback = $size === 32 ? $bytes[0] === "\x7f" || $bytes[0] === "\0" : str_starts_with($bytes, str_repeat("\0", 15));
-			$shared = $network ? (int) $length : $size;
+			// the address of a client with its network's prefix stands for the network
+			$shared = $network || $own && (int) $length > strlen($fake) ? (int) $length : $size;
 			// an IPv6 address with ff:fe in the middle of its last half has a device's MAC address around it
 			if (!$loopback && $shared > strlen($fake) && ($own || $size === 128 && substr($bytes, 11, 2) === "\xff\xfe")) {
 				$this->own[$shared][substr($bits, 0, $shared)] = TRUE;

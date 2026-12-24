@@ -225,6 +225,7 @@ _UNRELATED_PAGES = (
     f"{ALERTS}?view=ip_block_stat",
     f"{ALERTS}?view=dnsbl_stat",
     LOG,
+    DIAGNOSTICS,
     SYNC,
     CROWDSEC,
     CROWDSEC_STATUS,
