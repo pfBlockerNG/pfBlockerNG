@@ -61,6 +61,7 @@ func TestTheRsyncArgumentsOfABindAddressAndAnIPv6Pin(t *testing.T) {
 	}{
 		{"rsync://feed.example/m/l", "203.0.113.5", "", []string{"--timeout=5", "rsync://203.0.113.5/m/l"}},
 		{"feed.example::m/l", "203.0.113.5", "192.0.2.7", []string{"--timeout=5", "--address=192.0.2.7", "203.0.113.5::m/l"}},
+		{"feed.example::m/l", "203.0.113.5", "::ffff:192.0.2.7", []string{"--timeout=5", "--address=192.0.2.7", "203.0.113.5::m/l"}},
 		{"rsync://feed.example:8873/m/l", "2001:db8::1", "2001:db8::7", []string{"--timeout=5", "--address=2001:db8::7", "rsync://[2001:db8::1]:8873/m/l"}},
 		{"feed.example::m/l", "2001:db8::1", "", []string{"--timeout=5", "[2001:db8::1]::m/l"}},
 	} {
