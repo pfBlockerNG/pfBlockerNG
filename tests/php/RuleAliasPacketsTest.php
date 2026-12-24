@@ -201,4 +201,83 @@ final class RuleAliasPacketsTest extends TestCase
 
 		$this->assertSame([], pfb_rule_alias_packets($filter_rules, $pf_rules));
 	}
+
+	/**
+	 * Aliases that are not pfBlockerNG's: their names only contain pfb_ in another
+	 * letter case, or not at the start. pfBlockerNG names its own aliases pfB_.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function adminAliasesThatOnlyContainPfb(): array
+	{
+		return [
+			'lower-case prefix' => ['pfb_mylist'],
+			'upper-case prefix' => ['PFB_list'],
+			'mixed-case prefix' => ['Pfb_hosts'],
+			'pfb_ inside the name' => ['my_pfb_hosts'],
+			'pfB_ inside the name' => ['office_pfB_hosts'],
+		];
+	}
+
+	/** A rule over such an alias alone is not counted. */
+	#[DataProvider('adminAliasesThatOnlyContainPfb')]
+	public function testARuleOverAnAliasThatOnlyContainsPfbIsNotCounted(string $alias): void
+	{
+		$filter_rules = [
+			['descr' => 'admin rule', 'tracker' => 501, 'type' => 'block',
+				'source' => ['address' => $alias], 'destination' => ['address' => 'any']],
+		];
+		$pf_rules = [['tracker' => 501, 'packets' => 70]];
+
+		$this->assertSame([], pfb_rule_alias_packets($filter_rules, $pf_rules));
+	}
+
+	/** A rule with such an alias and a pfBlockerNG alias is counted once, under the pfBlockerNG alias. */
+	#[DataProvider('adminAliasesThatOnlyContainPfb')]
+	public function testARuleWithAnAdminAliasAndAPfbAliasIsCountedOnlyUnderThePfbAlias(string $alias): void
+	{
+		$filter_rules = [
+			['descr' => 'admin rule', 'tracker' => 502, 'type' => 'block',
+				'source' => ['address' => $alias], 'destination' => ['address' => 'pfB_Alpha_v4']],
+		];
+		$pf_rules = [['tracker' => 502, 'packets' => 25]];
+
+		$this->assertSame(
+			['pfB_Alpha_v4' => ['rule' => 1, 'packets' => 25, 'type' => 'Block']],
+			pfb_rule_alias_packets($filter_rules, $pf_rules)
+		);
+	}
+
+	/**
+	 * Every kind of alias pfBlockerNG builds keeps its count: feed aliases (v4, v6),
+	 * a GeoIP alias, and an aggregate alias in a rule of the admin's own.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function pfblockerngAliasKinds(): array
+	{
+		return [
+			'feed alias, IPv4' => ['pfB_Ads_v4', 'block'],
+			'feed alias, IPv6' => ['pfB_Ads_v6', 'reject'],
+			'Permit feed alias' => ['pfB_Allow_v4', 'pass'],
+			'Match feed alias' => ['pfB_Watch_v4', 'match'],
+			'GeoIP alias' => ['pfB_NAmerica_v4', 'block'],
+			'aggregate alias' => ['pfB_Deny_Aggregated_v4', 'block'],
+		];
+	}
+
+	#[DataProvider('pfblockerngAliasKinds')]
+	public function testEveryKindOfPfblockerngAliasKeepsItsCount(string $alias, string $type): void
+	{
+		$filter_rules = [
+			['descr' => 'rule', 'tracker' => 601, 'type' => $type,
+				'source' => ['address' => 'any'], 'destination' => ['address' => $alias]],
+		];
+		$pf_rules = [['tracker' => 601, 'packets' => 9]];
+
+		$this->assertSame(
+			[$alias => ['rule' => 1, 'packets' => 9, 'type' => ucfirst($type)]],
+			pfb_rule_alias_packets($filter_rules, $pf_rules)
+		);
+	}
 }
