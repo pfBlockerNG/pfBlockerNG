@@ -10285,8 +10285,11 @@ function pfb_ip_unapplied_drop(string $alias): void
 /**
  * Leave the re-block marker beside the IP unlock store: the next Update replaces every alias table from its alias file
  * (pfb_unlock_pending()). Unlock and Re-Lock leave it once they changed a live table, and Whitelist when it drops the Unlock
- * row of a host whose table is still changed: that row alone is easily lost. Suppress leaves none: it changes the alias file
- * and the member lists with the table (pfb_alerts_suppress_files()), so they already agree.
+ * row of a host whose table is still changed: that row alone is easily lost. Suppress leaves none. With Suppression on, it
+ * takes the host out of a Deny alias file as well (pfb_alerts_suppress_files()), so the replace keeps it out; a step that
+ * failed leaves the alias for the next Update to build again. Otherwise an Update lists the host again, as configured.
+ * The marker is read when a pass reaches its alias tables, so a pass already running does not lose it, as it would a mark in
+ * pfb_ip_unapplied(): Unlock and a Whitelist of a permitted host do not hold the feed-pass lock when they mark.
  */
 function pfb_alerts_ip_reblock(): void
 {

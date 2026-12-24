@@ -6242,7 +6242,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// gating, $pfb_alias_lists may be empty (if no feed changed this pass), so
 				// explicitly add all active aliases to the reload set here — same as the old
 				// $pfb_alias_lists_all widening via repcheck, but explicit (#519 contract).
-				$pfb_alias_lists = array_unique(array_merge($pfb_alias_lists, $pfb_alias_lists_all));
+				// An alias file this pass could not write still holds the previous set: its table waits for the next pass.
+				$pfb_alias_lists = array_unique(array_merge($pfb_alias_lists, array_diff($pfb_alias_lists_all, $pfb_ip_unwritten)));
 			}
 
 			// ADR-40: $pfb_alias_lists is the content-diff set — aliases whose
