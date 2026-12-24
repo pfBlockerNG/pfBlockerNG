@@ -148,7 +148,8 @@ var ipHoleTurn turn.Queue
 
 // serveJobs runs each job request on l, from the package folder dir, with feeds what the localfeed job reads with, until every
 // holder of Core's end has closed it (a worker of an earlier Core may still hold one), then closes l. A platform request is
-// answered from src (nil: refused). In safe mode only the settings job runs.
+// answered from src (nil: refused). In safe mode only what pfB-DNS needs runs: these, the
+// pinholes its replies open, and the settings job.
 func serveJobs(l *net.UnixConn, dir string, feeds localFeeds, lst *listeners, src *platformSource, logf func(string, ...any)) {
 	defer l.Close()
 	for {
@@ -173,7 +174,18 @@ func serveJobs(l *net.UnixConn, dir string, feeds localFeeds, lst *listeners, sr
 			}()
 			continue
 		}
-		if j.Name != "settings" && lst != nil && lst.inSafeMode() { // a DNS-only Core reads its settings, and does nothing else (#4986)
+		if j.Name == link.Pinholes {
+			after, done := pinholesTurn.Next() // taken here, in arrival order
+			go func() {
+				defer close(done)
+				if after != nil {
+					<-after
+				}
+				answerPinholes(j, ctrl, files, pf, logf)
+			}()
+			continue
+		}
+		if j.Name != "settings" && lst != nil && lst.inSafeMode() { // a DNS-only Core does nothing else (#4986)
 			closeAll(files)
 			_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: "refused: the " + j.Name + " job does not run in safe mode"})
 			_ = ctrl.Close()
@@ -187,17 +199,6 @@ func serveJobs(l *net.UnixConn, dir string, feeds localFeeds, lst *listeners, sr
 					<-after
 				}
 				answerTables(j, ctrl, files, pf, logf)
-			}()
-			continue
-		}
-		if j.Name == link.Pinholes {
-			after, done := pinholesTurn.Next() // taken here, in arrival order
-			go func() {
-				defer close(done)
-				if after != nil {
-					<-after
-				}
-				answerPinholes(j, ctrl, files, pf, logf)
 			}()
 			continue
 		}
