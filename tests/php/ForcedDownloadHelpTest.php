@@ -51,4 +51,39 @@ final class ForcedDownloadHelpTest extends TestCase
 		$scope = pfb_test_page_eval(substr($source, $start, $end - $start), ['pconfig' => $post]);
 		$this->assertSame([$parse, $download], [$scope['pfb_force_parse'], $scope['pfb_force_download']]);
 	}
+
+	/** @return array<string, array{array<string, string>, array<string, string>, list<mixed>}> */
+	public static function runs(): array
+	{
+		return [
+			'both controls'     => [[], ['run' => '', 'pfb_scope' => 'ip', 'pfb_force_parse' => 'on', 'pfb_force_download' => 'feeds'], ['ip', TRUE, 'feeds']],
+			'neither'           => [[], ['run' => '', 'pfb_scope' => 'dnsbl', 'pfb_force_download' => 'none'], ['dnsbl', FALSE, 'none']],
+			'the Wizard reload' => [['wizard' => 'reload'], [], ['both', TRUE, 'none']],
+		];
+	}
+
+	/** Run Now hands both controls to Core, and the Wizard reload is a forced parse of both scopes. */
+	#[DataProvider('runs')]
+	public function testRunNowAndTheWizardAskCoreForTheForcedParts(array $get, array $post, array $want): void
+	{
+		$page = 'src/usr/local/www/pfblockerng/pfblockerng_update.php';
+		$code = pfb_test_page_region($page, '// Wizard handler', '// Define default Alerts Tab href link')
+			. str_replace(['pfbupdate_status(', "'pfb_core_call'"], ['print(', '$core'],
+				pfb_test_page_region($page, '// Run Now handler', 'if ($pfb_wizard) {')) . '}';
+		$asked = NULL;
+		$core = static function (string $method, array $params) use (&$asked): array {
+			$asked = [$params['scope'], $params['forceParse'], $params['forceDownload']];
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+		$saved = $_GET;
+		$_GET = $get;
+		ob_start();
+		try {
+			pfb_test_page_eval($code, ['pconfig' => $post, 'pfb' => ['enable' => PfbToggle::On], 'core' => $core]);
+		} finally {
+			ob_end_clean();
+			$_GET = $saved;
+		}
+		$this->assertSame($want, $asked);
+	}
 }

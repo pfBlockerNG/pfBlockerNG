@@ -55,10 +55,8 @@ final class CliUpdateVerbsTest extends TestCase
 			'forcecheck unknown scope'    => [['forcecheck', 'scope=x'], ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'scheduled']],
 			'forcecheck of all feeds'     => [['forcecheck', 'scope=ip', 'download=feeds'],
 				['trigger' => 'manual', 'scope' => 'ip', 'forceParse' => FALSE, 'forceDownload' => 'feeds']],
-			'forcecheck, unknown download' => [['forcecheck', 'download=x'],
-				['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'scheduled']],
 			'forcecheck, no download'     => [['forcecheck', 'download=none'],
-				['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'scheduled']],
+				['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none']],
 			'the last scope given'        => [['pfb_trigger', 'scope=ip', 'scope=dnsbl'],
 				['trigger' => 'manual', 'scope' => 'dnsbl', 'forceParse' => FALSE, 'forceDownload' => 'none']],
 			'an Extra verb is none'       => [['dcc'], NULL],
@@ -245,18 +243,36 @@ final class CliUpdateVerbsTest extends TestCase
 		$this->assertSame("ours\n", $this->out);
 	}
 
-	/** Two Updates that differ in the forced download alone are two: the one before ours, of the same second, is waited out. */
-	public function testAnUpdateWithAnotherForcedDownloadIsNotOurs(): void
+	/** An unknown `download=` is refused before Core is asked: another download than the one meant would go unnoticed. */
+	public function testAnUnknownDownloadIsRefused(): void
 	{
-		$with = static function (array $answer, string $download): array {
-			$answer['body']['update']['forceDownload'] = $download;
+		$request = pfb_cli_update_request(['pfblockerng.php', 'forcecheck', 'download=feed']);
+
+		$this->assertSame(1, $this->follow((array) $request, $this->core(self::ok([]))));
+		$this->assertSame("pfblockerng.php: unknown download=feed: use one of none, scheduled, feeds\n", $this->err);
+		$this->assertSame([], $this->calls);
+	}
+
+	/** @return array<string, array{array<string, mixed>}> */
+	public static function otherForces(): array
+	{
+		return ['another forced download' => [['forceDownload' => 'scheduled']], 'no forced parse' => [['forceParse' => FALSE]]];
+	}
+
+	/** Two Updates that differ in one forced part alone are two: the one before ours, of the same second, is waited out. */
+	#[DataProvider('otherForces')]
+	public function testAnUpdateWithAnotherForceIsNotOurs(array $other): void
+	{
+		$request = ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => TRUE, 'forceDownload' => 'feeds'];
+		$with = static function (array $answer, array $force): array {
+			$answer['body']['update'] = $force + $answer['body']['update'];
 			return $answer;
 		};
-		$code = $this->follow(['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'feeds'], $this->core(self::ok([]),
-			$with(self::update(FALSE, "scheduled\n", '9', 'failed'), 'scheduled'), $with(self::update(FALSE, "all\n", '4', 'success'), 'feeds')));
+		$code = $this->follow($request, $this->core(self::ok([]),
+			$with(self::update(FALSE, "other\n", '9', 'failed'), $other + $request), $with(self::update(FALSE, "ours\n", '4', 'success'), $request)));
 
 		$this->assertSame(0, $code, $this->err);
-		$this->assertSame("all\n", $this->out);
+		$this->assertSame("ours\n", $this->out);
 	}
 
 	/**

@@ -250,7 +250,7 @@ may open the wizard itself until you finish or skip it.
 | Looked at “Python Group Policy / Regex / no AAAA” | Same ideas, without the word “Python” in the title |
 | Had TLD blacklist and whitelist together | **TLD Allow list** and **TLD Blacklist** |
 | Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, then set it enabled on the group edit page |
-| Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Force** is None / Parse / Download / Both (see below) |
+| Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Force parse** and **Force download** are separate (see below) |
 | Only had IPv4 suppression | IP has **IPv4 Suppression** and **IPv6 Suppression**; interface/rules sit higher on the page |
 | Looked at package logs only under Logs | You can also enable syslog and use **Status → System Logs → Packages → pfBlockerNG** |
 
@@ -261,10 +261,11 @@ feed pass runs (see **Pending changes** below).
 On **Update**, before you press Run Now:
 
 - **Run Scope** — Both, IP only, or DNSBL only
-- **Force** — **None** = everyday run (only lists that actually changed).
-  **Parse** = rebuild from files already on disk. **Download** = re-fetch
-  files, reload only if they changed. **Both** = re-fetch and rebuild
-  everything
+- **Force parse** — on = rebuild every list, from files already on disk
+  unless they are downloaded too. Off = only lists that actually changed
+- **Force download** — **None** = everyday run. **Scheduled feeds** =
+  re-fetch the feeds, but not one that has its list and is on **HOLD** or in
+  a group set to **Never**. **All feeds** = re-fetch those too
 
 If a run is already going, Run Now may be skipped. Use **View** / **End
 View** to watch the live log.
@@ -284,7 +285,7 @@ list (`/32` through `/128`), below IPv4 Suppression.
 - [ ] Enable **Suppression** at the top of the IP page (still on by default)
 - [ ] Open **IPv6 Suppression**, add a test IPv6 address you do **not** want
       blocked, save
-- [ ] **Update → Run Now**, Force **Parse**, Scope **IP**
+- [ ] **Update → Run Now**, **Force parse** on, Scope **IP**
 - [ ] Confirm that address is no longer in the deny table / still reaches you.
       Use an IPv6 you **already saw blocked** in Reports, or skip this if you
       have no IPv6 deny hits yet — an unused address proves nothing
@@ -298,7 +299,7 @@ the right list.
 the IP page.
 
 - [ ] Set the IPv4 **Suppression CIDR Limit** to 8, save, then **Update → Run Now**,
-      Force **Parse**, Scope **IP**
+      **Force parse** on, Scope **IP**
 - [ ] A feed range such as `8.8.8.8/1` now shows as the single address `8.8.8.8/32`
       in the list's alias, and in `pfB_DNSBLIP_v4` when a DNSBL feed listed it
 
@@ -387,7 +388,7 @@ empty list is never empty). Leave the default unless you already changed it
 in v3.
 
 - [ ] Leave **Auto** for normal testing
-- [ ] Run a normal update (Force **None**) after a small feed change
+- [ ] Run a normal update (nothing forced) after a small feed change
 - [ ] Confirm blocking still works. Auto vs Replace is hard to see; if the
       update log hangs for a long time on a small list change, note it.
       Do not treat a quiet, finished run as proof of Auto vs Replace
@@ -732,7 +733,7 @@ pause is then expected) if you changed DNSBL *settings*, if the box is
 low on RAM, or if the swap path is otherwise unavailable.
 
 - [ ] Start a repeating lookup on a client (`dig` in a loop is enough)
-- [ ] **Update → Run Now**, Scope **DNSBL**, Force **None**, without
+- [ ] **Update → Run Now**, Scope **DNSBL**, nothing forced, without
       changing DNSBL settings first
 - [ ] Lookups should keep succeeding (or keep blocking) during the run
 - [ ] If the log shows an Unbound restart after a settings change or on a
@@ -745,15 +746,15 @@ name is blocked immediately.
 
 ### IP: only reload what changed
 
-Force and Scope are on the Update page (see the menu section above).
+The two Force controls and Scope are on the Update page (see the menu section above).
 
 Combined with **Alias Table Apply Mode = Auto**, a small IP list change is
 applied as add/remove on the live table.
 
-- [ ] Force **None**, Scope **Both**, Run Now — this is everyday use
+- [ ] Nothing forced, Scope **Both**, Run Now — this is everyday use
 - [ ] Confirm the log talks about skipped/unchanged lists when nothing
       moved
-- [ ] Force **Parse**, Scope **IP** after you edited suppression by hand
+- [ ] **Force parse** on, Scope **IP** after you edited suppression by hand
 
 ### Pending changes
 

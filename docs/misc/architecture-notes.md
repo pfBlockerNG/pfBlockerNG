@@ -1303,7 +1303,7 @@ Update or a retry does so only inside the apply window, and one outside it that 
 the database; one asked for by hand does so at any time. A DNSBL Update, or a scheduled one that finds nothing due, does not
 build the IP lists. A new version of the database recomputes nothing by itself: dMax uses it from the next Update that
 recomputes the lists, and Max for each feed from that feed's next change, or for all of them from the next change of a setting
-or Force Reload. While dMax or Max needs the database and there is none, `country_database_missing` is open; it closes once the IP
+or an Update with **Force parse**. While dMax or Max needs the database and there is none, `country_database_missing` is open; it closes once the IP
 lists were built with one.
 
 **Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with the

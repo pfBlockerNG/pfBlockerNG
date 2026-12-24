@@ -280,7 +280,21 @@ function pfb_update_view_response(array $query, callable $call): array {
 }
 
 // What a forced download downloads again (StartUpdate's forceDownload): nothing, the feeds of a schedule, or all feeds.
-const PFB_FORCE_DOWNLOADS = ['none', 'scheduled', 'feeds'];
+enum PfbForceDownload: string
+{
+	case None      = 'none';
+	case Scheduled = 'scheduled';
+	case Feeds     = 'feeds';
+
+	public function label(): string
+	{
+		return match ($this) {
+			self::None      => 'None',
+			self::Scheduled => 'Scheduled feeds',
+			self::Feeds     => 'All feeds',
+		};
+	}
+}
 
 /**
  * Run Now and the Wizard reload (issue #3941): ask Core for a `manual` Update of $scope, with a forced parse and a forced download
@@ -293,7 +307,7 @@ const PFB_FORCE_DOWNLOADS = ['none', 'scheduled', 'feeds'];
  */
 function pfb_update_start(string $scope, bool $parse, string $download, callable $call): string {
 	$scope = in_array($scope, ['ip', 'dnsbl', 'both'], TRUE) ? $scope : 'both';
-	$download = in_array($download, PFB_FORCE_DOWNLOADS, TRUE) ? $download : 'none';
+	$download = (PfbForceDownload::tryFrom($download) ?? PfbForceDownload::None)->value;
 	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'manual', 'scope' => $scope,
 		'forceParse' => $parse, 'forceDownload' => $download], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$failure = pfb_update_core_failure($answer);
@@ -593,7 +607,8 @@ const PFB_CLI_UNAVAILABLE_POLLS = 60;
  * in-process: the last `scope=` given, `both` when it is unknown. Every one is a `manual` Update, as the owner decided for these
  * entries ("manual or apply, as fits"): `cron`, verb or pfb_trigger trigger, too, since Core's `retry` runs the due Extras
  * first, which the verb never did. A forced pfb_trigger is a reload (`forceParse`), as `updateip` and `updatednsbl` are;
- * `forcecheck` downloads the scheduled feeds again, or with `download=feeds` all feeds, and with `hashes=true` parses them again too.
+ * `forcecheck` downloads the scheduled feeds again, or what `download=` names, and with `hashes=true` parses them again too. An unknown
+ * `download=` is left for pfb_cli_update_run() to refuse.
  *
  * @param list<string> $argv
  * @return ?array{trigger: string, scope: string, forceParse: bool, forceDownload: string}
@@ -601,7 +616,7 @@ const PFB_CLI_UNAVAILABLE_POLLS = 60;
 function pfb_cli_update_request(array $argv): ?array {
 	$args = array_slice($argv, 2);
 	$scope = 'both';
-	$download = 'scheduled';
+	$download = PfbForceDownload::Scheduled->value;
 	foreach ($args as $arg) {
 		if (str_starts_with($arg, 'scope=')) {
 			$scope = substr($arg, 6);
@@ -609,7 +624,6 @@ function pfb_cli_update_request(array $argv): ?array {
 			$download = substr($arg, 9);
 		}
 	}
-	$download = $download !== 'none' && in_array($download, PFB_FORCE_DOWNLOADS, TRUE) ? $download : 'scheduled';
 	$scope = in_array($scope, ['ip', 'dnsbl', 'both'], TRUE) ? $scope : 'both';
 	$manual = static fn (string $scope, bool $parse, string $download = 'none'): array
 		=> ['trigger' => 'manual', 'scope' => $scope, 'forceParse' => $parse, 'forceDownload' => $download];
@@ -682,6 +696,10 @@ function pfb_cli_deprecate(string $verb, callable $err): void {
  */
 function pfb_cli_update_run(array $request, callable $call, ?callable $out, callable $err, callable $sleep, int $polls = PFB_CLI_UPDATE_POLLS,
     ?callable $now = NULL): int {
+	if (PfbForceDownload::tryFrom($request['forceDownload']) === NULL) {
+		$err("pfblockerng.php: unknown download={$request['forceDownload']}: use one of " . implode(', ', array_column(PfbForceDownload::cases(), 'value')) . "\n");
+		return 1;
+	}
 	$asked = ($now ?? 'time')();
 	$failure = pfb_update_core_failure($call('StartUpdate', ['requestId' => bin2hex(random_bytes(16))] + $request, NULL, PFB_CORE_PAGE_TIMEOUT));
 	if ($failure !== NULL) {
@@ -15604,7 +15622,7 @@ function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 	$retry = "{$pfb['dnsbl_file']}.reload";
 	$retry_recorded ??= (@file_get_contents($retry) === 'accounting' || pfb_unbound_py_atomic_write_root($retry, 'accounting'));
 	if (!$retry_recorded) {
-		$notice = "DNSBL accounting retry could not be recorded [ {$retry} ]. Repair the marker or storage, then run Force Parse.";
+		$notice = "DNSBL accounting retry could not be recorded [ {$retry} ]. Repair the marker or storage, then use 'Run Now' on 'Update' with 'Force parse' enabled.";
 		pfb_logger("\n{$notice}", 2);
 		file_notice('pfBlockerNG DNSBL', $notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
 	}

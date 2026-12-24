@@ -131,15 +131,15 @@ def test_force_download_radios_exclude_each_other_and_leave_force_parse(
 ) -> None:
     """The `Force download` radios uncheck each other, and none of them touches `Force parse` (issue #5906).
 
-    The page keeps what an earlier test posted, so the test starts from None and an unchecked `Force parse` of its own.
+    The page opens with None chosen and `Force parse` unchecked.
     """
     page = browser_page
     _open(page, webui, UPDATE_PAGE)
 
     parse = page.locator("#pfb_force_parse")
     radios = {name: page.locator(f"#pfb_force_download_{name}") for name in ("none", "scheduled", "feeds")}
-    expect(radios["none"]).to_be_visible(timeout=JS_TIMEOUT_MS)
-    parse.uncheck()
+    expect(radios["none"]).to_be_checked(timeout=JS_TIMEOUT_MS)
+    expect(parse).not_to_be_checked(timeout=JS_TIMEOUT_MS)
 
     for parsed in (False, True):
         parse.set_checked(parsed)

@@ -92,7 +92,8 @@ if (isset($pconfig['pfb_scope']) && !in_array($pconfig['pfb_scope'], $pfb_allowe
 	$pconfig['pfb_scope'] = 'both';
 }
 $pfb_force_parse	= ($pconfig['pfb_force_parse'] ?? '') === 'on';
-$pfb_force_download	= in_array($pconfig['pfb_force_download'] ?? NULL, PFB_FORCE_DOWNLOADS, TRUE) ? $pconfig['pfb_force_download'] : 'none';
+$pfb_force_download	= is_string($pconfig['pfb_force_download'] ?? NULL) ? $pconfig['pfb_force_download'] : '';
+$pfb_force_download	= (PfbForceDownload::tryFrom($pfb_force_download) ?? PfbForceDownload::None)->value;
 
 // Define default Alerts Tab href link (Top row)
 $get_req = pfb_alerts_default_page();
@@ -270,9 +271,9 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('Process all lists again, also when nothing changed. Default: <strong>Disabled</strong>.');
 
 $group = new Form_Group('Force download');
-foreach (['none' => 'None', 'scheduled' => 'Scheduled feeds', 'feeds' => 'All feeds'] as $pfb_value => $pfb_label) {
-	$group->add(new Form_Checkbox('pfb_force_download', NULL, $pfb_label, $pfb_force_download === $pfb_value, $pfb_value))
-		->displayAsRadio("pfb_force_download_{$pfb_value}")->setWidth(3);
+foreach (PfbForceDownload::cases() as $pfb_choice) {
+	$group->add(new Form_Checkbox('pfb_force_download', NULL, $pfb_choice->label(), $pfb_force_download === $pfb_choice->value, $pfb_choice->value))
+		->displayAsRadio("pfb_force_download_{$pfb_choice->value}")->setWidth(3);
 }
 $group->setHelp('What to download again. Default: <strong>None</strong>.'
 	. '<div class="infoblock"><dl>'
@@ -280,8 +281,9 @@ $group->setHelp('What to download again. Default: <strong>None</strong>.'
 	. '<dt>Scheduled feeds</dt><dd>Every enabled feed. One that has its list is left out when it is on <strong>HOLD</strong>, '
 	. 'or when the <strong>Update Frequency</strong> of its group is <strong>Never</strong>.</dd>'
 	. '<dt>All feeds</dt><dd>Every enabled feed, those on <strong>HOLD</strong> and in groups set to <strong>Never</strong> included. The settings do not change.</dd>'
-	. '</dl><p>A feed whose download fails keeps the list it has. Without <strong>Force parse</strong>, a feed that turns out unchanged is not processed again. '
-	. 'MaxMind, ASN, TOP1M and DNSBL Category data are not downloaded again.</p></div>');
+	. '</dl><p>A feed whose download fails keeps the list it has. Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again '
+	. 'only if its group has a <strong>Pre-process Script</strong> or a <strong>Post-process Script</strong>.</p>'
+	. '<p>None of these is downloaded again:</p><ul><li>MaxMind</li><li>ASN</li><li>TOP1M</li><li>DNSBL Category</li></ul></div>');
 $section->add($group);
 
 $group = new Form_Group(NULL);
