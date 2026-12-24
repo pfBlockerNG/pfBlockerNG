@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from collections.abc import Iterator
 
 import pytest
@@ -168,6 +169,34 @@ def test_cli_addbypass_then_removebypass_exempts_client(control_vm: tuple[SmokeV
     restored = h.dns_probe_client(client_vm, blocked, "A")
     assert h.is_vip(restored), f"{blocked} should be VIP-blocked again after removebypass, got {restored}"
     assert seq_remove > seq_add, f"removebypass seq {seq_remove} did not advance past addbypass seq {seq_add}"
+
+
+def test_a_later_untimed_addbypass_outlives_the_timed_one(control_vm: tuple[SmokeVM, str], client_vm: SmokeVM) -> None:
+    """Scenario (issue #5951): the end of a timed addbypass leaves a later untimed addbypass of the client.
+
+    Given the domain is VIP-blocked for the civm client,
+    When ``dnsbl-control addbypass <CLIENT_LAN_IP> 3`` and then ``addbypass <CLIENT_LAN_IP>`` are applied,
+    And the 3 seconds are over,
+    Then the domain still resolves clean for that client;
+    And ``removebypass`` blocks it again (the fixture's baseline).
+    """
+    vm, blocked = control_vm
+    client = CLIENT_LAN_IP
+    before = h.dns_probe_client(client_vm, blocked, "A")
+    assert h.is_vip(before), f"{blocked} expected VIP block before addbypass, got {before}"
+
+    try:
+        h.wait_control_applied(vm, h.dnsbl_control_cli(vm, "addbypass", client, "3"))
+        h.wait_control_applied(vm, h.dnsbl_control_cli(vm, "addbypass", client))
+        time.sleep(6)
+        h.flush_unbound_cache(vm)
+        after = h.dns_probe_client(client_vm, blocked, "A")
+        assert not h.is_vip(after), f"the end of the timed addbypass ended the later untimed one: {blocked} {after}"
+    finally:
+        h.wait_control_applied(vm, h.dnsbl_control_cli(vm, "removebypass", client))
+        h.flush_unbound_cache(vm)
+    restored = h.dns_probe_client(client_vm, blocked, "A")
+    assert h.is_vip(restored), f"{blocked} should be VIP-blocked again after removebypass, got {restored}"
 
 
 def test_dnsbl_control_off_makes_cli_channel_inert(control_vm: tuple[SmokeVM, str], client_vm: SmokeVM) -> None:

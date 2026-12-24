@@ -1942,6 +1942,9 @@ def init_standard(id: int, env: module_env) -> bool:
     whiteDB: dict[str, Any] = {}
     hstsDB: dict[str, Any] = {}
     gpListDB = defaultdict(str)
+    # issue #5951: a timer started before this load no longer owns a removal.
+    with _gp_bypass_timer_lock:
+        _gp_bypass_timer.clear()
     gpNetDB = []
     noAAAADB = defaultdict(str)
     feedGroupDB: defaultdict[str, Any] = defaultdict(str)
@@ -4590,20 +4593,49 @@ def python_control_sleep(duration: int, arg: Any) -> bool:
     return True
 
 
-# Python_control Add Bypass IP for specified duration. ``b_ip`` is None when the address
-# already had an exemption (configured or untimed), which then outlives the timer (#5152).
-def python_control_addbypass(duration: int, b_ip: str | None) -> bool:
-    global pfb, gpListDB
+# Token of the timed addbypass that still owns removal of a gpListDB key (#5951).
+# A later untimed addbypass, removebypass, or init_standard() drops the entry; the
+# timer removes the key only while its own token is still here.
+_gp_bypass_timer: dict[str, object] = {}
+_gp_bypass_timer_lock: Any = threading.Lock() if pfb.get("mod_threading") else nullcontext()
 
+
+# Sleep, then remove the exemption this command added. ``b_ip`` is None when the address
+# was already exempt (#5152). ``owner`` is (token, gpListDB, key); the key is removed only
+# while that token still owns it and gpListDB is still that map (#5951).
+def python_control_addbypass(duration: int, b_ip: str | None, owner: tuple[object, Any, str]) -> bool:
     try:
         time.sleep(duration)
-        if b_ip is not None and gpListDB.get(b_ip) is not None:
-            gpListDB.pop(b_ip)
-            return True
+        if b_ip is None:
+            return False
+        token, db, key = owner
+        with _gp_bypass_timer_lock:
+            if _gp_bypass_timer.get(key) is token and db is gpListDB and gpListDB.get(b_ip) is not None:
+                gpListDB.pop(b_ip)
+                return True
     except Exception as e:
         sys.stderr.write("[pfBlockerNG] python_control_addbypass: {}".format(e))
         pass
     return False
+
+
+def _gp_bypass_release(token: object, key: str) -> None:
+    with _gp_bypass_timer_lock:
+        if _gp_bypass_timer.get(key) is token:
+            _gp_bypass_timer.pop(key, None)
+
+
+def _gp_bypass_timer_target(token: object, key: str, db: Any) -> Callable[[int, str | None], bool]:
+    # python_control_start_thread passes two arguments. The token and map stay with this command.
+    owner = (token, db, key)
+
+    def _run(duration: int, b_ip: str | None) -> bool:
+        try:
+            return python_control_addbypass(duration, b_ip, owner)
+        finally:
+            _gp_bypass_release(token, key)
+
+    return _run
 
 
 # PFBL-03: the SINGLE DNSBL-control command handler. Both transports route
@@ -4688,12 +4720,23 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                         # Validate Duration argument
                         duration = python_control_duration(control_command[3])
                         if duration:
-                            # Ensure thread is not active
-                            if not python_control_thread("addbypass" + key):
+                            # In progress means this key's removal is still owned, not that a
+                            # thread of this name is alive: a later command drops the token
+                            # while the old thread sleeps out its time (#5951).
+                            with _gp_bypass_timer_lock:
+                                busy = key in _gp_bypass_timer
+                                if not busy:
+                                    token = object()
+                                    _gp_bypass_timer[key] = token
+                            if not busy:
                                 added = key if gpListDB.get(key) is None else None
                                 if not python_control_start_thread(
-                                    "addbypass" + key, python_control_addbypass, duration, added
+                                    "addbypass" + key,
+                                    _gp_bypass_timer_target(token, key, gpListDB),
+                                    duration,
+                                    added,
                                 ):
+                                    _gp_bypass_release(token, key)
                                     control_rcd = False
                                     control_msg = "Python_control: Add bypass for IP: [ {} ] thread failed".format(b_ip)
                                 else:
@@ -4710,16 +4753,21 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                                 "Python_control: Add bypass for IP: [ {} ]: duration [ {} ] out of range (1-3600sec)"
                             ).format(b_ip, control_command[3])
                     else:
-                        # Add bypass called without duration
+                        # Add bypass called without duration. This command now owns the
+                        # address, so the timed removal started earlier must not run.
                         if control_rcd:
-                            gpListDB[key] = 0
+                            with _gp_bypass_timer_lock:
+                                _gp_bypass_timer.pop(key, None)
+                                gpListDB[key] = 0
 
                 elif control_command[1] == "removebypass":
-                    if gpListDB.get(key) is not None:
-                        control_msg = "Python_control: Remove bypass for IP: [ {} ]".format(b_ip)
-                        gpListDB.pop(key)
-                    else:
-                        control_msg = "Python_control: IP not in Group Policy: [ {} ]".format(b_ip)
+                    with _gp_bypass_timer_lock:
+                        _gp_bypass_timer.pop(key, None)
+                        if gpListDB.get(key) is not None:
+                            control_msg = "Python_control: Remove bypass for IP: [ {} ]".format(b_ip)
+                            gpListDB.pop(key)
+                        else:
+                            control_msg = "Python_control: IP not in Group Policy: [ {} ]".format(b_ip)
 
     return control_rcd, control_msg
 
