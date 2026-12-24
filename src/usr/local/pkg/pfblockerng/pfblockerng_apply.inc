@@ -5519,6 +5519,46 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		exec("{$pfb['script']} pmax x {$pfb['pmax']} {$pfb_rec_matrix['dedup']} {$elog}");
 	}
 
+	// issue #5680: recompute removes rows from a continent file after its alias file was published.
+	// A changed set is published again and loaded this pass; an equal set is left alone.
+	if ($pfb_recompute_ran_v4 || $pfb_recompute_ran_v6) {
+		foreach (array_keys($pfb_geoip_origs) as $pfb_cc) {
+			$pfb_cc_family = $pfb_dedup_families[$pfb_cc] ?? '';
+			if (($pfb_cc_family === '_v4' && !$pfb_recompute_ran_v4)
+			    || ($pfb_cc_family === '_v6' && !$pfb_recompute_ran_v6)) {
+				continue;
+			}
+			$pfb_cc_deny = "{$pfb['denydir']}/{$pfb_cc}.txt";
+			if (!is_file($pfb_cc_deny)) {
+				continue;
+			}
+			$pfb_cc_raw = @file_get_contents($pfb_cc_deny);
+			if ($pfb_cc_raw === FALSE) {
+				continue;
+			}
+			$pfb_cc_set = pfb_canonical_alias_set($pfb_cc_raw);
+			// An emptied continent publishes the placeholder, as empty GeoIP data does, and is compared as that.
+			if ($pfb_cc_set === array()) {
+				$pfb_cc_set = array(pfb_placeholder_for_family($pfb['ip_ph'], $pfb_cc_family === '_v6' ? 'v6' : 'v4'));
+			}
+			$pfb_cc_alias = "{$pfb['aliasdir']}/{$pfb_cc}.txt";
+			if (!pfb_alias_set_different($pfb_cc_set, $pfb_cc_alias)) {
+				continue;
+			}
+			// The next Update loads a table this pass marked and did not reach.
+			pfb_ip_unapplied_mark($pfb_cc);
+			if (pfb_write_canonical_alias($pfb_cc_alias, $pfb_cc_set)) {
+				$pfb_geoip_alias_lists[] = $pfb_cc;
+			} else {
+				// The alias file still holds the previous set, so the table is not loaded from it.
+				// Drop the saved continent data so the next pass publishes again (issue #4191).
+				$pfb_ip_unwritten[]    = $pfb_cc;
+				$pfb_geoip_alias_lists = array_values(array_diff($pfb_geoip_alias_lists, array($pfb_cc)));
+				unlink_if_exists($pfb_geoip_origs[$pfb_cc]);
+			}
+		}
+	}
+
 	#################################################
 	#	CONFIGURE ALIASES AND FIREWALL RULES	#
 	#################################################
