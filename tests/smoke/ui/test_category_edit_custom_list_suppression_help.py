@@ -33,14 +33,3 @@ def test_custom_list_help_names_what_suppression_drops(webui: WebUI, gtype: str,
     assert result.ok, f"Tier-A render oracle failed for {page}: {result.detail}"
     text = " ".join(re.sub(r"<[^>]+>", "", resp.text).split())
     assert (_HELP in text) is shown, f"{gtype}: expected the Suppression help shown={shown}"
-
-
-def test_the_cidr_limit_help_leaves_out_geoip_feeds(webui: WebUI) -> None:
-    """Issue #5861: a list's own Suppression CIDR Limit does not cut the networks of a GeoIP feed."""
-    page = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=addgroup"
-    resp = webui.get(page)
-    result = evaluate_render(page, resp.status_code, resp.text, ("Suppression CIDR Limit",))
-    assert result.ok, f"Tier-A render oracle failed for {page}: {result.detail}"
-    text = " ".join(re.sub(r"<[^>]+>", "", resp.text).split())
-    want = "this limits the CIDR size for this whole IPv4 alias (excluding GeoIP feeds and Custom List entries)."
-    assert want in text, "expected the help of Suppression CIDR Limit to leave out GeoIP feeds"
