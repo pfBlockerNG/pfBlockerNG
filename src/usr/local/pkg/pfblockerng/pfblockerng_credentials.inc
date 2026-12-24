@@ -34,33 +34,10 @@ const PFB_FEED_CREDENTIAL_CELLS = ['credential', 'auth', 'basic_user', 'basic_pa
  * The credential sets the feeds catalog declares, by ID: each provider's label, registration page and fields. docs/misc/feeds-catalog.md
  * has the format.
  *
- * @return array<string, array{label: mixed, register?: string, fields: array<string, array{label: mixed, secret: bool, was?: list<string>}>}>
+ * @return array<string, array{label: string, register?: string, fields: array<string, array{label: string, secret: bool, was?: list<string>}>}>
  */
 function pfb_catalog_credentials(): array {
-	global $pfb;
-	$sets = json_decode((string) @file_get_contents($pfb['feeds']), TRUE)['credentials'] ?? NULL;
-	return is_array($sets) ? $sets : [];
-}
-
-/**
- * A text of the catalog, as plain text: a plain string as it is; of `{"i18n": key}` the translation into the UI's language, else into its
- * base language (`pt` for `pt_BR`), else English; $id when there is none.
- */
-function pfb_catalog_text(mixed $text, string $id): string {
-	global $pfb;
-	if (!is_array($text)) {
-		return is_string($text) ? $text : $id;
-	}
-	$language = (string) config_get_path('system/language', '');
-	foreach ([$language, explode('_', $language)[0], 'en'] as $locale) {
-		if (preg_match('/^[A-Za-z_]+$/D', $locale) === 1) {
-			$found = json_decode((string) @file_get_contents(dirname($pfb['feeds']) . "/i18n/{$locale}.json"), TRUE)[$text['i18n'] ?? ''] ?? '';
-			if (is_string($found) && $found !== '') {
-				return $found;
-			}
-		}
-	}
-	return $id;
+	return pfb_feeds_catalog()['credentials'] ?? [];
 }
 
 /**
@@ -68,7 +45,7 @@ function pfb_catalog_text(mixed $text, string $id): string {
  * stored set has, with NULL. A renamed field's old name is none.
  *
  * @param array<string, string> $values the set's values by field
- * @return array<string, ?array{label: mixed, secret: bool, was?: list<string>}>
+ * @return array<string, ?array{label: string, secret: bool, was?: list<string>}>
  */
 function pfb_credential_set_fields(string $id, array $values): array {
 	$fields = pfb_catalog_credentials()[$id]['fields'] ?? [];
@@ -145,8 +122,7 @@ function pfb_catalog_feed_values(string $url, array $feed): ?array {
  *   that changed; each moved feed, `<kind> | <group> | <feed>`, with its set; each feed whose set holds another value, with that set
  */
 function pfb_feed_credentials_convert(array $sections): array {
-	global $pfb;
-	$catalog = json_decode((string) @file_get_contents($pfb['feeds']), TRUE);
+	$catalog = pfb_feeds_catalog();
 	$feeds = [];
 	foreach (['ipv4', 'ipv6', 'dnsbl'] as $type) {
 		foreach (array_merge(...array_values(array_column($catalog[$type] ?? [], 'feeds'))) as $feed) {

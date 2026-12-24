@@ -553,7 +553,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	}
 	$cursors = "{$pfb['outpostdir']}/pfb_apply_cursors.json";
 	unset($GLOBALS['pfb_test_core_call']);
-	$pages = array_map('basename', glob(dirname($pfb['feeds']) . '/pfblockerng_*.php') ?: []);
+	$pages = array_map('basename', glob("{$pfb['wwwdir']}/pfblockerng_*.php") ?: []);
 	sort($pages, SORT_STRING);
 	$parts = [];	// what the apply left of its work folder, the folder itself too, relative to the driver's folder
 	foreach (glob("{$pfb['outpostdir']}/outpost_apply*") ?: [] as $top) {

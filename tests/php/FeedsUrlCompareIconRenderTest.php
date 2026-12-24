@@ -228,6 +228,34 @@ final class FeedsUrlCompareIconRenderTest extends TestCase
 		$this->assertStringNotContainsString('ip_pre_primary.star', $other);
 	}
 
+	// Issue #5692: the catalog may come from a download, so nothing of it reaches the page as markup.
+	public function testNothingOfTheCatalogIsMarkup(): void
+	{
+		$evil = static fn(string $part): string => "{$part}'\"><b>&";
+		$feed = $this->buildFeed($evil('header'), 'https://example.test/' . $evil('url'), 'https://example.test/' . $evil('website'), ['feed' => $evil('feed'),
+			'register' => 'https://example.test/' . $evil('register'), 'donate' => 'https://example.test/' . $evil('donate'), 'info' => $evil('info'), 'status' => $evil('status'),
+			'alternate' => [['header' => $evil('alternate'), 'url' => 'https://example.test/' . $evil('alternate'), 'info' => $evil('note'), 'register' => 'https://example.test/' . $evil('join')]]]);
+		$info = [$evil('group') => ['action' => 'block', 'info' => $evil('about'), 'feeds' => [$feed]]];
+		$row = ['action' => 'block', 'rowid' => 1, 'state' => 'Enabled'];
+		foreach ([
+			'nothing stored' => ['aliasname' => 'Mine', 'url' => 'https://example.test/x', 'header' => 'X'],
+			'the alternate stored' => ['aliasname' => $evil('group'), 'url' => $feed['alternate'][0]['url'], 'header' => 'X'],
+			'the feed stored and disabled' => ['aliasname' => $evil('group'), 'url' => $feed['url'], 'header' => 'X', 'state' => 'Disabled', 'action' => 'Disabled'],
+		] as $case => $stored) {
+			$html = $this->renderType('ipv4', $info, [$stored + $row]);
+			$this->assertStringNotContainsString('<b>', $html, $case);
+			$this->assertDoesNotMatchRegularExpression('/&(?!amp;|emsp;|quot;|lt;|gt;|#039;|rowid=|act=|atype=)/', $html, $case);
+			foreach (['feed', 'website', 'header', 'url', 'info', 'about', 'group', 'register', 'donate', ...$case === 'the alternate stored' ? ['alternate', 'note', 'join'] : []] as $part) {
+				$this->assertStringContainsString("{$part}&#039;&quot;&gt;&lt;b&gt;&amp;", $html, "{$case}: {$part}");
+			}
+			// the message of the download's question is a JavaScript string that holds the address as it is
+			$this->assertGreaterThan(0, preg_match_all('/onclick="return confirm\((.*?)\)"/', $html, $asked));
+			foreach ($asked[1] as $message) {
+				$this->assertStringStartsWith('Download feed [ https://example.test/', json_decode(html_entity_decode($message, ENT_QUOTES), FALSE, 2, JSON_THROW_ON_ERROR));
+			}
+		}
+	}
+
 	// Issue #1657 coverage-matrix row 5: url_compare()'s $a_key moved from
 	// trailing (after $alternate/$alt_header/$alt_info/$alt_register) to just
 	// before $alternate, so the required parameter no longer sits after four

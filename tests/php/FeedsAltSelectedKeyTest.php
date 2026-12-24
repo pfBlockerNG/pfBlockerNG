@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  * alt_ VALUE was filtered; a crafted token like ``a/b`` spliced a path
  * separator into the config tree, writing an unintended nested node. Each
  * token is now vetted through PFB_FILTER_WORD (every shipped feed header is
- * word-charset; audited against pfblockerng_feeds.json) before any key use.
+ * word-charset; audited against the feeds catalog) before any key use.
  *
  * Like WidgetSubmitPostGuardTest, the page carries top-level execution and
  * cannot be require()d off-appliance, so the REAL alt_selected block is

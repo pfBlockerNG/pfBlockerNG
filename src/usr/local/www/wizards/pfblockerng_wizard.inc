@@ -178,8 +178,8 @@ function step4_submitphpaction() {
 	pfb_wizard_skip_check();
 
 	// Load all pfBlockerNG Feeds
-	$feed_info_raw = json_decode(@file_get_contents("{$pfb['feeds']}"), TRUE);
-	if (json_last_error() !== JSON_ERROR_NONE || !is_array($feed_info_raw)) {
+	$feed_info_raw = pfb_feeds_catalog();
+	if (!isset($feed_info_raw['ipv4']['PRI1'], $feed_info_raw['dnsbl']['ADs_Basic'])) {
 		$input_errors[] = 'pfBlockerNG: Feeds database missing. Cannot continue - Reinstall package.';
 		$stepid = 3;
 		return;

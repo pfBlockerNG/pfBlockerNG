@@ -80,7 +80,7 @@ GLOBAL_LOG_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/global_log
 GLOBAL_LOG_MODE_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/global_log_mode"
 POST_TIMEOUT = 120.0
 
-# Real, current, shipped catalog entries (pfblockerng_feeds.json) -- the same
+# Real, current, shipped catalog entries (core/share/feeds.bundle) -- the same
 # 'ADs_Basic'/'StevenBlack_ADs'/'PRI1' the setup wizard defaults to.
 _ADD_DNSBL_PAGE = f"{CATEGORY_PAGE}?type=dnsbl&act=add&atype=StevenBlack_ADs"
 _ADDGROUP_DNSBL_PAGE = f"{CATEGORY_PAGE}?type=dnsbl&act=addgroup&atype=ADs_Basic"

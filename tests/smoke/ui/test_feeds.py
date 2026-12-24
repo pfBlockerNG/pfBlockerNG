@@ -42,7 +42,7 @@ RESTORES the box (asserting the reverse where it applies). Restore runs in a
 sibling flows. Branch coverage: the rename validator gets a VALID case (accepted,
 config changes) AND a REJECTING case (config stays unchanged).
 
-Target aliases are pre-defined entries shipped in ``pfblockerng_feeds.json`` and
+Target aliases are pre-defined entries shipped in ``core/share/feeds.bundle`` and
 stable across the support matrix, one per type so EACH type's rename round-trip is
 pinned independently (ADR-16 Phase 2 -- the oracle the Phase-3 type-scoped save must
 keep green): the IPv4 alias ``PRI1`` (field ``feed_pri1``), the IPv6 alias ``PRI1_6``
@@ -71,11 +71,15 @@ same validator the IPv4/IPv6 fields use.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import html
+import json
+import re
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from .. import helpers
+from ..test_smoke_core_api import await_core_up
 from .webui import looks_like_login_page
 
 if TYPE_CHECKING:
@@ -91,7 +95,7 @@ FEEDS_PAGE_IPV4 = f"{FEEDS_PAGE}?type=ipv4"
 FEEDS_PAGE_IPV6 = f"{FEEDS_PAGE}?type=ipv6"
 FEEDS_PAGE_DNSBL = f"{FEEDS_PAGE}?type=dnsbl"
 
-# A pre-defined IPv4 alias shipped in pfblockerng_feeds.json. The page renders its
+# A pre-defined IPv4 alias of the shipped feeds bundle. The page renders its
 # rename input as feed_<lower(aliasname)>, and the save writes the override to
 # installedpackages/pfblockerngglobal/feed_<lower(aliasname)>.
 RENAME_ALIAS = "PRI1"
@@ -104,7 +108,7 @@ RENAME_VALID = "PRI1renamed"
 # the whole save aborts before write_config, so config.xml stays unchanged.
 RENAME_INVALID = "PRI1 bad"
 
-# A pre-defined IPv6 alias shipped in pfblockerng_feeds.json (the IPv6 Primary Tier
+# A pre-defined IPv6 alias of the shipped feeds bundle (the IPv6 Primary Tier
 # collection, the IPv6 sibling of PRI1). Rename round-trip via feed_<lower(aliasname)>.
 RENAME6_ALIAS = "PRI1_6"
 RENAME6_FIELD = "feed_pri1_6"
@@ -112,7 +116,7 @@ RENAME6_CFG = "installedpackages/pfblockerngglobal/feed_pri1_6"
 # Word-only (<=24 chars, per the non-DNSBL length guard) -> accepted, stored verbatim.
 RENAME6_VALID = "PRI16renamed"
 
-# A pre-defined DNSBL group shipped in pfblockerng_feeds.json. Same rename mechanism;
+# A pre-defined DNSBL group of the shipped feeds bundle. Same rename mechanism;
 # the >24-char "Alternate Aliasname" length guard does NOT apply to DNSBL aliases.
 DNSBL_RENAME_ALIAS = "ADs"
 DNSBL_RENAME_FIELD = "feed_ads"
@@ -405,3 +409,58 @@ def test_feed_rename_cross_type_save_does_not_clobber(webui: WebUI, smoke_vm: he
     finally:
         _config_del(vm, RENAME_CFG)
         _config_del(vm, DNSBL_RENAME_CFG)
+
+
+BUNDLE = "src/usr/local/pkg/pfblockerng/core/share/feeds.bundle"
+
+
+def _feeds_table(webui: WebUI, page: str) -> str:
+    """The rows of the pre-defined feeds, as rendered."""
+    body = webui.get(page).text
+    assert not looks_like_login_page(body), f"{page} returned the login form (session lost)"
+    table = re.search(r'<table id="pfb_table".*?</table>', body, re.DOTALL)
+    assert table is not None, f"{page} has no table of pre-defined feeds"
+    return table.group(0)
+
+
+@pytest.mark.parametrize("section", ["ipv4", "ipv6", "dnsbl"])
+def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: helpers.SmokeVM, section: str) -> None:
+    """Issues #5692, #5717: every group and feed of the shipped bundle is there, with its texts, escaped.
+
+    Given the bundle that the package ships, and Core running,
+    When the Feeds page renders a type, and again with Core stopped,
+    Then both show the notes of every group and the name and links of every feed on offer, and no key of a text.
+    """
+    file = (helpers.SMOKE_DIR.parent.parent / BUNDLE).read_text(encoding="utf-8")
+    bundle: dict[str, Any] = json.loads(file.split("\n", 1)[1])  # line 1: signature
+    english = bundle["texts"]["en"]
+    page = f"{FEEDS_PAGE}?type={section}"
+    await_core_up(smoke_vm)
+    assert helpers.core_calls(smoke_vm, [("GetFeedCatalog", {})])[0]["status"] == 200, "Core must serve the catalog"
+    served = _feeds_table(webui, page)
+
+    def escaped(text: str) -> str:
+        return html.escape(text).replace("&#x27;", "&#039;")  # as PHP writes an apostrophe
+
+    checked = 0
+    for name, group in bundle["catalog"][section].items():
+        feeds = [feed for feed in group["feeds"] if feed.get("status") != "discontinued"]
+        if not feeds:
+            continue
+        for note in group["info"]:
+            assert escaped(english[note["i18n"]]) in served, f"{name}: a note is missing"
+        for feed in feeds:
+            assert f">{escaped(feed['feed'])}</a>" in served, f"{name}: {feed['feed']}"
+            assert f'href="{escaped(feed["url"])}"' in served, f"{name}: the URL of {feed['header']}"
+            checked += 1
+    assert checked > 0, "the bundle has no feed of this type"
+    assert "i18n" not in served and "Array" not in served
+
+    stop = smoke_vm.ssh(helpers.PFB_CORE_RC, "stop", timeout=60)
+    try:
+        assert stop.returncode == 0, f"Core did not stop: {stop.stdout}{stop.stderr}"
+        assert _feeds_table(webui, page) == served, "without Core the page must show the package's own copy"
+    finally:
+        start = smoke_vm.ssh(helpers.PFB_CORE_RC, "start", timeout=60)
+        assert start.returncode == 0, f"Core did not start: {start.stdout}{start.stderr}"
+        await_core_up(smoke_vm)

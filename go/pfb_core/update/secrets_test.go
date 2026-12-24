@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"net/url"
@@ -127,10 +128,11 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 
 // With every feed of the Feeds page in the settings, Core's own words, folders and files, the names of the feeds and their URLs stay readable.
 func TestTheFeedsOfTheCatalogHideNoWordOfCore(t *testing.T) {
-	raw, err := os.ReadFile("../../../src/usr/local/www/pfblockerng/pfblockerng_feeds.json")
+	raw, err := os.ReadFile("../../../src/usr/local/pkg/pfblockerng/core/share/feeds.bundle")
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, raw, _ = bytes.Cut(raw, []byte("\n")) // the first line is the signature
 	var catalog any
 	if err := json.Unmarshal(raw, &catalog); err != nil {
 		t.Fatal(err)

@@ -6758,7 +6758,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	}
 
 	if ($catalog !== NULL) {
-		$rendered = pfb_geoip_render_catalog($catalog['mirror'], dirname($pfb['feeds']));
+		$rendered = pfb_geoip_render_catalog($catalog['mirror'], $pfb['wwwdir']);
 		$error = $rendered['error'] ?? pfb_outpost_cursor_advance($catalog['id'], $catalog['generation'], $catalog['digest'], $catalog['entries']);
 		if ($error !== NULL) {
 			$fail($catalog['id'], 'apply', $error);

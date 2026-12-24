@@ -1,7 +1,7 @@
 # Feeds catalog: credential sets and translations
 
-`src/usr/local/www/pfblockerng/pfblockerng_feeds.json` lists the feeds that the Feeds page offers. This note covers the part added by
-issue #4983: the credentials a feed needs, and the texts that name them.
+The feeds catalog lists the feeds that the Feeds page offers. This note covers where it comes from, the credentials that a feed needs
+(issue #4983), and its texts.
 
 ## The feeds bundle
 
@@ -10,8 +10,10 @@ as one signed file (issue #5692). The package ships a release as `src/usr/local/
 it, takes the list scripts from it and serves the catalog and the texts through `GetFeedCatalog`
 ([core-api-protocol.md](core-api-protocol.md#the-feeds-bundle)).
 
-The pages of pfSense still read `pfblockerng_feeds.json` and `i18n/`. Until they ask Core, make each change of a feed or a text in both
-repositories.
+The pages of pfSense get the catalog from `pfb_feeds_catalog()`: the one that Core serves, or the shipped one while Core does not answer.
+Its texts are then plain text. The program that Core runs for its settings reads the shipped one, because Core waits for it.
+
+Change a feed, a script or a text in pfBlockerNG/feeds. Its checks refuse a catalog that does not hold together.
 
 To ship a newer release, replace the file with <https://feeds.pfblockerng.com/feeds.bundle>, never by an edit. In `go/`, run
 `go test -count=1 ./pfb_core ./pfb_core/feedbundle ./pfb_core/feedparse`: without `-count=1`, Go may answer with the result of the
@@ -39,8 +41,7 @@ fails without one while **Require Converter Scripts** is on:
   tag. A script reads at most 128 MiB: a larger list beside it fails.
 - pfBlockerNG's sync with the scope **Policy and lists** sends a shipped script, and the receiver selects it in a group that has
   none. An administrator's own script is a file of one firewall and is never sent.
-- `tests/test_feeds_catalog.py` refuses a script that is not in the feeds bundle (above). A new one is named
-  `<type>_pre_pfB_<Name>.star`.
+- A script comes with the catalog, in the feeds bundle (above). A new one is named `<type>_pre_pfB_<Name>.star`.
 
 When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as
 present and does not offer it again. The group keeps the URL it has, until an administrator changes it.
@@ -73,8 +74,7 @@ fields go:
 - A feed that uses a set must use HTTPS.
 - Adding the feed fills in the group's row (`pfb_catalog_feed_row()`). The values come from the set that the user stores on
   **Feeds > Credentials** under the same ID.
-- `"secret": false` makes the Credentials page show the stored value. The catalog check accepts it only for `username`
-  (`_SHOWN_FIELDS` in `tests/test_feeds_catalog.py`).
+- `"secret": false` makes the Credentials page show the stored value. The checks of pfBlockerNG/feeds accept it only for `username`.
 
 ## Changing a set
 
@@ -101,11 +101,9 @@ A changed `url` in the catalog therefore also decides which stored feeds an upgr
 
 ## Texts
 
-A text of the catalog's credential sets is `{"i18n": "key"}`. `i18n/<locale>.json`, beside the catalog, maps each key to plain text. The
-page that shows it escapes it. `pfb_catalog_text()` looks for the key in the language of the pfSense interface (`pt_BR`), then in its
-base language (`pt`), then in English (`en`), and falls back to the ID.
+A text of the catalog is `{"i18n": "key"}`: a label of a credential set, a group's `description`, or an entry of the `info` list of a
+group or feed. The bundle's `texts` map each key to plain text by locale. Core and `pfb_feeds_catalog()` take the text of the language of
+the pfSense interface (`pt_BR`), then of its base language (`pt`), then the English one. The page that shows it escapes it, and shows
+each entry of `info` on a line of its own.
 
-To add a translation, copy `i18n/en.json` to the new locale and translate the values. A missing key falls back to English.
-
-`tests/test_feeds_catalog.py` refuses plain text, a key without an English entry, a translation of a key that the catalog does not use,
-and a feed that does not match its set.
+To add a translation, add `i18n/<locale>.json` to pfBlockerNG/feeds. A missing key falls back to English.

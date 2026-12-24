@@ -856,7 +856,8 @@ $pfb['master']		= "{$pfb['dbdir']}/masterfile";
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
 
 $pfb['script']		= '/usr/local/pkg/pfblockerng/pfblockerng.sh';
-$pfb['feeds']		= '/usr/local/www/pfblockerng/pfblockerng_feeds.json';
+$pfb['wwwdir']		= '/usr/local/www/pfblockerng';
+$pfb['feeds']		= '/usr/local/pkg/pfblockerng/core/share/feeds.bundle';	// the copy of the package: read it with pfb_feeds_catalog()
 // #468: extension-less BASES. pfb_archive_{compress,extract} (pfblockerng.sh) append
 // .zst; extract also reads the .old a failed save leaves and an older version's .bz2, and teardown removes all.
 $pfb['aliasarchive']	= '/usr/local/etc/aliastables.tar';
@@ -6250,7 +6251,8 @@ function pfb_core_credentials_settings(): array {
 				$values[$name] = ['name' => $name, 'value' => is_string($value) && preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
 			}
 		}
-		$catalog ??= pfb_catalog_credentials();
+		// shortcut: the package's catalog, as Core runs this program and waits for it; once Core downloads bundles (issue #5692), it applies `was` itself
+		$catalog ??= pfb_feeds_catalog(FALSE)['credentials'] ?? [];
 		foreach ($catalog[$id]['fields'] ?? [] as $name => $field) {
 			$names = [$name, ...$field['was'] ?? []];
 			$held = $values[$name] ?? array_values(array_intersect_key($values, array_flip($names)))[0] ?? NULL;
@@ -18192,6 +18194,54 @@ function pfb_runlog_begin() {
 }
 
 
+/**
+ * The feeds catalog (docs/misc/feeds-catalog.md) with its texts in the language of the interface, as plain text: the one Core uses, or
+ * without $core, and while Core does not answer, the one of the package. [] when there is none. A request asks Core once.
+ *
+ * @return array<string, mixed>
+ */
+function pfb_feeds_catalog(bool $core = TRUE): array {
+	global $pfb;
+
+	$language = (string) config_get_path('system/language', '');
+	$known = &$pfb['feeds_catalog']["{$pfb['feeds']} {$language}"];
+	if ($core && isset($known)) {
+		return $known;
+	}
+	$answer = $core ? pfb_core_call('GetFeedCatalog', ['locale' => $language], NULL, PFB_CORE_PAGE_TIMEOUT)['body'] : NULL;
+	$texts = $answer['texts'] ?? NULL;
+	if (!is_array($answer['catalog'] ?? NULL) || !is_array($texts)) {
+		// line 1 is the signature: Core checks it, and this copy came with the package
+		$answer = json_decode(explode("\n", (string) @file_get_contents($pfb['feeds']), 2)[1] ?? '', TRUE);
+		if (!is_array($answer['catalog'] ?? NULL)) {
+			return [];
+		}
+		$texts = array_replace(...array_map(static fn(string $locale): array => $answer['texts'][$locale] ?? [], ['en', explode('_', $language)[0], $language]));
+	}
+	$catalog = pfb_feeds_catalog_texts($answer['catalog'], $texts);
+	if ($core) {
+		$known = $catalog;
+	}
+	return $catalog;
+}
+
+/** $value of the catalog with the text of each {"i18n": key}, and with a list of them, a group's or feed's info, as one text of a line each. */
+function pfb_feeds_catalog_texts(array $value, array $texts): array {
+	foreach ($value as $name => $item) {
+		if (!is_array($item)) {
+			continue;
+		}
+		if (isset($item['i18n'])) {
+			$value[$name] = (string) ($texts[$item['i18n']] ?? '');
+		} elseif (isset($item[0]['i18n'])) {
+			$value[$name] = implode("\n\u{2003}\u{25CF}\u{2003}", pfb_feeds_catalog_texts($item, $texts));
+		} else {
+			$value[$name] = pfb_feeds_catalog_texts($item, $texts);
+		}
+	}
+	return $value;
+}
+
 // Load/convert Feeds (w/alternative aliasname(s), if user-configured) and return as array
 function convert_feeds_json() {
 	global $pfb;
@@ -18199,8 +18249,8 @@ function convert_feeds_json() {
 	$aconfig		= config_get_path('installedpackages/pfblockerngglobal', []);
 	$pfb['feeds_list']	= $merge_feeds = $feed_info = array();
 
-	$feed_info_raw = json_decode(@file_get_contents("{$pfb['feeds']}"), TRUE);
-	if (json_last_error() !== JSON_ERROR_NONE || !is_array($feed_info_raw)) {
+	$feed_info_raw = pfb_feeds_catalog();
+	if ($feed_info_raw === []) {
 		return array('blank' => '');
 	}
 
@@ -18253,7 +18303,7 @@ function convert_feeds_json() {
 				$alt_feed = $aconfig['feed_' . $l_aliasname];
 				$pfb['feeds_list'][$type][$aliasname] = $alt_feed;	// Global list of all known Feed aliasnames
 
-				if (!is_array($merge_feeds[$alt_feed])) {
+				if (!isset($merge_feeds[$alt_feed])) {
 					$merge_feeds[$alt_feed] = array();
 				}
 				$merge_feeds[$alt_feed] = array_merge( $merge_feeds[$alt_feed], (array)$data['feeds'] );
@@ -18262,7 +18312,7 @@ function convert_feeds_json() {
 
 					// Modify 'info' and 'description' fields to reference user-defined aliasname
 					foreach (array('info', 'description') as $atype) {
-						$match = strpos($data[$atype], $aliasname);
+						$match = strpos($data[$atype] ?? '', $aliasname);
 						if ($match !== FALSE) {
 							$data[$atype] = substr_replace($data[$atype], $aconfig['feed_' . $l_aliasname], $match, strlen($aliasname));
 						}

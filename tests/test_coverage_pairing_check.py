@@ -243,7 +243,7 @@ def test_behaviour_bearing_data_files_stay_gated() -> None:
     for path in (
         "src/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.safesearch.conf",
         "src/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.doh.conf",
-        "src/usr/local/www/pfblockerng/pfblockerng_feeds.json",
+        "src/usr/local/pkg/pfblockerng/core/share/feeds.bundle",
         "src/usr/local/www/pfblockerng/pfblockerng_asn.txt",
         "src/usr/local/pkg/pfblockerng/ut1_global_usage",
         "src/usr/local/pkg/pfblockerng/shallalist_global_usage",

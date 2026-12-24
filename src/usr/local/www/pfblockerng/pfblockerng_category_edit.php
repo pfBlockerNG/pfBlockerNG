@@ -1199,7 +1199,7 @@ foreach ($rowdata[$rowid]['row'] as $row) {
 	if (!isset($pfb_credential_options[$pfb_credential_id])) {
 		$pfb_credential_options[$pfb_credential_id] = sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id);
 		$pfb_credential_links[] = '<a href="' . htmlspecialchars(pfb_credential_set_url($pfb_credential_id)) . '">'
-			. htmlspecialchars(pfb_catalog_text(pfb_catalog_credentials()[$pfb_credential_id]['label'] ?? NULL, $pfb_credential_id)) . '</a>';
+			. htmlspecialchars(pfb_catalog_credentials()[$pfb_credential_id]['label'] ?? $pfb_credential_id) . '</a>';
 	}
 }
 $pfb_show_credentials = count($pfb_credential_options) > 1;

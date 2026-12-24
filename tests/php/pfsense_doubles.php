@@ -2209,3 +2209,10 @@ if (!function_exists('filter_expand_alias_array')) {
 		return isset($GLOBALS['aliastable'][$name]) ? ($GLOBALS['pfb_test_expanded'][$name] ?? ['']) : ['no alias table'];
 	}
 }
+
+/** A feeds bundle (issue #5692) of $catalog and its $texts by locale, as Core's share holds one; pfSense's pages do not check its signature. */
+function pfb_test_feeds_bundle(array $catalog, array $texts = ['en' => []]): string
+{
+	return "signature\n" . json_encode(['format' => 1, 'version' => 'v2026-12-23.1.aaaaaaa', 'catalog' => $catalog, 'scripts' => [], 'texts' => $texts],
+		JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
+}
