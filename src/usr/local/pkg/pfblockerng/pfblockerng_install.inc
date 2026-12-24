@@ -100,7 +100,7 @@ if (empty($pfb['maxmind_key'])) {
 }
 else {
 	// Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453)
-	$rendered = pfb_geoip_install_render($pfb['outpostdir'], dirname($pfb['feeds']));
+	$rendered = pfb_geoip_install_render($pfb['outpostdir'], $pfb['wwwdir']);
 	if ($rendered === NULL) {
 		update_status("\nGeoIP tabs are rebuilt by the next Update.");
 	} else {
@@ -604,25 +604,21 @@ if (!empty(PfbConfig::readSection('installedpackages/pfblockerngdnsbleasylist'))
 
 	// Load all pfBlockerNG Feeds
 	if (!empty($enabled)) {
-		$feed_info_raw = json_decode(@file_get_contents("{$pfb['feeds']}"), TRUE);
-		if (json_last_error() === JSON_ERROR_NONE && is_array($feed_info_raw)) {
+		$pfb_easylist_feeds = pfb_feeds_catalog()['dnsbl']['EasyList']['feeds'] ?? NULL;
+		if ($pfb_easylist_feeds !== NULL) {
 
 			$add			= array();
 			$add['aliasname']	= $ex_easylists['aliasname']	?: 'EasyList';
 			$add['description']	= $ex_easylists['description']	?: '';
 			$add['row']		= array();
 
-			foreach ($feed_info_raw['dnsbl']['EasyList'] as $easylists) {
-				if (is_array($easylists)) {
-					foreach ($easylists as $easylist) {
-						if (isset($enabled[$easylist['header']])) {
-							$add['row'][] = array(	'format'	=> 'auto',
-										'state'		=> 'Enabled',
-										'url'		=> $easylist['url'],
-										'header'	=> $easylist['header']);
-							$ufound = TRUE;
-						}
-					}
+			foreach ($pfb_easylist_feeds as $easylist) {
+				if (isset($enabled[$easylist['header']])) {
+					$add['row'][] = array(	'format'	=> 'auto',
+								'state'		=> 'Enabled',
+								'url'		=> $easylist['url'],
+								'header'	=> $easylist['header']);
+					$ufound = TRUE;
 				}
 			}
 		}

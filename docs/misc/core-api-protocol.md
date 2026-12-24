@@ -30,7 +30,7 @@ whether pfB-DNS is enabled or not.
   `not_found`, an unknown version included. On pfSense the Outpost answers [SimulateFirewall](#simulatefirewall) itself.
 - A Core started with `--dns-only` (issue #4986: the Outpost's crash-loop safe mode) serves the settings and resource reads,
   `SettingsChanged` and pfB-DNS's own methods; `FilterReloaded` does what `PlatformChanged` does. Any other mutating method is `unavailable`, and the methods of the parts it
-  leaves out (the logs, the DNS statistics, the metrics, CrowdSec, the list scripts) are `not_found`.
+  leaves out (the logs, the DNS statistics, the metrics, CrowdSec, the list scripts, the feeds catalog) are `not_found`.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
 
@@ -76,7 +76,7 @@ job, by its name; a Starlark one is no job (#5107): Core runs it itself ([Starla
 and connects to the Unix `SOCK_SEQPACKET` socket at the absolute `PATH`, on which the Outpost listens. pfSense does not use it. The
 messages, the jobs and their rules are the same, except for the [listeners](#listeners), which Core then binds itself. On a Linux
 platform with nftables the Outpost is `go/pfb_nft_outpost`, which serves the CrowdSec `tables` operations,
-the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-listed` operation of an Update's Kill States, the `iphole` job, the `localfeed` job, whose file it reads itself, with its own rights and only when everyone may read it ([Local feeds](nft-outpost.md#local-feeds)), and the `apply` job, which it carries out on its set files with this API's `GetResources`,
+the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-listed` operation of an Update's Kill States, the `iphole` job, the [`pinholes`](#pinholes) job, the `localfeed` job, whose file it reads itself, with its own rights and only when everyone may read it ([Local feeds](nft-outpost.md#local-feeds)), and the `apply` job, which it carries out on its set files with this API's `GetResources`,
 `GetResourceBody` and `SaveDNSBLStats` ([its flags, the requests it serves and the set-file contract](nft-outpost.md)).
 
 - **Connections:** Core makes one for each request, closes it as soon as the request is sent or answered, and leaves what the request
@@ -89,8 +89,9 @@ the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-l
   Core, its API and pfB-DNS go on serving. What Core does on a schedule it tries again at the next time. A
   [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached, unless it has ended by then. An Update a caller asked for
   fails, with the reason in its log, which `GetUpdate` answers, and is the caller's to ask for again: a platform that asked for an
-  `apply` Update and sees it end as failed has to ask again, since with `--settings-file` nothing else records that the apply is
-  owed. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
+  `apply` Update and sees it end as failed has to ask again, unless its [settings file](#settings-backends) carries the
+  `pendingToken` of the change, for which Core asks again itself, but only on its schedule: at a quarter hour inside the apply window with nothing else due, and
+  not while scheduled work is off. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
 - **Who may reach the socket:** the platform must give access to the socket's folder to nobody but the Outpost's and Core's users. Whoever can
   listen at `PATH` receives the jobs with their data (settings with their secrets, and the descriptors that go with them), and
   decides what Core is told of them. Whoever can connect there can ask for every job. Core checks neither the folder nor who listens, and
@@ -175,6 +176,16 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
 - **Refused as a usage error:** `--spoa-socket` with `--jobs-fd`, a folder that is not its own, `--spoa-socket-group` without `--spoa-socket`, and a
   group the host does not know. With `--dns-only` a valid pair is ignored, as SPOA does not run.
 
+#### Pinholes
+
+While pfB-ZTA protects an interface (`ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link.
+When it protects none, Core sends one `replace` without interfaces, which turns it off, also after a start. The
+arguments are the operation, `replace`, `patch` or `list`, and the length of the change; descriptor 0 holds the change as JSON,
+`{"interfaces", "open": [{"client", "destination", "seconds"}], "close": [...]}` (`go/internal/link/pinholes.go`). The Outpost
+answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
+since a DNS reply waits for them. [Architecture notes](architecture-notes.md) say what each Outpost does with them. Each interface of
+the platform document has its `device`, the name the firewall's rules know it by, for this.
+
 ### Starlark hooks
 
 A `.star` hook runs in Core on every platform, never on the Outpost and never as root (issue #5107).
@@ -183,19 +194,16 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
   files. Core checks each file as the Outpost checks the others (`go/internal/hookfile`): a regular file of a valid name, directly in the
   folder. Without `--hook-dir` each `.star` hook is logged as skipped. On pfSense the folder is the one the Outpost uses.
 - **How it runs.** The Update's worker starts `pfb-core --star-script --hook PATH` as its own child, as Core's user and in the worker's
-  process group. A program that the hook starts with `run()` is the same user, and gets no descriptor of Core's but its own stdin, stdout
-  and stderr.
+  process group. The hook has no way to start a program. One that names `run()`, which a Starlark hook had until issue #5715, fails
+  before any of it runs, and one that loads such a file fails at the `load()`; the log says that `run()` was removed.
 - **How it ends.** At the hook's timeout, or when `--run-hooks` is told to stop, the child gets TERM, and KILL after 5 seconds. When the process that started it dies, for any
   reason, the kernel KILLs the child (Linux and FreeBSD). That covers the Outpost going away, for which the worker kills its whole process
   group. A stop of Core alone ends no hook, because the Update's worker runs on.
-- **What `run()` started** ends with the child: its process group gets TERM, and KILL 3 seconds later. A program that left the group with
-  `setsid()` lives on.
 - **A child that does not start** is logged with the reason and status 126 or 127.
 - **Credential sets** (issue #5490). A row's [`credentialSets`](#projection-hooks) name the sets of the
   [`credentials`](#projection-credentials) projection the hook gets, in `ctx["secrets"][set][field]`, strings; `ctx["secrets"]` is `{}`
   without one, and holds no set the row does not name. The child reads them as one JSON object on its stdin, a pipe only it holds, before
-  the hook runs: never in its arguments or environment, and no program that `run()` starts has the pipe (its stdin is `/dev/null`, and it
-  inherits no descriptor but its stdin, stdout and stderr). The child itself writes each value as `[redacted]` in all it writes, print()
+  the hook runs: never in its arguments or environment. The child itself writes each value as `[redacted]` in all it writes, print()
   and errors alike, in the forms Core hides in [the service's output](#logs-in-the-services-output) (as it is, without the spaces around it,
   percent-encoded and as a URL's path and a URL's user print it, as the Basic authorization of an empty user, and as a Starlark string's `repr()` holds it),
   which one function gives both, so that the main log, the Update's transcript and Core's output get none of
@@ -235,7 +243,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `SimulateFirewall` | a `fwsim.Packet` | a `fwsim.Result`: what pf would do with a new connection ([SimulateFirewall](#simulatefirewall)); the pfSense Outpost's own, read-only |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
-| `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
+| `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
 | `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
@@ -256,10 +264,11 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
 | `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom List, as published, holds the address: no Suppression or unlock opens that list. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
-| `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins in its share (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
+| `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
 | `DeleteListScript` | `requestId`, `name` | `{}`: the admin's script is gone; `not_found` for none, `conflict` for a built-in |
+| `GetFeedCatalog` | `locale` (optional, such as `pt_BR`) | `{"version", "catalog", "texts": {key: text}}`: [the feeds bundle](#the-feeds-bundle) Core uses: its version, its catalog, and every text that the catalog names, in `locale` or else in its base language or English. The texts are plain text and the links come from a file, so a page escapes both. `unavailable` without a valid bundle. Read-only (issue #5692) |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests. `version` (issue #4978) is the
@@ -372,6 +381,29 @@ or holds a value Core refuses is a failed read, never an uninitialized Core: it 
 settings it read last. The Update loop and `--run-hooks` read the same file, and nothing falls back to `settings.json`. The
 flag excludes `--settings-backend-cmd` (exit status 2).
 
+The document may carry one member more, `pendingToken` (issue #5713), so that a change that waits for an apply survives a
+restart of Core and of the platform: a string of 1 to 64 printable ASCII characters (`0x21` to `0x7e`), which the platform makes
+new for each change that needs an apply and otherwise leaves as it was. Core records the token it applied last (`appliedToken` in
+`updater.json`), and the change waits for an apply while the file holds another one. It then counts as `platform.pendingApply`
+does for the adapter: Core starts the `apply` Update at the next quarter hour inside the apply window with nothing else due and scheduled work on, or
+at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside the window. A file that switches the package off
+does not wait for the window.
+
+- **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
+  Update read at its start: one placed while it runs still waits. An Update whose apply fails, or that is skipped or ends before its record,
+  leaves the change waiting, and so does a `retry`, `scheduled` or one-scope Update (as issue #4621).
+- **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last, as after
+  a rollback before any Update took up the change. Once an Update began to build the lists of another file, or an
+  `apply` Update began to take the package down for one that switches it off, the earlier file waits when it is placed again,
+  whatever became of that Update.
+- **A token outside the rule** does not refuse the file or lose the change (as issue #4263): Core logs it, and uses a mark
+  derived from the value's bytes in its place, so that the change waits until an apply succeeds.
+- **An `updater.json` that is missing or cannot be read** records no token, so a file that holds one is applied once more.
+
+The token is not a setting and not part of the revision, the apply request does not carry it, and [`GetUpdate`](#getupdate)
+answers whether the change waits. It asks for no download: a feed whose source changed is checked when it is next due.
+Core refuses to read a `settings.json` of its own that holds one.
+
 **Adapter backend.** Core holds no platform path or name: the command comes only from the flag. Each call runs the
 command once, writes one JSON request to its stdin and reads one JSON reply from its stdout (exit status 0). A read may
 take 10 s, a write 20 s, and neither outlasts the 25 s of the method that asked: past either, the command's whole process
@@ -422,7 +454,7 @@ adapter and notices; without it, the settings file (`--settings-file`, else the 
 The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; `settings.AdapterDNS`):
 
 - `dns` answers the platform data raw as pfSense holds it (`pfb_core_dns_platform()`): what each interface-list token resolves to
-  (its state and addresses), the interfaces and VIPs with their descriptions, the Resolver VIPs, the Resolver (whether it is enabled,
+  (its state and addresses), the interfaces and VIPs with their descriptions and devices, the Resolver VIPs, the Resolver (whether it is enabled,
   its port and Unbound's PROXYv2 backend port), the System > General Setup servers and the learned ones (only
   when the list may be overridden), host and domain overrides, static DHCP mappings, and Kea's control sockets and lease files. Core
   owns every rule it applies to them (`dnsConfigOf()`).
@@ -793,8 +825,10 @@ earlier group holds (a row of a hidden group included). A new group cannot take 
 project; a new feed cannot take the header of any stored row of its type that does not project. Edit these entries on
 the Groups page first. A write leaves a hidden group's own fields and rows untouched; the one exception is the type-wide
 rule above: a header Core drops from the type is removed from every group of the type, hidden ones included.
-A write flags no custom list for a rebuild: Core rebuilds every group's custom list from the projection on each Update
-(issue #4450).
+A write flags no custom list for a rebuild (issues #4450 and #5718). While the package is on, an enabled group's custom list is
+rebuilt from the projection by a `manual` Update of its scope with `force` `none`, `download` or `both`, by an `apply` Update, and,
+inside the apply window, by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. Every other
+Update leaves the list as it is; `parse` parses the stored text again, and takes the projection's only when none is stored.
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
 `Disabled` group; `native` when either Advanced Inbound or Outbound invert (`autoaddrnot_in`, `autoaddrnot_out`) is stored `on`
@@ -1362,6 +1396,7 @@ Core checks itself (a port that is no port leaves its transport out, with a warn
 | `dnsName` | string, `""` | `dns/pfb_dns_name`, normalized; `""` when invalid |
 | `ddr` | bool, `false` | `dns_shared/pfb_dns_ddr` |
 | `ddrDoH443Interfaces` | string, `""` | `dns/pfb_dns_ddr_doh_443_interfaces` |
+| `ztaInterfaces` | string, `""` | `dns/pfb_zta_interfaces`: the interfaces whose clients pfB-ZTA protects (#5744) |
 | `vipOnly` | bool, `false` | the VIP-only listener policy (`pfb_dns_listen_vip_only()`) |
 | `mode` | enum `unbound`, `standalone`; `unbound` | `dns/pfb_dns_mode`; anything else is `unbound` |
 | `servers` | enum `system`, `custom`; `system` | `dns/pfb_dns_servers`; anything else is `system` |
@@ -1369,6 +1404,14 @@ Core checks itself (a port that is no port leaves its transport out, with a warn
 | `transport` | enum `normal`, `dot`, `doh`, `doq`; `normal` | `dns/pfb_dns_transport`; anything else is `normal` |
 | `cacheMaxTime` | int 0..604800, `3600` | `dns/pfb_dns_cache_max`, clamped |
 | `cacheSize` | int 0..1000000, `10000` | `dns/pfb_dns_cache_size`, clamped |
+| `udpQueries` | int 16..4096, `512` | `dns/pfb_dns_max_udp_queries`, clamped: UDP queries in flight |
+| `tcpQueries` | int 16..4096, `512` | `dns/pfb_dns_max_tcp_queries`, clamped: TCP and DoT queries in flight |
+| `dohDoqQueries` | int 16..4096, `512` | `dns/pfb_dns_max_doh_doq_queries`, clamped: DoH and DoQ queries in flight |
+| `tcpConnections` | int 8..1024, `128` | `dns/pfb_dns_max_tcp_conns`, clamped: TCP and DoT connections |
+| `dohConnections` | int 8..1024, `128` | `dns/pfb_dns_max_doh_conns`, clamped: DoH connections |
+| `doqConnections` | int 8..1024, `128` | `dns/pfb_dns_max_doq_conns`, clamped: DoQ connections |
+| `connectionQueries` | int 1..100, `32` | `dns/pfb_dns_max_conn_queries`, clamped: queries in flight on one connection |
+| `idleTimeout` | int 15..300, `30` | `dns/pfb_dns_idle_timeout`, clamped: seconds an idle connection is kept |
 
 Parity fixture: `tests/core/fixtures/settings_pfbdns_parity.json` (`config` as stored keys), passed by
 `go/pfb_core/settings/pfbdns_parity_test.go` and `tests/php/CoreSettingsPfbDnsProjectionParityTest.php`.
@@ -1380,7 +1423,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `trigger` | Runs | Other parameters |
 |---|---|---|
 | `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`) | `scope`, `force` |
-| `apply` | the apply, with the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope` and `force` are refused |
+| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope` and `force` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
@@ -1416,6 +1459,7 @@ number, `"-1"`, `"abc"`, `"1.5"`, `""`), is `invalid_argument` with a field erro
 | `update` | `null` until Core has a current Update or retained worker receipt; otherwise `{"trigger", "scope", "force", "startedAt", "finishedAt", "result"}` from that Update's status: times are Unix seconds, `finishedAt` and `result` appear only once it ended, `result` `success` (exit 0 and usable result), `skipped` (exit 75) or `failed` |
 | `log` | the per-Update transcript's bytes from the cursor, at most 64 KiB, never ending inside a UTF-8 character; `""` before the first Update |
 | `next` | the cursor after `log`, a JSON string: pass it as `after` in the next call; `"0"` before the first Update |
+| `pendingApply` | `true` while the settings file Core read last (`--settings-file`) holds a `pendingToken` that no apply has settled ([Settings backends](#settings-backends)); absent otherwise, and always absent with another settings backend |
 
 The last Update stays readable until the next one starts. A client follows an Update by calling again with the last `next`
 as `after`. The cursor names the Update it belongs to, so the first call after a new Update has started reads that Update's
@@ -1540,7 +1584,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
 | `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
-| `list_script_refused` | script | a list script of the group does not exist or does not fit, and was skipped; params: `slot`, `pre` or `post`, and `script`, its name |
+| `list_script_refused` | script | a list script of the group does not exist or does not fit, and was skipped; for a missing pre-script that pfBlockerNG ships, the group's lists are not updated instead (`script_failed`, but for one on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
@@ -1571,7 +1615,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `run_folder_unrecoverable` | parse | an interrupted run of the feed could not be finished |
 | `safesearch_row_refused` | parse | a row of the SafeSearch data has the wrong shape and was left out |
 | `script_directory_invalid` | download | Core was started with a script folder it cannot use |
-| `script_failed` | script | the pre-script of the group failed |
+| `script_failed` | script | the pre-script of the group failed, or it is one that pfBlockerNG ships and Core does not have it |
 | `semantic_invalid` | download | the TOP1M download holds no list of domains |
 | `set_id_taken` | apply | another group, or a set Core builds itself, has the name of this set, which is not published |
 | `set_not_applied` | apply | the firewall did not take the set whole; what it holds of the set is not known. For `geo-catalog`: the catalog was not put in place |
@@ -1725,7 +1769,7 @@ panel, the DNSBL counts and the decider's status ledger. No file and no socket o
 | `outcome.generation` | The latest reconfigure generation a step ended for, as Core had asked when the step began; a start in progress keeps the one before |
 | `outcome.error` | Why the latest start failed, as one line: with `failed`, and with `starting` while that start is retried. Absent in every other case, and once newer settings or another configuration are asked for |
 | `status` | The applied status while a server serves (also in the moment between a start's end and its `serving` outcome), `null` otherwise: `version` (1), `pid` (Core's), `ready`, `upstream` (omitted when not numeric), `no_module`, `reply_log`, `dns_name`, `listeners` (`kind`, `address`, `state` `listening` or `refused`, `reason`), `name_answers`, `ddr`, `advertisements`, `degraded` (`part`, `reason`), `cache` (`entries`, `max`, omitted when no router) ([dns-gateway-transports.md](dns-gateway-transports.md), "Applied status") |
-| `dnsbl` | What the decider loaded, `null` while nothing serves or pfB-DNS serves without the DNSBL module: `entries` (the loaded entry total), `regex` (the regex patterns loaded), `rejects` (per feed and group, the entries the snapshot's build refused: `feed`, `group`, `shape`, `wire_cap`, and `suffix_drop` and `suffix_demote` when nonzero; only rows with a nonzero bucket) and `ledger` (the open status-ledger entries: `facility`, `item`, `stage`, `message`, `first_seen`, `last_seen`, Unix seconds) |
+| `dnsbl` | What the decider loaded, `null` while nothing serves or pfB-DNS serves without the DNSBL module: `entries` (the loaded entry total), `regex` (the regex patterns loaded: Baseline's, block and allow, and those only the Group Policies block by, each pattern of a DNSBL group or of the policies' own lists once, however many policies have it), `rejects` (per feed and group, the entries the snapshot's build refused: `feed`, `group`, `shape`, `wire_cap`, and `suffix_drop` and `suffix_demote` when nonzero; only rows with a nonzero bucket) and `ledger` (the open status-ledger entries: `facility`, `item`, `stage`, `message`, `first_seen`, `last_seen`, Unix seconds) |
 | `snapshot` | Whether pfB-DNS serves the DNSBL snapshot file the latest Update left (#4850): `loading` (an Update ended and the file has not gone to the decider yet: queued, being loaded, or waiting for a start), `served`, `failed` (the latest load, at a start or after an Update, did not succeed: the generation served before stays, or no DNSBL after a start; the reason is in `dnsbl.ledger`, or only in the log when the file loads but the lists cannot be built from it, and the next load that succeeds ends it: each Update that ends tries the file again, also when it wrote no new one (#4944)) or `null` (pfB-DNS serves without the DNSBL module, or serves nothing and no load is waiting: it is off, or cannot start yet as no platform document was read, and its start then reads the file). It is `loading` from before `GetUpdate` reports that Update finished, so a caller that saw that and then reads `served` has its lists. After an Update that wrote no new file it is as before, with two exceptions: after `failed` it is `served` if the file now loads, and while pfB-DNS is starting it is `loading` until pfB-DNS serves, if there is a file. After a restart of Core it says what the start loaded. A build that fails or that the memory gate refuses writes no file either: the Update's log says so, and `served` is then the earlier file |
 
 An apply that told Core (`SettingsChanged`) waits until the `instance` its answer named reports that generation or a newer one, a
@@ -1876,10 +1920,30 @@ that is stopped (pfSense's setting that disables all packet filtering) applies n
 `Routes`. The kernel picks one for each flow, so the code is `one_of_routes` unless all leave by one interface, where the choice
 changes neither pf's rules nor its translations. What an outbound IPsec policy (`setkey -DP`) sends into a tunnel leaves by
 `enc0`, where pf sees it before it is encrypted: the route is the policy's (`ipsec/10.20.0.0/16`), with the far end of the tunnel
-as its next hop. The encrypted packet, which the firewall itself sends, is not simulated. Neither is `enc0` for a route-based
-tunnel, whose packets pf sees there as well as on the tunnel's own interface, unless pfSense is set to filter IPsec on assigned
-interfaces. A policy that a socket has of its own is not known, such as the bypass of strongSwan's IKE. The code is `ipsec` when
-the policy is not of one tunnel with a request ID of its own; else `ipsec_no_sa` when that tunnel has no usable security
+as its next hop. The encrypted packet, which the firewall itself sends, is not simulated.
+
+What a route-based tunnel (VTI) carries, pf also sees on `enc0`, unless pfSense is set to filter IPsec on assigned interfaces. What comes
+out of the tunnel it sees there alone, so with `In` the tunnel's interface, such as `ipsec1`, the first steps are those of `enc0`, and
+their `After` says so. What goes in has the steps of the tunnel's interface and then those of `enc0`, whose `After` has `enc0` as `In`,
+as pf then has it, also for a connection of the firewall itself. The second are left out when the rule that passed it on the first keeps a
+state that is not bound to that interface, as pfSense's own rules do here and one with `reply-to` always does, and no translation on that
+interface changed the packet: pf finds that state before it asks the rules.
+
+Such a state can be in the way instead, so that pf drops the packet. The verdict is then unknown, with the code `passed_twice`:
+
+- After a translation on the tunnel's interface, which always keeps a state that is not bound unless the rule binds it, when the rule of
+  `enc0` keeps one too and `enc0` does not translate the packet for certain.
+- When no translation there changed the packet, the state is not bound, and a gateway of a rule sent the packet into the tunnel, on the way
+  in (policy routing) or on the tunnel's interface: pf sends it there again each time it finds the state.
+- When a rule of `enc0` has a gateway into a tunnel, for the same reason. With another gateway, such as the WAN's, the packet leaves there
+  without encryption, and pf asks no more rules.
+
+After the steps of the tunnel's interface the code is `ipsec_no_sa` when the tunnel has no usable security association, so that the kernel
+drops the packet there, and `ipsec` when it has no ends yet. Else it is `ipsec` when `enc0` is down or the kernel's settings are of neither
+of pfSense's two modes, and also for what comes out of the tunnel, unless pf is stopped.
+
+A policy that a socket has of its own is not known, such as the bypass of strongSwan's IKE. For a policy the code is `ipsec` when
+it is not of one tunnel with a request ID of its own; else `ipsec_no_sa` when that tunnel has no usable security
 association (`setkey -D`), so that the kernel drops the packet and asks for one; else `ipsec` when pf does not filter on `enc0`.
 It is `ipsec_maybe` when a policy that may take the packet names a protocol, a port or an address that cannot be read, and no
 policy before it surely decides; and `ipsec_unread` when the policies or the associations cannot be listed. One that a `discard`
@@ -2278,7 +2342,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down (its rules, and the pfB
   tables its teardown removes), and the store keeps its resources. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
   the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
-  true and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
+  true, the settings file's `pendingToken` waits, or an earlier apply failed, and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
   (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
   lifecycle: its apply, not a skipped `manual` Update, settles the change the resync marks pending (an apply that fails or
   is deferred leaves it pending).
@@ -2314,7 +2378,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, whether an Update left work to the apply outside the window that no apply has applied
-  since (`applyHeld`, issue #5486), the retry cap's ledger (`failures`, each feed's failed downloads on the local
+  since (`applyHeld`, issue #5486), the token of the settings file applied last, unless an Update since began to build another file's lists or found the package switched off by it (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
   day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
@@ -2325,9 +2389,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   child of a [Starlark hook](#starlark-hooks), which keeps it until the hook's own process exits, so a worker killed during a hook
   admits no next Update while the hook still runs; a Starlark hook's child dies with the worker. The stand-in gives the hook job no lock, so a service the hook leaves running never holds it; it passes TERM on to the hook, and
   the hook dies with the stand-in. The worker's rsync dies with the
-  worker. Two departures stay: a killed worker's settings adapter call is left to finish, and a pre-script, or a program of a
-  Starlark hook's `run()`, that its watchdog is ending may outlive the lock for the watchdog's TERM grace (issue #4038,
-  sub-slice 9j-2, #4226).
+  worker. Two departures stay: a killed worker's settings adapter call is left to finish, and a pre-script
+  that its watchdog is ending may outlive the lock for the watchdog's TERM grace (issue #4038, sub-slice 9j-2, #4226).
 
 ### Update command, version 2
 
@@ -2351,7 +2414,7 @@ that appear twice in one object, the last is read:
                {"id": "ip-aggregate/deny/ipv4", "generation": "17", "action": "alias_only", "entries": 90211},
                {"id": "geo-catalog", "generation": "3"}],
  "removed": ["ip-set/Old/ipv4"],
- "dnsbl": {"generation": "88", "groups": [{"name": "Ads", "entries": 120344, "changed": true}]},
+ "dnsbl": {"generation": "88", "groups": [{"name": "Ads", "entries": 120344, "changed": true}], "regexes": 12},
  "issues": [{"resource": "feed/ipv4:Foo_v4", "stage": "download", "code": "curl_incomplete", "message": "..."}]}
 ```
 
@@ -2369,7 +2432,7 @@ writes no result and exits 2. A field that is `null` is absent; an unknown field
 | `reload` | a boolean; `false` when absent. `true` asks for the firewall reload an earlier apply reported not launched: the apply takes the path with a rule change and launches the reload, though config.xml's rules compare equal (issue #4598) |
 | `resources` | a list of resources (below) |
 | `removed` | a list of the ids whose resources left the configuration |
-| `dnsbl` | `{"generation", "groups"}`: `groups` a list of at most 4,096 `{"name", "entries", "changed"}`, a name of 1 to 128 letters, digits and underscores, each once |
+| `dnsbl` | `{"generation", "groups", "regexes"}`: `groups` a list of at most 4,096 `{"name", "entries", "changed"}`, a name of 1 to 128 letters, digits and underscores, each once. `regexes`, a non-negative integer, is the count of the regular expressions in the DNSBL snapshot this Update wrote, counted as `GetDNSStatus` counts `dnsbl.regex`; it is absent when the Update wrote none. Unless pfB-DNS starts during the apply, it loads that snapshot only when the Update ends, so `GetDNSStatus` still gives the previous one's count until then (issue #5667) |
 | `issues` | a list of at most 4,096 `{"resource", "stage", "code", "message"}`; a `credential_missing` one also has `credential`, `{"set", "fields"}`: the set's id and its fields without a usable value, `[]` when the node has no such set. The Outpost writes the notice from them: one per set, and another only for a field not named yet |
 
 `resources` and `removed` hold at most 2,048 ids together, so that the report of every request accepted fits one result line
@@ -2476,7 +2539,7 @@ wrote no result line, or one Core cannot read whole, owes the firewall reload to
 
 An Update that leaves work to the apply outside the window (a changed feed, an enabled continent, a changed Extra such as
 TOP1M: every `Pending` decision, as pfSense's pending mark is set) owes an apply too, whatever the platform records of it
-(issue #5486): the nftables Outpost and the settings file backend keep no pending mark. The Core Updater's state records it
+(issue #5486): the nftables Outpost keeps no pending mark, and a settings file's token marks the platform's own changes alone. The Core Updater's state records it
 (`applyHeld` in `updater.json`), and the scheduler asks for the `apply` Update on the first quarter hour with nothing due inside
 the window, with scheduled work and the package on; an HA receive's notice does not start it. A scheduled Update inside the
 window with nothing changed builds for it, as for an owed apply. It is paid in the settle's last save of `updater.json`, by an
@@ -2522,8 +2585,8 @@ pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-bac
   `--hook-dir` is the absolute folder the hook files are vetted in and run from. A `.sh` or `.py` hook runs through the
   interpreter its own `#!` line names; one whose `#!` names an absolute path to nothing is logged with that path and skipped
   (#4322). A `.star` hook runs in a pfb-core child, `pfb-core --star-script --hook PATH`, which calls its `hook(ctx)` (#4365).
-  When the one-shot runs as root, that child and all it starts run as the account `--hook-user` names, with its uid, its gid and no other
-  group, in a session of its own, and with only `PATH`, `TZ`, the locale, the proxy variables, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the `PFB_*` entries of the environment
+  When the one-shot runs as root, that child runs as the account `--hook-user` names, with its uid, its gid and no other
+  group, in a session of its own, and with only `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the `PFB_*` entries of the environment
   (#5107). No hook gets a descriptor the one-shot inherited. Without `--hook-user`, or with an account that does not exist or is root's, the hook is logged with the reason and skipped;
   the other hooks run. Started by any other user, the one-shot runs the hook as that user and ignores `--hook-user`. Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
 - **stdin.** Exactly one JSON object, with only these members, each optional:
@@ -2737,9 +2800,9 @@ is answered `not_found`, as for any method Core does not have.
 
 ## List scripts
 
-Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454). The built-ins ship in Core's share
-(`list_scripts` beside `dnsbl_psl`) and are searched first; the admin's sit in `list_scripts` in `--state-dir`, which only the
-list-script methods change. No flag names a folder of them. A name is one file name, stripped of leading and trailing white
+Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454). The built-ins come from [the feeds
+bundle](#the-feeds-bundle) and are searched first: Core writes them to `builtin_scripts` in `--state-dir` when it starts. The admin's
+sit in `list_scripts` there, which only the list-script methods change. No flag names a folder of them. A name is one file name, stripped of leading and trailing white
 space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then the rest of the name (possibly empty, as 4.0's `ip_pre_*.sh` match allowed), then `.star`, `.sh` or `.py`, with no control or
 format character; anything else is `invalid_argument` (`name`). A feed stores the bare name, so a saved reference survives
 the move. A name with `pfB_` after the group prefix (`ip_pre_pfB_AWS_EU.star`), in any letter case, is reserved for the built-ins
@@ -2749,7 +2812,8 @@ without it, until the admin renames the script and selects it in the list again.
 
 On pfSense, the Edit List Scripts page calls these methods, and the IP and DNSBL list pages offer the names
 `ListListScripts` gives and the scripts the list already names, so saving a list keeps them while Core does not answer or
-does not have them yet. The page's Create and the import below pass `create`, so neither replaces a script saved since
+does not have them yet. They also offer the built-in pre-script that a feed added from the Feeds page needs, even when Core lacks it
+(issue #5692). The page's Create and the import below pass `create`, so neither replaces a script saved since
 Core was asked for its list. The package resync, and the quarter-hour maintenance for a Core that answered late, send the
 scripts 4.0 kept (`/usr/local/pkg/pfblockerng/list_scripts/`, then `/usr/local/pkg/pfblockerng/`) through
 `SaveListScript` and remove each one Core saved, with the copy 4.0 shadowed; a name Core already keeps is never sent
@@ -2760,6 +2824,26 @@ stays for the next run to compare (`pfb_list_scripts_import()`, pinned by `ListS
 helper file a 4.0 script ran beside it does not. The exception is the 25 AWS region scripts 3.3 and 4.0 shipped
 (`ip_pre_AWS_<region>.sh`): an install or upgrade removes them from both folders before the import, edited or not, and points
 the IP lists that name one at `ip_pre_pfB_AWS_<region>.star` (`pfb_list_scripts_star_retire()`, issue #5173).
+
+## The feeds bundle
+
+Issue #5692. The catalog of feeds, the built-in list scripts and all their texts are released by
+[pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds) as one signed file, whose format its README describes. The package ships a
+release as `feeds.bundle` in Core's share. When Core starts, it uses the newer of that file and `feeds.bundle` in `--state-dir`. Nothing
+writes the second one yet. A package that ships a newer release than the kept one therefore wins.
+
+`go/pfb_core/feedbundle` refuses a file, whole, and Core logs why, when:
+
+- the public key in that package does not accept the signature in the first line;
+- its `format` is above the one this Core reads;
+- its content could do harm or names something that is not there: a script whose name is a path or an administrator's, a header or
+  group that is no word, an address or link that is not http, https or (a link) mailto, or a script, credential set or English text
+  that the bundle lacks.
+
+A list that names a shipped pre-script (`ip_pre_pfB_<Name>.star` or `dnsbl_pre_pfB_<Name>.star`) that Core does not have fails in an
+Update, and its last list stays: its raw download would list what the script leaves out.
+
+Without a valid file, `GetFeedCatalog` answers `unavailable`, and the built-in scripts stay as the last start left them.
 
 ## Logs in the service's output
 

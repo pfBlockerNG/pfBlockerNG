@@ -14,6 +14,9 @@ type Stored struct {
 	PendingToken json.RawMessage
 	// PendingApply: the platform holds a change that waits for an apply (issue #4038), as this read answered it.
 	PendingApply bool
+	// FileToken names the change a PlatformFile's document holds for an apply ("": none). Core records the one it applied, and
+	// the change waits while the two differ (issue #5713). TokenFault says why it is not the document's own ("": it is).
+	FileToken, TokenFault string
 	// Lifecycle and PkgOp: the install lifecycle a package resync could not hand Core (#3977), which waits for the apply that
 	// carries it (issue #4599); empty for none.
 	Lifecycle, PkgOp string

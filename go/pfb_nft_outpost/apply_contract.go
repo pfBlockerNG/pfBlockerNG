@@ -56,6 +56,7 @@ type item struct {
 type received struct {
 	Generation string        `json:"generation"`
 	Groups     []apply.Group `json:"groups"`
+	Regexes    *int          `json:"regexes,omitempty"`
 }
 
 var (
@@ -275,7 +276,7 @@ func resource(items []item, at string, raw json.RawMessage, claim func(string, j
 
 // dnsbl is the request's DNSBL object, or the validator's reason for refusing it.
 func dnsbl(raw json.RawMessage) (*received, error) {
-	o, err := object("dnsbl", raw, "generation", "groups")
+	o, err := object("dnsbl", raw, "generation", "groups", "regexes")
 	if err != nil {
 		return nil, err
 	}
@@ -286,11 +287,19 @@ func dnsbl(raw json.RawMessage) (*received, error) {
 	if o.get("groups")[0] != '[' {
 		return nil, errors.New("dnsbl.groups is not a list")
 	}
+	var regexes *int
+	if raw := o.get("regexes"); !isNull(raw) {
+		n, ok := integer(raw)
+		if !ok || n < 0 {
+			return nil, errors.New("dnsbl.regexes is not a non-negative integer")
+		}
+		regexes = &n
+	}
 	groups, err := list("dnsbl.groups", o.get("groups"))
 	if err != nil {
 		return nil, err
 	}
-	d := &received{Generation: g, Groups: []apply.Group{}}
+	d := &received{Generation: g, Groups: []apply.Group{}, Regexes: regexes}
 	names := map[string]bool{}
 	for i, raw := range groups {
 		at := fmt.Sprintf("dnsbl.groups[%d]", i)

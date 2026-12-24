@@ -38,7 +38,7 @@ final class FeedCredentialsConvertTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb'] = ['log' => "{$this->dir}/p.log", 'errlog' => "{$this->dir}/e.log", 'runlog' => '',
 			'pending_marker' => "{$this->dir}/pending", 'core_settings_failed' => "{$this->dir}/failed",
-			'feeds' => __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_feeds.json'] + $this->priorPfb;
+			'feeds' => __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/feeds.bundle'] + $this->priorPfb;
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 	}
 

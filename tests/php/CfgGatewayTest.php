@@ -438,6 +438,16 @@ final class CfgGatewayTest extends TestCase
 			'certificate'         => ['dns/pfb_dns_sslcertref', '', 'cert123'],
 			'DNS name'            => ['dns/pfb_dns_name', '', 'fw.example.lan'],
 			'DoH 443 interfaces'  => ['dns/pfb_dns_ddr_doh_443_interfaces', '', 'lan,opt1'],
+			// issue #5728: the concurrency limits
+			'udpQueries' => ['dns/pfb_dns_max_udp_queries', '512', '16'],
+			'tcpQueries' => ['dns/pfb_dns_max_tcp_queries', '512', '16'],
+			'dohDoqQueries' => ['dns/pfb_dns_max_doh_doq_queries', '512', '16'],
+			'tcpConnections' => ['dns/pfb_dns_max_tcp_conns', '128', '8'],
+			'dohConnections' => ['dns/pfb_dns_max_doh_conns', '128', '8'],
+			'doqConnections' => ['dns/pfb_dns_max_doq_conns', '128', '8'],
+			'connectionQueries' => ['dns/pfb_dns_max_conn_queries', '32', '1'],
+			'idleTimeout' => ['dns/pfb_dns_idle_timeout', '30', '15'],
+			'pfB-ZTA interfaces'  => ['dns/pfb_zta_interfaces', '', 'lan,opt1'],
 		];
 	}
 
@@ -1605,6 +1615,7 @@ final class CfgGatewayTest extends TestCase
 			// issue #3583: pfB-DNS's DDR toggle and its DoH on port 443 toggle
 			'pfb_dns_ddr',
 			'pfb_dns_ddr_doh_443_interfaces',
+			'pfb_zta_interfaces',	// issue #5744
 			// issue #3538: pfB-DNS's own listener settings (DoT, the listener interface, the certificate)
 			'pfb_dns_interface',
 			'pfb_dns_dot',

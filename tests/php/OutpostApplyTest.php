@@ -927,7 +927,7 @@ final class OutpostApplyTest extends TestCase
 	{
 		$groups = [['name' => 'Ads', 'entries' => 120, 'changed' => TRUE], ['name' => 'Malware', 'entries' => 7, 'changed' => FALSE]];
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => $scope, 'dnsbl' => ['generation' => '9', 'groups' => $groups]]),
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => $scope, 'dnsbl' => ['generation' => '9', 'groups' => $groups, 'regexes' => 2]]),
 			'core'    => $ip ? [self::unchanged(self::ABUSE, '2')] : []]];
 		$r = $this->applyOnce($apply);
 
@@ -935,7 +935,8 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame($ip ? 1 : 0, $r['fetches']['calls'], 'the IP resources are fetched only in scope ip and both');
 		$this->assertCount($ip ? 1 : 0, $r['coreRequests']);
 		$this->assertSame($ip ? [self::ABUSE => '2'] : NULL, $r['resultLines'][0]['applied'] ?? NULL);
-		$this->assertSame($dnsbl ? ['DNSBL_Ads' => '120', 'DNSBL_Malware' => '7'] : NULL, $r['dnsblStats'], 'the statistics rows of the groups Core published');
+		$this->assertSame($dnsbl ? ['DNSBL_Ads' => '120', 'DNSBL_Malware' => '7', 'DNSBL_Regex' => '2'] : NULL, $r['dnsblStats'],
+			'the statistics rows of the groups Core published, and of the regexes its snapshot holds');
 		$this->assertSame($dnsbl ? TRUE : NULL, $r['resultLines'][0]['dnsblChanged'] ?? NULL, 'a group Core changed changes DNSBL');
 	}
 

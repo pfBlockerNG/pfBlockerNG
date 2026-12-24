@@ -203,7 +203,9 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			// Core serves the snapshot (#4303): a failed build is reported and keeps the file it had, which Core keeps serving.
 			base, policies, issues := s.policyLayers(in.Settings, res.Set)
 			out.Issues = append(out.Issues, issues...)
-			if err := decider.WriteSnapshot(s.Snapshot, base, in.Settings["dns"], policy, policies); err != nil {
+			if regexes, err := decider.WriteSnapshot(s.Snapshot, base, in.Settings["dns"], policy, policies); err == nil {
+				out.DNSBL.Regexes = &regexes
+			} else {
 				out.Issues = append(out.Issues, apply.Issue{Resource: "dnsbl/snapshot", Stage: "apply", Code: "dnsbl_snapshot_failed",
 					Message: "the DNSBL snapshot is not written, the previous one stays: " + oneLine(err)})
 				refusedRegex, heavy = nil, nil // the previous snapshot is served, not this build

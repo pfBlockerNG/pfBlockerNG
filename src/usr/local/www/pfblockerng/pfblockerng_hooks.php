@@ -276,7 +276,7 @@ $section->addInput(new Form_StaticText(
 	'<span class="text-danger"><strong>' . gettext('Warning:') . '</strong></span> '
 	. '<small>'
 	. gettext('A shell or Python script runs <strong>as root</strong>. Anyone who can use <strong>Edit Hooks</strong> or a '
-		. 'root shell can create such a script. A Starlark script, and what its <code>run()</code> starts, runs as the '
+		. 'root shell can create such a script. A Starlark script starts no program and runs as the '
 		. '<code>_pfblockerng</code> account, which must be able to read the file. Each hook is stopped at its '
 		. 'timeout (SIGTERM, then SIGKILL after a short grace period). A non-zero exit or a timeout is logged to the '
 		. 'pfBlockerNG log and the update continues: a hook cannot abort or stall an update. Hooks run in the listed '
@@ -399,12 +399,10 @@ foreach ($rowdata as $r_id => $row) {
 
 	if ($pfb_show_credentials) {
 		// A Starlark hook's alone: the script picker's JS disables it for any other, and a disabled select posts nothing
-		$credentials = new Form_Select(
+		$credentials = pfb_credential_select(
 			'hook_credentials-' . $r_id,
-			NULL,
 			pfb_hook_credential_sets($row['credential_sets'] ?? NULL),
-			$pfb_credential_options,
-			TRUE
+			$pfb_credential_options
 		);
 		$credentials->setHelp(($numrows == $rowcounter) ? 'Credential sets' : NULL)
 		  ->setAttribute('aria-label', gettext('Credential sets'))

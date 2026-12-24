@@ -64,7 +64,7 @@ func TestAnUnknownRAMSizeIsSaidAsSuch(t *testing.T) {
 	t.Cleanup(func() { snapshotTotalRAM = saved })
 	snapshotTotalRAM = func() (uint64, bool) { return 0, false }
 	dns, policy := coretest.Settings()
-	err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), smallSet(), dns, policy)
+	_, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), smallSet(), dns, policy)
 	if err == nil || strings.Contains(err.Error(), "RAM-constrained") || !strings.Contains(err.Error(), "unknown") {
 		t.Errorf("WriteSnapshot = %v, want a refusal that says the RAM size is unknown", err)
 	}
@@ -83,11 +83,11 @@ func TestTheRAMGateCountsASharedFeedBodyOnce(t *testing.T) {
 	fits := 2*retained + RELOAD_RAM_HEADROOM_BYTES
 	snapshotTotalRAM = func() (uint64, bool) { return fits, true }
 	dns, policy := coretest.Settings()
-	if err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err != nil {
+	if _, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err != nil {
 		t.Errorf("WriteSnapshot = %v, want the shared body's entries counted once", err)
 	}
 	snapshotTotalRAM = func() (uint64, bool) { return fits - 1, true }
-	if err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err == nil {
+	if _, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err == nil {
 		t.Errorf("WriteSnapshot on %d bytes = nil, want the RAM gate's refusal one byte under the projection", fits-1)
 	}
 }

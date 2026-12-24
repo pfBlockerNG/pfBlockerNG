@@ -856,7 +856,8 @@ $pfb['master']		= "{$pfb['dbdir']}/masterfile";
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
 
 $pfb['script']		= '/usr/local/pkg/pfblockerng/pfblockerng.sh';
-$pfb['feeds']		= '/usr/local/www/pfblockerng/pfblockerng_feeds.json';
+$pfb['wwwdir']		= '/usr/local/www/pfblockerng';
+$pfb['feeds']		= '/usr/local/pkg/pfblockerng/core/share/feeds.bundle';	// the copy of the package: read it with pfb_feeds_catalog()
 // #468: extension-less BASES. pfb_archive_{compress,extract} (pfblockerng.sh) append
 // .zst; extract also reads the .old a failed save leaves and an older version's .bz2, and teardown removes all.
 $pfb['aliasarchive']	= '/usr/local/etc/aliastables.tar';
@@ -5577,6 +5578,7 @@ function pfb_core_pfbdns_settings(): array {
 		'dnsName'             => pfb_dns_proxy_name_normalized(PfbConfig::read('dns/pfb_dns_name')) ?? '',
 		'ddr'                 => PfbConfig::read('dns_shared/pfb_dns_ddr') === PfbToggle::On,
 		'ddrDoH443Interfaces' => (string) PfbConfig::read('dns/pfb_dns_ddr_doh_443_interfaces'),
+		'ztaInterfaces'       => (string) PfbConfig::read('dns/pfb_zta_interfaces'),
 		'vipOnly'             => pfb_dns_listen_vip_only(),
 		'mode'                => PfbConfig::read('dns/pfb_dns_mode') === 'standalone' ? 'standalone' : 'unbound',
 		'servers'             => PfbConfig::read('dns/pfb_dns_servers') === 'custom' ? 'custom' : 'system',
@@ -5585,6 +5587,33 @@ function pfb_core_pfbdns_settings(): array {
 		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
 		'cacheSize'           => $cache('dns/pfb_dns_cache_size', 1000000),
+	] + array_combine(array_column(pfb_dns_limits(), 'field'), pfb_dns_limits_read());
+}
+
+/**
+ * issue #5728: the limits on what pfB-DNS serves at once, by stored key: the field of Core's `pfbdns` projection, whose ranges these
+ * are, and the label and help of DNS > General. The defaults are the registry's.
+ *
+ * @return array<string, array{field: string, label: string, min: int, max: int, help: string}>
+ */
+function pfb_dns_limits(): array {
+	return [
+		'pfb_dns_max_udp_queries'     => ['field' => 'udpQueries', 'label' => gettext('UDP queries at once'), 'min' => 16, 'max' => 4096,
+		    'help' => gettext('Over this limit, new UDP queries are dropped, and clients ask again.')],
+		'pfb_dns_max_tcp_queries'     => ['field' => 'tcpQueries', 'label' => gettext('TCP and DoT queries at once'), 'min' => 16, 'max' => 4096,
+		    'help' => gettext('Over this limit, new queries wait, and fail if the wait is too long.')],
+		'pfb_dns_max_doh_doq_queries' => ['field' => 'dohDoqQueries', 'label' => gettext('DoH and DoQ queries at once'), 'min' => 16, 'max' => 4096,
+		    'help' => gettext('Over this limit, new queries wait, and fail if the wait is too long.')],
+		'pfb_dns_max_tcp_conns'       => ['field' => 'tcpConnections', 'label' => gettext('TCP and DoT connections'), 'min' => 8, 'max' => 1024,
+		    'help' => gettext('Over this limit, new connections are refused.')],
+		'pfb_dns_max_doh_conns'       => ['field' => 'dohConnections', 'label' => gettext('DoH connections'), 'min' => 8, 'max' => 1024,
+		    'help' => gettext('Over this limit, new connections are refused.')],
+		'pfb_dns_max_doq_conns'       => ['field' => 'doqConnections', 'label' => gettext('DoQ connections'), 'min' => 8, 'max' => 1024,
+		    'help' => gettext('Over this limit, new connections are refused.')],
+		'pfb_dns_max_conn_queries'    => ['field' => 'connectionQueries', 'label' => gettext('Queries at once per connection'), 'min' => 1, 'max' => 100,
+		    'help' => gettext('Over this limit, new queries of that connection wait.')],
+		'pfb_dns_idle_timeout'        => ['field' => 'idleTimeout', 'label' => gettext('Idle connection timeout'), 'min' => 15, 'max' => 300,
+		    'help' => gettext('Seconds before a connection without queries is closed. A reply its client does not take is dropped after about as long.')],
 	];
 }
 
@@ -5742,6 +5771,36 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 }
 
 /**
+ * The concurrency limits pfB-DNS serves with (issue #5728), by stored key: the stored ones, a hand edit out of its range clamped.
+ *
+ * @return array<string, int>
+ */
+function pfb_dns_limits_read(): array {
+	$values = [];
+	foreach (pfb_dns_limits() as $key => $limit) {
+		$values[$key] = min(max((int) PfbConfig::read("dns/{$key}"), $limit['min']), $limit['max']);
+	}
+	return $values;
+}
+
+/**
+ * The DNS General page's concurrency limits (issue #5728), sanitized: each a whole number in the range of pfb_dns_limits().
+ *
+ * @param array<string, mixed> $post
+ * @return list<string>
+ */
+function pfb_validate_dns_limits_post(array $post): array {
+	$errors = [];
+	foreach (pfb_dns_limits() as $key => $limit) {
+		$value = $post[$key] ?? '';
+		if (!is_string($value) || !ctype_digit($value) || strlen($value) > 7 || (int) $value < $limit['min'] || (int) $value > $limit['max']) {
+			$errors[] = sprintf(gettext('Advanced Settings: %1$s must be a whole number from %2$d to %3$d.'), $limit['label'], $limit['min'], $limit['max']);
+		}
+	}
+	return $errors;
+}
+
+/**
  * Is there a System DNS server Standalone mode can forward to (issue #4303, Core's forwardConfig()): one in System > General Setup, or a
  * learned one that may override them (with the Normal System transport only, issue #4410), that is neither loopback nor one of the box's
  * own addresses, which would be pfB-DNS itself.
@@ -5779,7 +5838,8 @@ function pfb_core_dns_platform(): array {
 	foreach ($described as $interface => $description) {
 		$info = get_interface_info($interface);
 		$own = $addrs([get_interface_ip($interface), get_interface_ipv6($interface)]);
-		$interfaces[$interface] = ['state' => ($info && ($info['status'] != 'up' || !$info['enable'])) ? 'down' : 'up', 'addresses' => $own];
+		$interfaces[$interface] = ['state' => ($info && ($info['status'] != 'up' || !$info['enable'])) ? 'down' : 'up', 'addresses' => $own,
+			'device' => (string) get_real_interface($interface)];	// #5744: what pf's rules know it by
 		$carriers[] = ['description' => (string) $description, 'addresses' => $own];
 	}
 	$vips = [];
@@ -6250,7 +6310,8 @@ function pfb_core_credentials_settings(): array {
 				$values[$name] = ['name' => $name, 'value' => is_string($value) && preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
 			}
 		}
-		$catalog ??= pfb_catalog_credentials();
+		// shortcut: the package's catalog, as Core runs this program and waits for it; once Core downloads bundles (issue #5692), it applies `was` itself
+		$catalog ??= pfb_feeds_catalog(FALSE)['credentials'] ?? [];
 		foreach ($catalog[$id]['fields'] ?? [] as $name => $field) {
 			$names = [$name, ...$field['was'] ?? []];
 			$held = $values[$name] ?? array_values(array_intersect_key($values, array_flip($names)))[0] ?? NULL;
@@ -13479,13 +13540,14 @@ function pfb_list_script_save(callable $call, string $name, string $content, boo
 
 /**
  * Issue #4454: the pre- and post-scripts a list of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
- * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them. Issue #5136: when Core did
- * not answer, also the pre-script $selected in the form, if its name is a built-in's: a feed added from the Feeds page needs it.
+ * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them. Also the pre-script
+ * $selected in the form, if its name is a built-in's, when Core did not answer (issue #5136) or lacks it (issue #5692): a feed added
+ * from the Feeds page needs it, and Core fails a list whose built-in script is missing, where one without a script takes the raw file.
  */
 function pfb_list_script_options(string $prefix, ?array $scripts, array $row, mixed $selected = ''): array
 {
 	$names = [...array_keys($scripts ?? []), (string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')];
-	if ($scripts === NULL && is_string($selected) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $selected) === 1) {
+	if (is_string($selected) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $selected) === 1) {
 		$names[] = $selected;
 	}
 	$options = ['pre' => [], 'post' => []];
@@ -18191,6 +18253,59 @@ function pfb_runlog_begin() {
 }
 
 
+/**
+ * The feeds catalog (docs/misc/feeds-catalog.md) with its texts in the language of the interface, as plain text: the one Core uses, or
+ * without $core, while Core does not answer, and during an installation, when a Core of the former package may still run, the one of
+ * the package. [] when there is none. A request asks Core once.
+ *
+ * @return array<string, mixed>
+ */
+function pfb_feeds_catalog(bool $core = TRUE): array {
+	global $g, $pfb;
+
+	$core = $core && empty($g['pfblockerng_install']);
+	$language = (string) config_get_path('system/language', '');
+	$known = &$pfb['feeds_catalog']["{$pfb['feeds']} {$language}"];
+	if ($core && isset($known)) {
+		return $known;
+	}
+	$answer = $core ? pfb_core_call('GetFeedCatalog', ['locale' => $language], NULL, PFB_CORE_PAGE_TIMEOUT)['body'] : NULL;
+	$texts = $answer['texts'] ?? NULL;
+	if (!is_array($answer['catalog'] ?? NULL) || !is_array($texts)) {
+		// line 1 is the signature: Core checks it, and this copy came with the package
+		$answer = json_decode(explode("\n", (string) @file_get_contents($pfb['feeds']), 2)[1] ?? '', TRUE);
+		$texts = $answer['texts']['en'] ?? [];
+		// as Core does: zh, zh_Hans, then zh_Hans_CN
+		$locale = '';
+		foreach (explode('_', strtr($language, '-', '_')) as $part) {
+			$locale .= ($locale === '' ? '' : '_') . $part;
+			$texts = array_replace($texts, $answer['texts'][$locale] ?? []);
+		}
+	}
+	$catalog = pfb_feeds_catalog_texts($answer['catalog'] ?? [], $texts);
+	if ($core) {
+		$known = $catalog;
+	}
+	return $catalog;
+}
+
+/** $value of the catalog with the text of each {"i18n": key}, and with a list of them, a group's or feed's info, as one text of a line each. */
+function pfb_feeds_catalog_texts(array $value, array $texts): array {
+	foreach ($value as $name => $item) {
+		if (!is_array($item)) {
+			continue;
+		}
+		if (isset($item['i18n'])) {
+			$value[$name] = (string) ($texts[$item['i18n']] ?? '');
+		} elseif ($name === 'info' && array_is_list($item)) {
+			$value[$name] = implode("\n\u{2003}\u{25CF}\u{2003}", pfb_feeds_catalog_texts($item, $texts));
+		} else {
+			$value[$name] = pfb_feeds_catalog_texts($item, $texts);
+		}
+	}
+	return $value;
+}
+
 // Load/convert Feeds (w/alternative aliasname(s), if user-configured) and return as array
 function convert_feeds_json() {
 	global $pfb;
@@ -18198,8 +18313,8 @@ function convert_feeds_json() {
 	$aconfig		= config_get_path('installedpackages/pfblockerngglobal', []);
 	$pfb['feeds_list']	= $merge_feeds = $feed_info = array();
 
-	$feed_info_raw = json_decode(@file_get_contents("{$pfb['feeds']}"), TRUE);
-	if (json_last_error() !== JSON_ERROR_NONE || !is_array($feed_info_raw)) {
+	$feed_info_raw = pfb_feeds_catalog();
+	if ($feed_info_raw === []) {
 		return array('blank' => '');
 	}
 
@@ -18252,7 +18367,7 @@ function convert_feeds_json() {
 				$alt_feed = $aconfig['feed_' . $l_aliasname];
 				$pfb['feeds_list'][$type][$aliasname] = $alt_feed;	// Global list of all known Feed aliasnames
 
-				if (!is_array($merge_feeds[$alt_feed])) {
+				if (!isset($merge_feeds[$alt_feed])) {
 					$merge_feeds[$alt_feed] = array();
 				}
 				$merge_feeds[$alt_feed] = array_merge( $merge_feeds[$alt_feed], (array)$data['feeds'] );
@@ -18261,7 +18376,7 @@ function convert_feeds_json() {
 
 					// Modify 'info' and 'description' fields to reference user-defined aliasname
 					foreach (array('info', 'description') as $atype) {
-						$match = strpos($data[$atype], $aliasname);
+						$match = strpos($data[$atype] ?? '', $aliasname);
 						if ($match !== FALSE) {
 							$data[$atype] = substr_replace($data[$atype], $aconfig['feed_' . $l_aliasname], $match, strlen($aliasname));
 						}
@@ -18962,6 +19077,22 @@ function pfb_install_step_rerun(): bool {
 }
 
 /**
+ * Package removal: take pfB-ZTA's rules and tables out of pf, the tagging first (issue #5744). pfSense's own ruleset evaluates its
+ * anchor, so they would act until a reboot. Core and the Outpost, which stopped, leave them for the next Core.
+ */
+function pfb_zta_teardown(): void {
+	global $pfb;
+
+	$pfctl = escapeshellarg($pfb['pfctl'] ?? '/sbin/pfctl');
+	exec("{$pfctl} -vsA 2>/dev/null", $anchors);
+	foreach (preg_grep('#^userrules/pfb_zta(/b[0-9]+)?$#', array_map('trim', $anchors)) as $anchor) {
+		foreach (['rules', 'Tables'] as $what) {
+			mwexec("{$pfctl} -q -a " . escapeshellarg($anchor) . " -F {$what}", TRUE);
+		}
+	}
+}
+
+/**
  * Function to De-Install pfBlockerNG.
  *
  * @return bool FALSE iff the removal must stop: the DNS Resolver is still moved to the DNS proxy (the first check runs before the
@@ -19154,6 +19285,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	stop_service('pfb_core');
 	pfb_core_install_remove($pfb['keep']);
 	pfb_crowdsec_teardown();
+	pfb_zta_teardown();
 	unlink_if_exists(PFB_CORE_RCFILE);
 	unlink_if_exists('/usr/local/etc/rc.d/pfb_dnsbl.sh');
 

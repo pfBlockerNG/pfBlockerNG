@@ -16,7 +16,7 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb'] ?? NULL];
+		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb'] ?? NULL, $GLOBALS['pfb_test_interfaces'] ?? [], $GLOBALS['pfb_test_real_interface'] ?? []];
 		$GLOBALS['config'] = [
 			'dhcpbackend' => 'kea',
 			'dhcpd'       => ['lan' => ['staticmap' => [['hostname' => 'printer', 'domain' => '', 'ipaddr' => '192.168.1.20']]]],
@@ -26,7 +26,7 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		[$GLOBALS['config'], $GLOBALS['pfb']] = $this->saved;
+		[$GLOBALS['config'], $GLOBALS['pfb'], $GLOBALS['pfb_test_interfaces'], $GLOBALS['pfb_test_real_interface']] = $this->saved;
 	}
 
 	public function testTheDhcpNamesFollowTheResolversRegistrationOptions(): void
@@ -45,5 +45,15 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 		// When "Register DHCP leases" is on too: Kea's lease sources are handed over
 		config_set_path('unbound/regdhcp', TRUE);
 		$this->assertSame(['socket4', 'socket6', 'file4', 'file6'], array_keys((array) pfb_core_dns_platform()['kea']));
+	}
+
+	public function testEachInterfaceNamesItsDevice(): void
+	{
+		// #5744: pf's rules name an interface by its device, and the settings by its token
+		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
+		$GLOBALS['pfb_test_real_interface'] = ['lan' => 'vtnet1'];
+		$interfaces = pfb_core_dns_platform()['interfaces'];
+		$this->assertSame('vtnet1', $interfaces['lan']['device'] ?? NULL);
+		$this->assertArrayNotHasKey('device', $interfaces['lo0'], 'a token that is no configured interface has none');
 	}
 }

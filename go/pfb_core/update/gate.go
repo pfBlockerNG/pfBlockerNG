@@ -57,6 +57,8 @@ type View struct {
 	Update  *Status `json:"update"`
 	Log     string  `json:"log"`
 	Next    int64   `json:"next,string"`
+	// PendingApply: the settings file holds a change that waits for an apply (issue #5713). The API sets it, the Gate does not.
+	PendingApply bool `json:"pendingApply,omitempty"`
 }
 
 // Status is an Update's own record: it is set at Start and completed when the Update ends.

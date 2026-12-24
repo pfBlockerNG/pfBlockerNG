@@ -34,24 +34,10 @@ const PFB_FEED_CREDENTIAL_CELLS = ['credential', 'auth', 'basic_user', 'basic_pa
  * The credential sets the feeds catalog declares, by ID: each provider's label, registration page and fields. docs/misc/feeds-catalog.md
  * has the format.
  *
- * @return array<string, array{label: mixed, register?: string, fields: array<string, array{label: mixed, secret: bool, was?: list<string>}>}>
+ * @return array<string, array{label: string, register?: string, fields: array<string, array{label: string, secret: bool, was?: list<string>}>}>
  */
 function pfb_catalog_credentials(): array {
-	global $pfb;
-	$sets = json_decode((string) @file_get_contents($pfb['feeds']), TRUE)['credentials'] ?? NULL;
-	return is_array($sets) ? $sets : [];
-}
-
-/**
- * A text of the catalog, as plain text: a plain string as it is; of `{"i18n": key}` the translation into the UI's language, else into its
- * base language (`pt` for `pt_BR`), else English; $id when there is none.
- */
-function pfb_catalog_text(mixed $text, string $id): string {
-	global $pfb;
-	if (!is_array($text)) {
-		return is_string($text) ? $text : $id;
-	}
-	return pfb_text_find(dirname($pfb['feeds']) . '/i18n', (string) ($text['i18n'] ?? '')) ?? $id;
+	return pfb_feeds_catalog()['credentials'] ?? [];
 }
 
 /**
@@ -59,7 +45,7 @@ function pfb_catalog_text(mixed $text, string $id): string {
  * stored set has, with NULL. A renamed field's old name is none.
  *
  * @param array<string, string> $values the set's values by field
- * @return array<string, ?array{label: mixed, secret: bool, was?: list<string>}>
+ * @return array<string, ?array{label: string, secret: bool, was?: list<string>}>
  */
 function pfb_credential_set_fields(string $id, array $values): array {
 	$fields = pfb_catalog_credentials()[$id]['fields'] ?? [];
@@ -136,8 +122,7 @@ function pfb_catalog_feed_values(string $url, array $feed): ?array {
  *   that changed; each moved feed, `<kind> | <group> | <feed>`, with its set; each feed whose set holds another value, with that set
  */
 function pfb_feed_credentials_convert(array $sections): array {
-	global $pfb;
-	$catalog = json_decode((string) @file_get_contents($pfb['feeds']), TRUE);
+	$catalog = pfb_feeds_catalog();
 	$feeds = [];
 	foreach (['ipv4', 'ipv6', 'dnsbl'] as $type) {
 		foreach (array_merge(...array_values(array_column($catalog[$type] ?? [], 'feeds'))) as $feed) {
@@ -311,6 +296,22 @@ function pfb_hook_credential_errors(string $script, bool $enabled, mixed $posted
 		}
 	}
 	return $errors;
+}
+
+/**
+ * A picker of credential sets with only $chosen selected (issue #5748). pfSense's Form_Select compares loosely, so the names `1` and
+ * `01` are one value to it: each name carries a prefix while it compares, and the page gets the names as they are.
+ *
+ * @param string|list<string> $chosen a list makes it a picker of several sets
+ * @param array<int|string> $options label by set name; PHP makes both an int for a name such as `1`
+ */
+function pfb_credential_select(string $name, string|array $chosen, array $options): Form_Select {
+	return new class($name, NULL, substr_replace($chosen, 'set:', 0, 0),
+	    array_combine(substr_replace(array_keys($options), 'set:', 0, 0), $options), is_array($chosen)) extends Form_Select {
+		public function __toString(): string {
+			return str_replace('<option value="set:', '<option value="', parent::__toString());
+		}
+	};
 }
 
 /** The Credentials page, on the editor of the set $set when one is named. */

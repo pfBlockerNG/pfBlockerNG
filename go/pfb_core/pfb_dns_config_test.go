@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -216,5 +218,24 @@ func TestListenerLabelsSkipUnsafeDescriptionsAndVIPOnlyNamesAnswerWithTheVIPPair
 	got := f.nameAnswers(s, []string{"192.0.2.53", "2001:db8::53"}, nil)
 	if want := []string{"192.0.2.53=" + pair, "2001:db8::53=" + pair, "127.0.0.1=" + pair, "::1=" + pair}; !slices.Equal(got, want) {
 		t.Errorf("VIP-only name answers %v, want %v", got, want)
+	}
+}
+
+// Scenario (#5728): pfB-DNS serves with the concurrency limits of its settings, whose defaults are the limits it had as constants.
+func TestTheConcurrencyLimitsAreTheSettings(t *testing.T) {
+	limits := func(over map[string]any) dns.Limits {
+		over["interfaces"] = "lan"
+		c, _ := dnsConfigOf(dnsInputs{pfbdns: pfbdnsValues(over), pfbDNS: true, enabled: true}, factsOf(t, lanFacts))
+		return c.Limits
+	}
+	if got, want := limits(map[string]any{}), (dns.Limits{UDPQueries: 512, TCPQueries: 512, MuxQueries: 512, TCPConns: 128, DoHConns: 128,
+		DoQConns: 128, ConnQueries: 32, Idle: 30 * time.Second}); got != want {
+		t.Errorf("the default settings: %+v, want %+v", got, want)
+	}
+	got := limits(map[string]any{"udpQueries": int64(21), "tcpQueries": int64(22), "dohDoqQueries": int64(23), "tcpConnections": int64(24),
+		"dohConnections": int64(25), "doqConnections": int64(26), "connectionQueries": int64(27), "idleTimeout": int64(28)})
+	if want := (dns.Limits{UDPQueries: 21, TCPQueries: 22, MuxQueries: 23, TCPConns: 24, DoHConns: 25, DoQConns: 26, ConnQueries: 27,
+		Idle: 28 * time.Second}); got != want {
+		t.Errorf("the settings changed: %+v, want %+v", got, want)
 	}
 }

@@ -42,9 +42,9 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 		global $pfb;
 		$this->savedConfig = $GLOBALS['config'] ?? NULL;
 		$this->savedFeeds = $pfb['feeds'] ?? NULL;
-		$this->catalog = sys_get_temp_dir() . '/pfb_add_flow_' . bin2hex(random_bytes(6)) . '.json';
-		file_put_contents($this->catalog, json_encode(['dnsbl' => ['ADs' => [
-			'description' => 'Ad servers',
+		$this->catalog = sys_get_temp_dir() . '/pfb_add_flow_' . bin2hex(random_bytes(6)) . '.bundle';
+		file_put_contents($this->catalog, pfb_test_feeds_bundle(['dnsbl' => ['ADs' => [
+			'description' => ['i18n' => 'ads'],
 			'cron' => 'EveryDay',
 			'feeds' => [
 				['header' => 'Feed_One', 'url' => 'https://example.invalid/one.txt'],
@@ -62,7 +62,7 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 			'description' => 'Another document',
 			'cron' => 'EveryDay',
 			'feeds' => [['header' => 'Other', 'url' => 'https://example.invalid/other.json', 'script' => 'ip_pre_pfB_Other.star']],
-		]]], JSON_THROW_ON_ERROR));
+		]]], ['en' => ['ads' => 'Ad servers']]));
 		$pfb['feeds'] = $this->catalog;
 	}
 

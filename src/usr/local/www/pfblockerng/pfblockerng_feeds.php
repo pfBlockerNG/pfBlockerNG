@@ -210,6 +210,7 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 
 	global $ex_feeds, $alt_feeds;
 	$x_icon = '';
+	$row_alias_html = htmlspecialchars((string) $row_aliasname);
 
 	// A source with a key or login of its own is compared as the catalog writes it (issue #4983)
 	$row_url = pfb_catalog_feed_url((string) $row_url, $feed_url);
@@ -238,7 +239,7 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
 				. "&rowid={$rowid}\""
 				. "<span class=\"text-danger\""
-				. "title=\"Feed exists in [ {$row_aliasname} ] but is Disabled.\">"
+				. "title=\"Feed exists in [ {$row_alias_html} ] but is Disabled.\">"
 				. "<i class=\"{$fa_type}\"></i>"
 				. "</span>"
 				. "</a>";
@@ -246,7 +247,7 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 			$x_icon .= "&emsp;"
 				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
 				. "&rowid={$rowid}\""
-				. "title=\"Feed exists in [ {$row_aliasname} ]\">"
+				. "title=\"Feed exists in [ {$row_alias_html} ]\">"
 				. "<i class=\"{$fa_type}\"></i>"
 				. "</a>";
 		}
@@ -284,6 +285,12 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 	return $x_icon;
 }
 
+// The link that adds the catalog's feed $header to its group
+function pfb_feeds_add_icon(string $ftype, string $header): string {
+	return "&emsp;<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}&act=add&atype=" . urlencode($header) . '"'
+		. ' title="Add feed: [ ' . htmlspecialchars($header) . ' ]"><i class="fa-solid fa-plus-circle"></i></a>';
+}
+
 // Render the predefined-feeds table rows for a single $type ('ipv4'|'ipv6'|'dnsbl'),
 // given $info = $feed_info[$type]. Emits that type's <tr> rows (incl. the alt-URL radio
 // group + the hidden alt_<header> input + the per-row icons), identical to the inline
@@ -313,6 +320,8 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 		if (!isset($data['feeds'])) {
 			continue;
 		}
+		$aliasname = (string) $aliasname;
+		$aliasname_html = htmlspecialchars($aliasname);
 
 		foreach ($data['feeds'] as $feed):
 			$status = $icon = '';
@@ -367,14 +376,15 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 					$aliasname_found[$aliasname] = $aliasname;
 					$status = "&emsp;"
 						. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-						. "&act=addgroup&atype={$aliasname}\""
-						. "title=\"Add IP alias or DNSBL group: {$aliasname}\">"
+						. "&act=addgroup&atype=" . urlencode($aliasname) . "\""
+						. "title=\"Add IP alias or DNSBL group: {$aliasname_html}\">"
 						. "<i class=\"fa-solid fa-plus-circle\"></i>"
 						. "</a>";
 				}
 			}
 
 			if (isset($feed['feed'])):
+				$header_html = htmlspecialchars($feed['header']);
 
 				// Print table/row of Feeds and consecutive rows for all 'Alternate' URLs available.
 				$counter = 0;
@@ -442,9 +452,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 			<td>
 					<?php
 						if ($aliasname != $p_aliasname) {
-							// Add Line break (bullet)
-							$data['info'] = str_replace('-LB-', "\n&emsp;&#9679;&emsp;", $data['info']);
-							print ("<i title=\"{$data['info']}\" class=\"fa-solid fa-info-circle\"></i>{$status}");
+							print ("<i title=\"" . htmlspecialchars($data['info'] ?? '') . "\" class=\"fa-solid fa-info-circle\"></i>{$status}");
 						}
 
 						if ($i == 0) {
@@ -458,15 +466,10 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 								}
 
 								// Collect all 'Alternative' Feed Header names. (POST/save)
-								$alt_selected .= $feed['header'] . ',';
+								$alt_selected .= "{$header_html},";
 
 								if (in_array($feed['header'], $feed_alt_selected) && empty($icon)) {
-									$icon = "&emsp;"
-										. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-										. "&act=add&atype={$feed['header']}\""
-										. "title=\"Add feed: [ {$feed['header']} ]\">"
-										. "<i class=\"fa-solid fa-plus-circle\"></i>"
-										. "</a>";
+									$icon = pfb_feeds_add_icon($ftype, $feed['header']);
 								}
 								elseif (empty($icon)) {
 									$pfb_found = FALSE;
@@ -479,31 +482,21 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 									}
 
 									if (!$pfb_found) {
-										$icon = "&emsp;"
-										. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-										. "&act=add&atype={$feed['header']}\""
-										. "title=\"Add feed: [ {$feed['header']} ]\">"
-										. "<i class=\"fa-solid fa-plus-circle\"></i>"
-										. "</a>";
+										$icon = pfb_feeds_add_icon($ftype, $feed['header']);
 									}
 								}
 
 								$feed_alternate	= '';
 								$feed_header	= $feed['header'];
-								$feed_radio	= "&emsp;<input type=\"radio\" name=\"alt_{$feed['header']}\""
-										. " value=\"alt_{$feed['header']}\" checked=\"checked\" />&emsp;";
+								$feed_radio	= "&emsp;<input type=\"radio\" name=\"alt_{$header_html}\""
+										. " value=\"alt_{$header_html}\" checked=\"checked\" />&emsp;";
 
-								print ("<input type=\"hidden\" name=\"alt_" . "{$feed['header']}" . "\" id=\"alt_"
-									. "{$feed['header']}" . "\" value=\"\" />");
+								print ("<input type=\"hidden\" name=\"alt_{$header_html}\" id=\"alt_"
+									. "{$header_html}\" value=\"\" />");
 							}
 							else {
 								if (empty($icon)) {
-									$icon = "&emsp;"
-										. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-										. "&act=add&atype={$feed['header']}\""
-										. "title=\"Add feed: [ {$feed['header']} ]\">"
-										. "<i class=\"fa-solid fa-plus-circle\"></i>"
-										. "</a>";
+									$icon = pfb_feeds_add_icon($ftype, $feed['header']);
 								}
 
 								$feed_alternate	= '';
@@ -521,12 +514,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 							if (in_array($alt_feed['header'], $feed_alt_selected)) {
 								$checked = 'checked=\"checked\"';
 								if (empty($icon)) {
-									$icon = "&emsp;"
-										. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-										. "&act=add&atype={$alt_feed['header']}\""
-										. "title=\"Add feed: [ {$alt_feed['header']} ]\">"
-										. "<i class=\"fa-solid fa-plus-circle\"></i>"
-										. "</a>";
+									$icon = pfb_feeds_add_icon($ftype, $alt_feed['header']);
 								}
 							}
 							else {
@@ -537,8 +525,8 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 							$feed_alternate = "&emsp;<i class=\"fa-solid fa-angle-right\" style=\"cursor: default\""
 									. " title=\"Alternate Feed option\"></i>&emsp;";
 							$feed_header	= $alt_feed['header'];
-							$feed_radio	= "&emsp;<input type=\"radio\" name=\"alt_{$feed['header']}\""
-									. " value=\"alt_{$alt_feed['header']}\" {$checked} />&emsp;";
+							$feed_radio	= "&emsp;<input type=\"radio\" name=\"alt_{$header_html}\""
+									. " value=\"alt_" . htmlspecialchars($alt_feed['header']) . "\" {$checked} />&emsp;";
 						}
 					?>
 			</td>
@@ -546,16 +534,16 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 			<td>
 					<?php
 						if ($aliasname != $p_aliasname) {
-							print ("{$aliasname}");
+							print ($aliasname_html);
 						} else {
-							print ("<p style=\"font-size: 75%\">{$aliasname}</p>");
+							print ("<p style=\"font-size: 75%\">{$aliasname_html}</p>");
 						}
 					?>
 			</td>
 
 			<td>
 				<?=$feed_alternate;?>
-				<a target="_blank" rel="noopener noreferrer" href="<?=$feed['website'];?>"><?=$feed['feed'];?></a>
+				<a target="_blank" rel="noopener noreferrer" href="<?=htmlspecialchars($feed['website'] ?? '');?>"><?=htmlspecialchars($feed['feed']);?></a>
 					<?php
 						// Add any Alternate Feed icons
 						if (!empty($feed_alternate)) {
@@ -590,13 +578,13 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 
 						// Add link to Donate/support link
 						if (isset($feed['donate'])) {
-							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$feed['donate']}\" title=\"Open the donation page.\">
+							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"" . htmlspecialchars($feed['donate']) . "\" title=\"Open the donation page.\">
 							<i class=\"fa-solid fa-cart-plus\"></i></a>");
 						}
 
 						// Add link to Feed registration
 						if (!empty($feed['register'])) {
-							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$feed['register']}\" title=\"Click to register\">
+							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"" . htmlspecialchars($feed['register']) . "\" title=\"Click to register\">
 								<i class=\"fa-solid fa-right-to-bracket\"></i></a>");
 						}
 					?>
@@ -604,8 +592,8 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 
 			<td>
 				<?=$feed_radio;?>
-				<a target="_blank" rel="noopener noreferrer" href="<?=$feed['url'];?>"
-					onclick="return confirm('Download feed [ <?=$feed['url'];?> ] ?')"><?=$feed_header;?>
+				<a target="_blank" rel="noopener noreferrer" href="<?=htmlspecialchars($feed['url']);?>"
+					onclick="return confirm(<?=htmlspecialchars((string) json_encode("Download feed [ {$feed['url']} ] ?"));?>)"><?=htmlspecialchars($feed_header);?>
 				</a>
 			</td>
 

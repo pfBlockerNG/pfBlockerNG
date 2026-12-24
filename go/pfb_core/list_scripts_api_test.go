@@ -10,7 +10,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 )
 
-// scriptRig is Core's list-script store over a built-in folder (Core's share) and the admin folder in its state.
+// scriptRig is Core's list-script store over its two folders.
 type scriptRig struct {
 	logRig
 	builtin, admin string
@@ -19,7 +19,7 @@ type scriptRig struct {
 func newScriptRig(t *testing.T) *scriptRig {
 	t.Helper()
 	root := t.TempDir()
-	r := &scriptRig{logRig: logRig{methods: map[string]method{}}, builtin: filepath.Join(root, "share", "list_scripts"),
+	r := &scriptRig{logRig: logRig{methods: map[string]method{}}, builtin: filepath.Join(root, "state", "builtin_scripts"),
 		admin: filepath.Join(root, "state", "list_scripts")}
 	listScripts{builtin: r.builtin, admin: r.admin}.wrap(r.methods)
 	return r
@@ -99,7 +99,7 @@ func TestCoreStoresAdminListScriptsThroughItsAPI(t *testing.T) {
 	}
 }
 
-// WHEN a built-in script (Core's share) and an admin script are both there THEN both are listed, the built-in marked; the
+// WHEN a built-in script and an admin script are both there THEN both are listed, the built-in marked; the
 // built-in's name cannot be saved or deleted, so a built-in always wins the lookup.
 func TestABuiltInListScriptCannotBeReplacedOrDeleted(t *testing.T) {
 	r := newScriptRig(t)
@@ -151,7 +151,16 @@ func TestListScriptNamesOfPfBlockerNGAreReserved(t *testing.T) {
 // Every list script Core ships has a reserved name, so none can take an admin's; a library without a group prefix is no list
 // script, and no admin can save one.
 func TestShippedListScriptsHaveReservedNames(t *testing.T) {
-	names, err := listed("../../src/usr/local/pkg/pfblockerng/core/share/list_scripts")
+	r := newScriptRig(t)
+	scripts := listScripts{builtin: r.builtin, admin: r.admin}
+	bundle := openFeeds(packageShare, r.admin, t.Errorf)
+	if bundle == nil {
+		t.Fatal("no bundle")
+	}
+	if err := scripts.ship(bundle.Scripts); err != nil {
+		t.Fatal(err)
+	}
+	names, err := listed(r.builtin)
 	if err != nil || len(names) == 0 {
 		t.Fatalf("shipped list scripts = %q, %v; want some", names, err)
 	}
@@ -185,7 +194,7 @@ func TestListScriptNamesAreBareGroupScriptNames(t *testing.T) {
 }
 
 // WHEN an Update looks up a feed's saved bare script name THEN it finds a script saved through the API, and a built-in of the
-// same name first (Core's share before its state).
+// same name first (the built-ins before the admin's).
 func TestAnUpdateFindsASavedScriptByItsBareName(t *testing.T) {
 	r := newScriptRig(t)
 	s := listScripts{builtin: r.builtin, admin: r.admin}

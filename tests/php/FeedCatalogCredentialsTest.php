@@ -9,11 +9,10 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
- * Issue #4983 -- the feeds catalog's credential sets: their texts in the UI's language, a renamed field, the row that adding a feed
+ * Issue #4983 -- the feeds catalog's credential sets: a renamed field, the row that adding a feed
  * makes, and which stored feed is which catalog feed.
  */
 #[CoversFunction('pfb_catalog_credentials')]
-#[CoversFunction('pfb_catalog_text')]
 #[CoversFunction('pfb_catalog_feed_row')]
 #[CoversFunction('pfb_catalog_feed_url')]
 #[CoversFunction('pfb_credential_set_fields')]
@@ -22,7 +21,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 final class FeedCatalogCredentialsTest extends TestCase
 {
 	private const SETS = 'installedpackages/pfblockerngcredentials/config';
-	private const SHIPPED = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_feeds.json';
+	private const SHIPPED = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/feeds.bundle';
 
 	private array $priorConfig;
 	private array $priorPfb;
@@ -33,19 +32,16 @@ final class FeedCatalogCredentialsTest extends TestCase
 		$this->priorConfig = $GLOBALS['config'] ?? [];
 		$this->priorPfb = $GLOBALS['pfb'];
 		$this->dir = sys_get_temp_dir() . '/pfb_catalog_' . bin2hex(random_bytes(8));
-		$this->assertTrue(mkdir("{$this->dir}/i18n", 0700, TRUE));
+		$this->assertTrue(mkdir($this->dir, 0700));
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb'] = ['log' => "{$this->dir}/p.log", 'errlog' => "{$this->dir}/e.log", 'runlog' => '',
 			'pending_marker' => "{$this->dir}/pending", 'core_settings_failed' => "{$this->dir}/failed",
-			'feeds' => "{$this->dir}/feeds.json"] + $this->priorPfb;
-		file_put_contents("{$this->dir}/feeds.json", json_encode(['credentials' => ['paid' => [
+			'feeds' => "{$this->dir}/feeds.bundle"] + $this->priorPfb;
+		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle(['credentials' => ['paid' => [
 			'label' => ['i18n' => 'paid'], 'register' => 'https://paid.example/join',
 			'fields' => ['token' => ['label' => ['i18n' => 'paid.token'], 'secret' => TRUE, 'was' => ['api_key', 'key']],
-				'user' => ['label' => ['i18n' => 'paid.user'], 'secret' => FALSE]]]]]));
-		file_put_contents("{$this->dir}/i18n/en.json", '{"paid": "Paid", "paid.token": "Token", "paid.user": "User"}');
-		file_put_contents("{$this->dir}/i18n/pt.json", '{"paid.token": "Chave", "paid.user": "Nome"}');
-		file_put_contents("{$this->dir}/i18n/pt_BR.json", '{"paid.token": "Senha"}');
+				'user' => ['label' => ['i18n' => 'paid.user'], 'secret' => FALSE]]]]], ['en' => ['paid' => 'Paid', 'paid.token' => 'Token', 'paid.user' => 'User']]));
 	}
 
 	protected function tearDown(): void
@@ -60,21 +56,6 @@ final class FeedCatalogCredentialsTest extends TestCase
 	{
 		config_set_path(self::SETS, [['id' => 'paid', 'item' => array_map(
 			static fn(string $name, string $value): array => ['name' => $name, 'value' => $value], array_keys($values), $values)]]);
-	}
-
-	/** The chosen language, then its base language, then English, then what the caller falls back to; a plain text is shown as it is. */
-	public function testATextIsShownInTheLanguageOfTheUi(): void
-	{
-		$texts = static fn(): array => array_map(static fn(string $key): string => pfb_catalog_text(['i18n' => $key], 'id'),
-			['paid.token', 'paid.user', 'paid', 'none']);
-		$this->assertSame(['Token', 'User', 'Paid', 'id'], $texts());
-		config_set_path('system/language', 'pt_BR');
-		$this->assertSame(['Senha', 'Nome', 'Paid', 'id'], $texts());
-		file_put_contents("{$this->dir}/outside.json", '{"paid.token": "Outside"}');
-		config_set_path('system/language', '../outside');
-		$this->assertSame(['Token', 'User', 'Paid', 'id'], $texts());
-		$this->assertSame('Mine', pfb_catalog_text('Mine', 'id'));
-		$this->assertSame('id', pfb_catalog_text(NULL, 'id'));
 	}
 
 	/** @return array<string, array{0: array<string, string>, 1: array<string, string>}> the stored values, what Core then reads */
@@ -188,7 +169,8 @@ final class FeedCatalogCredentialsTest extends TestCase
 		if (!function_exists('pfb_wizard_group_rows')) {
 			eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', 'function pfb_wizard_group_rows(', '// issue #3539: the DNSBL settings section'));
 		}
-		$catalog = json_decode((string) file_get_contents(self::SHIPPED), TRUE);
+		$GLOBALS['pfb']['feeds'] = self::SHIPPED;
+		$catalog = pfb_feeds_catalog();
 		$paid = $installed = [];
 		foreach (array_merge(...array_map('array_values', [$catalog['ipv4'], $catalog['ipv6'], $catalog['dnsbl']])) as $group) {
 			$paid = [...$paid, ...array_column(array_filter($group['feeds'], static fn(array $feed): bool => isset($feed['credential'])), 'header')];

@@ -28,14 +28,11 @@ const (
 	doqProtocolError    = 0x2
 	doqRequestCancelled = 0x3
 
-	maxDoQStreams           = 32               // concurrent query streams per connection, as DoH's
-	doqIdleTimeout          = 30 * time.Second // QUIC idle timeout; RFC 9250 4.4 asks for it to be negotiated
-	defaultDoQHandshakeIdle = 5 * time.Second  // quic-go's handshake idle timeout, set explicitly; not g.handshake (10s)
+	defaultDoQHandshakeIdle = 5 * time.Second // quic-go's handshake idle timeout, set explicitly; not g.handshake (10s)
 
-	// One stream carries one DNS message (maxWire). The connection window is every stream it may hold.
+	// One stream carries one DNS message (maxWire); doqQUICConfig makes the connection window every stream it may hold.
 	// A zero quic.Config receive window selects quic-go's default, which is not a DNS message.
 	doqStreamReceiveWindow = maxWire
-	doqConnReceiveWindow   = maxWire * maxDoQStreams
 )
 
 // doqConns is the accepted connections of one DoQ listener. quic-go's Listener.Close leaves accepted connections
@@ -71,22 +68,23 @@ func (c *doqConns) closeAll() {
 }
 
 // doqQUICConfig is the listener config, one for every connection. A keepalive would also keep a finished
-// connection up, so it is not set. The idle timeout is the resolve budget when that is longer than
-// doqIdleTimeout, and doqIdleTimeout otherwise: an in-flight query is not cut off, and a quiet connection
-// still ends. The stream cap, a receive window of one DNS message per stream, enough of them for every
+// connection up, so it is not set. The idle timeout (RFC 9250 4.4 asks for it to be negotiated) is the resolve
+// budget when that is longer than tcpIdle, and tcpIdle otherwise: an in-flight query is not cut off, and a
+// quiet connection still ends. The stream cap, a receive window of one DNS message per stream, enough of them for every
 // stream the connection may hold, and an explicit HandshakeIdleTimeout: an admitted connection holds its
 // slot until the handshake finishes or this idle timeout.
 func (g *gateway) doqQUICConfig() *quic.Config {
 	budget := 2*g.timeout + g.grace
+	connReceiveWindow := uint64(maxWire * g.limits.ConnQueries)
 	return &quic.Config{
-		MaxIncomingStreams:             maxDoQStreams,
+		MaxIncomingStreams:             int64(g.limits.ConnQueries),
 		MaxIncomingUniStreams:          -1,
-		MaxIdleTimeout:                 max(doqIdleTimeout, budget),
+		MaxIdleTimeout:                 max(g.tcpIdle, budget),
 		HandshakeIdleTimeout:           g.doqHandshakeIdle,
 		InitialStreamReceiveWindow:     doqStreamReceiveWindow,
 		MaxStreamReceiveWindow:         doqStreamReceiveWindow,
-		InitialConnectionReceiveWindow: doqConnReceiveWindow,
-		MaxConnectionReceiveWindow:     doqConnReceiveWindow,
+		InitialConnectionReceiveWindow: connReceiveWindow,
+		MaxConnectionReceiveWindow:     connReceiveWindow,
 	}
 }
 

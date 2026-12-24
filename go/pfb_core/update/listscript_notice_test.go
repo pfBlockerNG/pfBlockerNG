@@ -32,6 +32,7 @@ func TestARefusedListScriptRaisesOneIssuePerGroupAndScriptPerUpdate(t *testing.T
 		feed("ipv4", "C_v4", "H", "ip_pre_ok.sh", ""),
 		feed("dnsbl", "D", "DNSBL_G", "", "ip_post_x.sh"),
 		feed("dnsbl", "E", "DNSBL_G", "", "ip_post_x.sh"),
+		feed("ipv4", "F_v4", "I", "ip_pre_pfB_Gone.star", ""),
 	}}}
 	if err := u.runFeeds("ipv4", "ipv6", "dnsbl"); err != nil {
 		t.Fatal(err)
@@ -41,6 +42,8 @@ func TestARefusedListScriptRaisesOneIssuePerGroupAndScriptPerUpdate(t *testing.T
 			Message: "[ G ] pre-script 'pfblockerng.sh' is not a list script of this group type and slot, or its file no longer exists; it was skipped"},
 		{Resource: "feed/dnsbl:D", Stage: "script", Code: "list_script_refused",
 			Message: "[ DNSBL_G ] post-script 'ip_post_x.sh' is not a list script of this group type and slot, or its file no longer exists; it was skipped"},
+		{Resource: "feed/ipv4:F_v4", Stage: "script", Code: "list_script_refused",
+			Message: "[ I ] pre-script 'ip_pre_pfB_Gone.star', which pfBlockerNG ships, is missing; the group's lists are not updated and their last ones stay"},
 	}
 	if !reflect.DeepEqual(u.issues, want) {
 		t.Fatalf("issues\n got  %+v\n want %+v", u.issues, want)

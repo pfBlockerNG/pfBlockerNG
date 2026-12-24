@@ -78,7 +78,7 @@ if ($editing && $posted === NULL && $loaded !== '' && !isset($sets[$loaded])) {
 	}
 }
 // A catalog set's provider: its name, and the page to register on
-$provider = static fn(string $id): string => htmlspecialchars(pfb_catalog_text($catalog[$id]['label'], $id)) . (isset($catalog[$id]['register'])
+$provider = static fn(string $id): string => htmlspecialchars($catalog[$id]['label']) . (isset($catalog[$id]['register'])
 	? ' <a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($catalog[$id]['register']) . '">' . gettext('Register') . '</a>' : '');
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Feeds'), gettext('Credentials'));
@@ -138,7 +138,7 @@ if (!$editing) {
 		$id = (string) $id;
 		$fields = array();
 		foreach (pfb_credential_set_fields($id, $values ?? array()) as $name => $field) {
-			$label = $field === NULL ? '' : htmlspecialchars(pfb_catalog_text($field['label'], (string) $name)) . ' ';
+			$label = $field === NULL ? '' : htmlspecialchars($field['label']) . ' ';
 			$fields[] = "{$label}<code>" . htmlspecialchars((string) $name) . '</code> ' . (($values[$name] ?? '') !== '' ? gettext('(stored)')
 				: ($values === NULL ? '' : '<span class="text-danger">' . gettext('(no value)') . '</span>'));
 		}
@@ -231,7 +231,7 @@ foreach ($names as $i => $name) {
 	$open = ($field['secret'] ?? TRUE) === FALSE;
 	$label = $i === 0 ? gettext('Fields') : '';
 	if ($field !== NULL) {
-		$label = pfb_catalog_text($field['label'], $name);	// Form_Group escapes it
+		$label = $field['label'];	// Form_Group escapes it
 	} elseif (isset($catalog[$id], $stored[$name])) {
 		$label = gettext('Not used by the provider\'s feeds');
 	}

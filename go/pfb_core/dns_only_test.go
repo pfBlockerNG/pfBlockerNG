@@ -70,7 +70,7 @@ func TestDNSOnlyModeFollowsTheSettingsAndRefusesEveryOtherChange(t *testing.T) {
 	}
 	// a method of each part that does not run
 	for _, method := range []string{"GetDNSBLStats", "ClearDNSCounters", "ClearFeedData", "ReadLog", "ClearLog", "GetMetrics", "CrowdSecStatus",
-		"ListListScripts"} {
+		"ListListScripts", "GetFeedCatalog"} {
 		wantError(t, h.post(method, `{}`), http.StatusNotFound, "not_found")
 	}
 	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"pfbDnsEnabled": false}, nil))

@@ -104,7 +104,7 @@ func writeSnapshot(t *testing.T, path string, set dnsbl.Set) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := decider.WriteSnapshot(path, set, projectionDefaults(t, "dns", nil), projectionDefaults(t, "policy/dnsbl", nil)); err != nil {
+	if _, err := decider.WriteSnapshot(path, set, projectionDefaults(t, "dns", nil), projectionDefaults(t, "policy/dnsbl", nil)); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 }

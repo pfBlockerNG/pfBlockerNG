@@ -7,6 +7,7 @@ button, never by position among every ``<form>`` on the page.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
@@ -31,9 +32,20 @@ PFB_DNS_SECTIONS = [
     "DNS over QUIC (DoQ)",
     "Discovery of Designated Resolvers (DDR)",
 ]
-GENERAL_SECTIONS = ["DNS Reply Logging", "Resolver addresses"]
+GENERAL_SECTIONS = ["DNS Reply Logging", "Resolver addresses", "Advanced Settings"]
 PFB_DNS_CHECKBOXES = ["pfb_dns", "pfb_dns_dot", "pfb_dns_doh", "pfb_dns_doq", "pfb_dns_ddr"]
 GENERAL_CHECKBOXES = ["pfb_py_reply", "pfb_dns_listen_vip", "pfb_dns_listen_vip_only"]
+
+CONCURRENCY_LIMITS = {
+    "pfb_dns_max_udp_queries": ("512", "16", "4096"),
+    "pfb_dns_max_tcp_queries": ("512", "16", "4096"),
+    "pfb_dns_max_doh_doq_queries": ("512", "16", "4096"),
+    "pfb_dns_max_tcp_conns": ("128", "8", "1024"),
+    "pfb_dns_max_doh_conns": ("128", "8", "1024"),
+    "pfb_dns_max_doq_conns": ("128", "8", "1024"),
+    "pfb_dns_max_conn_queries": ("32", "1", "100"),
+    "pfb_dns_idle_timeout": ("30", "15", "300"),
+}
 
 
 @dataclass
@@ -82,7 +94,7 @@ class _Forms(HTMLParser):
 def test_dns_general_is_one_form_with_one_save_button_holding_every_section_in_order(
     smoke_vm: SmokeVM, webui: WebUI
 ) -> None:
-    """DNS General renders the pfB-DNS sections, then reply logging and Resolver addresses, all in the one form.
+    """DNS General renders the pfB-DNS sections, reply logging, Resolver addresses and Advanced Settings in one form.
 
     The form's only submit button is ``save``, so a browser always posts every field of the page.
     """
@@ -106,3 +118,24 @@ def test_dns_general_is_one_form_with_one_save_button_holding_every_section_in_o
     assert form.checkboxes == checkboxes, f"expected form checkboxes {checkboxes}, got {form.checkboxes}"
     sections = [*PFB_DNS_SECTIONS, *GENERAL_SECTIONS]
     assert form.sections == sections, f"expected form sections {sections}, got {form.sections}"
+
+
+def test_the_advanced_section_offers_every_concurrency_limit_at_its_default(smoke_vm: SmokeVM, webui: WebUI) -> None:
+    """DNS General offers the concurrency limits (issue #5728) with their ranges, in a section that starts closed."""
+    guard = PhpErrorLogGuard(smoke_vm)
+    guard.snapshot()
+    response = webui.get(DNS_GENERAL_PAGE)
+    rendered = evaluate_render(DNS_GENERAL_PAGE, response.status_code, response.text, ("Advanced Settings",))
+    assert rendered.ok, f"DNS General GET: {rendered.detail}"
+    guard.assert_no_growth()
+
+    section = response.text[response.text.index('id="dns_advanced"') :]
+    assert re.search(r'id="dns_advanced_panel-body" class="[^"]*\bcollapse(?! in\b)[^"]*"', section), (
+        "the Advanced Settings section does not start closed"
+    )
+    shown = {}
+    for tag in re.findall(r"<input\b[^>]*>", section):
+        values = dict(re.findall(r'\b([a-z]+)="([^"]*)"', tag))
+        if values.get("type") == "number":
+            shown[values["name"]] = (values["value"], values["min"], values["max"])
+    assert shown == CONCURRENCY_LIMITS, f"the limits as (value, min, max) are {shown}, expected {CONCURRENCY_LIMITS}"

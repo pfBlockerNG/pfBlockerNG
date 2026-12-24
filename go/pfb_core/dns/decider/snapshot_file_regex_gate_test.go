@@ -46,7 +46,8 @@ func writeWithRAM(t *testing.T, set dnsbl.Set, ram uint64) error {
 	t.Cleanup(func() { snapshotTotalRAM = saved })
 	snapshotTotalRAM = func() (uint64, bool) { return ram, true }
 	dns, policy := coretest.Settings()
-	return WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy)
+	_, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy)
+	return err
 }
 
 // Scenario: a feed's regex rows compile to programs far larger than a domain entry.

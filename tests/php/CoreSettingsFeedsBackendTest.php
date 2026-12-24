@@ -800,7 +800,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 	/**
 	 * issue #4450: root writes nothing in Core's list folders. Core rebuilds every group's custom list from the settings
-	 * projection on each Update, so no `<name>_custom*.update` flag is needed, and nothing reads one.
+	 * projection on each apply, so no `<name>_custom*.update` flag is needed, and nothing reads one.
 	 *
 	 * @param array<string, mixed> $group
 	 */

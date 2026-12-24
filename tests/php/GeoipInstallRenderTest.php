@@ -72,7 +72,7 @@ final class GeoipInstallRenderTest extends TestCase
 	public function testTheInstallRendersThroughIt(): void
 	{
 		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$this->assertStringContainsString('pfb_geoip_install_render($pfb[\'outpostdir\'], dirname($pfb[\'feeds\']))', $install);
+		$this->assertStringContainsString('pfb_geoip_install_render($pfb[\'outpostdir\'], $pfb[\'wwwdir\'])', $install);
 		$this->assertStringNotContainsString('pfblockerng_get_countries(', $install);
 	}
 

@@ -30,6 +30,17 @@ type Ports struct{ First, Last uint16 }
 //	from the firewall:     routing, Output, Egress
 type Ruleset struct {
 	Ingress, Local, Forward, Output, Egress []List
+
+	// Under is, by the name of an interface, such as a tunnel's, the one between it and the wire that its traffic passes too.
+	Under map[string]Under
+}
+
+// Under is the interface under another, and what the rules see of the traffic there.
+type Under struct {
+	In     string // the rules at Ingress see the packet on this one instead; "": on its own
+	WhyIn  string // a code for why it is not known where they do
+	Out    string // the rules at Egress see it here again after its own, as if it came in here, unless the pass there is kept (Rule.Keeps); "": they do not
+	WhyOut string // a code for why it may not get past its own interface
 }
 
 // List is one ordered list of rules. The last matching rule decides, unless one with Final ends the list first. Drop and Reject end the
@@ -64,10 +75,20 @@ type Rule struct {
 	SkipFilter bool     // with Translate, when it changed the packet: the Filter lists after it at this point are skipped
 	Gateways   []Route  // for Pass, when the rule decides, at Ingress for the routing table's answer and at Egress for the route; of several the platform picks one
 	Reset      bool     // with Reject: TCP is refused with a reset
+	Keeps      Keeps    // for Pass, when the rule decides at Egress and an interface is under that of the route
 
 	Unknown string // a code for why the effect or a condition cannot be told. Match holds what is known.
 	Assumes string // a code for what the answer takes for granted, such as a connection limit that is not reached
 }
+
+// Keeps is where the platform keeps that it passed the connection, so that it asks no rules there for the same packet again.
+type Keeps uint8
+
+const (
+	KeepsNothing    Keeps = iota // unless a translation changed the packet: that is kept everywhere
+	KeepsHere                    // on the interface of the route
+	KeepsEverywhere              // on the one under it too
+)
 
 type Action uint8
 
@@ -177,7 +198,7 @@ const (
 	NoRoute
 )
 
-// Step is one list, or the routing. Lists that were skipped have none. Platforms write their sentences from it.
+// Step is one list, or the routing, or what Under says of an interface: then it has a Why and no rule. Lists that were skipped have none. Platforms write their sentences from it.
 type Step struct {
 	Point   Point
 	Kind    StepKind
@@ -233,4 +254,5 @@ const (
 	WhyOneOf        = "one_of_routes"  // the platform picks one of Step.Routes
 	WhyOrder        = "order"          // rules in and outside a group match, and the platform's version says which decides
 	WhyToItself     = "to_itself"      // the firewall's traffic to its own address
+	WhyPassedTwice  = "passed_twice"   // what the platform keeps of the pass on one interface is in the way on the one under it, or may be: then it drops the packet
 )

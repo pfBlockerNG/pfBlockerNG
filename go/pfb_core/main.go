@@ -27,7 +27,8 @@
 //	--settings-file PATH
 //	                    read the settings from the file at the absolute PATH, which the platform owns and writes (#4752), instead of
 //	                    settings.json, whose document it holds at the revision the platform gives it. Core never writes it, so it may
-//	                    be read-only for Core: InitializeSettings and SaveSettings are refused, and SettingsChanged reads it again. A
+//	                    be read-only for Core: InitializeSettings and SaveSettings are refused, and SettingsChanged reads it again.
+//	                    Its pendingToken names a change that waits for an apply, until an apply succeeded with it (#5713). A
 //	                    file that is missing or cannot be read stops the start; later, Core keeps the settings it read last. Not
 //	                    with --settings-backend-cmd
 //	--update-cmd PATH   run the quarter-hour scheduler and serve the singleton Update (StartUpdate, GetUpdate, GetSchedule): Core
@@ -42,9 +43,9 @@
 //	                    --rsync-bin, --main-log, --db-dir,
 //	                    --geoip-dir, --cc-dir, --log-dir, --asn-table, --zoneinfo) and --user-agent in its request
 //	                    (update.log.request), with Core's share: the share folder beside the bin folder Core runs from,
-//	                    which holds the PSL and the SafeSearch lists Core ships (#4454), and the list-script folders: the
-//	                    built-ins in the share's list_scripts, then the admin's in list_scripts in --state-dir, which the
-//	                    list-script methods change (ListListScripts, ReadListScript, SaveListScript, DeleteListScript). Needs
+//	                    which holds the PSL and the SafeSearch lists Core ships (#4454), and the list-script folders in --state-dir:
+//	                    builtin_scripts, which Core fills from the feeds bundle at its start (the newer of feeds.bundle in the share and in
+//	                    --state-dir, #5692), then the admin's list_scripts, which the list-script methods change (ListListScripts, ReadListScript, SaveListScript, DeleteListScript). Needs
 //	                    --update-cmd; an Update fails
 //	                    without --resource-dir, --db-dir and --geoip-dir, or when Core could not find its share (its log
 //	                    says why)
@@ -83,7 +84,7 @@
 //	--hook-dir PATH     the absolute folder of the update hooks (hook_pre_*, hook_post_*). With --update-loop, of the Starlark ones
 //	                    (.star) alone, which an Update runs itself, as Core's user, who has to be able to read them (#5107); without it
 //	                    an Update runs none. The other hooks of an Update run on the Outpost, from a folder of its own (#4452)
-//	--hook-user NAME    with --run-hooks: the account root's one-shot runs the Starlark hooks, and all they start, as; it runs none
+//	--hook-user NAME    with --run-hooks: the account root's one-shot runs the Starlark hooks as; it runs none
 //	                    of them as root, so without an unprivileged NAME it skips them. Not used when the one-shot is not root
 //	--run-hooks pre|post
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin
@@ -223,6 +224,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
@@ -532,11 +534,17 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	} else {
 		share = filepath.Join(filepath.Dir(filepath.Dir(exe)), "share")
 	}
-	// the list scripts Core keeps (#4454): the built-ins in its share, searched first, then the admin's in its state
-	adminScripts, _ := filepath.Abs(filepath.Join(*stateDir, "list_scripts")) // the worker refuses a relative folder
-	scripts := listScripts{admin: adminScripts}
-	if share != "" {
-		scripts.builtin = filepath.Join(share, "list_scripts")
+	// the list scripts Core keeps in its state (#4454): the built-ins, searched first, then the admin's
+	stateFolder, _ := filepath.Abs(*stateDir) // the worker refuses a relative folder
+	scripts := listScripts{builtin: filepath.Join(stateFolder, "builtin_scripts"), admin: filepath.Join(stateFolder, "list_scripts")}
+	var feeds *feedbundle.Bundle // nil in DNS-only mode, and when there is no valid one: the built-ins then stay as they are
+	if !*dnsOnly {
+		if feeds = openFeeds(share, *stateDir, logger.Printf); feeds != nil {
+			logger.Printf("feeds catalog %s", feeds.Version)
+			if err := scripts.ship(feeds.Scripts); err != nil {
+				logger.Printf("cannot write the built-in list scripts: %v", err)
+			}
+		}
 	}
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
@@ -663,6 +671,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		spoaEng.wrap(methods)
 		bouncerHost.wrap(methods)
 		scripts.wrap(methods)
+		maps.Copy(methods, feedCatalogMethods(feeds))
 	}
 	if loop != nil {
 		maps.Copy(methods, feedCheckMethods(store, loop))
@@ -765,6 +774,7 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	maps.Copy(methods, settingsMethods(store))
 	maps.Copy(methods, resourceMethods(resourceStore))
 	maps.Copy(methods, updateMethods(stateDir, sched, gate))
+	methods["GetUpdate"] = withFilePending(methods["GetUpdate"], stateDir, store)
 	methods["SettingsChanged"] = pendingNotice(methods["SettingsChanged"], sched)
 	maps.Copy(methods, unlockMethods(resourceStore, temp))
 	maps.Copy(methods, spoaMethods(eng))

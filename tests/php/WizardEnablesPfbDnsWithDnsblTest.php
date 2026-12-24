@@ -31,12 +31,13 @@ final class WizardEnablesPfbDnsWithDnsblTest extends TestCase
 		}
 		$this->dir = sys_get_temp_dir() . '/pfb_wizard_pfbdns_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0777, TRUE);
-		file_put_contents("{$this->dir}/feeds.json", (string) json_encode([
-			'ipv4'  => ['PRI1' => ['description' => 'Primary', 'feeds' => []]],
-			'dnsbl' => ['ADs_Basic' => ['description' => 'Ads', 'feeds' => []]],
-		]));
+		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle([
+			'ipv4'  => ['PRI1' => ['description' => ['i18n' => 'p'], 'feeds' => []]],
+			'dnsbl' => ['ADs_Basic' => ['description' => ['i18n' => 'a'], 'feeds' => []]],
+		], ['en' => ['p' => 'Primary', 'a' => 'Ads']]));
 		$GLOBALS['pfb'] = [
-			'feeds'  => "{$this->dir}/feeds.json",
+			'feeds'  => "{$this->dir}/feeds.bundle",
+			'core_socket' => "{$this->dir}/api.sock",
 			'logdir' => $this->dir,
 			'log'    => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",

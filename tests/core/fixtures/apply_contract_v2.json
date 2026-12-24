@@ -2838,6 +2838,34 @@
 			"refused": "dnsbl.generation is not a decimal string that fits 64 bits"
 		},
 		{
+			"id": "dnsbl-regexes-negative",
+			"description": "A negative count of regular expressions.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"dnsbl": {
+					"generation": "1",
+					"groups": [],
+					"regexes": -1
+				}
+			},
+			"refused": "dnsbl.regexes is not a non-negative integer"
+		},
+		{
+			"id": "dnsbl-regexes-string",
+			"description": "A count of regular expressions that is a string.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"dnsbl": {
+					"generation": "1",
+					"groups": [],
+					"regexes": "3"
+				}
+			},
+			"refused": "dnsbl.regexes is not a non-negative integer"
+		},
+		{
 			"id": "generation-non-ascii-digit",
 			"description": "A digit that is not ASCII.",
 			"request": {
@@ -4250,6 +4278,36 @@
 				"dnsbl": {
 					"generation": "1",
 					"groups": []
+				},
+				"issues": []
+			}
+		},
+		{
+			"id": "core-writes-dnsbl-regexes",
+			"description": "As Core writes the count of the regular expressions the snapshot of this Update blocks by (issue #5667).",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"scope": "dnsbl",
+				"dnsbl": {
+					"generation": "1",
+					"groups": [],
+					"regexes": 3
+				}
+			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "dnsbl",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": {
+					"generation": "1",
+					"groups": [],
+					"regexes": 3
 				},
 				"issues": []
 			}

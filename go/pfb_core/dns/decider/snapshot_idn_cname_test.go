@@ -59,7 +59,7 @@ func TestASavedIDNOrCNAMEChangeWaitsForTheNextUpdate(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 			set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: c.feeds}
 			dns, policy := tldAllowSaved(c.built)
-			if err := WriteSnapshot(path, set, dns, policy); err != nil {
+			if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 				t.Fatalf("WriteSnapshot: %v", err)
 			}
 			want := func(f *Frontend, when string, blocked bool) {
@@ -86,7 +86,7 @@ func TestASavedIDNOrCNAMEChangeWaitsForTheNextUpdate(t *testing.T) {
 			want(f, "after the same file is loaded again", c.blocked)
 			want(openOn(t, path, dns, policy), "in a Core started after the save", c.blocked)
 
-			if err := WriteSnapshot(path, set, dns, policy); err != nil {
+			if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 				t.Fatalf("WriteSnapshot: %v", err)
 			}
 			reload(f)
@@ -123,7 +123,7 @@ func TestASavedIDNBlockingBlocksNothingWhileNoSnapshotLoaded(t *testing.T) {
 			if !forwards(t, f, idnMalicious) {
 				t.Errorf("after the save: %s answers %v, want it forwarded", idnMalicious, answers(t, f, idnMalicious))
 			}
-			if err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1"}, dns, policy); err != nil {
+			if _, err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1"}, dns, policy); err != nil {
 				t.Fatalf("WriteSnapshot: %v", err)
 			}
 			if err := f.Reload(nil); err != nil {
@@ -198,7 +198,7 @@ func TestASnapshotOfAnEarlierVersionServesTheSettingsItLacks(t *testing.T) {
 func TestAControlDisableHoldsOverIDNBlockingInEachGeneration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := tldAllowSaved(map[string]any{"control": true, "idnMode": "on"})
-	if err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1"}, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1"}, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	f := openOn(t, path, dns, policy)

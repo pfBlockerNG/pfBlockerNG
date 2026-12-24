@@ -47,7 +47,7 @@ func TestASavedTLDAllowBlocksNothingWhileNoSnapshotLoaded(t *testing.T) {
 func TestAFailedLoadKeepsTheTLDAllowTheServedSnapshotWasBuiltWith(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := tldAllowSaved(nil, "com")
-	if err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(tldAllowPSL)}, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(tldAllowPSL)}, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	f := openOn(t, path, dns, policy)

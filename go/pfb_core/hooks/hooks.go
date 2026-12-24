@@ -134,9 +134,8 @@ type Runner struct {
 // Run runs the enabled hooks of when (pre or post) among rows, one after another in list order, and returns when the
 // last has exited. A hook's file is vetted on every run, by the Outpost on its link unless it is a .star one, else here
 // (hookfile.Vet): one that is not run is logged with the reason. Each hook's own process gets TERM at its timeout and
-// KILL after the grace; what it started is left alone, except the process group a .star hook's run() started, which
-// dies with it. A hook that is skipped, times out or exits non-zero is logged and the next one runs: the caller never
-// fails because of a hook. When ctx ends, a running hook gets TERM and KILL the same way, no further hook starts, and
+// KILL after the grace; what it started is left alone. A hook that is skipped, times out or exits non-zero is logged
+// and the next one runs: the caller never fails because of a hook. When ctx ends, a running hook gets TERM and KILL the same way, no further hook starts, and
 // one line says the run was cancelled and how many enabled hooks did not run. Output goes to a fresh regular file,
 // sanitized into the logs while the hook runs, and read up to its size sampled after the hook exited (output.Capture).
 // cut is whether ctx ended the run with an enabled hook unrun or cut short.
@@ -269,7 +268,7 @@ func (r Runner) secrets(ids []string) (secrets []byte, why string) {
 	return secrets, ""
 }
 
-// credential is what a .star hook, and so all it starts, runs with: the runner's own (nil), unless the runner is root; then
+// credential is what a .star hook runs with: the runner's own (nil), unless the runner is root; then
 // r.User's, or why the hook does not run.
 func (r Runner) credential() (cred *syscall.Credential, why string) {
 	if os.Geteuid() != 0 {
@@ -288,8 +287,7 @@ func (r Runner) credential() (cred *syscall.Credential, why string) {
 // hookCommand runs the hook argv names: as the Outpost's hook job (#4303), argv being the fire point and the hook's name; else
 // the vetted file at argv's path, a .star one as a pfb-core child (starscript.Main) with cred. A child that drops root gets a
 // session of its own, as a hook job does, so that it has no terminal of root's; any other stays in the process group of the
-// Update's worker. Either dies with the process that started it, which alone enforces its timeout, and its run() program then
-// ends through its own watchdog (process.Run).
+// Update's worker. Either dies with the process that started it, which alone enforces its timeout.
 func hookCommand(job bool, argv []string, cred *syscall.Credential) *exec.Cmd {
 	if job {
 		return process.Command(process.JobPrefix+"hook", argv...)
@@ -437,16 +435,16 @@ func environ(when string, c Context) []string {
 	return env
 }
 
-// withoutRoots is env, root's, for a hook that drops root: what a program needs to run and to reach the network (a proxy,
-// an own CA), and the PFB_* entries. Root's shell may have exported a secret, and its HOME is closed to the hook.
+// withoutRoots is env, root's, for a hook that drops root: what http needs to reach the network (a proxy, an own CA), and the
+// PFB_* entries. Root's shell may have exported a secret, and its HOME is closed to the hook.
 func withoutRoots(env []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(name) {
-		case "PATH", "TZ", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR":
+		case "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR":
 			return false
 		}
-		return !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "PFB_")
+		return !strings.HasPrefix(name, "PFB_")
 	})
 }
 

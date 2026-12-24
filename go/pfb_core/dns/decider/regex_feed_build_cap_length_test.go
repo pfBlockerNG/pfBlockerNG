@@ -73,7 +73,7 @@ func TestEveryPassOfTheFeedCapsMeasuresWithTheLengthCap(t *testing.T) {
 	dns, policy := coretest.Settings()
 	dns["regexCap"] = true
 	set := capSet("deny", manyRegexRows(10))
-	if err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err != nil {
+	if _, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err != nil {
 		t.Fatal(err)
 	}
 	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")

@@ -52,8 +52,21 @@ func WriteTables(ctrl *net.UnixConn, a TablesAnswer) error { return writeFrame(c
 // AskTables sends the tables request args on Core's job link l, with list (nil: none) as its fd 0 and the list's size as its
 // last argument, and returns the Outpost's answer, waiting until ctx ends at the latest. A refused or failed request is an error.
 func AskTables(ctx context.Context, l *net.UnixConn, args []string, list []byte) (TablesAnswer, error) {
-	if err := ctx.Err(); err != nil { // an already-ended context sends nothing
+	var a TablesAnswer
+	if err := askWithList(ctx, l, Job{Name: Tables, Args: args}, list, &a, maxJob); err != nil {
 		return TablesAnswer{}, err
+	}
+	if a.Err != "" {
+		return a, errors.New(a.Err)
+	}
+	return a, nil
+}
+
+// askWithList sends the request j on l, with list (nil: none) as its fd 0 and the list's size as its last argument, and reads its
+// answer, of limit bytes at most, into a, waiting until ctx ends at the latest.
+func askWithList(ctx context.Context, l *net.UnixConn, j Job, list []byte, a any, limit uint32) error {
+	if err := ctx.Err(); err != nil { // an already-ended context sends nothing
+		return err
 	}
 	var files []*os.File
 	var w net.Conn
@@ -61,35 +74,28 @@ func AskTables(ctx context.Context, l *net.UnixConn, args []string, list []byte)
 		// a socket, not a pipe: FreeBSD's kqueue refuses a pipe whose writer has closed, and the Outpost's read takes a deadline
 		fds, err := socketpair(syscall.SOCK_STREAM)
 		if err != nil {
-			return TablesAnswer{}, err
+			return err
 		}
 		r, mine := os.NewFile(uintptr(fds[1]), "list"), os.NewFile(uintptr(fds[0]), "list")
 		defer r.Close()
 		w, err = net.FileConn(mine)
 		_ = mine.Close()
 		if err != nil {
-			return TablesAnswer{}, err
+			return err
 		}
 		defer w.Close() // ends a write the Outpost stopped reading
 		files = []*os.File{r}
-		args = append(args[:len(args):len(args)], strconv.Itoa(len(list)))
+		j.Args = append(j.Args[:len(j.Args):len(j.Args)], strconv.Itoa(len(list)))
 	}
-	ctrl, err := startWithin(ctx, l, Job{Name: Tables, Args: args}, files)
+	ctrl, err := startWithin(ctx, l, j, files)
 	if err != nil {
-		return TablesAnswer{}, err
+		return err
 	}
 	defer ctrl.Close()
 	if w != nil {
 		go func() { _, _ = w.Write(list); _ = w.Close() }() // the Outpost reads it as it is written: a list outgrows a pipe
 	}
-	var a TablesAnswer
-	if err := await(ctx, ctrl, func() error { return readFrame(ctrl, &a) }); err != nil {
-		return TablesAnswer{}, err
-	}
-	if a.Err != "" {
-		return a, errors.New(a.Err)
-	}
-	return a, nil
+	return await(ctx, ctrl, func() error { return readFrameCap(ctrl, a, limit) })
 }
 
 // ReadList reads a tables request's address list from f, a socket: size bytes, as the request declared, within listWait. A size over

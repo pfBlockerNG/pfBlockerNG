@@ -1,0 +1,633 @@
+package pinhole
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+)
+
+// outpost stands in for the Outpost and its firewall.
+type outpost struct {
+	mu         sync.Mutex
+	interfaces []string
+	open       map[key]time.Time // until when; a pf table would keep no time
+	ops        []string
+	delay      time.Duration // what each request takes
+	err        error
+}
+
+func (o *outpost) ask(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	o.mu.Lock()
+	delay := o.delay
+	o.ops = append(o.ops, op)
+	o.mu.Unlock()
+	select {
+	case <-time.After(delay):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.err != nil {
+		return nil, o.err
+	}
+	switch op {
+	case link.PinholesList:
+		var all []link.Pinhole
+		for k, until := range o.open {
+			all = append(all, link.Pinhole{Client: k.client, Destination: k.destination, Seconds: int(time.Until(until) / time.Second)})
+		}
+		return all, nil
+	case link.PinholesReplace:
+		o.interfaces, o.open = c.Interfaces, map[key]time.Time{}
+	case link.PinholesPatch:
+		if len(o.interfaces) == 0 {
+			return nil, errors.New("not set up")
+		}
+	}
+	for _, p := range c.Close {
+		delete(o.open, key{p.Client, p.Destination})
+	}
+	for _, p := range c.Open {
+		o.open[key{p.Client, p.Destination}] = time.Now().Add(time.Duration(p.Seconds) * time.Second)
+	}
+	return nil, nil
+}
+
+func (o *outpost) set(f func(o *outpost)) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	f(o)
+}
+
+// asked are the operations asked for since the last call.
+func (o *outpost) asked() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	ops := strings.Join(o.ops, " ")
+	o.ops = nil
+	return ops
+}
+
+func (o *outpost) pairs() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := []string{}
+	for k := range o.open {
+		out = append(out, k.client.String()+">"+k.destination.String())
+	}
+	slices.Sort(out)
+	return out
+}
+
+type kept struct {
+	*Keeper
+	t    *testing.T
+	o    *outpost
+	stop context.CancelFunc
+	logs []string
+	mu   sync.Mutex
+}
+
+// keeping runs test with a Keeper over a fresh outpost, in a bubble of its own where time is not real.
+func keeping(t *testing.T, test func(k *kept)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		k := &kept{t: t, o: &outpost{open: map[key]time.Time{}}}
+		k.start()
+		defer func() { k.stop() }()
+		test(k)
+	})
+}
+
+func (k *kept) start() {
+	ctx, stop := context.WithCancel(context.Background())
+	k.stop = stop
+	k.Keeper = NewKeeper(ctx, k.o.ask, func(format string, args ...any) {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.logs = append(k.logs, fmt.Sprintf(format, args...))
+	})
+}
+
+func (k *kept) settle() { synctest.Wait() }
+
+// reply is how long the reply to client, with a record of each destination, was held back.
+func (k *kept) reply(client netip.Addr, ttl uint32, destinations ...netip.Addr) time.Duration {
+	k.t.Helper()
+	var rrs []dnsmessage.Resource
+	for _, d := range destinations {
+		rrs = append(rrs, address(d, ttl))
+	}
+	began := time.Now()
+	if confirmed := k.Reply(client, answers(k.t, rrs...)); confirmed != nil {
+		<-confirmed
+	}
+	return time.Since(began)
+}
+
+func (k *kept) wantOpen(when string, want ...string) {
+	k.t.Helper()
+	k.settle()
+	if slices.Sort(want); !slices.Equal(k.o.pairs(), want) {
+		k.t.Fatalf("%s: the firewall has %q open, want %q", when, k.o.pairs(), want)
+	}
+}
+
+func (k *kept) wantAsked(when, want string) {
+	k.t.Helper()
+	k.settle()
+	if got := k.o.asked(); got != want {
+		k.t.Fatalf("%s: the Outpost was asked for %q, want %q", when, got, want)
+	}
+}
+
+const pairA1, pairA2, pairB1 = "10.0.2.3>192.0.2.1", "10.0.2.3>192.0.2.2", "10.0.2.4>192.0.2.1"
+
+var lan = []string{"vtnet1"}
+
+// A reply goes out as soon as the firewall has its addresses, and a repeated lookup asks for nothing and waits for nothing.
+func TestAReplyWaitsForItsPinholes(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.wantAsked("turned on", "list replace")
+		k.o.set(func(o *outpost) { o.delay = 40 * time.Millisecond })
+		if held := k.reply(clientA, 60, dest1, dest2); held != 40*time.Millisecond {
+			t.Errorf("the reply was held back %v, want the 40ms that the Outpost took", held)
+		}
+		k.wantOpen("answered", pairA1, pairA2)
+		k.o.asked()
+		time.Sleep(2 * time.Minute)
+		if held := k.reply(clientA, 60, dest1, dest2); held != 0 {
+			t.Errorf("a repeated reply was held back %v, want not at all", held)
+		}
+		k.wantAsked("a repeated lookup", "")
+		// a time that the firewall does not hold yet is sent, and nobody waits for it: the pinhole is open
+		if held := k.reply(clientA, 3600, dest1); held != 0 {
+			t.Errorf("a reply that extends a pinhole was held back %v, want not at all", held)
+		}
+		time.Sleep(time.Second)
+		k.wantAsked("a longer time", "patch")
+		k.reply(clientB, 60, dest1)
+		k.wantOpen("another client", pairA1, pairA2, pairB1)
+	})
+}
+
+// Two queries at once for one name both wait for the one pinhole.
+func TestASecondReplyWaitsForAPinholeOnItsWay(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.settle()
+		k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+		first := k.Reply(clientA, answers(t, address(dest1, 60)))
+		time.Sleep(30 * time.Millisecond)
+		if held := k.reply(clientA, 60, dest1); held != 70*time.Millisecond {
+			t.Errorf("the second reply was held back %v, want the 70ms that were left", held)
+		}
+		<-first
+	})
+}
+
+// An Outpost that is slow, or fails, holds a reply 250 ms at most, and Core opens the pinhole all the same.
+func TestAReplyWaitsNoLongerThanItsLimit(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.settle()
+		k.o.set(func(o *outpost) { o.delay = 3 * time.Second })
+		if held := k.reply(clientA, 60, dest1); held != 250*time.Millisecond {
+			t.Errorf("the reply was held back %v, want 250ms", held)
+		}
+		time.Sleep(3 * time.Second)
+		k.wantOpen("later", pairA1)
+
+		k.o.set(func(o *outpost) { o.delay, o.err = 10*time.Millisecond, errors.New("pf is gone") })
+		if held := k.reply(clientA, 60, dest2); held != 20*time.Millisecond {
+			t.Errorf("the reply was held back %v, want the 20ms that the patch and the replace after it took to fail", held)
+		}
+		time.Sleep(20 * time.Millisecond)
+		if held := k.reply(clientB, 60, dest1); held != 0 {
+			t.Errorf("while the Outpost fails, a reply was held back %v, want not at all", held)
+		}
+		time.Sleep(5 * time.Minute)
+		if n := len(k.logs); n != 1 || !strings.Contains(k.logs[0], "pf is gone") {
+			t.Errorf("logged %q, want the failure once", k.logs)
+		}
+		k.o.set(func(o *outpost) { o.err, o.open, o.interfaces = nil, map[key]time.Time{}, nil }) // it comes back with nothing
+		time.Sleep(time.Minute + time.Second)
+		k.wantOpen("after the failure", pairB1, pairA1, pairA2)
+		if n := len(k.logs); n != 2 {
+			t.Errorf("logged %q, want its end too", k.logs)
+		}
+	})
+}
+
+// The firewall has a pinhole until its time is over and no longer: 10 minutes past the record's own.
+func TestAPinholeClosesWhenItsTimeIsOver(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		k.reply(clientA, 600, dest2)
+		time.Sleep(10*time.Minute + 59*time.Second)
+		k.wantOpen("before", pairA1, pairA2)
+		k.o.asked()
+		time.Sleep(3 * time.Second)
+		k.wantOpen("after the first", pairA2)
+		k.wantAsked("after the first", "patch")
+		k.o.set(func(o *outpost) {
+			for p, until := range o.open {
+				if left := time.Until(until); left < 9*time.Minute { // the firewall's own time ends after Core's
+					t.Errorf("the firewall closes %v itself in %v", p, left)
+				}
+			}
+		})
+		time.Sleep(9 * time.Minute)
+		k.wantOpen("after all")
+	})
+}
+
+// A Core that starts takes over the pinholes the firewall has; those without a time get the longest one there is.
+func TestPinholesOutliveCore(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		k.stop()
+		k.settle()
+		k.wantOpen("without Core", pairA1)
+		k.o.asked()
+		k.start()
+		k.Protect(lan)
+		k.wantAsked("Core started", "list replace")
+		k.wantOpen("Core started", pairA1)
+		time.Sleep(17 * time.Minute)
+		k.wantOpen("its time is over")
+
+		k.stop()
+		k.o.set(func(o *outpost) { o.open[key{clientB, dest1}] = time.Now().Add(time.Second / 2) }) // lists 0 seconds, as pf does
+		k.start()
+		k.Protect(lan)
+		time.Sleep(24 * time.Hour)
+		k.wantOpen("a day later", pairB1)
+		time.Sleep(11 * time.Minute)
+		k.wantOpen("and 11 minutes")
+	})
+}
+
+// A Core that starts before the Outpost can answer never replaces pinholes it has not read.
+func TestPinholesAreReadBeforeTheyAreReplaced(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.o.set(func(o *outpost) {
+			o.open[key{clientA, dest1}] = time.Now().Add(time.Hour)
+			o.err = errors.New("not yet")
+		})
+		k.Protect(lan)
+		time.Sleep(time.Minute)
+		k.reply(clientB, 60, dest1)
+		if got := k.o.asked(); strings.Trim(strings.ReplaceAll(got, "list", ""), " ") != "" {
+			t.Errorf("asked for %q, want list only", got)
+		}
+		k.o.set(func(o *outpost) { o.err = nil })
+		time.Sleep(time.Minute + time.Second)
+		k.wantOpen("once it answers", pairA1, pairB1)
+	})
+}
+
+// Turned off, nothing is left in the firewall and a reply waits for nothing; other interfaces keep the pinholes.
+func TestTheProtectedInterfacesChange(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(nil)
+		k.wantAsked("off from the start", "replace") // what an earlier Core left
+		k.reply(clientA, 60, dest1)
+		k.Protect(nil)
+		k.wantAsked("still off", "")
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		k.o.asked()
+		k.Protect([]string{"igb0", "vtnet1"})
+		k.wantAsked("another interface", "replace")
+		k.wantOpen("another interface", pairA1)
+		k.Protect(nil)
+		k.wantOpen("off")
+		if k.o.interfaces != nil {
+			t.Errorf("off, the interfaces %q are protected", k.o.interfaces)
+		}
+		if held := k.reply(clientA, 60, dest1); held != 0 {
+			t.Errorf("off, a reply was held back %v", held)
+		}
+		time.Sleep(time.Hour)
+		k.Protect(lan)
+		k.wantOpen("on again")
+	})
+}
+
+// The next pinhole tells Core that the firewall lost them, and Core sends them all.
+func TestPinholesThatTheFirewallLostComeBack(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		k.o.asked()
+		k.Protect(slices.Clone(lan))
+		k.wantAsked("the same interfaces again", "")
+		k.o.set(func(o *outpost) { o.open, o.interfaces = map[key]time.Time{}, nil })
+		k.reply(clientB, 60, dest1)
+		k.wantAsked("all is lost", "patch replace")
+		k.wantOpen("all is lost", pairA1, pairB1)
+	})
+}
+
+// A lookup while the firewall closes the same pinhole opens it again, and its reply waits for that.
+func TestALookupWhileItsPinholeCloses(t *testing.T) {
+	for name, closes := range map[string]func(k *kept){
+		"its time is over": func(k *kept) { time.Sleep(11*time.Minute + 50*time.Millisecond) },
+		"it made room": func(k *kept) {
+			for i := 0; i < maxClient; i += 256 {
+				k.Reply(clientA, answers(t, block(i)...))
+			}
+			time.Sleep(150 * time.Millisecond) // the first request took the first block, the second one closes
+		},
+		"another interface is protected as its time is over": func(k *kept) {
+			time.Sleep(11*time.Minute - 300*time.Millisecond)
+			k.reply(clientB, 60, dest1) // Core looks for expired pinholes a second later at the earliest
+			time.Sleep(300 * time.Millisecond)
+			k.Protect([]string{"igb0"})
+			time.Sleep(50 * time.Millisecond)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			keeping(t, func(k *kept) {
+				k.Protect(lan)
+				k.reply(clientA, 60, dest1)
+				k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+				closes(k)
+				if held := k.reply(clientA, 30, dest1); held != 150*time.Millisecond {
+					t.Errorf("the reply was held back %v, want the 150ms until the pinhole is open again", held)
+				}
+				if !slices.Contains(k.o.pairs(), pairA1) {
+					t.Error("the reply went out and its pinhole is closed")
+				}
+				time.Sleep(time.Second)
+				if k.settle(); !slices.Contains(k.o.pairs(), pairA1) {
+					t.Error("the pinhole did not stay open")
+				}
+			})
+		})
+	}
+}
+
+// block is 256 records from the i-th address on, with a time that ends after a short one's.
+func block(i int) (rrs []dnsmessage.Resource) {
+	for j := range 256 {
+		rrs = append(rrs, address(netip.AddrFrom4([4]byte{198, 18, byte(i / 256), byte(j)}), 600))
+	}
+	return rrs
+}
+
+// Core starting again and again does not extend a pinhole that has a time in the firewall.
+func TestRestartsDoNotExtendAPinhole(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		for range 5 {
+			time.Sleep(2 * time.Minute)
+			k.stop()
+			k.settle()
+			k.start()
+			k.Protect(lan)
+		}
+		k.wantOpen("after 10 minutes", pairA1)
+		time.Sleep(50 * time.Second)
+		k.wantOpen("before its time is over", pairA1)
+		time.Sleep(20 * time.Second)
+		k.wantOpen("its time is over")
+	})
+}
+
+// A lookup before Core has read the firewall's pinholes does not shorten the one that is there.
+func TestALookupAsCoreStartsDoesNotShortenAPinhole(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 3600, dest1)
+		k.stop()
+		k.settle()
+		k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+		k.start()
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		time.Sleep(time.Hour)
+		k.wantOpen("an hour later", pairA1)
+		time.Sleep(11 * time.Minute)
+		k.wantOpen("its time is over")
+	})
+}
+
+// Turning it off while the Outpost still reads the pinholes for Core leaves nothing.
+func TestTurnedOffWhileThePinholesAreRead(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.o.set(func(o *outpost) {
+			o.open[key{clientA, dest1}], o.delay = time.Now().Add(time.Hour), 100*time.Millisecond
+		})
+		k.Protect(lan)
+		time.Sleep(50 * time.Millisecond)
+		k.Protect(nil)
+		time.Sleep(time.Second)
+		k.wantAsked("turned off", "list replace")
+		k.wantOpen("turned off")
+	})
+}
+
+// Once one reply has waited in vain, no other waits for a hanging Outpost: they would only pile up.
+func TestNoReplyWaitsForAnOutpostThatHangs(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.settle()
+		k.o.set(func(o *outpost) { o.delay = 10 * time.Second })
+		k.reply(clientA, 60, dest1)
+		if held := k.reply(clientB, 60, dest1); held != 0 {
+			t.Errorf("the next reply was held back %v, want not at all", held)
+		}
+		k.o.set(func(o *outpost) { o.delay = 10 * time.Millisecond })
+		time.Sleep(20 * time.Second)
+		if held := k.reply(clientB, 60, dest2); held != 10*time.Millisecond {
+			t.Errorf("once it answers again, a reply was held back %v, want 10ms", held)
+		}
+	})
+}
+
+// A reply whose pinhole made room before the firewall had it waits for the request on its way and its other pinholes only, and
+// keeps no other reply from waiting.
+func TestAReplyDoesNotWaitForAPinholeThatMadeRoom(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		for i := 0; i < maxClient; i += 256 {
+			k.reply(clientA, 60, func() (d []netip.Addr) {
+				for _, rr := range block(i) {
+					d = append(d, netip.AddrFrom4(rr.Body.(*dnsmessage.AResource).A))
+				}
+				return d
+			}()...)
+		}
+		k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+		k.Reply(clientB, answers(t, address(dest1, 60))) // a request is on its way
+		k.settle()
+		began := time.Now()
+		first := k.Reply(clientA, answers(t, address(dest1, 0)))
+		both := k.Reply(clientA, answers(t, address(dest1, 0), address(netip.MustParseAddr("192.0.2.3"), 60)))
+		k.Reply(clientA, answers(t, address(dest2, 60)))
+		if <-first; time.Since(began) != 100*time.Millisecond {
+			t.Errorf("the reply was held back %v, want the 100ms of the request on its way", time.Since(began))
+		}
+		if <-both; time.Since(began) != 200*time.Millisecond {
+			t.Errorf("the reply with another address was held back %v, want the 200ms until that is open", time.Since(began))
+		}
+		time.Sleep(time.Second)
+		if held := k.reply(clientB, 60, dest2); held != 100*time.Millisecond {
+			t.Errorf("another client's reply was held back %v, want 100ms", held)
+		}
+	})
+}
+
+// Addresses of the family that a client did not ask over take no room from those it can connect to.
+func TestTheOtherFamilyTakesNoRoom(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		for i := range maxClient / 256 {
+			var d []netip.Addr
+			for j := range 256 {
+				d = append(d, netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 15: byte(j), 14: byte(i)}))
+			}
+			k.reply(clientA, 3600, d...)
+		}
+		k.wantOpen("after many AAAA records", pairA1)
+	})
+}
+
+// Turning it off at the start is tried again until it worked: an earlier Core's tagging would deny everything. Its failure is not told
+// to the user, who may never have turned it on: the platform may have no firewall that takes pinholes.
+func TestTurningOffAtTheStartIsTriedAgain(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.o.set(func(o *outpost) { o.err = errors.New("refused") })
+		k.Protect(nil)
+		time.Sleep(2 * time.Second)
+		k.wantAsked("off", "replace replace")
+		time.Sleep(time.Hour)
+		if len(k.logs) != 0 {
+			t.Errorf("logged %q, want nothing", k.logs)
+		}
+		k.o.set(func(o *outpost) { o.err = nil })
+		k.settle()
+		k.o.asked()
+		time.Sleep(time.Minute + time.Second)
+		k.wantAsked("the firewall works", "replace")
+		time.Sleep(time.Hour)
+		k.Protect(nil)
+		k.wantAsked("it is off for sure", "")
+	})
+}
+
+// Core waits for as long as the Outpost may take, 3 minutes: a long list that Core gave up on would never be read, and no pinhole opened.
+func TestALongListIsWaitedFor(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.o.set(func(o *outpost) { o.delay = 3 * time.Minute })
+		k.Protect(lan)
+		time.Sleep(3*time.Minute + time.Second)
+		k.wantAsked("the list was read", "list replace")
+	})
+}
+
+// Turning it off is tried again until it worked: tagged connections without pinholes would all be denied.
+func TestTurningOffIsTriedAgain(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		k.o.set(func(o *outpost) { o.err = errors.New("busy") })
+		k.Protect(nil)
+		time.Sleep(time.Minute)
+		k.o.set(func(o *outpost) { o.err = nil })
+		time.Sleep(time.Minute + time.Second)
+		k.wantOpen("off")
+		if k.o.interfaces != nil {
+			t.Errorf("the interfaces %q are still protected", k.o.interfaces)
+		}
+	})
+}
+
+// What pf or nftables cannot match, or never forwards, is not sent: a client's own address of the other family needs its own pinhole.
+func TestPairsThatNoConnectionHasAreNotSent(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.settle()
+		k.o.asked()
+		if held := k.reply(clientA, 60, netip.MustParseAddr("2001:db8::1")); held != 0 {
+			t.Errorf("the reply was held back %v", held)
+		}
+		for _, client := range []netip.Addr{{}, netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::1")} {
+			if held := k.reply(client, 60, dest1, netip.MustParseAddr("2001:db8::1")); held != 0 {
+				t.Errorf("the reply to %v was held back %v", client, held)
+			}
+		}
+		time.Sleep(time.Hour)
+		k.wantAsked("no pair to send", "")
+		k.reply(netip.MustParseAddr("::ffff:10.0.2.3"), 60, dest1)
+		k.wantOpen("a mapped client", pairA1)
+	})
+}
+
+// A pinhole that made room at the client's limit closes in the firewall too.
+func TestAPinholeThatMadeRoomCloses(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 1, dest1)
+		for i := 0; i < maxClient; i += 256 {
+			var d []netip.Addr
+			for j := range 256 {
+				d = append(d, netip.AddrFrom4([4]byte{198, 18, byte(i / 256), byte(j)}))
+			}
+			k.reply(clientA, 60, d...)
+		}
+		k.settle()
+		if got := k.o.pairs(); len(got) != maxClient || slices.Contains(got, pairA1) {
+			t.Errorf("%d pinholes are open, the first one among them: %v; want %d without it", len(got), slices.Contains(got, pairA1), maxClient)
+		}
+	})
+}
+
+// Many clients at once, an Outpost that fails now and then, and a clock that runs: the firewall ends up with what the table holds.
+func TestConcurrentRepliesReachTheFirewall(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.o.set(func(o *outpost) { o.delay = 5 * time.Millisecond })
+		var replies sync.WaitGroup
+		var want []string
+		for c := range 20 {
+			client := netip.AddrFrom4([4]byte{10, 1, 0, byte(c)})
+			for d := range 10 {
+				want = append(want, fmt.Sprintf("%s>192.0.2.%d", client, d))
+			}
+			replies.Go(func() {
+				for d := range 10 {
+					k.reply(client, 60, netip.AddrFrom4([4]byte{192, 0, 2, byte(d)}))
+				}
+			})
+		}
+		time.Sleep(12 * time.Millisecond)
+		k.o.set(func(o *outpost) { o.err = errors.New("once") })
+		time.Sleep(6 * time.Millisecond)
+		k.o.set(func(o *outpost) { o.err = nil })
+		replies.Wait()
+		time.Sleep(2 * time.Second)
+		k.wantOpen("after all replies", want...)
+		time.Sleep(12 * time.Minute)
+		k.wantOpen("after their time")
+	})
+}

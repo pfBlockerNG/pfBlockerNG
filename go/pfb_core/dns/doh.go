@@ -26,7 +26,6 @@ const (
 	dohPath       = "/dns-query"
 	dohMediaType  = "application/dns-message"
 	maxDoHParam   = 87380    // 65535 bytes in unpadded base64url: ceil(65535 * 4 / 3); dohWire's own bound, below which the header cap refuses first
-	maxDoHStreams = 32       // concurrent HTTP/2 streams per connection, as DoQ's and a TCP or DoT connection's queries
 	maxDoHHeaders = 16 << 10 // request headers: a request keeps them while it waits for a slot; a GET of a larger query has POST
 )
 
@@ -149,7 +148,7 @@ func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []neti
 		MaxHeaderBytes:    maxDoHHeaders,
 		// WriteTimeout is per stream over HTTP/2; WriteByteTimeout closes a connection the client stops reading, as
 		// writeReply does on TCP and DoT.
-		HTTP2:    &http.HTTP2Config{MaxConcurrentStreams: maxDoHStreams, WriteByteTimeout: g.tcpIdle},
+		HTTP2:    &http.HTTP2Config{MaxConcurrentStreams: g.limits.ConnQueries, WriteByteTimeout: g.tcpIdle},
 		ErrorLog: log.New(io.Discard, "", 0), // handshake failures of hostile clients are not events
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, connInfoKey{}, rawConnInfo(c))

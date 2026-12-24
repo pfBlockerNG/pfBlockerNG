@@ -73,6 +73,13 @@ func startReloadRig(t *testing.T, pem []byte, why string, root *pki) *reloadRig 
 		nil, r.binder, nil, r.logs.logf, seams{open: echoOpen})
 	t.Cleanup(r.g.Stop)
 	r.apply()
+	r.readAddresses()
+	return r
+}
+
+// readAddresses takes the addresses the gateway serves on now: a restart binds them anew.
+func (r *reloadRig) readAddresses() {
+	r.t.Helper()
 	r.binder.mu.Lock()
 	for _, s := range r.binder.held {
 		ap := netip.MustParseAddrPort(s.Addr)
@@ -89,9 +96,8 @@ func startReloadRig(t *testing.T, pem []byte, why string, root *pki) *reloadRig 
 	}
 	r.binder.mu.Unlock()
 	if !r.g.Serving() || !r.dot.IsValid() || !r.doh.IsValid() || !r.doq.IsValid() {
-		t.Fatalf("the gateway does not serve DoT %v, DoH %v and DoQ %v; log:\n%s", r.dot, r.doh, r.doq, r.logs.text())
+		r.t.Fatalf("the gateway does not serve DoT %v, DoH %v and DoQ %v; log:\n%s", r.dot, r.doh, r.doq, r.logs.text())
 	}
-	return r
 }
 
 // apply asks the gateway again for the Config it serves and returns once that step ended: the Up it makes is the barrier, after

@@ -114,15 +114,37 @@ func TestTheStepsEndWithTheBypassAll(t *testing.T) {
 	}
 }
 
-// Scenario (#1617): the DNSBL status counts the entries the policies serve too, and the Regex List alone as its expressions.
+// Scenario (#1617): the DNSBL status counts the entries the policies serve too, and the regular expressions they block by (#5667).
 func TestTheDNSBLStatusCountsThePolicies(t *testing.T) {
 	b := baseline()
 	b.set.Feeds = nil
-	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.Deny = []string{"one.example"}; l.PermitRegex = []string{`^cdn[0-9]\.example$`} }))
+	b.with(kid, layer("p.kid", []string{`/^feed[0-9]\.example$/`}, func(l *Layer) {
+		l.Deny, l.PermitRegex = []string{"one.example"}, []string{`^cdn[0-9]\.example$`}
+		l.Policy["regex"], l.Policy["regexList"] = true, []any{map[string]any{"pattern": `^ads[0-9]\.example$`}}
+	}))
 	f := b.open(t)
-	// Regex is the Regex List's own count: the Outpost shows it as the DNSBL_Regex row, which a policy's expression is not part of
-	if s := f.DNSBL(); s.Entries != 1 || s.Regex != 0 {
-		t.Errorf("entries %d, regular expressions %d, want 1 and 0", s.Entries, s.Regex)
+	// Regex counts what a policy blocks by, of its feeds and of its own list (issue #5667), and not what it permits by
+	if s := f.DNSBL(); s.Entries != 1 || s.Regex != 2 {
+		t.Errorf("entries %d, regular expressions %d, want 1 and 2", s.Entries, s.Regex)
+	}
+}
+
+// Scenario (#5667): Baseline and two policies use one group with a custom list, and both policies two groups with the same pattern. Each
+// group's pattern counts once, however many policies use the group, and so does one that both policies have in their own lists.
+func TestTheStatusCountsAGroupsRegexOnce(t *testing.T) {
+	rx := func(group, provenance string) dnsbl.Feed {
+		return dnsbl.Feed{Name: group, Group: "DNSBL_" + group, LogFlag: "1", Provenance: provenance, Rows: []string{`/^same[0-9]\.example$/`}}
+	}
+	b := baseline()
+	b.set.Feeds = []dnsbl.Feed{rx("Shared", "user")}
+	for _, client := range []string{kid, "192.0.2.11"} {
+		b.with(client, layer("p."+client, nil, func(l *Layer) {
+			l.Set.Feeds = []dnsbl.Feed{rx("Shared", "user"), rx("One", ""), rx("Two", "")}
+			l.Policy["regex"], l.Policy["regexList"] = true, []any{map[string]any{"pattern": `^ads[0-9]\.example$`}}
+		}))
+	}
+	if s := b.open(t).DNSBL(); s.Regex != 4 {
+		t.Errorf("%d regular expressions, want 4: of Shared, One, Two and the policies' own lists", s.Regex)
 	}
 }
 

@@ -46,7 +46,7 @@ const (
 
 var readNeighbours = neighbours.Read // only a test replaces it
 
-// server answers Core's requests, each kind (tables, apply, iphole) one at a time, in arrival order; the localfeed
+// server answers Core's requests, each kind (tables, apply, iphole, pinholes) one at a time, in arrival order; the localfeed
 // jobs run at once.
 type server struct {
 	dir     string // the set files' folder
@@ -66,8 +66,10 @@ type server struct {
 	now     func() time.Time // the clock of the DNSBL statistics rows
 	applies turn.Queue       // apply jobs, one at a time; beside ops, so the CrowdSec bouncer's requests never wait on one
 	holes   turn.Queue       // iphole jobs, one at a time: a restore never runs before the punch it undoes
-	pass    chan struct{}    // of capacity 1; held by an apply for its whole run and by an iphole job: an apply would undo a punch made under it
-	mu      sync.Mutex       // guards unheld: tables requests and an apply refill sets at once
+	// pinholes requests, one at a time: a DNS reply waits for its own (#5744), so it waits for no tables request or apply
+	pinholes turn.Queue
+	pass     chan struct{} // of capacity 1; held by an apply for its whole run and by an iphole job: an apply would undo a punch made under it
+	mu       sync.Mutex    // guards unheld: tables requests and an apply refill sets at once
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
 	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
 	// is answered at once. Any other refill is carried out, since the kernel's set may have lost what the file holds.
@@ -118,6 +120,8 @@ func (s *server) read(c *net.UnixConn) {
 			inTurn(&s.applies, func() { s.answerApply(j, ctrl, files) }, ctrl, files)
 		case j.Name == ipHoleJob:
 			inTurn(&s.holes, func() { s.answerIPHole(j, ctrl, files) }, ctrl, files)
+		case j.Name == link.Pinholes:
+			inTurn(&s.pinholes, func() { s.answerPinholes(j, ctrl, files) }, ctrl, files)
 		case j.Name == link.Tables:
 			inTurn(&s.ops, func() { s.answer(j, ctrl, files) }, ctrl, files)
 		case j.Name == localFeedJob && len(s.feeds) > 0:

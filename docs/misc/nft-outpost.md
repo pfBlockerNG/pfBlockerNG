@@ -17,12 +17,12 @@ pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket 
 | ---- | ------- |
 | `--jobs-socket PATH` | The Unix `SOCK_SEQPACKET` socket the Outpost listens on, an absolute path. The platform makes its folder. The Outpost replaces a socket a previous run left there and sets the mode to `0660`. |
 | `--core-uid UID` | The only user id admitted. Any other connection is closed unanswered, judged by the kernel's credential of the peer (`SO_PEERCRED`). |
-| `--set-dir PATH` | The folder of the set files, their lock and the apply's cursor file, an absolute path. The platform makes it, owned by the Outpost's user. |
+| `--set-dir PATH` | The folder of the set files, their lock, the apply's cursor file and the script of a running `pinholes` request, an absolute path. The platform makes it, owned by the Outpost's user. |
 | `--core-socket PATH` | Core's API socket, an absolute path, from which the `apply` job fetches the sets. Without it the `apply` job is refused. Core must admit the Outpost's user id (`--allow-uid`) and let it reach the socket (`--socket-group`). |
 | `--log-group N` | The NFLOG group, 0 to 65535, whose packets are sent to Core as [firewall events](#firewall-events). It needs `--core-socket`. Without it nothing is read. |
 | `--feed-local-dir DIR` | A folder a local (`file://`) feed may sit directly in, an absolute path; repeatable ([Local feeds](#local-feeds)). Without one the `localfeed` job is refused. |
 | `--table "FAMILY NAME"` | The nftables table that holds the sets. Default `inet andaru`. |
-| `--nft PATH` | The `nft` program, an absolute path, which `counts`, `counters` and `set-counters` run. Default `/usr/sbin/nft`. |
+| `--nft PATH` | The `nft` program, an absolute path, which `counts`, `counters`, `set-counters` and `pinholes` run. Default `/usr/sbin/nft`. |
 
 It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for nftables,
 the NFLOG group and the connection tracking table, and nothing else. Besides the standard library it links `golang.org/x/sys`, `github.com/zeebo/xxh3` (the xxh128 of
@@ -33,7 +33,7 @@ Core's resource digests) and, for the refills, `github.com/google/nftables` with
 
 Core calls the jobs it calls on pfSense; this Outpost carries out the ones it serves on the set files and nftables.
 `tables` requests run one at a time, in the order the Outpost reads them. Core sends a call only once the one before it
-was answered or abandoned, and a request abandoned before its turn never runs. Apply jobs and `iphole` jobs each
+was answered or abandoned, and a request abandoned before its turn never runs. Apply, `iphole` and `pinholes` jobs each
 run in a queue of their own (below). Other jobs are answered at once.
 
 The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
@@ -98,8 +98,33 @@ A `neighbours` request is answered with the kernel's ARP and NDP table as it is 
 the Users known by one ([PlatformChanged](core-api-protocol.md#platformchanged)). It needs `AF_NETLINK` sockets in the unit's sandbox, no
 capability, and the network namespace the clients are on.
 
+A `pinholes` request opens and closes the pinholes of pfB-ZTA ([Pinholes](#pinholes)). It waits for no `tables` request.
+
 A `hook` job is skipped with exit 126 and the reason `is no Starlark (.star) hook, the only kind this platform runs`, which Core
 logs. An Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
+
+## Pinholes
+
+pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave that client that address. The Outpost keeps
+the pairs of client and address in a table of its own, `inet pfb_zta`, which the platform's reload of its own table leaves alone. It holds the
+sets `open_v4` and `open_v6`, whose elements have a timeout, and the chain `forward`, which runs before the platform's filter chains
+(priority `filter - 10`). The chain sees forwarded packets only, so a connection to this host itself is never marked; nor is
+broadcast or multicast.
+
+| Packet mark bit | Meaning |
+| --------------- | ------- |
+| `0x40000000` | Allowed: pfB-DNS gave the client this address. |
+| `0x80000000` | Denied: it did not. |
+
+One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. The table blocks nothing: a rule of the
+platform or the administrator acts on the mark, for example `meta mark & 0x80000000 != 0 drop`. A rule that sets the whole mark after
+this chain removes the bits.
+
+| Operation | What it does |
+| --------- | ------------ |
+| `replace` | Makes the table again with the interfaces and pinholes of the request, in one transaction. Without an interface it deletes the table. |
+| `patch` | Closes and opens the pinholes of the request, in one transaction. It fails without the table: Core then sends a `replace`. |
+| `list` | Answers every open pinhole with the seconds it has left; none without the table. |
 
 ## Update hooks
 

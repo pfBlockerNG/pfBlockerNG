@@ -96,7 +96,7 @@ func writtenSnapshot(t *testing.T) string {
 	dns["tldWildcard"] = true
 	policy["regex"], policy["regexList"] = true, []any{map[string]any{"pattern": `^beacon\.`}}
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-	if err := WriteSnapshot(path, smallSet(), dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, smallSet(), dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	return path

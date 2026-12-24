@@ -21,7 +21,7 @@ trait SyncPolicyFixtureTrait
 	private const EMBEDDED_KEY_PATH  = 'installedpackages/pfblockerngdnsbl/config/1/row/1/url';
 	private const EMBEDDED_KEY_VALUE = 'https://example.com/feed.txt?key=EMBEDDED-POLICY-KEY';
 
-	/** @return list<string> alias-qualified registry keys the spec classifies local (87) */
+	/** @return list<string> alias-qualified registry keys the spec classifies local (96) */
 	private static function localRegistryKeys(): array
 	{
 		$logs = [
@@ -79,6 +79,7 @@ trait SyncPolicyFixtureTrait
 			'dns/pfb_dns_name',
 			'dns_shared/pfb_dns_ddr',
 			'dns/pfb_dns_ddr_doh_443_interfaces',
+			'dns/pfb_zta_interfaces',
 			// issue #4298: pfB-DNS's forwarding settings stay with the node, like its listeners
 			'dns/pfb_dns_mode',
 			'dns/pfb_dns_servers',
@@ -86,6 +87,15 @@ trait SyncPolicyFixtureTrait
 			'dns/pfb_dns_transport',
 			'dns/pfb_dns_cache_max',
 			'dns/pfb_dns_cache_size',
+			// issue #5728: pfB-DNS's concurrency limits are tuned per node
+			'dns/pfb_dns_max_udp_queries',
+			'dns/pfb_dns_max_tcp_queries',
+			'dns/pfb_dns_max_doh_doq_queries',
+			'dns/pfb_dns_max_tcp_conns',
+			'dns/pfb_dns_max_doh_conns',
+			'dns/pfb_dns_max_doq_conns',
+			'dns/pfb_dns_max_conn_queries',
+			'dns/pfb_dns_idle_timeout',
 			'dnsbl/pfb_py_reply',
 			'dnsbl/pfb_control',
 			'dnsbl/pfb_control_legacy',

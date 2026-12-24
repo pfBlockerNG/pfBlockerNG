@@ -11,9 +11,9 @@ import (
 // that size: quic-go substitutes its own default.
 func TestDoQListenerSetsReceiveWindowsForOneMessagePerStream(t *testing.T) {
 	cfg := newGateway(nil, nil, nil, time.Second, nil).doqQUICConfig()
-	if cfg.MaxIncomingStreams != maxDoQStreams || cfg.MaxIncomingUniStreams != -1 || cfg.MaxIdleTimeout != doqIdleTimeout {
+	if cfg.MaxIncomingStreams != maxConnQueries || cfg.MaxIncomingUniStreams != -1 || cfg.MaxIdleTimeout != defaultTCPIdle {
 		t.Fatalf("DoQ stream cap or idle timeout changed: streams=%d uni=%d idle=%s; want %d, -1, %s",
-			cfg.MaxIncomingStreams, cfg.MaxIncomingUniStreams, cfg.MaxIdleTimeout, int64(maxDoQStreams), doqIdleTimeout)
+			cfg.MaxIncomingStreams, cfg.MaxIncomingUniStreams, cfg.MaxIdleTimeout, int64(maxConnQueries), defaultTCPIdle)
 	}
 	// Literals, not the constants the config is built from: maxWire-1 or a connection window of one message must fail.
 	const wantStream uint64 = 65535
