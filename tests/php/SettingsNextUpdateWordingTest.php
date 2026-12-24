@@ -22,6 +22,8 @@ final class SettingsNextUpdateWordingTest extends TestCase
 			$this->assertStringContainsString("pfb_text_html('{$key}')", self::source('pfblockerng_ip.php'));
 			$this->assertStringContainsString('the next Update removes them from the Deny alias table', pfb_text($key), 'the Alerts + waits for the next Update');
 		}
+		$texts = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/i18n/en.json');
+		$this->assertDoesNotMatchRegularExpression('/immediately remove/i', $texts . self::source('pfblockerng_ip.php'), 'no text of the page says so');
 	}
 
 	public function testTheWhitelistMessageSaysTheDomainIsAddedToTheWhitelist(): void

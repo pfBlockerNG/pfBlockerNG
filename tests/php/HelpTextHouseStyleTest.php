@@ -56,7 +56,7 @@ final class HelpTextHouseStyleTest extends TestCase
 	{
 		$help = self::helpWith('pfblockerng_ip.php', 'txn.pfb.remediation');
 		[$visible, $block] = explode('<div class="infoblock">', $help) + [1 => ''];
-		$this->assertStringContainsString('Enable this before you add', $visible, 'the warning to read before enabling is visible');
+		$this->assertStringContainsString('<p><strong>Warning:</strong>Enable this before you add', $visible, 'the warning to read before enabling is visible');
 		foreach (['remediation', 'blocked', 'alias', 'feed', 'action', 'crowdsec.remediation', 'crowdsec.origin', 'crowdsec.scenario'] as $variable) {
 			$this->assertMatchesRegularExpression('~<li>(?:(?!</li>).)*<code>txn\.pfb\.' . preg_quote($variable, '~') . '</code>~s', $block);
 		}
@@ -111,10 +111,10 @@ final class HelpTextHouseStyleTest extends TestCase
 		return implode("\n", array_filter(self::helps($page), static fn (string $h): bool => str_contains($h, $needle)));
 	}
 
-	/** @return array<int, string> line of each setHelp() call => its string literals and texts, joined */
+	/** @return array<int, string> line of each setHelp() call => its string literals, texts and Warning label, joined */
 	private static function helps(string $page): array
 	{
-		$tokens = PhpToken::tokenize((string) file_get_contents(self::WWW . $page));
+		$tokens = array_values(array_filter(PhpToken::tokenize((string) file_get_contents(self::WWW . $page)), static fn(PhpToken $token): bool => !$token->isIgnorable()));
 		$helps = [];
 		foreach ($tokens as $i => $token) {
 			if (!$token->is(T_STRING) || strcasecmp($token->text, 'sethelp') !== 0) {
@@ -127,6 +127,8 @@ final class HelpTextHouseStyleTest extends TestCase
 				if ($tokens[$j]->is(T_CONSTANT_ENCAPSED_STRING)) {
 					$literal = stripslashes(substr($tokens[$j]->text, 1, -1));
 					$text .= $tokens[$j - 2]->is('pfb_text_html') ? pfb_text_html($literal) : $literal;
+				} elseif ($tokens[$j]->is('$warning')) {
+					$text .= pfb_text_html('common.warning');
 				}
 				if ($depth === 0 && $tokens[$j]->text === ')') {
 					break;

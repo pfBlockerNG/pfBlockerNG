@@ -51,6 +51,25 @@ final class InterfaceTextsTest extends TestCase
 		$this->assertSame($texts, array_map(fn(string $key): ?string => pfb_text_find($this->dir, $key), ['one', 'two', 'three', 'none']));
 	}
 
+	/** Both read the i18n/ beside their own file, so copies of them run beside the files of this test. */
+	public function testBothFunctionsFollowTheLanguageOfTheUi(): void
+	{
+		file_put_contents("{$this->dir}/en.json", '{"one": "**One** {value}"}');
+		file_put_contents("{$this->dir}/pt.json", '{"one": "**Um** {value}"}');
+		$code = "<?php\nnamespace InterfaceTextsCopy;\n";
+		foreach (['pfb_text_find', 'pfb_text_fill', 'pfb_text', 'pfb_text_html'] as $name) {
+			$function = new ReflectionFunction($name);
+			$code .= implode('', array_slice(file($function->getFileName()), $function->getStartLine() - 1, $function->getEndLine() - $function->getStartLine() + 1));
+		}
+		file_put_contents(dirname($this->dir) . '/copy.inc', $code);
+		require dirname($this->dir) . '/copy.inc';
+		foreach (['pt_BR' => 'Um', '' => 'One'] as $language => $text) {
+			config_set_path('system/language', $language);
+			$this->assertSame("**{$text}** 1", \InterfaceTextsCopy\pfb_text('one', ['value' => '1']));
+			$this->assertSame("<strong>{$text}</strong> 1", \InterfaceTextsCopy\pfb_text_html('one', ['value' => '1']));
+		}
+	}
+
 	public function testAFileIsReadOnce(): void
 	{
 		file_put_contents("{$this->dir}/en.json", '{"one": "One"}');
@@ -119,7 +138,10 @@ final class InterfaceTextsTest extends TestCase
 	}
 
 	#[TestWith(['{"range": "Até {max}, de {min}: `<port>`"}', []])]
+	#[TestWith(['{"range": "De {min} (sim, {min}) a {max}"}', []])]
 	#[TestWith(['{"range": "De {min}"}', ['range: placeholders']])]
+	#[TestWith(['{"label": "Nome \\"label\\": x", "label" : "Nome"}', ['label: twice']])]
+	#[TestWith(['{"label": "Nome"}', ['pt-BR.json: a name that is never read'], 'pt-BR.json'])]
 	#[TestWith(['{"other": "Outro"}', ['other: unknown']])]
 	#[TestWith(['{"label": ["Nome"]}', ['label: no text']])]
 	#[TestWith(['{"help": "Um <b>nome</b>"}', ['help: HTML']])]
@@ -129,11 +151,11 @@ final class InterfaceTextsTest extends TestCase
 	#[TestWith(['{"help": "Um `nome"}', ['help: markup that does not end']])]
 	#[TestWith(['{"label": "**Nome**"}', ['label: markup in plain text']])]
 	#[TestWith(['{"label": "`Nome`"}', ['label: markup in plain text']])]
-	public function testABadLanguageFileIsRefused(string $json, array $faults): void
+	public function testABadLanguageFileIsRefused(string $json, array $faults, string $name = 'pt.json'): void
 	{
-		file_put_contents("{$this->dir}/pt.json", $json);
+		file_put_contents("{$this->dir}/{$name}", $json);
 		$english = ['range' => 'From {min} to {max}: `<port>`', 'help' => 'A **name**', 'label' => 'Name'];
-		$this->assertSame($faults, self::faults("{$this->dir}/pt.json", $english, ['label']));
+		$this->assertSame($faults, self::faults("{$this->dir}/{$name}", $english, ['label']));
 	}
 
 	/**
@@ -145,6 +167,15 @@ final class InterfaceTextsTest extends TestCase
 	private static function faults(string $file, array $english, array $plain): array
 	{
 		$faults = [];
+		if (preg_match('/^[A-Za-z_]+\.json$/D', basename($file)) !== 1) {
+			$faults[] = basename($file) . ': a name that is never read';
+		}
+		// json_decode() keeps only the last of two equal keys
+		preg_match_all('/"((?:[^"\\\\]|\\\\.)*+)"(\s*:)?/', (string) file_get_contents($file), $strings, PREG_SET_ORDER);
+		$keys = array_column(array_filter($strings, static fn(array $string): bool => isset($string[2])), 1);
+		foreach (array_unique(array_diff_key($keys, array_unique($keys))) as $key) {
+			$faults[] = "{$key}: twice";
+		}
 		foreach (self::read($file) as $key => $text) {
 			if (!isset($english[$key])) {
 				$faults[] = "{$key}: unknown";
@@ -170,12 +201,13 @@ final class InterfaceTextsTest extends TestCase
 		return $faults;
 	}
 
-	/** @return list<string> */
+	/** @return list<string> the names, each once */
 	private static function placeholders(string $text): array
 	{
 		preg_match_all('/\{(\w+)\}/', $text, $found);
-		sort($found[1]);
-		return $found[1];
+		$names = array_unique($found[1]);
+		sort($names);
+		return $names;
 	}
 
 	/** @return array<string, string> */
