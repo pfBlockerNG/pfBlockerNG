@@ -458,6 +458,59 @@ def test_recompute_closing_refills_placeholder_dup_off_pmax(deployed_vm: SmokeVM
 
 
 # --------------------------------------------------------------------------- #
+# R10 -- dRep + pRep: the pMax follow-up gives a list its rows back (issue #5644)
+# --------------------------------------------------------------------------- #
+
+
+def test_pmax_followup_gives_rows_back_once_the_24_is_gone(deployed_vm: SmokeVM) -> None:
+    """With dRep and pRep both on, pMax runs after the recompute (the follow-up pass).
+    Once the /24 it collapsed is no longer over the limit, the list that lost its rows
+    gets them back on the next Update, although that list's own feed did not change.
+
+    dMax 50 finds no offender, so no GeoIP database is needed.
+
+    Scenario: two v4 Deny feeds sharing ``192.0.2.0/24``.
+      Given anchor (1st) lists ``192.0.2.21`` and collapse (2nd) lists ``192.0.2.22``
+        and ``192.0.2.23`` (3 > pmax 2), after an ``updateip`` reload anchor holds
+        ``192.0.2.0/24`` and collapse holds neither of its hosts,
+      When only anchor's feed changes to a host outside the /24 and an ``update`` runs,
+      Then collapse holds ``192.0.2.22`` and ``192.0.2.23`` again, in its deny file
+        and its pf table, and anchor holds only its new host.
+    """
+    h.set_ip_dedup(deployed_vm, False)
+    h.set_ip_reputation(deployed_vm, drep=True, dmax=50, prep=True, pmax=2)
+    h.set_ip_suppression(deployed_vm, enabled=False)
+
+    feed_anchor = h.write_local_feed(deployed_vm, "r10_feed_anchor.txt", "192.0.2.21\n198.51.100.9\n")
+    feed_collapse = h.write_local_feed(deployed_vm, "r10_feed_collapse.txt", "192.0.2.22\n192.0.2.23\n")
+    spec_anchor = h.IpCase(aliasname="r10hi", feed_url=feed_anchor, header="r10hi", action="Deny_Both")
+    spec_collapse = h.IpCase(aliasname="r10lo", feed_url=feed_collapse, header="r10lo", action="Deny_Both")
+    h.inject_ip_lists(deployed_vm, [spec_anchor, spec_collapse])
+    h.reload(deployed_vm, "updateip", wait_unbound=False)
+    h.apply_filter_sync(deployed_vm)
+
+    anchor_before = _lines(deployed_vm, f"{DENYDIR}/r10hi_v4.txt")
+    collapse_before = _lines(deployed_vm, f"{DENYDIR}/r10lo_v4.txt")
+    assert "192.0.2.0/24" in anchor_before, f"pMax follow-up did not collapse the /24: {anchor_before}"
+    assert "192.0.2.22" not in collapse_before, f"pMax follow-up left collapse's rows: {collapse_before}"
+
+    h.write_local_feed(deployed_vm, "r10_feed_anchor.txt", "198.51.100.9\n")
+    h.force_ip_refetch(deployed_vm, "r10hi_v4")
+    h.reload(deployed_vm, "update")
+    h.apply_filter_sync(deployed_vm)
+
+    anchor_after = _lines(deployed_vm, f"{DENYDIR}/r10hi_v4.txt")
+    collapse_after = _lines(deployed_vm, f"{DENYDIR}/r10lo_v4.txt")
+    assert anchor_after == ["198.51.100.9"], f"anchor's own change was not applied: {anchor_after}"
+    assert sorted(collapse_after) == ["192.0.2.22", "192.0.2.23"], (
+        f"collapse did not get back the rows pMax took once the /24 was gone: {collapse_after}"
+    )
+    collapse_members = h.pfctl_table_members(deployed_vm, spec_collapse.alias)
+    assert h.member_present(collapse_members, "192.0.2.22"), f"pf table lacks 192.0.2.22: {collapse_members}"
+    assert h.member_present(collapse_members, "192.0.2.23"), f"pf table lacks 192.0.2.23: {collapse_members}"
+
+
+# --------------------------------------------------------------------------- #
 # R6 -- suppression realigns across a SIBLING's recompute (regression pin)
 # --------------------------------------------------------------------------- #
 
