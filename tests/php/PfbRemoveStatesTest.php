@@ -127,7 +127,7 @@ final class PfbRemoveStatesTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb']    = $this->savedPfb;
-		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_subnet'], $GLOBALS['pfb_test_interface_subnetv6'],
+		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_interface_subnet'], $GLOBALS['pfb_test_interface_subnetv6'],
 			$GLOBALS['pfb_test_configured_ipv6'], $GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6'],
 			$GLOBALS['pfb_test_ifaddrs'], $GLOBALS['pfb_test_real_interface'], $GLOBALS['pfb_test_real_interface_inet6']);
 		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_STATES_FAIL', 'PFB_FAKE_STATES_NOISE', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE', 'PFB_FAKE_COUNT_ONLY'] as $env) {
@@ -144,6 +144,18 @@ final class PfbRemoveStatesTest extends TestCase
 			}
 			@rmdir($this->root);
 		}
+	}
+
+	/** An interface keeps its whole name, also one that starts with letters of " on " (OpenVPN's). */
+	public function test_the_interfaces_of_the_pfb_rules(): void
+	{
+		file_put_contents("{$this->root}/rules.txt", <<<'RULES'
+			@7(0) block drop in log quick on vtnet0 inet from <pfB_Test_v4:1> to any label "USER_RULE: pfB_Test_v4" ridentifier 1770000001
+			@8(0) pass out log quick on ovpns1 inet from any to <pfB_Test_v4:1> flags S/SA keep state label "x on y" ridentifier 1770000002
+			@10(0) block drop in log quick inet from <pfB_Floating_v4:1> to any label "USER_RULE on vtnet9" ridentifier 1770000004
+
+			RULES);
+		$this->assertSame(['vtnet0', 'ovpns1'], array_keys(pfb_filterrules()['int']));
 	}
 
 	/**
@@ -300,27 +312,27 @@ final class PfbRemoveStatesTest extends TestCase
 	}
 
 	/**
-	 * Scenario (#702 rationale) — loopback / link-local IPv6 states stay excluded.
+	 * Scenario (#702 rationale) — loopback, link-local and multicast IPv6 states stay excluded.
 	 *
-	 * Given: states for ::1 and fe80::1 on a pfB interface, with the fake pfctl
-	 *        willing to report BOTH as table members.
+	 * Given: states for ::1, fe80::1 and multicast groups of link and global scope on a
+	 *        pfB interface, with the fake pfctl willing to report all as table members.
 	 * When:  pfb_remove_states() runs.
-	 * Then:  neither is killed — FILTER_FLAG_NO_RES_RANGE excludes them in the
-	 *        surviving term, which is why dropping the no-op FILTER_CALLBACK
-	 *        "loopback" term loses no coverage (the cleanup's safety argument).
+	 * Then:  none is killed: FILTER_FLAG_NO_RES_RANGE excludes the first two, but no
+	 *        multicast address.
 	 */
 	public function test_reserved_ipv6_states_are_not_killed(): void
 	{
 		$this->seedConfig();
-		$this->seedStates($this->v6State('::1'), $this->v6State('fe80::1'));
-		$this->seedTableMatches('::1', 'fe80::1');
+		$reserved = ['::1', 'fe80::1', 'ff02::fb', 'ff3e::9'];
+		$this->seedStates(...array_map($this->v6State(...), $reserved));
+		$this->seedTableMatches(...$reserved);
 
 		$kills = $this->runRemoveStates();
 
 		$this->assertSame(
 			'',
 			$kills,
-			"reserved IPv6 endpoints (::1, fe80::1) must never be killed — kill log was:\n{$kills}"
+			"reserved IPv6 endpoints must never be killed — kill log was:\n{$kills}"
 		);
 	}
 
@@ -1255,6 +1267,21 @@ final class PfbRemoveStatesTest extends TestCase
 				'nat' => ['onetoone' => [['external' => '198.51.100.200', 'source' => ['network' => 'lan']]]],
 				'subnet' => ['lan' => '29'],
 			]],
+			'port forward, external address' => [[
+				'nat' => ['rule' => [['interface' => 'wan', 'destination' => ['address' => '198.51.100.201', 'port' => '443'], 'target' => '192.168.1.10']]],
+				'interfaces' => ['wan' => ['if' => 'em0', 'ipaddr' => '203.0.113.2', 'subnet' => '24']], 'gateway' => ['wan'],
+			]],
+			'port forward on a WAN whose only gateway is an IPv6 one' => [[
+				'nat' => ['rule' => [['interface' => 'wan', 'destination' => ['address' => '198.51.100.201'], 'target' => '192.168.1.10']]],
+				'interfaces' => ['wan' => ['if' => 'em0', 'ipaddr' => '203.0.113.2', 'subnet' => '24']], 'gatewayv6' => ['wan'],
+			]],
+			'port forward, external subnet' => [[
+				'nat' => ['rule' => [['interface' => 'wan', 'destination' => ['address' => '198.51.100.200/30'], 'target' => '192.168.1.10']]],
+			]],
+			'port forward, alias of external addresses, on an interface group' => [[
+				'nat' => ['rule' => [['interface' => 'WanGroup', 'destination' => ['address' => 'NatPool'], 'target' => '192.168.1.10']]],
+				'alias' => ['type' => 'host', 'name' => 'NatPool', 'address' => '198.51.100.222 198.51.100.201', 'descr' => ''],
+			]],
 		];
 	}
 
@@ -1283,7 +1310,7 @@ final class PfbRemoveStatesTest extends TestCase
 	/**
 	 * Scenario — a firewall-owned NAT address is never a kill candidate.
 	 *
-	 * Given: an outbound-NAT or 1:1 NAT address the firewall owns without a VIP
+	 * Given: an outbound-NAT, 1:1 NAT or port forward address the firewall owns without a VIP
 	 *        (198.51.100.201), a NAT state whose post-NAT address is that address,
 	 *        and the fake pfctl reporting both it and the remote victim as table
 	 *        members.
@@ -1302,6 +1329,9 @@ final class PfbRemoveStatesTest extends TestCase
 		foreach ($seed['aliases'] ?? [] as $alias) {
 			$GLOBALS['config']['aliases']['alias'][] = $alias;
 		}
+		$GLOBALS['config']['interfaces'] = $seed['interfaces'] ?? [];
+		$GLOBALS['pfb_test_interfaces_with_gateway'] = $seed['gateway'] ?? [];
+		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = $seed['gatewayv6'] ?? [];
 		$GLOBALS['pfb_test_interface_subnet'] = $seed['subnet'] ?? [];
 		$this->seedStates('em0 tcp 198.51.100.201:5000 (192.168.1.10:5000) -> 198.51.100.9:80 SYN_SENT:CLOSED');
 		$this->seedTableMatches('198.51.100.201', self::V4_ADDR);
@@ -1349,11 +1379,17 @@ final class PfbRemoveStatesTest extends TestCase
 	 * Disabled NAT rules, one row per config source. 198.51.100.201 would be the
 	 * owned address if the rule were enabled.
 	 *
-	 * @return array<string, array{array<string, mixed>}>
+	 * @return array<string, array{0: array<string, mixed>, 1?: array<string, array<string, string>>}>
 	 */
 	public static function disabledNatProvider(): array
 	{
+		$forward = ['interface' => 'wan', 'destination' => ['address' => '198.51.100.201'], 'target' => '192.168.1.10'];
 		return [
+			'disabled port forward' => [['rule' => [['disabled' => ''] + $forward]]],
+			'"No RDR" port forward' => [['rule' => [['nordr' => ''] + $forward]]],
+			'port forward of every other address' => [['rule' => [['destination' => ['address' => '198.51.100.201', 'not' => '']] + $forward]]],
+			'port forward of a remote address, on the LAN' => [
+				['rule' => [['interface' => 'lan'] + $forward]], ['lan' => ['if' => 'em1', 'ipaddr' => '192.168.1.1', 'subnet' => '24']]],
 			'disabled outbound NAT rule' => [['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => '198.51.100.201', 'disabled' => '']]]]],
 			'disabled 1:1 NAT rule' => [['onetoone' => [['external' => '198.51.100.201', 'source' => ['address' => '192.168.1.10'], 'disabled' => '']]]],
 			'outbound "Do not NAT" rule' => [['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => '198.51.100.201', 'nonat' => '']]]]],
@@ -1367,18 +1403,19 @@ final class PfbRemoveStatesTest extends TestCase
 	/**
 	 * Scenario — a NAT rule pf does not load or that translates nothing owns no address.
 	 *
-	 * Given: an outbound or 1:1 NAT rule that is disabled, a "Do not NAT" / "Do not
-	 *        BINAT" rule, or an outbound rule while outbound NAT is not in advanced or
-	 *        hybrid mode (pfSense loads those rules only then), whose address
+	 * Given: a NAT rule that is disabled, a "Do not NAT" / "Do not BINAT" / "No RDR" rule, a port
+	 *        forward of every other address or for connections that leave the LAN, or an outbound
+	 *        rule while outbound NAT is not in advanced or hybrid mode, whose address
 	 *        198.51.100.201 is a table-matched remote peer on a state line.
 	 * When:  pfb_remove_states() runs.
 	 * Then:  both that peer and the victim are killed: a retired translation
 	 *        address is not the firewall's.
 	 */
 	#[DataProvider('disabledNatProvider')]
-	public function test_disabled_nat_rule_excludes_nothing(array $nat): void
+	public function test_disabled_nat_rule_excludes_nothing(array $nat, array $interfaces = []): void
 	{
 		$this->seedConfig();
+		$GLOBALS['config']['interfaces'] = $interfaces;
 		$GLOBALS['config']['nat'] = $nat;
 		$this->seedStates('em0 tcp 198.51.100.201:5000 -> 198.51.100.9:80 SYN_SENT:CLOSED');
 		$this->seedTableMatches('198.51.100.201', self::V4_ADDR);
@@ -1440,6 +1477,17 @@ final class PfbRemoveStatesTest extends TestCase
 		$kills = $this->runRemoveStates();
 
 		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/** pfSense loads no disabled rule: its table blocks nothing, so it ends no state. */
+	public function test_a_disabled_rule_contributes_no_table(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['filter']['rule'][0]['disabled'] = '';
+		$this->seedStates($this->v4State(self::V4_ADDR), $this->v6State(self::V6_ADDR));
+		$this->seedTableMatches(self::V4_ADDR, self::V6_ADDR);
+
+		$this->assertSame([self::V6_ADDR], $this->killedHosts($this->runRemoveStates()));
 	}
 
 	/**
@@ -1663,6 +1711,16 @@ final class PfbRemoveStatesTest extends TestCase
 				['interfaces' => ['wan' => $wan], 'bridge' => 'opt1,opt2'], ['198.51.100.9'], ['198.51.100.1']],
 			'the clients of an OpenVPN server' => [
 				['interfaces' => ['wan' => $v6('ovpns1')], 'v6' => ['wan' => '3fff:1::1']], [], ['3fff:1::1', '3fff:1::9']],
+			'the IPv4 clients of an OpenVPN server' => [
+				['interfaces' => ['wan' => ['if' => 'ovpns1']], 'ip' => ['wan' => '198.51.100.1'], 'bits' => ['wan' => '24'],
+					'ifaddrs' => ['ovpns1' => ['198.51.100.1']]],
+				['203.0.113.9'], ['198.51.100.1', '198.51.100.9']],
+			'an OpenVPN server that is down' => [
+				['interfaces' => ['wan' => ['if' => 'ovpns1']]], ['198.51.100.9'], []],
+			'the IPv4 far end of an OpenVPN client' => [
+				['interfaces' => ['wan' => ['if' => 'ovpnc1']], 'ip' => ['wan' => '198.51.100.1'], 'bits' => ['wan' => '24'],
+					'ifaddrs' => ['ovpnc1' => ['198.51.100.1']]],
+				['198.51.100.9'], ['198.51.100.1']],
 			'the far end of an OpenVPN client' => [
 				['interfaces' => ['wan' => $v6('ovpnc1')], 'v6' => ['wan' => '3fff:1::1']], ['3fff:1::9'], ['3fff:1::1']],
 		];
@@ -1686,6 +1744,8 @@ final class PfbRemoveStatesTest extends TestCase
 		$ipv6 = str_contains($all[0], ':');
 		$GLOBALS['pfb_test_interfaces_with_gateway'] = $ipv6 ? [] : ['wan'];
 		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = $ipv6 ? ['wan'] : [];
+		$GLOBALS['pfb_test_interface_ip'] = $seed['ip'] ?? [];
+		$GLOBALS['pfb_test_interface_subnet'] = $seed['bits'] ?? [];
 		$GLOBALS['pfb_test_configured_ipv6'] = $seed['v6'] ?? [];
 		$GLOBALS['pfb_test_real_interface'] = array_map(static fn (array $if): string => $if['if'], $seed['interfaces']);
 		$GLOBALS['pfb_test_real_interface_inet6'] = $seed['real6'] ?? [];
@@ -1780,6 +1840,26 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->assertSame(
 			['matched' => [], 'error' => 'pfctl: bad table'],
 			pfb_pfctl_table_test('pfB_pfbunit_v4', ['198.51.100.9'], $bin, "{$this->root}/batch")
+		);
+	}
+
+	/** A pfctl that prints nothing ran no test. */
+	public function test_table_test_without_output_is_an_error(): void
+	{
+		$this->assertSame(
+			['matched' => [], 'error' => 'no output'],
+			pfb_pfctl_table_test('pfB_pfbunit_v4', ['198.51.100.9'], $this->scriptedPfctl('', 0), "{$this->root}/batch")
+		);
+	}
+
+	/** Without its file of addresses pfctl is not asked: a file that an earlier run left could answer for them. */
+	public function test_an_address_file_that_cannot_be_written_is_an_error(): void
+	{
+		$bin = $this->scriptedPfctl("M  198.51.100.9\n1/1 addresses match.\n", 0);
+
+		$this->assertSame(
+			['matched' => [], 'error' => "could not write {$this->root}/missing/batch"],
+			pfb_pfctl_table_test('pfB_pfbunit_v4', ['198.51.100.9'], $bin, "{$this->root}/missing/batch")
 		);
 	}
 
