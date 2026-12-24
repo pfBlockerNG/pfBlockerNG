@@ -423,10 +423,22 @@ function pfblockerng_sync_cron(
 							continue;
 						}
 
-						// issue #5638: the Update skips an ET IQRisk Source of a DNSBL group before its download, so it is
-						// not checked here either, and its scheduled run ends. Its failed-download mark goes, as for Hold.
+						// issue #5638: skipped here too. The download line stays open when another enabled non-ET row shares
+						// this header; otherwise it closes only when the line names this header and no other enabled row has
+						// a .fail mark. The skip stays on the normal log; the error log is the Update.
 						if ($is_dnsbl && !isset($row['custom']) && pfb_feed_url_is_et_iqrisk($row['url'])) {
-							unlink_if_exists("{$pfb['dnsdir']}/{$header}.fail");
+							pfb_dnsbl_et_iqrisk_skip($header, 1);
+							$pfb_et_dbdir = (string) ($pfb['dbdir'] ?? '');
+							if ($pfb_et_dbdir !== '') {
+								$pfb_et_alias = 'DNSBL_' . (string) ($list['aliasname'] ?? '');
+								$pfb_et_download = pfb_sync_status_read_all($pfb_et_dbdir)['dnsbl'][$pfb_et_alias]['download'] ?? NULL;
+								$pfb_et_message = is_array($pfb_et_download) ? (string) ($pfb_et_download['message'] ?? '') : '';
+								$pfb_et_rows = is_array($list['row'] ?? NULL) ? $list['row'] : [];
+								if (!pfb_dnsbl_non_et_enabled_row($header)
+								    && pfb_dnsbl_et_iqrisk_download_clear($pfb_et_rows, $header, $pfbfolder, $pfb_et_message)) {
+									pfb_sync_status_close('dnsbl', $pfb_et_alias, 'download', $pfb_et_dbdir);
+								}
+							}
 							if ($scheduled_runtime && isset($pending_ids[$feed_id])) {
 								pfb_schedule_state_record_outcome(
 									$feed_id, PfbScheduleTerminalResult::Success, $state_dir

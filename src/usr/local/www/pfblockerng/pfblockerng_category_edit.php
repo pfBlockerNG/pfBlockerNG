@@ -645,9 +645,10 @@ if ($_POST && isset($_POST['save'])) {
 			}
 
 			// issue #5638: an ET IQRisk feed is an IP feed; a DNSBL group cannot read it.
+			// print_input_errors() escapes the line; escaping the header here would show it twice.
 			if ($type === 'DNSBL' && $value != 'Disabled' && pfb_feed_url_is_et_iqrisk((string) ($_POST["url-{$key_1}"] ?? ''))) {
 				$input_errors[] = "{$type} Source Definitions, Line {$line}: the ET IQRisk feed [ "
-							. htmlspecialchars((string) ($_POST["header-{$key_1}"] ?? '')) . " ] belongs in an IPv4 group."
+							. (string) ($_POST["header-{$key_1}"] ?? '') . " ] belongs in an IPv4 group."
 							. " Add it as a Source of an IPv4 group, or disable or remove this row.";
 			}
 

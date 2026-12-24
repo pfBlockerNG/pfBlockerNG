@@ -25050,6 +25050,68 @@ function pfb_feed_url_is_et_iqrisk(string $url): bool {
 	return str_contains($url, 'iprepdata.txt');
 }
 
+// issue #5638: .fail goes unless another enabled DNSBL row that is not an ET IQRisk Source shares this
+// header (one file; an ET row does not count). List files and an old .update stay (nothing reads them for
+// a skipped row). $logtype 2 also writes the error log; a scheduled check passes 1.
+function pfb_dnsbl_et_iqrisk_skip(string $header, int $logtype = 2): void {
+	global $pfb;
+	$dir = (string) ($pfb['dnsdir'] ?? '');
+	if ($dir !== '') {
+		if (!pfb_dnsbl_non_et_enabled_row($header)) {
+			unlink_if_exists($dir . '/' . $header . '.fail');
+		}
+	}
+	pfb_logger("\n[ {$header} ]" . pfb_log_header_pad($header) . ' an ET IQRisk feed belongs in an IPv4 group:'
+		. " skipped, not downloaded. Add it as a Source of an IPv4 group.\n", $logtype);
+}
+
+// An enabled DNSBL row with this header that is not an ET IQRisk Source. ET rows do not count.
+function pfb_dnsbl_non_et_enabled_row(string $header): bool {
+	foreach (config_get_path('installedpackages/pfblockerngdnsbl/config', []) ?: [] as $list) {
+		if (!is_array($list)) {
+			continue;
+		}
+		$action = $list['action'] ?? NULL;
+		if (!pfb_group_action_valid($action, 'dnsbl') || $action === 'Disabled' || !is_array($list['row'] ?? NULL)) {
+			continue;
+		}
+		foreach ($list['row'] as $row) {
+			if (!is_array($row) || ($row['state'] ?? '') === 'Disabled' || empty($row['url'])) {
+				continue;
+			}
+			if ((string) ($row['header'] ?? '') !== $header) {
+				continue;
+			}
+			if (!isset($row['custom']) && pfb_feed_url_is_et_iqrisk((string) $row['url'])) {
+				continue;
+			}
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+// The ledger holds one download line per group: "[ alias - header ] Download FAIL". Close it only when
+// that line names $header (ETIQRisk2 is a different row) and no other enabled row of the group has a .fail mark.
+function pfb_dnsbl_et_iqrisk_download_clear(array $rows, string $header, string $folder, string $message): bool {
+	if (preg_match('/\[ \S+ - (\S+) \] Download FAIL(?:\s|$)/', $message, $named) !== 1 || $named[1] !== $header) {
+		return FALSE;
+	}
+	foreach ($rows as $row) {
+		if (!is_array($row)) {
+			continue;
+		}
+		$other = (string) ($row['header'] ?? '');
+		if (($row['state'] ?? '') === 'Disabled' || $other === '' || $other === $header || empty($row['url'])) {
+			continue;
+		}
+		if (file_exists($folder . '/' . $other . '.fail')) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
 // Whether the ET IQRisk feed $header ("{header}{vtype}") writes the shared category files and the ET
 // Match list ('shared') or only its own list ('feed'): processet()'s last argument. The feed named by
 // Reputation's et_header owns them. With no such enabled feed every ET feed writes them, which the log
