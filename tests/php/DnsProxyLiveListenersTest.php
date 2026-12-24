@@ -676,7 +676,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 	public function testAnAddressThatFailsToBindForAnotherReasonIsLoggedAndSkipped(): void
 	{
 		// Given a ready proxy that needs 0.0.0.0 and a port that something else holds (before: the bind fails, and not as EADDRNOTAVAIL)
-		$this->hold("0.0.0.0:{$this->port}");
+		$this->port = $this->hold("0.0.0.0:{$this->port}");
 		$this->assertStringContainsStringIgnoringCase('in use', self::bindError("0.0.0.0:{$this->port}"), 'before: the port is taken');
 		$this->quiet(['lan' => '0.0.0.0']);
 		$record = $this->gatewayWithoutLan();
@@ -696,7 +696,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 	public function testAnAddressThatFailsToBindForAnotherReasonIsLoggedWhileARestartIsPendingToo(): void
 	{
 		// Given a restart pending, and a ready proxy that needs 0.0.0.0 on a port that something else holds (before: the bind fails, and not as EADDRNOTAVAIL)
-		$this->hold("0.0.0.0:{$this->port}");
+		$this->port = $this->hold("0.0.0.0:{$this->port}");
 		$this->assertStringContainsStringIgnoringCase('in use', self::bindError("0.0.0.0:{$this->port}"), 'before: the port is taken');
 		$this->quiet(['lan' => '0.0.0.0', 'marker' => 'the package changed its rc script']);
 		$record = $this->gatewayWithoutLan();
@@ -718,7 +718,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 	public function testTheUpdatePassRestartsNothingForAnAddressItCannotBind(): void
 	{
 		// Given the same box, and an update pass
-		$this->hold("0.0.0.0:{$this->port}");
+		$this->port = $this->hold("0.0.0.0:{$this->port}");
 		$this->quiet(['lan' => '0.0.0.0']);
 		$record = $this->gatewayWithoutLan();
 
