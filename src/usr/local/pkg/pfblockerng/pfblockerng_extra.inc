@@ -6829,7 +6829,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$reconciled = FALSE;
 		$hasBody = $request['dnsbl'] !== NULL;	// without a body the apply cannot reconcile the accounting retry marker: the pass does
 		if ($hasBody) {
-			$reconciled = $accounting = pfb_outpost_dnsbl_stats($request['dnsbl']['groups'], $request['dnsbl']['regexes'] ?? NULL);
+			$reconciled = $accounting = pfb_outpost_dnsbl_stats($request['dnsbl']['groups'], $request['dnsbl']['regexes'] ?? NULL, $request['issues']);
 		}
 		[$mode, $update, $python] = ($seams['dns'] ?? 'pfb_apply_dns')();
 		// as the pass: an accounting retry another process recorded, once this apply's accounting succeeded, reloads the
@@ -7320,12 +7320,14 @@ function pfb_outpost_list_script_notices(array $issues): void
  * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
  * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as $regexes, the count of
  * the snapshot this Update wrote, the policies' included (issue #5667), else of the one the decider serves, else the configured
- * list's. Each enabled Group Policy adds its own: its IDN mode, and the count of its TLDs and Deny rules.
+ * list's. Each Group Policy that applies adds its own: its IDN mode, its TLDs and its Deny rules, an entry that several have once
+ * (issue #5821). Core reports each policy that it left out of the snapshot in $issues.
  * Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
  *
+ * @param list<array<string, mixed>> $issues the apply request's
  * @return array<string, int>
  */
-function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL): array
+function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL, array $issues = []): array
 {
 	global $pfb;
 	$rows = [];
@@ -7335,12 +7337,13 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL): array
 		$rows['DNSBL_Homoglyph'] = 1;
 		$rows['DNSBL_Homoglyph_Suspect'] = 1;
 	}
+	$tlds = $denied = [];
 	if ($pfb['dnsbl_tld_allow'] === PfbToggle::On) {
-		$rows['DNSBL_TLD_Allow'] = 0;
 		foreach (['gtld', 'cctld', 'itld', 'bgtld'] as $bucket) {
 			$list = (string) ($pfb['dnsblconfig']["tld_allow_{$bucket}"] ?? '');
-			$rows['DNSBL_TLD_Allow'] += $list === '' ? 0 : count(explode(',', $list));
+			$tlds = [...$tlds, ...($list === '' ? [] : explode(',', $list))];
 		}
+		$rows['DNSBL_TLD_Allow'] = count(array_unique($tlds));
 	}
 	// the decider's is what Core reports it loaded (GetDNSStatus, issue #4459): the previous snapshot's, until this Update ends
 	$admitted = $regexes ?? pfb_dns_core_status()['dnsbl']['regex'] ?? NULL;
@@ -7348,8 +7351,9 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL): array
 	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
 		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
 	}
+	$left_out = array_column(array_filter($issues, static fn (array $issue): bool => ($issue['code'] ?? '') === 'policy_group_missing'), 'resource');
 	foreach (pfb_core_policy_clients_settings()['policies'] as $policy) {
-		if (!$policy['enabled']) {
+		if (!$policy['enabled'] || $policy['bypassAll'] || in_array("policy/{$policy['id']}", $left_out, TRUE)) {
 			continue;
 		}
 		$rows += match ($policy['idnMode']) {
@@ -7357,13 +7361,11 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL): array
 			'confusable' => ['DNSBL_Homoglyph' => 1, 'DNSBL_Homoglyph_Suspect' => 1],
 			default => [],
 		};
-		$lists = [
-			'DNSBL_TLD_Allow' => $policy['tldAllow'] === 'on' ? $policy['tldAllowList'] : [],
-			'DNSBL_Policy'    => $policy['deny'],
-		];
-		foreach (array_filter($lists) as $group => $entries) {
-			$rows[$group] = ($rows[$group] ?? 0) + count($entries);
-		}
+		$tlds = [...$tlds, ...($policy['tldAllow'] === 'on' ? array_column($policy['tldAllowList'], 'tld') : [])];
+		$denied = [...$denied, ...array_column($policy['deny'], 'domain')];
+	}
+	foreach (array_filter(['DNSBL_TLD_Allow' => $tlds, 'DNSBL_Policy' => $denied]) as $group => $entries) {
+		$rows[$group] = count(array_unique($entries));
 	}
 	return $rows;
 }
@@ -7433,12 +7435,13 @@ function pfb_outpost_dnsbl_configured(): ?array
  *
  * @param list<array{name: string, entries: int, changed: bool}> $groups
  * @param ?int $regexes the regexes of the snapshot this Update wrote; NULL when it wrote none
+ * @param list<array<string, mixed>> $issues the apply request's
  */
-function pfb_outpost_dnsbl_stats(array $groups, ?int $regexes = NULL): bool
+function pfb_outpost_dnsbl_stats(array $groups, ?int $regexes = NULL, array $issues = []): bool
 {
 	global $pfb;
 	$rows = array_column(array_map(static fn (array $group): array => ["DNSBL_{$group['name']}", $group['entries']], $groups), 1, 0)
-		+ pfb_outpost_dnsbl_builtin_rows($regexes);
+		+ pfb_outpost_dnsbl_builtin_rows($regexes, $issues);
 	$pfb['dnsbl_info_stats'] = array_map(static fn (string $name, int $entries): array => ['groupname' => $name,
 		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $entries], array_keys($rows), $rows);
 	$pfb['alias_dnsbl_all'] = array_keys($rows);
