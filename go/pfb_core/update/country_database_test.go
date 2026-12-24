@@ -80,7 +80,9 @@ const databaseMissing = "geoip dedup country_database_missing"
 // Scenario: a missing country database stays open until the IP lists were built with one
 // GIVEN dMax, and lists built without the database
 // WHEN the database is there, and a DNSBL Update and a scheduled one outside the apply window run, which leave the lists as they are
-// THEN the failure stays open, and an Update that recomputes the lists closes it.
+// THEN the failure stays open
+// WHEN the database is damaged, missing again, and back
+// THEN the failure gives way to that of a damaged one, is open again, and is closed by the Update that recomputes the lists.
 func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
 	fx := newLoopFixture(t)
 	policy := maps.Clone(dMaxOf5)
@@ -102,12 +104,15 @@ func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
 	fx.reply(t)
 	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, 3000, false)
 	wantOpen(t, fx, "after a scheduled one outside the window", databaseMissing+" 1000")
+	touch(t, path, "not a MaxMind database") // it is there, but cannot be opened, which has a code of its own
+	must(t, fx, manual(), 3500, false)
+	wantOpen(t, fx, "with a damaged database", "geoip dedup country_lookup_failed 1000")
+	lose(t, path)
+	must(t, fx, manual(), 3600, false)
+	wantOpen(t, fx, "without the database again", databaseMissing+" 1000")
+	touch(t, path, string(mmdb))
 	must(t, fx, manual(), 4000, false)
 	wantOpen(t, fx, "after an Update that recomputed the lists")
 	must(t, fx, manual(), 5000, false)
 	wantOpen(t, fx, "after another one")
-
-	touch(t, path, "not a MaxMind database") // it is there, but cannot be opened, which has a code of its own
-	must(t, fx, manual(), 6000, false)
-	wantOpen(t, fx, "with a damaged database", "geoip dedup country_lookup_failed 6000")
 }
