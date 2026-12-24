@@ -254,23 +254,27 @@ func runPfctl(path string, timeout time.Duration) func(context.Context, ...strin
 	}
 }
 
-// load runs `pfctl -t <table> -T <op> -f <file>` with content, an address per line, in a mode-0600 file that is
-// removed afterwards.
+// load runs `pfctl -t <table> -T <op> -f <file>` with content, an address per line.
 func (p *pfTables) load(ctx context.Context, table, op string, content []byte) error {
-	f, err := os.CreateTemp(p.tmpDir, "pfb_crowdsec-*.txt")
+	return p.withFile(ctx, string(content), "-t", table, "-T", op)
+}
+
+// withFile runs pfctl with args and `-f <file>`: content in a mode-0600 file that is removed afterwards.
+func (p *pfTables) withFile(ctx context.Context, content string, args ...string) error {
+	f, err := os.CreateTemp(p.tmpDir, "pfb_tables-*.txt")
 	if err != nil {
 		return err
 	}
 	name := f.Name()
 	defer os.Remove(name) // os.CreateTemp made it mode 0600
-	if _, err := f.Write(content); err != nil {
+	if _, err := f.WriteString(content); err != nil {
 		f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
 	}
-	_, err = p.run(ctx, "-t", table, "-T", op, "-f", name)
+	_, err = p.run(ctx, append(args, "-f", name)...)
 	return err
 }
 

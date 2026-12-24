@@ -190,6 +190,17 @@ func serveJobs(l *net.UnixConn, dir string, feeds localFeeds, lst *listeners, sr
 			}()
 			continue
 		}
+		if j.Name == link.Pinholes {
+			after, done := pinholesTurn.Next() // taken here, in arrival order
+			go func() {
+				defer close(done)
+				if after != nil {
+					<-after
+				}
+				answerPinholes(j, ctrl, files, pf, logf)
+			}()
+			continue
+		}
 		var after, done chan struct{}
 		switch j.Name { // taken here, in arrival order
 		case "settings":
