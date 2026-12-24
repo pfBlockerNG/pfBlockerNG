@@ -729,6 +729,9 @@ func (u *updater) runFeeds(kinds ...string) error {
 			u.reloadKept = u.reloadKept || unread
 			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed" || unread
 		}
+		if item.Outcome == "" && r.PreScriptFailed && slices.Contains(u.stages[item.Feed.Kind].RefusedListScripts(item.Feed), "pre") {
+			item.Outcome = worklist.OutcomeRetryCapReach // as for a missing credential set: else the feed is due again each quarter hour
+		}
 		if item.Outcome != "" {
 			if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
 				return err

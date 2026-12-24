@@ -48,6 +48,36 @@ func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
 	}
 }
 
+// GIVEN feeds never published, of a group whose pre-script cannot run
+// WHEN the scheduler names them
+// THEN a missing script completes their occurrence, as a missing credential set does (#4381): else each quarter hour downloads them
+// and notifies the user again. One that runs and fails leaves it pending, for the retry.
+func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
+	for name, want := range map[string]string{"ip_pre_gone.sh": "retry-cap-reached", "ip_pre_fails.sh": ""} {
+		t.Run(name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			scripts := filepath.Join(fx.root, "scripts")
+			mkdirs(t, scripts)
+			script(t, filepath.Join(scripts, "ip_pre_fails.sh"), "exit 1")
+			groupOf(fx, "feeds/ipv4")["preScript"] = name
+			fx.reply(t)
+			loop := fx.loop()
+			loop.ScriptDirs = []string{scripts}
+			res, err := fx.runLoop(t, loop, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Outcomes["ipv4:A_v4"]; got != want {
+				t.Errorf("outcome %q of %v, want %q", got, res.Outcomes, want)
+			}
+			wantOpen(t, fx, "after the Update", map[bool][]string{
+				true:  {"feed/ipv4:A_v4 script script_failed 0", "group/ipv4:Abuse script list_script_refused 0"},
+				false: {"feed/ipv4:A_v4 script script_failed 0"},
+			}[want != ""]...)
+		})
+	}
+}
+
 // WHEN a transfer is cancelled THEN it does not count against the retry cap: the feed did not fail, as a cancelled run neither
 // creates nor removes its fail marker. Only a failed transfer counts.
 func TestACancelledTransferIsNotCounted(t *testing.T) {
