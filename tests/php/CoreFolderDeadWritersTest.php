@@ -16,7 +16,7 @@ final class CoreFolderDeadWritersTest extends TestCase
 	public static function retired(): array
 	{
 		return [
-			// Core rebuilds every custom list from the settings projection on each Update; no flag is read.
+			// Core rebuilds every custom list from the settings projection on each apply; no flag is read.
 			'the custom-list rebuild flags'            => ['/_custom[^"\'\s]*\.update/'],
 			'the custom-list flag writer'              => ['/\bpfb_core_custom_list_flag\b/'],
 			// Core rebuilds the TOP1M whitelist before each DNSBL build; no flag is read.

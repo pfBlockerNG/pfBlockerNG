@@ -67,10 +67,10 @@ func TestAForcedDownloadBuildsAChangedCustomList(t *testing.T) {
 	for _, c := range []struct {
 		name, before, after string
 		resolve             bool
-		want                string
+		first, want         string
 	}{
-		{"typed", "198.51.100.7\n", "198.51.100.8\n", false, "198.51.100.8\n"},
-		{"of a domain", "old.example\n", "new.example\n", true, "203.0.113.2\n"},
+		{"typed", "198.51.100.7\n", "198.51.100.8\n", false, "198.51.100.7\n", "198.51.100.8\n"},
+		{"of a domain", "old.example\n", "new.example\n", true, "203.0.113.1\n", "203.0.113.2\n"},
 	} {
 		for _, force := range []string{"download", "both"} {
 			t.Run(c.name+", "+force, func(t *testing.T) {
@@ -80,20 +80,21 @@ func TestAForcedDownloadBuildsAChangedCustomList(t *testing.T) {
 				f.stage.Fetcher.Lookup = func(_ context.Context, _, host string) ([]netip.Addr, error) {
 					return []netip.Addr{netip.MustParseAddr(map[string]string{"old.example": "203.0.113.1", "new.example": "203.0.113.2"}[host])}, nil
 				}
-				run := func(text, force string) {
+				run := func(text, force, want string) {
+					t.Helper()
 					f.group["customList"] = text
 					for _, item := range build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: force})).Items {
 						if item.Feed.Custom {
 							f.stage.Run(t.Context(), item.Feed, item.Change)
 						}
 					}
+					got, err := os.ReadFile(filepath.Join(f.dir, "G4_custom_v4.parsed.ip"))
+					if err != nil || string(got) != want {
+						t.Errorf("force %s: expected entries %q, actual %q (%v)", force, want, got, err)
+					}
 				}
-				run(c.before, "none")
-				run(c.after, force)
-				got, err := os.ReadFile(filepath.Join(f.dir, "G4_custom_v4.parsed.ip"))
-				if err != nil || string(got) != c.want {
-					t.Errorf("expected entries %q, actual %q (%v)", c.want, got, err)
-				}
+				run(c.before, "none", c.first)
+				run(c.after, force, c.want)
 			})
 		}
 	}
@@ -127,8 +128,9 @@ func TestAForcedDownloadKeepsTheLastListOfAFailedDomain(t *testing.T) {
 				t.Errorf("expected whois_failed, actual %+v", r)
 			}
 			got, err := os.ReadFile(filepath.Join(f.dir, "G4_custom_v4.parsed.ip"))
-			if err != nil || string(got) != "203.0.113.1\n" || !present(filepath.Join(f.dir, "G4_custom_v4.fail")) {
-				t.Errorf("expected the last list and a fail marker, actual %q (%v)", got, err)
+			marker := present(filepath.Join(f.dir, "G4_custom_v4.fail"))
+			if err != nil || string(got) != "203.0.113.1\n" || !marker {
+				t.Errorf("expected the last list and a fail marker, actual %q (%v), marker %v", got, err, marker)
 			}
 		})
 	}

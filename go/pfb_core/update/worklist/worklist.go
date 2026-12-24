@@ -130,7 +130,7 @@ type candidate struct {
 	feed   feedstage.Feed
 	stage  *feedstage.Stage
 	dir    string
-	walked bool   // a feed the walk visits: a feed row of a group not updated Never
+	walked bool   // a feed every walk visits: a feed row of a group not updated Never
 	stop   string // why the feed is stopped before any file of it is read: its folder or its name
 	marker string // a Blacklist category's provider update marker
 }
@@ -214,7 +214,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	case in.Force == "none" || in.Force == "parse":
 		plan = b.pass(cands, in.Force)
 	default:
-		// A Force Check walks every feed and Custom List of the scope and hands the stage the force, which downloads
+		// A Force Check walks the feeds and every Custom List of the scope and hands the stage the force, which downloads
 		// (the former PHP pfblockerng_sync_cron() with $force_all; the stage drops the validators, and for both the digests, as
 		// pfb_force_clear_validators()).
 		plan = b.walk(cands, true, nil)
@@ -411,8 +411,8 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 }
 
 // walk is the former PHP pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and every feed with a fail marker; a Force
-// Check (forceAll) runs every feed of the scope with the force, unchecked, and every Custom List, of a group updated Never too (issue
-// #5718).
+// Check (forceAll) runs those of the scope with the force, unchecked, and every Custom List, of a group updated Never too (issue
+// #5718). The feeds of such a group stay out.
 func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool) Plan {
 	force := "none"
 	if forceAll {
