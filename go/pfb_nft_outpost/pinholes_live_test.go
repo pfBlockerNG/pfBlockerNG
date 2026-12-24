@@ -185,7 +185,8 @@ table inet admin {
 	open := []link.Pinhole{hole("10.9.0.10", "198.18.0.7", 600), hole("2001:db8:9::10", "2001:db8:8::7", 600)}
 	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Monitor: true, Open: open})
 	// a TCP packet that opens no connection is of one that is over: denied, and not logged
-	if out, err := lan("nft", "add table ip late; add chain ip late out { type filter hook output priority mangle; tcp dport 9 tcp flags set ack; }"); err != nil {
+	// (the flags byte alone, an ACK: "tcp flags set" writes the header length with it, and Linux 7.0 skips such a write)
+	if out, err := lan("nft", "add table ip late; add chain ip late out { type filter hook output priority mangle; tcp dport 9 @th,104,8 set 0x10; }"); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 	_, _ = lan("timeout", "1", "bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/9")
