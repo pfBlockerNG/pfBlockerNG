@@ -215,6 +215,18 @@ class GatewayProcess:
         return [int(pid) for pid in found.stdout.split()]
 
 
+def read_growing_log(path: Path) -> tuple[list[list[str]], str]:
+    """Finished CSV rows of `path`, and the unfinished tail decoded with errors="replace" for messages only.
+
+    The module writes a row with one write(), but a write that crosses a page becomes visible page by page.
+    """
+    if not path.exists():
+        return [], ""
+    finished, _, rest = path.read_bytes().rpartition(b"\n")
+    rows = [next(csv.reader([line])) for line in finished.decode().splitlines()]
+    return rows, rest.decode(errors="replace")
+
+
 class Running:
     def __init__(self, process: GatewayProcess, server: tuple[str, int], log_dir: Path) -> None:
         self.process = process
@@ -226,12 +238,13 @@ class Running:
         path = self.log_dir / "dnsbl.log"
         deadline = time.monotonic() + WATCHDOG
         while True:
-            rows = [next(csv.reader([line])) for line in path.read_text().splitlines()] if path.exists() else []
+            rows, rest = read_growing_log(path)
             if len(rows) >= count:
                 return rows
             if time.monotonic() > deadline:
                 raise AssertionError(
-                    f"STUCK/ENVIRONMENT: {len(rows)} of the {count} dnsbl.log rows within {WATCHDOG:g} s; saw {rows!r}"
+                    f"STUCK/ENVIRONMENT: {len(rows)} of the {count} dnsbl.log rows within {WATCHDOG:g} s; "
+                    f"saw {rows!r}; unfinished {rest!r}"
                 )
             time.sleep(0.02)  # polling a file another process appends to; the watchdog bounds the loop
 
