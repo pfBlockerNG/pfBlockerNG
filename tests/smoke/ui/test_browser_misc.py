@@ -12,8 +12,8 @@ handler is taken from the pages' own inline ``events.push`` scripts:
 
 * Update page (``pfblockerng_update.php``, ADR-43 revamp): two ``displayAsRadio``
   groups -- ``Run Scope`` (``#pfb_scope_both``/``#pfb_scope_ip``/``#pfb_scope_dnsbl``,
-  php:286-308) and ``Force`` mode (``#pfb_force_none``/``#pfb_force_parse``/
-  ``#pfb_force_download``/``#pfb_force_both``, php:316-323). Each group is a native
+  php:286-308) and ``Force download`` (``#pfb_force_download_none``/``_scheduled``/
+  ``_feeds``), next to the ``Force parse`` checkbox (``#pfb_force_parse``). Each group is a native
   radio set (shared ``name``), so selecting one unchecks its siblings -- there is no
   custom show/hide JS in this revamp (the page's other scripts are layout/scroll and
   the live-log poller, covered below).
@@ -82,7 +82,7 @@ SOFTWARE_CHECK_FAILED_QUERY = _SOFTWARE_CHECK_FAILED_QUERY
 
 pytestmark = pytest.mark.ui_browser
 
-# The Update page hosts the Run-Scope + Force-mode radio groups (ADR-43 revamp).
+# The Update page hosts the Run-Scope + Force-download radio groups (ADR-43 revamp).
 UPDATE_PAGE = "/pfblockerng/pfblockerng_update.php"
 # The Sync page hosts the `.repeatable` XMLRPC Replication Targets rowhelper.
 SYNC_PAGE = "/pfblockerng/pfblockerng_sync.php"
@@ -124,52 +124,31 @@ def _shot(page: Page, screenshot_dir: Path, name: str) -> None:
     page.screenshot(path=str(screenshot_dir / f"{name}.png"), full_page=True)
 
 
-def test_force_radios_are_mutually_exclusive(
+def test_force_download_radios_exclude_each_other_and_leave_force_parse(
     browser_page: Page,
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """The four `Force` mode radios (None/Parse/Download/Both) uncheck each other.
+    """The `Force download` radios uncheck each other, and none of them touches `Force parse` (issue #5906).
 
-    The Update page (ADR-43 revamp) renders ``pfb_force_mode`` as four
-    mutually-exclusive radios via ``displayAsRadio``: ``#pfb_force_none``,
-    ``#pfb_force_parse``, ``#pfb_force_download``, ``#pfb_force_both``. To stay
-    order-independent on the shared session VM (a sibling test may have persisted a
-    force_mode), the test establishes its own baseline by clicking None first, then
-    drives transitions: before->after (CLAUDE.md) each click asserts the clicked
-    radio becomes checked and every sibling becomes unchecked -- proving the click
-    caused the exclusivity.
+    The page keeps what an earlier test posted, so the test starts from None and an unchecked `Force parse` of its own.
     """
     page = browser_page
     _open(page, webui, UPDATE_PAGE)
 
-    none = page.locator("#pfb_force_none")
     parse = page.locator("#pfb_force_parse")
-    download = page.locator("#pfb_force_download")
-    both = page.locator("#pfb_force_both")
-    expect(none).to_be_visible(timeout=JS_TIMEOUT_MS)
+    radios = {name: page.locator(f"#pfb_force_download_{name}") for name in ("none", "scheduled", "feeds")}
+    expect(radios["none"]).to_be_visible(timeout=JS_TIMEOUT_MS)
+    parse.uncheck()
 
-    # Baseline: None checked, the rest off (independent of any persisted force_mode).
-    none.click()
-    expect(none).to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(parse).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(download).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(both).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-
-    # Click Download -> Download on, the other three off.
-    download.click()
-    expect(download).to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(none).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(parse).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(both).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-
-    # Click Both -> Both on, the other three off.
-    both.click()
-    expect(both).to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(none).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(parse).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(download).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    _shot(page, screenshot_dir, "update_force_mode_exclusive")
+    for parsed in (False, True):
+        parse.set_checked(parsed)
+        for chosen in ("none", "scheduled", "feeds", "none"):
+            radios[chosen].click()
+            for name, radio in radios.items():
+                expect(radio).to_be_checked(checked=name == chosen, timeout=JS_TIMEOUT_MS)
+            expect(parse).to_be_checked(checked=parsed, timeout=JS_TIMEOUT_MS)
+    _shot(page, screenshot_dir, "update_force_controls")
 
 
 def test_scope_radios_are_mutually_exclusive(
@@ -593,7 +572,13 @@ class _FakeCore:
                 "done": not self.running,
                 "log": self.log[start:],
                 "next": self.cursor(),
-                "update": {"trigger": "manual", "scope": "dnsbl", "force": "none", "startedAt": self.started_at},
+                "update": {
+                    "trigger": "manual",
+                    "scope": "dnsbl",
+                    "forceParse": False,
+                    "forceDownload": "none",
+                    "startedAt": self.started_at,
+                },
             }
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 

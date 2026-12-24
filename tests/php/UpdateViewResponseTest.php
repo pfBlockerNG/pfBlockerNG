@@ -63,7 +63,7 @@ final class UpdateViewResponseTest extends TestCase
 
 	private static function update(int $startedAt = 1700000000): array
 	{
-		return ['trigger' => 'manual', 'scope' => 'dnsbl', 'force' => 'none', 'startedAt' => $startedAt];
+		return ['trigger' => 'manual', 'scope' => 'dnsbl', 'forceParse' => FALSE, 'forceDownload' => 'none', 'startedAt' => $startedAt];
 	}
 
 	// ---- pfb_update_view_response ----
@@ -201,38 +201,38 @@ final class UpdateViewResponseTest extends TestCase
 
 	// ---- pfb_update_start ----
 
-	public function testARunNowAsksCoreForAManualUpdateOfTheScopeAndForce(): void
+	public function testARunNowAsksCoreForAManualUpdateOfTheScopeAndTheForcedParts(): void
 	{
-		$message = pfb_update_start('dnsbl', 'none', $this->core(self::ok([])));
+		$message = pfb_update_start('dnsbl', TRUE, 'feeds', $this->core(self::ok([])));
 
-		$this->assertSame('Running: scope=dnsbl force=none', $message);
+		$this->assertSame('Running: scope=dnsbl parse=yes download=feeds', $message);
 		$this->assertCount(1, $this->calls);
 		[$method, $params] = $this->calls[0];
 		$this->assertSame('StartUpdate', $method);
-		$this->assertSame(['manual', 'dnsbl', 'none'], [$params['trigger'], $params['scope'], $params['force']]);
-		$this->assertSame(['requestId', 'trigger', 'scope', 'force'], array_keys($params));
+		$this->assertSame(['manual', 'dnsbl', TRUE, 'feeds'], [$params['trigger'], $params['scope'], $params['forceParse'], $params['forceDownload']]);
+		$this->assertSame(['requestId', 'trigger', 'scope', 'forceParse', 'forceDownload'], array_keys($params));
 		$this->assertMatchesRegularExpression('/^[!-~]{1,128}$/D', $params['requestId'], 'a requestId is printable ASCII without spaces');
 	}
 
 	public function testEachRunNowIsItsOwnRequest(): void
 	{
 		$core = $this->core(self::ok([]));
-		pfb_update_start('both', 'parse', $core);
-		pfb_update_start('both', 'parse', $core);
+		pfb_update_start('both', TRUE, 'none', $core);
+		pfb_update_start('both', TRUE, 'none', $core);
 
 		$this->assertNotSame($this->calls[0][1]['requestId'], $this->calls[1][1]['requestId'], 'a reused requestId would replay the first answer');
 	}
 
 	public function testAnUpdateThatIsRunningIsReportedAsSuch(): void
 	{
-		$message = pfb_update_start('both', 'none', $this->core(self::refused(409, 'conflict', 'an Update is running')));
+		$message = pfb_update_start('both', FALSE, 'none', $this->core(self::refused(409, 'conflict', 'an Update is running')));
 
 		$this->assertSame('An Update is running.', $message);
 	}
 
 	public function testAnUnreachableCoreIsReportedWithItsMessage(): void
 	{
-		$message = pfb_update_start('both', 'none', $this->core(self::down('the Core API did not answer: Failed to connect')));
+		$message = pfb_update_start('both', FALSE, 'none', $this->core(self::down('the Core API did not answer: Failed to connect')));
 
 		$this->assertStringContainsString('the Core API did not answer: Failed to connect', $message);
 		$this->assertStringNotContainsString('Running:', $message);
@@ -241,7 +241,7 @@ final class UpdateViewResponseTest extends TestCase
 
 	public function testACoreThatRunsNoSchedulerIsReportedWithItsMessage(): void
 	{
-		$message = pfb_update_start('both', 'none', $this->core(self::refused(503, 'unavailable', 'Core runs no scheduler: start it with --update-cmd')));
+		$message = pfb_update_start('both', FALSE, 'none', $this->core(self::refused(503, 'unavailable', 'Core runs no scheduler: start it with --update-cmd')));
 
 		$this->assertStringContainsString('Core runs no scheduler', $message);
 		$this->assertStringNotContainsString('An Update is running.', $message);
@@ -252,22 +252,22 @@ final class UpdateViewResponseTest extends TestCase
 	{
 		return [
 			'path in the scope'     => ['../x', 'none', 'both', 'none'],
-			'shell in the scope'    => ['ip; rm -rf /', 'parse', 'both', 'parse'],
-			'unknown force'         => ['ip', 'everything', 'ip', 'none'],
-			'path in the force'     => ['dnsbl', '../../etc/passwd', 'dnsbl', 'none'],
+			'shell in the scope'    => ['ip; rm -rf /', 'scheduled', 'both', 'scheduled'],
+			'unknown download'      => ['ip', 'everything', 'ip', 'none'],
+			'path in the download'  => ['dnsbl', '../../etc/passwd', 'dnsbl', 'none'],
 			'both empty'            => ['', '', 'both', 'none'],
 			'case matters'          => ['IP', 'NONE', 'both', 'none'],
 		];
 	}
 
 	#[DataProvider('hostileRequests')]
-	public function testScopeAndForceAreAllowListedBeforeTheCall(string $scope, string $force, string $sentScope, string $sentForce): void
+	public function testScopeAndDownloadAreAllowListedBeforeTheCall(string $scope, string $download, string $sentScope, string $sentDownload): void
 	{
-		$message = pfb_update_start($scope, $force, $this->core(self::ok([])));
+		$message = pfb_update_start($scope, FALSE, $download, $this->core(self::ok([])));
 
 		$params = $this->calls[0][1];
-		$this->assertSame([$sentScope, $sentForce], [$params['scope'], $params['force']], 'the unknown value falls back to its default');
-		$this->assertSame("Running: scope={$sentScope} force={$sentForce}", $message, 'the message never repeats what was refused');
+		$this->assertSame([$sentScope, $sentDownload], [$params['scope'], $params['forceDownload']], 'the unknown value falls back to its default');
+		$this->assertSame("Running: scope={$sentScope} parse=no download={$sentDownload}", $message, 'the message never repeats what was refused');
 	}
 
 	// ---- pfb_update_schedule_view ----

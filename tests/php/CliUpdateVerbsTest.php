@@ -30,31 +30,37 @@ final class CliUpdateVerbsTest extends TestCase
 	private string $err = '';
 
 	/** The request the verbs make, and the one the fake Core's Updates report (update()). */
-	private const MANUAL = ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'];
+	private const MANUAL = ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none'];
 
 	/** @return array<string, array{0: list<string>, 1: ?array}> */
 	public static function verbs(): array
 	{
 		return [
-			'cron (deprecated)'           => [['cron'], ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none']],
-			'update'                      => [['update'], ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none']],
-			'updateip'                    => [['updateip'], ['trigger' => 'manual', 'scope' => 'ip', 'force' => 'parse']],
-			'updatednsbl'                 => [['updatednsbl'], ['trigger' => 'manual', 'scope' => 'dnsbl', 'force' => 'parse']],
-			'pfb_trigger defaults'        => [['pfb_trigger'], ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none']],
+			'cron (deprecated)'           => [['cron'], ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none']],
+			'update'                      => [['update'], ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none']],
+			'updateip'                    => [['updateip'], ['trigger' => 'manual', 'scope' => 'ip', 'forceParse' => TRUE, 'forceDownload' => 'none']],
+			'updatednsbl'                 => [['updatednsbl'], ['trigger' => 'manual', 'scope' => 'dnsbl', 'forceParse' => TRUE, 'forceDownload' => 'none']],
+			'pfb_trigger defaults'        => [['pfb_trigger'], ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none']],
 			'pfb_trigger forced reload'   => [['pfb_trigger', 'scope=ip', 'force=true', 'trigger=force'],
-				['trigger' => 'manual', 'scope' => 'ip', 'force' => 'parse']],
+				['trigger' => 'manual', 'scope' => 'ip', 'forceParse' => TRUE, 'forceDownload' => 'none']],
 			'pfb_trigger manual dnsbl'    => [['pfb_trigger', 'scope=dnsbl', 'force=false', 'trigger=manual'],
-				['trigger' => 'manual', 'scope' => 'dnsbl', 'force' => 'none']],
+				['trigger' => 'manual', 'scope' => 'dnsbl', 'forceParse' => FALSE, 'forceDownload' => 'none']],
 			'pfb_trigger cron'            => [['pfb_trigger', 'scope=dnsbl', 'force=false', 'trigger=cron'],
-				['trigger' => 'manual', 'scope' => 'dnsbl', 'force' => 'none']],
+				['trigger' => 'manual', 'scope' => 'dnsbl', 'forceParse' => FALSE, 'forceDownload' => 'none']],
 			'pfb_trigger unknown values'  => [['pfb_trigger', 'scope=all', 'trigger=later'],
-				['trigger' => 'manual', 'scope' => 'both', 'force' => 'none']],
-			'forcecheck'                  => [['forcecheck', 'scope=ip'], ['trigger' => 'manual', 'scope' => 'ip', 'force' => 'download']],
+				['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none']],
+			'forcecheck'                  => [['forcecheck', 'scope=ip'], ['trigger' => 'manual', 'scope' => 'ip', 'forceParse' => FALSE, 'forceDownload' => 'scheduled']],
 			'forcecheck with the hashes'  => [['forcecheck', 'scope=dnsbl', 'hashes=true'],
-				['trigger' => 'manual', 'scope' => 'dnsbl', 'force' => 'both']],
-			'forcecheck unknown scope'    => [['forcecheck', 'scope=x'], ['trigger' => 'manual', 'scope' => 'both', 'force' => 'download']],
+				['trigger' => 'manual', 'scope' => 'dnsbl', 'forceParse' => TRUE, 'forceDownload' => 'scheduled']],
+			'forcecheck unknown scope'    => [['forcecheck', 'scope=x'], ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'scheduled']],
+			'forcecheck of all feeds'     => [['forcecheck', 'scope=ip', 'download=feeds'],
+				['trigger' => 'manual', 'scope' => 'ip', 'forceParse' => FALSE, 'forceDownload' => 'feeds']],
+			'forcecheck, unknown download' => [['forcecheck', 'download=x'],
+				['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'scheduled']],
+			'forcecheck, no download'     => [['forcecheck', 'download=none'],
+				['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'scheduled']],
 			'the last scope given'        => [['pfb_trigger', 'scope=ip', 'scope=dnsbl'],
-				['trigger' => 'manual', 'scope' => 'dnsbl', 'force' => 'none']],
+				['trigger' => 'manual', 'scope' => 'dnsbl', 'forceParse' => FALSE, 'forceDownload' => 'none']],
 			'an Extra verb is none'       => [['dcc'], NULL],
 			'the tick is none'            => [['tick'], NULL],
 		];
@@ -83,7 +89,7 @@ final class CliUpdateVerbsTest extends TestCase
 
 	private static function update(bool $running, string $log, string $next, ?string $result = NULL, int $started = 100): array
 	{
-		$update = ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none', 'startedAt' => $started];
+		$update = ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none', 'startedAt' => $started];
 		if ($result !== NULL) {
 			$update += ['finishedAt' => $started + 5, 'result' => $result];
 		}
@@ -105,7 +111,7 @@ final class CliUpdateVerbsTest extends TestCase
 	 */
 	public function testAnUpdateThatStartedBeforeTheRequestIsNotOurs(): void
 	{
-		$code = $this->follow(['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'], $this->core(self::ok([]),
+		$code = $this->follow(['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none'], $this->core(self::ok([]),
 			self::update(FALSE, "old\n", '9', 'failed', 50), self::update(TRUE, "ours\n", '5', NULL, 100),
 			self::update(FALSE, '', '5', 'success', 100)));
 
@@ -117,10 +123,10 @@ final class CliUpdateVerbsTest extends TestCase
 	public function testTheUpdateIsStartedThenFollowedToItsEndWithItsLog(): void
 	{
 		$ours = static function (array $answer): array {
-			$answer['body']['update'] = ['scope' => 'ip', 'force' => 'parse'] + $answer['body']['update'];
+			$answer['body']['update'] = ['scope' => 'ip', 'forceParse' => TRUE, 'forceDownload' => 'none'] + $answer['body']['update'];
 			return $answer;
 		};
-		$code = $this->follow(['trigger' => 'manual', 'scope' => 'ip', 'force' => 'parse'], $this->core(self::ok([]),
+		$code = $this->follow(['trigger' => 'manual', 'scope' => 'ip', 'forceParse' => TRUE, 'forceDownload' => 'none'], $this->core(self::ok([]),
 			$ours(self::update(TRUE, "first\n", '6')), $ours(self::update(TRUE, '', '6')),
 			$ours(self::update(FALSE, "last\n", '11', 'success'))));
 
@@ -128,7 +134,7 @@ final class CliUpdateVerbsTest extends TestCase
 		$this->assertSame("first\nlast\n", $this->out, 'the Update log goes to stdout, each chunk once');
 		[$method, $params] = $this->calls[0];
 		$this->assertSame('StartUpdate', $method);
-		$this->assertSame(['trigger' => 'manual', 'scope' => 'ip', 'force' => 'parse'], array_diff_key($params, ['requestId' => 1]));
+		$this->assertSame(['trigger' => 'manual', 'scope' => 'ip', 'forceParse' => TRUE, 'forceDownload' => 'none'], array_diff_key($params, ['requestId' => 1]));
 		$this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $params['requestId']);
 		$this->assertSame([['GetUpdate', []], ['GetUpdate', ['after' => '6']], ['GetUpdate', ['after' => '6']], ['GetUpdate', ['after' => '11']]],
 			array_slice($this->calls, 1), 'the log is read from the cursor Core gave, to where it stops advancing');
@@ -140,7 +146,7 @@ final class CliUpdateVerbsTest extends TestCase
 	 */
 	public function testWithoutATerminalTheLogIsNotEchoedAndTheResultStands(): void
 	{
-		$code = pfb_cli_update_run(['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'],
+		$code = pfb_cli_update_run(['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none'],
 			$this->core(self::ok([]), self::update(FALSE, "hook output\n", '12', 'success')),
 			NULL, function (string $s): void { $this->err .= $s; }, static function (): void {}, 10, static fn (): int => 100);
 

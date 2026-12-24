@@ -1226,13 +1226,13 @@ def _assert_update_poll_contract(payload: dict[str, Any]) -> None:
 
 
 def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """Update page revamp: new scope + force-mode controls present; old opaque ones gone.
+    """Update page revamp: new scope + force controls present; old opaque ones gone.
 
     The opaque Force/Update/Cron/Reload radio trio was replaced with an explicit Run
-    Scope radio (ip / dnsbl / both) and a Force radio group (none / parse / download /
-    both).  A read-only Schedule section shows last-run and next-due per ledger job.
+    Scope radio (ip / dnsbl / both), a Force parse checkbox and a Force download radio
+    group (issue #5906).  A read-only Schedule section shows last-run and next-due per ledger job.
 
-    Scenario: Update page revamp controls render after Phase 6 + Force-mode addition.
+    Scenario: Update page revamp controls render after Phase 6 + the force controls.
       Background: pfBlockerNG deployed; Update page renders cleanly.
 
     Given the Update page renders via the clean-render oracle (200, no PHP diagnostic,
@@ -1242,15 +1242,15 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
 
     Then the new scope radio IDs are PRESENT (``pfb_scope_both``, ``pfb_scope_ip``,
       ``pfb_scope_dnsbl``) — proving the scope selector rendered;
-    And the Force radio group field name is PRESENT (``pfb_force_mode``) — proving the
-      four-mode force selector rendered (none / parse / download / both);
-    And ``Run Scope`` and ``Force`` group labels are PRESENT — proving the new form
+    And the Force parse checkbox and each Force download radio are PRESENT, and the
+      ``pfb_force_mode`` group they replace is ABSENT (issue #5906);
+    And ``Run Scope``, ``Force parse`` and ``Force download`` group labels are PRESENT — proving the new form
       groups rendered;
     And ``Schedule`` section text is PRESENT — proving the new section rendered;
     And the old opaque radio IDs are ABSENT (``pfb_force_update``, ``pfb_force_cron``,
       ``pfb_force_reload``, ``pfb_reload_option_all``) — PRESENT before Phase 6 in the
       old Force/Reload radio groups, so their absence is the before/after fail guard;
-    And the old ``pfb_run_force`` checkbox name is ABSENT — replaced by ``pfb_force_mode``.
+    And the old ``pfb_run_force`` checkbox name is ABSENT.
 
     ``php_error_log_guard`` enrolls this GET in the module-level no-growth sweep.
     """
@@ -1263,14 +1263,18 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
     for needle in ('id="pfb_scope_both"', 'id="pfb_scope_ip"', 'id="pfb_scope_dnsbl"'):
         assert needle in body, f"Update page missing new scope radio {needle!r}"
 
-    # PRESENT: Force radio group (four-mode: none / parse / download / both)
-    assert 'name="pfb_force_mode"' in body, (
-        "Update page missing 'pfb_force_mode' Force radio group — "
-        "the four-mode force selector (none/parse/download/both) did not render"
-    )
+    # PRESENT: the Force parse checkbox and the Force download radios; ABSENT: the one group they replace (issue #5906)
+    for needle in (
+        'name="pfb_force_parse"',
+        'id="pfb_force_download_none"',
+        'id="pfb_force_download_scheduled"',
+        'id="pfb_force_download_feeds"',
+    ):
+        assert needle in body, f"Update page missing force control {needle!r}"
+    assert 'name="pfb_force_mode"' not in body, "Update page still has the one Force group"
 
     # PRESENT: section / group labels confirming the new design
-    for needle in ("Run Scope", "Force", "Schedule"):
+    for needle in ("Run Scope", "Force parse", "Force download", "Schedule"):
         assert needle in body, f"Update page missing new label {needle!r}"
 
     # ABSENT: old opaque force/reload radio IDs (PRESENT in old code → fail before Phase 6)
@@ -1282,10 +1286,8 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
     ):
         assert needle not in body, f"Update page still has old control {needle!r} — Phase-6 revamp not applied"
 
-    # ABSENT: old single-checkbox force name (replaced by the four-mode radio group)
-    assert 'name="pfb_run_force"' not in body, (
-        "Update page still has old 'pfb_run_force' checkbox — it must be replaced by the 'pfb_force_mode' radio group"
-    )
+    # ABSENT: old single-checkbox force name (replaced by the force controls)
+    assert 'name="pfb_run_force"' not in body, "Update page still has old 'pfb_run_force' checkbox"
 
 
 def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:

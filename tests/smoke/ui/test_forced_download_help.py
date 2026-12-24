@@ -1,7 +1,7 @@
-"""The help of a feed's HOLD state names the forced download, which fetches such a feed again (issue #5857).
+"""The help of a feed's HOLD state names the forced download of all feeds, which fetches it again (issue #5857).
 
 Tier A (``ui_render``): the add-group page of each type is rendered. The text is also pinned off the box by
-``tests/php/CategoryEditHoldHelpTest.php``.
+``tests/php/ForcedDownloadHelpTest.php``.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_render
 
-_HELP = "Download List only once. To download it again, use Force: Download or Both on Update."
+_HELP = "Download List only once. To download it again, set Force download to All feeds on Update."
 
 
 @pytest.mark.parametrize("gtype", ["ipv4", "ipv6", "dnsbl"])

@@ -50,7 +50,7 @@ final class UpdateCoreCallBoundsTest extends TestCase
 
 	public function testRunNowCallsCoreWithAFiveSecondTimeout(): void
 	{
-		pfb_update_start('dnsbl', 'none', $this->core(self::ok([])));
+		pfb_update_start('dnsbl', FALSE, 'none', $this->core(self::ok([])));
 
 		$this->assertCount(1, $this->calls);
 		[$method, $params, $socket, $timeout] = $this->calls[0];

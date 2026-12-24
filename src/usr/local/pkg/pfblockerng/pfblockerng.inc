@@ -279,21 +279,26 @@ function pfb_update_view_response(array $query, callable $call): array {
 	];
 }
 
+// What a forced download downloads again (StartUpdate's forceDownload): nothing, the feeds of a schedule, or all feeds.
+const PFB_FORCE_DOWNLOADS = ['none', 'scheduled', 'feeds'];
+
 /**
- * Run Now, Force and the Wizard reload (issue #3941): ask Core for a `manual` Update of $scope with $force, and say what came of
- * it. An Update already running is Core's `conflict`; the page then views the one that runs. $scope and $force are allow-listed
+ * Run Now and the Wizard reload (issue #3941): ask Core for a `manual` Update of $scope, with a forced parse and a forced download
+ * (issue #5906), and say what came of
+ * it. An Update already running is Core's `conflict`; the page then views the one that runs. $scope and $download are allow-listed
  * here, before the call: an unknown value falls back to `both` / `none`, so what the page was sent never reaches Core. The call is
  * bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
-function pfb_update_start(string $scope, string $force, callable $call): string {
+function pfb_update_start(string $scope, bool $parse, string $download, callable $call): string {
 	$scope = in_array($scope, ['ip', 'dnsbl', 'both'], TRUE) ? $scope : 'both';
-	$force = in_array($force, ['none', 'parse', 'download', 'both'], TRUE) ? $force : 'none';
-	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'manual', 'scope' => $scope, 'force' => $force], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$download = in_array($download, PFB_FORCE_DOWNLOADS, TRUE) ? $download : 'none';
+	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'manual', 'scope' => $scope,
+		'forceParse' => $parse, 'forceDownload' => $download], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$failure = pfb_update_core_failure($answer);
 	if ($failure === NULL) {
-		return sprintf(gettext('Running: scope=%s force=%s'), $scope, $force);
+		return sprintf(gettext('Running: scope=%s parse=%s download=%s'), $scope, $parse ? 'yes' : 'no', $download);
 	}
 	if (($answer['body']['error']['code'] ?? NULL) === 'conflict') {
 		return gettext('An Update is running.');
@@ -468,7 +473,7 @@ const PFB_RESYNC_START_TICK_US = 100000;
 function pfb_resync_update_start(callable $call, ?callable $sleep, ?string $lifecycle, string $pkgOp): ?string {
 	// issue #4563: Core runs only an `apply` for a switched-off package; that apply settles the change marked pending here
 	$on = PfbConfig::read('gen/enable_cb') === PfbToggle::On;
-	$params = $on ? ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'] : ['trigger' => 'apply'];
+	$params = $on ? ['trigger' => 'manual', 'scope' => 'both'] : ['trigger' => 'apply'];
 	if ($lifecycle !== NULL) {
 		$params['lifecycle'] = $lifecycle;
 	}
@@ -587,28 +592,33 @@ const PFB_CLI_UNAVAILABLE_POLLS = 60;
  * without the requestId, or NULL for a verb that runs no Update. A scope falls back as it did when the verb ran its pass
  * in-process: the last `scope=` given, `both` when it is unknown. Every one is a `manual` Update, as the owner decided for these
  * entries ("manual or apply, as fits"): `cron`, verb or pfb_trigger trigger, too, since Core's `retry` runs the due Extras
- * first, which the verb never did. A forced pfb_trigger is a reload (force `parse`), as `updateip` and `updatednsbl` are;
- * `forcecheck` downloads again, and with `hashes=true` drops the digests too.
+ * first, which the verb never did. A forced pfb_trigger is a reload (`forceParse`), as `updateip` and `updatednsbl` are;
+ * `forcecheck` downloads the scheduled feeds again, or with `download=feeds` all feeds, and with `hashes=true` parses them again too.
  *
  * @param list<string> $argv
- * @return ?array{trigger: string, scope: string, force: string}
+ * @return ?array{trigger: string, scope: string, forceParse: bool, forceDownload: string}
  */
 function pfb_cli_update_request(array $argv): ?array {
 	$args = array_slice($argv, 2);
 	$scope = 'both';
+	$download = 'scheduled';
 	foreach ($args as $arg) {
 		if (str_starts_with($arg, 'scope=')) {
 			$scope = substr($arg, 6);
+		} elseif (str_starts_with($arg, 'download=')) {
+			$download = substr($arg, 9);
 		}
 	}
+	$download = $download !== 'none' && in_array($download, PFB_FORCE_DOWNLOADS, TRUE) ? $download : 'scheduled';
 	$scope = in_array($scope, ['ip', 'dnsbl', 'both'], TRUE) ? $scope : 'both';
-	$manual = static fn (string $scope, string $force): array => ['trigger' => 'manual', 'scope' => $scope, 'force' => $force];
+	$manual = static fn (string $scope, bool $parse, string $download = 'none'): array
+		=> ['trigger' => 'manual', 'scope' => $scope, 'forceParse' => $parse, 'forceDownload' => $download];
 	return match ($argv[1] ?? '') {
-		'cron', 'update' => $manual('both', 'none'),
-		'updateip' => $manual('ip', 'parse'),
-		'updatednsbl' => $manual('dnsbl', 'parse'),
-		'pfb_trigger' => $manual($scope, in_array('force=true', $args, TRUE) ? 'parse' : 'none'),
-		'forcecheck' => $manual($scope, in_array('hashes=true', $args, TRUE) ? 'both' : 'download'),
+		'cron', 'update' => $manual('both', FALSE),
+		'updateip' => $manual('ip', TRUE),
+		'updatednsbl' => $manual('dnsbl', TRUE),
+		'pfb_trigger' => $manual($scope, in_array('force=true', $args, TRUE)),
+		'forcecheck' => $manual($scope, in_array('hashes=true', $args, TRUE), $download),
 		default => NULL,
 	};
 }
@@ -660,7 +670,7 @@ function pfb_cli_deprecate(string $verb, callable $err): void {
  * deferred, or pfBlockerNG is disabled: issue #4563) or refused because one runs (`conflict`: reported, nothing queued), 1
  * otherwise. A Core that is down or refuses the caller (not root) is a message on $err and 1, never a pass run in-process. Each
  * call is bounded by PFB_CORE_PAGE_TIMEOUT, and $sleep (one second) parts the polls, at most $polls of them. Ours is the Update of
- * the trigger, scope and force asked for that started no earlier than the request ($now, Unix seconds, read before StartUpdate on
+ * the trigger, scope and forced parts asked for that started no earlier than the request ($now, Unix seconds, read before StartUpdate on
  * the host Core runs on): GetUpdate can still report the one before right after StartUpdate, and the verb waits for its own.
  * `unavailable` is a result not recorded yet, asked again up to PFB_CLI_UNAVAILABLE_POLLS times in a row.
  *
@@ -704,7 +714,8 @@ function pfb_cli_update_run(array $request, callable $call, ?callable $out, call
 			return 1;
 		}
 		$asked_for = ($update['trigger'] ?? NULL) === ($request['trigger'] ?? NULL)
-			&& ($update['scope'] ?? NULL) === ($request['scope'] ?? NULL) && ($update['force'] ?? NULL) === ($request['force'] ?? NULL);
+			&& ($update['scope'] ?? NULL) === ($request['scope'] ?? NULL)
+			&& ($update['forceParse'] ?? NULL) === ($request['forceParse'] ?? NULL) && ($update['forceDownload'] ?? NULL) === ($request['forceDownload'] ?? NULL);
 		if ($started === NULL) {
 			if ($at < $asked || (!$asked_for && $at === $asked)) {
 				continue;	// the Update before ours

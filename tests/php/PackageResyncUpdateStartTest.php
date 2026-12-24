@@ -73,7 +73,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertSame('StartUpdate', $calls[0][0]);
 		$params = $calls[0][1];
 		unset($params['requestId']);
-		$this->assertSame(['trigger' => 'manual', 'scope' => 'both', 'force' => 'none', 'lifecycle' => 'install', 'pkgOp' => 'upgrade'], $params);
+		$this->assertSame(['trigger' => 'manual', 'scope' => 'both', 'lifecycle' => 'install', 'pkgOp' => 'upgrade'], $params);
 		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted Update\'s apply settles it');
 	}
 
@@ -101,7 +101,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertNull(pfb_resync_update_start($call, static function (): void {}, NULL, ''));
 		$params = $calls[0][1];
 		unset($params['requestId']);
-		$this->assertSame(['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'], $params);
+		$this->assertSame(['trigger' => 'manual', 'scope' => 'both'], $params);
 	}
 
 	public function testACoreThatIsStillStartingIsAskedAgainOnAShortTick(): void
