@@ -562,6 +562,49 @@ Describe 'pfb_recompute() v4 cross-feed dedup (Stage A/B/D/E)'
 		The contents of file "$masterfile" should not include 'Vanished_v4'
 		The contents of file "${errorlog}" should include 'Vanished_v4'
 	End
+
+	It 'keeps a rewritten list in the masterfile when its snapshot is missing and writes no snapshot (issue #5774)'
+		printf '192.0.2.0/24\n' > "${pfbdeny}Q_v4.txt"
+		printf '2 0 abc\n' > "${pfbsnap}Q_v4.rec"
+		printf '198.51.100.9\n' > "${snap}/Z_v4.snap"
+		printf '%s\n%s\n' "${snap}/Q_v4.snap" "${snap}/Z_v4.snap" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "$masterfile" should include 'Q_v4 192.0.2.0/24'
+		The contents of file "$masterfile" should include 'Z_v4 198.51.100.9'
+		The contents of file "${pfbdeny}Q_v4.txt" should equal '192.0.2.0/24'
+		The path "${snap}/Q_v4.snap" should not be exist
+		The contents of file "${errorlog}" should include 'falling back to the live deny file'
+	End
+
+	It 'does not use the result copy when De-Duplication is off after it was on (issue #5774)'
+		printf '192.0.2.21\n198.51.100.9\n' > "${pfbdeny}FeedP_v4.txt"
+		printf '' > "${pfbsnap}FeedP_v4.res"
+		printf '%s\n' "${snap}/FeedP_v4.snap" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" off off
+		The status should be success
+		The contents of file "${pfbdeny}FeedP_v4.txt" should equal "$(printf '192.0.2.21\n198.51.100.9')"
+		The path "${snap}/FeedP_v4.snap" should not be exist
+	End
+
+	It 'keeps a typed Custom List in the masterfile when its snapshot is missing and writes no snapshot (issue #5774)'
+		pfbcustomlists="${work}/customlists"
+		printf 'Own_custom_v4\n' > "$pfbcustomlists"
+		printf '203.0.113.5\n' > "${snap}/Z_v4.snap"
+		printf '192.0.2.21\n198.51.100.9\n' > "${pfbdeny}Own_custom_v4.txt"
+		printf '2 0 abc\n' > "${pfbsnap}Own_custom_v4.rec"
+		printf '%s\n%s\n' "${snap}/Z_v4.snap" "${snap}/Own_custom_v4.snap" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "$masterfile" should include 'Own_custom_v4 192.0.2.21'
+		The contents of file "$masterfile" should include 'Own_custom_v4 198.51.100.9'
+		The contents of file "$masterfile" should include 'Z_v4 203.0.113.5'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal "$(printf '192.0.2.21\n198.51.100.9')"
+		The path "${snap}/Own_custom_v4.snap" should not be exist
+	End
 End
 
 Describe 'pfb_recompute() suffix-sibling aliases (issue #714/#730 class, family-scoped rebuild)'
@@ -706,6 +749,20 @@ Describe 'pfb_recompute() v6 dedup (same Stage A/B/D/E loop, per family)'
 		The status should be success
 		The contents of file "$masterfile" should include 'Legacy_v4 1.2.3.4'
 		The contents of file "$masterfile" should include 'Six_v6 fd99::5'
+	End
+
+	It 'keeps a rewritten v6 list in the masterfile when its snapshot is missing and writes no snapshot (issue #5774)'
+		printf '2001:db8::1\n' > "${pfbdeny}FeedQ_v6.txt"
+		printf '2 0 abc\n' > "${pfbsnap}FeedQ_v6.rec"
+		printf 'fd12:3456::1\n' > "${snap}/Z_v6.snap"
+		printf '%s\n%s\n' "${snap}/FeedQ_v6.snap" "${snap}/Z_v6.snap" > "$memberlist"
+
+		When call silently pfb_recompute recompute v6 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "$masterfile" should include 'FeedQ_v6 2001:db8::1'
+		The contents of file "$masterfile" should include 'Z_v6 fd12:3456::1'
+		The contents of file "${pfbdeny}FeedQ_v6.txt" should equal '2001:db8::1'
+		The path "${snap}/FeedQ_v6.snap" should not be exist
 	End
 End
 

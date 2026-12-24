@@ -47,6 +47,7 @@ final class ScheduledPassUnstagedRowTest extends TestCase
 		// A limited scheduled pass on which only the feed "due" is due.
 		$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
 		$GLOBALS['pfb']['scheduled_selected_ids'] = ['dnsbl:due' => TRUE, 'ipv4:due_v4' => TRUE];
+		$GLOBALS['pfb']['snapdir'] = "{$this->dir}/snapshot";
 	}
 
 	protected function tearDown(): void
@@ -59,6 +60,7 @@ final class ScheduledPassUnstagedRowTest extends TestCase
 	private function selectRow(string $loop, string $header, bool $staged): array
 	{
 		$pfbfolder = $pfborig = $GLOBALS['pfb']['dbdir'] = $this->dir;
+		$pfb = $GLOBALS['pfb'];
 		$alias = 'pfB_Test_v4';
 		if ($staged) {
 			file_put_contents("{$pfbfolder}/{$header}.txt", "example.com\n");

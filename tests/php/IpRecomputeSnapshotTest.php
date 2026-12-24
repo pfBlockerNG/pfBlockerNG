@@ -247,6 +247,138 @@ final class IpRecomputeSnapshotTest extends TestCase
 		);
 	}
 
+	// issue #5774: De-Duplication is off now, but .res is from a pass with it on. It is not the snapshot.
+	public function testAMissingSnapshotWithDeDuplicationOffIsNotSeededFromTheResult(): void
+	{
+		$live = "{$this->denydir}/FeedB_v4.txt";
+		$res  = "{$this->snapdir}/FeedB_v4.res";
+		file_put_contents($live, "192.0.2.21\n198.51.100.9\n");
+		file_put_contents($res, '');
+		$saved = $GLOBALS['pfb']['dup'] ?? NULL;
+		$GLOBALS['pfb']['dup'] = PfbToggle::Off;
+		try {
+			$got = pfb_ip_recompute_seed_snapshot('FeedB_v4', $this->snapdir, $this->denydir);
+		} finally {
+			if ($saved === NULL) {
+				unset($GLOBALS['pfb']['dup']);
+			} else {
+				$GLOBALS['pfb']['dup'] = $saved;
+			}
+		}
+
+		$this->assertSame("{$this->snapdir}/FeedB_v4.snap", $got);
+		$this->assertFileDoesNotExist($got);
+		$this->assertSame('', file_get_contents($res));
+		$this->assertSame("192.0.2.21\n198.51.100.9\n", file_get_contents($live));
+	}
+
+	// issue #5774: a .rec stamp means recompute already published this list. The live file is not its snapshot.
+	public function testAMissingSnapshotIsNotSeededFromALiveFileRecomputeAlreadyPublished(): void
+	{
+		file_put_contents("{$this->denydir}/FeedR_v4.txt", "192.0.2.0/24\n");
+		file_put_contents("{$this->snapdir}/FeedR_v4.rec", "2 0 abc\n");
+		$this->bindSeedLog();
+		try {
+			pfb_ip_recompute_seed_snapshot('FeedR_v4', $this->snapdir, $this->denydir);
+			$this->assertFileDoesNotExist("{$this->snapdir}/FeedR_v4.snap");
+			$this->assertStringNotContainsString(
+				'stays as it is until its feed is loaded again',
+				(string) @file_get_contents($GLOBALS['pfb']['log'])
+			);
+		} finally {
+			$this->unbindSeedLog();
+		}
+	}
+
+	// issue #5774: pmax.applied names the list whose rows were taken out. Same refusal, with no stamp and no .res.
+	public function testAMissingSnapshotIsNotSeededFromALiveFilePmaxRecorded(): void
+	{
+		file_put_contents("{$this->denydir}/FeedP_v4.txt", "192.0.2.0/24\n");
+		file_put_contents("{$this->snapdir}/pmax.applied", "192.0.2 FeedP_v4\nend\n");
+		$this->bindSeedLog();
+		try {
+			pfb_ip_recompute_seed_snapshot('FeedP_v4', $this->snapdir, $this->denydir);
+			$this->assertFileDoesNotExist("{$this->snapdir}/FeedP_v4.snap");
+			$this->assertStringNotContainsString(
+				'stays as it is until its feed is loaded again',
+				(string) @file_get_contents($GLOBALS['pfb']['log'])
+			);
+		} finally {
+			$this->unbindSeedLog();
+		}
+	}
+
+	// issue #5774: with De-Duplication on, .res is already past dedup, so it is not a snapshot either.
+	public function testAMissingSnapshotWithDeDuplicationOnIsNotSeededFromTheResult(): void
+	{
+		file_put_contents("{$this->denydir}/FeedD_v4.txt", "192.0.2.0/24\n");
+		file_put_contents("{$this->snapdir}/FeedD_v4.res", "192.0.2.21\n198.51.100.9\n");
+		$saved = $GLOBALS['pfb']['dup'] ?? NULL;
+		$GLOBALS['pfb']['dup'] = PfbToggle::On;
+		$this->bindSeedLog();
+		try {
+			pfb_ip_recompute_seed_snapshot('FeedD_v4', $this->snapdir, $this->denydir);
+			$this->assertFileDoesNotExist("{$this->snapdir}/FeedD_v4.snap");
+			$this->assertSame("192.0.2.21\n198.51.100.9\n", file_get_contents("{$this->snapdir}/FeedD_v4.res"));
+		} finally {
+			$this->unbindSeedLog();
+			if ($saved === NULL) {
+				unset($GLOBALS['pfb']['dup']);
+			} else {
+				$GLOBALS['pfb']['dup'] = $saved;
+			}
+		}
+	}
+
+	// A snapshot that is already there is the source. A later pass does not open the result or the live file to replace it.
+	public function testAnExistingSnapshotIsLeftAloneWhenLaterFilesDiffer(): void
+	{
+		$snap = "{$this->snapdir}/FeedA_v4.snap";
+		file_put_contents($snap, "192.0.2.21\n");
+		file_put_contents("{$this->denydir}/FeedA_v4.txt", "192.0.2.0/24\n");
+		file_put_contents("{$this->snapdir}/FeedA_v4.res", "203.0.113.5\n");
+		file_put_contents("{$this->snapdir}/pmax.applied", "192.0.2 FeedA_v4\nend\n");
+		$saved = $GLOBALS['pfb']['dup'] ?? NULL;
+		$GLOBALS['pfb']['dup'] = PfbToggle::Off;
+		try {
+			$got = pfb_ip_recompute_seed_snapshot('FeedA_v4', $this->snapdir, $this->denydir);
+		} finally {
+			if ($saved === NULL) {
+				unset($GLOBALS['pfb']['dup']);
+			} else {
+				$GLOBALS['pfb']['dup'] = $saved;
+			}
+		}
+
+		$this->assertSame($snap, $got);
+		$this->assertSame("192.0.2.21\n", file_get_contents($snap));
+	}
+
+	/** @var array<string, mixed> */
+	private array $seedLogSaved = [];
+
+	private function bindSeedLog(): void
+	{
+		$this->seedLogSaved = [];
+		foreach (['log', 'errlog', 'runlog', 'runlog_active'] as $k) {
+			$this->seedLogSaved[$k] = array_key_exists($k, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$k] : false;
+		}
+		unset($GLOBALS['pfb']['runlog'], $GLOBALS['pfb']['runlog_active']);
+		$GLOBALS['pfb']['log']    = "{$this->root}/pfb.log";
+		$GLOBALS['pfb']['errlog'] = "{$this->root}/pfb_error.log";
+	}
+
+	private function unbindSeedLog(): void
+	{
+		foreach ($this->seedLogSaved as $k => $prev) {
+			if ($prev === false) {
+				unset($GLOBALS['pfb'][$k]);
+			} else {
+				$GLOBALS['pfb'][$k] = $prev;
+			}
+		}
+	}
+
 	public function testWriteSnapshotAggcountIsZeroWhenSourceUnreadable(): void
 	{
 		$src = "{$this->denydir}/FeedUnreadable_v4.txt";

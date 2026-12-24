@@ -867,4 +867,69 @@ final class InterruptedUpdateTest extends TestCase
 		restore_error_handler();
 		$this->assertSame([], array_values(array_filter($warnings, static fn (string $w): bool => str_contains($w, 'Undefined array key'))));
 	}
+
+	/**
+	 * Given a list whose snapshot is gone and whose live file holds the /24 pMax wrote
+	 * When the next Update runs
+	 * Then the list is parsed again from its last download, and the /24 is not the source.
+	 */
+	public function testAMissingSnapshotIsRebuiltFromTheLastDownloadWhenTheLiveFileWasRewritten(): void
+	{
+		$rows = "192.0.2.21\n198.51.100.9\n";
+		$this->feed($rows);
+		$this->settle();
+		$deny = "{$GLOBALS['pfb']['denydir']}/Feed_v4.txt";
+		$snap = "{$GLOBALS['pfb']['snapdir']}/Feed_v4.snap";
+		$orig = "{$GLOBALS['pfb']['origdir']}/Feed_v4.orig";
+		$this->assertSame($rows, file_get_contents($snap), 'given: the snapshot holds the feed');
+		$this->assertFileExists($orig, 'given: the last download is on disk');
+
+		file_put_contents($deny, "192.0.2.0/24\n198.51.100.9\n");
+		file_put_contents("{$GLOBALS['pfb']['snapdir']}/Feed_v4.res", "203.0.113.5\n");
+		file_put_contents("{$GLOBALS['pfb']['snapdir']}/pmax.applied", "192.0.2 Feed_v4\nend\n");
+		unlink($snap);
+		PfbConfig::writeSystem('ip/enable_dup', PfbToggle::On);
+
+		$this->update();
+
+		$this->assertSame($rows, file_get_contents($snap), $this->log());
+		$this->assertSame($rows, file_get_contents($deny), $this->log());
+		$this->assertStringNotContainsString('Downloading', $this->log());
+	}
+
+	/** No last download: the rewritten list is left in place, and this pass does not log that again. */
+	public function testAMissingSnapshotWithNoLastDownloadStaysUntilTheFeedIsLoaded(): void
+	{
+		$this->feed("192.0.2.21\n198.51.100.9\n");
+		$this->settle();
+		$deny = "{$GLOBALS['pfb']['denydir']}/Feed_v4.txt";
+		$rewritten = "192.0.2.0/24\n198.51.100.9\n";
+		file_put_contents($deny, $rewritten);
+		file_put_contents("{$GLOBALS['pfb']['snapdir']}/Feed_v4.rec", "2 0 abc\n");
+		unlink("{$GLOBALS['pfb']['snapdir']}/Feed_v4.snap");
+		unlink("{$GLOBALS['pfb']['origdir']}/Feed_v4.orig");
+
+		$this->update();
+
+		$this->assertSame($rewritten, file_get_contents($deny), $this->log());
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['snapdir']}/Feed_v4.snap");
+		$this->assertStringNotContainsString('stays as it is until its feed is loaded again', $this->log());
+	}
+
+	/** Every snapshot is present: a rewritten live file does not make this pass rebuild the list. */
+	public function testAPassWhereEverySnapshotIsPresentDoesNotRebuildFromTheDownload(): void
+	{
+		$rows = "192.0.2.21\n198.51.100.9\n";
+		$this->feed($rows);
+		$this->settle();
+		$deny = "{$GLOBALS['pfb']['denydir']}/Feed_v4.txt";
+		$snap = "{$GLOBALS['pfb']['snapdir']}/Feed_v4.snap";
+		file_put_contents($deny, "192.0.2.0/24\n");
+		file_put_contents("{$GLOBALS['pfb']['snapdir']}/pmax.applied", "192.0.2 Feed_v4\nend\n");
+
+		$this->update();
+
+		$this->assertMatchesRegularExpression('/\[ Feed_v4 \]\s+exists\./', $this->log());
+		$this->assertSame($rows, file_get_contents($snap));
+	}
 }
