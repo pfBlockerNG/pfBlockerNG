@@ -12788,11 +12788,11 @@ function pfb_pfctl_test_verbose_matches(array $output): array {
 }
 
 // Test $addrs against pf table $table with one `pfctl -T test -v -f` per $chunk
-// addresses, so the fork count no longer grows with the address count (it grows with the
-// matches where pfctl does not name them, pfb_pfctl_matches_by_count()). $tmpfile holds
-// each chunk and is removed before returning. 'error' is the first line of pfctl's
-// output when a chunk did not report its "addresses match" summary (the test did not
-// run); the remaining chunks are then skipped.
+// addresses, and more where pfctl does not name every match: their number then grows with
+// the matches (pfb_pfctl_matches_by_count()). $tmpfile holds each chunk and is removed
+// before returning. 'error' is the first line of pfctl's output when a chunk did not
+// report its "addresses match" summary (the test did not run); the remaining chunks are
+// then skipped.
 function pfb_pfctl_table_test(string $table, array $addrs, string $pfctl_bin, string $tmpfile, int $chunk = 4096): array {
 	$matched	= [];
 	$error		= '';
@@ -12866,11 +12866,12 @@ function pfb_pfctl_matches_by_count(array $batch, int $count, callable $run): ar
 // (a single address, a routed pool of address and subnet bits, an "other subnet" pool, or an
 // alias, nested aliases and ranges included) and 1:1 NAT external addresses (a subnet when the
 // internal side is one: a network, or an interface net whose prefix length $if_bits gives as
-// [interface => [4 => bits, 6 => bits]]). Host addresses come back in canonical form, as pfctl
-// prints them. Returns ['hosts' => [address, ...], 'subnets' => [cidr, ...]].
+// [interface => [4 => bits, 6 => bits]]) and external NPt prefixes. pfSense makes no rule of an
+// inverted NPt entry; the prefix of a tracked interface ('destination' has a 'network') is that
+// interface's own. Returns ['hosts' => [address, ...], 'subnets' => [cidr, ...]], as typed.
 //
 // PURE -- no I/O, no globals, no side effects.
-function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $aliases, array $if_bits = []): array {
+function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $aliases, array $if_bits = [], array $npt = []): array {
 	$alias_addrs = [];
 	foreach ($aliases as $alias) {
 		if (is_array($alias) && isset($alias['name'])) {
@@ -12910,6 +12911,12 @@ function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $
 		$entries[] = ($bits !== '' && is_subnet("{$external}/{$bits}")) ? "{$external}/{$bits}" : $external;
 	}
 
+	foreach ($npt as $rule) {
+		if (is_array($rule) && !isset($rule['disabled']) && !isset($rule['source']['not']) && !isset($rule['destination']['not'])) {
+			$entries[] = (string) ($rule['destination']['address'] ?? '');
+		}
+	}
+
 	$hosts = $subnets = [];
 	foreach ($entries as $entry) {
 		$found = array_key_exists($entry, $alias_addrs) ? pfb_alias_members($entry, $alias_addrs)
@@ -12924,13 +12931,10 @@ function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $
 				$found['subnets'] = array_merge($found['subnets'], ip_range_to_subnet_array($first, $last));
 			}
 		}
-		foreach ($found['hosts'] as $host) {
-			$packed = @inet_pton($host);
-			$hosts[] = ($packed === FALSE) ? $host : inet_ntop($packed);
-		}
-		$subnets = array_merge($subnets, $found['subnets']);
+		array_push($hosts, ...$found['hosts']);
+		array_push($subnets, ...$found['subnets']);
 	}
-	return ['hosts' => $hosts, 'subnets' => $subnets];
+	return ['hosts' => $hosts, 'subnets' => array_values(array_unique($subnets))];
 }
 
 /**
@@ -12944,7 +12948,7 @@ function pfb_read_states($pfctl): Generator {
 	do {
 		$line = @fgets($pfctl);
 		if ($line !== FALSE && preg_match('/^\s/', $line) === 1) {
-			if (preg_match('/^\s+origif: (\S+)/', $line, $m) === 1) {
+			if ($if === 'all' && preg_match('/^\s+origif: (\S+)/', $line, $m) === 1) {
 				$if = $m[1];
 			}
 			continue;
@@ -12958,10 +12962,10 @@ function pfb_read_states($pfctl): Generator {
 }
 
 
-// Split one `pfctl -s state` line into its interface and every address on it, ports
-// removed. pfctl prints 6 fields for an un-translated state (`if proto A -> B state`,
-// or `<-`), 7 when one side was translated (`A (A') -> B` or `A <- B (B')`) and 8 when
-// both were (`A (A') <- B (B')`). Returns NULL for any other shape.
+// The addresses on one `pfctl -s state` line, ports removed, in the line's order.
+// pfctl prints 6 fields for an un-translated state (`if proto A -> B state`, or `<-`),
+// 7 when one side was translated (`A (A') -> B` or `A <- B (B')`) and 8 when both were
+// (`A (A') <- B (B')`). Returns NULL for any other shape.
 //
 // PURE -- no I/O, no globals, no side effects.
 function pfb_state_line_addresses(string $line): ?array {
@@ -13003,7 +13007,7 @@ function pfb_state_line_addresses(string $line): ?array {
 	if ($arrows != 1) {
 		return NULL;
 	}
-	return ['if' => $detail[0], 'addrs' => $addrs];
+	return $addrs;
 }
 
 // Each pfctl kill emits one summary. Return its canonical nonnegative count;
@@ -17633,7 +17637,7 @@ function pfb_remove_states() {
 	$outbound_rules = in_array(config_get_path('nat/outbound/mode', ''), ['advanced', 'hybrid'], TRUE)
 	    ? config_get_path('nat/outbound/rule', []) : [];
 	$data = pfb_nat_owned_addresses($outbound_rules, config_get_path('nat/onetoone', []),
-	    config_get_path('aliases/alias', []), $if_bits);
+	    config_get_path('aliases/alias', []), $if_bits, config_get_path('nat/npt', []));
 	$pfb_local	= array_merge($pfb_local, array_fill_keys($data['hosts'], 0));
 	$pfb_localsub	= array_merge($pfb_localsub, $data['subnets']);
 
@@ -17641,6 +17645,14 @@ function pfb_remove_states() {
 	$pfb_dnsservers = get_dns_servers();
 	if (!empty($pfb_dnsservers)) {
 		$pfb_local = array_merge($pfb_local, array_fill_keys($pfb_dnsservers, 0));
+	}
+
+	// pfctl prints an IPv6 address in its canonical form; the configuration keeps it as it was typed.
+	foreach (array_keys($pfb_local) as $ip) {
+		$packed = @inet_pton((string) $ip);
+		if ($packed !== FALSE) {
+			$pfb_local[inet_ntop($packed)] = 0;
+		}
 	}
 
 	// Collect any 'Permit' Customlist IPs to suppress
@@ -17658,10 +17670,10 @@ function pfb_remove_states() {
 	}
 
 	$custom_supp = array_unique(array_filter($custom_supp));
-	// Append '/32' CIDR as required
+	// An entry without a prefix length is one address
 	foreach ($custom_supp as &$custom) {
 		if (strpos($custom, '/') === FALSE) {
-			$custom = $custom . '/32';
+			$custom .= (strpos($custom, ':') === FALSE) ? '/32' : '/128';
 		}
 	}
 	unset($custom);
@@ -17700,15 +17712,15 @@ function pfb_remove_states() {
 
 			// Every address on the line is a candidate: either end, and a NAT
 			// translation address in parentheses.
-			$parsed = pfb_state_line_addresses($state);
-			if ($parsed === NULL) {
+			$addrs = pfb_state_line_addresses($state);
+			if ($addrs === NULL) {
 				if ($unknown_lines++ == 0) {
 					$unknown_sample = $sample($state);
 				}
 				continue;
 			}
 
-			foreach ($parsed['addrs'] as $s_ip) {
+			foreach ($addrs as $s_ip) {
 				$examined[$s_ip] = TRUE;
 				$ip_version = (strpos($s_ip, ':') !== FALSE) ? 6 : 4;
 
@@ -17784,6 +17796,7 @@ function pfb_remove_states() {
 	// One batched table test per table and address family; an address takes the
 	// first table (in alias order) that holds it.
 	$matched = array(4 => array(), 6 => array());
+	$incomplete = FALSE;
 	foreach ($pfb_tables as $s_table) {
 		foreach (array(4, 6) as $ip_version) {
 			if (strpos($s_table, "_v{$ip_version}") === FALSE) {
@@ -17798,6 +17811,7 @@ function pfb_remove_states() {
 			    ? ['matched' => [], 'error' => 'could not create a temp file in ' . sys_get_temp_dir()]
 			    : pfb_pfctl_table_test($s_table, $pending, $pfb['pfctl'], $test_tmp);
 			if ($result['error'] !== '') {
+				$incomplete = TRUE;
 				pfb_logger("\n[ {$s_table} ] table test failed: {$result['error']}\n", 1);
 			}
 			foreach (array_keys($result['matched']) as $s_ip) {
@@ -17848,11 +17862,12 @@ function pfb_remove_states() {
 	}
 	unset($states, $pfb_tables, $matched);
 
-	if ($pfbfound) {
-		pfb_logger("\n======================================================================\n", 1);
-	} else {
-		pfb_logger("\nNo matching states found\n\n======================================================================\n", 1);
+	if ($incomplete) {
+		pfb_logger("\nKill States is incomplete: a table could not be tested, so connections of its addresses may remain\n", 1);
+	} elseif (!$pfbfound) {
+		pfb_logger("\nNo matching states found\n", 1);
 	}
+	pfb_logger("\n======================================================================\n", 1);
 }
 
 
@@ -17881,8 +17896,8 @@ function pfb_alias_members(string $name, array $alias_addrs): array {
 	$found = ['hosts' => [], 'subnets' => [], 'other' => []];
 	$seen = [$name => TRUE];
 	$members = preg_split('/\s+/', trim((string) ($alias_addrs[$name] ?? '')));
-	while (!empty($members)) {
-		$member = array_shift($members);
+	for ($i = 0; isset($members[$i]); $i++) {
+		$member = $members[$i];
 		if ($member === '') {
 			continue;
 		}
@@ -17903,11 +17918,12 @@ function pfb_alias_members(string $name, array $alias_addrs): array {
 }
 
 
-// TRUE when interface $ifname is a WAN: pfSense has a gateway on it. pfSense counts every OpenVPN interface as one, also a
-// server's, whose subnet holds its own clients.
+// TRUE when interface $ifname is a WAN whose subnet lies outside the firewall: pfSense has a gateway on it. pfSense counts every
+// OpenVPN interface as one, also a server's, whose subnet holds its own clients; a bridge puts hosts behind the firewall in it.
 function pfb_interface_is_wan(string $ifname, bool $ipv6): bool {
 	$ifcfg = $ifname === '' ? NULL : config_get_path("interfaces/{$ifname}");
 	return is_array($ifcfg) && !str_starts_with($ifcfg['if'] ?? '', 'ovpns')
+	    && !str_starts_with($ifcfg['if'] ?? '', 'bridge') && !link_interface_to_bridge($ifname)
 	    && ($ipv6 ? interface_has_gatewayv6($ifname) : interface_has_gateway($ifname));
 }
 
@@ -17972,18 +17988,7 @@ function pfb_collect_localip() {
 		$pfb_local[] = $onetoone['source']['address'];
 	}
 
-	// Convert any 'Firewall Aliases' to IP address format.
-	// A multi-entry alias's stored 'address' is a SPACE-SEPARATED string (e.g.
-	// '10.0.0.1 10.0.0.2') -- replacing the matched $pfb_local entry with that
-	// string verbatim leaves ONE unmatchable compound key once $pfb_local is
-	// array_flip()ed below (#782). Split each matched alias's address and
-	// classify every member individually: a plain IP becomes its own entry (so
-	// it gets its own flipped key), a CIDR goes to $pfb_localsub (matched via
-	// pfb_local_ip()), a member that is itself an alias NAME expands in place
-	// (pfSense nested aliases, #784 -- visited-set walk: each distinct alias
-	// expands at most once, so cycles/self-references terminate and a wide
-	// alias-of-aliases tree costs work linear in config size), and anything
-	// else (hostname, port) is dropped silently.
+	// Replace each 'Firewall Alias' with its addresses and subnets; a host name or a range is left out.
 	$pfb_alias_addrs = array();
 	foreach (config_get_path('aliases/alias', []) as $alias) {
 		if (is_array($alias) && isset($alias['name'])) {

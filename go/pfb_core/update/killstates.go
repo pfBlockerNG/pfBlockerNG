@@ -66,7 +66,8 @@ func (u *updater) killStates() error {
 }
 
 // killExemptions are the addresses and prefixes that end no connection: killExempt, the suppression lists while Suppression is on, and
-// what the custom list of each Permit group was parsed to. The Outpost adds the networks of the platform's own interfaces.
+// what the custom list of each Permit group was parsed to. The Outpost adds the platform's own
+// addresses and the networks of its interfaces, but not those of a WAN.
 func (u *updater) killExemptions() ([]string, error) {
 	out := append([]string{}, killExempt...)
 	for _, family := range []string{"ipv4", "ipv6"} {
