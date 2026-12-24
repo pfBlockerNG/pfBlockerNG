@@ -1370,7 +1370,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 				<dt><strong>Regex</strong></dt><dd>\'Regex\' style parsing (for example HTML lists)</dd>
 				<dt><strong>Whois</strong></dt><dd>Convert a domain name into its IP addresses.</dd>
 				<dt><strong>ASN</strong></dt><dd>Converts an AS number to its IP ranges using the IPinfo ASN database (needs <strong>ASN IPinfo Token</strong> on <strong>IP</strong>). Autocomplete list from cidr-report.org (type 3+ characters).</dd>
-				<dt><strong>RSync</strong></dt><dd>RSync Lists</dd>
+				<dt><strong>RSync</strong></dt><dd>RSync Lists. For a list that needs a login, enter the Source as <code>rsync://user:password@host/module/path</code>.</dd>
 			</dl>
 			</dd>';
 }

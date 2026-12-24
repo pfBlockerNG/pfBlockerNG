@@ -3,22 +3,23 @@
 package feedfetch
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
-// fetchRsync runs rsync (no rsync client exists in the standard library, and the protocol is far larger than this
-// feature) the way the former PHP pfb_download() did: pinned to the vetted address, under `ulimit -f` at twice the ceiling with a
-// named refusal over it (#2667), and under the request's wall deadline, which ends the whole process group (#2876).
+// fetchRsync runs rsync pinned to the vetted address, under `ulimit -f` at twice the ceiling (#2667) and the request's wall deadline,
+// which ends the whole process group (#2876). The login is no argument: any user can list those, and a user in the source could change
+// its host. RSYNC_PASSWORD is set and empty, so that rsync never asks a terminal for a password (#5865).
 func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst string) transfer {
 	from := src.path
 	if !f.NoFilter {
@@ -30,15 +31,35 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 			return transfer{reason: "feed host could not be pinned"}
 		}
 	}
+	if strings.ContainsAny(req.Username+req.Password, "\r\n\x00") {
+		return transfer{reason: "rsync user or password holds a line break or a NUL"}
+	}
+	if len(req.Password) > 511 { // rsync reads no more of it, and says nothing
+		return transfer{reason: "rsync password is longer than 511 bytes"}
+	}
+	limit := req.maxBytes()
+	args := []string{"-c", `ulimit -f "$1" || exit 1; shift; exec "$@"`, "sh",
+		strconv.FormatInt(limit/256, 10), f.RsyncBin, "--timeout=5"}
+	if req.Password != "" {
+		args = append(args, "--password-file=-")
+	}
+	if req.BindAddr.IsValid() {
+		args = append(args, "--address="+req.BindAddr.Unmap().String()) // rsync connects to no address of the other family
+	}
 	// rsync's temporary file (".NAME.XXXXXX" beside dst) outlives a kill, this run's or an earlier one's (#3911).
 	temps := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".*")
 	removeGlob(temps)
 	defer removeGlob(temps)
-	limit := req.maxBytes()
 	ctx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `ulimit -f "$1" || exit 1; shift; exec "$@"`, "sh",
-		strconv.FormatInt(limit/256, 10), f.RsyncBin, "--timeout=5", from, dst)
+	cmd := exec.CommandContext(ctx, "/bin/sh", append(args, from, dst)...)
+	cmd.Env = append(os.Environ(), "RSYNC_PASSWORD=")
+	if req.Username != "" {
+		cmd.Env = append(cmd.Env, "USER="+req.Username)
+	}
+	if req.Password != "" {
+		cmd.Stdin = strings.NewReader(req.Password)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	process.DieWithParent(cmd.SysProcAttr) // a killed Core Updater leaves no rsync writing into the feed folder
 	var kill *time.Timer
@@ -48,9 +69,7 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 		return syscall.Kill(pgid, syscall.SIGTERM)
 	}
 	cmd.WaitDelay = killGrace + time.Second
-	var out bytes.Buffer
-	cmd.Stdout = &capped{&out, 4096}
-	cmd.Stderr = cmd.Stdout
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard // not nil: Run then waits for what rsync started, and the KILL below reaches it
 	err := cmd.Run()
 	if kill != nil {
 		kill.Stop() // the group is gone; never signal a reused pgid
@@ -63,7 +82,7 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 		os.Remove(dst)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return transfer{reason: "rsync exit " + strconv.Itoa(exit.ExitCode()) + ": " + out.String()}
+			return transfer{reason: "rsync exit " + strconv.Itoa(exit.ExitCode())}
 		}
 		return transfer{reason: "rsync could not run: " + err.Error()}
 	}
@@ -79,17 +98,4 @@ func removeGlob(pattern string) {
 	for _, m := range matches {
 		os.Remove(m)
 	}
-}
-
-// capped keeps the first n bytes of rsync's output (a daemon's message can be arbitrarily long) and drops the rest.
-type capped struct {
-	b *bytes.Buffer
-	n int
-}
-
-func (c *capped) Write(p []byte) (int, error) {
-	if room := c.n - c.b.Len(); room > 0 {
-		c.b.Write(p[:min(room, len(p))])
-	}
-	return len(p), nil
 }

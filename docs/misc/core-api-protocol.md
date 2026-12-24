@@ -804,7 +804,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `state` | enum `enabled` `disabled` `hold` `flex`, `enabled` |
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
-| `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` |
+| `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""`; with the format `rsync`, the login of the rsync daemon |
 | `credential` | string `[A-Za-z0-9_-]{0,64}`: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the formats `geoip`, `asn`, `whois` and `rsync`; `""` |
 | `basicUser`, `basicPassword` | string: the set's fields sent as Basic credentials, `""` |
 | `headers` | list keyed by `name` of `{name, value}`: the request headers; `[]` |
@@ -820,6 +820,18 @@ deleted name or header goes with every stored duplicate of it. A feed added to a
 is refused (pfBlockerNG ignores every row of such a group). The revision is keyed (HMAC with a per-box key, root's
 alone, in `/var/db/pfb_outpost/core_revision.key`), so it confirms no guess of a credential. `bindAddress` is the
 interface's IPv4 address, so a changed interface address moves the revision.
+
+Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the password on its standard input
+(`--password-file=-`), so neither is an argument (issue #5865). rsync never asks for a password: without one it sends an empty one
+to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so do a password of more than
+511 bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path or, with the feed-host filter off,
+with an IPv6 address without brackets as its host. A failed transfer says rsync's exit code alone (`rsync exit 5`: the daemon refused the login), never its
+output. The sign-in does not protect the connection nor prove which server answers, as plain FTP does not.
+
+`bindAddress` is the source address of the group's HTTP, FTP and rsync downloads (rsync's `--address`, issue #5329). A feed host
+that is reached by an IPv6 address fails from an IPv4 one. With `0.0.0.0` or `::`, which bind nothing, every such feed fails
+(`bind_address_unspecified`) instead of leaving by the default route. A feed that the firewall itself serves over HTTP ignores
+`bindAddress`.
 
 A group whose stored Source Interface is missing or has no IPv4 address does not project, including IPv6 groups. Hiding a
 group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
@@ -1541,6 +1553,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
+| `bind_address_unspecified` | download | the group's `bindAddress` is `0.0.0.0` or `::`, which names no interface |
 | `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
 | `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays as it is; `message` says why |
 | `cancelled` | download, script, parse | the run was cancelled |
@@ -2917,8 +2930,9 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   its template, `{field}` and all, so that no value of the set shows in it however short: as sent, as Go's client writes it, and without its
   query, its path decoded or not, from its host on (so also when a server names it with https after a redirect), an IDN host
   in its ASCII form too. Only these known secrets
-  are hidden (#5492): any other URL shows as it is stored, its path and query too. A key or a login typed into a feed's URL, or into its
-  rsync source, is no known secret and shows in the logs; keep it in a credential set where the source can take one.
+  are hidden (#5492): any other URL shows as it is stored, its path and query too. A key or a login typed into a feed's URL
+  is no known secret and shows in the logs; keep it in a credential set where the source can take one. An rsync source with a login in it is
+  refused: the login of an `rsync://` feed goes into `credentials`.
 
   The third field of a parse-error row, the parser's own form of the line, is `[redacted]` whole when the line holds any of these.
 

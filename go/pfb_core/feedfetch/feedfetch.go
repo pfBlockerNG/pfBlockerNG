@@ -91,7 +91,7 @@ type Fetcher struct {
 type Request struct {
 	URL                string        // http(s):// or ftp://, a self-hosted http URL, file://, or for Rsync rsync:// or host::module
 	Rsync              bool          // the feed's format is rsync
-	Username, Password string        // Basic credentials, sent to the feed's origin only (or its move from http to https)
+	Username, Password string        // Basic credentials, sent to the feed's origin only (or its move from http to https); the login of ftp and of an rsync daemon
 	Headers            []string      // extra "Name: value" headers, sent to the feed's origin only, as credentials are
 	Timeout            time.Duration // whole transfer per attempt; zero is 300 s
 	MaxBytes           int64         // transfer ceiling; zero is DefaultMaxBytes

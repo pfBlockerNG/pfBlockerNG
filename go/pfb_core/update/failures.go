@@ -39,7 +39,7 @@ type openWork struct {
 
 // failureCodes are the codes a Failure has: the protocol document explains each, and a test holds both to the sources.
 var failureCodes = []string{
-	"archive_not_publishable", "baseline_commit_failed", "baseline_unavailable", "below_min_content", "blacklist_not_archive", "bypass_migration_refused", "cancelled",
+	"archive_not_publishable", "baseline_commit_failed", "baseline_unavailable", "below_min_content", "bind_address_unspecified", "blacklist_not_archive", "bypass_migration_refused", "cancelled",
 	"compressed_mime_not_allowed", "continent_set_failed", "converter_script_needed", "country_conversion_failed", "country_data_missing", "country_database_missing", "country_lookup_failed",
 	"credential_missing", "curl_incomplete", "custom_source_unavailable", "dnsbl_parse_failed", "dnsbl_snapshot_failed",
 	"dnsbl_unlocks_unreadable", "download_too_large", "et_reprocess_failed", "extra_failed", "extraction_failed", "fail_marker_publish_failed",
@@ -71,7 +71,7 @@ func failureCode(reason, other string) (code string, params map[string]any) {
 		return "http_status", map[string]any{"status": status}
 	}
 	for _, words := range [...]struct{ start, code string }{{"feed host did not resolve", "feed_host_unresolved"}, {"feed host ", "feed_host_refused"},
-		{"feed redirect ", "feed_redirect_refused"}, {"too many redirects", "feed_redirect_refused"}, {"feed ftp ", "feed_source_invalid"},
+		{"feed redirect ", "feed_redirect_refused"}, {"too many redirects", "feed_redirect_refused"}, {"feed ftp ", "feed_source_invalid"}, {"feed rsync ", "feed_source_invalid"},
 		{"invalid feed URL", "feed_source_invalid"}, {"rsync ", "rsync_failed"}, {"local feed ", "local_feed_failed"}} {
 		if strings.HasPrefix(reason, words.start) {
 			return words.code, nil

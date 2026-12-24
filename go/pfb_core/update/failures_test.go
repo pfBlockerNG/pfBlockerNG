@@ -95,6 +95,31 @@ func TestAnOpenFailureNamesTheFeedAndItsGroup(t *testing.T) {
 	}
 }
 
+// GIVEN an rsync feed whose daemon refuses the login, and sends it back
+// THEN the failure is rsync's, with its exit code, and holds neither what rsync printed nor the login.
+func TestARefusedRsyncLoginIsAnRsyncFailureWithItsExitCode(t *testing.T) {
+	fx := newLoopFixture(t)
+	groupOf(fx, "feeds/ipv4")["feeds"] = []any{map[string]any{"header": "A", "state": "enabled", "format": "rsync",
+		"url": "rsync://192.0.2.9/feeds/list.txt", "credentials": "someuser:hunter2"}}
+	fx.reply(t)
+	loop := fx.loop()
+	loop.RsyncBin = filepath.Join(t.TempDir(), "rsync")
+	script(t, loop.RsyncBin, "echo '@ERROR: auth failed on module feeds: someuser hunter2'\nexit 5")
+	if _, err := fx.runLoop(t, loop, manual()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadFailures(fx.state)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("failures %+v, %v; want one", got, err)
+	}
+	if f := got[0]; f.Resource != "feed/ipv4:A_v4" || f.Code != "rsync_failed" || !strings.HasSuffix(f.Message, ": rsync exit 5") {
+		t.Errorf("%+v, want rsync_failed whose message ends in rsync exit 5", f)
+	}
+	if text := fmt.Sprintf("%+v", got) + fx.logged(t); strings.Contains(text, "@ERROR") || strings.Contains(text, "someuser") || strings.Contains(text, "hunter2") {
+		t.Errorf("the failure or the log holds rsync's output or the login: %s", text)
+	}
+}
+
 // GIVEN open failures of feeds
 // WHEN an Update does not download them THEN they stay, with the time they opened at.
 func TestAnUpdateThatDoesNotTryAFeedLeavesItsFailureOpen(t *testing.T) {
@@ -735,7 +760,7 @@ func TestAStateOfAnEarlierVersionLoads(t *testing.T) {
 func TestAReasonHasACode(t *testing.T) {
 	t.Parallel()
 	for reason, want := range map[string]string{"curl_incomplete": "curl_incomplete <nil>", "404 Not Found": "http_status 404",
-		"Unknown Failure Code [599]": "http_status 599", "rsync exit 23: x": "rsync_failed <nil>", "not_a_code_of_the_list": "other <nil>", "anything else": "other <nil>", "": "other <nil>"} {
+		"Unknown Failure Code [599]": "http_status 599", "rsync exit 23": "rsync_failed <nil>", "not_a_code_of_the_list": "other <nil>", "anything else": "other <nil>", "": "other <nil>"} {
 		if code, params := failureCode(reason, "other"); strings.TrimSpace(fmt.Sprintln(code, params["status"])) != want {
 			t.Errorf("%q: %s %v, want %s", reason, code, params, want)
 		}
@@ -755,8 +780,9 @@ func TestTheWordsOfADownloadHaveTheirCodes(t *testing.T) {
 		"feed_redirect_refused": {"feed redirect has no target", "feed redirect target could not be resolved", "feed redirect target is not an http(s) URL",
 			"too many redirects"},
 		"feed_source_invalid": {"feed ftp URL has a type suffix", "feed ftp URL names no file", "feed ftp credentials contain a control character",
-			"feed ftp path contains a control character", "invalid feed URL"},
-		"rsync_failed": {"rsync could not run: ", "rsync exit ", "rsync needs a Unix host", "rsync transfer timed out"},
+			"feed ftp path contains a control character", "feed rsync URL holds a login, ?, # or an IPv6 address", "invalid feed URL"},
+		"rsync_failed": {"rsync could not run: ", "rsync exit ", "rsync needs a Unix host", "rsync password is longer than 511 bytes", "rsync transfer timed out",
+			"rsync user or password holds a line break or a NUL"},
 		"local_feed_failed": {"local feed answered with ", "local feed body incomplete (%d of %d bytes)", "local feed changed during the check",
 			"local feed could not be saved", "local feed could not be saved", "local feed could not be saved", "local feed read timed out",
 			"local feed read timed out", "local feed read timed out"},
