@@ -3161,8 +3161,10 @@ any other version (exit 2, nothing run, no result). While it serves, `pfb_logger
 `update.log`; the `pfblockerng_run.log` is not opened. Pinned by `CoreUpdateServeTest`.
 
 The `.pfb_cron_disable` sentinel (`pfb_cron_disabled()`, the `maintenance` projection's `scheduledWorkDisabled`) suppresses
-scheduled work: Core's quarter hour starts no Update while the sentinel exists. When it appears after a `scheduled` Update
-started, the loop ends that Update `skipped` before any stage, and the apply exits 75 on it. A `manual`, `apply` or `retry`
+scheduled work: Core's quarter hour starts no Update while the sentinel exists. A `scheduled` Update
+that already started tests it twice: the loop once, when it reads the settings, and ends the Update `skipped` before any stage;
+the Outpost apply again when it starts, and exits 75. When the sentinel appears between the two, the stages before the apply
+still run. A `manual`, `apply` or `retry`
 Update asked for is unaffected.
 
 **The Update page** (`pfblockerng_update.php`) is Core's client. Run Now, Force and the Wizard reload call `pfb_update_start()`: a
@@ -3186,7 +3188,8 @@ the DNSBL apply entry's reading, and log maintenance unless Core reports an Upda
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
 `platform.pendingApply`, or work an Update left to the apply outside the window, issue #5486) inside the apply window, and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
 feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), whatever the window. The apply comes before any
-retry, and the scheduled-work switch holds back the failed feed's retry. Pinned by `CoreMaintenanceTest`,
+retry. While `scheduledWorkDisabled` is set, the quarter hour starts none of it: no apply for a change that waits, no retry for a
+missing DNSBL manifest or a failed feed, and no feed that is due. Pinned by `CoreMaintenanceTest`,
 `MaintenanceLogTest` and the Go scheduler tests.
 
 **Page saves and the package resync** (#3977). The General and CrowdSec saves send `StartUpdate` of `apply`
