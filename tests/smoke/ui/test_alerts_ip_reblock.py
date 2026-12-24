@@ -102,3 +102,86 @@ def test_a_re_lock_leaves_the_re_block_marker_for_the_next_update(
     assert helpers.member_present(members, SUPP_IP) and helpers.member_present(members, KEEP_IP), (
         f"the table no longer matches its alias file: {members}"
     )
+
+
+# Scenario 3: with Suppression on, a suppressed host A stays out of the Deny table through an Update that replaces
+# every table from its alias file, whatever another host B's Unlock, Re-Lock or Whitelist left (an Unlock row or the
+# re-block marker).
+# The feeds hold public addresses: Suppression drops the documentation ranges.
+CFG_SUPPRESSION = "installedpackages/pfblockerngipsettings/config/0/suppression"
+A_IP, B_IP, C_IP = "172.104.91.10", "172.104.91.11", "172.104.91.12"
+
+
+@pytest.fixture
+def supp_groups(smoke_vm: helpers.SmokeVM) -> Iterator[tuple[helpers.IpCase, helpers.IpCase]]:
+    vm = smoke_vm
+    deny = helpers.IpCase(
+        aliasname="uirbsupp",
+        header="uirbsupp",
+        feed_url=helpers.write_local_feed(vm, "ui_rb_supp.txt", f"{A_IP}\n{B_IP}\n{C_IP}\n"),
+    )
+    permit = helpers.IpCase(
+        aliasname="uirbperm",
+        header="uirbperm",
+        action="Permit_Outbound",
+        feed_url=helpers.write_local_feed(vm, "ui_rb_perm.txt", "172.104.92.1\n"),
+    )
+    original = helpers.config_get(vm, CFG_V4SUPPRESSION)
+    original_on = helpers.config_get(vm, CFG_SUPPRESSION)
+    enable = f"config_set_path('{CFG_SUPPRESSION}', 'on');\nwrite_config('pfBlockerNG smoke: Suppression on');\n"
+    result = helpers.php_eval(vm, f"{enable}echo 'OK';")
+    assert result.returncode == 0 and "OK" in result.stdout, result.stderr or result.stdout
+    helpers.inject_ip_lists(vm, [deny, permit])
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+    for ip in (A_IP, B_IP, C_IP):
+        assert helpers.pfctl_table_test(vm, deny.alias, ip), f"precondition: the Deny feed is published: {ip}"
+    try:
+        yield deny, permit
+    finally:
+        restore = (
+            f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"
+            f"config_set_path('{CFG_SUPPRESSION}', '{original_on}');\n"
+            "write_config('pfBlockerNG smoke: restore');"
+        )
+        result = helpers.php_eval(vm, f"{restore}\necho 'OK';")
+        assert result.returncode == 0 and "OK" in result.stdout, result.stderr or result.stdout
+        vm.ssh(f"rm -f {REBLOCK} /var/db/pfblockerng/ip_unlock")
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        pytest.param(["unlock B", "suppress A"], id="unlock-B-then-suppress-A"),
+        pytest.param(["unlock B", "suppress A", "whitelist B"], id="whitelist-B-after-suppress-A"),
+        pytest.param(["unlock B", "suppress A", "lock B"], id="re-lock-B-after-suppress-A"),
+    ],
+)
+def test_a_suppressed_host_stays_out_when_the_next_update_replaces_every_table(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, supp_groups: tuple[helpers.IpCase, helpers.IpCase], steps: list[str]
+) -> None:
+    vm = smoke_vm
+    deny, permit = supp_groups
+    hosts = {"A": A_IP, "B": B_IP}
+    for step in steps:
+        action, who = step.split()
+        if action == "suppress":
+            data = {"addsuppress": "true", "ip": hosts[who], "table": deny.alias}
+        elif action == "whitelist":
+            data = {"ip_white": "true", "ip": hosts[who], "table": permit.alias}
+        else:
+            data = {"ip_remove": action, "ip": hosts[who], "table": deny.alias}
+        resp = _post_action(webui, data)
+        assert not looks_like_login_page(resp.text), f"the {step} POST returned the login form"
+    assert not helpers.pfctl_table_test(vm, deny.alias, A_IP), "given: Suppress takes A out of the Deny table"
+    assert _exists(vm, REBLOCK) or _exists(vm, "/var/db/pfblockerng/ip_unlock"), (
+        "given: B's Unlock row or the re-block marker makes the next Update replace every table"
+    )
+
+    helpers.reload(vm, "update")
+    for after in ("the next Update", "a filter reload after it"):
+        matched, raw = helpers.pfctl_table_test_raw(vm, deny.alias, A_IP)
+        assert not matched, f"after {after}, the Deny table blocks the suppressed host again: {raw}"
+        matched, raw = helpers.pfctl_table_test_raw(vm, deny.alias, C_IP)
+        assert matched, f"after {after}, the Deny table no longer blocks {C_IP}: {raw}"
+        helpers.apply_filter_sync(vm)
