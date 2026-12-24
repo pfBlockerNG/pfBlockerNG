@@ -28,6 +28,7 @@ type Keeper struct {
 	logf func(string, ...any)
 	kick chan struct{} // there is something to ask for
 	on   atomic.Bool   // table is not nil
+	done chan struct{} // closed once run has returned
 
 	mu         sync.Mutex
 	interfaces []string
@@ -51,10 +52,13 @@ type waiting struct {
 // NewKeeper is a Keeper that asks the Outpost with ask, off until Protect, and works until ctx ends. What is open then stays open:
 // the next Core takes it over.
 func NewKeeper(ctx context.Context, ask func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error), logf func(string, ...any)) *Keeper {
-	k := &Keeper{ask: ask, logf: logf, kick: make(chan struct{}, 1), changed: map[key]bool{}, held: map[key]time.Time{}}
+	k := &Keeper{ask: ask, logf: logf, kick: make(chan struct{}, 1), done: make(chan struct{}), changed: map[key]bool{}, held: map[key]time.Time{}}
 	go k.run(ctx)
 	return k
 }
+
+// Wait returns once the Keeper has stopped after its ctx ended: no request is in progress then, and none follows.
+func (k *Keeper) Wait() { <-k.done }
 
 // Protect has the clients on interfaces (none: off) protected, and with monitor what pfB-ZTA would deny logged. It never waits.
 func (k *Keeper) Protect(interfaces []string, monitor bool) {
@@ -160,6 +164,7 @@ func (k *Keeper) wake() {
 
 // run asks for one operation after the other until ctx ends.
 func (k *Keeper) run(ctx context.Context) {
+	defer close(k.done)
 	var pause time.Duration
 	for ctx.Err() == nil {
 		r, sleep := k.take(time.Now())

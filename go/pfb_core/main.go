@@ -716,6 +716,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if linkLn != nil {
 		where = "the Outpost's link"
 	}
+	if host != nil {
+		defer host.stop() // also when the API cannot listen
+	}
 	srv, err := listen(o)
 	if err != nil {
 		logger.Printf("cannot listen on %s: %v", where, err)
@@ -724,9 +727,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	served := make(chan error, 1)
 	go func() { served <- srv.serve() }()
 	logger.Printf("serving API %s on %s for uids %v", apiVersion, where, allowUIDs)
-	if host != nil {
-		defer host.stop()
-	}
 	stopUpdates := runUpdates(ctx, sched, gate)
 	defer stopUpdates()
 	if metricsCmd != "" || countersCmd != "" || clearStats != nil {

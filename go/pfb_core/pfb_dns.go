@@ -775,7 +775,8 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 }
 
 // stop stops pfB-DNS: its worker first, waited for, so that nothing it was reading or applying outlives the stop; then the
-// gateway, within its budgets, whatever it was doing; then it waits for the notices filed, the gateway's last among them.
+// gateway, within its budgets, whatever it was doing; then the pinholes, waited for too, as Core's run closes the Outpost link after
+// it (#5933); then it waits for the notices filed, the gateway's last among them.
 func (h *pfbDNS) stop() {
 	h.cancel()
 	<-h.done
@@ -787,6 +788,7 @@ func (h *pfbDNS) stop() {
 	}
 	h.gateway.Stop()
 	h.endHoles()
+	h.pinholes.Wait()
 	h.notices.Wait()
 }
 
