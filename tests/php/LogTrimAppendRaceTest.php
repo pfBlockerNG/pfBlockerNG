@@ -14,6 +14,35 @@ use PHPUnit\Framework\TestCase;
  */
 final class LogTrimAppendRaceTest extends TestCase
 {
+	/** A line-cap trim holds the daemon's lock from its read to its copy-back: an append in between waits, and is told no. */
+	public function testAnAppendDuringALineCapTrimIsRefusedByTheLock(): void
+	{
+		$path = $this->logOf("old\n", 400);
+		$appended = NULL;
+		pfb_log_trim_one($path, 80, 7, 'ip_blocklog', '0', static function () use ($path, &$appended): bool {
+			$appended = pfb_log_append($path, "NEW\n", 0.05);
+			return TRUE;
+		});
+
+		$this->assertFalse($appended, 'the log is locked while its trimmed copy is made');
+		$this->assertTrue(pfb_log_append($path, "NEW\n", 0.05), 'the lock is free after the trim');
+		$this->assertSame(str_repeat("old\n", 80) . "NEW\n", file_get_contents($path));
+	}
+
+	/** An age trim of a log without a line cap makes its copy without the lock: a row that arrives then is added before the copy-back. */
+	public function testARowAppendedDuringAnAgeTrimIsKept(): void
+	{
+		$path = $this->logOf("old\n", 400);
+		$appended = NULL;
+		pfb_log_trim_one($path, 'nolimit', 7, 'ip_blocklog', '0', static function (string $temp) use ($path, &$appended): bool {
+			$appended = pfb_log_append($path, "NEW\n", 0.05);
+			return file_put_contents($temp, "kept\n") !== FALSE;
+		});
+
+		$this->assertTrue($appended, 'the daemon is not held up while the copy is made');
+		$this->assertSame("kept\nNEW\n", file_get_contents($path), 'the row that arrived during the trim');
+	}
+
 	public function testALineCapTrimKeepsEveryRowAppendedWithTheDaemonLock(): void
 	{
 		$this->seedMinimalConfig();
@@ -38,7 +67,8 @@ final class LogTrimAppendRaceTest extends TestCase
 		$body = (string) file_get_contents($path);
 		$this->assertSame($inode, fileinode($path), 'the log is truncated in place (a syslog shipper keys on the inode)');
 		$this->assertSame(0, $result['failed'], "the daemon gave up waiting for the log lock\n" . $result['stderr']);
-		$this->assertGreaterThan(80, count($result['recorded']), 'the appender overlapped the trim; got ' . count($result['recorded']) . " writes\n" . $result['stderr']);
+		$this->assertNotEmpty($result['recorded'], "the appender wrote nothing
+" . $result['stderr']);
 		$this->assertNoTornLines($body, '/^(?:PRE\d+|ROW\d+)$/');
 		$this->assertKeptRowsHaveNoGaps($body, $result['recorded']);
 	}
@@ -67,7 +97,8 @@ final class LogTrimAppendRaceTest extends TestCase
 		$body = (string) file_get_contents($path);
 		$this->assertSame($inode, fileinode($path), 'the log is truncated in place (a syslog shipper keys on the inode)');
 		$this->assertSame(0, $result['failed'], "the daemon gave up waiting for the log lock\n" . $result['stderr']);
-		$this->assertGreaterThan(20, count($result['recorded']), 'the appender overlapped the copy; got ' . count($result['recorded']) . " writes\n" . $result['stderr']);
+		$this->assertNotEmpty($result['recorded'], "the appender wrote nothing
+" . $result['stderr']);
 		$this->assertSame(0, substr_count($body, ',old'), 'expired rows are removed');
 		$this->assertNoTornLines($body, '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},ROW\d+$/');
 		preg_match_all('/,ROW(\d+)/', $body, $found);
@@ -217,6 +248,16 @@ PHP);
 			. implode(',', array_slice($missing, 0, 12))
 			. "; window {$min}..{$top}, appended " . count($recorded)
 		);
+	}
+
+	/** An ip_block.log of $count rows without a time stamp, so the age trim always runs. */
+	private function logOf(string $row, int $count): string
+	{
+		$this->seedMinimalConfig();
+		$this->ensureLogDir();
+		$path = $this->logPath('ip_blocklog');
+		file_put_contents($path, str_repeat($row, $count));
+		return $path;
 	}
 
 	private function assertNoTornLines(string $body, string $pattern): void
