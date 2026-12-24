@@ -2234,7 +2234,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   not read (logged). A put-back that finds an Update running, the Outpost busy, or no Outpost is tried again with the ledger's backoff; one that fails
   otherwise is logged, not reported in the reply, and the unlock stays held until the check after the next Update, or its end. Until the check has run, `GetTemporaryIPUnlocks` still names
   the unlock. Core logs each unlock it ends so. A request that comes once Core has ended an unlock, and
-  names it, is refused with `conflict` when a new unlock of that address would be. When the unlock ends only after Core took the request, the request is carried out without it: Core logs that, and
+  names it, is refused with `conflict` when a new unlock of that address would be, unless a queued request names it too. When the unlock ends only after Core took the request, the request is carried out without it: Core logs that, and
   the answer is `conflict` only when the request gives that unlock a later `expires` than Core holds. It is `conflict` also when an address could not be punched
   or restored in the same request, and the message names both. A request answered `{"queued": true}` gets no such answer, only the log. Without an unlock the check reads `ip-holes` alone.
 
@@ -2247,8 +2247,8 @@ Unlock sends.
 | --- | --- |
 | `{}` | `{"unlocks": [{"address": "203.0.113.5", "table": "pfB_Feed_v4", "expires": 1900000300}], "queued": true, "denyTables": ["pfB_Feed_v4"]}` |
 
-The unlocks are those of a queued Set, with `"queued": true`, else those Core holds; only unexpired ones, and without those an Update
-ended early ([SetTemporaryIPUnlocks](#settemporaryipunlocks)).
+The unlocks are those of a queued Set, with `"queued": true`, also one an Update ended early that the Set still names, else those Core holds;
+only unexpired ones ([SetTemporaryIPUnlocks](#settemporaryipunlocks)).
 `denyTables` (absent when there is none) names the Deny tables of both families, which every unlock of an address of the
 family covers besides its own `table`, each as far as its feeds hold the address.
 
