@@ -249,6 +249,28 @@ func TestAQueuedSetIsKeptWhileTheOutpostIsAway(t *testing.T) {
 	loggedOnce(c)
 }
 
+// GIVEN a Set that an away Outpost made Core queue, which is carried out since
+// WHEN an Update leaves its unlock nothing to lift, and the Outpost is away again as Core ends it
+// THEN Core logs the reason again.
+func TestASecondOutageIsLoggedAlsoWithoutAnotherSet(t *testing.T) {
+	clk := useWallClock(t, unlockTime)
+	store := tablesStore(t)
+	tables := &fakeTables{fail: errAway}
+	c := startUnlocksCore(t, clk, store, tables, t.TempDir())
+	c.queue(hole("192.0.2.1", "pfB_Abuse_v4", unlockTime.Add(time.Hour)))
+	tables.failWith(nil)
+	clk.set(clk.Now().Add(undoRetryMax))
+	waitFor(t, func() bool { _, queued, _ := c.get(); return !queued })
+	tables.failWith(errAway)
+	lapse(t, store)
+	c.updated()
+	waitClosedOrSent(t, c.armed, "Core does not try the end of the unlock again")
+	c.stop() // the worker has ended, and logged
+	if n := strings.Count(c.log.String(), "are kept until the Outpost can be reached"); n != 2 {
+		t.Errorf("Core logged %d outages, want each of the two once:\n%s", n, c.log.String())
+	}
+}
+
 // GIVEN a punched unlock
 // WHEN the address is locked while the Outpost is away
 // THEN the Lock is queued, and the unlock held

@@ -286,14 +286,14 @@ func TestAQueuedExemptionOutlivesALaterSet(t *testing.T) {
 	}
 }
 
-// Scenario: Core's API strips the whitespace around an address and a table, and refuses an expiry already past.
-func TestSetTemporaryIPUnlocksStripsWhitespaceAndRefusesAPastExpiry(t *testing.T) {
+// Scenario: Core's API strips the whitespace around an address and a table, and leaves out an unlock that has ended (issue #5813).
+func TestSetTemporaryIPUnlocksStripsWhitespaceAndLeavesOutAPastExpiry(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
 	useWallClock(t, now)
 	c, tables, _ := startIPUnlockCore(t)
 	exp := strconv.FormatInt(now.Add(time.Hour).Unix(), 10)
-	wantError(t, c.post("SetTemporaryIPUnlocks", `{"requestId":"i0","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":`+
-		strconv.FormatInt(now.Unix(), 10)+`}]}`), http.StatusBadRequest, codeInvalidArgument, "unlocks[0].expires")
+	wantJSON(t, c.post("SetTemporaryIPUnlocks", `{"requestId":"i0","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":`+
+		strconv.FormatInt(now.Unix(), 10)+`}]}`), http.StatusOK, `{}`)
 	wantJSON(t, c.post("SetTemporaryIPUnlocks", `{"requestId":"i1","unlocks":[{"address":" 192.0.2.1\n","table":"\tpfB_Abuse_v4 ","expires":`+exp+`}]}`),
 		http.StatusOK, `{}`)
 	if got := tables.did(); !slices.Equal(got, []string{"punch pfB_Abuse_v4 192.0.2.1"}) {

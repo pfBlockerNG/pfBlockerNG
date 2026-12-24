@@ -18,16 +18,17 @@ import (
 )
 
 // IPHolesID is the store's resource of the temporary IP unlocks Core holds (issue #1508, owner 2026-12-14): one JSON row
-// per IPHole. Only Core writes it, through SetTemporaryIPUnlocks and the undo at each unlock's expiry; an Update reads it.
+// per IPHole. Only Core writes it: through SetTemporaryIPUnlocks, the undo at each unlock's expiry, and the check that ends one
+// after an Update (Lapsed). An Update reads it.
 const IPHolesID = "ip-holes"
 
 // denyClass is the list class of a Deny set.
 const denyClass = "deny"
 
 // IPHole is one temporary IP unlock: an address left out of every Deny set that holds it through a feed, and of the set of Table,
-// the one whose alert it was unlocked from, until its expiry, in Unix seconds (issue #4716). Table matters for a Native one: what
-// a Native table does is up to the user's rules, so only the unlock's own is changed. GeoIP and Custom List rows keep blocking,
-// as they do for a suppression (setMeta.Kept).
+// the one whose alert it was unlocked from, until its expiry, in Unix seconds, at the latest (issue #4716). Table matters for a
+// Native one: what a Native table does is up to the user's rules, so only the unlock's own is changed. GeoIP and Custom List rows
+// keep blocking, as they do for a suppression (setMeta.Kept).
 type IPHole struct {
 	Address string `json:"address"`
 	Table   string `json:"table"`
@@ -217,6 +218,20 @@ func HoleTables(store *resources.Store, h IPHole, end bool, others ...IPHole) ([
 		}
 	}
 	return tables, errors.Join(errs...)
+}
+
+// Lapsed reports whether h lifts nothing any more because GeoIP or a Custom List blocks its address (issue #5811): a table h covers
+// holds the address, and none of them holds it through feeds alone. An address no table holds is no such case: a feed can bring it back.
+func Lapsed(store *resources.Store, h IPHole) (bool, error) {
+	lifts, err := HoleTables(store, h, false)
+	if len(lifts) > 0 {
+		return false, nil // also when another set cannot be read
+	}
+	if err != nil {
+		return false, err
+	}
+	holds, err := HoleTables(store, h, true)
+	return err == nil && len(holds) > 0, err
 }
 
 // LiveIPHoles are the holes whose expiry is after now, in their order.

@@ -2458,7 +2458,8 @@ alone, or stores a setting for the next Update:
   keeps it out of every Update's sets, and restores it once at its expiry. GeoIP and Custom List entries keep blocking, as they do
   for a suppression. An upgrade
   from a release that kept `/tmp/ip_unlock` blocks each of those addresses again where its alias file still holds it
-  (`pfb_ip_unlock_retire()`, run by the installer).
+  (`pfb_ip_unlock_retire()`, run by the installer). After an Update, Core ends an unlock early when only
+  GeoIP and Custom Lists still block its address (issue #5811).
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
   (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none. pfSense clears
   `platform_booting()` before its package start, so the resync takes the boot branch while `/etc/rc`, which waits for that start,

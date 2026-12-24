@@ -646,7 +646,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var holes *ipHoles // nil without --resource-dir
 	if resourceStore != nil && !*dnsOnly {
 		holes = newIPHoles(resourceStore, filepath.Join(*stateDir, "ip-unlocks.pending"), logger.Printf)
-		onUpdateDone = append(onUpdateDone, holes.wake) // a queued Set is tried once an Update ends
+		onUpdateDone = append(onUpdateDone, holes.updated) // a queued Set is tried once an Update ends, and the unlocks are checked
 	}
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd
 	if gate != nil && holes != nil {
