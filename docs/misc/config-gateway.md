@@ -431,8 +431,8 @@ Authorization = property of **write**, not call site (generalises
     resolves each row's limits (`suppressionCidrV4`/`V6` of the `ingest` projection, `go/pfb_core/update/feedstage`): the
     list's own numeric `suppression_cidr` (a 3.3 per-list IPv4 field, unchanged) wins over the global IPv4
     limit; IPv6 is global only (the devel-only per-list `suppression_cidr_v6` is no longer read, written or
-    rendered, and a stale stored key is ignored); a `geoip` row ignores both global limits but keeps an
-    explicit per-list IPv4 value. The synthesized DNSBLIP list has no row of its own, so it takes the
+    rendered, and a stale stored key is ignored); a `geoip` row ignores the global limits and the
+    list's own. The synthesized DNSBLIP list has no row of its own, so it takes the
     global limits. The shared parser applies them only while IP-tab Suppression is on, and a changed
     limit takes effect on the next IP reparse (Run Now with Force: Parse, scope IP or Both).
 - **Gateway decider** (Go, `decider/pfb_unbound_idn.go`): **`IdnMode` enum** keeps internal cases

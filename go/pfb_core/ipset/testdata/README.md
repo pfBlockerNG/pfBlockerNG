@@ -5,7 +5,9 @@ map #3813, slice 4 of `docs/specs/go-updater-pipeline.md`). The oracle was the a
 (`tests/smoke/test_smoke_ipset_corpus.py`, through the installed package's own `pfblockerng.sh` and PHP functions on a real
 pfSense box): every `expect` was its output. That replay went with the PHP functions it called (#3977); the record stays
 frozen, and the Go `ipset` package's corpus test (`corpus_test.go`, `corpus_groups_test.go`) replays it against Core. Only
-an owner-decided change edits it, such as the retired aggregate consumer (#3977).
+an owner-decided change edits it, such as the retired aggregate consumer (#3977), or Max without the country database (#5864: the
+members of `pre_rep_geoip_unavailable`, and the closing report's `original`, the rows after the per-feed stage, of
+`pipe_suppress_after_pmax` and `pipe_suppress_after_pmax_dedup_off`).
 
 `ipset.json` holds every case. The expectations were produced by the appliance and then reviewed row by row; they are
 frozen. A one-member difference is a failure, never a tolerance.
@@ -66,6 +68,7 @@ script's verb dispatch with the argv PHP passes today; "function" is the product
 
 Field notes:
 
+- A feed whose name starts with `pfB` is a continent's: the shell told one by its name, and the replay sets `Country` for it (#5753).
 - `geo` is the GeoIP stub's table, `{"203.0.113": "CN"}` (the first three octets map to an ISO country code); `{}` is a
   GeoIP that knows no address; `null` is no `mmdblookup` at all.
 - `recompute`: a member with `"missing": true` has no snapshot file, which exercises the live-deny-file fallback.

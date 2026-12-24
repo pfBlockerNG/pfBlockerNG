@@ -9,12 +9,14 @@ const (
 )
 
 // Feed is one named member list as the raw text of its file. CRLF, a missing final newline, blank lines and order are
-// significant. Scope is what the list blocks. Covered, which only PMax reads, is a Custom List's rows that an earlier list covers
+// significant. Scope is what the list blocks. Country is whether its rows are the networks of countries, which Reputation neither counts nor
+// replaces. Covered, which only PMax reads, is a Custom List's rows that an earlier list covers
 // (RecomputeOut.Covered).
 type Feed struct {
 	Name, Text string
 	Scope      Scope
 	Kind       Kind
+	Country    bool
 	Covered    []string
 }
 

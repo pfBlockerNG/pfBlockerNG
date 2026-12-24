@@ -147,7 +147,11 @@ func full24(rows []string) []string {
 
 // feedReputation is the _rep stage (reputation_max). An offender /24 outside the country list, or of unknown country, is
 // blocked: with CCBlack "block" its rows become "key.0/24". The match list is written only for CCWhite "match" with DRep off.
+// Without a country lookup no /24 can be told from one of an excluded country, so none is blocked while the list names one (issue #5864).
 func feedReputation(rows []string, in PrepIn) (members, match []string) {
+	if in.Geo == nil && in.CC != "" {
+		return rows, nil
+	}
 	sorted := sortUniq(rows)
 	count := map[string]int{}
 	for _, r := range sorted {
@@ -642,7 +646,7 @@ func Recompute(in RecomputeIn) RecomputeOut {
 	if dmax || in.Family == V4 && in.Mode == RepPMax {
 		var scanned [][]string
 		for i, f := range in.Feeds {
-			if !strings.HasPrefix(f.Name, "pfB") {
+			if !f.Country {
 				scanned = append(scanned, counted[i])
 			}
 		}
@@ -685,7 +689,7 @@ func Recompute(in RecomputeIn) RecomputeOut {
 	keep := make([][]string, len(in.Feeds))
 	for i, f := range in.Feeds {
 		keep[i] = cleanRows(owned[i])
-		if len(action) == 0 || strings.HasPrefix(f.Name, "pfB") {
+		if len(action) == 0 || f.Country {
 			continue
 		}
 		keep[i] = slices.DeleteFunc(keep[i], func(r string) bool {
@@ -759,7 +763,7 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		switch {
 		case matchRep[i] != nil:
 			out.MatchRep = append(out.MatchRep, List{f.Name, matchRep[i]})
-		case dmax && geoOK:
+		case dmax && (geoOK || f.Country):
 			out.DropRep = append(out.DropRep, f.Name)
 		}
 	}
@@ -777,7 +781,7 @@ type PMaxOut struct {
 	Applied bool
 }
 
-// PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
+// PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (no Country and none ending "_v6")
 // becomes one "x.y.z.0/24" row in the first list of the earliest Kind, in byte order of name with DNSBLIP last, that held it, and in each later one
 // that held it and that no earlier holder of the row covers. A Custom List that one of an earlier Kind stands in for keeps its rows instead (share24). dedup is
 // whether the folder is deduplicated: a row two feeds hold for two directions then counts once. The Covered rows of a list do not count. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
@@ -790,7 +794,7 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	var scanned []int
 	for i, f := range deny {
 		out.Lists[i] = List{f.Name, textRows(f.Text)}
-		if !strings.HasPrefix(f.Name, "pfB") && !strings.HasSuffix(f.Name, "_v6") {
+		if !f.Country && !strings.HasSuffix(f.Name, "_v6") {
 			scanned = append(scanned, i)
 		}
 	}

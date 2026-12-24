@@ -66,11 +66,11 @@ func returnedDatabase(t *testing.T, window string, last Request) {
 	want("the last Update", []string{"111.235.160.0/24", "93.184.217.1"})
 }
 
-// Scenario: Max keeps the lists it built with the country database until an IPv4 feed changes without it
-// GIVEN Max with a limit of 2, which blocks a US /24 as a whole, and an IPv6 feed
-// WHEN the database is missing while the IPv6 feed alone changes, and is then back in a version that moves the /24 to the
+// Scenario: Max keeps the lists it built with the country database until an IPv4 feed that it reads changes without it
+// GIVEN Max with a limit of 2, which blocks a US /24 as a whole, an IPv6 feed and an IPv4 GeoIP feed
+// WHEN the database is missing while the IPv6 and the GeoIP feed alone change, and is then back in a version that moves the /24 to the
 // excluded country
-// THEN the /24 stays blocked as a whole: no IPv4 list was built without the database, and a new version alone changes none
+// THEN the /24 stays blocked as a whole: no IPv4 list that Max reads was built without the database, and a new version alone changes none
 // WHEN an IPv4 feed changes without the database, which is then back
 // THEN every list is recomputed, and the /24 falls back to its single rows.
 func TestAnIPv6ChangeWithoutTheDatabaseLeavesMaxAlone(t *testing.T) {
@@ -78,10 +78,15 @@ func TestAnIPv6ChangeWithoutTheDatabaseLeavesMaxAlone(t *testing.T) {
 	s, in := outageFixture(t, map[string]any{"max": true, "maxLimit": int64(2)})
 	in.Settings["feeds/ipv6"]["groups"] = []any{denyOf("C", "Deny_Both")}
 	parsed(t, s, "C_v6", "2606:4700::1\n")
+	country := denyOf("D", "Deny_Both")
+	country["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	in.Settings["feeds/ipv4"]["groups"] = append(in.Settings["feeds/ipv4"]["groups"].([]any), country)
+	parsed(t, s, "D_v4", "203.0.113.0/28\n")
 	s.Geo = everywhere("US")
 	wantBodies(t, s, in, sets(net24, []string{}))
 	s.Geo = nil
 	parsed(t, s, "C_v6", "2606:4700::1\n2606:4700::2\n")
+	parsed(t, s, "D_v4", "203.0.113.0/28\n203.0.113.32/28\n")
 	wantBodies(t, s, in, sets(net24, []string{}))
 	s.Geo = everywhere("CN")
 	wantBodies(t, s, in, sets(net24, []string{}))

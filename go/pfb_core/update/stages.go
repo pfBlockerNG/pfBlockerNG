@@ -899,14 +899,17 @@ func (u *updater) publishIP() error {
 	sets := IPSets{FeedDirs: map[string]string{"ipv4": u.db("original"), "ipv6": u.db("original")}, Folders: u.folders(),
 		StateDir: u.stateDir, Store: u.store}
 	before := len(u.issues)
+	missing := false
 	geo, closer, err := CountryLookup(filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"))
 	switch {
 	case err == nil:
 		defer closer.Close()
 		sets.Geo = geo
-	case !errors.Is(err, fs.ErrNotExist): // no database is no lookup, as today; one that cannot be read is an issue
+	case errors.Is(err, fs.ErrNotExist):
+		missing = true
+	default:
 		u.issues = append(u.issues, apply.Issue{Resource: "geoip", Stage: "dedup", Code: "country_lookup_failed",
-			Message: "the MaxMind country database cannot be opened: dMax and the reputation stage run without a country lookup"})
+			Message: "the MaxMind country database cannot be opened: until it can, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"})
 	}
 	holes, err := IPHoles(u.store)
 	if err != nil { // as an unreadable manifest's DNSBL unlocks: built without them
@@ -919,6 +922,12 @@ func (u *updater) publishIP() error {
 	for _, f := range u.state.Open {
 		refused[f.Item] = true // a table is there under its alias, any other failure under its resource
 	}
+	if missing && reputationSettings(u.snap["policy/ip"]).NeedsCountry() {
+		issue := apply.Issue{Resource: "geoip", Stage: "dedup", Code: "country_database_missing",
+			Message: "there is no MaxMind country database: until there is one, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"}
+		u.issues = append(u.issues, issue)
+		u.did(countryWork, u.buildFailures([]apply.Issue{issue})...)
+	}
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
 		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow()), Refused: refused,
 		HoldGeoRecompute: !u.inWindow && (u.req.Trigger == "scheduled" || u.req.Trigger == "retry")})
@@ -926,6 +935,10 @@ func (u *updater) publishIP() error {
 	u.issues = append(u.issues, out.Issues...)
 	if err == nil {
 		u.didIPSets(out.Issues, only)
+	}
+	// with a database there, the failure ends once the IP lists were built with it, which may wait for the apply window
+	if !missing && (sets.Geo == nil || err == nil && out.Countries) {
+		u.did(countryWork)
 	}
 	if err == nil && !only {
 		u.keepLists(keptIP)
@@ -949,6 +962,9 @@ func (u *updater) publishIP() error {
 	}
 	return nil
 }
+
+// countryWork is the use of the country database by Max and dMax.
+const countryWork = "country-database"
 
 // closing is the closing report (a port of the former pfblockerng.sh closingprocess, the dedup sanity part): the counts and the verdict of the
 // closing pass, when it ran. Without De-Duplication there is no masterfile to check, so no final count and no verdict (#5129).

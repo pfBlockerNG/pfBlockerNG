@@ -68,8 +68,8 @@ func TestAFeedChangeTheCallerDidNotNameIsFoundFromTheState(t *testing.T) {
 }
 
 // WHEN Reputation Max is on with a limit unlike dMax's THEN a feed's own reputation stage uses the Max limit, as today's
-// pass hands pfblockerng.sh $pfb['max'] (rep/p24_max_var): the ipset corpus row pre_rep_unknown_block (max 3, no country
-// data) collapses the /24 holding four rows; with Max at 50 and dMax at 3 nothing collapses.
+// pass hands pfblockerng.sh $pfb['max'] (rep/p24_max_var): the ipset corpus row pre_rep_unknown_block (max 3, an unknown
+// country) collapses the /24 holding four rows; with Max at 50 and dMax at 3 nothing collapses.
 func TestAFeedsReputationStageUsesTheMaxLimitNotDMaxs(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -81,6 +81,7 @@ func TestAFeedsReputationStageUsesTheMaxLimitNotDMaxs(t *testing.T) {
 		{50, 3, false, []string{"192.0.2.9", "203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"}},
 	} {
 		s := ipTree(t)
+		s.Geo = noCountry
 		parsed(t, s, "A_v4", "203.0.113.1\n203.0.113.2\n203.0.113.3\n203.0.113.4\n192.0.2.9\n")
 		settings := ipSettings([]any{group("A", "Deny_Both", "deny", "A")}, nil)
 		settings["policy/ip"] = map[string]any{"max": true, "maxLimit": tc.max, "dMax": tc.dmaxOn, "dMaxLimit": tc.dmax,

@@ -55,8 +55,13 @@ type Settings struct {
 	Placeholder                     string
 }
 
+// NeedsCountry is whether a Reputation step has to know the country of a /24: dMax, and Max while countries are excluded.
+func (s Settings) NeedsCountry() bool {
+	return s.DRep && s.DMax > 0 || s.Rep && s.Max > 0 && s.CC != ""
+}
+
 // PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set, Text its first parse and Scope
-// what it blocks.
+// what it blocks. Country is Feed's.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
 // as it is. NoSuppress: the list is never suppressed (a continent: today's alias loop reads it beside the
 // suppression pass). In a typed Custom List, Suppression opens only what a stage added (suppressTyped).
@@ -65,6 +70,7 @@ type PipelineFeed struct {
 	Prepared, NoSuppress bool
 	Scope                Scope
 	Kind                 Kind
+	Country              bool
 }
 
 // PipelineConfig is a run: Feeds in config order (the priority order), the suppression lists of both families (nil for no
@@ -156,7 +162,7 @@ func (p *Pipeline) folder() []Feed {
 	var out []Feed
 	for _, f := range p.cfg.Feeds {
 		if text, ok := p.deny[f.Name]; ok {
-			out = append(out, Feed{Name: f.Name, Text: text, Scope: f.Scope, Kind: f.Kind})
+			out = append(out, Feed{Name: f.Name, Text: text, Scope: f.Scope, Kind: f.Kind, Country: f.Country})
 		}
 	}
 	return out
@@ -179,7 +185,7 @@ func (p *Pipeline) setMatchRep(name string, rows []string) {
 
 // PassOut is one pass. Canonical is the canonical set per alias and family ("AliasA_v4"), Union the Uber union per family (nil
 // without PipelineConfig.Union), Closing the verdict (nil when closing did not run), Deny the deny folder after the pass and
-// NoCountry whether Max or dMax ran without a country lookup.
+// NoCountry whether Max or dMax ran without a country lookup that it needs.
 type PassOut struct {
 	Matrix       Matrix
 	RanV4, RanV6 bool
@@ -196,7 +202,7 @@ type PassOut struct {
 func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 	cfg := p.cfg
 	rep := Reputation{Max: cfg.DMax, CC: cfg.CC, CCWhite: cfg.CCWhite, CCBlack: cfg.CCBlack, Geo: cfg.Geo}
-	trigger, noCountry := false, false
+	trigger, noCountry, missing := false, false, cfg.Geo == nil && cfg.NeedsCountry()
 	for _, f := range cfg.Feeds {
 		if text, ok := set[f.Name]; ok {
 			p.text[f.Name] = text
@@ -210,12 +216,12 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			// A stage that leaves the rows as they are leaves the file as it is.
 			feedRep := rep
 			feedRep.Max = cfg.Max
-			pre := Preprocess(text, PrepIn{Dup: cfg.Dup, Agg: cfg.Agg, Rep: cfg.Rep, DRep: cfg.DRep, Reputation: feedRep})
-			noCountry = noCountry || cfg.Rep && cfg.Geo == nil
+			pre := Preprocess(text, PrepIn{Dup: cfg.Dup, Agg: cfg.Agg, Rep: cfg.Rep && !f.Country, DRep: cfg.DRep, Reputation: feedRep})
+			noCountry = noCountry || missing && cfg.Rep && !f.Country
 			if !slices.Equal(pre.Members, textRows(text)) {
 				text = fileOf(pre.Members)
 			}
-			if !cfg.DRep && cfg.Geo != nil { // with dMax the recompute owns the Match lists; without a country lookup the last stays
+			if !cfg.DRep && (!missing || f.Country) { // with dMax the recompute owns the Match lists; without a country lookup it needs, the last stays
 				p.setMatchRep(f.Name, pre.Match)
 			}
 		}
@@ -231,7 +237,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		in := RecomputeIn{Family: family, Master: p.master, Dedup: out.Matrix.Dedup, Mode: RepOff, Rep: rep, Placeholder: cfg.Placeholder}
 		if family == V4 {
 			in.Mode = out.Matrix.Mode
-			out.NoCountry = out.NoCountry || in.Mode == RepDMax && cfg.Geo == nil
+			out.NoCountry = out.NoCountry || missing && in.Mode == RepDMax
 		}
 		if in.Mode == RepPMax {
 			in.Rep.Max = cfg.PMax
@@ -242,7 +248,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			}
 			// A feed that never changed has no snapshot and no deny file, and is left out.
 			if snap, ok := p.snap[f.Name]; ok {
-				in.Feeds = append(in.Feeds, Feed{Name: f.Name, Text: snap, Scope: f.Scope, Kind: f.Kind})
+				in.Feeds = append(in.Feeds, Feed{Name: f.Name, Text: snap, Scope: f.Scope, Kind: f.Kind, Country: f.Country})
 			}
 		}
 		rec := Recompute(in)

@@ -513,7 +513,7 @@ $action_txt = "Default: <strong>Disabled</strong>
 				<dt>Aliases only</dt><dd><strong>Alias Deny</strong>, <strong>Alias Permit</strong>, <strong>Alias Match</strong> and <strong>Alias Native</strong>
 					create an alias for use in your own rules. No automatic rule is added.</dd>
 			</dl>
-			<p><strong>Alias Deny</strong> can use <strong>De-Duplication</strong> and Reputation processing if configured.
+			<p><strong>Alias Deny</strong> can use <strong>De-Duplication</strong> if configured. Reputation does not apply to GeoIP networks.
 				<strong>Alias Permit</strong> and <strong>Alias Match</strong> use the same folders as their automatic-rule counterparts.
 				<strong>Alias Native</strong> keeps the original list format without modification.</p>
 			<p>Deny rules do not change pass rules on other interfaces. A session started in the other direction can still pass.
@@ -936,6 +936,7 @@ $section->addInput(new Form_StaticText(
 	. '<p><span class="text-danger"><strong>Warning:</strong></span> This blocks the entire range, including addresses not originally listed, and can cause false positives.</p>'
 	. '<p>Use a broad range of blocklists covering different types of malicious activity. '
 	. 'It\'s important to review false positives: add those IPs to <strong>IPv4 Suppression</strong>, or use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong>.</p>'
+	. '<p>Reputation does not count the networks of GeoIP feeds, and does not replace them with a <code>/24</code>.</p>'
 	. '<p>To exclude countries, use <strong>Country Code Settings (max/dMax)</strong>. '
 	. 'Enable <strong>De-Duplication</strong> on <strong>IP</strong> before using Reputation processing.</p>'
 	. '</div>'
@@ -1031,10 +1032,12 @@ $section->addInput(new Form_StaticText(
 	. ' <code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Exempt_v4.txt</code></li>'
 	. '<li>With <strong>dMax</strong> and ccblack <strong>Match</strong>, a feed\'s ranges of the other countries; with <strong>Max</strong>'
 	. ' alone and ccwhite <strong>Match</strong>, a feed\'s ranges of the excluded countries. One file per feed, named by its <strong>Header/Label</strong>'
-	. ' (a group\'s Custom List by <code>&lt;Group&gt;_custom</code>); dMax leaves out a feed whose Header/Label starts with <code>pfB</code>:'
+	. ' (a group\'s Custom List by <code>&lt;Group&gt;_custom</code>):'
 	. ' <code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Rep_&lt;Header&gt;_v4.txt</code></li>'
 	. '</ul>'
-	. '<p><strong>Note:</strong> Country Code options require a MaxMind key and a downloaded, updated MaxMind database.</p>'
+	. '<p><strong>Note:</strong> Country Code options require a MaxMind key and a downloaded, updated MaxMind database. '
+	. 'An Update without the database makes no whole range for dMax, nor for Max while countries are excluded. '
+	. 'A feed that did not change keeps the ranges Max made earlier.</p>'
 	. '</div>'
 ));
 

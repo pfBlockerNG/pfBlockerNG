@@ -195,6 +195,53 @@ func TestTheMatchListsStayWhileTheCountryDatabaseIsMissing(t *testing.T) {
 	}
 }
 
+// Scenario: without excluded countries no Match list of Max stays, also while the country database is missing
+// GIVEN the Match list of Max, written with the database there
+// WHEN the database is missing and the last excluded country is removed
+// THEN the next Update removes the file, and the returned database does not bring it back.
+func TestTheMatchListsGoWithTheLastExcludedCountryWithoutTheDatabase(t *testing.T) {
+	t.Parallel()
+	s, in := matchFixture(t, map[string]any{"max": true, "countryWhitelistAction": "match"})
+	build(t, s, in)
+	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "198.51.100.0/24\n!198.51.100.1\n!198.51.100.2\n"})
+	s.Geo = nil
+	in.Settings["policy/ip"]["countryWhitelist"] = []any{}
+	build(t, s, in)
+	wantGenerated(t, s, "with none excluded", map[string]string{})
+	s.Geo = chinaOrUS
+	build(t, s, in)
+	wantGenerated(t, s, "with the database back", map[string]string{})
+}
+
+// Scenario: a row that becomes a GeoIP row keeps no Match list of Max, also while the country database is missing
+// GIVEN the Match list of Max of a feed, written with the database there
+// WHEN the database is missing and the feed becomes a GeoIP row, with the country still excluded
+// THEN the next Update removes the file.
+func TestTheMatchListGoesWithARowThatBecomesACountrysWithoutTheDatabase(t *testing.T) {
+	t.Parallel()
+	s, in := matchFixture(t, map[string]any{"max": true, "countryWhitelistAction": "match"})
+	build(t, s, in)
+	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "198.51.100.0/24\n!198.51.100.1\n!198.51.100.2\n"})
+	s.Geo = nil
+	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	build(t, s, in)
+	wantGenerated(t, s, "as a country's", map[string]string{})
+}
+
+// The same with dMax, while another feed alone has a /24 over the limit: that feed keeps its list.
+func TestTheMatchListOfDMaxGoesWithARowThatBecomesACountrysWithoutTheDatabase(t *testing.T) {
+	t.Parallel()
+	s, in := matchFixture(t, map[string]any{"dMax": true, "countryBlacklistAction": "match"})
+	parsed(t, s, "B_v4", "203.0.113.3\n203.0.113.4\n203.0.113.5\n")
+	build(t, s, in)
+	ofB := "203.0.113.0/24\n!203.0.113.3\n!203.0.113.4\n!203.0.113.5\n"
+	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "203.0.113.0/24\n!203.0.113.1\n!203.0.113.2\n", "pfB_Match_Rep_B_v4.txt": ofB})
+	s.Geo = nil
+	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	build(t, s, in)
+	wantGenerated(t, s, "as a country's", map[string]string{"pfB_Match_Rep_B_v4.txt": ofB})
+}
+
 // WHEN nothing changed THEN an Update leaves the Match lists as they are, and puts back one that was deleted.
 func TestADeletedMatchListComesBackWithTheNextUpdate(t *testing.T) {
 	t.Parallel()

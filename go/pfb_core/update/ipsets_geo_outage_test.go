@@ -99,16 +99,16 @@ func TestDMaxBlocksTheNetworkUntilAFeedChangesWithoutTheCountryDatabase(t *testi
 }
 
 // Scenario: Max, the Reputation of a single feed, recomputes when the country database is back
-// GIVEN Max on, and the lists built without the database, which blocks an excluded country's /24 as one of no known country
-// WHEN an Update has the database
-// THEN the /24 falls back to its single rows.
+// GIVEN Max on with a country excluded, and the lists built without the database, which blocks no /24 as a whole
+// WHEN an Update has the database, by which the /24 is not one of the excluded country
+// THEN the /24 is blocked as a whole.
 func TestMaxRecomputesWhenTheCountryDatabaseIsBack(t *testing.T) {
 	t.Parallel()
 	s, in := outageFixture(t, map[string]any{"max": true, "maxLimit": int64(2)})
 	s.Geo = nil
-	wantBodies(t, s, in, sets(net24, []string{}))
-	s.Geo = everywhere("CN")
 	wantBodies(t, s, in, sets(singleA, singleB))
+	s.Geo = everywhere("US")
+	wantBodies(t, s, in, sets(net24, []string{}))
 }
 
 // stateBeforeGeo is the ipsets.state the package of cc9d4b109, before #5158 and #5159, saved for the settings and lists of

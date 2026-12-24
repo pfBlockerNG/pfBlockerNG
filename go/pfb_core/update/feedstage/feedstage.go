@@ -83,7 +83,7 @@ type Feed struct {
 	Permit          bool   // a DNSBL feed of the permit action: its rows are allows, and the decider compiles no regex rule of it
 	WhoisConvert    bool   // a custom list of domains and AS numbers to resolve
 	Resolved        bool   // a WhoisConvert list of a Deny list class: Suppression leaves out the private and reserved addresses it resolves
-	SuppressionCIDR int    // the group's IPv4 Suppression CIDR Limit, over Config.FloorV4 when set
+	SuppressionCIDR int    // the group's IPv4 Suppression CIDR Limit, over Config.FloorV4 when set; no limit cuts a geoip feed
 	// SkipFeedPassed: the feed's failures today are past the skipfeed threshold, so a failed transfer removes the fail marker
 	// instead of creating it (pfb_download_failure()). The caller computes it from today's failure count: the skipfeed
 	// setting against $pfb['failed'][$header], as pfb_download_failure() does (worklist.Build).
@@ -817,10 +817,10 @@ func (s *Stage) parseSettings(f Feed) string {
 
 func (s *Stage) ipConfig(f Feed) feedparse.IPConfig {
 	floorV4, floorV6 := s.Config.FloorV4, s.Config.FloorV6
-	if f.Format == "geoip" {
+	switch {
+	case f.Format == "geoip":
 		floorV4, floorV6 = 0, 0
-	}
-	if f.Kind == "ipv4" && f.SuppressionCIDR > 0 {
+	case f.Kind == "ipv4" && f.SuppressionCIDR > 0:
 		floorV4 = f.SuppressionCIDR
 	}
 	return feedparse.IPConfig{

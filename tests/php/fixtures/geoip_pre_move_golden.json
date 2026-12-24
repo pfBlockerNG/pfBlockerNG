@@ -29,18 +29,18 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "4a2b5df80ee1a2271b1f1b1674cd7a0ad258ae778fd0e77d3fc5681e4edb66e2",
-    "pfblockerng_Antarctica.php": "f53bdec93cf258362c6f7239ac5882b91a32016cafc7be405a6ed14b7ea675f1",
-    "pfblockerng_Asia.php": "e4981735ffb2d9a0429c085eca060a0ce8ec65c59cb0d9b963170d4d50c8ad58",
-    "pfblockerng_Europe.php": "ca6da1412165bd20ccd7b1753fce779a3c3ca2cc634d147b4f9a1defa0ec6385",
-    "pfblockerng_North_America.php": "23bbc020321e61a0848c7490bc09f001ce8fe459e25aa2b323f0e98c33ab3eeb",
-    "pfblockerng_Oceania.php": "11b97bd0c6693abc7a1f901b845cd543a1c9936f53a639200012bfbf83e92c16",
-    "pfblockerng_South_America.php": "6dac62abe54da5377a95aeec1919afab710ff839e9d510416bdb93638fef09b4",
-    "pfblockerng_Proxy_and_Satellite.php": "f132fae8dacf52b85e0d7e843f5b631ba606597e40f738845963559ad2fe3bb4",
-    "pfblockerng_Top_Spammers.php": "56e261b09aa9389a8e8d6cc4fdb338841df3dc576d7e903dff9831ef93176d8c"
+    "pfblockerng_Africa.php": "c56c772f18f920d7b4e45b825944bf3f94c9923e520cce53ba642e157f7499b0",
+    "pfblockerng_Antarctica.php": "8dc05898abd7b8b45f47f2c2cfa7212cb0f5f3696b3d1cd76db8467b308622ca",
+    "pfblockerng_Asia.php": "f73c671969e3456ade362971229966a0a5bca22f27b054a8262984a13210eb38",
+    "pfblockerng_Europe.php": "f9c0870723c17fb844c6fdf0daea7792888bd101c1a3e01a118f7321e198c800",
+    "pfblockerng_North_America.php": "7d7c3bbeb14a76d4a7d7cccd4e32d5785db44bfb05eeacc74ed50aec72703a9b",
+    "pfblockerng_Oceania.php": "85543de24ac004c213cb0f8c40d19851cc740f5cf07c3452195bc1c43e02c948",
+    "pfblockerng_South_America.php": "12e4a8a91ef0fefe6ce2a8ae16a46c470da8145c8e1c803698f59b9d9b37b5f9",
+    "pfblockerng_Proxy_and_Satellite.php": "e43fa0877b6ed2aced0b4a33e8dd5ca2845313c5cc7000196fb85448c6961391",
+    "pfblockerng_Top_Spammers.php": "c983cd6af8450b1b139621ffa9d0a6f662f37b4d7531e5fc46f8b0066db7f8ff"
   },
-  "reputation_empty": "5657edfdcca686634667736e853007b1a91c9476010f7455c9b37af5eb379505",
-  "reputation_populated": "c40622924c217c83ba858b2c62417f603fdd0d5760dcb6df6d56089f5240fb3c",
+  "reputation_empty": "79eb0d7a253545119679adb3e8c9f0bc41e6e140598d91b17aa3e0bc77a39ab0",
+  "reputation_populated": "0d4fc8d3102de268b728c55de817a066c6df33cc66a32803be8935d4d71132c3",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
   "continent_behavior_amended": "issue #2103: generated pages route anchor layout and MaxMind documentation rendering through behavior-tested helpers",
@@ -57,5 +57,6 @@
   "ip_general_subtab_amended": "issue #4853: the Reputation page's IP row starts with the General subtab; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "reputation_directions_amended": "issue #5119: the Reputation help says the /24 block applies in every direction the replaced addresses were blocked in; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "reputation_match_lists_amended": "issue #5158: the Reputation help names each Match list Core writes to match/generated; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
-  "refused_write_amended": "issue #5294: each generated continent page and the Reputation page shows an error and the posted form when write_config() refuses the save, and the Reputation page prints its errors below the header and reads a list the browser left out as empty; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
+  "refused_write_amended": "issue #5294: each generated continent page and the Reputation page shows an error and the posted form when write_config() refuses the save, and the Reputation page prints its errors below the header and reads a list the browser left out as empty; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
+  "reputation_countries_amended": "issues #5862, #5753 and #5864: the Reputation help says that GeoIP networks are neither counted nor replaced and what Max and dMax do without the MaxMind database, and no longer that dMax leaves out a feed named pfB; the continent pages' help says that Reputation does not apply to GeoIP networks; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
 }

@@ -299,10 +299,13 @@ func folder(lists []List, ext string) map[string][]string {
 	return m
 }
 
+// countryName is whether the corpus means a continent's list: the shell told one by its name (issue #5753).
+func countryName(name string) bool { return strings.HasPrefix(name, "pfB") }
+
 func feeds(nt []namedText) []Feed {
 	out := make([]Feed, len(nt))
 	for i, n := range nt {
-		out[i] = Feed{Name: n.name, Text: n.text.String()}
+		out[i] = Feed{Name: n.name, Text: n.text.String(), Country: countryName(n.name)}
 	}
 	return out
 }
@@ -388,9 +391,9 @@ func runRecompute(t *testing.T, c *corpusCase) {
 	for _, m := range in.members {
 		switch live, ok := denyPre[m.name]; {
 		case !m.missing:
-			members = append(members, Feed{Name: m.name, Text: m.text.String()})
+			members = append(members, Feed{Name: m.name, Text: m.text.String(), Country: countryName(m.name)})
 		case ok:
-			members = append(members, Feed{Name: m.name, Text: live})
+			members = append(members, Feed{Name: m.name, Text: live, Country: countryName(m.name)})
 			wantLog = append(wantLog, fmt.Sprintf("recompute [ %s ]: snapshot missing for [ %s ]; falling back to the live deny file", c.Family, m.name))
 		default:
 			wantLog = append(wantLog, fmt.Sprintf("recompute [ %s ]: snapshot missing for [ %s ] and no live deny file to fall back to; skipping", c.Family, m.name))
@@ -866,7 +869,7 @@ func runPipeline(t *testing.T, c *corpusCase) {
 		cfg.SuppV6 = &s
 	}
 	for _, f := range in.feeds {
-		cfg.Feeds = append(cfg.Feeds, PipelineFeed{Name: f.name, Alias: f.alias, Text: f.text.String()})
+		cfg.Feeds = append(cfg.Feeds, PipelineFeed{Name: f.name, Alias: f.alias, Text: f.text.String(), Country: countryName(f.name)})
 	}
 	var expected []json.RawMessage
 	c.Expect.fail("passes", json.Unmarshal(c.Expect.m["passes"], &expected))
