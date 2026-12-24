@@ -7339,11 +7339,11 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL, array $issues = []
 	}
 	$tlds = $denied = [];
 	if ($pfb['dnsbl_tld_allow'] === PfbToggle::On) {
+		$rows['DNSBL_TLD_Allow'] = 0;
 		foreach (['gtld', 'cctld', 'itld', 'bgtld'] as $bucket) {
-			$list = (string) ($pfb['dnsblconfig']["tld_allow_{$bucket}"] ?? '');
-			$tlds = [...$tlds, ...($list === '' ? [] : explode(',', $list))];
+			// the page adds the firewall's own TLD as typed, or empty
+			$tlds = [...$tlds, ...array_filter(explode(',', strtolower((string) ($pfb['dnsblconfig']["tld_allow_{$bucket}"] ?? ''))))];
 		}
-		$rows['DNSBL_TLD_Allow'] = count(array_unique($tlds));
 	}
 	// the decider's is what Core reports it loaded (GetDNSStatus, issue #4459): the previous snapshot's, until this Update ends
 	$admitted = $regexes ?? pfb_dns_core_status()['dnsbl']['regex'] ?? NULL;
@@ -7353,7 +7353,7 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL, array $issues = []
 	}
 	$left_out = array_column(array_filter($issues, static fn (array $issue): bool => ($issue['code'] ?? '') === 'policy_group_missing'), 'resource');
 	foreach (pfb_core_policy_clients_settings()['policies'] as $policy) {
-		if (!$policy['enabled'] || $policy['bypassAll'] || in_array("policy/{$policy['id']}", $left_out, TRUE)) {
+		if (!$policy['enabled'] || in_array("policy/{$policy['id']}", $left_out, TRUE)) {
 			continue;
 		}
 		$rows += match ($policy['idnMode']) {
