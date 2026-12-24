@@ -996,7 +996,9 @@ func checkSettingsDocument(doc io.Reader, currentPath, scriptsPath string, stdou
 		fmt.Fprintf(stderr, "pfb-core: the settings document cannot be read: %v\n", err)
 		return 2
 	}
-	errs, faults, values := settings.CheckReferences(settings.Production(), projections, current, hasScript)
+	share, _ := coreShare() // without its bundle no field has a former name
+	former := feedbundle.RenamedFields(share, share)
+	errs, faults, values := settings.CheckReferences(settings.Production(), projections, current, former, hasScript)
 	report := struct {
 		FieldErrors []fieldError         `json:"fieldErrors"`
 		Faults      []string             `json:"faults"`
@@ -1038,7 +1040,7 @@ func scriptLookup(path string) (func(name, kind, slot string) bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(share, feedsBundle))
+	raw, err := os.ReadFile(filepath.Join(share, "feeds.bundle"))
 	if err != nil {
 		return nil, err
 	}

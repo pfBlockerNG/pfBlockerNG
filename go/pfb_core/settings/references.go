@@ -12,10 +12,15 @@ import (
 // CheckReferences is Check, which also refuses what a load and a save take and an Update finds only when it runs a feed (#4549): a
 // credential set that does not exist or lacks a value the feed asks for, and, with hasScript, a list script that it says does not
 // exist for that kind of group (ipv4, ipv6 or dnsbl) and slot (pre or post). Like the checks of a change, it looks once every
-// field is valid on its own.
-func CheckReferences(schema Schema, projections, current map[string]map[string]json.RawMessage, hasScript func(name, kind, slot string) bool) (
+// field is valid on its own. A field of a set has its value by each of its names, as in RenameCredentials: former is the former ones.
+func CheckReferences(schema Schema, projections, current map[string]map[string]json.RawMessage, former map[string]map[string][]string,
+	hasScript func(name, kind, slot string) bool) (
 	errs []FieldError, faults []*reason.Reason, values map[string]map[string]any) {
 	return check(schema, projections, current, func(before, after map[string]map[string]any) []FieldError {
+		for _, values := range []map[string]map[string]any{before, after} {
+			sets, _ := values["credentials"]["sets"].([]any)
+			byEachName(sets, former)
+		}
 		errs := checkCredentialReferences(before, after)
 		if hasScript != nil {
 			errs = append(errs, checkScriptReferences(after, hasScript)...)

@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 )
 
 // theSet is a credential set "acme" whose user holds a value no request can carry as a user, and whose empty holds none.
@@ -102,6 +104,29 @@ func TestCheckSettingsAcceptsAMissingCredentialThatWasInForce(t *testing.T) {
 	}
 }
 
+// #4549, #5692: a field that the feeds catalog renamed has its value by each name, as the Update reads it.
+func TestCheckSettingsFindsARenamedCredentialField(t *testing.T) {
+	savedShare, savedFields := coreShare, feedbundle.RenamedFields
+	defer func() { coreShare, feedbundle.RenamedFields = savedShare, savedFields }()
+	coreShare = func() (string, error) { return "/core/share", nil }
+	feedbundle.RenamedFields = func(share, state string) map[string]map[string][]string {
+		if share != "/core/share" || state != share {
+			t.Errorf("the renamed fields come from %q and %q, want Core's share alone", share, state)
+		}
+		return map[string]map[string][]string{"acme": {"token": {"key"}}}
+	}
+	feed := func(field string) string {
+		return referring("Deny_Both", feedOf(`"url":"https://a.example/{`+field+`}","credential":"acme"`))
+	}
+	const where = "feeds/ipv4.groups[0].feeds[0].credential"
+	for _, current := range []string{`{}`, feed("key")} {
+		exit, stdout, stderr := checkAgainst(t, current, feed("token"))
+		wantVerdict(t, exit, stdout, stderr, where, "", nil)
+		exit, stdout, stderr = checkAgainst(t, current, feed("no"))
+		wantVerdict(t, exit, stdout, stderr, where, "credential_fields_missing", map[string]any{"set": "acme", "fields": []any{"no"}})
+	}
+}
+
 // #4549: a list script's name must be that of a script the administrator has, which the platform names, or of one Core ships,
 // and of the group's type and slot. A platform that names none gets no such check.
 func TestCheckSettingsRefusesAListScriptThatDoesNotExist(t *testing.T) {
@@ -174,7 +199,7 @@ func TestCheckSettingsRefusesListScriptsItCannotUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	badBundle := t.TempDir()
-	if err := os.WriteFile(filepath.Join(badBundle, feedsBundle), []byte("no bundle"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(badBundle, "feeds.bundle"), []byte("no bundle"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct {
