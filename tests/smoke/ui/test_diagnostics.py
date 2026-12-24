@@ -70,6 +70,7 @@ def test_the_export_downloads_without_secrets(webui: WebUI, seeded: None, stand_
     assert response.headers.get("Content-Disposition") == 'attachment; filename="pfblockerng-config-sanitized.xml"', (
         response.text[:1500]
     )
+    assert "no-store" in response.headers["Cache-Control"]
     text = response.text
     assert SECRET not in text and base64.b64encode(SECRET.encode()).decode() not in text
     assert (CLIENT in text) is not stand_ins

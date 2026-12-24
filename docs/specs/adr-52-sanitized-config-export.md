@@ -141,6 +141,8 @@ parses, like real settings. One value gets one stand-in in the whole file, in bo
   range, such as `10.0.0.0/8`, loopback and the unspecified address stay as they are.
 - **Public IP addresses** get one of `198.18.0.0/15` or `2001:db8::/32` by the same mapping. A
   public network as wide as these, or wider, stays: it names nobody.
+  With hundreds of public clients from all over the Internet, two of them can get one address:
+  the range for tests has 131,072.
 - **MAC addresses** get `02:00:00:00:00:01` and on (locally administered, so no vendor's) in
   **both** states of the checkbox: which user has one matters for a diagnosis, the address
   itself does not. With the checkbox off, an IPv6 address made from a MAC address stays, as
@@ -202,7 +204,7 @@ makes the author classify it when it is added, one line each.
    Core's schema is missing from the table. An unknown setting reads `REDACTED`.
    **Stand-in tests**: with the checkbox on, no seeded name, address, MAC address or local host
    name appears in either part, encoded lists included. One value has one stand-in in both
-   parts, two clients never share one, a client stays inside its network, and a public address
+   parts, two clients share none (public ones: within the limit above), a client stays inside its network, and a public address
    in a custom list stays. With it off, the real values are there, but
    for the MAC addresses, which stay stand-ins.
 6. The export reads `/conf/config.xml`, the feeds catalog and Core's settings only, and emits only

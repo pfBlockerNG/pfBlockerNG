@@ -15,9 +15,9 @@ final class PfbDiagExportTest extends TestCase
 {
 	/** Every secret of the fixtures holds this. */
 	private const SECRET = 'S3CR3T';
-	/** What names a user or a device in the fixtures. */
+	/** What names a user or a device in the fixtures; not 192.168.7.0/24, whose stand-in is one of 256 networks, itself among them. */
 	private const PERSONAL = ['Alice', 'Bobs Phone', 'Kids', 'kids-id', 'Bedtime', 'bed-id', 'nas.lan', 'printer.acme.example', 'dns.acme.example',
-		'192.168.7.20', '192.168.7.0/24', '203.0.113.77', '2001:db9:1::5', 'fd12:3456:789a::7', '10.9.8.7', 'my private note',
+		'192.168.7.20', '203.0.113.77', '2001:db9:1::5', 'fd12:3456:789a::7', '10.9.8.7', 'my private note',
 		'proxy.corp.example', 'crowd.corp.example', '198.51.200.9', '198.51.201.9', '198.51.202.9', 'Alice bedtime'];
 
 	private string $file = '';
@@ -185,7 +185,7 @@ final class PfbDiagExportTest extends TestCase
 		$xml = $this->export(TRUE);
 		$text = html_entity_decode($xml);
 		foreach (self::PERSONAL as $personal) {
-			$this->assertDoesNotMatchRegularExpression('~(?<![\w.:])' . preg_quote($personal, '~') . '(?![\w:])~i', $text, $personal);
+			$this->assertDoesNotMatchRegularExpression('~(?<![\w.:])' . preg_quote($personal, '~') . '(?!\w)~i', $text, $personal);
 		}
 		$this->assertStringContainsString('stand-ins="on"', $xml);
 	}
@@ -232,11 +232,12 @@ final class PfbDiagExportTest extends TestCase
 
 	public function testPrivateAddressesKeepTheirSharedPrefixes(): void
 	{
-		$real = ['10.1.2.3', '10.1.2.4', '10.1.9.4', '10.200.0.1', '172.16.0.1', '172.31.255.254', '192.168.0.1', '192.168.0.2', '100.64.0.9', '169.254.3.4'];
+		$real = ['10.1.2.3', '10.1.2.4', '10.1.9.4', '10.200.0.1', '172.16.0.1', '172.31.255.254', '192.168.0.1', '192.168.0.2', '100.64.0.9', '100.127.3.4', '169.254.3.4', '169.254.200.9'];
 		$xml = $this->export(TRUE, FALSE, '<pfsense><installedpackages><pfblockerngipsettings><config><v4suppression>'
 			. base64_encode(implode("\n", $real)) . '</v4suppression></config></pfblockerngipsettings></installedpackages></pfsense>');
 		$fake = explode("\n", (string) $this->value($xml, 'v4suppression'));
 		$this->assertCount(count($real), array_unique($fake));
+		$this->assertLessThan(2, count(array_intersect_assoc($real, $fake)), 'chance keeps one at most, a forgotten range both of its addresses');
 		$shared = static fn(string $a, string $b): int => 32 - strlen(ltrim(sprintf('%032b', ip2long($a) ^ ip2long($b)), '0'));
 		foreach ($real as $i => $a) {
 			foreach ($real as $j => $b) {
@@ -275,6 +276,21 @@ final class PfbDiagExportTest extends TestCase
 			[$from, $to] = explode('-', $got);
 			$this->assertLessThanOrEqual(ip2long($to), ip2long($from));
 		}
+	}
+
+	public function testAOneWordDomainOfTheBoxIsNoNameByItself(): void
+	{
+		$xml = $this->export(TRUE, FALSE, '<pfsense><system><domain>home</domain></system><installedpackages><pfblockernglistsv4><config><aliasname>Home</aliasname>'
+			. '<custom>' . base64_encode('nas.home') . '</custom></config></pfblockernglistsv4></installedpackages></pfsense>');
+		$this->assertSame('Home', $this->value($xml, 'aliasname'));
+		$this->assertSame('host-1.home.arpa', $this->value($xml, 'custom'));
+	}
+
+	public function testATextTooLongToSearchIsHiddenAndNotShownAsEmpty(): void
+	{
+		$xml = $this->export(TRUE, FALSE, '<pfsense><installedpackages><pfblockernglistsv4><config><custom>'
+			. base64_encode(str_repeat('a.', 200000) . 'b') . '</custom></config></pfblockernglistsv4></installedpackages></pfsense>');
+		$this->assertSame('REDACTED', $this->value($xml, 'custom'));
 	}
 
 	/** @return array<string, array{0: string, 1: string}> a feed's source, and what it becomes in both states */

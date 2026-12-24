@@ -351,11 +351,11 @@ final class PfbDiagExport
 	/** $text with a stand-in for each MAC address in it, in both states of the option. */
 	private function macs(string $text): string
 	{
-		return (string) preg_replace_callback('~' . self::MAC . '~i', function (array $m): string {
+		return preg_replace_callback('~' . self::MAC . '~i', function (array $m): string {
 			$given = count($this->given['mac'] ?? []);
 			// 02: locally administered, so no manufacturer's
 			return $this->given['mac'][strtolower(str_replace([':', '-', '.'], '', $m[0]))] ??= '02:' . implode(':', str_split(sprintf('%010x', $given + 1), 2));
-		}, $text);
+		}, $text) ?? self::REDACTED;
 	}
 
 	private function name(string $kind, string $value): string
@@ -373,7 +373,7 @@ final class PfbDiagExport
 		if (!$this->standIns) {
 			return $text;
 		}
-		$text = (string) preg_replace_callback('~(' . self::IPV6 . '|' . self::IPV4 . ')(?:(\s*-\s*)(' . self::IPV6 . '|' . self::IPV4 . '))?~i',
+		$text = preg_replace_callback('~(' . self::IPV6 . '|' . self::IPV4 . ')(?:(\s*-\s*)(' . self::IPV6 . '|' . self::IPV4 . '))?~i',
 			function (array $m) use ($own): string {
 				$from = self::unescaped($m[1], fn(string $address): string => $this->address($address, $own));
 				if (!isset($m[3])) {
@@ -381,14 +381,18 @@ final class PfbDiagExport
 				}
 				$to = $this->address($m[3], $own);
 				return strcmp((string) @inet_pton($from), (string) @inet_pton($to)) > 0 ? $to . $m[2] . $from : $from . $m[2] . $to;
-			}, $text);
+			}, $text) ?? self::REDACTED;
 		$local = ['local', 'localdomain', 'lan', 'internal', 'home.arpa', 'in-addr.arpa', 'ip6.arpa', 'fritz.box'];
+		$dotted = str_contains($this->domain, '.');
+		if ($this->domain !== '' && !$dotted) {
+			$local[] = $this->domain;	// one word is no name by itself: it can be any setting's value
+		}
 		$pattern = static fn(string $name): string => str_replace('\.', '\\\\?\.', preg_quote($name, '~'));
 		$label = '[\w-]+\\\\?\.';
 		$names = "(?:{$label})+(?:" . implode('|', array_map($pattern, $local)) . ')'
-			. ($this->domain === '' || in_array($this->domain, $local, TRUE) ? '' : "|(?:{$label})*" . $pattern($this->domain));
-		return (string) preg_replace_callback("~(?<![\\w-])(?:{$names})(?![\\w-]|\\\\?\\.\\w)~iu",
-			fn(array $m): string => self::unescaped($m[0], $this->localHost(...)), $text);
+			. ($dotted && !in_array($this->domain, $local, TRUE) ? "|(?:{$label})*" . $pattern($this->domain) : '');
+		return preg_replace_callback("~(?<![\\w-])(?:{$names})(?![\\w-]|\\\\?\\.\\w)~iu",
+			fn(array $m): string => self::unescaped($m[0], $this->localHost(...)), $text) ?? self::REDACTED;
 	}
 
 	/** What $standIn makes of $text without the backslashes before its dots, which it gets back. */
