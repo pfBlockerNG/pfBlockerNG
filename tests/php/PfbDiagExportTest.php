@@ -17,7 +17,8 @@ final class PfbDiagExportTest extends TestCase
 	private const SECRET = 'S3CR3T';
 	/** What names a user or a device in the fixtures. */
 	private const PERSONAL = ['Alice', 'Bobs Phone', 'Kids', 'kids-id', 'Bedtime', 'bed-id', 'nas.lan', 'printer.acme.example', 'dns.acme.example',
-		'192.168.7.20', '192.168.7.0/24', '203.0.113.77', '2001:db9:1::5', 'fd12:3456:789a::7', '10.9.8.7', 'my private note'];
+		'192.168.7.20', '192.168.7.0/24', '203.0.113.77', '2001:db9:1::5', 'fd12:3456:789a::7', '10.9.8.7', 'my private note',
+		'proxy.corp.example', 'crowd.corp.example', '198.51.200.9', '198.51.201.9', '198.51.202.9', 'Alice bedtime'];
 
 	private string $file = '';
 
@@ -40,10 +41,11 @@ final class PfbDiagExportTest extends TestCase
 		return [
 			'users' => [
 				['name' => 'Alice', 'description' => 'my private note', 'identifiers' => [['identifier' => '192.168.7.20'], ['identifier' => '203.0.113.77']]],
-				['name' => 'Bobs Phone', 'description' => '', 'identifiers' => [['identifier' => 'a4:83:e7:11:22:33'], ['identifier' => '2001:db9:1::5']]]],
+				['name' => 'Bobs Phone', 'description' => 'has a4:83:e7:11:22:33', 'identifiers' => [['identifier' => 'a4:83:e7:11:22:33'], ['identifier' => '2001:db9:1::5']]]],
 			'userGroups' => [['id' => 'kids-id', 'name' => 'Kids', 'description' => 'my private note', 'users' => [['user' => 'Bobs Phone']],
 				'networks' => [['network' => '192.168.7.0/24']], 'aliases' => [['alias' => 'lan_hosts', 'label' => 'my private note']]]],
 			'policies' => [['id' => 'bed-id', 'name' => 'Bedtime', 'description' => '', 'enabled' => TRUE, 'userGroups' => [['group' => 'kids-id']],
+				'schedule' => 'Alice bedtime',
 				'dnsblGroups' => [['group' => 'ADs_Basic']], 'deny' => [['domain' => 'videos.example.org']], 'idnMode' => 'fallthrough']],
 			'policyOnlyGroups' => []];
 	}
@@ -58,7 +60,7 @@ final class PfbDiagExportTest extends TestCase
 					'headers' => [['name' => 'X-Api', 'value' => self::SECRET]]]]]]],
 			'policy/clients' => $this->clients(),
 			'ingest' => ['proxyUrl' => 'http://proxy.corp.example:3128', 'proxyUser' => self::SECRET, 'proxyPassword' => ['present' => TRUE],
-				'suppressionCidrV4' => 12, 'selfAddresses' => [['address' => '203.0.113.77']]],
+				'suppressionCidrV4' => 12, 'selfAddresses' => [['address' => '203.0.113.77'], ['address' => '198.51.200.9']]],
 			'extras' => ['maxmindAccount' => self::SECRET, 'maxmindLocale' => 'pt-BR'],
 			'pfbdns' => ['dnsName' => 'dns.acme.example', 'customServers' => 'dot 9.9.9.9 ' . self::SECRET . ".dns.example.com\ndoq 192.168.7.20"],
 			'futures' => ['surprise' => self::SECRET, 'count' => 7]];
@@ -87,9 +89,10 @@ final class PfbDiagExportTest extends TestCase
 			. '</row></hooks>' . $x('brand_new_setting', $s) . '</config></pfblockerng>'
 			. '<pfblockerngsync><config>' . $x('varsyncpassword', $s) . $x('varsyncipaddress', '10.9.8.7') . '</config></pfblockerngsync>'
 			. '<pfblockerngipsettings><config>' . $x('maxmind_key', $s) . $x('maxmind_account', $s) . $x('asn_token', $s) . $x('maxmind_locale', 'de')
-			. $x('v4suppression', $list("192.168.7.20/32 # my private note\n198.51.100.9\n10.0.0.0/8")) . '</config></pfblockerngipsettings>'
+			. $x('v4suppression', $list("192.168.7.20/32 # my private note\n198.51.100.9\n10.0.0.0/8\n198.51.200.9\n198.51.201.9\n198.51.202.9"))
+			. $x('spoa_listen', '198.51.202.9:10090') . '</config></pfblockerngipsettings>'
 			. '<pfblockerngcredentials><config>' . $x('id', 'acme') . '<item>' . $x('name', 'token_name') . $x('value', $s) . '</item></config></pfblockerngcredentials>'
-			. '<pfblockernglistsv4><config>' . $x('aliasname', 'PRI1') . $x('description', 'my private note') . $x('custom', $list("192.168.7.20\nfd12:3456:789a::7"))
+			. '<pfblockernglistsv4><config>' . $x('aliasname', 'PRI1') . $x('description', 'my private note, A4-83-E7-11-22-33') . $x('custom', $list("192.168.7.20\nfd12:3456:789a::7"))
 			. $feed('Query', "https://q.example.net/list?token={$s}")
 			. $feed('Login', "https://me:{$s}@l.example.net")
 			. $feed('Path', "https://p.example.net/{$s}/list.txt")
@@ -102,13 +105,14 @@ final class PfbDiagExportTest extends TestCase
 			. '</config></pfblockernglistsv4>'
 			. '<pfblockerngblacklist><blacklist_enable>Enable</blacklist_enable><item>' . $x('title', 'UT1') . $x('username', $s) . $x('password', $s)
 			. '</item></pfblockerngblacklist>'
-			. '<pfblockerngdnsblsettings><config>' . $x('whitelist', $list("printer.acme.example\n.nas.lan\n.example.com # my private note"))
-			. $x('pfb_gp_bypass_list', $list("192.168.7.20\n10.9.8.7")) . $x('top1m_token', $s) . $x('pfb_regex_list', $list('^ads[0-9]+\\.'))
+			. '<pfblockerngdnsblsettings><config>' . $x('whitelist', $list("printer.acme.example\n.nas.lan\n.example.com # my private note a483.e711.2233"))
+			. $x('pfb_gp_bypass_list', $list("192.168.7.20\n10.9.8.7\n198.51.201.9")) . $x('top1m_token', $s) . $x('pfb_regex_list', $list('^ads[0-9]+\\.'))
 			. $x('pfb_client_policies', $list((string) json_encode($this->clients()))) . $x('tld_wildcard_exclusion', '%%% no base64')
 			. '</config></pfblockerngdnsblsettings>'
 			. '<pfblockerngdns><config>' . $x('pfb_dns_name', 'dns.acme.example') . $x('pfb_dns_custom_servers', $list((string) json_encode([
 				['transport' => 'dot', 'host' => "{$s}.dns.example.com", 'address' => '9.9.9.9', 'descr' => 'my private note']]))) . '</config></pfblockerngdns>'
 			. '<pfblockerngcrowdsec><config>' . $x('lapi_url', 'http://10.9.8.7:8080/') . $x('api_key', $s) . $x('captcha_secret', $s)
+			. $x('appsec_url', 'https://crowd.corp.example:7422/')
 			. $x('secret', $s) . $x('apikey', $s) . $x('wg_tokens', $s) . '</config></pfblockerngcrowdsec>'
 			. '</installedpackages></pfsense>';
 	}
@@ -145,7 +149,7 @@ final class PfbDiagExportTest extends TestCase
 		$xml = $this->export($standIns, $cdata);
 		$this->assertStringNotContainsString(self::SECRET, $xml);
 		$this->assertStringNotContainsString(base64_encode(self::SECRET), $xml);
-		$this->assertStringNotContainsStringIgnoringCase('a4:83:e7', $xml, 'a MAC address is replaced in both states');
+		$this->assertDoesNotMatchRegularExpression('/a4[:-]?83[:.-]?e7/i', $xml, 'a MAC address is replaced in both states');
 		foreach (['varsync', 'pfblockerngsync', '<hooks', 'curl', '<system', '>other<'] as $absent) {
 			$this->assertStringNotContainsString($absent, $xml);
 		}
@@ -190,7 +194,7 @@ final class PfbDiagExportTest extends TestCase
 	{
 		$xml = $this->export(FALSE);
 		$text = html_entity_decode($xml);
-		foreach (array_diff(self::PERSONAL, ['proxy.corp.example']) as $personal) {
+		foreach (self::PERSONAL as $personal) {
 			$this->assertStringContainsString($personal, $text);
 		}
 		$this->assertStringContainsString('stand-ins="off"', $xml);
@@ -249,6 +253,14 @@ final class PfbDiagExportTest extends TestCase
 			'a range of addresses' => ['10.4.4.4-10.4.4.9', '~^(10\.(?!4\.4\.4-)[\d.]+)-(10\.[\d.]+)$~'],
 			'ULA' => ['fd12:3456:789a::7', '~^fd(?!12:3456)[0-9a-f:]+$~'], 'mapped' => ['::ffff:10.4.4.4', '~^::ffff:10\.(?!4\.4\.4$)[\d.]+$~'],
 			'link-local' => ['fe80::a683:e7ff:fe11:2233', '~^fe80::(?!a683)[0-9a-f:]+$~'], 'reverse name' => ['4.4.4.10.in-addr.arpa', '~^host-1\.home\.arpa$~'],
+			'host bits, the range\'s own prefix' => ['192.168.7.20/16', '~^192\.168\.(?!7\.20/)[\d.]+/16$~'],
+			'host bits, a wide prefix' => ['10.9.8.7/8', '~^10\.(?!9\.8\.7/)[\d.]+/8$~'], 'mapped, with a prefix' => ['::ffff:10.4.4.4/128', '~^::ffff:10\.(?!4\.4\.4/)[\d.]+/128$~'],
+			'a MAC address in a link-local network' => ['fe80::a683:e7ff:fe11:2233/64', '~^fe80::(?!a683)[0-9a-f:]+/64$~'],
+			'a MAC address in a public address' => ['2001:470:1::a683:e7ff:fe11:2233', '~^2001:db8:(?!.*e7ff:fe11)[0-9a-f:]+$~'],
+			'escaped address' => ['^192\.168\.7\.20$', '~^\^192\\\.168\\\.(?!7\\\.20)\d+\\\.\d+\$$~'],
+			'escaped name' => ['^alice-pc\.lan$', '~^\^host-1\\\.home\\\.arpa\$$~'], 'accented name' => ['büro-josé.lan', '~^host-1\.home\.arpa$~'],
+			'router of a home' => ['nas.fritz.box', '~^host-1\.home\.arpa$~'],
+			'a longer name' => ['nas.lan.example.com', '~^nas\.lan\.example\.com$~'],
 			'no address' => ['1.2.3.4.example.com', '~^1\.2\.3\.4\.example\.com$~'], 'a TLD' => ['lan', '~^lan$~']];
 	}
 
@@ -263,6 +275,42 @@ final class PfbDiagExportTest extends TestCase
 			[$from, $to] = explode('-', $got);
 			$this->assertLessThanOrEqual(ip2long($to), ip2long($from));
 		}
+	}
+
+	/** @return array<string, array{0: string, 1: string}> a feed's source, and what it becomes in both states */
+	public static function sources(): array
+	{
+		$s = self::SECRET;
+		return ['a country' => ['US [ United States ]', 'US [ United States ]'], 'a country, reputation' => ['DE_rep [ Germany ]', 'DE_rep [ Germany ]'],
+			'a domain' => ['example.net', 'example.net'], 'a bare key' => [$s, 'REDACTED'], 'a login with a slash' => ["https://user:12/{$s}@h.example.net/", 'REDACTED'],
+			'a login with a slash, no port' => ["https://user:{$s}/x@h.example.net/", 'REDACTED'], 'a login with a hash' => ["https://user:12#{$s}@h.example.net/", 'REDACTED'],
+			'no host' => ["https://h.example.net;key={$s}", 'REDACTED'], 'a port' => ["https://h.example.net:8443/{$s}", 'https://h.example.net:8443/REDACTED'],
+			'an entity' => ["https://h.example.net/x?a=1&amp;key={$s}", 'https://h.example.net/REDACTED?REDACTED'], 'a local file' => ["/root/{$s}.txt", 'REDACTED']];
+	}
+
+	#[DataProvider('sources')]
+	public function testASource(string $source, string $want): void
+	{
+		$config = '<pfsense><installedpackages><pfblockernglistsv4><config><row>' . self::xml('url', $source, FALSE)
+			. '</row></config></pfblockernglistsv4></installedpackages></pfsense>';
+		$this->assertSame($want, $this->value($this->export(TRUE, FALSE, $config), 'url'));
+		$this->assertSame($want, $this->value($this->export(FALSE, FALSE, $config), 'url'));
+	}
+
+	public function testAnAddressInsideAUsersPublicNetworkIsReplacedWithIt(): void
+	{
+		$clients = ['users' => [['name' => 'Alice', 'identifiers' => [['identifier' => '198.51.77.0/24'], ['identifier' => '2001:470:7::/64']]]]];
+		$xml = $this->export(TRUE, FALSE, '<pfsense><installedpackages><pfblockerngipsettings><config><v4suppression>'
+			. base64_encode("198.51.77.9/32\n2001:470:7::9\n198.51.78.9/32") . '</v4suppression></config></pfblockerngipsettings><pfblockerngdnsblsettings><config>'
+			. '<pfb_client_policies>' . base64_encode((string) json_encode($clients)) . '</pfb_client_policies></config></pfblockerngdnsblsettings>'
+			. '</installedpackages></pfsense>');
+		[$v4, $v6] = array_column(json_decode((string) $this->value($xml, 'pfb_client_policies'), TRUE)['users'][0]['identifiers'], 'identifier');
+		[$in4, $in6, $out] = explode("\n", (string) $this->value($xml, 'v4suppression'));
+		$this->assertSame('198.51.78.9/32', $out);
+		$this->assertStringEndsWith('/24', $v4);
+		$this->assertSame(ip2long(strstr($v4, '/', TRUE)), ip2long(strstr($in4, '/', TRUE)) & ~0xff);
+		$this->assertSame(substr((string) inet_pton(strstr($v6, '/', TRUE)), 0, 8), substr((string) inet_pton($in6), 0, 8));
+		$this->assertStringStartsWith('2001:db8:', $in6);
 	}
 
 	public function testCoreThatDoesNotAnswerIsNamed(): void
@@ -287,6 +335,27 @@ final class PfbDiagExportTest extends TestCase
 	{
 		$this->expectException(RuntimeException::class);
 		$this->export(TRUE, FALSE, '<pfsense><installedpackages>');
+	}
+
+	/** @return array<string, array{0: string, 1: string, 2: int, 3: list<string>}> a file, what names its settings in it, at least how many, and those it does not store */
+	public static function pages(): array
+	{
+		$www = 'src/usr/local/www/pfblockerng/pfblockerng_';
+		return ['groups' => ["{$www}category_edit.php", "~\\\$pconfig\\['(\\w+)'\\]~", 35, ['aliasname_loaded']],
+			'feeds' => ["{$www}category_edit.php", "~\\\$row\\['(\\w+)'\\]~", 3, []],
+			'GeoIP and Reputation' => ['src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', "~config'\\]\\['(\\w+)'\\]~", 30, ['config']],
+			'DNSBL Category' => ["{$www}blacklist.php", "~bconfig'\\]\\['(\\w+)'\\]~", 5, ['item']],
+			'Reports' => ["{$www}alerts.php", "~aglobal'\\]\\['(\\w+)'\\]~", 20, []],
+			'Reports, colours' => ["{$www}alerts.php", "~\\\$pfb\\['(uni(?:block|match|permit|dnsbl|reply|upstream)2?)'\\]~", 10, []],
+			'widget' => ['src/usr/local/www/widgets/widgets/pfblockerng.widget.php', "~wglobal'\\]\\['([\\w-]+)'\\]~", 8, ['widget-']]];
+	}
+
+	#[DataProvider('pages')]
+	public function testEverySettingThatAPageStoresOutsideTheRegistryHasAClass(string $file, string $pattern, int $least, array $notStored): void
+	{
+		$found = preg_match_all($pattern, (string) file_get_contents(dirname(__DIR__, 2) . "/{$file}"), $m) > 0 ? array_unique($m[1]) : [];
+		$this->assertGreaterThanOrEqual($least, count($found), 'vacuity guard');
+		$this->assertSame([], array_values(array_filter(array_diff($found, $notStored), static fn(string $name): bool => PfbDiagExport::classOf(['', $name]) === NULL)));
 	}
 
 	/** Every setting has a class: a new one fails here until PfbDiagExport::CLASSES names it. */

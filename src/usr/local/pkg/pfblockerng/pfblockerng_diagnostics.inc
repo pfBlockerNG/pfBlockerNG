@@ -34,8 +34,8 @@ final class PfbDiagExport
 	 * names ending in * are the start of a name.
 	 *
 	 * plain: kept. secret: always REDACTED. text: free text of the administrator. url: a source, whose path is kept only for a catalog
-	 * feed. server: a URL of the user's own service. host: a name of the box. address: one of a user or the box. identifier: an address or a
-	 * MAC address of a user. servers: DNS servers. list: lines of text. *64: stored as base64. clients64: the document policy/clients. name:*: a name
+	 * feed. server: a URL of the user's own service. host: a name of the box. address: one of a user or the box. servers: Core's DNS
+	 * servers. list: lines of text. json: a JSON document, whose settings have their own class. *64: stored as base64. name:*: a name
 	 * whose stand-ins are called so.
 	 */
 	private const CLASSES = [
@@ -54,17 +54,18 @@ final class PfbDiagExport
 			safesearch_enable safesearch_youtube safesearch_doh safesearch_doh_list
 			suppression suppression_cidr suppression_cidr_v6 enable_dup enable_agg enable_log enable_rdns database_cc enable_float fw_self_outbound
 			killstates ip_placeholder maxmind_locale asn_reporting inbound_interface inbound_deny_action outbound_interface outbound_deny_action
-			pass_order autorule_suffix spoa_enable spoa_listen spoa_aliases
+			pass_order autorule_suffix spoa_enable spoa_aliases
 			enable_rep enable_pdup enable_dedup p24_max_var p24_pmax_var p24_dmax_var ccwhite ccblack ccexclude et_header et_update etblock etmatch
 			countries4 countries6 pfb_table_limit
 			alertrefresh widget-* feed_* dnsblfilterlimitentries dnsfilterlimitentries ipfilterlimitentries hostlookup pfbblockstat pfbchart1 pfbchart2
 			pfbchartcnt pfbchartstyle pfbdenycnt pfbdnsblreplystat pfbdnsblstat pfbdnscnt pfbdnsreplycnt pfbextdns pfbmatchcnt pfbmatchstat pfbmaxtable
-			pfbpageload pfbpermitcnt pfbpermitstat pfbreplyrec pfbreplytypes pfbunicnt
+			pfbpageload pfbpermitcnt pfbpermitstat pfbreplyrec pfbreplytypes pfbunicnt uniblock uniblock2 unimatch unimatch2 unipermit unipermit2 unidnsbl unidnsbl2 unireply unireply2
+			uniupstream uniupstream2
 			pfb_dns pfb_dns_dnsbl_migrated pfb_dns_doh pfb_dns_doh_port pfb_dns_doh_port6 pfb_dns_doh_interface pfb_dns_doq pfb_dns_doq_port
 			pfb_dns_doq_port6 pfb_dns_doq_interface pfb_dns_ddr pfb_dns_interface pfb_dns_dot pfb_dns_dot_port pfb_dns_dot_port6
 			pfb_dns_dot_interface pfb_dns_sslcertref pfb_dns_ddr_doh_443_interfaces pfb_zta_interfaces pfb_dns_mode pfb_dns_servers pfb_dns_transport
 			pfb_dns_cache_max pfb_dns_cache_size pfb_dns_max_* pfb_dns_idle_timeout
-			enable log_level rules_all_interfaces rules_interfaces rules_log rules_tag rule_v4 rule_v6 appsec_timeout appsec_failure_action captcha_provider
+			enable log_level rules_all_interfaces rules_interfaces rules_log rules_tag pfb_dns_custom_servers.address rule_v4 rule_v6 appsec_timeout appsec_failure_action captcha_provider
 			aliasname format state header credential script_pre script_post cron dow order sort logging srcint filter_top1m whois_convert stateremoval
 			schedule_override schedule_weekday schedule_hour schedule_minute config.id item.name
 			blacklist_enable blacklist_lang blacklist_freq blacklist_logging blacklist_selected title xml size selected
@@ -73,23 +74,21 @@ final class PfbDiagExport
 			preScript updateFrequency countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
 			transport ztaInterfaces cnameValidation deny.domain denyRegex.pattern permit.domain permitRegex.pattern regexList.pattern whitelist.domain
-			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube schedule tldAllow
+			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
 			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldBlacklist.tld tldExclusions.domain tldWildcard
 			top1m top1mInclusions.tld aliases.alias blacklistLogging dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
 			countryWhitelistAction etBlock.category etMatch.category suppressionV4.cidr suppressionV6.cidr categoryFrequency categories spoa.aliases',
-		'secret' => 'maxmind_account maxmind_key asn_token top1m_token api_key captcha_secret captcha_site_key basic_user basic_password username password
+		'secret' => 'pfb_dns_custom_servers.host maxmind_account maxmind_key asn_token top1m_token api_key captcha_secret captcha_site_key basic_user basic_password username password
 			value apiKey captchaSecret captchaSiteKey ipinfoToken maxmindAccount maxmindKey top1mToken basicUser basicPassword credentials proxyUser
 			proxyPassword',
 		'text' => 'description descr label scheduleLabel',
 		'url' => 'url feed',
 		'server' => 'lapi_url appsec_url lapiUrl appsecUrl proxyUrl',
 		'host' => 'pfb_dns_name dnsName',
-		'address' => 'pfb_dns_doh_trusted dohTrusted bindAddress groupPolicyBypassList.cidr feedHostAllowlist.cidr selfAddresses.address
-			networks.network',
-		'identifier' => 'identifiers.identifier',
+		'address' => 'spoa_listen pfb_dns_doh_trusted dohTrusted bindAddress groupPolicyBypassList.cidr feedHostAllowlist.cidr selfAddresses.address
+			networks.network identifiers.identifier',
 		'servers' => 'customServers',
-		'servers64' => 'pfb_dns_custom_servers',
-		'clients64' => 'pfb_client_policies',
+		'json64' => 'pfb_dns_custom_servers pfb_client_policies',
 		'list' => 'customList',
 		'list64' => 'custom v4suppression v6suppression whitelist pfb_regex_list pfb_noaaaa_list tld_wildcard_blacklist tld_wildcard_exclusion',
 		'address64' => 'pfb_gp_bypass_list pfb_feed_internal_allowlist',
@@ -98,23 +97,28 @@ final class PfbDiagExport
 		'name:user-group-id' => 'userGroups.id userGroups.group',
 		'name:policy' => 'policies.name',
 		'name:policy-id' => 'policies.id',
+		'name:schedule' => 'schedule',
 	];
 
 	/** The ends of a setting's name that make it a secret, whatever CLASSES says: at least the test harness's _SENSITIVE_TAG_WORDS. */
 	private const SECRET_WORDS = ['password', 'passwd', 'secret', 'token', 'apikey', 'authkey', 'privatekey', 'passphrase', 'psk', 'credential', 'key'];
 
-	/** The private ranges: the first bits of an address, how many, and how many a stand-in keeps. */
-	private const PRIVATE_RANGES = [["\x0a", 8, 8], ["\xac\x10", 12, 12], ["\xc0\xa8", 16, 16], ["\x64\x40", 10, 10], ["\xa9\xfe", 16, 16],
-		["\xfc", 7, 8], ["\xfe\x80", 10, 64]];
+	/** The private ranges by the size of an address: the first bits of an address, and how many of them a stand-in keeps. */
+	private const PRIVATE_RANGES = [
+		32 => [['00001010', 8], ['101011000001', 12], ['1100000010101000', 16], ['0110010001', 10], ['1010100111111110', 16]],
+		128 => [['1111110', 8], ['1111111010', 64]],
+	];
 
-	private const IPV4 = '(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,3})?(?!\w|\.\w)';
+	// A dot can be escaped: a Regex List has addresses and names too
+	private const IPV4 = '(?<![\w.])\d{1,3}(?:\\\\?\.\d{1,3}){3}(?:/\d{1,3})?(?!\w|\\\\?\.\w)';
 	private const IPV6 = '(?<![\w:.])[0-9a-f]{0,4}:[0-9a-f:]*:(?:[0-9a-f]{0,4}|\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,3})?(?![\w:]|\.\w)';
+	private const MAC = '(?<![\w:-])(?:[0-9a-f]{2}([:-])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})(?![\w:-])';
 
 	private readonly string $key;
 	private string $domain = '';
 	/** @var array<string, array<string, string>> the stand-ins given so far, by kind and real value */
 	private array $given = [];
-	/** @var array<string, true> the public addresses that a user or the box has, as inet_pton() gives them */
+	/** @var array<int, array<string, true>> the public addresses and networks that a user or the box has: their first bits, by how many */
 	private array $own = [];
 	/** @var array<string, true> the catalog's addresses, without http:// or https:// */
 	private array $catalog = [];
@@ -136,9 +140,10 @@ final class PfbDiagExport
 		$stored = $this->stored($file);
 		$reply = pfb_core_call('GetSettings', [], NULL, PFB_CORE_PAGE_TIMEOUT);
 		$projections = $reply['body']['projections'] ?? NULL;
-		$core = is_array($projections) ? ['revision' => $reply['body']['revision'] ?? NULL,
-			'projections' => array_combine(array_map(static fn(array $p): string => substr($p['resourceId'], strlen('settings/')), $projections),
-				array_column($projections, 'value'))] : NULL;
+		$core = is_array($projections) ? ['revision' => $reply['body']['revision'] ?? NULL, 'projections' => []] : NULL;
+		foreach ($core === NULL ? [] : $projections as $projection) {
+			$core['projections'][substr($projection['resourceId'], strlen('settings/'))] = $projection['value'];
+		}
 		$missing = $reply['error'] ?? $reply['body']['error']['message'] ?? "HTTP {$reply['status']}";
 		if ($this->standIns) {
 			$this->document($stored, $core, $missing);	// finds the addresses that users and the box have, wherever they are first named
@@ -177,10 +182,10 @@ final class PfbDiagExport
 	private function stored(string $file): DOMDocument
 	{
 		// pfSense before 2.9 writes an accented letter as an entity of HTML, which XML does not know
-		$text = preg_replace_callback('/&(?!(?:amp|lt|gt|quot|apos);)\w+;/', static fn(array $m): string => html_entity_decode($m[0], ENT_HTML5),
+		$text = (string) preg_replace_callback('/&(?!(?:amp|lt|gt|quot|apos);)\w+;/', static fn(array $m): string => html_entity_decode($m[0], ENT_HTML5),
 			(string) @file_get_contents($file));
 		$config = new DOMDocument();
-		if ($text === '' || !@$config->loadXML((string) $text, LIBXML_NONET | LIBXML_NOBLANKS | LIBXML_PARSEHUGE)) {
+		if ($text === '' || !@$config->loadXML($text, LIBXML_NONET | LIBXML_PARSEHUGE)) {
 			throw new RuntimeException('config.xml cannot be read');
 		}
 		$xpath = new DOMXPath($config);
@@ -190,7 +195,7 @@ final class PfbDiagExport
 		foreach ($xpath->query('/*/installedpackages/*[starts-with(name(), "pfblockerng") and name() != "pfblockerngsync"]') as $section) {
 			$root->appendChild($out->importNode($section, TRUE));
 		}
-		foreach (iterator_to_array((new DOMXPath($out))->query('/*/pfblockerng/config/hooks | //comment() | //processing-instruction()')) as $dropped) {
+		foreach (iterator_to_array((new DOMXPath($out))->query('/*/pfblockerng//hooks')) as $dropped) {
 			$dropped->parentNode->removeChild($dropped);
 		}
 		return $out;
@@ -226,7 +231,7 @@ final class PfbDiagExport
 			if ($child instanceof DOMElement) {
 				$this->elements($child, [...$path, $child->nodeName]);
 			} else {
-				$element->removeChild($child);	// text between elements is no setting
+				$element->removeChild($child);	// a comment, or text between elements, is no setting
 			}
 		}
 	}
@@ -257,6 +262,9 @@ final class PfbDiagExport
 			}
 			$value = pfb_sanitize_text_area($value);
 		}
+		if ($class !== 'json64') {
+			$value = $this->macs($value);
+		}
 		if (str_starts_with($class, 'name:')) {
 			return $this->name(substr($class, strlen('name:')), $value);
 		}
@@ -267,21 +275,19 @@ final class PfbDiagExport
 			'server' => $this->url($value, TRUE),
 			'host' => $this->host($value, TRUE),
 			'address' => $this->scan($value, TRUE),
-			'identifier' => $this->identifier($value),
 			'list', 'list64' => $this->lines($value, FALSE),
 			'address64' => $this->lines($value, TRUE),
 			'servers' => $this->servers($value),
-			'servers64' => $this->serverRows($value),
-			'clients64' => $this->clients($value),
+			'json64' => $this->document64($path, $value),
 			default => self::REDACTED,
 		};
 	}
 
-	/** The document policy/clients, which Core's settings hold too. */
-	private function clients(string $json): string
+	/** The JSON document $json that the setting $path holds. @param non-empty-list<string> $path */
+	private function document64(array $path, string $json): string
 	{
 		$value = json_decode($json, TRUE);
-		return is_array($value) ? self::json($this->tree($value, ['policy/clients'])) : self::REDACTED;
+		return is_array($value) ? self::json($this->tree($value, $path)) : self::REDACTED;
 	}
 
 	private function lines(string $text, bool $own): string
@@ -306,14 +312,6 @@ final class PfbDiagExport
 		}, explode("\n", $text)));
 	}
 
-	/** The DNS servers as config.xml has them. */
-	private function serverRows(string $json): string
-	{
-		$hide = static fn(string $v): string => $v === '' ? '' : self::REDACTED;
-		return self::json(array_map(fn(array $row): array => ['transport' => $row['transport'], 'address' => $this->scan($row['address']),
-			'host' => $hide($row['host']), 'descr' => $this->standIns ? $hide($row['descr']) : $row['descr']], pfb_dns_custom_rows(base64_encode($json))));
-	}
-
 	/** $url without a login, a query, or a path the catalog does not have: a provider can take its key in any of them. */
 	private function url(string $url, bool $own): string
 	{
@@ -321,13 +319,15 @@ final class PfbDiagExport
 		if (isset($this->catalog[self::schemeless($url)])) {
 			return $url;
 		}
-		if (preg_match('~^([a-z][a-z0-9+.-]*://)([^/?#]*@)?(\[[^]/?#]*\]|[^:/?#]*)(:\d+)?([^?#]*)(\?.*)?~is', $url, $m) === 1) {
-			$path = $m[5] ?? '';
+		// an @ further on: the login has a / ? or # of its own, and what looks like the host is a part of it
+		if (preg_match('~^([a-z][a-z0-9+.-]*://)([^/?#@]*@)?(\[[0-9a-f:.]+\]|[\w.-]*)(:\d+)?([/?#][^@]*)?$~iDu', $url, $m) === 1) {
+			[$path, $query] = explode('?', $m[5] ?? '', 2) + [1 => NULL];
 			return $m[1] . (($m[2] ?? '') === '' ? '' : self::REDACTED . '@') . $this->host($m[3], $own) . ($m[4] ?? '')
-				. ($path === '' || $path === '/' ? $path : '/' . self::REDACTED) . (isset($m[6]) ? '?' . self::REDACTED : '');
+				. ($path === '' || $path === '/' ? $path : '/' . self::REDACTED) . ($query === NULL ? '' : '?' . self::REDACTED);
 		}
-		// an AS number with its name, a country, a domain to look up, or a file of the GeoIP database; else a path or an rsync module
-		return preg_match('~^(?:AS\d+\b[^/@]*|[\w.-]+|/usr/local/share/GeoIP/[\w./-]+)$~iD', $url) === 1 ? $this->scan($url) : self::REDACTED;
+		// an AS number or a country with its name, a domain to look up, or a file of the GeoIP database; else a path or an rsync module
+		return preg_match('~^(?:(?:AS\d+|[A-Z][A-Z0-9](?:_rep)?)(?: \[.*\])?|[\w-]+(?:\.[\w-]+)+|/usr/local/share/GeoIP/[\w./-]+)$~Du', $url) === 1
+			? $this->scan($url) : self::REDACTED;
 	}
 
 	/** The host $host of a URL, or, when it is the box's $own service, whatever it is. */
@@ -348,14 +348,14 @@ final class PfbDiagExport
 		return $this->name('host', strtolower($host)) . '.home.arpa';
 	}
 
-	private function identifier(string $value): string
+	/** $text with a stand-in for each MAC address in it, in both states of the option. */
+	private function macs(string $text): string
 	{
-		if (preg_match('/^[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}$/iD', $value) !== 1) {
-			return $this->scan($value, TRUE);
-		}
-		$given = count($this->given['mac'] ?? []);
-		// 02: locally administered, so no manufacturer's
-		return $this->given['mac'][strtolower($value)] ??= '02:' . implode(':', str_split(sprintf('%010x', $given + 1), 2));
+		return (string) preg_replace_callback('~' . self::MAC . '~i', function (array $m): string {
+			$given = count($this->given['mac'] ?? []);
+			// 02: locally administered, so no manufacturer's
+			return $this->given['mac'][strtolower(str_replace([':', '-', '.'], '', $m[0]))] ??= '02:' . implode(':', str_split(sprintf('%010x', $given + 1), 2));
+		}, $text);
 	}
 
 	private function name(string $kind, string $value): string
@@ -375,17 +375,27 @@ final class PfbDiagExport
 		}
 		$text = (string) preg_replace_callback('~(' . self::IPV6 . '|' . self::IPV4 . ')(?:(\s*-\s*)(' . self::IPV6 . '|' . self::IPV4 . '))?~i',
 			function (array $m) use ($own): string {
-				$from = $this->address($m[1], $own);
+				$from = self::unescaped($m[1], fn(string $address): string => $this->address($address, $own));
 				if (!isset($m[3])) {
 					return $from;
 				}
 				$to = $this->address($m[3], $own);
 				return strcmp((string) @inet_pton($from), (string) @inet_pton($to)) > 0 ? $to . $m[2] . $from : $from . $m[2] . $to;
 			}, $text);
-		$local = 'local|localdomain|lan|internal|home\.arpa|in-addr\.arpa|ip6\.arpa';
-		$domain = $this->domain === '' || in_array($this->domain, explode('|', stripslashes($local)), TRUE) ? '' : '|(?:[\w-]+\.)*' . preg_quote($this->domain, '~');
-		return (string) preg_replace_callback("~(?<![\\w-])(?:(?:[\\w-]+\\.)+(?:{$local}){$domain})(?![\\w-]|\\.\\w)~i",
-			fn(array $m): string => $this->localHost($m[0]), $text);
+		$local = ['local', 'localdomain', 'lan', 'internal', 'home.arpa', 'in-addr.arpa', 'ip6.arpa', 'fritz.box'];
+		$pattern = static fn(string $name): string => str_replace('\.', '\\\\?\.', preg_quote($name, '~'));
+		$label = '[\w-]+\\\\?\.';
+		$names = "(?:{$label})+(?:" . implode('|', array_map($pattern, $local)) . ')'
+			. ($this->domain === '' || in_array($this->domain, $local, TRUE) ? '' : "|(?:{$label})*" . $pattern($this->domain));
+		return (string) preg_replace_callback("~(?<![\\w-])(?:{$names})(?![\\w-]|\\\\?\\.\\w)~iu",
+			fn(array $m): string => self::unescaped($m[0], $this->localHost(...)), $text);
+	}
+
+	/** What $standIn makes of $text without the backslashes before its dots, which it gets back. */
+	private static function unescaped(string $text, callable $standIn): string
+	{
+		$plain = str_replace('\\.', '.', $text);
+		return $plain === $text ? $standIn($text) : str_replace('.', '\\.', $standIn($plain));
 	}
 
 	/**
@@ -399,39 +409,40 @@ final class PfbDiagExport
 		if ($bytes === FALSE) {
 			return $text;
 		}
-		if (str_starts_with($bytes, "\0\0\0\0\0\0\0\0\0\0\xff\xff")) {
-			return $length === NULL ? '::ffff:' . $this->address((string) inet_ntop(substr($bytes, 12)), $own) : $text;
+		if (str_starts_with($bytes, "\0\0\0\0\0\0\0\0\0\0\xff\xff") && (int) ($length ?? 128) >= 96) {
+			$inner = $this->address(inet_ntop(substr($bytes, 12)) . ($length === NULL ? '' : '/' . ((int) $length - 96)), $own);
+			return '::ffff:' . strtok($inner, '/') . ($length === NULL ? '' : "/{$length}");
 		}
 		$size = 8 * strlen($bytes);
-		$bits = implode('', array_map(static fn(string $byte): string => sprintf('%08b', ord($byte)), str_split($bytes)));
-		$keep = NULL;
+		$bits = vsprintf(str_repeat('%08b', strlen($bytes)), unpack('C*', $bytes));
+		$network = $length !== NULL && !str_contains(substr($bits, (int) $length), '1');
 		$fake = '';
-		foreach (self::PRIVATE_RANGES as [$start, $shared, $kept]) {
-			$first = implode('', array_map(static fn(string $byte): string => sprintf('%08b', ord($byte)), str_split($start)));
-			if (($size === 32) === ($shared !== 7 && $start !== "\xfe\x80") && strncmp($bits, $first, $shared) === 0) {
-				$keep = $kept;
+		foreach (self::PRIVATE_RANGES[$size] as [$start, $kept]) {
+			if (str_starts_with($bits, $start)) {
 				$fake = substr($bits, 0, $kept);
 			}
 		}
-		if ($keep === NULL) {
-			$loopback = $size === 32 ? $bytes[0] === "\x7f" || $bytes[0] === "\0" : substr($bytes, 0, 15) === str_repeat("\0", 15);
-			if ($own && !$loopback) {
-				$this->own[$bytes] = TRUE;
-			}
-			if (!isset($this->own[$bytes])) {
-				return $text;
-			}
+		if ($fake === '') {
 			// the addresses for tests and for documentation: 198.18.0.0/15 and 2001:db8::/32
 			$fake = $size === 32 ? sprintf('%08b%07b', 198, 9) : sprintf('%016b%016b', 0x2001, 0xdb8);
-			$keep = strlen($fake);
+			$loopback = $size === 32 ? $bytes[0] === "\x7f" || $bytes[0] === "\0" : str_starts_with($bytes, str_repeat("\0", 15));
+			$shared = $network ? (int) $length : $size;
+			// an IPv6 address with ff:fe in the middle of its last half has a device's MAC address around it
+			if (!$loopback && $shared > strlen($fake) && ($own || $size === 128 && substr($bytes, 11, 2) === "\xff\xfe")) {
+				$this->own[$shared][substr($bits, 0, $shared)] = TRUE;
+			}
+			if (array_filter($this->own, static fn(array $own, int $n): bool => $n <= $shared && isset($own[substr($bits, 0, $n)]), ARRAY_FILTER_USE_BOTH) === []) {
+				return $text;
+			}
 		}
-		if ($length !== NULL && (int) $length <= $keep) {
+		$keep = strlen($fake);
+		if ($network && (int) $length <= $keep) {
 			return $text;
 		}
 		for ($i = $keep; $i < $size; $i++) {
 			$fake .= (string) ((int) $bits[$i] ^ (ord(hash_hmac('sha256', substr($bits, 0, $i), $this->key, TRUE)) & 1));
 		}
-		if ($length !== NULL && !str_contains(substr($bits, (int) $length), '1')) {
+		if ($network) {
 			$fake = str_pad(substr($fake, 0, (int) $length), $size, '0');
 		}
 		$fake = (string) inet_ntop(implode('', array_map(static fn(string $byte): string => chr((int) bindec($byte)), str_split($fake, 8))));

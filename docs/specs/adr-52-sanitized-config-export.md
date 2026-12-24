@@ -80,7 +80,9 @@ Today the bug-report template asks users to redact `config.xml` by hand — erro
 
 One table in the engine gives each known setting of both parts a class. **A setting that the
 table does not name is written as `REDACTED`**, so a new or forgotten field cannot leak. In
-the Core part this is about text: a switch or a number keeps its value.
+the Core part this is about text: a switch or a number keeps its value. The table goes by the
+name of a setting, and by its parent's name too where its own says too little (`name`, `id`,
+`value`).
 
 | Class | Holds | Stand-ins on (default) | Stand-ins off |
 |---|---|---|---|
@@ -88,7 +90,7 @@ the Core part this is about text: a switch or a number keeps its value.
 | secret | anything that signs in somewhere | `REDACTED` | `REDACTED` |
 | URL | feed sources and service addresses | see URLs | see URLs |
 | personal | names and addresses of users and devices | stand-in | kept |
-| MAC address | an identifier of a user | stand-in | stand-in |
+| a MAC address in any of these | an identifier of a user, or a note | stand-in | stand-in |
 | free text | descriptions, and the comments in lists | `REDACTED` when not empty | kept |
 
 - **Wholesale drops** (before anything else): the entire `pfblockerngsync` node (sync
@@ -107,12 +109,14 @@ the Core part this is about text: a switch or a number keeps its value.
 - **Encoded text**: a setting stored as base64 (custom lists, suppression lists, the
   whitelist, the regex list, `pfb_client_policies`) is decoded, treated line by line or as
   JSON, and written as readable text. One that cannot be decoded is `REDACTED`.
-- **URLs**: userinfo becomes `REDACTED@` and the entire query string `?REDACTED`, with no list
-  of parameter names to keep current. The path of a source stays only when the feeds catalog
-  holds the same address; any other path becomes `/REDACTED`, since some providers put the key
-  there. The host stays, unless it is personal (below). An rsync, FTP or local source follows
-  the same rule. A custom DNS server is an address or `REDACTED`: some providers put the
-  account's id into the host name.
+- **URLs**: an address that the feeds catalog holds stays as it is: it has a field's name where
+  a key goes. In any other, userinfo becomes `REDACTED@`, the entire query string `?REDACTED`,
+  with no list of parameter names to keep current, and the path `/REDACTED`, since some
+  providers put the key there. The host stays, unless it is personal (below). A URL with an
+  `@` after its host is `REDACTED` whole: its login has a `/`, `?` or `#` of its own. So is a
+  source that is no URL, such as an rsync module or a local file, unless it is an AS number, a
+  country or a domain. The name of a custom DNS server is `REDACTED`: some providers put the
+  account's id into it.
 
 ### Stand-ins
 
@@ -120,12 +124,13 @@ A stand-in is a **fake but valid value of the same kind**, so the file still rea
 parses, like real settings. One value gets one stand-in in the whole file, in both parts.
 
 - **Which values**: every value of a personal setting (users and their identifiers, User
-  Groups and Group Policies with their ids, networks, the Group Policy bypass list, the box's
+  Groups and Group Policies with their ids, the schedules they name, networks, the Group Policy bypass list, the box's
   own addresses, the proxy's host, the pfB-DNS name). Beyond those settings: every private
-  address and every local host name found in a kept value. An address that a personal setting
-  holds is replaced wherever it appears.
+  address and every local host name found in a kept value, also one escaped for a regular
+  expression. A public address that a personal setting holds, or that is in a network it holds,
+  is replaced wherever it appears; so is a public IPv6 address made from a MAC address.
 - **A local host name** is under the box's own domain, or ends in `.local`, `.localdomain`,
-  `.lan`, `.internal`, `.home.arpa`, `.in-addr.arpa` or `.ip6.arpa`. The host of a URL is local
+  `.lan`, `.internal`, `.fritz.box`, `.home.arpa`, `.in-addr.arpa` or `.ip6.arpa`. The host of a URL is local
   without a dot too. The engine reads `system/domain` for this test alone and
   never writes it.
 - **Private IP addresses** (RFC 1918, 100.64.0.0/10, link-local, IPv6 ULA) get another address
@@ -134,12 +139,13 @@ parses, like real settings. One value gets one stand-in in the whole file, in bo
   keeps its prefix length. Each bit after the range's own prefix is flipped or not by an HMAC of
   the bits before it, under a random key made for each export and never written. A whole private
   range, such as `10.0.0.0/8`, loopback and the unspecified address stay as they are.
-- **Public IP addresses** in personal settings get addresses in turn from `198.18.0.0/15` and
-  `2001:db8::/32`. Public addresses elsewhere, such as in a custom list, stay.
-- **MAC addresses** occur only as identifiers of users, and get `02:00:00:00:00:01` and on
-  (locally administered, so no vendor's) in **both** states of the checkbox: which user has
-  one matters for a diagnosis, the address itself does not.
-- **Names**: `user-1`, `user-group-1`, `policy-1`, `host-1.home.arpa`.
+- **Public IP addresses** get one of `198.18.0.0/15` or `2001:db8::/32` by the same mapping. A
+  public network as wide as these, or wider, stays: it names nobody.
+- **MAC addresses** get `02:00:00:00:00:01` and on (locally administered, so no vendor's) in
+  **both** states of the checkbox: which user has one matters for a diagnosis, the address
+  itself does not. With the checkbox off, an IPv6 address made from a MAC address stays, as
+  every IP address does.
+- **Names**: `user-1`, `user-group-1`, `policy-1`, `schedule-1`, `host-1.home.arpa`.
 - **Limits**, stated on the page: a name typed into the name of a feed or an alias stays, and an
   address range keeps its ends in order but not its size. Two exports of one box have different
   stand-ins, so they cannot be compared address by address.
