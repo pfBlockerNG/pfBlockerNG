@@ -768,3 +768,177 @@ def test_user_blocks_stay_closed_when_a_feed_exempts_the_name(
     finally:
         h.unblock_egress()
         h.reset(deployed_vm)
+
+
+def _expect(client_vm: SmokeVM, probes: tuple[tuple[str, str], ...]) -> None:
+    """Collect each name, then compare the whole setup once."""
+    mismatches: list[str] = []
+    for name, want in probes:
+        answer = h.dns_probe_client(client_vm, name, "A")
+        if want == "blocked":
+            ok = h.is_vip(answer)
+            expect = "blocked (VIP)"
+        else:
+            ok = h.resolves_to(answer, STUB_DNS_A) and not h.is_vip(answer)
+            expect = f"open ({STUB_DNS_A})"
+        if not ok:
+            mismatches.append(f"{name}: expected {expect}, got {answer}")
+    assert not mismatches, "expected vs actual:\n" + "\n".join(mismatches)
+
+
+def _write_tld_allow_only_com(vm: SmokeVM) -> None:
+    """The same keys as _write_tld_allow_config: only com is selected."""
+    snippet = (
+        f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
+        "$s['tld_allow'] = 'on';\n"
+        "$s['tld_allow_gtld'] = 'com';\n"
+        f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
+        "write_config('pfBlockerNG smoke: issue #5895 TLD Allow');\n"
+        "echo 'OK';"
+    )
+    result = h.php_eval(vm, snippet, timeout=90)
+    if result.returncode != 0 or "OK" not in result.stdout:
+        raise RuntimeError(
+            f"_write_tld_allow_only_com failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
+        )
+
+
+def test_tld_allow_keeps_a_synthetic_suffix_closed_when_a_feed_exempts_it(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """Only com is allowed. A feed exception leaves another suffix closed, and opens a .com name."""
+    tld = f"pfb5895{uuid.uuid4().hex}"
+    both = f"shop.{tld}"
+    only_exempt = f"only.{tld}"
+    whitelisted = f"open.{tld}"
+    com_name = h.unique_domain("pfb5895com")
+    block_url = h.write_local_feed(deployed_vm, "smoke_5895_tld_block.txt", h.abp_feed(f"||{both}^", f"||{com_name}^"))
+    exempt_url = h.write_local_feed(
+        deployed_vm,
+        "smoke_5895_tld_exc.txt",
+        h.abp_feed(f"@@||{both}^", f"@@||{only_exempt}^", f"@@||{whitelisted}^", f"@@||{com_name}^"),
+    )
+    spec = h.DnsblCase(
+        aliasname="smoke5895tld",
+        feed_url=block_url,
+        header="smoke5895tld",
+        mode=h.DnsblMode.VIP,
+        extra_rows=[("smoke5895tldexc", exempt_url)],
+        whitelist=[whitelisted],
+    )
+    h.unblock_egress()
+    try:
+        h.inject(deployed_vm, spec)
+        _write_tld_allow_only_com(deployed_vm)
+        allow = h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/tld_allow")
+        assert allow == "on", f"TLD Allow: expected 'on', got {allow!r}"
+        selected = h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/tld_allow_gtld")
+        assert selected == "com", f"TLD Allow list: expected 'com', got {selected!r}"
+        h.reload(deployed_vm, "updatednsbl")
+        h.unblock_egress()
+        _expect(
+            client_vm,
+            (
+                (both, "blocked"),
+                (only_exempt, "blocked"),
+                (whitelisted, "opened"),
+                (com_name, "opened"),
+            ),
+        )
+    finally:
+        h.unblock_egress()
+        h.reset(deployed_vm)
+
+
+def test_idn_always_keeps_an_xn_name_closed_when_a_feed_exempts_it(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """IDN Always keeps an xn-- name closed when a feed exempts it. The Whitelist opens one."""
+    closed = f"xn--pfb{uuid.uuid4().hex}.com"
+    opened = f"xn--open{uuid.uuid4().hex}.com"
+    exempt_url = h.write_local_feed(
+        deployed_vm,
+        "smoke_5895_idn_exc.txt",
+        h.abp_feed(f"@@||{closed}^", f"@@||{opened}^"),
+    )
+    spec = h.DnsblCase(
+        aliasname="smoke5895idn",
+        feed_url=exempt_url,
+        header="smoke5895idn",
+        mode=h.DnsblMode.VIP,
+        whitelist=[opened],
+        idn_mode="on",
+    )
+    h.unblock_egress()
+    try:
+        h.inject(deployed_vm, spec)
+        h.reload(deployed_vm, "updatednsbl")
+        h.unblock_egress()
+        _expect(client_vm, ((closed, "blocked"), (opened, "opened")))
+    finally:
+        h.unblock_egress()
+        h.reset(deployed_vm)
+
+
+def test_idn_confusable_opens_a_name_a_feed_exempts(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """A feed exception opens one confusable name. A second, with no exception, stays blocked."""
+    opened = "xn--pple-43d.com"
+    closed = "xn--mxa00ab.com"
+    exempt_url = h.write_local_feed(deployed_vm, "smoke_5895_conf_exc.txt", h.abp_feed(f"@@||{opened}^"))
+    spec = h.DnsblCase(
+        aliasname="smoke5895conf",
+        feed_url=exempt_url,
+        header="smoke5895conf",
+        mode=h.DnsblMode.VIP,
+        idn_mode="confusable",
+        idn_block_malicious=True,
+    )
+    h.unblock_egress()
+    try:
+        h.inject(deployed_vm, spec)
+        h.reload(deployed_vm, "updatednsbl")
+        h.unblock_egress()
+        _expect(client_vm, ((opened, "opened"), (closed, "blocked")))
+    finally:
+        h.unblock_egress()
+        h.reset(deployed_vm)
+
+
+def test_a_permit_source_leaves_a_blacklisted_tld_closed(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """A Permit source leaves a blacklisted suffix closed, and opens a .com name a feed blocks."""
+    tld = f"pfb5895{uuid.uuid4().hex}"
+    blacklisted = f"shop.{tld}"
+    com_name = h.unique_domain("pfb5895permit")
+    deny_url = h.write_local_feed(deployed_vm, "smoke_5895_permit_deny.txt", h.abp_feed(f"||{com_name}^"))
+    permit_url = h.write_local_feed(deployed_vm, "smoke_5895_permit.txt", f"{blacklisted}\n{com_name}\n")
+    deny = h.DnsblCase(
+        aliasname="smoke5895deny",
+        feed_url=deny_url,
+        header="smoke5895deny",
+        mode=h.DnsblMode.VIP,
+    )
+    permit = h.DnsblCase(
+        aliasname="smoke5895permit",
+        feed_url=permit_url,
+        header="smoke5895permit",
+        mode=h.DnsblMode.VIP,
+    )
+    h.unblock_egress()
+    try:
+        h.inject_dnsbl_lists(deployed_vm, [(deny, "Deny"), (permit, "Permit")])
+        _write_tld_blacklist(deployed_vm, tld)
+        wildcard = h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard")
+        assert wildcard == "on", f"Wildcard Blocking: expected 'on', got {wildcard!r}"
+        stored = h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard_blacklist")
+        expect_stored = h._b64_textarea([tld])
+        assert stored == expect_stored, f"TLD Blacklist: expected {expect_stored!r}, got {stored!r}"
+        h.reload(deployed_vm, "updatednsbl")
+        h.unblock_egress()
+        _expect(client_vm, ((blacklisted, "blocked"), (com_name, "opened")))
+    finally:
+        h.unblock_egress()
+        h.reset(deployed_vm)

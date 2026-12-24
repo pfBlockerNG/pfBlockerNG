@@ -115,4 +115,42 @@ final class DnsblEvalOrderHelpTest extends TestCase
 		$this->assertStringContainsString('DNSBL Webserver Configuration', $source);
 		$this->assertStringContainsString("A &lt;VIP&gt;", $source);
 	}
+
+	public function testWhichRuleWinsListsFourLevelsStrongestFirst(): void
+	{
+		$block = self::evalOrderBlock(self::source());
+		$this->assertSame(2, preg_match_all('/<ol>(.*?)<\/ol>/s', $block, $lists), 'the block keeps the discovery list and adds which rule wins');
+		$this->assertStringContainsString('Feed lists, exact name', $lists[1][0]);
+		$levels = [
+			'Your <strong>DNSBL Whitelist</strong> always opens a site. So does your own <code>@@</code> line in a <strong>Custom List</strong>.',
+			'Your own blocks: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong>, and <strong>IDN Blocking</strong> set to <strong>Always</strong>.',
+			'Exceptions of a feed (<code>@@</code>), and the domains of a source set to <strong>Permit</strong>.',
+			'Blocks of a feed.',
+		];
+		$winning = $lists[1][1];
+		$last = -1;
+		foreach ($levels as $level) {
+			$pos = strpos($winning, $level);
+			$this->assertNotFalse($pos, "which-rule-wins list must name '{$level}'");
+			$this->assertGreaterThan($last, $pos, 'the four levels stay strongest first');
+			$last = $pos;
+		}
+		$this->assertStringContainsString('<strong>Which rule wins, strongest first:</strong>', $block);
+		$this->assertStringNotContainsString('If a block is found, a whitelist entry, an ABP allow rule', $block);
+	}
+
+	public function testWhichRuleWinsGivesTheBlacklistExampleAndTheConfusableSentence(): void
+	{
+		$block = self::evalOrderBlock(self::source());
+		$this->assertStringContainsString(
+			'Example: <code>xyz</code> is on the <strong>TLD Blacklist</strong>, and a feed has an exception for <code>shop.xyz</code>. The site stays blocked; add it to the <strong>DNSBL Whitelist</strong> to open it.',
+			$block
+		);
+		$this->assertStringContainsString(
+			'<strong>IDN Blocking</strong> set to <strong>Confusable</strong> judges a name by its look and can be wrong, so an exception of a feed can still open such a name.',
+			$block
+		);
+		$this->assertStringContainsString('Between feeds, a rule marked <code>$important</code> counts more than one without.', $block);
+		$this->assertStringContainsString('When several rules match, the strongest one is reported and decides the reply.', $block);
+	}
 }
