@@ -2223,6 +2223,11 @@ if (!class_exists('Form_Input', FALSE)) {
 			return $this;
 		}
 
+		public function addClass(string ...$classes): static
+		{
+			return $this;
+		}
+
 		public function __toString(): string
 		{
 			return '<input name="' . htmlspecialchars($this->name) . '" id="' . htmlspecialchars($this->name) . '" type="' . htmlspecialchars($this->type)

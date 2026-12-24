@@ -1,0 +1,78 @@
+"""Tier-B proof that the Custom Gateway pickers select the stored gateway alone (issue #5908).
+
+Marker ``ui_e2e``: the pages are read from the smoke VM, with pfSense's own form classes. pfSense's ``Form_Select``
+takes the names ``1e1`` and ``10e0`` as one value, and a browser submits the last selected option.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
+
+import pytest
+
+from .. import helpers
+from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _free_rowid
+from .webui import selected_options
+
+if TYPE_CHECKING:
+    from .webui import WebUI
+
+pytestmark = pytest.mark.ui_e2e
+
+GATEWAY_GROUPS = "gateways/gateway_group"
+DNSBL = "installedpackages/pfblockerngdnsblsettings/config/0"
+AFRICA = "installedpackages/pfblockerngafrica/config/0"
+
+
+def _php(vm: helpers.SmokeVM, code: str) -> None:
+    write = "$ok = write_config('pfBlockerNG smoke: issue 5908');"
+    result = helpers.php_eval(vm, f"{code}\n{write}\necho $ok === FALSE || $ok === -1 ? 'REFUSED' : 'DONE';")
+    assert result.returncode == 0 and "DONE" in result.stdout, f"{result.stdout}\n{result.stderr}"
+
+
+@pytest.fixture
+def pages(smoke_vm: helpers.SmokeVM) -> Iterator[list[str]]:
+    """The three pages, on settings that store the gateway groups ``1e1`` (inbound) and ``10e0`` (outbound)."""
+    rowid = _free_rowid(smoke_vm, CFG_IPV4)
+    group = f"{CFG_IPV4}/{rowid}"
+    paths = (GATEWAY_GROUPS, DNSBL, AFRICA, group)
+    before = {
+        path: helpers._php_read_scalar(
+            smoke_vm, "", f"base64_encode(json_encode(config_get_path({helpers._php_str(path)})))"
+        )
+        for path in paths
+    }
+    stored = "".join(
+        f"config_set_path('{path}/agateway_in', '1e1');\nconfig_set_path('{path}/agateway_out', '10e0');\n"
+        for path in (DNSBL, AFRICA, group)
+    )
+    _php(
+        smoke_vm,
+        f"config_set_path('{GATEWAY_GROUPS}', [['name' => '1e1', 'item' => []], ['name' => '10e0', 'item' => []]]);\n"
+        f"config_set_path('{group}', ['aliasname' => 'smoke5908', 'action' => 'Disabled', 'row' => []]);\n{stored}",
+    )
+    try:
+        yield [
+            f"{CATEGORY_PAGE}?type=ipv4&rowid={rowid}",
+            "/pfblockerng/pfblockerng_dnsbl.php",
+            "/pfblockerng/pfblockerng_Africa.php",
+        ]
+    finally:
+        _php(
+            smoke_vm,
+            "".join(
+                f"$was = json_decode(base64_decode('{value}'), TRUE);\n"
+                f"$was === NULL ? config_del_path('{path}') : config_set_path('{path}', $was);\n"
+                for path, value in before.items()
+            ),
+        )
+
+
+def test_the_custom_gateway_pickers_select_the_stored_gateway_alone(webui: WebUI, pages: list[str]) -> None:
+    selected = {
+        page: [selected_options(html, field) for field in ("agateway_in", "agateway_out")]
+        for page in pages
+        for html in [webui.get(page).text]
+    }
+    assert selected == {page: [["1e1"], ["10e0"]] for page in pages}
