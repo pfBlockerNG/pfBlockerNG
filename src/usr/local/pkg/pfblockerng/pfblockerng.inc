@@ -18367,9 +18367,9 @@ function pfb_sweep_legacy_tmp(string $tmp = '/tmp', ?int $owner = NULL): void {
 }
 
 /**
- * The temporary IP unlocks Core holds (issue #1508, owner 2026-12-14: Core keeps each address out of the tables until it expires), as
- * rows of address, table (the one it was unlocked from) and expires (Unix seconds); an entry that is no address, whose table is no word
- * or that has no expiry or one already past (it has ended) is left out. $deny is the Deny tables, which every unlock covers besides its
+ * The temporary IP unlocks Core holds (issue #1508, owner 2026-12-14: Core keeps each address out of the tables until it expires, or
+ * until an Update leaves only GeoIP and Custom Lists blocking it, issue #5811), as rows of address, table (the one it was unlocked
+ * from) and expires (Unix seconds); an entry that is no address, whose table is no word or that has no expiry or one already past (it has ended) is left out. $deny is the Deny tables, which every unlock covers besides its
  * own (issue #4716). A Core that does not answer gives none, and $error says why, as one line; it is NULL otherwise. $queued is TRUE when
  * the set is a change Core keeps until a running Update has ended. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
