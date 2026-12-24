@@ -231,23 +231,10 @@ final class PfbRemoveStatesTest extends TestCase
 		return is_file($log) ? (string) file_get_contents($log) : '';
 	}
 
-	/**
-	 * Run the REAL pfb_remove_states() and return the recorded kill log.
-	 *
-	 * The walk reads first-seen state-array keys before creating them (an
-	 * appliance-tolerated E_WARNING under PHP 8) — swallow warnings/deprecations
-	 * around the call with a scoped handler (PHPUnit's own handler records them
-	 * regardless of error_reporting masking), so the suite output stays
-	 * signal-only. Real Errors (the pre-fix #702 crash) still surface.
-	 */
+	/** Run the REAL pfb_remove_states() and return the recorded kill log. */
 	private function runRemoveStates(): string
 	{
-		set_error_handler(static fn (): bool => TRUE, E_WARNING | E_DEPRECATED);
-		try {
-			pfb_remove_states();
-		} finally {
-			restore_error_handler();
-		}
+		pfb_remove_states();
 		$kill_log = "{$this->root}/kill.log";
 		return is_file($kill_log) ? (string) file_get_contents($kill_log) : '';
 	}

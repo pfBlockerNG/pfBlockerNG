@@ -27609,7 +27609,7 @@ function pfb_filterrules() {
 							$type = 'unkn(%u)';
 						}
 	
-						if (!is_array($rule_list[$id])) {
+						if (!isset($rule_list[$id])) {
 							$rule_list[$id] = array();
 						}
 	
@@ -28073,7 +28073,7 @@ function pfb_collect_localip(bool $wan_neighbours = TRUE) {
 
 	// Collect 1:1 NAT IP addresses for inbound/outbound list matching
 	foreach (config_get_path('nat/onetoone', []) as $onetoone) {
-		$pfb_local[] = $onetoone['source']['address'];
+		$pfb_local[] = $onetoone['source']['address'] ?? '';
 	}
 
 	// Replace each 'Firewall Alias' with its addresses and subnets (#782, #784); a host name or a range is left out.
@@ -28105,6 +28105,7 @@ function pfb_collect_localip(bool $wan_neighbours = TRUE) {
 		if (!is_array($int)) {
 			continue;
 		}
+		$int += ['ipaddr' => ''];
 		// The configuration has no address of an OpenVPN interface; the network of a server's holds its clients.
 		if (!$wan_neighbours && str_starts_with($int['if'] ?? '', 'ovpns')) {
 			$network = get_interface_ip($ifname) . '/' . get_interface_subnet($ifname);
