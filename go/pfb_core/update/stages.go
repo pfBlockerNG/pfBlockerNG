@@ -528,6 +528,12 @@ func (u *updater) changeDetection() error {
 		return err
 	}
 	u.plan = plan
+	// A Reload resolves nothing, and no record says which names a Domain/AS list was last resolved from: a change that waits may
+	// be that list's, so it is left to the apply Update it asks for (issue #5831).
+	if u.req.Force == "parse" && PendingApply(u.stateDir, u.settings) &&
+		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {
+		u.token, u.fileToken = nil, ""
+	}
 	// Until the settle succeeds, the earlier pending feeds and every feed this Update runs stay pending: an apply that
 	// defers or fails, or a stage that fails, leaves them to the next Update.
 	held := slices.Concat(u.pending, plan.PendingFeeds)
@@ -985,7 +991,7 @@ func (u *updater) applyPrefixes() []string {
 // removal, within the scope (applyPrefixes); or, outside the window, the pending mark alone. Taken from the store, it also
 // hands the apply what an earlier Update published and no apply took. While the package is off it lists none of them: the
 // apply takes the package's aliases down. The token is the Updater's own snapshot's, and only an apply Update or a manual
-// Update of both scopes has one (issue #4621).
+// Update of both scopes has one (issue #4621), but not a Reload that may not build all of the change (issue #5831).
 func (u *updater) request() (apply.Request, error) {
 	outside := u.plan.Decision == worklist.Pending
 	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), PendingOutsideWindow: outside, Issues: u.issues,

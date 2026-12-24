@@ -100,6 +100,22 @@ func TestAForcedDownloadBuildsAChangedCustomList(t *testing.T) {
 	}
 }
 
+// WHEN a list set to Never has a feed that was never downloaded THEN a forced download of both scopes runs it, and one of a single
+// scope, which settles no change, leaves it (issue #5831).
+func TestAForcedDownloadRunsANeverListsNewFeedInBothScopes(t *testing.T) {
+	t.Parallel()
+	for scope, want := range map[string]int{"both": 1, "ip": 0} {
+		f := newFixture(t, "http://192.0.2.1/list")
+		f.group["updateFrequency"] = "Never"
+		if err := os.Remove(f.path(".orig")); err != nil {
+			t.Fatal(err)
+		}
+		if items := build(t, f.input(Input{Trigger: "manual", Scope: scope, Force: "download"})).Items; len(items) != want {
+			t.Errorf("scope %s: expected %d items, actual %+v", scope, want, items)
+		}
+	}
+}
+
 // WHEN the domain of a Custom List does not resolve in an Update with force download or both THEN the run fails and leaves the last list
 // and a fail marker.
 func TestAForcedDownloadKeepsTheLastListOfAFailedDomain(t *testing.T) {

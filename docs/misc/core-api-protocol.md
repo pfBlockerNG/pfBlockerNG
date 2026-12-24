@@ -380,7 +380,8 @@ at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside th
 does not wait for the window.
 
 - **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
-  Update read at its start: one placed while it runs still waits. An Update whose apply fails, or that is skipped or ends before its record,
+  Update read at its start: one placed while it runs still waits. A Reload (`force` `parse`) does not settle it while an enabled group has a
+  Domain/AS list (`whoisConvert`), which it does not resolve again (issue #5831). An Update whose apply fails, or that is skipped or ends before its record,
   leaves the change waiting, and so does a `retry`, `scheduled` or one-scope Update (as issue #4621).
 - **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last, as after
   a rollback before any Update took up the change. Once an Update began to build the lists of another file, or an
@@ -817,8 +818,10 @@ the Groups page first. A write leaves a hidden group's own fields and rows untou
 rule above: a header Core drops from the type is removed from every group of the type, hidden ones included.
 A write flags no custom list for a rebuild (issues #4450 and #5718). While the package is on, an enabled group's custom list is
 rebuilt from the projection by a `manual` Update of its scope with `force` `none`, `download` or `both`, by an `apply` Update, and,
-inside the apply window, by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. Every other
-Update leaves the list as it is; `parse` parses the stored text again, and takes the projection's only when none is stored.
+inside the apply window, by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. A `manual`
+Update of scope `both` with `force` `parse` rebuilds from the projection too, but for a Domain/AS list (`whoisConvert`), whose stored
+answer it parses again (issue #5831). Every other Update leaves the list as it is; `parse` of one scope parses the stored text again.
+Any `parse` takes the projection's text when none is stored.
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
 `Disabled` group; `native` when either Advanced Inbound or Outbound invert (`autoaddrnot_in`, `autoaddrnot_out`) is stored `on`
@@ -2352,8 +2355,10 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   only when a pass runs. Exit status 75 of the apply makes the Update `skipped`, 2 fails it; what an apply that failed
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
   snapshot's, as the settings read gave it, and only an `apply` Update or a `manual` Update of scope `both` hands one:
-  only a walk of every feed of that snapshot builds all a pending change added. A `retry`, `scheduled` or one-scope
-  `manual` Update hands none, and its apply settles nothing and moves no HA apply record; the change stays pending for the
+  only a walk of every feed of that snapshot builds all a pending change added. A Reload (`force` `parse`) of scope `both` hands none
+  while a change waits and an enabled group has a Domain/AS list (issue #5831): it does not resolve the list, and Core has no record
+  of the names the list was last resolved from, so the change may be that list's. A `retry`, `scheduled` or one-scope
+  `manual` Update hands none, and the apply of an Update that hands none for these reasons settles nothing and moves no HA apply record; the change stays pending for the
   `apply` Update it asks for (issue #4621). The apply replaces a pending-changes marker that holds no valid token with a
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
@@ -2422,7 +2427,7 @@ checks the request's shape, and the apply honours `scope` when it acts: `dnsbl` 
 (`ip-set/DNSBLIP/*`) alone (issue #4564). Each of `resources` and `removed` is still
 refused over 4,096 entries with `<list> holds more than 4096 entries`, a check that runs before the combined bound.
 
-For an `apply` Update or a `manual` Update of scope `both`, Core writes `pendingToken` as the settings read gave it (`platform.pendingToken`) and does not validate it. The apply reads
+For an `apply` Update or a `manual` Update of scope `both`, Core writes `pendingToken` as the settings read gave it (`platform.pendingToken`) and does not validate it. It leaves the token out of a Reload that may not have built the change ([above](#the-core-updater-loop), issue #5831): pfSense's apply of a `manual` Update without a token settles nothing while its marker is pending. The apply reads
 a value outside the rule above as no token, so the request is not refused for it (issue #4263, owner 2026-11-23). When the pending-changes
 marker still holds such a token, the apply replaces it by a fresh mark (what was pending stays pending, for the next apply
 to settle) and files the issue `pending-marker` `apply`
