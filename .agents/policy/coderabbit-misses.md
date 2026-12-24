@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `5af388b27`  core: check for a new feeds catalog once a day (#5692)  (#5957) — two quota notices, no review; Leveret triaged, Codex out of quota
 - `9c93cb686`  feedstage: fail a feed whose pre-script is missing, and keep its last list  (#5948) — not requested (owner); Leveret triaged, Codex out of quota
 - `bb96665ac`  core: count a group's enabled feeds, not its first row, as an alias  (#5950) — not requested (owner); Leveret triaged, Codex out of quota
 - `98c9fed1d`  core: end a block through a CNAME when the CNAME ends (#5932, #5189)  (#5956) — two quota notices, no review; Leveret triaged, Codex out of quota
