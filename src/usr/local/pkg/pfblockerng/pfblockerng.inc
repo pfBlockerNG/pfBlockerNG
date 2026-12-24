@@ -2126,6 +2126,7 @@ function pfb_feed_normalize(string $orig_path, ?string $interpreter = NULL, bool
 	// then leaves no baseline, so a feed that later returns to its older bytes reads as changed.
 	@unlink("{$src_base}.xxhash128");
 	@unlink("{$src_base}.md5");
+	@unlink("{$base}.rules");
 
 	// Exclusive-create the tmp IN the target directory: tempnam() silently
 	// falls back to the system tmp dir when the target is unwritable, and a
@@ -3642,6 +3643,7 @@ function pfb_dnsbl_build_failed_retry(string $folder, string $header, string $or
 		$src_base = substr($orig_path, 0, -strlen('.orig')) . '.norm.src';
 		@unlink("{$src_base}.xxhash128");
 		@unlink("{$src_base}.md5");
+		@unlink(substr($orig_path, 0, -strlen('.orig')) . '.rules');
 	}
 	pfb_logger("\n[ {$header} ] The list could not be written whole -- the last good list stays" . ($hold ? " (Hold: no retry)" : " and the next update retries") . "\n", 2);
 }
@@ -3892,6 +3894,22 @@ function pfb_dnsbl_update_marker_clear_active(bool $orig_content_stale): bool {
 	return !$orig_content_stale;
 }
 
+// issue #4281: bump when a feed line would stage differently.
+const PFB_DNSBL_PARSER_GENERATION = 1;
+
+// ["g", mode, PFB_DNSBL_PARSER_GENERATION] for the active mode, without its newline.
+function pfb_dnsbl_parse_rules_stamp(): string {
+	global $pfb;
+	$mode = $pfb['dnsbl_parse_mode'] ?? PfbDnsblParseMode::Ports;
+	if (!$mode instanceof PfbDnsblParseMode) {
+		$mode = PfbDnsblParseMode::Ports;
+	}
+	return json_encode(
+		array('g', $mode->value, PFB_DNSBL_PARSER_GENERATION),
+		JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+	);
+}
+
 // #1083: a field box upgrading with a pre-NDJSON staging .txt (a feed never
 // redownloaded since the flip) must not verbatim-reuse it -- every interchange
 // reader now expects NDJSON and would silently skip every old-dialect line. A
@@ -3900,6 +3918,23 @@ function pfb_dnsbl_update_marker_clear_active(bool $orig_content_stale): bool {
 // feed per pass) -- an empty/absent file has no stale content to misread either.
 function pfb_dnsbl_staging_is_current_generation(string $first_line): bool {
 	return $first_line === '' || pfb_dnsbl_ndjson_parse_row($first_line) !== NULL;
+}
+
+// issue #4281: #1083's first line, and {base}.rules beside the download holds the active stamp.
+// A missing file is not current.
+function pfb_dnsbl_rules_current(string $first_line, string $rules_path): bool {
+	if (!pfb_dnsbl_staging_is_current_generation($first_line)) {
+		return FALSE;
+	}
+	$held = @file_get_contents($rules_path);
+	return is_string($held) && rtrim($held, "\r\n") === pfb_dnsbl_parse_rules_stamp();
+}
+
+// Written once the list parsed with these rules is staged. $orig_path is the download.
+function pfb_dnsbl_rules_write(string $orig_path): void {
+	if (str_ends_with($orig_path, '.orig')) {
+		@file_put_contents(substr($orig_path, 0, -strlen('.orig')) . '.rules', pfb_dnsbl_parse_rules_stamp() . "\n", LOCK_EX);
+	}
 }
 
 // Reads $path's first NON-BLANK line for pfb_dnsbl_staging_is_current_generation();
@@ -28701,6 +28736,11 @@ function pfb_force_clear_validators(array $dirs, bool $clear_hashes): int {
 		// gate cannot defeat a forced reprocess.
 		if ($clear_hashes) {
 			foreach (glob("{$dir}/*.norm.src.xxhash128") ?: array() as $sidecar) {
+				if (unlink_if_exists($sidecar)) {
+					$removed++;
+				}
+			}
+			foreach (glob("{$dir}/*.rules") ?: array() as $sidecar) {
 				if (unlink_if_exists($sidecar)) {
 					$removed++;
 				}
