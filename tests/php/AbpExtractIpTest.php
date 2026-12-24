@@ -99,4 +99,16 @@ final class AbpExtractIpTest extends TestCase
 	{
 		$this->assertSame($expected, pfb_dnsbl_abp_extract_ip($line));
 	}
+
+	public function testNulInTheFirstFieldIsSkipped(): void
+	{
+		// issue #4282: the parse loop scrubs, then calls this for every non-Adblock
+		// line when DNSBL IP is on. The row is dropped; ip2long() must not throw.
+		foreach (array("1.2.3.4\0 x.com", "a\0b x.com", "||1.2.3.4\0^") as $raw) {
+			$line = pfb_dnsbl_scrub_line($raw);
+			$this->assertSame('', pfb_dnsbl_abp_extract_ip($line), 'raw ' . bin2hex($raw));
+			$this->assertSame('', $line, 'row dropped, raw ' . bin2hex($raw));
+			$this->assertSame('', pfb_dnsbl_hosts_prefix_strip($line), 'next reader, raw ' . bin2hex($raw));
+		}
+	}
 }
