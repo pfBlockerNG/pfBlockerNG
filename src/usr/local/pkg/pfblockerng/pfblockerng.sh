@@ -486,6 +486,12 @@ emptyfiles() {
 }
 
 
+# True when $1 holds the placeholder emptyfiles() writes, and nothing else.
+pfb_holds_placeholder() { # $1 file
+	printf '%s\n' "${ip_placeholder}" | cmp -s - "$1"
+}
+
+
 # Function to remove lists from masterfiles and delete associated files.
 remove() {
 	echo; echo
@@ -595,9 +601,10 @@ suppress() {
 	suppresstyped=''
 	if [ "${1:-}" = 'typed' ]; then
 		suppresstyped="${pfbsnap}${alias}.typed"
-		# A list an earlier version parsed has no .typed yet: its snapshot, taken after Max, stands in.
-		[ -s "${suppresstyped}" ] || suppresstyped="${pfbsnap}${alias}.snap"
-		[ -s "${suppresstyped}" ] || return 0
+		# A list an earlier version parsed has no .typed yet: its snapshot stands in, though a /24 of Max or
+		# process255() in it then counts as typed. An empty .typed is a list whose rows were resolved, not typed.
+		[ -e "${suppresstyped}" ] || suppresstyped="${pfbsnap}${alias}.snap"
+		[ -e "${suppresstyped}" ] || return 0
 	fi
 	if [ ! -x "${pathaggregate}" ]; then
 		log="Application [ iprange ] Not found. Cannot proceed."
@@ -655,6 +662,8 @@ EOF
 				# to a stricter dotted-quad pattern, the function itself is lax.
 				grep -E '^[0-9.]+(/[0-9]+)?$' "${pfbfolder}${alias}.txt" > "${dedupfile}"
 				countd="$(grep -c ^ "${dedupfile}")"
+				# The placeholder of an empty list is not a row beside the typed addresses it gets back.
+				if [ -n "${suppresstyped}" ] && pfb_holds_placeholder "${dedupfile}"; then true > "${dedupfile}"; fi
 				if [ "${countd}" -lt "${countg}" ]; then
 					log=" Suppression ${alias}: dropped $((countg - countd)) malformed member-file line(s) before iprange"
 					echo "${log}" | tee -a "${errorlog}"
@@ -671,9 +680,10 @@ EOF
 				"${pathaggregate}" "${dedupfile}" --except "${dupfile}" > "${tempfile2}"
 				irc=$?
 				if [ "${irc}" -eq 0 ] && [ -n "${suppresstyped}" ]; then
-					# The same filter for the typed rows.
-					grep -E '^[0-9.]+(/[0-9]+)?$' "${suppresstyped}" > "${tempfile}"
-					"${pathaggregate}" "${tempfile}" --common "${dupfile}" >> "${tempfile2}" &&
+					# The same filter for the typed rows. grep ends with 1 when it finds none, with 2 when it fails.
+					true > "${tempfile}" &&
+						{ grep -E '^[0-9.]+(/[0-9]+)?$' "${suppresstyped}" >> "${tempfile}" || [ "$?" -eq 1 ]; } &&
+						"${pathaggregate}" "${tempfile}" --common "${dupfile}" >> "${tempfile2}" &&
 						"${pathaggregate}" "${tempfile2}" > "${tempfile}" && mv -f "${tempfile}" "${tempfile2}"
 					irc=$?
 					# Nothing to take out or give back: the list keeps its file as it is, not regrouped.
@@ -1293,6 +1303,12 @@ pfb_recompute_is_custom() { # $1 alias
 	[ -f "${pfbcustomlists:-}" ] && LC_ALL=C awk -v a="$1" '$1 == a { f = 1; exit } END { exit !f }' "${pfbcustomlists}"
 }
 
+# True when $1 is a typed Deny Custom List of IPv4, the kind `suppress typed` handles.
+pfb_recompute_is_typed() { # $1 alias
+	[ "${rec_family}" = 'v4' ] && [ -f "${pfbcustomlists:-}" ] &&
+		LC_ALL=C awk -v a="$1" '$1 "" == a "" { f = ($2 != "resolved"); exit } END { exit !f }' "${pfbcustomlists}"
+}
+
 # One alias's final emit: per-alias sort into the .txt.new sibling, masterfile
 # row append (dedup=on), and the counts line. grep -c ^ counts an unterminated
 # final line (wc -l undercounts; grepcidr/cp both preserve one).
@@ -1675,6 +1691,9 @@ pfb_recompute_finish() {
 	# A stamp may preserve suppressed output, but not raw parse output (#3221).
 	# Snapshots are copies of that raw live file; a missing/unreadable snapshot
 	# cannot authorize a stamp-only skip. Stamps stay outside filterlog's denydir.
+	# Nor may a stamp preserve what Suppression left of a typed Custom List (issue #5746): the pMAX pass would count
+	# its remainder as rows, and an address typed in another list, whose Suppression entry is gone, would stay out of the
+	# /24. Suppression runs after every recompute. Only the placeholder of a list whose result is still empty is kept.
 	while IFS=' ' read -r rec_alias _; do
 		rec_new="${pfbdeny}${rec_alias}.txt.new"
 		rec_live="${pfbdeny}${rec_alias}.txt"
@@ -1683,7 +1702,9 @@ pfb_recompute_finish() {
 		if [ -f "${rec_live}" ] && {
 			cmp -s "${rec_new}" "${rec_live}" ||
 				{ [ -n "${rec_sum}" ] && [ -f "${rec_stamp}" ] && [ "$(cat "${rec_stamp}")" = "${rec_sum}" ] &&
-					{ cmp -s "${rec_live}" "${pfbsnap}${rec_alias}.snap"; [ "$?" -eq 1 ]; }; }
+					{ cmp -s "${rec_live}" "${pfbsnap}${rec_alias}.snap"; [ "$?" -eq 1 ]; } &&
+					{ ! pfb_recompute_is_typed "${rec_alias}" ||
+						{ [ ! -s "${rec_new}" ] && pfb_holds_placeholder "${rec_live}"; }; }; }
 		}; then
 			printf '%s\n' "${rec_sum}" > "${rec_stamp}"
 			rm -f "${rec_new}"

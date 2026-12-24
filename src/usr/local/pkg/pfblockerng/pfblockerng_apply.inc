@@ -212,11 +212,12 @@ function pfb_ip_custom_list_resolved(array $list, bool $custom, bool $deny): boo
 
 /**
  * Keep the rows of an IPv4 Deny Custom List as they are before Max for the Suppression step, which leaves typed rows in
- * the list (issue #5746). $rows is NULL for a list of resolved addresses: it keeps no copy.
+ * the list (issue #5746). $rows is '' for a list of resolved addresses: nothing in it is typed, and without the file the
+ * snapshot, which holds them, would count as typed.
  */
-function pfb_ip_custom_list_keep_typed(string $header, ?string $rows, string $snapdir): void {
+function pfb_ip_custom_list_keep_typed(string $header, string $rows, string $snapdir): void {
 	$file = "{$snapdir}/{$header}.typed";
-	if ($rows === NULL || @file_put_contents($file, $rows, LOCK_EX) !== strlen($rows)) {
+	if (@file_put_contents($file, $rows, LOCK_EX) !== strlen($rows)) {
 		unlink_if_exists($file);
 	}
 }
@@ -4956,7 +4957,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// Call 'shell script' functions (Deny Actions only)
 								if ($pfbadv && $list['vtype'] == '_v4') {
 									if ($custom) {
-										pfb_ip_custom_list_keep_typed($header, pfb_ip_custom_list_resolved($list, $custom, $pfbadv) ? NULL : $ip_data, $pfb['snapdir']);
+										pfb_ip_custom_list_keep_typed($header, pfb_ip_custom_list_resolved($list, $custom, $pfbadv) ? '' : $ip_data, $pfb['snapdir']);
 									}
 									$args = pfb_ip_preprocess_args($pfb['dup'] === PfbToggle::On, $pfb['agg'] === PfbToggle::On, $pfb['rep'] === PfbToggle::On);
 									if (!empty($args)) {
