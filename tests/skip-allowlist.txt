@@ -44,6 +44,7 @@ phpunit:DownloadGeoipStagePublishTest::testAnExtractorFailureStillNamesItsExitSt
 phpunit:DownloadGeoipStagePublishTest::testExtractionThatFailsPartWayLeavesTheServedShareByteIdentical  # same PFB_TAR_EXTRACT_FLAGS gate; without it GNU tar's exit 64 satisfied the assertions before the part-way extraction under test ever ran (issue #3068)
 phpunit:DownloadGeoipStagePublishTest::testPublicationRefusesAStagedTreeItCannotWalk  # root reads any directory, so the walk cannot fail
 phpunit:ScheduledMarkerVersionTest::testAMarkerThatCannotBeWrittenIsNotVersioned  # root writes through mode 0444; the ci image runs as root
+phpunit:GeoipDedupAliasTest::testAFailedSecondWriteDropsTheSavedDataSoTheNextUpdatePublishesIt  # root writes into a folder of mode 0555; the ci image runs as root
 phpunit:LogFolderOwnerAndTrimTest::testAFolderThatCannotBeMovedAsideIsReportedAndLeftAsItIs  # root renames inside a parent of mode 0555, so the refused move cannot be made; the ci image runs as root
 phpunit:LogFolderOwnerAndTrimTest::testAFailedCopyBackKeepsTheTrimmedCandidateAndNamesIt  # root writes through a log of mode 0444, so the refused copy-back cannot be made; the ci image runs as root
 phpunit:LogFolderOwnerAndTrimTest::testAModuleLogNameThatCannotBeMovedAsideIsReportedOnceAndLeavesNoOldFolder  # root renames inside a folder of mode 0555, so the refused move cannot be made; the ci image runs as root
