@@ -8576,31 +8576,37 @@ function pfb_v6_bin_dec(string $bin): ?string
 
 /**
  * pfb_v6_bin_to_addr — pack a 128-bit binary string back into a textual IPv6
- * address. Any valid textual form works: ip_range_to_subnet_array() re-derives
- * its own binary representation from whatever is passed in, so the specific
- * notation returned here is not load-bearing.
+ * address: inet_ntop()'s text, or with $hex eight hex groups. pfSense's
+ * ip6_to_bin() reads the dotted IPv4 tail inet_ntop() writes for an address in
+ * ::/96 or ::ffff:0:0/96 as one hex group, so ip_range_to_subnet_array() gets
+ * the hex groups (issue #5650).
  *
  * PURE.
  */
-function pfb_v6_bin_to_addr(string $bin): string
+function pfb_v6_bin_to_addr(string $bin, bool $hex = FALSE): string
 {
 	$bin    = str_pad($bin, 128, '0', STR_PAD_LEFT);
 	$packed = '';
 	foreach (str_split($bin, 8) as $byte_bin) {
 		$packed .= chr(bindec($byte_bin));
 	}
-	return inet_ntop($packed);
+	return $hex ? implode(':', str_split(bin2hex($packed), 4)) : inet_ntop($packed);
 }
 
 /**
  * pfb_v6_emit_covering_cidrs — the minimal covering-CIDR set for one
  * [start, end] binary-string range, via pfSense's ip_range_to_subnet_array().
+ * One address is written as inet_ntop() writes it, as ip_range_to_subnet_array()
+ * gives back the text it got for one address.
  *
  * @return string[] CIDR strings ('addr/bits').
  */
 function pfb_v6_emit_covering_cidrs(string $start_bin, string $end_bin): array
 {
-	return ip_range_to_subnet_array(pfb_v6_bin_to_addr($start_bin), pfb_v6_bin_to_addr($end_bin));
+	if ($start_bin === $end_bin) {
+		return [pfb_v6_bin_to_addr($start_bin) . '/128'];
+	}
+	return ip_range_to_subnet_array(pfb_v6_bin_to_addr($start_bin, TRUE), pfb_v6_bin_to_addr($end_bin, TRUE));
 }
 
 /**

@@ -146,6 +146,9 @@ final class IpRangeDottedTailTest extends TestCase
 			'one zero-padded end'        => ['2a01:4f8::198.51.100.00-2a01:4f8::198.51.100.255', ['2a01:4f8::c633:64ff']],
 			'text after the tail'        => ['2a01:4f8::198.51.100.0_1-2a01:4f8::198.51.100.255_1', []],
 			'text after a short tail'    => ['2a01:4f8::99.74.0.0_z-2a01:4f8::99.74.0.255_z', []],
+			// One end inet_pton() cannot read and an IPv6 remark: the row is searched, so the remark loads too.
+			'a bad start, an IPv6 remark' => ['2a01:4f8::18.51.100.0_1 - 2a01:4f8::c633:6400 # 2a01:4f8::1', ['2a01:4f8::c633:6400', '2a01:4f8::1']],
+			'a bad end, an IPv6 remark'   => ['2a01:4f8::c633:6400-2a01:4f8::198.51.100.255_1 # 2a01:4f8::1', ['2a01:4f8::c633:6400', '2a01:4f8::1']],
 			'an _ before the tail'       => ['2a01:4f8:0:0:0:0_198.51.100.0:1-2a01:4f8:0:0:0:0_198.51.100.255:1', []],
 			'an _ before a short tail'   => ['2a01:4f8:0:0:0:0_99.74.0.0:1-2a01:4f8:0:0:0:0_99.74.0.255:1', []],
 			'eight groups, _ and a dot'  => ['2a01:4f8:0:0:0:0:0:0_:.1-2a01:4f8:0:0:0:0:0:1_:.1', []],
@@ -173,7 +176,10 @@ final class IpRangeDottedTailTest extends TestCase
 		foreach (['auto', 'regex'] as $pftype) {
 			$payload = $this->parseOnAppliance($rows, $pftype, 'off');
 			foreach (self::spellingsOnlyPfSenseTakes() as $name => [$row, $entries]) {
-				$this->assertTrue($payload['taken'][$row], "is_ipaddrv6() must take both ends in the runner: {$name}");
+				// The runner splits the row at '-' only, so a row with a remark is not checked there.
+				if (!str_contains($row, '#')) {
+					$this->assertTrue($payload['taken'][$row], "is_ipaddrv6() must take both ends in the runner: {$name}");
+				}
 				$this->assertSame(['entries' => $entries, 'suppressed' => FALSE, 'parse_fail_delta' => 0], $payload['results'][$row],
 					"{$name}, {$pftype}: {$row}");
 			}
@@ -238,6 +244,10 @@ final class IpRangeDottedTailTest extends TestCase
 			'zones, an IPv4 remark'        => ["fe80::6400%eth0\tfe80::64ff%eth0\t120 # 1.2.3.4", []],
 			'zones, an IPv4 column'        => ["fe80::1%eth0\tfe80::1%eth0\t128\t1.2.3.4", []],
 			'zones, an IPv4 range column'  => ["fe80::6400%eth0\tfe80::64ff%eth0\t120\t1.2.3.0-1.2.3.255", []],
+			// A start inet_pton() cannot read beside an end it reads: no IPv4 address after it or in the end loads.
+			'a zone at the start, an IPv4 remark' => ["fe80::6400%eth0\t2a01:4f8::c633:64ff\t120 # 9.8.7.6", ['2a01:4f8::c633:64ff']],
+			'a zone at the start, an IPv4 column' => ["fe80::6400%eth0\t2a01:4f8::c633:64ff\t120\t9.8.7.6", ['2a01:4f8::c633:64ff']],
+			'a zone at the start, a dotted end'   => ["fe80::6400%eth0\t2a01:4f8::198.51.100.255\t120", ['2a01:4f8::c633:64ff']],
 			'one zone, an IPv4 remark'     => ["2a01:4f8::c633:6400\tfe80::6400%eth0\t120 # 9.8.7.6", ['2a01:4f8::c633:6400']],
 			'one zone'                     => ["2a01:4f8::c633:6400\tfe80::6400%eth0\t120", ['2a01:4f8::c633:6400']],
 			'a zone at the start'          => ["fe80::6400%eth0\t2a01:4f8::c633:64ff\t120", ['2a01:4f8::c633:64ff']],
