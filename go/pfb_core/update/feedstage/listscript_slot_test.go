@@ -15,9 +15,9 @@ var listScriptSource = map[string]string{"ipv4": "198.51.100.1\n", "ipv6": "2001
 // Scenario: Core runs a group's stored list script only when it is a name the Groups
 // editor's picker offers for the feed's kind and slot, <ip|dnsbl>_<pre|post>_*.{sh,py,star}, ip for IPv4 and IPv6.
 // Given one list-script folder holding a script for every kind and slot plus a package file, when a feed names one as
-// its pre- or post-script, then only a name of its own kind and slot runs; any other is skipped with the "not a file"
-// log line, and the feed is parsed without it. A stored name that carries a folder is never a picker name, even when
-// its base is one (as on 4.0), and the slot must be followed by "_".
+// its pre- or post-script, then only a name of its own kind and slot runs. Any other pre-script fails the feed, which gets
+// no list; any other post-script is skipped, and the feed is parsed without it. Either way the log names it. A stored name
+// that carries a folder is never a picker name, even when its base is one (as on 4.0), and the slot must be followed by "_".
 func TestAListScriptRunsOnlyFromItsOwnKindAndSlot(t *testing.T) {
 	names := []string{"ip_pre_t.sh", "ip_pre_t.py", "ip_pre_.sh", "ip_post_t.sh", "dnsbl_pre_t.sh", "dnsbl_post_t.sh",
 		"pfblockerng.sh", "ip_pre_t.txt", "ip_prefoo.sh"}
@@ -67,15 +67,22 @@ func TestAListScriptRunsOnlyFromItsOwnKindAndSlot(t *testing.T) {
 			}
 
 			got := stage.Run(context.Background(), feed, Change{Force: "download"})
-			if got.Disposition != "changed" || got.PreScriptFailed || got.PostScriptFailed {
-				t.Fatalf("the run = %+v, want the feed parsed", got)
+			want, line := "changed", "; skipping"
+			if tc.slot == "pre" && !tc.runs {
+				want, line = "failed", "; the last list stays"
+			}
+			if got.Disposition != want || got.PreScriptFailed != (want == "failed") || got.PostScriptFailed {
+				t.Fatalf("the run = %+v, want the feed %s", got, want)
+			}
+			if _, err := os.Stat(filepath.Join(stage.Paths.FeedDir, ListFiles(tc.kind, feed.Name)[0])); (err == nil) != (want == "changed") {
+				t.Fatalf("the feed has a list = %t, want %t", err == nil, want == "changed")
 			}
 			if _, err := os.Stat(filepath.Join(marks, filepath.Base(tc.name))); (err == nil) != tc.runs {
 				t.Fatalf("%s as a %s %s-script: ran = %t, want %t", tc.name, tc.kind, tc.slot, err == nil, tc.runs)
 			}
-			skipped := "'" + tc.name + "' is not a list script of this group type and slot, or its file no longer exists; skipping"
-			if strings.Contains(log.String(), skipped) == tc.runs {
-				t.Fatalf("%s as a %s %s-script: log has the skip line = %t, want %t; log:\n%s", tc.name, tc.kind, tc.slot,
+			refused := "'" + tc.name + "' is not a list script of this group type and slot, or its file no longer exists" + line
+			if strings.Contains(log.String(), refused) == tc.runs {
+				t.Fatalf("%s as a %s %s-script: log has the line = %t, want %t; log:\n%s", tc.name, tc.kind, tc.slot,
 					!tc.runs, tc.runs, log.String())
 			}
 		})
@@ -83,9 +90,9 @@ func TestAListScriptRunsOnlyFromItsOwnKindAndSlot(t *testing.T) {
 }
 
 // A Starlark list script follows the same name rule: an IPv4 feed runs ip_pre_*.star as its pre-script, and an
-// ip_post_*.star named in the pre slot is skipped, so the feed is parsed from its download.
+// ip_post_*.star named in the pre slot fails the feed.
 func TestAStarlarkListScriptRunsOnlyFromItsOwnSlot(t *testing.T) {
-	for name, want := range map[string]string{"ip_pre_t.star": "203.0.113.88\n", "ip_post_t.star": "198.51.100.1\n"} {
+	for name, want := range map[string]string{"ip_pre_t.star": "changed", "ip_post_t.star": "failed"} {
 		t.Run(name, func(t *testing.T) {
 			stage, feed, source := localStage(t)
 			transform := "def transform(text, family):\n    return [\"203.0.113.88\"]\n"
@@ -94,36 +101,42 @@ func TestAStarlarkListScriptRunsOnlyFromItsOwnSlot(t *testing.T) {
 			}
 			writeFile(t, source, "198.51.100.1\n")
 			feed.PreScript = name
-			if got := stage.Run(context.Background(), feed, Change{Force: "download"}); got.Disposition != "changed" {
-				t.Fatalf("the run = %+v, want the feed parsed", got)
+			if got := stage.Run(context.Background(), feed, Change{Force: "download"}); got.Disposition != want {
+				t.Fatalf("%s as an IPv4 pre-script: the run = %+v, want %s", name, got, want)
 			}
-			if data := readFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")); data != want {
-				t.Fatalf("%s as an IPv4 pre-script: parsed = %q, want %q", name, data, want)
+			if want == "failed" {
+				return
+			}
+			if data := readFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")); data != "203.0.113.88\n" {
+				t.Fatalf("parsed = %q, want the script's row", data)
 			}
 		})
 	}
 }
 
-// WHEN a feed names a script pfBlockerNG ships (pfB_ after the group prefix) that Core does not have THEN the feed fails and its
-// last list stays, as its raw download would list what the script leaves out, such as every AWS region (#5692). An
-// administrator's missing script is skipped, as ever.
-func TestAFeedWhoseShippedScriptIsMissingKeepsItsLastList(t *testing.T) {
+// WHEN a feed names a pre-script that Core does not have, an administrator's (#4381) or one pfBlockerNG ships (#5692), THEN the
+// feed fails at its script and its last list and download stay: the raw download would list what the script leaves out, such as
+// every AWS region. "0" is the stored form of None, not a missing script.
+func TestAFeedWhosePreScriptIsMissingKeepsItsLastList(t *testing.T) {
 	for _, tc := range []struct {
 		kind, name string
 		fails      bool
 	}{
 		{"ipv4", "ip_pre_pfB_Gone.star", true},
 		{"dnsbl", "dnsbl_pre_pfB_Gone.star", true},
-		{"ipv4", "ip_pre_gone.star", false},
-		{"ipv4", "ip_pre_my_pre_pfB_copy.star", false},
-		{"ipv4", "ip_pre_pfB_mine.sh", false}, // an administrator's from 4.0: none that is shipped is a shell script
-		{"ipv4", "dnsbl_pre_pfB_Gone.star", false},
+		{"ipv4", "ip_pre_gone.star", true},
+		{"ipv6", "ip_pre_gone.sh", true},
+		{"dnsbl", "dnsbl_pre_gone.py", true},
+		{"ipv4", "0", false},
 	} {
 		t.Run(tc.kind+"/"+tc.name, func(t *testing.T) {
 			stage, _, source := localStage(t)
 			feed := testFeed(tc.kind, "enabled", "auto", "file://"+source)
 			first, both, parsed := "198.51.100.1\n", "198.51.100.1\n203.0.113.5\n", ListFiles(tc.kind, feed.Name)[0]
-			if tc.kind == "dnsbl" {
+			switch tc.kind {
+			case "ipv6":
+				first, both = "2001:db8::1\n", "2001:db8::1\n2001:db8:1::5\n"
+			case "dnsbl":
 				first, both = "a.example\n", "a.example\nb.example\n"
 			}
 			writeFile(t, source, first)
@@ -137,7 +150,8 @@ func TestAFeedWhoseShippedScriptIsMissingKeepsItsLastList(t *testing.T) {
 			feed.PreScript = tc.name
 			got := stage.Run(context.Background(), feed, Change{Force: "download"})
 			list := readFile(t, filepath.Join(stage.Paths.FeedDir, parsed))
-			if tc.fails && (got.Disposition != "failed" || got.Reason != "script_failed" || !got.PreScriptFailed || list != before ||
+			if tc.fails && (got.Disposition != "failed" || got.Stage != "script" || got.Reason != "script_failed" || !got.PreScriptFailed ||
+				list != before || readFile(t, filepath.Join(stage.Paths.FeedDir, feed.Name+".orig")) != first ||
 				!strings.Contains(log.String(), "'"+tc.name+"'")) {
 				t.Errorf("the run = %+v, list %q, log %q; want it failed with the last list kept and the script named", got, list, &log)
 			}

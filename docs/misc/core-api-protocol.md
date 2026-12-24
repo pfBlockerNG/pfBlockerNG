@@ -954,7 +954,7 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 | `applyWindow` | string `HH:MM-HH:MM` (zero-padded, local time) or `""`; `""` | General `pfb_quiet_hours` as `pfb_quiet_hours_in_window()` reads it (`pfb_quiet_hours_bounds()`); `""` is no window (issue #4038) |
 | `skipFeedLimit` | int 0 to 6 (0: no limit), `0` | General `skipfeed`, the retry cap Core compares a feed's failed downloads today with (issue #4038) |
 | `feedSanity` | bool, `false` | General `pfb_feed_sanity` is `on`, the ADR-49 feed sanity scan (issue #4038) |
-| `requireConverterScripts` | bool, `true` | General `pfb_require_converter_scripts` is `on`: a feed whose download is a web page, or JSON or XML Core has no reader for, fails with `converter_script_needed` unless a pre-script runs (issue #5136) |
+| `requireConverterScripts` | bool, `true` | General `pfb_require_converter_scripts` is `on`: a feed whose download is a web page, or JSON or XML Core has no reader for, fails with `converter_script_needed` unless a pre-script runs (issue #5136); one whose pre-script is missing fails with `script_failed` first |
 
 - **Suppression limits.** A limit beyond what the IP page offers (hand-edited config.xml: 18, 8.5, `1e1`, negative) reads as
   0, as a group's own `suppressionCidr` reads a value out of its range; today's PHP applies such a number as typed. A limit
@@ -1605,7 +1605,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
 | `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
-| `list_script_refused` | script | a list script of the group does not exist or does not fit, and was skipped; for a missing pre-script that pfBlockerNG ships, the group's lists are not updated instead (`script_failed`, but for one on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
+| `list_script_refused` | script | a list script of the group does not exist or does not fit; a post-script is skipped, and for a pre-script the group's lists are not updated (`script_failed`, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
@@ -1636,7 +1636,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `run_folder_unrecoverable` | parse | an interrupted run of the feed could not be finished |
 | `safesearch_row_refused` | parse | a row of the SafeSearch data has the wrong shape and was left out |
 | `script_directory_invalid` | download | Core was started with a script folder it cannot use |
-| `script_failed` | script | the pre-script of the group failed, or it is one that pfBlockerNG ships and Core does not have it |
+| `script_failed` | script | the pre-script of the group failed, does not exist or does not fit (`list_script_refused`); the last list stays |
 | `semantic_invalid` | download | the TOP1M download holds no list of domains |
 | `set_id_taken` | apply | another group, or a set Core builds itself, has the name of this set, which is not published |
 | `set_not_applied` | apply | the firewall did not take the set whole; what it holds of the set is not known. For `geo-catalog`: the catalog was not put in place |
@@ -2329,7 +2329,7 @@ The worker receives this request on stdin and reports progress and results as fo
   program writes each outcome as it finishes. Complete lines are preserved for recovery; if the final unterminated line is invalid,
   that line is dropped and the Update fails while earlier complete lines remain settleable. Any malformed complete line or more than
   1 MiB in all fails validation without a usable result. `retry-cap-reached` completes the item's reserved occurrence without a
-  successful check: a feed past its retry cap or without its credential set, and a due `extra:dcc` that succeeded
+  successful check: a feed past its retry cap, or without its credential set or its pre-script, and a due `extra:dcc` that succeeded
   without asking MaxMind. The
   result file remains after the run and is replaced by the next admission.
 - **Exit status:** 0 is success. A non-zero exit fails the Update, and a valid result it wrote still counts. **75** means the
@@ -2861,8 +2861,8 @@ space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then the rest of th
 format character; anything else is `invalid_argument` (`name`). A feed stores the bare name, so a saved reference survives
 the move. A name with `pfB_` after the group prefix (`ip_pre_pfB_AWS_EU.star`), in any letter case, is reserved for the built-ins
 (issue #5137): `SaveListScript` refuses it, so a script shipped later never takes the name of one of the admin's.
-That holds for the import below too: a 4.0 script with such a name stays where it is, and a list that names it runs
-without it, until the admin renames the script and selects it in the list again.
+That holds for the import below too: a 4.0 script with such a name stays where it is, and a list that names it
+as its pre-script fails and keeps its last list (a post-script is skipped), until the admin renames the script and selects it in the list again.
 
 On pfSense, the Edit List Scripts page calls these methods, and the IP and DNSBL list pages offer the names
 `ListListScripts` gives and the scripts the list already names, so saving a list keeps them while Core does not answer or
@@ -2894,8 +2894,8 @@ writes the second one yet. A package that ships a newer release than the kept on
   group that is no word, an address or link that is not http, https or (a link) mailto, or a script, credential set or English text
   that the bundle lacks.
 
-A list that names a shipped pre-script (`ip_pre_pfB_<Name>.star` or `dnsbl_pre_pfB_<Name>.star`) that Core does not have fails in an
-Update, and its last list stays: its raw download would list what the script leaves out.
+A list that names a pre-script that Core does not have, a shipped one or an administrator's, fails in an Update, and its last list
+stays: its raw download would list what the script leaves out.
 
 Without a valid file, `GetFeedCatalog` answers `unavailable`, and the built-in scripts stay as the last start left them.
 

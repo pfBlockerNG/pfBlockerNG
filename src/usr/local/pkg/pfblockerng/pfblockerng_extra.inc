@@ -7318,7 +7318,7 @@ function pfb_outpost_issues(array $issues): void
 }
 
 /**
- * Raises a notice for each list script Core's Update skipped as one the Groups editor does not offer for its group type and
+ * Raises a notice for each list script Core's Update refused as one the Groups editor does not offer for its group type and
  * slot (issue code list_script_refused), linked to that type's Groups tab. The notice is not local-only, so pfSense's
  * file_notice() also sends it through the box's notification channels. Core names each group and script once per Update,
  * and the apply calls this once per Update it runs, past every deferral, so the user hears of it once per Update (owner

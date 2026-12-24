@@ -134,7 +134,7 @@ func TestAnISCThreatListHasNoParseError(t *testing.T) {
 
 // GIVEN a feed whose list came from a web page while the setting was off
 // WHEN the setting is turned on and off again, and its source has not changed
-// THEN each run follows the setting on the stored download, and the list stays throughout; a script that is gone is none.
+// THEN each run follows the setting on the stored download, and the list stays throughout; a script that is gone fails it first.
 func TestTheSettingTakesEffectOnAStoredDownload(t *testing.T) {
 	t.Parallel()
 	stage, _, source := localStage(t)
@@ -163,7 +163,7 @@ func TestTheSettingTakesEffectOnAStoredDownload(t *testing.T) {
 	check("turned on", unchanged("none"), "failed", "converter_script_needed")
 	check("a Reload", unchanged("parse"), "failed", "converter_script_needed")
 	feed.PreScript = "ip_pre_gone.sh"
-	check("with a script that is gone", unchanged("none"), "failed", "converter_script_needed")
+	check("with a script that is gone", unchanged("none"), "failed", "script_failed")
 	stage.Config.ConverterScripts, feed.PreScript = false, ""
 	check("turned off", unchanged("none"), "unchanged", "normalized_unchanged")
 }

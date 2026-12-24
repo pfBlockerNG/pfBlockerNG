@@ -729,6 +729,9 @@ func (u *updater) runFeeds(kinds ...string) error {
 			u.reloadKept = u.reloadKept || unread
 			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed" || unread
 		}
+		if item.Outcome == "" && r.PreScriptFailed && slices.Contains(u.stages[item.Feed.Kind].RefusedListScripts(item.Feed), "pre") {
+			item.Outcome = worklist.OutcomeRetryCapReach // as for a missing credential set: else the feed is due again each quarter hour
+		}
 		if item.Outcome != "" {
 			if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
 				return err
@@ -757,9 +760,9 @@ func failedTransfer(r feedstage.Result) bool {
 func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 	u.did(scriptWork(f))
 	for _, slot := range u.stages[f.Kind].RefusedListScripts(f) {
-		name := f.PreScript
+		name, outcome := f.PreScript, "the group's lists are not updated and their last ones stay"
 		if slot == "post" {
-			name = f.PostScript
+			name, outcome = f.PostScript, "it was skipped"
 		}
 		key := refusedScript{kind: f.Kind, group: f.Group, slot: slot, name: name}
 		if u.refusedScripts[key] {
@@ -769,11 +772,8 @@ func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 			u.refusedScripts = map[refusedScript]bool{}
 		}
 		u.refusedScripts[key] = true
-		message := fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
-			f.Group, slot, name)
-		if slot == "pre" && feedstage.ShippedPreScript(f) {
-			message = fmt.Sprintf("[ %s ] pre-script '%s', which pfBlockerNG ships, is missing; the group's lists are not updated and their last ones stay", f.Group, name)
-		}
+		message := fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s",
+			f.Group, slot, name, outcome)
 		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused", Message: message}
 		u.issues = append(u.issues, issue)
 		u.did(scriptWork(f), Failure{Resource: scriptWork(f), Stage: issue.Stage, Code: issue.Code, Message: issue.Message, Group: f.Group,

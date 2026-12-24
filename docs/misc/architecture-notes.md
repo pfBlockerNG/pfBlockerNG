@@ -2222,7 +2222,7 @@ while the setting below is off, and an Adblock rule is one whether or not pfB-DN
 (`requireConverterScripts`) is on. A fresh install and the setup wizard store it on; a configuration without it (an upgrade, a restore) reads as off, and the
 adapter tells Core so, which takes a document that does not name the field as on. `feedparse.NotPlainText`
 judges the normalized download, so decompressed and decoded, before the reuse rule and the parse, and only when no
-pre-script runs; a script that is configured but missing is none. The feed then fails at `parse` with `converter_script_needed`,
+pre-script is configured; one that is configured but missing fails the feed at `script` instead (issue #4381). A feed judged no plain text fails at `parse` with `converter_script_needed`,
 and as for `no_usable_entry` nothing of the run is published. The two never come together: this one ends the run before the parse. Because the stored download is judged on every run, a switched
 setting takes effect at the next Update that runs the feed, without a download. Not every Update does: an apply-only one leaves out a
 feed it already has, and a feed on Hold with a list and no script waits for a Reload. A custom list is no download and is not judged; the text Core

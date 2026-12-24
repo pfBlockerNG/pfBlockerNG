@@ -702,21 +702,25 @@ func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
 	}
 }
 
-// GIVEN a group whose stored list script does not exist
-// THEN the failure is the group's, whichever feed of it ran, and closes once any feed of the group runs without it.
+// GIVEN a group whose stored pre-script does not exist
+// THEN each feed fails at its script, and the failure that names the script is the group's, whichever feed of it ran. The group's
+// closes once any feed of the group runs without the script, and a feed's once that feed does.
 func TestARefusedListScriptIsItsGroups(t *testing.T) {
 	fx := newLoopFixture(t)
 	groupOf(fx, "feeds/ipv4")["preScript"] = "gone.star"
 	fx.reply(t)
 	must(t, fx, manual(), 1000, false)
-	wantOpen(t, fx, "with the script", "group/ipv4:Abuse script list_script_refused 1000")
-	if got, _ := ReadFailures(fx.state); len(got) != 1 || fmt.Sprint(got[0].Params) != "map[script:gone.star slot:pre]" {
+	wantOpen(t, fx, "with the script", "feed/ipv4:A_v4 script script_failed 1000", "feed/ipv4:B_v4 script script_failed 1000",
+		"group/ipv4:Abuse script list_script_refused 1000")
+	if got, _ := ReadFailures(fx.state); len(got) != 3 || fmt.Sprint(got[2].Params) != "map[script:gone.star slot:pre]" {
 		t.Errorf("failures %+v, want the slot and the script in params", got)
 	}
 	groupOf(fx, "feeds/ipv4")["preScript"] = ""
 	fx.reply(t)
 	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, 2000, false)
-	wantOpen(t, fx, "without it")
+	wantOpen(t, fx, "one feed without it", "feed/ipv4:A_v4 script script_failed 1000")
+	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, 3000, false)
+	wantOpen(t, fx, "both without it")
 }
 
 // GIVEN a group whose name is reserved for a set of all Deny groups, so it cannot be published
