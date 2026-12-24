@@ -248,7 +248,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     h.wait_until(lambda: set(denied) <= set(net.monitored()), timeout=30, interval=1)
     logged = net.box.ssh("tail -n 20 /var/log/filter.log").stdout
     ours = [pair for pair in net.monitored() if pair[1] in (net.one, net.two)]
-    assert ours == denied, f"{ours}\n{logged}\n{net.pf()}"
+    assert sorted(ours) == sorted(denied), f"{ours}\n{logged}\n{net.pf()}"
     h.config_set(net.box, MODE, "tag")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: " log " not in net.pf(), timeout=20, interval=1)

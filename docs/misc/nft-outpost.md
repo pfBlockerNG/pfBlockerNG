@@ -121,8 +121,9 @@ platform or the administrator acts on the mark, for example `meta mark & 0x80000
 this chain removes the bits.
 
 With `monitor` in the request, the chain also sends the first packet of each connection it marks as denied to the NFLOG group of `--log-group`,
-and Core gets it as a [firewall event](#firewall-events). When another rule drops the connection, each further attempt is logged too, as on pf.
-Without `--log-group` it logs nothing. Core sends the group's rule with a `replace` only: after a change of `--log-group`, restart Core too.
+and Core gets it as a [firewall event](#firewall-events). A connection that another rule drops from its first packet on is logged at
+each attempt, as on pf. One that nobody answers and that was let through before, because Monitor was off or its pinhole was still open, is not logged while it lasts.
+Without `--log-group` it logs nothing. The Outpost writes the log rule when it carries out a `replace`: after a change of `--log-group`, restart Core too.
 
 | Operation | What it does |
 | --------- | ------------ |
