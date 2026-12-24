@@ -5484,16 +5484,25 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// issue #1084: batch recompute replaces the incremental duplicate()/dmax/pmax pass.
 	// enable_dup drives a full v4+v6 pass; dedup-off + reputation alone is v4-only; both
-	// off skips recompute (parse output stands) -- see pfb_ip_recompute_matrix(). The
-	// whole block rides the feed-changed trigger: a quiet pass (no snapshot written, no
-	// removal -- repcheck FALSE) runs no recompute at all.
+	// off skips recompute (parse output stands) -- see pfb_ip_recompute_matrix().
+	// issue #5775: one quiet pass still runs when pmax.applied or pmax.held remains and pRep is off.
 	$pfb_rec_trigger = $pfb['repcheck'] && !$pfb['save'] && $pfb['enable'] === PfbToggle::On;
+	$pfb_pmax_record = !$pfb['save'] && $pfb['enable'] === PfbToggle::On
+		&& (is_file("{$pfb['snapdir']}/pmax.applied") || is_file("{$pfb['snapdir']}/pmax.held"));
 	$pfb_rec_matrix  = pfb_ip_recompute_matrix(
 		$pfb['dup'] === PfbToggle::On && $pfb_rec_trigger,
 		$pfb_rec_trigger,
 		$pfb['drep'] === PfbToggle::On,
-		$pfb['prep'] === PfbToggle::On
+		$pfb['prep'] === PfbToggle::On,
+		$pfb_pmax_record,
+		$pfb['dup'] === PfbToggle::On
 	);
+	if (!empty($pfb_rec_matrix['restore_collapsed'])) {
+		$pfb['repcheck'] = TRUE;
+		if ($pfb['supp'] === PfbToggle::On) {
+			$pfb['supp_update'] = TRUE;
+		}
+	}
 
 	// issue #1084 review: whether the recompute exec actually ran THIS pass, per family --
 	// set exactly where the exec fires. Snapshots are pre-suppression captures, but
@@ -5608,7 +5617,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_cross_list  = pfb_cross_list_scope(
 		$pfb['dup'] === PfbToggle::On,
 		$pfb['drep'] === PfbToggle::On || $pfb['prep'] === PfbToggle::On
-	);
+	) || !empty($pfb_rec_matrix['restore_collapsed']);
 	// $final_alias_old: feed-changed aliases only (for suppression gate).
 	// Uses $pfb_feed_changed (the pre-write-loop snapshot) — not $pfb_alias_lists
 	// which is now being built as the content-diff set this pass.

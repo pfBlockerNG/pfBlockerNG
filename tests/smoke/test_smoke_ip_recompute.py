@@ -33,6 +33,12 @@ WHAT THIS FILE AUTOMATES:
   alias that collapses to ZERO rows (suppression for R5; a pMax /24 offender
   divert for R9 — GeoIP-free, unlike dMax/match modes) gets the deny placeholder,
   never a stale 0-byte file.
+* **#5775 — rows return once pRep is off** — two Deny feeds share one public /24,
+  pRep on, dRep and De-Duplication off, pMax low: the first list holds the /24 and
+  the other has lost its rows of it. A plain ``update`` after pRep is turned off
+  (feeds unchanged, not a Force Reload) puts each list's own rows back in the deny
+  file and the pf table, and the /24 is gone. A second plain ``update`` changes
+  nothing. On release/4.0 that Update leaves the /24 in place.
 * **R6 — suppression realigns across a sibling's recompute (regression pin,
   the #1084-review resurrection bug)** — an IP suppressed on alias A stays
   suppressed even after an UNRELATED sibling B's genuine change drives a
@@ -79,7 +85,10 @@ re-ingest. R3/R7 use ``reload(scope='update')`` too (matches the
 ``test_smoke_714_asn_geoip.py`` c8 precedent for continent builds — the continent
 loop's own md5-comparison change detector, not the feed-reuse cache, gates the
 snapshot write). R8-outage uses ``reload(scope='updateip')`` (matches R9's dMax/pMax
-sibling: `force=true` reliably fires `repcheck` without a marker touch).
+sibling: `force=true` reliably fires `repcheck` without a marker touch). The #5775
+row settles with ``updateip``, then calls ``update`` twice with neither feed
+rewritten and no ``force_ip_refetch`` — a Force Reload would hide the quiet pass
+that used to leave the /24 behind.
 
 DESELECTED from the default ``python -m pytest`` (``--ignore=tests/smoke``). Run via
 the smoke workflow or locally::
@@ -508,6 +517,89 @@ def test_pmax_followup_gives_rows_back_once_the_24_is_gone(deployed_vm: SmokeVM)
     collapse_members = h.pfctl_table_members(deployed_vm, spec_collapse.alias)
     assert h.member_present(collapse_members, "192.0.2.22"), f"pf table lacks 192.0.2.22: {collapse_members}"
     assert h.member_present(collapse_members, "192.0.2.23"), f"pf table lacks 192.0.2.23: {collapse_members}"
+
+
+# --------------------------------------------------------------------------- #
+# issue #5775 -- turning pRep off gives each list its rows back on a plain Update
+# --------------------------------------------------------------------------- #
+
+
+def test_prep_off_gives_each_list_its_rows_back(deployed_vm: SmokeVM) -> None:
+    """pRep on, dRep and De-Duplication off: once pMax has folded a shared /24 onto
+    the first list, turning pRep off and running a plain Update gives both lists
+    their own rows back. The feeds are not rewritten and the Update is not a Force
+    Reload. A second plain Update changes nothing.
+
+    Release/4.0 skips that quiet pass, so the /24 stays (issue #5775).
+
+    Scenario: two v4 Deny feeds sharing ``172.104.80.0/24`` (public, not RFC 5737).
+      Given the first list holds ``172.104.80.21`` and the second holds
+        ``172.104.80.22`` and ``172.104.80.23`` (3 > pmax 2), after an ``updateip``
+        reload the first holds ``172.104.80.0/24`` and the second holds neither host,
+      When pRep is turned off and an ``update`` runs,
+      Then each list holds its own hosts in its deny file and its pf table, and the
+        /24 is gone,
+      And a second ``update`` leaves those deny files and pf tables unchanged.
+    """
+    # Not RFC 5737: this row uses public addresses only.
+    shared = "172.104.80.0/24"
+    host_a = "172.104.80.21"
+    host_b1 = "172.104.80.22"
+    host_b2 = "172.104.80.23"
+    h.set_ip_dedup(deployed_vm, False)
+    h.set_ip_reputation(deployed_vm, drep=False, prep=True, pmax=2)
+    h.set_ip_suppression(deployed_vm, enabled=False)
+    try:
+        feed_anchor = h.write_local_feed(deployed_vm, "r11_feed_anchor.txt", f"{host_a}\n")
+        feed_collapse = h.write_local_feed(deployed_vm, "r11_feed_collapse.txt", f"{host_b1}\n{host_b2}\n")
+        spec_anchor = h.IpCase(aliasname="r11hi", feed_url=feed_anchor, header="r11hi", action="Deny_Both")
+        spec_collapse = h.IpCase(aliasname="r11lo", feed_url=feed_collapse, header="r11lo", action="Deny_Both")
+        h.inject_ip_lists(deployed_vm, [spec_anchor, spec_collapse])
+        h.reload(deployed_vm, "updateip", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+
+        anchor_before = _lines(deployed_vm, f"{DENYDIR}/r11hi_v4.txt")
+        collapse_before = _lines(deployed_vm, f"{DENYDIR}/r11lo_v4.txt")
+        assert anchor_before == [shared], f"pMax did not leave the /24 on the first list: {anchor_before}"
+        assert host_b1 not in collapse_before and host_b2 not in collapse_before, (
+            f"the second list still holds rows of the /24: {collapse_before}"
+        )
+
+        h.set_ip_reputation(deployed_vm, drep=False, prep=False, pmax=2)
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+
+        anchor_after = _lines(deployed_vm, f"{DENYDIR}/r11hi_v4.txt")
+        collapse_after = _lines(deployed_vm, f"{DENYDIR}/r11lo_v4.txt")
+        assert anchor_after == [host_a], f"first list did not get {host_a} back and drop the /24: {anchor_after}"
+        assert sorted(collapse_after) == [host_b1, host_b2], f"second list did not get its rows back: {collapse_after}"
+        anchor_members = h.pfctl_table_members(deployed_vm, spec_anchor.alias)
+        collapse_members = h.pfctl_table_members(deployed_vm, spec_collapse.alias)
+        assert h.member_present(anchor_members, host_a), f"pf table lacks {host_a}: {anchor_members}"
+        assert shared not in anchor_members, f"pf table still holds the /24: {anchor_members}"
+        assert h.member_present(collapse_members, host_b1), f"pf table lacks {host_b1}: {collapse_members}"
+        assert h.member_present(collapse_members, host_b2), f"pf table lacks {host_b2}: {collapse_members}"
+        assert shared not in collapse_members, f"pf table still holds the /24: {collapse_members}"
+
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+
+        anchor_again = _lines(deployed_vm, f"{DENYDIR}/r11hi_v4.txt")
+        collapse_again = _lines(deployed_vm, f"{DENYDIR}/r11lo_v4.txt")
+        anchor_members_again = h.pfctl_table_members(deployed_vm, spec_anchor.alias)
+        collapse_members_again = h.pfctl_table_members(deployed_vm, spec_collapse.alias)
+        assert anchor_again == anchor_after, f"second Update changed the first deny file: {anchor_again}"
+        assert collapse_again == collapse_after, f"second Update changed the second deny file: {collapse_again}"
+        assert anchor_members_again == anchor_members, (
+            f"second Update changed the first pf table: {anchor_members_again}"
+        )
+        assert collapse_members_again == collapse_members, (
+            f"second Update changed the second pf table: {collapse_members_again}"
+        )
+    finally:
+        h.set_ip_dedup(deployed_vm, False)
+        h.set_ip_reputation(deployed_vm)
+        h.set_ip_suppression(deployed_vm, enabled=False)
 
 
 # --------------------------------------------------------------------------- #

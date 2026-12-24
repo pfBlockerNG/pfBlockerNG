@@ -269,6 +269,11 @@ Describe 'on lists with no row wider than a /24, the /24 steps give what release
 		rm -rf "${work}/old"; mv "${work}/run" "${work}/old"
 		s24_corpus "$2" "$3"
 		( rm -rf "$tmpdir"; mkdir -p "$tmpdir"; "$1" ) > "${work}/run/stdout" 2>&1
+		# issue #5775: reputation_pmax writes pmax.held before a /24 is published. The legacy step has no such file.
+		if [ "$1" = 'reputation_pmax' ]; then
+			if [ ! -f "${work}/run/snap/pmax.held" ]; then echo 'marker absent'; return; fi
+			rm -f "${work}/run/snap/pmax.held"
+		fi
 		if diff -r "${work}/old" "${work}/run" > "${work}/diff"; then
 			echo "identical, $(cat "${pfbdeny}"*.txt "${pfbmatchgen}"* 2>/dev/null | grep -c '\.0/24$') /24 rows"
 		else
