@@ -190,8 +190,12 @@ func TestAnRsyncLoginWithALineBreakIsRefused(t *testing.T) {
 // so a bare IPv6 address is a remote shell's too.
 func TestAnRsyncURLWithALoginInItIsNoSource(t *testing.T) {
 	for _, filter := range []bool{true, false} {
-		for _, url := range []string{"rsync://bob@feed.example/m/l", " rsync://bob:s3cret@feed.example/m/l", "rsync://feed.example?@evil.example/m/l", "rsync://feed.example#@evil.example/m/l",
-			"rsync://feed.example?q/m/l", "rsync://feed.example#f/m/l", "rsync://2001:db8::1:873/m/l", "rsync://2001:db8::1/m/l"} {
+		urls := []string{"rsync://bob@feed.example/m/l", " rsync://bob:s3cret@feed.example/m/l", "rsync://feed.example?@evil.example/m/l", "rsync://feed.example#@evil.example/m/l",
+			"rsync://feed.example?q/m/l", "rsync://feed.example#f/m/l"}
+		if !filter { // with it the address is pinned, in brackets
+			urls = append(urls, "rsync://2606:4700::1111:873/m/l", "rsync://2606:4700::1111/m/l")
+		}
+		for _, url := range urls {
 			bin, recorded := recordingRsync(t)
 			f, feed := quickFetcher(t)
 			f.RsyncBin, f.NoFilter = bin, !filter
@@ -200,6 +204,16 @@ func TestAnRsyncURLWithALoginInItIsNoSource(t *testing.T) {
 				t.Errorf("%q, filter %t: %+v, rsync arguments %q, want it refused by name before rsync starts", url, filter, res, recorded("args"))
 			}
 		}
+	}
+}
+
+func TestAPinnedIPv6AddressReachesRsyncInBrackets(t *testing.T) {
+	bin, recorded := recordingRsync(t)
+	f, feed := quickFetcher(t)
+	f.RsyncBin = bin
+	res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "rsync://2606:4700::1111:873/m/l", Rsync: true, Timeout: 30 * time.Second})
+	if args := recorded("args"); !strings.Contains(args, "rsync://[2606:4700::1111]:873/m/l\n") {
+		t.Fatalf("%+v, rsync arguments %q, want the address in brackets", res, args)
 	}
 }
 

@@ -823,8 +823,8 @@ interface's IPv4 address, so a changed interface address moves the revision.
 Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the password on its standard input
 (`--password-file=-`), so neither is an argument (issue #5865). rsync never asks for a password: without one it sends an empty one
 to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so do a password of more than
-511 bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path or with an IPv6 address without
-brackets as its host. A failed transfer says rsync's exit code alone (`rsync exit 5`: the daemon refused the login), never its
+511 bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path or, with the feed-host filter off,
+with an IPv6 address without brackets as its host. A failed transfer says rsync's exit code alone (`rsync exit 5`: the daemon refused the login), never its
 output. The sign-in does not protect the connection nor prove which server answers, as plain FTP does not.
 
 `bindAddress` is the source address of the group's HTTP, FTP and rsync downloads (rsync's `--address`, issue #5329). A feed host
