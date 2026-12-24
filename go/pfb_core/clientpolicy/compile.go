@@ -31,7 +31,7 @@ type compiled struct {
 	groups   []int
 	schedule *schedule // nil: always
 	never    Why       // why it applies to nobody; "" when it can
-	problems []Problem
+	missing  []Problem // of NotThere
 }
 
 // Compile makes the Generation of a Config that Validate accepts, with Schedules read in the zone loc. A policy that refers to
@@ -90,11 +90,10 @@ func Compile(c Config, p Platform, loc *time.Location) (*Generation, []Problem) 
 				problems = append(problems, Problem{Policy: cp.ID, Kind: MissingGroup, Name: name})
 			}
 		}
-		switch policy.problems = problems[before:len(problems):len(problems)]; {
-		case !cp.Enabled:
+		if missing := problems[before:len(problems):len(problems)]; !cp.Enabled {
 			policy.never = Disabled
-		case len(policy.problems) > 0:
-			policy.never = NotThere
+		} else if len(missing) > 0 {
+			policy.never, policy.missing = NotThere, missing
 		}
 		g.policies = append(g.policies, policy)
 	}
@@ -127,18 +126,12 @@ func (g *Generation) Resolve(addr netip.Addr, mac string, now time.Time) Client 
 // Explain is Resolve with why the other policies do not apply (issue #4299).
 func (g *Generation) Explain(addr netip.Addr, mac string, now time.Time) Explanation {
 	e := Explanation{MACUnknown: mac == "" && g.NeedsMAC()}
-	e.Client = g.resolve(addr, mac, now, func(p *compiled, why Why) {
-		s := Skipped{Policy: p.id, Why: why}
-		if why == NotThere {
-			s.Missing = p.problems
-		}
-		e.Skipped = append(e.Skipped, s)
-	})
+	e.Client = g.resolve(addr, mac, now, &e.Skipped)
 	return e
 }
 
-// resolve is Resolve; skipped, unless it is nil, is told of each policy that does not apply.
-func (g *Generation) resolve(addr netip.Addr, mac string, now time.Time, skipped func(*compiled, Why)) Client {
+// resolve is Resolve; skipped, unless it is nil, gets each policy that does not apply.
+func (g *Generation) resolve(addr netip.Addr, mac string, now time.Time, skipped *[]Skipped) Client {
 	user := -1
 	if i, found := g.macs[mac]; found {
 		user = i
@@ -167,7 +160,7 @@ func (g *Generation) resolve(addr netip.Addr, mac string, now time.Time, skipped
 		if why := g.whyNot(p, in, now); why == "" {
 			c.Policies = append(c.Policies, p.id)
 		} else if skipped != nil {
-			skipped(p, why)
+			*skipped = append(*skipped, Skipped{p.id, why, p.missing})
 		}
 	}
 	c.Policies = append(c.Policies, Baseline)

@@ -136,12 +136,14 @@ func (r *Router) Close() {
 	if r.down.Load() && r.notify != nil {
 		r.notify("")
 	}
-	for _, rt := range append([]*route{r.def, r.fallback}, r.domains...) {
+	for _, rt := range r.routes() {
 		for _, u := range rt.upstreams {
 			u.close()
 		}
 	}
 }
+
+func (r *Router) routes() []*route { return append([]*route{r.def, r.fallback}, r.domains...) }
 
 // ClearCache empties the reply cache.
 func (r *Router) ClearCache() {

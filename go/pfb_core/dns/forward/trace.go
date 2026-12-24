@@ -30,22 +30,20 @@ func (r *Router) Tracer() *Tracer {
 	if r == nil {
 		return &Tracer{}
 	}
-	t := NewWith(r.cfg, r.probe, nil, func(string, ...any) {}, Seams{TLS: r.tls, ProbeEvery: r.every})
-	t.now, t.dial, t.cache = r.now, r.dial, nil
+	cfg := r.cfg
+	cfg.CacheSize = 0 // it reads r's
+	t := NewWith(cfg, r.probe, nil, func(string, ...any) {}, Seams{TLS: r.tls, ProbeEvery: r.every})
+	t.now, t.dial = r.now, r.dial
 	if r.cache != nil {
 		t.cache = &cache{c: r.cache.c, max: r.cache.max, traced: true}
 	}
 	t.unboundMisses.Store(r.unboundMisses.Load())
 	t.down.Store(r.down.Load())
-	copyRoute := func(to, from *route) {
-		for i, u := range from.upstreams {
-			u.copyTo(to.upstreams[i])
+	to := t.routes()
+	for i, rt := range r.routes() {
+		for j, u := range rt.upstreams {
+			u.copyTo(to[i].upstreams[j])
 		}
-	}
-	copyRoute(t.def, r.def)
-	copyRoute(t.fallback, r.fallback)
-	for i, d := range r.domains {
-		copyRoute(t.domains[i], d)
 	}
 	return &Tracer{t}
 }
@@ -81,12 +79,11 @@ func (r *Router) saw(route string, a Asked) {
 
 // asked is how u answered with reply just now.
 func (u *upstream) asked(reply []byte) Asked {
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	s := u.state()
 	if reply == nil {
-		return Asked{Server: u.s.String(), Error: cmp.Or(u.lastErr, noAnswer)}
+		return Asked{Server: s.Server, Error: cmp.Or(s.LastError, noAnswer)}
 	}
-	return Asked{Server: u.s.String(), Transport: u.kept, Rcode: Rcode(reply)}
+	return Asked{Server: s.Server, Transport: s.Transport, Rcode: Rcode(reply)}
 }
 
 const noAnswer = "no answer"

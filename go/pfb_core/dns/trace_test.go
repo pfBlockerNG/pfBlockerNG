@@ -44,6 +44,7 @@ type traceRig struct {
 	policy map[string]any
 	layers []decider.Layer
 	config *Config
+	logs   *capture
 	cnames map[string]string // every other name is 203.0.113.9
 }
 
@@ -71,11 +72,11 @@ func newTraceRig(t *testing.T, edit func(*traceRig)) *traceRig {
 			t.Fatal(err)
 		}
 	}
-	logs := &capture{}
+	r.logs = &capture{}
 	r.g = newGatewayWith(Paths{LogDir: t.TempDir(), StatsDir: t.TempDir()}, func() decider.Options {
 		return decider.Options{Snapshot: r.path, DNS: r.dns, Policy: r.policy, RowsOnly: true,
 			PoliciesOf: func(text []byte, a netip.Addr) []string { return r.clients(text, a).Policies }}
-	}, func() (map[string]any, map[string]any) { return r.dns, r.policy }, nil, &heldBinder{wants: func() []dnslisten.Want { return []dnslisten.Want{{Kind: "udp+tcp", Host: "127.0.0.1"}} }}, nil, logs.logf, seams{})
+	}, func() (map[string]any, map[string]any) { return r.dns, r.policy }, nil, &heldBinder{wants: func() []dnslisten.Want { return []dnslisten.Want{{Kind: "udp+tcp", Host: "127.0.0.1"}} }}, nil, r.logs.logf, seams{})
 	t.Cleanup(r.g.Stop)
 	r.g.SetACL(aclRows(t, "access-control: 192.0.2.0/24 allow\naccess-control: 198.51.100.1/32 deny\naccess-control: 198.51.100.2/32 refuse"))
 	r.g.SetLocal(local.New([]local.Record{{Name: "nas.example", Addrs: []netip.Addr{netip.MustParseAddr("192.0.2.77")}}}))
@@ -218,6 +219,9 @@ func TestATraceNamesEachStepAndEndsInTheLiveAnswer(t *testing.T) {
 		{tracedOther, "free.example", dnsmessage.TypeMX, "", from("unbound") + "; answer pass nodata"},
 		{tracedOther, "gone.example", 0, "", "resolution pass answered rcode=NXDOMAIN route=unbound; answer pass nxdomain"},
 		{tracedOther, "broken.example", 0, "", "resolution error rcode rcode=SERVFAIL route=unbound; answer error rcode rcode=SERVFAIL"},
+		{tracedOther, "alias.example", dnsmessage.TypeAAAA, "", from("unbound") + "; cname skipped not_judged; answer pass nodata"}, // one record is not judged
+		{tracedOther, "alias.example", dnsmessage.TypeCNAME, "", from("unbound") + "; cname skipped not_judged; answer pass answered"},
+		{tracedOther, "search.example", dnsmessage.TypeAAAA, "", "layers pass safesearch " + base + " rule=search.example; answer pass nodata"},
 		{tracedKid, "ads.example", 0, "", "layers pass permit policy=p.kid rule=ads.example; " + from("unbound") + "; answer pass answered"},
 		{tracedKid, "games.example", 0, "", "layers blocked block policy=p.kid rule=games.example; answer blocked blocked"},
 		{tracedOther, "shop.example", 0, "", from("unbound") + "; cname blocked block " + base + " rule=tracker.example; answer blocked blocked"},
@@ -228,7 +232,7 @@ func TestATraceNamesEachStepAndEndsInTheLiveAnswer(t *testing.T) {
 	} {
 		q := TraceQuery{Name: c.name, Type: uint16(c.qtype), Client: netip.MustParseAddr(c.client), Transport: c.transport, Listener: netip.MustParseAddr("127.0.0.1")}
 		tr := r.trace(q)
-		got := steps(tr, "allowed", "none", "policies", "not_needed", "no_cname")
+		got := steps(tr, "allowed", "none", "policies", "not_needed", "no_cname", "not_resolved")
 		if got = strings.Replace(got, "layers pass no_match; ", "", 1); got != c.want {
 			t.Errorf("%s asks %s %s %s:\n got %s\nwant %s", c.client, c.name, tr.Type, c.transport, got, c.want)
 		}
@@ -286,17 +290,20 @@ func TestATraceSaysWhatIsUnknown(t *testing.T) {
 		{TraceQuery{Name: "_dns.resolver.arpa", Type: 64, Client: other}, "own_answer unknown listener_needed by=ddr; answer unknown unknown because=own_answer"},
 		{TraceQuery{Name: "_dns.resolver.arpa", Type: 64, Client: other, Transport: "DoH"}, "own_answer pass answered by=ddr; answer pass nodata"},
 		{TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedMAC)},
-			"clients unknown mac_unknown; layers blocked block policy=" + clientpolicy.Baseline + " rule=ads.example; answer unknown unknown because=clients"},
+			"clients unknown mac_unknown; layers blocked block policy=" + clientpolicy.Baseline + " rule=ads.example; cname skipped not_resolved; answer unknown unknown because=clients"},
 		{TraceQuery{Name: "free.example", Client: other, NoUpstream: true},
-			"layers pass no_match; resolution skipped resolve_off; answer unknown unknown because=resolution"},
+			"layers pass no_match; resolution skipped resolve_off; cname skipped not_resolved; answer unknown unknown because=resolution"},
 		{TraceQuery{Name: "ads.example", Client: other, NoUpstream: true},
-			"layers blocked block policy=" + clientpolicy.Baseline + " rule=ads.example; answer blocked blocked"},
+			"layers blocked block policy=" + clientpolicy.Baseline + " rule=ads.example; cname skipped not_resolved; answer blocked blocked"},
 		{TraceQuery{Name: "ads.example"}, "access skipped no_client; clients skipped no_client; layers blocked block policy=" + clientpolicy.Baseline +
-			" rule=ads.example; answer blocked blocked"},
+			" rule=ads.example; cname skipped not_resolved; answer blocked blocked"},
 	} {
 		if got := steps(r.trace(c.q), "allowed", "none", "policies", "not_needed", "no_cname"); got != c.want {
 			t.Errorf("%+v:\n got %s\nwant %s", c.q, got, c.want)
 		}
+	}
+	if got := detailsOf[TracedClient](t, r.trace(TraceQuery{Name: "ads.example"}), SegmentClients).Policies; !slices.Equal(got, []string{clientpolicy.Baseline}) {
+		t.Errorf("without a client the policies are %v", got)
 	}
 	if a := lastAnswer(r.trace(TraceQuery{Name: "free.example", Client: other, NoUpstream: true})); a.Rcode != "" || len(a.Addresses) != 0 {
 		t.Errorf("with nothing asked, the answer is %+v", a)
@@ -333,24 +340,24 @@ func TestATraceIsBounded(t *testing.T) {
 	}
 	answered := "resolution pass answered rcode=NOERROR route=unbound; "
 	for name, want := range map[string]string{
-		"loop.example": answered + "cname error loop; answer pass answered",
-		"c0.example":   answered + "cname error too_long; answer pass answered",
+		"loop.example": answered + "cname alert loop; answer pass nodata",
+		"c0.example":   answered + "cname alert too_long; answer pass answered",
 		"shop.example": answered + "cname skipped validation_off; answer pass answered",
 	} {
 		if got := asks(name); got != want {
 			t.Errorf("%s: %s, want %s", name, got, want)
 		}
 	}
-	if got := steps(newTraceRig(t, nil).trace(TraceQuery{Name: "loop.example"})); !strings.Contains(got, "cname error loop") {
+	if got := steps(newTraceRig(t, nil).trace(TraceQuery{Name: "loop.example"})); !strings.Contains(got, "cname alert loop") {
 		t.Errorf("with CNAME Validation on: %s", got)
 	}
 	r.g.srv.g.timeout, r.g.srv.g.grace = 100*time.Millisecond, 0
-	if got, want := asks("silent.example"), "resolution error timeout; cname skipped no_cname; answer error rcode rcode=SERVFAIL"; got != want {
+	if got, want := asks("silent.example"), "resolution error timeout; cname skipped not_resolved; answer error rcode rcode=SERVFAIL"; got != want {
 		t.Errorf("silence: %s, want %s", got, want)
 	}
 	r.g.srv.g.timeout = watchdog
 	_, _ = r.up.udp.Close(), r.up.tcp.Close()
-	if got, want := asks("free.example"), "resolution error no_answer; cname skipped no_cname; answer error rcode rcode=SERVFAIL"; got != want {
+	if got, want := asks("free.example"), "resolution error no_answer; cname skipped not_resolved; answer error rcode rcode=SERVFAIL"; got != want {
 		t.Errorf("Unbound is gone: %s, want %s", got, want)
 	}
 }
@@ -399,5 +406,31 @@ func TestATraceRefusesWhatIsNoQuery(t *testing.T) {
 	}
 	if _, err := g.Trace(t.Context(), TraceQuery{Name: "."}); err != nil {
 		t.Errorf("the root: %v", err)
+	}
+}
+
+// Scenario (#4299): the deprecated DNS-TXT control command is not run, and the trace does not say that it knows the answer.
+func TestATraceOfAControlCommandIsUnknown(t *testing.T) {
+	r := newTraceRig(t, func(r *traceRig) { r.dns["control"], r.dns["controlLegacy"] = true, true })
+	r.g.SetACL(aclRows(t, "access-control: 127.0.0.1/32 allow"))
+	got := steps(r.trace(TraceQuery{Name: "python_control.disable", Type: uint16(dnsmessage.TypeTXT), Client: netip.MustParseAddr("127.0.0.1")}))
+	if !strings.Contains(got, "layers unknown control_command") || !strings.HasSuffix(got, "answer unknown unknown because=layers") {
+		t.Error(got)
+	}
+}
+
+// Scenario (#4299): pfB-DNS stops while a trace waits for Unbound. The trace ends with it and does not hold the stop up.
+func TestAStopEndsATrace(t *testing.T) {
+	r := newTraceRig(t, nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = r.g.Trace(t.Context(), TraceQuery{Name: "silent.example"})
+	}()
+	r.up.next()
+	r.g.Stop()
+	<-done
+	if strings.Contains(r.logs.text(), "still running") {
+		t.Errorf("the stop waited for the trace: %s", r.logs.text())
 	}
 }

@@ -3,6 +3,7 @@ package decider
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -10,23 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // tracesIn is the trace of a query by client, "" for none, for what policies say.
 func tracesIn(t *testing.T, f *Frontend, client, name string, qtype uint16, fwd forward, policies func([]byte, netip.Addr) []string) Trace {
 	t.Helper()
-	return f.Trace(traceWire(t, name, qtype), client, fwd, policies)
-}
-
-func traceWire(t *testing.T, name string, qtype uint16) []byte {
-	t.Helper()
-	wire, err := dnswire.Encode(&dnswire.Message{ID: 7, Flags: dnswire.RD, Questions: []dnswire.Question{{Name: name + ".", Qtype: qtype, Qclass: dnswire.CLASS_IN}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return wire
+	return f.Trace(qtypeWire(t, name+".", qtype), client, fwd, policies)
 }
 
 // said is a trace in short: each layer, each alias judged, and what decided.
@@ -117,7 +108,7 @@ func TestATraceSaysWhatEachLayerDecidesAndEndsInTheClientsAnswer(t *testing.T) {
 		if text := said(got); text != c.want {
 			t.Errorf("%q asks %s type %d:\n got %s\nwant %s", c.client, c.name, c.qtype, text, c.want)
 		}
-		live := f.Resolve(traceWire(t, c.name, c.qtype), c.client, upstream(t), "TCP", "", "")
+		live := f.Resolve(qtypeWire(t, c.name+".", c.qtype), c.client, upstream(t), "TCP", "", "")
 		if !slices.Equal(got.Reply, live) {
 			t.Errorf("%q asks %s type %d: the trace ends in %x, the client gets %x", c.client, c.name, c.qtype, got.Reply, live)
 		}
@@ -130,6 +121,7 @@ func TestTracesLeaveNothingBehind(t *testing.T) {
 	b := everyMechanism()
 	f := b.open(t)
 	m := f.module
+	t.Chdir(t.TempDir()) // where a module without a log folder would write
 	m.regexRuntime.timedSearch = func(re *regexp.Regexp, name string) (bool, float64) {
 		return re.MatchString(name), 2 * REGEX_WARN_MS_DEFAULT
 	}
@@ -151,6 +143,11 @@ func TestTracesLeaveNothingBehind(t *testing.T) {
 	}
 	for _, name := range names {
 		asks(t, f, kid, name, RR_TYPE_A)
+	}
+	for _, file := range []string{"dnsbl.log", "dns_reply.log"} {
+		if _, err := os.Stat(file); err == nil {
+			t.Errorf("a trace wrote %s", file)
+		}
 	}
 	if len(m.decisionDB.items) == 0 || len(b.rows) < len(names)+1 || len(m.regexRuntime.warned) == 0 {
 		t.Error("the queries left nothing behind, so this test shows nothing")
@@ -268,5 +265,23 @@ func TestATraceRunsNoControlCommand(t *testing.T) {
 	}
 	if !f.module.snapshot.Load().settings.pythonControlLegacy {
 		t.Fatal("the legacy channel is off, so this test shows nothing")
+	}
+}
+
+// Scenario (#4299): a feed's exception allows a name in Baseline, where the TOP1M list, which holds the name too, permits nothing. The trace
+// names the exception.
+func TestATraceNamesNoTOP1MInBaseline(t *testing.T) {
+	b := baseline("cdn.example", "@@||cdn.example^")
+	spared := feedOf("Spared", "||zone.example^")
+	spared.Top1m = true
+	b.set.Feeds = append(b.set.Feeds, spared)
+	b.set.Top1mEnabled, b.set.Top1m = true, []string{"cdn.example"}
+	f := b.open(t)
+	if f.module.snapshot.Load().top1m == nil {
+		t.Fatal("Baseline holds no TOP1M list, so this test shows nothing")
+	}
+	tr := tracesIn(t, f, other, "cdn.example", RR_TYPE_A, upstream(t), nil)
+	if l := tr.Layers[0]; l.Permit == "" || l.Permit == "TOP1M" {
+		t.Errorf("the trace says %s", said(tr))
 	}
 }

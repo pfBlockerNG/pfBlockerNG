@@ -3,7 +3,6 @@ package dns
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
@@ -28,7 +27,7 @@ type TraceQuery struct {
 	Transport  string     // one of transportNames; "" is UDP
 	Listener   netip.Addr // the address asked; invalid: not known
 	NoUpstream bool       // ask neither Unbound nor a server
-	// Clients is who the client is, by text, the Group Policies of the snapshot served; nil: no policy applies
+	// Clients is who the client is, by text, the Group Policies of the snapshot served
 	Clients func(text []byte, client netip.Addr) clientpolicy.Explanation
 }
 
@@ -166,7 +165,7 @@ func (t *tracer) build() error {
 	if t.q.Transport != "" && !slices.Contains(transportNames[:], t.q.Transport) {
 		return fmt.Errorf("%.64q is no transport", t.q.Transport)
 	}
-	t.Name = strings.ToLower(strings.TrimSuffix(t.q.Name, "."))
+	t.Name = plainName(t.q.Name)
 	name, err := dnsmessage.NewName(t.Name + ".")
 	if err != nil || (t.Name == "" && t.q.Name != ".") || strings.ContainsFunc(t.Name, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return fmt.Errorf("%.64q is no DNS name", t.q.Name)
@@ -182,10 +181,6 @@ func (t *tracer) build() error {
 
 func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	g := srv.g
-	f, ok := srv.frontend.(*decider.Frontend)
-	if !ok {
-		return Trace{}, errors.New("the decider served has no trace")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace) // a client's query has as long
 	defer cancel()
 	defer context.AfterFunc(g.ctx, cancel)() // the gateway stops
@@ -218,19 +213,13 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 
 	var who *clientpolicy.Explanation
 	explain := func(text []byte, addr netip.Addr) []string {
-		e := clientpolicy.Explanation{Client: clientpolicy.Client{Policies: []string{clientpolicy.Baseline}}}
-		if t.q.Clients != nil {
-			e = t.q.Clients(text, addr)
-		}
+		e := t.q.Clients(text, addr)
 		who = &e
 		return e.Policies
 	}
-	asker := client
-	clientIP := ""
+	asker, clientIP := netip.AddrFrom4([4]byte{127, 0, 0, 1}), ""
 	if client.IsValid() {
-		clientIP = client.String()
-	} else {
-		asker = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+		asker, clientIP = client, client.String()
 	}
 	if !listener.IsValid() {
 		listener = netip.IPv4Unspecified()
@@ -240,7 +229,7 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	defer router.Close()
 	res := Resolution{}
 	asked := false
-	tr := f.Trace(t.wire, clientIP, func(w []byte) []byte {
+	tr := srv.frontend.(*decider.Frontend).Trace(t.wire, clientIP, func(w []byte) []byte {
 		if asked = true; t.q.NoUpstream {
 			return nil
 		}
@@ -256,7 +245,7 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	t.clients(tr, who)
 	t.layers(tr, srv.view.lost["dnsbl"])
 	chainEnd := t.resolution(&res, asked, ctx.Err() != nil)
-	t.aliases(tr, res.Chain, chainEnd)
+	t.aliases(tr, res, chainEnd)
 
 	answer := Answer{}
 	if !asked || !t.q.NoUpstream {
@@ -301,6 +290,8 @@ func (t *tracer) clients(tr decider.Trace, who *clientpolicy.Explanation) {
 	details := TracedClient{Bypass: tr.Bypass, BlockingOff: tr.BlockingOff}
 	if who != nil {
 		details.Explanation = *who
+	} else {
+		details.Policies = []string{clientpolicy.Baseline}
 	}
 	status, code, params := Pass, "policies", map[string]string(nil)
 	switch {
@@ -333,6 +324,9 @@ func (t *tracer) layers(tr decider.Trace, lost string) {
 		return
 	case tr.NoModule:
 		t.add(SegmentLayers, Skipped, "dnsbl_off", nil, nil)
+		return
+	case tr.Control:
+		t.add(SegmentLayers, Unknown, "control_command", nil, nil)
 		return
 	case tr.Bypass != "":
 		t.add(SegmentLayers, Skipped, "bypassed", nil, nil)
@@ -414,7 +408,7 @@ func chain(e Exchange) (names []string, end string) {
 }
 
 // aliases is what the layers said of the CNAME targets.
-func (t *tracer) aliases(tr decider.Trace, chain []string, chainEnd string) {
+func (t *tracer) aliases(tr decider.Trace, res Resolution, chainEnd string) {
 	before, d := nameDecided(tr), tr.Decided
 	if d.Policy, before.Policy = policyID(d.Policy), policyID(before.Policy); d == before {
 		d = decider.Decided{} // the name did, not a target
@@ -427,12 +421,16 @@ func (t *tracer) aliases(tr decider.Trace, chain []string, chainEnd string) {
 	status, code, params := decided(d, alert)
 	switch {
 	case status != Blocked && chainEnd != "":
-		status, code, params = Failed, chainEnd, nil
+		status, code, params = Alert, chainEnd, nil
 	case len(tr.Aliases) > 0:
-	case len(chain) == 0:
+	case len(res.Exchanges) == 0 || res.Exchanges[len(res.Exchanges)-1].Rcode == "":
+		status, code = Skipped, "not_resolved"
+	case len(res.Chain) == 0:
 		status, code = Skipped, "no_cname"
 	case before.Action != "" || tr.Bypass != "":
 		status, code = Skipped, "decided_before"
+	case tr.Validated:
+		status, code = Skipped, "not_judged"
 	default:
 		status, code = Skipped, "validation_off"
 	}
@@ -453,10 +451,10 @@ func (t *tracer) replied(a Answer) Trace {
 		code = "nxdomain"
 	case a.Rcode != "NOERROR":
 		status, code, params = Failed, "rcode", map[string]string{"rcode": a.Rcode}
+	case !slices.ContainsFunc(a.Records, func(r Record) bool { return r.Type == t.Type || t.Type == "ANY" }):
+		code = "nodata"
 	case a.Action == "safesearch":
 		code = "redirected"
-	case len(a.Records) == 0:
-		code = "nodata"
 	}
 	return t.answer(status, code, params, a)
 }

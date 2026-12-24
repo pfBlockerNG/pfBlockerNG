@@ -15,7 +15,9 @@ type Trace struct {
 	Unbuilt     string // why no snapshot is loaded; "" when one is
 	BlockingOff bool   // DNSBL Control switched blocking off
 	Bypass      string // BypassList or BypassControl: no layer applies to the client
+	Control     bool   // a DNS-TXT control command (deprecated), which a trace does not run: the Reply is not the client's
 	Layers      []LayerTrace
+	Validated   bool         // CNAME Validation is on in a layer that Unbound's answer reached
 	Aliases     []AliasTrace // the CNAME targets of the answer that a layer judged, layer by layer
 	Bypassed    Decided      // by a policy that bypasses all, or by Bypass: what decides where no layer before it does
 	Decided     Decided
@@ -119,23 +121,25 @@ func (t *Trace) begin(q *layerQuery) {
 
 // layer writes down what q's layer i says, v, as act does it.
 func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, v layerVerdict) {
+	l := &q.qstate.layers[i]
+	policyID := l.snap.policyID
 	if v.alias != "" && t.Decided.Action != "bypass" {
-		t.Decided = Decided{v.policyID, "permit", v.alias}
+		t.Decided = Decided{policyID, "permit", v.alias}
 	}
 	if v.action != "" {
-		t.Decided = Decided{v.policyID, v.action, v.rule}
+		t.Decided = Decided{policyID, v.action, v.rule}
 		if v.action == "block" {
 			t.Decided.Rule = v.dnsbl.bEval
 		}
 	}
-	l := &q.qstate.layers[i]
 	if !q.unresolved() {
+		t.Validated = t.Validated || l.snap.settings.pythonCname && l.off&FeatureCNAME == 0
 		for _, n := range v.names[min(1, len(v.names)):] {
-			t.Aliases = append(t.Aliases, AliasTrace{v.policyID, n.name, m.nameTrace(q, l, n)})
+			t.Aliases = append(t.Aliases, AliasTrace{policyID, n.name, m.nameTrace(q, l, n)})
 		}
 		return
 	}
-	lt := LayerTrace{Decided: Decided{Policy: v.policyID}}
+	lt := LayerTrace{Decided: Decided{Policy: policyID}}
 	if v.action != "" {
 		lt.Decided = t.Decided
 	}
@@ -150,8 +154,9 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, v layerVerdict) {
 			lt.Redirect = v.safe.aaaa
 		}
 	}
+	off := l.off & l.snap.has()
 	for _, f := range featureNames {
-		if v.off&f.bit == 0 || l.snap.has()&f.bit == 0 {
+		if off&f.bit == 0 {
 			continue
 		}
 		by := slices.IndexFunc(q.qstate.layers, func(before queryLayer) bool { return before.snap.off&f.bit != 0 })
@@ -172,8 +177,8 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 		t.Alert = &Match{a.bEval, a.feed, a.group}
 	}
 	if d.inWhitelist && t.Permit == "" { // a Permit is a policy's own: here is what else allows it, an unlock included
-		cfg, tables := q.config(m, l), l.snap.containers()
-		tables.ownWhiteDB = l.snap.whiteDB
+		cfg, tables := m.config(l), l.snap.containers()
+		tables.ownWhiteDB, tables.top1m = l.snap.whiteDB, nil // TOP1M permits in a policy only
 		if _, t.Permit = layerPermit(n.name, cfg, tables); t.Permit == "" && alias {
 			_, t.Permit = layerPermit(q.name, cfg, tables)
 		}
@@ -185,7 +190,7 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 	if alias {
 		tld = getTldFromName(n.name)
 	}
-	was := evaluateDomain(n.name, q.name, tld, alias, q.config(m, &queryLayer{snap: &lasting, off: l.off}), lasting.containers())
+	was := evaluateDomain(n.name, q.name, tld, alias, m.config(&queryLayer{snap: &lasting, off: l.off}), lasting.containers())
 	switch {
 	case d.inWhitelist && !was.inWhitelist:
 		t.Temporary = "unlock"
@@ -205,9 +210,7 @@ func (s *snapshot) has() (on Features) {
 	set(FeatureNoAAAA, s.settings.noAAAADB)
 	if s.settings.safeSearchDB {
 		for _, e := range s.safeSearchDB {
-			set(FeatureSafeSearch, e.list == "safesearch")
-			set(FeatureYouTube, e.list == "youtube")
-			set(FeatureDoH, e.list == "doh")
+			on |= listFeatures[e.list]
 		}
 	}
 	set(FeatureTLDAllow, s.settings.tldAllow)

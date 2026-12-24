@@ -73,6 +73,12 @@ func TestCoreTracesAClientAtATime(t *testing.T) {
 			t.Errorf("%s at %s: %s %+v, decided by %q", c.client, c.at, step.Code, who, answer.Policy)
 		}
 	}
+	n := r.h.neighbours
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if at, noted := n.absent[unknownMAC]; noted {
+		t.Errorf("a trace noted at %s that a client is not there", at)
+	}
 }
 
 // Scenario (#4299): a trace of now ends in the answer that a client gets, whether a policy of its own, Baseline or nothing blocks the name.

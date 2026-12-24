@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maypok86/otter/v2"
+	"github.com/maypok86/otter/v2/stats"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -108,5 +110,23 @@ func TestATraceKnowsWhichServerRests(t *testing.T) {
 	}
 	if _, hop := traced(t, r, "a.example.", nil); len(hop.Servers) != 1 || hop.Servers[0].Server != good.String() {
 		t.Errorf("while it rests: %+v", hop)
+	}
+}
+
+// Scenario (#4299): a trace that is answered from the reply cache does not count as a read of it, and makes no cache of its own.
+func TestATraceReadsTheReplyCacheQuietly(t *testing.T) {
+	up := newPlainServer(t, aRecord("192.0.2.1", 300))
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}, CacheMax: time.Hour, CacheSize: 10}, newClock(), Seams{})
+	read := stats.NewCounter()
+	r.cache.c = otter.Must(&otter.Options[cacheKey, cached]{MaximumSize: 10, StatsRecorder: read,
+		ExpiryCalculator: otter.ExpiryWritingFunc(func(e otter.Entry[cacheKey, cached]) time.Duration { return e.Value.lifetime })})
+	ask(t, r, query(t, "a.example.", dnsmessage.TypeA, false, false))
+	before := read.Snapshot()
+	if _, hop := traced(t, r, "a.example.", nil); !hop.Cached || read.Snapshot() != before {
+		t.Errorf("%+v: the reads were %+v, and are %+v", hop, before, read.Snapshot())
+	}
+	ask(t, r, query(t, "a.example.", dnsmessage.TypeA, false, false))
+	if read.Snapshot() == before {
+		t.Error("a query's read is not counted either, so this test shows nothing")
 	}
 }
