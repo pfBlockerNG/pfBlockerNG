@@ -999,6 +999,30 @@ final class PfbRemoveStatesTest extends TestCase
 		);
 	}
 
+	/** A pass in which a table test failed says so at its end, whether or not another table held an address. */
+	public function test_a_pass_with_a_failed_table_test_ends_as_incomplete(): void
+	{
+		$incomplete = 'Kill States is incomplete: a table could not be tested, so connections of its addresses may remain';
+		$this->seedConfig();
+		$this->seedStates($this->v4State(self::V4_ADDR), $this->v6State(self::V6_ADDR));
+		$this->seedTableMatches();
+
+		$this->runRemoveStates();
+		$this->assertStringContainsString('No matching states found', $this->removalLog());
+		$this->assertStringNotContainsString($incomplete, $this->removalLog());
+
+		file_put_contents($GLOBALS['pfb']['log'], '');
+		putenv('PFB_FAKE_MISSING_TABLE=pfB_pfbunit_v4');
+		$this->runRemoveStates();
+		$this->assertStringContainsString($incomplete, $this->removalLog());
+		$this->assertStringNotContainsString('No matching states found', $this->removalLog());
+
+		file_put_contents($GLOBALS['pfb']['log'], '');
+		$this->seedTableMatches(self::V6_ADDR);
+		$this->assertSame([self::V6_ADDR], $this->killedHosts($this->runRemoveStates()));
+		$this->assertStringContainsString($incomplete, $this->removalLog());
+	}
+
 	/**
 	 * Scenario — the log records what was examined, so a miss is not silent.
 	 *
@@ -1129,6 +1153,20 @@ final class PfbRemoveStatesTest extends TestCase
 		ksort($result['matched'], SORT_NATURAL);
 		$this->assertSame(['matched' => array_fill_keys($listed, TRUE), 'error' => ''], $result);
 		$this->assertSame($runs, substr_count($this->tableTests(), "\n"), $this->tableTests());
+	}
+
+	/** A pfctl that dies after its summary and before its last match line: the count finds the address it did not name. */
+	public function test_a_match_that_pfctl_counts_but_does_not_name_is_found(): void
+	{
+		$this->seedTableMatches('198.51.100.1', '198.51.100.3');
+		$bin = "{$this->root}/pfctl_cut.sh";
+		file_put_contents($bin, "#!/bin/sh\n" . escapeshellarg($GLOBALS['pfb']['pfctl']) . " \"\$@\" 2>&1 | grep -v '^M  198.51.100.3$'\nexit 139\n");
+		chmod($bin, 0755);
+
+		$result = pfb_pfctl_table_test('pfB_pfbunit_v4', ['198.51.100.1', '198.51.100.2', '198.51.100.3', '198.51.100.4'], $bin, "{$this->root}/batch");
+
+		ksort($result['matched'], SORT_NATURAL);
+		$this->assertSame(['matched' => ['198.51.100.1' => TRUE, '198.51.100.3' => TRUE], 'error' => ''], $result);
 	}
 
 	/** @return array<string, array{string, string}> what a pfctl prints for four addresses, one line per run, and the error */
@@ -1290,6 +1328,40 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
+	/** @return array<string, array{array<string, mixed>, bool}> an NPt entry, and whether 3fff:5::9 is one of its addresses */
+	public static function nptProvider(): array
+	{
+		$ula = ['address' => 'fd00:5::/64'];
+		$typed = ['source' => $ula, 'destination' => ['address' => '3FFF:5::/64']];
+		return [
+			'a typed prefix'                   => [$typed, TRUE],
+			'one address'                      => [['source' => ['address' => 'fd00:5::9'], 'destination' => ['address' => '3FFF:5:0::9']], TRUE],
+			'the prefix of a tracked interface' => [['source' => $ula, 'destination' => ['network' => 'lan/64']], TRUE],
+			'another prefix'                   => [['source' => $ula, 'destination' => ['address' => '3fff:6::/64']], FALSE],
+			'a disabled entry'                 => [['disabled' => ''] + $typed, FALSE],
+			'an inverted internal prefix'      => [['source' => $ula + ['not' => '']] + $typed, FALSE],
+			'an inverted external prefix'      => [['destination' => $typed['destination'] + ['not' => '']] + $typed, FALSE],
+			'an entry without its prefixes'    => [['source' => '', 'destination' => ''], FALSE],
+		];
+	}
+
+	/** The external prefix of an NPt entry is the firewall's; pfSense makes no rule of a disabled or inverted entry. */
+	#[DataProvider('nptProvider')]
+	public function test_the_external_prefix_of_npt_is_excluded(array $entry, bool $owned): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['nat'] = ['npt' => [['interface' => 'wan'] + $entry]];
+		if (isset($entry['destination']['network'])) {
+			$GLOBALS['config']['interfaces'] = ['lan' => ['if' => 'em1', 'ipaddr' => 'none', 'ipaddrv6' => 'track6']];
+			$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '3fff:5::1'];
+			$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
+		}
+		$this->seedStates('em0 tcp 3fff:5::9[5000] (fd00:5::9[5000]) -> ' . self::V6_ADDR . '[80] ESTABLISHED:ESTABLISHED');
+		$this->seedTableMatches('3fff:5::9', self::V6_ADDR);
+
+		$this->assertSame($owned ? [self::V6_ADDR] : ['3fff:5::9', self::V6_ADDR], $this->killedHosts($this->runRemoveStates()));
+	}
+
 	/**
 	 * Disabled NAT rules, one row per config source. 198.51.100.201 would be the
 	 * owned address if the rule were enabled.
@@ -1353,26 +1425,16 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->assertSame([self::V6_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
-	/**
-	 * Scenario — a NAT address inet_pton() cannot read is kept as typed.
-	 *
-	 * Given: a 1:1 NAT external address fe80::1%em0 (pfSense's is_ipaddr()
-	 *        accepts a scoped link-local address; inet_pton() does not) and one
-	 *        written in upper case.
-	 * When:  pfb_nat_owned_addresses() reads them.
-	 * Then:  the scoped one comes back unchanged, the other in canonical form.
-	 */
-	public function test_nat_address_inet_pton_cannot_read_is_kept_as_typed(): void
+	/** A DNS server and a port forward's target spare their address however it was typed; a scoped address does not stop the pass. */
+	public function test_typed_ipv6_addresses_are_matched_in_canonical_form(): void
 	{
-		$onetoone = [
-			['external' => 'fe80::1%em0', 'source' => ['address' => 'fd00::10']],
-			['external' => '3FFF:0:0::201', 'source' => ['address' => 'fd00::11']],
-		];
+		$this->seedConfig();
+		$GLOBALS['pfb_test_dns_servers'] = ['3FFF:9:0::53', 'fe80::1%em0'];
+		$GLOBALS['config']['nat'] = ['rule' => [['target' => '3fff:9:0:0::80']]];
+		$this->seedStates($this->v6InState('3fff:9::53'), $this->v6InState('3fff:9::80'), $this->v6InState(self::V6_ADDR));
+		$this->seedTableMatches('3fff:9::53', '3fff:9::80', self::V6_ADDR);
 
-		$this->assertSame(
-			['hosts' => ['fe80::1%em0', '3fff::201'], 'subnets' => []],
-			pfb_nat_owned_addresses([], $onetoone, [])
-		);
+		$this->assertSame([self::V6_ADDR], $this->killedHosts($this->runRemoveStates()));
 	}
 
 	/**
@@ -1606,6 +1668,16 @@ final class PfbRemoveStatesTest extends TestCase
 			'a DHCP WAN with a second address' => [
 				['interfaces' => ['wan' => $bare], 'ifaddrs' => ['em0' => ['198.51.100.1', '203.0.113.1']]],
 				['198.51.100.9', '203.0.113.9'], ['198.51.100.1', '203.0.113.1']],
+			'a WAN that is a member of a bridge' => [
+				['interfaces' => ['wan' => $wan, 'lan' => ['if' => 'em1', 'ipaddr' => 'none']], 'bridge' => 'lan,wan',
+					'vips' => [$vip('ipalias', '203.0.113.20', '24')]],
+				[], ['198.51.100.1', '198.51.100.9', '203.0.113.9']],
+			'a WAN that is a bridge' => [
+				['interfaces' => ['wan' => ['if' => 'bridge0'] + $wan], 'bridge' => 'opt1,opt2'], [], ['198.51.100.1', '198.51.100.9']],
+			'an IPv6 WAN that is a member of a bridge' => [
+				['interfaces' => ['wan' => $v6('em0')], 'v6' => ['wan' => '3fff:1::1'], 'bridge' => 'lan,wan'], [], ['3fff:1::1', '3fff:1::9']],
+			'a WAN beside a bridge' => [
+				['interfaces' => ['wan' => $wan], 'bridge' => 'opt1,opt2'], ['198.51.100.9'], ['198.51.100.1']],
 			'the clients of an OpenVPN server' => [
 				['interfaces' => ['wan' => $v6('ovpns1')], 'v6' => ['wan' => '3fff:1::1']], [], ['3fff:1::1', '3fff:1::9']],
 			'the far end of an OpenVPN client' => [
@@ -1626,6 +1698,7 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->seedConfig();
 		$GLOBALS['config']['interfaces'] = $seed['interfaces'];
 		$GLOBALS['config']['virtualip']['vip'] = $seed['vips'] ?? [];
+		$GLOBALS['config']['bridges']['bridged'] = isset($seed['bridge']) ? [['bridgeif' => 'bridge0', 'members' => $seed['bridge']]] : [];
 		$all = [...$killed, ...$spared];
 		$ipv6 = str_contains($all[0], ':');
 		$GLOBALS['pfb_test_interfaces_with_gateway'] = $ipv6 ? [] : ['wan'];
@@ -1653,7 +1726,7 @@ final class PfbRemoveStatesTest extends TestCase
 	 * Scenario — a floating state is judged by the interface it was made on.
 	 *
 	 * Given: floating states ("all") made on the pfB interface and on another one, one that names no interface, and an
-	 *        interface-bound state after each kind, all with table-matched addresses.
+	 *        interface-bound state after each kind, also with another "origif", all with table-matched addresses.
 	 * When:  pfb_remove_states() runs.
 	 * Then:  those of the pfB interface are killed, the others counted and left alone.
 	 */
@@ -1667,16 +1740,19 @@ final class PfbRemoveStatesTest extends TestCase
 			$this->verboseState($state('em1', '198.51.100.13')),
 			$this->verboseState($state('all', '198.51.100.14')),
 			$this->verboseState($state(self::IFACE, '198.51.100.15')),
-			$this->verboseState('all tcp 3fff:2::9[80] <- 3fff:1::2[53147]       ESTABLISHED:ESTABLISHED', self::IFACE)
+			$this->verboseState('all tcp 3fff:2::9[80] <- 3fff:1::2[53147]       ESTABLISHED:ESTABLISHED', self::IFACE),
+			$this->verboseState($state(self::IFACE, '198.51.100.16'), 'em1'),
+			$this->verboseState($state('em1', '198.51.100.17'), self::IFACE)
 		);
-		$this->seedTableMatches('198.51.100.11', '198.51.100.12', '198.51.100.13', '198.51.100.14', '198.51.100.15', '3fff:2::9');
+		$this->seedTableMatches('198.51.100.11', '198.51.100.12', '198.51.100.13', '198.51.100.14', '198.51.100.15', '3fff:2::9',
+			'198.51.100.16', '198.51.100.17');
 
 		$kills = $this->runRemoveStates();
 		$log = $this->removalLog();
 
-		$this->assertSame(['198.51.100.11', '198.51.100.15', '3fff:2::9'], $this->killedHosts($kills), $log);
-		$this->assertStringContainsString('examined [ 3 ] state line(s) on pfB interfaces', $log);
-		$this->assertStringContainsString('[ 2 ] state line(s) on other interfaces skipped', $log);
+		$this->assertSame(['198.51.100.11', '198.51.100.15', '198.51.100.16', '3fff:2::9'], $this->killedHosts($kills), $log);
+		$this->assertStringContainsString('examined [ 4 ] state line(s) on pfB interfaces', $log);
+		$this->assertStringContainsString('[ 3 ] state line(s) on other interfaces skipped', $log);
 		$this->assertStringContainsString('[ 1 ] floating state(s) without an interface skipped, first: all tcp 203.0.113.1:41479 -> 198.51.100.14:80', $log);
 		$this->assertStringNotContainsString('origif', $log);
 	}
@@ -1748,6 +1824,16 @@ final class PfbRemoveStatesTest extends TestCase
 		$kills = $this->runRemoveStates();
 
 		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/** A Permit custom list entry without a prefix length spares that one address, in either family. */
+	public function test_permit_address_spares_no_neighbour(): void
+	{
+		$this->seedConfig(lists_v6: [['aliasname' => 'permit', 'action' => 'Permit_Outbound', 'custom' => base64_encode("3FFF:7::1\r\n3fff:8::/64")]]);
+		$this->seedStates($this->v6InState('3fff:7::1'), $this->v6InState('3fff:7::2'), $this->v6InState('3fff:8::2'));
+		$this->seedTableMatches('3fff:7::1', '3fff:7::2', '3fff:8::2');
+
+		$this->assertSame(['3fff:7::2'], $this->killedHosts($this->runRemoveStates()));
 	}
 
 	/**
@@ -1823,11 +1909,11 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->assertNull(pfb_state_line_addresses($line));
 	}
 
-	/** Scenario — a well-formed 8-field line yields its interface and all four addresses in order. */
+	/** Scenario — a well-formed 8-field line yields all four addresses in order. */
 	public function test_state_line_parser_returns_every_address(): void
 	{
 		$this->assertSame(
-			['if' => 'em0', 'addrs' => ['10.0.0.1', '198.51.100.9', '10.0.0.2', '10.0.0.3']],
+			['10.0.0.1', '198.51.100.9', '10.0.0.2', '10.0.0.3'],
 			pfb_state_line_addresses("em0 tcp 10.0.0.1:80 (198.51.100.9:80) <- 10.0.0.2:5555\t(10.0.0.3:5555)  ESTABLISHED:ESTABLISHED\n")
 		);
 	}

@@ -26,9 +26,9 @@ Non-obvious facts this exercises (each cost a live investigation):
   client off entirely — while a floating one leaves the LAN ruleset alone, so the client stays
   connected across reloads. killstates kills states by the blocked IP regardless of interface.
 * The victim is a PUBLIC IP (RFC 5737 TEST-NET-3). killstates deliberately EXCLUDES
-  RFC1918 / local-subnet / reserved IPs (pfblockerng.inc:8827-8838), so a private or
-  WAN-subnet victim would never be cleared — a public dst is what a real blocked
-  outbound connection targets anyway.
+  RFC1918 / reserved IPs, the firewall's own addresses and the networks behind it, so a
+  private victim would never be cleared — a public dst is what a real blocked outbound
+  connection targets anyway.
 * killstates only fires on an update that does NOT rebuild the ruleset
   (``!filter_configure``, inc:15081). Adding an IP to an EXISTING rule's alias is a
   table-content change (no rule change) ⇒ filter_configure stays FALSE ⇒ killstates runs.
@@ -259,14 +259,12 @@ def _append_permit_customlist(
     INBOUND: the suppression is direction-agnostic (any ``Permit_*``), but a
     Permit_OUTBOUND list would add a floating ``pass in quick`` rule (direction in on the
     Outbound interfaces, LAN included) that then CREATES the outbound test state — and a
-    floating-pass state binds to interface 'all', which the kill walk's pfB-interface gate
-    skips, so the state would
-    survive for a reason unrelated to #705 (observed live: the pre-fix code passed
-    the survival assert that way). With an inbound-only permit rule the outbound
-    state is created by the default pass-out path and binds to the WAN interface,
-    exactly like the non-permitted victim's — entering the walk, where only the
-    suppression can spare it. Idempotent: replaces any prior row with the same
-    aliasname.
+    floating-pass state binds to interface 'all', which the kill walk judges by the
+    interface the state was made on: LAN, not the WAN of the non-permitted victim's state,
+    so the two would not differ by the suppression alone. With an inbound-only permit rule
+    the outbound state is created by the default pass-out path and binds to the WAN
+    interface, exactly like the non-permitted victim's — entering the walk, where only the
+    suppression can spare it. Idempotent: replaces any prior row with the same aliasname.
     """
     row = {
         "aliasname": aliasname,
