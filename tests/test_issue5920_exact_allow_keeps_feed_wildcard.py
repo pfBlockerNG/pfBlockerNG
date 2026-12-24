@@ -176,3 +176,23 @@ class TestTheCoverAcrossMerges:
         )
         assert result.white_db["t.com"] == {"wildcard": True, "important": True, "band": P.PRIO_USER_ALLOW}
         assert _labels(result, *NAMES) == dict.fromkeys(NAMES, "resolve")
+
+
+class TestAnExactFeedExceptionGivesNoCover:
+    @pytest.mark.parametrize(
+        ("feeds", "whitelist"),
+        [
+            ({"block": ["||t.com^", "||b.t.com^"], "allow": [r"@@/^t\.com$/"]}, ["t.com"]),
+            ({"block": ["||t.com^", "||b.t.com^"], "allow": [r"@@/^t\.com$/", EXACT_IMPORTANT]}, []),
+            (
+                {"block": ["||t.com^", "||b.t.com^"], "allow": [EXACT_IMPORTANT, r"@@/^(www\.)?t\.com$/$important"]},
+                [],
+            ),
+        ],
+        ids=["under-a-whitelist-line", "under-a-stronger-exact", "same-level-exacts"],
+    )
+    def test_the_names_below_stay_blocked(self, feeds: dict[str, list[str]], whitelist: list[str]) -> None:
+        # An exact exception @@/^t\.com$/ opens t.com alone: kept beside a stronger or an equal
+        # exact allow of t.com, it gives the names below t.com nothing.
+        result = _build(feeds, user_whitelist=whitelist)
+        assert _labels(result, "t.com", "b.t.com") == {"t.com": "resolve", "b.t.com": "block"}
