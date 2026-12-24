@@ -2,7 +2,7 @@
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
 //	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--spoa-socket PATH [--spoa-socket-group GROUP]] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--hook-dir PATH] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
-//	pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
+//	pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] [--settings-backend-cmd PATH | --settings-file PATH] --state-dir DIR
 //	pfb-core --check-regex [--regex-cap] [--syntax-only]
 //	pfb-core --check-settings [--current-settings PATH]
 //	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
@@ -361,7 +361,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if runHooksWhen != "" {
 		if fl.NArg() != 0 || hookDir == "" || *stateDir == "" && settingsFile == "" && *backendCmd == "" || settingsFile != "" && *backendCmd != "" {
 			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] "+
-				"(--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)")
+				"[--settings-backend-cmd PATH | --settings-file PATH] --state-dir DIR")
 			return 2
 		}
 		process.KeepDescriptors() // no hook gets a file that root's PHP or pkg has open (#5107)

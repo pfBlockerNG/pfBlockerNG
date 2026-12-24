@@ -293,6 +293,9 @@ func TestABundleThatCannotBePutInUseWaitsOn(t *testing.T) {
 		t.Errorf("Accept = %v, want the fault", err)
 	}
 	r.is("not accepted", v1, v2)
+	if !slices.Equal(r.used, []string{v1, v2, v1}) {
+		t.Errorf("OnUse got %s, want the scripts of the one in use put back", r.used)
+	}
 	r.start("notify")
 	r.is("after a restart", v1, v2)
 	r.useErr = nil

@@ -194,6 +194,14 @@ func TestAcceptFeedCatalogPutsTheBundleThatWaitsInUse(t *testing.T) {
 	}
 }
 
+// WHEN the new bundle cannot be put in use THEN the administrator reads why, not only that it failed (#5692).
+func TestAcceptFeedCatalogSaysWhyItFailed(t *testing.T) {
+	r := logRig{methods: feedCatalogMethods(nil, func(string) error { return errors.New("no space left on device") })}
+	if _, err := r.call(t, "AcceptFeedCatalog", `{"requestId":"1","version":"v2"}`); apiCode(err) != codeUnavailable || !strings.Contains(err.Error(), "no space left") {
+		t.Errorf("AcceptFeedCatalog = %v, want unavailable with the cause", err)
+	}
+}
+
 // WHEN the settings change THEN the mode follows at once and nothing is asked; a check comes with its timer, and only while
 // the package is on and scheduled work is not disabled (#5692, #5029).
 func TestTheFeedCatalogFollowsTheSettings(t *testing.T) {

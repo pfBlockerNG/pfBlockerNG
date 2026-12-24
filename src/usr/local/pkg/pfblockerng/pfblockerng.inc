@@ -18613,7 +18613,7 @@ function pfb_runlog_begin() {
  * [] when there is none. A request asks Core once.
  *
  * @param ?array{version: string, waiting: string, core: bool} $state set to the catalog's version, the version Core downloaded that waits
- *   for the administrator, or '', and whether Core answered
+ *   for the administrator, or '', and whether Core serves it
  * @return array<string, mixed>
  */
 function pfb_feeds_catalog(?array &$state = NULL): array {
@@ -18657,7 +18657,7 @@ function pfb_feeds_catalog(?array &$state = NULL): array {
 function pfb_feeds_catalog_status(array $state): string {
 	[$version, $waiting] = [htmlspecialchars($state['version']), htmlspecialchars($state['waiting'])];
 	if (!$state['core']) {
-		return "{$version}<br />" . gettext('pfBlockerNG Core does not answer: this is the list that came with the package.');
+		return "{$version}<br />" . gettext('This is the list that came with the package: pfBlockerNG Core serves none at the moment.');
 	}
 	if ($waiting === '') {
 		return $version;

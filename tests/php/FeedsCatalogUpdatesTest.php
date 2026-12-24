@@ -122,12 +122,12 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		}
 	}
 
-	/** Core may use a newer one than the package's, which is all the page can read while Core does not answer. */
+	/** Core may use a newer one than the package's, which is all the page can read while Core serves none. */
 	public function testThePageSaysWhenItsCatalogIsThePackages(): void
 	{
 		$this->core([], 'unavailable');
 		pfb_feeds_catalog($state);
-		$this->assertStringContainsString('does not answer', pfb_feeds_catalog_status($state));
+		$this->assertStringContainsString('came with the package', pfb_feeds_catalog_status($state));
 	}
 
 	/** One notice for each version, also when it was dismissed. */
@@ -170,7 +170,7 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		$html = pfb_feeds_catalog_status(['version' => self::OLD, 'waiting' => '', 'core' => TRUE]);
 		$this->assertStringNotContainsString('accept_catalog', $html);
 		$this->assertStringNotContainsString('compare', $html);
-		$this->assertStringNotContainsString('does not answer', $html);
+		$this->assertStringNotContainsString('came with the package', $html);
 	}
 
 	/** A page drawn from another catalog posts no field for a group that this one has: the name stored for that group stays. */

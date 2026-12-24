@@ -42,7 +42,7 @@ func feedCatalogMethods(inUse func() (*feedbundle.Bundle, string), accept func(v
 			if err := accept(p.Version); errors.Is(err, feedbundle.ErrNotWaiting) {
 				return nil, newError(codeConflict, "the feeds catalog "+p.Version+" does not wait to be accepted")
 			} else if err != nil {
-				return nil, err
+				return nil, newError(codeUnavailable, err.Error())
 			}
 			return map[string]string{"version": p.Version}, nil
 		}},

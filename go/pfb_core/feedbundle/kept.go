@@ -254,12 +254,18 @@ func (k *Kept) adoptIfAuto() {
 	}
 }
 
-// adopt puts the bundle that waits in use, or leaves it waiting.
+// adopt puts the bundle that waits in use, or leaves it waiting and the one in use as it was.
 func (k *Kept) adopt() error {
-	if err := k.OnUse(k.waiting); err != nil {
-		return err
+	err := k.OnUse(k.waiting)
+	if err == nil {
+		err = os.Rename(k.downloaded(), k.accepted())
 	}
-	if err := os.Rename(k.downloaded(), k.accepted()); err != nil {
+	if err != nil {
+		if k.inUse != nil {
+			if back := k.OnUse(k.inUse); back != nil {
+				k.Logf("cannot go back to the feeds catalog %s: %v", k.inUse.Version, back)
+			}
+		}
 		return err
 	}
 	k.inUse, k.waiting = k.waiting, nil
