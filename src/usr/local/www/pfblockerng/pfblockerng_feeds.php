@@ -466,7 +466,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 								}
 
 								// Collect all 'Alternative' Feed Header names. (POST/save)
-								$alt_selected .= htmlspecialchars($feed['header']) . ',';
+								$alt_selected .= "{$header_html},";
 
 								if (in_array($feed['header'], $feed_alt_selected) && empty($icon)) {
 									$icon = pfb_feeds_add_icon($ftype, $feed['header']);

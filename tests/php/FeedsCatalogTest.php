@@ -22,9 +22,10 @@ final class FeedsCatalogTest extends TestCase
 		'ipv4' => ['PRI1' => ['description' => ['i18n' => 'pri1'], 'action' => 'block', 'cron' => 'EveryDay',
 			'info' => [['i18n' => 'pri1'], ['i18n' => 'many', 'warning' => TRUE]],
 			'feeds' => [['feed' => 'A', 'header' => 'A', 'url' => 'https://a.example/', 'info' => [['i18n' => 'many', 'warning' => TRUE]]],
-				['feed' => 'B', 'header' => 'B', 'url' => 'https://b.example/']]]]];
+				['feed' => 'B', 'header' => 'B', 'url' => 'https://b.example/'],
+				['feed' => 'C', 'header' => 'C', 'url' => 'https://c.example/', 'info' => []]]]]];
 	private const TEXTS = ['en' => ['paid' => 'Paid', 'token' => 'Token', 'pri1' => 'PRI1 lists', 'many' => 'Many entries'],
-		'pt' => ['many' => 'Muitas entradas', 'token' => 'Chave'], 'pt_BR' => ['token' => 'Senha']];
+		'pt' => ['many' => 'Muitas entradas', 'token' => 'Chave'], 'pt_BR' => ['token' => 'Senha'], 'zh_Hans' => ['token' => 'Token (Hans)']];
 
 	private array $prior;
 	private string $bundle;
@@ -101,7 +102,10 @@ final class FeedsCatalogTest extends TestCase
 		$this->assertSame("PRI1 lists\n\u{2003}\u{25CF}\u{2003}Many entries", $group['info']);
 		$this->assertSame('Many entries', $group['feeds'][0]['info']);
 		$this->assertArrayNotHasKey('info', $group['feeds'][1]);
+		$this->assertSame('', $group['feeds'][2]['info'], 'no note is an empty text, which the page prints');
 		$this->assertSame('EveryDay', $group['cron']);
+		pfb_feeds_catalog();
+		$this->assertCount(1, $this->calls, 'a Core that does not answer is asked once too');
 	}
 
 	/** @return array<string, array{0: string, 1: array{0: string, 1: string, 2: string}}> the interface's language, a text of each locale */
@@ -110,6 +114,8 @@ final class FeedsCatalogTest extends TestCase
 		return [
 			'none set'             => ['', ['Token', 'Many entries', 'Paid']],
 			'a region'             => ['pt_BR', ['Senha', 'Muitas entradas', 'Paid']],
+			'a script and a region' => ['zh_Hans_CN', ['Token (Hans)', 'Many entries', 'Paid']],
+			'a region after a hyphen' => ['pt-BR', ['Senha', 'Muitas entradas', 'Paid']],
 			'a language'           => ['pt', ['Chave', 'Muitas entradas', 'Paid']],
 			'one without a text'   => ['de_DE', ['Token', 'Many entries', 'Paid']],
 			'no language at all'   => ['../en', ['Token', 'Many entries', 'Paid']],

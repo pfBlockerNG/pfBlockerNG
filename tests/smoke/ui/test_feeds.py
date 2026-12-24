@@ -437,6 +437,13 @@ def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: 
     page = f"{FEEDS_PAGE}?type={section}"
     await_core_up(smoke_vm)
     assert helpers.core_calls(smoke_vm, [("GetFeedCatalog", {})])[0]["status"] == 200, "Core must serve the catalog"
+    asked = helpers.php_eval(
+        smoke_vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n$pfb['feeds'] = '/nonexistent';\n"
+        f"echo 'GROUPS:' . count(pfb_feeds_catalog()['{section}'] ?? []) . ':END';",
+    )
+    groups = len(bundle["catalog"][section])
+    assert f"GROUPS:{groups}:END" in asked.stdout, f"the pages do not get Core's catalog: {asked.stdout}{asked.stderr}"
     served = _feeds_table(webui, page)
 
     def escaped(text: str) -> str:
@@ -456,8 +463,8 @@ def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: 
     assert checked > 0, "the bundle has no feed of this type"
     assert "i18n" not in served and "Array" not in served
 
-    stop = smoke_vm.ssh(helpers.PFB_CORE_RC, "stop", timeout=60)
     try:
+        stop = smoke_vm.ssh(helpers.PFB_CORE_RC, "stop", timeout=60)
         assert stop.returncode == 0, f"Core did not stop: {stop.stdout}{stop.stderr}"
         assert _feeds_table(webui, page) == served, "without Core the page must show the package's own copy"
     finally:

@@ -18215,7 +18215,13 @@ function pfb_feeds_catalog(bool $core = TRUE): array {
 	if (!is_array($answer['catalog'] ?? NULL) || !is_array($texts)) {
 		// line 1 is the signature: Core checks it, and this copy came with the package
 		$answer = json_decode(explode("\n", (string) @file_get_contents($pfb['feeds']), 2)[1] ?? '', TRUE);
-		$texts = array_replace(...array_map(static fn(string $locale): array => $answer['texts'][$locale] ?? [], ['en', explode('_', $language)[0], $language]));
+		$texts = $answer['texts']['en'] ?? [];
+		// as Core does: zh, zh_Hans, then zh_Hans_CN
+		$locale = '';
+		foreach (explode('_', strtr($language, '-', '_')) as $part) {
+			$locale .= ($locale === '' ? '' : '_') . $part;
+			$texts = array_replace($texts, $answer['texts'][$locale] ?? []);
+		}
 	}
 	$catalog = pfb_feeds_catalog_texts($answer['catalog'] ?? [], $texts);
 	if ($core) {
@@ -18232,7 +18238,7 @@ function pfb_feeds_catalog_texts(array $value, array $texts): array {
 		}
 		if (isset($item['i18n'])) {
 			$value[$name] = (string) ($texts[$item['i18n']] ?? '');
-		} elseif (isset($item[0]['i18n'])) {
+		} elseif ($name === 'info' && array_is_list($item)) {
 			$value[$name] = implode("\n\u{2003}\u{25CF}\u{2003}", pfb_feeds_catalog_texts($item, $texts));
 		} else {
 			$value[$name] = pfb_feeds_catalog_texts($item, $texts);
