@@ -339,6 +339,9 @@ SH);
 
 	public function testAFailedSecondWriteDropsTheSavedDataSoTheNextUpdatePublishesIt(): void
 	{
+		if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root writes into a folder of mode 0555; the ci image runs as root');
+		}
 		$this->pair("192.0.2.7\n", "192.0.2.7\n192.0.2.8\n");
 		$group = self::group('Watch', 'Alias_Deny', '192.0.2.1');
 		$dir   = "{$this->dir}/aliastables";
