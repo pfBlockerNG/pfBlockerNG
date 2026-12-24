@@ -20629,7 +20629,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 					if (empty($row['url'])) {
 						continue;
 					}
-					$header = pfb_normalize_row_header(is_array($row) ? (string) ($row['header'] ?? '') : '');
+					$header = pfb_normalize_row_header((string) ($row['header'] ?? ''));
 					if ($header['reserved_error'] !== '') {
 						$reserved[] = "{$header['header']} ({$section})";
 					}

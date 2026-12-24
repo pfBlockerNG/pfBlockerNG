@@ -632,9 +632,9 @@ final class OutpostApplyTest extends TestCase
 	 * Scenario: GIVEN Beta's first row off, WHEN Core's request holds the set of its second, enabled feed THEN the set is applied.
 	 */
 	#[DataProvider('firstRowsThatAreOff')]
-	public function testAGroupWithOneFeedOnIsApplied(string $url): void
+	public function testAGroupWithOneFeedOnIsApplied(string $url, string $state): void
 	{
-		$r = $this->applyOnce(['config' => self::betaWithFeeds(['Disabled', 'One', $url], ['Enabled', 'Two', 'https://two.test/l']),
+		$r = $this->applyOnce(['config' => self::betaWithFeeds(['Disabled', 'One', $url], [$state, 'Two', 'https://two.test/l']),
 			'apply' => ['request' => self::request([self::resource(self::BETA, '4', 3)]),
 				'core' => [self::full(self::BETA, '4', self::NEW), self::text(self::NEW)]]], ['Abuse', 'Beta']);
 
@@ -643,10 +643,10 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(self::NEW, $r['mirrors']['pfB_Beta_v4.txt'] ?? NULL);
 	}
 
-	/** @return array<string, array{string}> the URL of the first row */
+	/** @return array<string, array{string, string}> the URL of the first row, and the state of the second */
 	public static function firstRowsThatAreOff(): array
 	{
-		return ['with a URL' => ['https://one.test/l'], 'without a URL' => ['']];
+		return ['with a URL' => ['https://one.test/l', 'Enabled'], 'without a URL' => ['', 'Enabled'], 'above a feed on Hold' => ['', 'Hold']];
 	}
 
 	// ---- what a later apply keeps ----------------------------------------------------------------
