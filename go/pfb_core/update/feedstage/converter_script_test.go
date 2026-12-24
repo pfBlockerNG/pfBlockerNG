@@ -163,7 +163,7 @@ func TestTheSettingTakesEffectOnAStoredDownload(t *testing.T) {
 	check("turned on", unchanged("none"), "failed", "converter_script_needed")
 	check("a Reload", unchanged("parse"), "failed", "converter_script_needed")
 	feed.PreScript = "ip_pre_gone.sh"
-	check("with a script that is gone", unchanged("none"), "failed", "converter_script_needed")
+	check("with a script that is gone", unchanged("none"), "failed", "script_failed")
 	stage.Config.ConverterScripts, feed.PreScript = false, ""
 	check("turned off", unchanged("none"), "unchanged", "normalized_unchanged")
 }

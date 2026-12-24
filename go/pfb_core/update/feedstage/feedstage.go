@@ -18,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -212,7 +211,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if force == "parse" && !hasOrig {
 		force = "download"
 	}
-	// As today, a script that does not resolve is no script, for reuse as for Hold (apply.inc:4071, :2641).
+	// A script that does not resolve is no script for Hold (apply.inc:2641), nor, for a post-script, for reuse (apply.inc:4071).
 	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
 	post, _ := s.listScript(f.PostScript, f.Kind, "post")
 	// A Reload (force parse) is never held, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
@@ -643,9 +642,9 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	if norm.DroppedNUL > 0 {
 		s.sinks().Line(true, "\n[ %s ] dropped %d of %d lines holding a NUL\n", f.Name, norm.DroppedNUL, norm.Lines)
 	}
-	if pre == "" && ShippedPreScript(f) {
-		// One that pfBlockerNG ships. The raw download would list what it leaves out, such as every AWS region (issue #5692).
-		s.sinks().Line(true, "\n[ %s ] Core does not have the pre-script '%s'; the last list stays\n", f.Name, f.PreScript)
+	if pre == "" && f.PreScript != "" && f.PreScript != "0" {
+		// The raw download would list what the script leaves out, such as every AWS region (issues #4381, #5692).
+		s.sinks().Line(true, "\n[ %s ] pre-script '%s' is not a list script of this group type and slot, or its file no longer exists; the last list stays\n", f.Name, f.PreScript)
 		result.Disposition, result.Stage, result.Reason, result.PreScriptFailed = "failed", "script", "script_failed", true
 		return result
 	}
@@ -686,9 +685,6 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 		return result
 	}
 	parsePath, probePath := norm.Path, feedPath(feed, ".orig")
-	if pre == "" && f.PreScript != "" && f.PreScript != "0" {
-		s.sinks().Line(true, "\n[ %s ] pre-script '%s' is not a list script of this group type and slot, or its file no longer exists; skipping\n", f.Name, f.PreScript)
-	}
 	if pre != "" {
 		family, staged := cmp.Or(familySuffix(f.Kind), "dnsbl"), feedPath(feed, ".pre")
 		var outcome feedparse.PreScriptResult
@@ -763,15 +759,8 @@ func listScriptName(name, kind, slot string) bool {
 		slices.Contains([]string{".sh", ".py", ".star"}, filepath.Ext(name))
 }
 
-var shippedPreScript = regexp.MustCompile(`^(ip|dnsbl)_pre_pfB_\w+\.star$`)
-
-// ShippedPreScript is whether f names a pre-script of its kind that pfBlockerNG ships, which Core may lack.
-func ShippedPreScript(f Feed) bool {
-	return listScriptName(f.PreScript, f.Kind, "pre") && shippedPreScript.MatchString(f.PreScript)
-}
-
 // RefusedListScripts is the slots ("pre", "post") whose stored script name f sets but no list-script folder serves as a
-// script of f's kind and slot: the run skips it, or fails f when it is a ShippedPreScript.
+// script of f's kind and slot: the run fails f for a pre-script, and skips a post-script.
 func (s *Stage) RefusedListScripts(f Feed) []string {
 	var refused []string
 	for _, slot := range []struct{ name, script string }{{"pre", f.PreScript}, {"post", f.PostScript}} {

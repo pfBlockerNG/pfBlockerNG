@@ -51,7 +51,7 @@ var reservedScript = regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_(?i:pfB_)`)
 
 // ship makes the built-ins those of scripts. An Update that an earlier Core started may still read them, so a file changes at
 // once or not at all, and one that is right already stays. The set does not change at once, and a file that cannot be written
-// keeps no other from it: a list whose script is then missing fails (feedstage.ShippedPreScript).
+// keeps no other from it: a list whose pre-script is then missing fails (feedstage).
 func (s listScripts) ship(scripts map[string]string) error {
 	entries, err := os.ReadDir(s.builtin)
 	if errors.Is(err, fs.ErrNotExist) {

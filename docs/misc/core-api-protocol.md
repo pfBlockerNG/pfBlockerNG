@@ -1593,7 +1593,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
 | `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
-| `list_script_refused` | script | a list script of the group does not exist or does not fit, and was skipped; for a missing pre-script that pfBlockerNG ships, the group's lists are not updated instead (`script_failed`, but for one on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
+| `list_script_refused` | script | a list script of the group does not exist or does not fit; a post-script is skipped, and for a pre-script the group's lists are not updated (`script_failed`, but for one on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
@@ -1624,7 +1624,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `run_folder_unrecoverable` | parse | an interrupted run of the feed could not be finished |
 | `safesearch_row_refused` | parse | a row of the SafeSearch data has the wrong shape and was left out |
 | `script_directory_invalid` | download | Core was started with a script folder it cannot use |
-| `script_failed` | script | the pre-script of the group failed, or it is one that pfBlockerNG ships and Core does not have it |
+| `script_failed` | script | the pre-script of the group failed, does not exist or does not fit (`list_script_refused`); the last list stays |
 | `semantic_invalid` | download | the TOP1M download holds no list of domains |
 | `set_id_taken` | apply | another group, or a set Core builds itself, has the name of this set, which is not published |
 | `set_not_applied` | apply | the firewall did not take the set whole; what it holds of the set is not known. For `geo-catalog`: the catalog was not put in place |
@@ -2882,8 +2882,8 @@ writes the second one yet. A package that ships a newer release than the kept on
   group that is no word, an address or link that is not http, https or (a link) mailto, or a script, credential set or English text
   that the bundle lacks.
 
-A list that names a shipped pre-script (`ip_pre_pfB_<Name>.star` or `dnsbl_pre_pfB_<Name>.star`) that Core does not have fails in an
-Update, and its last list stays: its raw download would list what the script leaves out.
+A list that names a pre-script that Core does not have, a shipped one or an administrator's, fails in an Update, and its last list
+stays: its raw download would list what the script leaves out.
 
 Without a valid file, `GetFeedCatalog` answers `unavailable`, and the built-in scripts stay as the last start left them.
 

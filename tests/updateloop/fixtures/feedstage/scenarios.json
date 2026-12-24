@@ -217,7 +217,7 @@
     },
     {
       "id": "ip_pre_script_unresolved",
-      "description": "A configured pre-script that is not a file in the list-script folders is skipped: the feed is parsed without it.",
+      "description": "A configured pre-script that is not a file in the list-script folders fails the feed: the last list and download stay.",
       "kind": "ipv4",
       "custom": false,
       "unresolved": "pre",
@@ -225,7 +225,9 @@
       "source": "198.51.100.2\n",
       "pre": null,
       "post": null,
-      "expect": {"outcome": "updated", "stage": "", "postFailed": false, "entries": ["198.51.100.2"], "placeholder": "", "orig": "198.51.100.2\n"}
+      "expect": {"outcome": "failed", "stage": "pre-script", "postFailed": false, "entries": ["198.51.100.1"], "placeholder": "", "orig": "198.51.100.1\n"},
+      "old_expect": {"outcome": "updated", "stage": "", "entries": ["198.51.100.2"], "orig": "198.51.100.2\n"},
+      "departure": "Issue #4381: the script is the list's filter, so without it the raw download would list what the script leaves out. The feed fails as for a pre-script that ran and failed. The retired block logged one line and parsed the feed without the script."
     },
     {
       "id": "ip_post_script_unresolved",
@@ -374,7 +376,7 @@
     },
     {
       "id": "dnsbl_pre_script_unresolved",
-      "description": "A configured DNSBL pre-script that does not resolve is skipped: the feed is parsed without it.",
+      "description": "A configured DNSBL pre-script that does not resolve fails the feed: the last rows and download stay.",
       "kind": "dnsbl",
       "custom": false,
       "unresolved": "pre",
@@ -382,7 +384,9 @@
       "source": "b.example\n",
       "pre": null,
       "post": null,
-      "expect": {"outcome": "updated", "stage": "", "postFailed": false, "entries": ["b.example"], "placeholder": "", "orig": "b.example\n"}
+      "expect": {"outcome": "failed", "stage": "pre-script", "postFailed": false, "entries": ["a.example"], "placeholder": "", "orig": "a.example\n"},
+      "old_expect": {"outcome": "updated", "stage": "", "entries": ["b.example"], "orig": "b.example\n"},
+      "departure": "Issue #4381: the script is the list's filter, so without it the raw download would list what the script leaves out. The feed fails as for a pre-script that ran and failed. The retired block logged one line and parsed the feed without the script."
     },
     {
       "id": "dnsbl_custom",

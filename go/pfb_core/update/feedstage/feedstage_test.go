@@ -368,19 +368,19 @@ func TestRunsPreScriptAndKeepsOldArtifactsWhenItFails(t *testing.T) {
 		}
 	}
 
-	// A pre-script that is no file in the folders is skipped with one log line, as today (apply.inc:4353): the feed parses
-	// without it.
+	// A pre-script that is no file in the folders fails as one that ran and failed (#4381), with one log line that names it.
 	missing := testStage(t)
 	missing.Paths.ScriptDirs = []string{scriptDir}
 	var log strings.Builder
 	missing.Log = &log
 	feed.PreScript = "ip_pre_missing.sh"
 	writeFile(t, filepath.Join(missing.Paths.FeedDir, "feed_v4.orig"), "203.0.113.5\n")
-	if got := run(missing, feed, "parse"); got.Disposition != "reparsed" || got.PreScriptFailed {
-		t.Fatalf("missing pre-script run = %+v, want the feed parsed without it", got)
+	writeFile(t, filepath.Join(missing.Paths.FeedDir, "feed_v4.parsed.ip"), "203.0.113.6\n")
+	if got := run(missing, feed, "parse"); got.Disposition != "failed" || !got.PreScriptFailed || got.Stage != "script" {
+		t.Fatalf("missing pre-script run = %+v, want it failed at the script", got)
 	}
-	if data := readFile(t, filepath.Join(missing.Paths.FeedDir, "feed_v4.parsed.ip")); data != "203.0.113.5\n" {
-		t.Fatalf("the list without the missing pre-script = %q, want the download's entry", data)
+	if data := readFile(t, filepath.Join(missing.Paths.FeedDir, "feed_v4.parsed.ip")); data != "203.0.113.6\n" {
+		t.Fatalf("the list with the pre-script missing = %q, want the last one", data)
 	}
 	if strings.Count(log.String(), "ip_pre_missing.sh") != 1 {
 		t.Fatalf("the log = %q, want one line naming the missing pre-script", log.String())
