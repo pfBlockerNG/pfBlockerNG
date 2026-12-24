@@ -491,15 +491,15 @@ PROBE_TABLE = "pfb_smoke_tprobe"
 
 
 def test_pfctl_batched_table_test_output_format(smoke_vm: SmokeVM) -> None:
-    """The real FreeBSD pfctl prints one "M  <address>" line per matched address.
+    """The real FreeBSD pfctl counts the matched addresses, and names all of them or none.
 
     Given: a scratch pf table holding 198.51.100.9 and 3fff::9.
     When:  ``pfctl -t <table> -T test -v -f <file>`` tests a file of three addresses
            (both members and the non-member 198.51.100.10).
-    Then:  stdout is exactly the two "M  <address>" lines, stderr is the
-           "2/3 addresses match." summary, and pfctl exits 2 (not every address
-           matched). Kill States parses exactly this shape; the PHPUnit fake pfctl
-           mirrors it.
+    Then:  stderr is the "2/3 addresses match." summary and pfctl exits 2 (not every
+           address matched). stdout is the two "M  <address>" lines, or nothing on a
+           FreeBSD from 281282e9357b up to f05af59fba69 (CE 2.9, Plus 26.07), where
+           Kill States finds the addresses by the count. The PHPUnit fake pfctl mirrors both.
     """
     script = (
         f"t={PROBE_TABLE}; f=/tmp/{PROBE_TABLE}.addrs; "
@@ -514,7 +514,7 @@ def test_pfctl_batched_table_test_output_format(smoke_vm: SmokeVM) -> None:
     rc_line, _, rest = out.partition("\n--out\n")
     stdout, _, stderr = rest.partition("--err\n")
     assert rc_line.strip() == "rc=2", f"pfctl exit status changed:\n{out}"
-    assert stdout.splitlines() == ["M  198.51.100.9", "M  3fff::9"], f"pfctl -T test -v stdout changed:\n{out}"
+    assert stdout.splitlines() in ([], ["M  198.51.100.9", "M  3fff::9"]), f"pfctl -T test -v stdout changed:\n{out}"
     assert stderr.strip() == "2/3 addresses match.", f"pfctl -T test -v stderr changed:\n{out}"
 
 

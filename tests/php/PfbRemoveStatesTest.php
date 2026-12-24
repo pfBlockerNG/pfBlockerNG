@@ -130,7 +130,7 @@ final class PfbRemoveStatesTest extends TestCase
 		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_subnet'], $GLOBALS['pfb_test_interface_subnetv6'],
 			$GLOBALS['pfb_test_configured_ipv6'], $GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6'],
 			$GLOBALS['pfb_test_ifaddrs'], $GLOBALS['pfb_test_real_interface'], $GLOBALS['pfb_test_real_interface_inet6']);
-		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_STATES_FAIL', 'PFB_FAKE_STATES_NOISE', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE'] as $env) {
+		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_STATES_FAIL', 'PFB_FAKE_STATES_NOISE', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE', 'PFB_FAKE_COUNT_ONLY'] as $env) {
 			putenv($env);
 		}
 		// Best-effort recursive cleanup of the sandbox.
@@ -1098,6 +1098,97 @@ final class PfbRemoveStatesTest extends TestCase
 			$result
 		);
 		$this->assertFileDoesNotExist("{$this->root}/batch", 'the address file is removed after the test');
+	}
+
+	/** @return array<string, array{int, list<int>, int}> addresses, the listed ones, and the pfctl runs that find them by count */
+	public static function countOnlyProvider(): array
+	{
+		return [
+			'none'            => [64, [], 1],
+			'all'             => [64, range(1, 64), 2],
+			'the first'       => [64, [1], 8],
+			'the last'        => [64, [64], 8],
+			'one in the middle, an odd number of addresses' => [61, [31], 7],
+			'neighbours over the middle' => [64, [32, 33], 13],
+			'all but one'     => [64, array_values(array_diff(range(1, 64), [20])), 8],
+			'one address'     => [1, [1], 2],
+		];
+	}
+
+	/** A pfctl that only counts the matches: halving finds them, and one last run confirms them. */
+	#[DataProvider('countOnlyProvider')]
+	public function test_matches_are_found_by_their_count(int $total, array $listed, int $runs): void
+	{
+		$ip = static fn (int $i): string => "198.51.100.{$i}";
+		$listed = array_map($ip, $listed);
+		$this->seedTableMatches(...$listed);
+		putenv('PFB_FAKE_COUNT_ONLY=1');
+
+		$result = pfb_pfctl_table_test('pfB_pfbunit_v4', array_map($ip, range(1, $total)), $GLOBALS['pfb']['pfctl'], "{$this->root}/batch");
+
+		ksort($result['matched'], SORT_NATURAL);
+		$this->assertSame(['matched' => array_fill_keys($listed, TRUE), 'error' => ''], $result);
+		$this->assertSame($runs, substr_count($this->tableTests(), "\n"), $this->tableTests());
+	}
+
+	/** @return array<string, array{string, string}> what a pfctl prints for four addresses, one line per run, and the error */
+	public static function badCountProvider(): array
+	{
+		return [
+			'no number'              => ['x/4 addresses match.', 'x/4 addresses match.'],
+			'another total'          => ['1/5 addresses match.', '1/5 addresses match.'],
+			'more than were tested'  => ['5/4 addresses match.', '5/4 addresses match.'],
+			'a half that fails'      => ["1/4 addresses match.\npfctl: Table does not exist.", 'pfctl: Table does not exist.'],
+			'a half above the whole' => ["1/4 addresses match.\n2/2 addresses match.", 'the table changed during the test'],
+			'a half with too few'    => ["3/4 addresses match.\n0/2 addresses match.", 'the table changed during the test'],
+			'the found ones are gone' => ["2/4 addresses match.\n2/2 addresses match.\n0/2 addresses match.", 'the table changed during the test'],
+		];
+	}
+
+	/** Counts that cannot be read, or do not agree, are a failed test and name no address. */
+	#[DataProvider('badCountProvider')]
+	public function test_a_count_that_does_not_hold_is_a_failed_test(string $runs, string $error): void
+	{
+		file_put_contents("{$this->root}/runs", "{$runs}\n");
+		$bin = "{$this->root}/pfctl_runs.sh";
+		file_put_contents($bin, "#!/bin/sh\nf=" . escapeshellarg("{$this->root}/runs") . "\nhead -n 1 \"\$f\"\nsed 1d \"\$f\" > \"\$f.new\"\nmv \"\$f.new\" \"\$f\"\n");
+		chmod($bin, 0755);
+
+		$result = pfb_pfctl_table_test('pfB_pfbunit_v4', ['198.51.100.1', '198.51.100.2', '198.51.100.3', '198.51.100.4'], $bin, "{$this->root}/batch");
+
+		$this->assertSame(['matched' => [], 'error' => $error], $result);
+		$this->assertSame('', trim((string) file_get_contents("{$this->root}/runs")), 'every scripted run was asked for');
+		$this->assertFileDoesNotExist("{$this->root}/batch");
+	}
+
+	/** @return array<string, array{string, array<mixed>}> the cases above and below whose outcome hangs on which address matched */
+	public static function countOnlyPassProvider(): array
+	{
+		$cases = [];
+		foreach ([
+			'test_public_ipv6_state_completes_and_kills_when_table_matched', 'test_permit_customlist_bare_ip_spares_state_others_still_killed',
+			'test_v4_suppression_slash16_spares_contained_state_others_still_killed', 'test_v6_suppression_slash64_spares_contained_state_others_still_killed',
+			'test_local_ips_from_collect_localip_spare_states_both_families_others_still_killed', 'test_dns_server_states_spared_both_families_others_still_killed',
+			'test_custom_source_rule_tests_the_pfb_table_on_the_destination', 'test_failed_table_test_is_logged',
+			'test_ks_marked_pass_rule_contributes_its_table', 'test_every_permit_entry_spares_its_address',
+			'test_floating_state_is_judged_by_the_interface_it_was_made_on', 'test_suppression_lists_spare_nothing_while_suppression_is_off',
+		] as $test) {
+			$cases[$test] = [$test, []];
+		}
+		foreach (['test_every_address_on_every_state_line_shape_is_examined' => self::stateShapeProvider(),
+			'test_wan_neighbours_are_killed_and_local_addresses_spared' => self::wanSubnetProvider()] as $test => $rows) {
+			foreach ($rows as $name => $row) {
+				$cases["{$test}: {$name}"] = [$test, array_values($row)];
+			}
+		}
+		return $cases;
+	}
+
+	#[DataProvider('countOnlyPassProvider')]
+	public function test_the_pass_on_a_pf_that_only_counts(string $test, array $row): void
+	{
+		putenv('PFB_FAKE_COUNT_ONLY=1');
+		$this->$test(...$row);
 	}
 
 	/**
