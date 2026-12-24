@@ -117,6 +117,18 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		$this->assertCount(1, $this->validateRow('tld_wildcard_blacklist', ".c om.\u{FE00}"));
 	}
 
+	/** issue #5724 review: the TLD lists refuse a non-ASCII row the list reader converts to nothing, as the domain lists do. */
+	public function testTldListRowTheReaderConvertsToNothingRejected(): void
+	{
+		foreach (["example.com.\u{3164}.", ".example.com.\u{FE00}.", "..com.\u{FE00}"] as $row) {
+			$this->assertSame('', pfb_idn_to_ascii_wildcard($row), 'premise: the reader drops ' . json_encode($row));
+			$this->assertCount(1, $this->validateRow('tld_wildcard_exclusion', $row), json_encode($row));
+		}
+		$this->assertSame('', pfb_idn_to_ascii_wildcard("..com.\u{3164}"), 'premise: the reader drops it');
+		$this->assertCount(1, $this->validateRow('tld_wildcard_blacklist', "..com.\u{3164}"));
+		$this->assertSame([], $this->validateRow('tld_wildcard_blacklist', '..com.'), 'an ASCII row is checked as before');
+	}
+
 	public function testWhitelistDoubleDotRowRejected(): void
 	{
 		$this->assertSame(

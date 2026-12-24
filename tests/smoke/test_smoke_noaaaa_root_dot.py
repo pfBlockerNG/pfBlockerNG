@@ -13,7 +13,7 @@ import pytest
 
 from . import helpers as h
 from .conftest import SmokeVM
-from .stub_responses import STUB_DNS_AAAA
+from .stub_responses import STUB_DNS_A, STUB_DNS_AAAA
 from .test_smoke_dnsbl_policy_default_override import _group_php
 from .test_smoke_matrix import deployed_vm as deployed_vm
 
@@ -72,7 +72,7 @@ def test_noaaaa_row_with_its_root_dot_drops_the_aaaa_answer(deployed_vm: SmokeVM
             if h.resolves_to(aaaa, STUB_DNS_AAAA):
                 kept.append(f"{name}: AAAA={aaaa}")
             a = h.dns_probe_client(client_vm, name, "A")
-            assert not h.is_nxdomain(a) and not h.is_vip(a), f"{name}: the A answer must stay, got {a}"
+            assert h.resolves_to(a, STUB_DNS_A), f"{name}: the A answer must stay, got {a}"
         assert not kept, "No-AAAA rows with their root dot left the AAAA answer:\n" + "\n".join(kept)
     finally:
         h.reset(deployed_vm)
