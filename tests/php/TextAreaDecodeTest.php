@@ -270,4 +270,56 @@ final class TextAreaDecodeTest extends TestCase
 			$this->assertSame(pfb_text_area_decode($plain, true, false, true), pfb_text_area_decode($marked, true, false, true));
 		});
 	}
+
+	// issue #4283: a cosmetic rule in a DNSBL custom list must reach the parser whole,
+	// or the site is blocked. A real ' #' comment, including on an anchored rule, still comes off.
+	public function testACosmeticRuleInACustomListIsNotCutToItsSite(): void
+	{
+		$in = self::enc(
+			'[Adblock Plus 2.0]',
+			'news.example.com##.banner',
+			'shop.example.org#@#.ad',
+			'eksisozluk.com#$?#.ads',
+			'||ads.example.net^ # anchored comment',
+			'keep.example.net # a real comment'
+		);
+		// DNSBL custom-list writer: string mode, IDN on (pfblockerng_apply.inc).
+		$this->assertSame(
+			"[adblock plus 2.0]\n"
+			. "news.example.com##.banner\n"
+			. "shop.example.org#@#.ad\n"
+			. "eksisozluk.com#$?#.ads\n"
+			. "||ads.example.net^\n"
+			. "keep.example.net\n",
+			pfb_text_area_decode($in, false, true, true)
+		);
+	}
+
+	// issue #4283: string mode also feeds the IP and Suppression lists. A '#' stays
+	// only when the text before it is not an address, network or range.
+	public function testStringModeStripsAHashCommentFromAnAddressNetworkOrRange(): void
+	{
+		$in = self::enc(
+			'1.2.3.4##office',
+			'1.2.3.0/24##office',
+			'1.2.3.4-1.2.3.10##office',
+			'2001:db8::1##office'
+		);
+		$this->assertSame(
+			"1.2.3.4\n"
+			. "1.2.3.0/24\n"
+			. "1.2.3.4-1.2.3.10\n"
+			. "2001:db8::1\n",
+			pfb_text_area_decode($in)
+		);
+	}
+
+	// issue #4283: string mode also feeds an ASN list. A cosmetic rule names a
+	// site, so an AS number (no '.') still loses its '#' label.
+	public function testStringModeStripsAHashLabelFromAnAsNumber(): void
+	{
+		$in = self::enc('AS123##Google');
+		// Domain/AS custom-list writer: string mode, IDN on (pfblockerng_apply.inc).
+		$this->assertSame("as123\n", pfb_text_area_decode($in, false, true, true));
+	}
 }
