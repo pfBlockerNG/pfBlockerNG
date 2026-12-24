@@ -410,7 +410,8 @@ connection that comes in on it is tagged by whether pfB-DNS gave that client tha
   always `pfb_zta_allowed`. A packet has one tag, and pfSense's own rules need theirs: a Captive Portal blocks a client without its tag, and NAT
   reflection passes what has its. pfSense's ruleset has the anchor `userrules/*` after those rules and right before the administrator's, so nothing
   of ours is in the ruleset. pf sees a destination there after its translation: a connection to an address that a port forward, 1:1 NAT or NAT
-  reflection translates is tagged `pfb_zta_denied`, unless one of pfSense's rules passed it before.*
+  reflection translates is tagged `pfb_zta_denied`, unless a quick rule of pfSense passed it before.
+  The package's removal flushes the anchor (`pfb_zta_teardown()`), as pfSense would go on evaluating it.*
 - *nftables (`go/pfb_nft_outpost/pinholes.go`): packet marks in place of the tags ([nft-outpost.md](nft-outpost.md#pinholes)).*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is

@@ -7,7 +7,7 @@
 * DNS, the firewall itself, IPv6 neighbour discovery, broadcast and multicast are never denied;
 * the pinholes outlive a filter reload and a restart of Core;
 * a client that a Captive Portal lets through still gets through it: our tag does not take the place of pfSense's;
-* turned off, nothing is tagged and nothing is left in pf.
+* turned off, or with the package removed, nothing is tagged and nothing is left in pf.
 
 Run it on the pool::
 
@@ -230,7 +230,16 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert net.reaches(CLIENT_LAN_IP, net.one), f"the new Core lost the pinhole:\n{net.pf()}"
     assert not net.reaches(SECOND, net.one), f"the new Core opened the pinhole to another client:\n{net.pf()}"
 
+    # When the package is removed: its teardown leaves no rule and no table, and denies nothing
+    h.php_eval(net.box, "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); pfb_zta_teardown();")
+    assert net.pf().strip() == ""
+    assert net.reaches(SECOND, net.one), "a connection is denied after the removal"
+
     # When it is turned off: nothing is tagged, and pf holds no rule and no table of it
+    h.config_set(net.box, ZTA, "opt1")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1)
+    assert "pfb_zta_denied" in net.pf(), "Core set up no tagging again"
     h.config_set(net.box, ZTA, "")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1)

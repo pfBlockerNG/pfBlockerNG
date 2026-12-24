@@ -19077,6 +19077,22 @@ function pfb_install_step_rerun(): bool {
 }
 
 /**
+ * Package removal: take pfB-ZTA's rules and tables out of pf, the tagging first (issue #5744). pfSense's own ruleset evaluates its
+ * anchor, so they would act until a reboot. Core and the Outpost, which stopped, leave them for the next Core.
+ */
+function pfb_zta_teardown(): void {
+	global $pfb;
+
+	$pfctl = escapeshellarg($pfb['pfctl'] ?? '/sbin/pfctl');
+	exec("{$pfctl} -vsA 2>/dev/null", $anchors);
+	foreach (preg_grep('#^userrules/pfb_zta(/b[0-9]+)?$#', array_map('trim', $anchors)) as $anchor) {
+		foreach (['rules', 'Tables'] as $what) {
+			mwexec("{$pfctl} -q -a " . escapeshellarg($anchor) . " -F {$what}", TRUE);
+		}
+	}
+}
+
+/**
  * Function to De-Install pfBlockerNG.
  *
  * @return bool FALSE iff the removal must stop: the DNS Resolver is still moved to the DNS proxy (the first check runs before the
@@ -19269,6 +19285,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	stop_service('pfb_core');
 	pfb_core_install_remove($pfb['keep']);
 	pfb_crowdsec_teardown();
+	pfb_zta_teardown();
 	unlink_if_exists(PFB_CORE_RCFILE);
 	unlink_if_exists('/usr/local/etc/rc.d/pfb_dnsbl.sh');
 
