@@ -57,10 +57,8 @@ def test_a_save_of_a_setting_the_snapshot_is_built_with_waits_for_the_next_updat
 
         assert helpers.config_get(vm, REGEX_CAP_CFG) == "on", "before-state: the save was written"
         assert _pending(vm), f"the save did not mark the change pending ({PENDING_MARKER} absent)"
-        after = helpers.core_update_view(vm)  # a scheduled Update may start meanwhile; only the page asks for an apply
-        assert after["update"] == before or after["update"]["trigger"] == "scheduled", (
-            f"the save started an Update, which only the next one may apply: {after['update']}"
-        )
+        after = _last_update(vm)
+        assert after == before, f"the save started an Update, which only the next one may apply: {after}"
     finally:
         helpers.config_restore_state(vm, REGEX_CAP_CFG, state)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
@@ -79,10 +77,8 @@ def test_a_save_of_any_other_dnsbl_setting_starts_no_update(smoke_vm: SmokeVM, w
         _save(webui, {"pfb_py_cache_max": "4303"})
 
         assert helpers.config_get(vm, CACHE_MAX_CFG) == "4303", "before-state: the save was written"
-        after = helpers.core_update_view(vm)  # a scheduled Update may start meanwhile; only the page asks for an apply
-        assert after["update"] == before or after["update"]["trigger"] == "scheduled", (
-            f"a save of a setting Core swaps in started an Update: {after['update']}"
-        )
+        after = _last_update(vm)
+        assert after == before, f"a save of a setting Core swaps in started an Update: {after}"
     finally:
         helpers.config_restore_state(vm, CACHE_MAX_CFG, state)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)

@@ -69,8 +69,7 @@ def _assert_stored_for_the_next_update(vm: SmokeVM, html: str, before: object, w
     assert _pending(vm), f"{what} did not mark the change pending ({PENDING_MARKER} absent)"
     assert NEXT_UPDATE in html, f"the page did not say {NEXT_UPDATE!r} after {what}"
     after = helpers.core_update_view(vm)["update"]
-    # Core may start a scheduled Update meanwhile; only the page asks for an apply
-    assert after == before or after["trigger"] == "scheduled", (
+    assert after == before, (
         f"{what} started an Update, which only the next one may apply\n  before: {before!r}\n  after: {after!r}"
     )
 

@@ -2618,7 +2618,7 @@ the apply window, which it reads as the adapter's `platform.pendingApply`, as a 
 one Core applied last (issue #5713), or as work an Update left to the apply outside the
 window, `applyHeld` in Core's `updater.json`, issue #5486) or a `retry` (a `*.fail` marker of an enabled feed, or a
 missing DNSBL manifest) at a quarter hour with nothing else due (issue #4599; the PHP tick asked for these before). A waiting
-apply comes first, since it builds the DNSBL data too; the scheduled-work switch holds back a failed feed's retry.
+apply comes first, since it builds the DNSBL data too; the scheduled-work switch holds all of them back (issue #5029).
 Every install and upgrade drops the PHP state file and the retired ledger entries once (`pfb_core_service()`).
 
 The ledger rides issue #468's persist/restore set (added to `pfb_aliastables('update')`'s backup),
