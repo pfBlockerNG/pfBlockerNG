@@ -15464,6 +15464,27 @@ function pfb_ip_apply_open(string $dbdir): array {
 }
 
 /**
+ * The set a family table held before this pass: a pf read, else the previous set, else the last alias file.
+ *
+ * An empty read is the same as a missing one. An empty previous set falls through the same way, so a table that was
+ * empty when the pass began keeps the alias file it had.
+ *
+ * @param list<string>|null $read What pf returned. NULL when the table is missing; empty when it holds nothing.
+ * @param list<string>|null $prev The previous set. Empty when the table was empty, or its member list changed.
+ * @param list<string>|null $last The alias file before this pass overwrote it, when the table was empty at the start.
+ * @return list<string>
+ */
+function pfb_ip_dedup_held_set(?array $read, ?array $prev, ?array $last): array {
+	if ($read === array()) {
+		$read = NULL;
+	}
+	if ($prev === array()) {
+		$prev = NULL;
+	}
+	return $read ?? $prev ?? $last ?? array();
+}
+
+/**
  * Hand out the aliases to load in an order that loads every De-Duplication family whole, and keep each row in a table
  * while one table of its family cannot be loaded.
  *
@@ -15473,7 +15494,8 @@ function pfb_ip_apply_open(string $dbdir): array {
  * each alias from its alias file before it asks for the next one.
  *
  * What a table held before its load is its stashed previous set, or what pf shows for it when it is already short of
- * its alias file. A table that was empty when the pass began (removed or flushed outside a pass) held its last alias
+ * its alias file. An empty pf read is the same as a missing one, and an empty previous set falls through to the last
+ * alias file. A table that was empty when the pass began (removed or flushed outside a pass) held its last alias
  * file ($last_sets), so it keeps again what it kept for a short table of its family. A table with no stashed set (an
  * unlock pass, a member-list change, an empty or missing alias file) is saved from pf to a file in $dbdir before its
  * load, and that file is read only for a family that has a short table, one table at a time, so a pass whose family
@@ -15520,10 +15542,12 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 		foreach ($order as $alias) {
 			if (isset($families[$alias])) {
 				$touched[$families[$alias]] = TRUE;
-				// The stashed set is what an in-sync table holds; a short table is read. A table with no stashed set is
-				// saved from pf to a file, read only if a table of its family is short once every table has loaded.
+				// The stashed set is what an in-sync table holds; a short table is read. An empty read is a missing
+				// one, and an empty previous set falls through to the last alias file. A table with no stashed set
+				// is saved from pf to a file, read only if a table of its family is short once every table has loaded.
 				if (isset($open[$alias])) {
-					$held[$alias] = pfb_ip_table_entries($pfctl_bin, $alias) ?? ($prev_sets[$alias] ?? array());
+					$held[$alias] = pfb_ip_dedup_held_set(pfb_ip_table_entries($pfctl_bin, $alias),
+					    $prev_sets[$alias] ?? NULL, $last_sets[$alias] ?? NULL);
 				} elseif (!empty($prev_sets[$alias])) {
 					$held[$alias] = $prev_sets[$alias];
 				} elseif (!empty($last_sets[$alias])) {
@@ -15591,7 +15615,10 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 						$cover = array_merge($cover, $entries);
 					}
 				}
-				$was = $is_short ? (pfb_ip_table_entries($pfctl_bin, $alias) ?? ($had ?? array())) : $had;
+				// An empty read of a short table falls through to the set it held, then to its last alias file.
+				$was = $is_short
+				    ? pfb_ip_dedup_held_set(pfb_ip_table_entries($pfctl_bin, $alias), $had, $last_sets[$alias] ?? NULL)
+				    : $had;
 				$file = "{$aliasdir}/{$alias}.txt";
 				$want = pfb_canonical_alias_set(@file_get_contents($file) ?: '');
 				$keep = pfb_ip_set_minus(pfb_ip_cidr_covered_by($was, $cover), $want);

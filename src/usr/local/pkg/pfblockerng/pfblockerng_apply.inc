@@ -5586,7 +5586,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
 	$pfb_alias_prev_sets = array();
-	// Alias => the set its alias file held before this pass, for a table that was empty (pfb_ip_dedup_family_walk()).
+	// Alias => the set its alias file held before this pass, for an empty De-Duplication family table.
 	$pfb_alias_last_sets = array();
 
 	// ADR-40: hoist cross-list scope and feed-changed alias selection here — both
@@ -5824,7 +5824,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// file "holds" an empty set too, so it is written.
 								if ((!$pfb_set_changed && is_readable($alias_mirror)) || pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
 									$pfb_alias_prev_sets[$alias] = (empty($pfctlck) || $pfb_members_changed) ? array() : pfb_canonical_alias_set($prev_raw ?: '');
-									if (empty($pfctlck)) {
+									// Only a De-Duplication family table needs the alias file it held while empty.
+									if (empty($pfctlck) && isset($pfb_dedup_families[$alias])) {
 										$pfb_alias_last_sets[$alias] = pfb_canonical_alias_set($prev_raw ?: '');
 									}
 									$pfb_alias_lists[] = "{$alias}";
