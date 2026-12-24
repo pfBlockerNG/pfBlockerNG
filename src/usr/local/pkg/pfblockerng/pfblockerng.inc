@@ -16453,14 +16453,15 @@ function pfb_dnsbl_unlock_lines() {
 			if ($domain === '') {
 				continue;
 			}
-			// PFBL-01: the store is re-read from a plain file; re-validate each
-			// domain before it enters the manifest (skip the row + log on failure).
-			if (pfb_alerts_post_domain($domain, 'pfb_dnsbl_unlock_lines') === '') {
+			// PFBL-01: the store is re-read from a plain file. Re-validate, and put the checked
+			// name into the manifest (a stored root-dot mark must not reach the resolver).
+			$checked = pfb_alerts_post_domain($domain, 'pfb_dnsbl_unlock_lines');
+			if ($checked === '') {
 				pfb_logger("\npfb_dnsbl_unlock_lines: Unlock domain failed validation [ " .
 					substr(htmlspecialchars($domain), 0, 100) . " ] *skipping*", 2);
 				continue;
 			}
-			$out[] = $domain;
+			$out[] = $checked;
 		}
 	}
 	return $out;
@@ -30585,6 +30586,17 @@ function pfb_unlock_store_stat_ok(array|false $st, int $euid): bool {
 }
 
 
+// The name a DNSBL unlock row is listed, locked and written under. An invisible character after the
+// root dot is dropped first, as a custom-list row is read; '' when the row is not a domain.
+function pfb_unlock_checked_domain(string $entry): string {
+	if ($entry === '') {
+		return '';
+	}
+	$checked = pfb_filter(pfb_idn_root_dot($entry), PFB_FILTER_DOMAIN, 'pfb_unlock');
+	return is_string($checked) ? $checked : '';
+}
+
+
 // Function to read/lock/unlock IP/Domains from Aliastables/DNSBL (Called via Alerts Page)
 function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 	global $pfb;
@@ -30595,6 +30607,15 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 		$filename = $pfb['dnsbl_unlock'];
 	} else {
 		return;
+	}
+
+	// Lock, Re-Lock and the unlock drop post the checked name. Match and write that, including when
+	// the caller still holds the stored text.
+	if ($type == 'dnsbl' && $mode != 'read' && is_string($remove) && $remove !== '') {
+		$checked_remove = pfb_unlock_checked_domain($remove);
+		if ($checked_remove !== '') {
+			$remove = $checked_remove;
+		}
 	}
 
 	if ($mode == 'read') {
@@ -30619,11 +30640,17 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 			while (($line = @fgetcsv($handle)) !== FALSE) {
 				$entry = (string) ($line[0] ?? '');
 				$entry_type = (string) ($line[1] ?? '');
-				// A domain row with no name, or whose checked name differs from its stored text, cannot be locked again.
-				$entry_ok = ($type == 'ip') ? !empty(pfb_filter($entry, PFB_FILTER_IP, 'pfb_unlock'))
-				    : ($entry !== '' && pfb_filter($entry, PFB_FILTER_DOMAIN, 'pfb_unlock') === $entry);
+				// A domain is keyed by its checked name, so a stored root-dot mark is listed and locks again.
+				// A row with no name is still dropped.
+				if ($type == 'ip') {
+					$key = $entry;
+					$entry_ok = !empty(pfb_filter($entry, PFB_FILTER_IP, 'pfb_unlock'));
+				} else {
+					$key = pfb_unlock_checked_domain($entry);
+					$entry_ok = $key !== '';
+				}
 				if ($entry_ok && !empty(pfb_filter($entry_type, PFB_FILTER_WORD, 'pfb_unlock'))) {
-					$filename_unlock[$entry] = $entry_type;
+					$filename_unlock[$key] = $entry_type;
 				}
 			}
 		}
@@ -30648,6 +30675,12 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 	$tmp_unlock = "{$filename}." . bin2hex(random_bytes(6));
 	if (($pfb_output = @fopen($tmp_unlock, 'x')) !== FALSE) {
 		foreach ($filename_unlock as $key => $line) {
+			if ($type == 'dnsbl') {
+				$key = pfb_unlock_checked_domain((string) $key);
+				if ($key === '') {
+					continue;
+				}
+			}
 
 			// 'Remove locked IP/Domains' or 'Add existing unlocked IP/Domain' in unlock file
 			if ($mode == 'unlock' || ($mode == 'lock' && $key != $remove)) {
