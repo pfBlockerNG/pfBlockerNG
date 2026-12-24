@@ -251,6 +251,24 @@ def test_behaviour_bearing_data_files_stay_gated() -> None:
         assert ccp.evaluate([path]) != [], f"{path} is behaviour, not data -- it must stay gated"
 
 
+def test_language_files_are_neutral() -> None:
+    # Issue #2767: a translation is one new file, and InterfaceTextsTest checks
+    # every language file in the directory, so there is no test to pair with it.
+    texts = "src/usr/local/pkg/pfblockerng/i18n"
+    assert ccp.evaluate([f"{texts}/fr.json", f"{texts}/pt_BR.json"]) == []
+    # Neutral means "ignored": a page that changes beside it still fires both rules.
+    assert len(ccp.evaluate([f"{texts}/fr.json", "src/usr/local/www/pfblockerng/pfblockerng_ip.php"])) == 2
+    # Only the files InterfaceTextsTest checks, by a name that pfb_text_find() reads.
+    for path in (
+        f"{texts}/pt-BR.json",
+        f"{texts}/fr.json.php",
+        f"{texts}/fr.php",
+        f"{texts}/old/fr.json",
+        "src/usr/local/www/pfblockerng/i18n/fr.json",
+    ):
+        assert ccp.evaluate([path]) != [], f"{path} is not a checked language file -- it must stay gated"
+
+
 # ---- Hostile-input rows ---------------------------------------------------
 
 
