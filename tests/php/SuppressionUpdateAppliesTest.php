@@ -642,6 +642,9 @@ final class SuppressionUpdateAppliesTest extends TestCase
 	/** An alias file that cannot be written does not advance the record. */
 	public function testAnAliasFileThatCannotBeWrittenDoesNotAdvanceTheRecord(): void
 	{
+		if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root writes into a folder of mode 0555; the ci image runs as root');
+		}
 		$deny = $this->ipGroup('Probe', 'Feed', self::HOST . "\n" . self::KEEP . "\n");
 		$this->suppression('on', self::HOST . "/32\n");
 		$this->downloaded([$deny]);

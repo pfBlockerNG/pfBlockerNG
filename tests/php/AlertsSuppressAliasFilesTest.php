@@ -291,6 +291,9 @@ final class AlertsSuppressAliasFilesTest extends TestCase
 	// An alias file that cannot be written keeps the live change, and the next Update replaces the table from what it builds.
 	public function testSuppressWhoseAliasFileCannotBeWrittenLeavesTheAliasForTheNextUpdate(): void
 	{
+		if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root writes into a folder of mode 0555; the ci image runs as root');
+		}
 		$this->alias('pfB_Deny_v4', ['FeedA' => ['198.51.100.10', '198.51.100.11']]);
 		chmod("{$this->tmp}/alias", 0555);
 
@@ -305,6 +308,9 @@ final class AlertsSuppressAliasFilesTest extends TestCase
 	// A member list that still covers the host after the carve leaves the alias for the next Update.
 	public function testSuppressWhoseMemberListKeepsTheHostLeavesTheAliasForTheNextUpdate(): void
 	{
+		if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root writes into a folder of mode 0555; the ci image runs as root');
+		}
 		$this->alias('pfB_Deny_v4', ['FeedA' => ['198.51.100.10', '198.51.100.11']]);
 		chmod("{$this->tmp}/deny", 0555);
 
@@ -615,6 +621,9 @@ final class AlertsSuppressAliasFilesTest extends TestCase
 /** The member list cannot be rewritten, and the alias file does not hold the host: the maybe-set is not left behind. */
 	public function testSuppressThatChangesNoFileLeavesNoMaybeSet(): void
 	{
+		if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root writes into a folder of mode 0555; the ci image runs as root');
+		}
 		$this->alias('pfB_Deny_v4', ['FeedA' => ['198.51.100.11']]);
 		file_put_contents("{$this->tmp}/deny/FeedA_v4.txt", "198.51.100.10\n198.51.100.11\n");
 		chmod("{$this->tmp}/deny", 0555);
