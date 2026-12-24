@@ -81,6 +81,7 @@ final class AliasUnlockForcedReplaceTest extends TestCase
 			$pfb_dedup_families = [];
 			$pfb_delta_mode = 'auto';
 			$pfb_delta_batch = 512;
+			$pfb_alias_last_sets = array();		// set before the region, as sync_package_pfblockerng() does
 			eval(self::$region);
 		};
 		// A hundred entries last pass and one more now: a small churn that auto mode applies as a delta.

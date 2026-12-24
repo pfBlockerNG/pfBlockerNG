@@ -5627,6 +5627,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
 	$pfb_alias_prev_sets = array();
+	// Alias => the set its alias file held before this pass, for an empty De-Duplication family table.
+	$pfb_alias_last_sets = array();
 
 	// ADR-40: hoist cross-list scope and feed-changed alias selection here — both
 	// inputs ($pfb['dup'], $pfb['drep'], $pfb['prep'], $pfb_feed_changed,
@@ -5863,6 +5865,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// file "holds" an empty set too, so it is written.
 								if ((!$pfb_set_changed && is_readable($alias_mirror)) || pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
 									$pfb_alias_prev_sets[$alias] = (empty($pfctlck) || $pfb_members_changed) ? array() : pfb_canonical_alias_set($prev_raw ?: '');
+									// Only a De-Duplication family table needs the alias file it held while empty.
+									if (empty($pfctlck) && isset($pfb_dedup_families[$alias])) {
+										$pfb_alias_last_sets[$alias] = pfb_canonical_alias_set($prev_raw ?: '');
+									}
 									$pfb_alias_lists[] = "{$alias}";
 								} else {
 									pfb_logger("\n Failed to write {$alias_mirror}: the {$alias} table is left as it is until the next pass.\n", 2);
@@ -6247,7 +6253,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			}
 			// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not pf's table order.
 			foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $pfb_presync, $pfb_dedup_families,
-			    $pfb_alias_prev_sets) as $pfb_table) {
+			    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets) as $pfb_table) {
 				pfb_pfctl_table_op($pfb_table, 'replace', '-f ' . escapeshellarg("{$pfb['aliasdir']}/{$pfb_table}.txt"));
 			}
 		}
@@ -6302,7 +6308,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not this list's order.
 				$pfb_ip_open = pfb_ip_apply_open($pfb['dbdir']);
 				foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $final_alias, $pfb_dedup_families,
-				    $pfb_alias_prev_sets) as $final) {
+				    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets) as $final) {
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
 						// ADR-40: compute delta from the stashed previous canonical set.
 						// Four cases always get force_rpl = TRUE here:
