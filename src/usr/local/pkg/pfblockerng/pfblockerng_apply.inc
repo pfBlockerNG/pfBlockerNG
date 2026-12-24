@@ -1171,9 +1171,12 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 		// The first entry decides (issue #5579), as on an IPv4 list: a range loads only when no address comes before it.
 		$pfb_range = [];
-		if (str_contains($raw_line, '-') && preg_match($pfb_range6, $raw_line, $matches, PREG_OFFSET_CAPTURE)) {
+		// Its ends reach ip_range_to_subnet_array() in eight hex groups; one inet_pton() cannot read makes it no range, and
+		// the row is searched as one that holds no range is (issue #5632).
+		if (str_contains($raw_line, '-') && preg_match($pfb_range6, $raw_line, $matches, PREG_OFFSET_CAPTURE) &&
+		    pfb_ipv6_range_end($matches[1][0]) !== NULL && pfb_ipv6_range_end($matches[2][0]) !== NULL) {
 			if (preg_match($config['ipv6'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) && $pfb_first[0][1] === $matches[0][1]) {
-				$pfb_range = [$matches[1][0], $matches[2][0]];
+				$pfb_range = [pfb_ipv6_range_end($matches[1][0]), pfb_ipv6_range_end($matches[2][0])];
 			}
 			// The ends of a range are no single addresses, whether the range loads or not.
 			$raw_line = preg_replace($pfb_range6, ' ', $raw_line);
