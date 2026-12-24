@@ -333,6 +333,26 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertStringContainsString("Failed to write {$GLOBALS['pfb']['aliasdir']}/pfB_Probe_v4.txt", $this->log(), 'the one that waits is tried again');
 	}
 
+	public function testAReBlockLoadsNoTableFromAnAliasFileThisUpdateCouldNotWrite(): void
+	{
+		$this->feed("192.0.2.1\n192.0.2.2\n");
+		$this->settle();
+		// An Alerts action took 192.0.2.2 out of the live table and left the re-block marker.
+		file_put_contents("{$this->dir}/kernel/" . self::TABLE, "192.0.2.1\n");
+		touch("{$GLOBALS['pfb']['ip_unlock']}.reblock");
+		$this->feed("192.0.2.1\n198.51.100.7\n");
+		$undo = $this->blockAliasFile(self::TABLE);
+
+		$this->update();
+
+		$this->assertStringContainsString("Failed to write {$GLOBALS['pfb']['aliasdir']}/" . self::TABLE . '.txt', $this->log(), 'given: the alias file was not written');
+		$this->assertStringNotContainsString('Updating [ ' . self::TABLE . ' ]', $this->log(), 'the re-block loaded the table from an alias file this Update could not write');
+		$this->assertSame(['192.0.2.1'], $this->table(), 'the table is left as it is until its alias file is written');
+		$undo();
+		$this->update();
+		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(), 'the next Update writes the alias file and loads the table: ' . $this->log());
+	}
+
 	/** A full disk holds neither the alias file nor a new record: the record before stays whole, and the alias is loaded once there is room. */
 	public function testARecordThatCannotBeReplacedKeepsWhatItHeld(): void
 	{
