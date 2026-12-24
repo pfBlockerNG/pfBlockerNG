@@ -72,11 +72,7 @@ final class DisabledIpv4GroupAndDnsblIpRuleTest extends TestCase
 		$this->assertNotFalse(file_put_contents("{$GLOBALS['pfb']['dbdir']}/DNSBLIP_v4.txt", "192.0.2.9\n"), 'the DNSBL IP feed holds one address');
 
 		// No IP group and no GeoIP continent with a rule action, and no DNSBL permit interface: only the DNSBL IP action can turn auto rules on.
-		// The synthetic DNSBLIP list also warns on keys it does not carry. Those are not this defect; consuming them
-		// keeps the Deny_Outbound and Alias_Deny controls from being reported as warnings.
-		$this->warningsDuring(function (): void {
-			$this->updatePass(TRUE);
-		});
+		$this->updatePass(TRUE);
 
 		$rules = array_column(config_get_path('filter/rule', []), 'descr');
 		$found = in_array(self::DNSBL_RULE, $rules, TRUE);
