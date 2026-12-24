@@ -1423,7 +1423,8 @@ SH
 		$this->assertSame("198.51.100.44/32\n", base64_decode(PfbConfig::read('ip/v4suppression')),
 			'the durable suppression-list add must succeed even though the live punch was refused');
 		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertFileExists($GLOBALS['pfb']['supptxt']);
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['supptxt'],
+			'the shared suppression file waits for the Update that holds the lock');
 		$this->assertFileDoesNotExist($this->logPath, 'an acquisition error must not call pfctl');
 	}
 

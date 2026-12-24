@@ -124,7 +124,8 @@ Describe 'suppress() on a typed Custom List'
 		pathaggregate="${work}/iprange"
 
 		When call suppress typed
-		The status should be success
+		# The same iprange failure is the function's status, or the applied record advances with the list uncarved.
+		The status should be failure
 		The stdout should include 'keeping previous list'
 		The contents of file "$list" should equal '192.0.2.0/24'
 		The contents of file "$errorlog" should include 'iprange error'
@@ -146,7 +147,8 @@ Describe 'suppress() on a typed Custom List'
 			printf '192.0.2.100\n' > "$typed"
 
 			When call suppress typed
-			The status should be success
+			# A failed copy of the typed rows is the same non-zero status as an iprange error.
+			The status should be failure
 			The stdout should include 'keeping previous list'
 			The stderr should be defined
 			The contents of file "$list" should equal '192.0.2.0/24'

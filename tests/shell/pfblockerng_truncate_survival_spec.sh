@@ -62,7 +62,8 @@ _truncA_run() {
 	echo 'SURVIVED_A'
 }
 _truncB_run() {
-	silently suppress
+	# The dupfile failure returns non-zero and the caller still continues.
+	silently suppress || echo "suppress_rc=$?"
 	echo 'SURVIVED_B'
 }
 _truncC_run() {
@@ -216,6 +217,7 @@ STUB
       When run _truncB_run
       The status should be success
       The output should include 'SURVIVED_B'
+      The output should include 'suppress_rc=1'
       The contents of file "${errorlog}" should include 'cannot create'
       The path "${marker}" should not be exist
       The contents of file "${member_file}" should equal "${expected_member}"

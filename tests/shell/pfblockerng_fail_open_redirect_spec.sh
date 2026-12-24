@@ -113,8 +113,8 @@ SHIM
       # When: iprange errors.
       IPRANGE_MODE='error'; export IPRANGE_MODE
       When call silently suppress
-      # Then: the prior content survives -- and the error is logged, not swallowed.
-      The status should be success
+      # Then: the prior content survives, the error is logged, and the function itself fails.
+      The status should be failure
       The contents of file "${livelist}" should equal "$(printf 'PRIOR-1\nPRIOR-2')"
       The contents of file "${errorlog}" should include 'iprange error'
     End
