@@ -803,7 +803,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `state` | enum `enabled` `disabled` `hold` `flex`, `enabled` |
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
-| `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` |
+| `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""`; with the format `rsync`, the login of the rsync daemon |
 | `credential` | string `[A-Za-z0-9_-]{0,64}`: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the formats `geoip`, `asn`, `whois` and `rsync`; `""` |
 | `basicUser`, `basicPassword` | string: the set's fields sent as Basic credentials, `""` |
 | `headers` | list keyed by `name` of `{name, value}`: the request headers; `[]` |
@@ -819,6 +819,11 @@ deleted name or header goes with every stored duplicate of it. A feed added to a
 is refused (pfBlockerNG ignores every row of such a group). The revision is keyed (HMAC with a per-box key, root's
 alone, in `/var/db/pfb_outpost/core_revision.key`), so it confirms no guess of a credential. `bindAddress` is the
 interface's IPv4 address, so a changed interface address moves the revision.
+
+Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the password on its standard input
+(`--password-file=-`), so neither is an argument (issue #5865). rsync never asks for a password: without one it sends an empty one
+to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so does an `rsync://` URL with an
+`@`, `?` or `#` before its path. The reason of a failed transfer quotes rsync's output, but not when that holds the password.
 
 A group whose stored Source Interface is missing or has no IPv4 address does not project, including IPv6 groups. Hiding a
 group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an

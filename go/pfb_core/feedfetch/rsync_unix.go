@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,6 +21,9 @@ import (
 // fetchRsync runs rsync (no rsync client exists in the standard library, and the protocol is far larger than this
 // feature) the way the former PHP pfb_download() did: pinned to the vetted address, under `ulimit -f` at twice the ceiling with a
 // named refusal over it (#2667), and under the request's wall deadline, which ends the whole process group (#2876).
+//
+// The login (#5865) is no argument: any user can list those, and a user in the source could change its host. rsync takes the user
+// from USER and the password from its standard input. RSYNC_PASSWORD is set and empty, so that rsync never asks a terminal for one.
 func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst string) transfer {
 	from := src.path
 	if !f.NoFilter {
@@ -30,15 +35,29 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 			return transfer{reason: "feed host could not be pinned"}
 		}
 	}
+	if strings.ContainsAny(req.Username+req.Password, "\r\n\x00") {
+		return transfer{reason: "rsync user or password holds a line break or a NUL"}
+	}
+	limit := req.maxBytes()
+	args := []string{"-c", `ulimit -f "$1" || exit 1; shift; exec "$@"`, "sh",
+		strconv.FormatInt(limit/256, 10), f.RsyncBin, "--timeout=5"}
+	if req.Password != "" {
+		args = append(args, "--password-file=-")
+	}
 	// rsync's temporary file (".NAME.XXXXXX" beside dst) outlives a kill, this run's or an earlier one's (#3911).
 	temps := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".*")
 	removeGlob(temps)
 	defer removeGlob(temps)
-	limit := req.maxBytes()
 	ctx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `ulimit -f "$1" || exit 1; shift; exec "$@"`, "sh",
-		strconv.FormatInt(limit/256, 10), f.RsyncBin, "--timeout=5", from, dst)
+	cmd := exec.CommandContext(ctx, "/bin/sh", append(args, from, dst)...)
+	cmd.Env = append(os.Environ(), "RSYNC_PASSWORD=")
+	if req.Username != "" {
+		cmd.Env = append(cmd.Env, "USER="+req.Username)
+	}
+	if req.Password != "" {
+		cmd.Stdin = strings.NewReader(req.Password)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	process.DieWithParent(cmd.SysProcAttr) // a killed Core Updater leaves no rsync writing into the feed folder
 	var kill *time.Timer
@@ -49,7 +68,7 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 	}
 	cmd.WaitDelay = killGrace + time.Second
 	var out bytes.Buffer
-	cmd.Stdout = &capped{&out, 4096}
+	cmd.Stdout = &capped{&out, maxOutput}
 	cmd.Stderr = cmd.Stdout
 	err := cmd.Run()
 	if kill != nil {
@@ -63,7 +82,7 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 		os.Remove(dst)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return transfer{reason: "rsync exit " + strconv.Itoa(exit.ExitCode()) + ": " + out.String()}
+			return transfer{reason: "rsync exit " + strconv.Itoa(exit.ExitCode()) + ": " + quoted(out.String(), req.Password)}
 		}
 		return transfer{reason: "rsync could not run: " + err.Error()}
 	}
@@ -72,6 +91,23 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 		return transfer{reason: "rsync_too_large"}
 	}
 	return transfer{status: 200}
+}
+
+const maxOutput = 4096 // what is kept of rsync's output
+
+var escapedByte = regexp.MustCompile(`\\#[0-7]{3}`) // rsync's form of a byte it does not print
+
+// quoted is rsync's output for a failure's reason, or a note in its place when it holds the password, as a server can send it back,
+// or may hold the start of it, cut at the output's limit.
+func quoted(out, password string) string {
+	plain := escapedByte.ReplaceAllStringFunc(out, func(e string) string {
+		b, _ := strconv.ParseUint(e[2:], 8, 16)
+		return string([]byte{byte(b)})
+	})
+	if password != "" && (len(out) >= maxOutput || strings.Contains(out, password) || strings.Contains(plain, password)) {
+		return "output left out, it may hold the password"
+	}
+	return out
 }
 
 func removeGlob(pattern string) {

@@ -334,6 +334,10 @@ func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 		}
 		switch {
 		case req.Rsync && r.scheme == "rsync":
+			// rsync reads the host up to the first '/', after the last '@', and may take a URL with a password for a remote shell's.
+			if authority, _, _ := strings.Cut(raw[len("rsync://"):], "/"); strings.ContainsAny(authority, "@?#") {
+				return nil, ""
+			}
 			src.kind = kindRsync
 		case req.Rsync || (r.scheme != "http" && r.scheme != "https" && r.scheme != "ftp"):
 			return nil, "" // rsync is a format, not a URL scheme
@@ -512,7 +516,8 @@ func (f *Fetcher) redirectTarget(ctx context.Context, location, current string) 
 	return target, r, pin, reason
 }
 
-// pinRsync substitutes the vetted address for the host of an rsync source (pfb_rsync_pin_url).
+// pinRsync substitutes the vetted address for the host of an rsync source that entry accepted: it has no login and no
+// bracketed host.
 func pinRsync(src string, ip netip.Addr) string {
 	ipURL := ip.String()
 	if ip.Is6() {
@@ -527,25 +532,15 @@ func pinRsync(src string, ip netip.Addr) string {
 		if authority == "" {
 			return ""
 		}
-		user, hostport := "", authority
-		if at := strings.LastIndex(authority, "@"); at >= 0 {
-			user, hostport = authority[:at+1], authority[at+1:]
-		}
 		port := ""
-		if hostport != "" && hostport[0] != '[' {
-			if c := strings.LastIndex(hostport, ":"); c >= 0 {
-				port = hostport[c:]
-			}
+		if c := strings.LastIndex(authority, ":"); c >= 0 {
+			port = authority[c:]
 		}
-		return "rsync://" + user + ipURL + port + path
+		return "rsync://" + ipURL + port + path
 	}
 	host, module, ok := strings.Cut(src, "::")
 	if !ok || host == "" {
 		return ""
 	}
-	user := ""
-	if at := strings.LastIndex(host, "@"); at >= 0 {
-		user = host[:at+1]
-	}
-	return user + ip.String() + "::" + module
+	return ip.String() + "::" + module
 }
