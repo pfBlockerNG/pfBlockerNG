@@ -578,7 +578,7 @@ body, and a set that reaches or leaves the empty set is replaced, never changed 
 | Failure | Result | Retry |
 |---|---|---|
 | A feed fails to fetch, a script fails, a parse is empty | The feed keeps last-known-good; an issue is raised; its outcome is not `success` | The schedule (the occurrence stays pending) and the feed's `.fail` state |
-| A due Extra fails (`extra:dcc` with its MaxMind downloads good is `success`, stage 5) | `attempted`; previous data kept | next quarter hour |
+| A due Extra fails (`extra:dcc` with its MaxMind downloads good is `success`, stage 5) | `attempted`; previous data kept | Its next occurrence; sooner, any Update but an `apply` that runs while its data is missing |
 | The Core Updater dies before the apply | The Update is `failed`; published generations stay; no cursor moved | The next Update finds generation and cursor apart and applies |
 | The apply defers (exit 75) | `skipped`; nothing settled | The tick asks the Core API for an `apply` Update (`extra.inc:6489-6505`) |
 | The apply fails for one resource | That cursor stays; the others advance; exit 1 | The pending marker and ledger flag stay (`extra.inc:6859-6863`); the tick's `apply` Update and the ADR-61 reconcile retry |

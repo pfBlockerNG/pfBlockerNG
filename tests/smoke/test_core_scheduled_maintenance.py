@@ -34,6 +34,8 @@ FAIL_MARKER = f"{h.PFB_COREDBDIR}/dnsbl/smokemaint.fail"
 SCHEDULE_HOUR = f"{h.CFG_GLOBAL}/pfb_schedule_hour"
 SCHEDULE_MINUTE = f"{h.CFG_GLOBAL}/pfb_schedule_minute"
 DCC_ID = "extra:dcc"
+# The smoke box has no MaxMind key: the run completes its occurrence and records no check of the country data (#5863).
+DCC_OUTCOME = "retry-cap-reached"
 WINDOW_BOUND_SECONDS = 4560  # the 4500 s body cap of the four-boundary case, plus a minute
 UPDATE_WATCHDOG = 600.0  # salvage only: an Update Core started at a boundary ends
 EXTRAS_LOG = f"{h.CORE_LOGDIR}/extras.log"
@@ -256,7 +258,7 @@ def _assert_dcc_retry_receipts(vm: SmokeVM) -> None:
     result = _read_worker_result(vm)
     status = _read_worker_receipt(vm, "status")
     expected_request = {"trigger": "retry", "scope": "both", "force": "none", "extras": [DCC_ID]}
-    expected_result = {"outcomes": {DCC_ID: "success"}, "attempted": [], "geoipReady": True}
+    expected_result = {"outcomes": {DCC_ID: DCC_OUTCOME}, "attempted": [], "geoipReady": True}
 
     assert request.get("version") == 1 and request.get("request") == expected_request, (
         f"DCC retry receipt request is not DCC-only: {request!r}"
@@ -270,7 +272,7 @@ def _assert_dcc_retry_receipts(vm: SmokeVM) -> None:
     )
     assert status.get("exitCode") == 0, f"DCC retry receipt worker did not exit successfully: {status!r}"
     assert result == {"version": 1, **expected_result} and status.get("result") == expected_result, (
-        f"DCC retry receipt result is not exactly a successful DCC outcome: result={result!r}, status={status!r}"
+        f"DCC retry receipt result is not exactly a completed DCC without a check: result={result!r}, status={status!r}"
     )
 
 
@@ -313,11 +315,19 @@ def _retry_failure_diagnostics(vm: SmokeVM, extras_before: tuple[tuple[int, int]
     return "\n".join(parts)
 
 
+def _unchecked_dcc(vm: SmokeVM, phase: str) -> tuple[dict[str, int], dict[str, Any]]:
+    """The DCC schedule entry and its reply, refusing a check of the country data: the box has no MaxMind key."""
+    dcc, checks, reply = _schedule_view(vm, phase)
+    assert DCC_ID not in checks, f"{phase}: DCC has a check of the country data without a MaxMind key: {reply}"
+    return dcc, reply
+
+
 def _complete_due_dcc(vm: SmokeVM) -> int:
-    dcc, checks, reply = _schedule_view(vm, "before-DCC-setup")
-    previous = checks.get(DCC_ID)
+    """The last run of DCC, completed by the GeoIP seeding's Update or, while DCC is still due, by one retry Update."""
+    dcc, reply = _unchecked_dcc(vm, "before-DCC-setup")
+    previous = dcc["lastRun"]
     now = _epoch(vm, "before-DCC-setup")
-    if previous is not None and dcc["lastRun"] > 0 and dcc["nextDue"] > now:
+    if previous > 0 and dcc["nextDue"] > now:
         assert dcc["nextDue"] > now + WINDOW_BOUND_SECONDS, (
             f"DCC nextDue is not outside the full bounded window: {reply}"
         )
@@ -347,19 +357,17 @@ def _complete_due_dcc(vm: SmokeVM) -> int:
             f"retry Update failed: start={started!r}, end={ended!r}, schedule={schedule!r}; diagnostics:\n{diagnostics}"
         )
     _assert_dcc_retry_receipts(vm)
-    after_dcc, after_checks, after = _schedule_view(vm, "after-DCC-retry")
-    successful = after_checks.get(DCC_ID)
-    assert successful is not None and (previous is None or successful > previous) and after_dcc["lastRun"] > 0, (
-        f"retry did not complete DCC successfully: prior={previous!r}, schedule={after!r}"
-    )
-    return successful
+    after_dcc, after = _unchecked_dcc(vm, "after-DCC-retry")
+    completed = after_dcc["lastRun"]
+    assert completed > previous, f"retry did not complete DCC: prior={previous!r}, schedule={after!r}"
+    return completed
 
 
-def _assert_dcc_window_safe(vm: SmokeVM, successful: int) -> None:
-    dcc, checks, reply = _schedule_view(vm, "immediately-before-yield")
+def _assert_dcc_window_safe(vm: SmokeVM, completed: int) -> None:
+    dcc, reply = _unchecked_dcc(vm, "immediately-before-yield")
     now = _epoch(vm, "immediately-before-yield")
-    assert checks.get(DCC_ID, 0) >= successful and dcc["lastRun"] > 0, (
-        f"DCC has no retained terminal success: expected at least {successful}, schedule={reply!r}"
+    assert dcc["lastRun"] >= completed, (
+        f"DCC has no retained completed run: expected at least {completed}, schedule={reply!r}"
     )
     assert dcc["nextDue"] > now + WINDOW_BOUND_SECONDS, (
         f"DCC nextDue is not outside the full bounded window: now={now}, schedule={reply!r}"
@@ -531,12 +539,12 @@ def maintenance_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) 
         # Register before seeding: teardown is idempotent if the helper fails mid-copy.
         geoip_cleanup_registered = True
         h.seed_geoip_dataset(vm)
-        dcc_success = _complete_due_dcc(vm)
+        dcc_completed = _complete_due_dcc(vm)
         h.wait_unbound_ready(vm)
         # First answer is authoritative: never retry toward the expected DNS value.
         answer = h.dns_probe(vm, blocked, "A", attempts=1)
         assert h.is_null_ip(answer), f"DNSBL gate failed before cadence acceptance: {answer}"
-        _assert_dcc_window_safe(vm, dcc_success)
+        _assert_dcc_window_safe(vm, dcc_completed)
         yield vm
     except Exception as error:
         setup_error = error

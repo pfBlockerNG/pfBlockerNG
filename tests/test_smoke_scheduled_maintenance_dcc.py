@@ -18,6 +18,8 @@ from tests.smoke import test_core_scheduled_maintenance as acceptance
 NOW = 1_800_000_000
 DCC = "extra:dcc"
 BLACKLIST = "extra:bl"
+SLOT = NOW - 3_600  # the daily slot the retry completes
+UNCHECKED = "retry-cap-reached"  # the smoke box has no MaxMind key: completed, and no check of the country data (#5863)
 HOUR = f"{h.CFG_GLOBAL}/pfb_schedule_hour"
 MINUTE = f"{h.CFG_GLOBAL}/pfb_schedule_minute"
 BLACKLIST_ENABLE = "installedpackages/pfblockerngblacklist/blacklist_enable"
@@ -108,7 +110,7 @@ class DccSetup:
             else {"trigger": "retry", "scope": "both", "force": "none", "extras": [DCC]}
         )
         default_worker_result = (
-            {"outcomes": {DCC: "success"}, "attempted": [], "geoipReady": True}
+            {"outcomes": {DCC: UNCHECKED}, "attempted": [], "geoipReady": True}
             if update_result == "success"
             else {"outcomes": {}, "attempted": [DCC], "geoipReady": True}
         )
@@ -149,8 +151,8 @@ class DccSetup:
             UPDATE_STATUS: (json.dumps(status_receipt) + "\n").encode(),
         }
         completed = after or schedule_reply(
-            {DCC: dcc_entry(last_run=NOW + 5, next_due=NOW + 80_000)},
-            {DCC: NOW + 5} if successful is None else successful,
+            {DCC: dcc_entry(last_run=SLOT, next_due=NOW + 80_000)},
+            [] if successful is None else successful,
         )
         self.schedules = [
             before or schedule_reply({DCC: dcc_entry(last_run=0, next_due=NOW)}, []),
@@ -380,7 +382,7 @@ def test_dcc_setup_canonicalizes_the_guest_hour_and_uses_public_retry(monkeypatc
     [
         (
             "still-due",
-            schedule_reply({DCC: dcc_entry(last_run=NOW + 5, next_due=NOW)}, {DCC: NOW + 5}),
+            schedule_reply({DCC: dcc_entry(last_run=SLOT, next_due=NOW)}, []),
             "success",
             "DCC nextDue is not outside",
         ),
@@ -394,19 +396,31 @@ def test_dcc_setup_canonicalizes_the_guest_hour_and_uses_public_retry(monkeypatc
             "other-extra",
             schedule_reply(
                 {
-                    DCC: dcc_entry(last_run=NOW + 5, next_due=NOW + 80_000),
+                    DCC: dcc_entry(last_run=SLOT, next_due=NOW + 80_000),
                     BLACKLIST: dcc_entry(last_run=0, next_due=NOW),
                 },
-                {DCC: NOW + 5},
+                [],
             ),
             "success",
             "enabled extras are not DCC-only",
         ),
         (
             "too-soon",
-            schedule_reply({DCC: dcc_entry(last_run=NOW + 5, next_due=NOW + 2160)}, {DCC: NOW + 5}),
+            schedule_reply({DCC: dcc_entry(last_run=SLOT, next_due=NOW + 2160)}, []),
             "success",
             "DCC nextDue is not outside",
+        ),
+        (
+            "not-completed",
+            schedule_reply({DCC: dcc_entry(last_run=0, next_due=NOW + 80_000)}, []),
+            "success",
+            "retry did not complete DCC",
+        ),
+        (
+            "checked-without-a-key",
+            schedule_reply({DCC: dcc_entry(last_run=NOW + 5, next_due=NOW + 80_000)}, {DCC: NOW + 5}),
+            "success",
+            "DCC has a check of the country data",
         ),
     ],
 )
@@ -436,8 +450,8 @@ def test_due_other_extra_blocks_public_retry(monkeypatch: pytest.MonkeyPatch) ->
 def test_naturally_completed_dcc_needs_no_private_reset(monkeypatch: pytest.MonkeyPatch) -> None:
     setup = DccSetup(monkeypatch)
     finished = schedule_reply(
-        {DCC: dcc_entry(last_run=NOW - 10, next_due=NOW + 80_000)},
-        {DCC: NOW - 10},
+        {DCC: dcc_entry(last_run=SLOT, next_due=NOW + 80_000)},
+        [],
     )
     setup.schedules = [finished, finished]
     generator, yielded = setup.run()
@@ -446,6 +460,14 @@ def test_naturally_completed_dcc_needs_no_private_reset(monkeypatch: pytest.Monk
         assert not any(method == "StartUpdate" for method, _params in setup.core_calls)
     finally:
         generator.close()
+
+
+def test_a_check_time_before_the_retry_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = schedule_reply({DCC: dcc_entry(last_run=SLOT, next_due=NOW + 80_000)}, {DCC: SLOT})
+    setup = DccSetup(monkeypatch, before=before)
+    with pytest.raises(AssertionError, match="DCC has a check of the country data"):
+        setup.run()
+    assert not setup.retry_started
 
 
 def test_partial_previous_install_failure_still_restores_current_package(
@@ -582,27 +604,27 @@ def test_receipt_read_error_does_not_replace_retry_failure(monkeypatch: pytest.M
     [
         ("missing-outcome", {"outcomes": {}, "attempted": [], "geoipReady": True}, None, None, None),
         (
-            "retry-cap",
-            {"outcomes": {DCC: "retry-cap-reached"}, "attempted": [], "geoipReady": True},
+            "success-without-a-key",
+            {"outcomes": {DCC: "success"}, "attempted": [], "geoipReady": True},
             None,
             None,
             None,
         ),
         (
             "other-outcome",
-            {"outcomes": {DCC: "success", BLACKLIST: "success"}, "attempted": [], "geoipReady": True},
+            {"outcomes": {DCC: UNCHECKED, BLACKLIST: "success"}, "attempted": [], "geoipReady": True},
             None,
             None,
             None,
         ),
         (
             "other-attempt",
-            {"outcomes": {DCC: "success"}, "attempted": [DCC, BLACKLIST], "geoipReady": True},
+            {"outcomes": {DCC: UNCHECKED}, "attempted": [DCC, BLACKLIST], "geoipReady": True},
             None,
             None,
             None,
         ),
-        ("geoip-not-ready", {"outcomes": {DCC: "success"}, "attempted": [], "geoipReady": False}, None, None, None),
+        ("geoip-not-ready", {"outcomes": {DCC: UNCHECKED}, "attempted": [], "geoipReady": False}, None, None, None),
         (
             "other-request-extra",
             None,
@@ -615,7 +637,7 @@ def test_receipt_read_error_does_not_replace_retry_failure(monkeypatch: pytest.M
         ("missing-status", None, None, None, {UPDATE_STATUS}),
     ],
 )
-def test_retry_requires_exclusive_success_receipt(
+def test_retry_requires_exclusive_completed_receipt(
     monkeypatch: pytest.MonkeyPatch,
     case: str,
     worker_result: dict[str, Any] | None,
@@ -639,13 +661,13 @@ def test_retry_requires_exclusive_success_receipt(
     assert setup.retry_started, case
 
 
-def test_success_receipt_requires_last_successful_check_advancement(monkeypatch: pytest.MonkeyPatch) -> None:
-    previous = NOW - 100
-    before = schedule_reply({DCC: dcc_entry(last_run=previous, next_due=NOW)}, {DCC: previous})
-    after = schedule_reply({DCC: dcc_entry(last_run=previous, next_due=NOW + 80_000)}, {DCC: previous})
+def test_completed_receipt_requires_last_run_advancement(monkeypatch: pytest.MonkeyPatch) -> None:
+    previous = SLOT - 86_400
+    before = schedule_reply({DCC: dcc_entry(last_run=previous, next_due=NOW)}, [])
+    after = schedule_reply({DCC: dcc_entry(last_run=previous, next_due=NOW + 80_000)}, [])
     setup = DccSetup(monkeypatch, before=before, after=after)
 
-    with pytest.raises(AssertionError, match="retry did not complete DCC successfully"):
+    with pytest.raises(AssertionError, match="retry did not complete DCC"):
         setup.run()
 
 
@@ -717,9 +739,9 @@ def _jsonl_payload(*lines: dict[str, Any] | str) -> bytes:
     return ("\n".join(line if isinstance(line, str) else json.dumps(line) for line in lines) + "\n").encode()
 
 
-def test_incremental_and_final_success_result_records_are_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-    final = {"version": 1, "outcomes": {DCC: "success"}, "attempted": [], "geoipReady": True}
-    payload = _jsonl_payload({"version": 1, "outcomes": {DCC: "success"}}, final)
+def test_incremental_and_final_result_records_are_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    final = {"version": 1, "outcomes": {DCC: UNCHECKED}, "attempted": [], "geoipReady": True}
+    payload = _jsonl_payload({"version": 1, "outcomes": {DCC: UNCHECKED}}, final)
     setup = DccSetup(monkeypatch, result_payload=payload)
     generator, yielded = setup.run()
     try:
@@ -730,7 +752,7 @@ def test_incremental_and_final_success_result_records_are_accepted(monkeypatch: 
 
 
 def test_single_line_aggregate_result_remains_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-    final = {"version": 1, "outcomes": {DCC: "success"}, "attempted": [], "geoipReady": True}
+    final = {"version": 1, "outcomes": {DCC: UNCHECKED}, "attempted": [], "geoipReady": True}
     setup = DccSetup(monkeypatch, result_payload=_jsonl_payload({"version": 1, **final}))
     generator, yielded = setup.run()
     try:
@@ -746,33 +768,33 @@ def test_single_line_aggregate_result_remains_accepted(monkeypatch: pytest.Monke
         (
             "malformed-middle",
             _jsonl_payload(
-                {"version": 1, "outcomes": {DCC: "success"}},
+                {"version": 1, "outcomes": {DCC: UNCHECKED}},
                 "{not-json",
-                {"version": 1, "outcomes": {DCC: "success"}, "attempted": [], "geoipReady": True},
+                {"version": 1, "outcomes": {DCC: UNCHECKED}, "attempted": [], "geoipReady": True},
             ),
         ),
         (
             "trailing-garbage",
             _jsonl_payload(
-                {"version": 1, "outcomes": {DCC: "success"}, "attempted": [], "geoipReady": True},
+                {"version": 1, "outcomes": {DCC: UNCHECKED}, "attempted": [], "geoipReady": True},
                 "garbage",
             ),
         ),
         (
             "wrong-version",
             _jsonl_payload(
-                {"version": 2, "outcomes": {DCC: "success"}},
-                {"version": 1, "outcomes": {DCC: "success"}, "attempted": [], "geoipReady": True},
+                {"version": 2, "outcomes": {DCC: UNCHECKED}},
+                {"version": 1, "outcomes": {DCC: UNCHECKED}, "attempted": [], "geoipReady": True},
             ),
         ),
         (
             "contradicting-outcome",
             _jsonl_payload(
-                {"version": 1, "outcomes": {DCC: "retry-cap-reached"}},
-                {"version": 1, "outcomes": {DCC: "success"}, "attempted": [], "geoipReady": True},
+                {"version": 1, "outcomes": {DCC: "success"}},
+                {"version": 1, "outcomes": {DCC: UNCHECKED}, "attempted": [], "geoipReady": True},
             ),
         ),
-        ("missing-final-aggregate", _jsonl_payload({"version": 1, "outcomes": {DCC: "success"}})),
+        ("missing-final-aggregate", _jsonl_payload({"version": 1, "outcomes": {DCC: UNCHECKED}})),
         ("empty-result", b"\n \n"),
     ],
 )
