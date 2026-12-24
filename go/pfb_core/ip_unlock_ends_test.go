@@ -160,3 +160,65 @@ func TestALockOfSeveralUnlocksAsksForEachTableOnceWhenOneFails(t *testing.T) {
 		})
 	}
 }
+
+// Scenario: a Lock restores the tables an expired unlock of the address failed to give back, or says that they are open.
+//
+// GIVEN an unlock of 192.0.2.1 from pfB_Abuse_v4 that ended while the Outpost could restore no table, and one from pfB_Spam_v4 since
+// WHEN the page locks 192.0.2.1 THEN the Lock fails, and Core holds the second unlock
+// WHEN the Outpost can restore them and the page locks it again THEN each table is restored.
+func TestALockDoesNotPassOverWhatAnExpiredUnlockFailedToRestore(t *testing.T) {
+	clk := useWallClock(t, unlockTime)
+	store := tablesStore(t)
+	tables := &fakeTables{fail: errors.New("pfctl failed"), failOn: "restore"}
+	c := startUnlocksCore(t, clk, store, tables, t.TempDir())
+	end := unlockTime.Add(time.Minute)
+	if _, err := c.set(ipUnlockRequest{Unlocks: fromTables(end, "pfB_Abuse_v4")}); err != nil {
+		t.Fatal(err)
+	}
+	clk.set(end)
+	waitFor(t, func() bool { return clk.waitsFor(end.Add(undoRetryMin)) }) // its undo has failed
+	second := fromTables(end.Add(time.Hour), "pfB_Spam_v4")
+	if _, err := c.set(ipUnlockRequest{Unlocks: second}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.set(ipUnlockRequest{}); err == nil {
+		t.Error("the Lock = nil, with every table open")
+	}
+	if got := storedHoles(t, store); !slices.Contains(got, second[0]) {
+		t.Errorf("Core holds %v, want the unlock from pfB_Spam_v4 among them", got)
+	}
+	tables.failWith(nil)
+	n := len(tables.did())
+	if _, err := c.set(ipUnlockRequest{}); err != nil {
+		t.Errorf("the second Lock = %v", err)
+	}
+	ran(t, tables, n, "restore", denyTables()...)
+}
+
+// Scenario: a Deny table that cannot be restored at the expiry of several unlocks is asked for once, and one unlock stays held for it.
+func TestAFailedDenyTableIsAskedForOnceAtTheExpiryOfSeveralUnlocks(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	clk := useWallClock(t, now)
+	store := tablesStore(t)
+	tables := &fakeTables{} // every job asked for, the failed one too
+	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+	h.job = func(op, table, address string) error {
+		_ = tables.job(op, table, address)
+		if op == "restore" && table == "pfB_Spam_v4" {
+			return errors.New("pfctl failed")
+		}
+		return nil
+	}
+	startHoles(t, h, store)
+	end := now.Add(time.Minute)
+	if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(end, "pfB_Own_v4", "pfB_Other_v4")}); err != nil {
+		t.Fatal(err)
+	}
+	n := len(tables.did())
+	clk.set(end)
+	waitFor(t, func() bool { return clk.waitsFor(end.Add(undoRetryMin)) && len(ledgerHolds(t, h.temp)) == 1 })
+	ran(t, tables, n, "restore", "pfB_Own_v4", "pfB_Other_v4", "pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4")
+	if got := storedHoles(t, store); len(got) != 1 {
+		t.Errorf("Core holds %v, want one unlock for the failed table", got)
+	}
+}

@@ -436,7 +436,7 @@ func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
 // Scenario: a Set that sends an unlock back as Core holds it changes nothing about it: neither its early end nor a put-back that
 // fails then is a failure of the Set.
 func TestASetThatSendsAnUnlockTheUpdateEndedAsHeldIsTaken(t *testing.T) {
-	for name, fail := range map[string]error{"put back": nil} {
+	for name, fail := range map[string]error{"put back": nil, "a failed put-back": errors.New("pfctl failed")} {
 		t.Run(name, func(t *testing.T) {
 			now := time.Unix(time.Now().Unix(), 0)
 			useWallClock(t, now)
