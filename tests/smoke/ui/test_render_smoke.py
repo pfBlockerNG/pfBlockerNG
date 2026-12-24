@@ -1309,8 +1309,7 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
       ``Not yet run`` — the bl job only runs (and records a ledger entry) when the feature
       is enabled with a category selected, so an unconfigured install must say why it is
       not scheduled, not pretend a run is pending (pre-fix it showed ``<em>Not yet run</em>``);
-    And the Force help is itemized per mode (a ``<strong>`` label per None/Parse/Download/Both)
-      instead of one run-on sentence (pre-fix there were no ``<strong>`` mode labels);
+    And the help of Force download is itemized, a term per choice;
     And the Run button carries an inline right margin so it is visibly separated from the
       View button on desktop too (pre-fix the column-wrapped buttons sat flush, the gap only
       appearing on mobile).
@@ -1324,21 +1323,17 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
 
     # DNSBL Category row: feature unconfigured ⇒ "Disabled". Scope to THIS row's value cell
     # (the markup right after its label), not the whole body, so unrelated markup can't pass it.
-    assert "DNSBL Category" in body, "Update page missing the 'DNSBL Category' schedule row"
-    cat_row = body.split("DNSBL Category", 1)[1][:500]
+    # The help of Force download names the feature too, so the anchor is the label.
+    assert "<span>DNSBL Category</span>" in body, "Update page missing the 'DNSBL Category' schedule row"
+    cat_row = body.split("<span>DNSBL Category</span>", 1)[1][:500]
     assert "<em>Disabled</em>" in cat_row, (
         "DNSBL category row should read 'Disabled' when the category feature is off, "
         f"not the misleading 'Not yet run' — row markup was: {cat_row[:200]!r}"
     )
 
-    # Force help: itemized with a bold label per mode.
-    for needle in (
-        "<strong>None:</strong>",
-        "<strong>Parse:</strong>",
-        "<strong>Download:</strong>",
-        "<strong>Both:</strong>",
-    ):
-        assert needle in body, f"Force help not itemized — missing {needle!r}"
+    # The help of Force download: a term per choice.
+    for needle in ("<dt>None</dt>", "<dt>Scheduled feeds</dt>", "<dt>All feeds</dt>"):
+        assert needle in body, f"Force download help not itemized — missing {needle!r}"
 
     # Run button: inline right margin (desktop spacing). Scope to the Run Now <button>
     # element itself, not the whole body, so the margin is proven to be ON that button.
@@ -1375,8 +1370,9 @@ def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_
         "DNSBL Category": ("Not scheduled", "Disabled", "None selected"),
     }
     for label, words in rows.items():
-        assert label in resp.text, f"Update page missing the {label!r} schedule row"
-        cell = resp.text.split(label, 1)[1][:600]
+        row = f"<span>{label}</span>"  # not the help of Force download, which names the DNSBL Category data too
+        assert row in resp.text, f"Update page missing the {label!r} schedule row"
+        cell = resp.text.split(row, 1)[1][:600]
         assert "service is not answering" not in cell, f"{label!r} row says Core is not answering: {cell[:300]!r}"
         accepted = "|".join([entry, *(f"<em>{w}</em>" for w in words)])
         assert re.search(accepted, cell), (
