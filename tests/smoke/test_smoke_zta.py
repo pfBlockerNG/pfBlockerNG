@@ -147,6 +147,8 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert 'anchor "pfb_zta"' in net.box.ssh("/sbin/pfctl -sr").stdout
     held = net.pf()
     assert "pfb_zta_denied" in held, f"Core set up no tagging:\n{held}"
+    listed = net.box.ssh("/sbin/pfctl -a 'pfb_zta/*' -vsT")
+    assert listed.returncode == 0, f"the Outpost cannot list the clients while there is none: {listed.stderr}"
     assert not net.reaches(CLIENT_LAN_IP, net.one), f"a connection without a lookup is not denied:\n{held}"
     assert net.on_client(f"ping -c 1 -W 2 {FIREWALL} >/dev/null; echo rc=$?").endswith("rc=0")
     lan6 = h.get_lan_ipv6(net.box)
