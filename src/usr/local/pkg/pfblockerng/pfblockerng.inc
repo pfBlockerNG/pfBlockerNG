@@ -17581,13 +17581,14 @@ function pfb_remove_states() {
 	pfb_logger("{$log}", 1);
 
 	$pfb_tables = array();
-	// Collect all 'pfB_' and 'pfb_' rules that are 'Block/Reject' and do not have bypass states enabled
+	// Collect all enabled 'pfB_' and 'pfb_' rules that are 'Block/Reject' and do not have bypass states enabled
 	foreach (config_get_path('aliases/alias', []) as $alias) {
 		if ($alias['type'] == 'urltable' && strpos($alias['name'], 'pfB_') !== FALSE && strpos($alias['descr'], '[s]') === FALSE) {
 			foreach (config_get_path('filter/rule', []) as $rule) {
-				if ($rule['type'] == 'block' ||
+				if (!isset($rule['disabled']) &&
+					($rule['type'] == 'block' ||
 					$rule['type'] == 'reject' ||
-					strpos($rule['descr'], '[ks]') !== FALSE) {
+					strpos($rule['descr'], '[ks]') !== FALSE)) {
 
 					// The pfB_ alias may sit on either side (a Custom Source puts it on
 					// the destination); an inverted side never contributes a table.
