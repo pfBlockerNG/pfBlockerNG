@@ -12,7 +12,7 @@ ro_setup() {
 	pfbdeny="${work}/deny/"; pfbsnap="${work}/snap/"; pfbmatchgen="${work}/gen/"; tmpdir="${work}/tmp"
 	mkdir -p "$pfbdeny" "$pfbsnap" "$pfbmatchgen" "$tmpdir" "${work}/orig"
 	masterfile="${work}/master"; mastercat="${work}/mastercat"; errorlog="${work}/err.log"; pfborig="${work}/orig/"
-	: > "$masterfile"; : > "$mastercat"; : > "$errorlog"
+	true > "$masterfile"; true > "$mastercat"; true > "$errorlog"
 	pfbcustomlists="${work}/customlists"
 	printf 'T_v4 typed\n' > "$pfbcustomlists"
 	pfbsuppression="${work}/suppression.txt"
