@@ -534,27 +534,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	stateFolder, _ := filepath.Abs(*stateDir) // the worker refuses a relative folder
 	scripts := listScripts{builtin: filepath.Join(stateFolder, "builtin_scripts"), admin: filepath.Join(stateFolder, "list_scripts")}
 	feeds := &feedbundle.Kept{Share: share, Dir: *stateDir, UserAgent: feed.UserAgent, Proxy: feedProxy(store), Logf: logger.Printf,
-		OnUse: func(b *feedbundle.Bundle) {
+		OnUse: func(b *feedbundle.Bundle) error {
 			if err := scripts.ship(b.Scripts); err != nil {
-				logger.Printf("cannot write the built-in list scripts: %v", err)
+				return fmt.Errorf("cannot write the built-in list scripts: %w", err)
 			}
+			return nil
 		}}
 	if !*dnsOnly {
-		feeds.Start(feedUpdates(lanes))
-		changed := make(chan struct{}, 1)
-		store.Watch(func() {
-			select {
-			case changed <- struct{}{}:
-			default: // it reads the settings after this anyway
-			}
-		})
-		feedsCtx, endFeeds := context.WithCancel(ctx)
-		followed := make(chan struct{})
-		go func() {
-			defer close(followed)
-			followFeeds(feedsCtx, feeds, lanes, changed, time.Minute, time.Hour)
-		}()
-		defer func() { endFeeds(); <-followed }() // run may return with ctx live
+		defer startFeeds(ctx, feeds, lanes, store)() // run may return with ctx live
 	}
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {

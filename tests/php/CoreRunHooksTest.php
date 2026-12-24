@@ -45,7 +45,8 @@ final class CoreRunHooksTest extends TestCase
 		$this->standIn();
 		$status = pfb_core_run_hooks('post', ['trigger' => 'manual-test', 'ipChanged' => FALSE], "{$this->dir}/core");
 		$this->assertSame(0, $status);
-		$this->assertSame(['--run-hooks', 'post', '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--hook-user', PFB_CORE_USER, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD],
+		$this->assertSame(['--run-hooks', 'post', '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--hook-user', PFB_CORE_USER, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD,
+			'--state-dir', $GLOBALS['pfb']['core_state']],
 			file("{$this->dir}/args", FILE_IGNORE_NEW_LINES));
 		$this->assertSame(['trigger' => 'manual-test', 'ipChanged' => FALSE], json_decode((string) file_get_contents("{$this->dir}/stdin"), TRUE));
 		$this->assertStringContainsString('a hook ran', (string) file_get_contents($GLOBALS['pfb']['log']), 'stderr is the main log');

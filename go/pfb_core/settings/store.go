@@ -72,31 +72,28 @@ type Store struct {
 	schema       Schema
 	initialized  bool
 	revision     uint64
-	values       map[string]map[string]any // projection → field → value; replaced whole, never changed in place
-	pendingToken json.RawMessage           // Stored.PendingToken of the last read
-	pendingApply bool                      // Stored.PendingApply of the last read
-	fileToken    string                    // Stored.FileToken of the last read
-	lifecycle    [2]string                 // Stored.Lifecycle and Stored.PkgOp of the last read
-	renamed      Renamed                   // what the last read sanitised (nil: nothing); every write names it until a read finds none
-	notifier     Notifier                  // nil: no one is told
-	nmu          sync.Mutex                // held across a call of the notifier, so that the last one told is the latest
-	faults       []string                  // what the last load left out
-	reported     []string                  // what the host finds wrong (Report)
-	refuse       Refusal                   // nil: the host refuses nothing
-	notified     *[]string                 // the faults the notifier last took (at start: none)
-	watch        []func()                  // who is told a revision moved
-	fieldNames   FieldNames                // nil: no field of a credential set was renamed
+	values       map[string]map[string]any      // projection → field → value; replaced whole, never changed in place
+	pendingToken json.RawMessage                // Stored.PendingToken of the last read
+	pendingApply bool                           // Stored.PendingApply of the last read
+	fileToken    string                         // Stored.FileToken of the last read
+	lifecycle    [2]string                      // Stored.Lifecycle and Stored.PkgOp of the last read
+	renamed      Renamed                        // what the last read sanitised (nil: nothing); every write names it until a read finds none
+	notifier     Notifier                       // nil: no one is told
+	nmu          sync.Mutex                     // held across a call of the notifier, so that the last one told is the latest
+	faults       []string                       // what the last load left out
+	reported     []string                       // what the host finds wrong (Report)
+	refuse       Refusal                        // nil: the host refuses nothing
+	notified     *[]string                      // the faults the notifier last took (at start: none)
+	watch        []func()                       // who is told a revision moved
+	fieldNames   map[string]map[string][]string // the former names of the credential fields, by set and field
 }
 
-// FieldNames is the former names of each field that the feeds catalog renamed, by credential set and field.
-type FieldNames func() map[string]map[string][]string
-
 // RenameCredentials has GetClear("credentials") give the value of a renamed field by each of its names, as a stored set and a stored
-// feed may use any of them (#5692). What the store holds stays as stored.
-func (s *Store) RenameCredentials(names FieldNames) {
+// feed may use any of them (#5692): former is the former names, by set and field. What the store holds stays as stored.
+func (s *Store) RenameCredentials(former map[string]map[string][]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.fieldNames = names
+	s.fieldNames = former
 }
 
 // byEachName adds to the sets of the credentials projection the names they lack. The value under a new name is the one in force.
@@ -112,8 +109,11 @@ func byEachName(sets []any, fields map[string]map[string][]string) {
 		for name, former := range fields[id] {
 			names := append([]string{name}, former...)
 			i := slices.IndexFunc(names, func(n string) bool { _, ok := held[n]; return ok })
+			if i < 0 {
+				continue
+			}
 			for _, n := range names {
-				if _, ok := held[n]; !ok && i >= 0 {
+				if _, ok := held[n]; !ok {
 					values = append(values, map[string]any{"name": n, "value": held[names[i]]})
 				}
 			}
@@ -575,14 +575,13 @@ func (s *Store) GetClear(id string) (map[string]any, error) {
 		return nil, &ValidationError{Fields: []FieldError{at("projectionId", unknownProjection.With())}}
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !s.initialized {
-		s.mu.Unlock()
 		return nil, &ConflictError{Message: "the settings are not initialized yet"}
 	}
-	values, names := cloneValues(s.values[id]), s.fieldNames
-	s.mu.Unlock()
-	if sets, _ := values["sets"].([]any); id == "credentials" && names != nil && len(sets) > 0 {
-		byEachName(sets, names())
+	values := cloneValues(s.values[id])
+	if sets, _ := values["sets"].([]any); id == "credentials" {
+		byEachName(sets, s.fieldNames)
 	}
 	return values, nil
 }

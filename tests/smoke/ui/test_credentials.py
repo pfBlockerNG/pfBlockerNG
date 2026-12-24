@@ -106,6 +106,12 @@ def test_a_set_is_stored_kept_cleared_and_deleted_and_its_values_never_shown(
     _save(webui, edit, {})
     assert _sets(vm) == {"smokeset": {"token": secret, "user": "me"}}, "blank values are kept"
 
+    # the form names the fields that had a value, and still does after a save refused for one that is gone
+    assert 'value="token user"' in webui.get(edit).text
+    page = _save(webui, edit, {"stored": "gone user", "name-0": "gone"}, refused="Open the credential set again")
+    assert 'value="gone user"' in page
+    assert _sets(vm) == {"smokeset": {"token": secret, "user": "me"}}
+
     _save(webui, edit, {"clear-0": "on", "value-1": "you"})
     assert _sets(vm) == {"smokeset": {"token": "", "user": "you"}}
     assert "(no value)" in webui.get(PAGE).text

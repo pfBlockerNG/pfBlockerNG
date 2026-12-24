@@ -9397,7 +9397,7 @@ function pfb_alerts_setting_saved(callable $call): void
 /**
  * TRUE when the logged-in user has "User - Config: Deny Config Write", by the same test pfSense's write_config() applies; the admin
  * account is exempt there too. An IP or domain Unlock or Lock, and the end of an IP's temporary unlock, write no config.xml, so
- * write_config() never refuses them: they check this.
+ * write_config() never refuses them: they check this. So does the acceptance of a feeds catalog.
  */
 function pfb_alerts_user_config_readonly(): bool
 {

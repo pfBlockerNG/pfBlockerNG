@@ -95,10 +95,8 @@ func runHooks(ctx context.Context, when, stateDir, settingsFile, backendCmd stri
 	if creds, err := settings.Load(only{drivers.Settings, "credentials"}, settings.Production()); err != nil {
 		logger.Printf("cannot read the credential sets from the %s backend, so no hook gets one: %v", kind, err)
 	} else {
-		creds.RenameCredentials(func() map[string]map[string][]string {
-			share, _ := coreShare()
-			return feedbundle.RenamedFields(share, stateDir)
-		})
+		share, _ := coreShare()
+		creds.RenameCredentials(feedbundle.RenamedFields(share, stateDir))
 		if sets, err := creds.GetClear("credentials"); err == nil {
 			runner.Credentials = hooks.Sets(sets)
 		}

@@ -214,7 +214,7 @@ func (u *updater) snapshot() error {
 	if err != nil {
 		return fmt.Errorf("the settings cannot be read: %w", err)
 	}
-	st.RenameCredentials(func() map[string]map[string][]string { return feedbundle.RenamedFields(u.loop.ShareDir, u.stateDir) })
+	st.RenameCredentials(feedbundle.RenamedFields(u.loop.ShareDir, u.stateDir))
 	snap, _ := st.Get([]string{"ingest"})
 	if !snap.Initialized {
 		return errors.New("the settings are not initialized")

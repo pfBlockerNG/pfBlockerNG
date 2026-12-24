@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -9,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,72 +207,80 @@ func TestTheFeedCatalogFollowsTheSettings(t *testing.T) {
 		"off":                     {map[string]any{"enabled": true, "feedCatalogUpdates": "off"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var checks atomic.Int32
-			kept := &feedbundle.Kept{Share: packageShare, Dir: t.TempDir(), Logf: t.Logf,
-				Proxy: func() (*url.URL, error) { checks.Add(1); return nil, os.ErrInvalid }} // no request leaves the test
+			ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			if c.checks { // it ends with the second check
+				ctx, stop = context.WithTimeout(t.Context(), watchdog)
+			}
+			defer stop()
+			checks := 0
+			kept := &feedbundle.Kept{Share: packageShare, Dir: t.TempDir(), Logf: t.Logf, OnUse: func(*feedbundle.Bundle) error { return nil },
+				Proxy: func() (*url.URL, error) { // no request leaves the test
+					if checks++; checks == 2 {
+						stop()
+					}
+					return nil, os.ErrInvalid
+				}}
 			lanes := laneSettingsOver(t, c.values, t.Logf)
 			kept.Start(feedUpdates(lanes))
-			ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
-			defer stop()
 			followFeeds(ctx, kept, lanes, nil, 0, time.Millisecond)
-			if got := checks.Load(); got > 1 != c.checks {
-				t.Errorf("%d checks", got)
+			if c.checks != (checks == 2) || !c.checks && checks != 0 {
+				t.Errorf("%d checks", checks)
 			}
 		})
 	}
+}
 
-	// a change to off drops what was downloaded, without a check
-	dir := t.TempDir()
-	old := filepath.Join(dir, "feeds.check")
-	if err := os.WriteFile(old, nil, 0o600); err != nil {
+// WHEN the setting is off as Core starts, or changes to it, THEN what was downloaded goes at once (#5692).
+func TestCoreDropsTheDownloadedCatalogWhenTheSettingIsOff(t *testing.T) {
+	file, err := os.ReadFile(filepath.Join(packageShare, "feeds.bundle"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	kept := &feedbundle.Kept{Share: packageShare, Dir: dir, Logf: t.Logf, Proxy: func() (*url.URL, error) { t.Error("a check"); return nil, os.ErrInvalid }}
-	kept.Start("notify")
-	changed := make(chan struct{}, 1)
-	changed <- struct{}{}
-	ctx, stop := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		followFeeds(ctx, kept, laneSettingsOver(t, map[string]any{"enabled": true, "feedCatalogUpdates": "off"}, t.Logf), changed, time.Hour, time.Hour)
-	}()
-	for deadline := time.Now().Add(watchdog); ; time.Sleep(time.Millisecond) {
-		if _, err := os.Stat(old); os.IsNotExist(err) {
-			break
+	for _, atStart := range []string{"off", "notify"} {
+		dir := scratchDir(t)
+		state := coreArgs(dir, "run")[3]
+		waiting := filepath.Join(state, "feeds.bundle.new")
+		gone := func() bool { _, err := os.Stat(waiting); return os.IsNotExist(err) }
+		settingsFile := filepath.Join(dir, "pfblockerng.json")
+		set := func(revision int, updates string) {
+			replaceFile(t, settingsFile, settingsDocument(t, revision, map[string]any{"maintenance": map[string]any{"feedCatalogUpdates": updates}}), 0o600)
 		}
-		if time.Now().After(deadline) {
-			t.Error("the change to off was not followed")
-			break
+		if err := errors.Join(os.MkdirAll(state, 0o700), os.WriteFile(waiting, file, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		set(1, atStart)
+		c := startCore(t, dir, "--settings-file", settingsFile)
+		if gone() != (atStart == "off") {
+			t.Errorf("a start with %s: the bundle that waited is gone: %t", atStart, gone())
+		}
+		set(2, "off")
+		if got := c.post("SettingsChanged", `{}`); got.status != http.StatusOK {
+			t.Errorf("SettingsChanged = %d %s", got.status, got.body)
+		}
+		for deadline := time.Now().Add(watchdog); !gone(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the change to off was not followed")
+			}
 		}
 	}
-	stop()
-	<-done
 }
 
 // WHEN the platform has a proxy THEN the check uses it with its login, and one that cannot be used stops the check.
 func TestTheFeedCatalogIsFetchedThroughThePlatformsProxy(t *testing.T) {
-	for want, ingest := range map[string]string{
-		"<nil>":                     `{}`,
-		"http://u:p@proxy.lan:3128": `{"proxyUrl":"http://proxy.lan:3128","proxyUser":"u","proxyPassword":"p"}`,
-		"error":                     `{"proxyUnusable":true}`,
+	for want, ingest := range map[string]map[string]any{
+		"<nil>":                     {},
+		"http://u:p@proxy.lan:3128": {"proxyUrl": "http://proxy.lan:3128", "proxyUser": "u", "proxyPassword": "p"},
+		"error":                     {"proxyUnusable": true},
 	} {
-		proxy, err := feedProxy(ingestStore(t, ingest))()
+		path := filepath.Join(t.TempDir(), "settings.json")
+		replaceFile(t, path, settingsDocument(t, 1, map[string]any{"ingest": ingest}), 0o600)
+		store, err := settings.Load(&settings.PlatformFile{Path: path}, settings.Production())
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy, err := feedProxy(store)()
 		if got := fmt.Sprint(proxy); err == nil && got != want || err != nil && want != "error" {
-			t.Errorf("%s: %s, %v; want %s", ingest, got, err, want)
+			t.Errorf("%v: %s, %v; want %s", ingest, got, err, want)
 		}
 	}
-}
-
-func ingestStore(t *testing.T, ingest string) *settings.Store {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(path, []byte(`{"format":1,"revision":1,"projections":{"ingest":{"values":`+ingest+`}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	st, err := settings.Load(&settings.PlatformFile{Path: path}, settings.Production())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return st
 }

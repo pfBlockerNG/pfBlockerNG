@@ -2,12 +2,14 @@ package feedbundle
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ type release struct {
 	asked   int
 	matched int // the 304s
 	used    []string
+	useErr  error // what OnUse answers
 	log     strings.Builder
 }
 
@@ -59,8 +62,14 @@ func newRelease(t *testing.T, shippedVersion, mode string) *release {
 // start is a Core that starts over the same folders.
 func (r *release) start(mode string) {
 	r.Kept = &Kept{Share: r.share, Dir: r.state, Proxy: func() (*url.URL, error) { return nil, nil }, Logf: func(format string, args ...any) { r.t.Logf(format, args...); r.log.WriteString(format + "\n") },
-		OnUse: func(b *Bundle) { r.used = append(r.used, b.Version) }}
+		OnUse: func(b *Bundle) error { r.used = append(r.used, b.Version); return r.useErr }}
 	r.Start(mode)
+}
+
+// Check is Check and then the settings read again, as Core does it.
+func (r *release) Check(ctx context.Context) {
+	r.Kept.Check(ctx)
+	r.Follow(r.mode)
 }
 
 func (r *release) bundle(version string) []byte {
@@ -131,8 +140,8 @@ func TestNotifyChangesNothingBeforeItIsAccepted(t *testing.T) {
 	r.is("accepted", v10, "")
 	r.start("notify")
 	r.is("after another restart", v10, "")
-	if got := strings.Join(r.used, " "); got != strings.Join([]string{v1, v1, v10, v10}, " ") {
-		t.Errorf("OnUse got %s", got)
+	if !slices.Equal(r.used, []string{v1, v1, v10, v10}) {
+		t.Errorf("OnUse got %s", r.used)
 	}
 }
 
@@ -254,6 +263,63 @@ func TestOneCheckADay(t *testing.T) {
 	r.tomorrow()
 	r.Check(t.Context())
 	r.is("downloaded again", v1, v2)
+}
+
+// WHEN the setting leaves auto during a download THEN the new bundle is not used; WHEN the setting cannot be read, nothing changes.
+func TestASettingThatChangesDuringADownloadIsFollowed(t *testing.T) {
+	r := newRelease(t, v1, "auto")
+	r.file = r.bundle(v2)
+	r.Kept.Check(t.Context())
+	r.is("downloaded", v1, v2)
+	r.Follow("notify")
+	r.is("notify by now", v1, v2)
+	r.Follow("off")
+	r.Follow("")
+	r.log.Reset()
+	r.Follow("off")
+	r.is("off", v1, "")
+	if r.log.Len() != 0 {
+		t.Errorf("off after an unreadable setting started over: %s", r.log.String())
+	}
+}
+
+// WHEN a bundle's scripts cannot be written THEN accepting it says so and it waits on, over a restart too, until they can.
+func TestABundleThatCannotBePutInUseWaitsOn(t *testing.T) {
+	r := newRelease(t, v1, "notify")
+	r.file = r.bundle(v2)
+	r.Check(t.Context())
+	r.useErr = os.ErrPermission
+	if err := r.Accept(v2); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("Accept = %v, want the fault", err)
+	}
+	r.is("not accepted", v1, v2)
+	r.start("notify")
+	r.is("after a restart", v1, v2)
+	r.useErr = nil
+	if err := r.Accept(v2); err != nil {
+		t.Error(err)
+	}
+	r.is("accepted", v2, "")
+}
+
+// WHEN a good bundle cannot be stored THEN that is no refusal: the next check, an hour later, asks for it again.
+func TestABundleThatCannotBeStoredIsAskedForAgain(t *testing.T) {
+	r := newRelease(t, v1, "notify")
+	r.file = r.bundle(v2)
+	inTheWay := filepath.Join(r.state, "feeds.bundle.new.tmp")
+	if err := os.Mkdir(inTheWay, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.Check(t.Context())
+	r.is("a full disk", v1, "")
+	if strings.Contains(r.log.String(), "refused") {
+		t.Errorf("the log blames the bundle: %s", r.log.String())
+	}
+	if err := os.Remove(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	r.Check(t.Context())
+	r.is("an hour later", v1, v2)
 }
 
 // WHEN the platform's proxy cannot be used THEN Core does not go around it.

@@ -269,8 +269,8 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
 | `DeleteListScript` | `requestId`, `name` | `{}`: the admin's script is gone; `not_found` for none, `conflict` for a built-in |
-| `GetFeedCatalog` | `locale` (optional, such as `pt_BR`) | `{"version", "catalog", "texts": {key: text}, "waiting"}`: [the feeds bundle](#the-feeds-bundle) Core uses: its version, its catalog, and every text that the catalog names, in `locale` or else in its base language or English. The texts are plain text and the links come from a file, so a page escapes both. `unavailable` without a valid bundle. Read-only (issue #5692) `waiting`, only when there is one, is the version of a newer bundle that waits for `AcceptFeedCatalog` |
-| `AcceptFeedCatalog` | `requestId`, `version` | `{"version"}`: Core uses the feeds bundle `version`, which waited. One already in use is accepted too; any other is a `conflict` (issue #5692) |
+| `GetFeedCatalog` | `locale` (optional, such as `pt_BR`) | `{"version", "catalog", "texts": {key: text}, "waiting"}`: [the feeds bundle](#the-feeds-bundle) Core uses: its version, its catalog, and every text that the catalog names, in `locale` or else in its base language or English. The texts are plain text and the links come from a file, so a page escapes both. `waiting`, only when there is one, is the version of a newer bundle that waits for `AcceptFeedCatalog`. `unavailable` without a valid bundle. Read-only (issue #5692) |
+| `AcceptFeedCatalog` | `requestId`, `version` | `{"version"}`: Core uses the feeds bundle `version`, which waited. One already in use is accepted too; any other is a `conflict`. When its list scripts cannot be written, the call fails and it waits on (issue #5692) |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests. `version` (issue #4978) is the
@@ -2626,12 +2626,13 @@ through `pfb_core_run_hooks()` since #3977 (this machine's binary, the context o
 package without the binary logs that once and runs no hook).
 
 ```text
-pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR) < context
+pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] [--settings-backend-cmd PATH | --settings-file PATH] --state-dir DIR < context
 ```
 
 - **Flags.** The same flags the daemon takes, `--hook-dir`, and `--hook-user`, which the daemon refuses. The hook rows come from the [`hooks`](#projection-hooks) projection, read once
   through the settings backend: the adapter program of `--settings-backend-cmd` or the platform's `--settings-file`, else `settings.json` in `--state-dir`, with
-  the [`credentials`](#projection-credentials) a `.star` hook chooses, which it gets and hides as in an Update ([Starlark hooks](#starlark-hooks)). Only
+  the [`credentials`](#projection-credentials) a `.star` hook chooses, which it gets and hides as in an Update ([Starlark hooks](#starlark-hooks)). The fields the feeds catalog renamed come from
+  [the feeds bundle](#the-feeds-bundle) in `--state-dir`, or the shipped one. Only
   those two projections are read, each on its own: another projection holding a value Core refuses, or
   one Core does not know, does not stop the run, although the daemon refuses to start on it. Nor does a `credentials` projection Core
   refuses: one line says so, and the hooks run without sets, so that one that chooses a set is skipped with its line. A state directory without

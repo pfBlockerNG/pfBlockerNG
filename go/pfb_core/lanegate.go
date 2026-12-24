@@ -43,10 +43,10 @@ func (l *laneSettings) read() (maintenanceSettings, bool) {
 	}
 	l.unusable.Store(false)
 	flag := func(name string) bool { b, _ := v[name].(bool); return b }
-	cadence := func(name string) string { s, _ := v[name].(string); return s }
+	text := func(name string) string { s, _ := v[name].(string); return s }
 	return maintenanceSettings{Enabled: flag("enabled"), ScheduledWorkDisabled: flag("scheduledWorkDisabled"), MetricsExport: flag("metricsExport"),
-		ClearIP: cadence("clearIpCounters"), ClearDNSBL: cadence("clearDnsblCounters"),
-		FeedCatalogUpdates: cadence("feedCatalogUpdates")}, true
+		ClearIP: text("clearIpCounters"), ClearDNSBL: text("clearDnsblCounters"),
+		FeedCatalogUpdates: text("feedCatalogUpdates")}, true
 }
 
 // reload reads the backend again, keeping the values read last when that fails (logged once per outage), then read.

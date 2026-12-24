@@ -42,12 +42,13 @@ var RenamedFields = func(share, stateDir string) map[string]map[string][]string 
 // Kept is the feeds bundle Core uses, with the newer one it downloaded that waits for the administrator. How it follows the
 // feeds repository is its mode: with "notify" a new bundle waits until Accept, with "auto" it is used at once, and with "off"
 // Core asks for none and uses only the shipped copy. With any other mode it keeps what it has and asks for nothing.
-// Follow and Check are for one goroutine; InUse and Accept for any.
+// Follow and Check are for one goroutine; InUse and Accept for any. Check only downloads: Follow, with the settings read again
+// after it, is what puts the new bundle in use with "auto".
 type Kept struct {
 	Share, Dir string // Core's share and state
 	UserAgent  string
-	Proxy      func() (*url.URL, error) // nil: none; an error: no request
-	OnUse      func(*Bundle)            // told each bundle put in use, before InUse answers it
+	Proxy      func() (*url.URL, error) // an error: no request
+	OnUse      func(*Bundle) error      // told each bundle put in use, before InUse answers it; after an error a new one waits on
 	Logf       func(string, ...any)
 
 	failing bool // the last check had no answer
@@ -91,8 +92,11 @@ func (k *Kept) Start(mode string) {
 	k.adoptIfAuto()
 }
 
-// Follow changes the mode.
+// Follow changes the mode; "", when the setting cannot be read, leaves it.
 func (k *Kept) Follow(mode string) {
+	if mode == "" {
+		return
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if mode == "off" && k.mode != mode {
@@ -144,10 +148,19 @@ func (k *Kept) Check(ctx context.Context) {
 	if text, err := os.ReadFile(k.lastCheck()); err == nil {
 		_ = json.Unmarshal(text, &last) // one that cannot be read has no ETag to send
 	}
-	if !(inUse != nil && inUse.Version == last.Version || waiting != nil && waiting.Version == last.Version) {
+	has := func(b *Bundle) bool { return b != nil && b.Version == last.Version }
+	if !has(inUse) && !has(waiting) {
 		last = checked{} // of a file that Core does not have: it is asked for whole
 	}
 	file, etag, err := k.download(ctx, last.ETag)
+	var refused error
+	if err == nil && file != nil {
+		last = checked{}
+		var b *Bundle
+		if b, refused, err = k.take(file); b != nil {
+			last = checked{b.Version, etag}
+		}
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -159,13 +172,8 @@ func (k *Kept) Check(ctx context.Context) {
 		return
 	}
 	k.failing = false
-	if file != nil {
-		last = checked{}
-		if b, err := k.take(file); err != nil {
-			k.Logf("refused the feeds bundle of %s: %v", address, err)
-		} else {
-			last = checked{b.Version, etag}
-		}
+	if refused != nil {
+		k.Logf("refused the feeds bundle of %s: %v", address, refused)
 	}
 	text, err := json.Marshal(last)
 	if err == nil {
@@ -178,12 +186,9 @@ func (k *Kept) Check(ctx context.Context) {
 
 // download is the published file and its ETag, or a nil file when it is still the one of etag.
 func (k *Kept) download(ctx context.Context, etag string) ([]byte, string, error) {
-	var proxy *url.URL
-	if k.Proxy != nil {
-		var err error
-		if proxy, err = k.Proxy(); err != nil {
-			return nil, "", err
-		}
+	proxy, err := k.Proxy()
+	if err != nil {
+		return nil, "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
@@ -213,33 +218,31 @@ func (k *Kept) download(ctx context.Context, etag string) ([]byte, string, error
 }
 
 // take is the bundle in file, kept when it is newer than those Core has. Some cache servers answer with the whole file
-// whatever the ETag, so one that Core has already is no news.
-func (k *Kept) take(file []byte) (*Bundle, error) {
+// whatever the ETag, so one that Core has already is no news. refused is a fault of the file, err one of Core's own storage.
+func (k *Kept) take(file []byte) (b *Bundle, refused, err error) {
 	if len(file) > maxFile {
-		return nil, fmt.Errorf("it is larger than %d bytes", maxFile)
+		return nil, fmt.Errorf("it is larger than %d bytes", maxFile), nil
 	}
-	b, err := Open(file)
-	if err != nil {
-		return nil, err
+	if b, refused = Open(file); refused != nil {
+		return nil, refused, nil
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	newest := cmp.Or(k.waiting, k.inUse)
 	if newest != nil && b.Version == newest.Version {
-		return b, nil
+		return b, nil, nil
 	}
 	if !b.after(newest) {
-		return nil, fmt.Errorf("%s is not newer than %s", b.Version, newest.Version)
+		return nil, fmt.Errorf("%s is not newer than %s", b.Version, newest.Version), nil
 	}
 	if err := write(k.downloaded(), file); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	k.waiting = b
 	if k.mode == "notify" {
 		k.Logf("feeds catalog %s is downloaded, and waits to be accepted", b.Version)
 	}
-	k.adoptIfAuto()
-	return b, nil
+	return b, nil, nil
 }
 
 func (k *Kept) adoptIfAuto() {
@@ -251,28 +254,29 @@ func (k *Kept) adoptIfAuto() {
 	}
 }
 
-// adopt puts the bundle that waits in use.
+// adopt puts the bundle that waits in use, or leaves it waiting.
 func (k *Kept) adopt() error {
+	if err := k.OnUse(k.waiting); err != nil {
+		return err
+	}
 	if err := os.Rename(k.downloaded(), k.accepted()); err != nil {
 		return err
 	}
-	b := k.waiting
-	k.waiting = nil
-	k.use(b)
+	k.inUse, k.waiting = k.waiting, nil
+	k.Logf("feeds catalog %s", k.inUse.Version)
 	return nil
 }
 
-// open puts the newest installed bundle in use.
-func (k *Kept) open() { k.use(Installed(k.Share, k.Dir, k.Logf)) }
-
-func (k *Kept) use(b *Bundle) {
-	if b != nil {
-		k.Logf("feeds catalog %s", b.Version)
-		if k.OnUse != nil {
-			k.OnUse(b)
-		}
+// open puts the newest installed bundle in use, whatever OnUse says: there is no other.
+func (k *Kept) open() {
+	k.inUse = Installed(k.Share, k.Dir, k.Logf)
+	if k.inUse == nil {
+		return
 	}
-	k.inUse = b
+	k.Logf("feeds catalog %s", k.inUse.Version)
+	if err := k.OnUse(k.inUse); err != nil {
+		k.Logf("%v", err)
+	}
 }
 
 // forget drops all that was downloaded.

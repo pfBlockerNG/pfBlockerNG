@@ -26,9 +26,7 @@ func TestARenamedCredentialFieldIsReadByEachName(t *testing.T) {
 		t.Fatal(err)
 	}
 	fields := map[string][]string{"token": {"api_key", "key"}, "absent": {"gone"}}
-	st.RenameCredentials(func() map[string]map[string][]string {
-		return map[string]map[string][]string{"acme": fields, "new": fields}
-	})
+	st.RenameCredentials(map[string]map[string][]string{"acme": fields, "new": fields})
 	got, err := st.GetClear("credentials")
 	if err != nil {
 		t.Fatal(err)

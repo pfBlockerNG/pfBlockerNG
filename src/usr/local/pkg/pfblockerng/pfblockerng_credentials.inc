@@ -236,9 +236,9 @@ function pfb_credential_sets(): array {
 		$values = array_column($set['values'], 'value', 'name');
 		foreach (pfb_catalog_credentials()[$set['id']]['fields'] ?? [] as $name => $field) {
 			$names = [$name, ...$field['was'] ?? []];
-			$held = $values[$name] ?? array_values(array_intersect_key($values, array_flip($names)))[0] ?? NULL;
+			$held = array_key_first(array_intersect_key(array_flip($names), $values));	// the first of the names that is stored
 			if ($held !== NULL) {
-				$values += array_fill_keys($names, $held);
+				$values += array_fill_keys($names, $values[$held]);
 			}
 		}
 		$sets[$set['id']] = $values;
@@ -365,7 +365,8 @@ function pfb_credential_sets_change(callable $change, string $description): ?str
 
 /**
  * Store a set as its editor posts it: `loaded` the set it was opened on ('' for a new one), `id`, and rows of `name-N`, `value-N` and
- * `clear-N`. A blank value keeps the stored one, unless Clear removes it. A field whose row is gone is removed.
+ * `clear-N`. A blank value keeps the stored one, unless Clear removes it. A field whose row is gone is removed. `stored` names the fields
+ * that had a value when the editor was drawn: a blank one that has none now, as the catalog renamed it no more, is not saved as empty.
  *
  * @param array<mixed> $post
  * @return list<string> why it was not stored; none when it was
@@ -408,7 +409,7 @@ function pfb_credential_set_save(array $post): array {
 	if ($errors !== []) {
 		return $errors;
 	}
-	$refused = pfb_credential_sets_change(static function (array $sets) use ($loaded, $id, $fields): array|string {
+	$refused = pfb_credential_sets_change(static function (array $sets) use ($post, $loaded, $id, $fields): array|string {
 		if ($loaded === '' && isset($sets[$id])) {
 			return sprintf(gettext('A credential set %s already exists.'), $id);
 		}
@@ -416,8 +417,12 @@ function pfb_credential_set_save(array $post): array {
 			return sprintf(gettext('The credential set %s was removed by another save.'), $id);
 		}
 		$stored = pfb_credential_sets()[$id] ?? [];
+		$shown = explode(' ', $post['stored'] ?? '');
 		$item = [];
 		foreach ($fields as $name => [$value, $clear]) {
+			if ($value === '' && !$clear && ($stored[$name] ?? '') === '' && in_array((string) $name, $shown, TRUE)) {
+				return sprintf(gettext('The value of %s is not stored by that name any more, so nothing was saved. Open the credential set again.'), $name);
+			}
 			$item[] = ['name' => (string) $name, 'value' => $value !== '' || $clear ? $value : $stored[$name] ?? ''];
 		}
 		$sets[$id] = ['id' => $id, 'item' => $item];

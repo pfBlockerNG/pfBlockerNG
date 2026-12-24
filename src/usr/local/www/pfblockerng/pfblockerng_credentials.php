@@ -212,6 +212,9 @@ $names = $names ?: array('');
 $form = new Form('Save');
 $form->addGlobal(new Form_Input('act', 'act', 'hidden', 'edit'));
 $form->addGlobal(new Form_Input('loaded', 'loaded', 'hidden', $loaded));
+// The fields whose value a blank row keeps: after an error still those of the page that was opened
+$form->addGlobal(new Form_Input('stored', 'stored', 'hidden',
+	$posted['stored'] ?? implode(' ', array_keys(array_filter($stored, static fn(string $value): bool => $value !== '')))));
 
 $section = new Form_Section('Credential Set', 'credentialset');
 if (isset($catalog[$id])) {

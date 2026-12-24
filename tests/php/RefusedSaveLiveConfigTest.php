@@ -267,7 +267,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	private function feedsSave(array $post): array
 	{
 		$_POST = $post + ['save' => 'Save'];
-		$region = pfb_test_page_region(self::WWW . '/pfblockerng_feeds.php', "if (\$_POST) {\n\tif (isset(\$_POST['save']))", '// Render the Feed Settings alias-name');
+		$region = pfb_test_page_region(self::WWW . '/pfblockerng_feeds.php', "if (\$_POST) {\n\t// Issue #5692", '// Render the Feed Settings alias-name');
 		$this->pfbMarkers();
 		return $this->pageCode($region, ['input_errors' => [], 'fconfig' => config_get_path('installedpackages/pfblockerngglobal'), 'pconfig' => ['feed_good' => 'Stored', 'feed_long' => 'Stored'], 'gtype' => 'ipv4', 'feeds_list' => ['dnsbl' => []],
 			'pfb' => ['feeds_list' => ['ipv4' => ['Good' => 'Good', 'Long' => 'Long']]]]);

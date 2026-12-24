@@ -407,7 +407,8 @@ function pfb_core_run_hooks(string $when, array $context, string $coreDir = PFB_
 		pfb_logger("\n[ hooks ] no pfb-core installed: the {$when} hooks did not run\n", 1);
 		return 1;
 	}
-	$process = proc_open([$binary, '--run-hooks', $when, '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--hook-user', PFB_CORE_USER, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD],
+	$process = proc_open([$binary, '--run-hooks', $when, '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--hook-user', PFB_CORE_USER, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD,
+	    '--state-dir', $pfb['core_state']],
 	    [0 => ['pipe', 'r'], 1 => ['file', 'php://stdout', 'w'], 2 => ['file', $pfb['log'], 'a']], $pipes);
 	if (!is_resource($process)) {
 		pfb_logger("\n[ hooks ] pfb-core could not be started: the {$when} hooks did not run\n", 1);
@@ -18611,8 +18612,8 @@ function pfb_runlog_begin() {
  * while Core does not answer, and during an installation, when a Core of the former package may still run, the one of the package.
  * [] when there is none. A request asks Core once.
  *
- * @param ?array{version: string, waiting: string} $state set to the catalog's version, and the version Core downloaded that waits for
- *   the administrator, or ''
+ * @param ?array{version: string, waiting: string, core: bool} $state set to the catalog's version, the version Core downloaded that waits
+ *   for the administrator, or '', and whether Core answered
  * @return array<string, mixed>
  */
 function pfb_feeds_catalog(?array &$state = NULL): array {
@@ -18627,7 +18628,8 @@ function pfb_feeds_catalog(?array &$state = NULL): array {
 	}
 	$answer = $core ? pfb_core_call('GetFeedCatalog', ['locale' => $language], NULL, PFB_CORE_PAGE_TIMEOUT)['body'] : NULL;
 	$texts = $answer['texts'] ?? NULL;
-	if (!is_array($answer['catalog'] ?? NULL) || !is_array($texts)) {
+	$served = is_array($answer['catalog'] ?? NULL) && is_array($texts);
+	if (!$served) {
 		// line 1 is the signature: Core checks it, and this copy came with the package
 		$answer = json_decode(explode("\n", (string) @file_get_contents($pfb['feeds']), 2)[1] ?? '', TRUE);
 		$texts = $answer['texts']['en'] ?? [];
@@ -18639,7 +18641,7 @@ function pfb_feeds_catalog(?array &$state = NULL): array {
 		}
 	}
 	$catalog = pfb_feeds_catalog_texts($answer['catalog'] ?? [], $texts);
-	$state = ['version' => (string) ($answer['version'] ?? ''), 'waiting' => (string) ($answer['waiting'] ?? '')];
+	$state = ['version' => (string) ($answer['version'] ?? ''), 'waiting' => (string) ($answer['waiting'] ?? ''), 'core' => $served];
 	if ($core) {
 		$known = [$catalog, $state];
 	}
@@ -18650,10 +18652,13 @@ function pfb_feeds_catalog(?array &$state = NULL): array {
  * The version of the feeds catalog in use and the one that waits, with what changed between them and the button that accepts it, for the
  * Feeds page (issue #5692).
  *
- * @param array{version: string, waiting: string} $state of pfb_feeds_catalog()
+ * @param array{version: string, waiting: string, core: bool} $state of pfb_feeds_catalog()
  */
 function pfb_feeds_catalog_status(array $state): string {
-	['version' => $version, 'waiting' => $waiting] = array_map(htmlspecialchars(...), $state);
+	[$version, $waiting] = [htmlspecialchars($state['version']), htmlspecialchars($state['waiting'])];
+	if (!$state['core']) {
+		return "{$version}<br />" . gettext('pfBlockerNG Core does not answer: this is the list that came with the package.');
+	}
 	if ($waiting === '') {
 		return $version;
 	}
@@ -18666,6 +18671,9 @@ function pfb_feeds_catalog_status(array $state): string {
 
 /** Have Core use the feeds catalog $version, which waits for it (issue #5692). NULL, or why it does not, as plain text. */
 function pfb_feeds_catalog_accept(mixed $version): ?string {
+	if (pfb_alerts_user_config_readonly()) {
+		return gettext("Your account has 'Deny Config Write', so it cannot change the feeds catalog.");
+	}
 	$failed = pfb_update_core_failure(pfb_core_call('AcceptFeedCatalog',
 		['requestId' => bin2hex(random_bytes(16)), 'version' => is_string($version) ? $version : ''], NULL, PFB_CORE_PAGE_TIMEOUT));
 	return $failed === NULL ? NULL : sprintf(gettext('The new feeds catalog is not in use: %s'), $failed);
@@ -18673,7 +18681,7 @@ function pfb_feeds_catalog_accept(mixed $version): ?string {
 
 /** Store what Core does with a new feeds catalog, and tell Core (issue #5692). NULL, or why it is not stored, as plain text. */
 function pfb_feeds_catalog_updates_save(mixed $updates): ?string {
-	if (!is_string($updates) || !array_key_exists($updates, pfb_feeds_catalog_update_options())) {
+	if (pfb_cfg_feeds_catalog_updates($updates) !== $updates) {
 		return gettext('Catalog Updates: choose one of the options.');
 	}
 	PfbConfig::write('gen/pfb_feeds_catalog_updates', $updates);

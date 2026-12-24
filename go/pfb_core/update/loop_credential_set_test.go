@@ -19,7 +19,10 @@ const renamedEnv = "PFB_CORE_TEST_RENAMED_FIELD"
 // A variable, as the worker runs in an init function.
 var _ = func() bool {
 	if os.Getenv(renamedEnv) != "" {
-		feedbundle.RenamedFields = func(string, string) map[string]map[string][]string {
+		feedbundle.RenamedFields = func(share, stateDir string) map[string]map[string][]string {
+			if share == "" || stateDir == "" {
+				return nil // the bundle could not be found
+			}
 			return map[string]map[string][]string{"my_set": {"key": {"api_key"}}}
 		}
 	}

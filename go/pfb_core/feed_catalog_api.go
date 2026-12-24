@@ -55,6 +55,22 @@ func feedUpdates(lanes *laneSettings) string {
 	return s.FeedCatalogUpdates
 }
 
+// startFeeds puts the installed bundle in use and follows the settings of store until stop, which waits for the end of it.
+func startFeeds(ctx context.Context, kept *feedbundle.Kept, lanes *laneSettings, store *settings.Store) (stop func()) {
+	kept.Start(feedUpdates(lanes))
+	changed := make(chan struct{}, 1)
+	store.Watch(func() {
+		select {
+		case changed <- struct{}{}:
+		default: // it reads the settings after this anyway
+		}
+	})
+	ctx, end := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() { followFeeds(ctx, kept, lanes, changed, time.Minute, time.Hour); close(ended) }()
+	return func() { end(); <-ended }
+}
+
 // followFeeds has kept follow the settings, at once when changed says so, and check for a new bundle first after it starts and
 // then every so often, as long as the package is on and scheduled work is not disabled. It returns when ctx ends.
 func followFeeds(ctx context.Context, kept *feedbundle.Kept, lanes *laneSettings, changed <-chan struct{}, first, every time.Duration) {
@@ -71,6 +87,7 @@ func followFeeds(ctx context.Context, kept *feedbundle.Kept, lanes *laneSettings
 			kept.Follow(s.FeedCatalogUpdates)
 			if s.Enabled && !s.ScheduledWorkDisabled {
 				kept.Check(ctx)
+				kept.Follow(feedUpdates(lanes)) // a download takes up to a minute, and the setting may be another by now
 			}
 			check.Reset(every)
 		}

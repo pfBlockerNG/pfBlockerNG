@@ -240,6 +240,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 	// issue #5692: the Feeds page may have been drawn from another catalog than the one in use now
 	if (!$pfb_found && $a_aliasname === '' && !str_starts_with($atype, 'Whitelist')) {
 		$input_errors[] = sprintf(gettext('[ %s ] is no longer in the feeds catalog, so nothing is filled in. Open the Feeds page again.'), htmlspecialchars($atype));
+		$rowid = max(count($rowdata) - 1, 0);	// so that the empty form is a new group's, not a stored one's
 	}
 
 	if ($action == 'add') {

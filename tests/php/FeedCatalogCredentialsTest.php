@@ -65,6 +65,8 @@ final class FeedCatalogCredentialsTest extends TestCase
 			'stored under its old name' => [['api_key' => 'k'], ['api_key' => 'k', 'token' => 'k', 'key' => 'k']],
 			'stored under its new name, for a feed that still has the old one' => [['token' => 'k'], ['token' => 'k', 'api_key' => 'k', 'key' => 'k']],
 			'stored under both' => [['key' => 'old', 'token' => 'new'], ['key' => 'old', 'token' => 'new', 'api_key' => 'new']],
+			'stored under two old names, where the catalog\'s first one counts, as in Core' => [['key' => 'older', 'api_key' => 'old'],
+				['key' => 'older', 'api_key' => 'old', 'token' => 'old']],
 			'not stored' => [['user' => 'u'], ['user' => 'u']],
 		];
 	}
@@ -89,6 +91,23 @@ final class FeedCatalogCredentialsTest extends TestCase
 		} finally {
 			unset($GLOBALS['pfb_test_core_call']);
 		}
+	}
+
+	/** The editor was drawn from a catalog that renames api_key to token, which Core no longer uses: a blank token must not drop the stored key. */
+	public function testASaveThatWouldKeepAValueThatIsGoneIsRefused(): void
+	{
+		$this->store(['api_key' => 'k']);
+		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle(['credentials' => []], []));
+		$post = ['loaded' => 'paid', 'id' => 'paid', 'stored' => 'api_key token', 'name-0' => 'token', 'value-0' => ''];
+		$this->assertStringContainsString('token', implode(pfb_credential_set_save($post)));
+		$this->assertSame(['api_key' => 'k'], pfb_credential_sets()['paid']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		// a field that was empty on the page, a new value and Clear lose nothing
+		$this->assertSame([], pfb_credential_set_save(['stored' => 'api_key', 'name-1' => 'api_key', 'value-1' => ''] + $post));
+		$this->assertEquals(['token' => '', 'api_key' => 'k'], pfb_credential_sets()['paid']);
+		$this->assertSame([], pfb_credential_set_save(['clear-0' => 'on'] + $post));
+		$this->assertSame([], pfb_credential_set_save(['value-0' => 'new'] + $post));
+		$this->assertSame(['token' => 'new'], pfb_credential_sets()['paid']);
 	}
 
 	/** Without a catalog entry of its name, a set is read as it is stored. */

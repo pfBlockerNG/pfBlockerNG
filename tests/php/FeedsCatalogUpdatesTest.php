@@ -107,6 +107,29 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		$this->assertNotNull(pfb_feeds_catalog_accept(['x']));
 	}
 
+	/** Accepting writes no config.xml, so pfSense refuses it to no one: the package does. */
+	public function testAUserWhoMayNotWriteTheConfigurationAcceptsNothing(): void
+	{
+		$session = $_SESSION ?? [];
+		$_SESSION['Username'] = 'auditor';
+		config_set_path('system/user', [['name' => 'auditor', 'uid' => '2000', 'priv' => ['page-firewall-pfblockerng', 'user-config-readonly']]]);
+		$this->core(['version' => self::NEW]);
+		try {
+			$this->assertStringContainsString('Deny Config Write', (string) pfb_feeds_catalog_accept(self::NEW));
+			$this->assertSame([], $this->calls);
+		} finally {
+			$_SESSION = $session;
+		}
+	}
+
+	/** Core may use a newer one than the package's, which is all the page can read while Core does not answer. */
+	public function testThePageSaysWhenItsCatalogIsThePackages(): void
+	{
+		$this->core([], 'unavailable');
+		pfb_feeds_catalog($state);
+		$this->assertStringContainsString('does not answer', pfb_feeds_catalog_status($state));
+	}
+
 	/** One notice for each version, also when it was dismissed. */
 	public function testACatalogThatWaitsIsNoticedOnce(): void
 	{
@@ -133,7 +156,7 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		$this->catalog(self::NEW);
 		$state = [];
 		pfb_feeds_catalog($state);
-		$this->assertSame(['version' => self::OLD, 'waiting' => self::NEW], $state);
+		$this->assertSame(['version' => self::OLD, 'waiting' => self::NEW, 'core' => TRUE], $state);
 		$again = [];
 		pfb_feeds_catalog($again);
 		$this->assertSame($state, $again, 'the second read of a request, which asks Core nothing');
@@ -144,9 +167,10 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		$this->assertStringContainsString('https://github.com/pfBlockerNG/feeds/compare/' . self::OLD . '...' . self::NEW, $html);
 		$this->assertStringContainsString('name="accept_catalog"', $html);
 		$this->assertStringContainsString('value="' . self::NEW . '"', $html);
-		$html = pfb_feeds_catalog_status(['version' => self::OLD, 'waiting' => '']);
+		$html = pfb_feeds_catalog_status(['version' => self::OLD, 'waiting' => '', 'core' => TRUE]);
 		$this->assertStringNotContainsString('accept_catalog', $html);
 		$this->assertStringNotContainsString('compare', $html);
+		$this->assertStringNotContainsString('does not answer', $html);
 	}
 
 	/** A page drawn from another catalog posts no field for a group that this one has: the name stored for that group stays. */
@@ -181,5 +205,18 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		if (!$known) {
 			$this->assertStringContainsString('Gone', $scope['input_errors'][0]);
 		}
+	}
+
+	/** The form of a feed that is gone is a new group's: a save of it must not overwrite a stored one. */
+	public function testAFeedThatIsGoneOpensANewGroup(): void
+	{
+		$groups = [['aliasname' => 'First', 'row' => []], ['aliasname' => 'Second', 'row' => []]];
+		config_set_path('installedpackages/pfblockernglistsv4/config', $groups);
+		$this->catalog(NULL);
+		$code = pfb_test_page_region(self::EDIT, "if ((\$action == 'add' || \$action == 'addgroup')", "// Catalog links prepopulate \$rowdata;");
+		$scope = pfb_test_page_eval($code, ['action' => 'add', 'atype' => 'Gone', 'gtype' => 'ipv4', 'conf_type' => 'pfblockernglistsv4', 'rowid' => 0,
+			'input_errors' => []]);
+		$this->assertSame(2, $scope['rowid']);
+		$this->assertSame($groups, array_slice($scope['rowdata'], 0, 2));
 	}
 }
