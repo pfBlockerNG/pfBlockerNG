@@ -1,17 +1,16 @@
 package update
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
-// Parity quirk (#4220 review, kept on purpose): with dedup on, a row a group's feed and its custom list both hold belongs to
-// the feed, which comes first in the recompute's member order (today's custom row is appended after the group's rows,
-// pfblockerng_apply.inc:1828), and the suppression list then removes it from the feed, while the custom list, read beside
-// the suppression pass, no longer holds it (pfblockerng_apply.inc:4473-4520). The address ends in no list, as today.
-func TestASharedRowSuppressedFromItsFeedIsLostFromTheCustomListAsToday(t *testing.T) {
+// WHEN a group's feed and its typed custom list both hold a suppressed row, with dedup on THEN Suppression takes it from the feed
+// and the custom list still holds it (issue #5552; it ended in no list before).
+func TestASharedRowSuppressedFromItsFeedStaysInTheCustomList(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n198.51.100.1\n")
@@ -21,8 +20,13 @@ func TestASharedRowSuppressedFromItsFeedIsLostFromTheCustomListAsToday(t *testin
 	settings := ipSettings([]any{g}, nil)
 	settings["policy/ip"] = map[string]any{"dedup": true, "suppressionV4": []any{map[string]any{"cidr": "192.0.2.0/24"}}}
 	build(t, s, IPInput{Settings: settings})
-	if got := body(t, s.Store, "ip-set/G/ipv4"); !slices.Equal(got, []string{"198.51.100.1"}) {
-		t.Errorf("G = %q, want only 198.51.100.1: the shared row is lost, as today", got)
+	if got := body(t, s.Store, "ip-set/G/ipv4"); !slices.Equal(got, []string{"192.0.2.1", "198.51.100.1"}) {
+		t.Errorf("G = %q, want the shared row too, from the custom list", got)
+	}
+	for name, want := range map[string]string{"A_v4.txt": "198.51.100.1\n", "G_custom_v4.txt": "192.0.2.1\n"} {
+		if got, err := readList(filepath.Join(s.Folders["deny"], name)); err != nil || got != want {
+			t.Errorf("%s = %q (%v), want %q", name, got, err, want)
+		}
 	}
 }
 

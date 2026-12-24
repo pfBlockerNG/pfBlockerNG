@@ -758,6 +758,7 @@ func customFeedFor(kind string, group map[string]any, custom string) feedstage.F
 	whois, _ := group["whoisConvert"].(bool)
 	return feedstage.Feed{ID: "custom:" + kind + ":" + name, Kind: kind, Name: name + "_custom" + suffix(kind), Group: name,
 		State: "enabled", Format: "auto", Custom: true, CustomText: custom, WhoisConvert: whois,
+		Resolved:  whois && text(group, "listClass") == "deny",
 		PreScript: text(group, "preScript"), PostScript: text(group, "postScript"), SuppressionCIDR: number(group, "suppressionCidr")}
 }
 

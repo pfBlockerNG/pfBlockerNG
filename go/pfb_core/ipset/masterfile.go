@@ -75,7 +75,7 @@ type ClosingIn struct {
 // Sanity is the closing report's verdict. Original counts the rows before processing. Checked is whether the masterfile check
 // ran (Dedup on); without it the fields about it are zero. Final counts the masterfile rows, MasterCat and Deny the categories
 // and deny rows without the placeholder, Passed is that they are equal, and DupMaster and DupDeny are the rows repeated within
-// the lists of one scope (the last 30). Empty names the lists holding the placeholder row.
+// the lists of one scope (the last 30), Custom Lists left out: they keep a row that another list holds. Empty names the lists holding the placeholder row.
 type Sanity struct {
 	Original, Final    int
 	MasterCat, Deny    int
@@ -96,7 +96,7 @@ type ClosingOut struct {
 func Closing(in ClosingIn) ClosingOut {
 	out := ClosingOut{Lists: make([]List, len(in.Deny)), Master: slices.Clone(in.Master)}
 	var denyRows []string
-	scopes := map[string]Scope{}              // by list name
+	feeds := map[string]Feed{}                // by list name
 	denyOf, catOf := scopeRows{}, scopeRows{} // a row two lists hold for two directions is no fault
 	for i, f := range in.Deny {
 		// A deny file of size 0 gets the placeholder, written as the v4 spelling for either family.
@@ -105,8 +105,10 @@ func Closing(in ClosingIn) ClosingOut {
 			out.Lists[i].Lines = []string{in.Placeholder}
 		}
 		denyRows = append(denyRows, out.Lists[i].Lines...)
-		scopes[f.Name] = f.Scope
-		denyOf[f.Scope] = append(denyOf[f.Scope], out.Lists[i].Lines...)
+		feeds[f.Name] = f
+		if f.Kind == FeedList {
+			denyOf[f.Scope] = append(denyOf[f.Scope], out.Lists[i].Lines...)
+		}
 		for _, l := range out.Lists[i].Lines {
 			if in.Placeholder != "" && l == in.Placeholder {
 				out.Sanity.Empty = append(out.Sanity.Empty, f.Name)
@@ -122,7 +124,9 @@ func Closing(in ClosingIn) ClosingOut {
 	cat := MasterCat(out.Master)
 	for i, r := range out.Master {
 		name, _, _ := strings.Cut(r, " ")
-		catOf[scopes[name]] = append(catOf[scopes[name]], cat[i])
+		if f := feeds[name]; f.Kind == FeedList {
+			catOf[f.Scope] = append(catOf[f.Scope], cat[i])
+		}
 	}
 	out.Sanity.Final = len(out.Master)
 	out.Sanity.MasterCat = countNot(cat, in.Placeholder)

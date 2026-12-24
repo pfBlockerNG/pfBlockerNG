@@ -9,11 +9,24 @@ const (
 )
 
 // Feed is one named member list as the raw text of its file. CRLF, a missing final newline, blank lines and order are
-// significant. Scope is what the list blocks.
+// significant. Scope is what the list blocks. Covered, which only PMax reads, is a Custom List's rows that an earlier list covers
+// (RecomputeOut.Covered).
 type Feed struct {
 	Name, Text string
 	Scope      Scope
+	Kind       Kind
+	Covered    []string
 }
+
+// Kind tells a group's Custom List from every other list, in the order in which they get the /24 of dMax or pMax (share24). What each
+// stage does with a kind: "Custom Lists" in docs/misc/architecture-notes.md.
+type Kind int
+
+const (
+	FeedList       Kind = iota // a feed, a continent or DNSBLIP
+	ResolvedCustom             // a Custom List with Enable Domain/AS: what its domains and AS numbers resolve to
+	TypedCustom                // a Custom List of addresses the user typed
+)
 
 // Scope is what a deny list blocks, which decides the lists it stands in for: connections that come in, that go out, or both.
 // Group is set for a list whose use Core does not know (an Alias Deny group's, for the administrator's own rules): it stands in

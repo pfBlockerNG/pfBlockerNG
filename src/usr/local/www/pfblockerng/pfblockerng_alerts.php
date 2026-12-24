@@ -3251,8 +3251,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$eval_ip = $eval_new;
 	}
 
-	// The list that holds the IP is a group's own Custom List, <group>_custom_v4 or _v6: neither a Suppression nor an Unlock
-	// covers its entries (issue #4718). A feed named so counts only when that group exists too.
+	// The list that holds the IP is a group's own Custom List, <group>_custom_v4 or _v6: no Unlock covers its entries, and a
+	// Suppression only those that Enable Domain/AS resolved, which the row does not tell (issues #4718 and #5516). A feed named so counts only when that group exists too.
 	// Core says it of a /24 of Reputation, which can be in that list while the row names another feed (issue #5134).
 	$custom_list = $attribution['custom'] ?? preg_match('/^(\w+)_custom(_v[46])$/', (string) (!empty($feed_new) ? $feed_new : $fields[15]), $cl) === 1
 		&& is_file("{$pfb['aliasdir']}/pfB_{$cl[1]}{$cl[2]}.txt");
@@ -3344,7 +3344,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// Unlock icon here. A Custom List row has none (issue #4718).
 	if ($rtype == 'Block' && !$pfb_geoip && !$crowdsec && !$custom_list) {
 		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
-			. "&emsp;&emsp;&#8226; It covers the feeds of this table and of every Deny table. GeoIP and Custom List entries keep blocking the IP, as with Suppression.\n"
+			. "&emsp;&emsp;&#8226; It covers the feeds of this table and of every Deny table. GeoIP and Custom List entries keep blocking the IP.\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
 
 		if (!in_array($table, $ip_unlock[$host] ?? [], TRUE)) {

@@ -38,7 +38,7 @@
 	"ip.attribution.label": "Attribution",
 	"ip.attribution.maxmind": "GeoIP database GeoLite2 distributed under the Creative Commons Attribution-ShareAlike 4.0 International License by: {link}",
 	"ip.attribution.schedule": "Checked daily at **Default Schedule** on **General**.",
-	"ip.deduplication.help": "Remove duplicate addresses across Deny lists: an address leaves a list when an earlier one keeps it and blocks at least the same directions. The order is the continents, the groups as on the IPv4 and IPv6 pages, then DNSBLIP. An **Alias Deny** group is only deduplicated within itself. Applies to IPv4 and IPv6 Deny lists.",
+	"ip.deduplication.help": "Remove duplicate addresses across Deny lists: an address leaves a list when an earlier one keeps it and blocks at least the same directions. The order is the continents, the groups as on the IPv4 and IPv6 pages, then DNSBLIP. An **Alias Deny** group is only deduplicated within itself. Applies to IPv4 and IPv6 Deny lists. Custom List entries are not de-duplicated.",
 	"ip.deduplication.label": "De-Duplication",
 	"ip.firewall_traffic.default": "Default: **Off**.",
 	"ip.firewall_traffic.error.interface": "Apply outbound rules to firewall traffic requires at least one Inbound interface.",

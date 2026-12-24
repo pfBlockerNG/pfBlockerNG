@@ -58,12 +58,13 @@ type Settings struct {
 // PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set, Text its first parse and Scope
 // what it blocks.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
-// as it is. NoSuppress: the list is never suppressed (a group's custom list, a continent: today's alias loop reads them
-// beside the suppression pass).
+// as it is. NoSuppress: the list is never suppressed (a continent: today's alias loop reads it beside the
+// suppression pass). In a typed Custom List, Suppression opens only what a stage added (suppressTyped).
 type PipelineFeed struct {
 	Name, Alias, Text    string
 	Prepared, NoSuppress bool
 	Scope                Scope
+	Kind                 Kind
 }
 
 // PipelineConfig is a run: Feeds in config order (the priority order), the suppression lists of both families (nil for no
@@ -155,7 +156,7 @@ func (p *Pipeline) folder() []Feed {
 	var out []Feed
 	for _, f := range p.cfg.Feeds {
 		if text, ok := p.deny[f.Name]; ok {
-			out = append(out, Feed{f.Name, text, f.Scope})
+			out = append(out, Feed{Name: f.Name, Text: text, Scope: f.Scope, Kind: f.Kind})
 		}
 	}
 	return out
@@ -222,6 +223,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 	}
 
 	out := PassOut{Matrix: RecomputeMatrix(cfg.Dup && trigger, trigger, cfg.DRep, cfg.PRep), Canonical: map[string][]string{}, NoCountry: noCountry}
+	var coveredV4 map[string][]string
 	for _, family := range []Family{V4, V6} {
 		if family == V4 && !out.Matrix.InvokeV4 || family == V6 && !out.Matrix.InvokeV6 {
 			continue
@@ -240,12 +242,15 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			}
 			// A feed that never changed has no snapshot and no deny file, and is left out.
 			if snap, ok := p.snap[f.Name]; ok {
-				in.Feeds = append(in.Feeds, Feed{f.Name, snap, f.Scope})
+				in.Feeds = append(in.Feeds, Feed{Name: f.Name, Text: snap, Scope: f.Scope, Kind: f.Kind})
 			}
 		}
 		rec := Recompute(in)
 		p.store(rec.Lists)
 		p.master = rec.Master
+		if family == V4 {
+			coveredV4 = rec.Covered
+		}
 		for _, name := range rec.DropRep {
 			p.setMatchRep(name, nil)
 		}
@@ -258,7 +263,11 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		out.RanV4, out.RanV6 = out.RanV4 || family == V4, out.RanV6 || family == V6
 	}
 	if out.Matrix.LegacyPMax {
-		pm := PMax(p.folder(), p.master, cfg.PMax, cfg.Placeholder, cfg.Dup)
+		deny := p.folder()
+		for i := range deny {
+			deny[i].Covered = coveredV4[deny[i].Name]
+		}
+		pm := PMax(deny, p.master, cfg.PMax, cfg.Placeholder, cfg.Dup)
 		p.store(pm.Lists)
 		p.master = pm.Master
 	}
@@ -287,9 +296,22 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 				continue
 			}
 			if cfg.Supp && trigger && !f.NoSuppress && (touched[f.Alias] || ran) && holes != nil && *holes != "" {
-				if s := Suppress(SuppressIn{Family: family, Members: text, Holes: holes}); s.Applied {
-					text = fileOf(s.Members)
-					p.deny[f.Name], suppressed[f.Name] = text, s.Members
+				var rows []string
+				applied := false
+				if f.Kind != TypedCustom {
+					s := Suppress(SuppressIn{Family: family, Members: text, Holes: holes})
+					rows, applied = s.Members, s.Applied
+				} else if family == V4 && (cfg.Rep || cfg.DRep || cfg.PRep || (cfg.Dup || cfg.Agg) && hasFull24(textRows(p.text[f.Name]))) {
+					// only a /24 that a stage made, which are IPv4's, can hold what nobody typed
+					rows, applied = suppressTyped(text, p.text[f.Name], *holes)
+					own := func(r string) bool { return strings.HasPrefix(r, f.Name+" ") }
+					if applied && cfg.Dup && !slices.ContainsFunc(p.master, own) {
+						p.master = append(p.master, f.Name+" ") // the /24 of another list took every row: a place for withRows
+					}
+				}
+				if applied {
+					text = fileOf(rows)
+					p.deny[f.Name], suppressed[f.Name] = text, rows
 				}
 			}
 			out.Canonical[key] = append(out.Canonical[key], text)

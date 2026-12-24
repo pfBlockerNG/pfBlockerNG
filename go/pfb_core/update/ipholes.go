@@ -28,7 +28,7 @@ const denyClass = "deny"
 // IPHole is one temporary IP unlock: an address left out of every Deny set that holds it through a feed, and of the set of Table,
 // the one whose alert it was unlocked from, until its expiry, in Unix seconds, at the latest (issue #4716). Table matters for a
 // Native one: what a Native table does is up to the user's rules, so only the unlock's own is changed. GeoIP and Custom List rows
-// keep blocking, as they do for a suppression (setMeta.Kept).
+// keep blocking (setMeta.Kept).
 type IPHole struct {
 	Address string `json:"address"`
 	Table   string `json:"table"`

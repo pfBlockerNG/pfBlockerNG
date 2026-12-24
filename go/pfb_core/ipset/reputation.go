@@ -115,6 +115,19 @@ func minus(rows []string, remove func(string) bool) []string {
 	return kept
 }
 
+// hasFull24 reports whether full24 would make a /24 of rows.
+func hasFull24(rows []string) bool {
+	count := map[string]int{}
+	for _, r := range rows {
+		if n := strings.LastIndexByte(r, '.'); n >= 0 {
+			if count[r[:n]]++; count[r[:n]] > 253 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // full24 is the _255 stage: the rows inside a /24 whose key more than 253 rows have become the one row "key.0/24".
 func full24(rows []string) []string {
 	count := map[string]int{}
@@ -179,7 +192,8 @@ func feedReputation(rows []string, in PrepIn) (members, match []string) {
 func listed(list, cc string) bool { return slices.Contains(strings.Split(list, ","), cc) }
 
 // RecomputeIn is one family's batch recompute. Feeds are the pristine per-feed snapshots in priority order, highest first (the
-// caller resolves a missing snapshot); a row leaves a feed when an earlier one whose scope covers the feed's holds it. Master is
+// caller resolves a missing snapshot); a row leaves a feed when an earlier one whose scope covers the feed's holds it, but a Custom
+// List keeps every row. Master is
 // the masterfile as it stands, both families. With Dedup off no row leaves for an earlier feed's and Master is returned
 // unchanged, but dMax and pMax still put a /24 in the place of rows, and every list comes back sorted, a repeated row once.
 // Placeholder keeps its /24 out of the offender count.
@@ -195,9 +209,11 @@ type RecomputeIn struct {
 
 // RecomputeOut is the pass result. Lists are the surviving rows per feed, in Feeds order. Master is the new masterfile. The
 // match lists are the reputation artifacts the pass writes (MatchExempt nil for none); DropRep and DropExempt name the previous
-// ones it supersedes (none when GeoIP is unavailable, which keeps them).
+// ones it supersedes (none when GeoIP is unavailable, which keeps them). Covered is, by name, the rows a Custom List keeps though
+// an earlier list covers them: they do not count towards a /24's limit.
 type RecomputeOut struct {
 	Lists       []List
+	Covered     map[string][]string
 	Master      []string
 	MatchRep    []List
 	MatchExempt []string
@@ -545,6 +561,9 @@ func count24(lists [][]string, once bool, key func(row string) (string, bool)) m
 	return count
 }
 
+// dnsblipV4 is DNSBLIP's IPv4 list, a name no feed may take.
+const dnsblipV4 = "DNSBLIP_v4"
+
 // placed is the scopes of the lists that hold a row in the place of others'. add reports whether a list of scope s needs the row
 // too: no earlier one covers it.
 type placed []Scope
@@ -557,19 +576,52 @@ func (p *placed) add(s Scope) bool {
 	return true
 }
 
+// share24 decides what the lists that hold rows of a /24, in priority order, do when it takes the place of rows. A list keeps its rows
+// if one of an earlier Kind that gets the /24 covers it. Any other gives them up: folds. It gets the /24, unless one that does covers it.
+// DNSBLIP comes after every Kind: a dnsbl Update publishes its own rows alone, so no other list's may rest on its set (#4564).
+func share24(lists []Feed) (folds, gets []bool) {
+	folds, gets = make([]bool, len(lists)), make([]bool, len(lists))
+	var holders placed
+	for kind := FeedList; kind <= TypedCustom; kind++ {
+		earlier := slices.Clone(holders)
+		for i, f := range lists {
+			if f.Kind == kind && f.Name != dnsblipV4 && !slices.ContainsFunc(earlier, func(o Scope) bool { return o.covers(f.Scope) }) {
+				folds[i], gets[i] = true, holders.add(f.Scope)
+			}
+		}
+	}
+	if i := slices.IndexFunc(lists, func(f Feed) bool { return f.Name == dnsblipV4 }); i >= 0 {
+		folds[i], gets[i] = true, holders.add(lists[i].Scope)
+	}
+	return folds, gets
+}
+
 // Recompute is the recompute verb for one family.
 func Recompute(in RecomputeIn) RecomputeOut {
-	out := RecomputeOut{Lists: make([]List, len(in.Feeds)), Master: in.Master}
-	owned := make([][]string, len(in.Feeds))
+	out := RecomputeOut{Lists: make([]List, len(in.Feeds)), Master: in.Master, Covered: map[string][]string{}}
+	owned, counted := make([][]string, len(in.Feeds)), make([][]string, len(in.Feeds))
 	earlier := map[Scope]*cover{}
 	for i, f := range in.Feeds {
 		rows := textRows(f.Text)
+		counted[i] = rows
 		if in.Dedup {
+			if f.Kind != FeedList {
+				counted[i] = slices.Clone(rows)
+			}
 			for scope, c := range earlier {
 				if c.rows > 0 && scope.covers(f.Scope) {
 					c.freeze()
-					rows = slices.DeleteFunc(rows, c.drops)
+					counted[i] = slices.DeleteFunc(counted[i], func(r string) bool {
+						drops := c.drops(r)
+						if drops && f.Kind != FeedList {
+							out.Covered[f.Name] = append(out.Covered[f.Name], r)
+						}
+						return drops
+					})
 				}
+			}
+			if f.Kind == FeedList {
+				rows = counted[i]
 			}
 			own := earlier[f.Scope]
 			if own == nil {
@@ -591,7 +643,7 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		var scanned [][]string
 		for i, f := range in.Feeds {
 			if !strings.HasPrefix(f.Name, "pfB") {
-				scanned = append(scanned, owned[i])
+				scanned = append(scanned, counted[i])
 			}
 		}
 		count := count24(scanned, in.Dedup && mixed(in.Feeds), octets3)
@@ -622,8 +674,9 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		}
 	}
 
-	// Offender rows leave their feeds: a blocked /24 becomes one row of its highest-priority feed, and of each later one that no
-	// earlier holder of it covers; a matched one keeps its rows (first field only) and is listed in the match artifacts.
+	// Offender rows leave their feeds: a blocked /24 becomes one row of the lists that share24
+	// gives it to, and the rows of a list that does not fold them go back; a matched one keeps its rows
+	// (first field only) and is listed in the match artifacts.
 	type diverted struct {
 		ip   string
 		feed int
@@ -649,10 +702,26 @@ func Recompute(in RecomputeIn) RecomputeOut {
 	for _, key := range slices.Sorted(maps.Keys(windows)) {
 		w := windows[key]
 		if action[key] == "block" {
-			var holders placed
+			var lists []Feed
+			var holding []int // the feed of each
 			for _, d := range w {
-				if holders.add(in.Feeds[d.feed].Scope) {
-					keep[d.feed] = append(keep[d.feed], key+".0/24")
+				if n := len(holding); n == 0 || holding[n-1] != d.feed {
+					lists, holding = append(lists, in.Feeds[d.feed]), append(holding, d.feed)
+				}
+			}
+			folds, gets := share24(lists)
+			for n, i := range holding {
+				if gets[n] {
+					keep[i] = append(keep[i], key+".0/24")
+				}
+			}
+			n := 0
+			for _, d := range w { // in the order of holding
+				if d.feed != holding[n] {
+					n++
+				}
+				if !folds[n] {
+					keep[d.feed] = append(keep[d.feed], d.ip)
 				}
 			}
 			continue
@@ -709,10 +778,9 @@ type PMaxOut struct {
 }
 
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
-// becomes one "x.y.z.0/24" row in the first feed, in byte order of name with DNSBLIP last, that held it, and in each later one
-// that held it and that no earlier holder of the row covers: a dnsbl Update publishes DNSBLIP's own rows alone, so no other
-// feed's may rest on its set (#4564). dedup is whether the folder is deduplicated: a row two feeds hold for two directions then
-// counts once. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
+// becomes one "x.y.z.0/24" row in the first list of the earliest Kind, in byte order of name with DNSBLIP last, that held it, and in each later one
+// that held it and that no earlier holder of the row covers. A Custom List that one of an earlier Kind stands in for keeps its rows instead (share24). dedup is
+// whether the folder is deduplicated: a row two feeds hold for two directions then counts once. The Covered rows of a list do not count. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
 // A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
 // nothing changes and Applied is false.
 // The masterfile loses the rows of those /24s and gains the new ones; when it held none of them it is emptied first. A /24 over
@@ -728,7 +796,7 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	}
 	// The verb walks the folder in the byte order of the file names, but DNSBLIP last, as in the config order.
 	file := func(i int) string {
-		if deny[i].Name == "DNSBLIP_v4" {
+		if deny[i].Name == dnsblipV4 {
 			return "\xff" // after every file name
 		}
 		return deny[i].Name + "."
@@ -737,6 +805,9 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	rows := make([][]string, len(scanned))
 	for n, i := range scanned {
 		rows[n] = out.Lists[i].Lines
+		if covered := keySet(deny[i].Covered); len(covered) > 0 {
+			rows[n] = slices.DeleteFunc(slices.Clone(rows[n]), func(r string) bool { return covered[r] })
+		}
 	}
 	count := count24(rows, dedup && mixed(deny), func(r string) (string, bool) { return cut3(r), true })
 	delete(count, cut3(placeholder))
@@ -747,16 +818,24 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	var held []string // "feed key." of every feed an offender /24 was taken from
 	var added []string
 	for _, key := range offenders {
-		var holders placed
 		set := map[string]bool{key: true}
+		inside := func(r string) bool { return in24(r, set) }
+		var lists []Feed
+		var holding []int // the list of each
 		for _, i := range scanned {
-			l := &out.Lists[i]
-			n := len(l.Lines)
-			if l.Lines = slices.DeleteFunc(l.Lines, func(r string) bool { return in24(r, set) }); len(l.Lines) == n {
+			if slices.ContainsFunc(out.Lists[i].Lines, inside) {
+				lists, holding = append(lists, deny[i]), append(holding, i)
+			}
+		}
+		folds, gets := share24(lists)
+		for n, i := range holding {
+			if !folds[n] {
 				continue
 			}
+			l := &out.Lists[i]
+			l.Lines = slices.DeleteFunc(l.Lines, inside)
 			held = append(held, l.Name+" "+key+".")
-			if holders.add(deny[i].Scope) {
+			if gets[n] {
 				l.Lines = append(l.Lines, key+".0/24")
 				added = append(added, l.Name+" "+key+".0/24")
 			}
@@ -780,8 +859,7 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 // the lists left hold addresses that none of the lists read did, and entries the rows of each list read inside them. Reputation alone
 // adds addresses: the other steps of a Pipeline only take some away, but for a feed's full /24, which full says is on.
 //
-// shortcut: a /24 that Suppression left nothing of but single addresses, besides what the feeds list, is not found, which would take a set of every address. Nor is one that the
-// lists read hold whole, together or as a full /24, where Suppression opened a part of it that Reputation blocks again in a Custom List.
+// shortcut: a /24 that Suppression left nothing of but single addresses, besides what the feeds list, is not found, which would take a set of every address.
 func ReputationIn(read []Feed, left []string, full bool) (networks []string, entries map[string][]string) {
 	var added, near addrSet // near: the whole /24s that added is in
 	for _, text := range left {

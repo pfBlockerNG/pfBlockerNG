@@ -276,7 +276,7 @@ final class AlertsIpUnlockIconTest extends TestCase
 	}
 
 	/**
-	 * Issue #4718: neither an Unlock nor a Suppression covers Custom List entries, so a row that names one offers neither, also
+	 * Issue #4718: no Unlock covers Custom List entries, nor a Suppression typed ones, so a row that names one offers neither, also
 	 * while the host is unlocked through a feed of another table, and in the row of the Deny aggregate.
 	 *
 	 * @param array<int, mixed> $row
