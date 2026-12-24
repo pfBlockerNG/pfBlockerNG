@@ -21,7 +21,8 @@ import (
 // (apply.inc:2466-2520: the Blacklist enabled, the provider selected with a category, its folder missing or empty; only
 // those providers are fetched). Of such a run only a successful MaxMind download is reported, as the check of the country
 // data it is (#5863): the scheduler did not capture its id. The country conversion runs only when its source changed: after a new
-// MaxMind download (the geoip.update marker the download leaves) or when the country folder lacks its data.
+// MaxMind download (the geoip.update marker the download leaves) or when the country folder lacks its data, and not
+// without both MaxMind access and a CSV to convert.
 //
 // The stage never removes geoip.update: the continent sets and the geoip-format feeds read it later in the Update, as
 // today (apply.inc:3844; removed at the end of the pass, :4282). The caller clears it with ClearGeoIPUpdate once those
@@ -96,7 +97,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			v.Args = append(v.Args, strings.Join(providers, ","))
 		} else {
 			v.Convert = func(ctx context.Context) bool {
-				if !exists(marker) && !x.countriesMissing() {
+				if !exists(marker) && !x.countriesMissing() || x.nothingToConvert() {
 					return true
 				}
 				converted = x.Convert != nil && convert(ctx)
@@ -165,6 +166,12 @@ func (x Extras) geoIPUpdate() string { return filepath.Join(x.DBDir, "geoip.upda
 // countriesMissing: the country folder lacks the ISO list or the Top Spammers list the conversion publishes.
 func (x Extras) countriesMissing() bool {
 	return !exists(filepath.Join(x.CCDir, ".geoip_isos")) || !exists(filepath.Join(x.CCDir, "Top_Spammers_v4.info"))
+}
+
+// nothingToConvert: there is no MaxMind access to download with, and no GeoLite2 CSV in the share.
+func (x Extras) nothingToConvert() bool {
+	csvs, _ := filepath.Glob(filepath.Join(x.GeoIPShare, "GeoLite2-Country-*.csv"))
+	return (x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "") && len(csvs) == 0
 }
 
 // dccMissing: MaxMind is configured and its data is missing (the Blocks CSV only when the CSV is not skipped), or TOP1M
