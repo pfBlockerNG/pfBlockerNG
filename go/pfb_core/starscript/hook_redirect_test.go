@@ -153,7 +153,7 @@ func TestAHooksRequestFollowsRedirectsWhenAsked(t *testing.T) {
 }
 
 // Issue #5836: a Host header the hook gives, in any case, is the request's host, so that a web service behind a reverse proxy can be
-// asked by the proxy's address. Without one the host is the address's, also at another address that a redirect leads to.
+// asked by the proxy's address. Without one the host is the address's. A redirect to a full address does not carry it.
 func TestAHooksHostHeaderIsTheRequestsHost(t *testing.T) {
 	host := func(w http.ResponseWriter, r *http.Request) {
 		if to := r.URL.Query().Get("to"); to != "" {
@@ -176,6 +176,19 @@ func TestAHooksHostHeaderIsTheRequestsHost(t *testing.T) {
 		v, err := starlark.Eval(new(starlark.Thread), "hook.star", call+`["body"]`, hookBuiltins())
 		if got, _ := starlark.AsString(v); err != nil || got != want {
 			t.Errorf("%s: host %q, error %v, want %q", call, got, err, want)
+		}
+	}
+}
+
+// Issue #5836: a Host header that cannot be a host, a URL for one, fails the script: Go would send an empty one and say nothing.
+func TestAHooksHostHeaderThatIsNoHostFails(t *testing.T) {
+	asked := new(atomic.Int32)
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
+	t.Cleanup(s.Close)
+	for _, host := range []string{"http://hooks.lan", "hooks.lan/", "hooks.lan "} {
+		_, err := starlark.Eval(new(starlark.Thread), "hook.star", fmt.Sprintf(`http.get(%q, {"Host": %q})`, s.URL, host), hookBuiltins())
+		if err == nil || !strings.Contains(err.Error(), "the Host header must be a host name") || asked.Swap(0) != 0 {
+			t.Errorf("Host %q: error %v, want it refused before a request", host, err)
 		}
 	}
 }
