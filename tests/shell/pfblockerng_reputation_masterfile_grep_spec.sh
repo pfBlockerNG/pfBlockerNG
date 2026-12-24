@@ -18,8 +18,8 @@ Describe 'reputation_pmax() masterfile block removal (#730)'
   # shellcheck disable=SC2034  # consumed by the sourced reputation_pmax()
   setup() {
     work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/reppmaxmf.XXXXXX")"
-    pfbdeny="${work}/deny/"
-    mkdir -p "$pfbdeny"
+    pfbdeny="${work}/deny/"; pfbsnap="${work}/snap/"
+    mkdir -p "$pfbdeny" "$pfbsnap"
     tmpdir="${work}"
     tempfile="${work}/t1"; tempfile2="${work}/t2"
     dedupfile="${work}/d4"; addfile="${work}/d5"; true > "$dedupfile"; true > "$addfile"
