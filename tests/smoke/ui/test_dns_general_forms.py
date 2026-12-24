@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -110,6 +111,33 @@ def test_one_post_with_a_changed_pfb_dns_field_and_a_changed_reply_logging_saves
         }, f"expected the pfB-DNS enable, the DoT port and the reply logging to change, got {changed}"
         last = _stored(vm, [LAST_WRITE])[LAST_WRITE]
         assert "save DNS settings" in last, f"expected the one save's write to be the last, got {last!r}"
+
+
+def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: WebUI, smoke_vm: SmokeVM) -> None:
+    """Issue #5744: Given pfB-ZTA off, When Monitor is saved without an interface, Then the save is refused and changes
+    nothing; When it is saved with the LAN, Then both are stored and the page shows them again.
+    """
+    vm = smoke_vm
+    mode, interfaces = helpers.dns_config_path("pfb_zta_mode"), helpers.dns_config_path("pfb_zta_interfaces")
+    priors = _read_config_paths(vm, [mode, interfaces])
+    try:
+        with _both_parts_seeded(vm):
+            _write_config_paths(vm, {mode: "off", interfaces: ""})
+            refused = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "monitor"}, timeout=SAVE_TIMEOUT)
+            assert "Zero Trust: select at least one interface" in _errors_text(refused.text), _errors_text(refused.text)
+            assert _stored(vm, [mode, interfaces]) == {mode: "off", interfaces: ""}, "a refused save changed config.xml"
+
+            saved = webui.post(
+                DNS_GENERAL_PAGE, {"pfb_zta_mode": "monitor", "pfb_zta_interfaces[]": "lan"}, timeout=SAVE_TIMEOUT
+            )
+            assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
+            assert _stored(vm, [mode, interfaces]) == {mode: "monitor", interfaces: "lan"}
+            section = webui.get(DNS_GENERAL_PAGE).text.split("Zero Trust (pfB-ZTA)", 1)[1]
+            for value in ("monitor", "lan"):
+                assert re.search(rf'<option value="{value}" selected', section), f"{value} is not shown as selected"
+            assert 'value="wan"' not in section.split("Advanced Settings", 1)[0], "the WAN is offered for protection"
+    finally:
+        _write_config_paths(vm, priors)
 
 
 def _pending_marker(vm: SmokeVM) -> object:

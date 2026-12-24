@@ -5,6 +5,7 @@
 * a client connects to an address only once pfB-DNS gave it that address, and right after the reply;
 * it opens nothing for another client, nor another address, and the administrator's other rules still decide;
 * DNS, the firewall itself, IPv6 neighbour discovery, broadcast and multicast are never denied;
+* Monitor logs the connections that are tagged as denied, and no others, for the reports;
 * the pinholes outlive a filter reload and a restart of Core;
 * a client that a Captive Portal lets through still gets through it: our tag does not take the place of pfSense's;
 * turned off, or with the package removed, nothing is tagged and nothing is left in pf.
@@ -16,6 +17,7 @@ Run it on the pool::
 
 from __future__ import annotations
 
+import csv
 import http.server
 import json
 import socket
@@ -32,10 +34,19 @@ pytestmark = [pytest.mark.smoke, pytest.mark.timeout(900)]
 FIREWALL = "192.168.1.1"
 SECOND = "192.168.1.11"  # a second client, on the LAN client's own interface
 ZTA = h.dns_config_path("pfb_zta_interfaces")
+MODE = h.dns_config_path("pfb_zta_mode")
 SAVED = "/var/tmp/smoke5744.json"
 DOMAIN = h.unique_domain("zta")
 PATHS = json.dumps(
-    [ZTA, h.dns_config_path("pfb_dns"), f"{h.CFG_GLOBAL}/enable_cb", "filter/rule", "unbound/hosts", "captiveportal"]
+    [
+        ZTA,
+        MODE,
+        h.dns_config_path("pfb_dns"),
+        f"{h.CFG_GLOBAL}/enable_cb",
+        "filter/rule",
+        "unbound/hosts",
+        "captiveportal",
+    ]
 )
 SETUP = """
 require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
@@ -50,6 +61,7 @@ config_set_path('unbound/hosts', [['host' => 'one', 'domain' => '%(domain)s', 'i
     ['host' => 'two', 'domain' => '%(domain)s', 'ip' => '%(two)s']]);
 config_set_path('%(enable)s', 'on');
 config_set_path('%(pfb_dns)s', 'on');
+config_set_path('%(mode)s', 'tag');
 write_config('smoke 5744');
 echo 'OK';
 """
@@ -115,6 +127,13 @@ class Net:
             ' /sbin/pfctl -a "$a/*" -vsT'
         ).stdout
 
+    def monitored(self) -> list[tuple[str, str]]:
+        """Client and destination of each connection that Monitor logged for the reports."""
+        rows = csv.reader(self.box.ssh("cat /var/log/pfblockerng/core/ip_match.log").stdout.splitlines())
+        return [
+            (row[8], row[9]) for row in rows if row[1] == "177400701" and (row[14], row[16]) == ("pfb_zta", "pfB-ZTA")
+        ]
+
     def portal(self) -> str:
         return self.box.ssh(
             "/sbin/pfctl -a 'cpzoneid_5744_allowedhosts/*' -se; /sbin/pfctl -se; /sbin/pfctl -sr | grep -i portal"
@@ -139,6 +158,7 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         "domain": DOMAIN,
         "enable": f"{h.CFG_GLOBAL}/enable_cb",
         "pfb_dns": h.dns_config_path("pfb_dns"),
+        "mode": MODE,
     }
     h.deploy(smoke_vm)
     n = Net(smoke_vm, client_vm, two, port, blocked_port)
@@ -215,6 +235,23 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert net.pf() == before
     assert net.reaches(CLIENT_LAN_IP, net.one), f"the reload lost the pinhole:\n{before}"
     assert not net.reaches(SECOND, net.one), f"the reload opened the pinhole to another client:\n{before}"
+
+    # When Monitor is on: each connection that is tagged as denied is in the log of the reports once, and no other is
+    assert " log " not in net.pf(), f"a rule logs without Monitor:\n{net.pf()}"
+    h.config_set(net.box, MODE, "monitor")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: " log " in net.pf(), timeout=20, interval=1)
+    assert net.reaches(CLIENT_LAN_IP, net.one), f"Monitor lost the pinhole:\n{net.pf()}"
+    assert not net.reaches(CLIENT_LAN_IP, net.two) and not net.reaches(SECOND, net.one)
+    denied = [(CLIENT_LAN_IP, net.two), (SECOND, net.one)]
+    h.wait_until(lambda: set(denied) <= set(net.monitored()), timeout=30, interval=1)
+    logged = net.box.ssh("tail -n 20 /var/log/filter.log").stdout
+    ours = [pair for pair in net.monitored() if pair[1] in (net.one, net.two)]
+    assert ours == denied, f"{ours}\n{logged}\n{net.pf()}"
+    h.config_set(net.box, MODE, "tag")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: " log " not in net.pf(), timeout=20, interval=1)
+    assert " log " not in net.pf() and "pfb_zta_denied" in net.pf(), net.pf()
 
     # and so does the next Core, which knows no lookup; it opens more
     pid = h.pfb_core_pid(net.box)

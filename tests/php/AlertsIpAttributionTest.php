@@ -163,4 +163,16 @@ final class AlertsIpAttributionTest extends TestCase
 		$this->assertSame(['', '', '', ''], self::now(self::row([13 => PFB_CROWDSEC_TABLES['ipv4'], 14 => 'Unknown', 15 => 'CrowdSec'])));
 		$this->assertSame([], $this->asked);
 	}
+
+	/** Issue #5744: no list holds what pfB-ZTA would deny, so the row shows what was logged and says what it means. */
+	public function testAConnectionThatZtaWouldDenyIsNotLookedUp(): void
+	{
+		$row = self::row([3 => 'match', 11 => 'out', 13 => 'pfb_zta', 14 => 'Unknown', 15 => 'pfB-ZTA']);
+		$this->assertSame(['', '', '', ''], self::now($row));
+		$this->assertStringContainsString('did not give this client this address', pfb_ip_render_attribution($row)['pfb_matchtitle']);
+		$this->assertSame([], $this->asked);
+		$this->assertFalse(pfb_ip_row_of_a_list($row));
+		$this->assertFalse(pfb_ip_row_of_a_list(self::row([13 => PFB_CROWDSEC_TABLES['ipv6']])));
+		$this->assertTrue(pfb_ip_row_of_a_list(self::row()));
+	}
 }

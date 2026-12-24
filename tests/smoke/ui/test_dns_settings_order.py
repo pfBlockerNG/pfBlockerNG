@@ -32,7 +32,7 @@ PFB_DNS_SECTIONS = [
     "DNS over QUIC (DoQ)",
     "Discovery of Designated Resolvers (DDR)",
 ]
-GENERAL_SECTIONS = ["DNS Reply Logging", "Resolver addresses", "Advanced Settings"]
+GENERAL_SECTIONS = ["DNS Reply Logging", "Resolver addresses", "Zero Trust (pfB-ZTA)", "Advanced Settings"]
 PFB_DNS_CHECKBOXES = ["pfb_dns", "pfb_dns_dot", "pfb_dns_doh", "pfb_dns_doq", "pfb_dns_ddr"]
 GENERAL_CHECKBOXES = ["pfb_py_reply", "pfb_dns_listen_vip", "pfb_dns_listen_vip_only"]
 

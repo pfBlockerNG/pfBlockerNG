@@ -447,6 +447,7 @@ final class CfgGatewayTest extends TestCase
 			'doqConnections' => ['dns/pfb_dns_max_doq_conns', '128', '8'],
 			'connectionQueries' => ['dns/pfb_dns_max_conn_queries', '32', '1'],
 			'idleTimeout' => ['dns/pfb_dns_idle_timeout', '30', '15'],
+			'pfB-ZTA mode'        => ['dns/pfb_zta_mode', 'off', 'monitor'],
 			'pfB-ZTA interfaces'  => ['dns/pfb_zta_interfaces', '', 'lan,opt1'],
 		];
 	}
@@ -1615,7 +1616,8 @@ final class CfgGatewayTest extends TestCase
 			// issue #3583: pfB-DNS's DDR toggle and its DoH on port 443 toggle
 			'pfb_dns_ddr',
 			'pfb_dns_ddr_doh_443_interfaces',
-			'pfb_zta_interfaces',	// issue #5744
+			'pfb_zta_mode',	// issue #5744
+			'pfb_zta_interfaces',
 			// issue #3538: pfB-DNS's own listener settings (DoT, the listener interface, the certificate)
 			'pfb_dns_interface',
 			'pfb_dns_dot',

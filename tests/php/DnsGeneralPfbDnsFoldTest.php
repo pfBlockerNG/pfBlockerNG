@@ -422,6 +422,36 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		}
 	}
 
+	/** Issue #5744: pfB-ZTA's Mode and interfaces are stored, and a Mode that is off keeps the interfaces for the next time. */
+	public function testTheZtaSettingsAreStored(): void
+	{
+		foreach ([['monitor', ['lan', 'opt1'], 'lan,opt1'], ['tag', ['opt1'], 'opt1'], ['off', ['lan'], 'lan'], ['off', NULL, '']] as [$mode, $interfaces, $stored]) {
+			$result = $this->runSave(['stored' => ['dns/pfb_zta_mode' => 'tag', 'dns/pfb_zta_interfaces' => 'lan,opt9'],
+				'post' => ['pfb_zta_mode' => $mode, 'pfb_zta_interfaces' => $interfaces]]);
+
+			$this->assertSame([], $result['inputErrors'], $mode);
+			$this->assertSame([$mode, $stored], [self::at($result['disk'], self::path('dns/pfb_zta_mode')), self::at($result['disk'], self::path('dns/pfb_zta_interfaces'))]);
+		}
+	}
+
+	public function testAZtaModeWithoutInterfacesAndValuesThePageDoesNotOfferAreRefused(): void
+	{
+		foreach ([
+			'no interface' => [['pfb_zta_mode' => 'monitor'], 'select at least one interface'],
+			'no such mode' => [['pfb_zta_mode' => 'enforce', 'pfb_zta_interfaces' => ['lan']], 'select a Mode'],
+			'a mode that is no text' => [['pfb_zta_mode' => ['tag'], 'pfb_zta_interfaces' => ['lan']], 'select a Mode'],
+			'an unknown interface' => [['pfb_zta_mode' => 'tag', 'pfb_zta_interfaces' => ['lan', 'opt9']], 'select interfaces from the list'],
+			'an interface that is no text' => [['pfb_zta_mode' => 'tag', 'pfb_zta_interfaces' => [['lan']]], 'select interfaces from the list'],
+			'interfaces that are no list' => [['pfb_zta_mode' => 'tag', 'pfb_zta_interfaces' => 'lan'], 'select interfaces from the list'],
+		] as $case => [$post, $error]) {
+			$result = $this->runSave(['post' => $post]);
+
+			$this->assertCount(1, $result['inputErrors'], $case);
+			$this->assertStringContainsString($error, $result['inputErrors'][0], $case);
+			$this->assertNothingSaved($result);
+		}
+	}
+
 	public function testASaveWithAnEncryptedServerReturnsToThePageWithALinkToTheServerCheckAndOneWithoutDoesNot(): void
 	{
 		// Given saves with no encrypted server, an encrypted System transport, and an encrypted custom row beside Normal System servers

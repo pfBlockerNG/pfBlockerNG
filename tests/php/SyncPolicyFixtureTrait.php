@@ -79,6 +79,7 @@ trait SyncPolicyFixtureTrait
 			'dns/pfb_dns_name',
 			'dns_shared/pfb_dns_ddr',
 			'dns/pfb_dns_ddr_doh_443_interfaces',
+			'dns/pfb_zta_mode',
 			'dns/pfb_zta_interfaces',
 			// issue #4298: pfB-DNS's forwarding settings stay with the node, like its listeners
 			'dns/pfb_dns_mode',

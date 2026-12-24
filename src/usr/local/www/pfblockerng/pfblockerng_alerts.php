@@ -4827,7 +4827,7 @@ if (!$alert_summary):
 				}
 
 				// Pass 1.5: ask Core about every ACCEPTED buffered row at once, as pfb_ip_render_attribution() would
-				// one by one. int runs and gap markers carry no fields; a CrowdSec row renders as logged (#4164).
+				// one by one. int runs and gap markers carry no fields; a row of no list renders as logged.
 				$ip_asks = array();
 				foreach ($ip_buffered as $ip_entry) {
 					if (is_int($ip_entry) || isset($ip_entry['rej'])) {
@@ -4835,7 +4835,7 @@ if (!$alert_summary):
 					}
 					$ip_copy = $ip_entry[0];
 					$ip_copy[99] = array_shift($ip_copy);
-					if (!in_array($ip_copy[13], PFB_CROWDSEC_TABLES, TRUE)) {
+					if (pfb_ip_row_of_a_list($ip_copy)) {
 						$ip_asks[] = pfb_ip_render_query($ip_copy)['ask'];
 					}
 				}

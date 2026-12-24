@@ -84,6 +84,13 @@ $pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
 $pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
 $pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
 $pconfig = array_merge($pconfig, pfb_dns_limits_read());	// issue #5728
+// issue #5744: pfB-ZTA. A stored interface that is disabled now stays on offer, so that a save does not end its protection
+$pconfig['pfb_zta_mode']		= PfbConfig::read('dns/pfb_zta_mode');
+$pconfig['pfb_zta_interfaces']		= pfb_dns_proxy_tokens((string) PfbConfig::read('dns/pfb_zta_interfaces'));
+$options_zta_interfaces = array_diff_key(get_configured_interface_with_descr(), ['wan' => TRUE]);
+foreach ($pconfig['pfb_zta_interfaces'] as $pfb_zta_interface) {
+	$options_zta_interfaces[$pfb_zta_interface] ??= "{$pfb_zta_interface} (not currently available)";
+}
 
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 $pconfig['pfb_dns_listen_vip'] = PfbConfig::read('gen/pfb_dns_listen_vip');
@@ -129,6 +136,7 @@ if ($_POST && isset($_POST['save'])) {
 		}
 		$pconfig[$field] = pfb_sanitize_text($value);
 	}
+	$input_errors = array_merge($input_errors, pfb_validate_zta_post($_POST, array_map('strval', array_keys($options_zta_interfaces))));
 	$pconfig['pfb_py_reply'] = pfb_filter($_POST['pfb_py_reply'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
 	$pconfig['pfb_dns_listen_vip'] = pfb_filter($_POST['pfb_dns_listen_vip'] ?? '', PFB_FILTER_ON_OFF, 'gen') ?: '';
 	$pconfig['pfb_dns_listen_vip_only'] = pfb_filter($_POST['pfb_dns_listen_vip_only'] ?? '', PFB_FILTER_ON_OFF, 'gen') ?: '';
@@ -154,6 +162,7 @@ if ($_POST && isset($_POST['save'])) {
 			$pfb_dns_values = ['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
 			    'dns/pfb_dns_custom_servers' => pfb_dns_custom_rows_stored($pfb_dns_rows), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
 			    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']];
+			$pfb_dns_values += ['dns/pfb_zta_mode' => $_POST['pfb_zta_mode'], 'dns/pfb_zta_interfaces' => implode(',', $_POST['pfb_zta_interfaces'] ?? [])];
 			foreach (array_keys(pfb_dns_limits()) as $pfb_dns_field) {
 				$pfb_dns_values["dns/{$pfb_dns_field}"] = (string) (int) $_POST[$pfb_dns_field];
 			}
@@ -226,6 +235,8 @@ if ($_POST && isset($_POST['save'])) {
 		$pconfig[$pfb_dns_field] = $_POST[$pfb_dns_field];
 	}
 	$pconfig['pfb_dns_custom_rows'] = $pfb_dns_rows;
+	$pconfig['pfb_zta_mode'] = is_string($_POST['pfb_zta_mode'] ?? NULL) ? $_POST['pfb_zta_mode'] : 'off';
+	$pconfig['pfb_zta_interfaces'] = array_filter((array) ($_POST['pfb_zta_interfaces'] ?? []), 'is_string');
 }
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('General'));
@@ -728,6 +739,43 @@ $section->addInput(new Form_Checkbox(
 		. '<li>' . gettext('Missing VIPs do not restore ordinary interface listeners.') . '</li>'
 		. '</ul><p>' . gettext('Manually configured DNS port forwards may temporarily redirect queries from old firewall DNS addresses to the <strong>Resolver VIPs</strong>. For a permanent transition, update client DNS settings and DHCP/RA advertisements, then remove the temporary rules.') . '</p>'
 		. '<p>' . gettext('This setting does not restrict the <strong>DNS Resolver</strong> while <strong>pfB-DNS</strong> is disabled.') . '</p></div>');
+$form->add($section);
+
+// issue #5744
+$section = new Form_Section('Zero Trust (pfB-ZTA)');
+$section->addInput(new Form_Select(
+	'pfb_zta_mode',
+	gettext('Mode'),
+	$pconfig['pfb_zta_mode'],
+	pfb_zta_modes()
+))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
+  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the client. It blocks nothing. Default: <strong>Disabled</strong>.')
+		. '<div class="infoblock"><ul>'
+		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection, for your own firewall rules.') . '</li>'
+		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>.') . '</li>'
+		. '</ul>'
+		. '<p>' . gettext('To use the tags, enter one of them in <strong>Tagged</strong>, under <strong>Advanced Options</strong> of a firewall rule:') . '</p>'
+		. '<ul>'
+		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this client this address.') . '</li>'
+		. '<li>' . gettext('<code>pfb_zta_denied</code>: it did not.') . '</li>'
+		. '</ul>'
+		. '<p>' . gettext('These connections count as denied too:') . '</p>'
+		. '<ul>'
+		. '<li>' . gettext('A device asks from one address and connects from another, for example its IPv6 address.') . '</li>'
+		. '<li>' . gettext('A port forward, 1:1 NAT or NAT reflection changes the destination.') . '</li>'
+		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on.') . '</li>'
+		. '</ul>'
+		. '<p>' . gettext('pfB-ZTA works only while <strong>pfB-DNS</strong> serves. Its settings are not synced.') . '</p></div>');
+$section->addInput(new Form_Select(
+	'pfb_zta_interfaces',
+	gettext('Protected interfaces'),
+	$pconfig['pfb_zta_interfaces'],
+	$options_zta_interfaces,
+	TRUE
+))->setAttribute('style', 'width: auto')
+  ->setAttribute('size', count($options_zta_interfaces) ?: '1')
+  ->setAttribute('aria-label', gettext('Protected interfaces'))
+  ->setHelp(gettext('The interfaces your clients are on. Every Mode but <strong>Disabled</strong> needs at least one.'));
 $form->add($section);
 
 // issue #5728

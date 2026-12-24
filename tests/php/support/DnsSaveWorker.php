@@ -131,6 +131,7 @@ $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 // The page's option lists, as a page load builds them
 $options_dns_interface = $case['interfaceOptions'] ?? ['lo0' => 'Localhost'];
 $options_dns_cert = ['cert1' => 'Certificate'];
+$options_zta_interfaces = ['lan' => 'LAN', 'opt1' => 'GUEST'];
 $options_dns_listen_vip4 = $options_dns_listen_vip6 = ['none' => '', 'auto' => 'Create VIP automatically'];
 $options_dns_listen_interface = ['lo0' => 'Localhost'];
 $_POST = [
@@ -148,6 +149,7 @@ $_POST = [
 	'pfb_dns_max_udp_queries' => '512', 'pfb_dns_max_tcp_queries' => '512', 'pfb_dns_max_doh_doq_queries' => '512',
 	'pfb_dns_max_tcp_conns' => '128', 'pfb_dns_max_doh_conns' => '128', 'pfb_dns_max_doq_conns' => '128',
 	'pfb_dns_max_conn_queries' => '32', 'pfb_dns_idle_timeout' => '30',
+	'pfb_zta_mode' => 'off',	// issue #5744: a browser posts no field for a list with nothing selected
 	// the DNS General settings: DNS Reply Logging unticked, no Resolver addresses
 	'pfb_dns_listen_vip4' => 'none', 'pfb_dns_listen_vip6' => 'none', 'pfb_dns_listen_interface' => 'lo0',
 ];

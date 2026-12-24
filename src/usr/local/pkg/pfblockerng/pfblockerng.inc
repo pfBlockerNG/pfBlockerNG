@@ -5578,6 +5578,7 @@ function pfb_core_pfbdns_settings(): array {
 		'dnsName'             => pfb_dns_proxy_name_normalized(PfbConfig::read('dns/pfb_dns_name')) ?? '',
 		'ddr'                 => PfbConfig::read('dns_shared/pfb_dns_ddr') === PfbToggle::On,
 		'ddrDoH443Interfaces' => (string) PfbConfig::read('dns/pfb_dns_ddr_doh_443_interfaces'),
+		'ztaMode'             => isset(pfb_zta_modes()[$zta = (string) PfbConfig::read('dns/pfb_zta_mode')]) ? $zta : 'off',
 		'ztaInterfaces'       => (string) PfbConfig::read('dns/pfb_zta_interfaces'),
 		'vipOnly'             => pfb_dns_listen_vip_only(),
 		'mode'                => PfbConfig::read('dns/pfb_dns_mode') === 'standalone' ? 'standalone' : 'unbound',
@@ -5796,6 +5797,33 @@ function pfb_validate_dns_limits_post(array $post): array {
 		if (!is_string($value) || !ctype_digit($value) || strlen($value) > 7 || (int) $value < $limit['min'] || (int) $value > $limit['max']) {
 			$errors[] = sprintf(gettext('Advanced Settings: %1$s must be a whole number from %2$d to %3$d.'), $limit['label'], $limit['min'], $limit['max']);
 		}
+	}
+	return $errors;
+}
+
+/** The Modes of pfB-ZTA (issue #5744), which Core's `pfbdns` projection knows by the same names. @return array<string, string> value => label */
+function pfb_zta_modes(): array {
+	return ['off' => gettext('Disabled'), 'tag' => gettext('Tag only'), 'monitor' => gettext('Monitor')];
+}
+
+/**
+ * The DNS General page's pfB-ZTA settings (issue #5744): a Mode, and interfaces of $valid_interfaces, which every Mode but off needs.
+ *
+ * @param array<string, mixed> $post
+ * @param list<string> $valid_interfaces
+ * @return list<string>
+ */
+function pfb_validate_zta_post(array $post, array $valid_interfaces): array {
+	$errors = [];
+	$mode = $post['pfb_zta_mode'] ?? '';
+	if (!is_string($mode) || !isset(pfb_zta_modes()[$mode])) {
+		$errors[] = gettext('Zero Trust: select a Mode from the list.');
+	}
+	$interfaces = $post['pfb_zta_interfaces'] ?? [];
+	if (!is_array($interfaces) || array_filter($interfaces, static fn(mixed $i): bool => !is_string($i) || !in_array($i, $valid_interfaces, TRUE)) !== []) {
+		$errors[] = gettext('Zero Trust: select interfaces from the list.');
+	} elseif ($interfaces === [] && $mode !== 'off') {
+		$errors[] = gettext('Zero Trust: select at least one interface, or set the Mode to Disabled.');
 	}
 	return $errors;
 }
@@ -16325,6 +16353,14 @@ function pfb_ip_render_query(array $fields): array {
 
 
 /**
+ * Does a feed's list or an alias table hold the address of this row? Not for a drop by the CrowdSec bouncer's rule (#4164), nor for what
+ * pfB-ZTA's Monitor logged (#5744): such a row shows what was logged.
+ */
+function pfb_ip_row_of_a_list(array $fields): bool {
+	return $fields[13] !== PFB_ZTA_LIST && !in_array($fields[13], PFB_CROWDSEC_TABLES, TRUE);
+}
+
+/**
  * Render-time attribution of one row: whether the feed and the entry the log names still hold its address, or which do now. The page
  * keeps filtering, counters, icons and HTML. A row Core cannot be asked about renders as it was logged. 'reputation' is the /24 that
  * Reputation blocked then, 'reputation_new' the one it blocks now; '' for none (issue #5134). 'custom' is beside
@@ -16337,9 +16373,11 @@ function pfb_ip_render_attribution(array $fields): array {
 	$row = array('host' => $rq['host'], 'hostname' => $rq['hostname'], 'pfb_geoip' => $rq['pfb_geoip'], 'field15' => $rq['field15'],
 		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '', 'custom' => NULL);
 	$row['reputation'] = $row['reputation_new'] = pfb_ip_reputation_network($fields[21] ?? NULL);	// a Unified row's duplicate mark else
-	// A drop by the CrowdSec bouncer's rule (#4164): no feed list or alias table holds its tables' entries
-	if (in_array($fields[13], PFB_CROWDSEC_TABLES, TRUE)) {
+	if (!pfb_ip_row_of_a_list($fields)) {
 		$row['pfb_geoip'] = FALSE;
+		if ($fields[13] === PFB_ZTA_LIST) {
+			$row['pfb_matchtitle'] = gettext('pfB-DNS did not give this client this address');
+		}
 		return $row;
 	}
 	$mask = static fn (string $entry): string => $fields[4] == 4 ? (strstr($entry, '/') ?: '/32') : '';
@@ -19402,6 +19440,9 @@ function pfb_install_step_rerun(): bool {
 		return FALSE;
 	}
 }
+
+// What Core's logs name as the list of pfB-ZTA's rule (link.ZTAList, issue #5744)
+const PFB_ZTA_LIST = 'pfb_zta';
 
 /**
  * Package removal: take pfB-ZTA's rules and tables out of pf, the tagging first (issue #5744). pfSense's own ruleset evaluates its

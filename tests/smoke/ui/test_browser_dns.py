@@ -197,7 +197,13 @@ def test_dns_general_holds_the_pfb_dns_enable_and_reply_logging_in_one_form_with
     _open(page, webui, DNS_GENERAL_PAGE)
     _assert_dns_navigation(page, "General")
     titles = [title.strip() for title in page.locator(".panel-title").all_inner_texts()]
-    expected = [*PFB_DNS_SECTIONS, "DNS Reply Logging", "Resolver addresses", "Advanced Settings"]
+    expected = [
+        *PFB_DNS_SECTIONS,
+        "DNS Reply Logging",
+        "Resolver addresses",
+        "Zero Trust (pfB-ZTA)",
+        "Advanced Settings",
+    ]
     assert titles[: len(expected)] == expected, f"expected the first panels {expected}, got {titles}"
     reply = page.locator('input[name="pfb_py_reply"]')
     assert reply.is_visible() and reply.is_enabled()
