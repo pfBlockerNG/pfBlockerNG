@@ -82,6 +82,7 @@ final class ScheduledHoldCronCheckTest extends TestCase
 		$pending_ids = $o['due'] ? [$feed_id => TRUE] : [];
 		$row = ['header' => 'held', 'state' => $o['state'], 'url' => 'https://203.0.113.10/list.txt', 'format' => 'auto'];
 		$vtype = '_v4';
+		$is_dnsbl = FALSE;
 		$srcint = FALSE;
 		$checked = 0;
 		$check = static function () use (&$checked): void {
