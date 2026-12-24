@@ -14005,16 +14005,44 @@ function pfb_ip_recompute_order_changed(array $family_headers, string $snapdir, 
 	return $stored !== $expected;
 }
 
+// True when the live deny file is not this list's snapshot: recompute (.rec), the pMax
+// follow-up (.res, or a list named in pmax.applied) or Suppression after them published it.
+function pfb_ip_recompute_live_rewritten(string $header, string $snapdir): bool {
+	if (is_file("{$snapdir}/{$header}.res") || is_file("{$snapdir}/{$header}.rec")) {
+		return TRUE;
+	}
+	$applied = "{$snapdir}/pmax.applied";
+	if (!is_file($applied)) {
+		return FALSE;
+	}
+	$lines = @file($applied, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+	if ($lines === FALSE) {
+		return TRUE;
+	}
+	foreach ($lines as $line) {
+		if ($line === 'end') {
+			continue;
+		}
+		$fields = explode(' ', $line);
+		$n = count($fields);
+		for ($i = 1; $i < $n; $i++) {
+			if ($fields[$i] === $header) {
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+
 /**
  * The recompute memberlist entry for one header -- the existing snapshot when present, else a
- * full copy of the live deny .txt seeded in its place (first run after upgrade, or a header
- * whose snapshot was never written on this box). Load-bearing for upgrade continuity: without
- * it, a pre-#1084 deny alias would vanish from the memberlist (and the masterfile) on the first
- * recompute pass instead of carrying its current content forward.
+ * copy of the live deny .txt when no later step published this list. Without that copy a
+ * pre-#1084 deny alias vanishes from the masterfile on the first recompute. A rewritten live
+ * file is not copied; the path is returned and no snapshot is written (issue #5774).
  */
 function pfb_ip_recompute_seed_snapshot(string $header, string $snapdir, string $denydir): string {
 	$snap = pfb_ip_recompute_snapshot_path($snapdir, $header);
-	if (!file_exists($snap)) {
+	if (!file_exists($snap) && !pfb_ip_recompute_live_rewritten($header, $snapdir)) {
 		$live = "{$denydir}/{$header}.txt";
 		if (file_exists($live) && !@copy($live, $snap)) {
 			pfb_logger("recompute [ {$header} ]: could not seed snapshot from the live deny file [ {$live} ]\n", 2);
