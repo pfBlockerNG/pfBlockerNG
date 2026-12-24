@@ -1543,6 +1543,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		pfb_global();
 	}
 
+	// issue #4102: one row per update pass. issue #331: a force-disable is also one GUI notice.
+	$pfb_vip_finding = (string) ($pfb['dnsbl_vip_finding'] ?? '');
+	if ($pfb_vip_finding !== '') {
+		pfb_logger("\n{$pfb_vip_finding}", 1);
+		if (!empty($pfb['dnsbl_vip_disabled'])) {
+			file_notice('pfBlockerNG DNSBL', $pfb_vip_finding, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
+		}
+	}
+
 	// Open the per-run log window for the live viewer (no-op if pfblockerng_sync_cron() already
 	// opened it for a Force Check / cron pass -- see pfb_runlog_begin).
 	pfb_runlog_begin();

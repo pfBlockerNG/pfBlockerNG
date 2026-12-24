@@ -12,13 +12,13 @@ use PHPUnit\Framework\TestCase;
  * stopped. This pins the fix: the same force-disable now also raises a file_notice(),
  * mirroring the existing MaxMind/ASN credential-notice pattern in this same function.
  *
- * Scenario A (the bug) — manual mode, invalid VIP:
+ * Scenario A (issue #331, narrowed by #4102) — manual mode, invalid VIP:
  *   Given pfb_dnsbl='on', pfb_dnsvip_auto='' (manual), pfb_dnsvip4 an id pfb_get_vips()
  *         cannot resolve (empty VIP list -> "invalid IPv4 VIP").
  *   Before: no notices raised.
  *   When  pfb_global() runs.
- *   Then  $pfb['dnsbl'] is force-disabled (unchanged behaviour) AND a file_notice()
- *         fires naming the reason -- FAILS on pre-fix code (no notice), PASSES after.
+ *   Then  $pfb['dnsbl'] is force-disabled and the reason is recorded on dnsbl_vip_finding.
+ *         A refresh does not raise file_notice(); the update pass does (DnsblVipValidationLogOnceTest).
  *
  * Scenario B (must stay unaffected) — auto-create mode, invalid VIP:
  *   Given the same unresolvable VIP id, but pfb_dnsvip_auto='on' (interface is left at
@@ -115,7 +115,7 @@ final class DnsblVipDisableNoticeTest extends TestCase
 		]]);
 	}
 
-	public function testManualModeInvalidVipSurfacesFileNotice(): void
+	public function testManualModeInvalidVipRecordsTheReasonWithoutANotice(): void
 	{
 		// Given: manual mode (auto='off'), a VIP id on the matching (doubled) interface
 		// but absent from the (empty) seeded vip list -> pfb_validate_vips() passes the
@@ -129,16 +129,10 @@ final class DnsblVipDisableNoticeTest extends TestCase
 		// When
 		pfb_global();
 
-		// Then: force-disable still happens (unchanged behaviour) ...
+		// Then: force-disable still happens. issue #4102: the refresh records the reason and does not notice.
 		$this->assertSame(PfbToggle::Off, $GLOBALS['pfb']['dnsbl'], 'manual mode: an invalid VIP still force-disables DNSBL');
-
-		// ... AND a file_notice() now surfaces the reason (the fix).
-		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'exactly one notice raised');
-		$notice = $GLOBALS['pfb_test_file_notices'][0];
-		$this->assertSame('pfBlockerNG DNSBL', $notice['id']);
-		$this->assertStringContainsString('DNSBL disabled:', $notice['notice']);
-		$this->assertStringContainsString('invalid IPv4 VIP', $notice['notice']);
-		$this->assertSame('/pfblockerng/pfblockerng_dnsbl.php', $notice['url']);
+		$this->assertSame('DNSBL disabled: invalid IPv4 VIP', $GLOBALS['pfb']['dnsbl_vip_finding']);
+		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'a refresh does not raise the force-disable notice');
 	}
 
 	public function testAutoModeInvalidVipDoesNotSurfaceNotice(): void
@@ -215,7 +209,8 @@ final class DnsblVipDisableNoticeTest extends TestCase
 				pfb_global();
 
 				$this->assertSame(PfbToggle::On, $GLOBALS['pfb']['dnsbl'], "{$label}: DNSBL stays on");
-				$this->assertSame(1, substr_count((string) file_get_contents($log), $hint), "{$label}: the IPv6 VIP recommendation is logged once");
+				$this->assertSame(0, substr_count((string) file_get_contents($log), $hint), "{$label}: a refresh does not log the IPv6 VIP recommendation");
+				$this->assertStringContainsString($hint, (string) $GLOBALS['pfb']['dnsbl_vip_finding'], "{$label}: the recommendation is recorded for the update pass");
 			}
 		} finally {
 			@unlink($log);
@@ -268,8 +263,8 @@ final class DnsblVipDisableNoticeTest extends TestCase
 		$this->assertTrue($GLOBALS['pfb']['dnsbl_vip_demand'], 'the seeded group demands the VIP');
 		$this->assertSame(PfbToggle::Off, $GLOBALS['pfb']['dnsbl'], 'demand without a VIP force-disables DNSBL');
 		$this->assertTrue($GLOBALS['pfb']['dnsbl_vip_disabled']);
-		$this->assertCount(1, $GLOBALS['pfb_test_file_notices']);
-		$this->assertStringContainsString('no VIP configured', $GLOBALS['pfb_test_file_notices'][0]['notice']);
+		$this->assertSame('DNSBL disabled: no VIP configured', $GLOBALS['pfb']['dnsbl_vip_finding']);
+		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'a refresh does not raise the force-disable notice');
 
 		// Flip: the SAME configuration, only the group's mechanism moves off the VIP.
 		$GLOBALS['pfb_test_file_notices'] = [];
