@@ -9688,9 +9688,10 @@ function pfb_hook_editor_star_template(string $when_label): string {
 		"#\n" .
 		"# Builtins, besides json and load() of .star files in the hook folder:\n" .
 		"#   print(...)                             a line in the pfBlockerNG log\n" .
-		"#   http.get(url, headers = {}, timeout = 30)\n" .
-		"#   http.post(url, body, headers = {}, timeout = 30)\n" .
+		"#   http.get(url, headers = {}, timeout = 30, follow_redirects = False)\n" .
+		"#   http.post(url, body, headers = {}, timeout = 30, follow_redirects = False)\n" .
 		"#                                          {\"status\", \"body\"}\n" .
+		"#                                          a redirect fails the request unless followed; one from HTTPS to HTTP always does\n" .
 		"\n" .
 		"def hook(ctx):\n" .
 		"    print(\"Firing %s hook (trigger: %s)\" % (ctx[\"when\"], ctx[\"trigger\"]))\n";

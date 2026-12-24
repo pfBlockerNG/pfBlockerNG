@@ -79,16 +79,35 @@ func removedRun(err error) string {
 	return ""
 }
 
-// httpCall is http.get(url, headers={}, timeout=30) and http.post(url, body, headers={}, timeout=30). It returns {"status",
-// "body"}, the body cut at httpBodyCap bytes; a request that gets no response fails the script.
+// redirects is the redirect rule of a hook's request, whose headers and body can hold a secret: a redirect is followed only when the
+// hook asks for it, and never from HTTPS to HTTP.
+func redirects(follow bool) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		switch {
+		case req.URL.Scheme == "http" && via[len(via)-1].URL.Scheme == "https":
+			return errors.New("a redirect from HTTPS to HTTP is not followed")
+		case !follow:
+			return errors.New("the service answered with a redirect: give follow_redirects = True to follow it")
+		case len(via) >= 10:
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+}
+
+// httpCall is http.get(url, headers={}, timeout=30, follow_redirects=False) and http.post(url, body, headers={}, timeout=30,
+// follow_redirects=False). It returns {"status", "body"}, the body cut at httpBodyCap bytes; a request that gets no response, or a
+// redirect it does not follow, fails the script.
 func httpCall(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var url, body string
 	var headers *starlark.Dict
 	var limit starlark.Value = starlark.MakeInt(defaultHTTP)
-	method, params := http.MethodGet, []any{"url", &url, "headers?", &headers, "timeout?", &limit}
+	var follow bool
+	method, params := http.MethodGet, []any{"url", &url}
 	if b.Name() == "http.post" {
-		method, params = http.MethodPost, []any{"url", &url, "body", &body, "headers?", &headers, "timeout?", &limit}
+		method, params = http.MethodPost, append(params, "body", &body)
 	}
+	params = append(params, "headers?", &headers, "timeout?", &limit, "follow_redirects?", &follow)
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, params...); err != nil {
 		return nil, err
 	}
@@ -112,7 +131,7 @@ func httpCall(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 			req.Header.Set(k, v)
 		}
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{CheckRedirect: redirects(follow)}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", b.Name(), err)
 	}
