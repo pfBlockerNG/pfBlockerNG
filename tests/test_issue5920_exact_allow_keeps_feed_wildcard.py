@@ -142,3 +142,37 @@ class TestTheFastPathIgnoresTheCover:
         assert P.whitelist_check_domain("t.com", white_db, 2) is True
         assert P.whitelist_check_domain("b.t.com", white_db, 2) is False
         assert P.whitelist_lookup_band("b.t.com", white_db, 2) == P.PRIO_FEED_ALLOW
+
+
+class TestTheCoverAcrossMerges:
+    @pytest.mark.parametrize("order", ["important-first", "plain-first"])
+    def test_the_best_of_two_feed_exceptions_is_kept(self, order: str) -> None:
+        # @@||t.com^$important (level 4) and @@||t.com^ (level 2) under the exact line t.com, in
+        # either order: b.t.com keeps level 4 and beats ||b.t.com^$important (level 3).
+        allows = ["@@||t.com^$important", "@@||t.com^"]
+        if order == "plain-first":
+            allows.reverse()
+        result = _build({"block": ["||t.com^", "||b.t.com^$important"], "allow": allows}, user_whitelist=["t.com"])
+        assert _labels(result, "t.com", "b.t.com") == {"t.com": "resolve", "b.t.com": "resolve"}
+
+    def test_an_exact_allow_of_the_same_level_keeps_the_cover(self) -> None:
+        # The exact line t.com and a Custom List @@/^t\.com$/ share level 6; the Permit row's cover stays.
+        result = _build(
+            {"block": list(BLOCKS), "permit": ["t.com"], "cust": [r"@@/^t\.com$/"]},
+            permit_feeds=["permit"],
+            user_feeds=["cust"],
+            user_whitelist=["t.com"],
+        )
+        assert _labels(result, *NAMES) == dict.fromkeys(NAMES, "resolve")
+
+    def test_an_entry_that_becomes_a_wildcard_drops_the_cover(self) -> None:
+        # A Custom List @@||t.com^ at level 6 makes the entry a wildcard: it covers the names below
+        # at its own level, and the weaker cover is not kept beside it.
+        result = _build(
+            {"block": list(BLOCKS), "permit": ["t.com"], "cust": ["@@||t.com^"]},
+            permit_feeds=["permit"],
+            user_feeds=["cust"],
+            user_whitelist=["t.com"],
+        )
+        assert result.white_db["t.com"] == {"wildcard": True, "important": True, "band": P.PRIO_USER_ALLOW}
+        assert _labels(result, *NAMES) == dict.fromkeys(NAMES, "resolve")
