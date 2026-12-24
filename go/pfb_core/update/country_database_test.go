@@ -129,3 +129,23 @@ func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
 	must(t, fx, manual(), 7000, false)
 	wantOpen(t, fx, "with lists that were already built with the database")
 }
+
+// Scenario: a missing country database is no failure once nothing needs one, also while pfBlockerNG is off
+// GIVEN the failure, open with dMax, and pfBlockerNG switched off
+// WHEN the apply runs THEN the failure stays open
+// WHEN dMax is switched off too THEN the next apply closes it.
+func TestAMissingCountryDatabaseClosesWithReputationWhilePfBlockerNGIsOff(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.settings["policy/ip"] = maps.Clone(dMaxOf5)
+	fx.reply(t)
+	must(t, fx, manual(), 1000, false)
+	wantOpen(t, fx, "without the database", databaseMissing+" 1000")
+	fx.settings["ingest"]["packageDisabled"] = true
+	fx.reply(t)
+	must(t, fx, Request{Trigger: "apply"}, 2000, false)
+	wantOpen(t, fx, "with pfBlockerNG off", databaseMissing+" 1000")
+	fx.settings["policy/ip"] = map[string]any{}
+	fx.reply(t)
+	must(t, fx, Request{Trigger: "apply"}, 3000, false)
+	wantOpen(t, fx, "with dMax off too")
+}

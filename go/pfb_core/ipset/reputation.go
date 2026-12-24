@@ -763,7 +763,7 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		switch {
 		case matchRep[i] != nil:
 			out.MatchRep = append(out.MatchRep, List{f.Name, matchRep[i]})
-		case dmax && geoOK:
+		case dmax && (geoOK || f.Country):
 			out.DropRep = append(out.DropRep, f.Name)
 		}
 	}

@@ -919,8 +919,7 @@ func (u *updater) publishIP() error {
 	for _, f := range u.state.Open {
 		refused[f.Item] = true // a table is there under its alias, any other failure under its resource
 	}
-	needed := reputationSettings(u.snap["policy/ip"]).NeedsCountry()
-	if missing && needed {
+	if missing && reputationSettings(u.snap["policy/ip"]).NeedsCountry() {
 		issue := apply.Issue{Resource: "geoip", Stage: "dedup", Code: "country_database_missing",
 			Message: "there is no MaxMind country database: until there is one, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"}
 		u.issues = append(u.issues, issue)
@@ -935,7 +934,7 @@ func (u *updater) publishIP() error {
 		u.didIPSets(out.Issues, only)
 	}
 	// with a database there, the failure ends once the IP lists were built with it, which may wait for the apply window
-	if !needed || !missing && (sets.Geo == nil || err == nil && out.Countries) {
+	if !missing && (sets.Geo == nil || err == nil && out.Countries) {
 		u.did(countryWork)
 	}
 	if err == nil && !only {

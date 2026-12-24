@@ -306,6 +306,8 @@ func (u *updater) configured() func(work string) bool {
 			return feeds[work]
 		case "policy":
 			return policies[rest]
+		case countryWork:
+			return reputationSettings(u.snap["policy/ip"]).NeedsCountry()
 		case "dnsbl":
 			return rest != "top1m" || flag(u.snap["policy/dnsbl"], "top1m")
 		case "extra":
