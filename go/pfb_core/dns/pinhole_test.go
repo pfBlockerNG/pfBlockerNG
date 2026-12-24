@@ -206,17 +206,19 @@ func TestAServerOpensThePinholesTheGatewayWasGiven(t *testing.T) {
 	}
 }
 
-// With as many UDP queries in flight as there may be, a reply that pfB-DNS has itself is sent at once: no more of them pile up.
+// With as many UDP queries in flight as the settings allow, a reply that pfB-DNS has itself is sent at once: no more of them pile up.
 func TestAUDPReplyWaitsForNoPinholeAtTheLimit(t *testing.T) {
+	const limit = 16
 	opened := make(chan struct{})
 	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) {
+		g.setLimits(Limits{UDPQueries: limit})
 		g.records.Store(local.New([]local.Record{{Name: "nas.example", Addrs: []netip.Addr{pinholeDestination}}}))
 		g.pinholes = func(netip.Addr, []byte) <-chan struct{} { return opened }
 	}})
-	r.g.udpInflight.Store(maxUDPInflight)
-	defer func() { close(opened); r.g.udpInflight.Add(-maxUDPInflight) }()
+	r.g.udpInflight.Store(limit)
+	defer func() { close(opened); r.g.udpInflight.Add(-limit) }()
 	r.roundTrip(transports[0], clientAllowed, buildQuery(t, 7, "nas.example.", true))
-	if n := r.g.udpInflight.Load(); n != maxUDPInflight {
-		t.Errorf("%d UDP queries are in flight, want %d", n, maxUDPInflight)
+	if n := r.g.udpInflight.Load(); n != limit {
+		t.Errorf("%d UDP queries are in flight, want %d", n, limit)
 	}
 }
