@@ -303,7 +303,20 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 	// preserves the original "no errors were recorded" semantics.
 	if ($config_mod && empty($input_errors)) {
 
-		write_config('[ pfBlockerNG ] save DNSBL Category settings');
+		if (pfb_dns_config_write_failed(write_config('[ pfBlockerNG ] save DNSBL Category settings'))) {
+			$input_errors[] = gettext('DNSBL Category: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+			foreach ($pconfig as $pfb_field => $pfb_stored_value) {	// show what was typed, except a password
+				if (isset($_POST[$pfb_field]) && !str_ends_with($pfb_field, '_password')) {
+					$pconfig[$pfb_field] = is_array($pfb_stored_value) ? (array) $_POST[$pfb_field] : $_POST[$pfb_field];
+				} elseif (is_array($pfb_stored_value) && isset($_POST['save'])) {
+					$pconfig[$pfb_field] = array();
+				}
+			}
+		}
+	}
+
+	if ($config_mod && empty($input_errors)) {
+
 		pfb_mark_pending_changes();	// applies on the next Update, not on save
 		if ($savemsg) {
 			header("Location: /pfblockerng/pfblockerng_blacklist.php?" . pfb_savemsg_query($savemsg));

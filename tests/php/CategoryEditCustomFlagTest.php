@@ -38,15 +38,17 @@ final class CategoryEditCustomFlagTest extends TestCase
 		}
 
 		if (!function_exists('pfb_category_edit_oracle_customflag')) {
+			// The comparison with the stored Custom List, then the flag it decides once the group is saved.
 			if (!preg_match(
-				'/(if \(base64_decode\(config_get_path\("installedpackages\/\{\$conf_type\}\/config\/\{\$rowid\}\/custom", \x27\x27\)\) != \$_POST\[\x27custom\x27\]\) \{'
-				. '.*?touch\([^;]+;\s*\}\s*\})'
-				. '\s*config_set_path\("installedpackages\/\{\$conf_type\}\/config\/\{\$rowid\}\/custom", base64_encode/s',
+				'/(\$pfb_custom_changed = base64_decode\(config_get_path\("installedpackages\/\{\$conf_type\}\/config\/\{\$rowid\}\/custom", \x27\x27\)\) != \$_POST\[\x27custom\x27\];)'
+				. '\s*config_set_path\("installedpackages\/\{\$conf_type\}\/config\/\{\$rowid\}\/custom", base64_encode.*?write_config\('
+				. '.*?(if \(\$pfb_custom_changed\) \{.*?touch\([^;]+;\s*\}\s*\})/s',
 				$src,
 				$m
 			)) {
 				throw new RuntimeException('test bootstrap: custom-flag block not found in category_edit source');
 			}
+			$m[1] .= " {$m[2]}";
 			if (strpos($m[1], 'pfb_determine_list_detail($action, \'\', $conf_type, $rowid)') === FALSE) {
 				throw new RuntimeException('test bootstrap: custom-flag executable boundary lost list-detail dispatch');
 			}

@@ -14,7 +14,7 @@ import pytest
 
 from .. import helpers
 from .render_oracle import PhpErrorLogGuard, input_errors_block
-from .webui import scrape_form_fields
+from .webui import extract_csrf_token, scrape_form_fields
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -137,3 +137,127 @@ def test_a_widget_save_that_is_not_written_leaves_the_cron_jobs(webui: WebUI, sm
     finally:
         # The next cron change writes the table from the stored configuration again.
         helpers.php_eval(vm, "require_once('services.inc'); configure_cron(); echo 'OK';")
+
+
+def _save(webui: WebUI, path: str, change: dict[str, str]) -> str:
+    """POST the page's own form with ``change`` while config.xml cannot be written; returns the page that answers."""
+    response = webui.post(path, change, timeout=300.0)
+    assert response.status_code == 200, f"{path}: HTTP {response.status_code}"
+    return response.text
+
+
+def _clear_pending(vm: helpers.SmokeVM) -> None:
+    result = helpers.php_eval(vm, "@unlink('/usr/local/etc/pfb_pending_changes'); echo 'PFB_CLEARED';")
+    assert "PFB_CLEARED" in result.stdout, f"could not clear the pending marker: {result.stdout!r}"
+
+
+_MORE_PAGES = [
+    ("general.php", "General", {"skipfeed": "4"}),
+    ("blacklist.php", "DNSBL Category", {"blacklist_lang": "DE"}),
+    ("feeds.php?type=ipv4", "Feeds", {"feed_pri1": "smoketyped"}),
+    (
+        "hooks.php",
+        "Hooks",
+        {"hook_description-0": "smoketyped", "hook_when-0": "pre", "hook_script-0": "hook_pre_smoke.sh"},
+    ),
+]
+
+
+@pytest.mark.parametrize(("page", "name", "change"), _MORE_PAGES, ids=["general", "dnsbl-category", "feeds", "hooks"])
+def test_another_page_save_that_is_not_written_says_so(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, page: str, name: str, change: dict[str, str]
+) -> None:
+    """The form comes back with the message and what was typed; config.xml and the pending marker stay."""
+    vm = smoke_vm
+    path = f"/pfblockerng/pfblockerng_{page}"
+    field, typed = next(iter(change.items()))
+    script = "/usr/local/pkg/pfblockerng/hooks/hook_pre_smoke.sh"
+    vm.ssh(f"/bin/mkdir -p /usr/local/pkg/pfblockerng/hooks; echo '#!/bin/sh' > {script}; /bin/chmod 755 {script}")
+    try:
+        _clear_pending(vm)
+        stored = scrape_form_fields(webui.get(path).text).get(field)
+        assert stored != typed, f"before: {field} already holds {typed!r}"
+        before = _state(vm)
+        with _config_not_writable(vm):
+            html = _save(webui, path, change)
+        errors = input_errors_block(html) or ""
+        assert f"{name}: {_NOT_SAVED}" in errors, f"{path} did not say that nothing was saved: {errors!r}"
+        shown = scrape_form_fields(html).get(field)
+        assert shown == typed, f"{path}: {field} shows {shown!r}, not the typed {typed!r}"
+        after = _state(vm)
+        assert after == before, f"{path}: a save that was not written changed {before!r} to {after!r}"
+    finally:
+        vm.ssh(f"/bin/rm -f {script}")
+
+
+_GROUPS = "installedpackages/pfblockerngdnsbl/config"
+_GROUP_NAME = "smokenotsaved"
+_ADD_GROUP_PHP = f"""
+$rows = config_get_path('{_GROUPS}', []);
+$rows[] = ['aliasname' => '{_GROUP_NAME}', 'description' => 'stored', 'action' => 'unbound',
+    'cron' => 'Never', 'sort' => 'sort', 'logging' => 'default', 'order' => 'default', 'custom' => '',
+    'row' => [['format' => 'auto', 'state' => 'Disabled', 'url' => 'http://192.0.2.1/feed',
+        'header' => 'smokenotsaved_feed']]];
+config_set_path('{_GROUPS}', $rows);
+write_config('pfBlockerNG smoke: add a group');
+echo 'PFB_GROUP:' . array_key_last($rows) . ':';
+"""
+_FLAGS_PHP = "echo 'PFB_FLAGS:' . json_encode(glob('/var/db/pfblockerng/*/*_custom.update') ?: []) . ':';"
+
+
+def _echoed(vm: helpers.SmokeVM, php: str, marker: str) -> str:
+    result = helpers.php_eval(vm, php)
+    assert marker in result.stdout, f"{marker} not printed: {result.stdout!r} {result.stderr!r}"
+    return result.stdout.split(marker, 1)[1].split(":", 1)[0]
+
+
+def test_a_group_save_or_delete_that_is_not_written_says_so(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """The group editor keeps what was typed and leaves no update flag; the group list says the group is not deleted."""
+    vm = smoke_vm
+    rowid = _echoed(vm, _ADD_GROUP_PHP, "PFB_GROUP:")
+    editor = f"/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&rowid={rowid}"
+    listing = "/pfblockerng/pfblockerng_category.php?type=dnsbl"
+    try:
+        _clear_pending(vm)
+        before, flags = _state(vm), _echoed(vm, _FLAGS_PHP, "PFB_FLAGS:")
+        typed = {"type": "dnsbl", "rowid": rowid, "description": "smoketyped", "custom": "typed.example.com"}
+        with _config_not_writable(vm):
+            html = _save(webui, editor, typed)
+            errors = input_errors_block(html) or ""
+            assert f"Group: {_NOT_SAVED}" in errors, f"the group editor did not say that nothing was saved: {errors!r}"
+            shown = scrape_form_fields(html)
+            assert shown.get("description") == "smoketyped", f"the typed description is gone: {shown!r}"
+            assert "typed.example.com" in shown.get("custom", ""), f"the typed Custom List is gone: {shown!r}"
+            token = extract_csrf_token(webui.get(listing).text)
+            deleted = webui.session.post(
+                webui.url(listing),
+                data={"act": "del", "type": "dnsbl", "rowid": rowid, "__csrf_magic": token},
+                verify=webui._verify,
+                timeout=120.0,
+            )
+            settings = webui.session.post(
+                webui.url(listing),
+                data={"act": "update", "type": "dnsbl", "postdata": f"cron-{rowid}=Weekly", "__csrf_magic": token},
+                verify=webui._verify,
+                timeout=120.0,
+            )
+        assert f"Group list: {_NOT_SAVED}" in settings.text, (
+            f"the group list settings save answered {settings.text[:300]!r}"
+        )
+        assert "the configuration could not be written, so nothing was changed" in deleted.text, (
+            "the group list said nothing"
+        )
+        assert "Removed [" not in deleted.text, "the group list says that the group was removed"
+        assert _GROUP_NAME in webui.get(listing).text, "the group is not listed any more"
+        after = _state(vm)
+        assert after == before, f"group saves that were not written changed {before!r} to {after!r}"
+        assert _echoed(vm, _FLAGS_PHP, "PFB_FLAGS:") == flags, (
+            "an update flag was left for a Custom List that was not saved"
+        )
+    finally:
+        _echoed(
+            vm,
+            f"config_del_path('{_GROUPS}/{rowid}');\n"
+            "write_config('pfBlockerNG smoke: drop the group'); echo 'PFB_GONE:';",
+            "PFB_GONE:",
+        )
