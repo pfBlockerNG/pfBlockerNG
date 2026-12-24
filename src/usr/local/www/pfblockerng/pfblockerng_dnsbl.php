@@ -2096,11 +2096,18 @@ $options_tld_allow_bgtld	= $tld_list['bgTLD'];
 // so they must be defined on every request path. Initialise them once.
 $input_errors = array();
 $savemsg = '';
-$refused_select = array();	// multi-selects whose posted value was refused; they re-render their stored value
+$refused_select = array();	// selects whose posted value was refused or not sent; they re-render their stored value
 
 // Validate input fields and save
 if ($_POST) {
 	if (isset($_POST['save'])) {
+
+		// "Create VIPs automatically" greys out the VIP selects, and a browser does not send a greyed-out field.
+		foreach (array('pfb_dnsvip4', 'pfb_dnsvip6') as $pfb_vip_field) {
+			if (!isset($_POST[$pfb_vip_field])) {
+				$refused_select[] = $pfb_vip_field;
+			}
+		}
 
 		// issue #1723: sanitize at ingestion -- first step, before any evaluation.
 		foreach (array('pfb_dnsvip4', 'pfb_dnsvip6', 'dnsbl_webpage', 'dnsbl_redir_exclude', 'dnsbl_dot_block_exclude',
@@ -2594,7 +2601,7 @@ if ($_POST) {
 			}
 		}
 		if ($input_errors) {
-			// Restore $_POST data on input errors; a refused multi-select re-renders its stored value, never its default.
+			// Restore $_POST data on input errors; a select in $refused_select re-renders its stored value, never its default.
 			$pconfig = array_replace($_POST, array_intersect_key($pconfig, array_flip($refused_select)));
 		}
 	}
