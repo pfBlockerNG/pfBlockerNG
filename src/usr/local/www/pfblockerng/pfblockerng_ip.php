@@ -581,7 +581,7 @@ $section = new Form_Section(pfb_text('ip.section.asn'));
 $section->addInput(new Form_StaticText(
 	pfb_text('ip.attribution.label'),
 	'<small>'
-	. pfb_text_html('ip.attribution.asn', [], ['link' => $external_link('https://ipinfo.io', 'IPinfo')]) . '<br />'
+	. pfb_text_html('ip.attribution.asn', [], ['link' => '<a target="_blank" rel="noopener noreferrer" href="https://ipinfo.io">IPinfo</a>']) . '<br />'
 	. pfb_text_html('ip.attribution.schedule') . '</small>'
 ));
 
@@ -611,7 +611,7 @@ $section = new Form_Section(pfb_text('ip.section.maxmind'));
 $section->addInput(new Form_StaticText(
 	pfb_text('ip.attribution.label'),
 	'<small>'
-	. pfb_text_html('ip.attribution.maxmind', [], ['link' => $external_link('https://www.maxmind.com', 'MaxMind Inc.')]) . '<br />'
+	. pfb_text_html('ip.attribution.maxmind', [], ['link' => '<a target="_blank" rel="noopener noreferrer" href="https://www.maxmind.com">MaxMind Inc.</a>']) . '<br />'
 	. pfb_text_html('ip.attribution.schedule') . '</small>'
 ));
 
