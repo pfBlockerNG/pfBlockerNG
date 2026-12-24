@@ -114,6 +114,7 @@
 	"pfbdns.servers": false,
 	"pfbdns.transport": false,
 	"pfbdns.ztaInterfaces": false,
+	"pfbdns.ztaMode": false,
 	"policy/clients.policies.cnameValidation": false,
 	"policy/clients.policies.deny.domain": false,
 	"policy/clients.policies.denyRegex.pattern": false,
