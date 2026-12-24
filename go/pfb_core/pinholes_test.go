@@ -117,7 +117,7 @@ func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 	next("replace ")
 }
 
-// Scenario (#5744): a Core that stops still opens the pinholes of the replies that its gateway sends until it stops too.
+// Scenario (#5744): a Core that stops still opens the pinholes of the replies that its gateway sends until it stops too, and none after that.
 func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
 	asked := make(chan string, 8)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -127,10 +127,17 @@ func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
 	t.Cleanup(h.stop)
 	cancel()
 	<-h.done
-	h.pinholes.Protect([]string{"em1"})
+	h.pinholes.Protect(nil)
 	select {
 	case <-asked:
 	case <-time.After(10 * time.Second):
-		t.Error("Core asked the firewall for nothing while its gateway still ran")
+		t.Fatal("Core asked the firewall for nothing while its gateway still ran")
+	}
+	h.stop()
+	h.pinholes.Protect([]string{"em1"})
+	select {
+	case got := <-asked:
+		t.Errorf("Core asked the firewall for %q after it stopped", got)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
