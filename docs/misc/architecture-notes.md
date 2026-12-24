@@ -1204,10 +1204,12 @@ first list that held one, and in each later one no earlier holder of it stands i
 DNSBLIP comes last, since a dnsbl Update builds its set from its own list alone. With De-Duplication on, the same row kept
 in two lists for two directions counts once towards the /24's limit; a host in one list and a network that holds it in another
 count as two rows, and with De-Duplication off every row counts. The closing check reports a repeated row only within one
-scope. A continent and DNSBLIP follow their own action. The networks of a continent, and of a GeoIP row in a list, neither count
-towards the limit of Max, dMax and pMax nor are replaced by a /24 (`Country`, issue #5862): they say where addresses are, not that
-they misbehave. The other feeds of such a list still count, whatever their name (issue #5753). Core does not know a group's advanced rule settings (ports, protocol, addresses,
-gateway), so a group whose rule they narrow still stands in for another one.
+scope. A continent and DNSBLIP follow their own action. The networks of a continent, and of a GeoIP row in a list, neither
+count towards the limit of Max, dMax and pMax nor are replaced by a /24 (`Country`, issue #5862): they say where addresses
+are, not that they misbehave. De-Duplication still removes a network that an earlier list covers, also with a /24 of that
+list's Max. The other feeds of such a list still count, whatever their name (issue #5753). Core does not know a group's
+advanced rule settings (ports, protocol, addresses, gateway), so a group whose rule they narrow still stands in for another
+one.
 
 **Custom Lists (issues #5316, #5332, #5516, #5552, #5746).** A group's Custom List holds addresses the user typed, or, with Enable
 Domain/AS, what its domains and AS numbers resolve to. `ipset.Kind` tells the two from each other and from a feed:

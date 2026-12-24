@@ -936,7 +936,7 @@ $section->addInput(new Form_StaticText(
 	. '<p><span class="text-danger"><strong>Warning:</strong></span> This blocks the entire range, including addresses not originally listed, and can cause false positives.</p>'
 	. '<p>Use a broad range of blocklists covering different types of malicious activity. '
 	. 'It\'s important to review false positives: add those IPs to <strong>IPv4 Suppression</strong>, or use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong>.</p>'
-	. '<p>The networks of GeoIP feeds are not counted, and stay as they are.</p>'
+	. '<p>Reputation does not count the networks of GeoIP feeds, and does not replace them with a <code>/24</code>.</p>'
 	. '<p>To exclude countries, use <strong>Country Code Settings (max/dMax)</strong>. '
 	. 'Enable <strong>De-Duplication</strong> on <strong>IP</strong> before using Reputation processing.</p>'
 	. '</div>'

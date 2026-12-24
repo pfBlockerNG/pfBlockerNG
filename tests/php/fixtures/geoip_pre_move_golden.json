@@ -39,8 +39,8 @@
     "pfblockerng_Proxy_and_Satellite.php": "f132fae8dacf52b85e0d7e843f5b631ba606597e40f738845963559ad2fe3bb4",
     "pfblockerng_Top_Spammers.php": "56e261b09aa9389a8e8d6cc4fdb338841df3dc576d7e903dff9831ef93176d8c"
   },
-  "reputation_empty": "1c3cd97f4512b62ba84bf74c1d18ae097e6db58b148dbbe39e424094548882d0",
-  "reputation_populated": "7bf0bb27ebd1e976fb6aa81997d7b2dfc470819fdee0f69848c4e24ae95b0fc0",
+  "reputation_empty": "59e1823c790397c5cd8bab8f2559d6bd4cfd2f7399a61e4f6bb81ad1a30be95c",
+  "reputation_populated": "36dd41d2f43e5987d17f18f03c0fa36399bc57fc7d33e6ef1d292e3df7ac7c9e",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
   "continent_behavior_amended": "issue #2103: generated pages route anchor layout and MaxMind documentation rendering through behavior-tested helpers",
@@ -58,5 +58,5 @@
   "reputation_directions_amended": "issue #5119: the Reputation help says the /24 block applies in every direction the replaced addresses were blocked in; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "reputation_match_lists_amended": "issue #5158: the Reputation help names each Match list Core writes to match/generated; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "refused_write_amended": "issue #5294: each generated continent page and the Reputation page shows an error and the posted form when write_config() refuses the save, and the Reputation page prints its errors below the header and reads a list the browser left out as empty; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
-  "reputation_countries_amended": "issues #5862, #5753 and #5864: the Reputation help says that GeoIP networks are not counted and what Max and dMax do without the MaxMind database, and no longer that dMax leaves out a feed named pfB; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged"
+  "reputation_countries_amended": "issues #5862, #5753 and #5864: the Reputation help says that GeoIP networks are neither counted nor replaced and what Max and dMax do without the MaxMind database, and no longer that dMax leaves out a feed named pfB; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged"
 }
