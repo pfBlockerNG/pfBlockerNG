@@ -5077,6 +5077,12 @@ RULE_PROV_FEED = "feed"
 # against QNAMEs, not hostnames, so strict LDH would be a coverage hole (#723).
 _DNSBL_LABEL_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
 
+# The code points pfb_idn_root_dot() (pfblockerng.inc) drops after a root dot: PHP removes them from a feed name, but
+# an Adblock rule reaches parse_abp() as written.
+_ABP_ROOT_DOT_MARKS = re.compile(
+    "\\.[\u034f\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]+$"
+)
+
 
 @dataclass(frozen=True)
 class Rule:
@@ -5613,7 +5619,7 @@ def parse_abp(
             rest = s[2:]
         anchor, _, opts_str = rest.partition("$")
         # split the anchor at the ABP separator ``^``; reject any path token
-        host = anchor.split("^", 1)[0]
+        host = _ABP_ROOT_DOT_MARKS.sub(".", anchor.split("^", 1)[0])
         tail = anchor.split("^", 1)[1] if "^" in anchor else ""
         if "/" in host or "*" in host or "/" in tail or tail.strip("^"):
             return None

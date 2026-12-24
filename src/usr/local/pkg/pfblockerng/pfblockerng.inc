@@ -2496,10 +2496,12 @@ function pfb_idn_to_ascii(string $domain, int $flags = IDNA_DEFAULT, int $varian
 }
 
 // Remove the invisible code points that a normalised feed can hold after a name's root dot (some of those the
-// IDN mapping deletes): idn_to_ascii() refuses such a name when the rest of it is ASCII. Text that is not
-// valid UTF-8 comes back unchanged.
+// IDN mapping deletes), and the Hangul and Khmer filler characters it ignores: idn_to_ascii() refuses such a
+// name when the rest of it is ASCII. Text that is not valid UTF-8 comes back unchanged. pfb_unbound.py reads
+// this pattern for its Adblock rules.
 function pfb_idn_root_dot(string $host): string {
-	return preg_replace('/\.[\x{034F}\x{180B}-\x{180F}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]+$/uD', '.', $host) ?? $host;
+	return preg_replace('/\.[\x{034F}\x{115F}-\x{1160}\x{17B4}-\x{17B5}\x{180B}-\x{180F}\x{3164}\x{FE00}-\x{FE0F}\x{FFA0}\x{E0100}-\x{E01EF}]+$/uD',
+	    '.', $host) ?? $host;
 }
 
 // Punycode-convert a domain, preserving a leading '.' wildcard marker; returns '' when the
@@ -2578,7 +2580,10 @@ function pfb_tld_valid(string $tld): bool {
 		return FALSE;
 	}
 	if (preg_match('/[^\x00-\x7F]/', $tld)) {
-		$tld = (string) pfb_idn_to_ascii($tld, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		// The TLD Blacklist takes a leading wildcard dot, which the conversion refuses: one comes off first.
+		$wildcard = str_starts_with($tld, '.');
+		$ascii    = (string) pfb_idn_to_ascii($wildcard ? substr($tld, 1) : $tld, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		$tld      = ($wildcard && $ascii !== '') ? ".{$ascii}" : $ascii;
 	}
 	return preg_match('/^[a-zA-Z0-9_\.\-]+$/', $tld) === 1;
 }
@@ -19437,15 +19442,16 @@ EOF;
 		$noaaaa_list = pfb_text_area_decode($pfb['dnsbl_noaaaa_list'], TRUE, TRUE, TRUE);
 		if (!empty($noaaaa_list)) {
 			foreach ($noaaaa_list as $key => $list) {
-				if (str_starts_with($list[0], '.')) {
+				// The resolver looks a query name up without its trailing dot.
+				$wildcard = str_starts_with($list[0], '.');
+				if ($wildcard) {
 					$list[0] = pfb_strip_wildcard_marker($list[0], 'pfb_unbound_python noAAAA');
-					if (pfb_is_blank($list[0])) {
-						continue;
-					}
-					$noaaaa .= "{$key} = {$list[0]},1\n";
-				} else {
-					$noaaaa .= "{$key} = {$list[0]},0\n";
 				}
+				$list[0] = rtrim($list[0], '.');
+				if (pfb_is_blank($list[0])) {
+					continue;
+				}
+				$noaaaa .= "{$key} = {$list[0]}," . ($wildcard ? '1' : '0') . "\n";
 			}
 			if (!pfb_is_blank($noaaaa)) {
 				$pfb_py_conf .= <<<EOF

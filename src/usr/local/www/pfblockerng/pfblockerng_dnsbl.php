@@ -2264,11 +2264,13 @@ if ($_POST) {
 								continue;
 							}
 							$value = array_map('trim', preg_split('/(?=#)/', $line));
+							// A row the list reader converts to nothing (a dot after an invisible character) is refused too.
+							$read_ok = ctype_print($value[0]) || !pfb_is_blank(pfb_idn_to_ascii_wildcard($value[0]));
 
 							switch ($custom_format) {
 								case 'hostname':
-									$value[0] = trim($value[0], '.');
-									if (empty(pfb_filter($value[0], PFB_FILTER_HOSTNAME, 'dnsbl'))) {
+									$value[0] = trim(pfb_idn_root_dot($value[0]), '.');
+									if (!$read_ok || empty(pfb_filter($value[0], PFB_FILTER_HOSTNAME, 'dnsbl'))) {
 										$input_errors[] = "Customlist {$custom_type}: Invalid  Hostname entry: [ " . htmlspecialchars($line) . " ]";
 									}
 									break;
@@ -2278,7 +2280,7 @@ if ($_POST) {
 									// here would validate an invalid '..host' row as a legal one.
 									$value[0] = pfb_idn_root_dot($value[0]);
 									$value[0] = rtrim($value[0], '.');
-									if (empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
+									if (!$read_ok || empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
 										$input_errors[] = "Customlist {$custom_type}: Invalid Domain name entry: [ " . htmlspecialchars($line) . " ]";
 									}
 									break;
@@ -2289,7 +2291,7 @@ if ($_POST) {
 									}
 									break;
 								case 'tld':
-									if (empty(pfb_filter($value[0], PFB_FILTER_TLD, 'dnsbl'))) {
+									if (!$read_ok || empty(pfb_filter($value[0], PFB_FILTER_TLD, 'dnsbl'))) {
 										$input_errors[] = "Customlist {$custom_type}: Invalid TLD entry: [ " . htmlspecialchars($line) . " ]";
 									}
 									break;
