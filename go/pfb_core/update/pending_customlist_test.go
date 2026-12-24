@@ -40,11 +40,11 @@ func (fx *loopFixture) group(kind string) map[string]any {
 	return fx.settings["feeds/"+kind]["groups"].([]any)[0].(map[string]any)
 }
 
-// asns writes the ranges of AS64500 and AS64501, which end in the octet last.
+// asns writes the ranges of AS64500 and AS64501, public addresses that end in the octet last.
 func (fx *loopFixture) asns(t *testing.T, last string) {
 	t.Helper()
-	touch(t, filepath.Join(fx.geoip, "asn.csv"), "start_ip,end_ip,asn\n203.0.113."+last+",203.0.113."+last+",AS64500\n"+
-		"198.51.100."+last+",198.51.100."+last+",AS64501\n")
+	touch(t, filepath.Join(fx.geoip, "asn.csv"), "start_ip,end_ip,asn\n93.184.230."+last+",93.184.230."+last+",AS64500\n"+
+		"93.184.231."+last+",93.184.231."+last+",AS64501\n")
 }
 
 // published are the entries of the list a run of the feed name published.
@@ -71,7 +71,7 @@ func TestAReloadBuildsAChangedTypedCustomList(t *testing.T) {
 		{"IPv4", "ipv4", "original", "Abuse_custom_v4.parsed.ip", "198.51.100.7", false, "198.51.100.7", "198.51.100.8", "198.51.100.8"},
 		{"IPv6", "ipv6", "original", "Abuse_custom_v6.parsed.ip", "2001:db8::7", false, "2001:db8::7", "2001:db8::8", "2001:db8::8"},
 		{"DNSBL", "dnsbl", "dnsbl", "Ads_custom.parsed.ndjson", "one.example", false, `["d","one.example"]`, "two.example", `["d","two.example"]`},
-		{"IPv4, a Domain/AS list before", "ipv4", "original", "Abuse_custom_v4.parsed.ip", "AS64500", true, "203.0.113.1", "198.51.100.8", "198.51.100.8"},
+		{"IPv4, a Domain/AS list before", "ipv4", "original", "Abuse_custom_v4.parsed.ip", "AS64500", true, "93.184.230.1", "198.51.100.8", "198.51.100.8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
@@ -128,9 +128,9 @@ func TestAReloadLeavesAChangePendingBesideADomainASList(t *testing.T) {
 		change       func(group map[string]any)
 		want         string // after the apply Update
 	}{
-		{"another AS number", "AS64501", true, func(g map[string]any) { g["customList"] = "AS64500" }, "203.0.113.2"},
-		{"a typed list turned into one", "198.51.100.1", false, func(g map[string]any) { g["customList"], g["whoisConvert"] = "AS64500", true }, "203.0.113.2"},
-		{"the list as it was", "AS64501", true, func(g map[string]any) { g["feeds"] = g["feeds"].([]any)[:1] }, "198.51.100.2"},
+		{"another AS number", "AS64501", true, func(g map[string]any) { g["customList"] = "AS64500" }, "93.184.230.2"},
+		{"a typed list turned into one", "93.184.231.1", false, func(g map[string]any) { g["customList"], g["whoisConvert"] = "AS64500", true }, "93.184.230.2"},
+		{"the list as it was", "AS64501", true, func(g map[string]any) { g["feeds"] = g["feeds"].([]any)[:1] }, "93.184.231.2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
@@ -143,8 +143,8 @@ func TestAReloadLeavesAChangePendingBesideADomainASList(t *testing.T) {
 			tc.change(group)
 			fx.answer(t, "tok-B", true)
 			fx.mustRun(t, reload())
-			if got := fx.published(t, "original", "Abuse_custom_v4.parsed.ip"); got != "198.51.100.1" {
-				t.Errorf("after the Reload: entries %q, want 198.51.100.1: a Reload resolves nothing", got)
+			if got := fx.published(t, "original", "Abuse_custom_v4.parsed.ip"); got != "93.184.231.1" {
+				t.Errorf("after the Reload: entries %q, want 93.184.231.1: a Reload resolves nothing", got)
 			}
 			if got, ok := fx.request(t)["pendingToken"]; ok {
 				t.Errorf("the Reload's apply carries the token %v, want none", got)
@@ -204,8 +204,8 @@ func TestAReloadLeavesASettingsFilesDomainASChangeWaiting(t *testing.T) {
 			t.Errorf("after the %s Update: the change waits: %t, want %t", step.req.Trigger, got, step.waits)
 		}
 	}
-	if got := fx.published(t, "original", "Abuse_custom_v4.parsed.ip"); got != "203.0.113.1" {
-		t.Errorf("entries %q, want 203.0.113.1", got)
+	if got := fx.published(t, "original", "Abuse_custom_v4.parsed.ip"); got != "93.184.230.1" {
+		t.Errorf("entries %q, want 93.184.230.1", got)
 	}
 }
 
