@@ -193,3 +193,10 @@ func TestCoreItselfTakesAMissingCredential(t *testing.T) {
 		t.Errorf("a save over the settings refuses %q, want it taken", fields)
 	}
 }
+
+// #4549: the place named is the one in the document given, beside a group that a load leaves out, and for a DNSBL group too.
+func TestAMissingReferenceNamesTheRowOfTheDocument(t *testing.T) {
+	doc := `{"feeds/dnsbl":{"groups":[{"name":"!!!"},{"name":"g","action":"unbound","feeds":[{"header":"!!!"},{"header":"h","url":"https://a.example/l","credential":"gone"}]}]}}`
+	exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
+	wantVerdict(t, exit, stdout, stderr, "feeds/dnsbl.groups[1].feeds[1].credential", "unknown_credential_set", map[string]any{"set": "gone"})
+}

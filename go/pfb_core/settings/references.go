@@ -86,7 +86,7 @@ func checkCredentialReferences(before, after map[string]map[string]any) []FieldE
 				case fields[0] == "":
 					errs = append(errs, at(path, unknownCredentialSet.With(feed["credential"])))
 				default:
-					errs = append(errs, at(path, credentialFieldsMissing.With(feed["credential"], fields)))
+					errs = append(errs, at(path, credentialLacksFields.With(feed["credential"], fields)))
 				}
 			}
 		}
