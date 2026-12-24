@@ -19,17 +19,17 @@ import (
 // Issue #5865: an RSync feed's user and password reach the rsync daemon, and nothing else.
 
 // rsyncDaemon serves <module>/list.txt ("192.0.2.1\n") from a real rsync daemon on loopback: the module feeds needs a login of secrets
-// ("user:password" lines), the module open none, and motd is what the daemon says to every client. The test accepts each connection
+// ("user:password" lines), the module open none. The test accepts each connection
 // and hands it to an rsync of its own, as inetd does, so no port is chosen twice. bin runs the client on the daemon's port, which
 // host::module cannot name; from yields the client address of each connection.
-func rsyncDaemon(t *testing.T, secrets, motd string) (bin string, from <-chan string) {
+func rsyncDaemon(t *testing.T, secrets string) (bin string, from <-chan string) {
 	t.Helper()
 	rsync, err := exec.LookPath("rsync")
 	if err != nil {
 		t.Skip("rsync is not installed: no daemon to sign in to")
 	}
 	dir := t.TempDir()
-	conf := fmt.Sprintf("use chroot = no\nmotd file = %[1]s/motd\nlog file = %[1]s/log\n"+
+	conf := fmt.Sprintf("use chroot = no\nlog file = %[1]s/log\n"+
 		"[feeds]\npath = %[1]s\nauth users = *\nsecrets file = %[1]s/secrets\n[open]\npath = %[1]s\n", dir)
 	if os.Geteuid() == 0 {
 		conf = "uid = 0\ngid = 0\n" + conf // not nobody, who cannot read the test's folder
@@ -38,7 +38,7 @@ func rsyncDaemon(t *testing.T, secrets, motd string) (bin string, from <-chan st
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{"list.txt": "192.0.2.1\n", "secrets": secrets, "motd": motd, "conf": conf,
+	for name, text := range map[string]string{"list.txt": "192.0.2.1\n", "secrets": secrets, "conf": conf,
 		"client": fmt.Sprintf("#!/bin/sh\nexec '%s' --port=%d \"$@\"\n", rsync, ln.Addr().(*net.TCPAddr).Port)} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil {
 			t.Fatal(err)
@@ -71,7 +71,7 @@ func rsyncDaemon(t *testing.T, secrets, motd string) (bin string, from <-chan st
 }
 
 func TestAnRsyncFeedSignsInToARealDaemon(t *testing.T) {
-	bin, _ := rsyncDaemon(t, "bob:s3cret pw\na@b:at\nc[d:bracket\n-x:-dash\nü:pä:ss/w@rd\n", "")
+	bin, _ := rsyncDaemon(t, "bob:s3cret pw\na@b:at\nc[d:bracket\n-x:-dash\nü:pä:ss/w@rd\n")
 	for _, c := range []struct {
 		name, module, user, password string
 		ok                           bool
@@ -95,37 +95,17 @@ func TestAnRsyncFeedSignsInToARealDaemon(t *testing.T) {
 				if res.OK != c.ok || c.ok && published(t, feed) != "192.0.2.1\n" {
 					t.Fatalf("%s as %q: %+v, published %q, want success %t", url, c.user, res, published(t, feed), c.ok)
 				}
-				if !c.ok && !strings.Contains(res.Reason, "auth failed on module feeds") {
-					t.Errorf("reason %q, want the daemon's refusal", res.Reason)
+				if !c.ok && res.Reason != "rsync exit 5" { // and none of what the daemon said
+					t.Errorf("reason %q, want rsync's exit code for a refused login alone", res.Reason)
 				}
 			})
 		}
 	}
 }
 
-// A daemon can send anything back, also the password the feed holds.
-func TestAPasswordTheServerSendsBackIsNotInTheReason(t *testing.T) {
-	for name, password := range map[string]string{"ascii": "hunter2-hunter2", "as rsync escapes it": "pä\\#101ss\x01word"} {
-		t.Run(name, func(t *testing.T) {
-			bin, _ := rsyncDaemon(t, "bob:right\n", "your password is "+password+"\n")
-			f, feed := quickFetcher(t)
-			f.RsyncBin = bin
-			req := feedfetch.Request{URL: "rsync://feed.example/feeds/list.txt", Rsync: true, Username: "bob", Timeout: 30 * time.Second}
-			if res := f.Ingest(context.Background(), feed, req); !strings.Contains(res.Reason, "your password is") {
-				t.Fatalf("before-state: the reason quotes what the daemon says, got %+v", res)
-			}
-			req.Password = password
-			res := f.Ingest(context.Background(), feed, req)
-			if res.OK || !strings.HasPrefix(res.Reason, "rsync exit 5") || strings.Contains(res.Reason, "your password") {
-				t.Fatalf("%+v, want exit 5 without what the daemon said", res)
-			}
-		})
-	}
-}
-
-// recordingRsync is a stand-in that records its arguments, its standard input and the login of its environment, prints say, and
-// exits with exit; it writes "r\n" to its destination first.
-func recordingRsync(t *testing.T, say string, exit int) (bin string, recorded func(name string) string) {
+// recordingRsync is a stand-in that records its arguments, its standard input and the login of its environment, and
+// writes "r\n" to its destination.
+func recordingRsync(t *testing.T) (bin string, recorded func(name string) string) {
 	t.Helper()
 	dir := t.TempDir()
 	bin = filepath.Join(dir, "rsync")
@@ -134,15 +114,11 @@ printf '%%s\n' "$@" >'%[1]s/args'
 cat >'%[1]s/stdin'
 printf '%%s' "${USER}" >'%[1]s/user'
 printf '%%s' "${RSYNC_PASSWORD-unset}" >'%[1]s/env'
-cat '%[1]s/say'
 eval "dst=\${$#}"
 echo r >"${dst}"
-exit %[2]d
-`, dir, exit)
-	for name, text := range map[string]string{"rsync": script, "say": say} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil {
-			t.Fatal(err)
-		}
+`, dir)
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
 	}
 	return bin, func(name string) string {
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -169,7 +145,7 @@ func TestAnRsyncLoginIsNoArgument(t *testing.T) {
 	} {
 		for url, source := range map[string]string{"rsync://feed.example:8873/m/l": "rsync://127.0.0.1:8873/m/l", "feed.example::m/l": "127.0.0.1::m/l"} {
 			t.Run(c.name+"/"+source, func(t *testing.T) {
-				bin, recorded := recordingRsync(t, "", 0)
+				bin, recorded := recordingRsync(t)
 				f, feed := quickFetcher(t)
 				f.RsyncBin = bin
 				res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: url, Rsync: true, Username: c.user, Password: c.password, Timeout: 30 * time.Second})
@@ -194,26 +170,11 @@ func TestAnRsyncLoginIsNoArgument(t *testing.T) {
 	}
 }
 
-// Output cut at its limit may end within the password, which no search for the whole password finds.
-func TestAPasswordCutByTheOutputLimitIsNotInTheReason(t *testing.T) {
-	bin, _ := recordingRsync(t, strings.Repeat("x", 4096-7)+"hunter2-hunter2", 5)
-	f, feed := quickFetcher(t)
-	f.RsyncBin = bin
-	req := feedfetch.Request{URL: "rsync://feed.example/m/l", Rsync: true, Username: "bob", Timeout: 30 * time.Second}
-	if res := f.Ingest(context.Background(), feed, req); !strings.HasSuffix(res.Reason, "xhunter2") {
-		t.Fatalf("before-state: the output is cut within the password, got %q", res.Reason)
-	}
-	req.Password = "hunter2-hunter2"
-	if res := f.Ingest(context.Background(), feed, req); res.OK || strings.Contains(res.Reason, "hunter") {
-		t.Fatalf("the reason holds a part of the password: %q", res.Reason)
-	}
-}
-
 // A line break ends the password rsync reads and the line the user is sent in; a NUL ends an environment variable.
 func TestAnRsyncLoginWithALineBreakIsRefused(t *testing.T) {
 	for _, bad := range []string{"a\nb", "a\rb", "a\x00b"} {
 		for _, req := range []feedfetch.Request{{Username: bad, Password: "s3cret"}, {Username: "bob", Password: bad}} {
-			bin, recorded := recordingRsync(t, "", 0)
+			bin, recorded := recordingRsync(t)
 			f, feed := quickFetcher(t)
 			f.RsyncBin = bin
 			req.URL, req.Rsync, req.Timeout = "rsync://feed.example/m/l", true, 30*time.Second
@@ -231,7 +192,7 @@ func TestAnRsyncURLWithALoginInItIsNoSource(t *testing.T) {
 	for _, filter := range []bool{true, false} {
 		for _, url := range []string{"rsync://bob@feed.example/m/l", " rsync://bob:s3cret@feed.example/m/l", "rsync://feed.example?@evil.example/m/l", "rsync://feed.example#@evil.example/m/l",
 			"rsync://feed.example?q/m/l", "rsync://feed.example#f/m/l"} {
-			bin, recorded := recordingRsync(t, "", 0)
+			bin, recorded := recordingRsync(t)
 			f, feed := quickFetcher(t)
 			f.RsyncBin, f.NoFilter = bin, !filter
 			res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: url, Rsync: true, Timeout: 30 * time.Second})
@@ -245,7 +206,7 @@ func TestAnRsyncURLWithALoginInItIsNoSource(t *testing.T) {
 // rsync reads 511 bytes of a password and drops the rest, so a longer one would never sign in.
 func TestAnRsyncPasswordIsHeldToWhatRsyncReads(t *testing.T) {
 	longest := strings.Repeat("p", 511)
-	bin, _ := rsyncDaemon(t, "bob:"+longest+"\n", "")
+	bin, _ := rsyncDaemon(t, "bob:"+longest+"\n")
 	f, feed := quickFetcher(t)
 	f.RsyncBin = bin
 	req := feedfetch.Request{URL: "rsync://feed.example/feeds/list.txt", Rsync: true, Username: "bob", Password: longest, Timeout: 30 * time.Second}
@@ -253,7 +214,7 @@ func TestAnRsyncPasswordIsHeldToWhatRsyncReads(t *testing.T) {
 		t.Fatalf("a password of 511 bytes: %+v, want it to sign in", res)
 	}
 	req.Password += "p"
-	stand, recorded := recordingRsync(t, "", 0)
+	stand, recorded := recordingRsync(t)
 	f.RsyncBin = stand
 	if res := f.Ingest(context.Background(), feed, req); res.Reason != "rsync password is longer than 511 bytes" || recorded("args") != "<none>" {
 		t.Fatalf("a password of 512 bytes: %+v, rsync arguments %q, want a refusal before rsync starts", res, recorded("args"))

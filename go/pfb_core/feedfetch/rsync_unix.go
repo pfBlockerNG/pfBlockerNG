@@ -3,13 +3,12 @@
 package feedfetch
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -73,9 +72,7 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 		return syscall.Kill(pgid, syscall.SIGTERM)
 	}
 	cmd.WaitDelay = killGrace + time.Second
-	var out bytes.Buffer
-	cmd.Stdout = &capped{&out, maxOutput}
-	cmd.Stderr = cmd.Stdout
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard // not nil: Run then waits for what rsync started, and the KILL below reaches it
 	err := cmd.Run()
 	if kill != nil {
 		kill.Stop() // the group is gone; never signal a reused pgid
@@ -88,7 +85,7 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 		os.Remove(dst)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return transfer{reason: "rsync exit " + strconv.Itoa(exit.ExitCode()) + ": " + quoted(out.String(), req.Password)}
+			return transfer{reason: "rsync exit " + strconv.Itoa(exit.ExitCode())}
 		}
 		return transfer{reason: "rsync could not run: " + err.Error()}
 	}
@@ -99,39 +96,9 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 	return transfer{status: 200}
 }
 
-const maxOutput = 4096 // what is kept of rsync's output
-
-var escapedByte = regexp.MustCompile(`\\#[0-3][0-7]{2}`) // rsync's form of a byte it does not print, and of the \ of such a form in the text
-
-// quoted is rsync's output for a failure's reason, or a note in its place when it holds the password, as a server can send it back,
-// or may hold the start of it, cut at the output's limit.
-func quoted(out, password string) string {
-	plain := escapedByte.ReplaceAllStringFunc(out, func(e string) string {
-		b, _ := strconv.ParseUint(e[2:], 8, 8)
-		return string([]byte{byte(b)})
-	})
-	if password != "" && (len(out) >= maxOutput || strings.Contains(plain, password)) {
-		return "output left out, it may hold the password"
-	}
-	return out
-}
-
 func removeGlob(pattern string) {
 	matches, _ := filepath.Glob(pattern)
 	for _, m := range matches {
 		os.Remove(m)
 	}
-}
-
-// capped keeps the first n bytes of rsync's output (a daemon's message can be arbitrarily long) and drops the rest.
-type capped struct {
-	b *bytes.Buffer
-	n int
-}
-
-func (c *capped) Write(p []byte) (int, error) {
-	if room := c.n - c.b.Len(); room > 0 {
-		c.b.Write(p[:min(room, len(p))])
-	}
-	return len(p), nil
 }

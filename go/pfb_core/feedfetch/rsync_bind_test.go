@@ -31,7 +31,7 @@ func TestAnRsyncTransferLeavesFromTheBindAddress(t *testing.T) {
 	}
 	probe.Close()
 
-	bin, from := rsyncDaemon(t, "", "")
+	bin, from := rsyncDaemon(t, "")
 	for _, url := range []string{"rsync://feed.example/open/list.txt", "feed.example::open/list.txt"} {
 		for _, c := range []struct {
 			bind netip.Addr
@@ -68,7 +68,7 @@ func TestTheRsyncArgumentsOfABindAddressAndAnIPv6Pin(t *testing.T) {
 		{"rsync://feed.example:8873/m/l", "2001:db8::1", "2001:db8::7", []string{"--timeout=5", "--address=2001:db8::7", "rsync://[2001:db8::1]:8873/m/l"}},
 		{"feed.example::m/l", "2001:db8::1", "", []string{"--timeout=5", "[2001:db8::1]::m/l"}},
 	} {
-		bin, recorded := recordingRsync(t, "", 0)
+		bin, recorded := recordingRsync(t)
 		f, feed := quickFetcher(t)
 		f.RsyncBin = bin
 		f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
@@ -98,7 +98,7 @@ func TestAnUnspecifiedBindAddressIsRefusedBeforeAnyTransfer(t *testing.T) {
 		"rsync": {URL: "rsync://feed.example/m/l", Rsync: true, Timeout: 30 * time.Second},
 	} {
 		for _, bind := range []string{"0.0.0.0", "::", "::ffff:0.0.0.0"} {
-			bin, recorded := recordingRsync(t, "", 0)
+			bin, recorded := recordingRsync(t)
 			f, feed := quickFetcher(t)
 			f.RsyncBin = bin
 			if err := os.WriteFile(filepath.Join(feed.Dir, "FEED.orig"), []byte("old\n"), 0o600); err != nil {
