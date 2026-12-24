@@ -3392,7 +3392,7 @@ foreach (array( 'In' => 'Source', 'Out' => 'Destination') as $adv_mode => $adv_t
 	$section->add($group);
 
 	$group = new Form_Group('Custom Gateway');
-	$group->add(new Form_Select(
+	$group->add(pfb_name_select(
 		'agateway_' . $advmode,
 		NULL,
 		$pconfig['agateway_' . $advmode],

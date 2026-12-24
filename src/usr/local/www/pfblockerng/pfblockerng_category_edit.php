@@ -1678,10 +1678,10 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 		$section->add($group);
 
 		$group = new Form_Group('Custom Gateway');
-		$group->add(new Form_Select(
+		$group->add(pfb_name_select(
 			'agateway_' . $advmode,
 			NULL,
-			$pconfig['agateway_' . $advmode],
+			(string) $pconfig['agateway_' . $advmode],
 			$options_agateway_in
 		))->setHelp('Select alternate Gateway or keep \'default\' setting.');
 
