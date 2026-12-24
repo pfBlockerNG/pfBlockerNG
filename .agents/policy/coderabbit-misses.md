@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `f0f140237`  www: select only the credential sets a hook or feed stores  (#5809) — two quota notices, no review; Codex and Leveret triaged
 - `3bfecb551`  tests: create the settings revision key before any test  (#5824) — not requested (owner); Codex and Leveret triaged
 - `262dffe67`  outpost: simulate route-based IPsec tunnels  (#5798) — finished review of `e63ed6df7` only; fix heads unreviewed; Codex and Leveret triaged
 - `dd24b98c9`  core: take the feeds catalog and the built-in list scripts from the signed bundle  (#5820) — two quota notices, no review; Leveret triaged
