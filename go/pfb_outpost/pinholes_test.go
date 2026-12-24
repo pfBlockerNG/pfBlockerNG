@@ -195,7 +195,8 @@ func TestPinholesOpenAndCloseInPf(t *testing.T) {
 		Open: holes("10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2", "10.0.0.2 192.0.2.1", "2001:db8::1 2001:db8:1::1")}),
 		"10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2", "10.0.0.2 192.0.2.1", "2001:db8::1 2001:db8:1::1")
 	root := strings.Join(f.rules["pfb_zta"], "\n")
-	if !strings.HasPrefix(root, `match in on { vtnet0 igb0.20 } tag "pfb_zta_denied"`) || !strings.HasSuffix(root, `anchor "*"`) || !strings.Contains(root, " to (self) tag \"pfb_zta_allowed\"") {
+	if !strings.HasPrefix(root, `match in on { vtnet0 igb0.20 } tag "pfb_zta_denied"`) || !strings.HasSuffix(root, `anchor "*"`) || !strings.Contains(root, " to (self) tag \"pfb_zta_allowed\"") ||
+		!strings.Contains(root, " inet to { 255.255.255.255 224.0.0.0/4 (vtnet0:broadcast) (igb0.20:broadcast) } tag \"pfb_zta_allowed\"") {
 		t.Errorf("the rules of pfb_zta are:\n%s", root)
 	}
 	if last := f.loads[len(f.loads)-1]; last != "pfb_zta" {

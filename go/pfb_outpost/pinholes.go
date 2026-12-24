@@ -167,12 +167,13 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	// These rules come before pfSense's own, which let DHCP and IPv6 neighbour discovery in: what goes to the firewall itself, and
 	// what no router forwards, is never denied.
 	on := "match in on { " + strings.Join(c.Interfaces, " ") + " }"
+	broadcast := "(" + strings.Join(c.Interfaces, ":broadcast) (") + ":broadcast)"
 	return p.withFile(ctx, fmt.Sprintf(`%[1]s tag "%[2]s"
 %[1]s to (self) tag "%[3]s"
-%[1]s inet to { 255.255.255.255 224.0.0.0/4 } tag "%[3]s"
+%[1]s inet to { 255.255.255.255 224.0.0.0/4 %[4]s } tag "%[3]s"
 %[1]s inet6 to { fe80::/10 ff00::/8 } tag "%[3]s"
 anchor "*"
-`, on, ztaDenied, ztaAllowed), "-q", "-a", zta)
+`, on, ztaDenied, ztaAllowed, broadcast), "-q", "-a", zta)
 }
 
 // patchPinholes closes c.Close, then opens c.Open.

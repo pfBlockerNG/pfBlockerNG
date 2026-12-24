@@ -54,6 +54,11 @@ func neighbour(t *testing.T, name string, here, there []string) (run func(args .
 	for _, a := range here {
 		ip("addr", "add", a, "dev", name, "nodad")
 	}
+	// no duplicate address detection: until it ends, a link asks for no neighbour, and the first packet is lost
+	if err := os.WriteFile("/proc/sys/net/ipv6/conf/"+name+"/accept_dad", []byte("0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	must(run("sh", "-c", "echo 0 > /proc/sys/net/ipv6/conf/eth0/accept_dad"))
 	ip("link", "set", name, "up")
 	must(run("ip", "link", "set", "eth0", "up"))
 	for _, a := range there {
@@ -153,6 +158,9 @@ table inet admin {
 	if _, err := try(link.PinholesPatch, link.PinholeChange{Open: []link.Pinhole{hole("10.9.0.10", "198.51.100.7", 60)}}); err == nil {
 		t.Error("a patch before any replace = nil; want an error, so that Core sends the whole")
 	}
+	if _, err := try(link.PinholesPatch, link.PinholeChange{}); err == nil {
+		t.Error("an empty patch before any replace = nil; want an error: Core finds out with it whether the table is still there")
+	}
 	wants("before anything is set up", map[[2]string]string{{"10.9.0.10", "198.51.100.7"}: "none"})
 
 	lan0 := []string{"lan0", "not-there"}
@@ -160,6 +168,9 @@ table inet admin {
 	wants("after the replace", map[[2]string]string{
 		{"10.9.0.10", "198.51.100.7"}: "allowed", {"10.9.0.10", "198.51.100.8"}: "denied", {"10.9.0.11", "198.51.100.7"}: "denied",
 		{"2001:db8:9::10", "2001:db8:1::7"}: "allowed", {"2001:db8:9::10", "2001:db8:1::8"}: "denied", {"2001:db8:9::11", "2001:db8:1::7"}: "denied"})
+
+	must(link.PinholesPatch, link.PinholeChange{})
+	wants("after an empty patch", map[[2]string]string{{"10.9.0.10", "198.51.100.7"}: "allowed"})
 
 	// one closes, one that was never open closes too, one opens, and one that closes and opens gets its new time
 	must(link.PinholesPatch, link.PinholeChange{
