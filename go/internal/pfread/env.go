@@ -1,6 +1,7 @@
 package pfread
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"net/netip"
@@ -197,7 +198,7 @@ func (e Env) policy(inbound bool, p fwsim.Packet) Policy {
 	var maybe, bypassed bool // a partial policy that takes it, or leaves it alone, may hold it
 	for _, pol := range e.IPsec {
 		switch {
-		case pol.In != inbound || !in(pol.Src, p.Src.Addr) || !in(pol.Dst, p.Dst.Addr):
+		case pol.Iface != "" || pol.In != inbound || !in(pol.Src, p.Src.Addr) || !in(pol.Dst, p.Dst.Addr):
 		case pol.Partial && pol.Action == "none":
 			bypassed = true
 		case pol.Partial:
@@ -261,10 +262,12 @@ type Policy struct {
 	Action   string
 	Partial  bool
 	Peer     netip.Addr
-	Why      string // when IPsec takes it, a code for why pf's part in that is not known; "": pf sees it leave by enc0
+	Iface    string // of a route-based tunnel: the policy holds only what is routed into it
+	Why      string // when IPsec takes it, a code for why pf's part in that is not known; "": pf sees it leave by enc0, or for one with an Iface, by that and as undersOf says
 }
 
-// encOut is the interface that shows pf what IPsec takes, before it encrypts it (FreeBSD's enc(4) and ipsec4_perform_request).
+// encOut is the interface that shows pf what IPsec takes, before it encrypts it (FreeBSD's enc(4) and ipsec4_perform_request), and what
+// comes out of a tunnel, after it decrypted it.
 const encOut = "enc0"
 
 var ipsecDiscards = []fwsim.Route{{ID: "ipsec/discard", Kind: fwsim.RouteNone}}
@@ -275,8 +278,7 @@ var unreadPolicies = Policy{Action: "ipsec", Why: "ipsec_unread"}
 // required is a transform of an inbound policy that a packet must have come through.
 var required = regexp.MustCompile(`^(esp|ah)/.*/(require|unique)`)
 
-// policiesOf is the policies that setkey -DP lists, in its order, without those of route-based tunnels (scope=ifnet), which
-// hold only what the routing table sends into their interface. A policy that names a protocol or a port, or an address that cannot
+// policiesOf is the policies that setkey -DP lists, in its order. A policy that names a protocol or a port, or an address that cannot
 // be read, is Partial: it may not hold the packet while a later policy does. sas is what setkey -D lists.
 func policiesOf(setkey, sas string) (out []Policy) {
 	lines := strings.Split(setkey, "\n")
@@ -290,20 +292,25 @@ func policiesOf(setkey, sas string) (out []Policy) {
 			continue
 		}
 		var scoped bool
+		var iface string // of a scoped policy
 		var transforms []string
 		for _, l := range lines[i+1:] {
 			if !strings.HasPrefix(l, "\t") {
 				break
 			}
-			scoped = scoped || strings.Contains(l, "scope=ifnet")
-			if l = strings.TrimSpace(l); strings.Count(l, "/") >= 3 {
+			l = strings.TrimSpace(l)
+			if strings.Contains(l, "scope=ifnet") {
+				scoped = true
+				_, iface, _ = strings.Cut(l, "ifname=")
+			}
+			if strings.Count(l, "/") >= 3 {
 				transforms = append(transforms, l)
 			}
 		}
-		if scoped {
+		if scoped && iface == "" { // the interface is gone
 			continue
 		}
-		pol := Policy{In: dir[0] == "in", Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Action: dir[len(dir)-1]}
+		pol := Policy{Iface: iface, In: dir[0] == "in", Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Action: dir[len(dir)-1]}
 		whole := pol.Src.IsValid() && pol.Dst.IsValid() && f[2] == "any" && strings.HasSuffix(f[0], "[any]") && strings.HasSuffix(f[1], "[any]")
 		pol.Partial = !whole
 		switch {
@@ -369,4 +376,33 @@ func prefixOf(s string) netip.Prefix {
 		return netip.PrefixFrom(a.WithZone(""), a.BitLen())
 	}
 	return netip.Prefix{}
+}
+
+// seen is where pf sees IPsec's packets without the tunnel's own addresses: on enc0, by the filter masks of what comes in (2, after the
+// decryption) and goes out (1, before the encryption), and for what comes in, on the interface of its tunnel, by filtertunnel of each family.
+type seen struct{ encIn, encOut, tunnel4, tunnel6 uint32 }
+
+// undersOf is what is under each of ifaces, those of route-based tunnels, in the two modes that pfSense has.
+func undersOf(ifaces []string, policies []Policy, pf seen) map[string]fwsim.Under {
+	var all fwsim.Under
+	switch pf {
+	case seen{encIn: 2, encOut: 1}:
+		all.In, all.Out = encOut, encOut
+	case seen{tunnel4: 1, tunnel6: 1}:
+	default: // by a tunable of the user
+		all.WhyIn, all.WhyOut = "ipsec", "ipsec"
+	}
+	unders := map[string]fwsim.Under{}
+	for _, name := range ifaces {
+		u, why := all, "ipsec" // without a policy the tunnel has no ends yet
+		for _, pol := range policies {
+			if !pol.In && (pol.Iface == name || pol == unreadPolicies) {
+				why = pol.Why
+				break
+			}
+		}
+		u.WhyOut = cmp.Or(why, u.WhyOut)
+		unders[name] = u
+	}
+	return unders
 }
