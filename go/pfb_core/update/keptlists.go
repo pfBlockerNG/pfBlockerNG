@@ -47,6 +47,9 @@ func (u *updater) keptLists() []keptLists {
 		}
 		if feedstage.ValidName(f.Name) { // else never joined into a path
 			k.files = append(k.files, feedstage.ListFiles(f.Kind, f.Name)...)
+			if f.WhoisConvert {
+				k.files = append(k.files, f.Name+feedstage.ResolvedSource) // else a list set to Never is resolved again (issue #5857)
+			}
 		}
 	}
 	for _, s := range dnsblipSets(u.snap) { // the DNSBL build writes them, and an ip Update reads them

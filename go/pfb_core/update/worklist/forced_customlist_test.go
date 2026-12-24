@@ -15,8 +15,8 @@ import (
 // Scenario Outline: a forced download takes the Custom Lists as the settings hold them (issue #5718)
 // GIVEN a list of this frequency and action with a feed and a changed Custom List
 // WHEN a manual Update of this scope and force runs
-// THEN it runs the Custom List with that force, also in a list set to Never, whose feed stays out, but not for another scope or a
-// disabled list.
+// THEN it runs the Custom List with that force, also in a list set to Never, whose feed runs only for force both, which parses it again
+// (issue #5857), but not for another scope or a disabled list.
 func TestAForcedDownloadRunsTheCustomLists(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -42,6 +42,9 @@ func TestAForcedDownloadRunsTheCustomLists(t *testing.T) {
 				if c.action == "unbound" { // a DNSBL list
 					in.Settings["feeds/ipv4"], in.Settings["feeds/dnsbl"] = in.Settings["feeds/dnsbl"], in.Settings["feeds/ipv4"]
 					in.Stages = map[string]*feedstage.Stage{"dnsbl": f.stage}
+					for _, name := range append(listNames("dnsbl", "A"), "A.orig") { // the feed has its list
+						writeFile(t, filepath.Join(f.dir, name), "")
+					}
 				}
 				var got []string
 				for _, item := range build(t, in).Items {
@@ -50,8 +53,12 @@ func TestAForcedDownloadRunsTheCustomLists(t *testing.T) {
 						t.Errorf("expected %s run with force %s, actual %+v", item.Feed.ID, force, item)
 					}
 				}
-				if !slices.Equal(got, c.want) {
-					t.Errorf("expected items %q, actual %q", c.want, got)
+				want := c.want
+				if c.frequency == "Never" && force == "both" {
+					want = append([]string{map[string]string{"ip": "ipv4:A_v4", "dnsbl": "dnsbl:A"}[c.scope]}, want...)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("expected items %q, actual %q", want, got)
 				}
 			})
 		}
@@ -100,11 +107,11 @@ func TestAForcedDownloadBuildsAChangedCustomList(t *testing.T) {
 	}
 }
 
-// WHEN a list set to Never has a feed without its saved download, or without its published list, THEN a forced download of both scopes runs it, and one of a single
-// scope, which settles no change, leaves it (issue #5831).
-func TestAForcedDownloadRunsANeverListsNewFeedInBothScopes(t *testing.T) {
+// WHEN a list set to Never has a feed without its saved download, or without its published list, THEN a forced download of the scheduled
+// feeds runs it, of both scopes (issue #5831) and of its own (issue #5857), but not of the other one.
+func TestAForcedDownloadRunsANeverListsNewFeed(t *testing.T) {
 	t.Parallel()
-	for scope, want := range map[string]int{"both": 1, "ip": 0} {
+	for scope, want := range map[string]int{"both": 1, "ip": 1, "dnsbl": 0} {
 		for _, missing := range []string{".orig", ".parsed.ip"} {
 			f := newFixture(t, "http://192.0.2.1/list")
 			f.group["updateFrequency"] = "Never"
@@ -119,7 +126,7 @@ func TestAForcedDownloadRunsANeverListsNewFeedInBothScopes(t *testing.T) {
 	}
 }
 
-// WHEN the domain of a Custom List does not resolve in an Update with force download or both THEN the run fails and leaves the last list
+// WHEN the new domain of a Custom List does not resolve in an Update with force download or both THEN the run fails and leaves the last list
 // and a fail marker.
 func TestAForcedDownloadKeepsTheLastListOfAFailedDomain(t *testing.T) {
 	t.Parallel()
@@ -143,6 +150,7 @@ func TestAForcedDownloadKeepsTheLastListOfAFailedDomain(t *testing.T) {
 				t.Fatalf("expected a first list, actual %+v", r)
 			}
 			answer, failure = nil, errors.New("no such host")
+			f.group["customList"] = "gone.example\n" // in a list set to Never the same text is not resolved again (issue #5857)
 			if r := run(force); r.Disposition != "failed" || r.Reason != "whois_failed" {
 				t.Errorf("expected whois_failed, actual %+v", r)
 			}

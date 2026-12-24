@@ -843,7 +843,8 @@ A write flags no custom list for a rebuild (issues #4450 and #5718). While the p
 rebuilt from the projection by a `manual` Update of its scope that is no Reload (`forceParse` without a `forceDownload`), by an `apply` Update, and,
 inside the apply window, by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. A `manual`
 Update of scope `both` that is a Reload rebuilds from the projection too, but for a Domain/AS list (`whoisConvert`), whose stored
-answer it parses again (issue #5831). Every other Update leaves the list as it is; a Reload of one scope parses the stored text again.
+answer it parses again (issue #5831). In a group whose `updateFrequency` is `Never`, a Domain/AS list is resolved once: again only when its
+text changed, when it was a typed list before, or by `forceDownload` `feeds` (issue #5857). Every other Update leaves the list as it is; a Reload of one scope parses the stored text again.
 Any `parse` takes the projection's text when none is stored.
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
@@ -1451,9 +1452,13 @@ What `forceDownload` downloads again, whether it is due or not and without askin
 | `scheduled` | the enabled feeds of the scope, but for one that has its list and whose group's `updateFrequency` is `Never` or whose `state` is `hold` |
 | `feeds` | every enabled feed of the scope, those included (issue #5857) |
 
-A feed whose body turns out unchanged is not parsed again without `forceParse`; a Custom List always is. A feed set to `Never` or on
-`hold` that has its list is downloaded or resolved again by `feeds` alone, `forceParse` without its saved download included: when that
-download fails, the feed keeps its list and nothing retries it.
+A feed whose body turns out unchanged is not parsed again without `forceParse`. With it every feed of the scope is parsed again,
+whatever `forceDownload` is, one that `scheduled` leaves out from its saved download, without a request.
+
+A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` alone. Without its saved download,
+`forceParse` leaves its list as it is. When its download fails, the feed keeps its list and nothing retries it. A feed that has no list
+yet is downloaded once, by any `forceDownload` or `forceParse` of its scope. A `geoip` feed set to `Never` reads the country data
+and asks no source, so it is still built when that data changes.
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `forceParse`, `forceDownload`) and nothing

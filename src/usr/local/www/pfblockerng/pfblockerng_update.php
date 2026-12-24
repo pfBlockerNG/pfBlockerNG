@@ -277,7 +277,7 @@ foreach (['none' => 'None', 'scheduled' => 'Scheduled feeds', 'feeds' => 'All fe
 $group->setHelp('What to download again. Default: <strong>None</strong>.'
 	. '<div class="infoblock"><dl>'
 	. '<dt>None</dt><dd>Nothing. The update downloads what it would by itself.</dd>'
-	. '<dt>Scheduled feeds</dt><dd>Every enabled feed that has a schedule. A feed that has its list is left out when it is on <strong>HOLD</strong>, '
+	. '<dt>Scheduled feeds</dt><dd>Every enabled feed. One that has its list is left out when it is on <strong>HOLD</strong>, '
 	. 'or when the <strong>Update Frequency</strong> of its group is <strong>Never</strong>.</dd>'
 	. '<dt>All feeds</dt><dd>Every enabled feed, those on <strong>HOLD</strong> and in groups set to <strong>Never</strong> included. The settings do not change.</dd>'
 	. '</dl><p>A feed whose download fails keeps the list it has. Without <strong>Force parse</strong>, a feed that turns out unchanged is not processed again. '

@@ -29,6 +29,10 @@ const (
 // parsedSource names the record of the normalized input a feed's published lists stand for, beside them as a digest sidecar.
 const parsedSource = ".parsed.src"
 
+// ResolvedSource is the suffix of the record of what a Custom List with Enable Domain/AS was resolved from, beside its answer: the
+// digest of its text (issue #5857). A typed one has none.
+const ResolvedSource = ".orig.names"
+
 // retired are what a failed transfer still publishes: the validators it drops and the probe body it consumes (#2820).
 var retired = slices.Concat([]string{".orig.etag", ".orig.lastmod", ".orig.size"}, probeFiles)
 
@@ -45,7 +49,7 @@ func ProbeFiles() []string { return slices.Clone(probeFiles) }
 // seeded are the suffixes of a feed's published files that a run reads, replaces or removes: each is hard-linked into the
 // run folder before the run starts, and every writer a run reaches replaces such a file by a rename or removes it, never
 // writes through it. ".fail" is not among them: whois touches it in place.
-var seeded = slices.Concat([]string{".orig", ChangedStamp}, feedfetch.DigestSuffixes(), retired,
+var seeded = slices.Concat([]string{".orig", ChangedStamp, ResolvedSource}, feedfetch.DigestSuffixes(), retired,
 	[]string{".raw", ".bk", ".norm", ".norm.src." + digest.XXH128})
 
 // published are the suffixes of every file a commit publishes, in the deterministic order of its renames, which COMMIT lists
