@@ -158,6 +158,7 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         finally:
             for server in servers:
                 server.shutdown()
+            h.release_pfb_dns(smoke_vm)  # while pfBlockerNG is still on: off, no Update gives port 53 back
             done = h.php_eval(smoke_vm, RESTORE % values)
             h.tell_core_the_settings_changed(smoke_vm)
             h.apply_filter_sync(smoke_vm)
@@ -228,14 +229,19 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert net.reaches(CLIENT_LAN_IP, net.one), f"the new Core lost the pinhole:\n{net.pf()}"
     assert not net.reaches(SECOND, net.one), f"the new Core opened the pinhole to another client:\n{net.pf()}"
 
-    # When the package is removed: its teardown leaves no rule and no table, and denies nothing
+    # When the package is removed: Core stops and leaves pf as it is, and the teardown leaves no rule and no table there
+    net.box.ssh(f"{h.PFB_CORE_RC} stop")
+    assert h.pfb_core_pid(net.box) == "", "Core still runs"
+    assert "pfb_zta_denied" in net.pf(), "a Core that stops took the tagging away"
     h.php_eval(net.box, "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); pfb_zta_teardown();")
     assert net.pf().strip() == ""
     assert net.reaches(SECOND, net.one), "a connection is denied after the removal"
+    h.config_set(net.box, ZTA, "")
+    net.box.ssh(f"{h.PFB_CORE_RC} start")
+    h.wait_core_api(net.box)
+    h.await_pfb_dns_settings(net.box)
 
     # Given a Captive Portal that knows one client: it lets that one through by a tag of its own
-    h.config_set(net.box, ZTA, "")
-    h.await_pfb_dns_settings(net.box)
     done = h.php_eval(net.box, PORTAL % CLIENT_LAN_IP)
     assert "OK" in done.stdout, done.stdout + done.stderr
     h.apply_filter_sync(net.box)
