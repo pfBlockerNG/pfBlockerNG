@@ -81,7 +81,7 @@ func TestCoreTracesAClientAtATime(t *testing.T) {
 	}
 }
 
-// Scenario (#4299): a trace of now ends in the answer that a client gets, whether a policy of its own, Baseline or nothing blocks the name.
+// Scenario (#4299): a trace of now ends in the answer that a client gets, whether a policy of its own or Baseline blocks the name.
 func TestCoresTraceEndsInTheClientsAnswer(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(nil), loadedSchedules(nil))
 	dnsValues, policy := r.h.dnsSettings()
@@ -98,14 +98,14 @@ func TestCoresTraceEndsInTheClientsAnswer(t *testing.T) {
 	}}
 	for name, want := range map[string]string{"own.example": "p.own", "blocked.example": clientpolicy.Baseline} {
 		ctx, cancel := context.WithTimeout(t.Context(), watchdog)
-		live, _ := resolver.LookupNetIP(ctx, "ip4", name+".")
+		live, lookupErr := resolver.LookupNetIP(ctx, "ip4", name+".")
 		cancel()
 		tr, err := r.h.trace(t.Context(), dns.TraceQuery{Name: name, Client: client}, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, _, answer := tracedClient(t, tr); !reflect.DeepEqual(answer.Addresses, live) || answer.Policy != want {
-			t.Errorf("%s: the trace ends in %+v, the client gets %v", name, answer, live)
+			t.Errorf("%s: the trace ends in %+v, the client gets %v (%v)", name, answer, live, lookupErr)
 		}
 	}
 }

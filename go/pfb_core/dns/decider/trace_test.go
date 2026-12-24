@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
@@ -82,7 +83,7 @@ func TestATraceSaysWhatEachLayerDecidesAndEndsInTheClientsAnswer(t *testing.T) {
 	f := b.open(t)
 	base := "[ads.example Base DNSBL_Base][blocked]"
 	tracker := "[tracker.example Base DNSBL_Base]"
-	off := "[safesearch off by p.first]"
+	off := "[safeSearch off by p.first]"
 	for _, c := range []struct {
 		client, name string
 		qtype        uint16
@@ -98,6 +99,9 @@ func TestATraceSaysWhatEachLayerDecidesAndEndsInTheClientsAnswer(t *testing.T) {
 		{kid, "search.example", RR_TYPE_A, "p.first::, p.second::, ::" + off + ", = ::"},
 		{other, "search.example", RR_TYPE_A, ":safesearch:search.example[to " + safe + "], = :safesearch:search.example"},
 		{"", "search.example", RR_TYPE_A, ":safesearch:search.example[to " + safe + "], = :safesearch:search.example"},
+		{other, "search.example", RR_TYPE_AAAA, ":safesearch:search.example[to 2001:db8::80], = :safesearch:search.example"},
+		{other, "redirect.example", RR_TYPE_A, ":safesearch:redirect.example[to strict.example], alias :strict.example, = :safesearch:redirect.example"},
+		{other, "doh.example", RR_TYPE_A, ":safesearch:doh.example, = :safesearch:doh.example"},
 		{kid, "xn--pple-43d.example", RR_TYPE_A, "p.first::, p.second::[alert " + IDN_FEED_MALICIOUS + "], ::" + off + ", = ::"},
 		{kid, "shop.example", RR_TYPE_A, "p.first::, p.second::, ::" + off + ", alias p.second:tracker.example, alias :tracker.example" + tracker + "[blocked], = :block:tracker.example"},
 		{parent, "shop.example", RR_TYPE_A, "p.alias::, ::, alias p.alias:tracker.example[permit tracker.example], = p.alias:permit:tracker.example"},
@@ -125,12 +129,22 @@ func TestTracesLeaveNothingBehind(t *testing.T) {
 	m.regexRuntime.timedSearch = func(re *regexp.Regexp, name string) (bool, float64) {
 		return re.MatchString(name), 2 * REGEX_WARN_MS_DEFAULT
 	}
+	pyErrors := func() string {
+		stderrRedirect.mu.Lock()
+		defer stderrRedirect.mu.Unlock()
+		return stderrRedirect.last
+	}
 	left := func() string {
 		b.rowsMu.Lock()
 		defer b.rowsMu.Unlock()
-		return fmt.Sprint(len(m.decisionDB.items), len(b.rows), len(m.regexRuntime.warned), m.dnsblLast != nil, m.snapshot.Load().gen, f.silence.seen)
+		return fmt.Sprint(len(m.decisionDB.items), len(b.rows), len(m.regexRuntime.warned), m.dnsblLast != nil, m.snapshot.Load().gen, f.silence.seen, pyErrors())
 	}
 	names := []string{"games.example", "cdn.example", "ads.example", "shop.example", "xn--pple-43d.example"}
+	logs := captureLog(t)
+	short := func(wire []byte) []byte { // an AAAA record that is no address
+		return replyTo(t, wire, 0, dnswire.RR{Name: "short.example.", Rtype: RR_TYPE_AAAA, Rclass: dnswire.CLASS_IN, TTL: 60, Rdata: []byte{1}})
+	}
+	shortWire := qtypeWire(t, "short.example.", RR_TYPE_AAAA)
 	policies := func(_ []byte, a netip.Addr) []string { return b.of[a.String()] }
 	before := left()
 	for _, name := range names {
@@ -138,8 +152,13 @@ func TestTracesLeaveNothingBehind(t *testing.T) {
 			tracesIn(t, f, kid, name, RR_TYPE_A, fwd, policies)
 		}
 	}
-	if after := left(); after != before {
-		t.Errorf("the traces left %s, before them %s", after, before)
+	tracesIn(t, f, other, "short.example", RR_TYPE_AAAA, short, nil)
+	if after := left(); after != before || logs.String() != "" {
+		t.Errorf("the traces left %s, before them %s, and logged %q", after, before, logs)
+	}
+	f.Resolve(shortWire, other, short, "TCP", "", "")
+	if f.Resolve(shortWire, other, func([]byte) []byte { return nil }, "TCP", "", ""); logs.String() == "" || !strings.Contains(pyErrors(), "compress IPv6") {
+		t.Errorf("the queries logged %q and %q, so this test shows nothing of the logs", logs, pyErrors())
 	}
 	for _, name := range names {
 		asks(t, f, kid, name, RR_TYPE_A)
@@ -265,7 +284,13 @@ func TestATraceKnowsABlockThatIsRemembered(t *testing.T) {
 		t.Fatalf("before a client asked: %s", said(tr))
 	}
 	f.Resolve(wire, kid, upstream(t), "TCP", "", "")
-	tr, live := tracesIn(t, f, kid, "shop.example", RR_TYPE_A, plain, policies), f.Resolve(wire, kid, plain, "TCP", "", "")
+	asks(t, f, kid, "ads.example", RR_TYPE_A)
+	newest := f.module.decisionDB.order.Back()
+	tr := tracesIn(t, f, kid, "shop.example", RR_TYPE_A, plain, policies)
+	if f.module.decisionDB.order.Back() != newest {
+		t.Error("the trace changed which decisions the cache forgets first")
+	}
+	live := f.Resolve(wire, kid, plain, "TCP", "", "")
 	last := tr.Layers[len(tr.Layers)-1]
 	if !slices.Equal(tr.Reply, live) || !last.Remembered || tr.Decided != (Decided{Action: "block", Rule: "tracker.example"}) {
 		t.Errorf("the trace says %s and ends in %x, the client gets %x", said(tr), tr.Reply, live)
@@ -298,6 +323,32 @@ func TestARememberedBlockIsNoLockAndEndsWithBlocking(t *testing.T) {
 	}
 	if l := trace(); l.Remembered || l.Match != nil {
 		t.Errorf("with blocking off: %+v", l)
+	}
+}
+
+// Scenario (#4299): while DNSBL Control had blocking off, a client asked a listed name whose CNAME target is listed too, and pfB-DNS
+// remembers the target's entry for the name. With blocking on again the client is blocked by that entry, and the trace names it.
+func TestATraceNamesTheEntryRememberedForAListedName(t *testing.T) {
+	b := baseline()
+	b.dns["control"] = true
+	b.with(kid, layer("p.kid", []string{"shop.example", "tracker.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
+	f := b.open(t)
+	control := func(command string) {
+		if ok, text, err := f.Control(command); !ok || err != nil {
+			t.Fatal(text, err)
+		}
+	}
+	entry := func() string {
+		return tracesIn(t, f, kid, "shop.example", RR_TYPE_A, upstream(t), func([]byte, netip.Addr) []string { return b.of[kid] }).Decided.Rule
+	}
+	if got := entry(); got != "shop.example" {
+		t.Fatalf("before a client asked, %q blocks", got)
+	}
+	control("disable")
+	asks(t, f, kid, "shop.example", RR_TYPE_A)
+	control("enable")
+	if got := entry(); got != "tracker.example" {
+		t.Errorf("%q blocks, want what is remembered", got)
 	}
 }
 

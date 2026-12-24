@@ -242,13 +242,12 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, a.Rcode, a.Records})
 		return reply
 	}, explain)
-	if client.IsValid() && who == nil && !tr.NoModule && tr.Unbuilt == "" { // no policy has a layer, or the client is bypassed
-		explain(tr.Clients, client)
-	}
-
-	late := context.Cause(ctx) == errLate
+	late := context.Cause(ctx) == errLate // before the look below, which a client's query does not wait for
 	if ctx.Err() != nil && !late {
 		return Trace{}, fmt.Errorf("the trace was cut off: %w", ctx.Err())
+	}
+	if client.IsValid() && who == nil && !tr.NoModule && tr.Unbuilt == "" { // no policy has a layer, or the client is bypassed
+		explain(tr.Clients, client)
 	}
 
 	tr.Unbuilt = cmp.Or(tr.Unbuilt, srv.view.lost["dnsbl"])
@@ -401,11 +400,17 @@ func (t *tracer) resolution(res *Resolution, asked, late bool) (chainEnd string)
 		status, code, params = Failed, "timeout", nil
 	case last.Rcode == "":
 		status, code, params = Failed, "no_answer", nil
-	case last.Rcode != "NOERROR" && last.Rcode != "NXDOMAIN":
+	case !resolved(*res):
 		status, code = Failed, "rcode"
 	}
 	t.add(SegmentResolution, status, code, params, *res)
 	return chainEnd
+}
+
+// resolved is whether the last exchange says what the name has.
+func resolved(res Resolution) bool {
+	n := len(res.Exchanges)
+	return n > 0 && (res.Exchanges[n-1].Rcode == "NOERROR" || res.Exchanges[n-1].Rcode == "NXDOMAIN")
 }
 
 // chain is the CNAME targets of e's reply from the name asked on, and "loop" or "too_long" when they do not end.
@@ -439,10 +444,14 @@ func (t *tracer) aliases(tr decider.Trace, res Resolution, chainEnd string) {
 	case status != Blocked && chainEnd != "":
 		status, code, params = Alert, chainEnd, nil
 	case len(tr.Aliases) > 0:
-	case len(res.Exchanges) == 0 || res.Exchanges[len(res.Exchanges)-1].Rcode == "":
+	case !resolved(res):
 		status, code = Skipped, "not_resolved"
-	case len(res.Chain) == 0:
+	case len(res.Chain) == 0 && before.Action != "safesearch": // whose own CNAME is not in the chain
 		status, code = Skipped, "no_cname"
+	case tr.Unbuilt != "":
+		status, code, params = Unknown, "no_snapshot", map[string]string{"reason": tr.Unbuilt}
+	case tr.NoModule:
+		status, code = Skipped, "dnsbl_off"
 	case before.Action != "" || tr.Bypass != "":
 		status, code = Skipped, "decided_before"
 	case tr.Validated:

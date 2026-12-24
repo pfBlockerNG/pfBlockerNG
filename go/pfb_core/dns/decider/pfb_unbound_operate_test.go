@@ -798,7 +798,7 @@ func TestRebuildAndSwapReportsTheNewGenerationsCountsAndRejects(t *testing.T) {
 // pfb_unbound.py's TestSingleRebindPoint: the live snapshot is bound in exactly two places, each under publishMu:
 // rebuildAndSwap, which installs a rebuilt snapshot, and publishControl, which publishes the copy a control command
 // edited. Python's control commands write the module globals in place; the snapshot rule (a published snapshot is never
-// written) makes them a second publisher here.
+// written) makes them a second publisher here. A trace binds the live one to a module of its own (#4299).
 func TestSnapshotIsStoredOnlyByRebuildAndSwapAndThePublishControlStep(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -817,9 +817,9 @@ func TestSnapshotIsStoredOnlyByRebuildAndSwapAndThePublishControlStep(t *testing
 			stores[file] = n
 		}
 	}
-	want := map[string]int{"pfb_unbound.go": 1, "pfb_unbound_control.go": 1, "trace.go": 1} // a trace's is the served one, in a module of its own
+	want := map[string]int{"pfb_unbound.go": 1, "pfb_unbound_control.go": 1, "trace.go": 1}
 	if !reflect.DeepEqual(stores, want) {
-		t.Errorf("production code binds the snapshot at %v, want %v (rebuildAndSwap and publishControl)", stores, want)
+		t.Errorf("production code binds the snapshot at %v, want %v (rebuildAndSwap, publishControl and a trace's own module)", stores, want)
 	}
 }
 

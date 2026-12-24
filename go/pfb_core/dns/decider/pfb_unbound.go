@@ -1222,8 +1222,8 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 				tld = getTld(qstate)
 			}
 			dnsbl = evaluateDomain(qName, qNameOriginal, tld, isCNAME, cfg, snap.containers())
-			if m.trace != nil && blocks && !isCNAME && (!dnsbl.isFound || dnsbl.inWhitelist) {
-				if block := m.trace.remembered(l.key+qName, snap.gen); block != nil {
+			if m.trace != nil && blocks && !isCNAME {
+				if block := m.trace.remembered(l.key+qName, snap.gen); block != nil && (!dnsbl.isFound || dnsbl.inWhitelist || block.bEval != dnsbl.bEval) {
 					dnsbl, remembered = block, true
 				}
 			}

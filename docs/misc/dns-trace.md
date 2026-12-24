@@ -19,10 +19,14 @@ A trace that its caller cancels, or that ends as pfB-DNS stops, is an error: it 
 One snapshot serves the whole trace, also when an Update ends meanwhile.
 
 A trace writes no log row, counter, IDN alert or slow-regex warning, opens no pinhole, and stores nothing in the decision cache, the reply
-cache, the servers' health or the neighbour table's memory. A reply that is in the reply cache is used, as it is for a client.
+cache, the servers' health or the neighbour table's memory. A reply that is in the reply cache is used, as it is for a client that sends no
+EDNS: the cache keeps the replies to clients with EDNS apart.
 
 **The upstream queries are real.** Unbound and the DNS servers see them, Unbound with the client's address, and Unbound may cache the answers.
-With `NoUpstream` nothing is sent.
+Unbound logs and rate-limits such a query as that client's. A trace has connections of its own, so on a slow link the handshake can cost it an
+answer that a client gets. With `NoUpstream` nothing is sent, and the reply cache is not read.
+
+Nothing limits how many traces run at once: the caller has to.
 
 ## The query
 
@@ -43,17 +47,18 @@ The segments are in this order. A step that ends the query is followed by `answe
 | `access` | `allowed`; `denied` and `refused` (blocked) end the trace; `no_client` (skipped); `not_serving` (unknown, `state`) ends it | |
 | `own_answer` | `none`; `answered` (`by`: `ddr`, `dns_name`, `local_record`) ends the trace; `listener_needed` (unknown, `by`) ends it | |
 | `clients` | `policies`; `bypassed` (`by`: `list`, `control`); `blocking_off`; `no_client`, `dnsbl_off` (skipped); `mac_unknown`, `no_snapshot` (unknown) | `TracedClient`: the User, the User Groups, the policies in order, and each other policy with why it does not apply (`disabled`, `missing`, `not-in-group`, `outside-schedule`) |
-| `layers` | `no_match`; `listed` (`policy`, `rule`): a list holds the name, but an allow rule, an unlock or DNSBL Control lets it through; `idn_alert` (alert); `block`, `noaaaa` (blocked), `permit`, `safesearch`, `bypass` (each with `policy` and `rule`); `bypassed`, `blocking_off`, `dnsbl_off` (skipped); `no_snapshot` (unknown, `reason`); `control_command` (unknown): the deprecated DNS-TXT control command, which a trace does not run | a `decider.LayerTrace` for each layer reached: the entry that matched with its feed and group, what permits it, a temporary unlock or lock that changed the verdict, the features that an earlier policy turned off |
+| `layers` | `no_match`; `listed` (`policy`, `rule`): a list holds the name, but an allow rule, an unlock or DNSBL Control lets it through; `idn_alert` (alert); `block`, `noaaaa` (blocked), `permit`, `safesearch`, `bypass` (each with `policy`, and with `rule` where one decided); `bypassed`, `blocking_off`, `dnsbl_off` (skipped); `no_snapshot` (unknown, `reason`); `control_command` (unknown): the deprecated DNS-TXT control command, which a trace does not run | a `decider.LayerTrace` for each layer reached: the entry that matched with its feed and group, what permits it, a temporary unlock or lock that changed the verdict, the features that an earlier policy turned off |
 | `resolution` | `answered` (`route`, `rcode`); `not_needed`, `resolve_off` (skipped); `no_answer`, `timeout`, `rcode` (error) | `Resolution`: each query sent, its route and the servers asked, the records, the chain of CNAMEs |
-| `cname` | as `layers`, for the CNAME targets; `not_resolved`, `no_cname`, `decided_before`, `validation_off`, `not_judged` (skipped); `loop`, `too_long` (alert) | a `decider.AliasTrace` for each target and layer |
+| `cname` | as `layers`, for the CNAME targets, `dnsbl_off` and `no_snapshot` included; `not_resolved`, `no_cname`, `decided_before`, `validation_off`, `not_judged` (skipped); `loop`, `too_long` (alert) | a `decider.AliasTrace` for each target and layer |
 | `answer` | `answered`, `nodata`, `nxdomain`, `redirected`; `blocked`, `refused`, `no_reply` (blocked); `rcode` (error); `unknown` (`because`: the segments) | `Answer`: the RCODE, the records, the addresses, the policy, action and rule that decided, the generation of the DNSBL snapshot |
 
 A block with `remembered` in its details is by a CNAME target of an earlier answer. pfB-DNS keeps such a block for the name asked, whatever
 the name's CNAMEs are now, so the client still gets it.
 
 `not_judged`: CNAME Validation is on, but the decider judges no target of this answer: a CNAME that is its only record, the answer of an
-`in-addr.arpa` name, any answer while blocking is switched off, or a DS or DNSKEY
-answer of a name that only an exact-match entry lists. `too_long`: the trace follows 16 CNAMEs, whatever the client gets.
+`in-addr.arpa` name, a DS or DNSKEY answer of a name that only an exact-match entry lists, or, where Baseline alone applies, any answer
+while blocking is switched off. For such a name or type, `layers` says `no_match` also when a list holds the name. `too_long`: `chain` ends
+after 16 CNAMEs, whatever the client gets. The details still have every target that the decider judged.
 
 `unknown` means that Core cannot say what the step would do. The answer then is `unknown` too, and its details are what is known so far.
 `mac_unknown`: a User is identified by a MAC address, and the client's is not in the neighbour table. The client may be that User.

@@ -223,7 +223,10 @@ func TestALookOnACopyLeavesNoMark(t *testing.T) {
 		r.copied().mac(t.Context(), phoneAddr)
 		time.Sleep(time.Second)
 		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
-		r.want(t, "its first query", phoneAddr, phoneMAC, 3)
+		if mac := r.copied().mac(t.Context(), phoneAddr); mac != phoneMAC || len(r.neighbours.table) != 0 {
+			t.Errorf("a copy finds %q, and the table served then holds %v", mac, r.neighbours.table)
+		}
+		r.want(t, "its first query", phoneAddr, phoneMAC, 4)
 		r.set(nil, errors.New("busy"))
 		if mac := r.copied().mac(t.Context(), phoneAddr); mac != phoneMAC || r.logs.Load() != 0 {
 			t.Errorf("a copy knows %q of a device the table held, and logged %d lines", mac, r.logs.Load())

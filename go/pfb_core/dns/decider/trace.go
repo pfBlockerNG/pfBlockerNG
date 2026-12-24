@@ -78,12 +78,12 @@ type OffFeature struct {
 	Policy  string `json:"policy"`
 }
 
-// featureNames are the Features as a trace names them.
+// featureNames are the Features by the names of a Group Policy's settings (policyFeatures in pfb_core/update).
 var featureNames = []struct {
 	bit  Features
 	name string
-}{{FeatureNoAAAA, "noaaaa"}, {FeatureSafeSearch, "safesearch"}, {FeatureYouTube, "youtube"}, {FeatureDoH, "doh"}, {FeatureTLDAllow, "tld-allow"},
-	{FeatureIDN, "idn"}, {FeatureCNAME, "cname"}, {FeatureTop1m, "top1m"}, {FeatureRegex, "regex"}}
+}{{FeatureNoAAAA, "noAaaa"}, {FeatureSafeSearch, "safeSearch"}, {FeatureYouTube, "safeSearchYoutube"}, {FeatureDoH, "safeSearchDoh"},
+	{FeatureTLDAllow, "tldAllow"}, {FeatureIDN, "idnMode"}, {FeatureCNAME, "cnameValidation"}, {FeatureTop1m, "top1m"}, {FeatureRegex, "regex"}}
 
 // Trace is Resolve, on the snapshot served now, for a client whose policies are what policiesOf says, and "" for no client, which gets
 // Baseline's alone. The reply is that of a TCP client, whole. fwd is asked what Resolve would ask Unbound; without a reply of it the trace

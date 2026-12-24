@@ -48,7 +48,7 @@ func (r *Router) Tracer() *Tracer {
 	return &Tracer{t}
 }
 
-// copyTo has to know of the server what u knows, but for its connections.
+// copyTo has to know what u knows that decides whether and where the server is asked.
 func (u *upstream) copyTo(to *upstream) {
 	u.mu.Lock()
 	defer u.mu.Unlock()

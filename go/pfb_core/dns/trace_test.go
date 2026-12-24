@@ -328,10 +328,17 @@ func TestATraceWithoutDNSBL(t *testing.T) {
 		"resolution pass answered rcode=NOERROR route=unbound; answer pass answered"; got != want {
 		t.Errorf("DNSBL off: %s, want %s", got, want)
 	}
+	alias := TraceQuery{Name: "alias.example", Client: free.Client}
+	if got := steps(off.trace(alias)); !strings.Contains(got, "cname skipped dnsbl_off") {
+		t.Errorf("DNSBL off, and a CNAME: %s", got)
+	}
 	off.g.srv.view.lost["dnsbl"] = "it did not boot" // as when DNSBL is on, and the gateway serves without it
 	if got, want := steps(off.trace(free), "allowed", "none", "no_cname"), "clients unknown no_snapshot; layers unknown no_snapshot reason=it did not boot; "+
 		"resolution pass answered rcode=NOERROR route=unbound; answer unknown unknown because=clients,layers"; got != want {
 		t.Errorf("DNSBL did not boot: %s, want %s", got, want)
+	}
+	if got := steps(off.trace(alias)); !strings.Contains(got, "cname unknown no_snapshot reason=it did not boot; answer unknown unknown because=clients,layers,cname") {
+		t.Errorf("DNSBL did not boot, and a CNAME: %s", got)
 	}
 	none := newTraceRig(t, func(r *traceRig) { r.path = "" })
 	got := steps(none.trace(free), "allowed", "none", "no_cname")
@@ -357,12 +364,25 @@ func TestATraceIsBounded(t *testing.T) {
 			t.Errorf("%s: %s, want %s", name, got, want)
 		}
 	}
+	if got := asks("broken.example"); !strings.Contains(got, "cname skipped not_resolved") {
+		t.Errorf("a failure is said to have no CNAME: %s", got)
+	}
+	if got := asks("video.example"); !strings.Contains(got, "cname skipped decided_before") {
+		t.Errorf("SafeSearch's CNAME is said to be none: %s", got)
+	}
 	if got := steps(newTraceRig(t, nil).trace(TraceQuery{Name: "loop.example"})); !strings.Contains(got, "cname alert loop") {
 		t.Errorf("with CNAME Validation on: %s", got)
 	}
 	r.g.srv.g.timeout, r.g.srv.g.grace = 100*time.Millisecond, 0
 	if got, want := asks("silent.example"), "resolution error timeout; cname skipped not_resolved; answer error rcode rcode=SERVFAIL"; got != want {
 		t.Errorf("silence: %s, want %s", got, want)
+	}
+	slow := TraceQuery{Name: "free.example", Client: netip.MustParseAddr(tracedListed), Clients: func(text []byte, a netip.Addr) clientpolicy.Explanation {
+		time.Sleep(300 * time.Millisecond) // longer than the query has, which asks for no policies of a client on the bypass list
+		return r.clients(text, a)
+	}}
+	if got := steps(r.trace(slow)); !strings.HasSuffix(got, "answer pass answered") {
+		t.Errorf("a slow look for the client's policies: %s", got)
 	}
 	r.g.srv.g.timeout = watchdog
 	_, _ = r.up.udp.Close(), r.up.tcp.Close()
