@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -50,7 +51,7 @@ func TestPackageOffReadsTheSwitchAndThePendingApplyAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := packageOff(st)
+	read := packageOff(t.TempDir(), st)
 	for _, tc := range []struct{ off, pending bool }{{true, true}, {true, false}, {false, true}} {
 		b.set(tc.off, tc.pending)
 		if off, pending := read(); off != tc.off || pending != tc.pending {
@@ -71,7 +72,37 @@ func TestPackageOffStartsNoApplyWhileScheduledWorkIsDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if off, pending := packageOff(st)(); !off || pending {
+	if off, pending := packageOff(t.TempDir(), st)(); !off || pending {
 		t.Errorf("scheduled work is disabled; packageOff = off=%t pending=%t, want off=true pending=false", off, pending)
+	}
+}
+
+// Issue #5713: a settings file has no pendingApply; its token stands for it, on the same path.
+//
+// GIVEN a settings file that turns the package off and holds a token no apply has applied
+// WHEN the scheduler's quarter hour reads the switch
+// THEN packageOff reports an apply to start, and none while scheduled work is disabled or once that token was applied.
+func TestPackageOffStartsTheApplyOfASettingsFilesToken(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings")
+	for _, disabled := range []bool{false, true} {
+		replaceFile(t, file, tokenDocument(t, `"tok-A"`, map[string]any{
+			"ingest": map[string]any{"packageDisabled": true, "scheduledWorkDisabled": disabled}}), 0o600)
+		st, err := settings.Load(&settings.PlatformFile{Path: file}, settings.Production())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if off, pending := packageOff(t.TempDir(), st)(); !off || pending == disabled {
+			t.Errorf("scheduledWorkDisabled %t: packageOff = off=%t pending=%t, want off=true pending=%t", disabled, off, pending, !disabled)
+		}
+	}
+	replaceFile(t, file, tokenDocument(t, `"tok-A"`, map[string]any{"ingest": map[string]any{"packageDisabled": true}}), 0o600)
+	st, err := settings.Load(&settings.PlatformFile{Path: file}, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "updater.json"), `{"appliedToken":"tok-A"}`)
+	if off, pending := packageOff(dir, st)(); !off || pending {
+		t.Errorf("the token was applied: packageOff = off=%t pending=%t, want off=true pending=false", off, pending)
 	}
 }

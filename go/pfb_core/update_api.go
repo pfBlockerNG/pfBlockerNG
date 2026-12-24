@@ -64,7 +64,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), Recorded: ended, Released: released, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone),
+		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st, zone),
 		NoticeApply: applyDue(stateDir, st, zone, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
@@ -170,7 +170,7 @@ func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) 
 // is scheduled work, which the notice does not start.
 func applyDue(stateDir string, st *settings.Store, zone func() *time.Location, scheduled bool) func() bool {
 	return func() bool {
-		owed := update.ApplyOwed(stateDir) || st.PendingApply()
+		owed := update.ApplyOwed(stateDir) || update.PendingApply(stateDir, st)
 		if !owed && !(scheduled && update.ApplyHeld(stateDir)) {
 			return false
 		}
@@ -287,7 +287,7 @@ func scheduleModel(st *settings.Store) func() (schedule.Model, error) {
 // packageOff reads the backend again (a failed read keeps the values read last) and reports whether pfBlockerNG's master
 // switch is off and whether a change waits for an apply: the save that turns the package off marks its change pending after
 // it told Core the settings changed (issue #4563).
-func packageOff(st *settings.Store) func() (off, pendingApply bool) {
+func packageOff(stateDir string, st *settings.Store) func() (off, pendingApply bool) {
 	return func() (bool, bool) {
 		_, _ = st.Reload(context.Background()) // a failed read keeps the values read last; the maintenance lane logs the outage
 		snap, err := st.Get([]string{"ingest"})
@@ -295,8 +295,23 @@ func packageOff(st *settings.Store) func() (off, pendingApply bool) {
 			return false, false
 		}
 		v := snap.Projections[0].Value // the apply is scheduled work: the cron-disable sentinel stops it too
-		return v["packageDisabled"] == true, st.PendingApply() && v["scheduledWorkDisabled"] != true
+		return v["packageDisabled"] == true, update.PendingApply(stateDir, st) && v["scheduledWorkDisabled"] != true
 	}
+}
+
+// withFilePending is GetUpdate with whether the settings file holds a change that waits for an apply (issue #5713), read after
+// the Update's end, which follows the record of what it applied.
+func withFilePending(get method, stateDir string, st *settings.Store) method {
+	view := get.call
+	get.call = func(ctx context.Context, params []byte) (any, error) {
+		res, err := view(ctx, params)
+		if v, ok := res.(update.View); ok && err == nil {
+			v.PendingApply = update.FilePending(stateDir, st)
+			return v, nil
+		}
+		return res, err
+	}
+	return get
 }
 
 // updateMethods are the Update and schedule methods over sched and gate (docs/misc/core-api-protocol.md, "Update and

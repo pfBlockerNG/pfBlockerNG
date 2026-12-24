@@ -2558,7 +2558,8 @@ cadence, their pending occurrences and outcomes live in Core (`schedule_state.js
 "Update and schedule"), and Core starts every Update through the `core_update` verb (`pfb_core_update_serve()`).
 `pfb_due_ledger.json` keeps only the Outpost's own: the `cron` entry's `pending_apply` flag (`ss_refresh` and `apply_reconcile`
 entries an earlier version wrote stay and are ignored since issue #3996). Core's scheduler starts an `apply` (pending change inside
-the apply window, which it reads as the adapter's `platform.pendingApply` or as work an Update left to the apply outside the
+the apply window, which it reads as the adapter's `platform.pendingApply`, as a settings file's `pendingToken` that is not the
+one Core applied last (issue #5713), or as work an Update left to the apply outside the
 window, `applyHeld` in Core's `updater.json`, issue #5486) or a `retry` (a `*.fail` marker of an enabled feed, or a
 missing DNSBL manifest) at a quarter hour with nothing else due (issue #4599; the PHP tick asked for these before). A waiting
 apply comes first, since it builds the DNSBL data too; the scheduled-work switch holds back a failed feed's retry.

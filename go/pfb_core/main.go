@@ -27,7 +27,8 @@
 //	--settings-file PATH
 //	                    read the settings from the file at the absolute PATH, which the platform owns and writes (#4752), instead of
 //	                    settings.json, whose document it holds at the revision the platform gives it. Core never writes it, so it may
-//	                    be read-only for Core: InitializeSettings and SaveSettings are refused, and SettingsChanged reads it again. A
+//	                    be read-only for Core: InitializeSettings and SaveSettings are refused, and SettingsChanged reads it again.
+//	                    Its pendingToken names a change that waits for an apply, until an apply succeeded with it (#5713). A
 //	                    file that is missing or cannot be read stops the start; later, Core keeps the settings it read last. Not
 //	                    with --settings-backend-cmd
 //	--update-cmd PATH   run the quarter-hour scheduler and serve the singleton Update (StartUpdate, GetUpdate, GetSchedule): Core
@@ -773,6 +774,7 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	maps.Copy(methods, settingsMethods(store))
 	maps.Copy(methods, resourceMethods(resourceStore))
 	maps.Copy(methods, updateMethods(stateDir, sched, gate))
+	methods["GetUpdate"] = withFilePending(methods["GetUpdate"], stateDir, store)
 	methods["SettingsChanged"] = pendingNotice(methods["SettingsChanged"], sched)
 	maps.Copy(methods, unlockMethods(resourceStore, temp))
 	maps.Copy(methods, spoaMethods(eng))
