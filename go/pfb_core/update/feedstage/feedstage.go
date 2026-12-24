@@ -122,6 +122,8 @@ type Result struct {
 	NotPlainText string `json:"notPlainText,omitempty"`
 	// SameCopy is whether a transfer whose script or parse failed brought the bytes of the copy Core has.
 	SameCopy bool `json:"sameCopy,omitempty"`
+	// Kept: a feed of a group updated Never kept what it has (KeepsList): its source was not asked. Held, it was not parsed either.
+	Kept bool `json:"kept,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -216,7 +218,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// Only AllFeeds fetches a feed again that is on Hold or of a group updated Never and has its list (issue #5857): forced both, it is
 	// parsed alone. Without its saved download there is nothing to parse again either. The lists may be back after a reboot only since
 	// the work list was decided (issue #5002), so the stage decides this again.
-	kept := !change.AllFeeds && KeepsList(dir, f)
+	keeps := KeepsList(dir, f)
+	kept := !change.AllFeeds && keeps
+	defer func() { result.Kept = kept && f.Never && f.State != "hold" }()
 	if kept && change.Force == "both" {
 		change.Force = "parse"
 	}
@@ -228,10 +232,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
 	post, _ := s.listScript(f.PostScript, f.Kind, "post")
 	if kept && !hasOrig {
-		result.Disposition, result.Reason = "held", "never"
-		if f.State == "hold" {
-			result.Reason = "hold"
-		}
+		result.Disposition = "held"
 		return result
 	}
 	// A Reload (force parse) parses the saved download, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
@@ -458,7 +459,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				switch {
 				case cancelled:
 					reason = "cancelled"
-				case f.SkipFeedPassed || KeepsList(dir, f): // a forced download that nothing retries (issue #5857)
+				case f.SkipFeedPassed || keeps: // a forced download that nothing retries (issue #5857)
 					clearFail = true
 				default:
 					file, err := create(feedPath(feed, ".fail"))

@@ -1,6 +1,7 @@
 package worklist
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -188,38 +189,46 @@ func TestLeftoversOfAnEarlierUpdateDoNotDownloadAKeptFeed(t *testing.T) {
 						t.Errorf("expected nothing pending, actual %q", plan.PendingFeeds)
 					}
 					f.wantList(t, when, "1.2.3.4\n")
+					if in.Trigger == "manual" && in.Force == "none" && present(f.path(".fail")) {
+						t.Error("expected the fail marker gone, by which the group's page shows a failed download")
+					}
 				})
 			}
 		}
 	}
 }
 
-// Scenario Outline: a forced download of all feeds takes such a feed of every kind of its scope, but not a disabled one (issue #5857).
+// Scenario Outline: a forced download of all feeds takes such a feed of every kind of its scope, but not a disabled one, and no other Update
+// asks its server (issue #5857).
 func TestForcingAllFeedsTakesKeptFeedsOfEveryKind(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		for _, c := range []struct{ kind, format, source, action string }{
-			{"ipv4", "auto", "http://192.0.2.1/list", "Deny_Inbound"}, {"ipv6", "auto", "http://192.0.2.1/list", "Deny_Inbound"},
-			{"dnsbl", "auto", "http://192.0.2.1/list", "unbound"}, {"ipv4", "whois", "feed.example", "Deny_Inbound"},
+			{"ipv4", "auto", "", "Deny_Inbound"}, {"ipv6", "auto", "", "Deny_Inbound"}, {"dnsbl", "auto", "", "unbound"}, {"ipv4", "whois", "feed.example", "Deny_Inbound"},
 			{"ipv6", "asn", "AS64500 Example", "Deny_Inbound"}, {"ipv4", "geoip", "NL", "Deny_Inbound"},
 		} {
 			t.Run(name+", "+c.kind+" "+c.format, func(t *testing.T) {
 				t.Parallel()
-				f := newFixture(t, c.source)
-				keep(f)
+				f, hits, _ := keptFixture(t, keep)
+				if c.source != "" {
+					f.setURL(c.source)
+				}
 				f.group["action"], f.row()["format"] = c.action, c.format
 				feed := "A" + suffix(c.kind)
 				writeFile(t, filepath.Join(f.dir, feed+".orig"), "1.2.3.4\n")
 				for _, list := range listNames(c.kind, feed) {
 					writeFile(t, filepath.Join(f.dir, list), "")
 				}
-				run := func(force, scope string) (ids []string) {
-					in := f.input(allFeeds(scope, force))
+				plan := func(in Input) []Item {
+					in = f.input(in)
 					own := in.Settings["feeds/ipv4"]
 					in.Settings["feeds/ipv4"] = map[string]any{"groups": []any{}}
 					in.Settings["feeds/"+c.kind] = own
 					in.Stages = map[string]*feedstage.Stage{c.kind: f.stage}
-					for _, item := range build(t, in).Items {
+					return build(t, in).Items
+				}
+				run := func(force, scope string) (ids []string) {
+					for _, item := range plan(allFeeds(scope, force)) {
 						ids = append(ids, item.Feed.ID+" "+item.Change.Force+item.Stopped)
 					}
 					return ids
@@ -227,6 +236,20 @@ func TestForcingAllFeedsTakesKeptFeedsOfEveryKind(t *testing.T) {
 				own, other := "ip", "dnsbl"
 				if c.kind == "dnsbl" {
 					own, other = other, own
+				}
+				if c.source == "" { // the others ask no server
+					others := maps.Clone(quiet)
+					others["a scheduled check"] = Input{Trigger: "scheduled", Feeds: []string{c.kind + ":" + feed}}
+					for _, force := range []string{"none", "parse", "download", "both"} {
+						others["its scope alone, "+force] = Input{Trigger: "manual", Scope: own, Force: force}
+					}
+					for when, in := range others {
+						for _, item := range plan(in) {
+							if r := f.stage.Run(t.Context(), item.Feed, item.Change); r.Disposition == "failed" || hits.Load() != 0 {
+								t.Errorf("%s: expected no request and no failure, actual %d and %+v", when, hits.Load(), r)
+							}
+						}
+					}
 				}
 				for _, force := range []string{"download", "both"} {
 					want := []string{c.kind + ":" + feed + " " + force}

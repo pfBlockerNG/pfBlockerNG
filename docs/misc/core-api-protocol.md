@@ -1452,8 +1452,9 @@ What `forceDownload` downloads again, whether it is due or not and without askin
 | `scheduled` | the enabled feeds of the scope, but for one that has its list and whose group's `updateFrequency` is `Never` or whose `state` is `hold` |
 | `feeds` | every enabled feed of the scope, those included (issue #5857) |
 
-A feed whose body turns out unchanged is not parsed again without `forceParse`. With it every feed of the scope is parsed again,
-whatever `forceDownload` is, one that `scheduled` leaves out from its saved download, without a request.
+A feed whose body turns out unchanged is not parsed again without `forceParse`, but for one with a list script and a typed Custom
+List. With it every feed of the scope is parsed again, whatever `forceDownload` is, one that `scheduled` leaves out from its saved
+download, without a request. Only a feed that `forceDownload` downloads while its credential set lacks a value is not run.
 
 A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` alone. Without its saved download,
 `forceParse` leaves its list as it is. When its download fails, the feed keeps its list and nothing retries it. A feed that has no list
@@ -1536,7 +1537,9 @@ there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Ex
   runs the script and the parse again. The script or the parse can also fail on the copy that Core has: in a Reload,
   after a check that finds the feed unchanged, or on a download with the same bytes. That failure closes with the next
   Update that parses the copy without one, such as a Reload (issue #5337). The failures of a feed put on hold close with
-  the next Update that finds its list, as it is not downloaded again.
+  the next Update that finds its list, as it is not downloaded again. Those of a feed set to `Never` that has its list stay
+  open: a failed download, or what failed on a new one, until all feeds are forced, and what failed on the copy until an
+  Update parses that again, or finds it unchanged, without one (issue #5857).
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
 - **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
 - **A missing GeoIP database** closes with the next Update that builds the IP lists with one, finds that neither dMax nor Max needs
@@ -2443,8 +2446,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
   snapshot's, as the settings read gave it, and only an `apply` Update or a `manual` Update of scope `both` hands one:
   only a walk of every feed of that snapshot builds all a pending change added. A Reload (`forceParse` alone) of scope `both` hands none
-  while a change waits and an enabled group has a Domain/AS list (issue #5831): it does not resolve the list, and Core has no record
-  of the names the list was last resolved from, so the change may be that list's. A `retry`, `scheduled` or one-scope
+  while a change waits and an enabled group has a Domain/AS list (issue #5831): it does not resolve the list, so the
+  change may be a new text of that list, which only another Update takes. A `retry`, `scheduled` or one-scope
   `manual` Update hands none, and the apply of an Update that hands none for these reasons settles nothing and moves no HA apply record (of a Reload's, only while a change waits); the change stays pending for the
   `apply` Update it asks for (issue #4621). The apply replaces a pending-changes marker that holds no valid token with a
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is

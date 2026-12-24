@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
@@ -31,7 +32,7 @@ const (
 type keptLists struct {
 	resource   string // keptIP or keptDNSBL
 	live, kept string
-	files      []string
+	files      [][]string // each feed's: its lists, then the record they go with
 }
 
 // keptLists are the lists of every scope.
@@ -46,14 +47,15 @@ func (u *updater) keptLists() []keptLists {
 			k = &names
 		}
 		if feedstage.ValidName(f.Name) { // else never joined into a path
-			k.files = append(k.files, feedstage.ListFiles(f.Kind, f.Name)...)
+			files := feedstage.ListFiles(f.Kind, f.Name)
 			if f.WhoisConvert {
-				k.files = append(k.files, f.Name+feedstage.ResolvedSource) // else a list set to Never is resolved again (issue #5857)
+				files = append(files, f.Name+feedstage.ResolvedSource) // else a list set to Never is resolved again (issue #5857)
 			}
+			k.files = append(k.files, files)
 		}
 	}
 	for _, s := range dnsblipSets(u.snap) { // the DNSBL build writes them, and an ip Update reads them
-		dnsblip.files = append(dnsblip.files, s.Alias+".txt")
+		dnsblip.files = append(dnsblip.files, []string{s.Alias + ".txt"})
 	}
 	return []keptLists{names, ip, dnsblip}
 }
@@ -87,7 +89,8 @@ func (u *updater) keptIssue(k keptLists, verb, what string, err error) {
 	}
 }
 
-// restore writes each list that live lacks and kept has a copy of. A copy that cannot be read costs its own list alone.
+// restore writes each list that live lacks and kept has a copy of; the record of a list that is there stays away, as it may be of
+// another one. A copy that cannot be read costs its own list alone.
 func (k keptLists) restore() (errs error) {
 	unpack := func(w io.Writer, r io.Reader) error {
 		z, err := gzip.NewReader(r)
@@ -97,9 +100,13 @@ func (k keptLists) restore() (errs error) {
 		_, err = io.Copy(w, z)
 		return err
 	}
-	for _, name := range k.files {
-		if live := filepath.Join(k.live, name); !exists(live) {
-			errs = errors.Join(errs, copyList(filepath.Join(k.kept, name), live, unpack))
+	for _, files := range k.files {
+		there := false
+		for _, name := range files {
+			live := filepath.Join(k.live, name)
+			if there = there || exists(live); !exists(live) && !(there && strings.HasSuffix(name, feedstage.ResolvedSource)) {
+				errs = errors.Join(errs, copyList(filepath.Join(k.kept, name), live, unpack))
+			}
 		}
 	}
 	return errs
@@ -112,8 +119,9 @@ func (k keptLists) keep() error {
 		return err
 	}
 	held, errs := os.ReadDir(k.kept)
+	configured := slices.Concat(k.files...)
 	for _, e := range held {
-		if !slices.Contains(k.files, e.Name()) {
+		if !slices.Contains(configured, e.Name()) {
 			errs = errors.Join(errs, os.Remove(filepath.Join(k.kept, e.Name())))
 		}
 	}
@@ -122,8 +130,13 @@ func (k keptLists) keep() error {
 		_, err := io.Copy(z, r)
 		return cmp.Or(err, z.Close())
 	}
-	for _, name := range k.files {
-		errs = errors.Join(errs, copyList(filepath.Join(k.live, name), filepath.Join(k.kept, name), pack))
+	for _, files := range k.files {
+		for _, name := range files {
+			if err := copyList(filepath.Join(k.live, name), filepath.Join(k.kept, name), pack); err != nil {
+				errs = errors.Join(errs, err)
+				break // the record of a list that is not kept would pass for that of the copy before it
+			}
+		}
 	}
 	return errs
 }

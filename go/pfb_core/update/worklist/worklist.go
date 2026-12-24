@@ -387,14 +387,14 @@ func unpublished(c candidate) bool {
 }
 
 // pass is a pass without a check (the former PHP sync_package_pfblockerng() called directly): every feed of the scope, a feed
-// with a fail marker or without its lists downloaded, any other reused (the stage reuses one that keeps its list whatever the verdict), or every one parsed again
+// with a fail marker or without its lists downloaded, any other reused, or every one parsed again
 // for force parse, which takes the text of a typed Custom List from the settings in an Update of both scopes.
 func (b *builder) pass(cands []candidate, force string) Plan {
 	plan := Plan{Decision: Now}
 	for _, c := range cands {
 		switch {
-		case force != "parse" && c.stop == "" && c.feed.State == "hold" && feedstage.ListsPublished(c.dir, c.feed):
-			plan.Items = append(plan.Items, b.hold(c, force)) // held, as the walk holds it; a Reload is never held
+		case force != "parse" && c.stop == "" && keepsList(c):
+			plan.Items = append(plan.Items, b.hold(c, force)) // as the walk holds it; a Reload holds none
 			continue
 		case refusedListSource(c) && (force != "parse" || !regularExists(c.path(".orig"))):
 			// A Reload parses a saved baseline again without resolving the source.
@@ -418,11 +418,9 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 	return plan
 }
 
-// walk is the former PHP pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and every feed with a fail marker; a Force
-// Check (forceAll) runs those of the scope with the force, unchecked, and every Custom List, of a group updated Never too (issue
-// #5718). Of such a group, force download takes the feeds without their lists or their saved download (issues #5831 and #5857), and force
-// both every feed, which the stage parses again as a Reload does. With AllFeeds it downloads every feed, of a group updated Never and on
-// Hold too (issue #5857).
+// walk is the former PHP pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and those with a fail marker. A forced
+// download (forceAll) runs, unchecked, the feeds of the scope and every Custom List (issue #5718), but of a group updated Never only a feed
+// that lacks its list or its saved download, or that force both parses again, unless AllFeeds takes all (issue #5857).
 func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool) Plan {
 	force := "none"
 	if forceAll {

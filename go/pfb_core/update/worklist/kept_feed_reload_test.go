@@ -8,7 +8,7 @@ import (
 )
 
 // Scenario Outline: a Reload fetches nothing for a feed that keeps its list (issue #5857)
-// GIVEN a feed set to Never or on Hold that has its list but no saved download, with or without the value of its credential
+// GIVEN a feed set to Never or on Hold that has its list but no saved download
 // WHEN a Reload runs THEN no source is asked, nothing is reported and the list stays;
 // GIVEN such a feed without a list WHEN a Reload runs THEN it is fetched, as before.
 func TestAReloadFetchesNothingForAKeptFeed(t *testing.T) {
