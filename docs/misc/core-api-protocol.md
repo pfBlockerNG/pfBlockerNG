@@ -791,7 +791,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, or `""` for the default route; `""` |
 | `preScript`, `postScript` | string, a file name in Core's script directory or `""`; not `.` or `..`, no leading `-`, `/` or control character; `""` |
 | `customList` | UTF-8 string (invalid stored bytes scrubbed on read without rewriting storage), `""` |
-| `suppressionCidr` (IPv4) | int 0 to 32 (0: off), `0` |
+| `suppressionCidr` (IPv4) | int 0 to 32 (0: off), `0`; the group's own Suppression CIDR Limit, over `suppressionCidrV4` for each feed but a `geoip` one, which neither limit cuts (issue #5861) |
 | `whoisConvert` (IP) | bool, `false` |
 | `listClass` (IP, derived) | enum `none` `deny` `permit` `match` `native`, `none` |
 | `statesRemoval` (IP) | bool, `true`: States Removal, the list's part in [`killStates`](#projection-policyip); pfSense's adapter has none |
