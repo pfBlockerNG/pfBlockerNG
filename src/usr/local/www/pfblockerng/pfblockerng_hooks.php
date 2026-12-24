@@ -399,12 +399,10 @@ foreach ($rowdata as $r_id => $row) {
 
 	if ($pfb_show_credentials) {
 		// A Starlark hook's alone: the script picker's JS disables it for any other, and a disabled select posts nothing
-		$credentials = new Form_Select(
+		$credentials = pfb_credential_select(
 			'hook_credentials-' . $r_id,
-			NULL,
 			pfb_hook_credential_sets($row['credential_sets'] ?? NULL),
-			$pfb_credential_options,
-			TRUE
+			$pfb_credential_options
 		);
 		$credentials->setHelp(($numrows == $rowcounter) ? 'Credential sets' : NULL)
 		  ->setAttribute('aria-label', gettext('Credential sets'))

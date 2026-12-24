@@ -2167,6 +2167,33 @@ if (!class_exists('Form_Input', FALSE)) {
 	}
 }
 
+if (!class_exists('Form_Select', FALSE)) {
+	// pfSense's Form_Select: it marks the selected options with the loose comparisons of Form_Select::_getInput().
+	class Form_Select extends Form_Input
+	{
+		public function __construct(string $name, ?string $title, private mixed $selected, private array $options, private bool $multiple = FALSE)
+		{
+			parent::__construct($multiple ? "{$name}[]" : $name, $title);
+		}
+
+		public function setAttribute(string $key, mixed $value = NULL): static
+		{
+			return $this;
+		}
+
+		public function __toString(): string
+		{
+			$options = '';
+			foreach ($this->options as $value => $name) {
+				$selected = $this->multiple ? in_array($value, (array) $this->selected) : $this->selected == $value;
+				$options .= '<option value="' . htmlspecialchars((string) $value) . '"' . ($selected ? ' selected' : '') . '>'
+					. htmlspecialchars((string) $name) . '</option>';
+			}
+			return '<select name="' . htmlspecialchars($this->name) . "\">{$options}</select>";
+		}
+	}
+}
+
 // Stand-ins for the functions of pfSense that expand a firewall alias.
 
 if (!function_exists('alias_make_table')) {
