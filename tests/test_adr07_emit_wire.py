@@ -43,6 +43,7 @@ def _build(
     user_feeds: Iterable[str] = (),
     tld_exclusion: Iterable[str] = (),
     permit_feeds: Iterable[str] = (),
+    tld_blacklist: Iterable[str] = (),
 ) -> P.BuildResult:
     """Build from an in-memory manifest. ``feeds`` maps a feed name -> raw lines;
     each line is routed by its OWN shape (the permanent per-line capture guard,
@@ -54,6 +55,7 @@ def _build(
     merged into whiteDB as band-6 user allows exactly like ``user_whitelist``.
     ``top1m_feeds`` names the feeds whose Groups tick TOP1M filtering. ``permit_feeds``
     names the feeds in permit mode (every host line is a band-2 wildcard allow).
+    ``tld_blacklist`` is the TLD Blacklist; empty leaves every present caller unchanged.
     """
     raw_store = {name: lines for name, lines in feeds.items()}
     user_set = set(user_feeds)
@@ -74,7 +76,7 @@ def _build(
         ],
     }
     config = {
-        "tld_wildcard_blacklist": [],
+        "tld_wildcard_blacklist": list(tld_blacklist),
         "tld_wildcard_exclusion": list(tld_exclusion),
         "user_whitelist": list(user_whitelist),
         "user_unlock": list(user_unlock),

@@ -148,7 +148,14 @@ the block is logged under. It had been the row written last, so a `Primary` grou
 other one, a feed could replace a Custom List entry, and an Adblock rule always replaced a plain
 row. A winner that does not block every name of the key (a `.host^`, or a group that TOP1M filters)
 leaves the rest to the next in rank. An exact entry is still looked up before a wildcard one. The
-whole-TLD entries of the TLD Blacklist belong to no row and come last in their band.
+whole-TLD entries of the TLD Blacklist are user blocks, so a feed row loses to them. They belong to
+no manifest row, so a Custom List at that same band listed first keeps the name.
+
+**Amended by issue #5895: a feed exception does not lift what the user blocked.** The TLD Blacklist,
+TLD Allow and IDN Always block at the user band, like the Custom List and the Regex List; an
+exception of a feed and a Permit source stay below it. IDN Confusable stays at the feed band,
+because it is a guess that a feed can correct. With a feed exception or regex loaded, the strongest
+rule is also the one that is logged; without one, the first match is logged, as before.
 
 **Amended by issue #4286: a `$badfilter` prunes only a rule of its own type.** `reconcile()`
 prunes a feed rule whose kind (block or allow) and signature both match a feed `$badfilter`.
