@@ -1222,9 +1222,9 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   file is missing or damaged, it is the process's local zone (logged once per outage). Core plans what is due from
   `settings/schedule` and the `settings/feeds/*` projections as they are then (a save or `SettingsChanged` refreshes them),
   reserves the occurrences and starts a `scheduled` Update with the feeds and Extras (`extra:dcc`, `extra:bl`) that are due.
-  Nothing due starts nothing. While `ingest.packageDisabled` is true (issue #4563) it plans and reserves nothing: it starts
-  only the `apply` of a change that waits for one, and not even that while `ingest.scheduledWorkDisabled` is true (see
-  [the Core Updater loop](#the-core-updater-loop)).
+  Nothing due starts nothing. Core reads `settings/ingest` again first. While `packageDisabled` is true (issue #4563) it plans
+  and reserves nothing and starts only the `apply` of a change that waits for one (see
+  [the Core Updater loop](#the-core-updater-loop)). While `scheduledWorkDisabled` is true it starts nothing at all (issue #5029).
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
   the Outpost's maintenance run that tells Core is up to 15 minutes away. A failed read keeps the values in Core's memory, is logged
@@ -3149,8 +3149,9 @@ any other version (exit 2, nothing run, no result). While it serves, `pfb_logger
 `update.log`; the `pfblockerng_run.log` is not opened. Pinned by `CoreUpdateServeTest`.
 
 The `.pfb_cron_disable` sentinel (`pfb_cron_disabled()`, the `maintenance` projection's `scheduledWorkDisabled`) suppresses
-scheduled work: the loop ends a `scheduled` Update `skipped` before any stage, and the apply exits 75 on a `scheduled`
-request while the sentinel exists. `manual`, `apply` and `retry` are unaffected.
+scheduled work: Core's quarter hour starts no Update while the sentinel exists. When it appears after a `scheduled` Update
+started, the loop ends that Update `skipped` before any stage, and the apply exits 75 on it. A `manual`, `apply` or `retry`
+Update asked for is unaffected.
 
 **The Update page** (`pfblockerng_update.php`) is Core's client. Run Now, Force and the Wizard reload call `pfb_update_start()`: a
 `StartUpdate` of `manual` with the page's scope and force (allow-listed before the call), and an Update that already runs is

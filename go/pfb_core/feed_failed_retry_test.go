@@ -14,10 +14,13 @@ import (
 // makes a quarter hour with nothing else due a `retry` Update, as a missing DNSBL manifest does; a marker that names no
 // scheduled feed starts nothing. The retry is scheduled work: the off switch holds it back, as it held back the cron tick.
 // A change that waits for an apply comes first, as the tick's apply did: a retry's apply would settle it without building it.
+// Issue #5029: the switch stops a due feed's Update before it starts. One that started and then skipped itself would refuse,
+// or take the place of, an Update asked for at that moment.
 func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 	for _, tc := range []struct {
 		name, folder, marker string
 		off, pending         bool   // the scheduled-work off switch is present; the platform reports a pending change
+		due                  bool   // the feed is due
 		want                 string // the trigger of the Update the quarter hour started, "" for none
 	}{
 		{name: "an enabled IPv4 feed failed", folder: "original", marker: "Feed1_v4.fail", want: "retry"},
@@ -25,6 +28,8 @@ func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 		{name: "an IPv4 feed's marker in the DNSBL folder", folder: "dnsbl", marker: "Feed1_v4.fail"},
 		{name: "a failed feed with scheduled work off", folder: "original", marker: "Feed1_v4.fail", off: true},
 		{name: "a failed feed and a pending change", folder: "original", marker: "Feed1_v4.fail", pending: true, want: "apply"},
+		{name: "a due feed", folder: "original", marker: "Other_v4.fail", due: true, want: "scheduled"},
+		{name: "a due feed with scheduled work off", folder: "original", marker: "Other_v4.fail", due: true, off: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := holdQuarters(t)
@@ -57,9 +62,13 @@ func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 			if err := os.Mkdir(state, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			// nothing is due: the feed and the Extras finished an occurrence later than any of today's
+			// not due: finished an occurrence later than any of today's, as the Extras did
 			done := `{"last_completed_occurrence":4102444800,"completion_outcome":"success"}`
-			if err := os.WriteFile(filepath.Join(state, "schedule_state.json"), []byte(`{"schema":1,"items":{"ipv4:Feed1_v4":`+done+
+			feed := done
+			if tc.due {
+				feed = `{"last_completed_occurrence":1,"completion_outcome":"success"}`
+			}
+			if err := os.WriteFile(filepath.Join(state, "schedule_state.json"), []byte(`{"schema":1,"items":{"ipv4:Feed1_v4":`+feed+
 				`,"extra:dcc":`+done+`,"extra:bl":`+done+`}}`), 0o600); err != nil {
 				t.Fatal(err)
 			}

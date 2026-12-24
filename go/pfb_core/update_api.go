@@ -285,8 +285,8 @@ func scheduleModel(st *settings.Store) func() (schedule.Model, error) {
 }
 
 // packageOff reads the backend again (a failed read keeps the values read last) and reports whether pfBlockerNG's master
-// switch is off and whether a change waits for an apply: the save that turns the package off marks its change pending after
-// it told Core the settings changed (issue #4563).
+// switch is off or scheduled work is disabled (issue #5029), and whether a change waits for an apply: the save that turns
+// the package off marks its change pending after it told Core the settings changed (issue #4563).
 func packageOff(stateDir string, st *settings.Store) func() (off, pendingApply bool) {
 	return func() (bool, bool) {
 		_, _ = st.Reload(context.Background()) // a failed read keeps the values read last; the maintenance lane logs the outage
@@ -295,7 +295,8 @@ func packageOff(stateDir string, st *settings.Store) func() (off, pendingApply b
 			return false, false
 		}
 		v := snap.Projections[0].Value // the apply is scheduled work: the cron-disable sentinel stops it too
-		return v["packageDisabled"] == true, update.PendingApply(stateDir, st) && v["scheduledWorkDisabled"] != true
+		disabled := v["scheduledWorkDisabled"] == true
+		return v["packageDisabled"] == true || disabled, update.PendingApply(stateDir, st) && !disabled
 	}
 }
 

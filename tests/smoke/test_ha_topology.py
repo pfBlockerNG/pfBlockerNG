@@ -182,8 +182,8 @@ def test_core_automatic_ha_sync_reaches_secondary(ha_pair: HaPair) -> None:
         )
         assert added.returncode == 0 and "OK" in added.stdout, f"could not add the sentinel alias: {added}"
         assert h.guest_file_contains(primary, CONFIG, sentinel), f"sentinel {sentinel} not on the primary"
-        assert not h.guest_file_contains(secondary, CONFIG, sentinel), f"sentinel {sentinel} already on the secondary"
 
+        # write_config() starts pfSense's own filter sync, so the secondary may have the alias already (issue #5029)
         synced = primary.ssh("/etc/rc.filter_synchronize", timeout=300.0)
 
         assert synced.returncode == 0, f"rc.filter_synchronize failed: rc={synced.returncode} {synced.stderr!r}"

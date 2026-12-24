@@ -57,8 +57,7 @@ STATE_FILES = (
     f"{h.PFB_OUTPOSTDIR}/pfb_sync_copied.json",
 )
 # Written once per apply pass by pfb_apply_objects() (the Core Updater's apply; a settings save and an apply deferred
-# outside the apply window write none). Core's own Update lines count Updates, not apply passes: a scheduled Update
-# skipped at the quarter hour logs its settings revision too.
+# outside the apply window write none). Core's own Update lines count Updates, not apply passes.
 APPLY_BANNER = "===[  Aliastables / Rules  ]"
 # Salvage caps for events whose only completion signal is a record: never assertions.
 SETTLE_TIMEOUT = 300.0
