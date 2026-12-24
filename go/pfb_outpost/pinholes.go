@@ -18,13 +18,17 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/turn"
 )
 
-// The pf rules of pfB-ZTA (#5744). The anchor zta tags each new connection of a protected client as denied, and the anchors in it,
+// The pf rules of pfB-ZTA (#5744). The anchor ztaAnchor tags each new connection of a protected client as denied, and the anchors in it,
 // which the clients share, tag it as allowed when a table of the client holds the destination: pf goes by the last match rule. Rules
 // of the administrator, or pfBlockerNG's own, act on the tags.
+//
+// A packet has one tag. pfSense's anchor userrules comes after the rules that need another's (Captive Portal, NAT reflection), and
+// before the administrator's.
 //
 // pfSense allows 512 anchors, so a client has none of its own. In one anchor for all, each new client would load everyone's rules.
 const (
 	zta        = "pfb_zta"
+	ztaAnchor  = "userrules/" + zta
 	ztaBuckets = 64
 	ztaAllowed = "pfb_zta_allowed"
 	ztaDenied  = "pfb_zta_denied"
@@ -83,7 +87,7 @@ func tableClient(name string) (netip.Addr, bool) {
 // bucketOf is the anchor that holds a client's rule and table.
 func bucketOf(client netip.Addr) string {
 	b := client.As16()
-	return fmt.Sprintf("%s/b%d", zta, b[15]%ztaBuckets)
+	return fmt.Sprintf("%s/b%d", ztaAnchor, b[15]%ztaBuckets)
 }
 
 // byClient is the destinations of holes by anchor and client.
@@ -140,13 +144,13 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 		return err
 	}
 	if len(c.Interfaces) == 0 {
-		if err := p.withFile(ctx, "", "-q", "-a", zta); err != nil {
+		if err := p.withFile(ctx, "", "-q", "-a", ztaAnchor); err != nil {
 			return err
 		}
 	}
 	want := byClient(c.Open)
 	for n := range ztaBuckets {
-		bucket := fmt.Sprintf("%s/b%d", zta, n)
+		bucket := fmt.Sprintf("%s/b%d", ztaAnchor, n)
 		if len(want[bucket])+len(held[bucket]) == 0 {
 			continue
 		}
@@ -164,8 +168,7 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	if len(c.Interfaces) == 0 {
 		return nil
 	}
-	// These rules come before pfSense's own, which let DHCP and IPv6 neighbour discovery in: what goes to the firewall itself, and
-	// what no router forwards, is never denied.
+	// What goes to the firewall itself, and what no router forwards, is never denied.
 	on := "match in on { " + strings.Join(c.Interfaces, " ") + " }"
 	broadcast := "(" + strings.Join(c.Interfaces, ":broadcast) (") + ":broadcast)"
 	return p.withFile(ctx, fmt.Sprintf(`%[1]s tag "%[2]s"
@@ -173,7 +176,7 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 %[1]s inet to { 255.255.255.255 224.0.0.0/4 %[4]s } tag "%[3]s"
 %[1]s inet6 to { fe80::/10 ff00::/8 } tag "%[3]s"
 anchor "*" in on { %[5]s }
-`, on, ztaDenied, ztaAllowed, broadcast, strings.Join(c.Interfaces, " ")), "-q", "-a", zta)
+`, on, ztaDenied, ztaAllowed, broadcast, strings.Join(c.Interfaces, " ")), "-q", "-a", ztaAnchor)
 }
 
 // patchPinholes closes c.Close, then opens c.Open.
@@ -245,9 +248,9 @@ func (p *pfTables) loadIn(ctx context.Context, bucket, table, op string, address
 	return p.withFile(ctx, strings.ReplaceAll(spaced(addresses), " ", "\n")+"\n", "-q", "-a", bucket, "-t", table, "-T", op)
 }
 
-// tagging is whether a replace set up the anchor zta, and it is still there.
+// tagging is whether a replace set up the anchor ztaAnchor, and it is still there.
 func (p *pfTables) tagging(ctx context.Context) (bool, error) {
-	out, err := p.run(ctx, "-a", zta, "-sr")
+	out, err := p.run(ctx, "-a", ztaAnchor, "-sr")
 	return strings.Contains(string(out), ztaDenied), err
 }
 
@@ -271,11 +274,11 @@ func (p *pfTables) ruledClients(ctx context.Context, bucket string) (map[netip.A
 
 // clientTables are the clients that have a table, by anchor. pfctl lists a table of an anchor as `<flags>\t<name>@<anchor>`.
 func (p *pfTables) clientTables(ctx context.Context) (map[string][]netip.Addr, error) {
-	anchors, err := p.run(ctx, "-sA")
-	if err != nil || !slices.Contains(strings.Fields(string(anchors)), zta) { // pfctl fails to list the tables of an anchor that pf does not have
+	anchors, err := p.run(ctx, "-vsA")
+	if err != nil || !slices.Contains(strings.Fields(string(anchors)), ztaAnchor) { // pfctl fails to list the tables of an anchor that pf does not have
 		return nil, err
 	}
-	out, err := p.run(ctx, "-a", zta+"/*", "-vsT")
+	out, err := p.run(ctx, "-a", ztaAnchor+"/*", "-vsT")
 	if err != nil {
 		return nil, err
 	}

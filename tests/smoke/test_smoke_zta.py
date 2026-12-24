@@ -109,8 +109,8 @@ class Net:
 
     def pf(self) -> str:
         return self.box.ssh(
-            "/sbin/pfctl -a pfb_zta -sr; for b in $(jot 64 0); do /sbin/pfctl -a pfb_zta/b$b -sr; done;"
-            " /sbin/pfctl -a 'pfb_zta/*' -vsT"
+            "a=userrules/pfb_zta; /sbin/pfctl -a $a -sr; for b in $(jot 64 0); do /sbin/pfctl -a $a/b$b -sr; done;"
+            ' /sbin/pfctl -a "$a/*" -vsT'
         ).stdout
 
 
@@ -165,19 +165,18 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert not net.reaches(CLIENT_LAN_IP, net.one, net.blocked_port), "the administrator's port rule does not block"
 
     # As the Outpost relies on: pfctl lists the tables of an anchor that holds no other yet
-    anchor = "/sbin/pfctl -q -a smoke5744"
+    anchor = "userrules/smoke5744"
     listed = net.box.ssh(
-        f"echo 'anchor \"*\"' | {anchor} -f - && /sbin/pfctl -a 'smoke5744/*' -vsT; rc=$?; {anchor} -F rules; exit $rc"
+        f"echo 'anchor \"*\"' | /sbin/pfctl -q -a {anchor} -f - && /sbin/pfctl -a '{anchor}/*' -vsT; rc=$?;"
+        f" /sbin/pfctl -q -a {anchor} -F rules; exit $rc"
     )
     assert (listed.returncode, listed.stdout) == (0, ""), listed.stdout + listed.stderr
 
-    # When the LAN is protected, before any lookup: nothing outside can be reached, and what is on the network can
+    # When the LAN is protected, before any lookup: nothing outside can be reached, and what is on the network can.
+    # No filter reload is needed: pfSense's own ruleset has the anchor's place
     h.config_set(net.box, ZTA, "lan")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1)
-    assert "pfb_zta_denied" in net.pf(), "Core set up no tagging while the ruleset does not name the anchor yet"
-    h.apply_filter_sync(net.box)
-    assert 'anchor "pfb_zta"' in net.box.ssh("/sbin/pfctl -sr").stdout
     held = net.pf()
     assert "pfb_zta_denied" in held, f"Core set up no tagging:\n{held}"
     assert not net.reaches(CLIENT_LAN_IP, net.one), f"a connection without a lookup is not denied:\n{held}"
@@ -237,5 +236,3 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1)
     assert net.pf().strip() == ""
     assert net.reaches(CLIENT_LAN_IP, net.two), "a connection is denied with pfB-ZTA off"
-    h.apply_filter_sync(net.box)
-    assert 'anchor "pfb_zta"' not in net.box.ssh("/sbin/pfctl -sr").stdout

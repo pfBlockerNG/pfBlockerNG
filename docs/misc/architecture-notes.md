@@ -395,18 +395,22 @@ connection that comes in on it is tagged by whether pfB-DNS gave that client tha
   whoever made it (the decider, DDR, the DNS name, local records).*
 - *The firewall. `pinhole.Keeper` keeps the firewall's pinholes as the table has them, through the Outpost's `pinholes` job
   (`go/internal/link/pinholes.go`): `patch` opens and closes some, `replace` sets up all of them, `list` reads them back when Core starts. A reply
-  that opens an address waits until the firewall has it, 250 ms at most; it does not wait while the Outpost fails or hangs. After a failure Core sends the
-  whole table again. Core closes each pinhole by its own timer; the firewall holds each 5 minutes longer, so that a repeated lookup asks for nothing.
-  pf keeps no time for a table's addresses: a Core that starts gives the pinholes it finds there the longest time there is, 24 hours and 10 minutes.*
+  that opens an address waits until the firewall has it, 250 ms at most. It does not wait for a client on loopback, at the UDP query limit, while
+  the Outpost fails, or once a reply waited in vain, until the Outpost answers again. After a failure Core sends the whole table again, but reads
+  the list again when that is what failed. Core closes each pinhole by its own timer; the firewall holds each 5 minutes longer, so that a repeated lookup asks for nothing.
+  pf keeps no time for a table's addresses: a Core that starts gives the pinholes it finds there the longest time there is, 24 hours and 10 minutes. While Core is down, its pinholes in pf stay open.*
 - *Which clients. Every client of pfB-DNS gets pinholes and waits for them, also one on an interface that is not protected: Core knows a client's
   address, not the interface its connections will come in on (a router can stand between them).*
 - *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot
   start, no reply opens an address, and a new connection is tagged as denied. Nothing is tagged without one: pfBlockerNG or pfB-DNS is off, or
   pfB-DNS needs a DNS Resolver that is disabled. After a boot nothing is tagged until Core has read the platform document.*
-- *pf (`go/pfb_outpost/pinholes.go`). The anchor `pfb_zta`, which `pfb_crowdsec_rules()` names in the ruleset, tags a connection
+- *pf (`go/pfb_outpost/pinholes.go`). The anchor `userrules/pfb_zta` tags a connection
   `pfb_zta_denied`, and one of 64 anchors inside it, which the clients share, tags it `pfb_zta_allowed` when the client's own table holds the
   destination, on the protected interfaces only. A filter reload keeps an anchor's rules and tables. What goes to the firewall itself, broadcast, multicast and IPv6 link-local are
-  always `pfb_zta_allowed`.*
+  always `pfb_zta_allowed`. A packet has one tag, and pfSense's own rules need theirs: a Captive Portal blocks a client without its tag, and NAT
+  reflection passes what has its. pfSense's ruleset has the anchor `userrules/*` after those rules and right before the administrator's, so nothing
+  of ours is in the ruleset. pf sees a destination there after its translation: a connection to an address that a port forward, 1:1 NAT or NAT
+  reflection translates is tagged `pfb_zta_denied`, unless one of pfSense's rules passed it before.*
 - *nftables (`go/pfb_nft_outpost/pinholes.go`): packet marks in place of the tags ([nft-outpost.md](nft-outpost.md#pinholes)).*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is

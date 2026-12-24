@@ -90,19 +90,6 @@ final class CrowdsecRulesTest extends TestCase
 			pfb_crowdsec_rules('pfearly'));
 	}
 
-	public function testPfbZtasAnchorIsThereWhileAnInterfaceIsProtectedWithOrWithoutTheBouncer(): void
-	{
-		// #5744: the Outpost fills the anchor; it goes before every pass rule, as the tags have to be there when a rule acts on them
-		self::store();
-		$bouncer = pfb_crowdsec_rules('pfearly');
-		$this->assertStringNotContainsString('anchor', $bouncer, 'no interface is protected');
-		PfbConfig::write('dns/pfb_zta_interfaces', 'lan');
-		$this->assertSame($bouncer . "anchor \"pfb_zta\"\n", pfb_crowdsec_rules('pfearly'));
-		$this->assertSame('', pfb_crowdsec_rules('filter'));
-		self::store(['enable' => '']);
-		$this->assertSame("anchor \"pfb_zta\"\n", pfb_crowdsec_rules('pfearly'), 'the bouncer is off');
-	}
-
 	public function testEachRuleCarriesItsOwnTrackerOutsidePfSensesAndPfBlockerNGsRanges(): void
 	{
 		// #4159: filterlog writes a rule's ridentifier as its tracker. pfSense numbers its fixed rules 10000-13999, its negated

@@ -45,11 +45,11 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 	for a := range f.rules {
 		exists = exists || len(f.rules[a])+len(f.tables[a]) > 0
 	}
-	if slices.Equal(args, []string{"-sA"}) {
+	if slices.Equal(args, []string{"-vsA"}) {
 		if exists {
-			return []byte("  crowdsec\n  pfb_zta\n"), nil
+			return []byte("  crowdsec\n  userrules\n  userrules/pfb_zta\n"), nil
 		}
-		return []byte("  crowdsec\n"), nil
+		return []byte("  crowdsec\n  userrules\n"), nil
 	}
 	if len(args) < 3 || args[0] != "-a" {
 		return nil, fmt.Errorf("the fake pfctl knows no %q", args)
@@ -62,7 +62,7 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 	switch {
 	case slices.Equal(args, []string{"-sr"}):
 		return []byte(strings.ReplaceAll(strings.Join(f.rules[anchor], "\n"), `"`, "")), nil // it prints a tag without its quotes
-	case slices.Equal(args, []string{"-vsT"}) && anchor == "pfb_zta/*":
+	case slices.Equal(args, []string{"-vsT"}) && anchor == "userrules/pfb_zta/*":
 		if !exists {
 			return nil, errors.New("exit status 1: pfctl: Anchor does not exist.")
 		}
@@ -137,7 +137,7 @@ func (f *anchorPf) open(t *testing.T) []string {
 	defer f.mu.Unlock()
 	pairs := []string{}
 	for anchor, rules := range f.rules {
-		if !strings.HasPrefix(anchor, "pfb_zta/") {
+		if !strings.HasPrefix(anchor, "userrules/pfb_zta/") {
 			continue
 		}
 		for _, r := range rules {
@@ -207,13 +207,14 @@ func TestPinholesOpenAndCloseInPf(t *testing.T) {
 	is("a replace", carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0", "igb0.20"},
 		Open: holes("10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2", "10.0.0.2 192.0.2.1", "2001:db8::1 2001:db8:1::1")}),
 		"10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2", "10.0.0.2 192.0.2.1", "2001:db8::1 2001:db8:1::1")
-	root := strings.Join(f.rules["pfb_zta"], "\n")
+	root := strings.Join(f.rules["userrules/pfb_zta"], "\n")
 	if !strings.HasPrefix(root, `match in on { vtnet0 igb0.20 } tag "pfb_zta_denied"`) || !strings.HasSuffix(root, `anchor "*" in on { vtnet0 igb0.20 }`) || !strings.Contains(root, " to (self) tag \"pfb_zta_allowed\"") ||
-		!strings.Contains(root, " inet to { 255.255.255.255 224.0.0.0/4 (vtnet0:broadcast) (igb0.20:broadcast) } tag \"pfb_zta_allowed\"") {
+		!strings.Contains(root, " inet to { 255.255.255.255 224.0.0.0/4 (vtnet0:broadcast) (igb0.20:broadcast) } tag \"pfb_zta_allowed\"") ||
+		!strings.Contains(root, " inet6 to { fe80::/10 ff00::/8 } tag \"pfb_zta_allowed\"") {
 		t.Errorf("the rules of pfb_zta are:\n%s", root)
 	}
-	if last := f.loads[len(f.loads)-1]; last != "pfb_zta" {
-		t.Errorf("the last anchor loaded is %s; want pfb_zta: no pinhole is missing once connections are tagged", last)
+	if last := f.loads[len(f.loads)-1]; last != "userrules/pfb_zta" {
+		t.Errorf("the last anchor loaded is %s; want userrules/pfb_zta: no pinhole is missing once connections are tagged", last)
 	}
 
 	loads := len(f.loads)
@@ -252,8 +253,8 @@ func TestPinholesOpenAndCloseInPf(t *testing.T) {
 	loads = len(f.loads)
 	for range 2 {
 		is("a replace with no interface", carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{}))
-		if n := f.tableCount(); n != 0 || len(f.rules["pfb_zta"]) != 0 || f.loads[loads] != "pfb_zta" {
-			t.Errorf("turned off: %d tables, rules %q, first load %s; want nothing left, and the tagging gone first", n, f.rules["pfb_zta"], f.loads[loads])
+		if n := f.tableCount(); n != 0 || len(f.rules["userrules/pfb_zta"]) != 0 || f.loads[loads] != "userrules/pfb_zta" {
+			t.Errorf("turned off: %d tables, rules %q, first load %s; want nothing left, and the tagging gone first", n, f.rules["userrules/pfb_zta"], f.loads[loads])
 		}
 	}
 	if held, err := p.pinholes(context.Background(), link.PinholesList, link.PinholeChange{}); err != nil || len(held) != 0 {
@@ -288,25 +289,28 @@ func TestAFailedPfctlFailsThePinholesRequest(t *testing.T) {
 	for name, c := range map[string]struct {
 		op     string
 		change link.PinholeChange
-		arg    string // the pfctl run that names it fails
+		args   string // the pfctl run that has all of them fails
 	}{
 		"adding to a table":     {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "add"},
 		"deleting from a table": {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1")}, "delete"},
 		"reading a table":       {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1")}, "show"},
 		"removing a table":      {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2")}, "kill"},
-		"reading the rules":     {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "-sr"},
-		"loading a rule":        {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.2 192.0.2.3")}, "pfb_zta/b2"},
-		"a replace's client":    {link.PinholesReplace, start, "pfb_zta/b1"},
-		"a replace's tagging":   {link.PinholesReplace, start, "pfb_zta"},
+		"reading the tagging":   {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "userrules/pfb_zta -sr"},
+		"reading the rules":     {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "userrules/pfb_zta/b1 -sr"},
+		"loading a rule":        {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.2 192.0.2.3")}, "userrules/pfb_zta/b2 -f"},
+		"a replace's client":    {link.PinholesReplace, start, "userrules/pfb_zta/b1"},
+		"a replace's tagging":   {link.PinholesReplace, start, "userrules/pfb_zta -f"},
 		"a replace's tables":    {link.PinholesReplace, start, "-vsT"},
-		"turning it off":        {link.PinholesReplace, link.PinholeChange{}, "pfb_zta/b1"},
+		"turning it off":        {link.PinholesReplace, link.PinholeChange{}, "userrules/pfb_zta/b1"},
 		"a listing":             {link.PinholesList, link.PinholeChange{}, "show"},
 	} {
 		p, f := newAnchorTables(t)
 		if _, err := p.pinholes(context.Background(), link.PinholesReplace, start); err != nil {
 			t.Fatal(err)
 		}
-		f.fail = func(args []string) bool { return slices.Contains(args, c.arg) }
+		f.fail = func(args []string) bool {
+			return !slices.ContainsFunc(strings.Fields(c.args), func(a string) bool { return !slices.Contains(args, a) })
+		}
 		if _, err := p.pinholes(context.Background(), c.op, c.change); err == nil {
 			t.Errorf("%s fails: %s = nil; want an error", name, c.op)
 		}
