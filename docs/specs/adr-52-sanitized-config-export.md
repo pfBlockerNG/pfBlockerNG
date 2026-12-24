@@ -115,7 +115,7 @@ name of a setting, and by its parent's name too where its own says too little (`
   providers put the key there. The host stays, unless it is personal (below). A URL with an
   `@` after its host is `REDACTED` whole: its login has a `/`, `?` or `#` of its own. So is a
   source that is no URL, such as an rsync module or a local file, unless it is an AS number, a
-  country or a domain. The name of a custom DNS server is `REDACTED`: some providers put the
+  country, a continent, a domain or a file of the GeoIP database. The name of a custom DNS server is `REDACTED`: some providers put the
   account's id into it.
 
 ### Stand-ins
