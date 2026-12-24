@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"runtime/debug"
-	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -18,7 +18,9 @@ type daemon struct {
 	log    *slog.Logger
 	pf     Tables
 	api    *lapiClient
+	mu     sync.RWMutex // held while bans or pulled change, and by banned, which other goroutines call
 	bans   *banSet
+	pulled bool // a pull succeeded
 	spoa   *spoaState
 	now    func() time.Time
 	after  func(time.Duration) <-chan time.Time // the early retries of a start-up pull that failed; nil: none (tests)
@@ -106,7 +108,9 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 // apply patches the pull's net change into the tables and returns its new single addresses, whose states are to be killed once
 // the tables are reconciled (so also when a patch failed and the reconcile installed them).
 func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
+	d.mu.Lock()
 	res := d.bans.apply(resp)
+	d.mu.Unlock()
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
@@ -134,8 +138,11 @@ func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 // addresses that were not banned before, whose states are to be killed.
 func (d *daemon) replace(ctx context.Context, resp *streamResponse) []netip.Addr {
 	old := d.bans
-	d.bans = newBanSet()
-	res := d.bans.apply(resp)
+	bans := newBanSet()
+	res := bans.apply(resp)
+	d.mu.Lock()
+	d.bans, d.pulled = bans, true
+	d.mu.Unlock()
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
@@ -178,6 +185,23 @@ func prefixesOf(bans []ban) []netip.Prefix {
 		out[i] = b.prefix
 	}
 	return out
+}
+
+// banned is Bouncer.Banned.
+func (d *daemon) banned(ip netip.Addr) (ban Ban, known bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	for bits := range ip.BitLen() + 1 {
+		key := netip.PrefixFrom(ip, bits).Masked().String()
+		if bits == ip.BitLen() {
+			key = ip.String()
+		}
+		if e := d.bans.entries[key]; e != nil {
+			m := e.lowestMeta()
+			return Ban{e.prefix, redactOrigin(m.origin, d.cfg.APIKey), m.scenario}, true
+		}
+	}
+	return Ban{}, d.pulled
 }
 
 // killStates cuts the existing connections of newly banned single addresses.
@@ -248,10 +272,7 @@ func (d *daemon) readCounters(ctx context.Context) {
 func (d *daemon) origins(f Family) map[string]int {
 	out := map[string]int{}
 	for origin, n := range d.bans.origins(f) {
-		if strings.Contains(origin, d.cfg.APIKey) {
-			origin = "(hidden)"
-		}
-		out[origin] += n
+		out[redactOrigin(origin, d.cfg.APIKey)] += n
 	}
 	return out
 }

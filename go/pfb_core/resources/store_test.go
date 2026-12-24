@@ -887,3 +887,43 @@ func TestReadersNeverSeeATornPublish(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#4300): what the consumer has is the generation it applied last, whatever was published since; reading it writes nothing.
+func TestAppliedMembersIsWhatTheConsumerHas(t *testing.T) {
+	s, dir := newStore(t)
+	if _, _, _, err := s.AppliedMembers(id); !errors.Is(err, resources.ErrUnavailable) || len(names(t, dir)) != 0 {
+		t.Errorf("a store that does not exist: %v, files %v", err, names(t, dir))
+	}
+	publish(t, s, id, 1, map[string]any{"v": 1}, "a")
+	if r, behind, _, err := s.AppliedMembers(id); !errors.Is(err, resources.ErrNotFound) || !behind || string(r.Metadata) != `{"v":1}` {
+		t.Errorf("before it was applied: %s, behind %t, %v", r.Metadata, behind, err)
+	}
+	applied(t, s, id, 1)
+	for i, want := range []bool{false, true} {
+		g := i + 1
+		if g == 2 {
+			publish(t, s, id, 2, map[string]any{"v": 2}, "b")
+		}
+		r, behind, f, err := s.AppliedMembers(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(f)
+		f.Close()
+		if r.Generation != 1 || string(b) != "a\n" || behind != want || string(r.Metadata) != `{"v":1}` {
+			t.Errorf("with generation %d published: generation %d, %q, behind %t, %s", g, r.Generation, b, behind, r.Metadata)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, bn(id, 1)), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _, err := s.AppliedMembers(id); !errors.Is(err, resources.ErrUnavailable) || string(r.Metadata) != `{"v":1}` {
+		t.Errorf("a damaged body: %s, %v", r.Metadata, err)
+	}
+	if err := s.Remove(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.AppliedMembers(id); !errors.Is(err, resources.ErrNotFound) {
+		t.Errorf("a removed one: %v", err)
+	}
+}

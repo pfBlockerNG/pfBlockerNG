@@ -273,6 +273,14 @@ func (s *banSet) origins(f Family) map[string]int {
 	return out
 }
 
+// redactOrigin is origin as Core shows it: one that repeats the API key is hidden.
+func redactOrigin(origin, key string) string {
+	if key != "" && strings.Contains(origin, key) {
+		return "(hidden)"
+	}
+	return origin
+}
+
 // spoaDecision is the immutable remediation record stored in the SPOA radix tree.
 type spoaDecision struct {
 	Remediation string // "ban" or "captcha"
@@ -283,17 +291,11 @@ type spoaDecision struct {
 // buildSPOATrees constructs immutable radix trees of the active bans and captchas: a lookup tries the bans first, so a ban wins over
 // a captcha whatever the prefix lengths (#4767).
 func (s *banSet) buildSPOATrees(secret string) (bans, captchas *spoa.RadixTree[spoaDecision]) {
-	redact := func(origin string) string {
-		if secret != "" && strings.Contains(origin, secret) {
-			return "(hidden)"
-		}
-		return origin
-	}
 	build := func(entries map[string]*banEntry, remediation string) *spoa.RadixTree[spoaDecision] {
 		b := spoa.NewRadixBuilder[spoaDecision]()
 		for _, e := range entries {
 			m := e.lowestMeta()
-			b.Insert(e.prefix, spoaDecision{Remediation: remediation, Origin: redact(m.origin), Scenario: m.scenario}, true)
+			b.Insert(e.prefix, spoaDecision{Remediation: remediation, Origin: redactOrigin(m.origin, secret), Scenario: m.scenario}, true)
 		}
 		return b.Build()
 	}

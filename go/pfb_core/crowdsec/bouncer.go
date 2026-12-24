@@ -100,6 +100,16 @@ func (b *Bouncer) CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message
 	return b.d.spoa.check(ctx, ip, msg, listsBan)
 }
 
+// Ban is an active ban: its address or network, and the origin and the scenario of its first decision.
+type Ban struct {
+	Entry            netip.Prefix
+	Origin, Scenario string
+}
+
+// Banned is the ban that holds ip, a zero one for none, of those the bouncer keeps its table to. Not known: no pull has succeeded, and the
+// tables hold what an earlier bouncer left there.
+func (b *Bouncer) Banned(ip netip.Addr) (ban Ban, known bool) { return b.d.banned(ip) }
+
 // Status is the bouncer's last published status; nil before its first.
 func (b *Bouncer) Status() *Status { return b.d.status.Load() }
 

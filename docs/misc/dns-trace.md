@@ -1,7 +1,8 @@
 # DNS trace
 
 Scope: what pfB-DNS would answer to one hypothetical query, and why (issue #4299). Load when: changing the trace, or the order in which
-pfB-DNS decides a query. The simulator (issue #4300) calls the trace inside Core; Core's API has no method for it.
+pfB-DNS decides a query. Core calls it for the domains of
+`LookupListed` (`docs/misc/core-api-protocol.md`, issue #4300).
 
 ## How it stays true
 

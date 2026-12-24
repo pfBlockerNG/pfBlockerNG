@@ -23,6 +23,7 @@ type bouncer interface {
 	Done() <-chan struct{}
 	CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool)
 	Status() *crowdsec.Status
+	Banned(ip netip.Addr) (ban crowdsec.Ban, known bool)
 }
 
 // crowdSecHost is the CrowdSec bouncer in Core's process (#4303 slice C): it runs while pfBlockerNG and the bouncer are on and a key
@@ -200,6 +201,17 @@ func (h *crowdSecHost) checkSPOA(ctx context.Context, ip netip.Addr, msg spoa.Me
 		return nil, false
 	}
 	return answers.CheckSPOA(ctx, ip, msg, listsBan)
+}
+
+// banned is the ban that holds ip, a zero one for none, and whether Core can tell: it cannot while the bouncer should run and none has.
+func (h *crowdSecHost) banned(ip netip.Addr) (ban crowdsec.Ban, known bool) {
+	h.mu.Lock()
+	last := h.answers
+	h.mu.Unlock()
+	if last == nil {
+		return crowdsec.Ban{}, h.wanted() == nil // the tables of a bouncer that is off are empty
+	}
+	return last.Banned(ip)
 }
 
 // status is the running bouncer's status; nil while none runs.

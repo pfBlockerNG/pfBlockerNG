@@ -560,6 +560,36 @@ func (s *Store) CurrentMembers(id string) (Reply, *os.File, error) {
 	}
 }
 
+// AppliedMembers is the generation of id that its consumer applied last, with its body: what the consumer has now, also while a newer
+// one waits (behind). ErrNotFound: the store does not hold id, or none of it was applied. With an error applied has the metadata alone, of
+// the current generation when none was applied. It is a reader. The caller closes the file.
+func (s *Store) AppliedMembers(id string) (applied Reply, behind bool, f *os.File, err error) {
+	for range maxRounds {
+		idx, err := s.load()
+		if err != nil {
+			return Reply{}, false, nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+		e := idx.Resources[id]
+		if e == nil || e.Removed {
+			return Reply{}, false, nil, fmt.Errorf("%w: %q", ErrNotFound, id)
+		}
+		a := e.Applied
+		if a == nil {
+			return Reply{Metadata: e.Current.Metadata}, true, nil, fmt.Errorf("%w: no generation of %q was applied", ErrNotFound, id)
+		}
+		f, _, err := s.Body(id, a.Generation, PartMembers, 0)
+		switch {
+		case errors.Is(err, ErrNotFound): // another was applied since
+			continue
+		case err != nil:
+			return Reply{Metadata: a.Metadata}, false, nil, err
+		}
+		return Reply{Kind: KindFull, Generation: a.Generation, Digest: a.Digest, Entries: a.Entries, Metadata: a.Metadata},
+			a.Generation != e.Current.Generation, f, nil
+	}
+	return Reply{}, false, nil, fmt.Errorf("%w: %q kept changing", ErrUnavailable, id)
+}
+
 // PublishJSON publishes each of rows as one JSON member of id, with no metadata.
 func PublishJSON[T any](s *Store, id string, rows []T) error {
 	members := make([]string, len(rows))

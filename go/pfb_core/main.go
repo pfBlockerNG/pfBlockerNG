@@ -719,6 +719,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	methods["FirewallEvents"] = firewallEvents(consume, logger.Printf)
 	methods["CheckListed"] = checkListed(events)
+	bans := bouncerHost
+	if bans == nil { // DNS-only mode: no bouncer runs, and its tables keep what they hold
+		bans = &crowdSecHost{settings: store}
+	}
+	(&lister{store: resourceStore, settings: store, dbDir: dbDir, geoipDir: geoipDir, events: events, dns: host, crowdSec: bans,
+		now: time.Now, turn: make(chan struct{}, 1)}).wrap(methods)
 	if outpost != nil {
 		outpost.wrap(methods)
 	}
