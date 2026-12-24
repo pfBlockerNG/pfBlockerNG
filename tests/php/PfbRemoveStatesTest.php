@@ -476,10 +476,8 @@ final class PfbRemoveStatesTest extends TestCase
 	/**
 	 * Scenario (#705) — the v6 list type feeds the suppression set too.
 	 *
-	 * Given: a pfblockernglistsv6 Permit custom list holding 3fff::7/128 (an
-	 *        explicit host CIDR: the bare-IP branch appends '/32', which for
-	 *        IPv6 would be a 32-BIT prefix — pre-existing quirk, out of scope),
-	 *        and v6-table-matched states for 3fff::7 and 3fff::9.
+	 * Given: a pfblockernglistsv6 Permit custom list holding 3fff::7/128, and
+	 *        v6-table-matched states for 3fff::7 and 3fff::9.
 	 * When:  pfb_remove_states() runs.
 	 * Then:  3fff::7 survives, 3fff::9 is killed — the config walk reads BOTH
 	 *        pfblockernglistsv4 and pfblockernglistsv6 (the misspelt pre-fix
@@ -1181,7 +1179,7 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->root}/batch");
 	}
 
-	/** @return array<string, array{string, array<mixed>}> the cases above and below whose outcome hangs on which address matched */
+	/** @return array<string, array{string, array<mixed>}> cases that a match missed, or one too many, would fail */
 	public static function countOnlyPassProvider(): array
 	{
 		$cases = [];
@@ -1189,7 +1187,7 @@ final class PfbRemoveStatesTest extends TestCase
 			'test_public_ipv6_state_completes_and_kills_when_table_matched', 'test_permit_customlist_bare_ip_spares_state_others_still_killed',
 			'test_v4_suppression_slash16_spares_contained_state_others_still_killed', 'test_v6_suppression_slash64_spares_contained_state_others_still_killed',
 			'test_local_ips_from_collect_localip_spare_states_both_families_others_still_killed', 'test_dns_server_states_spared_both_families_others_still_killed',
-			'test_custom_source_rule_tests_the_pfb_table_on_the_destination', 'test_failed_table_test_is_logged',
+			'test_custom_source_rule_tests_the_pfb_table_on_the_destination',
 			'test_ks_marked_pass_rule_contributes_its_table', 'test_every_permit_entry_spares_its_address',
 			'test_floating_state_is_judged_by_the_interface_it_was_made_on', 'test_suppression_lists_spare_nothing_while_suppression_is_off',
 		] as $test) {
