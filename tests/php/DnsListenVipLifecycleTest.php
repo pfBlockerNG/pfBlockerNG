@@ -14,7 +14,8 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->saved = [];
 		foreach (['config', 'pfb', 'pfb_test_vip_list', 'pfb_test_interface_ip', 'pfb_test_configured_ipv6', 'pfb_test_interface_info',
 			'pfb_test_service_calls', 'pfb_test_unbound_configure_calls', 'pfb_test_write_config_hook', 'pfb_test_write_config_result',
-			'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 'pfb_test_interfaces'] as $name) {
+			'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 'pfb_test_interfaces', 'pfb_test_vip_bring_down_calls',
+			'pfb_test_vip_live_calls'] as $name) {
 			$this->saved[$name] = [array_key_exists($name, $GLOBALS), $GLOBALS[$name] ?? NULL];
 		}
 		$this->dir = sys_get_temp_dir() . '/pfb_listen_vip_' . bin2hex(random_bytes(5));
@@ -487,6 +488,134 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->assertSame(['2001:db8::1', 'fd00:53:53:53:53:53:53:53'], config_get_path('dhcpdv6/lan/dnsserver'));
 		$this->assertFalse(pfb_pending_changes());
 		$this->assertStringNotContainsString('could not be written', (string) @file_get_contents($GLOBALS['pfb']['log']));
+	}
+
+	/** @return array<string, array{0: string, 1: int, 2: int|false}> what takes the VIP away, the write config.xml refuses, and its answer */
+	public static function refusedVipRemovals(): array
+	{
+		$rows = [];
+		foreach (['turned off' => 'off', 'replaced by the synced address' => 'replaced'] as $name => $change) {
+			foreach (['first' => 1, 'second' => 2] as $write => $n) {
+				$rows["{$name}, {$write} write refused"] = [$change, $n, FALSE];
+				$rows["{$name}, {$write} write failed"] = [$change, $n, -1];
+			}
+		}
+		return $rows;
+	}
+
+	/**
+	 * Given a Resolver VIP that DHCP and the router advertisements name, When the VIP is taken away and one of the writes
+	 * is refused, Then no address that config.xml still names as a DNS server has left its interface.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('refusedVipRemovals')]
+	public function testAVipNeverGoesDownWhileConfigXmlStillAdvertisesIt(string $change, int $refused, int|false $answer): void
+	{
+		$vip = $this->advertisedVip();
+		$this->takeVipAway($change);
+		$disk = $GLOBALS['config'];
+		$writes = 0;
+		$GLOBALS['pfb_test_write_config_hook'] = static function () use (&$disk, &$writes, $refused, $answer): void {
+			$GLOBALS['pfb_test_write_config_result'] = ++$writes === $refused ? $answer : TRUE;
+			if ($writes !== $refused) {
+				$disk = $GLOBALS['config'];
+			}
+		};
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {
+			$GLOBALS['config'] = $disk;
+		};
+
+		$applied = pfb_dns_listen_vips_apply();
+
+		$down = array_column($GLOBALS['pfb_test_vip_bring_down_calls'], 'subnet');
+		$named = [...$disk['dhcpdv6']['lan']['dnsserver'], ...$disk['dhcpdv6']['lan']['radnsserver']];
+		$this->assertSame([], array_values(array_intersect($down, $named)), 'an address DHCP or RA still names has left its interface');
+		if ($refused === 1) {
+			$this->assertFalse($applied, 'the refused write is reported');
+			$this->assertSame([], $GLOBALS['pfb_test_vip_live_calls'], 'nothing changes live for a write config.xml did not take');
+			$this->assertContains($vip, $named, 'config.xml still names the VIP that is still up');
+		}
+	}
+
+	/** @return array<string, array{0: string, 1: list<string>}> what takes the VIP away, and the DNS server lists after it */
+	public static function takenVipRemovals(): array
+	{
+		return [
+			'turned off' => ['off', ['2001:db8::1']],
+			'replaced by the synced address' => ['replaced', ['2001:db8::1', 'fd12:3456::99']],
+		];
+	}
+
+	/**
+	 * Given a Resolver VIP that DHCP and the router advertisements name, When it is taken away and config.xml takes the
+	 * change, Then one write holds the VIP and the lists together, and the VIP leaves its interface after it.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('takenVipRemovals')]
+	public function testTakingAVipAwayIsOneWriteOfTheVipAndItsAdvertisements(string $change, array $servers): void
+	{
+		$vip = $this->advertisedVip();
+		$this->takeVipAway($change);
+		$seen = [];
+		$GLOBALS['pfb_test_write_config_hook'] = static function () use (&$seen): void {
+			$seen[] = [
+				'vips' => array_column(config_get_path('virtualip/vip', []), 'subnet'),
+				'dhcp' => config_get_path('dhcpdv6/lan/dnsserver'),
+				'ra' => config_get_path('dhcpdv6/lan/radnsserver'),
+				'live' => $GLOBALS['pfb_test_vip_live_calls'],
+			];
+		};
+
+		$this->assertTrue(pfb_dns_listen_vips_apply());
+
+		$kept = array_values(array_diff($servers, ['2001:db8::1']));
+		$this->assertSame([['vips' => $kept, 'dhcp' => $servers, 'ra' => $servers, 'live' => []]], $seen, 'one write, with nothing changed live before it');
+		$live = array_map(static fn (array $call): array => [$call[0], $call[1]['subnet']], $GLOBALS['pfb_test_vip_live_calls']);
+		$this->assertSame([['down', $vip], ...array_map(static fn (string $address): array => ['up', $address], $kept)], $live, 'the old VIP goes down, then the new one comes up');
+		$this->assertContains('services_dhcpd_configure', array_column($GLOBALS['pfb_test_service_calls'], 0), 'DHCP is told');
+		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls'], 'the Resolver is regenerated once');
+	}
+
+	/** Moving the VIP to another interface changes no list, and is still written before the VIP moves. */
+	public function testMovingTheVipToAnotherInterfaceIsWrittenThoughNoListChanges(): void
+	{
+		$vip = $this->advertisedVip();
+		$lists = config_get_path('dhcpdv6/lan');
+		$moved = [];
+		$GLOBALS['pfb_test_write_config_hook'] = static function () use (&$moved): void {
+			$moved[] = [config_get_path('virtualip/vip/0/interface'), count($GLOBALS['pfb_test_vip_live_calls'])];
+		};
+		PfbConfig::write('gen/pfb_dns_listen_interface', 'lan');
+
+		$this->assertTrue(pfb_dns_listen_vips_apply());
+
+		$this->assertSame([['lan', 0]], $moved, 'one write holds the move, before anything changes live');
+		$this->assertSame([['down', 'lo0', $vip], ['up', 'lan', $vip]],
+			array_map(static fn (array $call): array => [$call[0], $call[1]['interface'], $call[1]['subnet']], $GLOBALS['pfb_test_vip_live_calls']));
+		$this->assertSame($lists, config_get_path('dhcpdv6/lan'), 'the lists name the same address');
+	}
+
+	/** An automatic Resolver VIP named by the LAN's DHCPv6 and RA lists; the call records start empty after it. */
+	private function advertisedVip(): string
+	{
+		config_set_path('dhcpdv6/lan', ['dnsserver' => ['2001:db8::1'], 'radnsserver' => ['2001:db8::1']]);
+		PfbConfig::write('gen/pfb_dns_listen_vip6', 'auto');
+		$this->assertTrue(pfb_dns_listen_vips_apply(), 'setup: the VIP is created');
+		$vip = (string) config_get_path('virtualip/vip/0/subnet');
+		$this->assertSame(['2001:db8::1', $vip], config_get_path('dhcpdv6/lan/dnsserver'), 'setup: DHCP names the VIP');
+		$this->assertSame(['2001:db8::1', $vip], config_get_path('dhcpdv6/lan/radnsserver'), 'setup: RA names the VIP');
+		foreach (['pfb_test_vip_bring_down_calls', 'pfb_test_vip_live_calls', 'pfb_test_service_calls', 'pfb_test_unbound_configure_calls'] as $calls) {
+			$GLOBALS[$calls] = [];
+		}
+		return $vip;
+	}
+
+	private function takeVipAway(string $change): void
+	{
+		if ($change === 'off') {
+			PfbConfig::write('gen/pfb_dns_listen_vip', '');
+			return;
+		}
+		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		PfbConfig::write('gen/pfb_dns_listen_auto6', 'fd12:3456::99');
 	}
 
 	public function testDroppingAnEmptyLedgerDoesNotRegenerateServices(): void
