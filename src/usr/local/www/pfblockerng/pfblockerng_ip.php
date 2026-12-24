@@ -800,7 +800,7 @@ $spoaSnippets = pfb_spoa_haproxy_snippets(
 	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough',
 	$crowdsecOn && pfb_crowdsec_captcha_configured()
 );
-foreach (pfb_spoa_haproxy_snippet_fields($spoaSnippets) as $title => $html) {
+foreach (pfb_spoa_haproxy_snippet_fields($spoaSnippets) as [$title, $html]) {
 	$section->addInput(new Form_StaticText($title, $html));
 }
 $form->add($section);

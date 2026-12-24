@@ -229,29 +229,31 @@ final class SpoaTest extends TestCase
 	public function testHaproxySnippetFieldsSeparateTheDestinations(): void
 	{
 		$snippets = pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '2s', 'deny');
-		$fields = array_values(pfb_spoa_haproxy_snippet_fields($snippets));
+		$fields = pfb_spoa_haproxy_snippet_fields($snippets);
 		$destinations = [
 			['spoe', '/usr/local/etc/spoe-pfb.conf'],
 			['haproxy_backend', 'Global Advanced pass thru'],
 			['haproxy_frontend', 'Frontend'],
 		];
-		$this->assertCount(count($destinations), $fields);
+		$this->assertSame([0, 1, 2], array_keys($fields), 'no field is keyed by its title: a language may give two the same');
 		foreach ($destinations as $i => [$key, $where]) {
-			$this->assertSame(1, preg_match('~^(.*?)<textarea ([^>]*)>(.*)</textarea>(.*)$~s', $fields[$i], $m), $fields[$i]);
+			[$title, $html] = $fields[$i];
+			$this->assertSame(1, preg_match('~^(.*?)<textarea ([^>]*)>(.*)</textarea>(.*)$~s', $html, $m), $html);
+			$this->assertStringContainsString('aria-label="' . htmlspecialchars($title) . '"', $m[2]);
 			$this->assertStringContainsString($where, $m[1]);
 			$this->assertStringContainsString('readonly', $m[2]);
 			$this->assertStringNotContainsString('name=', $m[2]);
 			$this->assertSame($snippets[$key], html_entity_decode($m[3], ENT_QUOTES, 'UTF-8'));
 			$this->assertSame('', $m[4], 'Ctrl+A in the field selects its text: no button, no script');
 		}
-		$this->assertStringContainsString('Ctrl+A', $fields[0], 'how to select the whole SPOE text, its empty last line included');
+		$this->assertStringContainsString('Ctrl+A', $fields[0][1], 'how to select the whole SPOE text, its empty last line included');
 	}
 
 	public function testHaproxySnippetFieldsEscapeTheirText(): void
 	{
 		$text = '</textarea><b title="x">&amp;';
-		foreach (pfb_spoa_haproxy_snippet_fields(['spoe' => $text, 'haproxy_backend' => $text, 'haproxy_frontend' => $text]) as $field) {
-			$this->assertStringContainsString('>&lt;/textarea&gt;&lt;b title=&quot;x&quot;&gt;&amp;amp;</textarea>', $field);
+		foreach (pfb_spoa_haproxy_snippet_fields(['spoe' => $text, 'haproxy_backend' => $text, 'haproxy_frontend' => $text]) as [, $html]) {
+			$this->assertStringContainsString('>&lt;/textarea&gt;&lt;b title=&quot;x&quot;&gt;&amp;amp;</textarea>', $html);
 		}
 	}
 

@@ -222,7 +222,7 @@ EOF;
  * so Save does not submit them.
  *
  * @param array{spoe: string, haproxy_backend: string, haproxy_frontend: string} $snippets
- * @return array<string, string> field title => HTML
+ * @return list<array{string, string}> each field's title and HTML
  */
 function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
 	$fields = [];
@@ -231,10 +231,10 @@ function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
 		'haproxy_backend'  => [pfb_text('ip.spoa_snippet.backend.label'), pfb_text_html('ip.spoa_snippet.backend.help')],
 		'haproxy_frontend' => [pfb_text('ip.spoa_snippet.frontend.label'), pfb_text_html('ip.spoa_snippet.frontend.help')],
 	] as $key => [$title, $where]) {
-		$fields[$title] = '<p>' . $where . '</p>'
+		$fields[] = [$title, '<p>' . $where . '</p>'
 		    . '<textarea class="form-control pfb-spoa-snippet" style="font-family:monospace;" wrap="off" readonly rows="'
 		    . (substr_count($snippets[$key], "\n") + 2) . '" aria-label="' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '">'
-		    . htmlspecialchars($snippets[$key], ENT_QUOTES, 'UTF-8') . '</textarea>';
+		    . htmlspecialchars($snippets[$key], ENT_QUOTES, 'UTF-8') . '</textarea>'];
 	}
 	return $fields;
 }
