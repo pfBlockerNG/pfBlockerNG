@@ -364,11 +364,12 @@ function pfBlockerNG_update_table() {
 }
 
 
-// The PHP-owned ledger entries the "Clear Failed Downloads" icon may close: all but stage=apply. The tick's apply
+// The PHP-owned ledger entries the "Clear Failed Downloads" icon may close: all but stage=publish, a DNSBL update that waits
+// and whose publication closes the entry, and stage=apply. The tick's apply
 // reconciliation (pfblockerng_tick()) replays an ip/<table>/apply entry's table from its mirror, and re-settles the DNSBL
 // apply, only while that entry is open; both close once the apply converges. The icon and the click share this rule.
 function pfBlockerNG_dismissable(array $php_entries): array {
-	return array_filter($php_entries, fn (array $e): bool => $e['stage'] !== 'apply');
+	return array_filter($php_entries, fn (array $e): bool => !in_array($e['stage'], ['apply', 'publish'], TRUE));
 }
 
 

@@ -18656,26 +18656,33 @@ function pfb_unbound_py_manifest_settings(): array {
 	);
 }
 
-// issue #5497: does the published manifest differ from this pass's feed rows ($feeds, as pfb_unbound_python_sources() takes
-// them) or settings? A pass that builds no list again publishes only then. The whitelist and the unlocks have their own patches.
-function pfb_dnsbl_manifest_outdated(array $feeds): bool {
+// Are this pass's feed rows ($feeds, as pfb_unbound_python_sources() takes them) and settings what is published? The whitelist
+// and the unlocks have their own patches.
+function pfb_dnsbl_manifest_current(array $feeds): bool {
 	global $pfb;
 
 	$manifest = json_decode((string) @file_get_contents($pfb['unbound_py_sources']), TRUE);
 	if (!isset($manifest['feeds'], $manifest['config'])) {
-		return TRUE;
+		return FALSE;
 	}
 	$published = array();
 	foreach ($manifest['feeds'] as $feed) {
-		$published[] = pfb_feed_manifest_row($feed['feed'], $feed['group'], $feed['log_flag'], $feed['provenance'],
+		$published[] = pfb_feed_manifest_row($feed['feed'], $feed['group'], $feed['log_flag'], $feed['provenance'] ?? 'feed',
 			$feed['mode'] ?? 'deny', empty($feed['top1m']) ? NULL : 'on');
 	}
 	$settings = pfb_unbound_py_manifest_settings();
-	if ($published === $feeds && array_intersect_key($manifest['config'], $settings) === $settings) {
+	return $published === $feeds && array_intersect_key($manifest['config'], $settings) === $settings;
+}
+
+// issue #5497: a pass that builds no list again publishes only when this is TRUE: something changed, and it can go out.
+function pfb_dnsbl_manifest_outdated(array $feeds): bool {
+	global $pfb;
+
+	if (pfb_dnsbl_manifest_current($feeds)) {
 		return FALSE;
 	}
 	// Without its TOP1M source the publication would fail, and hold the reload of this pass's other changes.
-	if ($settings['top1m_enabled'] && !is_readable("{$pfb['dbdir']}/pfbalexawhitelist.txt")) {
+	if (pfb_unbound_py_manifest_settings()['top1m_enabled'] && !is_readable("{$pfb['dbdir']}/pfbalexawhitelist.txt")) {
 		pfb_logger("\nDNSBL group and setting changes not published: the TOP1M list is missing. Run an Update once it is"
 			. " downloaded, or turn TOP1M off", 2);
 		return FALSE;
@@ -18689,6 +18696,8 @@ function pfb_dnsbl_manifest_outdated(array $feeds): bool {
 function pfb_dnsbl_publish_notice(string $notice): void {
 	global $pfb;
 
+	// The lists in use are converged, so the ledger's 'apply' entry closes: what waits has a stage of its own, with the last cause.
+	pfb_sync_status_open('dnsbl', 'dnsbl', 'publish', $notice, $pfb['dbdir']);
 	$told	= "{$pfb['dbdir']}/pfb_dnsbl_told";
 	$record	= $notice . "\n" . ($pfb['dnsbl_publish_for'] ?? '');
 	if (@file_get_contents($told) === $record) {
@@ -18737,6 +18746,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 	$stage_mkdir = $publication_ops['stage_mkdir'] ?? static fn($dir, $mode) => @mkdir($dir, $mode);
 	if (!$stage_mkdir($stage_dir, 0755)) {
 		pfb_logger("\nDNSBL raw generation staging failed", 2);
+		pfb_dnsbl_publish_notice(PFB_DNSBL_UPDATE_FAILED_NOTICE);
 		return FALSE;
 	}
 	$abort_generation = static function (string $reason) use ($stage_dir) {
@@ -18948,6 +18958,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 			}
 			$discard_unpublished_generation();
 			pfb_logger("\nTOP1M fixed-file staging failed: {$top1m_target}", 2);
+			pfb_dnsbl_publish_notice(PFB_DNSBL_UPDATE_FAILED_NOTICE);
 			return FALSE;
 		}
 		if (!pfb_unbound_py_top1m_atomic_copy($top1m_source, $top1m_target, $top1m_atomic_ops)) {
@@ -18957,6 +18968,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 			}
 			$discard_unpublished_generation();
 			pfb_logger("\nTOP1M fixed-file publication failed: {$top1m_target}", 2);
+			pfb_dnsbl_publish_notice(PFB_DNSBL_UPDATE_FAILED_NOTICE);
 			return FALSE;
 		}
 	}
@@ -19011,6 +19023,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		return FALSE;
 	}
 
+	pfb_sync_status_close('dnsbl', 'dnsbl', 'publish', $pfb['dbdir']);
 	return $manifest;
 }
 

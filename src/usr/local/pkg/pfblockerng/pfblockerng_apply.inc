@@ -2366,6 +2366,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb['updateip']		= $pfb_dnsbl_unapplied;	// Flag to signal updates to DNSBL IP lists
 	$pfb['unapplied_write_failed']	= FALSE;	// pfb_unapplied_write() has logged in this pass
 	$pfb_py_feeds			= array();	// ADR-06: per-feed manifest rows [header,group,log] for pfb_unbound_python_sources()
+	$pfb_dnsbl_rows			= 0;		// configured feeds, those this pass has no list of included
 	$safesearch_update		= FALSE;	// Flag: SafeSearch CSV changed -> force an Unbound restart (issue #149)
 	$pfb_fp_old			= null;		// Fingerprint of loaded input files BEFORE this pass (null => DNSBL not active this pass)
 
@@ -2921,6 +2922,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								pfb_logger("{$log}", 2);
 								continue;
 							}
+							$pfb_dnsbl_rows++;
 							$header_esc	= escapeshellarg($header);
 
 							$rev_format	= FALSE;	// Host style format is reversed
@@ -3910,8 +3912,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb['dnsbl_publish_retry'] = !$pfb['domain_update'] && $pfb_dnsbl_unapplied;	// no list built in this pass
 	if ($pfb_dnsbl_republish) {
 		$pfb['domain_update'] = TRUE;
-	} elseif (!$pfb['domain_update'] && !$pfb['save'] && empty($pfb['scheduled_runtime_cron'])) {
-		@unlink("{$pfb['dbdir']}/pfb_dnsbl_told");	// nothing waits any more
+	} elseif (!$pfb['domain_update'] && !$pfb['save'] && !empty($lists_dnsbl_all)
+	    && (empty($pfb['scheduled_runtime_cron']) || count($pfb_py_feeds) === $pfb_dnsbl_rows)
+	    && pfb_dnsbl_manifest_current($pfb_py_feeds)) {
+		// What is configured is what is published: nothing waits. A scheduled pass publishes no saved change, so a feed it has no
+		// list of may be one that waits. Without a list the empty publication below closes the entry.
+		@unlink("{$pfb['dbdir']}/pfb_dnsbl_told");
+		pfb_sync_status_close('dnsbl', 'dnsbl', 'publish', $pfb['dbdir']);
 	}
 
 	if ($pfb['domain_update']) {
@@ -3980,6 +3987,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			pfb_top1m_teardown_call();
 			unlink_if_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
 			@unlink("{$pfb['dbdir']}/pfb_dnsbl_told");
+			pfb_sync_status_close('dnsbl', 'dnsbl', 'publish', $pfb['dbdir']);
 		}
 	}
 
