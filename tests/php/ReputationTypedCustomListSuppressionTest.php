@@ -266,18 +266,22 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 	/**
 	 * Given a Custom List with six typed addresses of a /24, over the limit of 5, and a suppressed one that is not typed
 	 * When  an Update parses the list, and the next one does not
-	 * Then  after both the /24 is blocked without the suppressed address.
+	 * Then  after both the /24 is blocked without the suppressed address, and the second one leaves the list and the
+	 *       alias file, which decides whether a table is loaded, with the same rows.
 	 */
 	#[DataProvider('stepProvider')]
 	public function testTheRangeIsBlockedWithoutASuppressedAddressNobodyTyped(string $step, string $dedup): void
 	{
 		$this->dedup($dedup);
+		$files = [];
 		foreach ([['Grp'], []] as $n => $parsed) {
 			$this->update($step, ['Grp' => self::SIX], $parsed);
+			$files[$n] = [file_get_contents("{$this->root}/deny/Grp_custom_v4.txt"), file_get_contents("{$this->root}/aliases/pfB_Grp_v4.txt")];
 			$this->assertTrue($this->blocks('Grp', '198.51.100.200'), "Update {$n}: Reputation blocks the rest of the /24");
 			$this->assertTrue($this->blocks('Grp', self::SIX[0]), "Update {$n}: a typed address is blocked");
 			$this->assertFalse($this->blocks('Grp', self::SUPPRESSED), "Update {$n}: nobody typed the suppressed address");
 		}
+		$this->assertSame($files[0], $files[1]);
 	}
 
 	/** A typed address stays blocked when it is suppressed, and a typed network stays whole inside a wider Suppression entry. */
