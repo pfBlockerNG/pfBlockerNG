@@ -26,9 +26,9 @@ Non-obvious facts this exercises (each cost a live investigation):
   client off entirely — while a floating one leaves the LAN ruleset alone, so the client stays
   connected across reloads. killstates kills states by the blocked IP regardless of interface.
 * The victim is a PUBLIC IP (RFC 5737 TEST-NET-3). killstates deliberately EXCLUDES
-  RFC1918 / local-subnet / reserved IPs (pfblockerng.inc:8827-8838), so a private or
-  WAN-subnet victim would never be cleared — a public dst is what a real blocked
-  outbound connection targets anyway.
+  RFC1918 / reserved IPs, the firewall's own addresses and the networks behind it, so a
+  private victim would never be cleared — a public dst is what a real blocked outbound
+  connection targets anyway.
 * killstates only fires on an update that does NOT rebuild the ruleset
   (``!filter_configure``, inc:15081). Adding an IP to an EXISTING rule's alias is a
   table-content change (no rule change) ⇒ filter_configure stays FALSE ⇒ killstates runs.
@@ -49,6 +49,7 @@ Needs the booted ``smoke_vm`` + ``client_vm`` (civm) fixtures and the branch ``.
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Iterator
 
@@ -226,8 +227,8 @@ def _assert_fresh_connection_blocked(vm: SmokeVM, cl: SmokeVM) -> None:
     )
 
 
-def _block_victim(vm: SmokeVM, ips: tuple[str, ...] = (VICTIM,), *, timeout: float = 600.0) -> None:
-    """Add the given IPs to the existing rule's alias and run an Update.
+def _block_victim(vm: SmokeVM, ips: tuple[str, ...] = (VICTIM,), *, timeout: float = 600.0) -> str:
+    """Add the given IPs to the existing rule's alias and run an Update; return what it logged.
 
     Feed CONTENT change only (the rule already exists) ⇒ no rule change ⇒
     ``filter_configure`` stays FALSE ⇒ killstates is eligible to run. ``force_ip_refetch``
@@ -235,9 +236,18 @@ def _block_victim(vm: SmokeVM, ips: tuple[str, ...] = (VICTIM,), *, timeout: flo
     """
     h.write_local_feed(vm, FEED_FILE, "".join(f"{ip}/32\n" for ip in ips))
     h.force_ip_refetch(vm, f"{HEADER}_v4")
+    before = h.read_log_file(vm, h.PFB_LOG)
     # h.reload() is the causal barrier: CLI -> sync_package -> table delta ->
     # pfb_remove_states -> pfctl -k completes before it returns.
     h.reload(vm, "update", timeout=timeout)
+    return h.read_log_file(vm, h.PFB_LOG)[len(before) :]
+
+
+def _assert_logged_kill(log: str, ip: str) -> None:
+    """The measured Update itself ended a state of ``ip``: a state that merely timed out logs no such line."""
+    assert re.search(rf"Removed [1-9][0-9]* state\(s\) for \[ {re.escape(ip)} \]", log), (
+        f"the Update must log the states it removed for {ip}, but it logged:\n{log}"
+    )
 
 
 def _unblock_baseline(vm: SmokeVM, *, kill_on: bool, timeout: float = 600.0) -> None:
@@ -259,14 +269,12 @@ def _append_permit_customlist(
     INBOUND: the suppression is direction-agnostic (any ``Permit_*``), but a
     Permit_OUTBOUND list would add a floating ``pass in quick`` rule (direction in on the
     Outbound interfaces, LAN included) that then CREATES the outbound test state — and a
-    floating-pass state binds to interface 'all', which the kill walk's pfB-interface gate
-    skips, so the state would
-    survive for a reason unrelated to #705 (observed live: the pre-fix code passed
-    the survival assert that way). With an inbound-only permit rule the outbound
-    state is created by the default pass-out path and binds to the WAN interface,
-    exactly like the non-permitted victim's — entering the walk, where only the
-    suppression can spare it. Idempotent: replaces any prior row with the same
-    aliasname.
+    floating-pass state binds to interface 'all', which the kill walk judges by the
+    interface the state was made on: LAN, not the WAN of the non-permitted victim's state,
+    so the two would not differ by the suppression alone. With an inbound-only permit rule
+    the outbound state is created by the default pass-out path and binds to the WAN
+    interface, exactly like the non-permitted victim's — entering the walk, where only the
+    suppression can spare it. Idempotent: replaces any prior row with the same aliasname.
     """
     row = {
         "aliasname": aliasname,
@@ -406,7 +414,7 @@ def test_killstates_on_clears_state_so_block_takes_effect(ip_block_vm: SmokeVM, 
     before = _establish_victim_state(vm, client_vm)
 
     # When: block the victim (Clear-States ON).
-    _block_victim(vm)
+    log = _block_victim(vm)
 
     # Then: the state was KILLED (killstates on) — the block now applies to that flow too.
     after = _victim_states(vm)
@@ -414,6 +422,7 @@ def test_killstates_on_clears_state_so_block_takes_effect(ip_block_vm: SmokeVM, 
         f"killstates ON must CLEAR the state to {VICTIM} on update, but it survived.\n"
         f"  before: {before!r}\n  after: {after!r}\n{_state_diag(vm)}"
     )
+    _assert_logged_kill(log, VICTIM)
 
     # And: the block is live — a connection to the victim is actually dropped by the rule.
     _assert_fresh_connection_blocked(vm, client_vm)
@@ -459,7 +468,7 @@ def test_killstates_on_spares_permit_customlist_state(ip_block_vm: SmokeVM, clie
     before_permit = _establish_victim_state(vm, client_vm, PERMIT_VICTIM)
 
     # When: block BOTH victims (Clear-States ON).
-    _block_victim(vm, (VICTIM, PERMIT_VICTIM))
+    log = _block_victim(vm, (VICTIM, PERMIT_VICTIM))
 
     # Then: PERMIT_VICTIM is genuinely in the live block table — the deny side of the
     # conflict is real, so its survival below is the EXCLUSION working, not a missing block.
@@ -474,6 +483,7 @@ def test_killstates_on_spares_permit_customlist_state(ip_block_vm: SmokeVM, clie
         f"killstates ON must CLEAR the state to the non-permitted {VICTIM} (proves the kill pass "
         f"ran), but it survived.\n  before: {before_victim!r}\n  after: {after_victim!r}\n{_state_diag(vm)}"
     )
+    _assert_logged_kill(log, VICTIM)
 
     # Then: the PERMITTED victim's state SURVIVES the same pass (#705).
     after_permit = _victim_states(vm, PERMIT_VICTIM)
@@ -481,3 +491,133 @@ def test_killstates_on_spares_permit_customlist_state(ip_block_vm: SmokeVM, clie
         f"killstates must EXCLUDE the Permit-customlist IP {PERMIT_VICTIM} from clearing, but its "
         f"state was killed.\n  before: {before_permit!r}\n  after: {after_permit!r}\n{_state_diag(vm)}"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Test 4: the batched `pfctl -T test -v -f` output format Kill States parses
+# --------------------------------------------------------------------------- #
+
+PROBE_TABLE = "pfb_smoke_tprobe"
+
+
+def test_pfctl_batched_table_test_output_format(smoke_vm: SmokeVM) -> None:
+    """The real FreeBSD pfctl counts the matched addresses, and names all of them or none.
+
+    Given: a scratch pf table holding 198.51.100.9 and 3fff::9.
+    When:  ``pfctl -t <table> -T test -v -f <file>`` tests a file of three addresses
+           (both members and the non-member 198.51.100.10).
+    Then:  stderr is the "2/3 addresses match." summary and pfctl exits 2 (not every
+           address matched). stdout is the two "M  <address>" lines, or nothing on a
+           FreeBSD from 281282e9357b up to f05af59fba69 (CE 2.9, Plus 26.07), where
+           Kill States finds the addresses by the count. The PHPUnit fake pfctl mirrors both.
+    """
+    script = (
+        f"t={PROBE_TABLE}; f=/tmp/{PROBE_TABLE}.addrs; "
+        "pfctl -t $t -T kill >/dev/null 2>&1; "
+        "pfctl -t $t -T add 198.51.100.9 3fff::9 >/dev/null 2>&1; "
+        "printf '198.51.100.9\\n198.51.100.10\\n3fff::9\\n' > $f; "
+        "pfctl -t $t -T test -v -f $f >$f.out 2>$f.err; echo rc=$?; "
+        "echo '--out'; cat $f.out; echo '--err'; cat $f.err; "
+        "pfctl -t $t -T kill >/dev/null 2>&1; rm -f $f $f.out $f.err"
+    )
+    out = smoke_vm.ssh("/bin/sh", "-c", script, timeout=30).stdout
+    rc_line, _, rest = out.partition("\n--out\n")
+    stdout, _, stderr = rest.partition("--err\n")
+    assert rc_line.strip() == "rc=2", f"pfctl exit status changed:\n{out}"
+    assert stdout.splitlines() in ([], ["M  198.51.100.9", "M  3fff::9"]), f"pfctl -T test -v stdout changed:\n{out}"
+    assert stderr.strip() == "2/3 addresses match.", f"pfctl -T test -v stderr changed:\n{out}"
+
+
+# --------------------------------------------------------------------------- #
+# Test 5: a state the firewall itself opens (6-field, remote end on the right)
+# --------------------------------------------------------------------------- #
+
+FW_VICTIM = "203.0.113.11"
+
+
+def _firewall_connect(vm: SmokeVM, ip: str, *, attempts: int = 6) -> str:
+    """The firewall itself opens a TCP connection to ``ip`` until a pf state appears.
+
+    The SYN leaves WAN un-translated, so pf prints the state as a 6-field
+    ``<wan>:<port> -> <ip>:80`` line: the remote end is on the RIGHT. ``nc -w 3``
+    gives up after 3 s, so no later SYN re-creates the state after a kill.
+    """
+    for _ in range(attempts):
+        vm.ssh("/bin/sh", "-c", f"nc -z -w 3 {ip} 80 >/dev/null 2>&1; true", timeout=20)
+        st = _victim_states(vm, ip)
+        if ip in st:
+            return st
+        time.sleep(2.0)
+    raise AssertionError(f"the firewall could not create a state to {ip}.\n{_state_diag(vm)}")
+
+
+def test_killstates_on_clears_a_state_the_firewall_opened(ip_block_vm: SmokeVM) -> None:
+    """killstates ON: a state whose blocked address is the RIGHT end of a 6-field line is cleared.
+
+    Given: Clear-States ON and a state the firewall opened to FW_VICTIM (un-translated,
+           so the blocked address is the remote, right-hand end of a 6-field line).
+    When:  FW_VICTIM is added to the block alias and pfBlockerNG runs an Update.
+    Then:  the state is gone, and the Kill States log records what it examined.
+    """
+    vm = ip_block_vm
+    _unblock_baseline(vm, kill_on=True)
+
+    before = _firewall_connect(vm, FW_VICTIM)
+    assert "(" not in before and " -> " in before, f"expected an un-translated outbound state, got {before!r}"
+
+    log = _block_victim(vm, (FW_VICTIM,))
+
+    after = _victim_states(vm, FW_VICTIM)
+    assert FW_VICTIM not in after, (
+        f"killstates ON must CLEAR the firewall's state to {FW_VICTIM}, but it survived.\n"
+        f"  before: {before!r}\n  after: {after!r}\n{_state_diag(vm)}"
+    )
+    _assert_logged_kill(log, FW_VICTIM)
+    assert "Kill States examined [" in log, f"the Kill States pass must log what it examined, got {log!r}"
+
+
+# --------------------------------------------------------------------------- #
+# Test 6: a floating state, whose line names no interface
+# --------------------------------------------------------------------------- #
+
+STATE_POLICY = "system/statepolicy"
+
+
+def test_killstates_on_clears_a_floating_state(ip_block_vm: SmokeVM) -> None:
+    """killstates ON: a floating state made on an interface with pfB rules is cleared.
+
+    Given: the firewall's state policy is Floating States, Clear-States is ON, and the
+           firewall opened a state to FW_VICTIM on WAN: pf prints it with "all" for its
+           interface, and ``pfctl -vv`` adds an "origif:" line that names WAN.
+    When:  FW_VICTIM is added to the block alias and pfBlockerNG runs an Update.
+    Then:  the state is gone.
+    """
+    vm = ip_block_vm
+    wan = h._php_read_scalar(vm, "", "get_real_interface('wan')").strip()
+    policy = h.config_get_state(vm, STATE_POLICY)
+    try:
+        h.config_set(vm, STATE_POLICY, "floating")
+        h.apply_filter_sync(vm)
+        _unblock_baseline(vm, kill_on=True)
+        for kill in (f"pfctl -k {FW_VICTIM}", f"pfctl -k 0.0.0.0/0 -k {FW_VICTIM}"):  # none left from another test
+            vm.ssh("/bin/sh", "-c", f"{kill} >/dev/null 2>&1; true", timeout=30)
+
+        before = _firewall_connect(vm, FW_VICTIM)
+        assert before.startswith("all "), f"expected a floating state, got {before!r}"
+        verbose = vm.ssh("pfctl", "-vv", "-s", "state", timeout=30).stdout
+        _, _, detail = verbose.partition(f"-> {FW_VICTIM}:80 ")
+        lines = detail.splitlines()[1:]
+        own = lines[: next((i for i, ln in enumerate(lines) if not ln.startswith(" ")), len(lines))]
+        assert f"origif: {wan}" in [ln.strip() for ln in own], f"pfctl -vv -s state changed:\n{verbose}"
+
+        log = _block_victim(vm, (FW_VICTIM,))
+
+        after = _victim_states(vm, FW_VICTIM)
+        assert FW_VICTIM not in after, (
+            f"killstates ON must CLEAR the floating state to {FW_VICTIM}, but it survived.\n"
+            f"  before: {before!r}\n  after: {after!r}\n{_state_diag(vm)}"
+        )
+        _assert_logged_kill(log, FW_VICTIM)
+    finally:
+        h.config_restore_state(vm, STATE_POLICY, policy)
+        h.apply_filter_sync(vm)

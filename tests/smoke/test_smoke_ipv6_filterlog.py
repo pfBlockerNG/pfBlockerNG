@@ -34,8 +34,8 @@ from .ui.test_alerts import _ipv6_alert_seed_fields
 
 pytestmark = pytest.mark.smoke
 
-# Public (never ULA or the fec0::/64 WAN on-link net, which pfb_collect_localip counts as
-# local) and never answered.
+# Public (never ULA or an address of the fec0::/64 WAN on-link net, which the filterlog
+# daemon's pfb_collect_localip() counts as local) and never answered.
 VICTIM = "2606:4700:7777::1111"
 VICTIM_PORT = 80
 FILTER_LOG = "/var/log/filter.log"

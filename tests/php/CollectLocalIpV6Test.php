@@ -108,6 +108,9 @@ final class CollectLocalIpV6Test extends TestCase
 			$GLOBALS['pfb_test_interface_ip'],
 			$GLOBALS['pfb_test_configured_ipv6'],
 			$GLOBALS['pfb_test_interface_subnetv6'],
+			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
+			$GLOBALS['pfb_test_real_interface'],
+			$GLOBALS['pfb_test_ifaddrs'],
 		);
 	}
 
@@ -359,5 +362,29 @@ final class CollectLocalIpV6Test extends TestCase
 			array_keys($pfb_local),
 			"The empty-string 'opt1' node must not produce a '' key in \$pfb_local"
 		);
+	}
+
+	/** The firewall log's daemon calls without an argument: a WAN's network stays local, and nothing is asked of the interfaces. */
+	public function testDefaultCallKeepsTheWanNetworkAndAddsNoOtherAddress(): void
+	{
+		$GLOBALS['config']['interfaces'] = ['wan' => ['if' => 'em0', 'ipaddr' => 'dhcp', 'ipaddrv6' => 'dhcp6'], 'opt1' => ['if' => 'ovpns1']];
+		$GLOBALS['pfb_test_interface_ip'] = ['opt1' => '192.0.2.1'];
+		$GLOBALS['pfb_test_interface_subnet'] = ['opt1' => '24'];
+		$GLOBALS['config']['virtualip']['vip'] = [
+			['mode' => 'ipalias', 'interface' => 'wan', 'uniqid' => 'a1', 'subnet' => '3fff:3::1', 'subnet_bits' => '64']];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['wan' => '3fff:1::1'];
+		$GLOBALS['pfb_test_interface_subnetv6'] = ['wan' => '64'];
+		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = ['wan'];
+		$GLOBALS['pfb_test_real_interface'] = ['wan' => 'em0'];
+		$GLOBALS['pfb_test_ifaddrs'] = ['em0' => ['198.51.100.1', '203.0.113.1', '3fff:1::1', '3fff:4::1']];
+
+		[$local, $localsub] = pfb_collect_localip();
+		[$kill_local, $kill_localsub] = pfb_collect_localip(FALSE);
+		unset($GLOBALS['pfb_test_interface_subnet']);
+
+		$this->assertEqualsCanonicalizing(['Disabled', '192.0.2.1', '3fff:1::1', '3fff:3::1'], array_keys($local));
+		$this->assertEqualsCanonicalizing(['3fff:1::/64', '3fff:3::/64'], array_values($localsub));
+		$this->assertArrayHasKey('3fff:4::1', $kill_local, 'the seed has an address that only Kill States asks for');
+		$this->assertContains('192.0.2.1/24', $kill_localsub, 'the seed has a network that only Kill States asks for');
 	}
 }

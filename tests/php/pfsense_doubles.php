@@ -1033,9 +1033,27 @@ if (!function_exists('get_interface_subnetv6')) {
 	// pfSense interfaces.inc: returns the runtime IPv6 prefix length (integer as string)
 	// for a friendly interface name, or null when unconfigured. Tests seed
 	// $GLOBALS['pfb_test_interface_subnetv6'] (map of name => bits string, default []).
+	// As upstream, '_vip<uniqid>' answers with the prefix length of that virtual IP.
 	function get_interface_subnetv6($interface = 'wan') {
 		$map = $GLOBALS['pfb_test_interface_subnetv6'] ?? [];
+		foreach (config_get_path('virtualip/vip', []) as $vip) {
+			if (isset($vip['uniqid']) && $interface === "_vip{$vip['uniqid']}") {
+				return $vip['subnet_bits'] ?? null;
+			}
+		}
 		return $map[$interface] ?? null;
+	}
+}
+
+if (!function_exists('link_interface_to_bridge')) {
+	// pfSense interfaces.inc: the bridge that friendly interface $int is a member of, or null.
+	function link_interface_to_bridge($int) {
+		foreach (config_get_path('bridges/bridged', []) as $bridge) {
+			if (in_array($int, explode(',', $bridge['members']))) {
+				return $bridge['bridgeif'];
+			}
+		}
+		return null;
 	}
 }
 
@@ -1054,8 +1072,28 @@ if (!function_exists('get_configured_ipv6_addresses')) {
 	// for every interface that currently has an IPv6 address (incl. track6/dhcp6/SLAAC).
 	// Tests seed $GLOBALS['pfb_test_configured_ipv6'] (same map the per-interface
 	// get_interface_ipv6() reads from, so one seed covers both). Default → [].
+	// As upstream, the IPv6 IP aliases and CARP addresses of virtualip/vip follow, keyed '_vip<uniqid>'.
 	function get_configured_ipv6_addresses($linklocal_fallback = false) {
-		return $GLOBALS['pfb_test_configured_ipv6'] ?? [];
+		$addresses = $GLOBALS['pfb_test_configured_ipv6'] ?? [];
+		foreach (config_get_path('virtualip/vip', []) as $vip) {
+			if (isset($vip['uniqid']) && in_array($vip['mode'] ?? '', ['ipalias', 'carp'], TRUE) && is_ipaddrv6($vip['subnet'] ?? '')) {
+				$addresses["_vip{$vip['uniqid']}"] ??= inet_ntop(inet_pton($vip['subnet']));
+			}
+		}
+		return $addresses;
+	}
+}
+
+if (!function_exists('pfSense_get_ifaddrs')) {
+	// pfSense PHP module: every address a REAL interface carries, as ['addrs' => [['addr' => ...], ...], 'addrs6' => ...],
+	// or NULL for an interface the system does not have. Tests seed $GLOBALS['pfb_test_ifaddrs'] (real name => addresses).
+	function pfSense_get_ifaddrs(string $interface): ?array {
+		$addresses = $GLOBALS['pfb_test_ifaddrs'][$interface] ?? NULL;
+		if ($addresses === NULL) {
+			return NULL;
+		}
+		$rows = static fn (string $family): array => array_map(static fn (string $ip): array => ['addr' => $ip], array_values(array_filter($addresses, $family)));
+		return ['addrs' => $rows('is_ipaddrv4'), 'addrs6' => $rows('is_ipaddrv6')];
 	}
 }
 
@@ -1554,7 +1592,12 @@ if (!function_exists('get_real_interface')) {
 	// pfSense interfaces.inc: map friendly interface name to the real OS interface
 	// (e.g. 'lan' -> 'em1').  Tests seed $GLOBALS['pfb_test_real_interface'] (map
 	// of name => real-name); absent key returns the input unchanged (identity).
+	// $GLOBALS['pfb_test_real_interface_inet6'] overrides the map for $type 'inet6'.
 	function get_real_interface($interface = 'wan', $type = '') {
+		$v6 = $GLOBALS['pfb_test_real_interface_inet6'] ?? [];
+		if ($type === 'inet6' && array_key_exists($interface, $v6)) {
+			return $v6[$interface];
+		}
 		$map = $GLOBALS['pfb_test_real_interface'] ?? [];
 		return $map[$interface] ?? $interface;
 	}
@@ -1837,6 +1880,25 @@ if (!function_exists('text_to_compressed_ip6')) {
 	function text_to_compressed_ip6($text) {
 		$packed = @inet_pton((string) $text);
 		return ($packed === false || strlen($packed) !== 16) ? $text : inet_ntop($packed);
+	}
+}
+
+if (!function_exists('is_iprange')) {
+	// pfSense util.inc, VENDORED VERBATIM: 4 or 6 for an "a-b" range of one family, else false.
+	// Body byte-identical at CE 2.8.0 (ed6c2eb84595), CE 2.8.1 (97f9eb5c819f) and master
+	// (62d7ebfacbdd, 2026-03-17) on the public pfsense/pfsense mirror.
+	function is_iprange($range) {
+		if (substr_count($range, '-') != 1) {
+			return false;
+		}
+		list($ip1, $ip2) = explode ('-', $range);
+		if (is_ipaddrv4($ip1) && is_ipaddrv4($ip2)) {
+			return 4;
+		}
+		if (is_ipaddrv6($ip1) && is_ipaddrv6($ip2)) {
+			return 6;
+		}
+		return false;
 	}
 }
 

@@ -657,4 +657,31 @@ final class CollectLocalIpAliasTest extends TestCase
 			)
 		);
 	}
+
+	// -------------------------------------------------------------------------
+	// Case O — several alias entries in one walk keep every entry
+	// -------------------------------------------------------------------------
+
+	/**
+	 * Given: NAT rule targets Multi_Hosts, then a literal 192.0.2.7, then Single_Host.
+	 * When:  pfb_collect_localip() runs.
+	 * Then:  every member of both aliases and the literal are local, and no alias
+	 *        name survives as an entry (expanding the first alias must not shift
+	 *        which entry the second one replaces).
+	 */
+	public function testEveryAliasEntryInOneWalkIsReplacedByItsOwnMembers(): void
+	{
+		$GLOBALS['config']['nat']['rule'] = [
+			['target' => 'Multi_Hosts'],
+			['target' => '192.0.2.7'],
+			['target' => 'Single_Host'],
+		];
+
+		[$pfb_local] = pfb_collect_localip();
+
+		$this->assertEqualsCanonicalizing(
+			['203.0.113.10', '203.0.113.20', '192.0.2.7', '203.0.113.99'],
+			array_map('strval', array_keys($pfb_local))
+		);
+	}
 }
