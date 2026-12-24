@@ -2694,24 +2694,30 @@ enumerated hosts (`/24 − /32` = 254 lines; a v6 `/64 − /128` would be 2⁶�
 minimal remainder was always a few dozen lines.
 
 **v4 engine — `iprange --except`** (`pfblockerng.sh suppress()`). `iprange` is already a hard
-dependency (ADR-11's `pathaggregate`). One call per feed-changed Deny member file:
-`${pathaggregate} <member> --except <suppfile>` replaces the old `grep -F` + `seq 255` + awk
+dependency (ADR-11's `pathaggregate`). One call per Deny member file that is suppressed (a typed Custom List takes
+four, see below): `${pathaggregate} <member> --except <suppfile>` replaces the old `grep -F` + `seq 255` + awk
 explode. `rc=0` publishes (including a legitimately-empty result — a fully-suppressed member is
 valid, unlike `grepcidr`'s `rc=1`-means-empty quirk); any other `rc` keeps the previous list and
 logs (the same #713 fail-safe shape). **DNS-resolution hazard**: `iprange` is IPv4-only, mangles
 v6 input (parses it as a hostname), and — worse — treats any non-IP token as a **hostname and
-DNS-resolves it** (`rc=0` regardless, no opt-out flag). Both the member file and the suppression
-list are pre-filtered to strict IPv4/CIDR token shape (`pfb_is_cidr_token` / `pfb_is_ip_or_cidr_token`)
-before either reaches `iprange`, so a malformed token is dropped and logged, never DNS-resolved.
+DNS-resolves it** (`rc=0` regardless, no opt-out flag). The member file, the suppression list and the
+typed rows of a Custom List are pre-filtered to strict IPv4/CIDR token shape (`pfb_is_cidr_token` /
+`pfb_is_ip_or_cidr_token`) before any of them reaches `iprange`, so a malformed token is dropped, never
+DNS-resolved. One dropped from the member file or the suppression list is logged.
 
 **A typed Custom List (issue #5746).** What the user typed into a Custom List stays blocked, suppressed or not, but
 a /24 that Max, dMAX or pMAX makes of its rows also holds addresses nobody typed. `suppress <header> <folder>
 <on|off> typed` publishes the list without the suppressed addresses, plus the suppressed addresses that are typed.
-The typed rows are `snapshot/<header>.typed`, written when the list is parsed, before Max; without that file (a list
-an earlier version parsed) the snapshot stands in for them. Each list keeps its own typed rows only, so a suppressed
+So `iprange` runs four times: `--except` as above, `--common` for the typed rows that are suppressed, one merge of the
+two results, and one of the list for the comparison with it. The typed rows are `snapshot/<header>.typed`, written when
+the list is parsed, before `process255()` and Max; without that file (a list an earlier version parsed) the snapshot
+stands in for them, and a /24 those two made counts as typed until the list is parsed again. Each list keeps its own typed rows only, so a suppressed
 address whose list gave its /24 to another typed list is blocked by its own list. A list with nothing to take out or
-give back keeps its file as it is. IPv6 has no such /24, so an IPv6 typed list is not suppressed. A Custom List with
-**Enable Domain/AS** holds nothing typed and is suppressed like a feed (issue #5431).
+give back keeps its file as it is. The recompute publishes its own result for a typed list each time and never keeps
+what Suppression left of it (a feed's file is kept while its result does not change), so an entry removed from the
+Suppression list takes effect for a typed list at the next recompute, and the pMAX pass after dMAX counts the rows of
+the result. The placeholder of a list whose result is still empty is kept. IPv6 has no such /24, so an IPv6 typed list is not suppressed. A Custom List with
+**Enable Domain/AS** holds nothing typed: its `.typed` is empty, and it is suppressed like a feed (issue #5431).
 
 **v6 engine — pure PHP** (`pfb_cidr_subtract_v6()` + `pfb_suppress_file_v6()`). `iprange` cannot
 take v6 input at all, so v6 is a from-scratch fixed-width 128-bit binary-string set-diff, emitting
