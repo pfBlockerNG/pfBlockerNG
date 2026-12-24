@@ -96,6 +96,7 @@
 	"ingest.selfAddresses.address": false,
 	"maintenance.clearDnsblCounters": false,
 	"maintenance.clearIpCounters": false,
+	"maintenance.feedCatalogUpdates": false,
 	"pfbdns.customServers": false,
 	"pfbdns.ddrDoH443Interfaces": false,
 	"pfbdns.dnsName": false,

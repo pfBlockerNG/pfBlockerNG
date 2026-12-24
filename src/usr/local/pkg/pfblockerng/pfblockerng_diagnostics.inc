@@ -40,7 +40,7 @@ final class PfbDiagExport
 	 */
 	private const CLASSES = [
 		'plain' => 'settings_family enable_cb pfb_keep pfb_scheduled_feed_updates pfb_schedule_weekday pfb_schedule_hour pfb_schedule_minute skipfeed
-			pfb_agg_types log_max_* log_maxlines pfb_log_trim_margin_pct pfb_reentry_timeout pfb_software_check pfb_feed_internal_filter pfb_feed_sanity
+			pfb_agg_types log_max_* log_maxlines pfb_log_trim_margin_pct pfb_reentry_timeout pfb_software_check pfb_feed_internal_filter pfb_feed_sanity pfb_feeds_catalog_updates
 			pfb_require_converter_scripts pfb_metrics_export pfb_metrics_client_ip pfb_alias_delta_mode pfb_alias_delta_batch pfb_quiet_hours
 			pfb_syntax_highlight log_syslog pfb_wizard_skip pfb_dns_listen_vip pfb_dns_listen_vip_only pfb_dns_listen_vip4 pfb_dns_listen_vip6
 			pfb_dns_listen_auto4 pfb_dns_listen_auto6 pfb_dns_listen_interface pfb_dns_listen_added
@@ -71,7 +71,7 @@ final class PfbDiagExport
 			blacklist_enable blacklist_lang blacklist_freq blacklist_logging blacklist_selected title xml size selected
 			sets.id values.name headers.name credentialSets.id rows.id groups.id groups.name categoryProviders.id appsecFailureAction appsecTimeout
 			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader maxmindLocale top1mProvider postScript
-			preScript updateFrequency countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
+			preScript updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
 			transport ztaInterfaces ztaMode cnameValidation deny.domain denyRegex.pattern permit.domain permitRegex.pattern regexList.pattern whitelist.domain
 			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
