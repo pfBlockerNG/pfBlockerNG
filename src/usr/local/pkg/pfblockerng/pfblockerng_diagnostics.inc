@@ -389,8 +389,8 @@ final class PfbDiagExport
 		if ($this->domain !== '' && !$dotted) {
 			$local[] = $this->domain;	// one word is no name by itself: it can be any setting's value
 		}
-		$pattern = static fn(string $name): string => str_replace('\.', '\\\\?\.', preg_quote($name, '~'));
-		$label = '(?:[\w-]|\\\\-)+\\\\?\.';
+		$pattern = static fn(string $name): string => str_replace(['\.', '\-'], ['\\\\?\.', '\\\\?-'], preg_quote($name, '~'));
+		$label = '(?:[\w-]|\\\\-)++\\\\?\.';
 		$names = "(?:{$label})+(?:" . implode('|', array_map($pattern, $local)) . ')'
 			. ($dotted && !in_array($this->domain, $local, TRUE) ? "|(?:{$label})*" . $pattern($this->domain) : '');
 		return preg_replace_callback("~(?:(?<![\\w\\\\-])|(?<=\\\\[a-z]))(?:{$names})(?![\\w-]|\\\\?\\.\\w)~iu",

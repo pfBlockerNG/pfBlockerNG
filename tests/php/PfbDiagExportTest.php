@@ -289,6 +289,16 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame('host-1.home.arpa', $this->value($xml, 'custom'));
 	}
 
+	public function testADomainOfTheBoxWithAnEscapedHyphenIsReplaced(): void
+	{
+		foreach (['my-home.example', 'my-home'] as $domain) {
+			$xml = $this->export(TRUE, FALSE, "<pfsense><system><domain>{$domain}</domain></system><installedpackages><pfblockerngdnsblsettings><config><pfb_regex_list>"
+				. base64_encode('^nas\\.' . str_replace(['-', '.'], ['\\-', '\\.'], $domain) . "$\nnas.{$domain}")
+				. '</pfb_regex_list></config></pfblockerngdnsblsettings></installedpackages></pfsense>');
+			$this->assertSame("^host-1\\.home\\.arpa$\nhost-1.home.arpa", $this->value($xml, 'pfb_regex_list'), $domain);
+		}
+	}
+
 	public function testATextTooLongToSearchIsHiddenAndNotShownAsEmpty(): void
 	{
 		$xml = $this->export(TRUE, FALSE, '<pfsense><installedpackages><pfblockernglistsv4><config><custom>'
