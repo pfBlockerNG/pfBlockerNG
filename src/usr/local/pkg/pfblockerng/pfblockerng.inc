@@ -8725,8 +8725,19 @@ function pfb_text_area_decode($text, $mode=FALSE, $type=TRUE, $idn=FALSE) {
 							$custom[] = trim(strtolower(strstr($line, '#', TRUE)));
 						}
 					} else {
-						// Remove commentline
-						$custom .= trim(strtolower(strstr($line, '#', TRUE))) . "\n";
+						// issue #4283: keep an element-hiding marker that names a site (a '.' before it).
+						// A '#' still comes off an anchored rule, a ' #' comment, an address, network
+						// or range, and an AS number.
+						$pfb_rule = trim($line);
+						$pfb_head = trim(strstr($pfb_rule, '#', TRUE));
+						if (str_contains($pfb_head, '.')
+							&& !is_ipaddr($pfb_head) && !is_subnet($pfb_head) && !is_iprange($pfb_head)
+							&& pfb_dnsbl_is_abp_rule_line($pfb_rule) && !pfb_dnsbl_is_abp_anchored_rule_line($pfb_rule)) {
+							$custom .= trim(strtolower($pfb_rule)) . "\n";
+						} else {
+							// Remove commentline
+							$custom .= trim(strtolower(strstr($line, '#', TRUE))) . "\n";
+						}
 					}
 				}
 
