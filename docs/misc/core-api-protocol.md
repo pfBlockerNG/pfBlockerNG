@@ -178,10 +178,11 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
 
 #### Pinholes
 
-While pfB-ZTA protects an interface (`ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link.
+While pfB-ZTA protects an interface (`ztaMode` and `ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link.
 When it protects none, Core sends one `replace` without interfaces, which turns it off, also after a start. The
 arguments are the operation, `replace`, `patch` or `list`, and the length of the change; descriptor 0 holds the change as JSON,
-`{"interfaces", "open": [{"client", "destination", "seconds"}], "close": [...]}` (`go/internal/link/pinholes.go`). The Outpost
+`{"interfaces", "monitor", "open": [{"client", "destination", "seconds"}], "close": [...]}` (`go/internal/link/pinholes.go`). `monitor`, which
+counts in a `replace` only, has the firewall log each new connection it tags as denied. The Outpost
 answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
 since a DNS reply waits for them. [Architecture notes](architecture-notes.md) say what each Outpost does with them. Each interface of
 the platform document has its `device`, the name the firewall's rules know it by, for this.
@@ -1399,6 +1400,7 @@ Core checks itself (a port that is no port leaves its transport out, with a warn
 | `dnsName` | string, `""` | `dns/pfb_dns_name`, normalized; `""` when invalid |
 | `ddr` | bool, `false` | `dns_shared/pfb_dns_ddr` |
 | `ddrDoH443Interfaces` | string, `""` | `dns/pfb_dns_ddr_doh_443_interfaces` |
+| `ztaMode` | enum `off`, `tag`, `monitor`; `off` | `dns/pfb_zta_mode`: whether pfB-ZTA tags connections, and logs the denied ones too (#5744); anything else is `off` |
 | `ztaInterfaces` | string, `""` | `dns/pfb_zta_interfaces`: the interfaces whose clients pfB-ZTA protects (#5744) |
 | `vipOnly` | bool, `false` | the VIP-only listener policy (`pfb_dns_listen_vip_only()`) |
 | `mode` | enum `unbound`, `standalone`; `unbound` | `dns/pfb_dns_mode`; anything else is `unbound` |
@@ -2037,6 +2039,8 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   `{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"]}`. Each Update of scope `ip` or `both` writes it with the lists and the digest covers it, so a
   feed that moved to another group counts from the next Update on. A combined list has no entry there, so all lists are looked in for it,
   and so they are for a continent, whose networks are still named by the country.
+- **pfB-ZTA** (issue #5744): a connection its Monitor logged matched no list. Its row in `ip_match.log` has the list `pfb_zta`, the feed `pfB-ZTA` and
+  `Unknown` as the entry.
 - **Reputation** (issue #5134): for a list that holds the address through a /24 that Reputation put there (Max, dMax or pMax), the row names the
   /24 in one more column, before the last one (`+` or `-`). The feed and entry are then those of the group that hold the address
   themselves, as the last Update read them; when none does, the feed is the fixed word `Reputation` and the entry the /24. All other

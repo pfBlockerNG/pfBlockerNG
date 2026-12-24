@@ -386,8 +386,9 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
-*Pinholes (#5744, pfB-ZTA, in progress). While `dns/pfb_zta_interfaces` names an interface and pfB-DNS has a configuration to serve, every new
-connection that comes in on it is tagged by whether pfB-DNS gave that client that address. Nothing is blocked: no rule acts on the tags yet, and no page sets the interfaces.*
+*Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on. While `dns/pfb_zta_mode` is `tag` or `monitor`, `dns/pfb_zta_interfaces` names an interface
+and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client that address. `monitor` also logs the denied ones.
+Nothing is blocked. A save takes effect at once, without an Update or a filter reload.*
 
 - *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each client got in a reply: the A and AAAA records of the answer and the
   address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`, which answer a blocked
@@ -412,6 +413,9 @@ connection that comes in on it is tagged by whether pfB-DNS gave that client tha
   of ours is in the ruleset. pf sees a destination there after its translation: a connection to an address that a port forward, 1:1 NAT or NAT
   reflection translates is tagged `pfb_zta_denied`, unless a quick rule of pfSense passed it before.
   The package's removal flushes the anchor (`pfb_zta_teardown()`), as pfSense would go on evaluating it.*
+- *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied`, only the packet that opens a connection for TCP. It
+  is pfB-ZTA's own rule in its own anchor, so Core switches it with a `replace`. The Outpost knows it by its tracker (`link.ZTAMonitorRule`), as
+  pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass all` are logged like all others.*
 - *nftables (`go/pfb_nft_outpost/pinholes.go`): packet marks in place of the tags ([nft-outpost.md](nft-outpost.md#pinholes)).*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is

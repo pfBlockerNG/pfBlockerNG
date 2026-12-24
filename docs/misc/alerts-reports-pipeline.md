@@ -30,6 +30,8 @@ The logs are in Core's log folder (`/var/log/pfblockerng/core`), which Core owns
 
 The CrowdSec bouncer's rules (#4164) resolve too: the Outpost knows them under their table (`crowdsec_v4`/`crowdsec_v6`), and Core logs their drops with feed `CrowdSec` and IP evaluated `Unknown` (no feed file holds the bouncer's decisions, and the log does not say which one matched). `pfb_ip_render_attribution()` renders such a row as logged, with no re-check, and `convert_ip_log()` offers the CrowdSec Status lookup instead of the suppress/unlock/whitelist actions. Spec: `docs/specs/crowdsec-integration.md`, #4164 amendment.
 
+pfB-ZTA's Monitor (#5744) logs to `ip_match.log` too, as list `pfb_zta` and feed `pfB-ZTA` with IP evaluated `Unknown`: its rule matches what pfB-DNS did not answer, not a list. `pfb_ip_row_of_a_list()` keeps such a row out of the re-check.
+
 Core reconstructs bare pf event into fully attributed record **once**, at event time, from an index of the lists in memory and the open GeoIP databases. The feed is one of the group whose rule matched when one of its feeds holds the address; only otherwise is it another feed of the rule's action (issue #5133). `CheckListed` looks in the same order.
 
 Issue #4053 removed the block-page webserver, its hit attributor (`pfb_log_event()`) and the read-only query channel (`pfb_dnsbl_query()`) it used; Alerts still reads older `DNSBL-Full`/`DNSBL-1x1`/`DNSBL-HTTPS` lines until the log rotates. Issue #1349 retired unconsumed reports-cache SQLite writer/table; event log is sole durable per-block record.

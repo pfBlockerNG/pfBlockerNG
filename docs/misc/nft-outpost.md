@@ -120,6 +120,9 @@ One of the two is set on each packet of a new connection from a protected interf
 platform or the administrator acts on the mark, for example `meta mark & 0x80000000 != 0 drop`. A rule that sets the whole mark after
 this chain removes the bits.
 
+With `monitor` in the request, the chain also sends each packet it marks as denied to the NFLOG group of `--log-group`, for TCP only the
+one that opens the connection, and Core gets it as a [firewall event](#firewall-events). Without `--log-group` it logs nothing.
+
 | Operation | What it does |
 | --------- | ------------ |
 | `replace` | Makes the table again with the interfaces and pinholes of the request, in one transaction. Without an interface it deletes the table. |
