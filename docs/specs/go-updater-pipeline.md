@@ -119,7 +119,8 @@ The order is today's order (Appendix A), so the parity corpus compares stage by 
 5. **Extras**, `extra:dcc` then `extra:bl` (`extra.inc:6875`): transfer, change detection and publication of MaxMind, IPinfo
    ASN, TOP1M and the Blacklist archives; GeoIP and ASN conversion when their source changed. A failed Extra is `attempted`,
    keeps the previous data and does not stop the Update. An Extra whose data is missing is due, which folds in today's
-   on-demand fetches (`apply.inc:2428,2553,3761`).
+   on-demand fetches (`apply.inc:2428,2553,3761`). `extra:dcc` is `success` when every MaxMind download it made succeeded, due or
+   not and whatever became of TOP1M and ASN; a due one that succeeded without asking MaxMind is `retry-cap-reached` (#5863).
 6. **Change detection** per feed of the work list, IPv4, IPv6, DNSBL, groups in config order (`cron.inc:352`).
 7. **Apply-window check** (`cron.inc:443-463`): outside the window the Update ends without building or applying and reports
    pending work, which the Outpost apply records in its pending marker on the next apply request.
@@ -577,7 +578,7 @@ body, and a set that reaches or leaves the empty set is replaced, never changed 
 | Failure | Result | Retry |
 |---|---|---|
 | A feed fails to fetch, a script fails, a parse is empty | The feed keeps last-known-good; an issue is raised; its outcome is not `success` | The schedule (the occurrence stays pending) and the feed's `.fail` state |
-| An Extra fails | `attempted`; previous data kept | next quarter hour |
+| A due Extra fails (`extra:dcc` with its MaxMind downloads good is `success`, stage 5) | `attempted`; previous data kept | next quarter hour |
 | The Core Updater dies before the apply | The Update is `failed`; published generations stay; no cursor moved | The next Update finds generation and cursor apart and applies |
 | The apply defers (exit 75) | `skipped`; nothing settled | The tick asks the Core API for an `apply` Update (`extra.inc:6489-6505`) |
 | The apply fails for one resource | That cursor stays; the others advance; exit 1 | The pending marker and ledger flag stay (`extra.inc:6859-6863`); the tick's `apply` Update and the ADR-61 reconcile retry |

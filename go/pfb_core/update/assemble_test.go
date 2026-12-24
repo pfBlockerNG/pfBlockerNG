@@ -656,7 +656,7 @@ func TestTheExtrasRunBeforeTheFeedsAreChecked(t *testing.T) {
 		if v.Name == "dcc" {
 			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.9\n")
 		}
-		return 0, feedfetch.ExtrasResult{OK: true}
+		return 0, feedfetch.ExtrasResult{OK: true, Rows: []feedfetch.ExtrasRow{{Kind: "geoip", Result: feedfetch.Result{OK: true}}}}
 	}
 	res, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}, Extras: []string{"extra:dcc"}})
 	if err != nil {
@@ -797,8 +797,8 @@ func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	top1m("new.com", "next.com")
-	if res.Outcomes["extra:dcc"] != "success" {
-		t.Errorf("outcomes = %v, want extra:dcc success", res.Outcomes)
+	if res.Outcomes["extra:dcc"] != "retry-cap-reached" { // TOP1M alone is no check of the country data (#5863)
+		t.Errorf("outcomes = %v, want extra:dcc completed without a check", res.Outcomes)
 	}
 	code = 0
 	policy["top1mInclusions"] = []any{map[string]any{"tld": "org"}}

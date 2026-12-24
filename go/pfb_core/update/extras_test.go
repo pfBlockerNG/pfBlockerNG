@@ -42,7 +42,7 @@ func extrasBox(t *testing.T) Extras {
 }
 
 // stand records each verb and answers with the exit code given for it (0 when none), calling the verb's conversion as
-// RunExtras does for a dcc that downloaded no failed geoip row.
+// RunExtras does for a dcc that downloaded no failed geoip row. A dcc asked MaxMind: its row succeeded unless the code is a failure's.
 func stand(x *Extras, exits map[string]int) *[]verbCall {
 	var calls []verbCall
 	x.RunVerb = func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
@@ -51,7 +51,11 @@ func stand(x *Extras, exits map[string]int) *[]verbCall {
 			v.Convert(ctx)
 		}
 		code := exits[v.Name]
-		return code, feedfetch.ExtrasResult{OK: code == 0 || code == 2}
+		res := feedfetch.ExtrasResult{OK: code == 0 || code == 2}
+		if v.Name == "dcc" {
+			res.Rows = []feedfetch.ExtrasRow{{Kind: "geoip", Result: feedfetch.Result{OK: res.OK}}}
+		}
+		return code, res
 	}
 	return &calls
 }
@@ -94,9 +98,8 @@ func TestAnExtraNotDueWithItsDataDoesNotRun(t *testing.T) {
 
 // Scenario Outline: an Extra whose data is missing runs, though the schedule did not name it (today's on-demand
 // fetches: MaxMind at apply.inc:3434-3439, TOP1M at pfb_top1m_refresh_needed(), a Blacklist category never downloaded,
-// apply.inc:2466-2520, which fetches the missing providers alone). It is not reported: the scheduler did not capture it,
-// and today's on-demand fetches report nothing (an outcome would settle or mark attempted an occurrence the Update never
-// captured, scheduler.Done).
+// apply.inc:2466-2520, which fetches the missing providers alone). A dcc that MaxMind answered is a check of the country
+// data (#5863); a bl is not reported: the scheduler did not capture it.
 func TestAnExtraWhoseDataIsMissingIsDue(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -123,8 +126,12 @@ func TestAnExtraWhoseDataIsMissingIsDue(t *testing.T) {
 			if len(*calls) != 1 || (*calls)[0].name != tc.verb || !slices.Equal((*calls)[0].args, tc.args) {
 				t.Errorf("verbs = %v, want %s %q alone", *calls, tc.verb, tc.args)
 			}
-			if len(out.Succeeded)+len(out.Attempted) != 0 {
-				t.Errorf("outcome = %+v, want nothing reported", out)
+			var want []string
+			if tc.verb == "dcc" {
+				want = []string{"extra:dcc"}
+			}
+			if !slices.Equal(out.Succeeded, want) || len(out.Unchecked)+len(out.Attempted) != 0 {
+				t.Errorf("outcome = %+v, want only %q succeeded", out, want)
 			}
 		})
 	}
