@@ -69,8 +69,8 @@ func TestAHooksRequestFollowsNoRedirectUnlessAsked(t *testing.T) {
 	secure, clear, asked, _ := redirectServices(t)
 	for _, method := range []string{"get", "post"} {
 		for _, status := range []int{301, 302, 303, 307, 308} {
-			for _, service := range []string{secure, clear} {
-				url := fmt.Sprintf("%s/to?%d&%s/end", service, status, service)
+			for _, c := range [][2]string{{secure, secure}, {clear, clear}, {clear, secure}} {
+				url := fmt.Sprintf("%s/to?%d&%s/end", c[0], status, c[1])
 				body, err := ask(t, method, url, "")
 				if err == nil || !strings.Contains(err.Error(), "give follow_redirects = True to follow it") || strings.Contains(err.Error(), "/end") {
 					t.Errorf("http.%s %s: body %q, error %v, want the option named and not the address", method, url, body, err)
@@ -92,8 +92,8 @@ func TestAHooksRequestIsNotRedirectedFromHTTPSToHTTP(t *testing.T) {
 			direct := fmt.Sprintf("%s/to?%d&%s/end", secure, status, clear)
 			for url, want := range map[string]int32{direct: 0, fmt.Sprintf("%s/to?%d&%s", clear, status, direct): 1} {
 				body, err := ask(t, method, url, follow)
-				if err == nil || !strings.Contains(err.Error(), "redirect from HTTPS to HTTP") {
-					t.Errorf("http.%s %s: body %q, error %v, want the redirect refused", method, url, body, err)
+				if err == nil || !strings.Contains(err.Error(), "redirect from HTTPS to HTTP") || strings.Contains(err.Error(), "/end") {
+					t.Errorf("http.%s %s: body %q, error %v, want the redirect refused and not the address", method, url, body, err)
 				}
 				if n := plain.Swap(0); n != want {
 					t.Errorf("http.%s %s: the HTTP service was asked %d times, want %d", method, url, n, want)
@@ -133,11 +133,13 @@ func TestAHooksRequestFollowsRedirectsWhenAsked(t *testing.T) {
 		from, to string
 		want     string
 	}{
+		{"get", 301, secure, secure, "GET https token=t1 body= referer="},
 		{"get", 302, secure, secure, "GET https token=t1 body= referer="},
 		{"get", 302, clear, secure, "GET https token=t1 body= referer="},
 		{"get", 302, clear, clear, "GET http token=t1 body= referer="},
 		{"post", 303, secure, secure, "GET https token=t1 body= referer="},
 		{"post", 307, secure, secure, "POST https token=t1 body=secret referer="},
+		{"post", 308, secure, secure, "POST https token=t1 body=secret referer="},
 	} {
 		url := fmt.Sprintf("%s/to?%d&%s/end", c.from, c.status, c.to)
 		if body, err := ask(t, c.method, url, follow); err != nil || body != c.want {
@@ -145,7 +147,7 @@ func TestAHooksRequestFollowsRedirectsWhenAsked(t *testing.T) {
 		}
 	}
 	asked.Store(0)
-	if _, err := ask(t, "get", secure+"/loop", follow); err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") || asked.Load() != 10 {
+	if _, err := ask(t, "get", secure+"/loop", follow); err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") || strings.Contains(err.Error(), "/loop") || asked.Load() != 10 {
 		t.Errorf("a redirect loop: %d requests, error %v, want it stopped after 10", asked.Load(), err)
 	}
 }
