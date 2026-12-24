@@ -20622,10 +20622,13 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 			$lists = config_get_path("installedpackages/{$section}/config", array());
 			foreach (is_array($lists) ? $lists : array() as $list) {
 				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, $gtype) || $list['action'] === 'Disabled'
-				    || !is_array($list['row'] ?? NULL) || empty($list['row'][0]['url'])) {
-					continue;	// a custom list alone has no row the pass read
+				    || !is_array($list['row'] ?? NULL)) {
+					continue;
 				}
 				foreach ($list['row'] as $row) {
+					if (empty($row['url'])) {
+						continue;
+					}
 					$header = pfb_normalize_row_header(is_array($row) ? (string) ($row['header'] ?? '') : '');
 					if ($header['reserved_error'] !== '') {
 						$reserved[] = "{$header['header']} ({$section})";

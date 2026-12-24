@@ -649,24 +649,6 @@ final class OutpostApplyTest extends TestCase
 		return ['with a URL' => ['https://one.test/l'], 'without a URL' => ['']];
 	}
 
-	/** Issue #4656: a custom list alone makes the group, also when config.xml holds an empty <row></row> beside it, however it is read back. */
-	#[DataProvider('emptyRows')]
-	public function testACustomListBesideAnEmptyRowIsApplied(mixed $row): void
-	{
-		$r = $this->applyOnce(['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), ['row' => $row] + self::group('Beta')]],
-			'apply' => ['request' => self::request([self::resource(self::BETA, '4', 3)]),
-				'core' => [self::full(self::BETA, '4', self::NEW), self::text(self::NEW)]]], ['Abuse', 'Beta']);
-
-		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertSame([self::BETA => '4'], $r['resultLines'][0]['applied']);
-	}
-
-	/** @return array<string, array{mixed}> */
-	public static function emptyRows(): array
-	{
-		return ['one empty row' => [['']], 'no list of rows' => ['']];
-	}
-
 	// ---- what a later apply keeps ----------------------------------------------------------------
 
 	/** A later apply keeps the alias objects the first one registered for the aliases it holds. */

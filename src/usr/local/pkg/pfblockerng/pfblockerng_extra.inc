@@ -7195,15 +7195,14 @@ function pfb_outpost_expected_aliases(): array
 				continue;
 			}
 			$alias = "pfB_{$list['aliasname']}{$vtype}";
-			// Core's rule (configuredGroups() in ipsets.go): a feed that is on, in any row, or a custom list makes the group
-			$feeds = array_filter((array) ($list['row'] ?? []), static fn (mixed $row): bool => !empty($row['url']) && ($row['state'] ?? '') != 'Disabled');
-			if (empty(pfb_filter($alias, PFB_FILTER_WORD, 'Outpost apply')) || ($feeds === [] && empty($list['custom']))) {
+			// As configuredGroups() in ipsets.go: a feed that is on, in any row, or a custom list makes the group
+			if (empty(pfb_filter($alias, PFB_FILTER_WORD, 'Outpost apply')) || (!pfb_schedule_group_active_rows($list['row'] ?? NULL) && empty($list['custom']))) {
 				continue;
 			}
 			pfb_determine_list_detail($list['action'], '', isset($list['dnsblip']) ? 'pfblockerngdnsblsettings' : $ip_type, $list['key'] ?? $key);
 			$urlvalue = '';
-			foreach ($feeds as $row) {
-				if (!pfb_reserved_header_skip_active(isset($list['dnsblip']), $row['header'] ?? '')
+			foreach ($list['row'] ?? [] as $row) {
+				if (!empty($row['url']) && $row['state'] != 'Disabled' && !pfb_reserved_header_skip_active(isset($list['dnsblip']), $row['header'] ?? '')
 					&& !empty(pfb_filter("{$row['header']}{$vtype}", PFB_FILTER_WORD, 'Outpost apply'))) {
 					$urlvalue .= "{$row['header']}{$vtype},";
 				}

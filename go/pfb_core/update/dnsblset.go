@@ -350,7 +350,7 @@ func objectList(v any) bool {
 // dnsblFeeds are the configured DNSBL feeds, without rows, in today's walk order ($lists, pfblockerng_apply.inc): each
 // primary group put first, so the last primary group leads; then the selected Blacklist categories; then the other groups.
 // A group's feeds are its rows that are not disabled and have a source, then its custom list; a group is DNSBL_<name>.
-// Departure from the update pass: a group whose first row has no source keeps its other rows (issue #4656).
+// A row without a source does not hide the group's other rows (issue #4656).
 func dnsblFeeds(settings map[string]map[string]any) []dnsbl.Feed {
 	policy := settings["policy/dnsbl"]
 	var categories []dnsbl.Feed

@@ -310,7 +310,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 	/**
 	 * Issue #3977: with the update pass gone, the facts read the reserved headers from config.xml, as the pass found them: a row
 	 * of an enabled v4, v6 or DNSBL group whose header, stripped of non-word characters, is reserved; a Disabled group's rows
-	 * and a group whose first row has no source (a custom list alone) are not read.
+	 * and a row without a source are not read, and such a row hides no other (issue #4656).
 	 */
 	public function testReservedHeadersAreTheReservedRowHeadersOfTheEnabledGroups(): void
 	{
@@ -318,7 +318,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$row = static fn(string $header, string $url = 'https://example.org/l'): array => ['header' => $header, 'url' => $url, 'state' => 'Enabled', 'format' => 'auto'];
 		$GLOBALS['config']['installedpackages'] = [
 			'pfblockernglistsv4' => ['config' => [
-				['aliasname' => 'A', 'action' => 'Deny_Inbound', 'row' => [$row('Fine'), $row('DNSBLIP')]],
+				['aliasname' => 'A', 'action' => 'Deny_Inbound', 'row' => [$row('', ''), $row('Fine'), $row('DNSBLIP')]],
 				['aliasname' => 'Off', 'action' => 'Disabled', 'row' => [$row('DNSBLIP')]],
 				['aliasname' => 'CustomOnly', 'action' => 'Deny_Inbound', 'row' => [$row('DNSBLIP', '')]],
 			]],
