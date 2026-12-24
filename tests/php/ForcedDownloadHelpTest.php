@@ -34,6 +34,7 @@ final class ForcedDownloadHelpTest extends TestCase
 			'nothing chosen'       => [[], FALSE, 'none'],
 			'both chosen'          => [['pfb_force_parse' => 'on', 'pfb_force_download' => 'feeds'], TRUE, 'feeds'],
 			'the scheduled feeds'  => [['pfb_force_download' => 'scheduled'], FALSE, 'scheduled'],
+			'all data'             => [['pfb_force_download' => 'all'], FALSE, 'all'],
 			'an unknown download'  => [['pfb_force_download' => '../../etc/passwd'], FALSE, 'none'],
 			'a list of downloads'  => [['pfb_force_download' => ['feeds']], FALSE, 'none'],
 			'an unknown parse'     => [['pfb_force_parse' => ['on']], FALSE, 'none'],

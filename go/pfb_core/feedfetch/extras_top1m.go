@@ -180,7 +180,7 @@ func (f *Fetcher) top1m(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		if !matches {
 			top1mDropBaseline(base)
 		}
-		probe = f.top1mProbe(ctx, req, x, probeBody)
+		probe = f.top1mProbe(ctx, req, x, probeBody, cfg.Force)
 		switch top1mDecision(probe, probeBody, base, x, matches) {
 		case Failed:
 			ledger(top1mProbeFailed)
@@ -225,12 +225,16 @@ func (f *Fetcher) top1m(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	return accepted
 }
 
-// top1mProbe is the former PHP pfb_download()'s change_detect mode: a conditional GET with the validators stored beside the baseline,
+// top1mProbe is the former PHP pfb_download()'s change_detect mode: a conditional GET with the validators stored beside the baseline
+// (a plain one when forced),
 // its body kept at probeBody for the download to reuse.
-func (f *Fetcher) top1mProbe(ctx context.Context, req Request, x Extra, probeBody string) transfer {
+func (f *Fetcher) top1mProbe(ctx context.Context, req Request, x Extra, probeBody string, force bool) transfer {
 	src, reason := f.extrasEntry(ctx, req)
 	if src == nil {
 		return transfer{reason: reason}
+	}
+	if force {
+		return f.fetch(ctx, src, req, probeBody, nil)
 	}
 	return f.fetch(ctx, src, req, probeBody, readValidators(Feed{Dir: x.Dir, Name: x.Download}))
 }

@@ -13,7 +13,7 @@ handler is taken from the pages' own inline ``events.push`` scripts:
 * Update page (``pfblockerng_update.php``, ADR-43 revamp): two ``displayAsRadio``
   groups -- ``Run Scope`` (``#pfb_scope_both``/``#pfb_scope_ip``/``#pfb_scope_dnsbl``,
   php:286-308) and ``Force download`` (``#pfb_force_download_none``/``_scheduled``/
-  ``_feeds``), next to the ``Force parse`` checkbox (``#pfb_force_parse``). Each group is a native
+  ``_feeds``/``_all``), next to the ``Force parse`` checkbox (``#pfb_force_parse``). Each group is a native
   radio set (shared ``name``), so selecting one unchecks its siblings -- there is no
   custom show/hide JS in this revamp (the page's other scripts are layout/scroll and
   the live-log poller, covered below).
@@ -137,13 +137,13 @@ def test_force_download_radios_exclude_each_other_and_leave_force_parse(
     _open(page, webui, UPDATE_PAGE)
 
     parse = page.locator("#pfb_force_parse")
-    radios = {name: page.locator(f"#pfb_force_download_{name}") for name in ("none", "scheduled", "feeds")}
+    radios = {name: page.locator(f"#pfb_force_download_{name}") for name in ("none", "scheduled", "feeds", "all")}
     expect(radios["none"]).to_be_checked(timeout=JS_TIMEOUT_MS)
     expect(parse).not_to_be_checked(timeout=JS_TIMEOUT_MS)
 
     for parsed in (False, True):
         parse.set_checked(parsed)
-        for chosen in ("none", "scheduled", "feeds", "none"):
+        for chosen in ("none", "scheduled", "feeds", "all", "none"):
             radios[chosen].click()
             for name, radio in radios.items():
                 expect(radio).to_be_checked(checked=name == chosen, timeout=JS_TIMEOUT_MS)

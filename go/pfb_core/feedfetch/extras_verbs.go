@@ -44,6 +44,7 @@ type ExtrasVerb struct {
 	// GeoIPShare and DBDir are $pfb['geoipshare'] and $pfb['dbdir'], from the Core's flags.
 	GeoIPShare, DBDir string
 	Settings          ExtrasSettings
+	Force             bool      // dcc: ExtrasConfig.Force
 	Log               io.Writer // what PHP's pfb_logger() writes to extraslog, whatever its log type; nil discards it
 	Errors            io.Writer // a failure's lines; nil: Log
 	ASNTable          func(ctx context.Context)
@@ -91,7 +92,7 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 func (v ExtrasVerb) config() ExtrasConfig {
 	s := v.Settings
 	return ExtrasConfig{DBDir: v.DBDir, MaxMindAccount: s.MaxMindAccount, MaxMindKey: s.MaxMindKey, ASNToken: s.ASNToken,
-		Top1MToken: s.Top1MToken, ASNTable: v.ASNTable, Detect: v.Name == "dcc"}
+		Top1MToken: s.Top1MToken, ASNTable: v.ASNTable, Detect: v.Name == "dcc", Force: v.Force}
 }
 
 // plan is the verb's rows of the Extras table (pfblockerng.php:166-260 and its case), logging why a verb downloads

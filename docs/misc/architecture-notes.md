@@ -2357,7 +2357,7 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
   `PFB_TRIGGER` (`hookTrigger()` in `go/pfb_core/update/stages.go`): a `manual` Update is `update` (`force-reload` with
   a forced parse alone, `cron` with a forced download), an `apply` Update is `update`, any other is `cron`.
 - **`scope`** ∈ `ip` | `dnsbl` | `both` — which side reloads.
-- **`forceParse`** (`true` | `false`) and **`forceDownload`** ∈ `none` | `scheduled` | `feeds` — what Core re-does whatever ADR-42's
+- **`forceParse`** (`true` | `false`) and **`forceDownload`** ∈ `none` | `scheduled` | `feeds` | `all` — what Core re-does whatever ADR-42's
   detector says (issue #5906).
 
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
@@ -2466,7 +2466,7 @@ Not yet: pruning DNSBL statistics rows of removed groups, and `--resource-dir` i
 | `updateip` | `manual`, `ip`, `forceParse` | `force-reload` | yes |
 | `updatednsbl` | `manual`, `dnsbl`, `forceParse` | `force-reload` | yes |
 | `pfb_trigger` | `manual`, its scope, `forceParse` with `force=true` | `force-reload` / `update` | no |
-| `forcecheck` | `manual`, its scope, `forceDownload` `scheduled` (`feeds` with `download=feeds`), `forceParse` with `hashes=true` | `cron` | no |
+| `forcecheck` | `manual`, its scope, `forceDownload` `scheduled` (`feeds` or `all` with `download=feeds` or `download=all`), `forceParse` with `hashes=true` | `cron` | no |
 
 Deprecation line: `DEPRECATED: pfblockerng verb '<verb>' — use explicit request (<hint>); removal scheduled`, on the
 CLI's stderr and in the main log. **Removal timeline:** the verbs keep working through the current major series;
@@ -2659,11 +2659,12 @@ midnight-wrapping ranges.
 
 The **Update page** (`www/pfblockerng/pfblockerng_update.php`) starts and views the one Update through Core (issue #3941): an explicit
 **Run Scope** selector (`pfb_scope`: ip/dnsbl/both), a **Force parse** checkbox (`pfb_force_parse`) and a **Force download** radio group
-(`pfb_force_download`: none/scheduled/feeds) feeding one **Run now**, which is `StartUpdate {trigger: manual, scope, forceParse,
+(`pfb_force_download`: none/scheduled/feeds/all) feeding one **Run now**, which is `StartUpdate {trigger: manual, scope, forceParse,
 forceDownload}` (`pfb_update_start()`, issue #5906). An Update already running is Core's `conflict`: the page says "An Update is running."
 and views it. With nothing forced, the Update is a plain detector-respecting one. **Force parse** parses every list again, a cached one
 without downloading it. **Force download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
-that has its list and is on Hold or in a group whose Update Frequency is Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download. A
+that has its list and is on Hold or in a group whose Update Frequency is Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
+downloadable data** also takes the MaxMind, ASN, TOP1M and Blacklist data of the scope. A
 downloaded feed whose body is unchanged is not parsed again unless **Force parse** is on as well. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque
 `next` string, and `update.startedAt` changing starts a clean log. A read-only **Schedule** view is Core's `GetSchedule`

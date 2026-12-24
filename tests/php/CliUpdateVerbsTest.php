@@ -55,6 +55,8 @@ final class CliUpdateVerbsTest extends TestCase
 			'forcecheck unknown scope'    => [['forcecheck', 'scope=x'], ['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'scheduled']],
 			'forcecheck of all feeds'     => [['forcecheck', 'scope=ip', 'download=feeds'],
 				['trigger' => 'manual', 'scope' => 'ip', 'forceParse' => FALSE, 'forceDownload' => 'feeds']],
+			'forcecheck of all data'      => [['forcecheck', 'download=all'],
+				['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'all']],
 			'forcecheck, no download'     => [['forcecheck', 'download=none'],
 				['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'none']],
 			'the last scope given'        => [['pfb_trigger', 'scope=ip', 'scope=dnsbl'],
@@ -249,7 +251,7 @@ final class CliUpdateVerbsTest extends TestCase
 		$request = pfb_cli_update_request(['pfblockerng.php', 'forcecheck', 'download=feed']);
 
 		$this->assertSame(1, $this->follow((array) $request, $this->core(self::ok([]))));
-		$this->assertSame("pfblockerng.php: unknown download=feed: use one of none, scheduled, feeds\n", $this->err);
+		$this->assertSame("pfblockerng.php: unknown download=feed: use one of none, scheduled, feeds, all\n", $this->err);
 		$this->assertSame([], $this->calls);
 	}
 

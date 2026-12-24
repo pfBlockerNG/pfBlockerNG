@@ -279,12 +279,14 @@ function pfb_update_view_response(array $query, callable $call): array {
 	];
 }
 
-// What a forced download downloads again (StartUpdate's forceDownload): nothing, the feeds of a schedule, or all feeds.
+// What a forced download downloads again (StartUpdate's forceDownload): nothing, the feeds of a schedule, all feeds, or all
+// feeds and the MaxMind, ASN, TOP1M and Blacklist data that is in use, by the scope.
 enum PfbForceDownload: string
 {
 	case None      = 'none';
 	case Scheduled = 'scheduled';
 	case Feeds     = 'feeds';
+	case All       = 'all';
 
 	public function label(): string
 	{
@@ -292,6 +294,7 @@ enum PfbForceDownload: string
 			self::None      => 'None',
 			self::Scheduled => 'Scheduled feeds',
 			self::Feeds     => 'All feeds',
+			self::All       => 'All downloadable data',
 		};
 	}
 }

@@ -43,15 +43,18 @@ type Extras struct {
 	Enabled                  bool                       // pfBlockerNG is on ($pfb['enable']); off, extra:bl runs nothing
 	Convert                  func(context.Context) bool // the country conversion: geoip.Conversion.Run
 	ASNTable                 func(context.Context)      // the ASN conversion the download runs after a new asn.csv: geoip.ASNTable.Run
-	Log                      io.Writer                  // the Extras log
-	Errors                   io.Writer                  // a failure's lines; nil: Log
+	// Redownload is the scope whose Extras a manual Update downloads again, whether they are due or not (a forced download of all
+	// data, issue #5906): MaxMind and ASN of the IP side, TOP1M and the Blacklist of the DNSBL side; "" none.
+	Redownload string
+	Log        io.Writer // the Extras log
+	Errors     io.Writer // a failure's lines; nil: Log
 }
 
 // ExtrasOutcome is what stage 5 did.
 type ExtrasOutcome struct {
 	// The outcomes, in run order. Succeeded: an extra:dcc, due or not, whose MaxMind downloads all succeeded, whatever else
-	// failed, and a due extra:bl that succeeded. Unchecked: a due extra:dcc that succeeded without asking MaxMind. Attempted:
-	// the other due ones, which failed or had nothing to run.
+	// failed, a due extra:bl that succeeded, and one run for Redownload whose archives were all downloaded. Unchecked: a due
+	// extra:dcc that succeeded without asking MaxMind. Attempted: the other due ones, which failed or had nothing to run.
 	Succeeded, Unchecked, Attempted []string
 	// GeoIPChanged: the country conversion published new country lists (worklist.Input.GeoIPChanged, GeoSets.GeoIPChanged).
 	GeoIPChanged bool
@@ -73,18 +76,26 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	}
 	marker := x.geoIPUpdate()
 	for _, id := range []string{"extra:dcc", "extra:bl"} {
-		isDue := slices.Contains(due, id)
+		isDue, settings, again := slices.Contains(due, id), x.Settings, false
 		var providers []string // extra:bl's
 		if id == "extra:bl" {
 			if providers = x.blMissing(); isDue {
 				providers = x.selected()
+			} else if x.Redownload != "" && x.Redownload != "ip" && x.Settings.BlacklistEnabled {
+				providers = x.selected()
+				again = len(providers) > 0
+			}
+		} else if !isDue && x.Redownload != "" {
+			var scoped feedfetch.ExtrasSettings
+			if scoped, again = x.redownloaded(); again && !x.dccMissing() {
+				settings = scoped
 			}
 		}
-		if !isDue && !(id == "extra:dcc" && x.dccMissing()) && !(id == "extra:bl" && len(providers) > 0) {
+		if !isDue && !again && !(id == "extra:dcc" && x.dccMissing()) && !(id == "extra:bl" && len(providers) > 0) {
 			continue
 		}
 		v := feedfetch.ExtrasVerb{Name: strings.TrimPrefix(id, "extra:"), Args: []string{"scheduled"}, GeoIPShare: x.GeoIPShare,
-			DBDir: x.DBDir, Settings: x.Settings, Log: x.Log, Errors: x.Errors, ASNTable: x.ASNTable}
+			DBDir: x.DBDir, Settings: settings, Force: again, Log: x.Log, Errors: x.Errors, ASNTable: x.ASNTable}
 		converted := false
 		if id == "extra:bl" {
 			if !x.Enabled || len(providers) == 0 {
@@ -94,7 +105,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 				continue
 			}
 			v.Args = append(v.Args, strings.Join(providers, ","))
-		} else {
+		} else if !again || settings.MaxMindAccount != "" && settings.MaxMindKey != "" {
 			v.Convert = func(ctx context.Context) bool {
 				if !exists(marker) && !x.countriesMissing() || x.nothingToConvert() {
 					return true
@@ -107,10 +118,8 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		out.Rows = append(out.Rows, res.Rows...)
 		out.GeoIPChanged = out.GeoIPChanged || converted
 		out.Changed = out.Changed || id == "extra:dcc" && (code == 2 || code == 3)
-		maxmind := slices.ContainsFunc(res.Rows, func(r feedfetch.ExtrasRow) bool { return r.Kind == "geoip" })
-		failed := slices.ContainsFunc(res.Rows, func(r feedfetch.ExtrasRow) bool { return r.Kind == "geoip" && !r.OK })
 		switch {
-		case maxmind && !failed:
+		case downloaded("geoip", res.Rows), again && downloaded("blacklist", res.Rows):
 			out.Succeeded = append(out.Succeeded, id)
 		case !isDue:
 		case code != 0 && code != 2:
@@ -129,6 +138,30 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		out.GeoIPChanged = convert(ctx) || out.GeoIPChanged
 	}
 	return out
+}
+
+// redownloaded is x.Settings with the sources of extra:dcc that Redownload's scope takes alone, and whether one is set up.
+func (x Extras) redownloaded() (s feedfetch.ExtrasSettings, ok bool) {
+	s = x.Settings
+	if x.Redownload == "dnsbl" {
+		s.MaxMindAccount, s.MaxMindKey, s.ASNToken = "", "", ""
+	}
+	s.Top1M = s.Top1M && x.Redownload != "ip"
+	return s, s.MaxMindAccount != "" && s.MaxMindKey != "" || s.ASNToken != "" || s.Top1M
+}
+
+// downloaded: rows has downloads of kind, and each one succeeded.
+func downloaded(kind string, rows []feedfetch.ExtrasRow) bool {
+	ran := false
+	for _, r := range rows {
+		if r.Kind == kind {
+			if !r.OK {
+				return false
+			}
+			ran = true
+		}
+	}
+	return ran
 }
 
 // localeChanged: MaxMind is configured, the country lists are there, so are the CSVs the conversion reads (the Locations

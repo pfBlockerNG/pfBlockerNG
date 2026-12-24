@@ -297,6 +297,9 @@ func (u *updater) workList() error {
 		},
 		Log: u.extrasLog, Errors: extrasErrors,
 	}
+	if u.req.Reach == "all" {
+		u.extras.Redownload = u.scope()
+	}
 	return nil
 }
 
