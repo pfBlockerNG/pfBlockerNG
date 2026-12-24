@@ -331,11 +331,11 @@ class TestTldAllowNumericBand:
         dec = self._decide("com", {})
         assert dec.is_found is False
 
-    def test_feed_allow_still_overrides_the_tld_block(self) -> None:
-        # Band ceiling: the TLD_Allow block is exactly the feed-block band (1), so a
-        # band-2 feed allow still wins -- the band is set, not over-promoted.
+    def test_a_feed_allow_leaves_the_tld_block_standing(self) -> None:
+        # issue #5895: the user chose the TLDs, so a feed's exception does not open another one.
         dec = self._decide("xyz", {"r": r"host"})
-        assert dec.in_whitelist is True
+        assert dec.is_found is True
+        assert dec.in_whitelist is False
 
 
 class TestUserRegexSovereign:

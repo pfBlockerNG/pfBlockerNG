@@ -1441,7 +1441,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 if ($gtype == 'dnsbl') {
 	$infotxt .= '<dt>Action:</dt>
 			<dd>Default: <strong>Deny</strong> — blocks matched domains (standard block feed).<br />
-				<strong>Permit</strong> allows matching domains over ordinary feed blocks. <strong>Custom List</strong> entries, <strong>DNSBL Whitelist</strong> and rules marked <code>$important</code> still take precedence.
+				<strong>Permit</strong> allows matching domains over ordinary feed blocks. <strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> set to <strong>Always</strong>. Rules marked <code>$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.
 			</dd>';
 }
 
@@ -1499,7 +1499,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 			</div>";
 }
 else {
-	$action_txt = "Default: <strong>Disabled</strong><br />Select <strong>Enable</strong> to activate this DNSBL group. Each feed's <strong>Action</strong> then decides how its domains are used: <strong>Deny</strong> blocks them; <strong>Permit</strong> allows them over ordinary feed blocks. <strong>Custom List</strong> entries, <strong>DNSBL Whitelist</strong> and rules marked <code>\$important</code> still take precedence.";
+	$action_txt = "Default: <strong>Disabled</strong><br />Select <strong>Enable</strong> to activate this DNSBL group. Each feed's <strong>Action</strong> then decides how its domains are used: <strong>Deny</strong> blocks them; <strong>Permit</strong> allows them over ordinary feed blocks. <strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> set to <strong>Always</strong>. Rules marked <code>\$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.";
 }
 
 $form->add($section);
@@ -1767,7 +1767,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 			<p>In a Deny group with <strong>Suppression</strong> enabled on <strong>IP</strong>, <strong>Enable Domain/AS</strong> keeps no private, reserved or suppressed address. To block such an address, enter it directly in the <strong>Custom List</strong> of a Deny group without <strong>Enable Domain/AS</strong>.</p>' . $alias_roles;
 }
 else {
-	$custom_txt = '<p>Enter one domain per line; add <code># comment</code> after an entry. Put regular expressions in <strong>Regex List</strong> on <strong>DNS</strong> &gt; <strong>DNSBL</strong>.</p>';
+	$custom_txt = '<p>Enter one domain per line; add <code># comment</code> after an entry. Put regular expressions in <strong>Regex List</strong> on <strong>DNS</strong> &gt; <strong>DNSBL</strong>. An exception of a feed does not open these domains; the <strong>DNSBL Whitelist</strong> does.</p>';
 }
 
 $custom_txt = '<div id="Customlist"></div>' . $custom_txt;

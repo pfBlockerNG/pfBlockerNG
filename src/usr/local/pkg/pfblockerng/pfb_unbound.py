@@ -6767,6 +6767,7 @@ def build(
     # Whole-TLD block: a blacklisted TLD becomes a synthetic DNSBL_TLD zone entry
     # (feed/group ``DNSBL_TLD``) carrying the global mechanism flag (issue #3332) --
     # the sole writer of this row shape since ADR-65 retired PHP's own equivalent write.
+    # It is the user's own block: a feed exception does not lift it (issue #5895).
     builtin_log_flag = str(config.get("builtin_log_flag", "0"))
     for tld in sorted(blacklist_roots):  # sorted: a set would insert in hash-seed order
         if not tld:
@@ -6776,7 +6777,7 @@ def build(
             "log": builtin_log_flag,
             "index": idx,
             "important": False,
-            "band": PRIO_FEED_BLOCK,
+            "band": PRIO_USER_BLOCK,
             "group_owner": "DNSBL_TLD",
             "group_origin": "builtin",
         }
@@ -7888,8 +7889,8 @@ class _LruCache:
 # The numeric resolution engages whenever important_rules is True: a feed @@ allow
 # (reconcile, ~line 4095), a feed regex, a loaded user regex, or a permit-feed allow insertion (ADR-31 §2.2.3,
 # permit_allow_inserted in build()). Otherwise the fast path runs (any whiteDB hit
-# overrides any block). USER blocks (Custom_List, provenance='user') emit at band 5 in
-# build(); feed blocks at band 1 (3 with $important).
+# overrides any block). Band 5 is the user's own block (Custom List, Regex List,
+# TLD Blacklist, TLD Allow, IDN Always). A feed block stays band 1, or 3 with $important.
 PRIO_FEED_BLOCK = 1
 PRIO_FEED_ALLOW = 2
 PRIO_FEED_BLOCK_IMPORTANT = 3
@@ -8199,6 +8200,41 @@ def _tld_allow_blocks(
     return True
 
 
+def _cfg_idn_mode(cfg: dict[str, Any]) -> IdnMode:
+    # ADR-08: the IDN feed. ``idn_mode`` is the three-valued selector (IdnMode enum
+    # internally); derive it from the legacy cfg["python_idn"] when a cfg predates the
+    # key (legacy callers/tests still pass only python_idn -- True->All-IDN).  The
+    # explicit None check is REQUIRED: IdnMode.Off is truthy so an ``or`` idiom would
+    # ignore a stored Off (ADR-28 landmine fix).
+    _raw = cfg.get("idn_mode")
+    if isinstance(_raw, IdnMode):
+        idn_mode = _raw
+    elif isinstance(_raw, str) and _raw in (IDN_MODE_OFF, IDN_MODE_ALL, IDN_MODE_CONFUSABLE):
+        idn_mode = IdnMode(_raw)
+    else:
+        # None (key absent) or unrecognised string -> legacy fallback preserving
+        # the pre-ADR-08 behaviour (python_idn=True -> All-IDN, False -> Off).
+        idn_mode = idn_mode_from_legacy(cfg.get("python_idn", False))
+    return idn_mode
+
+
+def _user_builtin_block(
+    q_name: str,
+    tld: str,
+    cfg: dict[str, Any],
+    containers: dict[str, Any],
+    idn_mode: IdnMode,
+) -> tuple[str, str] | None:
+    """(feed, group) of the user's TLD Allow or IDN Always block, else None."""
+    if q_name not in (cfg["dnsbl_ipv4"], cfg["dnsbl_ipv6"]) and _tld_allow_blocks(q_name, tld, cfg, containers):
+        return "TLD_Allow", "DNSBL_TLD_Allow"
+    # All-IDN / Off arm -- BYTE-IDENTICAL to today (the golden gate):
+    # idn_mode_decision blocks IFF All-IDN on an xn-- query, as the old inline test.
+    if idn_mode_decision(q_name, idn_mode):
+        return "IDN", "DNSBL_IDN"
+    return None
+
+
 def evaluate_domain(
     q_name: str,
     q_name_original: str,
@@ -8270,80 +8306,53 @@ def evaluate_domain(
                 b_eval = matched_q
                 block_band = _block_entry_band(zone_entry)
 
+    listed = is_found
+    idn_mode = cfg.get("idn_mode")
+    if not isinstance(idn_mode, IdnMode):
+        idn_mode = _cfg_idn_mode(cfg)
     if not is_found:
-        if q_name not in (cfg["dnsbl_ipv4"], cfg["dnsbl_ipv6"]) and _tld_allow_blocks(q_name, tld, cfg, containers):
+        builtin = _user_builtin_block(q_name, tld, cfg, containers, idn_mode)
+        if builtin is not None:
             is_found = True
-            feed = "TLD_Allow"
-            group = "DNSBL_TLD_Allow"
-            group_owner, group_origin = "DNSBL_TLD_Allow", "builtin"
-            # Feed-stratum block band (mirrors the IDN arms below): without it
-            # block_band stays 0, and the numeric important_rules resolution
-            # (_resolve_numeric_allow: blocked iff block_band > allow_band) would treat
-            # band 0 as already overridden by any allow (allow_band >= 0 is always true),
-            # so a disallowed-TLD query would resolve instead of being blocked.
-            block_band = PRIO_FEED_BLOCK
-
-        # ADR-08: the IDN feed. ``idn_mode`` is the three-valued selector (IdnMode enum
-        # internally); derive it from the legacy cfg["python_idn"] when a cfg predates the
-        # key (legacy callers/tests still pass only python_idn -- True->All-IDN).  The
-        # explicit None check is REQUIRED: IdnMode.Off is truthy so an ``or`` idiom would
-        # bypass the stored value whenever Off is present (ADR-28 landmine fix).
-        if not is_found:
-            _raw = cfg.get("idn_mode")
-            if isinstance(_raw, IdnMode):
-                idn_mode = _raw
-            elif isinstance(_raw, str) and _raw in (IDN_MODE_OFF, IDN_MODE_ALL, IDN_MODE_CONFUSABLE):
-                idn_mode = IdnMode(_raw)
-            else:
-                # None (key absent) or unrecognised string -> legacy fallback preserving
-                # the pre-ADR-08 behaviour (python_idn=True -> All-IDN, False -> Off).
-                idn_mode = idn_mode_from_legacy(cfg.get("python_idn", False))
-            # All-IDN / Off arm -- BYTE-IDENTICAL to today (the golden gate):
-            # idn_mode_decision blocks IFF All-IDN on an xn-- query, as the old inline test.
-            if idn_mode_decision(q_name, idn_mode):
+            feed, group = builtin
+            group_owner, group_origin = group, "builtin"
+            # User-block band. Band 0 would let every allow win
+            # (_resolve_numeric_allow: blocked iff block_band > allow_band).
+            block_band = PRIO_USER_BLOCK
+        elif idn_mode is IdnMode.Confusable:
+            # Confusable arm: decode + TR39 mixed-script analysis, PER-LABEL,
+            # gated by is_idn_domain (a non-xn-- query pays nothing). classify_idn is
+            # decode-safe -- a malformed label is FLAGGED, never raised into the resolver.
+            action, verdict = idn_confusable_action(
+                q_name,
+                block_malicious=cfg.get("python_idn_block_malicious", True),
+                escalate_suspicious=cfg.get("python_idn_escalate_suspicious", False),
+            )
+            if action == IDN_ACT_BLOCK and verdict is not None:
+                # Malicious (or escalated suspicious/flagged) -> block. Distinct
+                # feed/group so it is attributed apart from the blunt All-IDN feed.
                 is_found = True
-                feed = "IDN"
-                group = "DNSBL_IDN"
-                group_owner, group_origin = "DNSBL_IDN", "builtin"
-                # An IDN block is a feed-stratum block: give it the feed band so the
-                # numeric important_rules path doesn't treat block_band=0 as already
-                # overridden (allow_band >= 0 is always true) and resolve it anyway.
+                # Confusable is a guess from how a name looks, and a feed's exception can correct it.
                 block_band = PRIO_FEED_BLOCK
-            elif idn_mode is IdnMode.Confusable:
-                # Confusable arm: decode + TR39 mixed-script analysis, PER-LABEL,
-                # gated by is_idn_domain (a non-xn-- query pays nothing). classify_idn is
-                # decode-safe -- a malformed label is FLAGGED, never raised into the resolver.
-                action, verdict = idn_confusable_action(
-                    q_name,
-                    block_malicious=cfg.get("python_idn_block_malicious", True),
-                    escalate_suspicious=cfg.get("python_idn_escalate_suspicious", False),
+                if verdict.severity == SEV_MALICIOUS:
+                    feed = IDN_FEED_MALICIOUS
+                    group = IDN_GROUP_MALICIOUS
+                else:
+                    feed = IDN_FEED_SUSPECT
+                    group = IDN_GROUP_SUSPECT
+                group_owner, group_origin = group, "builtin"
+                idn_block_b_eval = _idn_dual_form(verdict)
+            elif action == IDN_ACT_ALERT and verdict is not None:
+                # Suspicious/flagged (or malicious with block disabled) -> ALERT only:
+                # the name still resolves (is_found stays False); record the attribution
+                # so operate() emits a log line in the block-line shape (dual-form b_eval).
+                is_malicious = verdict.severity == SEV_MALICIOUS
+                idn_alert = (
+                    IDN_FEED_MALICIOUS if is_malicious else IDN_FEED_SUSPECT,
+                    IDN_GROUP_MALICIOUS if is_malicious else IDN_GROUP_SUSPECT,
+                    _idn_dual_form(verdict),
                 )
-                if action == IDN_ACT_BLOCK and verdict is not None:
-                    # Malicious (or escalated suspicious/flagged) -> block. Distinct
-                    # feed/group so it is attributed apart from the blunt All-IDN feed.
-                    is_found = True
-                    # Feed-stratum block band (see the All-IDN arm above) so the
-                    # numeric important_rules resolution honours the homoglyph block.
-                    block_band = PRIO_FEED_BLOCK
-                    if verdict.severity == SEV_MALICIOUS:
-                        feed = IDN_FEED_MALICIOUS
-                        group = IDN_GROUP_MALICIOUS
-                    else:
-                        feed = IDN_FEED_SUSPECT
-                        group = IDN_GROUP_SUSPECT
-                    group_owner, group_origin = group, "builtin"
-                    idn_block_b_eval = _idn_dual_form(verdict)
-                elif action == IDN_ACT_ALERT and verdict is not None:
-                    # Suspicious/flagged (or malicious with block disabled) -> ALERT only:
-                    # the name still resolves (is_found stays False); record the attribution
-                    # so operate() emits a log line in the block-line shape (dual-form b_eval).
-                    is_malicious = verdict.severity == SEV_MALICIOUS
-                    idn_alert = (
-                        IDN_FEED_MALICIOUS if is_malicious else IDN_FEED_SUSPECT,
-                        IDN_GROUP_MALICIOUS if is_malicious else IDN_GROUP_SUSPECT,
-                        _idn_dual_form(verdict),
-                    )
-                # IDN_ACT_NONE (legit, or a non-xn-- name) -> no IDN action, resolves.
+            # IDN_ACT_NONE (legit, or a non-xn-- name) -> no IDN action, resolves.
 
         if not is_found and q_name:
             # User block-regex first, then the feed list. Each match is TIMED (per-thread CPU);
@@ -8428,6 +8437,16 @@ def evaluate_domain(
                     else:  # data
                         b_type = "DNSBL"
                         b_eval = q_name
+            # A list entry matched first, so TLD Allow and IDN Always were not asked yet.
+            if listed and block_band < PRIO_USER_BLOCK and (cfg.get("tld_allow") or idn_mode is not IdnMode.Off):
+                builtin = _user_builtin_block(q_name, tld, cfg, containers, idn_mode)
+                if builtin is not None:
+                    feed, group = builtin
+                    group_owner, group_origin = group, "builtin"
+                    log_type = cfg.get("builtin_log_flag", "0")  # issue #3291
+                    b_type = "Python"
+                    b_eval = q_name
+                    block_band = PRIO_USER_BLOCK
             in_whitelist = _resolve_numeric_allow(
                 q_name,
                 q_name_original,
