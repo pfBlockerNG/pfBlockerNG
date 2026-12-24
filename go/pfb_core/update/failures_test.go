@@ -756,7 +756,7 @@ func TestTheWordsOfADownloadHaveTheirCodes(t *testing.T) {
 			"too many redirects"},
 		"feed_source_invalid": {"feed ftp URL has a type suffix", "feed ftp URL names no file", "feed ftp credentials contain a control character",
 			"feed ftp path contains a control character", "invalid feed URL"},
-		"rsync_failed": {"rsync could not run: ", "rsync exit ", "rsync needs a Unix host", "rsync transfer timed out",
+		"rsync_failed": {"rsync could not run: ", "rsync exit ", "rsync needs a Unix host", "rsync password is longer than 511 bytes", "rsync transfer timed out",
 			"rsync user or password holds a line break or a NUL"},
 		"local_feed_failed": {"local feed answered with ", "local feed body incomplete (%d of %d bytes)", "local feed changed during the check",
 			"local feed could not be saved", "local feed could not be saved", "local feed could not be saved", "local feed read timed out",

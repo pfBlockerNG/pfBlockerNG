@@ -240,3 +240,21 @@ func TestAnRsyncURLWithALoginInItIsNoSource(t *testing.T) {
 		}
 	}
 }
+
+// rsync reads 511 bytes of a password and drops the rest, so a longer one would never sign in.
+func TestAnRsyncPasswordIsHeldToWhatRsyncReads(t *testing.T) {
+	longest := strings.Repeat("p", 511)
+	bin, _ := rsyncDaemon(t, "bob:"+longest+"\n", "")
+	f, feed := quickFetcher(t)
+	f.RsyncBin = bin
+	req := feedfetch.Request{URL: "rsync://feed.example/feeds/list.txt", Rsync: true, Username: "bob", Password: longest, Timeout: 30 * time.Second}
+	if res := f.Ingest(context.Background(), feed, req); !res.OK {
+		t.Fatalf("a password of 511 bytes: %+v, want it to sign in", res)
+	}
+	req.Password += "p"
+	stand, recorded := recordingRsync(t, "", 0)
+	f.RsyncBin = stand
+	if res := f.Ingest(context.Background(), feed, req); res.Reason != "rsync password is longer than 511 bytes" || recorded("args") != "<none>" {
+		t.Fatalf("a password of 512 bytes: %+v, rsync arguments %q, want a refusal before rsync starts", res, recorded("args"))
+	}
+}

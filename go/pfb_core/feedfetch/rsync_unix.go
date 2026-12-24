@@ -38,6 +38,9 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 	if strings.ContainsAny(req.Username+req.Password, "\r\n\x00") {
 		return transfer{reason: "rsync user or password holds a line break or a NUL"}
 	}
+	if len(req.Password) > 511 { // rsync reads no more of it, and says nothing
+		return transfer{reason: "rsync password is longer than 511 bytes"}
+	}
 	limit := req.maxBytes()
 	args := []string{"-c", `ulimit -f "$1" || exit 1; shift; exec "$@"`, "sh",
 		strconv.FormatInt(limit/256, 10), f.RsyncBin, "--timeout=5"}
