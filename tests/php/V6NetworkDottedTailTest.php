@@ -145,6 +145,10 @@ final class V6NetworkDottedTailTest extends TestCase
 			'dotted network, address outside it'   => ['::ffff:1.2.3.0/120', '::ffff:102:401', FALSE],
 			'a network outside ::/96'              => ['2001:db8::/32', '2001:db8::7', TRUE],
 			'a network outside ::/96, no match'    => ['2001:db8::/32', '2001:db9::7', FALSE],
+			// The logged address of a link-local host may carry its zone: it is the address on that interface.
+			'a logged address with a zone'         => ['fe80::/10', 'fe80::1%eth0', TRUE],
+			'a logged address with a zone, no match' => ['2001:db8::/32', 'fe80::1%eth0', FALSE],
+			'a zone and no address'                => ['fe80::/10', '%eth0', FALSE],
 		];
 	}
 
