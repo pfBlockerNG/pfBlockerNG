@@ -223,7 +223,7 @@ func (u *updater) snapshot() error {
 	}
 	// Only a walk of every feed of this snapshot, an apply Update or a manual Update of both scopes, builds all a pending
 	// change added, so only its apply may settle the change (issue #4621): a retry, scheduled or one-scope Update leaves it
-	// pending, for the apply Update it asks for.
+	// pending, for the apply Update it asks for. changeDetection takes the token back from a Reload that may not build it all.
 	if u.req.Trigger == "apply" || u.req.Trigger == "manual" && u.scope() == "both" {
 		u.token, u.fileToken = st.PendingToken(), st.FileToken()
 	}

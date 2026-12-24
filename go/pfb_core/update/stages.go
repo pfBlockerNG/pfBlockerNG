@@ -514,11 +514,12 @@ func (u *updater) changeDetection() error {
 		}
 		return nil
 	}
+	waiting := PendingApply(u.stateDir, u.settings)
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: PendingApply(u.stateDir, u.settings),
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: waiting,
 		// work held back for the apply (issue #5486) makes a quiet scheduled Update inside the window build, as an owed apply does
 		ApplyOwed: u.state.ApplyOwed || u.state.ApplyHeld && u.inWindow,
 		SkipFeed:  num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
@@ -528,6 +529,12 @@ func (u *updater) changeDetection() error {
 		return err
 	}
 	u.plan = plan
+	// A Reload keeps the answer that a Domain/AS list has, and no record says which names that list was last resolved from: a change that waits may
+	// be that list's, so it is left to the apply Update it asks for (issue #5831).
+	if u.req.Force == "parse" && waiting &&
+		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {
+		u.token, u.fileToken = nil, ""
+	}
 	// Until the settle succeeds, the earlier pending feeds and every feed this Update runs stay pending: an apply that
 	// defers or fails, or a stage that fails, leaves them to the next Update.
 	held := slices.Concat(u.pending, plan.PendingFeeds)
@@ -985,7 +992,7 @@ func (u *updater) applyPrefixes() []string {
 // removal, within the scope (applyPrefixes); or, outside the window, the pending mark alone. Taken from the store, it also
 // hands the apply what an earlier Update published and no apply took. While the package is off it lists none of them: the
 // apply takes the package's aliases down. The token is the Updater's own snapshot's, and only an apply Update or a manual
-// Update of both scopes has one (issue #4621).
+// Update of both scopes has one (issue #4621), but not a Reload that may not build all of the change (issue #5831).
 func (u *updater) request() (apply.Request, error) {
 	outside := u.plan.Decision == worklist.Pending
 	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), PendingOutsideWindow: outside, Issues: u.issues,
