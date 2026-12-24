@@ -49,10 +49,9 @@ type Extras struct {
 
 // ExtrasOutcome is what stage 5 did.
 type ExtrasOutcome struct {
-	// Succeeded, Unchecked and Attempted are the feed outcomes of the Update, each in run order. Succeeded: extra:dcc when
-	// every MaxMind download it made succeeded, due or not and whatever became of TOP1M and the ASN data, and a due extra:bl that
-	// ran to success. Unchecked: a due extra:dcc that succeeded and asked MaxMind for nothing. Attempted: the other due ones,
-	// which failed or had nothing to run.
+	// The outcomes, in run order. Succeeded: an extra:dcc, due or not, whose MaxMind downloads all succeeded, whatever else
+	// failed, and a due extra:bl that succeeded. Unchecked: a due extra:dcc that succeeded without asking MaxMind. Attempted:
+	// the other due ones, which failed or had nothing to run.
 	Succeeded, Unchecked, Attempted []string
 	// GeoIPChanged: the country conversion published new country lists (worklist.Input.GeoIPChanged, GeoSets.GeoIPChanged).
 	GeoIPChanged bool
@@ -63,8 +62,8 @@ type ExtrasOutcome struct {
 	Converted *bool
 }
 
-// Stage runs the Extras of due (schedule.ExtraPlan's ids) and those whose data is missing, extra:dcc first. A failed
-// due Extra is attempted, keeps its previous data and does not stop the stage.
+// Stage runs the Extras of due (schedule.ExtraPlan's ids) and those whose data is missing, extra:dcc first. A download
+// that fails keeps its previous data and does not stop the stage; ExtrasOutcome says what is reported of each Extra.
 func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	var out ExtrasOutcome
 	convert := func(ctx context.Context) bool {

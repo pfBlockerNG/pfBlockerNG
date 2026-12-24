@@ -1644,8 +1644,8 @@ id or an Extra) that has had one, `{}` when none has; its feeds are the metrics 
 `pfblockerng_feed_last_success_timestamp_seconds`. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
 last Update, of any trigger, that asked MaxMind and in which every MaxMind download succeeded, an unchanged file included. TOP1M
 and the ASN data, which the same Extra downloads, do not count, whether they succeed or fail. A daily run that succeeds without asking
-MaxMind, as with no account or key saved, leaves that time as it is and is completed for the schedule; `lastRun` is then the time
-of the run's slot. When the model cannot be built (the settings are not initialized, or hold a value the schedule refuses) the call is
+MaxMind, as with no account or key saved, leaves that time as it is and is completed for the schedule. An item's `lastRun` is
+the later of its last successful check and the slot it completed last. When the model cannot be built (the settings are not initialized, or hold a value the schedule refuses) the call is
 `unavailable` with the reason.
 
 ### ResetFeedFailures
@@ -2309,7 +2309,8 @@ The worker receives this request on stdin and reports progress and results as fo
   program writes each outcome as it finishes. Complete lines are preserved for recovery; if the final unterminated line is invalid,
   that line is dropped and the Update fails while earlier complete lines remain settleable. Any malformed complete line or more than
   1 MiB in all fails validation without a usable result. `retry-cap-reached` completes the item's reserved occurrence without a
-  successful check: a feed past its retry cap or without its credential set, and an `extra:dcc` that asked MaxMind for nothing. The
+  successful check: a feed past its retry cap or without its credential set, and a due `extra:dcc` that succeeded
+  without asking MaxMind. The
   result file remains after the run and is replaced by the next admission.
 - **Exit status:** 0 is success. A non-zero exit fails the Update, and a valid result it wrote still counts. **75** means the
   program deferred the Update (a lock held, the schedule switched off): the Update ends with the result `skipped`, not

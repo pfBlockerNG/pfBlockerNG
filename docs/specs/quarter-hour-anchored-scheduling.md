@@ -190,7 +190,8 @@ removed.
 When `dcc` or `bl` and feeds share a slot, all due Extras refreshes finish before feed processing,
 so feeds consume the newest successful data. An Extras refresh failure keeps and consumes the
 last-known-good data, never clears or partially replaces good data, and never blocks the feed pass.
-It retries at its next scheduled occurrence, not the next fixed tick.
+It retries at its next scheduled occurrence, not the next fixed tick; sooner only in an Update, other than an `apply`, that
+finds MaxMind, TOP1M or Blacklist data missing which the settings ask for.
 
 ### Automatic Apply Window
 
