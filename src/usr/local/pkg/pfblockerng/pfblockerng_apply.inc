@@ -1172,11 +1172,12 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		// may load wider than the row's own ends.
 		if (str_contains($raw_line, '-') && preg_match($pfb_range6, $raw_line, $matches, PREG_OFFSET_CAPTURE) &&
 		    pfb_ipv6_same_64($matches[1][0], $matches[2][0])) {
+			// The range takes the place of its two ends. A range that does not load leaves its ends to the search below, so
+			// the row loads what it loads without this rule.
 			if (preg_match($config['ipv6'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) && $pfb_first[0][1] === $matches[0][1]) {
 				$pfb_range = [pfb_ipv6_range_end($matches[1][0]), pfb_ipv6_range_end($matches[2][0])];
+				$raw_line  = substr_replace($raw_line, ' ', $matches[0][1], strlen($matches[0][0]));
 			}
-			// The ends of a range are no single addresses, whether the range loads or not.
-			$raw_line = preg_replace($pfb_range6, ' ', $raw_line);
 		}
 		// A Cloudflare error page footer is no list data (issue #5459), also when it holds a range.
 		if (!empty($pfb_range) && !pfb_ip_is_cloudflare_footer($raw_line)) {
