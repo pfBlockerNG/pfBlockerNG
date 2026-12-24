@@ -998,7 +998,7 @@ func TestDDRStartAnswersFromTheBoundListenersIncludingPortsPickedByTheKernel(t *
 	cfg, logs := lifecycleConfig(t, "serve")
 	path, _ := goodPEM(t)
 	cfg.tlsPEM = path
-	cfg.dotListen, cfg.dotPort = cfg.listen, freePort(t)
+	cfg.dotListen, cfg.dotPort = cfg.listen, 0
 	cfg.dohListen, cfg.dohPort = cfg.listen, 0
 	cfg.doqListen, cfg.doqPort = cfg.listen, 0
 	cfg.dnsName, cfg.ddr = ddrTarget, true
@@ -1009,17 +1009,18 @@ func TestDDRStartAnswersFromTheBoundListenersIncludingPortsPickedByTheKernel(t *
 	defer srv.shutdown()
 	text := logs.text()
 	plain := listenAddr(t, ddrLogLine(t, text, "listening udp+tcp "))
+	dot := listeningAddr(t, ddrLogLine(t, text, "listening dot "), "dot")
 	doh := listeningAddr(t, ddrLogLine(t, text, "listening doh "), "doh")
 	doq := listeningAddr(t, ddrLogLine(t, text, "listening doq "), "doq")
-	if doh.Port() == 0 || doq.Port() == 0 {
-		t.Fatalf("--doh-port 0 and --doq-port 0 report the port picked: doh=%s doq=%s", doh, doq)
+	if dot.Port() == 0 || doh.Port() == 0 || doq.Port() == 0 {
+		t.Fatalf("port 0 reports the port picked: dot=%s doh=%s doq=%s", dot, doh, doq)
 	}
 
 	query := ddrQuery(t, 0x0DDA, ddrAsk, dnsmessage.TypeSVCB, 0)
 	requireDDR(t, query, udpQuery(t, plain, query), ddrWant{
 		svcb: []ddrSVCB{
 			ddrDoHRec(ddrFQDN, doh.Port(), "127.0.0.1", ddrDoHPath),
-			ddrDoTRec(ddrFQDN, uint16(cfg.dotPort), "127.0.0.1"),
+			ddrDoTRec(ddrFQDN, dot.Port(), "127.0.0.1"),
 			ddrDoQRec(ddrFQDN, doq.Port(), "127.0.0.1"),
 		},
 		additional: []string{ddrAddrRR(ddrFQDN, "127.0.0.1")},
@@ -1045,7 +1046,7 @@ func TestDDRPlainWildcardSocketDesignatesOnlyOverTCPAndOnlyAnExplicitListener(t 
 			cfg, logs := lifecycleConfig(t, "serve")
 			path, _ := goodPEM(t)
 			cfg.listen, cfg.tlsPEM, cfg.dnsName, cfg.ddr = []string{"0.0.0.0"}, path, ddrTarget, true
-			cfg.dotListen, cfg.dotPort = []string{c.tlsListen}, freePort(t)
+			cfg.dotListen, cfg.dotPort = []string{c.tlsListen}, 0
 			if c.tlsListen == "0.0.0.0" {
 				cfg.dohListen, cfg.dohPort = cfg.dotListen, 0
 				cfg.doqListen, cfg.doqPort = cfg.dotListen, 0
@@ -1055,9 +1056,16 @@ func TestDDRPlainWildcardSocketDesignatesOnlyOverTCPAndOnlyAnExplicitListener(t 
 				t.Fatal(err)
 			}
 			defer srv.shutdown()
-			bound := listenAddr(t, ddrLogLine(t, logs.text(), "listening udp+tcp "))
+			text := logs.text()
+			bound := listenAddr(t, ddrLogLine(t, text, "listening udp+tcp "))
 			if !bound.Addr().IsUnspecified() {
 				t.Fatalf("fixture: the plain socket is on %s, want a wildcard", bound)
+			}
+			// Missing line: the listener was skipped. The log says which bind failed.
+			dot := listeningAddr(t, ddrLogLine(t, text, "listening dot "), "dot")
+			if c.tlsListen == "0.0.0.0" {
+				ddrLogLine(t, text, "listening doh ")
+				ddrLogLine(t, text, "listening doq ")
 			}
 			to := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), bound.Port())
 			query := ddrQuery(t, 0x0DDD, ddrAsk, dnsmessage.TypeSVCB, 0)
@@ -1070,7 +1078,7 @@ func TestDDRPlainWildcardSocketDesignatesOnlyOverTCPAndOnlyAnExplicitListener(t 
 			}
 			defer conn.Close()
 			tcpSend(t, conn, query)
-			requireDDR(t, query, tcpReply(t, conn), c.wantTCP(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(cfg.dotPort))))
+			requireDDR(t, query, tcpReply(t, conn), c.wantTCP(dot))
 		})
 	}
 }
