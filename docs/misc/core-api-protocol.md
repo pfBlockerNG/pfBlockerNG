@@ -1987,7 +1987,7 @@ An event (`go/internal/firewall`) names no file and no log format:
 | Field | Value |
 |---|---|
 | `time` | RFC 3339; the log's own time of the packet, or the time it was read if the log has none that can be read |
-| `rule` | `id`, the platform's lasting number or name of the rule; `list`, the address list it matches (`pfB_<name>_v4` or `_v6`, or the CrowdSec bouncer's `crowdsec_v4` or `crowdsec_v6`); `side`, the packet's address the list is matched against, `source` or `destination` |
+| `rule` | `id`, the platform's lasting number or name of the rule; `list`, the address list it matches (`pfB_<name>_v4` or `_v6`, or the CrowdSec bouncer's `crowdsec_v4` or `crowdsec_v6`), or `pfb_zta` for the rule of pfB-ZTA's Monitor, which matches no list; `side`, the packet's address the list is matched against, `source` or `destination` |
 | `action` | `block`, `permit` or `match` |
 | `interface` | the platform's device name, as `em0` |
 | `direction` | `in` or `out`, as the interface saw the packet |

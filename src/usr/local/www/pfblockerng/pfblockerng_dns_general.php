@@ -332,7 +332,7 @@ $section->addInput(new Form_Checkbox(
 		. '<li>Save the same setting on both nodes: where <strong>Sync Scope</strong> includes it, the primary\'s setting replaces the secondary\'s at the next sync.</li>'
 		. '<li>The <strong>pfB-DNS</strong> switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. Its help says when the receiver applies them.</li>'
 		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and the interface selections stay local.</li>'
-		. '<li><strong>Forwarding</strong> and <strong>Advanced Settings</strong> stay local.</li>'
+		. '<li><strong>Forwarding</strong>, <strong>Zero Trust</strong> and <strong>Advanced Settings</strong> stay local.</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Select(
@@ -747,23 +747,23 @@ $section->addInput(new Form_Select(
 	$pconfig['pfb_zta_mode'],
 	pfb_zta_modes()
 ))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
-  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the client. It blocks nothing. Default: <strong>Disabled</strong>.')
+  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the client, and blocks nothing. Default: <strong>Disabled</strong>.')
 		. '<div class="infoblock"><ul>'
 		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
 		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('Your own firewall rules can match the tags. Enter one in <strong>Tagged</strong>, under the rule\'s <strong>Advanced Options</strong>:') . '</p>'
 		. '<ul>'
-		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this client this address.') . '</li>'
-		. '<li>' . gettext('<code>pfb_zta_denied</code>: it did not.') . '</li>'
+		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this client this address, or it is an address of the firewall itself.') . '</li>'
+		. '<li>' . gettext('<code>pfb_zta_denied</code>: all other addresses.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('These connections count as denied too:') . '</p>'
 		. '<ul>'
 		. '<li>' . gettext('A device asks from one address and connects from another, for example its IPv6 address.') . '</li>'
-		. '<li>' . gettext('A port forward, 1:1 NAT or NAT reflection changes the destination.') . '</li>'
+		. '<li>' . gettext('A port forward, 1:1 NAT or NAT reflection sends the connection to another device.') . '</li>'
 		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on.') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled.') . '</p></div>');
+		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it answers after a boot, connections have neither tag.') . '</p></div>');
 $section->addInput(new Form_Select(
 	'pfb_zta_interfaces',
 	gettext('Protected interfaces'),

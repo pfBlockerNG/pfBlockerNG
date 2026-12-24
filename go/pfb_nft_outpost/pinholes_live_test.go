@@ -194,9 +194,10 @@ table inet admin {
 	nftRun(t, nftPath, strings.Replace(platform, "denied drop", "denied accept", 1))
 	_, _ = lan("timeout", "2", "bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/10")
 	_, _ = lan("bash", "-c", "exec 3<>/dev/udp/198.18.0.8/514; for i in 1 2 3 4 5; do echo x >&3; done")
-	wants("with Monitor", map[[2]string]string{{"10.9.0.10", "198.18.0.7"}: "allowed", {"10.9.0.10", "198.18.0.8"}: "denied", {"2001:db8:9::11", "2001:db8:8::7"}: "denied"})
+	wants("with Monitor", map[[2]string]string{{"10.9.0.10", "198.18.0.7"}: "allowed"}) // first, so that its event would come before the others
+	wants("with Monitor", map[[2]string]string{{"10.9.0.10", "198.18.0.8"}: "denied", {"2001:db8:9::11", "2001:db8:8::7"}: "denied"})
 	seen := map[string]int{}
-	for deadline := time.After(20 * time.Second); len(seen) < 4; {
+	for deadline := time.After(20 * time.Second); len(calls) > 0 || len(seen) < 4; {
 		select {
 		case c := <-calls:
 			for _, e := range c.Events {

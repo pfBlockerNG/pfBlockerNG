@@ -240,18 +240,20 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert " log " not in net.pf(), f"a rule logs without Monitor:\n{net.pf()}"
     h.config_set(net.box, MODE, "monitor")
     h.await_pfb_dns_settings(net.box)
-    h.wait_until(lambda: " log " in net.pf(), timeout=20, interval=1)
+    h.wait_until(lambda: " log " in net.pf(), timeout=20, interval=1, what="no Monitor rule in pf")
     assert net.reaches(CLIENT_LAN_IP, net.one), f"Monitor lost the pinhole:\n{net.pf()}"
     assert not net.reaches(CLIENT_LAN_IP, net.two) and not net.reaches(SECOND, net.one)
     net.on_client(f"ping -c 1 -W 1 -I {SECOND} {net.two}")  # and what is no TCP connection
     denied = [(CLIENT_LAN_IP, net.two), (SECOND, net.one), (SECOND, net.two)]
-    h.wait_until(lambda: set(denied) <= set(net.monitored()), timeout=30, interval=1)
+    h.wait_until(
+        lambda: set(denied) <= set(net.monitored()), timeout=30, interval=1, what=f"not all of {denied} in ip_match.log"
+    )
     logged = net.box.ssh("tail -n 20 /var/log/filter.log").stdout
     ours = [pair for pair in net.monitored() if pair[1] in (net.one, net.two)]
     assert sorted(ours) == sorted(denied), f"{ours}\n{logged}\n{net.pf()}"
     h.config_set(net.box, MODE, "tag")
     h.await_pfb_dns_settings(net.box)
-    h.wait_until(lambda: " log " not in net.pf(), timeout=20, interval=1)
+    h.wait_until(lambda: " log " not in net.pf(), timeout=20, interval=1, what="the Monitor rule stays in pf")
     assert "pfb_zta_denied" in net.pf(), net.pf()
 
     # and so does the next Core, which knows no lookup; it opens more

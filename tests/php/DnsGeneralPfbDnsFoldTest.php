@@ -450,6 +450,8 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			$this->assertCount(1, $result['inputErrors'], $case);
 			$this->assertStringContainsString($error, $result['inputErrors'][0], $case);
 			$this->assertNothingSaved($result);
+			$shown = [is_string($post['pfb_zta_mode']) ? $post['pfb_zta_mode'] : '', array_filter((array) ($post['pfb_zta_interfaces'] ?? []), 'is_string')];
+			$this->assertSame($shown, [$result['pconfig']['pfb_zta_mode'], $result['pconfig']['pfb_zta_interfaces']], "{$case}: the form shows what was posted");
 		}
 	}
 

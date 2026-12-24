@@ -29,7 +29,7 @@ type Event struct {
 // Rule is the rule that logged the packet.
 type Rule struct {
 	ID   string `json:"id"`   // the platform's lasting number or name of the rule
-	List string `json:"list"` // the address list the rule matches, as pfB_Top_v4 or crowdsec_v4
+	List string `json:"list"` // the address list the rule matches, as pfB_Top_v4 or crowdsec_v4; link.ZTAList: none, Monitor's rule
 	Side Side   `json:"side"` // the packet's address the list is matched against
 }
 

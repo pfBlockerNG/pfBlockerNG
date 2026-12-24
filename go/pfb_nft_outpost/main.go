@@ -90,7 +90,8 @@ func run(args []string, stderr io.Writer) int {
 	s := newServer(*dir, *table, uint32(coreUID), runNft(*nft), logger.Printf)
 	s.peerUID = peercred.UID
 	s.core, s.feeds = *core, feeds
-	if s.logGroup = *logGroup; s.logGroup != "" {
+	if *logGroup != "" {
+		s.logGroup = strconv.FormatUint(group, 10) // nft reads a number that starts with a zero as octal
 		defer newNflog(uint16(group), newCoreAPI(*core).sendEvents, logger.Printf).start()()
 	}
 	logger.Print(s.serve(ln))

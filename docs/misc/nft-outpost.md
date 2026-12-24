@@ -122,7 +122,7 @@ this chain removes the bits.
 
 With `monitor` in the request, the chain also sends the first packet of each connection it marks as denied to the NFLOG group of `--log-group`,
 and Core gets it as a [firewall event](#firewall-events). A connection that another rule drops from its first packet on is logged at
-each attempt, as on pf. One that nobody answers and that was let through before, because Monitor was off or its pinhole was still open, is not logged while it lasts.
+each attempt. One that nobody answers and that was let through before, because Monitor was off or its pinhole was still open, is not logged while it lasts.
 Without `--log-group` it logs nothing. The Outpost writes the log rule when it carries out a `replace`: after a change of `--log-group`, restart Core too.
 
 | Operation | What it does |
@@ -356,7 +356,7 @@ the log prefix says what the rule is.
 | Word | Value |
 | ---- | ----- |
 | `action` | `block`, `permit` or `match`: what the rule does |
-| `list` | the name of the set the rule matches, as `pfB_Abuse_v4` |
+| `list` | the name of the set the rule matches, as `pfB_Abuse_v4`; `pfb_zta` for the rule of [pfB-ZTA's Monitor](#pinholes), which the Outpost writes itself |
 | `side` | `source` or `destination`: the packet's address that the set is matched against |
 | `id` | the platform's lasting name of the rule, the same after each load of the ruleset |
 
