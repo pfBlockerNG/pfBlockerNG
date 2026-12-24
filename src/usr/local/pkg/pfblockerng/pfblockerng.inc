@@ -14198,8 +14198,9 @@ function pfb_pfctl_matches_by_count(array $batch, int $count, callable $run): ar
 	return $count === count($found) ? [$found, ''] : $changed;
 }
 
-// Addresses the firewall owns through enabled NAT rules without a VIP ("Do not NAT" / "Do not BINAT"
-// rules translate nothing; the caller passes outbound rules only in a mode pfSense loads them in): outbound NAT targets
+// Addresses the firewall owns through enabled NAT rules without a VIP ("Do not NAT" / "Do not BINAT" / "No RDR"
+// rules translate nothing; the caller passes outbound rules only in a mode pfSense loads them in): the external addresses
+// of port forwards (all of a network, each address of which pf redirects), outbound NAT targets
 // (a single address, a routed pool of address and subnet bits, an "other subnet" pool, or an
 // alias, nested aliases and ranges included) and 1:1 NAT external addresses (a subnet when the
 // internal side is one: a network, or an interface net whose prefix length $if_bits gives as
@@ -14208,7 +14209,7 @@ function pfb_pfctl_matches_by_count(array $batch, int $count, callable $run): ar
 // interface's own. Returns ['hosts' => [address, ...], 'subnets' => [cidr, ...]], as typed.
 //
 // PURE -- no I/O, no globals, no side effects.
-function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $aliases, array $if_bits = [], array $npt = []): array {
+function pfb_nat_owned_addresses(array $forwards, array $outbound_rules, array $onetoone, array $npt, array $aliases, array $if_bits): array {
 	$alias_addrs = [];
 	foreach ($aliases as $alias) {
 		if (is_array($alias) && isset($alias['name'])) {
@@ -14217,6 +14218,12 @@ function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $
 	}
 
 	$entries = [];
+	foreach ($forwards as $rule) {
+		if (is_array($rule) && !isset($rule['disabled']) && !isset($rule['nordr']) && !isset($rule['destination']['not'])) {
+			$entries[] = (string) ($rule['destination']['address'] ?? '');
+		}
+	}
+
 	foreach ($outbound_rules as $rule) {
 		if (!is_array($rule) || isset($rule['disabled']) || isset($rule['nonat'])) {
 			continue;
@@ -14255,7 +14262,7 @@ function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $
 	}
 
 	$hosts = $subnets = [];
-	foreach ($entries as $entry) {
+	foreach (array_unique($entries) as $entry) {
 		$found = array_key_exists($entry, $alias_addrs) ? pfb_alias_members($entry, $alias_addrs)
 		    : ['hosts' => [], 'subnets' => [], 'other' => [$entry]];
 		foreach ($found['other'] as $member) {
@@ -27697,8 +27704,8 @@ function pfb_remove_states() {
 	}
 	$pfb_localsub = $data[1] ?: array();
 
-	// The firewall's own outbound and 1:1 NAT addresses: a NAT state carries the
-	// post-NAT address, and killing by it would clear every state translated through it.
+	// The firewall's own NAT addresses: a NAT state carries the address before or after
+	// the translation, and killing by it would clear every state translated through it.
 	$if_bits = array();
 	foreach (config_get_path('nat/onetoone', []) as $rule) {
 		$network = is_array($rule) ? (string) ($rule['source']['network'] ?? '') : '';
@@ -27709,8 +27716,13 @@ function pfb_remove_states() {
 	// pfSense loads the outbound NAT rules only in advanced or hybrid mode.
 	$outbound_rules = in_array(config_get_path('nat/outbound/mode', ''), ['advanced', 'hybrid'], TRUE)
 	    ? config_get_path('nat/outbound/rule', []) : [];
-	$data = pfb_nat_owned_addresses($outbound_rules, config_get_path('nat/onetoone', []),
-	    config_get_path('aliases/alias', []), $if_bits, config_get_path('nat/npt', []));
+	// A forward on an interface without a gateway can redirect connections to a remote address, which is not the firewall's.
+	$forwards = array_filter(config_get_path('nat/rule', []), static function ($rule): bool {
+		$ifname = is_array($rule) ? (string) ($rule['interface'] ?? '') : '';
+		return !is_array(config_get_path("interfaces/{$ifname}")) || interface_has_gateway($ifname) || interface_has_gatewayv6($ifname);
+	});
+	$data = pfb_nat_owned_addresses($forwards, $outbound_rules, config_get_path('nat/onetoone', []),
+	    config_get_path('nat/npt', []), config_get_path('aliases/alias', []), $if_bits);
 	$pfb_local	= array_merge($pfb_local, array_fill_keys($data['hosts'], 0));
 	$pfb_localsub	= array_merge($pfb_localsub, $data['subnets']);
 
