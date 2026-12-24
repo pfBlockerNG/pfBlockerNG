@@ -270,9 +270,14 @@ def test_a_timed_addbypass_names_the_address_whatever_its_spelling(monkeypatch: 
     timer = "addbypass2001:db8::7"
     release = threading.Event()
 
-    def held_addbypass(duration: int, b_ip: str) -> bool:
+    def held_addbypass(
+        duration: int,
+        b_ip: str | None,
+        owner: tuple[object, Any, str],
+        real: Any = P.python_control_addbypass,
+    ) -> bool:
         release.wait(timeout=10)
-        return P.gpListDB.pop(b_ip, None) is not None
+        return real(0, b_ip, owner)
 
     monkeypatch.setattr(P, "python_control_addbypass", held_addbypass)
     assert P.python_control_thread(timer) is False
