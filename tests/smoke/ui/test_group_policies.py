@@ -12,7 +12,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * A User Group that is gone stays selected in the form of a policy, so that a save cannot drop it unseen.
 * A policy whose Schedule is gone says that it does not apply.
 * Baseline stores the DNSBL groups that only Group Policies use.
-* The pickers select the stored names alone when two names are equal numbers.
+* The pickers of Users, Schedules and DNSBL groups select the stored names alone when two names are equal numbers.
 """
 
 from __future__ import annotations
