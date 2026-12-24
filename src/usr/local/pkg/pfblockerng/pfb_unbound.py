@@ -5174,6 +5174,10 @@ class BuildResult:
         white_db[domain]         = {"wildcard": bool, "important": bool, "band": int}
                                    (+ "www_band": int when www.<domain> is allowed at a lower band,
                                    0 = not at all: an exact @@/^domain$/ fold covers only domain)
+                                   (+ "wildcard_band": int on a non-wildcard entry — the best band of a
+                                   weaker wildcard allow of this same key. Names below the key keep that
+                                   band; the key itself keeps ``band``. Absent when the entry is wildcard
+                                   or no weaker cover exists. Issue #5920.)
         regex_db[name]           = {"re": <compiled>, "important": bool, "band": int}   (ABP block-regex)
         allow_regex_db[name]     = {"re": <compiled>, "important": bool, "band": int}   (ABP @@/re/ allow-regex)
         user_regex_db[name]      = {"re": <compiled>, "important": bool, "band": int}   (Custom_List /re/)
@@ -6869,7 +6873,12 @@ def build(
                 elif _white_entry_band(existing) < PRIO_FEED_ALLOW:
                     white_db[domain] = new_entry
                     permit_allow_inserted = True
-                # Same or higher band: keep existing (monotonic widen — never downgrade).
+                elif not _white_entry_wildcard(existing):
+                    # issue #5920: the exact entry stays; this row still covers names below it.
+                    # The kept cover has a level; only the band check reads it, so turn it on.
+                    _white_note_cover(existing, PRIO_FEED_ALLOW)
+                    permit_allow_inserted = True
+                # Same or higher wildcard: keep existing (monotonic widen — never downgrade).
             continue
         # ADR-07: a DNSBL Group Custom_List (the {alias}_custom synthetic row, PHP
         # provenance='user') is USER-curated -> SOVEREIGN over feeds: the user is the
@@ -6987,36 +6996,46 @@ def build(
         # only widen when the key is absent or the existing band is lower.
         # issue #5326: ``www_band`` (only when below ``band``) is the best band among the key's
         # allows that also cover www.<key>; an exact @@/^d$/ fold covers only <key> itself.
+        # issue #5920: a higher exact keeps a weaker wildcard of the same key on ``wildcard_band``.
         for a in result.allow_domains:
             existing = white_db.get(a.domain)
             www_band = a.band if a.www else 0
             if existing is None:
-                entry: Any = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
+                allow_entry: dict[str, Any] = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
             else:
                 existing_band = _white_entry_band(existing)
                 existing_www_band = _white_entry_www_band(existing)
                 www_band = max(www_band, existing_www_band)
                 if existing_band < a.band:
-                    entry = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
+                    allow_entry = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
+                    _white_note_cover(allow_entry, _white_entry_cover_band(existing))
                 elif existing_band == a.band:
                     # Same key, SAME band: a key can carry both an exact (reduced @@/^d$/)
-                    # and a wildcard (@@||d^) allow. The suffix-walk only honours wildcard
-                    # entries, so first-writer-wins would silently drop subdomain coverage.
+                    # and a wildcard (@@||d^) allow. The suffix walks cover names below a key
+                    # through a wildcard entry (the band walk also through ``wildcard_band``), so
+                    # first-writer-wins would silently drop subdomain coverage.
                     # Merge monotonically (widen) -- keep the strongest of each field.
-                    entry = {
+                    allow_entry = {
                         "wildcard": _white_entry_wildcard(existing) or a.wildcard,
                         "important": _white_entry_important(existing) or a.important,
                         "band": a.band,
                     }
+                    _white_note_cover(allow_entry, _white_entry_cover_band(existing))
+                elif a.wildcard and not _white_entry_wildcard(existing):
+                    if www_band == existing_www_band:
+                        _white_note_cover(existing, a.band)
+                        continue
+                    allow_entry = dict(existing)
+                    _white_note_cover(allow_entry, a.band)
                 elif www_band == existing_www_band:
                     continue
                 else:
-                    entry = dict(existing)
-            if www_band < entry["band"]:
-                entry["www_band"] = www_band
+                    allow_entry = dict(existing)
+            if www_band < allow_entry["band"]:
+                allow_entry["www_band"] = www_band
             else:
-                entry.pop("www_band", None)
-            white_db[a.domain] = entry
+                allow_entry.pop("www_band", None)
+            white_db[a.domain] = allow_entry
 
         # Irreducible regex -> regexDB (feed block) / allowRegexDB (feed allow) and, for a
         # user Custom_List row, userRegexDB / userAllowRegexDB. Compile here;
@@ -7681,6 +7700,31 @@ def _white_entry_www_band(entry: Any) -> int:
     return _white_entry_band(entry)
 
 
+def _white_entry_cover_band(entry: Any) -> int:
+    """Band this entry gives names below its key (issue #5920).
+
+    A wildcard entry covers them at its own band. A non-wildcard entry covers them only at
+    ``wildcard_band`` (the best weaker wildcard allow of that same key), else not at all.
+    """
+    if _white_entry_wildcard(entry):
+        return _white_entry_band(entry)
+    if isinstance(entry, dict):
+        cover = entry.get("wildcard_band")
+        if isinstance(cover, int):
+            return cover
+    return 0
+
+
+def _white_note_cover(entry: dict[str, Any], cover: int) -> None:
+    """Remember ``cover`` as the best weaker wildcard band. No-op for 0 or a wildcard entry."""
+    if cover <= 0 or _white_entry_wildcard(entry):
+        return
+    prev = entry.get("wildcard_band")
+    if isinstance(prev, int) and prev >= cover:
+        return
+    entry["wildcard_band"] = cover
+
+
 def _white_widen_entry(existing: Any, new: Any) -> dict[str, Any]:
     """User-allow collision merge: broadest wildcard, any important, max band.
 
@@ -8059,7 +8103,8 @@ def _scan_allow_regex_band(
 
 def whitelist_lookup_band(name: str, white_db: dict[str, Any], tld_seg: int) -> int:
     """Highest whiteDB allow band that matches ``name`` (exact, ``www.``-strip at the key's
-    ``www_band``, then the wildcard suffix walk gated by ``tld_seg``); 0 if no whitelist entry matches.
+    ``www_band``, then the suffix walk gated by ``tld_seg``); 0 if no whitelist entry matches.
+    The walk uses a wildcard entry's own band, or ``wildcard_band`` on an exact entry (issue #5920).
     A user whitelist entry is band 6; a feed @@/reduced-allow entry carries
     its reconciled band (2 or 4). All matching entries compete, so an exact feed
     allow cannot hide a higher-band user wildcard (#3648)."""
@@ -8079,8 +8124,8 @@ def whitelist_lookup_band(name: str, white_db: dict[str, Any], tld_seg: int) -> 
     for x in range(q.count(".") + 1, 0, -1):
         if x >= tld_seg:
             entry = white_db.get(q)
-            if entry is not None and _white_entry_wildcard(entry):
-                best = max(best, _white_entry_band(entry))
+            if entry is not None:
+                best = max(best, _white_entry_cover_band(entry))
         q = q.split(".", 1)[-1]
     return best
 
