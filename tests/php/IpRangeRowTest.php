@@ -230,4 +230,135 @@ final class IpRangeRowTest extends TestCase
 			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
 		}
 	}
+
+	/** @return array<string, array{string, list<string>}> line, entries in both formats */
+	public static function ipv6RangeInRowRows(): array
+	{
+		$range = ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127'];
+		return [
+			// An IPv6 range in a column or an HTML tag of its own loads, as on an IPv4 list; the first entry decides (issue #5579).
+			'range, then a column'        => ['2001:db8::1-2001:db8::5,2a00:1450::9', [...$range, '2a00:1450::9']],
+			'range, then an address'      => ['2001:db8::1-2001:db8::5 2a00:1450::9', [...$range, '2a00:1450::9']],
+			'range with blanks in a tag'  => ['<td>2001:db8::1 - 2001:db8::5</td>', $range],
+			'text, then a range'          => ['name,2001:db8::1-2001:db8::5', $range],
+			'name, then a blank'          => ['Org 2001:db8::1-2001:db8::5', $range],
+			'range in quotes'             => ['"2001:db8::1-2001:db8::5"', $range],
+			'range in single quotes'      => ["'2001:db8::1-2001:db8::5'", $range],
+			'range in parentheses'        => ['(2001:db8::1-2001:db8::5)', $range],
+			'range between semicolons'    => ['a;2001:db8::1-2001:db8::5;b', $range],
+			'range between pipes'         => ['a|2001:db8::1-2001:db8::5|b', $range],
+			'range between tabs'          => ["a\t2001:db8::1-2001:db8::5\tb", $range],
+			// Any other character next to the range is no column separator, and the row reads as before: a range after a
+			// PeerGuardian name ('Org:'), in brackets or after '=' loads its ends as addresses, or the end only.
+			'PeerGuardian row'            => ['Org:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'PeerGuardian row, column'    => ['Org:2001:db8::1-2001:db8::5,x', ['2001:db8::5']],
+			'column, PeerGuardian row'    => ['x,Org:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'range in brackets'           => ['[2001:db8::1-2001:db8::5]', ['2001:db8::1', '2001:db8::5']],
+			'range after an equals sign'  => ['key=2001:db8::1-2001:db8::5', ['2001:db8::1', '2001:db8::5']],
+			'name with a colon'           => ['Org: Second:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'name ending in a-f'          => ['Ltd:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'name ending in a-f, column'  => ['Ltd:2001:db8::1-2001:db8::5,x', ['2001:db8::5']],
+			'name ending in C'            => ['Name, LLC:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'name ending in digits'       => ['AS112:2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			// A range that does not come first loads its two ends, as today; so does every range after the first.
+			'address, then a range'       => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9', '2001:db8::1', '2001:db8::5']],
+			'unread range, then a range'  => ['key=2001:4860:4860::1-2001:4860:4860:1::1,2607:f8b0:4000::1-2607:f8b0:4000::5',
+			    ['2001:4860:4860::1', '2001:4860:4860:1::1', '2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'the same, then a blank'      => ['key=2001:4860:4860::1-2001:4860:4860:1::1 2607:f8b0:4000::1-2607:f8b0:4000::5',
+			    ['2001:4860:4860::1', '2001:4860:4860:1::1', '2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'range in brackets, a range'  => ['[2001:ffff::1-2002::1],2607:f8b0:4000::1-2607:f8b0:4000::5',
+			    ['2001:ffff::1', '2002::1', '2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			// A range from '::' loads nothing ('::' is no address), so its ends stay as they are today.
+			'range from ::, then a column' => ['::-::ff,x', ['::ff']],
+			'range to ::, then a column'  => ['::ff-::,x', ['::ff']],
+			'column, then a range from ::' => ['x,::-::1', ['::1']],
+			'two ranges in columns'       => ['2001:db8::1-2001:db8::5,2001:db8::10-2001:db8::15', [...$range, '2001:db8::10', '2001:db8::15']],
+			'two ranges in tags'          => ['<td>2001:db8::1-2001:db8::5</td><td>2001:db8::10-2001:db8::12</td>', [...$range, '2001:db8::10', '2001:db8::12']],
+			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
+			'text, then a tab column'     => ["name\t2001:db8::1\t-\t2001:db8::5", ['2001:db8::1', '2001:db8::5']],
+			// Such a range loads only when its two ends share their first four groups of hex digits, so no reading of the row
+			// loads more than a /64. A row whose range does not is read as before: a name whose last word is hex digits
+			// ('List A:') may stand for the first group of the start.
+			'name ends in a hex word'     => ['List A:2607:f8b0:4000::1-2607:f8b0:4000::5', ['a:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'name ends in a number'       => ['Level 3:2001:db8::1-2001:db8::5', ['3:2001:db8::1', '2001:db8::5']],
+			'name ends in two digits'     => ['Server 10:2001:db8::1-2001:db8::5', ['10:2001:db8::1', '2001:db8::5']],
+			'name ends in a hex letter'   => ['Company A:2001:db8::1-2001:db8::5', ['a:2001:db8::1', '2001:db8::5']],
+			'name with a comma'           => ['List, A:2001:db8::1-2001:db8::5', ['a:2001:db8::1', '2001:db8::5']],
+			'name ends in a hex word, F'  => ['Group F:2607:f8b0:4000::1-2607:f8b0:4000::5', ['f:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'name ends in BEEF'           => ['Node BEEF:2607:f8b0:4000::1-2607:f8b0:4000::5', ['beef:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'hex word after a blank'      => ['My ACE:2607:f8b0:4000::1-2607:f8b0:4000::5', ['ace:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'hex word after a tag'        => ['<td>ACE:2607:f8b0:4000::1-2607:f8b0:4000::5</td>', ['ace:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'hex word name, then a column' => ['Beef:2001:db8::1-2001:db8::5,x', ['beef:2001:db8::1', '2001:db8::5']],
+			'hex name in a hex spelling'  => ['List A:2a01:4f8::c633:6400-2a01:4f8::c633:64ff', ['a:2a01:4f8::c633:6400', '2a01:4f8::c633:64ff']],
+			'two hex words in a name'     => ['Node AB:CD:2607:f8b0:4000::1-2607:f8b0:4000::5', ['ab:cd:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'two hex words, then a column' => ['Dead:Beef:2607:f8b0:4000::1-2607:f8b0:4000::5,x', ['dead:beef:2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			'hex word, ends apart'        => ['List A:2001:ffff::1-2002::1', ['a:2001:ffff::1', '2002::1']],
+			'ends in two first groups'    => ['2001:ffff:ffff:ffff:ffff:ffff:ffff:fffe-2002::1,x', ['2001:ffff:ffff:ffff:ffff:ffff:ffff:fffe', '2002::1']],
+			'end shorter than the start'  => ['2607:f8b0::1-f8b0::5,x', ['2607:f8b0::1', 'f8b0::5']],
+			'such ends reversed'          => ['2607:f8b0::5-f8b0::1,x', ['2607:f8b0::5', 'f8b0::1']],
+			'such ends after text'        => ['note 2607:f8b0::1-f8b0::5', ['2607:f8b0::1', 'f8b0::5']],
+			'such ends after a name'      => ['Org:2607:f8b0::1-f8b0::5', ['f8b0::5']],
+			'such ends, name and column'  => ['Org:2607:f8b0::1-f8b0::5,x', ['f8b0::5']],
+			'a short end, then a column'  => ['2001:db8::1-db8::5,x', ['2001:db8::1', 'db8::5']],
+			'a word that is a group'      => ['Org 2001:2001:db8::1-2001:db8::5', ['2001:2001:db8::1', '2001:db8::5']],
+			'a range of one /64'          => ['2001:db8::-2001:db8::ffff:ffff:ffff:ffff,x', ['2001:db8::/64']],
+			// Letters glued to hex digits stand next to no separator.
+			'letters, then the address'   => ['ip2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'letters, then the address 2' => ['net2001:db8::1-2001:db8::5', ['2001:db8::5']],
+			'letters, then ends apart'    => ['ip2001:db8::1-2002:db8::1', ['2002:db8::1']],
+			'net, then a short start'     => ['net2001:db8::1-db8::5', ['db8::5']],
+			'ip, then a short start'      => ['ip2001:db8::1-db8::5', ['db8::5']],
+			'a word ending in a-f, glued' => ['Shed2001:db8::1-db8::5', ['db8::5']],
+			// A Cloudflare error page footer is no list data, also when it holds a range.
+			'range in a Cloudflare footer' => ['<div class="cf-footer-item">2607:f8b0:4000::1-2607:f8b0:4000::5</div>', []],
+		];
+	}
+
+	/** @param list<string> $entries */
+	#[DataProvider('ipv6RangeInRowRows')]
+	public function testAnIpv6RangeInARowLoads(string $line, array $entries): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line($line, pfb_ip_regex_config() + [
+				'vtype'         => '_v6',
+				'pftype'        => $pftype,
+				'custom'        => FALSE,
+				'cidr_floor_v4' => 'Disabled',
+				'cidr_floor_v6' => 'Disabled',
+				'suppression'   => 'off',
+			]);
+			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
+		}
+	}
+
+	/** @return array<string, array{string, list<string>}> line, entries in both formats with Suppression on */
+	public static function ipv6RangeNotFirstSuppressedRows(): array
+	{
+		return [
+			'address, then a documentation range' => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9']],
+			'unread range, then such a range'     => ['key=2001:ffff::1-2002::1,2001:db8::1-2001:db8::5', ['2001:ffff::1', '2002::1']],
+		];
+	}
+
+	/**
+	 * With Suppression on, the ends of a range that does not load are dropped as single addresses are, and the row says so.
+	 *
+	 * @param list<string> $entries
+	 */
+	#[DataProvider('ipv6RangeNotFirstSuppressedRows')]
+	public function testTheEndsOfAnIpv6RangeThatDoesNotLoadAreSuppressed(string $line, array $entries): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line($line, pfb_ip_regex_config() + [
+				'vtype'         => '_v6',
+				'pftype'        => $pftype,
+				'custom'        => FALSE,
+				'cidr_floor_v4' => 'Disabled',
+				'cidr_floor_v6' => 'Disabled',
+				'suppression'   => 'on',
+			]);
+			$this->assertSame([$entries, TRUE, 0], [$result['entries'], $result['suppressed'], $result['parse_fail_delta']],
+			    "{$pftype}: {$line}");
+		}
+	}
 }
