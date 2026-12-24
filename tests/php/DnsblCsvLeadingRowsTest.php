@@ -244,6 +244,44 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 				["{$address} ads.example.com remark, with, commas"], PfbDnsblParseMode::Ports, 'Deny_Both', ['ads.example.com'], [], 0,
 			];
 		}
+		// issue #5594: a hex, long-number or octal sink address reads as a hosts row as well, with or without
+		// commas in its remark, wherever the row stands.
+		foreach (['0x7f000001', '2130706433', '017700000001'] as $address) {
+			$cases["hosts row at {$address} with a comma remark"] = [
+				["{$address} ads.example.com seen, by, list"], PfbDnsblParseMode::Ports, 'Deny_Both', ['ads.example.com'], [], 0,
+			];
+			$cases["hosts row at {$address} with a comma remark below a plain row"] = [
+				['mid.example.com', "{$address} ads.example.com seen, by, list"], PfbDnsblParseMode::Ports, 'Deny_Both',
+				['mid.example.com', 'ads.example.com'], [], 0,
+			];
+			$cases["hosts row at {$address} without a comma"] = [
+				["{$address} ads.example.com seen by list"], PfbDnsblParseMode::Ports, 'Deny_Both', ['ads.example.com'], [], 0,
+			];
+		}
+		// A short dotted spelling has the shape of a decimal or a date, so its row of columns stays an error.
+		foreach (['127.1', '127.0.1'] as $address) {
+			$cases["row of columns led by {$address}"] = [
+				["{$address} ads.example.com seen, by, list"], PfbDnsblParseMode::Ports, 'Deny_Both', [], [], 1,
+			];
+		}
+		// A decimal below 16777216 reads as an address that starts with 0. (1 = 0.0.0.1, 2026 = 0.0.7.234): in a row
+		// of columns it is an id, a count or a year, so its row stays an error, also when a decimal follows it.
+		foreach (['1', '15', '2026', '16777215'] as $number) {
+			$cases["row of columns led by the number {$number}"] = [
+				["{$number} shop.example seen,ads.example.net,tag"], PfbDnsblParseMode::Ports, 'Deny_Both', [], [], 1,
+			];
+		}
+		// A hex spelling is an address whatever its value, 0.0.0.0 included.
+		$cases['hosts row at 0x00000000 with a comma remark'] = [
+			['0x00000000 ads.example.com seen, by, list'], PfbDnsblParseMode::Ports, 'Deny_Both', ['ads.example.com'], [], 0,
+		];
+		$cases['row of columns led by a year and a decimal'] = [
+			['2026 1.5 shop.example seen,ads.example.net,tag'], PfbDnsblParseMode::Ports, 'Deny_Both', [], [], 1,
+		];
+		// A number the hosts reader does not take as an address leaves the row of columns an error.
+		$cases['row of columns led by a number too large for an address'] = [
+			['99999999999 ads.example.com seen, by, list'], PfbDnsblParseMode::Ports, 'Deny_Both', [], [], 1,
+		];
 
 		$cases['phishtank rows'] = [[
 			$ptHeader,
