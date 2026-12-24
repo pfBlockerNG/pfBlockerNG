@@ -17,8 +17,8 @@ const (
 	// spare is how much longer than Core the firewall holds a pinhole: Core closes each one itself, and a repeated lookup asks for
 	// nothing until its time passes what the firewall holds.
 	spare     = 5 * time.Minute
-	askWait   = time.Minute // bounds one request, far past what any takes
-	retryMost = time.Minute // a failing Outpost is asked again after a second, then after twice as long each time, up to this
+	askWait   = 4 * time.Minute // bounds one request, past the Outposts' own bounds: one given up on would still run
+	retryMost = time.Minute     // a failing Outpost is asked again after a second, then after twice as long each time, up to this
 )
 
 // Keeper keeps the firewall's pinholes as its table has them. One request runs at a time and takes all that changed meanwhile. After
@@ -291,7 +291,8 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 
 // refused has the request that failed followed by one that sends the whole; k.mu is held.
 func (k *Keeper) refused(r *request, err error) {
-	if r.table == nil && !k.known { // an earlier run's leftover is not sure to exist: the next Protect tries again
+	if r.table == nil && !k.known { // an earlier run's leftover, which is not sure to exist: tried again without a word
+		k.next = link.PinholesReplace
 		return
 	}
 	if r.op != link.PinholesPatch && !k.failed {

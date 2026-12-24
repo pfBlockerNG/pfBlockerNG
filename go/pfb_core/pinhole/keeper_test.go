@@ -512,22 +512,36 @@ func TestTheOtherFamilyTakesNoRoom(t *testing.T) {
 	})
 }
 
-// Turning it off at the start is tried again only when the platform is read again, and its failure is not told to the user: the
-// Outpost may know no pinholes.
-func TestAnOutpostWithoutPinholesIsLeftAlone(t *testing.T) {
+// Turning it off at the start is tried again until it worked: an earlier Core's tagging would deny everything. Its failure is not told
+// to the user, who may never have turned it on: the platform may have no firewall that takes pinholes.
+func TestTurningOffAtTheStartIsTriedAgain(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.o.set(func(o *outpost) { o.err = errors.New("refused") })
 		k.Protect(nil)
+		time.Sleep(2 * time.Second)
+		k.wantAsked("off", "replace replace")
 		time.Sleep(time.Hour)
-		k.wantAsked("off", "replace")
 		if len(k.logs) != 0 {
 			t.Errorf("logged %q, want nothing", k.logs)
 		}
 		k.o.set(func(o *outpost) { o.err = nil })
-		k.Protect(nil) // the platform is read again
-		k.wantAsked("still off", "replace")
+		k.settle()
+		k.o.asked()
+		time.Sleep(time.Minute + time.Second)
+		k.wantAsked("the firewall works", "replace")
+		time.Sleep(time.Hour)
 		k.Protect(nil)
 		k.wantAsked("it is off for sure", "")
+	})
+}
+
+// Core waits for as long as the Outpost may take, 3 minutes: a long list that Core gave up on would never be read, and no pinhole opened.
+func TestALongListIsWaitedFor(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.o.set(func(o *outpost) { o.delay = 3 * time.Minute })
+		k.Protect(lan)
+		time.Sleep(3*time.Minute + time.Second)
+		k.wantAsked("the list was read", "list replace")
 	})
 }
 
