@@ -12821,7 +12821,7 @@ function pfb_rule_alias_packets(array $filter_rules, array $pf_rules): array {
 		$tracked_rules[$rule['tracker']] = array('packets' => 0);
 
 		foreach (array('source', 'destination') as $side) {
-			if (isset($rule[$side]['address']) && stripos($rule[$side]['address'], 'pfb_') !== FALSE) {
+			if (isset($rule[$side]['address']) && str_starts_with($rule[$side]['address'], PFB_MANAGED_FILTER_PFX)) {
 				$alias = $rule[$side]['address'];
 				$tracked_rules[$rule['tracker']][$side] = $alias;
 				if (!isset($rule['disabled'])) {
