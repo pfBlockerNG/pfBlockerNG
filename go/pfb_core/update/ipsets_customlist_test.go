@@ -11,8 +11,8 @@ import (
 
 // A Deny group's Custom List beside the feeds (issues #5316, #5552 and #5516): typed, its addresses are the user's own; with Enable
 // Domain/AS, they are what its domains and AS numbers resolve to. De-Duplication takes no row of either. A /24 that pMax or dMax
-// makes goes to a feed, else to a resolved list, else to a typed one, and the rows of the later kinds stay. The Suppression list
-// opens a resolved list as it does a feed, and never a typed one.
+// makes goes to a feed, else to a resolved list, else to a typed one, else to DNSBLIP. The Suppression list opens a resolved list as
+// it does a feed, and takes no typed address.
 
 // customOf is a Deny group of a Custom List alone, whose list is <name>_custom, with Enable Domain/AS when resolved.
 func customOf(name, action string, resolved bool) map[string]any {
@@ -141,6 +141,36 @@ func TestAReputationNetworkLeavesTheRowsOfACustomList(t *testing.T) {
 	}
 }
 
+// Scenario Outline: no address of a Custom List rests on the /24 of DNSBLIP, which a dnsbl Update builds from its own list alone (issue #5316)
+// GIVEN a limit of 2 rows for each /24, and a Custom List, typed or resolved, that only goes over it together with DNSBLIP
+// WHEN the sets are built, and a dnsbl Update then builds DNSBLIP
+// THEN the /24 is the Custom List's, before and after.
+func TestDNSBLIPLeavesTheReputationNetworkToACustomList(t *testing.T) {
+	t.Parallel()
+	for _, resolved := range []bool{false, true} {
+		for mode, policy := range reputationModes(2) {
+			for _, dedup := range []bool{false, true} {
+				t.Run(map[bool]string{false: "typed, ", true: "resolved, "}[resolved]+mode+map[bool]string{false: "", true: ", De-Duplication"}[dedup], func(t *testing.T) {
+					t.Parallel()
+					s := ipTree(t)
+					s.Geo = noCountry
+					parsed(t, s, "C_custom_v4", "192.0.2.10\n192.0.2.11\n")
+					dnsblip := filepath.Join(s.StateDir, "DNSBLIP_v4.txt")
+					touch(t, dnsblip, "192.0.2.12\n")
+					settings := ipSettings([]any{customOf("C", "Deny_Both", resolved)}, nil)
+					settings["policy/ip"] = maps.Clone(policy)
+					settings["policy/ip"]["dedup"] = dedup
+					in := IPInput{Settings: settings,
+						DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: dnsblip}}}
+					wantBodies(t, s, in, map[string][]string{"ip-set/C/ipv4": {"192.0.2.0/24"}, "ip-set/DNSBLIP/ipv4": {}})
+					in.DNSBLIPOnly = true
+					wantBodies(t, s, in, map[string][]string{"ip-set/C/ipv4": {"192.0.2.0/24"}, "ip-set/DNSBLIP/ipv4": {"192.0.2.12"}})
+				})
+			}
+		}
+	}
+}
+
 // Scenario Outline: an address a Custom List keeps beside an earlier list counts once towards the /24's limit (issue #5552)
 // GIVEN De-Duplication on, a limit of 3, a feed, and a Custom List after it
 // WHEN the sets are built with pMax, dMax or the pMax pass after dMax
@@ -234,8 +264,7 @@ func TestATypedAddressIsBlockedThoughItIsSuppressedElsewhere(t *testing.T) {
 			settings["policy/ip"] = map[string]any{"dedup": true, "pMax": true, "pMaxLimit": int64(2),
 				"suppressionV4": []any{map[string]any{"cidr": "192.0.2.9/32"}}}
 			wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/B/ipv4": {"192.0.2.9"}})
-			if got := body(t, s.Store, "ip-set/A/ipv4"); slices.Contains(got, "192.0.2.9") || slices.Contains(got, "192.0.2.0/24") ||
-				!slices.Contains(got, "192.0.2.8") && !slices.Contains(got, "192.0.2.8/32") && tc.name != "a feed's /24 of Reputation" {
+			if got := body(t, s.Store, "ip-set/A/ipv4"); rowsHold(t, got, "192.0.2.9") || !rowsHold(t, got, "192.0.2.8") {
 				t.Errorf("the earlier list: expected it opened at 192.0.2.9 alone, actual %q", got)
 			}
 		})

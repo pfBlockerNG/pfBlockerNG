@@ -1172,7 +1172,8 @@ copies. The PHP recompute pass, its snapshot store and its invocation matrix wer
 directions (`ipset.Scope`): Deny Both stands in for every rule action, Deny Inbound and Deny Outbound for their own, and an Alias
 Deny group for itself alone, since the administrator's own rules decide what its alias blocks. Two lists that block both
 directions only together do not stand in for a Deny Both list. The /24 that dMax or pMax puts in the place of rows is in the
-first list that held one, and in each later one no earlier holder of it stands in for. With De-Duplication on, the same row kept
+first list that held one, and in each later one no earlier holder of it stands in for; feeds go before Custom Lists here (below), and
+DNSBLIP comes last, since a dnsbl Update builds its set from its own list alone. With De-Duplication on, the same row kept
 in two lists for two directions counts once towards the /24's limit; a host in one list and a network that holds it in another
 count as two rows, and with De-Duplication off every row counts. The closing check reports a repeated row only within one
 scope. A continent and DNSBLIP follow their own action. The rows of a continent neither count towards the collective limit
@@ -1207,7 +1208,7 @@ list is Native, are not filtered.
 Lists stored by a Core without these rules change by themselves. The first Update that builds the IP lists recomputes every Deny
 list, as the stored digest of each names no kind. The private and reserved addresses leave a Domain/AS list when it is next
 resolved, as a manual Update without a force and an apply do; a Reload filters the stored answer. The parse setting is new in the
-digest of every IP feed, so each is parsed once more from its stored download when it next runs.
+digest of every IP feed, so each is parsed once more from its stored download when it next runs, a held one at the next Reload.
 
 **A table that did not load (issue #5214).** A Deny group whose set the last apply reported as failed stands in for no
 list of another group, a custom list included: from the next Update on, a list that gave up an address for it alone

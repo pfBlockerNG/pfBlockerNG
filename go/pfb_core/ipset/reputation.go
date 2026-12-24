@@ -561,6 +561,9 @@ func count24(lists [][]string, once bool, key func(row string) (string, bool)) m
 	return count
 }
 
+// dnsblipV4 is DNSBLIP's IPv4 list, a name no feed may take.
+const dnsblipV4 = "DNSBLIP_v4"
+
 // placed is the scopes of the lists that hold a row in the place of others'. add reports whether a list of scope s needs the row
 // too: no earlier one covers it.
 type placed []Scope
@@ -575,16 +578,20 @@ func (p *placed) add(s Scope) bool {
 
 // share24 decides what the lists that hold rows of a /24, in priority order, do when it takes the place of rows. A list keeps its rows
 // if one of an earlier Kind that gets the /24 covers it. Any other gives them up: folds. It gets the /24, unless one that does covers it.
+// DNSBLIP comes after every Kind: a dnsbl Update publishes its own rows alone, so no other list's may rest on its set (#4564).
 func share24(lists []Feed) (folds, gets []bool) {
 	folds, gets = make([]bool, len(lists)), make([]bool, len(lists))
 	var holders placed
 	for kind := FeedList; kind <= TypedCustom; kind++ {
 		earlier := slices.Clone(holders)
 		for i, f := range lists {
-			if f.Kind == kind && !slices.ContainsFunc(earlier, func(o Scope) bool { return o.covers(f.Scope) }) {
+			if f.Kind == kind && f.Name != dnsblipV4 && !slices.ContainsFunc(earlier, func(o Scope) bool { return o.covers(f.Scope) }) {
 				folds[i], gets[i] = true, holders.add(f.Scope)
 			}
 		}
+	}
+	if i := slices.IndexFunc(lists, func(f Feed) bool { return f.Name == dnsblipV4 }); i >= 0 {
+		folds[i], gets[i] = true, holders.add(lists[i].Scope)
 	}
 	return folds, gets
 }
@@ -667,8 +674,8 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		}
 	}
 
-	// Offender rows leave their feeds: a blocked /24 becomes one row of its highest-priority feed, and of each later one that no
-	// earlier holder of it covers, while the rows of a list that does not fold them (share24) go back; a matched one keeps its rows
+	// Offender rows leave their feeds: a blocked /24 becomes one row of the lists that share24
+	// gives it to, and the rows of a list that does not fold them go back; a matched one keeps its rows
 	// (first field only) and is listed in the match artifacts.
 	type diverted struct {
 		ip   string
@@ -772,8 +779,7 @@ type PMaxOut struct {
 
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
 // becomes one "x.y.z.0/24" row in the first list of the earliest Kind, in byte order of name with DNSBLIP last, that held it, and in each later one
-// that held it and that no earlier holder of the row covers: a dnsbl Update publishes DNSBLIP's own rows alone, so no other
-// feed's may rest on its set (#4564). A Custom List that one of an earlier Kind stands in for keeps its rows instead (share24). dedup is
+// that held it and that no earlier holder of the row covers. A Custom List that one of an earlier Kind stands in for keeps its rows instead (share24). dedup is
 // whether the folder is deduplicated: a row two feeds hold for two directions then counts once. The Covered rows of a list do not count. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
 // A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
 // nothing changes and Applied is false.
@@ -790,7 +796,7 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	}
 	// The verb walks the folder in the byte order of the file names, but DNSBLIP last, as in the config order.
 	file := func(i int) string {
-		if deny[i].Name == "DNSBLIP_v4" {
+		if deny[i].Name == dnsblipV4 {
 			return "\xff" // after every file name
 		}
 		return deny[i].Name + "."

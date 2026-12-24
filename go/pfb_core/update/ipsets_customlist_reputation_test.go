@@ -103,7 +103,8 @@ func TestATypedListWithoutAReputationNetworkKeepsItsRows(t *testing.T) {
 	s := ipTree(t)
 	parsed(t, s, "A_custom_v4", "192.0.2.0/28\n192.0.2.4\n198.51.100.0/24\n")
 	settings := ipSettings([]any{customOf("A", "Deny_Both", false)}, nil)
-	settings["policy/ip"] = map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.4/32"}, map[string]any{"cidr": "198.51.100.7/32"}}}
+	settings["policy/ip"] = map[string]any{"pMax": true, "pMaxLimit": int64(50),
+		"suppressionV4": []any{map[string]any{"cidr": "192.0.2.4/32"}, map[string]any{"cidr": "198.51.100.7/32"}}}
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/A/ipv4": {"192.0.2.0/28", "192.0.2.4", "198.51.100.0/24"}})
 }
 
