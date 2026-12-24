@@ -8789,7 +8789,8 @@ define('PFB_SUPPRESS_V6_TMP_AGE', 3600);
  */
 function pfb_suppress_file_v6(string $file, string $suppfile, ?int &$pre = null, ?int &$post = null): bool
 {
-	if (!is_readable($file) || !is_readable($suppfile)) {
+	// A directory is readable and file() yields an empty array: that is not an empty list.
+	if (!is_file($file) || !is_file($suppfile) || !is_readable($file) || !is_readable($suppfile)) {
 		return FALSE;
 	}
 
@@ -10001,6 +10002,287 @@ function pfb_alerts_not_saved_msg(string $what): string
 }
 
 /**
+ * The member lists of a Deny alias in which an Alerts Suppress also takes out the clicked host: its feeds' lists and a
+ * Custom List that Enable Domain/AS resolved. The folder is the one pfb_determine_list_detail() returns (native when
+ * Advanced Invert is on). NULL for any other table, or while Suppression is off. An empty member list is not NULL:
+ * no file was found there, so the lists do not agree.
+ *
+ * @return array{folder:string,members:list<string>}|null
+ */
+function pfb_alerts_suppress_members(string $table): ?array
+{
+	global $pfb;
+	$vtype = substr($table, -3);
+	if (($pfb['supp'] ?? NULL) !== PfbToggle::On || ($vtype !== '_v4' && $vtype !== '_v6')) {
+		return NULL;
+	}
+	$section = 'pfblockernglistsv' . $vtype[2];
+	foreach (PfbConfig::readSection("installedpackages/{$section}/config") as $key => $list) {
+		if (!is_array($list) || "pfB_{$list['aliasname']}{$vtype}" !== $table
+		    || !in_array($list['action'] ?? '', ['Deny_Both', 'Deny_Inbound', 'Deny_Outbound', 'Alias_Deny'], TRUE)) {
+			continue;
+		}
+		// pfb_determine_list_detail() reads $pfb['reuse']; only an Update sets it.
+		$pfb['reuse'] ??= '';
+		$detail = pfb_determine_list_detail((string) ($list['action'] ?? ''), '', $section, (string) $key);
+		$folder = (string) ($detail['folder'] ?? '');
+		if ($folder === '') {
+			$folder = $pfb['denydir'];
+		}
+		$members = [];
+		foreach ($list['row'] ?? [] as $row) {
+			if (!empty($row['url']) && ($row['state'] ?? '') !== 'Disabled' && !empty(pfb_filter("{$row['header']}{$vtype}", PFB_FILTER_WORD, 'pfb_alerts_suppress_members'))) {
+				$members[] = "{$row['header']}{$vtype}";
+			}
+		}
+		if (!empty($list['custom']) && pfb_ip_custom_list_resolved($list, TRUE, TRUE)) {
+			$members[] = "{$list['aliasname']}_custom{$vtype}";
+		}
+		$present = [];
+		foreach ($members as $name) {
+			if (is_file("{$folder}/{$name}.txt")) {
+				$present[] = $name;
+			}
+		}
+		return ['folder' => $folder, 'members' => $present];
+	}
+	return NULL;
+}
+
+/** TRUE when a member list or the alias file still holds $ip, so this click may carve it out. */
+function pfb_alerts_suppress_covers(string $table, string $ip, array $members, string $folder = ''): bool
+{
+	global $pfb;
+	if ($folder === '') {
+		$folder = $pfb['denydir'];
+	}
+	foreach ($members as $member) {
+		$lines = @file("{$folder}/{$member}.txt", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+		if (is_array($lines) && pfb_ip_suppressed($ip, $lines)) {
+			return TRUE;
+		}
+	}
+	$lines = @file("{$pfb['aliasdir']}/{$table}.txt", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+	return is_array($lines) && pfb_ip_suppressed($ip, $lines);
+}
+
+/** The member lists and the alias file. A click that leaves these bytes alone drops the maybe-set. */
+function pfb_alerts_suppress_stamp(string $table, array $members, string $folder = ''): string
+{
+	global $pfb;
+	if ($folder === '') {
+		$folder = $pfb['denydir'];
+	}
+	$parts = array();
+	foreach ($members as $member) {
+		$path = "{$folder}/{$member}.txt";
+		$parts[] = is_file($path) ? (string) file_get_contents($path) : '';
+	}
+	$mirror = "{$pfb['aliasdir']}/{$table}.txt";
+	$parts[] = is_file($mirror) ? (string) file_get_contents($mirror) : '';
+	return implode("\0", $parts);
+}
+
+/**
+ * Note this host before a list changes. The rest of the Suppression list waits for the next Update.
+ *
+ * @param list<string> $members
+ * @return array{0:?string,1:string,2:bool} maybe-set bytes from before the note, the list stamp, and whether the note landed
+ */
+function pfb_alerts_suppress_mark(string $table, string $ip, array $members, string $folder = ''): array
+{
+	$prior = pfb_supp_maybe_snapshot();
+	$stamp = pfb_alerts_suppress_stamp($table, $members, $folder);
+	$noted = TRUE;
+	if (pfb_alerts_suppress_covers($table, $ip, $members, $folder)) {
+		$v6 = str_contains($ip, ':');
+		$entry = strtolower($v6 ? "{$ip}/128" : "{$ip}/32");
+		$noted = pfb_supp_maybe_note(array(
+			'setting' => 'on',
+			'v4'      => $v6 ? array() : array($entry),
+			'v6'      => $v6 ? array($entry) : array(),
+		));
+	}
+	return array($prior, $stamp, $noted);
+}
+
+/** @param list<string> $members */
+function pfb_alerts_suppress_unmark(string $table, array $members, ?string $prior, string $stamp, string $folder = ''): void
+{
+	if (pfb_alerts_suppress_stamp($table, $members, $folder) === $stamp) {
+		pfb_supp_maybe_restore($prior);
+	}
+}
+
+/**
+ * Lines left after pfb_live_punch_plan() takes one host out. Compared trimmed, so blanks around a line still match.
+ *
+ * @param list<string> $lines
+ * @param array{delete:list<string>,add:list<string>} $plan
+ * @return list<string>
+ */
+function pfb_alerts_suppress_kept(array $lines, array $plan): array
+{
+	$drop = array_flip($plan['delete']);
+	$kept = [];
+	foreach ($lines as $line) {
+		$trimmed = trim((string) $line);
+		if ($trimmed === '' || isset($drop[$trimmed])) {
+			continue;
+		}
+		$kept[] = $trimmed;
+	}
+	foreach ($plan['add'] as $add) {
+		$kept[] = $add;
+	}
+	return $kept;
+}
+
+/**
+ * The De-Duplication masterfile step of suppress(), for this one header: when De-Duplication is on and the header
+ * already has a row, replace only those rows with the carved member list and rebuild mastercat. A header the
+ * masterfile does not list is not added. IPv6 has no masterfile. TRUE when the masterfile was left consistent.
+ */
+function pfb_alerts_suppress_masterfile(string $header, string $member_path): bool
+{
+	global $pfb;
+	if (($pfb['dup'] ?? NULL) !== PfbToggle::On || !str_ends_with($header, '_v4')) {
+		return TRUE;
+	}
+	$master = "{$pfb['dbdir']}/masterfile";
+	if (!is_file($master)) {
+		return TRUE;
+	}
+	$rows = @file($master, FILE_IGNORE_NEW_LINES);
+	if ($rows === FALSE) {
+		return FALSE;
+	}
+	$prefix = "{$header} ";
+	$present = FALSE;
+	foreach ($rows as $row) {
+		if (str_starts_with($row, $prefix)) {
+			$present = TRUE;
+			break;
+		}
+	}
+	if (!$present) {
+		return TRUE;
+	}
+	$kept = [];
+	foreach ($rows as $row) {
+		if (!str_starts_with($row, $prefix)) {
+			$kept[] = $row;
+		}
+	}
+	$member_lines = @file($member_path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+	if ($member_lines === FALSE) {
+		return FALSE;
+	}
+	foreach ($member_lines as $line) {
+		$line = trim($line);
+		if ($line !== '') {
+			$kept[] = $prefix . $line;
+		}
+	}
+	$body = $kept === [] ? '' : implode("\n", $kept) . "\n";
+	$cat = [];
+	foreach ($kept as $row) {
+		$parts = explode(' ', $row, 3);
+		$cat[] = $parts[1] ?? $row;
+	}
+	$cat_body = $cat === [] ? '' : implode("\n", $cat) . "\n";
+	$write = static function (string $path, string $data): bool {
+		return pfb_stage_publish($path, static function (string $staged) use ($data): int {
+			return @file_put_contents($staged, $data, LOCK_EX) === strlen($data) ? 0 : 1;
+		});
+	};
+	if (!$write($master, $body) || !$write("{$pfb['dbdir']}/mastercat", $cat_body)) {
+		return FALSE;
+	}
+	pfb_logger("\n[pfb_alerts_suppress_files] De-Duplication [ {$header} ] masterfile rows now match the carved list\n", 2);
+	return TRUE;
+}
+
+/**
+ * Take the clicked host out of the member lists of a Deny alias and out of its alias file, the same pieces
+ * pfb_live_punch_plan() gives the table. Other Suppression entries stay for the next Update. TRUE when every member
+ * list and the written alias file no longer cover the host. An empty member list is not agreement. $alias_written
+ * is FALSE when the alias file could not be written.
+ *
+ * @param list<string> $members names from pfb_alerts_suppress_members()
+ */
+function pfb_alerts_suppress_files(string $table, string $ip, array $members, ?bool &$alias_written = NULL, string $folder = ''): bool
+{
+	global $pfb;
+	$pfb['dup'] ??= PfbConfig::read('ip/enable_dup');
+	if ($folder === '') {
+		$folder = $pfb['denydir'];
+	}
+	// Noted before a list changes. Put back when this click changes no file.
+	$marked = pfb_alerts_suppress_mark($table, $ip, $members, $folder);
+	if ($marked[2] === FALSE) {
+		return FALSE;
+	}
+	$clean = $members !== [];
+	foreach ($members as $member) {
+		$path = "{$folder}/{$member}.txt";
+		$lines = @file($path, FILE_IGNORE_NEW_LINES);
+		if ($lines === FALSE) {
+			$clean = FALSE;
+			continue;
+		}
+		$plan = pfb_live_punch_plan($ip, $lines);
+		$wrote = TRUE;
+		if (!empty($plan['delete'])) {
+			$kept = pfb_alerts_suppress_kept($lines, $plan);
+			$body = $kept === [] ? '' : implode("\n", $kept) . "\n";
+			$wrote = pfb_list_stage($path, $body, "{$path}.copy");
+			if (!$wrote) {
+				$clean = FALSE;
+			}
+		}
+		if ($wrote && !pfb_alerts_suppress_masterfile($member, $path)) {
+			$clean = FALSE;
+		}
+		$now = @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+		if (pfb_ip_suppressed($ip, $now)) {
+			pfb_logger("\n[pfb_alerts_suppress_files] [ {$member} ] still holds {$ip} after Suppression: the next Update builds [ {$table} ] again\n", 2);
+			$clean = FALSE;
+		}
+	}
+	$alias_written = TRUE;
+	$mirror = "{$pfb['aliasdir']}/{$table}.txt";
+	$lines = file_exists($mirror) ? @file($mirror, FILE_IGNORE_NEW_LINES) : [];
+	$plan = pfb_live_punch_plan($ip, $lines ?: []);
+	if ($lines === FALSE) {
+		$alias_written = FALSE;
+	} elseif (!empty($plan['delete'])) {
+		$kept = pfb_alerts_suppress_kept($lines, $plan);
+		$alias_written = pfb_write_canonical_alias($mirror, pfb_canonical_alias_set(implode("\n", $kept)));
+	}
+	if ($alias_written && is_file($mirror)) {
+		$written = @file($mirror, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+		if ($written === FALSE || pfb_ip_suppressed($ip, $written)) {
+			$clean = FALSE;
+		}
+	}
+	pfb_alerts_suppress_unmark($table, $members, $marked[0], $marked[1], $folder);
+	return $clean && $alias_written;
+}
+
+/** Take $alias off the list of aliases the next Update must replace (pfb_ip_unapplied()). */
+function pfb_ip_unapplied_drop(string $alias): void
+{
+	global $pfb;
+	$names = array_values(array_diff(pfb_ip_unapplied(), [$alias]));
+	if (empty($names)) {
+		unlink_if_exists("{$pfb['dbdir']}/pfb_ip_unapplied");
+	} else {
+		pfb_unapplied_write('pfb_ip_unapplied', implode("\n", $names) . "\n");
+	}
+}
+
+/**
  * Apply an Alerts IP mutation after the page has filtered its inputs.
  *
  * Refuses a table that is not a pfBlockerNG feed alias for every action (Whitelist also takes a
@@ -10043,59 +10325,95 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			return $result;
 		}
 
-		// Store first: the live table changes only once config.xml holds the suppression.
-		if ($stored === 'new') {
-			$supp_dat = $host_line;
-			if (!empty($descr)) {
-				$supp_dat .= " # {$descr}";
+		// An Update holds the feed-pass lock until its pass ends. While one runs, the entry is saved and the files below are left
+		// to it, as before. Otherwise the table, the alias's member lists and its alias file all lose this host, so that a
+		// filter reload, a reboot, a Save or an Update does not block it again. Other Suppression entries stay until that
+		// Update. Until all of it is done, the next Update builds the alias again and replaces its table (pfb_ip_unapplied()).
+		$was_held = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
+		$contended = FALSE;
+		$locked = pfb_feed_pass_acquire($contended);
+		try {
+			$listed = $locked ? pfb_alerts_suppress_members($table) : NULL;
+			$members = NULL;
+			$folder = '';
+			if (is_array($listed)) {
+				$members = $listed['members'];
+				$folder = $listed['folder'];
 			}
-			$data = '';
-			foreach ($supp_data as $line) {
-				$data .= "{$line}";
+			$waiting = $members !== NULL && in_array($table, pfb_ip_unapplied(), TRUE);
+			if ($members !== NULL && !$waiting) {
+				pfb_ip_unapplied_mark($table);
 			}
-			$data .= "{$supp_dat}\r\n";
-			$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
-			PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE))) {
-				$result['savemsg'] = pfb_alerts_write_refused_msg("Host IP address {$ip} was not suppressed", $table, TRUE);
-				return $result;
+
+			// Store first: the live table changes only once config.xml holds the suppression.
+			if ($stored === 'new') {
+				$supp_dat = $host_line;
+				if (!empty($descr)) {
+					$supp_dat .= " # {$descr}";
+				}
+				$data = '';
+				foreach ($supp_data as $line) {
+					$data .= "{$line}";
+				}
+				$data .= "{$supp_dat}\r\n";
+				$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
+				PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
+				if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE))) {
+					$result['savemsg'] = pfb_alerts_write_refused_msg("Host IP address {$ip} was not suppressed", $table, TRUE);
+					if ($members !== NULL && !$waiting) {
+						pfb_ip_unapplied_drop($table);
+					}
+					return $result;
+				}
 			}
-		}
 
-		$apply  = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $table, $ip);
+			if ($stored !== 'exists' && $locked) {
+				$pfb['ipconfig'][$cfg_key] = $clists[$supp_key]['base64'] ?? '';
+				pfb_create_suppression_file();
+			}
+			$alias_written = TRUE;
+			$agree = $members !== NULL && pfb_alerts_suppress_files($table, $ip, $members, $alias_written, $folder);
 
-		switch ($apply['status']) {
-			case 'applied':
-				$savemsg2 = ' : Removed ' . $apply['del_cnt'] . ' entr' . ($apply['del_cnt'] == 1 ? 'y' : 'ies')
-					. ', added ' . $apply['add_cnt'] . ' covering CIDR' . ($apply['add_cnt'] == 1 ? '' : 's');
-				break;
-			case 'not_blocked':
-				$savemsg2 = " : Not currently blocked by Table [ {$table} ]";
-				break;
-			case 'busy':
-				$savemsg2 = ' : An update/reload pass is currently in progress, suppression will apply at the next reload';
-				break;
-			case 'lock_error':
-				$savemsg2 = "Host IP address {$ip} was added to the IPv{$family} Suppression customlist, "
-					. 'but live suppression was deferred because the feed-pass lock could not be acquired; '
-					. 'see the pfBlockerNG log. It will apply at the next reload.';
-				break;
-			default:
-				$savemsg2 = " : Live punch failed [ {$apply['fail']} ], suppression will still apply at the next reload";
-				break;
-		}
+			$apply  = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $table, $ip);
 
-		if ($stored !== 'new') {
-			$result['savemsg'] = $stored_msg;
-		} else {
-			$result['savemsg'] = $apply['status'] === 'lock_error'
-				? gettext($savemsg2)
-				: gettext("Host IP address {$ip}") . gettext($savemsg2) . gettext(" and added to the IPv{$family} Suppression customlist.");
-		}
+			switch ($apply['status']) {
+				case 'applied':
+					$savemsg2 = ' : Removed ' . $apply['del_cnt'] . ' entr' . ($apply['del_cnt'] == 1 ? 'y' : 'ies')
+						. ', added ' . $apply['add_cnt'] . ' covering CIDR' . ($apply['add_cnt'] == 1 ? '' : 's');
+					break;
+				case 'not_blocked':
+					$savemsg2 = " : Not currently blocked by Table [ {$table} ]";
+					break;
+				case 'busy':
+					$savemsg2 = ' : An update/reload pass is currently in progress, suppression will apply at the next reload';
+					break;
+				case 'lock_error':
+					$savemsg2 = "Host IP address {$ip} was added to the IPv{$family} Suppression customlist, "
+						. 'but live suppression was deferred because the feed-pass lock could not be acquired; '
+						. 'see the pfBlockerNG log. It will apply at the next reload.';
+					break;
+				default:
+					$savemsg2 = " : Live punch failed [ {$apply['fail']} ], suppression will still apply at the next reload";
+					break;
+			}
 
-		if ($stored !== 'exists') {
-			$pfb['ipconfig'][$cfg_key] = $clists[$supp_key]['base64'] ?? '';
-			pfb_create_suppression_file();
+			if ($stored !== 'new') {
+				$result['savemsg'] = $stored_msg;
+			} else {
+				$result['savemsg'] = $apply['status'] === 'lock_error'
+					? gettext($savemsg2)
+					: gettext("Host IP address {$ip}") . gettext($savemsg2) . gettext(" and added to the IPv{$family} Suppression customlist.");
+			}
+			if (!$alias_written) {
+				$result['savemsg'] .= " Its alias file [ {$table}.txt ] could not be updated: a filter reload may block it again until the next Update.";
+			}
+			if ($agree && !$waiting && in_array($apply['status'], ['applied', 'not_blocked'], TRUE)) {
+				pfb_ip_unapplied_drop($table);
+			}
+		} finally {
+			if ($locked && !$was_held) {
+				pfb_feed_pass_release();
+			}
 		}
 		// issue #2670: durable suppress replaces the temporary unlock row
 		pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);

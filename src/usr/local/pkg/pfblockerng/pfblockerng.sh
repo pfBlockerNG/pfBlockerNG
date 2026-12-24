@@ -609,7 +609,7 @@ suppress() {
 	if [ ! -x "${pathaggregate}" ]; then
 		log="Application [ iprange ] Not found. Cannot proceed."
 		echo "${log}" | tee -a "${errorlog}"
-		return
+		return 1
 	fi
 
 	if [ -e "${pfbsuppression}" ] && [ -s "${pfbsuppression}" ]; then
@@ -638,7 +638,7 @@ suppress() {
 				if ! true > "${dupfile}"; then
 					log=" Suppression ${alias}: cannot create [ ${dupfile} ]; aborting suppression pass, keeping unsuppressed list."
 					echo "${log}" | tee -a "${errorlog}"
-					return
+					return 1
 				fi
 				while IFS= read -r ip; do
 					if pfb_is_cidr_token "${ip}"; then
@@ -702,6 +702,7 @@ EOF
 					rm -f "${tempfile2}"
 					log="iprange error (rc=${irc}) suppressing [ ${alias} ]; keeping previous list"
 					echo "${log}" | tee -a "${errorlog}"
+					return 1
 				fi
 
 				# Update masterfiles. Don't execute if duplication process is disabled
@@ -2997,8 +2998,10 @@ case "${1}" in
 		;;
 	suppress)
 		# pfblockerng.sh suppress <header> <folder> <on|off> [typed]
+		# The tail's bare exitnow defaults to 0, so a failed suppression has to leave here.
 		pfb_ensure_tmpdir
 		suppress "${5:-}"
+		exitnow "$?"
 		;;
 	pmax)
 		pfb_ensure_tmpdir
