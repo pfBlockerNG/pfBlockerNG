@@ -482,6 +482,37 @@ final class CategoryEditPostGuardTest extends TestCase
 		$this->assertSame('', $_POST['header-0'], 'the guard must blank the array header value');
 	}
 
+	/** @return array<string, array{0: list<array{0: string, 1: string}>, 1: array<int, string>}> posted rows as header, state; line and header of each refusal */
+	public static function repeatedHeaders(): array
+	{
+		return [
+			'two headers'         => [[['one', 'Enabled'], ['two', 'Enabled']], []],
+			'both enabled'        => [[['one', 'Enabled'], ['one', 'Enabled']], [2 => 'one']],
+			'a disabled copy'     => [[['one', 'Enabled'], ['two', 'Enabled'], ['one', 'Disabled']], [3 => 'one']],
+			'three times'         => [[['one', 'Disabled'], ['one', 'Disabled'], ['one', 'Disabled']], [2 => 'one', 3 => 'one']],
+			'markup'              => [[['<b>', 'Disabled'], ['<b>', 'Disabled']], [2 => '&lt;b&gt;']],
+			'equal numbers'       => [[['1', 'Enabled'], ['01', 'Enabled']], []],
+			'another letter case' => [[['one', 'Enabled'], ['One', 'Enabled']], []],
+			'disabled, no header' => [[['', 'Disabled'], ['', 'Disabled']], []],
+		];
+	}
+
+	/** Issue #5823: a header names the feed's file, and Core runs the first feed of a header alone. */
+	#[DataProvider('repeatedHeaders')]
+	public function testStateLoopRefusesAHeaderThatAnotherRowHas(array $rows, array $refusals): void
+	{
+		$_POST = ['aliasname' => 'validname'];
+		foreach ($rows as $i => [$header, $state]) {
+			$_POST += ["state-{$i}" => $state, "header-{$i}" => $header, "url-{$i}" => "http://192.0.2.1/{$i}", "format-{$i}" => 'auto'];
+		}
+		$errors = array_filter(pfb_category_oracle_state_loop('DNSBL'), static fn(string $e): bool => str_contains($e, 'already used by another'));
+		$want = [];
+		foreach ($refusals as $line => $header) {
+			$want[] = "DNSBL Source Definitions, Line {$line}: Header field [ {$header} ] is already used by another feed of this group.";
+		}
+		$this->assertSame($want, array_values($errors));
+	}
+
 	public function testStateLoopUrlArrayValueDoesNotThrow(): void
 	{
 		$_POST = [
