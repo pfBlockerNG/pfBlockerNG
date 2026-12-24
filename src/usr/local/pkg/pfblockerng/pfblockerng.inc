@@ -19821,6 +19821,25 @@ function pfb_dns_proxy_acl_networks(): array {
 }
 
 /**
+ * The networks the admin has their own access-control row for: every Access Lists row (unbound/acls), whatever its action, and
+ * every `access-control:` line of their Custom Options ($admin_code: their text as pfb_dns_proxy_directive_text() reads it, our
+ * block cut out). Unbound keeps the last row of a network and our block can stand after theirs, so pfB-DNS writes none for these.
+ *
+ * @return list<string> the pfb_pf_table_key() of each, one text for every way to write a network
+ */
+function pfb_dns_proxy_admin_acl_keys(string $admin_code): array {
+	$networks = [];
+	foreach (config_get_path('unbound/acls', []) as $acl) {
+		foreach ($acl['row'] ?? [] as $row) {
+			$networks[] = ($row['acl_network'] ?? '') . '/' . ($row['mask'] ?? '');
+		}
+	}
+	// A quoted word that is no row's network is passed over whole, with the comment that can follow its closing quote
+	preg_match_all('~(["\'])(?:(?!\1).)*\1(?:#.*)?|(?<![a-z0-9_-])access-control[[:space:]]*:[[:space:]]*(["\']?)([0-9a-f.:]+(?:/[0-9]+)?)\2~i', $admin_code, $lines);
+	return array_map('pfb_pf_table_key', array_merge($networks, array_filter($lines[3])));
+}
+
+/**
  * What a pfB-DNS takeover that did not happen means, for a notice. The proxy fronts the Resolver iff a moved-Resolver
  * snapshot exists (pfb_unbound_python() and pfb_unbound_dnsbl() decide the module by it): with one the proxy keeps serving
  * the Resolver it moved earlier; without one the Resolver is unchanged and, DNSBL being on, keeps the DNSBL module.
@@ -20368,8 +20387,11 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): 
 	if ($size_line !== NULL) {
 		$lines[] = $size_line;
 	}
+	$ruled = pfb_dns_proxy_admin_acl_keys($code);
 	foreach (pfb_dns_proxy_acl_networks() as $network) {
-		$lines[] = "access-control: {$network} allow";
+		if (!in_array(pfb_pf_table_key($network), $ruled, TRUE)) {
+			$lines[] = "access-control: {$network} allow";
+		}
 	}
 	$lines[] = PFB_DNS_PROXY_MARKER_END;
 	$block = implode("\n", $lines);

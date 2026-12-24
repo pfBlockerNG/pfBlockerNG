@@ -1699,6 +1699,50 @@ def test_a_client_no_resolver_acl_row_names_is_refused_on_every_transport_and_an
     _expect_everywhere("after the lists are back", _ask_all(gw, names.nomatch_restored), h.is_vip, "the VIP")
 
 
+@pytest.mark.timeout(900)
+def test_an_access_list_on_the_lans_ipv6_network_wins_over_the_marked_clause(gw: Gateway, gateway_on: State) -> None:
+    """An access list the administrator has for a network the marked clause grants decides for it (issue #5735).
+
+    Given an IPv6 client of the LAN is answered, and the marked clause grants the LAN's /64,
+    When the Resolver's access lists refuse that /64 and pfBlockerNG is applied,
+    Then the clause has no row for the /64 and the client gets REFUSED;
+    When the access list is removed and pfBlockerNG is applied,
+    Then the clause grants the /64 again and the client is answered.
+    """
+    vm = gw.vm
+    network, mask = h.IPV6_LOCAL_SUBNET.split("/")
+
+    def wait_for(ok: Callable[[h.DnsAnswer], bool], expected: str) -> None:
+        last: list[tuple[h.DnsAnswer, str]] = []
+
+        def seen() -> bool:
+            name = h.unique_domain("acl-v6")
+            last[:] = [_ask(gw.client, "udp", name, source=LAN_V6_CLIENT, server=LAN_V6_ADDR)]
+            return ok(last[0][0])
+
+        try:
+            h.wait_until(seen, timeout=60.0, interval=1.0)
+        except RuntimeError as exc:
+            raise RuntimeError(f"{exc}\nthe IPv6 client never got {expected}; last answer {last}") from exc
+
+    def answered(answer: h.DnsAnswer) -> bool:
+        return h.resolves_to(answer, STUB_DNS_A)
+
+    assert LAN_V6_ROW in _lines(gateway_on.conf), f"premise: the marked clause grants the /64:\n{gateway_on.conf}"
+    with _client_v6(gw.client):
+        wait_for(answered, "the upstream's answer before the access list")
+        with _resolver_acls(vm, [_acl(ACL_NAME, "refuse", network, mask)]):
+            _apply(vm)
+            state = _capture(vm)
+            assert LAN_V6_ROW not in _lines(state.conf), f"the clause still grants the /64:\n{state.conf}"
+            assert f"access-control: {network}/{mask} refuse" in _lines(state.access_lists), state.access_lists
+            wait_for(_refused, "REFUSED")
+        _apply(vm)
+        state = _capture(vm)
+        assert LAN_V6_ROW in _lines(state.conf), f"the clause does not grant the /64 again:\n{state.conf}"
+        wait_for(answered, "the upstream's answer after the access list")
+
+
 # --------------------------------------------------------------------------- #
 # DDR: the gateway answers resolver.arpa. itself (issue #3583)
 # --------------------------------------------------------------------------- #
