@@ -245,6 +245,20 @@ final class CliUpdateVerbsTest extends TestCase
 		$this->assertSame("ours\n", $this->out);
 	}
 
+	/** Two Updates that differ in the forced download alone are two: the one before ours, of the same second, is waited out. */
+	public function testAnUpdateWithAnotherForcedDownloadIsNotOurs(): void
+	{
+		$with = static function (array $answer, string $download): array {
+			$answer['body']['update']['forceDownload'] = $download;
+			return $answer;
+		};
+		$code = $this->follow(['trigger' => 'manual', 'scope' => 'both', 'forceParse' => FALSE, 'forceDownload' => 'feeds'], $this->core(self::ok([]),
+			$with(self::update(FALSE, "scheduled\n", '9', 'failed'), 'scheduled'), $with(self::update(FALSE, "all\n", '4', 'success'), 'feeds')));
+
+		$this->assertSame(0, $code, $this->err);
+		$this->assertSame("all\n", $this->out);
+	}
+
 	/**
 	 * Core answers `unavailable` for faults that last too (a receipt Recover cannot read): past a bound of answers in a row the
 	 * verb stops, with Core's message, instead of waiting out the whole wait in silence.
