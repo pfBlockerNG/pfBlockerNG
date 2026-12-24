@@ -268,6 +268,10 @@ final class IpRangeRowTest extends TestCase
 			    ['2001:4860:4860::1', '2001:4860:4860:1::1', '2607:f8b0:4000::1', '2607:f8b0:4000::5']],
 			'range in brackets, a range'  => ['[2001:ffff::1-2002::1],2607:f8b0:4000::1-2607:f8b0:4000::5',
 			    ['2001:ffff::1', '2002::1', '2607:f8b0:4000::1', '2607:f8b0:4000::5']],
+			// A range from '::' loads nothing ('::' is no address), so its ends stay as they are today.
+			'range from ::, then a column' => ['::-::ff,x', ['::ff']],
+			'range to ::, then a column'  => ['::ff-::,x', ['::ff']],
+			'column, then a range from ::' => ['x,::-::1', ['::1']],
 			'two ranges in columns'       => ['2001:db8::1-2001:db8::5,2001:db8::10-2001:db8::15', [...$range, '2001:db8::10', '2001:db8::15']],
 			'two ranges in tags'          => ['<td>2001:db8::1-2001:db8::5</td><td>2001:db8::10-2001:db8::12</td>', [...$range, '2001:db8::10', '2001:db8::12']],
 			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
