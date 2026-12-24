@@ -15,6 +15,7 @@ import (
 	"go.starlark.net/resolve"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 )
@@ -132,6 +133,10 @@ func httpCall(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 				return nil, fmt.Errorf("%s: headers must map strings to strings", b.Name())
 			}
 			req.Header.Set(k, v)
+		}
+		req.Host = req.Header.Get("Host")        // Go sends this one and leaves the header out; "" is the address's host
+		if !httpguts.ValidHostHeader(req.Host) { // Go would send an empty one
+			return nil, fmt.Errorf("%s: the Host header must be a host name, with a port or without", b.Name())
 		}
 	}
 	resp, err := (&http.Client{CheckRedirect: redirects(follow)}).Do(req)
