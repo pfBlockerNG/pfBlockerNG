@@ -822,13 +822,15 @@ interface's IPv4 address, so a changed interface address moves the revision.
 
 Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the password on its standard input
 (`--password-file=-`), so neither is an argument (issue #5865). rsync never asks for a password: without one it sends an empty one
-to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so do a password of more than 511
-bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path. The reason of a failed transfer quotes rsync's output, but not when that
-holds the password verbatim or as rsync escapes it, or fills the 4096 bytes Core keeps of it, which may cut the password.
+to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so do a password of more than
+511 bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path or with an IPv6 address without
+brackets as its host. A failed transfer says rsync's exit code alone (`rsync exit 5`: the daemon refused the login), never its
+output. The sign-in does not protect the connection nor prove which server answers, as plain FTP does not.
 
-`bindAddress` is the source address of the group's HTTP, FTP and rsync downloads (rsync's `--address`, issue #5329). A feed host that
-is reached by an IPv6 address fails from an IPv4 one. With `0.0.0.0` or `::`, which bind nothing, every such feed fails
-(`bind_address_unspecified`) instead of leaving by the default route.
+`bindAddress` is the source address of the group's HTTP, FTP and rsync downloads (rsync's `--address`, issue #5329). A feed host
+that is reached by an IPv6 address fails from an IPv4 one. With `0.0.0.0` or `::`, which bind nothing, every such feed fails
+(`bind_address_unspecified`) instead of leaving by the default route. A feed that the firewall itself serves over HTTP ignores
+`bindAddress`.
 
 A group whose stored Source Interface is missing or has no IPv4 address does not project, including IPv6 groups. Hiding a
 group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
