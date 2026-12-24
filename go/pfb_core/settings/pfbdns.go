@@ -26,6 +26,7 @@ func pfbDNSProjection() Projection {
 		{Name: "mode", Type: TypeEnum, Default: "unbound", Enum: []string{"unbound", "standalone"}},
 		{Name: "servers", Type: TypeEnum, Default: "system", Enum: []string{"system", "custom"}},
 		text("customServers", ""),
+		{Name: "ztaMode", Type: TypeEnum, Default: "off", Enum: []string{"off", "tag", "monitor"}},
 		text("ztaInterfaces", ""),
 		{Name: "transport", Type: TypeEnum, Default: "normal", Enum: []string{"normal", "auto", "doq", "doh", "dot"}},
 		{Name: "cacheMaxTime", Type: TypeInt, Default: int64(3600), Min: new(int64(0)), Max: new(int64(604800))},

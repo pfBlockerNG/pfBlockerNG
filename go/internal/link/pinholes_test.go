@@ -45,7 +45,7 @@ func TestAPinholesRequestCarriesItsChangeAndGetsItsAnswer(t *testing.T) {
 		many = append(many, Pinhole{Client: netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), Destination: netip.MustParseAddr("198.51.100.7"), Seconds: i + 1})
 	}
 	for op, change := range map[string]PinholeChange{
-		PinholesReplace: {Interfaces: []string{"vtnet1", "igb0.20"}, Open: many},
+		PinholesReplace: {Interfaces: []string{"vtnet1", "igb0.20"}, Monitor: true, Open: many},
 		PinholesPatch:   {Open: many[:2], Close: []Pinhole{hole("2001:db8::1", "2001:db8:1::1", 0)}},
 		PinholesList:    {},
 	} {

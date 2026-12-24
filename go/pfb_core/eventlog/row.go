@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // What the rows say of a thing Core does not know, and of an AS it does not look up.
@@ -22,6 +23,9 @@ const (
 
 // crowdSec is the feed the rows name for CrowdSec's rules.
 const crowdSec = "CrowdSec"
+
+// feedless are the rules that go by no list of a feed, and the feed that their rows name.
+var feedless = map[string]string{"crowdsec_v4": crowdSec, "crowdsec_v6": crowdSec, link.ZTAList: "pfB-ZTA"}
 
 // words is each action's word in a row, its type in the unified log, and its own log.
 var words = map[firewall.Action]struct{ row, unified, log string }{

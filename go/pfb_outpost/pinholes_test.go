@@ -263,6 +263,22 @@ func TestPinholesOpenAndCloseInPf(t *testing.T) {
 }
 
 // Whatever client addresses there are, no two share a table, and its name fits pf's 31 characters.
+// Monitor logs what stays tagged as denied, so its rule comes after every pinhole's; without it no rule logs.
+func TestMonitorLogsWhatStaysDenied(t *testing.T) {
+	p, f := newAnchorTables(t)
+	for _, monitor := range []bool{false, true} {
+		carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0", "igb0.20"}, Monitor: monitor})
+		rules := f.rules["userrules/pfb_zta"]
+		last := rules[len(rules)-1]
+		if !monitor && slices.ContainsFunc(rules, func(r string) bool { return strings.Contains(r, " log ") }) {
+			t.Errorf("without Monitor a rule logs:\n%s", strings.Join(rules, "\n"))
+		}
+		if want := `match in log on { vtnet0 igb0.20 } flags S/SA tagged "pfb_zta_denied" ridentifier 177400701`; monitor && last != want {
+			t.Errorf("the last rule is %q; want %q", last, want)
+		}
+	}
+}
+
 func TestEachPinholeClientHasItsOwnTable(t *testing.T) {
 	names := map[string]netip.Addr{}
 	for _, c := range []string{"0.0.0.1", "10.0.0.1", "::a00:1", "255.255.255.255", "2001:db8::1", "2001:db8::1:0", "fbff:fbff:fbff:fbff:fbff:fbff:fbff:fbff", "ffff:ffff::ffff"} {

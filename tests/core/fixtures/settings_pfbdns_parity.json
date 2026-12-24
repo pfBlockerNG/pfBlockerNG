@@ -19,6 +19,7 @@
     "dnsName": "",
     "ddr": false,
     "ddrDoH443Interfaces": "",
+    "ztaMode": "off",
     "ztaInterfaces": "",
     "vipOnly": false,
     "mode": "unbound",
@@ -213,12 +214,34 @@
     },
     {
       "id": "zta-interfaces",
-      "description": "The interfaces whose clients pfB-ZTA protects (#5744), as stored.",
+      "description": "The interfaces whose clients pfB-ZTA protects (#5744), as stored; the Mode was never chosen, so it is off.",
       "config": {
         "pfb_zta_interfaces": "lan,opt1"
       },
       "pfbdns": {
         "ztaInterfaces": "lan,opt1"
+      }
+    },
+    {
+      "id": "zta-monitor",
+      "description": "pfB-ZTA's Monitor mode (#5744).",
+      "config": {
+        "pfb_zta_mode": "monitor",
+        "pfb_zta_interfaces": "lan"
+      },
+      "pfbdns": {
+        "ztaMode": "monitor",
+        "ztaInterfaces": "lan"
+      }
+    },
+    {
+      "id": "zta-unknown-mode",
+      "description": "A stored pfB-ZTA Mode that is none reads as off (#5744).",
+      "config": {
+        "pfb_zta_mode": "bogus"
+      },
+      "pfbdns": {
+        "ztaMode": "off"
       }
     }
   ],

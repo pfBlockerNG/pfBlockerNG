@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // filterActions are filterlog's words for what pf did; it has none of its own for a match rule.
@@ -33,6 +34,9 @@ type ruleKey struct {
 	action  firewall.Action
 }
 
+// monitorRule is the rule that logs what pfB-ZTA would deny (pinholes.go): pfctl does not list an anchor's rules with pf's.
+var monitorRule = ruleKey{link.ZTAMonitorRule, firewall.Match}
+
 // ruleTable knows which of pf's rules are pfBlockerNG's, by tracker and action. It reads the rules again for a tracker and action
 // it does not know, once each, and after a reload: lines of an anchor's rules carry trackers that pfctl does not list.
 type ruleTable struct {
@@ -47,6 +51,9 @@ type ruleTable struct {
 func (r *ruleTable) reloaded() { r.stale.Store(true) }
 
 func (r *ruleTable) find(ctx context.Context, k ruleKey) (firewall.Rule, bool) {
+	if k == monitorRule {
+		return firewall.Rule{ID: k.tracker, List: link.ZTAList, Side: firewall.Destination}, true
+	}
 	rule, known := r.rules[k]
 	if r.failed == nil && (r.stale.Load() || !known && !r.unknown[k]) {
 		reloaded := r.stale.Swap(false) // before pfctl: a reload during it needs another look

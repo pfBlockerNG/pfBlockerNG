@@ -68,6 +68,7 @@ type server struct {
 	holes   turn.Queue       // iphole jobs, one at a time: a restore never runs before the punch it undoes
 	// pinholes requests, one at a time: a DNS reply waits for its own (#5744), so it waits for no tables request or apply
 	pinholes turn.Queue
+	logGroup string        // the NFLOG group that Core gets events from; "": none, and pfB-ZTA's Monitor logs nothing
 	pass     chan struct{} // of capacity 1; held by an apply for its whole run and by an iphole job: an apply would undo a punch made under it
 	mu       sync.Mutex    // guards unheld: tables requests and an apply refill sets at once
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:

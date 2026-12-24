@@ -141,6 +141,9 @@ func (f *dnsFacts) ddrDoH443(s pfbSettings, doh bool) []string {
 // protected are the devices of the interfaces whose clients pfB-ZTA protects (#5744), in one order, and a warning that names those
 // without a device, which cannot be protected.
 func (f *dnsFacts) protected(s pfbSettings) (devices []string, warning string) {
+	if s.text("ztaMode") == "off" {
+		return nil, ""
+	}
 	var without []string
 	for _, token := range splitTokens(s.text("ztaInterfaces")) {
 		if device := f.Interfaces[token].Device; device != "" {

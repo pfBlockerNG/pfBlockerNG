@@ -37,19 +37,25 @@ func (s *server) answerPinholes(j link.Job, ctrl *net.UnixConn, files []*os.File
 		if op == link.PinholesList {
 			return s.listPinholes(ctx)
 		}
-		return nil, s.runScript(ctx, pinholeScript(op, c))
+		return nil, s.runScript(ctx, pinholeScript(op, c, s.logGroup))
 	}); err != nil {
 		s.logf("cannot answer the pinholes request: %v", err)
 	}
 }
 
-// pinholeScript is the nft script of a replace or a patch, one transaction.
-func pinholeScript(op string, c link.PinholeChange) string {
+// pinholeScript is the nft script of a replace or a patch, one transaction. Monitor logs to the NFLOG group logGroup; "": nothing.
+func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 	var b strings.Builder
 	if op == link.PinholesReplace {
 		fmt.Fprintf(&b, "add table %s\ndelete table %s\n", zta, zta)
 		if len(c.Interfaces) == 0 {
 			return b.String()
+		}
+		monitor := ""
+		if c.Monitor && logGroup != "" { // only what opens a TCP connection: a late packet of one that is over is denied too
+			monitor = fmt.Sprintf(`
+		tcp flags & (syn | ack) != syn return
+		meta mark & 0x%08x != 0 log group %s prefix "pfB match %s destination %s"`, markDenied, logGroup, link.ZTAList, link.ZTAMonitorRule)
 		}
 		// The chain comes before the filter chains, which act on the mark. It sees forwarded packets only: what goes to this
 		// host itself, DNS to pfB-DNS included, is never marked.
@@ -63,10 +69,10 @@ func pinholeScript(op string, c link.PinholeChange) string {
 		fib daddr type { broadcast, multicast } return
 		meta mark set meta mark & 0x3fffffff | 0x%08x
 		ip saddr . ip daddr @open_v4 meta mark set meta mark & 0x3fffffff | 0x%08x
-		ip6 saddr . ip6 daddr @open_v6 meta mark set meta mark & 0x3fffffff | 0x%08x
+		ip6 saddr . ip6 daddr @open_v6 meta mark set meta mark & 0x3fffffff | 0x%08x%s
 	}
 }
-`, zta, strings.Join(c.Interfaces, `", "`), markDenied, markAllowed, markAllowed)
+`, zta, strings.Join(c.Interfaces, `", "`), markDenied, markAllowed, markAllowed, monitor)
 	}
 	// An element that is not there cannot be deleted, and one that is there keeps its time when it is added: so each one that
 	// closes or opens is added, then deleted.

@@ -285,15 +285,14 @@ func (l *Log) index() *index {
 func (l *Log) attribute(e *firewall.Event, name string) row {
 	known := l.known.Load()
 	host, other := listed(e)
-	r := row{of: e, dir: "out", iface: known.Interfaces[e.Interface], proto: protocol(e), name: name, asn: asnOff, feed: crowdSec}
+	r := row{of: e, dir: "out", iface: known.Interfaces[e.Interface], proto: protocol(e), name: name, asn: asnOff, feed: feedless[e.Rule.List], entry: unknown}
 	if e.Rule.Side == firewall.Source {
 		r.dir = "in"
 	}
 	if r.iface == "" {
 		r.iface = e.Interface
 	}
-	r.entry = unknown // CrowdSec's: its decisions are no list of a feed
-	if e.Rule.List != "crowdsec_v4" && e.Rule.List != "crowdsec_v6" {
+	if r.feed == "" {
 		r.feed, r.entry, r.reputation = l.feeds.attribute(e.Action, e.Rule.List, l.now.ETHeader, host)
 	}
 	country, err := l.country.of(host)

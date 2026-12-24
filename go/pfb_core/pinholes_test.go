@@ -26,16 +26,17 @@ const ztaFacts = `{"interfaces":{"lan":{"state":"up","device":"em1"},"opt1":{"st
 func TestTheProtectedInterfacesAreDevices(t *testing.T) {
 	f := factsOf(t, ztaFacts)
 	for name, c := range map[string]struct {
-		stored string
-		want   []string
-		warned string
+		mode, stored string
+		want         []string
+		warned       string
 	}{
-		"none":                      {"", nil, ""},
-		"two":                       {"opt1, lan", []string{"em1", "em2.20"}, ""},
-		"two tokens of one device":  {"lan opt2", []string{"em1"}, ""},
-		"unknown and without a one": {"opt9,lan,wan", []string{"em1"}, "opt9, wan"},
+		"none":                      {"monitor", "", nil, ""},
+		"off":                       {"off", "opt1,opt9", nil, ""},
+		"two":                       {"monitor", "opt1, lan", []string{"em1", "em2.20"}, ""},
+		"two tokens of one device":  {"tag", "lan opt2", []string{"em1"}, ""},
+		"unknown and without a one": {"tag", "opt9,lan,wan", []string{"em1"}, "opt9, wan"},
 	} {
-		got, warning := f.protected(pfbdnsValues(map[string]any{"ztaInterfaces": c.stored}))
+		got, warning := f.protected(pfbdnsValues(map[string]any{"ztaMode": c.mode, "ztaInterfaces": c.stored}))
 		if !slices.Equal(got, c.want) || (warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
 			t.Errorf("%s: %q protects %q with the warning %q; want %q, naming %q", name, c.stored, got, warning, c.want, c.warned)
 		}
@@ -72,6 +73,9 @@ type pinholePlatform struct {
 }
 
 func (p pinholePlatform) Pinholes(_ context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	if c.Monitor {
+		op += " monitor"
+	}
 	p.asked <- op + " " + strings.Join(c.Interfaces, ",")
 	return nil, nil
 }
@@ -82,7 +86,7 @@ func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 	dir := scratchDir(t)
 	state := filepath.Join(dir, "state")
 	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
-	storeOwnSettings(t, state, 1, map[string]any{"ztaInterfaces": "lan"})
+	storeOwnSettings(t, state, 1, map[string]any{"ztaMode": "monitor", "ztaInterfaces": "lan"})
 	storeOwnPlatform(t, state, freeDNSPort(t), fakeResolver(t))
 	doc := filepath.Join(state, "dns_platform.json")
 	b, err := os.ReadFile(doc)
@@ -111,7 +115,7 @@ func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 		}
 	}
 	next("list ")
-	next("replace em1")
+	next("replace monitor em1")
 	replaceFile(t, doc, strings.Replace(string(b), `"enabled":true`, `"enabled":false`, 1), 0o600) // no Resolver: pfB-DNS serves nothing
 	h.platformChanged()
 	next("replace ")
@@ -127,14 +131,14 @@ func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
 	t.Cleanup(h.stop)
 	cancel()
 	<-h.done
-	h.pinholes.Protect(nil)
+	h.pinholes.Protect(nil, false)
 	select {
 	case <-asked:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Core asked the firewall for nothing while its gateway still ran")
 	}
 	h.stop()
-	h.pinholes.Protect([]string{"em1"})
+	h.pinholes.Protect([]string{"em1"}, false)
 	select {
 	case got := <-asked:
 		t.Errorf("Core asked the firewall for %q after it stopped", got)

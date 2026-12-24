@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // recordedRules are lines of `pfctl -vvsr` on pfSense CE 2.8.1, some of each kind.
@@ -96,6 +97,21 @@ func TestRecordedLinesBecomeEvents(t *testing.T) {
 	}
 	if runs != 1 {
 		t.Errorf("pfctl ran %d times for rules that did not change, want once", runs)
+	}
+}
+
+// pfB-ZTA's rule is in an anchor, whose rules pfctl does not list: it is known by its tracker, and pf's rules are not read for it.
+func TestMonitorsLinesBecomeEvents(t *testing.T) {
+	out, runs := recordedRules, 0
+	r := rigRules(t, &out, &runs)
+	line := "Dec 16 09:48:49 pfSense filterlog[74711]: 112,6,userrules/pfb_zt,177400701,vtnet0,match,unkn(%u),in,4,0x0,,64,0,0,DF,6,tcp,60,192.168.89.15,203.0.113.77,49786,443,0,S,311666910,,65228,,mss"
+	want := withPorts(ev(at(9, 48, 49), link.ZTAMonitorRule, "pfb_zta", firewall.Destination, firewall.Match, 6, "tcp", "192.168.89.15", "203.0.113.77"), 49786, 443, "S")
+	want.Direction = firewall.In
+	if got, ok := r.event(t.Context(), line, readAt); !ok || !reflect.DeepEqual(got, want) || runs != 0 {
+		t.Errorf("got  %+v (%t), pfctl ran %d times\nwant %+v, and no run", got, ok, runs, want)
+	}
+	if got, ok := r.event(t.Context(), strings.Replace(line, "unkn(%u)", "pass", 1), readAt); ok {
+		t.Errorf("a rule of the user's with the same tracker is an event: %+v", got)
 	}
 }
 

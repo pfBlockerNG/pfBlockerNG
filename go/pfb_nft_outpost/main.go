@@ -90,7 +90,7 @@ func run(args []string, stderr io.Writer) int {
 	s := newServer(*dir, *table, uint32(coreUID), runNft(*nft), logger.Printf)
 	s.peerUID = peercred.UID
 	s.core, s.feeds = *core, feeds
-	if *logGroup != "" {
+	if s.logGroup = *logGroup; s.logGroup != "" {
 		defer newNflog(uint16(group), newCoreAPI(*core).sendEvents, logger.Printf).start()()
 	}
 	logger.Print(s.serve(ln))

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -165,6 +167,48 @@ table inet admin {
 	wants("after the replace", map[[2]string]string{
 		{"10.9.0.10", "198.18.0.7"}: "allowed", {"10.9.0.10", "198.18.0.8"}: "denied", {"10.9.0.11", "198.18.0.7"}: "denied",
 		{"2001:db8:9::10", "2001:db8:8::7"}: "allowed", {"2001:db8:9::10", "2001:db8:8::8"}: "denied", {"2001:db8:9::11", "2001:db8:8::7"}: "denied"})
+
+	// Monitor has the kernel log what is denied, once for each connection, and marks as before
+	calls := make(chan eventsCall, 1000)
+	l := newNflog(7, takenBy(t, calls), t.Errorf)
+	bound := make(chan error, 1)
+	l.open = func(group uint16) (source, error) {
+		src, err := openGroup(group)
+		firstOutcome(bound, err)
+		return src, err
+	}
+	stop := l.start()
+	if err := take(t, bound, "the bind"); err != nil {
+		t.Fatalf("the group cannot be opened: %v", err)
+	}
+	s.logGroup = "7"
+	open := []link.Pinhole{hole("10.9.0.10", "198.18.0.7", 600), hole("2001:db8:9::10", "2001:db8:8::7", 600)}
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Monitor: true, Open: open})
+	// a TCP packet that opens no connection is of one that is over: denied, and not logged
+	if out, err := lan("nft", "add table ip late; add chain ip late out { type filter hook output priority mangle; tcp dport 9 tcp flags set ack; }"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	_, _ = lan("timeout", "1", "bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/9")
+	wants("with Monitor", map[[2]string]string{{"10.9.0.10", "198.18.0.7"}: "allowed", {"10.9.0.10", "198.18.0.8"}: "denied", {"2001:db8:9::11", "2001:db8:8::7"}: "denied"})
+	seen := map[string]int{}
+	for deadline := time.After(20 * time.Second); len(seen) < 2; {
+		select {
+		case c := <-calls:
+			for _, e := range c.Events {
+				if e.Rule != (firewall.Rule{ID: link.ZTAMonitorRule, List: link.ZTAList, Side: firewall.Destination}) || e.Action != firewall.Match || e.Interface != "lan0" || e.TCPFlags != "" {
+					t.Errorf("Monitor logged %+v", e)
+				}
+				seen[e.Source.String()+" "+e.Destination.String()]++
+			}
+		case <-deadline:
+			t.Fatalf("Monitor logged %v; want both denied pings", seen)
+		}
+	}
+	stop()
+	if want := map[string]int{"10.9.0.10 198.18.0.8": 1, "2001:db8:9::11 2001:db8:8::7": 1}; !maps.Equal(seen, want) {
+		t.Errorf("Monitor logged %v; want %v", seen, want)
+	}
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Open: open})
 
 	// one closes, one that was never open closes too, one opens, and one that closes and opens gets its new time
 	must(link.PinholesPatch, link.PinholeChange{

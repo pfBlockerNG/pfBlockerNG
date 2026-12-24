@@ -300,7 +300,7 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 			warnings = append(warnings, warning)
 		}
 	}
-	h.pinholes.Protect(protected)
+	h.pinholes.Protect(protected, pfbSettings(in.pfbdns).text("ztaMode") == "monitor")
 	if text := strings.Join(warnings, "\n"); text != h.warned {
 		for _, w := range warnings {
 			h.log.Printf("DNS proxy: %s", w)

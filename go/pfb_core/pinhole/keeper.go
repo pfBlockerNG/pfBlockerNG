@@ -31,6 +31,7 @@ type Keeper struct {
 
 	mu         sync.Mutex
 	interfaces []string
+	monitor    bool
 	table      *Table            // nil: off
 	next       string            // the operation to come before any patch; "": none
 	changed    map[key]bool      // what a patch has to open or close
@@ -55,8 +56,8 @@ func NewKeeper(ctx context.Context, ask func(context.Context, string, link.Pinho
 	return k
 }
 
-// Protect has the clients on interfaces (none: off) protected. It never waits.
-func (k *Keeper) Protect(interfaces []string) {
+// Protect has the clients on interfaces (none: off) protected, and with monitor what pfB-ZTA would deny logged. It never waits.
+func (k *Keeper) Protect(interfaces []string, monitor bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	switch {
@@ -70,7 +71,7 @@ func (k *Keeper) Protect(interfaces []string) {
 		k.release()
 	case k.table == nil:
 		k.table, k.next = New(), link.PinholesList
-	case !slices.Equal(k.interfaces, interfaces):
+	case !slices.Equal(k.interfaces, interfaces) || k.monitor != monitor:
 		if k.next == "" {
 			k.next = link.PinholesReplace
 		}
@@ -78,7 +79,7 @@ func (k *Keeper) Protect(interfaces []string) {
 	if len(interfaces) > 0 {
 		k.known = true
 	}
-	k.interfaces = slices.Clone(interfaces)
+	k.interfaces, k.monitor = slices.Clone(interfaces), monitor
 	k.on.Store(k.table != nil)
 	k.wake()
 }
@@ -214,6 +215,7 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 	case r.op == link.PinholesReplace:
 		r.change.Interfaces = k.interfaces
 		if k.table != nil {
+			r.change.Monitor = k.monitor
 			for p, e := range k.table.open {
 				r.open(p, e.Expires, now)
 			}
