@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/PageStatementLoader.php';
 
 /** Issue #5748 -- the pickers of the Hooks page and of the group editor select the credential sets that a row stores and no other. */
-#[CoversFunction('pfb_credential_select')]
+#[CoversFunction('pfb_name_select')]
 final class CredentialSetPickerTest extends TestCase
 {
 	private const HOOKS = 'src/usr/local/www/pfblockerng/pfblockerng_hooks.php';

@@ -1319,8 +1319,9 @@ foreach ($rowdata[$rowid] as $tags) {
 
 		if ($pfb_show_credentials) {
 			[$pfb_auth, $pfb_bearer, $pfb_headers] = pfb_feed_authentication($row);
-			$group->add(pfb_credential_select(
+			$group->add(pfb_name_select(
 				'credential-' . $r_id,
+				NULL,
 				is_string($row['credential'] ?? NULL) ? $row['credential'] : '',
 				$pfb_credential_options
 			))->setHelp(($numrows == $r_id) ? 'Credentials' : NULL)

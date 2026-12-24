@@ -189,7 +189,7 @@ if ($act === 'baseline') {
 	$section->addInput(new Form_StaticText(gettext('Settings'), 'Baseline blocks by every enabled DNSBL group and by the settings of these pages:'
 		. '<ul><li><a href="/pfblockerng/pfblockerng_dnsbl.php">DNSBL</a></li><li><a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL Groups</a></li>'
 		. '<li><a href="/pfblockerng/pfblockerng_blacklist.php">DNSBL Category</a></li><li><a href="/pfblockerng/pfblockerng_safesearch.php">DNSBL SafeSearch</a></li></ul>'));
-	$section->addInput(new Form_Select('policyOnlyGroups', gettext('DNSBL Groups for Policies Only'), $selected, $group_options($selected, TRUE), TRUE))
+	$section->addInput(pfb_name_select('policyOnlyGroups', gettext('DNSBL Groups for Policies Only'), $selected, $group_options($selected, TRUE)))
 		->setHelp('Baseline does not block by the selected groups: only the Group Policies that name them do. Use CTRL-click or COMMAND-click to select or clear several.');
 	$form->add($section);
 	print($form);
@@ -219,7 +219,7 @@ $selected = $picked('userGroups', $stored['userGroups'] ?? array());
 foreach (array_diff($selected, array_keys($group_names)) as $gone) {
 	$group_names[$gone] = sprintf(gettext('%s (does not exist)'), $gone);
 }
-$section->addInput(new Form_Select('userGroups', '*' . $label('userGroups'), $selected, $group_names, TRUE))
+$section->addInput(pfb_name_select('userGroups', '*' . $label('userGroups'), $selected, $group_names))
 	->setHelp('The policy applies to every client in one of these <a href="' . PFB_USER_GROUPS_PAGE . '">User Groups</a>. Use CTRL-click or COMMAND-click to select several.');
 $schedules = array_keys((array) pfb_core_client_policy_schedules());
 $schedule = $value('schedule');
@@ -227,7 +227,7 @@ $schedule_options = array('' => gettext('Always')) + array_combine($schedules, $
 if (!isset($schedule_options[$schedule])) {
 	$schedule_options[$schedule] = sprintf(gettext('%s (does not exist)'), $schedule);
 }
-$section->addInput(new Form_Select('schedule', $label('schedule'), $schedule, $schedule_options))
+$section->addInput(pfb_name_select('schedule', $label('schedule'), $schedule, $schedule_options))
 	->setHelp('When the policy applies, by one of the <a href="/firewall_schedule.php" target="_blank" rel="noopener noreferrer">Firewall Schedules</a>. It starts and ends on time, without an Update.'
 		. '<div class="infoblock">A change of the Schedule takes effect here without a new save. If it is deleted or renamed, the policy does not apply, and a notice says so.</div>');
 $section->addInput($check('bypassAll', gettext('No later policy and not Baseline blocks or changes an answer for these clients')))
@@ -237,7 +237,7 @@ $form->add($section);
 $section = new Form_Section('DNSBL Groups and Rules');
 $section->addClass('decides');
 $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
-$section->addInput(new Form_Select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected), TRUE))
+$section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
 	->setHelp('The policy blocks by these groups. A group must be enabled to be added.');
 $section->addInput($lines('permit'))->setHelp('One domain per line. A leading dot covers the domain and everything under it: <code>.example.com</code>.');
 $section->addInput($lines('deny'))->setHelp('One domain per line, as above.');

@@ -411,6 +411,23 @@ function pfb_editor_mount_lists_for_sort(array $fields, string $sort, bool $enab
 }
 
 /**
+ * A picker of names with only $chosen selected (issues #5748 and #5806). pfSense's Form_Select compares loosely, so the names `1` and
+ * `01` are one value to it: each name carries a prefix while it compares, and the page gets the names as they are.
+ *
+ * @param string|list<string> $chosen a list makes it a picker of several names
+ * @param array<int|string> $options label by name; PHP makes both an int for a name such as `1`
+ */
+function pfb_name_select(string $field, ?string $title, string|array $chosen, array $options): Form_Select
+{
+	return new class($field, $title, substr_replace($chosen, 'name:', 0, 0),
+	    array_combine(substr_replace(array_keys($options), 'name:', 0, 0), $options), is_array($chosen)) extends Form_Select {
+		public function __toString(): string {
+			return str_replace('<option value="name:', '<option value="', parent::__toString());
+		}
+	};
+}
+
+/**
  * The text of $key in the files of $dir, `<locale>.json`: in the language of the UI, else in its base language (`pt` for `pt_BR`), else
  * in English; NULL when none has it. Each file is read at most once per request.
  */

@@ -215,14 +215,14 @@ if ($act === 'user') {
 		return array_combine($names, $names);
 	};
 	$users = $picked('users', 'user');
-	$section->addInput(new Form_Select('users', gettext('Users'), $users, $options(array_column($clients['users'], 'name'), $users), TRUE))
+	$section->addInput(pfb_name_select('users', gettext('Users'), $users, $options(array_column($clients['users'], 'name'), $users)))
 		->setHelp('Use CTRL-click or COMMAND-click to select several.');
 	$section->addInput(new Form_Textarea('networks', gettext('Addresses and Networks'),
 		$posted !== NULL ? $text('networks') : implode("\n", array_column($entry['networks'] ?? array(), 'network'))))
 		->setAttribute('wrap', 'off')
 		->setHelp('One IP address or network per line, for example <code>192.168.20.0/24</code>.');
 	$aliases = $picked('aliases', 'alias');
-	$section->addInput(new Form_Select('aliases', gettext('Aliases'), $aliases, $options(pfb_policy_alias_names(), $aliases), TRUE))
+	$section->addInput(pfb_name_select('aliases', gettext('Aliases'), $aliases, $options(pfb_policy_alias_names(), $aliases)))
 		->setHelp('Host and Network <a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>. A change of an alias takes effect here without a new save.'
 			. '<div class="infoblock">An alias that is deleted or renamed switches off every Group Policy of this User Group, and a notice says so. An alias without members matches no client.</div>');
 	$section->addInput(new Form_Checkbox('confirm_empty', gettext('Empty Aliases'), gettext('Store aliases without members'), isset($posted['confirm_empty']), 'on'))
