@@ -20192,6 +20192,8 @@ function pfb_dns_proxy_stand_down(): bool {
  * @return bool TRUE iff config.xml changed (write_config was called once and config.xml took it).
  */
 function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
+	global $pfb;
+
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
 		if ($on) {
@@ -20218,9 +20220,21 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 	// without the service entry), unless a Listen Port conflict left it unwritten. Outside the lock (up to 17 s: 10 s start lock, 7 s to
 	// stop a survivor); it waits for nothing and rolls nothing back, as this restore may itself be a rollback.
 	if (!$on && pfb_dns_proxy_saved() !== NULL) {
+		// pfb_dns_proxy_ensure_running() judges a running proxy by the script from before this write
+		$started = FALSE;
+		$child = NULL;
+		if (pfb_dns_proxy_running()) {
+			$started = @file_get_contents(PFB_DNS_PROXY_RCFILE);
+			if (is_string($started)) {
+				$child = pfb_dns_proxy_child();
+			}
+		}
 		pfb_dns_proxy_service();
 		if (file_exists(PFB_DNS_PROXY_RCFILE)) {
 			mwexec(PFB_DNS_PROXY_RCFILE . ' start');
+		}
+		if (is_string($started) && $child !== NULL && pfb_dns_proxy_child() === $child) {
+			$pfb['dns_proxy_rc_before'] ??= $started;
 		}
 	}
 	return $changed;

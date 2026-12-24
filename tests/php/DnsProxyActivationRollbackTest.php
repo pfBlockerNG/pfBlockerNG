@@ -999,6 +999,45 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertSame(['restart_service'], $this->proxyCalls);
 	}
 
+	public function testAProxyThatSurvivesTheRestoreIsRestartedWhenASettingChanged(): void
+	{
+		// Given a gateway started trusting 192.0.2.50, and that front end taken off before the Resolver is put back
+		$this->serveDohTrusting('192.0.2.50');
+		$this->behaviour = 'serves';
+		$this->survivesStop = TRUE;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+		PfbConfig::write('dns_shared/pfb_dns_doh_trusted', '');
+
+		// When the restore is abandoned because the proxy survives its stop, and the next check runs
+		$this->assertFalse(pfb_dns_proxy_resolver(FALSE), 'before: the restore is abandoned');
+		$this->assertSame("4242\n", (string) file_get_contents($this->proxyPidfile()), 'before: the process started with the old setting still serves');
+		$this->assertStringNotContainsString('--doh-trusted', (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: the rc script was rewritten without that front end');
+		$this->proxyCalls = [];
+		$this->assertTrue(pfb_dns_proxy_ensure_running());
+
+		// Then the gateway, which reads the list only at start, is started again from the rewritten script
+		$this->assertSame(['restart_service'], $this->proxyCalls);
+	}
+
+	public function testAProxyThatSurvivesTheRestoreIsNotRestartedWhenItsSettingsAreUnchanged(): void
+	{
+		// Given the same survivor, and no pfB-DNS setting changed
+		$this->serveDohTrusting('192.0.2.50');
+		$this->behaviour = 'serves';
+		$this->survivesStop = TRUE;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+
+		// When the restore is abandoned and the next check runs
+		$this->assertFalse(pfb_dns_proxy_resolver(FALSE), 'before: the restore is abandoned');
+		$this->assertStringContainsString("--doh-trusted '192.0.2.50/32'", (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: the rewritten script still names the front end');
+		$this->assertSame("4242\n", (string) file_get_contents($this->proxyPidfile()), 'before: the same process still serves');
+		$this->proxyCalls = [];
+		$this->assertTrue(pfb_dns_proxy_ensure_running());
+
+		// Then nothing restarts: the process was started with every setting the script names
+		$this->assertSame([], $this->proxyCalls, 'the gateway already runs with every setting the script names');
+	}
+
 	public function testOwnershipOnlyCommandChangeReconcilesLiveWithoutRestart(): void
 	{
 		$this->activate(TRUE);
