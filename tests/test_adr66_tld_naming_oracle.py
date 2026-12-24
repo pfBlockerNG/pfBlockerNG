@@ -167,11 +167,8 @@ class TestOracleATldAllowFastPath:
 
 class TestOracleATldAllowNumericBand:
     """A5: under the numeric (important_rules) resolution, a TLD-Allow block
-    carries exactly the feed-block band (PRIO_FEED_BLOCK) -- no higher, no
-    zero. A band-2 (PRIO_FEED_ALLOW) feed-allow-regex match overrides it
-    (proving the band is set, not left at 0); a match against an unrelated
-    pattern leaves the block standing (proving the band is not
-    over-promoted above PRIO_FEED_BLOCK either).
+    carries the user-block band (issue #5895). It stands with no allow match,
+    against a feed-allow-regex that matches, and against one that does not.
     """
 
     def _decide(self, tld: str, allow_pattern: str | None) -> Any:
@@ -200,14 +197,14 @@ class TestOracleATldAllowNumericBand:
         assert dec.feed == "TLD_Allow"
         assert dec.in_whitelist is False
 
-    def test_a5_feed_allow_at_band_two_overrides_the_band_one_block(self) -> None:
+    def test_a5_feed_allow_at_band_two_leaves_the_user_block_standing(self) -> None:
         dec = self._decide("xyz", r"uuid-a5f0")
-        assert dec.in_whitelist is True
+        assert dec.is_found is True
+        assert dec.in_whitelist is False
 
     def test_a5c_populated_non_matching_allow_regex_leaves_block_standing(self) -> None:
-        # A populated allowRegexDB that simply doesn't match this query must
-        # not over-promote the band above PRIO_FEED_BLOCK -- the block stands
-        # exactly as if allowRegexDB were empty (test_a5_disallowed_tld...).
+        # A populated allowRegexDB that simply doesn't match this query: the block
+        # stands exactly as if allowRegexDB were empty (test_a5_disallowed_tld...).
         dec = self._decide("xyz", r"zzz-never-match")
         assert dec.is_found is True
         assert dec.in_whitelist is False
