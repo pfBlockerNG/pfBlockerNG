@@ -141,8 +141,9 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     # When the LAN is protected, before any lookup: nothing outside can be reached, and what is on the network can
     h.config_set(net.box, ZTA, "lan")
     h.await_pfb_dns_settings(net.box)
-    h.apply_filter_sync(net.box)
     h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1)
+    assert "pfb_zta_denied" in net.pf(), "Core set up no tagging while the ruleset does not name the anchor yet"
+    h.apply_filter_sync(net.box)
     assert 'anchor "pfb_zta"' in net.box.ssh("/sbin/pfctl -sr").stdout
     held = net.pf()
     assert "pfb_zta_denied" in held, f"Core set up no tagging:\n{held}"

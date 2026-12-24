@@ -271,6 +271,10 @@ func (p *pfTables) ruledClients(ctx context.Context, bucket string) (map[netip.A
 
 // clientTables are the clients that have a table, by anchor. pfctl lists a table of an anchor as `<flags>\t<name>@<anchor>`.
 func (p *pfTables) clientTables(ctx context.Context) (map[string][]netip.Addr, error) {
+	anchors, err := p.run(ctx, "-sA")
+	if err != nil || !slices.Contains(strings.Fields(string(anchors)), zta) { // pfctl fails to list the tables of an anchor that pf does not have
+		return nil, err
+	}
 	out, err := p.run(ctx, "-a", zta+"/*", "-vsT")
 	if err != nil {
 		return nil, err

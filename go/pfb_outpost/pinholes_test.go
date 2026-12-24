@@ -41,6 +41,16 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 	if len(args) > 0 && args[0] == "-q" {
 		args = args[1:]
 	}
+	exists := false // an anchor is there while it, or one in it, holds something
+	for a := range f.rules {
+		exists = exists || len(f.rules[a])+len(f.tables[a]) > 0
+	}
+	if slices.Equal(args, []string{"-sA"}) {
+		if exists {
+			return []byte("  crowdsec\n  pfb_zta\n"), nil
+		}
+		return []byte("  crowdsec\n"), nil
+	}
 	if len(args) < 3 || args[0] != "-a" {
 		return nil, fmt.Errorf("the fake pfctl knows no %q", args)
 	}
@@ -53,6 +63,9 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 	case slices.Equal(args, []string{"-sr"}):
 		return []byte(strings.ReplaceAll(strings.Join(f.rules[anchor], "\n"), `"`, "")), nil // it prints a tag without its quotes
 	case slices.Equal(args, []string{"-vsT"}) && anchor == "pfb_zta/*":
+		if !exists {
+			return nil, errors.New("exit status 1: pfctl: Anchor does not exist.")
+		}
 		var b strings.Builder
 		for a, tables := range f.tables {
 			for name := range tables {
