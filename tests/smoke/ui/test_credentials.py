@@ -279,7 +279,7 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     name = re.search(r'<input[^>]*\bname="id"[^>]*>', page)
     assert name and "qfeeds" in name[0] and "readonly" not in name[0], "a name typed and refused can be changed"
 
-    link = f'href="{qfeeds["url"]}"'
+    link = f'href="{qfeeds["url"].replace("&", "&amp;")}"'
     rowid = _free_rowid(vm, CFG_IPV4)
     try:
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
