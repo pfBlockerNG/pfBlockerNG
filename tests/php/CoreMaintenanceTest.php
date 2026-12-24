@@ -178,7 +178,7 @@ final class CoreMaintenanceTest extends TestCase
 
 		$this->assertFileDoesNotExist("{$this->dir}/tls.pem", 'the certificate refresh works on the test\'s file, never the host\'s');
 
-		$this->assertSame(['GetUpdate'], $this->calls, 'Core starts the apply and the retry itself');
+		$this->assertSame(['GetFeedCatalog', 'GetUpdate'], $this->calls, 'Core starts the apply and the retry itself');
 		$this->assertTrue(pfb_core_update_pending_apply(), 'the change still waits for the apply Core starts');
 		$this->assertFileExists("{$this->dir}/original/feed_v4.fail");
 	}
@@ -192,7 +192,7 @@ final class CoreMaintenanceTest extends TestCase
 
 		$this->maintain();
 
-		$this->assertSame(['GetUpdate'], $this->calls);
+		$this->assertSame(['GetFeedCatalog', 'GetUpdate'], $this->calls);
 		$this->assertFileExists($record, 'the apply Core starts carries it, and the apply drops it');
 	}
 

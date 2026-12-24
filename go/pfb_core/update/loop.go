@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -213,6 +214,7 @@ func (u *updater) snapshot() error {
 	if err != nil {
 		return fmt.Errorf("the settings cannot be read: %w", err)
 	}
+	st.RenameCredentials(func() map[string]map[string][]string { return feedbundle.RenamedFields(u.loop.ShareDir, u.stateDir) })
 	snap, _ := st.Get([]string{"ingest"})
 	if !snap.Initialized {
 		return errors.New("the settings are not initialized")

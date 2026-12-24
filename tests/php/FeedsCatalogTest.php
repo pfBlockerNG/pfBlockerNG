@@ -143,7 +143,8 @@ final class FeedsCatalogTest extends TestCase
 	public function testTheSettingsThatCoreReadsNeverAskCore(): void
 	{
 		config_set_path('installedpackages/pfblockerngcredentials/config', [['id' => 'paid', 'item' => [['name' => 'key', 'value' => 'k']]]]);
-		$this->assertSame(['key' => 'k', 'token' => 'k'], array_column(pfb_core_credentials_settings()['sets'][0]['values'], 'value', 'name'));
+		$this->assertSame(['key' => 'k'], array_column(pfb_core_credentials_settings()['sets'][0]['values'], 'value', 'name'),
+			'as stored: Core applies a renamed field itself, from the catalog it uses');
 		$this->assertSame([], $this->calls);
 	}
 

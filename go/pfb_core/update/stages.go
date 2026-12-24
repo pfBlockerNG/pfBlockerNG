@@ -370,15 +370,9 @@ func (u *updater) fetcher() (*feedfetch.Fetcher, error) {
 	f := &feedfetch.Fetcher{Policy: u.loop.FeedPolicy(ingest, u.snap["schedule"]),
 		UserAgent: u.loop.UserAgent, RsyncBin: u.loop.RsyncBin, ProxyUnusable: flag(ingest, "proxyUnusable"), Sanity: flag(ingest, "feedSanity"),
 		ASNCSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), ETDir: u.db("ET"), ETMatchFile: u.db("match", "generated", "pfB_Match_ET_v4.txt")}
-	if proxy := str(ingest, "proxyUrl"); proxy != "" {
-		p, err := url.Parse(proxy)
-		if err != nil {
-			return nil, errors.New("the configured proxy is not a URL")
-		}
-		if user, password := str(ingest, "proxyUser"), str(ingest, "proxyPassword"); user != "" || password != "" {
-			p.User = url.UserPassword(user, password)
-		}
-		f.Proxy = p
+	var err error
+	if f.Proxy, err = Proxy(ingest); err != nil {
+		return nil, err
 	}
 	for _, r := range rows(policy["etBlock"]) {
 		f.ETBlock = append(f.ETBlock, str(r, "category"))
@@ -387,6 +381,22 @@ func (u *updater) fetcher() (*feedfetch.Fetcher, error) {
 		f.ETMatch = append(f.ETMatch, str(r, "category"))
 	}
 	return f, nil
+}
+
+// Proxy is the proxy of the ingest settings, with its login, or nil.
+func Proxy(ingest map[string]any) (*url.URL, error) {
+	proxy := str(ingest, "proxyUrl")
+	if proxy == "" {
+		return nil, nil
+	}
+	p, err := url.Parse(proxy)
+	if err != nil {
+		return nil, errors.New("the configured proxy is not a URL")
+	}
+	if user, password := str(ingest, "proxyUser"), str(ingest, "proxyPassword"); user != "" || password != "" {
+		p.User = url.UserPassword(user, password)
+	}
+	return p, nil
 }
 
 // extrasSettings is what the Extras verbs read of the snapshot.

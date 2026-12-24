@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
 const packageShare = "../../src/usr/local/pkg/pfblockerng/core/share"
@@ -25,7 +30,7 @@ func TestTheBuiltInListScriptsAreTheBundles(t *testing.T) {
 	for _, path := range []string{stale, changed, mine} {
 		r.write(t, path, "old\n")
 	}
-	bundle := openFeeds(packageShare, state, t.Errorf)
+	bundle := feedbundle.Installed(packageShare, state, t.Errorf)
 	if bundle == nil {
 		t.Fatal("no bundle")
 	}
@@ -111,15 +116,15 @@ func TestCoreUsesTheFeedsBundleInItsState(t *testing.T) {
 func TestCoreGoesOnWithoutAFeedsBundle(t *testing.T) {
 	var log strings.Builder
 	logf := func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
-	if b := openFeeds("", t.TempDir(), logf); b != nil {
+	if b := feedbundle.Installed("", t.TempDir(), logf); b != nil {
 		t.Errorf("without a share: %+v", b)
 	}
 	log.Reset()
 	share := t.TempDir()
-	if b := openFeeds(share, t.TempDir(), logf); b != nil || !strings.Contains(log.String(), share+"/feeds.bundle: ") {
+	if b := feedbundle.Installed(share, t.TempDir(), logf); b != nil || !strings.Contains(log.String(), share+"/feeds.bundle: ") {
 		t.Errorf("with an empty share: %+v, log %q", b, &log)
 	}
-	r := logRig{methods: feedCatalogMethods(nil)}
+	r := logRig{methods: feedCatalogMethods(func() (*feedbundle.Bundle, string) { return nil, "" }, nil)}
 	if _, err := r.call(t, "GetFeedCatalog", `{}`); apiCode(err) != codeUnavailable {
 		t.Errorf("GetFeedCatalog without a bundle: %v, want unavailable", err)
 	}
@@ -130,7 +135,8 @@ func TestCoreGoesOnWithoutAFeedsBundle(t *testing.T) {
 func TestGetFeedCatalogServesTheCatalogAndItsTexts(t *testing.T) {
 	bundle := &feedbundle.Bundle{Version: "v2026-12-23.1.aaaaaaa", Catalog: []byte(`{"ipv4":{"G":{"feeds":[{"url":"https://a.example/?a&b"}]}}}`),
 		Texts: map[string]map[string]string{"en": {"a": "Hello", "b": "World"}, "pt": {"a": "Olá"}}}
-	r := logRig{methods: feedCatalogMethods(bundle)}
+	waiting := ""
+	r := logRig{methods: feedCatalogMethods(func() (*feedbundle.Bundle, string) { return bundle, waiting }, nil)}
 	if r.methods["GetFeedCatalog"].mutating {
 		t.Error("GetFeedCatalog is a change")
 	}
@@ -144,7 +150,129 @@ func TestGetFeedCatalogServesTheCatalogAndItsTexts(t *testing.T) {
 		}
 		sameJSON(t, jsonString(t, got), `{"version":"v2026-12-23.1.aaaaaaa","catalog":`+string(bundle.Catalog)+`,"texts":`+texts+`}`)
 	}
+	waiting = "v2026-12-24.1.bbbbbbb"
+	if got, err := r.call(t, "GetFeedCatalog", `{}`); err != nil || !strings.Contains(jsonString(t, got), `"waiting":"v2026-12-24.1.bbbbbbb"`) {
+		t.Errorf("GetFeedCatalog does not name the version that waits: %v", err)
+	}
 	if _, err := r.call(t, "GetFeedCatalog", `{"lang":"pt"}`); apiCode(err) != codeInvalidArgument {
 		t.Errorf("GetFeedCatalog with an unknown parameter: %v, want invalid_argument", err)
 	}
+}
+
+// WHEN a downloaded bundle waits THEN Core uses it, its scripts too, once that very version is accepted, and not before (#5692).
+func TestAcceptFeedCatalogPutsTheBundleThatWaitsInUse(t *testing.T) {
+	dir := scratchDir(t)
+	file, err := os.ReadFile(filepath.Join(packageShare, "feeds.bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := feedbundle.Installed(packageShare, "", t.Logf).Version
+	state := coreArgs(dir, "run")[3]
+	if os.MkdirAll(state, 0o700) != nil || os.WriteFile(filepath.Join(state, "feeds.bundle.new"), file, 0o600) != nil {
+		t.Fatal("cannot write the bundle")
+	}
+	c := startCore(t, dir)
+	if got := c.post("GetFeedCatalog", `{}`); got.status == http.StatusOK {
+		t.Errorf("a bundle nobody accepted is served: %.200s", got.body)
+	}
+	if got := c.post("AcceptFeedCatalog", `{"requestId":"1","version":"v2026-01-01.1.aaaaaaa"}`); got.status != http.StatusConflict {
+		t.Errorf("AcceptFeedCatalog of another version = %d %s, want a conflict", got.status, got.body)
+	}
+	for _, id := range []string{"2", "3"} { // a second click
+		if got := c.post("AcceptFeedCatalog", `{"requestId":"`+id+`","version":"`+version+`"}`); got.status != http.StatusOK {
+			t.Errorf("AcceptFeedCatalog = %d %s", got.status, got.body)
+		}
+	}
+	if got := c.post("GetFeedCatalog", `{}`); got.status != http.StatusOK || !strings.Contains(string(got.body), version) || strings.Contains(string(got.body), "waiting") {
+		t.Errorf("GetFeedCatalog = %d %.200s, want %s and none that waits", got.status, got.body, version)
+	}
+	if got := c.post("ListListScripts", `{}`); !strings.Contains(string(got.body), `{"name":"ip_pre_pfB_AWS_EU.star","builtin":true}`) {
+		t.Errorf("ListListScripts = %.200s, want the accepted bundle's scripts", got.body)
+	}
+	if !feedCatalogMethods(nil, nil)["AcceptFeedCatalog"].mutating {
+		t.Error("AcceptFeedCatalog is no change")
+	}
+}
+
+// WHEN the settings change THEN the mode follows at once and nothing is asked; a check comes with its timer, and only while
+// the package is on and scheduled work is not disabled (#5692, #5029).
+func TestTheFeedCatalogFollowsTheSettings(t *testing.T) {
+	for name, c := range map[string]struct {
+		values map[string]any
+		checks bool
+	}{
+		"on":                      {map[string]any{"enabled": true}, true},
+		"package off":             {map[string]any{}, false},
+		"scheduled work disabled": {map[string]any{"enabled": true, "scheduledWorkDisabled": true}, false},
+		"off":                     {map[string]any{"enabled": true, "feedCatalogUpdates": "off"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var checks atomic.Int32
+			kept := &feedbundle.Kept{Share: packageShare, Dir: t.TempDir(), Logf: t.Logf,
+				Proxy: func() (*url.URL, error) { checks.Add(1); return nil, os.ErrInvalid }} // no request leaves the test
+			lanes := laneSettingsOver(t, c.values, t.Logf)
+			kept.Start(feedUpdates(lanes))
+			ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer stop()
+			followFeeds(ctx, kept, lanes, nil, 0, time.Millisecond)
+			if got := checks.Load(); got > 1 != c.checks {
+				t.Errorf("%d checks", got)
+			}
+		})
+	}
+
+	// a change to off drops what was downloaded, without a check
+	dir := t.TempDir()
+	old := filepath.Join(dir, "feeds.check")
+	if err := os.WriteFile(old, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept := &feedbundle.Kept{Share: packageShare, Dir: dir, Logf: t.Logf, Proxy: func() (*url.URL, error) { t.Error("a check"); return nil, os.ErrInvalid }}
+	kept.Start("notify")
+	changed := make(chan struct{}, 1)
+	changed <- struct{}{}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		followFeeds(ctx, kept, laneSettingsOver(t, map[string]any{"enabled": true, "feedCatalogUpdates": "off"}, t.Logf), changed, time.Hour, time.Hour)
+	}()
+	for deadline := time.Now().Add(watchdog); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(old); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Error("the change to off was not followed")
+			break
+		}
+	}
+	stop()
+	<-done
+}
+
+// WHEN the platform has a proxy THEN the check uses it with its login, and one that cannot be used stops the check.
+func TestTheFeedCatalogIsFetchedThroughThePlatformsProxy(t *testing.T) {
+	for want, ingest := range map[string]string{
+		"<nil>":                     `{}`,
+		"http://u:p@proxy.lan:3128": `{"proxyUrl":"http://proxy.lan:3128","proxyUser":"u","proxyPassword":"p"}`,
+		"error":                     `{"proxyUnusable":true}`,
+	} {
+		proxy, err := feedProxy(ingestStore(t, ingest))()
+		if got := fmt.Sprint(proxy); err == nil && got != want || err != nil && want != "error" {
+			t.Errorf("%s: %s, %v; want %s", ingest, got, err, want)
+		}
+	}
+}
+
+func ingestStore(t *testing.T, ingest string) *settings.Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"format":1,"revision":1,"projections":{"ingest":{"values":`+ingest+`}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := settings.Load(&settings.PlatformFile{Path: path}, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
 }

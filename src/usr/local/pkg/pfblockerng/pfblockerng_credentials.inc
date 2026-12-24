@@ -224,7 +224,8 @@ function pfb_feed_credentials_sections(): array {
 }
 
 /**
- * The stored credential sets as Core reads them: each set's values by field, '' for one that is missing. The values are secrets: a
+ * The stored credential sets as Core uses them: each set's values by field, '' for one that is missing. A field the catalog renamed
+ * (`was`) is there by each of its names, as in Core (settings.Store.RenameCredentials). The values are secrets: a
  * page shows only whether one is there.
  *
  * @return array<string, array<string, string>>
@@ -232,7 +233,15 @@ function pfb_feed_credentials_sections(): array {
 function pfb_credential_sets(): array {
 	$sets = [];
 	foreach (pfb_core_credentials_settings()['sets'] as $set) {
-		$sets[$set['id']] = array_column($set['values'], 'value', 'name');
+		$values = array_column($set['values'], 'value', 'name');
+		foreach (pfb_catalog_credentials()[$set['id']]['fields'] ?? [] as $name => $field) {
+			$names = [$name, ...$field['was'] ?? []];
+			$held = $values[$name] ?? array_values(array_intersect_key($values, array_flip($names)))[0] ?? NULL;
+			if ($held !== NULL) {
+				$values += array_fill_keys($names, $held);
+			}
+		}
+		$sets[$set['id']] = $values;
 	}
 	return $sets;
 }

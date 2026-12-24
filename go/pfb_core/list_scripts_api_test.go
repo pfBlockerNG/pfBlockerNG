@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 )
 
@@ -153,7 +154,7 @@ func TestListScriptNamesOfPfBlockerNGAreReserved(t *testing.T) {
 func TestShippedListScriptsHaveReservedNames(t *testing.T) {
 	r := newScriptRig(t)
 	scripts := listScripts{builtin: r.builtin, admin: r.admin}
-	bundle := openFeeds(packageShare, r.admin, t.Errorf)
+	bundle := feedbundle.Installed(packageShare, r.admin, t.Errorf)
 	if bundle == nil {
 		t.Fatal("no bundle")
 	}

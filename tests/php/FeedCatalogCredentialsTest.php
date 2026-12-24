@@ -78,6 +78,19 @@ final class FeedCatalogCredentialsTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
+	/** Core may use a newer catalog than the package's. */
+	public function testARenameOfTheCatalogThatCoreServesIsApplied(): void
+	{
+		$this->store(['api_key' => 'k']);
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['texts' => [],
+			'catalog' => ['credentials' => ['paid' => ['fields' => ['secret' => ['was' => ['api_key']]]]]]]];
+		try {
+			$this->assertSame(['api_key' => 'k', 'secret' => 'k'], pfb_credential_sets()['paid']);
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+	}
+
 	/** Without a catalog entry of its name, a set is read as it is stored. */
 	public function testASetTheCatalogDoesNotHaveIsReadAsStored(): void
 	{

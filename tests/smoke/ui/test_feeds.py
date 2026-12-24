@@ -411,6 +411,40 @@ def test_feed_rename_cross_type_save_does_not_clobber(webui: WebUI, smoke_vm: he
         _config_del(vm, DNSBL_RENAME_CFG)
 
 
+CATALOG_UPDATES_CFG = "installedpackages/pfblockerng/config/0/pfb_feeds_catalog_updates"
+
+
+def test_the_catalog_updates_setting_reaches_core(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issue #5692: the Feeds page stores what Core does with a new feeds catalog, and Core follows it.
+
+    Given a box without the setting, which reads as Notify,
+    When the page saves Off, and then Notify again,
+    Then config.xml holds the choice and Core's settings have it, each time.
+    """
+    _config_del(smoke_vm, CATALOG_UPDATES_CFG)
+    await_core_up(smoke_vm)
+    page = webui.get(FEEDS_PAGE_IPV4).text
+    section = page[page.index("Feeds Catalog") :]
+    assert re.search(r'<option value="notify" selected[^>]*>', section), "an unset setting must show as Notify"
+    assert re.search(r"v\d{4}-\d{2}-\d{2}\.\d+\.[0-9a-f]{7}", section), "the page must name the catalog in use"
+    try:
+        for choice in ("off", "notify"):
+            resp = webui.post(
+                FEEDS_PAGE_IPV4,
+                {"pfb_feeds_catalog_updates": choice},
+                submit=("save_catalog", "Save Catalog Updates"),
+                timeout=120.0,
+            )
+            assert not looks_like_login_page(resp.text), "the save returned the login form (session lost)"
+            assert helpers.config_get(smoke_vm, CATALOG_UPDATES_CFG) == choice
+            reply = helpers.core_calls(smoke_vm, [("GetSettings", {"projectionIds": ["maintenance"]})])[0]
+            assert reply["status"] == 200, reply
+            held = reply["body"]["projections"][0]["value"]["feedCatalogUpdates"]
+            assert held == choice, f"Core holds {held!r} after the page saved {choice!r}"
+    finally:
+        _config_del(smoke_vm, CATALOG_UPDATES_CFG)
+
+
 BUNDLE = "src/usr/local/pkg/pfblockerng/core/share/feeds.bundle"
 
 

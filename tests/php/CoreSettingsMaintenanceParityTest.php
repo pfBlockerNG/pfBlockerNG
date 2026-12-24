@@ -147,7 +147,7 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		foreach (['Log', 'Errlog', 'Extraslog', 'Dnslog', 'Dnsreplylog', 'DnsblParseErr', 'IpParseErr', 'IpBlocklog', 'IpPermitlog', 'IpMatchlog', 'Unilog'] as $log) {
 			array_push($logs, "logMaxLines{$log}", "logMaxDays{$log}");
 		}
-		$this->assertSame(['enabled', 'scheduledWorkDisabled', 'metricsExport', 'clearIpCounters', 'clearDnsblCounters', ...$logs, 'logTrimMarginPct'],
+		$this->assertSame(['enabled', 'scheduledWorkDisabled', 'metricsExport', 'clearIpCounters', 'clearDnsblCounters', 'feedCatalogUpdates', ...$logs, 'logTrimMarginPct'],
 		    array_keys($doc['defaults']));
 		$ids = array_column($doc['cases'], 'id');
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');

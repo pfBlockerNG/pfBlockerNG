@@ -237,6 +237,11 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 		}
 	}
 
+	// issue #5692: the Feeds page may have been drawn from another catalog than the one in use now
+	if (!$pfb_found && $a_aliasname === '' && !str_starts_with($atype, 'Whitelist')) {
+		$input_errors[] = sprintf(gettext('[ %s ] is no longer in the feeds catalog, so nothing is filled in. Open the Feeds page again.'), htmlspecialchars($atype));
+	}
+
 	if ($action == 'add') {
 
 		// If not found, create new Alias/Group
@@ -249,7 +254,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 			$rowdata[$rowid]['description']	= $a_description;
 			$rowdata[$rowid]['cron']	= $a_cron;
 		}
-		if (!is_array($rowdata[$rowid]['row'])) {
+		if (!is_array($rowdata[$rowid]['row'] ?? NULL)) {
 			$rowdata[$rowid]['row'] = array();
 		}
 		$rowdata[$rowid]['row'][] = pfb_catalog_feed_row($a_feed);

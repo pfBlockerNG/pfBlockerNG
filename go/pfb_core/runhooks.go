@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -93,8 +94,14 @@ func runHooks(ctx context.Context, when, stateDir, settingsFile, backendCmd stri
 	}
 	if creds, err := settings.Load(only{drivers.Settings, "credentials"}, settings.Production()); err != nil {
 		logger.Printf("cannot read the credential sets from the %s backend, so no hook gets one: %v", kind, err)
-	} else if sets, err := creds.GetClear("credentials"); err == nil {
-		runner.Credentials = hooks.Sets(sets)
+	} else {
+		creds.RenameCredentials(func() map[string]map[string][]string {
+			share, _ := coreShare()
+			return feedbundle.RenamedFields(share, stateDir)
+		})
+		if sets, err := creds.GetClear("credentials"); err == nil {
+			runner.Credentials = hooks.Sets(sets)
+		}
 	}
 	if runner.Run(ctx, when, hooks.Rows(value), c) {
 		return 1

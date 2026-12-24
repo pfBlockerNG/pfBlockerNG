@@ -930,6 +930,18 @@ function pfb_cfg_top1m_source_write(PfbTop1mSource|string $source): string
 	return ($source instanceof PfbTop1mSource ? $source : PfbTop1mSource::fromStored($source))->toStored();
 }
 
+/** What Core does with a new feeds catalog (issue #5692): one of the three options; anything else 'notify'. */
+function pfb_cfg_feeds_catalog_updates(mixed $stored): string
+{
+	return is_string($stored) && array_key_exists($stored, pfb_feeds_catalog_update_options()) ? $stored : 'notify';
+}
+
+/** @return array<string, string> the values of gen/pfb_feeds_catalog_updates, with their names */
+function pfb_feeds_catalog_update_options(): array
+{
+	return ['notify' => gettext('Notify'), 'auto' => gettext('Automatic'), 'off' => gettext('Off')];
+}
+
 /** pfB-DNS's System transport (issue #4410): one of the five options; anything else 'normal'. */
 function pfb_cfg_dns_transport(mixed $stored): string
 {
@@ -1328,6 +1340,15 @@ function pfb_cfg_registry(): array
 			'write_adapter' => 'pfb_cfg_toggle_write',
 			'sync'          => 'policy',
 			'no_grandfather' => 'new #5136 field; \'\' = off = prior behaviour, a fresh install is seeded on',
+		],
+
+		// issue #5692: how Core follows the feeds repository, one of pfb_feeds_catalog_update_options()
+		'gen/pfb_feeds_catalog_updates' => [
+			'default'       => 'notify',
+			'read_adapter'  => 'pfb_cfg_feeds_catalog_updates',
+			'write_adapter' => 'pfb_cfg_feeds_catalog_updates',
+			'sync'          => 'policy',
+			'no_grandfather' => 'new #5692 field; notify = no new catalog is used before the administrator accepts it',
 		],
 
 		// Prometheus metrics via node_exporter's textfile collector: 'on' | '' (checkbox). Default ''.
@@ -6079,6 +6100,7 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	($core_settings ?? 'pfb_core_settings_changed')();
 	// issue #4454: 4.0's list scripts the resync could not move (Core answered after its wait) go to Core now
 	pfb_list_scripts_import($core_call);
+	pfb_feeds_catalog_notice($core_call);
 
 	$dbdir = $pfb['outpostdir'];
 	// #3977: a recorded install lifecycle waits for an apply as a pending change does

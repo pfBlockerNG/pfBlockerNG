@@ -154,6 +154,7 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerng/config/0/pfb_feed_sanity',
 		// issue #5136: a feed that is no plain text needs a pre-script
 		'installedpackages/pfblockerng/config/0/pfb_require_converter_scripts',
+		'installedpackages/pfblockerng/config/0/pfb_feeds_catalog_updates',
 		// ADR-40: alias-table apply mode + batch size
 		'installedpackages/pfblockerng/config/0/pfb_alias_delta_mode',
 		'installedpackages/pfblockerng/config/0/pfb_alias_delta_batch',

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks/hookstest"
 )
@@ -121,5 +123,40 @@ func TestRunHooksGivesAStarlarkHookItsCredentialSetAndHidesIt(t *testing.T) {
 		strings.NewReader("{}"), &bytes.Buffer{}, &stderr)
 	if log := stderr.String(); status != 0 || !strings.Contains(log, "token=[redacted] when=pre") || strings.Contains(log, token) {
 		t.Errorf("status %d, main log:\n%s\nwant 0 and the hook's line, its token hidden", status, log)
+	}
+}
+
+// WHEN the feeds catalog renamed a field THEN a hook outside an Update finds the stored value by the new name (#5692).
+func TestRunHooksGivesARenamedFieldByItsNewName(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
+	dir := hookstest.Open(t)
+	hookDir, stateDir := filepath.Join(dir, "hooks"), filepath.Join(dir, "state")
+	if err := errors.Join(os.Mkdir(hookDir, 0o755), os.Mkdir(stateDir, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	real := feedbundle.RenamedFields
+	t.Cleanup(func() { feedbundle.RenamedFields = real })
+	feedbundle.RenamedFields = func(_, state string) map[string]map[string][]string {
+		if state != stateDir {
+			t.Errorf("state %q", state)
+		}
+		return map[string]map[string][]string{"tg": {"token": {"api_key"}}}
+	}
+	body := "def hook(ctx):\n    print(\"length %d\" % len(ctx[\"secrets\"][\"tg\"][\"token\"]))\n"
+	doc := `{"format": 1, "revision": 1, "projections": {
+	  "hooks": {"values": {"rows": [{"id": "0", "when": "pre", "script": "hook_pre_a.star", "description": "", "timeout": 60,
+	    "enabled": true, "credentialSets": [{"id": "tg"}]}]}},
+	  "credentials": {"values": {"sets": [{"id": "tg", "values": [{"name": "api_key", "value": "abcdefghi"}]}]}}}}`
+	if err := errors.Join(os.WriteFile(filepath.Join(hookDir, "hook_pre_a.star"), []byte(body), 0o644),
+		os.WriteFile(filepath.Join(stateDir, "settings.json"), []byte(doc), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	status := runHooks(context.Background(), "pre", stateDir, "", "", hooks.Runner{Dir: hookDir, Grace: time.Second},
+		strings.NewReader("{}"), &bytes.Buffer{}, &stderr)
+	if log := stderr.String(); status != 0 || !strings.Contains(log, "length 9") {
+		t.Errorf("status %d, main log:\n%s\nwant 0 and the hook's line", status, log)
 	}
 }

@@ -526,25 +526,35 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		resourceStore = resources.Open(resourceDir)
 	}
 	lanes := newLaneSettings(store, logger.Printf)
-	// Core's share, the files it ships beside its binary (<core>/bin/pfb-core: <core>/share, #4454); "" when Core cannot
-	// find itself, and then an Update refuses to start and the Logs page offers none of them
-	var share string
-	if exe, err := os.Executable(); err != nil {
+	share, err := coreShare() // without one, an Update refuses to start and the Logs page offers none of its files
+	if err != nil {
 		logger.Printf("cannot find Core's own install, so not its share: %v", err)
-	} else {
-		share = filepath.Join(filepath.Dir(filepath.Dir(exe)), "share")
 	}
 	// the list scripts Core keeps in its state (#4454): the built-ins, searched first, then the admin's
 	stateFolder, _ := filepath.Abs(*stateDir) // the worker refuses a relative folder
 	scripts := listScripts{builtin: filepath.Join(stateFolder, "builtin_scripts"), admin: filepath.Join(stateFolder, "list_scripts")}
-	var feeds *feedbundle.Bundle // nil in DNS-only mode, and when there is no valid one: the built-ins then stay as they are
-	if !*dnsOnly {
-		if feeds = openFeeds(share, *stateDir, logger.Printf); feeds != nil {
-			logger.Printf("feeds catalog %s", feeds.Version)
-			if err := scripts.ship(feeds.Scripts); err != nil {
+	feeds := &feedbundle.Kept{Share: share, Dir: *stateDir, UserAgent: feed.UserAgent, Proxy: feedProxy(store), Logf: logger.Printf,
+		OnUse: func(b *feedbundle.Bundle) {
+			if err := scripts.ship(b.Scripts); err != nil {
 				logger.Printf("cannot write the built-in list scripts: %v", err)
 			}
-		}
+		}}
+	if !*dnsOnly {
+		feeds.Start(feedUpdates(lanes))
+		changed := make(chan struct{}, 1)
+		store.Watch(func() {
+			select {
+			case changed <- struct{}{}:
+			default: // it reads the settings after this anyway
+			}
+		})
+		feedsCtx, endFeeds := context.WithCancel(ctx)
+		followed := make(chan struct{})
+		go func() {
+			defer close(followed)
+			followFeeds(feedsCtx, feeds, lanes, changed, time.Minute, time.Hour)
+		}()
+		defer func() { endFeeds(); <-followed }() // run may return with ctx live
 	}
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
@@ -671,7 +681,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		spoaEng.wrap(methods)
 		bouncerHost.wrap(methods)
 		scripts.wrap(methods)
-		maps.Copy(methods, feedCatalogMethods(feeds))
+		maps.Copy(methods, feedCatalogMethods(feeds.InUse, feeds.Accept))
 	}
 	if loop != nil {
 		maps.Copy(methods, feedCheckMethods(store, loop))
@@ -760,6 +770,15 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	logger.Printf("stopped")
 	return 0
+}
+
+// coreShare is Core's share, the files it ships beside its binary (<core>/bin/pfb-core: <core>/share, #4454).
+func coreShare() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(exe)), "share"), nil
 }
 
 // coreMethods is every method Core serves, over Core's state directory, its settings, its resource store (nil: none),

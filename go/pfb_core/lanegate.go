@@ -12,6 +12,7 @@ import (
 type maintenanceSettings struct {
 	Enabled, ScheduledWorkDisabled, MetricsExport bool
 	ClearIP, ClearDNSBL                           string // never, daily or weekly
+	FeedCatalogUpdates                            string // notify, auto or off
 }
 
 // laneSettings reads settings/maintenance from the store: read answers from memory, reload reads the backend again first (a
@@ -44,7 +45,8 @@ func (l *laneSettings) read() (maintenanceSettings, bool) {
 	flag := func(name string) bool { b, _ := v[name].(bool); return b }
 	cadence := func(name string) string { s, _ := v[name].(string); return s }
 	return maintenanceSettings{Enabled: flag("enabled"), ScheduledWorkDisabled: flag("scheduledWorkDisabled"), MetricsExport: flag("metricsExport"),
-		ClearIP: cadence("clearIpCounters"), ClearDNSBL: cadence("clearDnsblCounters")}, true
+		ClearIP: cadence("clearIpCounters"), ClearDNSBL: cadence("clearDnsblCounters"),
+		FeedCatalogUpdates: cadence("feedCatalogUpdates")}, true
 }
 
 // reload reads the backend again, keeping the values read last when that fails (logged once per outage), then read.

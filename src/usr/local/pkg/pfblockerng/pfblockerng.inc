@@ -5533,8 +5533,8 @@ function pfb_core_geoip_merge(array $wanted, array $current, array &$sections): 
  * Core's read-only `maintenance` (issue #3996, docs/misc/core-api-protocol.md): what Core needs to decide its three timed lanes. The
  * Outpost only reports: `enabled` is General `enable_cb`, `scheduledWorkDisabled` the cron-disable sentinel's presence, `metricsExport` the
  * General option, and the two cadences the dashboard widget's stored `widget-clearip` / `widget-cleardnsbl` (unregistered keys, read through
- * the section), anything but `daily` and `weekly` reading `never` (tests/core/fixtures/settings_maintenance_parity.json). Issue #4450: the
- * caps of the logs Core trims follow, each log's line count and age, then the trim margin.
+ * the section), anything but `daily` and `weekly` reading `never` (tests/core/fixtures/settings_maintenance_parity.json). Issue #5692:
+ * `feedCatalogUpdates` is what Core does with a new feeds catalog. Issue #4450: the caps of the logs Core trims follow, each log's line count and age, then the trim margin.
  *
  * @return array<string, mixed> the fields, in the protocol's order
  */
@@ -5547,6 +5547,7 @@ function pfb_core_maintenance_settings(): array {
 		'metricsExport'         => PfbConfig::read('gen/pfb_metrics_export') === PfbToggle::On,
 		'clearIpCounters'       => $cadence('widget-clearip'),
 		'clearDnsblCounters'    => $cadence('widget-cleardnsbl'),
+		'feedCatalogUpdates'    => PfbConfig::read('gen/pfb_feeds_catalog_updates'),
 	];
 	// issue #4450: the caps of the logs Core trims, from the General page's setting for each; a line count of 0 is no limit, and
 	// a stored 0, which the page never saves, is its default
@@ -6320,14 +6321,14 @@ function pfb_core_table_ordered(array $value, array $fields): array {
 
 /**
  * The read-only `credentials` projection (issue #4983): config.xml's credential sets, in order, as values by field, without an unusable or
- * repeated id or name; a value no request can carry reads as none. A field the catalog renamed (`was`) is there by each of its names.
+ * repeated id or name; a value no request can carry reads as none. Core applies a field the catalog renamed (`was`) itself, from the
+ * catalog it uses; pfb_credential_sets() does it for the pages.
  * The values are secrets: Core's API hides them, not this read.
  *
  * @return array{sets: list<array{id: string, values: list<array{name: string, value: string}>}>}
  */
 function pfb_core_credentials_settings(): array {
 	$sets = [];
-	$catalog = NULL;
 	foreach (PfbConfig::readSection(PFB_SECTIONS['credentials']) as $stored) {
 		$id = is_array($stored) ? $stored['id'] ?? NULL : NULL;
 		if (!is_string($id) || preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) !== 1 || isset($sets[$id])) {
@@ -6339,15 +6340,6 @@ function pfb_core_credentials_settings(): array {
 			if (is_string($name) && preg_match('/^[A-Za-z0-9_]+$/D', $name) === 1 && !isset($values[$name])) {
 				$value = $item['value'] ?? NULL;
 				$values[$name] = ['name' => $name, 'value' => is_string($value) && preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
-			}
-		}
-		// shortcut: the package's catalog, as Core runs this program and waits for it; once Core downloads bundles (issue #5692), it applies `was` itself
-		$catalog ??= pfb_feeds_catalog(FALSE)['credentials'] ?? [];
-		foreach ($catalog[$id]['fields'] ?? [] as $name => $field) {
-			$names = [$name, ...$field['was'] ?? []];
-			$held = $values[$name] ?? array_values(array_intersect_key($values, array_flip($names)))[0] ?? NULL;
-			foreach ($held === NULL ? [] : $names as $alias) {
-				$values[$alias] ??= ['name' => $alias, 'value' => $held['value']];
 			}
 		}
 		$sets[$id] = ['id' => $id, 'values' => array_values($values)];
@@ -18616,19 +18608,22 @@ function pfb_runlog_begin() {
 
 /**
  * The feeds catalog (docs/misc/feeds-catalog.md) with its texts in the language of the interface, as plain text: the one Core uses, or
- * without $core, while Core does not answer, and during an installation, when a Core of the former package may still run, the one of
- * the package. [] when there is none. A request asks Core once.
+ * while Core does not answer, and during an installation, when a Core of the former package may still run, the one of the package.
+ * [] when there is none. A request asks Core once.
  *
+ * @param ?array{version: string, waiting: string} $state set to the catalog's version, and the version Core downloaded that waits for
+ *   the administrator, or ''
  * @return array<string, mixed>
  */
-function pfb_feeds_catalog(bool $core = TRUE): array {
+function pfb_feeds_catalog(?array &$state = NULL): array {
 	global $g, $pfb;
 
-	$core = $core && empty($g['pfblockerng_install']);
+	$core = empty($g['pfblockerng_install']);
 	$language = (string) config_get_path('system/language', '');
 	$known = &$pfb['feeds_catalog']["{$pfb['feeds']} {$language}"];
 	if ($core && isset($known)) {
-		return $known;
+		[$catalog, $state] = $known;
+		return $catalog;
 	}
 	$answer = $core ? pfb_core_call('GetFeedCatalog', ['locale' => $language], NULL, PFB_CORE_PAGE_TIMEOUT)['body'] : NULL;
 	$texts = $answer['texts'] ?? NULL;
@@ -18644,10 +18639,66 @@ function pfb_feeds_catalog(bool $core = TRUE): array {
 		}
 	}
 	$catalog = pfb_feeds_catalog_texts($answer['catalog'] ?? [], $texts);
+	$state = ['version' => (string) ($answer['version'] ?? ''), 'waiting' => (string) ($answer['waiting'] ?? '')];
 	if ($core) {
-		$known = $catalog;
+		$known = [$catalog, $state];
 	}
 	return $catalog;
+}
+
+/**
+ * The version of the feeds catalog in use and the one that waits, with what changed between them and the button that accepts it, for the
+ * Feeds page (issue #5692).
+ *
+ * @param array{version: string, waiting: string} $state of pfb_feeds_catalog()
+ */
+function pfb_feeds_catalog_status(array $state): string {
+	['version' => $version, 'waiting' => $waiting] = array_map(htmlspecialchars(...), $state);
+	if ($waiting === '') {
+		return $version;
+	}
+	return "{$version}<br />" . sprintf(gettext('%s is ready to use.'), "<strong>{$waiting}</strong>")
+		. " <a href=\"https://github.com/pfBlockerNG/feeds/compare/{$version}...{$waiting}\" target=\"_blank\" rel=\"noopener noreferrer\">"
+		. gettext('See what changed') . '</a><br />'
+		. "<button type=\"submit\" class=\"btn btn-sm btn-success\" name=\"accept_catalog\" id=\"accept_catalog\" value=\"{$waiting}\">"
+		. '<i class="fa-solid fa-check icon-embed-btn"></i>' . gettext('Use This Version') . '</button>';
+}
+
+/** Have Core use the feeds catalog $version, which waits for it (issue #5692). NULL, or why it does not, as plain text. */
+function pfb_feeds_catalog_accept(mixed $version): ?string {
+	$failed = pfb_update_core_failure(pfb_core_call('AcceptFeedCatalog',
+		['requestId' => bin2hex(random_bytes(16)), 'version' => is_string($version) ? $version : ''], NULL, PFB_CORE_PAGE_TIMEOUT));
+	return $failed === NULL ? NULL : sprintf(gettext('The new feeds catalog is not in use: %s'), $failed);
+}
+
+/** Store what Core does with a new feeds catalog, and tell Core (issue #5692). NULL, or why it is not stored, as plain text. */
+function pfb_feeds_catalog_updates_save(mixed $updates): ?string {
+	if (!is_string($updates) || !array_key_exists($updates, pfb_feeds_catalog_update_options())) {
+		return gettext('Catalog Updates: choose one of the options.');
+	}
+	PfbConfig::write('gen/pfb_feeds_catalog_updates', $updates);
+	if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Feeds Catalog settings'))) {
+		return gettext('Feeds: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+	}
+	pfb_core_settings_changed(NULL, TRUE);	// a Core that does not answer is told by the next maintenance
+	return NULL;
+}
+
+/** File one notice for each feeds catalog that waits for the administrator (issue #5692), whether or not the last one was closed. */
+function pfb_feeds_catalog_notice(callable $call): void {
+	global $pfb;
+
+	if (PfbConfig::read('gen/pfb_feeds_catalog_updates') !== 'notify') {
+		return;	// none waits
+	}
+	$waiting = $call('GetFeedCatalog', [])['body']['waiting'] ?? '';
+	$told = "{$pfb['outpostdir']}/feeds_catalog.notified";
+	if (!is_string($waiting) || $waiting === '' || $waiting === @file_get_contents($told)) {
+		return;
+	}
+	file_notice('pfBlockerNG Feeds', sprintf(gettext('pfBlockerNG: the feeds catalog %s is ready. It is used once you accept it on the Feeds page.'), $waiting),
+		'pfBlockerNG', '/pfblockerng/pfblockerng_feeds.php', 1);
+	@file_put_contents($told, $waiting);
 }
 
 /** $value of the catalog with the text of each {"i18n": key}, and with a list of them, a group's or feed's info, as one text of a line each. */

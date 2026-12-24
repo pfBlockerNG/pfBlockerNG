@@ -70,7 +70,17 @@ if (is_array($pfb['feeds_list']) && isset($pfb['feeds_list'][$gtype]) && is_arra
 $input_errors = array();
 
 if ($_POST) {
-	if (isset($_POST['save'])) {
+	// Issue #5692: the feeds catalog's own two actions
+	if (isset($_POST['accept_catalog']) || isset($_POST['save_catalog'])) {
+		$catalog_error = isset($_POST['accept_catalog']) ? pfb_feeds_catalog_accept($_POST['accept_catalog'])
+			: pfb_feeds_catalog_updates_save($_POST['pfb_feeds_catalog_updates'] ?? NULL);
+		if ($catalog_error === NULL) {
+			header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}");
+			exit;
+		}
+		$input_errors[] = htmlspecialchars($catalog_error);
+	}
+	elseif (isset($_POST['save'])) {
 
 		$config_mod = FALSE;
 
@@ -84,6 +94,9 @@ if ($_POST) {
 
 		foreach ($type_data as $o_aliasname => $aliasname) {
 			$l_aliasname = strtolower($o_aliasname);
+			if (!isset($_POST['feed_' . $l_aliasname])) {
+				continue;	// issue #5692: the page was drawn from another catalog, without this group; its stored name stays
+			}
 
 			if (preg_match("/\W/", $_POST['feed_' . $l_aliasname])) {
 				$input_errors[] = "Feed Settings: [ {$aliasname} ]"
@@ -669,6 +682,35 @@ $btn_save = new Form_Button(
 	'fa-solid fa-save'
 );
 
+$btn_save->removeClass('btn-primary')->addClass('btn-primary btn-sm');
+$section->addInput(new Form_StaticText(
+	NULL,
+	$btn_save
+));
+print ($section);
+
+// After Feed Settings: Enter in a name field presses the form's first button, which must be its save
+pfb_feeds_catalog($catalog_state);
+$section = new Form_Section('Feeds Catalog');
+$section->addInput(new Form_StaticText('Version', pfb_feeds_catalog_status($catalog_state)));
+$section->addInput(new Form_Select(
+	'pfb_feeds_catalog_updates',
+	'Catalog Updates',
+	PfbConfig::read('gen/pfb_feeds_catalog_updates'),
+	pfb_feeds_catalog_update_options()
+))->setHelp('pfBlockerNG checks for a new list of predefined feeds once a day.<br />'
+	. '<strong>Notify</strong>: download it, and use it once you accept it here.<br />'
+	. '<strong>Automatic</strong>: use it as soon as it is downloaded and verified.<br />'
+	. '<strong>Off</strong>: never check, and use the list that came with the package.<br />'
+	. 'A new list never changes which feeds your aliases and groups use.')
+->setWidth(3);
+
+$btn_save = new Form_Button(
+	'save_catalog',
+	'Save Catalog Updates',
+	NULL,
+	'fa-solid fa-save'
+);
 $btn_save->removeClass('btn-primary')->addClass('btn-primary btn-sm');
 $section->addInput(new Form_StaticText(
 	NULL,

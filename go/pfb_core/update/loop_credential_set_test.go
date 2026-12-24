@@ -5,10 +5,26 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 )
+
+// renamedEnv has the Update, which runs as this binary, find a feeds catalog that renamed the field api_key of my_set to key.
+const renamedEnv = "PFB_CORE_TEST_RENAMED_FIELD"
+
+// A variable, as the worker runs in an init function.
+var _ = func() bool {
+	if os.Getenv(renamedEnv) != "" {
+		feedbundle.RenamedFields = func(string, string) map[string]map[string][]string {
+			return map[string]map[string][]string{"my_set": {"key": {"api_key"}}}
+		}
+	}
+	return true
+}()
 
 // TestNoFileOfAnUpdateHoldsACredentialSetsValue runs one Update whose feeds name a credential set (issue #4983): one takes the
 // value in its query and a header, one whose URL holds it in the path is refused (403), one's transfer breaks, and one's
@@ -16,6 +32,7 @@ import (
 // the one without a value name their set, and no request leaves for the latter.
 func TestNoFileOfAnUpdateHoldsACredentialSetsValue(t *testing.T) {
 	const value = "S3cret Seed.9q/x"
+	t.Setenv(renamedEnv, "1") // the set still has the field by its former name (#5692)
 	c := e2eCaseNamed(t, "both_first_run_then_unchanged_then_changed")
 	var snap bytes.Buffer
 	if err := json.Compact(&snap, c.Expect[0].Snapshot); err != nil {
@@ -33,7 +50,7 @@ func TestNoFileOfAnUpdateHoldsACredentialSetsValue(t *testing.T) {
 	replace(`{{FEEDS}}/e2e1_v4a"`, `{{FEEDS}}/e2e1_v4a?k={key}"`, 1)
 	replace(`{{FEEDS}}/e2e1_v4b"`, `{{FEEDS}}/{key}/refused"`, 1)
 	replace(`{{FEEDS}}/e2e1_dns"`, `{{FEEDS}}/{key}/broken"`, 1)
-	replace(`"feeds/ipv6":`, `"credentials":{"sets":[{"id":"my_set","values":[{"name":"key","value":"`+value+`"}]},{"id":"empty_set","values":[]}]},"feeds/ipv6":`, 1)
+	replace(`"feeds/ipv6":`, `"credentials":{"sets":[{"id":"my_set","values":[{"name":"api_key","value":"`+value+`"}]},{"id":"empty_set","values":[]}]},"feeds/ipv6":`, 1)
 	v6 := strings.Index(text, `"feeds/ipv6":`)
 	text = text[:v6] + strings.Replace(text[v6:], `"credential":"my_set"`, `"credential":"empty_set"`, 1)
 	c.Expect[0].Snapshot = json.RawMessage(text)

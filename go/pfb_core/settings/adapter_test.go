@@ -394,7 +394,7 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`]},"feeds/ipv4":{"groups":[]},"feeds/ipv6":{"groups":[]},` +
 		`"hooks":{"rows":[]},"ingest":{"applyWindow":"","dnsblIp":false,"dnsblParseMode":"ports","feedHostAllowlist":[],"feedHostFilter":true,"feedSanity":false,"packageDisabled":false,"proxyPassword":"","proxyUnusable":false,"proxyUrl":"",` +
 		`"proxyUser":"","requireConverterScripts":true,"scheduledWorkDisabled":false,"selfAddresses":[],"skipFeedLimit":0,"suppression":true,"suppressionCidrV4":0,"suppressionCidrV6":0},` +
-		`"maintenance":{"clearDnsblCounters":"never","clearIpCounters":"never","enabled":false,` +
+		`"maintenance":{"clearDnsblCounters":"never","clearIpCounters":"never","enabled":false,"feedCatalogUpdates":"notify",` +
 		`"logMaxDaysDnsblParseErr":0,"logMaxDaysDnslog":0,"logMaxDaysDnsreplylog":0,"logMaxDaysErrlog":0,"logMaxDaysExtraslog":0,"logMaxDaysIpBlocklog":0,"logMaxDaysIpMatchlog":0,"logMaxDaysIpParseErr":0,"logMaxDaysIpPermitlog":0,"logMaxDaysLog":0,"logMaxDaysUnilog":0,` +
 		`"logMaxLinesDnsblParseErr":20000,"logMaxLinesDnslog":20000,"logMaxLinesDnsreplylog":20000,"logMaxLinesErrlog":20000,"logMaxLinesExtraslog":20000,` +
 		`"logMaxLinesIpBlocklog":20000,"logMaxLinesIpMatchlog":20000,"logMaxLinesIpParseErr":20000,"logMaxLinesIpPermitlog":20000,"logMaxLinesLog":20000,"logMaxLinesUnilog":20000,"logTrimMarginPct":0,"metricsExport":false,"scheduledWorkDisabled":false},` +

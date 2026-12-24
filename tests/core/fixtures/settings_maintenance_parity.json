@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "projection": "maintenance",
-  "defaults": {"enabled":false,"scheduledWorkDisabled":false,"metricsExport":false,"clearIpCounters":"never","clearDnsblCounters":"never","logMaxLinesLog":20000,"logMaxDaysLog":0,"logMaxLinesErrlog":20000,"logMaxDaysErrlog":0,"logMaxLinesExtraslog":20000,"logMaxDaysExtraslog":0,"logMaxLinesDnslog":20000,"logMaxDaysDnslog":0,"logMaxLinesDnsreplylog":20000,"logMaxDaysDnsreplylog":0,"logMaxLinesDnsblParseErr":20000,"logMaxDaysDnsblParseErr":0,"logMaxLinesIpParseErr":20000,"logMaxDaysIpParseErr":0,"logMaxLinesIpBlocklog":20000,"logMaxDaysIpBlocklog":0,"logMaxLinesIpPermitlog":20000,"logMaxDaysIpPermitlog":0,"logMaxLinesIpMatchlog":20000,"logMaxDaysIpMatchlog":0,"logMaxLinesUnilog":20000,"logMaxDaysUnilog":0,"logTrimMarginPct":0},
+  "defaults": {"enabled":false,"scheduledWorkDisabled":false,"metricsExport":false,"clearIpCounters":"never","clearDnsblCounters":"never","feedCatalogUpdates":"notify","logMaxLinesLog":20000,"logMaxDaysLog":0,"logMaxLinesErrlog":20000,"logMaxDaysErrlog":0,"logMaxLinesExtraslog":20000,"logMaxDaysExtraslog":0,"logMaxLinesDnslog":20000,"logMaxDaysDnslog":0,"logMaxLinesDnsreplylog":20000,"logMaxDaysDnsreplylog":0,"logMaxLinesDnsblParseErr":20000,"logMaxDaysDnsblParseErr":0,"logMaxLinesIpParseErr":20000,"logMaxDaysIpParseErr":0,"logMaxLinesIpBlocklog":20000,"logMaxDaysIpBlocklog":0,"logMaxLinesIpPermitlog":20000,"logMaxDaysIpPermitlog":0,"logMaxLinesIpMatchlog":20000,"logMaxDaysIpMatchlog":0,"logMaxLinesUnilog":20000,"logMaxDaysUnilog":0,"logTrimMarginPct":0},
   "cases": [
     {"id":"defaults","description":"Nothing stored and no sentinel file: the package is off, no metrics export, no counter is cleared.","config":{},"maintenance":{},"php":{}},
     {"id":"enable-on","description":"The master switch enable_cb stored 'on'.","config":{"gen":{"enable_cb":"on"}},"maintenance":{"enabled":true},"php":{}},
@@ -30,6 +30,12 @@
     {"id":"clear-dnsbl-garbage-monthly","description":"widget-cleardnsbl stored as \"monthly\" (not exactly never, daily or weekly): never.","config":{"pfblockerngglobal":{"widget-cleardnsbl":"monthly"}},"maintenance":{},"php":{}},
     {"id":"clear-dnsbl-garbage-array","description":"widget-cleardnsbl stored as [\"daily\"] (not exactly never, daily or weekly): never.","config":{"pfblockerngglobal":{"widget-cleardnsbl":["daily"]}},"maintenance":{},"php":{}},
     {"id":"clear-dnsbl-garbage-whitespace","description":"widget-cleardnsbl stored as \" daily\" (not exactly never, daily or weekly): never.","config":{"pfblockerngglobal":{"widget-cleardnsbl":" daily"}},"maintenance":{},"php":{}},
+    {"id":"feed-catalog-notify","description":"Issue #5692: a new feeds catalog waits for the administrator.","config":{"gen":{"pfb_feeds_catalog_updates":"notify"}},"maintenance":{},"php":{}},
+    {"id":"feed-catalog-auto","description":"A new feeds catalog is used at once.","config":{"gen":{"pfb_feeds_catalog_updates":"auto"}},"maintenance":{"feedCatalogUpdates":"auto"},"php":{}},
+    {"id":"feed-catalog-off","description":"Core checks for no feeds catalog.","config":{"gen":{"pfb_feeds_catalog_updates":"off"}},"maintenance":{"feedCatalogUpdates":"off"},"php":{}},
+    {"id":"feed-catalog-empty","description":"Stored empty: notify.","config":{"gen":{"pfb_feeds_catalog_updates":""}},"maintenance":{},"php":{}},
+    {"id":"feed-catalog-garbage","description":"Stored as something else: notify, never auto.","config":{"gen":{"pfb_feeds_catalog_updates":"Auto"}},"maintenance":{},"php":{}},
+    {"id":"feed-catalog-array","description":"Stored as a list: notify.","config":{"gen":{"pfb_feeds_catalog_updates":["off"]}},"maintenance":{},"php":{}},
     {"id":"sentinel-present","description":".pfb_cron_disable exists: the platform's scheduled-work off switch is present.","config":{},"cronDisable":true,"maintenance":{"scheduledWorkDisabled":true},"php":{}},
     {"id":"sentinel-absent","description":".pfb_cron_disable does not exist.","config":{},"cronDisable":false,"maintenance":{},"php":{}},
     {"id":"combined","description":"Everything on: package enabled, metrics on, daily IP and weekly DNSBL clearing, sentinel present.","config":{"gen":{"enable_cb":"on","pfb_metrics_export":"on"},"pfblockerngglobal":{"widget-clearip":"daily","widget-cleardnsbl":"weekly"}},"cronDisable":true,"maintenance":{"enabled":true,"metricsExport":true,"clearIpCounters":"daily","clearDnsblCounters":"weekly","scheduledWorkDisabled":true},"php":{}},
@@ -53,6 +59,7 @@
   "refused": [
     {"id":"unknown-enum","description":"An enum value the schema does not hold (the adapter reads garbage as never, so a backend never sends it).","maintenance":{"clearIpCounters":"monthly"},"field":"clearIpCounters"},
     {"id":"unknown-enum-dnsbl","description":"The same for the DNSBL counters.","maintenance":{"clearDnsblCounters":"Daily"},"field":"clearDnsblCounters"},
+    {"id":"unknown-enum-feed-catalog","description":"The same for the feeds catalog.","maintenance":{"feedCatalogUpdates":""},"field":"feedCatalogUpdates"},
     {"id":"non-string-enum","description":"An enum that is a number.","maintenance":{"clearIpCounters":1},"field":"clearIpCounters"},
     {"id":"enabled-as-string","description":"A bool sent as the string on.","maintenance":{"enabled":"on"},"field":"enabled"},
     {"id":"metrics-as-number","description":"A bool sent as a number.","maintenance":{"metricsExport":1},"field":"metricsExport"},

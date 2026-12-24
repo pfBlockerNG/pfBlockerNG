@@ -269,7 +269,8 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
 | `DeleteListScript` | `requestId`, `name` | `{}`: the admin's script is gone; `not_found` for none, `conflict` for a built-in |
-| `GetFeedCatalog` | `locale` (optional, such as `pt_BR`) | `{"version", "catalog", "texts": {key: text}}`: [the feeds bundle](#the-feeds-bundle) Core uses: its version, its catalog, and every text that the catalog names, in `locale` or else in its base language or English. The texts are plain text and the links come from a file, so a page escapes both. `unavailable` without a valid bundle. Read-only (issue #5692) |
+| `GetFeedCatalog` | `locale` (optional, such as `pt_BR`) | `{"version", "catalog", "texts": {key: text}, "waiting"}`: [the feeds bundle](#the-feeds-bundle) Core uses: its version, its catalog, and every text that the catalog names, in `locale` or else in its base language or English. The texts are plain text and the links come from a file, so a page escapes both. `unavailable` without a valid bundle. Read-only (issue #5692) `waiting`, only when there is one, is the version of a newer bundle that waits for `AcceptFeedCatalog` |
+| `AcceptFeedCatalog` | `requestId`, `version` | `{"version"}`: Core uses the feeds bundle `version`, which waited. One already in use is accepted too; any other is a `conflict` (issue #5692) |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests. `version` (issue #4978) is the
@@ -1262,6 +1263,7 @@ What Core's timed lanes decide from (issue #3996), published as `settings/mainte
 | `metricsExport` | bool, `false` | General `pfb_metrics_export` is `on` |
 | `clearIpCounters` | enum `never`, `daily`, `weekly`; `never` | `pfblockerngglobal` `widget-clearip` |
 | `clearDnsblCounters` | enum `never`, `daily`, `weekly`; `never` | `pfblockerngglobal` `widget-cleardnsbl` |
+| `feedCatalogUpdates` | enum `notify`, `auto`, `off`; `notify` | Feeds page `pfb_feeds_catalog_updates`: what Core does with a new [feeds bundle](#the-feeds-bundle) |
 | `logMaxLines<Log>` | int ≥ 0, `20000` | General `log_max_<log>`: `nolimit` is `0` (no line cap); anything but a positive number is `20000` |
 | `logMaxDays<Log>` | int 0–3650000, `0` | General `log_max_days_<log>`: a number, clamped; anything else is `0` (no age cap) |
 | `logTrimMarginPct` | int 0–1000, `0` | General `pfb_log_trim_margin_pct`: a number, clamped; anything else is `0` |
@@ -1308,7 +1310,8 @@ The credential sets feeds name (issue #4983), published as `settings/credentials
 | `values` | list keyed by `name`, `[]`: `name` a string `[A-Za-z0-9_]+`, `value` a secret string without control characters, `""` |
 
 A set or a value whose id or name breaks its rule or repeats an earlier one is left out; a value with a control character reads as `""`.
-A field that the feeds catalog renamed is listed by its old and its new name, with one value ([feeds-catalog.md](feeds-catalog.md)).
+The values are as stored. Where Core uses them (a feed, a hook), a field that the feeds catalog renamed has its value by its old and its new
+name, from the catalog in use ([feeds-catalog.md](feeds-catalog.md)).
 
 Parity fixture: `tests/core/fixtures/settings_credentials_parity.json`, with the feed rows that use a set and the verdict on each.
 `CoreSettingsCredentialsParityTest` (PHPUnit) holds the adapter to it, `go/pfb_core/settings/credentials_parity_test.go` Core.
@@ -2883,8 +2886,26 @@ the IP lists that name one at `ip_pre_pfB_AWS_<region>.star` (`pfb_list_scripts_
 
 Issue #5692. The catalog of feeds, the built-in list scripts and all their texts are released by
 [pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds) as one signed file, whose format its README describes. The package ships a
-release as `feeds.bundle` in Core's share. When Core starts, it uses the newer of that file and `feeds.bundle` in `--state-dir`. Nothing
-writes the second one yet. A package that ships a newer release than the kept one therefore wins.
+release as `feeds.bundle` in Core's share. When Core starts, it uses the newer of that file and `feeds.bundle` in `--state-dir`, the last
+one it downloaded and used. A package that ships a newer release than the kept one therefore wins.
+
+Core checks <https://feeds.pfblockerng.com/feeds.bundle> for a newer release (`feedbundle.Kept`). `maintenance.feedCatalogUpdates` says how:
+
+| Value | A new release |
+|---|---|
+| `notify` (default) | is downloaded and checked, and waits in `--state-dir` as `feeds.bundle.new`. `GetFeedCatalog` names it in `waiting`. `AcceptFeedCatalog` puts it in use |
+| `auto` | is used as soon as it is checked, and so is one that waited |
+| `off` | is not asked for: Core sends no request, deletes what it downloaded and uses the package's copy |
+
+- **When.** The first check is a minute after Core starts, unless one was answered less than a day ago (the time of `feeds.check` in
+  `--state-dir`). Then one check a day. A check without an answer is tried again every hour, and logged once until one is answered. There
+  is none while `enabled` is false or `scheduledWorkDisabled` is true, and none by a Core that only serves DNS.
+- **The request** goes through the proxy of the `ingest` settings, and is not sent when that cannot be used. It names Core's user agent and
+  the ETag of the release Core has, nothing else. Core follows no redirect and reads at most 8 MiB.
+- **A release is taken** only when it is newer than those Core has: by its date, then by its number. The same version is no news. An older
+  one, or one of the same date and number with another commit, is refused. The files stay as they are after any failure.
+- **In use** means that `GetFeedCatalog` answers from it and that its list scripts are the built-ins. An Update that runs may take either
+  release's scripts. No Update starts for it, and no setting changes: a feed's address in the configuration stays.
 
 `go/pfb_core/feedbundle` refuses a file, whole, and Core logs why, when:
 

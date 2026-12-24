@@ -12,7 +12,12 @@ it, takes the list scripts from it and serves the catalog and the texts through 
 
 The pages of pfSense get the catalog from `pfb_feeds_catalog()`: the one that Core serves, or the shipped one while Core does not answer and
 during an installation, when the Core that runs may still be the former package's.
-Its texts are then plain text. The program that Core runs for its settings reads the shipped one, because Core waits for it.
+Its texts are then plain text. The program that Core runs for its settings reads no catalog, because Core waits for it.
+
+Core looks for a newer release once a day, as the **Catalog Updates** setting of the Feeds page says (`gen/pfb_feeds_catalog_updates`:
+`notify`, `auto` or `off`). With `notify`, the quarter-hour maintenance files one notice for each release that waits
+(`pfb_feeds_catalog_notice()`), and the Feeds page shows it with its changes and the button that accepts it. So the catalog can change between
+the page and the request that the page sends: a request must not take a group or feed that its page did not have as one the user removed.
 
 Change a feed, a script or a text in pfBlockerNG/feeds. Its checks refuse a catalog that does not hold together.
 
@@ -82,7 +87,7 @@ fields go:
 Field IDs are permanent: never reuse one for something else.
 
 - **Rename:** give the new field the old ID, `"was": ["api_key"]`. Stored sets and feeds keep working by either name, without a
-  configuration write (`pfb_core_credentials_settings()`).
+  configuration write: Core reads them so (`settings.Store.RenameCredentials`), and the pages (`pfb_credential_sets()`).
 - **Split:** add the new fields without `was`. They start empty, and the feeds wait for their values.
 - **Retire:** remove the field. A stored value stays, marked as not used by the provider's feeds, until the user removes it.
 

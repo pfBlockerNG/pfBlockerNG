@@ -2,31 +2,91 @@ package main
 
 import (
 	"context"
-	"path/filepath"
+	"errors"
+	"net/url"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
-// feedsBundle is the file name of a feeds bundle: the copy the package ships in Core's share, and a newer one in Core's state.
-const feedsBundle = "feeds.bundle"
-
-// openFeeds is the feeds bundle Core uses (issue #5692), or nil.
-func openFeeds(share, stateDir string, logf func(string, ...any)) *feedbundle.Bundle {
-	return feedbundle.Newest(logf, filepath.Join(share, feedsBundle), filepath.Join(stateDir, feedsBundle))
+// feedCatalogMethods is GetFeedCatalog and AcceptFeedCatalog, over InUse and Accept of the feeds bundle Core keeps (#5692).
+func feedCatalogMethods(inUse func() (*feedbundle.Bundle, string), accept func(version string) error) map[string]method {
+	return map[string]method{
+		"GetFeedCatalog": {call: func(_ context.Context, params []byte) (any, error) {
+			var p struct {
+				Locale string `json:"locale"`
+			}
+			if err := decodeParams(params, &p); err != nil {
+				return nil, err
+			}
+			bundle, waiting := inUse()
+			if bundle == nil {
+				return nil, newError(codeUnavailable, "Core has no feeds catalog: its log says why")
+			}
+			answer := map[string]any{"version": bundle.Version, "catalog": bundle.Catalog, "texts": bundle.TextsFor(p.Locale)}
+			if waiting != "" {
+				answer["waiting"] = waiting
+			}
+			return answer, nil
+		}},
+		"AcceptFeedCatalog": {mutating: true, call: func(_ context.Context, params []byte) (any, error) {
+			var p struct {
+				RequestID string `json:"requestId"`
+				Version   string `json:"version"`
+			}
+			if err := decodeParams(params, &p); err != nil {
+				return nil, err
+			}
+			if err := accept(p.Version); errors.Is(err, feedbundle.ErrNotWaiting) {
+				return nil, newError(codeConflict, "the feeds catalog "+p.Version+" does not wait to be accepted")
+			} else if err != nil {
+				return nil, err
+			}
+			return map[string]string{"version": p.Version}, nil
+		}},
+	}
 }
 
-// feedCatalogMethods is GetFeedCatalog, which answers from bundle (nil: unavailable).
-func feedCatalogMethods(bundle *feedbundle.Bundle) map[string]method {
-	return map[string]method{"GetFeedCatalog": {call: func(_ context.Context, params []byte) (any, error) {
-		var p struct {
-			Locale string `json:"locale"`
+// feedUpdates is the setting that Kept follows; "" when it cannot be read, so that Core neither downloads nor drops anything.
+func feedUpdates(lanes *laneSettings) string {
+	s, _ := lanes.read()
+	return s.FeedCatalogUpdates
+}
+
+// followFeeds has kept follow the settings, at once when changed says so, and check for a new bundle first after it starts and
+// then every so often, as long as the package is on and scheduled work is not disabled. It returns when ctx ends.
+func followFeeds(ctx context.Context, kept *feedbundle.Kept, lanes *laneSettings, changed <-chan struct{}, first, every time.Duration) {
+	check := time.NewTimer(first)
+	defer check.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+			kept.Follow(feedUpdates(lanes))
+		case <-check.C:
+			s, _ := lanes.read()
+			kept.Follow(s.FeedCatalogUpdates)
+			if s.Enabled && !s.ScheduledWorkDisabled {
+				kept.Check(ctx)
+			}
+			check.Reset(every)
 		}
-		if err := decodeParams(params, &p); err != nil {
+	}
+}
+
+// feedProxy is the platform's proxy for the feeds repository, as an Update uses it for a feed.
+func feedProxy(store *settings.Store) func() (*url.URL, error) {
+	return func() (*url.URL, error) {
+		ingest, err := store.GetClear("ingest")
+		if err != nil {
 			return nil, err
 		}
-		if bundle == nil {
-			return nil, newError(codeUnavailable, "Core has no feeds catalog: its log says why")
+		if ingest["proxyUnusable"] == true {
+			return nil, errors.New("the configured proxy cannot be used")
 		}
-		return map[string]any{"version": bundle.Version, "catalog": bundle.Catalog, "texts": bundle.TextsFor(p.Locale)}, nil
-	}}}
+		return update.Proxy(ingest)
+	}
 }

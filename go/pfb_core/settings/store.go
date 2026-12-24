@@ -85,6 +85,41 @@ type Store struct {
 	refuse       Refusal                   // nil: the host refuses nothing
 	notified     *[]string                 // the faults the notifier last took (at start: none)
 	watch        []func()                  // who is told a revision moved
+	fieldNames   FieldNames                // nil: no field of a credential set was renamed
+}
+
+// FieldNames is the former names of each field that the feeds catalog renamed, by credential set and field.
+type FieldNames func() map[string]map[string][]string
+
+// RenameCredentials has GetClear("credentials") give the value of a renamed field by each of its names, as a stored set and a stored
+// feed may use any of them (#5692). What the store holds stays as stored.
+func (s *Store) RenameCredentials(names FieldNames) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fieldNames = names
+}
+
+// byEachName adds to the sets of the credentials projection the names they lack. The value under a new name is the one in force.
+func byEachName(sets []any, fields map[string]map[string][]string) {
+	for _, item := range sets {
+		set := item.(map[string]any)
+		values, _ := set["values"].([]any)
+		held := map[string]any{}
+		for _, v := range values {
+			held[v.(map[string]any)["name"].(string)] = v.(map[string]any)["value"]
+		}
+		id, _ := set["id"].(string)
+		for name, former := range fields[id] {
+			names := append([]string{name}, former...)
+			i := slices.IndexFunc(names, func(n string) bool { _, ok := held[n]; return ok })
+			for _, n := range names {
+				if _, ok := held[n]; !ok && i >= 0 {
+					values = append(values, map[string]any{"name": n, "value": held[names[i]]})
+				}
+			}
+		}
+		set["values"] = values
+	}
 }
 
 // Load reads b once. An empty FileBackend is an uninitialized Core; a configuration that does not read whole under schema
@@ -540,11 +575,16 @@ func (s *Store) GetClear(id string) (map[string]any, error) {
 		return nil, &ValidationError{Fields: []FieldError{at("projectionId", unknownProjection.With())}}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.initialized {
+		s.mu.Unlock()
 		return nil, &ConflictError{Message: "the settings are not initialized yet"}
 	}
-	return cloneValues(s.values[id]), nil
+	values, names := cloneValues(s.values[id]), s.fieldNames
+	s.mu.Unlock()
+	if sets, _ := values["sets"].([]any); id == "credentials" && names != nil && len(sets) > 0 {
+		byEachName(sets, names())
+	}
+	return values, nil
 }
 
 // cloneValues is values copied through its lists, so that nothing a caller changes reaches the store's own.

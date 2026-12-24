@@ -42,8 +42,22 @@ type Bundle struct {
 	Scripts map[string]string            `json:"scripts"` // by file name
 	Texts   map[string]map[string]string `json:"texts"`   // by locale, then by the key the catalog names
 
-	date   string
-	number int
+	date    string
+	number  int
+	renamed map[string]map[string][]string
+}
+
+// after is whether b is newer than other, or other is nil. The commit has no order.
+func (b *Bundle) after(other *Bundle) bool {
+	return other == nil || cmp.Or(cmp.Compare(b.date, other.date), cmp.Compare(b.number, other.number)) > 0
+}
+
+// Renamed is the former names of each field that the catalog renamed, by credential set and field.
+func (b *Bundle) Renamed() map[string]map[string][]string {
+	if b == nil {
+		return nil
+	}
+	return b.renamed
 }
 
 // Open is the bundle in file: a line with the base64 Ed25519 signature of all that follows it, then a JSON object. A bundle
@@ -79,6 +93,17 @@ func Open(file []byte) (*Bundle, error) {
 	if err := b.check(c); err != nil {
 		return nil, err
 	}
+	b.renamed = map[string]map[string][]string{}
+	for id, set := range c.Credentials {
+		for name, field := range set.Fields {
+			if len(field.Was) > 0 {
+				if b.renamed[id] == nil {
+					b.renamed[id] = map[string][]string{}
+				}
+				b.renamed[id][name] = field.Was
+			}
+		}
+	}
 	return b, nil
 }
 
@@ -97,7 +122,7 @@ func Newest(logf func(string, ...any), paths ...string) (newest *Bundle) {
 			logf("cannot use the feeds bundle %s: %v", path, err)
 			continue
 		}
-		if newest == nil || cmp.Or(cmp.Compare(b.date, newest.date), cmp.Compare(b.number, newest.number)) > 0 {
+		if b.after(newest) {
 			newest = b
 		}
 	}
@@ -124,7 +149,8 @@ type catalog struct {
 		Label    label  `json:"label"`
 		Register string `json:"register"`
 		Fields   map[string]struct {
-			Label label `json:"label"`
+			Label label    `json:"label"`
+			Was   []string `json:"was"`
 		} `json:"fields"`
 	} `json:"credentials"`
 	IPv4  map[string]group `json:"ipv4"`
