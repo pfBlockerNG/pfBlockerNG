@@ -13892,9 +13892,12 @@ function pfb_ip_preprocess_args(bool $dup_on, bool $agg_on, bool $rep_on): strin
  *                          !$pfb['save'] && $pfb['enable'] === PfbToggle::On.
  * @param bool $drep_on     $pfb['drep'] === PfbToggle::On.
  * @param bool $prep_on     $pfb['prep'] === PfbToggle::On.
- * @return array{invoke_v4:bool,invoke_v6:bool,dedup:string,repmode:string,legacy_pmax_followup:bool}
+ * @param bool $pmax_record pmax.applied or pmax.held is still on disk (issue #5775).
+ * @param bool $dup_toggle  De-Duplication is on, not ANDed with the change trigger.
+ * @return array{invoke_v4:bool,invoke_v6:bool,dedup:string,repmode:string,legacy_pmax_followup:bool,restore_collapsed:bool}
  */
-function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_on, bool $prep_on): array {
+function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_on, bool $prep_on,
+    bool $pmax_record = FALSE, bool $dup_toggle = FALSE): array {
 	$repmode = 'off';
 	$legacy_pmax_followup = FALSE;
 	if ($rep_trigger && $drep_on) {
@@ -13905,12 +13908,23 @@ function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_o
 	}
 
 	if ($dedup_on) {
-		return array('invoke_v4' => TRUE, 'invoke_v6' => TRUE, 'dedup' => 'on', 'repmode' => $repmode, 'legacy_pmax_followup' => $legacy_pmax_followup);
+		$result = array('invoke_v4' => TRUE, 'invoke_v6' => TRUE, 'dedup' => 'on', 'repmode' => $repmode, 'legacy_pmax_followup' => $legacy_pmax_followup, 'restore_collapsed' => FALSE);
+	} elseif ($rep_trigger && ($drep_on || $prep_on)) {
+		$result = array('invoke_v4' => TRUE, 'invoke_v6' => FALSE, 'dedup' => 'off', 'repmode' => $repmode, 'legacy_pmax_followup' => $legacy_pmax_followup, 'restore_collapsed' => FALSE);
+	} else {
+		$result = array('invoke_v4' => FALSE, 'invoke_v6' => FALSE, 'dedup' => 'off', 'repmode' => 'off', 'legacy_pmax_followup' => FALSE, 'restore_collapsed' => FALSE);
 	}
-	if ($rep_trigger && ($drep_on || $prep_on)) {
-		return array('invoke_v4' => TRUE, 'invoke_v6' => FALSE, 'dedup' => 'off', 'repmode' => $repmode, 'legacy_pmax_followup' => $legacy_pmax_followup);
+	// issue #5775: pRep is off and a /24 record remains. One pass under the settings that are on now.
+	if ($pmax_record && !$prep_on && !$result['invoke_v4']) {
+		if ($dup_toggle || $drep_on) {
+			$result = pfb_ip_recompute_matrix($dup_toggle, TRUE, $drep_on, FALSE);
+			$result['restore_collapsed'] = TRUE;
+			return $result;
+		}
+		$result['invoke_v4'] = TRUE;
+		$result['restore_collapsed'] = TRUE;
 	}
-	return array('invoke_v4' => FALSE, 'invoke_v6' => FALSE, 'dedup' => 'off', 'repmode' => 'off', 'legacy_pmax_followup' => FALSE);
+	return $result;
 }
 
 /**

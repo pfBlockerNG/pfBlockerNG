@@ -1665,7 +1665,8 @@ pfb_recompute_swap_mv() { # $1 src  $2 dst  $3 artifact label for the log
 }
 
 # Drops pmax.applied, so the next pMax pass rebuilds every list from its result. A record that stays (a read-only
-# or full disk) would leave lists uncollapsed or short of rows, so that fails the caller.
+# or full disk) would leave lists uncollapsed or short of rows, so that fails the caller. pmax.held stays: only a
+# finished IPv4 recompute with no pMax removes it (issue #5775).
 pfb_recompute_forget_groups() {
 	rm -f "${pfbsnap}pmax.applied"
 	[ -f "${pfbsnap}pmax.applied" ] || return 0
@@ -1747,16 +1748,18 @@ pfb_recompute_finish() {
 			rec_skip=0
 		fi
 	done < "${rec_priority}"
-	# pmax.applied, the record of the collapsed /24s, describes the IPv4 lists only: the IPv6 pass, which has no
-	# follow-up, leaves it alone, and it goes without the follow-up (a failed copy sends the pMax pass down the old
-	# path, which drops it). rec_named: the lists it names, which must not serve their result while it stands (the
-	# pMax pass would not rebuild them).
+	# pmax.applied describes the IPv4 lists only. IPv6 leaves it. With no follow-up it is removed after this
+	# publish, so a pass that stops is repeated (issue #5775). rec_named: lists that must not serve their result
+	# while a follow-up record stands.
 	rec_named=''
-	if [ "${rec_family}" = 'v4' ]; then
-		if [ "${rec_followup:-0}" = '0' ]; then
-			pfb_recompute_forget_groups || return 1
-		elif [ -f "${pfbsnap}pmax.applied" ]; then
-			rec_named=" $(awk '$1 != "end" { for (i = 2; i <= NF; i++) printf "%s ", $i }' "${pfbsnap}pmax.applied") "
+	if [ "${rec_family}" = 'v4' ] && [ "${rec_followup:-0}" != '0' ] && [ -f "${pfbsnap}pmax.applied" ]; then
+		rec_named=" $(awk '$1 != "end" { for (i = 2; i <= NF; i++) printf "%s ", $i }' "${pfbsnap}pmax.applied") "
+	fi
+	# issue #5775: before any list is published with a pMax /24. A failed write stops the pass here.
+	if [ "${rec_family}" = 'v4' ] && { [ "${rec_repmode}" = 'pmax' ] || [ "${rec_followup:-0}" != '0' ]; }; then
+		if ! printf 'end\n' > "${pfbsnap}pmax.held"; then
+			echo "recompute: cannot record [ ${pfbsnap}pmax.held ]; aborting, the next pass repeats." | tee -a "${errorlog}"
+			return 1
 		fi
 	fi
 	rec_kept=''
@@ -1849,6 +1852,24 @@ pfb_recompute_finish() {
 		else
 			log="recompute [ ${rec_family} ]: GeoIP unavailable this pass -- keeping previous reputation match artifacts"
 			echo "${log}" | tee -a "${errorlog}"
+		fi
+	fi
+
+	# issue #5775: a finished IPv4 recompute with no pMax drops the marker. pMax drops only the group record.
+	if [ "${rec_family}" = 'v4' ] && [ "${rec_followup:-0}" = '0' ]; then
+		if [ "${rec_repmode}" = 'pmax' ]; then
+			rm -f "${pfbsnap}pmax.applied"
+			if [ -f "${pfbsnap}pmax.applied" ]; then
+				echo "recompute: cannot remove [ ${pfbsnap}pmax.applied ]; aborting, keeping existing lists." | tee -a "${errorlog}"
+				return 1
+			fi
+		else
+			pfb_recompute_forget_groups || return 1
+			rm -f "${pfbsnap}pmax.held"
+			if [ -f "${pfbsnap}pmax.held" ]; then
+				echo "recompute: cannot remove [ ${pfbsnap}pmax.held ]; aborting, keeping existing lists." | tee -a "${errorlog}"
+				return 1
+			fi
 		fi
 	fi
 
@@ -2532,6 +2553,12 @@ reputation_pmax(){
 	done
 	if ! data="$(awk -v max="${max}" -v placeholder="${ip_placeholder3}" '{a[$0]++}END{for(i in a){if(a[i] > max && i != placeholder){print i}}}' "${tempfile}")"; then
 		log='reputation_pmax: deny-folder source scan failed; aborting, keeping existing lists.'
+		echo "${log}" | tee -a "${errorlog}"
+		return
+	fi
+	# issue #5775: before either path publishes a /24. The old path then drops pmax.applied and leaves this.
+	if ! printf 'end\n' > "${pfbsnap}pmax.held"; then
+		log="reputation_pmax: cannot record [ ${pfbsnap}pmax.held ]; aborting, keeping existing lists."
 		echo "${log}" | tee -a "${errorlog}"
 		return
 	fi
