@@ -27831,6 +27831,7 @@ function pfb_remove_states() {
 						if (isset($pfb_local[$s_ip]) ||
 						    pfb_local_ip($s_ip, $pfb_localsub) ||
 						    pfb_ip_suppressed($s_ip, $v6suppression) ||
+						    ip_in_subnet($s_ip, 'ff00::/8') ||
 						    !filter_var($s_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
 							$excluded[$s_ip] = TRUE;
 							continue;
