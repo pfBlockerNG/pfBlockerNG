@@ -263,7 +263,8 @@ func TestTheRetryOfAnEndedIPUnlockOpensNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	tables := &fakeTables{}
-	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf) // no worker: its check as it starts would restore too
+	h.temp = newLedger(store, nil, nil, t.Logf)
 	h.job = func(op, table, address string) error {
 		if op == "restore" && table == "pfB_Spam_v4" {
 			return errors.New("pfctl failed")

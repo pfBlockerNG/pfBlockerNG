@@ -166,7 +166,7 @@ func (h *ipHoles) run(ctx context.Context) {
 	defer h.wg.Done()
 	var retry <-chan time.Time
 	wait := undoRetryMin
-	told := -1 // the Set whose unreachable Outpost is logged: once for each
+	told := -1 // the Set whose unreachable Outpost is logged: once for each, and again after a try that was carried out
 	for {
 		select {
 		case <-ctx.Done():
@@ -208,7 +208,7 @@ func (h *ipHoles) run(ctx context.Context) {
 			}
 		case errors.Is(err, update.ErrStopped): // Core is closing
 		default:
-			wait = undoRetryMin
+			wait, told = undoRetryMin, -1
 			h.mu.Lock()
 			if ok && h.seq == seq { // done, or failed for good: a later Set is kept
 				_ = os.Remove(h.pending)

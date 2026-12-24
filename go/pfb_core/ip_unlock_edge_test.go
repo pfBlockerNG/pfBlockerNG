@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -27,14 +28,15 @@ func TestAnUnlockRenewingAnExpiredOneIsPunched(t *testing.T) {
 	useWallClock(t, now)
 	store := holeStore(t)
 	tables := &fakeTables{}
-	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+	h.job = tables.job
 	expired, want := hole("192.0.2.1", "pfB_Abuse_v4", now), hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour))
 	if err := update.SetIPHoles(store, []update.IPHole{expired}); err != nil {
 		t.Fatal(err)
 	}
 
-	if queued, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{want}}); err != nil || queued {
-		t.Fatalf("set = %v, %v; want it carried out", queued, err)
+	if err := setWithTheCheck(t, h, store, ipUnlockRequest{Unlocks: []update.IPHole{want}}, func() {}); err != nil {
+		t.Fatalf("set = %v, want it carried out", err)
 	}
 	if got := tables.did(); !slices.Equal(got, []string{"punch pfB_Abuse_v4 192.0.2.1"}) {
 		t.Errorf("the Outpost ran %q, want 192.0.2.1 punched", got)
