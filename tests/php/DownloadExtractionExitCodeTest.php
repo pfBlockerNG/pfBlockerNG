@@ -614,7 +614,7 @@ final class DownloadExtractionExitCodeTest extends TestCase
 	 */
 	public function testEtBodyCapturesAndChecksHelperExit(): void
 	{
-		$start = strpos(self::$source, "if (strpos(\$list_url, 'iprepdata.txt') !== FALSE) {");
+		$start = strpos(self::$source, 'if (pfb_feed_url_is_et_iqrisk($list_url)) {');
 		$this->assertNotFalse($start, 'the ET branch must still be in pfb_download()');
 		$brace = strpos(self::$source, '{', $start);
 		$this->assertNotFalse($brace);

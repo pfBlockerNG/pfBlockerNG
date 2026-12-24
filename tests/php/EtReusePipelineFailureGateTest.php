@@ -58,7 +58,7 @@ final class EtReusePipelineFailureGateTest extends TestCase
 	 */
 	private function reuseEtScope(): string
 	{
-		$et = strpos(self::$source, 'strpos($row[\'url\'], \'iprepdata.txt\') !== FALSE');
+		$et = strpos(self::$source, 'if (pfb_feed_url_is_et_iqrisk($row[\'url\'])) {');
 		$this->assertNotFalse($et, 'reuse ET dispatch anchor missing');
 		$download = strpos(self::$source, 'pfb_download(new PfbDownloadRequest(', $et);
 		$this->assertNotFalse($download, 'reuse scope end anchor missing');

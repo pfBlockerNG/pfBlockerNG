@@ -469,6 +469,49 @@ def test_dnsbl_disabled_row_reserved_header_rejected_leaves_config_unchanged(
         _del_rowid(vm, CFG_DNSBL, rowid)
 
 
+# issue #5638: an ET IQRisk feed belongs in an IPv4 group; the DNSBL group page refuses it while its row is enabled.
+_ET_IQRISK_URL = "https://192.0.2.10/0123456789abcdef/reputation/iprepdata.txt.gz"
+
+
+def test_dnsbl_enabled_et_iqrisk_source_is_refused_and_a_disabled_one_saves(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """An enabled ET IQRisk Source aborts a DNSBL group save; the same row disabled saves (issue #5638).
+
+    Tier B: save-time POST behaviour, invisible to a GET-only Tier-A ``ui_render`` check.
+
+    Given:
+        A valid DNSBL group at a free rowid with its Disabled placeholder row.
+    When:
+        The group is saved with an enabled ET IQRisk Source (``iprepdata.txt`` in its URL).
+    Then:
+        The page names the row and says the feed belongs in an IPv4 group, and config.xml keeps the
+        placeholder row. Saved again with that row disabled, the group saves with the row in it.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    base = f"{CFG_DNSBL}/{rowid}"
+    good = "smokeetiqrisk"
+    et_row = {"format-0": "auto", "url-0": _ET_IQRISK_URL, "header-0": "ETIQRisk"}
+    try:
+        _post_form(webui, _dnsbl_payload(rowid, good))
+        assert helpers.config_get(vm, f"{base}/row/0/url") == "", "precondition: the placeholder row has no URL"
+
+        _post_form(
+            webui,
+            _dnsbl_payload(rowid, good, **et_row, **{"state-0": "Enabled"}),
+            expect_rejection="Line 1: the ET IQRisk feed [ ETIQRisk ] belongs in an IPv4 group",
+        )
+        assert helpers.config_get(vm, f"{base}/row/0/url") == "", "the refused save must not store the ET IQRisk Source"
+
+        _post_form(webui, _dnsbl_payload(rowid, good, **et_row, **{"state-0": "Disabled"}))
+        assert helpers.config_get(vm, f"{base}/row/0/url") == _ET_IQRISK_URL, "a disabled ET IQRisk row must save"
+        assert helpers.config_get(vm, f"{base}/row/0/state") == "Disabled"
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+
+
 # --------------------------------------------------------------------------- #
 # issue #1104: the save-time url-N character guard, end-to-end through a real
 # CSRF POST + config.xml round-trip. format=geoip is deliberate -- its OWN
