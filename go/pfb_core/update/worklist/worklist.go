@@ -255,12 +255,9 @@ func (b *builder) forcedDownload() bool {
 }
 
 // keepsList reports whether only a forced download fetches c again (issue #5857): a feed on Hold, or of a group updated Never, that has
-// its list. New country data still rebuilds a geoip feed of such a group.
-func (b *builder) keepsList(c candidate) bool {
-	if c.feed.State == "hold" {
-		return feedstage.ListsPublished(c.dir, c.feed)
-	}
-	return !c.walked && !c.feed.Custom && c.marker == "" && fetched(c) && !(b.in.GeoIPChanged && c.feed.Format == "geoip")
+// its list.
+func keepsList(c candidate) bool {
+	return (c.feed.State == "hold" || c.feed.Never) && feedstage.ListsPublished(c.dir, c.feed)
 }
 
 // stillPending are the feeds of the settings, in walk order, pending, in extra or waiting for a value of their credential set, and
@@ -268,7 +265,7 @@ func (b *builder) keepsList(c candidate) bool {
 func (b *builder) stillPending(cands []candidate, done map[string]bool, extra []string) []string {
 	never, waits := map[string]bool{}, map[string]bool{}
 	for _, c := range cands {
-		never[c.feed.ID], waits[c.feed.ID] = b.never(c), c.walked && c.stop == "credential_missing" && !b.keepsList(c)
+		never[c.feed.ID], waits[c.feed.ID] = b.never(c), c.walked && c.stop == "credential_missing" && !keepsList(c)
 	}
 	var out []string
 	for _, id := range b.configured {
@@ -313,7 +310,7 @@ func (b *builder) settle(plan Plan, cands []candidate) Plan {
 // verdict stands (past the retry cap or failed, it stays pending); a feed that keeps its list (keepsList) is held, as the walk
 // holds one on Hold.
 func (b *builder) build(c candidate, item Item, planned bool) (Item, bool) {
-	held := c.stop == "" && b.keepsList(c)
+	held := c.stop == "" && keepsList(c)
 	switch {
 	case !planned && held:
 		item = b.hold(c, "none")
@@ -420,7 +417,7 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 		// A custom list compares its own text, and a Reload reads no verdict (feedstage).
 		if !c.feed.Custom && force == "none" {
 			change.Verdict = feedstage.VerdictUnchanged
-			if c.stop == "" && !b.keepsList(c) && (present(c.path(".fail")) || !fetched(c) || c.downloaded()) {
+			if c.stop == "" && !keepsList(c) && (present(c.path(".fail")) || !fetched(c) || c.downloaded()) {
 				change.Verdict = feedstage.VerdictChanged
 			}
 		}
@@ -646,7 +643,9 @@ func (b *builder) feeds(scope string) []listed {
 			walked := text(group, "updateFrequency") != "Never"
 			for _, row := range list(group, "feeds") {
 				if text(row, "state") != "disabled" && text(row, "url") != "" {
-					out = append(out, listed{Feed: feedFor(kind, group, row, b.in.Settings["credentials"]), walked: walked})
+					f := feedFor(kind, group, row, b.in.Settings["credentials"])
+					f.Never = !walked && !(b.in.GeoIPChanged && f.Format == "geoip") // new country data still rebuilds a geoip feed
+					out = append(out, listed{Feed: f, walked: walked})
 				}
 			}
 			if custom := text(group, "customList"); custom != "" {
@@ -740,9 +739,6 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 			if c.stop = "credential_missing"; removeIfExists(c.path(".fail")) != nil {
 				c.stop = "fail_marker_remove_failed"
 			}
-		}
-		if c.stop == "" && b.forcedDownload() && b.keepsList(c) {
-			c.feed.SkipFeedPassed = true // its marker would ask for a retry each quarter hour (issue #5857)
 		}
 		out = append(out, c)
 	}

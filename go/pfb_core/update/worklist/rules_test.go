@@ -137,8 +137,8 @@ func TestForceCheckRunsAHeldFeed(t *testing.T) {
 	f.row()["state"] = "hold"
 	writeFile(t, f.path(".fail"), "")
 	item := onlyItem(t, build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: "download"})))
-	if item.Change.Force != "download" || item.Checked || !item.Feed.SkipFeedPassed {
-		t.Fatalf("item = %+v; want it run with the force, unchecked, and no fail marker left by a failure", item)
+	if item.Change.Force != "download" || item.Checked {
+		t.Fatalf("item = %+v; want it run with the force, unchecked", item)
 	}
 }
 

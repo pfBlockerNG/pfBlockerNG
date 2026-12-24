@@ -86,9 +86,11 @@ type Feed struct {
 	SuppressionCIDR int    // the group's IPv4 Suppression CIDR Limit, over Config.FloorV4 when set; no limit cuts a geoip feed
 	// SkipFeedPassed: the feed's failures today are past the skipfeed threshold, so a failed transfer removes the fail marker
 	// instead of creating it (pfb_download_failure()). The caller computes it from today's failure count: the skipfeed
-	// setting against $pfb['failed'][$header], as pfb_download_failure() does (worklist.Build). It sets it too for the forced
-	// download of a feed on Hold or updated Never that has its list, which nothing retries (issue #5857).
+	// setting against $pfb['failed'][$header], as pfb_download_failure() does (worklist.Build).
 	SkipFeedPassed bool
+	// Never: a feed of a group updated Never. As one on Hold, it is downloaded or resolved again only by a forced download once it has
+	// its list (issue #5857).
+	Never bool
 }
 
 // Result is what a run did. Disposition is changed (the source changed and the feed was parsed), reparsed (parsed again from
@@ -230,6 +232,17 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		}
 	}
 
+	kept := (f.Never || f.State == "hold") && parsedArtifactsExist(live, f.Kind)
+	// The lists may be back after a reboot only since the work list was decided (issue #5002), so the stage decides this again.
+	reuse := f.Never && kept && change.Force == "none"
+	if reuse && !hasOrig { // nothing to parse again
+		result.Disposition, result.Reason = "held", "never"
+		return result
+	}
+	if reuse {
+		change.Verdict = VerdictUnchanged
+	}
+
 	runDir, err := openRun(dir, f.Name)
 	if err != nil {
 		return failedFeed(f.ID, "fetch", "run_folder_failed")
@@ -312,6 +325,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
+		case reuse: // the source is not asked, a whois or asn feed's neither: the reuse rule below decides
 		case f.Custom && !f.WhoisConvert:
 			same, err := sameFileContents(origPath, f.CustomText)
 			if err != nil {
@@ -425,7 +439,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				switch {
 				case cancelled:
 					reason = "cancelled"
-				case f.SkipFeedPassed:
+				case f.SkipFeedPassed || kept: // a forced download that nothing retries (issue #5857)
 					clearFail = true
 				default:
 					file, err := create(feedPath(feed, ".fail"))

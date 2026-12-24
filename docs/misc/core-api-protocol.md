@@ -1439,12 +1439,13 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 
 | `trigger` | Runs | Other parameters |
 |---|---|---|
-| `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`) | `scope`, `force` |
+| `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`); of the Extras, whatever the scope and the force, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `force` |
 | `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope` and `force` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
 
 With `force` `download` or `both`, a `manual` Update downloads every enabled feed of its scope, also one of a group whose
-`updateFrequency` is `Never` and one whose `state` is `hold` (issue #5857); one of these that fails keeps its list and is not retried.
+`updateFrequency` is `Never` and one whose `state` is `hold` (issue #5857); one of these that fails keeps its list and is not retried. No other
+Update downloads or resolves such a feed again while it has its list, but for a `parse` when its saved download is gone.
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `force`) and nothing
