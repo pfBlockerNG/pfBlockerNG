@@ -5123,12 +5123,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// Reputation is v4-only (§1.2); the v6 pass is always a dedup-only passthrough.
 		$pfb_rec_repmode = ($pfb_rec_family === 'v4') ? $pfb_rec_matrix['repmode'] : 'off';
 		$pfb_rec_max     = ($pfb_rec_repmode === 'dmax') ? $pfb['dmax'] : (($pfb_rec_repmode === 'pmax') ? $pfb['pmax'] : '0');
+		$pfb_rec_followup = pfb_ip_recompute_followup($pfb_rec_family, $pfb_rec_matrix, (string) $pfb['pmax']);
 
 		pfb_ip_recompute_mark_ran(
 			$pfb_rec_family,
-			static function () use ($pfb, $pfb_rec_family, $pfb_rec_memberlist, $pfb_rec_countsfile, $pfb_rec_matrix, $pfb_rec_repmode, $pfb_rec_max, $elog): void {
+			static function () use ($pfb, $pfb_rec_family, $pfb_rec_memberlist, $pfb_rec_countsfile, $pfb_rec_matrix, $pfb_rec_repmode, $pfb_rec_max, $pfb_rec_followup, $elog): void {
 				exec("{$pfb['script']} recompute {$pfb_rec_family} " . escapeshellarg($pfb_rec_memberlist) . ' ' . escapeshellarg($pfb_rec_countsfile)
-					. " {$pfb_rec_matrix['dedup']} {$pfb_rec_repmode} {$pfb_rec_max} {$pfb['ccexclude']} {$pfb['ccwhite']} {$pfb['ccblack']} {$elog}");
+					. " {$pfb_rec_matrix['dedup']} {$pfb_rec_repmode} {$pfb_rec_max} {$pfb['ccexclude']} {$pfb['ccwhite']} {$pfb['ccblack']} {$pfb_rec_followup} {$elog}");
 			},
 			$pfb_recompute_ran_v4,
 			$pfb_recompute_ran_v6
@@ -5139,7 +5140,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// above; run the legacy pMax exec over the emitted deny files -- today's pMax
 	// semantics, unmodified (issue #1084).
 	if ($pfb_rec_matrix['legacy_pmax_followup']) {
-		exec("{$pfb['script']} pmax x {$pfb['pmax']} {$elog}");
+		exec("{$pfb['script']} pmax x {$pfb['pmax']} {$pfb_rec_matrix['dedup']} {$elog}");
 	}
 
 	#################################################
