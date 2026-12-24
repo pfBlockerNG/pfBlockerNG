@@ -240,6 +240,7 @@ if ($_POST) {
 		}
 
 		// Apply MaxMind locale changes if required
+		$pfb_maxmind_convert = FALSE;
 		if (in_array($_POST['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es')) &&
 		    in_array($pconfig['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es'))) {
 
@@ -253,7 +254,7 @@ if ($_POST) {
 						// Execute MaxMind update and generate pfSense Notice message on completion
 						$maxmind_esc    = escapeshellarg($maxmind);
 						$p_maxmind_esc  = escapeshellarg($p_maxmind);
-						mwexec_bg("/usr/local/bin/php /usr/local/www/pfblockerng/pfblockerng.php ugc {$maxmind_esc} {$p_maxmind_esc} >> {$pfb['extraslog']} 2>&1");
+						$pfb_maxmind_convert = TRUE;	// started below, once the new locale is stored
 
 						$savemsg = "The MaxMind language locale is being changed from [ {$maxmind_esc} to {$p_maxmind_esc} ]. "
 							. "A pfSense Notice message will be submitted on completion.";
@@ -341,7 +342,15 @@ if ($_POST) {
 		}
 
 		if (!$input_errors) {
-			write_config('[pfBlockerNG] save IP settings');
+			if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save IP settings'))) {
+				$input_errors[] = gettext('IP: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+			}
+		}
+
+		if (!$input_errors) {
+			if ($pfb_maxmind_convert) {
+				mwexec_bg("/usr/local/bin/php /usr/local/www/pfblockerng/pfblockerng.php ugc {$maxmind_esc} {$p_maxmind_esc} >> {$pfb['extraslog']} 2>&1");
+			}
 			// issue #5634: a new token lets the next ASN lookup try the download at once, also for
 			// the networks cached as Unknown.
 			if ($pfb_asn_token_post !== '') {

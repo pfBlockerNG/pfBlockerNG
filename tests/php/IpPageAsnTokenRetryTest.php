@@ -44,12 +44,12 @@ final class IpPageAsnTokenRetryTest extends TestCase
 	private function afterSave(string $token, string $was = '24hour', string $now = '24hour'): void
 	{
 		$src = (string) file_get_contents(self::IP_PHP);
-		$start = strpos($src, "write_config('[pfBlockerNG] save IP settings');");
+		$start = strpos($src, "// issue #5634: a new token lets the next ASN lookup");
 		$end = strpos($src, 'pfb_mark_pending_changes();', (int) $start);
-		$this->assertNotFalse($start, 'the IP save write_config() call not found');
+		$this->assertNotFalse($start, 'the code after the IP save write not found');
 		$this->assertNotFalse($end, 'the IP save pending-changes mark not found');
-		$region = substr($src, $start + strlen("write_config('[pfBlockerNG] save IP settings');"), $end - $start
-		    - strlen("write_config('[pfBlockerNG] save IP settings');"));
+		$this->assertStringContainsString("write_config('[pfBlockerNG] save IP settings')", substr($src, 0, $start), 'it runs after the write');
+		$region = substr($src, $start, $end - $start);
 		$GLOBALS['pfb']['iconfig']['asn_reporting'] = $now;
 		$run = static function (string $region, string $pfb_asn_token_post, array $pconfig): void {
 			global $pfb;
