@@ -76,7 +76,7 @@ job, by its name; a Starlark one is no job (#5107): Core runs it itself ([Starla
 and connects to the Unix `SOCK_SEQPACKET` socket at the absolute `PATH`, on which the Outpost listens. pfSense does not use it. The
 messages, the jobs and their rules are the same, except for the [listeners](#listeners), which Core then binds itself. On a Linux
 platform with nftables the Outpost is `go/pfb_nft_outpost`, which serves the CrowdSec `tables` operations,
-the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-listed` operation of an Update's Kill States, the `iphole` job, the `localfeed` job, whose file it reads itself, with its own rights and only when everyone may read it ([Local feeds](nft-outpost.md#local-feeds)), and the `apply` job, which it carries out on its set files with this API's `GetResources`,
+the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-listed` operation of an Update's Kill States, the `iphole` job, the [`pinholes`](#pinholes) job, the `localfeed` job, whose file it reads itself, with its own rights and only when everyone may read it ([Local feeds](nft-outpost.md#local-feeds)), and the `apply` job, which it carries out on its set files with this API's `GetResources`,
 `GetResourceBody` and `SaveDNSBLStats` ([its flags, the requests it serves and the set-file contract](nft-outpost.md)).
 
 - **Connections:** Core makes one for each request, closes it as soon as the request is sent or answered, and leaves what the request
@@ -178,8 +178,9 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
 
 #### Pinholes
 
-While pfB-ZTA protects an interface (`ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link:
-its argument is the operation, `replace`, `patch` or `list`, and descriptor 0 holds the change as JSON,
+While pfB-ZTA protects an interface (`ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link.
+When it protects none, Core sends one `replace` without interfaces, which turns it off, also after a start. The
+arguments are the operation, `replace`, `patch` or `list`, and the length of the change; descriptor 0 holds the change as JSON,
 `{"interfaces", "open": [{"client", "destination", "seconds"}], "close": [...]}` (`go/internal/link/pinholes.go`). The Outpost
 answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
 since a DNS reply waits for them. [Architecture notes](architecture-notes.md) say what each Outpost does with them. Each interface of
@@ -453,7 +454,7 @@ adapter and notices; without it, the settings file (`--settings-file`, else the 
 The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; `settings.AdapterDNS`):
 
 - `dns` answers the platform data raw as pfSense holds it (`pfb_core_dns_platform()`): what each interface-list token resolves to
-  (its state and addresses), the interfaces and VIPs with their descriptions, the Resolver VIPs, the Resolver (whether it is enabled,
+  (its state and addresses), the interfaces and VIPs with their descriptions and devices, the Resolver VIPs, the Resolver (whether it is enabled,
   its port and Unbound's PROXYv2 backend port), the System > General Setup servers and the learned ones (only
   when the list may be overridden), host and domain overrides, static DHCP mappings, and Kea's control sockets and lease files. Core
   owns every rule it applies to them (`dnsConfigOf()`).

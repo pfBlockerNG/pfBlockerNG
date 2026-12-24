@@ -17,12 +17,12 @@ pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket 
 | ---- | ------- |
 | `--jobs-socket PATH` | The Unix `SOCK_SEQPACKET` socket the Outpost listens on, an absolute path. The platform makes its folder. The Outpost replaces a socket a previous run left there and sets the mode to `0660`. |
 | `--core-uid UID` | The only user id admitted. Any other connection is closed unanswered, judged by the kernel's credential of the peer (`SO_PEERCRED`). |
-| `--set-dir PATH` | The folder of the set files, their lock and the apply's cursor file, an absolute path. The platform makes it, owned by the Outpost's user. |
+| `--set-dir PATH` | The folder of the set files, their lock, the apply's cursor file and the script of a running `pinholes` request, an absolute path. The platform makes it, owned by the Outpost's user. |
 | `--core-socket PATH` | Core's API socket, an absolute path, from which the `apply` job fetches the sets. Without it the `apply` job is refused. Core must admit the Outpost's user id (`--allow-uid`) and let it reach the socket (`--socket-group`). |
 | `--log-group N` | The NFLOG group, 0 to 65535, whose packets are sent to Core as [firewall events](#firewall-events). It needs `--core-socket`. Without it nothing is read. |
 | `--feed-local-dir DIR` | A folder a local (`file://`) feed may sit directly in, an absolute path; repeatable ([Local feeds](#local-feeds)). Without one the `localfeed` job is refused. |
 | `--table "FAMILY NAME"` | The nftables table that holds the sets. Default `inet andaru`. |
-| `--nft PATH` | The `nft` program, an absolute path, which `counts`, `counters` and `set-counters` run. Default `/usr/sbin/nft`. |
+| `--nft PATH` | The `nft` program, an absolute path, which `counts`, `counters`, `set-counters` and `pinholes` run. Default `/usr/sbin/nft`. |
 
 It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for nftables,
 the NFLOG group and the connection tracking table, and nothing else. Besides the standard library it links `golang.org/x/sys`, `github.com/zeebo/xxh3` (the xxh128 of
@@ -33,7 +33,7 @@ Core's resource digests) and, for the refills, `github.com/google/nftables` with
 
 Core calls the jobs it calls on pfSense; this Outpost carries out the ones it serves on the set files and nftables.
 `tables` requests run one at a time, in the order the Outpost reads them. Core sends a call only once the one before it
-was answered or abandoned, and a request abandoned before its turn never runs. Apply jobs and `iphole` jobs each
+was answered or abandoned, and a request abandoned before its turn never runs. Apply, `iphole` and `pinholes` jobs each
 run in a queue of their own (below). Other jobs are answered at once.
 
 The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
