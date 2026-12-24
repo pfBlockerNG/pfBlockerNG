@@ -243,7 +243,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` |
 | `SimulateFirewall` | a `fwsim.Packet` | a `fwsim.Result`: what pf would do with a new connection ([SimulateFirewall](#simulatefirewall)); the pfSense Outpost's own, read-only |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
-| `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
+| `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
 | `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
@@ -391,7 +391,7 @@ at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside th
 does not wait for the window.
 
 - **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
-  Update read at its start: one placed while it runs still waits. A Reload (`force` `parse`) does not settle it while an enabled group has a
+  Update read at its start: one placed while it runs still waits. A Reload (`forceParse` alone) does not settle it while an enabled group has a
   Domain/AS list (`whoisConvert`), which it does not resolve again (issue #5831). An Update whose apply fails, or that is skipped or ends before its record,
   leaves the change waiting, and so does a `retry`, `scheduled` or one-scope Update (as issue #4621).
 - **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last, as after
@@ -840,10 +840,10 @@ project; a new feed cannot take the header of any stored row of its type that do
 the Groups page first. A write leaves a hidden group's own fields and rows untouched; the one exception is the type-wide
 rule above: a header Core drops from the type is removed from every group of the type, hidden ones included.
 A write flags no custom list for a rebuild (issues #4450 and #5718). While the package is on, an enabled group's custom list is
-rebuilt from the projection by a `manual` Update of its scope with `force` `none`, `download` or `both`, by an `apply` Update, and,
+rebuilt from the projection by a `manual` Update of its scope that is no Reload (`forceParse` without a `forceDownload`), by an `apply` Update, and,
 inside the apply window, by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. A `manual`
-Update of scope `both` with `force` `parse` rebuilds from the projection too, but for a Domain/AS list (`whoisConvert`), whose stored
-answer it parses again (issue #5831). Every other Update leaves the list as it is; `parse` of one scope parses the stored text again.
+Update of scope `both` that is a Reload rebuilds from the projection too, but for a Domain/AS list (`whoisConvert`), whose stored
+answer it parses again (issue #5831). Every other Update leaves the list as it is; a Reload of one scope parses the stored text again.
 Any `parse` takes the projection's text when none is stored.
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
@@ -1439,16 +1439,24 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 
 | `trigger` | Runs | Other parameters |
 |---|---|---|
-| `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`); of the Extras, whatever the scope and the force, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `force` |
-| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope` and `force` are refused |
-| `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
+| `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled` or `feeds`, default `none`); of the Extras, whatever the scope and what is forced, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
+| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
+| `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope`, `forceParse` and `forceDownload` are refused |
 
-With `force` `download` or `both`, a `manual` Update downloads every enabled feed of its scope, also one of a group whose
-`updateFrequency` is `Never` and one whose `state` is `hold` (issue #5857); one of these that fails keeps its list and is not retried. No other
-Update downloads or resolves such a feed again while it has its list, `parse` included when its saved download is gone.
+What `forceDownload` downloads again, whether it is due or not and without asking the source whether it changed (issue #5906):
+
+| `forceDownload` | Downloads |
+|---|---|
+| `none` | nothing |
+| `scheduled` | the enabled feeds of the scope, but for one that has its list and whose group's `updateFrequency` is `Never` or whose `state` is `hold` |
+| `feeds` | every enabled feed of the scope, those included (issue #5857) |
+
+A feed whose body turns out unchanged is not parsed again without `forceParse`; a Custom List always is. A feed set to `Never` or on
+`hold` that has its list is downloaded or resolved again by `feeds` alone, `forceParse` without its saved download included: when that
+download fails, the feed keeps its list and nothing retries it.
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
-(`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `force`) and nothing
+(`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `forceParse`, `forceDownload`) and nothing
 starts. `conflict` means an Update is running. `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
 a quarter-hour run, so one whose model cannot be built from the settings (not initialized, or a value the schedule refuses)
 starts nothing and is `unavailable` too, with the reason, as `GetSchedule` is; a `scheduled` one is logged and skipped. An
@@ -1477,7 +1485,7 @@ number, `"-1"`, `"abc"`, `"1.5"`, `""`), is `invalid_argument` with a field erro
 | Field | Value |
 |---|---|
 | `running` | `true` while an Update runs, explicitly `false` otherwise |
-| `update` | `null` until Core has a current Update or retained worker receipt; otherwise `{"trigger", "scope", "force", "startedAt", "finishedAt", "result"}` from that Update's status: times are Unix seconds, `finishedAt` and `result` appear only once it ended, `result` `success` (exit 0 and usable result), `skipped` (exit 75) or `failed` |
+| `update` | `null` until Core has a current Update or retained worker receipt; otherwise `{"trigger", "scope", "forceParse", "forceDownload", "startedAt", "finishedAt", "result"}` from that Update's status: times are Unix seconds, `finishedAt` and `result` appear only once it ended, `result` `success` (exit 0 and usable result), `skipped` (exit 75) or `failed` |
 | `log` | the per-Update transcript's bytes from the cursor, at most 64 KiB, never ending inside a UTF-8 character; `""` before the first Update |
 | `next` | the cursor after `log`, a JSON string: pass it as `after` in the next call; `"0"` before the first Update |
 | `pendingApply` | `true` while the settings file Core read last (`--settings-file`) holds a `pendingToken` that no apply has settled ([Settings backends](#settings-backends)); absent otherwise, and always absent with another settings backend |
@@ -2312,8 +2320,9 @@ family covers besides its own `table`, each as far as its feeds hold the address
 The worker receives this request on stdin and reports progress and results as follows:
 
 - **stdin:** one JSON object, `{"version": 1, "trigger": "scheduled|manual|apply|retry", "scope": "ip|dnsbl|both",
-  "force": "none|parse|download|both", "feeds": [ids], "extras": ["extra:dcc", "extra:bl"], "lifecycle": "install", "pkgOp":
-  "install|upgrade|reinstall|delete"}`. `feeds`, `extras`, `lifecycle` and `pkgOp` are left out when empty, and the last two
+  "force": "none|parse|download|both", "reach": "feeds", "feeds": [ids], "extras": ["extra:dcc", "extra:bl"], "lifecycle": "install", "pkgOp":
+  "install|upgrade|reinstall|delete"}`. `force` is the forced parts of `StartUpdate`, `both` for a parse and a download, and `reach` is there only when the
+  forced download takes all feeds. `reach`, `feeds`, `extras`, `lifecycle` and `pkgOp` are left out when empty, and the last two
   are what `StartUpdate` was given; a feed id is the schedule's (`ipv4:<header>_v4`, `ipv6:<header>_v6`, `dnsbl:<header>`). A `scheduled` or `retry`
   Update names what to run; a `manual` one runs its scope. `lifecycle` is only
   `install` and `pkgOp` only `install`, `upgrade`, `reinstall` or `delete`; absent or `null` is none, and any other value or
@@ -2428,7 +2437,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   only when a pass runs. Exit status 75 of the apply makes the Update `skipped`, 2 fails it; what an apply that failed
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
   snapshot's, as the settings read gave it, and only an `apply` Update or a `manual` Update of scope `both` hands one:
-  only a walk of every feed of that snapshot builds all a pending change added. A Reload (`force` `parse`) of scope `both` hands none
+  only a walk of every feed of that snapshot builds all a pending change added. A Reload (`forceParse` alone) of scope `both` hands none
   while a change waits and an enabled group has a Domain/AS list (issue #5831): it does not resolve the list, and Core has no record
   of the names the list was last resolved from, so the change may be that list's. A `retry`, `scheduled` or one-scope
   `manual` Update hands none, and the apply of an Update that hands none for these reasons settles nothing and moves no HA apply record (of a Reload's, only while a change waits); the change stays pending for the
@@ -2611,7 +2620,7 @@ scheduled Update inside the window does (issue #5500): a new download held back 
 consumes the marker once every selected category of the provider was built; a category it cannot run or that fails keeps the
 marker. It also builds, without a marker, a selected category that can run and lacks its published list or its saved download,
 when the provider's folder holds its file (issue #5555): a category selected after its provider's download was built. Any
-`apply` Update does so while the package and the Blacklist categories are on, a page save's too. A Reload (`force` `parse`)
+`apply` Update does so while the package and the Blacklist categories are on, a page save's too. A Reload (`forceParse` alone)
 that does not read a category's new download, as it parses the saved one, keeps the provider's marker and does not pay
 `applyHeld` (issue #5554). A category without a marker that fails is tried again by the next `apply` Update. A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
@@ -3190,7 +3199,7 @@ still run. A `manual`, `apply` or `retry`
 Update asked for is unaffected.
 
 **The Update page** (`pfblockerng_update.php`) is Core's client. Run Now, Force and the Wizard reload call `pfb_update_start()`: a
-`StartUpdate` of `manual` with the page's scope and force (allow-listed before the call), and an Update that already runs is
+`StartUpdate` of `manual` with the page's scope and forced parts (allow-listed before the call), and an Update that already runs is
 `conflict`, reported as "An Update is running." The live view polls `?ajax=update[&after=<cursor>]` once a second:
 `pfb_update_view_response()` relays `GetUpdate` as `{running, done, log, next, update}` (`after` only as the string of decimal digits
 it is; anything else is dropped), and the poller stops when `done` and the log is drained. A changed `update.startedAt` clears

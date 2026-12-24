@@ -235,15 +235,15 @@ cannot run, which an `apply` Update leaves out. A feed whose source changed stil
 for its next check. An Update of one scope settles nothing and works as before (`go/pfb_core/update/worklist/worklist.go` `pass` and `walk`,
 `go/pfb_core/update/stages.go` `changeDetection`).*
 
-*Amendment 2026-12-24 (issue #5857): a `manual` Update with `force` `download` or `both` runs every enabled feed of its scope with
-that force, in a group updated `Never` and on Hold too, which replaces what the amendments for issues #5718 and #5831 say of the
-feeds of a `Never` group. It changes no setting. When the download of such a feed fails and the feed has its list, the feed keeps the list and
-leaves no `.fail` marker, so nothing retries it. No other Update downloads such a feed again while it has its list, nor resolves a
-`whois` or `asn` one: not for a `.fail` marker, a pending mark, or a saved download that a reboot took (issue #5002). Without its saved
-download the list stays as it is, whatever setting or list script changed, until a forced download; a Reload (`force` `parse`) keeps it
-too. Such a feed asks its source nothing, so only a forced download reports that its credential has no value. New country data still
-rebuilds a `geoip` feed of a group updated `Never`. Custom Lists keep their own rule (`go/pfb_core/update/worklist/worklist.go` `walk` and `keepsList`,
-`go/pfb_core/update/feedstage/feedstage.go` `Run`).*
+*Amendment 2026-12-24 (issues #5857 and #5906): `StartUpdate` takes `forceParse` and `forceDownload` (`none`, `scheduled` or `feeds`) in
+place of `force`. The request the worker reads keeps `force`, whose `none`, `parse`, `download` and `both` this document names, and gains
+`reach`: `feeds` when the forced download takes all feeds. A feed set to `Never` or on Hold that has its list is downloaded or
+resolved again only by such a download, which replaces what the amendments for issues #5718 and #5831 say of the feeds of a `Never`
+group. No other Update does it: not for a `.fail` marker, a pending mark, a changed source, or a saved download that a reboot took
+(issue #5002), without which the list stays as it is. It changes no setting. When the download fails and the feed has its list, the
+feed keeps the list and leaves no `.fail` marker, so nothing retries it. New country data still rebuilds a `geoip` feed of a group
+updated `Never`, and Custom Lists keep their own rule. A forced download without a forced parse does not parse a feed again whose
+body is unchanged (`go/pfb_core/update/worklist/worklist.go` `walk` and `keepsList`, `go/pfb_core/update/feedstage/feedstage.go` `Run`).*
 
 ### 4. Locks
 
