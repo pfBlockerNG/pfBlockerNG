@@ -22,6 +22,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
@@ -760,11 +761,12 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	h.instance = hex.EncodeToString(instance)
 	h.own, _ = binder.(*ownListeners)
 	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
+	h.neighbours = newNeighbours(platform.Neighbours, logger.Printf)
 	holes, end := context.WithCancel(context.WithoutCancel(ctx))
-	h.endHoles, h.pinholes = end, pinhole.NewKeeper(holes, platform.Pinholes, logger.Printf)
+	h.endHoles, h.pinholes = end, pinhole.NewKeeper(holes, platform.Pinholes,
+		func(client netip.Addr) func() pinhole.Device { return h.neighbours.look(holes, client) }, logger.Printf)
 	h.gateway.SetPinholes(h.pinholes.Reply)
 	h.tell(func(w *wants) { w.config = true })
-	h.neighbours = newNeighbours(platform.Neighbours, logger.Printf)
 	if st != nil {
 		st.Refuse(h.refuseClients)
 		// issue #4623: every change of the settings Core holds is served, as SettingsChanged serves it, whoever read it
@@ -790,6 +792,19 @@ func (h *pfbDNS) stop() {
 	h.endHoles()
 	h.pinholes.Wait()
 	h.notices.Wait()
+}
+
+// denied has the clients looked up whose connections were tagged as denied (#5744). The platform knows such an address by now: it had to
+// learn its MAC address to answer it, with what the connection reached or with a reject. After a silent drop it may not.
+func (h *pfbDNS) denied(events []firewall.Event) {
+	if h == nil {
+		return
+	}
+	for _, e := range events {
+		if e.Rule.List == link.ZTAList {
+			h.pinholes.Denied(e.Source)
+		}
+	}
 }
 
 // memoryLimit is Core's soft memory limit while it hosts pfB-DNS: half the box's RAM, so that the collector works harder

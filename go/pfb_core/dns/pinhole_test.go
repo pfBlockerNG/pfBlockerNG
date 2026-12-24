@@ -20,22 +20,31 @@ var pinholeClock = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 // trackedPinholes is what trackPinholes opened, by gateway.
 var trackedPinholes sync.Map
 
+type lockedTable struct {
+	sync.Mutex
+	*pinhole.Table
+}
+
 // trackPinholes opens the pinholes in a table of its own, at a clock that stands still, and confirms each at once.
 func trackPinholes(g *gateway) {
-	table := pinhole.New()
+	table := &lockedTable{Table: pinhole.New()}
 	trackedPinholes.Store(g, table)
 	g.pinholes = func(client netip.Addr, reply []byte) <-chan struct{} {
+		table.Lock()
+		defer table.Unlock()
 		table.Open(client, reply, pinholeClock)
 		return nil
 	}
 }
 
-// tracked is every pinhole of the gateway as "client>destination lifetime", read by letting them all expire.
+// tracked is every pinhole of the gateway as "client>destination lifetime".
 func tracked(r *rig) []string {
-	table, _ := trackedPinholes.Load(r.g)
-	_, closed := table.(*pinhole.Table).Open(netip.Addr{}, nil, pinholeClock.Add(365*24*time.Hour))
+	tracked, _ := trackedPinholes.Load(r.g)
+	table := tracked.(*lockedTable)
+	table.Lock()
+	defer table.Unlock()
 	out := []string{}
-	for _, p := range closed {
+	for p := range table.Pinholes() {
 		out = append(out, p.Client.String()+">"+p.Destination.String()+" "+p.Expires.Sub(pinholeClock).String())
 	}
 	slices.Sort(out)

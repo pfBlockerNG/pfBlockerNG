@@ -747,19 +747,20 @@ $section->addInput(new Form_Select(
 	$pconfig['pfb_zta_mode'],
 	pfb_zta_modes()
 ))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
-  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the client, and blocks nothing. Default: <strong>Disabled</strong>.')
+  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device, and blocks nothing. Default: <strong>Disabled</strong>.')
 		. '<div class="infoblock"><ul>'
 		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
 		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('Your own firewall rules can match the tags. Enter one in <strong>Tagged</strong>, under the rule\'s <strong>Advanced Options</strong>:') . '</p>'
 		. '<ul>'
-		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this client this address, or it is an address of the firewall itself.') . '</li>'
+		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this device this address, or it is an address of the firewall itself.') . '</li>'
 		. '<li>' . gettext('<code>pfb_zta_denied</code>: all other addresses.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('These connections count as denied too:') . '</p>'
 		. '<ul>'
-		. '<li>' . gettext('A device asks from one address and connects from another, for example its IPv6 address.') . '</li>'
+		. '<li>' . gettext('A device connects from a new address, for example a temporary IPv6 address, before its next DNS lookup. With <strong>Monitor</strong>, usually only its first connections count as denied.') . '</li>'
+		. '<li>' . gettext('A device behind another router asks from one address and connects from another.') . '</li>'
 		. '<li>' . gettext('A port forward, 1:1 NAT or NAT reflection sends the connection to another device.') . '</li>'
 		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on.') . '</li>'
 		. '</ul>'

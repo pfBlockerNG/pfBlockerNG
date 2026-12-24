@@ -719,7 +719,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	var consume func([]firewall.Event)
 	if events != nil {
-		consume = events.Events
+		consume = func(e []firewall.Event) {
+			host.denied(e)
+			events.Events(e)
+		}
 	}
 	methods["FirewallEvents"] = firewallEvents(consume, logger.Printf)
 	methods["CheckListed"] = checkListed(events)

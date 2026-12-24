@@ -5,7 +5,6 @@ import (
 	"math/rand/v2"
 	"net/netip"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -69,6 +68,52 @@ func want(t *testing.T, what string, got []Pinhole, wanted ...string) {
 	}
 }
 
+func held(table *Table) map[key]time.Time {
+	all := map[key]time.Time{}
+	for p := range table.Pinholes() {
+		all[key{p.Client, p.Destination}] = p.Expires
+	}
+	return all
+}
+
+// change is what openFor opened and closed in table. Each of these, and each pinhole with another time, is one that openFor told of.
+func change(t testing.TB, table *Table, to Device, found map[netip.Addr]time.Duration, now time.Time) (opened, closed []Pinhole) {
+	t.Helper()
+	before := held(table)
+	touched, gone := table.openFor(to, found, now)
+	after, told := held(table), map[key]bool{}
+	for _, p := range touched {
+		if told[p] = true; after[p].IsZero() {
+			t.Fatalf("%v is told of as open and is not", p)
+		}
+	}
+	for _, p := range gone {
+		told[p] = true
+	}
+	for p, expires := range after {
+		if before[p].IsZero() {
+			opened = append(opened, Pinhole{p.client, p.destination, expires})
+		}
+		if !before[p].Equal(expires) && !told[p] {
+			t.Fatalf("%v is open until %v, which was not told", p, expires)
+		}
+	}
+	for p, expires := range before {
+		if after[p].IsZero() {
+			if closed = append(closed, Pinhole{p.client, p.destination, expires}); !told[p] {
+				t.Fatalf("%v closed, which was not told", p)
+			}
+		}
+	}
+	return opened, closed
+}
+
+// lookup is change by a reply to a client whose device is not known.
+func lookup(t testing.TB, table *Table, client netip.Addr, reply []byte, now time.Time) (opened, closed []Pinhole) {
+	t.Helper()
+	return change(t, table, Device{Addresses: []netip.Addr{client.Unmap().WithZone("")}}, addresses(reply), now)
+}
+
 // A reply opens exactly the addresses in its answer, each for the TTL of its own record and 10 minutes more.
 func TestAReplyOpensTheAddressesOfItsAnswer(t *testing.T) {
 	alias := dnsmessage.Resource{Header: header("www.example.", 5), Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("cdn.example.")}}
@@ -97,9 +142,9 @@ func TestAReplyOpensTheAddressesOfItsAnswer(t *testing.T) {
 		want  []string
 	}{
 		"A and AAAA, each with its TTL": {answers(t, address(dest1, 60), address(netip.MustParseAddr("2001:db8::1"), 300)),
-			[]string{"10.0.2.3>192.0.2.1 until 11m0s", "10.0.2.3>2001:db8::1 until 15m0s"}},
+			[]string{"10.0.2.3>192.0.2.1 until 11m0s", "2001:db8:1::7>2001:db8::1 until 15m0s"}},
 		"behind a CNAME": {answers(t, alias, address(dest1, 60)), []string{"10.0.2.3>192.0.2.1 until 11m0s"}},
-		"HTTPS hints":    {answers(t, https), []string{"10.0.2.3>192.0.2.1 until 12m0s", "10.0.2.3>192.0.2.2 until 12m0s", "10.0.2.3>2001:db8::1 until 12m0s"}},
+		"HTTPS hints":    {answers(t, https), []string{"10.0.2.3>192.0.2.1 until 12m0s", "10.0.2.3>192.0.2.2 until 12m0s", "2001:db8:1::7>2001:db8::1 until 12m0s"}},
 		"SVCB hints":     {answers(t, svcb), []string{"10.0.2.3>192.0.2.9 until 11m0s"}},
 		"no hints":       {answers(t, noHints), nil},
 		"one address twice keeps the longer TTL": {answers(t, address(dest1, 60), address(dest1, 300), address(dest1, 30)),
@@ -126,7 +171,7 @@ func TestAReplyOpensTheAddressesOfItsAnswer(t *testing.T) {
 		"no reply":      {nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			opened, closed := New().Open(clientA, c.reply, t0)
+			opened, closed := change(t, New(), Device{MAC: phone, Addresses: []netip.Addr{clientA, phoneV6}}, addresses(c.reply), t0)
 			want(t, "opened", opened, c.want...)
 			want(t, "closed", closed)
 		})
@@ -136,120 +181,177 @@ func TestAReplyOpensTheAddressesOfItsAnswer(t *testing.T) {
 // A pinhole is one client's: another client that did not ask has none, and gets its own when it asks.
 func TestPinholesArePerClient(t *testing.T) {
 	table, reply := New(), answers(t, address(dest1, 60))
-	opened, _ := table.Open(clientA, reply, t0)
+	opened, _ := lookup(t, table, clientA, reply, t0)
 	want(t, "the first client", opened, "10.0.2.3>192.0.2.1 until 11m0s")
-	opened, _ = table.Open(clientB, reply, t0.Add(time.Minute))
+	opened, _ = lookup(t, table, clientB, reply, t0.Add(time.Minute))
 	want(t, "the second client", opened, "10.0.2.4>192.0.2.1 until 12m0s")
-	_, closed := table.Open(clientB, nil, t0.Add(11*time.Minute))
+	_, closed := lookup(t, table, clientB, nil, t0.Add(11*time.Minute))
 	want(t, "closed when the first one expires", closed, "10.0.2.3>192.0.2.1 until 11m0s")
 }
 
 // One client is one client however its address is written.
 func TestAClientsAddressFormsAreOneClient(t *testing.T) {
 	table, reply := New(), answers(t, address(dest1, 60))
-	table.Open(clientA, reply, t0)
-	opened, _ := table.Open(netip.MustParseAddr("::ffff:10.0.2.3"), reply, t0)
+	lookup(t, table, clientA, reply, t0)
+	opened, _ := lookup(t, table, netip.MustParseAddr("::ffff:10.0.2.3"), reply, t0)
 	want(t, "the IPv4-mapped form", opened)
-	table.Open(netip.MustParseAddr("fe80::1"), reply, t0)
-	opened, _ = table.Open(netip.MustParseAddr("fe80::1%em0"), reply, t0)
+	reply = answers(t, address(dest6, 60))
+	lookup(t, table, netip.MustParseAddr("fe80::1"), reply, t0)
+	opened, _ = lookup(t, table, netip.MustParseAddr("fe80::1%em0"), reply, t0)
 	want(t, "the form with a zone", opened)
 }
 
 // The same address answered again is not a new pinhole: it lasts longer, and a shorter TTL never shortens it.
 func TestAnotherReplyExtendsAndNeverShortens(t *testing.T) {
 	table := New()
-	table.Open(clientA, answers(t, address(dest1, 300)), t0)                                  // until 15m
-	opened, closed := table.Open(clientA, answers(t, address(dest1, 0)), t0.Add(time.Minute)) // would be 11m
+	lookup(t, table, clientA, answers(t, address(dest1, 300)), t0)                                  // until 15m
+	opened, closed := lookup(t, table, clientA, answers(t, address(dest1, 0)), t0.Add(time.Minute)) // would be 11m
 	want(t, "opened by a shorter TTL", opened)
 	want(t, "closed by a shorter TTL", closed)
-	_, closed = table.Open(clientA, nil, t0.Add(15*time.Minute-1))
+	_, closed = lookup(t, table, clientA, nil, t0.Add(15*time.Minute-1))
 	want(t, "closed before the longer expiry", closed)
-	opened, _ = table.Open(clientA, answers(t, address(dest1, 60)), t0.Add(15*time.Minute-1))
+	opened, _ = lookup(t, table, clientA, answers(t, address(dest1, 60)), t0.Add(15*time.Minute-1))
 	want(t, "opened while it lasts", opened)
-	_, closed = table.Open(clientA, nil, t0.Add(26*time.Minute-2))
+	_, closed = lookup(t, table, clientA, nil, t0.Add(26*time.Minute-2))
 	want(t, "closed before the extended expiry", closed)
-	_, closed = table.Open(clientA, nil, t0.Add(26*time.Minute-1))
+	_, closed = lookup(t, table, clientA, nil, t0.Add(26*time.Minute-1))
 	want(t, "closed at the extended expiry", closed, "10.0.2.3>192.0.2.1 until 25m59.999999999s")
 }
 
-// A reply that renews a pinhole which has just expired keeps it: no pinhole is told of as both opened and closed.
+// A reply that renews a pinhole which has just expired keeps it.
 func TestAReplyRenewsAnExpiredPinhole(t *testing.T) {
 	table, reply := New(), answers(t, address(dest1, 60))
-	table.Open(clientA, reply, t0)
-	opened, closed := table.Open(clientA, reply, t0.Add(11*time.Minute))
+	lookup(t, table, clientA, reply, t0)
+	opened, closed := lookup(t, table, clientA, reply, t0.Add(11*time.Minute))
 	want(t, "opened", opened)
 	want(t, "closed", closed)
-	_, closed = table.Open(clientA, nil, t0.Add(22*time.Minute))
+	_, closed = lookup(t, table, clientA, nil, t0.Add(22*time.Minute))
 	want(t, "closed at the new expiry", closed, "10.0.2.3>192.0.2.1 until 22m0s")
 }
 
-// numbered is the i-th address of a documentation prefix.
+// numbered is the i-th address of 100.64.0.0/10.
 func numbered(i int) netip.Addr {
-	a := netip.MustParseAddr("2001:db8::").As16()
-	a[13], a[14], a[15] = byte(i>>16), byte(i>>8), byte(i)
-	return netip.AddrFrom16(a)
+	return netip.AddrFrom4([4]byte{100, 64 + byte(i>>16), byte(i >> 8), byte(i)})
 }
 
 // fill opens n pinholes for client, for the addresses from first on; the TTLs grow by a second from ttl.
 func fill(t *testing.T, table *Table, client netip.Addr, first, n int, ttl uint32) {
 	t.Helper()
-	for done := 0; done < n; {
-		var rrs []dnsmessage.Resource
-		for ; len(rrs) < 256 && done < n; done++ {
-			rrs = append(rrs, address(numbered(first+done), ttl+uint32(done)))
-		}
-		opened, closed := table.Open(client, answers(t, rrs...), t0)
-		if len(opened) != len(rrs) || len(closed) != 0 {
-			t.Fatalf("filling up to %d: opened %d of %d and closed %d", done, len(opened), len(rrs), len(closed))
-		}
+	before := table.size
+	for i := range n {
+		table.openFor(Device{Addresses: []netip.Addr{client}}, map[netip.Addr]time.Duration{numbered(first + i): time.Duration(ttl+uint32(i)) * time.Second}, t0)
+	}
+	if table.size != before+n {
+		t.Fatalf("%d pinholes are open, want %d more than %d", table.size, n, before)
 	}
 }
 
-// At a client's limit, its pinhole that is closest to its expiry makes room. Another client's, closer still, stays.
-func TestAClientsLimitClosesItsPinholeClosestToExpiry(t *testing.T) {
+// At the limit, the pinhole closest to its expiry of the device that has the most makes room. Another device's, closer still, stays.
+func TestTheLimitClosesThePinholeClosestToExpiry(t *testing.T) {
 	table := New()
-	table.Open(clientB, answers(t, address(dest2, 1)), t0)
-	fill(t, table, clientA, 1, 4096, 1000)
+	lookup(t, table, clientB, answers(t, address(dest2, 1)), t0)
+	fill(t, table, clientA, 1, maxTotal-1, 1000)
 	// The first one is extended, so the second is now the closest.
-	table.Open(clientA, answers(t, address(numbered(1), 90000)), t0)
-	opened, closed := table.Open(clientA, answers(t, address(dest1, 60)), t0)
+	lookup(t, table, clientA, answers(t, address(numbered(1), 90000)), t0)
+	opened, closed := lookup(t, table, clientA, answers(t, address(dest1, 60)), t0)
 	want(t, "opened", opened, "10.0.2.3>192.0.2.1 until 11m0s")
-	want(t, "closed", closed, "10.0.2.3>2001:db8::2 until 26m41s")
+	want(t, "closed", closed, "10.0.2.3>100.64.0.2 until 26m41s")
 }
 
-// At a client's limit, the addresses of one reply make no room for each other, nor does one that was open already.
+// At the limit, the addresses of one reply make no room for each other, nor does one that was open already.
 func TestAtTheLimitEveryAddressOfTheReplyIsOpen(t *testing.T) {
 	table := New()
-	table.Open(clientA, answers(t, address(dest1, 1)), t0)
-	fill(t, table, clientA, 1, 4095, 1000)
-	three := answers(t, address(numbered(9000), 60), address(numbered(9001), 60), address(dest1, 60))
-	opened, closed := table.Open(clientA, three, t0)
-	want(t, "opened", opened, "10.0.2.3>2001:db8::2328 until 11m0s", "10.0.2.3>2001:db8::2329 until 11m0s")
-	want(t, "closed", closed, "10.0.2.3>2001:db8::1 until 26m40s", "10.0.2.3>2001:db8::2 until 26m41s")
-	opened, _ = table.Open(clientA, three, t0)
+	lookup(t, table, clientA, answers(t, address(dest1, 1)), t0)
+	fill(t, table, clientA, 1, maxTotal-1, 1000)
+	three := answers(t, address(numbered(100000), 60), address(numbered(100001), 60), address(dest1, 60))
+	opened, closed := lookup(t, table, clientA, three, t0)
+	want(t, "opened", opened, "10.0.2.3>100.65.134.160 until 11m0s", "10.0.2.3>100.65.134.161 until 11m0s")
+	want(t, "closed", closed, "10.0.2.3>100.64.0.1 until 26m40s", "10.0.2.3>100.64.0.2 until 26m41s")
+	opened, _ = lookup(t, table, clientA, three, t0)
 	want(t, "opened by the same reply again", opened)
 }
 
-// At the limit for all clients, the pinhole that is closest to its expiry makes room, whoever has it.
-func TestTheTotalLimitClosesThePinholeClosestToExpiry(t *testing.T) {
+// At the limit for all, the device that holds the most makes room, with the pinhole of its own that is closest to its expiry: one that
+// holds few keeps them, however soon they expire.
+func TestAtTheTotalLimitTheDeviceWithTheMostMakesRoom(t *testing.T) {
 	table := New()
-	table.Open(clientB, answers(t, address(dest2, 1)), t0)
+	lookup(t, table, clientB, answers(t, address(dest2, 1)), t0)
 	client := netip.MustParseAddr("10.0.3.0")
-	for left := 65536 - 1; left > 0; left -= 4096 {
+	for range 3 {
 		client = client.Next()
-		fill(t, table, client, 1, min(left, 4096), 1000)
+		fill(t, table, client, 1, maxTotal/4, 2000)
 	}
-	opened, closed := table.Open(clientA, answers(t, address(dest1, 60)), t0)
+	client = client.Next()
+	fill(t, table, client, 1, maxTotal/4-1, 1000)
+	opened, closed := lookup(t, table, clientA, answers(t, address(dest1, 60)), t0)
 	want(t, "opened", opened, "10.0.2.3>192.0.2.1 until 11m0s")
-	want(t, "closed", closed, "10.0.2.4>192.0.2.2 until 10m1s")
-	// A client whose only pinhole makes room for its own next one.
-	opened, closed = table.Open(clientA, answers(t, address(dest2, 60)), t0)
-	want(t, "opened by the same client", opened, "10.0.2.3>192.0.2.2 until 11m0s")
-	want(t, "closed for the same client", closed, "10.0.2.3>192.0.2.1 until 11m0s")
+	if len(closed) != 1 || closed[0].Destination != numbered(1) || closed[0].Client == client {
+		t.Fatalf("closed %q, want the closest to its expiry of a device with %d", told(closed), maxTotal/4)
+	}
+	// The next ones come from the others that hold as many, and then from all four in turn.
+	closers := map[netip.Addr]int{}
+	var forty []dnsmessage.Resource
+	for i := range 40 {
+		forty = append(forty, address(numbered(200000+i), 60))
+	}
+	if _, closed = lookup(t, table, clientA, answers(t, forty...), t0); len(closed) != 40 {
+		t.Fatalf("closed %d, want 40", len(closed))
+	}
+	for _, p := range closed {
+		closers[p.Client]++
+	}
+	if len(closers) != 4 || closers[clientB]+closers[clientA] != 0 {
+		t.Fatalf("made room: %v, want the four that hold the most", closers)
+	}
 	// An expired pinhole makes room by itself.
-	opened, closed = table.Open(clientB, answers(t, address(dest2, 60)), t0.Add(11*time.Minute))
-	want(t, "opened after an expiry", opened, "10.0.2.4>192.0.2.2 until 22m0s")
-	want(t, "closed after an expiry", closed, "10.0.2.3>192.0.2.2 until 11m0s")
+	opened, closed = lookup(t, table, clientB, nil, t0.Add(10*time.Minute+time.Second))
+	want(t, "opened after an expiry", opened)
+	want(t, "closed after an expiry", closed, "10.0.2.4>192.0.2.2 until 10m1s")
+}
+
+const (
+	phone, laptop = "02:00:00:00:00:01", "02:00:00:00:00:02"
+)
+
+var (
+	phoneV6  = netip.MustParseAddr("2001:db8:1::7")
+	phoneTmp = netip.MustParseAddr("2001:db8:1::8")
+	dest6    = netip.MustParseAddr("2001:db8:2::1")
+)
+
+// A lookup by one address of a device opens the pinhole for all its addresses of the destination's family, and one that the device gets
+// later has those that are open.
+func TestAPinholeIsForEveryAddressOfItsDevice(t *testing.T) {
+	table := New()
+	device := Device{MAC: phone, Addresses: []netip.Addr{clientA, phoneV6}}
+	opened, _ := change(t, table, device, addresses(answers(t, address(dest1, 60), address(dest6, 300))), t0)
+	want(t, "opened", opened, "10.0.2.3>192.0.2.1 until 11m0s", "2001:db8:1::7>2001:db8:2::1 until 15m0s")
+	device.Addresses = append(device.Addresses, phoneTmp)
+	opened, closed := change(t, table, device, nil, t0.Add(time.Minute))
+	want(t, "opened for the new address", opened, "2001:db8:1::8>2001:db8:2::1 until 15m0s")
+	want(t, "closed by the new address", closed)
+	opened, _ = change(t, table, device, nil, t0.Add(time.Minute))
+	want(t, "opened by the same device again", opened)
+	// An address it no longer has loses them.
+	device.Addresses = []netip.Addr{clientA, phoneTmp}
+	_, closed = change(t, table, device, nil, t0.Add(time.Minute))
+	want(t, "closed for the address that is gone", closed, "2001:db8:1::7>2001:db8:2::1 until 15m0s")
+}
+
+// An address that moves to another device leaves its pinholes behind; one whose device was not known brings them along.
+func TestAnAddressChangesItsDevice(t *testing.T) {
+	table := New()
+	lookup(t, table, clientA, answers(t, address(dest1, 60)), t0) // no MAC address is known
+	opened, closed := change(t, table, Device{MAC: phone, Addresses: []netip.Addr{clientA, clientB}}, nil, t0)
+	want(t, "opened once the device is known", opened, "10.0.2.4>192.0.2.1 until 11m0s")
+	want(t, "closed once the device is known", closed)
+	opened, closed = change(t, table, Device{MAC: laptop, Addresses: []netip.Addr{clientA}}, addresses(answers(t, address(dest2, 60))), t0)
+	want(t, "opened for the next device", opened, "10.0.2.3>192.0.2.2 until 11m0s")
+	want(t, "closed for the next device", closed, "10.0.2.3>192.0.2.1 until 11m0s")
+	_, closed = lookup(t, table, clientA, nil, t0)
+	want(t, "closed when two devices hold the address", closed, "10.0.2.3>192.0.2.2 until 11m0s")
+	_, closed = lookup(t, table, clientB, nil, t0.Add(11*time.Minute))
+	want(t, "the first device kept its own", closed, "10.0.2.4>192.0.2.1 until 11m0s")
 }
 
 // One reply opens 256 addresses at most, the first ones: it can neither hold the lock for long nor close all else of a client.
@@ -265,7 +367,7 @@ func TestOneReplyOpensALimitedNumberOfAddresses(t *testing.T) {
 		Priority: 1, Target: dnsmessage.MustNewName("."), Params: []dnsmessage.SVCParam{{Key: dnsmessage.SVCParamIPv4Hint, Value: hints}}}}}
 	for name, reply := range map[string][]byte{"records": answers(t, records...), "hints": answers(t, https)} {
 		t.Run(name, func(t *testing.T) {
-			opened, _ := New().Open(clientA, reply, t0)
+			opened, _ := lookup(t, New(), clientA, reply, t0)
 			last := netip.MustParseAddr("198.18.0.255")
 			if len(opened) != 256 || slices.ContainsFunc(opened, func(p Pinhole) bool { return last.Less(p.Destination) }) {
 				t.Fatalf("opened %d, want the first 256", len(opened))
@@ -278,12 +380,12 @@ func TestOneReplyOpensALimitedNumberOfAddresses(t *testing.T) {
 func TestAClientsMemoryFollowsItsPinholes(t *testing.T) {
 	table := New()
 	fill(t, table, clientA, 1, 4095, 0)
-	table.Open(clientA, answers(t, address(dest1, 80000)), t0)
-	_, closed := table.Open(clientA, nil, t0.Add(12*time.Hour))
+	lookup(t, table, clientA, answers(t, address(dest1, 80000)), t0)
+	_, closed := lookup(t, table, clientA, nil, t0.Add(12*time.Hour))
 	if len(closed) != 4095 {
 		t.Fatalf("closed %d, want 4095", len(closed))
 	}
-	if held := cap(table.clients[clientA].entries); held > 16 {
+	if held := cap(table.of[clientA].entries); held > 16 {
 		t.Fatalf("a client with 1 pinhole holds memory for %d", held)
 	}
 }
@@ -320,36 +422,170 @@ func TestRandomRepliesMatchAPlainMap(t *testing.T) {
 			wantClosed = append(wantClosed, Pinhole{p.client, p.destination, expires})
 			delete(model, p)
 		}
-		opened, closed := table.Open(client, answers(t, rrs...), now)
+		opened, closed := lookup(t, table, client, answers(t, rrs...), now)
 		want(t, fmt.Sprintf("step %d: opened", step), opened, told(wantOpened)...)
 		want(t, fmt.Sprintf("step %d: closed", step), closed, told(wantClosed)...)
-		if len(table.clients) != len(clients) || len(table.all.entries) != len(model) {
-			t.Fatalf("step %d: the table holds %d clients and %d pinholes, want %d and %d", step, len(table.clients), len(table.all.entries), len(clients), len(model))
+		if checkTable(t, table); len(table.of) != len(clients) || table.size != len(model) {
+			t.Fatalf("step %d: the table holds %d clients and %d pinholes, want %d and %d", step, len(table.of), table.size, len(clients), len(model))
 		}
-		for _, e := range table.open {
-			if table.all.entries[e.at[inAll]] != e || table.clients[e.Client].entries[e.at[inClient]] != e {
-				t.Fatalf("step %d: a queue does not hold the pinhole to %s where it says", step, e.Destination)
+	}
+}
+
+// checkTable has table's parts agree with each other: every device has an address and something open, is found by each, and is counted
+// for what it has.
+func checkTable(t *testing.T, table *Table) {
+	t.Helper()
+	total, entries, addresses, macs := 0, 0, 0, 0
+	for i, d := range table.most {
+		if d.at != i || i > 0 && d.size > table.most[(i-1)/2].size || len(d.Addresses) == 0 || len(d.open) == 0 || len(d.entries) != len(d.open) {
+			t.Fatalf("%v is out of place with %d open", d.Device, len(d.open))
+		}
+		if d.MAC != "" {
+			if macs++; table.macs[d.MAC] != d {
+				t.Fatalf("%v is not found by its MAC address", d.Device)
+			}
+		} else if len(d.Addresses) != 1 {
+			t.Fatalf("%v has no MAC address and is not one address", d.Device)
+		}
+		size := 0
+		for destination, e := range d.open {
+			if e.destination != destination || e.device != d || d.entries[e.at[inDevice]] != e || table.all.entries[e.at[inAll]] != e {
+				t.Fatalf("%v: %v is out of place", d.Device, destination)
+			}
+			for _, a := range d.Addresses {
+				if a.Is4() == destination.Is4() {
+					size++
+				}
+			}
+			if len(d.pinholes(e)) == 0 {
+				size++
+			}
+		}
+		for _, a := range d.Addresses {
+			if table.of[a] != d {
+				t.Fatalf("%v is not found by %v", d.Device, a)
+			}
+		}
+		if d.size != size || len(d.Addresses) > maxAddresses {
+			t.Fatalf("%v counts as %d, want %d", d.Device, d.size, size)
+		}
+		total, entries, addresses = total+size, entries+len(d.open), addresses+len(d.Addresses)
+	}
+	if table.size != total || total > maxTotal || len(table.all.entries) != entries || len(table.of) != addresses || len(table.macs) != macs {
+		t.Fatalf("the table counts %d pinholes, %d entries, %d addresses and %d MAC addresses, want %d, %d, %d and %d", table.size,
+			len(table.all.entries), len(table.of), len(table.macs), total, entries, addresses, macs)
+	}
+}
+
+// Devices get, lose and trade addresses at random: the table's parts agree with each other, and what it tells
+// is what changed.
+func TestRandomDevices(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	table, now := New(), t0
+	macs := []string{"", "", phone, laptop}
+	for range 5000 {
+		now = now.Add(time.Duration(rng.IntN(200)) * time.Second)
+		to := Device{MAC: macs[rng.IntN(len(macs))]}
+		for _, i := range rng.Perm(8)[:1+rng.IntN(4)] {
+			a := netip.AddrFrom4([4]byte{10, 0, 4, byte(i)})
+			if i >= 5 {
+				a = netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 15: byte(i)})
+			}
+			if to.Addresses = append(to.Addresses, a); to.MAC == "" {
+				break
+			}
+		}
+		found := map[netip.Addr]time.Duration{}
+		for range rng.IntN(3) {
+			d := numbered(rng.IntN(6))
+			if rng.IntN(2) == 0 {
+				d = netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 1, 15: byte(rng.IntN(6))})
+			}
+			found[d] = time.Duration(rng.IntN(3000)) * time.Second
+		}
+		change(t, table, to, found, now)
+		checkTable(t, table)
+		for destination := range found {
+			asks := to.Addresses[0]
+			if asks.Is4() == destination.Is4() && !table.until(key{asks, destination}).After(now) {
+				t.Fatalf("%v asked for %v, which is not open to it", asks, destination)
 			}
 		}
 	}
 }
 
-// Replies of many clients at once are tracked without a race (go test -race).
-func TestConcurrentReplies(t *testing.T) {
-	table, reply := New(), answers(t, address(dest1, 60), address(dest2, 60))
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	total := 0
-	for i := range 64 {
-		wg.Go(func() {
-			opened, _ := table.Open(netip.AddrFrom4([4]byte{10, 0, 4, byte(i % 8)}), reply, t0)
-			mu.Lock()
-			total += len(opened)
-			mu.Unlock()
-		})
+// What a device looked up over one family is open to its first address of the other.
+func TestADevicesFirstAddressOfTheOtherFamily(t *testing.T) {
+	table := New()
+	opened, _ := change(t, table, Device{MAC: phone, Addresses: []netip.Addr{clientA}}, addresses(answers(t, address(dest6, 60))), t0)
+	want(t, "opened without an IPv6 address", opened)
+	opened, closed := change(t, table, Device{MAC: phone, Addresses: []netip.Addr{phoneV6, clientA}}, nil, t0)
+	want(t, "opened with it", opened, "2001:db8:1::7>2001:db8:2::1 until 11m0s")
+	want(t, "closed with it", closed)
+}
+
+// More addresses than a device can have: those it has stay, and each other one is a device of its own.
+func TestMoreAddressesThanADeviceHas(t *testing.T) {
+	table := New()
+	many := Device{MAC: phone}
+	for i := range maxAddresses + 2 {
+		many.Addresses = append(many.Addresses, numbered(i))
 	}
-	wg.Wait()
-	if total != 16 {
-		t.Fatalf("64 replies to 8 clients with 2 addresses opened %d pinholes, want 16", total)
+	opened, _ := change(t, table, many, addresses(answers(t, address(dest1, 60))), t0)
+	if len(opened) != maxAddresses {
+		t.Fatalf("opened %d, want %d", len(opened), maxAddresses)
 	}
+	last := many.Addresses[maxAddresses+1]
+	many.Addresses = append([]netip.Addr{last}, many.Addresses[:maxAddresses+1]...)
+	for range 2 { // each with its own from here on
+		opened, closed := change(t, table, many, addresses(answers(t, address(dest2, 60))), t0)
+		want(t, "closed by one more", closed)
+		if len(opened) > 0 {
+			want(t, "opened by one more", opened, last.String()+">192.0.2.2 until 11m0s")
+		}
+	}
+	if checkTable(t, table); len(table.most) != 2 {
+		t.Fatalf("%d devices, want 2", len(table.most))
+	}
+	// one that is gone leaves its place
+	many.Addresses = many.Addresses[:maxAddresses+1]
+	many.Addresses = slices.Delete(many.Addresses, 1, 2)
+	change(t, table, many, nil, t0)
+	if checkTable(t, table); len(table.most) != 1 || table.until(key{last, dest1}).IsZero() {
+		t.Fatalf("%d devices, want 1 that has what both had", len(table.most))
+	}
+}
+
+// What the firewall had open is taken over for the device by now, for the longer time, and within its limits.
+func TestAPinholeOfTheFirewallIsTakenOver(t *testing.T) {
+	table := New()
+	change(t, table, Device{MAC: phone, Addresses: []netip.Addr{clientA, clientB}}, addresses(answers(t, address(dest1, 60))), t0)
+	table.adopt(Pinhole{clientA, dest1, t0.Add(time.Minute)})
+	table.adopt(Pinhole{clientA, dest2, t0.Add(time.Hour)})
+	table.adopt(Pinhole{phoneV6, dest6, t0.Add(time.Hour)})
+	all := slices.Collect(table.Pinholes())
+	want(t, "open", all, "10.0.2.3>192.0.2.1 until 11m0s", "10.0.2.3>192.0.2.2 until 1h0m0s", "10.0.2.4>192.0.2.1 until 11m0s",
+		"10.0.2.4>192.0.2.2 until 1h0m0s", "2001:db8:1::7>2001:db8:2::1 until 1h0m0s")
+	for i := range maxTotal {
+		table.adopt(Pinhole{phoneV6, netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 1, 14: byte(i >> 8), 15: byte(i)}), t0.Add(2 * time.Hour)})
+	}
+	if checkTable(t, table); !table.until(key{phoneV6, dest6}).IsZero() {
+		t.Fatal("at the limit, not the one closest to its expiry made room")
+	}
+}
+
+// A device with all there are that gets another address shares what is open for the longest.
+func TestADeviceAtTheLimitGetsAnotherAddress(t *testing.T) {
+	table := New()
+	fill(t, table, clientA, 1, maxTotal, 1000)
+	opened, closed := change(t, table, Device{MAC: phone, Addresses: []netip.Addr{clientA, clientB}}, nil, t0)
+	if len(opened) != maxTotal/2 || len(closed) != maxTotal/2 || table.size != maxTotal {
+		t.Fatalf("opened %d and closed %d, %d are open; want half of the limit %d twice, and the limit", len(opened), len(closed), table.size, maxTotal)
+	}
+	if table.until(key{clientB, numbered(maxTotal)}).IsZero() || !table.until(key{clientA, numbered(1)}).IsZero() {
+		t.Fatal("not those that are open for the longest are left")
+	}
+	// An address of the other family takes nothing from it but the room of its own.
+	_, closed = change(t, table, Device{MAC: phone, Addresses: []netip.Addr{clientA, clientB, phoneV6}}, nil, t0)
+	want(t, "closed by an address of the other family", closed)
 }

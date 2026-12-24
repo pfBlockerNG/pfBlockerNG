@@ -1,24 +1,34 @@
 // Package pinhole tracks which addresses each client got in a DNS reply (#5744, pfB-ZTA). A pinhole is the permission for
-// one client to connect to one address. The table decides what is open; it opens nothing in a firewall itself.
+// one client address to connect to one address; a lookup opens it for every address of the client's device. The table decides what is
+// open; it opens nothing in a firewall itself.
 package pinhole
 
 import (
 	"container/heap"
+	"iter"
 	"net/netip"
 	"slices"
-	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
 const (
-	grace     = 10 * time.Minute // a pinhole outlives its record's TTL by this: applications reuse addresses
-	maxTTL    = 24 * time.Hour   // a longer TTL counts as this, Unbound's default limit: the TTL is the remote server's to choose
-	maxReply  = 256              // addresses taken from one reply, the first ones
-	maxClient = 4096             // pinholes of one client
-	maxTotal  = 65536            // pinholes of all clients
+	grace    = 10 * time.Minute // a pinhole outlives its record's TTL by this: applications reuse addresses
+	maxTTL   = 24 * time.Hour   // a longer TTL counts as this, Unbound's default limit: the TTL is the remote server's to choose
+	maxReply = 256              // addresses taken from one reply, the first ones
+	// maxAddresses bounds the addresses of one device: those of a phone with its temporary ones, or of the devices behind a Wi-Fi
+	// repeater that shows its own MAC address for all of them. One more is a device of its own.
+	maxAddresses = 64
+	maxTotal     = 65536 // pinholes of all devices; one reply opens a quarter of it at most
 )
+
+// Device is a client as the platform's neighbour table tells it: its MAC address, "" when none is known, and its addresses, the
+// one that asks first. Without a MAC address it is that one address.
+type Device struct {
+	MAC       string
+	Addresses []netip.Addr
+}
 
 // Pinhole lets Client connect to Destination until Expires.
 type Pinhole struct {
@@ -26,113 +36,318 @@ type Pinhole struct {
 	Expires             time.Time
 }
 
-// Table holds the open pinholes in memory. Its methods are safe for concurrent use.
+type key struct{ client, destination netip.Addr }
+
+// Table holds in memory which destinations each device has open. The pinholes are the pairs of them with the device's addresses of the
+// same family, as no connection has both. It is for one goroutine at a time.
 type Table struct {
-	mu      sync.Mutex
-	open    map[key]*entry
-	clients map[netip.Addr]*queue // each client's own pinholes; a client without one is not there
-	all     queue
+	macs map[string]*device     // the devices with a MAC address
+	of   map[netip.Addr]*device // the device of each address
+	all  queue
+	most crowd // every device, the one with the most pinholes first
+	size int   // the pinholes of all devices
 }
 
-type key struct{ client, destination netip.Addr }
+// device is a Device that has a destination open.
+type device struct {
+	Device
+	open  map[netip.Addr]*entry
+	queue // what is in open
+	// how many addresses and destinations it has, by family
+	addresses, destinations [2]int
+	size                    int // its pinholes
+	at                      int // in Table.most
+}
 
 // New is an empty Table.
 func New() *Table {
-	return &Table{open: map[key]*entry{}, clients: map[netip.Addr]*queue{}, all: queue{which: inAll}}
+	return &Table{macs: map[string]*device{}, of: map[netip.Addr]*device{}, all: queue{which: inAll}}
 }
 
-// Open opens the addresses of reply's answer to the client it goes to; one that is open already keeps the longer of its two
-// times. opened is what was not open before. closed is what has expired by now, for any client, and what made room at a
-// limit: the pinholes closest to their expiry, but none of this reply's. No pinhole is in both.
-func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) (opened, closed []Pinhole) {
-	return t.openAll(to.Unmap().WithZone(""), addresses(reply), now)
+// Open opens the addresses of reply's answer to the client it goes to, whose device is not known: see openFor. It is for tests.
+func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) {
+	t.openFor(Device{Addresses: []netip.Addr{to.Unmap().WithZone("")}}, addresses(reply), now)
 }
 
-// openAll is Open of found, each address with the time its record has left.
-func (t *Table) openAll(to netip.Addr, found map[netip.Addr]time.Duration, now time.Time) (opened, closed []Pinhole) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	var entries []*entry // the reply's, out of the table until there is room
-	renewed := map[*entry]bool{}
-	for addr, ttl := range found {
-		e := &entry{Pinhole: Pinhole{Client: to, Destination: addr, Expires: now.Add(min(ttl, maxTTL) + grace)}}
-		if old := t.open[key{to, addr}]; old != nil {
-			t.close(old)
-			if old.Expires.After(e.Expires) {
-				e.Expires = old.Expires
+// Pinholes are all that are open.
+func (t *Table) Pinholes() iter.Seq[Pinhole] {
+	return func(yield func(Pinhole) bool) {
+		for a, d := range t.of {
+			for _, e := range d.entries {
+				if a.Is4() == e.destination.Is4() && !yield(Pinhole{a, e.destination, e.expires}) {
+					return
+				}
 			}
-			renewed[e] = true
-		}
-		entries = append(entries, e)
-	}
-	closed = t.expired(now)
-	for q := t.clients[to]; q != nil && len(q.entries)+len(entries) > maxClient; {
-		closed = append(closed, t.close(q.entries[0]))
-	}
-	for len(t.all.entries)+len(entries) > maxTotal {
-		closed = append(closed, t.close(t.all.entries[0]))
-	}
-	for _, e := range entries {
-		t.add(e)
-		if !renewed[e] {
-			opened = append(opened, e.Pinhole)
 		}
 	}
-	return opened, closed
 }
 
-// expire closes what has expired by now.
-func (t *Table) expire(now time.Time) []Pinhole {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.expired(now)
+// until is when the pinhole p expires; zero: it is not open.
+func (t *Table) until(p key) time.Time {
+	if d := t.of[p.client]; d != nil && p.client.Is4() == p.destination.Is4() {
+		if e := d.open[p.destination]; e != nil {
+			return e.expires
+		}
+	}
+	return time.Time{}
 }
 
-// expired is expire; t.mu is held.
-func (t *Table) expired(now time.Time) (closed []Pinhole) {
-	for len(t.all.entries) > 0 && !t.all.entries[0].Expires.After(now) {
-		closed = append(closed, t.close(t.all.entries[0]))
+// openFor opens found, each destination with the time its record has left, to the device to; one that is open already keeps the longer of
+// its two times. A destination of a family that the device has no address of waits for one.
+//
+// touched are the pinholes that are open for found, and all of the device when its addresses changed. closed are those that closed, of any
+// device: they expired, lost their address, or made room at the limit, those closest to their expiry first of the device that
+// has the most, but none that found asks for. One that was opened again is in both.
+func (t *Table) openFor(to Device, found map[netip.Addr]time.Duration, now time.Time) (touched, closed []key) {
+	closed = t.expire(now)
+	d, changed, lost := t.place(to)
+	closed = append(closed, lost...)
+	until, need := map[netip.Addr]time.Time{}, 0
+	for destination, ttl := range found {
+		until[destination] = now.Add(min(ttl, maxTTL) + grace)
+		if old := d.open[destination]; old != nil { // out of the table until there is room
+			until[destination] = later(old.expires, until[destination])
+			t.close(old)
+		}
+		need += d.weight(destination)
+	}
+	closed = append(closed, t.room(d, need)...)
+	for destination, expires := range until {
+		t.put(d, destination, expires)
+	}
+	entries := d.entries
+	if !changed {
+		entries = nil
+		for destination := range found {
+			if e := d.open[destination]; e != nil {
+				entries = append(entries, e)
+			}
+		}
+	}
+	touched = d.pinholes(entries...)
+	t.prune(d)
+	return touched, closed
+}
+
+// adopt takes over p, which the firewall had open already, unless the table has it for longer.
+func (t *Table) adopt(p Pinhole) {
+	d := t.of[p.Client]
+	if d == nil {
+		d, _, _ = t.place(Device{Addresses: []netip.Addr{p.Client}})
+	}
+	t.put(d, p.Destination, p.Expires)
+	t.room(d, 0)
+	t.prune(d)
+}
+
+// place is the device of the address that asks, with the addresses that to tells: changed is whether it got one, and closed is what
+// lost its address. An address that another device had leaves its pinholes there; one whose device was not known brings them along.
+func (t *Table) place(to Device) (d *device, changed bool, closed []key) {
+	asks := to.Addresses[0]
+	d = t.of[asks]
+	if d != nil && d.MAC == "" && to.MAC == "" {
+		return d, false, nil
+	}
+	alone := func() *device {
+		if d := t.of[asks]; d != nil {
+			return d
+		}
+		d := t.device(Device{})
+		t.join(d, asks)
+		return d
+	}
+	if to.MAC == "" {
+		if d != nil {
+			closed = t.leave(d, asks)
+			t.prune(d)
+		}
+		return alone(), true, closed
+	}
+	own := t.macs[to.MAC]
+	if own == nil {
+		own = t.device(Device{MAC: to.MAC})
+	}
+	for _, a := range slices.Clone(own.Addresses) {
+		if !slices.Contains(to.Addresses, a) {
+			closed = append(closed, t.leave(own, a)...)
+		}
+	}
+	for _, a := range to.Addresses {
+		from := t.of[a]
+		if from == own {
+			continue
+		}
+		if from != nil && from.MAC != "" {
+			closed = append(closed, t.leave(from, a)...)
+			t.prune(from)
+			from = nil
+		}
+		if len(own.Addresses) == maxAddresses {
+			continue
+		}
+		var had []*entry
+		if from != nil {
+			had = slices.Clone(from.entries)
+			t.remove(from)
+		}
+		t.join(own, a)
+		changed = true
+		for _, e := range had {
+			t.put(own, e.destination, e.expires)
+		}
+	}
+	if t.of[asks] != own {
+		return alone(), true, closed
+	}
+	return own, changed, closed
+}
+
+// put opens destination to d until expires, or for longer if it is; room for it is the caller's to make.
+func (t *Table) put(d *device, destination netip.Addr, expires time.Time) {
+	if d.weight(destination) == 0 {
+		return
+	}
+	if old := d.open[destination]; old != nil {
+		expires = later(old.expires, expires)
+		t.close(old)
+	}
+	e := &entry{destination: destination, expires: expires, device: d}
+	d.open[destination] = e
+	heap.Push(&t.all, e)
+	heap.Push(&d.queue, e)
+	d.destinations[family(destination)]++
+	t.count(d)
+}
+
+// room closes pinholes until d can have need more; they are those that closed.
+func (t *Table) room(d *device, need int) (closed []key) {
+	for t.size+need > maxTotal {
+		from := t.most[0]
+		closed = append(closed, from.pinholes(from.entries[0])...)
+		t.close(from.entries[0])
+		if from != d {
+			t.prune(from)
+		}
 	}
 	return closed
 }
 
-// adopt takes over p, which the firewall had open already, unless the table has it for longer or is at a limit.
-func (t *Table) adopt(p Pinhole) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if old := t.open[key{p.Client, p.Destination}]; old != nil {
-		if !p.Expires.After(old.Expires) {
-			return
-		}
-		t.close(old)
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
 	}
-	q := t.clients[p.Client]
-	if len(t.all.entries) < maxTotal && (q == nil || len(q.entries) < maxClient) {
-		t.add(&entry{Pinhole: p})
-	}
+	return a
 }
 
-// add puts e in the table; t.mu is held.
-func (t *Table) add(e *entry) {
-	q := t.clients[e.Client]
-	if q == nil {
-		q = &queue{which: inClient}
-		t.clients[e.Client] = q
+// expire closes what has expired by now.
+func (t *Table) expire(now time.Time) (closed []key) {
+	for len(t.all.entries) > 0 && !t.all.entries[0].expires.After(now) {
+		e := t.all.entries[0]
+		closed = append(closed, e.device.pinholes(e)...)
+		t.close(e)
+		t.prune(e.device)
 	}
-	t.open[key{e.Client, e.Destination}] = e
-	heap.Push(&t.all, e)
-	heap.Push(q, e)
+	return closed
 }
 
-// close takes e out of the table; t.mu is held.
-func (t *Table) close(e *entry) Pinhole {
-	q := t.clients[e.Client]
-	delete(t.open, key{e.Client, e.Destination})
+// close takes e out of the table.
+func (t *Table) close(e *entry) {
+	d := e.device
+	delete(d.open, e.destination)
 	heap.Remove(&t.all, e.at[inAll])
-	if heap.Remove(q, e.at[inClient]); len(q.entries) == 0 {
-		delete(t.clients, e.Client)
+	heap.Remove(&d.queue, e.at[inDevice])
+	d.destinations[family(e.destination)]--
+	t.count(d)
+}
+
+// device is a new device in the table, without an address yet.
+func (t *Table) device(is Device) *device {
+	d := &device{Device: is, open: map[netip.Addr]*entry{}, queue: queue{which: inDevice}}
+	if d.MAC != "" {
+		t.macs[d.MAC] = d
 	}
-	return e.Pinhole
+	heap.Push(&t.most, d)
+	return d
+}
+
+func (t *Table) join(d *device, a netip.Addr) {
+	d.Addresses = append(d.Addresses, a)
+	d.addresses[family(a)]++
+	t.of[a] = d
+	t.count(d)
+}
+
+// leave takes the address a from d; its pinholes are those that closed.
+func (t *Table) leave(d *device, a netip.Addr) (closed []key) {
+	for _, e := range d.entries {
+		if a.Is4() == e.destination.Is4() {
+			closed = append(closed, key{a, e.destination})
+		}
+	}
+	d.Addresses = slices.DeleteFunc(d.Addresses, func(b netip.Addr) bool { return a == b })
+	d.addresses[family(a)]--
+	delete(t.of, a)
+	t.count(d)
+	return closed
+}
+
+// prune removes d if it has nothing open, or no address.
+func (t *Table) prune(d *device) {
+	if len(d.open) == 0 || len(d.Addresses) == 0 {
+		t.remove(d)
+	}
+}
+
+func (t *Table) remove(d *device) {
+	for len(d.entries) > 0 {
+		t.close(d.entries[0])
+	}
+	for _, a := range d.Addresses {
+		delete(t.of, a)
+	}
+	delete(t.macs, d.MAC)
+	heap.Remove(&t.most, d.at)
+}
+
+// count sets the size of d after its addresses or destinations changed.
+func (t *Table) count(d *device) {
+	size := 0
+	for f, n := range d.destinations {
+		size += n * max(d.addresses[f], 1)
+	}
+	t.size += size - d.size
+	d.size = size
+	heap.Fix(&t.most, d.at)
+}
+
+// weight is how many pinholes destination counts as: one for each address of d of its family. Without such an address it counts as one,
+// as d may get it, but a device that is one address does not.
+func (d *device) weight(destination netip.Addr) int {
+	n := d.addresses[family(destination)]
+	if n == 0 && d.MAC != "" {
+		return 1
+	}
+	return n
+}
+
+// pinholes are those of entries.
+func (d *device) pinholes(entries ...*entry) []key {
+	all := make([]key, 0, len(entries)*len(d.Addresses))
+	for _, a := range d.Addresses {
+		for _, e := range entries {
+			if a.Is4() == e.destination.Is4() {
+				all = append(all, key{a, e.destination})
+			}
+		}
+	}
+	return all
+}
+
+func family(a netip.Addr) int {
+	if a.Is4() {
+		return 0
+	}
+	return 1
 }
 
 // addresses are what a client can connect to by reply's answer, each with the longest TTL it has there: its A and AAAA
@@ -201,15 +416,17 @@ func addresses(reply []byte) map[netip.Addr]time.Duration {
 	}
 }
 
-// entry is a pinhole and its place in the two queues that hold it.
+// entry is a destination that is open to a device until it expires, and its place in the two queues that hold it.
 type entry struct {
-	Pinhole
-	at [2]int // by queue.which
+	destination netip.Addr
+	expires     time.Time
+	device      *device
+	at          [2]int // by queue.which
 }
 
 const (
 	inAll = iota
-	inClient
+	inDevice
 )
 
 // queue is a heap of entries, the one closest to its expiry first.
@@ -219,7 +436,7 @@ type queue struct {
 }
 
 func (q *queue) Len() int           { return len(q.entries) }
-func (q *queue) Less(i, j int) bool { return q.entries[i].Expires.Before(q.entries[j].Expires) }
+func (q *queue) Less(i, j int) bool { return q.entries[i].expires.Before(q.entries[j].expires) }
 func (q *queue) Swap(i, j int) {
 	q.entries[i], q.entries[j] = q.entries[j], q.entries[i]
 	q.entries[i].at[q.which], q.entries[j].at[q.which] = i, j
@@ -237,4 +454,26 @@ func (q *queue) Pop() any {
 		q.entries = slices.Clone(q.entries) // the memory follows what is held, not what once was
 	}
 	return e
+}
+
+// crowd is a heap of devices, the one with the most pinholes first.
+type crowd []*device
+
+func (c crowd) Len() int           { return len(c) }
+func (c crowd) Less(i, j int) bool { return c[i].size > c[j].size }
+func (c crowd) Swap(i, j int) {
+	c[i], c[j] = c[j], c[i]
+	c[i].at, c[j].at = i, j
+}
+func (c *crowd) Push(x any) {
+	d := x.(*device)
+	d.at = len(*c)
+	*c = append(*c, d)
+}
+func (c *crowd) Pop() any {
+	last := len(*c) - 1
+	d := (*c)[last]
+	(*c)[last] = nil
+	*c = (*c)[:last]
+	return d
 }

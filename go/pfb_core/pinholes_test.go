@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
@@ -148,4 +150,66 @@ func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
 		t.Errorf("Core asked the firewall for %q after it stopped", got)
 	case <-time.After(200 * time.Millisecond):
 	}
+}
+
+// devicePlatform is a pinholePlatform with one device at two addresses, whose requests tell what they open.
+type devicePlatform struct{ pinholePlatform }
+
+func (p devicePlatform) Neighbours(context.Context) (map[netip.Addr]string, error) {
+	return map[netip.Addr]string{phoneAddr: phoneMAC, otherAddr: phoneMAC, netip.MustParseAddr("192.0.2.9"): otherMAC}, nil
+}
+
+func (p devicePlatform) Pinholes(_ context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	var open []string
+	for _, h := range c.Open {
+		open = append(open, h.Client.String())
+	}
+	slices.Sort(open)
+	p.asked <- strings.TrimSpace(op + " " + strings.Join(open, " "))
+	if op == link.PinholesList {
+		return []link.Pinhole{{Client: phoneAddr, Destination: netip.MustParseAddr("198.51.100.1")}}, nil
+	}
+	return nil, nil
+}
+
+// Scenario (#5744): when Monitor logs a denied connection of an address, that address gets what its device has open; what another rule
+// logged says nothing of pfB-ZTA.
+func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
+	asked := make(chan string, 8)
+	logger := log.New(io.Discard, "", 0)
+	h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), devicePlatform{pinholePlatform{fileDNS{dir: t.TempDir(), logger: logger}, asked}},
+		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, nil, nil, nil, nil, nil, logger)
+	t.Cleanup(h.stop)
+	h.pinholes.Protect([]string{"em1"}, true)
+	next := func(want string) {
+		t.Helper()
+		for {
+			select {
+			case got := <-asked:
+				if got == "replace" { // without a configuration, pfB-DNS protects nothing at its start
+					h.pinholes.Protect([]string{"em1"}, true)
+					continue
+				}
+				if got != want {
+					t.Fatalf("Core asked the firewall for %q; want %q", got, want)
+				}
+				return
+			case <-time.After(10 * time.Second):
+				t.Fatalf("Core did not ask the firewall for %q", want)
+			}
+		}
+	}
+	next("list")
+	next("replace " + phoneAddr.String())
+	event := blocked("198.51.100.1")
+	event.Source = otherAddr
+	h.denied([]firewall.Event{event})
+	select {
+	case got := <-asked:
+		t.Fatalf("a block by an address list had Core ask the firewall for %q", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+	event.Rule.List = link.ZTAList
+	h.denied([]firewall.Event{event})
+	next("patch " + otherAddr.String())
 }

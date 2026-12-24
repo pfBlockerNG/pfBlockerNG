@@ -2,7 +2,6 @@ package pinhole
 
 import (
 	"context"
-	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -24,12 +23,15 @@ const (
 // Keeper keeps the firewall's pinholes as its table has them. One request runs at a time and takes all that changed meanwhile. After
 // a failed one it sends the whole table, as nothing tells what the firewall still has.
 type Keeper struct {
-	ask  func(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error)
-	logf func(string, ...any)
-	kick chan struct{} // there is something to ask for
-	on   atomic.Bool   // table is not nil
-	done chan struct{} // closed once run has returned
+	ask    func(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error)
+	look   func(client netip.Addr) func() Device
+	logf   func(string, ...any)
+	kick   chan struct{} // there is something to ask for
+	denied chan netip.Addr
+	on     atomic.Bool   // table is not nil
+	done   chan struct{} // closed once run has returned
 
+	order      sync.Mutex // taken before mu: devices are told and applied one at a time, and Reply does not wait for a big neighbour table
 	mu         sync.Mutex
 	interfaces []string
 	monitor    bool
@@ -43,17 +45,29 @@ type Keeper struct {
 	known      bool              // an interface was protected, or an off was carried out, in this run
 }
 
-// waiting is a reply that waits until the firewall holds pairs.
+// waiting is a reply that waits until the firewall holds pairs; nil: its client's device is not looked up yet.
 type waiting struct {
 	pairs []key
 	done  chan struct{}
 }
 
 // NewKeeper is a Keeper that asks the Outpost with ask, off until Protect, and works until ctx ends. What is open then stays open:
-// the next Core takes it over.
-func NewKeeper(ctx context.Context, ask func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error), logf func(string, ...any)) *Keeper {
-	k := &Keeper{ask: ask, logf: logf, kick: make(chan struct{}, 1), done: make(chan struct{}), changed: map[key]bool{}, held: map[key]time.Time{}}
+// the next Core takes it over. look looks up the device that holds a client's address, and may wait for the platform. What it returns tells
+// the device, with that address first, and does not wait: called one at a time, each tells no less than the one before.
+func NewKeeper(ctx context.Context, ask func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error), look func(netip.Addr) func() Device,
+	logf func(string, ...any)) *Keeper {
+	k := &Keeper{ask: ask, look: look, logf: logf, kick: make(chan struct{}, 1), denied: make(chan netip.Addr, 64), done: make(chan struct{}), changed: map[key]bool{}, held: map[key]time.Time{}}
 	go k.run(ctx)
+	go func() {
+		for {
+			select {
+			case client := <-k.denied:
+				k.open(client, nil, nil)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	return k
 }
 
@@ -88,57 +102,83 @@ func (k *Keeper) Protect(interfaces []string, monitor bool) {
 	k.wake()
 }
 
-// Reply opens the addresses in reply's answer to client. The reply is to be sent once the channel it returns is closed, replyWait
-// later at the latest; nil: at once.
+// Reply opens the addresses in reply's answer to client, for all addresses of its device, and does not wait for it. The reply is to be
+// sent once the channel it returns is closed, replyWait later at the latest; nil: at once.
 func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	if client = client.Unmap().WithZone(""); !k.on.Load() || !client.IsValid() || client.IsLoopback() {
 		return nil
 	}
 	found := addresses(reply)
-	maps.DeleteFunc(found, func(a netip.Addr, _ time.Duration) bool { return a.Is4() != client.Is4() }) // no connection has both
 	if len(found) == 0 {
 		return nil
 	}
-	now := time.Now()
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.table == nil {
+	if k.failed || k.late {
+		go k.open(client, found, nil)
 		return nil
 	}
-	_, closed := k.table.openAll(client, found, now)
-	k.close(closed)
-	var missing []key
-	for destination := range found {
-		p := key{client, destination}
-		until := k.held[p]
-		if until.Before(k.table.open[p].Expires) {
-			k.changed[p] = true
-		}
-		if !until.After(now) {
-			missing = append(missing, p)
-		}
-	}
-	if len(k.changed) > 0 {
-		k.wake()
-	}
-	if len(missing) == 0 || k.failed || k.late {
-		return nil
-	}
-	w := &waiting{missing, make(chan struct{})}
+	w := &waiting{done: make(chan struct{})}
 	k.waiting = append(k.waiting, w)
 	time.AfterFunc(replyWait, func() {
 		k.mu.Lock()
 		defer k.mu.Unlock()
-		k.late = k.late || slices.Contains(k.waiting, w)
+		k.late = k.late || w.pairs != nil && slices.Contains(k.waiting, w)
 		k.end(func(other *waiting) bool { return other == w })
 	})
+	go k.open(client, found, w)
 	return w.done
 }
 
+// Denied has client, whose connection the firewall denied, get what its device has open, if Core did not know the address as one of
+// that device yet: a device takes a new IPv6 address without a lookup over it. It never waits: with too many at once, one is left for
+// its next connection.
+func (k *Keeper) Denied(client netip.Addr) {
+	select {
+	case k.denied <- client.Unmap().WithZone(""):
+	default:
+	}
+}
+
+// open opens found to client's device, and has w, unless it is nil, wait for the firewall. No router forwards what comes from a link-local
+// address: that one counts only while it is all that is known of a device.
+func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *waiting) {
+	tell := k.look(client)
+	k.order.Lock()
+	defer k.order.Unlock()
+	to := tell()
+	routed := slices.DeleteFunc(slices.Clone(to.Addresses), netip.Addr.IsLinkLocalUnicast)
+	if len(routed) > 0 || to.MAC == "" {
+		to.Addresses = routed
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.table != nil && len(to.Addresses) > 0 {
+		now := time.Now()
+		touched, closed := k.table.openFor(to, found, now)
+		k.close(closed)
+		for _, p := range touched {
+			until := k.held[p]
+			if until.Before(k.table.until(p)) {
+				k.changed[p] = true
+			}
+			if w != nil && !until.After(now) {
+				w.pairs = append(w.pairs, p)
+			}
+		}
+		if len(k.changed) > 0 {
+			k.wake()
+		}
+	}
+	if w != nil && len(w.pairs) == 0 {
+		k.end(func(other *waiting) bool { return other == w })
+	}
+}
+
 // close has a patch close what the table closed; k.mu is held.
-func (k *Keeper) close(closed []Pinhole) {
-	for _, c := range closed {
-		k.changed[key{c.Client, c.Destination}] = true
+func (k *Keeper) close(closed []key) {
+	for _, p := range closed {
+		k.changed[p] = true
 	}
 }
 
@@ -221,8 +261,8 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 		r.change.Interfaces = k.interfaces
 		if k.table != nil {
 			r.change.Monitor = k.monitor
-			for p, e := range k.table.open {
-				r.open(p, e.Expires, now)
+			for p := range k.table.Pinholes() {
+				r.open(key{p.Client, p.Destination}, p.Expires, now)
 			}
 		}
 		clear(k.changed)
@@ -230,8 +270,8 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 	case r.op == "" && len(k.changed) > 0:
 		r.op = link.PinholesPatch
 		for p := range k.changed {
-			if e := k.table.open[p]; e != nil {
-				r.open(p, e.Expires, now)
+			if until := k.table.until(p); !until.IsZero() {
+				r.open(p, until, now)
 			} else {
 				delete(k.held, p)
 				r.change.Close = append(r.change.Close, link.Pinhole{Client: p.client, Destination: p.destination})
@@ -241,7 +281,7 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 	case r.op == "":
 		sleep = time.Hour
 		if k.table != nil && len(k.table.all.entries) > 0 { // those that end within a second close together
-			sleep = max(k.table.all.entries[0].Expires.Sub(now), time.Second)
+			sleep = max(k.table.all.entries[0].expires.Sub(now), time.Second)
 		}
 		return nil, sleep
 	}
@@ -292,7 +332,7 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 	}
 	now := time.Now()
 	k.end(func(w *waiting) bool { // a pair that the table closed meanwhile is not waited for
-		return !slices.ContainsFunc(w.pairs, func(p key) bool { return !k.held[p].After(now) && k.table.open[p] != nil })
+		return w.pairs != nil && !slices.ContainsFunc(w.pairs, func(p key) bool { return !k.held[p].After(now) && !k.table.until(p).IsZero() })
 	})
 }
 

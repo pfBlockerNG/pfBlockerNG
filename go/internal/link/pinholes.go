@@ -45,7 +45,7 @@ type PinholeChange struct {
 // The rule that logs, as the firewall events name it
 const (
 	ZTAMonitorRule = "177400701" // beside the CrowdSec rules' trackers (PFB_CROWDSEC_TRACKERS)
-	ZTAList        = "pfb_zta"   // no list of addresses: what pfB-DNS gave each client
+	ZTAList        = "pfb_zta"   // no list of addresses: what pfB-DNS gave each device
 )
 
 // PinholesAnswer is the Outpost's answer to a pinholes request: a list's pinholes, or why the request was refused or failed.

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 )
 
 const (
@@ -77,6 +80,32 @@ func (n *neighbours) mac(ctx context.Context, addr netip.Addr) string {
 	n.took(began, table, err)
 	mac, _ = n.known(addr, came)
 	return mac
+}
+
+// look is the device that holds addr (#5744), read from the platform if it must. What it returns waits for nothing: see device.
+func (n *neighbours) look(ctx context.Context, addr netip.Addr) func() pinhole.Device {
+	n.mac(ctx, addr)
+	return func() pinhole.Device { return n.device(addr) }
+}
+
+// device is the device that holds addr by what is known now: its MAC address and all its addresses, addr first and then those seen last.
+func (n *neighbours) device(addr netip.Addr) pinhole.Device {
+	addr = addr.Unmap().WithZone("")
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	d := pinhole.Device{MAC: n.table[addr].mac, Addresses: []netip.Addr{addr}}
+	if d.MAC == "" {
+		return d
+	}
+	for a, h := range n.table {
+		if h.mac == d.MAC && a != addr {
+			d.Addresses = append(d.Addresses, a)
+		}
+	}
+	slices.SortFunc(d.Addresses[1:], func(a, b netip.Addr) int {
+		return cmp.Or(n.table[b].at.Compare(n.table[a].at), a.Compare(b))
+	})
+	return d
 }
 
 // macFor is mac, and "" when no User of g has a MAC address: then no table is read.

@@ -389,10 +389,10 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
 *Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on. While `dns/pfb_zta_mode` is `tag` or `monitor`, `dns/pfb_zta_interfaces` names an interface
-and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client that address. `monitor` also logs the denied ones.
+and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client's device that address. `monitor` also logs the denied ones.
 Nothing is blocked. A save takes effect at once, without an Update or a filter reload.*
 
-- *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each client got in a reply: the A and AAAA records of the answer and the
+- *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each device got in a reply: the A and AAAA records of the answer and the
   address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`, which answer a blocked
   name, open nothing, and one reply opens 256 addresses at most. Every reply with an address in it passes `gateway.replying()` before it is sent,
   whoever made it (the decider, DDR, the DNS name, local records).*
@@ -402,6 +402,16 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
   the Outpost fails, or once a reply waited in vain, until the Outpost answers again. After a failure Core sends the whole table again, but reads
   the list again when that is what failed. Core closes each pinhole by its own timer; the firewall holds each 5 minutes longer, so that a repeated lookup asks for nothing.
   pf keeps no time for a table's addresses: a Core that starts gives the pinholes it finds there the longest time there is, 24 hours and 10 minutes. While Core is down, its pinholes in pf stay open.*
+- *Devices. A pinhole is a pair of a client address and a destination, and a lookup opens it for every address of the client's device of the
+  destination's family: the addresses with its MAC address in the neighbour table (`neighbours.device()`), those of the last 24 hours, 64 at
+  most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. The table keeps the destinations of each device beside its addresses, also,
+  for a device with a MAC address, destinations of a family that it has no address of yet. An address that moves to another device loses its pinholes. The look at the neighbour table
+  runs beside the reply, within the same 250 ms. Core
+  learns a new address at the device's next lookup, or when Monitor logs a denied connection of it (`Keeper.Denied()`): pfSense 2.9 and 26.10 know the
+  MAC address of a client whose connection they rejected, but not always after a silent drop. A client without a MAC address, for example behind another router, is a
+  device of its own; a router or repeater that shows its own MAC address for its clients makes them one device.*
+- *Limits. All devices together have 65,536 pairs at most. At the limit, the device that has the most makes room, with its destination that is closest to
+  its expiry. A device with many addresses has as many pairs of each destination, so the clients behind a repeater reach the limit sooner.*
 - *Which clients. Every client of pfB-DNS gets pinholes and waits for them, also one on an interface that is not protected: Core knows a client's
   address, not the interface its connections will come in on (a router can stand between them).*
 - *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot

@@ -3,7 +3,9 @@
 ``dns/pfb_zta_interfaces`` protects the LAN, and an administrator's own rule blocks what is tagged ``pfb_zta_denied``:
 
 * a client connects to an address only once pfB-DNS gave it that address, and right after the reply;
-* it opens nothing for another client, nor another address, and the administrator's other rules still decide;
+* it opens nothing for another device, nor another address, and the administrator's other rules still decide;
+* an address that the client gets later has what the client has open, once a connection of it was denied;
+* a lookup over IPv4 permits the client's connection over IPv6;
 * DNS, the firewall itself, IPv6 neighbour discovery, broadcast and multicast are never denied;
 * Monitor logs the connections that are tagged as denied, and no others, for the reports;
 * the pinholes outlive a filter reload and a restart of Core;
@@ -22,6 +24,7 @@ import http.server
 import json
 import socket
 import threading
+import time
 from collections.abc import Iterator
 
 import pytest
@@ -32,7 +35,9 @@ from .conftest import CLIENT_LAN_IP, GUEST_TO_HOST_ALIAS, SmokeVM
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(900)]
 
 FIREWALL = "192.168.1.1"
-SECOND = "192.168.1.11"  # a second client, on the LAN client's own interface
+SECOND = "192.168.1.11"  # a second device: an interface with a MAC address of its own, on the LAN client
+THIRD = "192.168.1.12"  # a further address of the LAN client's own interface
+SIX, OTHER_SIX = "2001:db8:5744::1", "2001:db8:5744::2"  # no host has them: what counts is what the firewall says
 ZTA = h.dns_config_path("pfb_zta_interfaces")
 MODE = h.dns_config_path("pfb_zta_mode")
 SAVED = "/var/tmp/smoke5744.json"
@@ -58,7 +63,8 @@ $port = ['destination' => ['any' => '', 'port' => '%(port)d'], 'ipprotocol' => '
 array_unshift($rules, $denied, $port);
 config_set_path('filter/rule', $rules);
 config_set_path('unbound/hosts', [['host' => 'one', 'domain' => '%(domain)s', 'ip' => '%(one)s'],
-    ['host' => 'two', 'domain' => '%(domain)s', 'ip' => '%(two)s']]);
+    ['host' => 'two', 'domain' => '%(domain)s', 'ip' => '%(two)s'],
+    ['host' => 'six', 'domain' => '%(domain)s', 'ip' => '%(six)s']]);
 config_set_path('%(enable)s', 'on');
 config_set_path('%(pfb_dns)s', 'on');
 config_set_path('%(mode)s', 'tag');
@@ -121,6 +127,14 @@ class Net:
     def reaches(self, src: str, dst: str, port: int | None = None) -> bool:
         return self.on_client(self.curl(src, dst, port or self.port)).endswith("rc=0")
 
+    def denied6(self, src: str, dst: str) -> bool:
+        """Whether the administrator's rule on the tag logs a new connection over IPv6."""
+        count = f"grep -c ',{src},{dst},' /var/log/filter.log"
+        before = self.box.ssh(count).stdout
+        self.on_client(f"curl -gs -o /dev/null --connect-timeout 3 --interface {src} 'http://[{dst}]:{self.port}/'")
+        time.sleep(2)  # the log is written a moment later
+        return self.box.ssh(count).stdout != before
+
     def pf(self) -> str:
         return self.box.ssh(
             "a=userrules/pfb_zta; /sbin/pfctl -a $a -sr; for b in $(jot 64 0); do /sbin/pfctl -a $a/b$b -sr; done;"
@@ -155,6 +169,7 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         "port": blocked_port,
         "one": GUEST_TO_HOST_ALIAS,
         "two": two,
+        "six": SIX,
         "domain": DOMAIN,
         "enable": f"{h.CFG_GLOBAL}/enable_cb",
         "pfb_dns": h.dns_config_path("pfb_dns"),
@@ -167,14 +182,22 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         done = h.php_eval(smoke_vm, SETUP % values)
         assert "OK" in done.stdout, done.stdout + done.stderr
         n.on_client(
-            f"ip addr replace {SECOND}/24 dev $dev; "
+            # each interface answers ARP for its own address only
+            "sysctl -qw net.ipv4.conf.all.arp_ignore=1 net.ipv4.conf.all.arp_announce=2; "
+            "ip link add zta5744 link $dev type macvlan mode bridge && ip link set zta5744 up && "
+            f"ip addr replace {SECOND}/24 dev zta5744 && ip rule add from {SECOND} table 5744 && "
+            f"ip route replace default via {FIREWALL} dev zta5744 table 5744; "
             f"for d in {hosts}; do ip route replace $d/32 via {FIREWALL} dev $dev; done"
         )
         h.await_pfb_dns_settings(smoke_vm)
         yield n
     finally:
         try:
-            n.on_client(f"ip addr del {SECOND}/24 dev $dev; for d in {hosts}; do ip route del $d/32; done")
+            n.on_client(
+                f"ip rule del from {SECOND} table 5744; ip link del zta5744; ip addr del {THIRD}/24 dev $dev; "
+                "sysctl -qw net.ipv4.conf.all.arp_ignore=0 net.ipv4.conf.all.arp_announce=0; "
+                f"for d in {hosts}; do ip route del $d/32; done"
+            )
         finally:
             for server in servers:
                 server.shutdown()
@@ -251,6 +274,26 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     logged = net.box.ssh("tail -n 20 /var/log/filter.log").stdout
     ours = [pair for pair in net.monitored() if pair[1] in (net.one, net.two)]
     assert sorted(ours) == sorted(denied), f"{ours}\n{logged}\n{net.pf()}"
+    # When it asks over IPv4 for a name with an IPv6 address: its own IPv6 address can connect to that one
+    lan_v6 = [h.pin_client_route6(net.client, dst, lan6) for dst in (SIX, OTHER_SIX)][0]
+    try:
+        assert net.denied6(lan_v6, SIX), f"IPv6 without a lookup is not denied:\n{net.pf()}"
+        said = net.on_client(f"dig +short +tries=1 +time=5 -b {CLIENT_LAN_IP} @{FIREWALL} AAAA six.{DOMAIN}")
+        assert said == SIX, said
+        assert not net.denied6(lan_v6, SIX), f"the client's IPv6 address has no pinhole:\n{net.pf()}"
+        assert net.denied6(lan_v6, OTHER_SIX), f"another IPv6 address is open:\n{net.pf()}"
+    finally:
+        for dst in (SIX, OTHER_SIX):
+            h.unpin_client_route6(net.client, dst)
+    # When the client gets another address: its first connection is denied, which tells Core of it; the next
+    # ones have what the client has open
+    net.on_client(f"ip addr replace {THIRD}/24 dev $dev")
+    assert not net.reaches(THIRD, net.one), f"a new address is known before its first connection:\n{net.pf()}"
+    h.wait_until(
+        lambda: net.reaches(THIRD, net.one), timeout=30, interval=1, what="the client's new address has no pinhole"
+    )
+    assert not net.reaches(THIRD, net.two), f"the client's new address has more than the client:\n{net.pf()}"
+    assert not net.reaches(SECOND, net.one), f"another device has it too:\n{net.pf()}"
     h.config_set(net.box, MODE, "tag")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: " log " not in net.pf(), timeout=20, interval=1, what="the Monitor rule stays in pf")

@@ -99,6 +99,9 @@ type kept struct {
 	stop context.CancelFunc
 	logs []string
 	mu   sync.Mutex
+	// the neighbour table: the MAC address of each address
+	macs map[netip.Addr]string
+	wait func(client netip.Addr) // what a look at it waits for; nil: nothing
 }
 
 // keeping runs test with a Keeper over a fresh outpost, in a bubble of its own where time is not real.
@@ -115,11 +118,30 @@ func keeping(t *testing.T, test func(k *kept)) {
 func (k *kept) start() {
 	ctx, stop := context.WithCancel(context.Background())
 	k.stop = stop
-	k.Keeper = NewKeeper(ctx, k.o.ask, func(format string, args ...any) {
+	k.Keeper = NewKeeper(ctx, k.o.ask, k.look, func(format string, args ...any) {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		k.logs = append(k.logs, fmt.Sprintf(format, args...))
 	})
+}
+
+func (k *kept) look(client netip.Addr) func() Device {
+	if k.wait != nil {
+		k.wait(client)
+	}
+	return func() Device {
+		if k.order.TryLock() {
+			k.order.Unlock()
+			k.t.Error("a device is told out of order: an older look can undo a newer one")
+		}
+		d := Device{MAC: k.macs[client], Addresses: []netip.Addr{client}}
+		for a, mac := range k.macs {
+			if mac == d.MAC && a != client {
+				d.Addresses = append(d.Addresses, a)
+			}
+		}
+		return d
+	}
 }
 
 func (k *kept) settle() { synctest.Wait() }
@@ -396,8 +418,9 @@ func TestALookupWhileItsPinholeCloses(t *testing.T) {
 	for name, closes := range map[string]func(k *kept){
 		"its time is over": func(k *kept) { time.Sleep(11*time.Minute + 50*time.Millisecond) },
 		"it made room": func(k *kept) {
-			for i := 0; i < maxClient; i += 256 {
+			for i := 0; i < maxTotal; i += 256 {
 				k.Reply(clientA, answers(t, block(i)...))
+				k.settle()
 			}
 			time.Sleep(150 * time.Millisecond) // the first request took the first block, the second one closes
 		},
@@ -514,7 +537,7 @@ func TestNoReplyWaitsForAnOutpostThatHangs(t *testing.T) {
 func TestAReplyDoesNotWaitForAPinholeThatMadeRoom(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.Protect(lan, false)
-		for i := 0; i < maxClient; i += 256 {
+		for i := 0; i < maxTotal; i += 256 {
 			k.reply(clientA, 60, func() (d []netip.Addr) {
 				for _, rr := range block(i) {
 					d = append(d, netip.AddrFrom4(rr.Body.(*dnsmessage.AResource).A))
@@ -527,7 +550,9 @@ func TestAReplyDoesNotWaitForAPinholeThatMadeRoom(t *testing.T) {
 		k.settle()
 		began := time.Now()
 		first := k.Reply(clientA, answers(t, address(dest1, 0)))
+		k.settle()
 		both := k.Reply(clientA, answers(t, address(dest1, 0), address(netip.MustParseAddr("192.0.2.3"), 60)))
+		k.settle()
 		k.Reply(clientA, answers(t, address(dest2, 60)))
 		if <-first; time.Since(began) != 100*time.Millisecond {
 			t.Errorf("the reply was held back %v, want the 100ms of the request on its way", time.Since(began))
@@ -547,7 +572,7 @@ func TestTheOtherFamilyTakesNoRoom(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.Protect(lan, false)
 		k.reply(clientA, 60, dest1)
-		for i := range maxClient / 256 {
+		for i := range maxTotal / 256 {
 			var d []netip.Addr
 			for j := range 256 {
 				d = append(d, netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 15: byte(j), 14: byte(i)}))
@@ -629,12 +654,12 @@ func TestPairsThatNoConnectionHasAreNotSent(t *testing.T) {
 	})
 }
 
-// A pinhole that made room at the client's limit closes in the firewall too.
+// A pinhole that made room at the limit closes in the firewall too.
 func TestAPinholeThatMadeRoomCloses(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.Protect(lan, false)
 		k.reply(clientA, 1, dest1)
-		for i := 0; i < maxClient; i += 256 {
+		for i := 0; i < maxTotal; i += 256 {
 			var d []netip.Addr
 			for j := range 256 {
 				d = append(d, netip.AddrFrom4([4]byte{198, 18, byte(i / 256), byte(j)}))
@@ -642,9 +667,153 @@ func TestAPinholeThatMadeRoomCloses(t *testing.T) {
 			k.reply(clientA, 60, d...)
 		}
 		k.settle()
-		if got := k.o.pairs(); len(got) != maxClient || slices.Contains(got, pairA1) {
-			t.Errorf("%d pinholes are open, the first one among them: %v; want %d without it", len(got), slices.Contains(got, pairA1), maxClient)
+		if got := k.o.pairs(); len(got) != maxTotal || slices.Contains(got, pairA1) {
+			t.Errorf("%d pinholes are open, the first one among them: %v; want %d without it", len(got), slices.Contains(got, pairA1), maxTotal)
 		}
+	})
+}
+
+// A lookup over IPv4 opens the IPv6 address for the device's IPv6 address, and the reply waits for that.
+func TestALookupOpensForTheWholeDevice(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.macs = map[netip.Addr]string{clientA: phone, phoneV6: phone, clientB: laptop}
+		k.Protect(lan, false)
+		k.settle()
+		k.o.set(func(o *outpost) { o.delay = 40 * time.Millisecond })
+		if held := k.reply(clientA, 60, dest6); held != 40*time.Millisecond {
+			t.Errorf("the reply was held back %v, want the 40ms that the Outpost took", held)
+		}
+		k.wantOpen("answered", "2001:db8:1::7>2001:db8:2::1")
+	})
+}
+
+// A lookup over the link-local address of IPv6 opens for the device's other addresses; no router forwards what comes from that one.
+func TestALookupOverALinkLocalAddress(t *testing.T) {
+	keeping(t, func(k *kept) {
+		local := netip.MustParseAddr("fe80::7")
+		k.macs = map[netip.Addr]string{local: phone, clientA: phone, phoneV6: phone}
+		k.Protect(lan, false)
+		k.reply(local.WithZone("em1"), 60, dest1, dest6)
+		k.wantOpen("answered", pairA1, "2001:db8:1::7>2001:db8:2::1")
+		k.reply(netip.MustParseAddr("fe80::9"), 60, dest1, dest6)
+		k.wantOpen("a device that is not known", pairA1, "2001:db8:1::7>2001:db8:2::1")
+		// asked before the firewall knows another address of the device
+		k.macs = map[netip.Addr]string{local: laptop}
+		k.reply(local, 60, netip.MustParseAddr("2001:db8:2::2"))
+		k.settle()
+		k.macs[phoneTmp] = laptop
+		k.Denied(phoneTmp)
+		if k.settle(); !slices.Contains(k.o.pairs(), "2001:db8:1::8>2001:db8:2::2") {
+			t.Errorf("the first address after the link-local one: the firewall has %q open", k.o.pairs())
+		}
+	})
+}
+
+// The firewall denied a connection of an address that Core did not know yet: it gets what its device has open.
+func TestADeniedAddressJoinsItsDevice(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.macs = map[netip.Addr]string{clientA: phone}
+		k.Denied(clientB) // off
+		k.Protect(lan, true)
+		k.reply(clientA, 60, dest1)
+		k.o.asked()
+		k.Denied(clientB)
+		k.wantAsked("an address without a device", "")
+		k.settle()
+		k.macs[clientB] = phone
+		k.Denied(clientB)
+		k.wantOpen("its device is known", pairA1, pairB1)
+		k.wantAsked("its device is known", "patch")
+		k.Denied(clientB)
+		k.wantAsked("denied again", "")
+		k.reply(clientA, 60, dest6) // looked up before the device's IPv6 address is known
+		k.wantOpen("no IPv6 address is known", pairA1, pairB1)
+		k.macs[phoneV6] = phone
+		k.Denied(phoneV6)
+		k.wantOpen("its first IPv6 connection", pairA1, pairB1, "2001:db8:1::7>2001:db8:2::1")
+	})
+}
+
+// A look at the neighbours that hangs holds nobody else back, and its reply 250 ms at most with the firewall's time in it. The pinholes
+// open all the same.
+func TestALookAtTheNeighboursThatHangs(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan, false)
+		k.settle()
+		look := 200 * time.Millisecond
+		k.wait = func(client netip.Addr) {
+			if client == clientA {
+				time.Sleep(look)
+			}
+		}
+		k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+		began := time.Now()
+		slow := k.Reply(clientA, answers(t, address(dest1, 60)))
+		if d := time.Since(began); d != 0 {
+			t.Errorf("Reply itself took %v, want nothing", d)
+		}
+		if held := k.reply(clientB, 60, dest1); held != 100*time.Millisecond {
+			t.Errorf("another client's reply was held back %v, want the 100ms that the Outpost took", held)
+		}
+		if <-slow; time.Since(began) != 250*time.Millisecond {
+			t.Errorf("the reply was held back %v, want 250ms", time.Since(began))
+		}
+		k.reply(clientA, 60, dest2) // no reply waits after one that waited in vain
+		time.Sleep(time.Second)
+		k.wantOpen("later", pairA1, pairA2, pairB1)
+		look = time.Second
+		if held := k.reply(clientA, 7200, dest1); held != 250*time.Millisecond {
+			t.Errorf("the reply was held back %v, want 250ms", held)
+		}
+		time.Sleep(time.Second)
+		k.o.asked()
+		k.reply(clientA, 60, dest1)
+		time.Sleep(time.Second)
+		k.wantAsked("what is open already", "")
+		look = 0
+		if held := k.reply(clientB, 60, dest2); held != 100*time.Millisecond { // that the look was slow says nothing of the Outpost
+			t.Errorf("the next reply was held back %v, want the 100ms that the Outpost took", held)
+		}
+		look = time.Second
+		k.Reply(clientA, answers(t, address(dest1, 60)))
+		k.settle()
+		k.Protect(nil, false) // off before the look ends
+		time.Sleep(time.Second)
+		k.wantOpen("off")
+	})
+}
+
+// An address that joins its device makes a pinhole of the others last longer; the firewall is told of that too.
+func TestAPinholeThatLastsLongerByAnotherAddress(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan, false)
+		k.macs = map[netip.Addr]string{clientA: phone}
+		k.reply(clientA, 60, dest1)
+		k.reply(clientB, 7200, dest1) // its device is not known
+		k.settle()
+		k.macs[clientB] = phone
+		k.reply(clientB, 60, dest2)
+		k.settle()
+		k.o.set(func(o *outpost) {
+			if left := time.Until(o.open[key{clientA, dest1}]); left < 2*time.Hour {
+				t.Errorf("the firewall closes it in %v, want as late as the other address's, in over 2 hours", left)
+			}
+		})
+	})
+}
+
+// The firewall's events do not wait for the look at a denied client.
+func TestDeniedNeverWaits(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.wait = func(netip.Addr) { time.Sleep(time.Second) }
+		began := time.Now()
+		for range 1000 {
+			k.Denied(clientA)
+		}
+		if d := time.Since(began); d != 0 {
+			t.Errorf("it took %v, want nothing", d)
+		}
+		time.Sleep(2 * time.Minute) // until the looks of those that were kept are over
 	})
 }
 

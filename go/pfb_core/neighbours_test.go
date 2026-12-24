@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -112,6 +113,32 @@ func TestAnAddressThatTwoDevicesHoldLosesItsLastOne(t *testing.T) {
 		r.set(map[netip.Addr]string{phoneAddr: otherMAC}, nil)
 		time.Sleep(neighboursFor)
 		r.want(t, "the other device alone", phoneAddr, otherMAC, 3)
+	})
+}
+
+// Scenario (#5744): a client's device has all its addresses, the client's own first and then those seen last; an address that it had a
+// while ago is still one, and a client without a MAC address is a device of its own.
+func TestADevicesAddresses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		v6, old := netip.MustParseAddr("2001:db8::8"), netip.MustParseAddr("2001:db8::7") // by address, old comes first
+		want := func(why string, a netip.Addr, mac string, addresses ...netip.Addr) {
+			t.Helper()
+			if got := r.look(t.Context(), a)(); got.MAC != mac || !slices.Equal(got.Addresses, addresses) {
+				t.Errorf("%s: %s is %v, want %s with %v", why, a, got, mac, addresses)
+			}
+		}
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC, old: phoneMAC, otherAddr: otherMAC}, nil)
+		want("two addresses", old, phoneMAC, old, phoneAddr)
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC, v6: phoneMAC}, nil)
+		time.Sleep(time.Hour)
+		want("one is silent", phoneAddr.WithZone(""), phoneMAC, phoneAddr, v6, old)
+		time.Sleep(neighboursKept - time.Hour)
+		want("silent for too long", v6, phoneMAC, v6, phoneAddr)
+		r.set(map[netip.Addr]string{phoneAddr: "", otherAddr: ""}, nil)
+		time.Sleep(neighboursFor)
+		want("two devices hold it", phoneAddr, "", phoneAddr)
+		want("no entry", netip.MustParseAddr("192.0.2.99"), "", netip.MustParseAddr("192.0.2.99"))
 	})
 }
 

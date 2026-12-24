@@ -105,7 +105,7 @@ logs. An Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
 
 ## Pinholes
 
-pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave that client that address. The Outpost keeps
+pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave the client's device that address. The Outpost keeps
 the pairs of client and address in a table of its own, `inet pfb_zta`, which the platform's reload of its own table leaves alone. It holds the
 sets `open_v4` and `open_v6`, whose elements have a timeout, and the chain `forward`, which runs before the platform's filter chains
 (priority `filter - 10`). The chain sees forwarded packets only, so a connection to this host itself is never marked; nor is
@@ -113,7 +113,7 @@ broadcast or multicast.
 
 | Packet mark bit | Meaning |
 | --------------- | ------- |
-| `0x40000000` | Allowed: pfB-DNS gave the client this address. |
+| `0x40000000` | Allowed: pfB-DNS gave the device this address. |
 | `0x80000000` | Denied: it did not. |
 
 One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. The table blocks nothing: a rule of the
