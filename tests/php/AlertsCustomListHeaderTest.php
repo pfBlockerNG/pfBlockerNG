@@ -87,7 +87,7 @@ final class AlertsCustomListHeaderTest extends TestCase
 			. 'function pfb_reload_unbound(...$args): bool { $GLOBALS["pfb_test_block_calls"][] = "reload"; return TRUE; }'
 			. 'function pfb_unbound_py_ccache_flush(array $names): void {'
 			. '	$GLOBALS["pfb_test_block_calls"][] = "flush " . implode(",", $names); }'
-			. "function handler(array \$clists): void { global \$pfb;\n{$body}\n}");
+			. "function handler(array \$clists): void { global \$pfb; \$alert_view = 'reply';\n{$body}\n}");
 
 		$GLOBALS['pfb_test_block_calls'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
