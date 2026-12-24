@@ -25,28 +25,28 @@ final class IpTabLayoutUiTest extends TestCase
 		$source = self::source();
 		$positions = [];
 		foreach ([
-			'IP Configuration',
-			'IP Interface/Rules Configuration',
-			'ASN configuration',
-			'MaxMind GeoIP configuration',
-			'IPv4 Suppression',
-			'IPv6 Suppression',
-			'Advanced Settings',
+			'ip.section.general',
+			'ip.section.rules',
+			'ip.section.asn',
+			'ip.section.maxmind',
+			'ip.suppression_list.ipv4.label',
+			'ip.suppression_list.ipv6.label',
+			'ip.section.advanced',
 		] as $title) {
-			$pos = strpos($source, "new Form_Section('{$title}'");
-			$this->assertNotFalse($pos, "Form_Section('{$title}') missing");
+			$pos = strpos($source, "new Form_Section(pfb_text('{$title}')");
+			$this->assertNotFalse($pos, "the section {$title} is missing");
 			$positions[$title] = $pos;
 		}
 		$order = array_keys($positions);
 		$this->assertSame(
 			[
-				'IP Configuration',
-				'IP Interface/Rules Configuration',
-				'ASN configuration',
-				'MaxMind GeoIP configuration',
-				'IPv4 Suppression',
-				'IPv6 Suppression',
-				'Advanced Settings',
+				'ip.section.general',
+				'ip.section.rules',
+				'ip.section.asn',
+				'ip.section.maxmind',
+				'ip.suppression_list.ipv4.label',
+				'ip.suppression_list.ipv6.label',
+				'ip.section.advanced',
 			],
 			$order
 		);
@@ -67,8 +67,8 @@ final class IpTabLayoutUiTest extends TestCase
 	{
 		$source = self::source();
 		$kill = strpos($source, "new Form_Checkbox(\n\t'killstates'");
-		$iface = strpos($source, "new Form_Section('IP Interface/Rules Configuration')");
-		$adv = strpos($source, "new Form_Section('Advanced Settings'");
+		$iface = strpos($source, "new Form_Section(pfb_text('ip.section.rules'))");
+		$adv = strpos($source, "new Form_Section(pfb_text('ip.section.advanced')");
 		$this->assertNotFalse($kill, 'Kill States checkbox missing');
 		$this->assertNotFalse($iface);
 		$this->assertNotFalse($adv);
@@ -80,10 +80,10 @@ final class IpTabLayoutUiTest extends TestCase
 	{
 		$source = self::source();
 		$this->assertMatchesRegularExpression(
-			"/new Form_Section\(\s*'Advanced Settings'\s*,\s*'ip_advanced'\s*,\s*COLLAPSIBLE\s*\|\s*SEC_CLOSED\s*\)/",
+			"/new Form_Section\(\s*pfb_text\('ip\.section\.advanced'\)\s*,\s*'ip_advanced'\s*,\s*COLLAPSIBLE\s*\|\s*SEC_CLOSED\s*\)/",
 			$source
 		);
-		$adv = strpos($source, "new Form_Section('Advanced Settings'");
+		$adv = strpos($source, "new Form_Section(pfb_text('ip.section.advanced')");
 		foreach ([
 			'pfb_agg_types' => 'Form_Select',
 			'pfb_alias_delta_mode' => 'Form_Select',

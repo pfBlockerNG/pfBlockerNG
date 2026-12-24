@@ -14,11 +14,10 @@ final class DeDuplicationCustomListHelpTest extends TestCase
 	private static function help(): string
 	{
 		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_ip.php');
-		if (!preg_match('/\'enable_dup\',\s*\'De-Duplication\',.*?->setHelp\((.*?)\);/s', $page, $m)) {
+		if (!preg_match('/\'enable_dup\',.*?->setHelp\([^;]*pfb_text_html\(\'([^\']+)\'\)\);/s', $page, $m)) {
 			throw new RuntimeException('the De-Duplication help was not found');
 		}
-		$help = eval("return {$m[1]};");
-		return trim((string) preg_replace('/\s+/', ' ', strip_tags((string) $help)));
+		return strip_tags(pfb_text_html($m[1]));
 	}
 
 	public function testTheDeDuplicationHelpSaysCustomListEntriesAreNotDeDuplicated(): void

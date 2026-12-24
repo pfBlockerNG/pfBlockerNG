@@ -222,24 +222,19 @@ EOF;
  * so Save does not submit them.
  *
  * @param array{spoe: string, haproxy_backend: string, haproxy_frontend: string} $snippets
- * @return array<string, string> field title => HTML
+ * @return list<array{string, string}> each field's title and HTML
  */
 function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
 	$fields = [];
 	foreach ([
-		'spoe'             => [gettext('HAProxy SPOE file'), sprintf(gettext('Do this first: save as %s with <strong>Diagnostics &gt; Edit File</strong>, '
-		    . 'on each firewall of an HA pair, and again after restoring a configuration backup. Select the text with <code>Ctrl+A</code> (<code>Command+A</code> on macOS): '
-		    . 'that keeps the empty last line HAProxy needs.'),
-		    '<code>' . PFB_SPOA_HAPROXY_SPOE_FILE . '</code>')],
-		'haproxy_backend'  => [gettext('HAProxy backend'), gettext('Add at the end of <strong>Services &gt; HAProxy &gt; Settings &gt; '
-		    . 'Global Advanced pass thru &gt; Custom options</strong>, in place of any earlier <code>be_pfb_spoa</code> backend and its <code>tune.bufsize</code> line.')],
-		'haproxy_frontend' => [gettext('HAProxy frontend'), gettext('Add to <strong>Services &gt; HAProxy &gt; Frontend &gt; Edit &gt; '
-		    . 'Advanced pass thru</strong> of each HTTP frontend to protect. For a shared frontend, add it to the primary frontend.')],
+		'spoe'             => [pfb_text('ip.spoa_snippet.spoe.label'), pfb_text_html('ip.spoa_snippet.spoe.help', ['file' => PFB_SPOA_HAPROXY_SPOE_FILE])],
+		'haproxy_backend'  => [pfb_text('ip.spoa_snippet.backend.label'), pfb_text_html('ip.spoa_snippet.backend.help')],
+		'haproxy_frontend' => [pfb_text('ip.spoa_snippet.frontend.label'), pfb_text_html('ip.spoa_snippet.frontend.help')],
 	] as $key => [$title, $where]) {
-		$fields[$title] = '<p>' . $where . '</p>'
+		$fields[] = [$title, '<p>' . $where . '</p>'
 		    . '<textarea class="form-control pfb-spoa-snippet" style="font-family:monospace;" wrap="off" readonly rows="'
 		    . (substr_count($snippets[$key], "\n") + 2) . '" aria-label="' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '">'
-		    . htmlspecialchars($snippets[$key], ENT_QUOTES, 'UTF-8') . '</textarea>';
+		    . htmlspecialchars($snippets[$key], ENT_QUOTES, 'UTF-8') . '</textarea>'];
 	}
 	return $fields;
 }
