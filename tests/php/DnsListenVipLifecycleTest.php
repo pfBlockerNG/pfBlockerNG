@@ -618,6 +618,132 @@ final class DnsListenVipLifecycleTest extends TestCase
 		PfbConfig::write('gen/pfb_dns_listen_auto6', 'fd12:3456::99');
 	}
 
+	/** @return array<string, array{0: string, 1: list<string>, 2: list<string>, 3: list<string>|null}> why the list is left alone, the list, the list after, and our record of it */
+	public static function keptLists(): array
+	{
+		[$own, $old, $new, $other] = ['2001:db8::1', 'fd00:53:53:53:53:53:53:53', 'fd12:3456::99', '2001:db8::9'];
+		return [
+			'own address unknown'                     => ['unknown', [$own, $old], [$own, $new], [$new]],
+			'own address unknown, the VIP first'      => ['unknown', [$old, $own], [$new, $own], [$new]],
+			'VIP-only, between the admin\'s servers'  => ['vip-only', [$own, $old, $other], [$own, $new, $other], [$new]],
+			'VIP-only, the list already names the new' => ['vip-only', [$old, $other, $new], [$other, $new], NULL],
+			'VIP-only, the new one spelled otherwise' => ['vip-only', [$old, $other, 'FD12:3456:0::99'], [$other, 'FD12:3456:0::99'], NULL],
+			'VIP-only, our VIP spelled otherwise'     => ['vip-only', [$other, 'FD00:53:53:53:53:53:53:0053'], [$other, $new], [$new]],
+			'VIP-only, the VIP taken out by hand'     => ['vip-only', [$own, $other], [$own, $other], NULL],
+		];
+	}
+
+	/**
+	 * Given a Resolver VIP recorded as ours in a DNS server list that is otherwise left alone, When a synced address
+	 * replaces the VIP, Then the recorded entry becomes the new address in its place, in the write that holds the VIP,
+	 * and no other entry changes.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('keptLists')]
+	public function testAReplacedVipIsReplacedInAListThatIsLeftAlone(string $why, array $list, array $after, ?array $record): void
+	{
+		$path = 'dhcpdv6/lan/dnsserver';
+		$vip = $this->advertisedVip();
+		config_set_path($path, $list);
+		$this->leaveListAlone($why);
+		$this->takeVipAway('replaced');
+		$writes = [];
+		$GLOBALS['pfb_test_write_config_hook'] = static function () use (&$writes, $path): void {
+			$writes[] = [array_column(config_get_path('virtualip/vip', []), 'subnet'), config_get_path($path), $GLOBALS['pfb_test_vip_live_calls']];
+		};
+
+		$this->assertTrue(pfb_dns_listen_vips_apply());
+
+		$this->assertSame([[['fd12:3456::99'], $after, []]], $writes, 'one write holds the new VIP and the list');
+		$this->assertSame($record, $this->ledger()[$path] ?? NULL, 'the record names what is ours in the list');
+		$this->assertContains($vip, array_column($GLOBALS['pfb_test_vip_bring_down_calls'], 'subnet'), 'the old VIP is gone');
+	}
+
+	/** Given such a list, When the write is refused, Then the VIP, the list and the record stay as they were. */
+	public function testARefusedReplacementLeavesTheListThatIsLeftAlone(): void
+	{
+		$this->advertisedVip();
+		$this->leaveListAlone('unknown');
+		$this->takeVipAway('replaced');
+		$disk = $GLOBALS['config'];
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($disk): void {
+			$GLOBALS['config'] = $disk;
+		};
+		$this->assertFalse(pfb_dns_listen_vips_apply());
+		$this->assertSame($disk, $GLOBALS['config']);
+		$this->assertSame([], $GLOBALS['pfb_test_vip_live_calls']);
+	}
+
+	/** Given such a list, When the synced address is taken on this node, Then the old VIP stays up and the list is not pointed at the other address. */
+	#[\PHPUnit\Framework\Attributes\TestWith(['unknown'])]
+	#[\PHPUnit\Framework\Attributes\TestWith(['vip-only'])]
+	public function testAListThatIsLeftAloneIsNotPointedAtAnAddressTheNodeCouldNotTake(string $why): void
+	{
+		$vip = $this->advertisedVip();
+		$this->leaveListAlone($why);
+		$taken = ['mode' => 'ipalias', 'interface' => 'lan', 'type' => 'single', 'subnet' => 'fd12:3456::99', 'subnet_bits' => '128', 'descr' => 'operator', 'uniqid' => 'taken'];
+		config_set_path('virtualip/vip', [config_get_path('virtualip/vip/0'), $taken]);
+		$GLOBALS['pfb_test_vip_list'] = [$vip, 'fd12:3456::99'];
+		$this->takeVipAway('replaced');
+		pfb_dns_listen_vips_apply();
+		$this->assertNotContains('fd12:3456::99', config_get_path('dhcpdv6/lan/dnsserver'));
+		$this->assertSame([], $GLOBALS['pfb_test_vip_bring_down_calls'], 'the old VIP stays up');
+	}
+
+	/** Given such a list, When the VIP only moves to another interface, Then the list keeps naming it: the address did not change. */
+	#[\PHPUnit\Framework\Attributes\TestWith(['unknown'])]
+	#[\PHPUnit\Framework\Attributes\TestWith(['vip-only'])]
+	public function testAListThatIsLeftAloneKeepsAVipThatOnlyMoves(string $why): void
+	{
+		$vip = $this->advertisedVip();
+		config_set_path('dhcpdv6/lan/dnsserver', ['2001:db8::1', $vip, '2001:db8::9']);
+		$this->leaveListAlone($why);
+		PfbConfig::write('gen/pfb_dns_listen_interface', 'lan');
+		$this->assertTrue(pfb_dns_listen_vips_apply());
+		$this->assertSame([$vip, $vip], [array_column($GLOBALS['pfb_test_vip_live_calls'], 1)[0]['subnet'], array_column($GLOBALS['pfb_test_vip_live_calls'], 1)[1]['subnet']], 'the same VIP went down and came up');
+		$this->assertSame(['2001:db8::1', $vip, '2001:db8::9'], config_get_path('dhcpdv6/lan/dnsserver'));
+		$this->assertSame([$vip], $this->ledger()['dhcpdv6/lan/dnsserver'] ?? NULL);
+	}
+
+	/** DHCP and RA are regenerated for such a list, and the log names it. */
+	public function testReplacingTheVipInAListThatIsLeftAloneIsServedAndLogged(): void
+	{
+		$this->advertisedVip();
+		$this->leaveListAlone('unknown');
+		$this->takeVipAway('replaced');
+		$this->assertTrue(pfb_dns_listen_vips_apply());
+		$this->assertContains('services_dhcpd_configure', array_column($GLOBALS['pfb_test_service_calls'], 0));
+		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		foreach (['dnsserver', 'radnsserver'] as $list) {
+			$this->assertStringContainsString("dhcpdv6/lan/{$list} named the Resolver VIP that is replaced; it names fd12:3456::99 now", $log);
+		}
+	}
+
+	/** The log says what happened to such a list: changed or left unchanged, never both, and changed only once config.xml took the write. */
+	#[\PHPUnit\Framework\Attributes\TestWith([TRUE, 2])]
+	#[\PHPUnit\Framework\Attributes\TestWith([FALSE, 0])]
+	public function testTheLogNamesAReplacedEntryOnlyWhenItWasWritten(bool $written, int $named): void
+	{
+		$this->advertisedVip();
+		$this->leaveListAlone('unknown');
+		$this->takeVipAway('replaced');
+		$GLOBALS['pfb_test_write_config_result'] = $written;
+		$this->assertSame($written, pfb_dns_listen_vips_apply());
+		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertSame([$named, 0], [substr_count($log, 'it names fd12:3456::99 now'), substr_count($log, 'are left unchanged')], $log);
+	}
+
+	/** Makes the apply leave the LAN's DHCPv6 list alone: the LAN's own address is unknown, or VIP-only mode and a server of the admin's own. */
+	private function leaveListAlone(string $why): void
+	{
+		if ($why === 'unknown') {
+			$this->withoutOwnAddress(6);
+			return;
+		}
+		PfbConfig::write('dns/pfb_dns', 'on');
+		PfbConfig::write('gen/pfb_dns_listen_vip_only', 'on');
+	}
+
 	public function testDroppingAnEmptyLedgerDoesNotRegenerateServices(): void
 	{
 		PfbConfig::write('gen/pfb_dns_listen_added', '{}');
