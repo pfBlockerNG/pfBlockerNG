@@ -213,6 +213,21 @@ func TestTheMatchListsGoWithTheLastExcludedCountryWithoutTheDatabase(t *testing.
 	wantGenerated(t, s, "with the database back", map[string]string{})
 }
 
+// Scenario: a row that becomes a GeoIP row keeps no Match list of Max, also while the country database is missing
+// GIVEN the Match list of Max of a feed, written with the database there
+// WHEN the database is missing and the feed becomes a GeoIP row, with the country still excluded
+// THEN the next Update removes the file.
+func TestTheMatchListGoesWithARowThatBecomesACountrysWithoutTheDatabase(t *testing.T) {
+	t.Parallel()
+	s, in := matchFixture(t, map[string]any{"max": true, "countryWhitelistAction": "match"})
+	build(t, s, in)
+	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "198.51.100.0/24\n!198.51.100.1\n!198.51.100.2\n"})
+	s.Geo = nil
+	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	build(t, s, in)
+	wantGenerated(t, s, "as a country's", map[string]string{})
+}
+
 // WHEN nothing changed THEN an Update leaves the Match lists as they are, and puts back one that was deleted.
 func TestADeletedMatchListComesBackWithTheNextUpdate(t *testing.T) {
 	t.Parallel()

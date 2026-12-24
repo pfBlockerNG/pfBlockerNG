@@ -221,7 +221,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			if !slices.Equal(pre.Members, textRows(text)) {
 				text = fileOf(pre.Members)
 			}
-			if !cfg.DRep && !missing { // with dMax the recompute owns the Match lists; without a country lookup it needs, the last stays
+			if !cfg.DRep && (!missing || f.Country) { // with dMax the recompute owns the Match lists; without a country lookup it needs, the last stays
 				p.setMatchRep(f.Name, pre.Match)
 			}
 		}
