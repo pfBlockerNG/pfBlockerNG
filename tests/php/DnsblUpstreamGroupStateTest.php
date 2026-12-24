@@ -217,8 +217,10 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertSame(['DNSBL_A' => '5', 'DNSBL_Regex' => '1'], $this->entries(), 'no new snapshot: the count of the one served');
 	}
 
-	/** Scenario (#5192, #5821): Baseline and a policy both use a feature: the row counts the entries of both, one that both have once. The page
-	 * puts the firewall's own TLD into Baseline's list as it is typed, or empty, and pfB-DNS reads the list in lower case. */
+	/**
+	 * Scenario (#5192, #5821): Baseline and a policy both use a feature: the row counts the entries of both, one that both have once. The
+	 * page puts the firewall's own TLD into Baseline's list as it is typed, or empty, and pfB-DNS reads the list in lower case.
+	 */
 	public function testAPolicysEntriesAreAddedToBaselines(): void
 	{
 		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::On;
