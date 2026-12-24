@@ -943,7 +943,7 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 | `applyWindow` | string `HH:MM-HH:MM` (zero-padded, local time) or `""`; `""` | General `pfb_quiet_hours` as `pfb_quiet_hours_in_window()` reads it (`pfb_quiet_hours_bounds()`); `""` is no window (issue #4038) |
 | `skipFeedLimit` | int 0 to 6 (0: no limit), `0` | General `skipfeed`, the retry cap Core compares a feed's failed downloads today with (issue #4038) |
 | `feedSanity` | bool, `false` | General `pfb_feed_sanity` is `on`, the ADR-49 feed sanity scan (issue #4038) |
-| `requireConverterScripts` | bool, `true` | General `pfb_require_converter_scripts` is `on`: a feed whose download is a web page, or JSON or XML Core has no reader for, fails with `converter_script_needed` unless a pre-script runs (issue #5136) |
+| `requireConverterScripts` | bool, `true` | General `pfb_require_converter_scripts` is `on`: a feed whose download is a web page, or JSON or XML Core has no reader for, fails with `converter_script_needed` unless a pre-script runs (issue #5136); one whose pre-script is missing fails with `script_failed` first |
 
 - **Suppression limits.** A limit beyond what the IP page offers (hand-edited config.xml: 18, 8.5, `1e1`, negative) reads as
   0, as a group's own `suppressionCidr` reads a value out of its range; today's PHP applies such a number as typed. A limit
@@ -1593,7 +1593,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
 | `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
-| `list_script_refused` | script | a list script of the group does not exist or does not fit; a post-script is skipped, and for a pre-script the group's lists are not updated (`script_failed`, but for one on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
+| `list_script_refused` | script | a list script of the group does not exist or does not fit; a post-script is skipped, and for a pre-script the group's lists are not updated (`script_failed`, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |

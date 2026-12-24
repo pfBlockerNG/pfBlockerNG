@@ -49,8 +49,14 @@ func TestFailedIngestDropsTheValidators(t *testing.T) {
 	}
 }
 
-// A custom list whose run fails puts its last text back as the download.
+// A custom list whose run fails, as its pre-script fails or is missing (issue #4381), puts its last text back as the download.
 func TestCustomListFailureKeepsTheLastList(t *testing.T) {
+	for _, script := range []string{"ip_pre_fails.sh", "ip_pre_gone.sh"} {
+		t.Run(script, func(t *testing.T) { customListFailure(t, script) })
+	}
+}
+
+func customListFailure(t *testing.T, script string) {
 	stage := testStage(t)
 	scripts := t.TempDir()
 	stage.Paths.ScriptDirs = []string{scripts}
@@ -62,9 +68,9 @@ func TestCustomListFailureKeepsTheLastList(t *testing.T) {
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
 		t.Fatalf("the first run = %+v", got)
 	}
-	feed.CustomText, feed.PreScript = "203.0.113.22\n", "ip_pre_fails.sh"
+	feed.CustomText, feed.PreScript = "203.0.113.22\n", script
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "failed" {
-		t.Fatalf("the run whose pre-script fails = %+v", got)
+		t.Fatalf("the run with %s = %+v", script, got)
 	}
 	if got := readFile(t, filepath.Join(stage.Paths.FeedDir, "Test_custom_v4.orig")); got != "203.0.113.21\n" {
 		t.Fatalf("the download after a failed custom run = %q, want the last list kept", got)
