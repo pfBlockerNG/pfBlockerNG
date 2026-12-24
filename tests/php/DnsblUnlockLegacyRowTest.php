@@ -71,15 +71,48 @@ final class DnsblUnlockLegacyRowTest extends TestCase
 	}
 
 	/**
-	 * The Unlocked panel keys a row as stored and Re-Lock posts the checked name, so a row whose checked name differs
-	 * from its stored text (an invisible character after the root dot) could never be locked again: it is dropped.
+	 * A store row ads.example. followed by U+FE00 is read as ads.example., the checked name, so the Unlocked panel
+	 * lists it, user_unlock allows it, and Re-Lock of that name removes it. Reading does not rewrite the store: the
+	 * row takes effect without being entered again.
 	 */
-	public function testRowWithAnInvisibleCharacterAfterItsRootDotIsNeitherListedNorUnlocked(): void
+	public function testRowWithAnInvisibleCharacterAfterItsRootDotUnlocksAndLocksAgain(): void
 	{
-		file_put_contents($this->store, "ads.example.\u{FE00},DNSBL\ntrack.example.net,DNSBL\n");
+		$stored = "ads.example.\u{FE00},DNSBL\ntrack.example.net,DNSBL\n";
+		file_put_contents($this->store, $stored);
+
+		$listed = pfb_unlock('read', 'dnsbl', '', '', '');
+		$this->assertSame(['ads.example.' => 'DNSBL', 'track.example.net' => 'DNSBL'], $listed,
+			'the panel lists the checked name, which Re-Lock posts');
+		$this->assertSame(['ads.example.', 'track.example.net'], pfb_dnsbl_unlock_lines(),
+			'user_unlock gets the checked name, so ads.example. is allowed');
+		$this->assertSame($stored, file_get_contents($this->store),
+			'the stored row takes effect without being entered again');
+
+		pfb_unlock('lock', 'dnsbl', $listed, 'ads.example.', '');
 
 		$this->assertSame(['track.example.net' => 'DNSBL'], pfb_unlock('read', 'dnsbl', '', '', ''));
 		$this->assertSame(['track.example.net'], pfb_dnsbl_unlock_lines());
+		$this->assertStringNotContainsString("\u{FE00}", (string) file_get_contents($this->store));
+	}
+
+	/**
+	 * Unlock of the marked name writes the checked name. The whitelist delete and the unlock drop then remove that
+	 * name, the same name those paths post.
+	 */
+	public function testUnlockOfAMarkedNameWritesTheCheckedNameAndTheDropRemovesIt(): void
+	{
+		pfb_unlock('unlock', 'dnsbl', [], "ads.example.\u{FE00}", 'DNSBL');
+
+		$this->assertSame("ads.example.,DNSBL\n", file_get_contents($this->store));
+		$listed = pfb_unlock('read', 'dnsbl', '', '', '');
+		$this->assertSame(['ads.example.' => 'DNSBL'], $listed);
+		$this->assertSame(['ads.example.'], pfb_dnsbl_unlock_lines());
+
+		$left = pfb_alerts_unlock_drop('dnsbl', $listed, ['ads.example.']);
+		$this->assertSame([], $left);
+		$this->assertSame([], pfb_unlock('read', 'dnsbl', '', '', ''));
+		clearstatcache();
+		$this->assertFileDoesNotExist($this->store);
 	}
 
 	/**
