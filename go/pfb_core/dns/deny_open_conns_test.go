@@ -134,7 +134,7 @@ func TestDenyEndsAHalfClosedDoTSessionWaitingForItsHeldQueryWithCloseNotify(t *t
 	if err := c.CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond) // the gateway reads the end and waits for the held query; nothing it does can be seen
+	eventually(t, "the gateway to read the end and wait for the held query", gatewayIsDraining)
 
 	rewriteACL(t, r, "access-control: 127.0.0.1/32 deny\n")
 	requireHungUp(t, c, "the deny, while the half-closed connection waits for its held query")
