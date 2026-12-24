@@ -1170,8 +1170,11 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		// the row is searched as one that holds no range is (issue #5632). So is a row whose ends lie in two /64 networks:
 		// a name ending in hex digits ('List A:2607:f8b0::1-2607:f8b0::5') reads as part of the start, and then no range
 		// may load wider than the row's own ends.
+		// A range from or to '::' loads nothing, as alone on its row; its ends stay single addresses.
+		$pfb_zero = implode(':', array_fill(0, 8, '0000'));
 		if (str_contains($raw_line, '-') && preg_match($pfb_range6, $raw_line, $matches, PREG_OFFSET_CAPTURE) &&
-		    pfb_ipv6_same_64($matches[1][0], $matches[2][0])) {
+		    pfb_ipv6_same_64($matches[1][0], $matches[2][0]) &&
+		    !in_array($pfb_zero, [pfb_ipv6_range_end($matches[1][0]), pfb_ipv6_range_end($matches[2][0])], TRUE)) {
 			// The range takes the place of its two ends. A range that does not load leaves its ends to the search below, so
 			// the row loads what it loads without this rule.
 			if (preg_match($config['ipv6'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) && $pfb_first[0][1] === $matches[0][1]) {
