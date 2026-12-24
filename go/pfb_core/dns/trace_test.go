@@ -1,0 +1,403 @@
+package dns
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+)
+
+const (
+	tracedKid    = "192.0.2.10" // p.kid applies to it
+	tracedOther  = "192.0.2.11" // Baseline alone
+	tracedBypass = "192.0.2.12" // p.all, which bypasses all
+	tracedListed = "192.0.2.13" // on the bypass list
+	tracedMAC    = "192.0.2.14" // may be a User known by a MAC address
+)
+
+// traceRig is a Gateway that serves the real decider, in front of an Unbound that answers from cnames.
+type traceRig struct {
+	t      *testing.T
+	g      *Gateway
+	up     *fakeUpstream
+	path   string
+	set    dnsbl.Set
+	dns    map[string]any
+	policy map[string]any
+	layers []decider.Layer
+	config *Config
+	cnames map[string]string // every other name is 203.0.113.9
+}
+
+func newTraceRig(t *testing.T, edit func(*traceRig)) *traceRig {
+	t.Helper()
+	r := &traceRig{t: t, path: filepath.Join(t.TempDir(), "dnsbl.snapshot"), cnames: map[string]string{
+		"shop.example": "cdn.example", "cdn.example": "tracker.example", "alias.example": "cdn.example.net", "loop.example": "pool.example", "pool.example": "loop.example"}}
+	for i := range maxChain + 1 {
+		r.cnames[fmt.Sprintf("c%d.example", i)] = fmt.Sprintf("c%d.example", i+1)
+	}
+	r.up = newFakeUpstream(t, answering(func(q seenQuery) [][]byte { return r.unbound(q.wire) }))
+	r.dns, r.policy = coretest.Settings()
+	r.dns["cnameValidation"], r.dns["groupPolicy"], r.dns["groupPolicyBypassList"] = true, true, []any{map[string]any{"cidr": tracedListed}}
+	r.dns["noAaaa"], r.dns["noAaaaList"] = true, []any{map[string]any{"domain": "v4.example"}}
+	r.set = dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Base", Group: "DNSBL_Base", LogFlag: "1", Rows: []string{"ads.example", "tracker.example"}}},
+		SafeSearch: []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.80", List: "safesearch"}, {Host: "video.example", A: "cname", AAAA: "strict.example", List: "youtube"}}}
+	r.layers = []decider.Layer{{ID: "p.kid", DNS: r.dns, Policy: r.policy, Deny: []string{"games.example"},
+		Set: dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"ads.example"}}}, {ID: "p.all", Bypass: true}}
+	r.config = &Config{Listen: []string{"127.0.0.1"}, Unbound: r.up.addr, DNSName: "fw.example", DDR: true, NameAnswers: []string{"127.0.0.1=192.0.2.53"}}
+	if edit != nil {
+		edit(r)
+	}
+	if r.path != "" {
+		if _, err := decider.WriteSnapshot(r.path, r.set, r.dns, r.policy, decider.Policies{Clients: []byte("{}"), Layers: r.layers}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logs := &capture{}
+	r.g = newGatewayWith(Paths{LogDir: t.TempDir(), StatsDir: t.TempDir()}, func() decider.Options {
+		return decider.Options{Snapshot: r.path, DNS: r.dns, Policy: r.policy, RowsOnly: true,
+			PoliciesOf: func(text []byte, a netip.Addr) []string { return r.clients(text, a).Policies }}
+	}, func() (map[string]any, map[string]any) { return r.dns, r.policy }, nil, &heldBinder{wants: func() []dnslisten.Want { return []dnslisten.Want{{Kind: "udp+tcp", Host: "127.0.0.1"}} }}, nil, logs.logf, seams{})
+	t.Cleanup(r.g.Stop)
+	r.g.SetACL(aclRows(t, "access-control: 192.0.2.0/24 allow\naccess-control: 198.51.100.1/32 deny\naccess-control: 198.51.100.2/32 refuse"))
+	r.g.SetLocal(local.New([]local.Record{{Name: "nas.example", Addrs: []netip.Addr{netip.MustParseAddr("192.0.2.77")}}}))
+	r.g.Apply(r.config)
+	within(t, "serving", r.g.Serving)
+	return r
+}
+
+// clients is who the clients of these tests are.
+func (r *traceRig) clients(_ []byte, a netip.Addr) clientpolicy.Explanation {
+	e := clientpolicy.Explanation{MACUnknown: a.String() == tracedMAC}
+	e.Policies = append(map[string][]string{tracedKid: {"p.kid"}, tracedBypass: {"p.all"}}[a.String()], clientpolicy.Baseline)
+	return e
+}
+
+func (r *traceRig) unbound(wire []byte) [][]byte {
+	var m dnsmessage.Message
+	if err := m.Unpack(wire); err != nil {
+		return nil
+	}
+	m.Response, m.RecursionAvailable = true, true
+	q := m.Questions[0]
+	name := plainName(q.Name.String())
+	switch name {
+	case "silent.example":
+		return nil
+	case "broken.example":
+		m.RCode = dnsmessage.RCodeServerFailure
+	case "gone.example":
+		m.RCode = dnsmessage.RCodeNameError
+	default:
+		head := func(name string, typ dnsmessage.Type) dnsmessage.ResourceHeader {
+			return dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(name + "."), Type: typ, Class: dnsmessage.ClassINET, TTL: 60}
+		}
+		for seen := 0; r.cnames[name] != "" && seen < len(r.cnames); seen++ {
+			m.Answers = append(m.Answers, dnsmessage.Resource{Header: head(name, dnsmessage.TypeCNAME),
+				Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(r.cnames[name] + ".")}})
+			name = r.cnames[name]
+		}
+		if q.Type == dnsmessage.TypeA && r.cnames[name] == "" {
+			m.Answers = append(m.Answers, dnsmessage.Resource{Header: head(name, dnsmessage.TypeA), Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 9}}})
+		}
+	}
+	out, err := m.Pack()
+	if err != nil {
+		r.t.Error(err)
+	}
+	return [][]byte{out}
+}
+
+func (r *traceRig) trace(q TraceQuery) Trace {
+	r.t.Helper()
+	if q.Clients == nil {
+		q.Clients = r.clients
+	}
+	tr, err := r.g.Trace(r.t.Context(), q)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := json.Marshal(tr); err != nil {
+		r.t.Error(err)
+	}
+	return tr
+}
+
+// live is what a client gets for the same question on the way its queries take.
+func (r *traceRig) live(q TraceQuery) Answer {
+	r.t.Helper()
+	g := r.g.srv.g
+	msg := dnsmessage.Message{Header: dnsmessage.Header{ID: 9, RecursionDesired: true}, Questions: []dnsmessage.Question{{
+		Name: dnsmessage.MustNewName(q.Name + "."), Type: dnsmessage.Type(max(q.Type, 1)), Class: dnsmessage.ClassINET}}}
+	wire, err := msg.Pack()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	plain := q.Transport == ""
+	disp, reply := g.screen(q.Client, q.Listener, plain, false, wire)
+	if disp == toDecider {
+		src, dst := netip.AddrPortFrom(q.Client, 53), ap("192.0.2.1:53")
+		reply = g.resolve(r.t.Context(), q.Client, q.Listener, clientTCP, wire, g.via(func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) }))
+	}
+	return answerOf(reply)
+}
+
+// steps is a trace in short, without the segments whose code is in leave.
+func steps(tr Trace, leave ...string) string {
+	var out []string
+	for _, s := range tr.Segments {
+		if slices.Contains(leave, s.Code) {
+			continue
+		}
+		text := s.ID + " " + string(s.Status) + " " + s.Code
+		for _, k := range slices.Sorted(maps.Keys(s.Params)) {
+			text += " " + k + "=" + s.Params[k]
+		}
+		out = append(out, text)
+	}
+	return strings.Join(out, "; ")
+}
+
+func lastAnswer(tr Trace) Answer { return tr.Segments[len(tr.Segments)-1].Details.(Answer) }
+
+func detailsOf[T any](t *testing.T, tr Trace, id string) T {
+	t.Helper()
+	for _, s := range tr.Segments {
+		if s.ID == id {
+			if d, ok := s.Details.(T); ok {
+				return d
+			}
+		}
+	}
+	t.Fatalf("no %s with its details in %s", id, steps(tr))
+	panic("unreachable")
+}
+
+// Scenario (#4299): a trace names each step a query takes and how it ended, and its last step is what the same client gets.
+func TestATraceNamesEachStepAndEndsInTheLiveAnswer(t *testing.T) {
+	r := newTraceRig(t, nil)
+	const base = "policy=" + clientpolicy.Baseline
+	from := func(route string) string { return "resolution pass answered rcode=NOERROR route=" + route }
+	for _, c := range []struct {
+		client, name string
+		qtype        dnsmessage.Type
+		transport    string
+		want         string // without what passes with nothing to say
+	}{
+		{"198.51.100.1", "ads.example", 0, "", "access blocked denied; answer blocked no_reply"},
+		{"198.51.100.2", "ads.example", 0, "", "access blocked refused; answer blocked refused"},
+		{"203.0.113.1", "ads.example", 0, "", "access blocked refused; answer blocked refused"},
+		{tracedOther, "fw.example", 0, "", "own_answer pass answered by=dns_name; answer pass answered"},
+		{tracedOther, "fw.example", dnsmessage.TypeAAAA, "", "own_answer pass answered by=dns_name; answer pass nodata"},
+		{tracedOther, "_dns.resolver.arpa", dnsmessage.TypeSVCB, "", "own_answer pass answered by=ddr; answer pass nodata"},
+		{tracedOther, "nas.example", 0, "", "own_answer pass answered by=local_record; answer pass answered"},
+		{tracedOther, "ads.example", 0, "", "layers blocked block " + base + " rule=ads.example; answer blocked blocked"},
+		{tracedOther, "ads.example", 0, "DoT", "layers blocked block " + base + " rule=ads.example; answer blocked blocked"},
+		{tracedOther, "v4.example", dnsmessage.TypeAAAA, "", "layers blocked noaaaa " + base + " rule=v4.example; answer blocked blocked"},
+		{tracedOther, "search.example", 0, "", "layers pass safesearch " + base + " rule=search.example; answer pass redirected"},
+		{tracedOther, "video.example", 0, "", "layers pass safesearch " + base + " rule=video.example; " + from("unbound") + "; cname pass no_match; answer pass redirected"},
+		{tracedOther, "free.example", 0, "", from("unbound") + "; answer pass answered"},
+		{tracedOther, "free.example", dnsmessage.TypeMX, "", from("unbound") + "; answer pass nodata"},
+		{tracedOther, "gone.example", 0, "", "resolution pass answered rcode=NXDOMAIN route=unbound; answer pass nxdomain"},
+		{tracedOther, "broken.example", 0, "", "resolution error rcode rcode=SERVFAIL route=unbound; answer error rcode rcode=SERVFAIL"},
+		{tracedKid, "ads.example", 0, "", "layers pass permit policy=p.kid rule=ads.example; " + from("unbound") + "; answer pass answered"},
+		{tracedKid, "games.example", 0, "", "layers blocked block policy=p.kid rule=games.example; answer blocked blocked"},
+		{tracedOther, "shop.example", 0, "", from("unbound") + "; cname blocked block " + base + " rule=tracker.example; answer blocked blocked"},
+		{tracedOther, "alias.example", 0, "", from("unbound") + "; cname pass no_match; answer pass answered"},
+		{tracedBypass, "ads.example", 0, "", "layers pass bypass policy=p.all; " + from("unbound") + "; answer pass answered"},
+		{tracedBypass, "shop.example", 0, "", "layers pass bypass policy=p.all; " + from("unbound") + "; cname skipped decided_before; answer pass answered"},
+		{tracedListed, "ads.example", 0, "", "clients pass bypassed by=list; layers skipped bypassed; " + from("unbound") + "; answer pass answered"},
+	} {
+		q := TraceQuery{Name: c.name, Type: uint16(c.qtype), Client: netip.MustParseAddr(c.client), Transport: c.transport, Listener: netip.MustParseAddr("127.0.0.1")}
+		tr := r.trace(q)
+		got := steps(tr, "allowed", "none", "policies", "not_needed", "no_cname")
+		if got = strings.Replace(got, "layers pass no_match; ", "", 1); got != c.want {
+			t.Errorf("%s asks %s %s %s:\n got %s\nwant %s", c.client, c.name, tr.Type, c.transport, got, c.want)
+		}
+		a, live := lastAnswer(tr), r.live(q)
+		if a.Rcode != live.Rcode || !reflect.DeepEqual(a.Records, live.Records) || !reflect.DeepEqual(a.Addresses, live.Addresses) {
+			t.Errorf("%s asks %s %s: the trace ends in %+v, the client gets %+v", c.client, c.name, tr.Type, a, live)
+		}
+	}
+}
+
+// Scenario (#4299): the steps say what they saw: the policies, the layers, the servers asked, the chain of CNAMEs, and what decided the answer.
+func TestATraceGivesTheDetailsOfItsSteps(t *testing.T) {
+	r := newTraceRig(t, nil)
+	tr := r.trace(TraceQuery{Name: "Shop.Example.", Client: netip.MustParseAddr(tracedKid)})
+	if tr.Name != "shop.example" || tr.Type != "A" {
+		t.Errorf("the trace is of %s %s", tr.Name, tr.Type)
+	}
+	if got := detailsOf[TracedClient](t, tr, SegmentClients).Policies; !slices.Equal(got, []string{"p.kid", clientpolicy.Baseline}) {
+		t.Errorf("the policies are %v", got)
+	}
+	layers := detailsOf[[]decider.LayerTrace](t, tr, SegmentLayers)
+	if len(layers) != 2 || layers[0].Policy != "p.kid" || layers[1].Policy != clientpolicy.Baseline {
+		t.Errorf("the layers are %+v", layers)
+	}
+	res := detailsOf[Resolution](t, tr, SegmentResolution)
+	if !slices.Equal(res.Chain, []string{"cdn.example", "tracker.example"}) || len(res.Exchanges) != 1 || res.Exchanges[0].Name != "shop.example" ||
+		!reflect.DeepEqual(res.Exchanges[0].Servers, []forward.Asked{{Server: "unbound", Rcode: "NOERROR"}}) || len(res.Exchanges[0].Records) != 3 {
+		t.Errorf("the resolution is %+v", res)
+	}
+	aliases := detailsOf[[]decider.AliasTrace](t, tr, SegmentCNAME)
+	last := aliases[len(aliases)-1]
+	if last.Policy != clientpolicy.Baseline || last.Name != "tracker.example" || !last.Blocked || *last.Match != (decider.Match{Entry: "tracker.example", Feed: "Base", Group: "DNSBL_Base"}) {
+		t.Errorf("the CNAME targets are %+v", aliases)
+	}
+	a := lastAnswer(tr)
+	if a.Policy != clientpolicy.Baseline || a.Action != "block" || a.Rule != "tracker.example" || a.Generation == 0 || len(a.Addresses) != 1 {
+		t.Errorf("the answer is %+v", a)
+	}
+
+	video := detailsOf[Resolution](t, r.trace(TraceQuery{Name: "video.example"}), SegmentResolution)
+	if last := video.Exchanges[len(video.Exchanges)-1]; last.Name != "strict.example" {
+		t.Errorf("SafeSearch's redirect asks %+v", video)
+	}
+}
+
+// Scenario (#4299): what Core cannot know is said to be unknown, by the step it is missing in and by the answer, and is never a pass.
+func TestATraceSaysWhatIsUnknown(t *testing.T) {
+	r := newTraceRig(t, nil)
+	other := netip.MustParseAddr(tracedOther)
+	for _, c := range []struct {
+		q    TraceQuery
+		want string
+	}{
+		{TraceQuery{Name: "fw.example", Client: other}, "own_answer unknown listener_needed by=dns_name; answer unknown unknown because=own_answer"},
+		{TraceQuery{Name: "_dns.resolver.arpa", Type: 64, Client: other}, "own_answer unknown listener_needed by=ddr; answer unknown unknown because=own_answer"},
+		{TraceQuery{Name: "_dns.resolver.arpa", Type: 64, Client: other, Transport: "DoH"}, "own_answer pass answered by=ddr; answer pass nodata"},
+		{TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedMAC)},
+			"clients unknown mac_unknown; layers blocked block policy=" + clientpolicy.Baseline + " rule=ads.example; answer unknown unknown because=clients"},
+		{TraceQuery{Name: "free.example", Client: other, NoUpstream: true},
+			"layers pass no_match; resolution skipped resolve_off; answer unknown unknown because=resolution"},
+		{TraceQuery{Name: "ads.example", Client: other, NoUpstream: true},
+			"layers blocked block policy=" + clientpolicy.Baseline + " rule=ads.example; answer blocked blocked"},
+		{TraceQuery{Name: "ads.example"}, "access skipped no_client; clients skipped no_client; layers blocked block policy=" + clientpolicy.Baseline +
+			" rule=ads.example; answer blocked blocked"},
+	} {
+		if got := steps(r.trace(c.q), "allowed", "none", "policies", "not_needed", "no_cname"); got != c.want {
+			t.Errorf("%+v:\n got %s\nwant %s", c.q, got, c.want)
+		}
+	}
+	if a := lastAnswer(r.trace(TraceQuery{Name: "free.example", Client: other, NoUpstream: true})); a.Rcode != "" || len(a.Addresses) != 0 {
+		t.Errorf("with nothing asked, the answer is %+v", a)
+	}
+
+	r.g.Apply(nil)
+	within(t, "stopped", func() bool { return !r.g.Serving() })
+	if got, want := steps(r.trace(TraceQuery{Name: "ads.example"})), "access unknown not_serving state=stopped; answer unknown unknown because=access"; got != want {
+		t.Errorf("not serving: %s, want %s", got, want)
+	}
+}
+
+// Scenario (#4299): with DNSBL off its steps are skipped; with DNSBL on and no snapshot loaded they are unknown.
+func TestATraceWithoutDNSBL(t *testing.T) {
+	free := TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedOther)}
+	off := newTraceRig(t, func(r *traceRig) { r.config.NoModule = true })
+	if got, want := steps(off.trace(free), "allowed", "none", "no_cname"), "clients skipped dnsbl_off; layers skipped dnsbl_off; "+
+		"resolution pass answered rcode=NOERROR route=unbound; answer pass answered"; got != want {
+		t.Errorf("DNSBL off: %s, want %s", got, want)
+	}
+	none := newTraceRig(t, func(r *traceRig) { r.path = "" })
+	got := steps(none.trace(free), "allowed", "none", "no_cname")
+	if !strings.HasPrefix(got, "clients unknown no_snapshot; layers unknown no_snapshot reason=") || !strings.HasSuffix(got, "answer unknown unknown because=clients,layers") {
+		t.Errorf("no snapshot: %s", got)
+	}
+}
+
+// Scenario (#4299): a trace ends whatever the servers do: a chain of CNAMEs without an end, one that is too long, a server that says
+// nothing, and one that is gone.
+func TestATraceIsBounded(t *testing.T) {
+	r := newTraceRig(t, func(r *traceRig) { r.dns["cnameValidation"] = false })
+	asks := func(name string) string {
+		return steps(r.trace(TraceQuery{Name: name}), "no_client", "none", "no_match")
+	}
+	answered := "resolution pass answered rcode=NOERROR route=unbound; "
+	for name, want := range map[string]string{
+		"loop.example": answered + "cname error loop; answer pass answered",
+		"c0.example":   answered + "cname error too_long; answer pass answered",
+		"shop.example": answered + "cname skipped validation_off; answer pass answered",
+	} {
+		if got := asks(name); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+	if got := steps(newTraceRig(t, nil).trace(TraceQuery{Name: "loop.example"})); !strings.Contains(got, "cname error loop") {
+		t.Errorf("with CNAME Validation on: %s", got)
+	}
+	r.g.srv.g.timeout, r.g.srv.g.grace = 100*time.Millisecond, 0
+	if got, want := asks("silent.example"), "resolution error timeout; cname skipped no_cname; answer error rcode rcode=SERVFAIL"; got != want {
+		t.Errorf("silence: %s, want %s", got, want)
+	}
+	r.g.srv.g.timeout = watchdog
+	_, _ = r.up.udp.Close(), r.up.tcp.Close()
+	if got, want := asks("free.example"), "resolution error no_answer; cname skipped no_cname; answer error rcode rcode=SERVFAIL"; got != want {
+		t.Errorf("Unbound is gone: %s, want %s", got, want)
+	}
+}
+
+// Scenario (#4299): a trace opens no pinhole and caches no reply, where a query does both.
+func TestATraceOpensAndCachesNothing(t *testing.T) {
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = server.Close() }()
+	go func() {
+		buf := make([]byte, maxWire)
+		for {
+			n, from, err := server.ReadFromUDPAddrPort(buf)
+			if err != nil {
+				return
+			}
+			_, _ = server.WriteToUDPAddrPort(replyWithAddresses(t, buf[:n], pinholeDestination), from)
+		}
+	}()
+	r := newTraceRig(t, func(r *traceRig) {
+		r.config.Forward = forward.Config{Unbound: true, CacheMax: time.Hour, CacheSize: 10, Domains: []forward.DomainRoute{{Domain: "corp.example",
+			Servers: []forward.Server{{Transport: forward.UDP, Addr: server.LocalAddr().(*net.UDPAddr).AddrPort()}}}}}
+	})
+	g, opened := r.g.srv.g, 0
+	g.pinholes = func(netip.Addr, []byte) <-chan struct{} { opened++; return nil }
+	q := TraceQuery{Name: "a.corp.example", Client: netip.MustParseAddr(tracedOther)}
+	tr := r.trace(q)
+	if got := g.router.Load().CacheStats().Entries; opened != 0 || got != 0 || !strings.Contains(steps(tr), "route=domain:corp.example") {
+		t.Errorf("the trace %s opened %d pinholes and cached %d replies", steps(tr), opened, got)
+	}
+	r.live(q)
+	if got := g.router.Load().CacheStats().Entries; opened != 1 || got != 1 {
+		t.Errorf("a query opened %d pinholes and cached %d replies, so this test shows nothing", opened, got)
+	}
+}
+
+func TestATraceRefusesWhatIsNoQuery(t *testing.T) {
+	g := newApplyRig(t).g
+	for _, q := range []TraceQuery{{}, {Name: "a..example"}, {Name: "a b.example"}, {Name: "bücher.example"}, {Name: strings.Repeat("a", 64) + ".example"},
+		{Name: strings.Repeat("a.", 200)}, {Name: "a.example", Transport: "carrier pigeon"}} {
+		if _, err := g.Trace(t.Context(), q); err == nil {
+			t.Errorf("%+v is traced", q)
+		}
+	}
+	if _, err := g.Trace(t.Context(), TraceQuery{Name: "."}); err != nil {
+		t.Errorf("the root: %v", err)
+	}
+}

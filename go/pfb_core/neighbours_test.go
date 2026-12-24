@@ -210,3 +210,23 @@ func TestAQueryGivenUpIsNoFailedRead(t *testing.T) {
 		}
 	})
 }
+
+// Scenario (#4299): a trace looks for a device before it is on the network, or while the table cannot be read. The device's own first query
+// finds its MAC address all the same.
+func TestALookOnACopyLeavesNoMark(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		if mac := r.copied().mac(t.Context(), phoneAddr); mac != "" {
+			t.Errorf("a device that is not there has %q", mac)
+		}
+		r.set(nil, errors.New("busy"))
+		r.copied().mac(t.Context(), phoneAddr)
+		time.Sleep(time.Second)
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
+		r.want(t, "its first query", phoneAddr, phoneMAC, 3)
+		r.set(nil, errors.New("busy"))
+		if mac := r.copied().mac(t.Context(), phoneAddr); mac != phoneMAC || r.logs.Load() != 0 {
+			t.Errorf("a copy knows %q of a device the table held, and logged %d lines", mac, r.logs.Load())
+		}
+	})
+}

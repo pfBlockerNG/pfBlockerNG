@@ -252,24 +252,36 @@ func (g *gateway) judge(client, local netip.Addr, plain, udp bool, wire []byte) 
 	case ACLRefuse:
 		return replyNow, buildRefused(wire)
 	}
+	if reply, _ := g.own(local, plain, udp, wire); reply != nil {
+		return replyNow, reply
+	}
+	return toDecider, nil
+}
+
+// What answers a query before the decider, as a trace names it.
+const (
+	ownDDR   = "ddr"
+	ownName  = "dns_name"
+	ownLocal = "local_record"
+)
+
+// own is what pfB-DNS answers itself, and by what; nil when it asks the decider.
+func (g *gateway) own(local netip.Addr, plain, udp bool, wire []byte) (reply []byte, by string) {
 	if g.ddr != nil {
 		designated := local
 		if !plain {
 			designated = netip.Addr{}
 		}
 		if reply := g.ddr.answer(wire, designated, udp); reply != nil {
-			return replyNow, reply
+			return reply, ownDDR
 		}
 	}
 	if g.names != nil {
 		if reply := g.names.answer(wire, local, udp); reply != nil {
-			return replyNow, reply
+			return reply, ownName
 		}
 	}
-	if reply := g.records.Load().Answer(wire); reply != nil {
-		return replyNow, reply
-	}
-	return toDecider, nil
+	return g.records.Load().Answer(wire), ownLocal
 }
 
 // replying is reply as it goes to the client: what a datagram cannot hold is cut, and the addresses that are left are the

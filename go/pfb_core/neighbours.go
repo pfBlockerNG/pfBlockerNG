@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 )
 
 const (
@@ -39,6 +41,15 @@ func newNeighbours(read func(context.Context) (map[netip.Addr]string, error), lo
 	return &neighbours{read: read, logf: logf, reading: make(chan struct{}, 1), table: map[netip.Addr]holder{}, absent: map[netip.Addr]time.Time{}}
 }
 
+// copied is n for a trace (#4299): a look for an address that is not there yet must not tell the device's own first query so.
+func (n *neighbours) copied() *neighbours {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := newNeighbours(n.read, func(string, ...any) {})
+	c.at, c.failed, c.table, c.absent = n.at, n.failed, maps.Clone(n.table), maps.Clone(n.absent)
+	return c
+}
+
 // mac is the MAC address that holds addr, "" for none. A platform that does not answer holds the query back neighboursWait at most.
 func (n *neighbours) mac(ctx context.Context, addr netip.Addr) string {
 	addr = addr.Unmap().WithZone("")
@@ -66,6 +77,14 @@ func (n *neighbours) mac(ctx context.Context, addr netip.Addr) string {
 	n.took(began, table, err)
 	mac, _ = n.known(addr, came)
 	return mac
+}
+
+// macFor is mac, and "" when no User of g has a MAC address: then no table is read.
+func (n *neighbours) macFor(ctx context.Context, g *clientpolicy.Generation, addr netip.Addr) string {
+	if !g.NeedsMAC() {
+		return ""
+	}
+	return n.mac(ctx, addr)
 }
 
 // took records a read that began then.

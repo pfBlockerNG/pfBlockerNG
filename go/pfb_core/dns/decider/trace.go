@@ -17,9 +17,8 @@ type Trace struct {
 	Bypass      string // BypassList or BypassControl: no layer applies to the client
 	Layers      []LayerTrace
 	Aliases     []AliasTrace // the CNAME targets of the answer that a layer judged, layer by layer
+	Bypassed    Decided      // by a policy that bypasses all, or by Bypass: what decides where no layer before it does
 	Decided     Decided
-
-	bypass Decided // by a policy that bypasses all, which decides where no layer before it does
 }
 
 // Why a client is bypassed: the settings' list, or a DNSBL Control command.
@@ -104,18 +103,18 @@ func (t *Trace) begin(q *layerQuery) {
 	qstate := q.qstate
 	if q.unresolved() {
 		if by := qstate.by; by.action != "" {
-			t.bypass = Decided{Policy: by.policyID, Action: by.action}
+			t.Bypassed = Decided{Policy: by.policyID, Action: by.action}
 		}
 		if gpBypassed(qstate.snap, qstate) {
 			listed := *qstate.snap
 			listed.gpListDB = qstate.snap.gpConfigured
-			t.bypass.Action, t.Bypass = "bypass", BypassControl
+			t.Bypassed.Action, t.Bypass = "bypass", BypassControl
 			if gpBypassed(&listed, qstate) {
 				t.Bypass = BypassList
 			}
 		}
 	}
-	t.Decided, t.Aliases = t.bypass, nil
+	t.Decided, t.Aliases = t.Bypassed, nil
 }
 
 // layer writes down what q's layer i says, v, as act does it.

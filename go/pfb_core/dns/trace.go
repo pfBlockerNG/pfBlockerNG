@@ -1,0 +1,498 @@
+package dns
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/netip"
+	"slices"
+	"strings"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+)
+
+// A trace is what pfB-DNS answers to one hypothetical query, and why (issue #4299): docs/misc/dns-trace.md lists the segments and their codes.
+
+// TraceQuery is the query traced.
+type TraceQuery struct {
+	Name       string     // as DNS writes it (an IDN in its xn-- form); a trailing dot does not matter
+	Type       uint16     // 0 is A
+	Client     netip.Addr // invalid: none, which gets Baseline alone
+	Transport  string     // one of transportNames; "" is UDP
+	Listener   netip.Addr // the address asked; invalid: not known
+	NoUpstream bool       // ask neither Unbound nor a server
+	// Clients is who the client is, by text, the Group Policies of the snapshot served; nil: no policy applies
+	Clients func(text []byte, client netip.Addr) clientpolicy.Explanation
+}
+
+// Trace is the answer's way through pfB-DNS: a Segment for each step reached, in order, the last of which is the answer.
+type Trace struct {
+	Name     string    `json:"name"`
+	Type     string    `json:"type"`
+	Segments []Segment `json:"segments"`
+}
+
+// Segment is one step. Code, with Params, says what happened; Details is of the type that the segment's constant names.
+type Segment struct {
+	ID      string            `json:"id"`
+	Status  StepStatus        `json:"status"`
+	Code    string            `json:"code"`
+	Params  map[string]string `json:"params,omitempty"`
+	Details any               `json:"details,omitempty"`
+}
+
+// StepStatus is how a step ended.
+type StepStatus string
+
+const (
+	Pass    StepStatus = "pass"
+	Alert   StepStatus = "alert"
+	Blocked StepStatus = "blocked"
+	Skipped StepStatus = "skipped"
+	Unknown StepStatus = "unknown" // Core cannot say what the step would do: never taken for a Pass
+	Failed  StepStatus = "error"
+)
+
+// The segments, in order.
+const (
+	SegmentAccess     = "access"
+	SegmentOwnAnswer  = "own_answer"
+	SegmentClients    = "clients"    // TracedClient
+	SegmentLayers     = "layers"     // []decider.LayerTrace
+	SegmentResolution = "resolution" // Resolution
+	SegmentCNAME      = "cname"      // []decider.AliasTrace
+	SegmentAnswer     = "answer"     // Answer
+)
+
+// TracedClient is who the client is, which policies apply to it and why the others do not, and what bypasses them all.
+type TracedClient struct {
+	clientpolicy.Explanation
+	Bypass      string `json:"bypass,omitempty"` // decider.BypassList or decider.BypassControl
+	BlockingOff bool   `json:"blockingOff,omitempty"`
+}
+
+// Resolution is what was asked for the answer: the name, or the name that SafeSearch redirects to.
+type Resolution struct {
+	Exchanges []Exchange `json:"exchanges"`
+	Chain     []string   `json:"chain,omitempty"` // the CNAME targets, in order
+}
+
+// Exchange is one query asked, where it went and what came back.
+type Exchange struct {
+	Name string `json:"name"`
+	forward.Hop
+	Rcode   string   `json:"rcode,omitempty"`
+	Records []Record `json:"records,omitempty"`
+}
+
+// Record is one record of an answer; Data is an address or a CNAME target, "" for another type.
+type Record struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Data string `json:"data,omitempty"`
+}
+
+// Answer is what the client gets, and which policy decided it.
+type Answer struct {
+	Rcode      string       `json:"rcode,omitempty"` // "" is no reply
+	Records    []Record     `json:"records,omitempty"`
+	Addresses  []netip.Addr `json:"addresses,omitempty"`
+	Policy     string       `json:"policy,omitempty"` // "": none decided
+	Action     string       `json:"action,omitempty"` // decider.Decided's
+	Rule       string       `json:"rule,omitempty"`
+	Generation int64        `json:"generation,omitempty"` // of the DNSBL snapshot
+}
+
+const maxChain = 16 // CNAMEs followed in one reply; Unbound gives up at fewer
+
+// tracer collects a trace.
+type tracer struct {
+	Trace
+	q       TraceQuery
+	qtype   dnsmessage.Type
+	wire    []byte
+	unknown []string // the segments whose outcome is not known
+}
+
+func (t *tracer) add(id string, status StepStatus, code string, params map[string]string, details any) {
+	if status == Unknown {
+		t.unknown = append(t.unknown, id)
+	}
+	t.Segments = append(t.Segments, Segment{id, status, code, params, details})
+}
+
+// answer ends the trace; what rests on something unknown is unknown, with what is known of it as its details.
+func (t *tracer) answer(status StepStatus, code string, params map[string]string, a Answer) Trace {
+	if len(t.unknown) > 0 {
+		status, code, params = Unknown, "unknown", map[string]string{"because": strings.Join(t.unknown, ",")}
+	}
+	t.add(SegmentAnswer, status, code, params, a)
+	return t.Trace
+}
+
+// Trace is what a query like q would be answered now, and why, by what answers clients: the ACL, pfB-DNS's own answers, the decider with
+// its snapshot, settings and unlocks, and the forwarder. It leaves no log row, counter, IDN alert, pinhole or cached decision or reply
+// behind. The queries it sends upstream are real, and Unbound may cache their answers. The error is a q that is no query, or a trace that failed.
+func (g *Gateway) Trace(ctx context.Context, q TraceQuery) (trace Trace, err error) {
+	t := &tracer{q: q, qtype: dnsmessage.Type(cmp.Or(q.Type, uint16(dnsmessage.TypeA)))}
+	if err := t.build(); err != nil {
+		return Trace{}, err
+	}
+	g.mu.Lock()
+	srv, state := g.srv, g.outcome.State
+	g.mu.Unlock()
+	if srv == nil || !srv.g.enter() {
+		t.add(SegmentAccess, Unknown, "not_serving", map[string]string{"state": state}, nil)
+		return t.answer("", "", nil, Answer{}), nil
+	}
+	defer srv.g.wg.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			trace, err = Trace{}, fmt.Errorf("the trace failed: %v", r)
+		}
+	}()
+	return t.run(ctx, srv)
+}
+
+// build makes the query's wire.
+func (t *tracer) build() error {
+	if t.q.Transport != "" && !slices.Contains(transportNames[:], t.q.Transport) {
+		return fmt.Errorf("%.64q is no transport", t.q.Transport)
+	}
+	t.Name = strings.ToLower(strings.TrimSuffix(t.q.Name, "."))
+	name, err := dnsmessage.NewName(t.Name + ".")
+	if err != nil || (t.Name == "" && t.q.Name != ".") || strings.ContainsFunc(t.Name, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return fmt.Errorf("%.64q is no DNS name", t.q.Name)
+	}
+	t.Type = dnswire.TypeStr(uint16(t.qtype))
+	msg := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(rand.Uint32()), RecursionDesired: true},
+		Questions: []dnsmessage.Question{{Name: name, Type: t.qtype, Class: dnsmessage.ClassINET}}}
+	if t.wire, err = msg.Pack(); err != nil {
+		return fmt.Errorf("%.64q is no DNS name: %w", t.q.Name, err)
+	}
+	return nil
+}
+
+func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
+	g := srv.g
+	f, ok := srv.frontend.(*decider.Frontend)
+	if !ok {
+		return Trace{}, errors.New("the decider served has no trace")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace) // a client's query has as long
+	defer cancel()
+	defer context.AfterFunc(g.ctx, cancel)() // the gateway stops
+	client, listener := t.q.Client.Unmap().WithZone(""), t.q.Listener.Unmap().WithZone("")
+
+	switch g.acl.Lookup(client) {
+	case ACLDrop:
+		t.add(SegmentAccess, Blocked, "denied", nil, nil)
+		return t.answer(Blocked, "no_reply", nil, Answer{}), nil
+	case ACLRefuse:
+		t.add(SegmentAccess, Blocked, "refused", nil, nil)
+		return t.answer(Blocked, "refused", nil, answerOf(buildRefused(t.wire))), nil
+	}
+	if client.IsValid() {
+		t.add(SegmentAccess, Pass, "allowed", nil, nil)
+	} else {
+		t.add(SegmentAccess, Skipped, "no_client", nil, nil)
+	}
+
+	plain := slices.Contains([]string{"", transportNames[clientUDP], transportNames[clientTCP]}, t.q.Transport)
+	if by := t.listenerNeeded(g, listener, plain); by != "" {
+		t.add(SegmentOwnAnswer, Unknown, "listener_needed", map[string]string{"by": by}, nil)
+		return t.answer("", "", nil, Answer{}), nil
+	}
+	if reply, by := g.own(listener, plain, false, t.wire); reply != nil {
+		t.add(SegmentOwnAnswer, Pass, "answered", map[string]string{"by": by}, nil)
+		return t.replied(answerOf(reply)), nil
+	}
+	t.add(SegmentOwnAnswer, Pass, "none", nil, nil)
+
+	var who *clientpolicy.Explanation
+	explain := func(text []byte, addr netip.Addr) []string {
+		e := clientpolicy.Explanation{Client: clientpolicy.Client{Policies: []string{clientpolicy.Baseline}}}
+		if t.q.Clients != nil {
+			e = t.q.Clients(text, addr)
+		}
+		who = &e
+		return e.Policies
+	}
+	asker := client
+	clientIP := ""
+	if client.IsValid() {
+		clientIP = client.String()
+	} else {
+		asker = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	}
+	if !listener.IsValid() {
+		listener = netip.IPv4Unspecified()
+	}
+	src, dst := proxyEndpoints(netip.AddrPortFrom(asker, 53), netip.AddrPortFrom(listener, 53))
+	router := g.router.Load().Tracer()
+	defer router.Close()
+	res := Resolution{}
+	asked := false
+	tr := f.Trace(t.wire, clientIP, func(w []byte) []byte {
+		if asked = true; t.q.NoUpstream {
+			return nil
+		}
+		reply, hop := router.Exchange(ctx, w, func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) })
+		a := answerOf(reply)
+		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, a.Rcode, a.Records})
+		return reply
+	}, explain)
+	if client.IsValid() && who == nil && !tr.NoModule && tr.Unbuilt == "" { // no policy has a layer, or the client is bypassed
+		explain(tr.Clients, client)
+	}
+
+	t.clients(tr, who)
+	t.layers(tr, srv.view.lost["dnsbl"])
+	chainEnd := t.resolution(&res, asked, ctx.Err() != nil)
+	t.aliases(tr, res.Chain, chainEnd)
+
+	answer := Answer{}
+	if !asked || !t.q.NoUpstream {
+		reply := tr.Reply
+		if ctx.Err() != nil {
+			reply = buildServfail(t.wire) // as a client's query that took too long
+		}
+		answer = answerOf(reply)
+	}
+	answer.Generation = tr.Generation
+	if d := tr.Decided; d.Action != "" {
+		answer.Action, answer.Rule = d.Action, d.Rule
+		if d.Action != "bypass" || tr.Bypass == "" {
+			answer.Policy = policyID(d.Policy)
+		}
+	}
+	return t.replied(answer), nil
+}
+
+// listenerNeeded is which of pfB-DNS's own answers depends on the address asked, which is not known; "" when none does.
+func (t *tracer) listenerNeeded(g *gateway, listener netip.Addr, plain bool) string {
+	if listener.IsValid() {
+		return ""
+	}
+	if g.ddr != nil && plain && t.qtype == dnsmessage.TypeSVCB && t.Name+"." == ddrDesignated {
+		return ownDDR
+	}
+	if g.names != nil {
+		for local := range *g.names.table.Load() {
+			if g.names.answer(t.wire, local, false) != nil {
+				return ownName
+			}
+		}
+	}
+	return ""
+}
+
+// policyID is a layer's policy: the decider's "" is Baseline.
+func policyID(id string) string { return cmp.Or(id, clientpolicy.Baseline) }
+
+func (t *tracer) clients(tr decider.Trace, who *clientpolicy.Explanation) {
+	details := TracedClient{Bypass: tr.Bypass, BlockingOff: tr.BlockingOff}
+	if who != nil {
+		details.Explanation = *who
+	}
+	status, code, params := Pass, "policies", map[string]string(nil)
+	switch {
+	case tr.NoModule:
+		t.add(SegmentClients, Skipped, "dnsbl_off", nil, nil)
+		return
+	case tr.Unbuilt != "":
+		t.add(SegmentClients, Unknown, "no_snapshot", nil, nil)
+		return
+	case tr.Bypass != "":
+		code, params = "bypassed", map[string]string{"by": tr.Bypass}
+	case details.MACUnknown:
+		status, code = Unknown, "mac_unknown"
+	case tr.BlockingOff:
+		code = "blocking_off"
+	case !t.q.Client.IsValid():
+		status, code = Skipped, "no_client"
+	}
+	t.add(SegmentClients, status, code, params, details)
+}
+
+// layers is what the policies' layers said of the name; lost is why the gateway runs without the DNSBL it is asked for.
+func (t *tracer) layers(tr decider.Trace, lost string) {
+	for i := range tr.Layers {
+		tr.Layers[i].Policy = policyID(tr.Layers[i].Policy)
+	}
+	switch reason := cmp.Or(tr.Unbuilt, lost); {
+	case reason != "":
+		t.add(SegmentLayers, Unknown, "no_snapshot", map[string]string{"reason": reason}, nil)
+		return
+	case tr.NoModule:
+		t.add(SegmentLayers, Skipped, "dnsbl_off", nil, nil)
+		return
+	case tr.Bypass != "":
+		t.add(SegmentLayers, Skipped, "bypassed", nil, nil)
+		return
+	}
+	alert := slices.ContainsFunc(tr.Layers, func(l decider.LayerTrace) bool { return l.Alert != nil })
+	status, code, params := decided(nameDecided(tr), alert)
+	t.add(SegmentLayers, status, code, params, tr.Layers)
+}
+
+// nameDecided is what decided before anything was asked upstream.
+func nameDecided(tr decider.Trace) decider.Decided {
+	if n := len(tr.Layers); n > 0 && tr.Layers[n-1].Action != "" {
+		return tr.Layers[n-1].Decided
+	}
+	return tr.Bypassed
+}
+
+// decided is the status and the code of a step that ended in d; alert is whether a name in it raises an IDN alert.
+func decided(d decider.Decided, alert bool) (status StepStatus, code string, params map[string]string) {
+	status, code = Pass, "no_match"
+	if alert {
+		status, code = Alert, "idn_alert"
+	}
+	if d.Action == "" {
+		return status, code, nil
+	}
+	if d.Action == "block" || d.Action == "noaaaa" {
+		status = Blocked
+	}
+	params = map[string]string{"policy": policyID(d.Policy)}
+	if d.Rule != "" {
+		params["rule"] = d.Rule
+	}
+	return status, d.Action, params
+}
+
+// resolution is what came back, asked or not; chainEnd is why the chain of CNAMEs has no end, "" when it has.
+func (t *tracer) resolution(res *Resolution, asked, late bool) (chainEnd string) {
+	switch {
+	case !asked:
+		t.add(SegmentResolution, Skipped, "not_needed", nil, nil)
+		return ""
+	case t.q.NoUpstream:
+		t.add(SegmentResolution, Skipped, "resolve_off", nil, nil)
+		t.unknown = append(t.unknown, SegmentResolution)
+		return ""
+	}
+	last := res.Exchanges[len(res.Exchanges)-1]
+	res.Chain, chainEnd = chain(last)
+	status, code, params := Pass, "answered", map[string]string{"route": last.Route, "rcode": last.Rcode}
+	switch {
+	case late:
+		status, code, params = Failed, "timeout", nil
+	case last.Rcode == "":
+		status, code, params = Failed, "no_answer", nil
+	case last.Rcode != "NOERROR" && last.Rcode != "NXDOMAIN":
+		status, code = Failed, "rcode"
+	}
+	t.add(SegmentResolution, status, code, params, *res)
+	return chainEnd
+}
+
+// chain is the CNAME targets of e's reply from the name asked on, and "loop" or "too_long" when they do not end.
+func chain(e Exchange) (names []string, end string) {
+	for name := e.Name; ; {
+		i := slices.IndexFunc(e.Records, func(r Record) bool { return r.Type == "CNAME" && r.Name == name })
+		if i < 0 {
+			return names, ""
+		}
+		if name = e.Records[i].Data; name == e.Name || slices.Contains(names, name) {
+			return names, "loop"
+		}
+		if len(names) == maxChain {
+			return names, "too_long"
+		}
+		names = append(names, name)
+	}
+}
+
+// aliases is what the layers said of the CNAME targets.
+func (t *tracer) aliases(tr decider.Trace, chain []string, chainEnd string) {
+	before, d := nameDecided(tr), tr.Decided
+	if d.Policy, before.Policy = policyID(d.Policy), policyID(before.Policy); d == before {
+		d = decider.Decided{} // the name did, not a target
+	}
+	alert := false
+	for i, a := range tr.Aliases {
+		tr.Aliases[i].Policy = policyID(a.Policy)
+		alert = alert || a.Alert != nil
+	}
+	status, code, params := decided(d, alert)
+	switch {
+	case status != Blocked && chainEnd != "":
+		status, code, params = Failed, chainEnd, nil
+	case len(tr.Aliases) > 0:
+	case len(chain) == 0:
+		status, code = Skipped, "no_cname"
+	case before.Action != "" || tr.Bypass != "":
+		status, code = Skipped, "decided_before"
+	default:
+		status, code = Skipped, "validation_off"
+	}
+	var details any
+	if len(tr.Aliases) > 0 {
+		details = tr.Aliases
+	}
+	t.add(SegmentCNAME, status, code, params, details)
+}
+
+// replied ends the trace in a.
+func (t *tracer) replied(a Answer) Trace {
+	status, code, params := Pass, "answered", map[string]string(nil)
+	switch {
+	case a.Action == "block" || a.Action == "noaaaa":
+		status, code = Blocked, "blocked"
+	case a.Rcode == "NXDOMAIN":
+		code = "nxdomain"
+	case a.Rcode != "NOERROR":
+		status, code, params = Failed, "rcode", map[string]string{"rcode": a.Rcode}
+	case a.Action == "safesearch":
+		code = "redirected"
+	case len(a.Records) == 0:
+		code = "nodata"
+	}
+	return t.answer(status, code, params, a)
+}
+
+// questionOf is the name that wire asks, in lower case and without the trailing dot.
+func questionOf(wire []byte) string {
+	if m, err := dnswire.Parse(wire); err == nil && len(m.Questions) > 0 {
+		return plainName(m.Questions[0].Name)
+	}
+	return ""
+}
+
+func plainName(name string) string { return strings.ToLower(strings.TrimSuffix(name, ".")) }
+
+// answerOf is what reply holds; of none, or one that does not read, nothing but its RCODE.
+func answerOf(reply []byte) (a Answer) {
+	if len(reply) < 12 {
+		return a
+	}
+	a.Rcode = forward.Rcode(reply)
+	m, err := dnswire.Parse(reply)
+	if err != nil {
+		return a
+	}
+	for _, rr := range m.Answers {
+		r := Record{Name: plainName(rr.Name), Type: dnswire.TypeStr(rr.Rtype)}
+		switch dnsmessage.Type(rr.Rtype) {
+		case dnsmessage.TypeCNAME:
+			target, _ := dnswire.NameFromRdata(rr.Rdata)
+			r.Data = plainName(target)
+		case dnsmessage.TypeA, dnsmessage.TypeAAAA:
+			if addr, ok := netip.AddrFromSlice(rr.Rdata); ok {
+				r.Data, a.Addresses = addr.String(), append(a.Addresses, addr)
+			}
+		}
+		a.Records = append(a.Records, r)
+	}
+	return a
+}
