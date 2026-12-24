@@ -118,7 +118,8 @@ run_bounded_reentry() {
 # Drive a shipped pfblockerng.sh function and report the verb + args the seam recorded.
 # Its own chatter is discarded: the pin is the recorded re-entry, not the progress text.
 recorded_reentry_of() {
-  "$1" >/dev/null 2>&1
+  # iptoasn() starts its download in the background (issue #5800).
+  "$1" >/dev/null 2>&1; wait
   sed -n 's/^ARG=//p' "${rec}" | tr '\n' '|'
 }
 

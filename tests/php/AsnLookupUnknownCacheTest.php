@@ -51,6 +51,7 @@ final class AsnLookupUnknownCacheTest extends TestCase
 		$GLOBALS['pfb']['log']            = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['sqlite_timeout'] = 1000;
 		$GLOBALS['pfb']['asn_token']      = '';
+		$GLOBALS['pfb']['geoipshare']     = $this->dir;
 		putenv('PFB_TEST_ASN_OUT');
 	}
 
@@ -115,6 +116,31 @@ final class AsnLookupUnknownCacheTest extends TestCase
 		$this->age(2);
 		$this->lookup('24hour');
 		$this->assertSame(2, $this->calls(), 'after 61 minutes the lookup runs again');
+	}
+
+	/**
+	 * Scenario (issue #5800): a lookup ended in 'Unknown' while the ASN database was missing, and the download brings it.
+	 * Then the next packet is looked up again, also when the file keeps the server's older modification time;
+	 * an 'Unknown' written after the file came stays cached, and so does a found ASN from before.
+	 */
+	public function testAnUnknownFromBeforeTheDatabaseCameIsLookedUpAgain(): void
+	{
+		$this->lookup('24hour');
+		$this->age(2);
+		$db = new SQLite3($GLOBALS['pfb']['asn_cache']);
+		$this->assertTrue($db->exec("INSERT INTO asncache ( asn, host, timestamp ) VALUES ( '| ASN: 64501|', '198.51.100.0', datetime('now', 'localtime', '-2 minutes'))"));
+		$this->lookup('24hour');
+		$this->assertSame(1, $this->calls(), 'before-state: without the database the cached Unknown is used');
+
+		$this->assertTrue(touch("{$this->dir}/asn.mmdb", time() - 86400));
+		$this->lookup('24hour');
+		$this->assertSame(2, $this->calls(), 'with the database the address is looked up again');
+
+		$this->assertTrue($db->exec("UPDATE asncache SET timestamp = datetime('now', 'localtime', '+1 minute') WHERE asn = 'Unknown'"));
+		$this->lookup('24hour');
+		$this->assertSame(2, $this->calls(), 'an Unknown from after the database came is used');
+		$this->assertSame(1, $db->querySingle("SELECT count(*) FROM asncache WHERE host = '198.51.100.0'"), 'a found ASN stays');
+		$db->close();
 	}
 
 	/**
