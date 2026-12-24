@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\After;
+
 /**
  * What the tests of the live listen-address verbs and of the listener list share (docs/specs/pfb-dns-live-listen-addresses.md): the
  * stand-in gateway of support/ListenerControlServer.php as a real process on a real Unix socket, the frames it recorded, the listeners
@@ -13,6 +15,8 @@ trait LiveListenerStandIn
 	private array $standIns = [];
 	/** @var list<resource|Socket> sockets a test holds so that a bind of their address fails */
 	private array $held = [];
+	/** @var array<int, array{tcp: Socket, udp: Socket}> by port, apart from $held, which standInsStop() closes */
+	private array $reserved = [];
 	/** Tries to take a new port after "address already in use". A real bind error fails on the first one. */
 	private const HOLD_TRIES = 8;
 
@@ -106,30 +110,28 @@ trait LiveListenerStandIn
 	}
 
 	/**
-	 * Distinct ports above 1024 that a TCP and a UDP socket on loopback both bind now (a CI user that is not root binds them too).
+	 * Ports above 1024 that stay open until the test ends. Another socket that asks for a free port would get one
+	 * before the program binds it. SO_REUSEADDR lets that bind succeed beside a socket that does not listen.
+	 * UDP gets SO_REUSEADDR only after its bind, so the port is ours alone until then.
 	 *
 	 * @return list<int>
 	 */
-	private static function freePorts(int $count): array
+	private function freePorts(int $count): array
 	{
-		$ports = $open = [];
+		$ports = [];
+		$domain = $this->bindReserved(AF_INET6, SOCK_STREAM, SOL_TCP, 0) !== NULL ? AF_INET6 : AF_INET;
 		for ($try = 0; count($ports) < $count && $try < 200; $try++) {
-			$tcp = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
-			if ($tcp === FALSE) {
+			$tcp = $this->bindReserved($domain, SOCK_STREAM, SOL_TCP, 0);
+			$bound = '';
+			$port = 0;
+			if ($tcp === NULL || !@socket_getsockname($tcp, $bound, $port) || $port <= 1024) {
 				continue;
 			}
-			$name = (string) stream_socket_get_name($tcp, FALSE);
-			$port = (int) substr($name, (int) strrpos($name, ':') + 1);
-			$udp = @stream_socket_server("udp://127.0.0.1:{$port}", $errno, $errstr, STREAM_SERVER_BIND);
-			if ($port > 1024 && $udp !== FALSE) {
-				array_push($open, $tcp, $udp);
+			$udp = $this->bindReserved($domain, SOCK_DGRAM, SOL_UDP, $port);
+			if ($udp !== NULL) {
+				$this->reserved[$port] = ['tcp' => $tcp, 'udp' => $udp];
 				$ports[] = $port;
-			} else {
-				fclose($tcp);
 			}
-		}
-		foreach ($open as $socket) {
-			fclose($socket);
 		}
 		if (count($ports) !== $count) {
 			throw new RuntimeException('no free port');
@@ -137,9 +139,35 @@ trait LiveListenerStandIn
 		return $ports;
 	}
 
-	private static function freePort(): int
+	/** Bind $port on every address. A failed socket is released, which closes it. */
+	private function bindReserved(int $domain, int $type, int $protocol, int $port): ?Socket
 	{
-		return self::freePorts(1)[0];
+		$socket = @socket_create($domain, $type, $protocol);
+		$tcp = $type === SOCK_STREAM;
+		if ($socket === FALSE
+			|| ($domain === AF_INET6 && !@socket_set_option($socket, IPPROTO_IPV6, IPV6_V6ONLY, 0))
+			|| ($tcp && !@socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1))
+			|| !@socket_bind($socket, $domain === AF_INET6 ? '::' : '0.0.0.0', $port)
+			|| (!$tcp && !@socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1))) {
+			return NULL;
+		}
+		return $socket;
+	}
+
+	private function freePort(): int
+	{
+		return $this->freePorts(1)[0];
+	}
+
+	/** Close the ports freePorts() kept open. standInsStop() leaves them, because a test still binds them after it. */
+	#[After]
+	protected function closeReservedPorts(): void
+	{
+		foreach ($this->reserved as $pair) {
+			socket_close($pair['tcp']);
+			socket_close($pair['udp']);
+		}
+		$this->reserved = [];
 	}
 
 	/** Whether this host takes a TCP and a UDP bind on $at ("host:port") now; the sockets are closed at once. */
@@ -193,11 +221,16 @@ trait LiveListenerStandIn
 	}
 
 	/**
-	 * Hold UDP $host:$port until standInsStop(), without address reuse, and return the port kept open.
-	 * "Address already in use" takes a new port the same way as hold(). Any other error fails at once.
+	 * Hold UDP $host:$port without address reuse and return the port kept open.
+	 * A freePorts() port has SO_REUSEADDR cleared on its reserved socket, so every later bind fails as in use.
+	 * Otherwise the socket is kept until standInsStop(). "Address already in use" takes a new port; any other error fails at once.
 	 */
 	private function holdUdp(string $host, int $port): int
 	{
+		if (isset($this->reserved[$port])) {
+			socket_set_option($this->reserved[$port]['udp'], SOL_SOCKET, SO_REUSEADDR, 0);
+			return $port;
+		}
 		$ip = trim($host, '[]');
 		$domain = str_contains($host, ':') ? AF_INET6 : AF_INET;
 		$last = 'address already in use';
