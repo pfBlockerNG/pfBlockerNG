@@ -202,9 +202,14 @@ A Starlark hook (`.star`) needs no interpreter on the box: pfBlockerNG Core
 calls its `hook(ctx)`, where `ctx` holds the values below, keyed in lower case
 without `PFB_` (`ctx["trigger"]`); the flags are booleans and the changed
 aliases and groups are lists. Besides `print()`, `json` and `load()`, a hook
-gets `http.get(url, headers = {}, timeout = 30)` and
-`http.post(url, body, headers = {}, timeout = 30)`, which return
-`{"status", "body"}`. It cannot start a program: a shell or Python hook can.
+gets `http.get(url, headers = {}, timeout = 30, follow_redirects = False)` and
+`http.post(url, body, headers = {}, timeout = 30, follow_redirects = False)`, which
+return `{"status", "body"}`. A redirect fails the request unless the hook gives
+`follow_redirects = True`. The new address, which can be on another host, then gets
+the hook's headers (`Authorization` and `Cookie` only on the same host or a subdomain
+of it). A `307` or `308` redirect sends it the same request with its body; any other
+turns a `POST` into a `GET` without the body. A redirect from HTTPS to HTTP always
+fails. A Starlark hook cannot start a program: a shell or Python hook can.
 Shell (`.sh`) and Python (`.py`) hooks are deprecated: they need a
 `#!` line and the execute bit, and pfBlockerNG provides no Python.
 Every Starlark script, a hook or a list pre or post script, runs in a child that is stopped once it
