@@ -2053,7 +2053,7 @@ be those of the newer one. Once an Update has applied that the package is off, t
 | `class` | `deny`, `permit`, `match`, `native`, or `crowdsec` |
 | `action`, `direction` | what pfBlockerNG's own rules do with the set: `deny`, `permit` or `match`, for new connections that go out (`egress`) or come in (`ingress`). `alias_only`: it has no rule of pfBlockerNG's, and only the administrator's rules say what it does. CrowdSec's set has neither key |
 | `state` | `held`; `unlocked`: a temporary unlock keeps the address out of it until `expires` (Unix seconds); `suppressed`: a feed lists the address and Suppression keeps it out; `unknown`, with `reason` |
-| `reason` | `not_applied`: the firewall was never given the set; `unreadable`; `not_loaded`: CrowdSec's bouncer has read no decisions since it started, does not run although it is on, or is off with its tables not emptied yet, so its table keeps what it had |
+| `reason` | `not_applied`: the firewall has not been given the set yet, or not since the package was turned on; `unreadable`; `not_loaded`: CrowdSec's bouncer has read no decisions since it started, does not run although it is on, or is off with its tables not emptied yet, so its table keeps what it had |
 | `entry` | the set's own row that holds the address, which Aggregation can have made wider than the feed's; of a `suppressed` one, the feed's |
 | `feeds` | the lists that the set was made from and that have the address, each with its `entry` as the last Update published it and its `kind`: `feed`, `geoip`, `custom` (the group's Custom List) or `dnsbl` (DNSBLIP). `feed` of a continent's set is the country's list that has the address, else the continent's. De-Duplication leaves an address in one list of several |
 | `reputation` | `{"network", "feed", "entry"}`, only for a /24 that Reputation blocks as a whole: the feed that lists the address itself, or the word `Reputation` and the /24 |
@@ -2063,8 +2063,7 @@ be those of the newer one. Once an Update has applied that the package is off, t
 Core evaluates no firewall rule here: a set that holds an address blocks it only where a rule uses the set.
 
 `unknown` of an address names what Core cannot tell, so that its absence from the answer means nothing: `sets` (no resource store, one that
-cannot be read, a feed's list that cannot be read, or no Update that gave the firewall its IP sets,
-yet or since the package was turned on), `feeds` (a Core without the event log), `country` and `asn` (the database is missing or cannot be read).
+cannot be read, a feed's list that cannot be read, or no Update of the IP lists yet), `feeds` (a Core without the event log), `country` and `asn` (the database is missing or cannot be read).
 
 **Domains.** `result` is the step of [the DNS trace](dns-trace.md) that decides the name before anything is resolved, mostly `layers`, for an
 A query: its codes and details are listed there. A CNAME target is not judged, as that takes an answer. `client` is the address whose Group
@@ -2799,7 +2798,7 @@ section 8.2). Only the Core Updater writes it. The Core API reads it and never w
 never follows a symlink out of it. It holds data and caches, never settings or secrets. Per resource it keeps the current
 generation, the applied baseline (the generation its consumer last reported applied: the Outpost apply; for `dnsbl/*`,
 issue #4303, nothing reports one, as Core's pfB-DNS serves the snapshot file the Update writes, and the Updater folds an
-empty report) and the delta between them, and nothing else.
+empty report; an apply that took the package down leaves no IP set one) and the delta between them, and nothing else.
 
 **Resource ids.** `ip-set/<group>/<family>`, `ip-aggregate/<class>/<family>`, `geo-catalog`, `temporary-actions` (Core's
 ledger of temporary actions, issue #1508), `ip-holes` (Core's temporary IP unlocks, issue #1508) and `dnsbl/<scope>`. A

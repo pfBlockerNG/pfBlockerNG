@@ -6,6 +6,7 @@ package update
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -165,5 +166,64 @@ func TestTheApplyOfASwitchedOffPackageLeavesAPendingRemovalForLater(t *testing.T
 	}
 	if removed, _ := fx.request(t)["removed"].([]any); !slices.Contains(removed, any("ip-set/Abuse/ipv4")) {
 		t.Errorf("request removals after the switch is on = %v, want ip-set/Abuse/ipv4", removed)
+	}
+}
+
+// Scenario (#4300): what LookupListed says the firewall has follows the applies, not the switch.
+//
+// GIVEN a manual Update applied ip-set/Abuse/ipv4
+// WHEN the master switch is off THEN the firewall has the set until the apply that takes the package down succeeded, and none after it
+// AND WHEN the switch is on again THEN it has the set once an apply loaded it, which one of the DNSBL's scope does not.
+func TestTheStoreFollowsThePackageOffAndOnAsApplied(t *testing.T) {
+	fx := newLoopFixture(t)
+	abuse := func(off bool) string {
+		t.Helper()
+		addr := netip.MustParseAddr("93.184.216.1")
+		says, _, err := SetsHolding(t.Context(), fx.storeOf(), fx.state, off, []netip.Addr{addr}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range says[addr] {
+			if s.Table == "pfB_Abuse_v4" {
+				return s.State + s.Reason
+			}
+		}
+		return ""
+	}
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	switchedOff(t, fx)
+	touch(t, filepath.Join(fx.applyDir, "exit"), "1")
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
+		t.Fatal("the apply that takes the package down did not fail")
+	}
+	if got := abuse(true); got != SetHeld {
+		t.Errorf("off, and the apply failed: %q, want %q", got, SetHeld)
+	}
+	if err := os.Remove(filepath.Join(fx.applyDir, "exit")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := abuse(true); got != "" {
+		t.Errorf("off, and applied: %q, want no set", got)
+	}
+	fx.settings["ingest"]["packageDisabled"] = false
+	fx.reply(t)
+	dnsbl := manual()
+	dnsbl.Scope = "dnsbl"
+	if _, err := fx.run(t, dnsbl); err != nil {
+		t.Fatal(err)
+	}
+	if got := abuse(false); got != SetUnknown+ReasonNotApplied {
+		t.Errorf("on again, and only the DNSBL applied: %q, want it not applied", got)
+	}
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := abuse(false); got != SetHeld {
+		t.Errorf("on again, and applied: %q, want %q", got, SetHeld)
 	}
 }

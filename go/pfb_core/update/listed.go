@@ -46,12 +46,12 @@ type SetEntry struct {
 	Pending    bool     `json:"pending,omitempty"`    // an Update has published a newer one that is not applied yet
 }
 
-// errNoSets: no Update has built the IP sets yet, or none has given them to the firewall since the package was turned on.
-var errNoSets = errors.New("no Update has given the firewall its IP sets")
+// errNoSets: no Update has built the IP sets yet.
+var errNoSets = errors.New("no Update has built the IP sets")
 
 // SetsHolding are the sets that say something of each of addrs, by table: those the firewall was last given, less the unlocks of now; and
-// tables is every table it was given of their families. The firewall has none once the package is off and an apply has taken them down;
-// the store keeps them. An error means that nothing is known of any set. It writes nothing.
+// tables is every table it was given of their families. A set that it does not have yet is unknown, or left out while the package is off
+// and nothing will give it one. An error means that nothing is known of any set. It writes nothing.
 func SetsHolding(ctx context.Context, store *resources.Store, stateDir string, off bool, addrs []netip.Addr, now time.Time) (says map[netip.Addr][]SetEntry, tables map[string]bool, err error) {
 	ids, err := store.AppliedIDs("ip-")
 	if err != nil {
@@ -62,18 +62,6 @@ func SetsHolding(ctx context.Context, store *resources.Store, stateDir string, o
 		if _, err := os.Stat(filepath.Join(stateDir, ipStateName)); err != nil {
 			return nil, nil, errNoSets
 		}
-		return nil, nil, nil
-	}
-	st, err := loadUpdaterState(stateDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	loaded := func(id string) bool { _, ok := apply.Alias(id); return ok }
-	if !slices.ContainsFunc(slices.Collect(maps.Keys(st.Requested)), loaded) { // the last apply that ran to its end loaded no set
-		if off {
-			return nil, nil, nil
-		}
-		return nil, nil, errNoSets
 	}
 	holes, err := IPHoles(store)
 	if err != nil {
@@ -91,7 +79,7 @@ func SetsHolding(ctx context.Context, store *resources.Store, stateDir string, o
 			continue
 		}
 		set, entries, err := setHolding(store, id, family, asked, holes)
-		if errors.Is(err, resources.ErrNotFound) && !set.Pending { // its removal was applied since the ids were read
+		if errors.Is(err, resources.ErrNotFound) && (off || !set.Pending) { // not pending: its removal was applied since the ids were read
 			continue
 		}
 		tables[set.Table] = !errors.Is(err, resources.ErrNotFound)

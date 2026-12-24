@@ -102,7 +102,6 @@ func newListedRig(t *testing.T) *listedRig {
 	r.set("ip-set/Own/ipv4", map[string]any{"action": "alias_only", "listClass": "native"}, "100.64.0.0/10")
 	r.set("ip-set/Seen/ipv4", map[string]any{"action": "match", "listClass": "match"}, "100.64.0.1")
 	r.set("ip-aggregate/deny/ipv4", map[string]any{"action": "alias_only", "listClass": "deny"}, "192.0.2.0/25", "198.51.100.0/24", "2.125.160.0/24")
-	r.write("state/updater.json", `{"requested":{"geo-catalog":1,"ip-set/Abuse/ipv4":1}}`)
 	return r
 }
 
@@ -392,40 +391,40 @@ func TestLookupListedAnswersByTheSetThatIsApplied(t *testing.T) {
 	}
 }
 
-// Scenario (#4300): turning the package off takes its sets out of the firewall, and on puts them back, only once an Update has applied it.
-// Core keeps the sets all the while.
-func TestLookupListedFollowsThePackageOffAndOnAsApplied(t *testing.T) {
+// Scenario (#4300): a package that is off still has its sets in the firewall until an apply has taken them out; then none is named, though Core
+// keeps them, until the package is on again.
+func TestLookupListedNamesNoSetOnceThePackageIsTakenDown(t *testing.T) {
 	r := newListedRig(t)
 	r.write("db/original/S1_v4.parsed.ip", "203.0.113.0/24")
-	for _, c := range []struct {
-		why       string
-		off       bool
-		requested string
-		held      bool
-		unknown   string
-	}{
-		{"on", false, `"geo-catalog":1,"ip-set/Abuse/ipv4":1`, true, ""},
-		{"off, not applied yet", true, `"geo-catalog":1,"ip-set/Abuse/ipv4":1`, true, ""},
-		{"off", true, "", false, ""},
-		{"on, not applied yet", false, "", false, "sets"},
-	} {
+	off := func(off bool) {
 		r.backend.mu.Lock()
-		r.backend.values["ingest"]["packageDisabled"] = c.off
+		r.backend.values["ingest"]["packageDisabled"] = off
 		r.backend.mu.Unlock()
 		if _, err := r.settings.Reload(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		r.write("state/updater.json", `{"requested":{`+c.requested+`}}`)
-		for _, a := range r.lookup(`{"addresses": ["192.0.2.5", "203.0.113.8"]}`).Addresses {
-			if got := strings.Join(a.Unknown, " "); len(a.Sets) > 0 != c.held || got != c.unknown {
-				t.Errorf("%s: %s: %d sets, unknown %q", c.why, a.Address, len(a.Sets), got)
-			}
+	}
+	off(true)
+	r.wants("198.51.100.7",
+		"pfB_Abuse_v4 held 198.51.100.0/24 [A1_v4 feed 198.51.100.7, Land_v4 geoip 198.51.100.0/24]",
+		"pfB_Deny_Aggregated_v4 held 198.51.100.0/24 [A1_v4 feed 198.51.100.7, Land_v4 geoip 198.51.100.0/24]")
+	r.wants("203.0.113.8", "pfB_Spam_v4 suppressed 203.0.113.0/24 [S1_v4 feed 203.0.113.0/24]")
+	ids, err := r.store.IDs("ip-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if err := r.store.Applied(id, 0); err != nil {
+			t.Fatal(err)
 		}
 	}
-	r.write("state/updater.json", "damaged")
-	if a := r.lookup(`{"addresses": ["192.0.2.5"]}`).Addresses[0]; len(a.Sets) > 0 || strings.Join(a.Unknown, " ") != "sets" {
-		t.Errorf("with a damaged state: %+v", a)
+	r.wants("198.51.100.7")
+	r.wants("203.0.113.8")
+	if u := r.lookup(`{"addresses": ["192.0.2.5"]}`).Addresses[0].Unknown; len(u) != 0 {
+		t.Errorf("unknown: %q", u)
 	}
+	off(false)
+	r.wants("2001:db8:1::1", "pfB_Abuse_v6 unknown not_applied []")
 }
 
 // Scenario (#4300): CrowdSec's table is one of the sets, with the origin and the scenario of the ban, as far as the bouncer knows.
@@ -738,7 +737,6 @@ func TestCoreAnswersLookupListed(t *testing.T) {
 		if g, err := store.Publish("ip-set/A/ipv4", []string{"192.0.2.0/24"}, map[string]any{"action": "deny", "listClass": "deny"}); err != nil || store.Applied("ip-set/A/ipv4", g) != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(dir, "state", "updater.json"), `{"requested":{"ip-set/A/ipv4":1}}`)
 		args, want := dnsOnlyFlags(t, dir), "country asn"
 		if safe {
 			args, want = append(args, "--dns-only"), "feeds country asn"
