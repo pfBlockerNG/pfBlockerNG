@@ -327,15 +327,17 @@ Describe 'iptoasn() first-use download in the background (issue #5800)'
     The line 1 of output should be present
   End
 
-  # The start itself fails: once the marker is written the shell can make no more processes.
+  # The script ends between the marker and the start of the download: the error log is a
+  # directory, which the shell cannot open, for root as well.
   failed_start() {
     date() { echo 1800000000; }
-    ( asn_retry_mark() { printf '%s\n' "$1" > "${pathasnretry}"; ulimit -p 1; }; iptoasn ) > /dev/null 2>&1
-    echo "$(cat "${pathasnretry}") $(grep -c 'fork' "${errorlog}")"
+    rm -f "${errorlog}"
+    mkdir "${errorlog}"
+    ( iptoasn ) > "${work}/out" 2> "${work}/err" || :
+    echo "$(cat "${pathasnretry}") $(grep -c 'Is a directory' "${work}/err")"
   }
 
-  It 'tries again after 5 minutes when the download cannot be started, and logs one line'
-    Skip if 'root has no process limit' [ "$(id -u)" -eq 0 ]
+  It 'keeps the retry after 5 minutes when the script ends before it starts the download'
     When call failed_start
     The output should equal '1799996700 1'
   End
