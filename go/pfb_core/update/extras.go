@@ -21,8 +21,8 @@ import (
 // (apply.inc:2466-2520: the Blacklist enabled, the provider selected with a category, its folder missing or empty; only
 // those providers are fetched). Of such a run only a successful MaxMind download is reported, as the check of the country
 // data it is (#5863): the scheduler did not capture its id. The country conversion runs only when its source changed: after a new
-// MaxMind download (the geoip.update marker the download leaves) or when the country folder lacks its data, and not
-// without both MaxMind access and a CSV to convert.
+// MaxMind download (the geoip.update marker the download leaves) or when the country folder lacks its data. It is left out
+// when there is neither MaxMind access nor a CSV to convert.
 //
 // The stage never removes geoip.update: the continent sets and the geoip-format feeds read it later in the Update, as
 // today (apply.inc:3844; removed at the end of the pass, :4282). The caller clears it with ClearGeoIPUpdate once those

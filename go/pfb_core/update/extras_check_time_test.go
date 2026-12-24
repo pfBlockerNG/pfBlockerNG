@@ -25,20 +25,21 @@ func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
 		rows      []feedfetch.ExtrasRow
 		outcome   string // "": none
 		attempted bool
+		converts  bool // and fails to
 	}{
-		{"a manual Update downloads it", manual(), 2, []feedfetch.ExtrasRow{row("geoip", true), row("geoip", true)}, "success", false},
-		{"a manual Update fails to", manual(), 1, []feedfetch.ExtrasRow{row("geoip", true), row("geoip", false)}, "", false},
-		{"a manual Update downloads TOP1M alone", manual(), 2, []feedfetch.ExtrasRow{row("top1m", true)}, "", false},
-		{"a manual Update downloads it, TOP1M fails", manual(), 3, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", false)}, "success", false},
-		{"the daily run downloads it", scheduled, 2, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", true)}, "success", false},
-		{"the daily run downloads it, TOP1M fails", scheduled, 3, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", false)}, "success", false},
-		{"the daily run downloads it, the ASN data fails", scheduled, 1, []feedfetch.ExtrasRow{row("geoip", true), row("asn", false)}, "success", false},
-		{"the daily run downloads it, its conversion fails", scheduled, 1, []feedfetch.ExtrasRow{row("geoip", true), row("geoip", true)}, "success", false},
-		{"the daily run fails to, TOP1M succeeds", scheduled, 3, []feedfetch.ExtrasRow{row("geoip", false), row("top1m", true)}, "", true},
-		{"the daily run asks nothing", scheduled, 0, nil, "retry-cap-reached", false},
-		{"the daily run asks for the ASN data alone", scheduled, 0, []feedfetch.ExtrasRow{row("asn", true)}, "retry-cap-reached", false},
-		{"the daily run asks for TOP1M alone", scheduled, 2, []feedfetch.ExtrasRow{row("top1m", true)}, "retry-cap-reached", false},
-		{"the daily run asks for TOP1M alone, which fails", scheduled, 1, []feedfetch.ExtrasRow{row("top1m", false)}, "", true},
+		{"a manual Update downloads it", manual(), 2, []feedfetch.ExtrasRow{row("geoip", true), row("geoip", true)}, "success", false, false},
+		{"a manual Update fails to", manual(), 1, []feedfetch.ExtrasRow{row("geoip", true), row("geoip", false)}, "", false, false},
+		{"a manual Update downloads TOP1M alone", manual(), 2, []feedfetch.ExtrasRow{row("top1m", true)}, "", false, false},
+		{"a manual Update downloads it, TOP1M fails", manual(), 3, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", false)}, "success", false, false},
+		{"the daily run downloads it", scheduled, 2, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", true)}, "success", false, false},
+		{"the daily run downloads it, TOP1M fails", scheduled, 3, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", false)}, "success", false, false},
+		{"the daily run downloads it, the ASN data fails", scheduled, 1, []feedfetch.ExtrasRow{row("geoip", true), row("asn", false)}, "success", false, false},
+		{"the daily run downloads it, its conversion fails", scheduled, 1, []feedfetch.ExtrasRow{row("geoip", true), row("geoip", true)}, "success", false, true},
+		{"the daily run fails to, TOP1M succeeds", scheduled, 3, []feedfetch.ExtrasRow{row("geoip", false), row("top1m", true)}, "", true, false},
+		{"the daily run asks nothing", scheduled, 0, nil, "retry-cap-reached", false, false},
+		{"the daily run asks for the ASN data alone", scheduled, 0, []feedfetch.ExtrasRow{row("asn", true)}, "retry-cap-reached", false, false},
+		{"the daily run asks for TOP1M alone", scheduled, 2, []feedfetch.ExtrasRow{row("top1m", true)}, "retry-cap-reached", false, false},
+		{"the daily run asks for TOP1M alone, which fails", scheduled, 1, []feedfetch.ExtrasRow{row("top1m", false)}, "", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
@@ -47,8 +48,11 @@ func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
 			prev := extrasRun
 			t.Cleanup(func() { extrasRun = prev })
 			ran := 0
-			extrasRun = func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+			extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 				ran++
+				if tc.converts && v.Convert(ctx) { // there is no file to convert
+					t.Error("the conversion succeeded, want it to fail")
+				}
 				return tc.code, feedfetch.ExtrasResult{OK: tc.code == 0 || tc.code == 2, Rows: tc.rows}
 			}
 			res, err := fx.run(t, tc.req)
