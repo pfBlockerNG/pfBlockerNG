@@ -11,7 +11,6 @@ One gateway and one Unbound serve the module; each test asks for names of its ow
 from __future__ import annotations
 
 import asyncio
-import csv
 import struct
 import sys
 import time
@@ -32,6 +31,7 @@ from test_gateway_e2e import (  # noqa: F401  (fixtures)
     acl_text,
     gateway,
     gateway_binary,
+    read_growing_log,
 )
 from test_integration_unbound import (  # noqa: F401  (fixtures: the Docker Unbound with and without the observer)
     ALLOWED_CLIENT,
@@ -126,14 +126,18 @@ def _fresh(prefix: str) -> str:
 
 
 def _rows(running: Running) -> list[list[str]]:
-    path = running.log_dir / "dnsbl.log"
-    return [next(csv.reader([line])) for line in path.read_text().splitlines()] if path.exists() else []
+    return read_growing_log(running.log_dir / "dnsbl.log")[0]
 
 
 def _upstream_blocks(running: Running, name: str) -> list[tuple[str, str, str, str, str]]:
     """(b_type, label, feed, client, query type) of each upstream-block row logged for `name`."""
-    rows = _rows(running)
-    return [(r[5], r[7], r[8], r[3], r[10]) for r in rows if r[5] == "Upstream_Block" and r[2] == name.rstrip(".")]
+    wanted = name.rstrip(".")
+    blocks: list[tuple[str, str, str, str, str]] = []
+    for row in _rows(running):
+        assert len(row) > 10, f"dnsbl.log row is short of the fields it is read for: {row!r}"
+        if row[5] == "Upstream_Block" and row[2] == wanted:
+            blocks.append((row[5], row[7], row[8], row[3], row[10]))
+    return blocks
 
 
 def _logged_through(running: Running, name: str) -> None:
@@ -142,8 +146,9 @@ def _logged_through(running: Running, name: str) -> None:
     thread of its own into a file, so the wait polls it; the watchdog bounds the loop."""
     deadline = time.monotonic() + WATCHDOG
     while not _upstream_blocks(running, name):
+        rows, rest = read_growing_log(running.log_dir / "dnsbl.log")
         assert time.monotonic() < deadline, (
-            f"STUCK/ENVIRONMENT: no upstream-block row for {name}; rows: {_rows(running)}"
+            f"STUCK/ENVIRONMENT: no upstream-block row for {name}; rows: {rows}; unfinished {rest!r}"
         )
         time.sleep(0.02)
 
