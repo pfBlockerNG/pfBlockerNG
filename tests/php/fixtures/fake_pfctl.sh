@@ -18,6 +18,8 @@
 #                                    address in <file> listed in PFB_FAKE_MATCH, then
 #                                    "<n>/<total> addresses match." on stderr; exit 2 when
 #                                    not every address matched (FreeBSD pfctl_table.c).
+#                                    With PFB_FAKE_COUNT_ONLY set it prints no "M" line, as pfctl
+#                                    on a FreeBSD from 281282e9357b up to f05af59fba69.
 #   Both test forms append "<table> <address count>" to "$PFB_FAKE_TEST_LOG" (one line per
 #   fork) and answer "pfctl: Table does not exist." (exit 1) for the table named in
 #   PFB_FAKE_MISSING_TABLE.
@@ -61,7 +63,7 @@ case "$1" in
 				# shellcheck disable=SC2086 # PFB_FAKE_MATCH is a deliberate space-separated word list
 				for m in ${PFB_FAKE_MATCH}; do
 					if [ "${m}" = "${ip}" ]; then
-						echo "M  ${ip}"
+						[ -n "${PFB_FAKE_COUNT_ONLY}" ] || echo "M  ${ip}"
 						matched=$((matched + 1))
 						break
 					fi
