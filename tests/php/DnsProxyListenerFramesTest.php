@@ -20,7 +20,8 @@ use PHPUnit\Framework\TestCase;
  *   - the gateway's `ok` is NULL, anything else (an error, a hang-up, no socket, a PHP with no sockets extension) is a reason, and
  *     whatever happens the sockets this process bound are closed again, so that no descriptor stays behind;
  *   - a bind that cannot be made (the address is in use, or the host is no IP address a bind would not resolve) is a reason, and
- *     leaves nothing bound.
+ *     leaves nothing bound;
+ *   - the port freePort() returns stays reserved for the test on TCP and UDP and on every address, and the program can still bind it.
  */
 #[CoversFunction('pfb_dns_proxy_listener_bind')]
 #[CoversFunction('pfb_dns_proxy_listener_add')]
@@ -227,6 +228,83 @@ final class DnsProxyListenerFramesTest extends TestCase
 		$this->assertStringContainsString('socket_sendmsg', $failed);
 		$this->assertSame([], self::frames($record));
 		$this->assertSame([FALSE], array_map('is_resource', $sockets));
+	}
+
+	/** @return array<string,array{int,int}> a plain TCP socket and a plain UDP socket (socket_create leaves SO_REUSEADDR off) */
+	public static function tcpAndUdp(): array
+	{
+		return ['TCP' => [SOCK_STREAM, SOL_TCP], 'UDP' => [SOCK_DGRAM, SOL_UDP]];
+	}
+
+	/** @return array<string,array{string,string}> each kind of kindsAndFamilies() on each address the program binds */
+	public static function kindsOnEachAddress(): array
+	{
+		$rows = [];
+		foreach (array_unique(array_column(self::kindsAndFamilies(), 0)) as $kind) {
+			foreach (['0.0.0.0', '127.0.0.1', '[::]', '[::1]'] as $host) {
+				$rows["{$kind} on {$host}"] = [$kind, $host];
+			}
+		}
+		return $rows;
+	}
+
+	#[DataProvider('tcpAndUdp')]
+	public function testAFreePortStaysReservedForTheTest(int $type, int $protocol): void
+	{
+		// Given the port freePort() returned, and ::1 where this host has IPv6
+		$hosts = [['0.0.0.0', AF_INET], ['127.0.0.1', AF_INET]];
+		$probe = @socket_create(AF_INET6, SOCK_STREAM, SOL_TCP);
+		$ipv6 = $probe !== FALSE && @socket_bind($probe, '::1', 0);
+		if ($probe !== FALSE) {
+			socket_close($probe);
+		}
+		if ($ipv6) {
+			$hosts[] = ['::1', AF_INET6];
+		}
+
+		foreach ($hosts as [$host, $domain]) {
+			$socket = socket_create($domain, $type, $protocol);
+			$this->assertNotFalse($socket, socket_strerror(socket_last_error()));
+			$bound = @socket_bind($socket, $host, $this->port);
+			$code = socket_last_error($socket);
+			socket_close($socket);
+			$this->assertSame(SOCKET_EADDRINUSE, $bound ? 0 : $code, "{$host}:{$this->port} " . ($bound ? 'bound' : socket_strerror((int) $code)));
+		}
+	}
+
+	#[DataProvider('kindsOnEachAddress')]
+	public function testTheProgramBindsAReservedPort(string $kind, string $host): void
+	{
+		$sockets = pfb_dns_proxy_listener_bind($kind, "{$host}:{$this->port}", $why);
+		if (is_array($sockets)) {
+			array_map('fclose', $sockets);
+		}
+		$this->assertIsArray($sockets, (string) $why);
+	}
+
+	public function testAReservedPortCanBeHeldAgainstTheProgram(): void
+	{
+		$held = $this->hold("0.0.0.0:{$this->port}");
+		$this->assertSame($this->port, $held);
+		$sockets = pfb_dns_proxy_listener_bind('dot', "0.0.0.0:{$held}", $why);
+		if (is_array($sockets)) {
+			array_map('fclose', $sockets);
+		}
+		$this->assertNull($sockets);
+		$this->assertStringContainsStringIgnoringCase('in use', (string) $why);
+	}
+
+	public function testAReservedUdpPortCanBeHeldAgainstTheProgram(): void
+	{
+		$port = self::freePort();
+		$held = $this->holdUdp('127.0.0.1', $port);
+		$this->assertSame($port, $held);
+		$sockets = pfb_dns_proxy_listener_bind('doq', "127.0.0.1:{$held}", $why);
+		if (is_array($sockets)) {
+			array_map('fclose', $sockets);
+		}
+		$this->assertNull($sockets);
+		$this->assertStringContainsStringIgnoringCase('in use', (string) $why);
 	}
 
 	// -----------------------------------------------------------------------
