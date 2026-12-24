@@ -118,6 +118,24 @@ if (!function_exists('is_ipaddr')) {
 	}
 }
 
+if (!function_exists('is_iprange')) {
+	// pfSense util.inc: one '-' between two addresses of the same family.
+	// 4 or 6 when both ends match that family, FALSE otherwise. Ends are not trimmed.
+	function is_iprange($range) {
+		if (!is_string($range) || substr_count($range, '-') != 1) {
+			return FALSE;
+		}
+		list($ip1, $ip2) = explode('-', $range, 2);
+		if (is_ipaddrv4($ip1) && is_ipaddrv4($ip2)) {
+			return 4;
+		}
+		if (is_ipaddrv6($ip1) && is_ipaddrv6($ip2)) {
+			return 6;
+		}
+		return FALSE;
+	}
+}
+
 if (!function_exists('is_subnetv4')) {
 	// pfSense util.inc: 'ipv4/bits' with a 1-3 digit prefix of 0-32 and a valid v4 network part.
 	function is_subnetv4($subnet) {
