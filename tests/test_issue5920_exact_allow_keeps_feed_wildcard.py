@@ -127,3 +127,18 @@ class TestAPlainNameIsUnchanged:
         result = _build({"block": ["||b.t.com^"]}, user_whitelist=["t.com"])
         assert result.white_db["t.com"] == {"wildcard": False, "important": True, "band": P.PRIO_USER_ALLOW}
         assert _labels(result, "t.com", "b.t.com") == {"t.com": "pass", "b.t.com": "block"}
+
+
+class TestTheFastPathIgnoresTheCover:
+    def test_a_build_that_keeps_a_cover_uses_the_band_check(self) -> None:
+        # The weaker cover has a level, so the build turns on the band check; the fast path
+        # (any whitelist hit overrides any block) never decides a name below the key.
+        result = _build(**_with_exact("permit", "whitelist"))
+        assert result.important_rules is True
+
+    def test_the_fast_path_lookup_does_not_take_the_weaker_cover(self) -> None:
+        # The fast path has no levels: there, only a wildcard entry covers the names below it.
+        white_db = {"t.com": {"wildcard": False, "important": True, "band": P.PRIO_USER_ALLOW, "wildcard_band": 2}}
+        assert P.whitelist_check_domain("t.com", white_db, 2) is True
+        assert P.whitelist_check_domain("b.t.com", white_db, 2) is False
+        assert P.whitelist_lookup_band("b.t.com", white_db, 2) == P.PRIO_FEED_ALLOW
