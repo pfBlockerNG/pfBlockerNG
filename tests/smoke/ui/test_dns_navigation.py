@@ -40,6 +40,7 @@ EDIT_HOOKS = "/pfblockerng/pfblockerng_edit_hooks.php"
 EDIT_LIST_SCRIPTS = "/pfblockerng/pfblockerng_edit_list_scripts.php"
 FEEDS = "/pfblockerng/pfblockerng_feeds.php"
 LOG = "/pfblockerng/pfblockerng_log.php"
+DIAGNOSTICS = "/pfblockerng/pfblockerng_diagnostics.php"
 SYNC = "/pfblockerng/pfblockerng_sync.php"
 # issue #4749: CrowdSec, the last IP subtab; its Settings page is its landing page.
 CROWDSEC = "/pfblockerng/pfblockerng_crowdsec.php"
@@ -177,6 +178,7 @@ def _top_tabs(reports: str, *, wizard: bool, software: bool = False) -> list[tup
         ("Reports", reports),
         ("Feeds", FEEDS),
         ("Logs", LOG),
+        ("Diagnostics", DIAGNOSTICS),
         ("Sync", SYNC),
     ]
     if software:

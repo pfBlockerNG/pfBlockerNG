@@ -26,6 +26,7 @@
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_credentials.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_crowdsec.inc</file>
+            <file>src/usr/local/pkg/pfblockerng/pfblockerng_diagnostics.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_hook_edit.inc</file>

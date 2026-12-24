@@ -19439,6 +19439,7 @@ require_once __DIR__ . '/pfblockerng_geoip.inc';
 require_once __DIR__ . '/pfblockerng_spoa.inc';
 require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 require_once __DIR__ . '/pfblockerng_credentials.inc';
+require_once __DIR__ . '/pfblockerng_diagnostics.inc';
 require_once __DIR__ . '/pfblockerng_policies.inc';
 
 /**
