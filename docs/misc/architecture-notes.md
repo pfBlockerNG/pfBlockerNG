@@ -386,8 +386,8 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
-*Pinholes (#5744, pfB-ZTA, in progress). While `dns/pfb_zta_interfaces` names an interface and pfB-DNS is on, every new connection that comes in
-on it is tagged by whether pfB-DNS gave that client that address. Nothing is blocked: no rule acts on the tags yet, and no page sets the interfaces.*
+*Pinholes (#5744, pfB-ZTA, in progress). While `dns/pfb_zta_interfaces` names an interface and pfB-DNS has a configuration to serve, every new
+connection that comes in on it is tagged by whether pfB-DNS gave that client that address. Nothing is blocked: no rule acts on the tags yet, and no page sets the interfaces.*
 
 - *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each client got in a reply: the A and AAAA records of the answer and the
   address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`, which answer a blocked
@@ -401,8 +401,8 @@ on it is tagged by whether pfB-DNS gave that client that address. Nothing is blo
 - *Which clients. Every client of pfB-DNS gets pinholes and waits for them, also one on an interface that is not protected: Core knows a client's
   address, not the interface its connections will come in on (a router can stand between them).*
 - *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot
-  start, no reply opens an address, and a new connection is tagged as denied. Nothing is tagged without one: pfB-DNS is off, or it forwards to a
-  DNS Resolver that is disabled. After a boot nothing is tagged until Core has read the platform document.*
+  start, no reply opens an address, and a new connection is tagged as denied. Nothing is tagged without one: pfBlockerNG or pfB-DNS is off, or
+  pfB-DNS needs a DNS Resolver that is disabled. After a boot nothing is tagged until Core has read the platform document.*
 - *pf (`go/pfb_outpost/pinholes.go`). The anchor `pfb_zta`, which `pfb_crowdsec_rules()` names in the ruleset, tags a connection
   `pfb_zta_denied`, and one of 64 anchors inside it, which the clients share, tags it `pfb_zta_allowed` when the client's own table holds the
   destination, on the protected interfaces only. A filter reload keeps an anchor's rules and tables. What goes to the firewall itself, broadcast, multicast and IPv6 link-local are

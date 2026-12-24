@@ -463,8 +463,9 @@ func TestNoReplyWaitsForAnOutpostThatHangs(t *testing.T) {
 	})
 }
 
-// A reply whose pinhole made room before the firewall had it waits no longer than the request on its way, and keeps no other from waiting.
-func TestAReplyWhosePinholeMadeRoomWaitsForNothing(t *testing.T) {
+// A reply whose pinhole made room before the firewall had it waits for the request on its way and its other pinholes only, and
+// keeps no other reply from waiting.
+func TestAReplyDoesNotWaitForAPinholeThatMadeRoom(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.Protect(lan)
 		for i := 0; i < maxClient; i += 256 {
@@ -480,9 +481,13 @@ func TestAReplyWhosePinholeMadeRoomWaitsForNothing(t *testing.T) {
 		k.settle()
 		began := time.Now()
 		first := k.Reply(clientA, answers(t, address(dest1, 0)))
+		both := k.Reply(clientA, answers(t, address(dest1, 0), address(netip.MustParseAddr("192.0.2.3"), 60)))
 		k.Reply(clientA, answers(t, address(dest2, 60)))
 		if <-first; time.Since(began) != 100*time.Millisecond {
 			t.Errorf("the reply was held back %v, want the 100ms of the request on its way", time.Since(began))
+		}
+		if <-both; time.Since(began) != 200*time.Millisecond {
+			t.Errorf("the reply with another address was held back %v, want the 200ms until that is open", time.Since(began))
 		}
 		time.Sleep(time.Second)
 		if held := k.reply(clientB, 60, dest2); held != 100*time.Millisecond {
