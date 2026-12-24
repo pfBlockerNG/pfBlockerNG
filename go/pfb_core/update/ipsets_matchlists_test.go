@@ -195,6 +195,24 @@ func TestTheMatchListsStayWhileTheCountryDatabaseIsMissing(t *testing.T) {
 	}
 }
 
+// Scenario: without excluded countries no Match list of Max stays, also while the country database is missing
+// GIVEN the Match list of Max, written with the database there
+// WHEN the database is missing and the last excluded country is removed
+// THEN the next Update removes the file, and the returned database does not bring it back.
+func TestTheMatchListsGoWithTheLastExcludedCountryWithoutTheDatabase(t *testing.T) {
+	t.Parallel()
+	s, in := matchFixture(t, map[string]any{"max": true, "countryWhitelistAction": "match"})
+	build(t, s, in)
+	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "198.51.100.0/24\n!198.51.100.1\n!198.51.100.2\n"})
+	s.Geo = nil
+	in.Settings["policy/ip"]["countryWhitelist"] = []any{}
+	build(t, s, in)
+	wantGenerated(t, s, "with none excluded", map[string]string{})
+	s.Geo = chinaOrUS
+	build(t, s, in)
+	wantGenerated(t, s, "with the database back", map[string]string{})
+}
+
 // WHEN nothing changed THEN an Update leaves the Match lists as they are, and puts back one that was deleted.
 func TestADeletedMatchListComesBackWithTheNextUpdate(t *testing.T) {
 	t.Parallel()
