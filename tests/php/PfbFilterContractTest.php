@@ -709,6 +709,7 @@ final class PfbFilterContractTest extends TestCase
 			'DOMAIN, U+034F U+180B'    => ["example.com.\u{034F}\u{180B}", PFB_FILTER_DOMAIN],
 			'HOSTNAME, U+FE00'         => ["host.example.com.\u{FE00}", PFB_FILTER_HOSTNAME],
 			'TLD, U+FE00'              => ["com.\u{FE00}", PFB_FILTER_TLD],
+			'TLD wildcard, U+FE00'     => [".com.\u{FE00}", PFB_FILTER_TLD],
 		];
 	}
 

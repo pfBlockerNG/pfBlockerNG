@@ -222,6 +222,26 @@ def test_dnsbl_whitelist_lone_tld_with_invisible_character_after_root_dot_refuse
     assert helpers.config_get(vm, cfg) == before, "the refused row was saved"
 
 
+def test_dnsbl_whitelist_row_with_dot_after_invisible_character_refused(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    dnsbl_vip_ready: None,  # noqa: ARG001
+) -> None:
+    """DNSBL ``whitelist`` save refuses ``example.com.`` + U+FE00 + ``.``, which the list reader would drop.
+
+    RED (before the fix): the check drops the character once the trailing dot is off, so the row is saved.
+    GREEN (after): the save shows the invalid-domain error and the field is left as it was.
+    """
+    vm = smoke_vm
+    cfg = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
+
+    before = helpers.config_get(vm, cfg)
+    resp = webui.post(DNSBL_PAGE, {"whitelist": "example.com.\ufe00."}, timeout=SETTINGS_SAVE_TIMEOUT)
+    assert not looks_like_login_page(resp.text), "DNSBL POST returned the login form (session lost)"
+    assert "Customlist whitelist: Invalid Domain name entry" in resp.text, "the row was not refused"
+    assert helpers.config_get(vm, cfg) == before, "the refused row was saved"
+
+
 def test_ip_suppression_cr_only_rows_persist_as_lf(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,

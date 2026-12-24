@@ -96,6 +96,39 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		$this->assertSame([], $this->validateRow('whitelist', "example.com.\u{FE00}"));
 	}
 
+	/** issue #5724: the list reader drops a row with a dot after the invisible character, so the save refuses it. */
+	public function testRowWithADotAfterTheInvisibleCharacterRejected(): void
+	{
+		$this->assertCount(1, $this->validateRow('whitelist', "example.com.\u{FE00}."));
+		$this->assertCount(1, $this->validateRow('pfb_noaaaa_list', "example.com.\u{FE00}."));
+		$this->assertCount(1, $this->validateRow('whitelist', "com.\u{FE00}."));
+		$this->assertCount(1, $this->validateRow('pfb_noaaaa_list', ".example.com.\u{FE00}."));
+		$this->assertSame([], $this->validateRow('whitelist', "b\u{00FC}cher.example.com."));
+	}
+
+	/** issue #5724: the TLD lists take the invisible character after the root dot as they take the root dot alone. */
+	public function testTldListRowWithAnInvisibleCharacterAfterItsRootDotAccepted(): void
+	{
+		$this->assertSame([], $this->validateRow('tld_wildcard_exclusion', 'com.'));
+		$this->assertSame([], $this->validateRow('tld_wildcard_exclusion', "com.\u{FE00}"));
+		$this->assertSame([], $this->validateRow('tld_wildcard_blacklist', '.com.'));
+		$this->assertSame([], $this->validateRow('tld_wildcard_blacklist', ".com.\u{FE00}"));
+		$this->assertCount(1, $this->validateRow('tld_wildcard_exclusion', "c om.\u{FE00}"));
+		$this->assertCount(1, $this->validateRow('tld_wildcard_blacklist', ".c om.\u{FE00}"));
+	}
+
+	/** issue #5724 review: the TLD lists refuse a non-ASCII row the list reader converts to nothing, as the domain lists do. */
+	public function testTldListRowTheReaderConvertsToNothingRejected(): void
+	{
+		foreach (["example.com.\u{3164}.", ".example.com.\u{FE00}.", "..com.\u{FE00}"] as $row) {
+			$this->assertSame('', pfb_idn_to_ascii_wildcard($row), 'premise: the reader drops ' . json_encode($row));
+			$this->assertCount(1, $this->validateRow('tld_wildcard_exclusion', $row), json_encode($row));
+		}
+		$this->assertSame('', pfb_idn_to_ascii_wildcard("..com.\u{3164}"), 'premise: the reader drops it');
+		$this->assertCount(1, $this->validateRow('tld_wildcard_blacklist', "..com.\u{3164}"));
+		$this->assertSame([], $this->validateRow('tld_wildcard_blacklist', '..com.'), 'an ASCII row is checked as before');
+	}
+
 	public function testWhitelistDoubleDotRowRejected(): void
 	{
 		$this->assertSame(

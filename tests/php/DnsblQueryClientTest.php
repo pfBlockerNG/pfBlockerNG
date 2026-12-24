@@ -485,6 +485,15 @@ final class DnsblQueryClientTest extends TestCase
 		$this->assertStringContainsString('pfb_dnsbl_query rejected an invalid domain', $logs);
 	}
 
+	/** issue #5724: a dot after the invisible character leaves the lone TLD, as `com.` does. */
+	public function testTldWithADotAfterTheInvisibleCharacterRejected(): void
+	{
+		$this->assertNull(pfb_dnsbl_query("com.\u{FE00}.", 'A', 0.0));
+		$this->assertFileDoesNotExist($this->channel());
+		$logs = (string) @file_get_contents($GLOBALS['pfb']['log']) . (string) @file_get_contents($GLOBALS['pfb']['errlog']);
+		$this->assertStringContainsString('pfb_dnsbl_query rejected an invalid domain [ com', $logs);
+	}
+
 	public function testOverlongDomainRejected(): void
 	{
 		// PFB_FILTER_DOMAIN requires strlen() < 255.
