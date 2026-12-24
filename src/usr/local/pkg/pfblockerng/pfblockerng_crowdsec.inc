@@ -603,7 +603,7 @@ function pfb_crowdsec_rule_families(array $s): array {
 
 /**
  * pfSense's filter_rule_function (pfblockerng.xml filter_rules_needed), called for each rule type on every filter reload (D5).
- * Only `pfearly`, and only while the bouncer should run: per enabled family an inbound rule (the bouncer's counter parser reads its
+ * Only `pfearly`: pfB-ZTA's anchor while an interface is protected (#5744), and only while the bouncer should run, per enabled family an inbound rule (the bouncer's counter parser reads its
  * shape) and an outbound one, `on` the selected interfaces' real names for that family unless "all interfaces" is on (a family with
  * none left gets no rules), each with its fixed tracker (#4159), `log` and `tag` when set. A rule's name is its first label, which
  * pfSense CE's firewall log shows, and again a `descr=` label, which pfSense versions with keyed labels show. A stored tag the
@@ -627,8 +627,11 @@ function pfb_crowdsec_rules(string $type): string {
 		});
 		$registered = TRUE;
 	}
+	// #5744: pfB-ZTA's anchor, which the Outpost fills: its rules only tag. Here, as pfSense has one rule hook per package, and after the
+	// bouncer's rules, which end the evaluation of what they block
+	$zta = PfbConfig::read('dns/pfb_zta_interfaces') !== '' ? "anchor \"pfb_zta\"\n" : '';
 	if (!pfb_crowdsec_should_run()) {
-		return '';
+		return $zta;
 	}
 	$s = pfb_crowdsec_settings();
 	$log = $s['rules_log'] === PfbToggle::On ? ' log' : '';
@@ -645,7 +648,7 @@ function pfb_crowdsec_rules(string $type): string {
 		$rules .= "block drop in{$log} quick{$on} {$af} from <{$table}> to any label \"{$in}\" label \"descr={$in}\" ridentifier {$id['in']}{$tag}\n"
 		    . "block drop out{$log} quick{$on} {$af} from any to <{$table}> label \"{$out}\" label \"descr={$out}\" ridentifier {$id['out']}{$tag}\n";
 	}
-	return $rules;
+	return $rules . $zta;
 }
 
 /**

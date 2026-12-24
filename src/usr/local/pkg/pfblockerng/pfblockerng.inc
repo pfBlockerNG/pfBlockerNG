@@ -5578,6 +5578,7 @@ function pfb_core_pfbdns_settings(): array {
 		'dnsName'             => pfb_dns_proxy_name_normalized(PfbConfig::read('dns/pfb_dns_name')) ?? '',
 		'ddr'                 => PfbConfig::read('dns_shared/pfb_dns_ddr') === PfbToggle::On,
 		'ddrDoH443Interfaces' => (string) PfbConfig::read('dns/pfb_dns_ddr_doh_443_interfaces'),
+		'ztaInterfaces'       => (string) PfbConfig::read('dns/pfb_zta_interfaces'),
 		'vipOnly'             => pfb_dns_listen_vip_only(),
 		'mode'                => PfbConfig::read('dns/pfb_dns_mode') === 'standalone' ? 'standalone' : 'unbound',
 		'servers'             => PfbConfig::read('dns/pfb_dns_servers') === 'custom' ? 'custom' : 'system',
@@ -5837,7 +5838,8 @@ function pfb_core_dns_platform(): array {
 	foreach ($described as $interface => $description) {
 		$info = get_interface_info($interface);
 		$own = $addrs([get_interface_ip($interface), get_interface_ipv6($interface)]);
-		$interfaces[$interface] = ['state' => ($info && ($info['status'] != 'up' || !$info['enable'])) ? 'down' : 'up', 'addresses' => $own];
+		$interfaces[$interface] = ['state' => ($info && ($info['status'] != 'up' || !$info['enable'])) ? 'down' : 'up', 'addresses' => $own,
+			'device' => (string) get_real_interface($interface)];	// #5744: what pf's rules know it by
 		$carriers[] = ['description' => (string) $description, 'addresses' => $own];
 	}
 	$vips = [];

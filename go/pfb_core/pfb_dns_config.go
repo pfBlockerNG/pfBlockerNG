@@ -138,6 +138,24 @@ func (f *dnsFacts) ddrDoH443(s pfbSettings, doh bool) []string {
 	return out
 }
 
+// protected are the devices of the interfaces whose clients pfB-ZTA protects (#5744), in one order, and a warning that names those
+// without a device, which cannot be protected.
+func (f *dnsFacts) protected(s pfbSettings) (devices []string, warning string) {
+	var without []string
+	for _, token := range splitTokens(s.text("ztaInterfaces")) {
+		if device := f.Interfaces[token].Device; device != "" {
+			devices = append(devices, device)
+		} else {
+			without = append(without, token)
+		}
+	}
+	if len(without) > 0 {
+		warning = "pfB-ZTA does not protect the clients on " + strings.Join(without, ", ") + ": no such interface"
+	}
+	slices.Sort(devices)
+	return slices.Compact(devices), warning
+}
+
 // nameAnswers is what the DNS Name is answered with by the address a query reached (#3694): a Resolver VIP answers with itself
 // and the other family's VIP; any other address with the usable addresses of the interface that carries it; in VIP-only mode
 // every served address answers with the VIP pair. As LOCAL=ADDR[,ADDR] values.

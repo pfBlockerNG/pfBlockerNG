@@ -98,8 +98,33 @@ A `neighbours` request is answered with the kernel's ARP and NDP table as it is 
 the Users known by one ([PlatformChanged](core-api-protocol.md#platformchanged)). It needs `AF_NETLINK` sockets in the unit's sandbox, no
 capability, and the network namespace the clients are on.
 
+A `pinholes` request opens and closes the pinholes of pfB-ZTA ([Pinholes](#pinholes)). It waits for no `tables` request.
+
 A `hook` job is skipped with exit 126 and the reason `is no Starlark (.star) hook, the only kind this platform runs`, which Core
 logs. An Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
+
+## Pinholes
+
+pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave that client that address. The Outpost keeps
+the pairs of client and address in a table of its own, `inet pfb_zta`, which the platform's reload of its own table leaves alone. It holds the
+sets `open_v4` and `open_v6`, whose elements have a timeout, and the chain `forward`, which runs before the platform's filter chains
+(priority `filter - 10`). The chain sees forwarded packets only, so a connection to this host itself is never marked; nor is
+broadcast or multicast.
+
+| Packet mark bit | Meaning |
+| --------------- | ------- |
+| `0x40000000` | Allowed: pfB-DNS gave the client this address. |
+| `0x80000000` | Denied: it did not. |
+
+One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. The table blocks nothing: a rule of the
+platform or the administrator acts on the mark, for example `meta mark & 0x80000000 != 0 drop`. A rule that sets the whole mark after
+this chain removes the bits.
+
+| Operation | What it does |
+| --------- | ------------ |
+| `replace` | Makes the table again with the interfaces and pinholes of the request, in one transaction. Without an interface it deletes the table. |
+| `patch` | Closes and opens the pinholes of the request, in one transaction. It fails without the table, also when it changes nothing: Core then sends a `replace`. |
+| `list` | Answers every open pinhole with the seconds it has left; none without the table. |
 
 ## Update hooks
 

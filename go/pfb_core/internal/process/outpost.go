@@ -231,6 +231,16 @@ func Neighbours(ctx context.Context) (map[netip.Addr]string, error) {
 	return link.AskNeighbours(ctx, c)
 }
 
+// Pinholes asks the Outpost for op on pfB-ZTA's pinholes (link.AskPinholes, #5744).
+func Pinholes(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	l, err := conn()
+	if err != nil {
+		return nil, err
+	}
+	defer l.Close()
+	return link.AskPinholes(ctx, l, op, c)
+}
+
 // OnHangup runs f once the Outpost's end of the link is gone: the Outpost stopped, or it hung up in safe mode (#4451). Without
 // the link it never runs f. The Outpost writes nothing on the link, so the read that waits for the hangup takes nobody's message.
 func OnHangup(f func()) {

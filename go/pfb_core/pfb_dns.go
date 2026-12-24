@@ -22,6 +22,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -30,6 +31,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -44,6 +46,8 @@ type dnsPlatform interface {
 	Notice(ctx context.Context, text string) error
 	// Neighbours is which MAC address holds each client address now (#1621)
 	Neighbours(ctx context.Context) (map[netip.Addr]string, error)
+	// Pinholes carries out op on the firewall's pinholes (#5744)
+	Pinholes(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error)
 }
 
 // dnsPlatformWait bounds a read of the platform document, the driver's first pass over the platform included; a read that fails
@@ -91,6 +95,7 @@ type pfbDNS struct {
 	expiry   *time.Timer                    // serves the leases again at the next expiry, at most a minute away; the worker's alone
 	endWait  context.CancelFunc             // stops the wait for the first expiry of the unlocks read last (rereadAtFirstExpiry)
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
+	pinholes *pinhole.Keeper                // pfB-ZTA's, in the firewall (#5744)
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 
 	clientState
@@ -286,6 +291,14 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	facts := &dnsFacts{h.doc.Facts()}
 	in := h.inputs()
 	cfg, warnings := dnsConfigOf(in, facts)
+	var protected []string // none without pfB-DNS: with no replies, no address would ever be opened
+	if cfg != nil {
+		var warning string
+		if protected, warning = facts.protected(in.pfbdns); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	h.pinholes.Protect(protected)
 	if text := strings.Join(warnings, "\n"); text != h.warned {
 		for _, w := range warnings {
 			h.log.Printf("DNS proxy: %s", w)
@@ -745,6 +758,8 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	h.instance = hex.EncodeToString(instance)
 	h.own, _ = binder.(*ownListeners)
 	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
+	h.pinholes = pinhole.NewKeeper(ctx, platform.Pinholes, logger.Printf)
+	h.gateway.SetPinholes(h.pinholes.Reply)
 	h.tell(func(w *wants) { w.config = true })
 	h.neighbours = newNeighbours(platform.Neighbours, logger.Printf)
 	if st != nil {
@@ -799,6 +814,10 @@ func (outpostDNS) Neighbours(ctx context.Context) (map[netip.Addr]string, error)
 	return process.Neighbours(ctx)
 }
 
+func (outpostDNS) Pinholes(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	return process.Pinholes(ctx, op, c)
+}
+
 // fileDNS is the file platform's DNS driver: dns_platform.json in Core's state directory is its platform document, and a missing file
 // is an error, as absent acls would allow every client; it has no Unbound, and its notices are log lines.
 type fileDNS struct {
@@ -819,4 +838,8 @@ func (f fileDNS) Notice(_ context.Context, text string) error {
 
 func (fileDNS) Neighbours(ctx context.Context) (map[netip.Addr]string, error) {
 	return process.Neighbours(ctx)
+}
+
+func (fileDNS) Pinholes(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	return process.Pinholes(ctx, op, c)
 }

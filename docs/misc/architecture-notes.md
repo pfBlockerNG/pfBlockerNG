@@ -386,10 +386,22 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
-*Pinholes (#5744, pfB-ZTA, in progress). `go/pfb_core/pinhole` tracks, in memory, which addresses each client got in a reply: the A and
-AAAA records of the answer and the address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`,
-which answer a blocked name, open nothing, and one reply opens 256 addresses at most. Every reply with an address in it passes `gateway.replying()` before it is sent, whoever made it (the decider, DDR, the
-DNS name, local records). Nothing sets `gateway.pinholes` yet, so production tracks nothing, and no Outpost reads the table.*
+*Pinholes (#5744, pfB-ZTA, in progress). While `dns/pfb_zta_interfaces` names an interface and pfB-DNS serves, every new connection that comes in
+on it is tagged by whether pfB-DNS gave that client that address. Nothing is blocked: no rule acts on the tags yet, and no page sets the interfaces.*
+
+- *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each client got in a reply: the A and AAAA records of the answer and the
+  address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`, which answer a blocked
+  name, open nothing, and one reply opens 256 addresses at most. Every reply with an address in it passes `gateway.replying()` before it is sent,
+  whoever made it (the decider, DDR, the DNS name, local records).*
+- *The firewall. `pinhole.Keeper` keeps the firewall's pinholes as the table has them, through the Outpost's `pinholes` job
+  (`go/internal/link/pinholes.go`): `patch` opens and closes some, `replace` sets up all of them, `list` reads them back when Core starts. A reply
+  that opens an address waits until the firewall has it, 250 ms at most; it does not wait while the Outpost fails. After a failure Core sends the
+  whole table again. Core closes each pinhole by its own timer; the firewall holds each 5 minutes longer, so that a repeated lookup asks for nothing.*
+- *pf (`go/pfb_outpost/pinholes.go`). The anchor `pfb_zta`, which `pfb_crowdsec_rules()` names in the ruleset, tags a connection
+  `pfb_zta_denied`, and one of 64 anchors inside it, which the clients share, tags it `pfb_zta_allowed` when the client's own table holds the
+  destination. A filter reload keeps an anchor's rules and tables. What goes to the firewall itself, broadcast, multicast and IPv6 link-local are
+  always `pfb_zta_allowed`.*
+- *nftables (`go/pfb_nft_outpost/pinholes.go`): packet marks in place of the tags ([nft-outpost.md](nft-outpost.md#pinholes)).*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is
 the Go gateway hosted by `pfb-core` (UDP, TCP, DoT, DoH, DoQ), which decides DNSBL in its own process (`go/pfb_core/dns/decider`; there is no child), on the addresses of

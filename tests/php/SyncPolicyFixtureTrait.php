@@ -21,7 +21,7 @@ trait SyncPolicyFixtureTrait
 	private const EMBEDDED_KEY_PATH  = 'installedpackages/pfblockerngdnsbl/config/1/row/1/url';
 	private const EMBEDDED_KEY_VALUE = 'https://example.com/feed.txt?key=EMBEDDED-POLICY-KEY';
 
-	/** @return list<string> alias-qualified registry keys the spec classifies local (87) */
+	/** @return list<string> alias-qualified registry keys the spec classifies local (88) */
 	private static function localRegistryKeys(): array
 	{
 		$logs = [
@@ -79,6 +79,7 @@ trait SyncPolicyFixtureTrait
 			'dns/pfb_dns_name',
 			'dns_shared/pfb_dns_ddr',
 			'dns/pfb_dns_ddr_doh_443_interfaces',
+			'dns/pfb_zta_interfaces',
 			// issue #4298: pfB-DNS's forwarding settings stay with the node, like its listeners
 			'dns/pfb_dns_mode',
 			'dns/pfb_dns_servers',

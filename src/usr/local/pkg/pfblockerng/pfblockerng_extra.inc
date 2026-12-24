@@ -2503,6 +2503,14 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; \'\' = nothing advertised on 443 by choice; per node like the DoH interface list it is drawn from; the retired Nightly toggles are not carried over',
 		],
+		// issue #5744: the interfaces whose clients pfB-ZTA protects: a connection is tagged by whether pfB-DNS gave the client that address
+		'dns/pfb_zta_interfaces' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; \'\' = off; per node like the pinholes, which only the node that answered knows',
+		],
 		// issue #4298: pfB-DNS's forwarding (DNS > General): Unbound or Standalone mode, the servers, the transport and the reply cache
 		'dns/pfb_dns_mode' => [
 			'default'       => 'unbound',

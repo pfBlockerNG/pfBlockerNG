@@ -19,6 +19,7 @@
     "dnsName": "",
     "ddr": false,
     "ddrDoH443Interfaces": "",
+    "ztaInterfaces": "",
     "vipOnly": false,
     "mode": "unbound",
     "servers": "system",
@@ -208,6 +209,16 @@
         "doqConnections": 1024,
         "connectionQueries": 100,
         "idleTimeout": 300
+      }
+    },
+    {
+      "id": "zta-interfaces",
+      "description": "The interfaces whose clients pfB-ZTA protects (#5744), as stored.",
+      "config": {
+        "pfb_zta_interfaces": "lan,opt1"
+      },
+      "pfbdns": {
+        "ztaInterfaces": "lan,opt1"
       }
     }
   ],

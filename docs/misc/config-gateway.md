@@ -296,6 +296,9 @@ Authorization = property of **write**, not call site (generalises
     Off, sync `local`. New key, no grandfather: absent reads Off = pre-feature behaviour (the gateway does not touch
     `resolver.arpa.`). Written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`) and read by Core's configuration
     (`dnsConfigOf()`) for `DDR`, which needs a DNS Name.
+  - **`dns/pfb_zta_interfaces`** (issue #5744, plain string): the interface tokens whose clients pfB-ZTA protects, comma-joined; default `''` =
+    off, sync `local` (per node: only the node that answered a client knows its pinholes). New key, no grandfather. No page writes it yet. Read
+    by Core's configuration (`dnsFacts.protected()`) and by `pfb_crowdsec_rules()`, which names pf's anchor while it is not empty.
   - **`dns/pfb_dns_ddr_doh_443_interfaces`** (issue #3694, plain string): the interface tokens (and Resolver VIP ids the operator chose)
     DDR advertises DoH on port 443 for, comma-joined; default `''` = nothing advertised, sync `local` (per node, beside the DoH interface list
     it is drawn from). New key, no grandfather. Written by the page's save (each entry must be an option of the posted DoH list,
