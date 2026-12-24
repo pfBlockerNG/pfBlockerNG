@@ -825,6 +825,9 @@ Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the p
 to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so does an `rsync://` URL with an
 `@`, `?` or `#` before its path. The reason of a failed transfer quotes rsync's output, but not when that holds the password.
 
+`bindAddress` is the source address of the group's HTTP, FTP and rsync downloads (rsync's `--address`, issue #5329). A feed host that
+is reached by an IPv6 address fails from an IPv4 one.
+
 A group whose stored Source Interface is missing or has no IPv4 address does not project, including IPv6 groups. Hiding a
 group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
 earlier group holds (a row of a hidden group included). A new group cannot take the name of a stored group that does not

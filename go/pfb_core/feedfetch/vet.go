@@ -542,5 +542,5 @@ func pinRsync(src string, ip netip.Addr) string {
 	if !ok || host == "" {
 		return ""
 	}
-	return ip.String() + "::" + module
+	return ipURL + "::" + module
 }

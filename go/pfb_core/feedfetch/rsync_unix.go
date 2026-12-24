@@ -44,6 +44,9 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 	if req.Password != "" {
 		args = append(args, "--password-file=-")
 	}
+	if req.BindAddr.IsValid() {
+		args = append(args, "--address="+req.BindAddr.Unmap().String()) // rsync connects to no address of the other family
+	}
 	// rsync's temporary file (".NAME.XXXXXX" beside dst) outlives a kill, this run's or an earlier one's (#3911).
 	temps := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".*")
 	removeGlob(temps)
