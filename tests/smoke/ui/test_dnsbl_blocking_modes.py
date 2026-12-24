@@ -9,7 +9,9 @@ from __future__ import annotations
 import html
 import re
 import subprocess
-from typing import TYPE_CHECKING, Iterator
+from collections.abc import Iterable
+from html.parser import HTMLParser
+from typing import TYPE_CHECKING, Any, Iterator
 
 import pytest
 
@@ -26,6 +28,7 @@ from .test_blacklist import (
 from .test_category import DNSBL_GROUPS, _page_url, _restore_node, _seed_three_rows, _snapshot_node
 from .test_category_edit import CFG_DNSBL, _del_rowid, _dnsbl_payload, _free_rowid, _post_form
 from .test_category_edit_new_group_logging_default import _legacy_no_override_system, _seed_raw_legacy_dnsbl_group
+from .test_dns_stats_review import _stats_data
 from .webui import looks_like_login_page
 
 if TYPE_CHECKING:
@@ -523,20 +526,92 @@ def _seeded_unknown_agent_rows(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
         assert leftover.stdout.strip() == "0", f"fixture rows were not removed from {DNSBL_LOG}: {leftover.stdout!r}"
 
 
+# Blocking Type column, as the panel prints it. The action column also sets nowrap, plus centering.
+_BLOCKING_TYPE_STYLE = "white-space: nowrap;"
+_VIP_LABEL = "DNSBL WebServer/VIP (deprecated)"
+# A mention runs through the next tag or quote, so a notice after the name still belongs to it.
+_VIP_MENTION_RE = re.compile(r"DNSBL Web ?Server/VIP[^<\"']*", re.IGNORECASE)
+
+
+class _StatsPanelMarkup(HTMLParser):
+    """Visible ``<td>`` text and every attribute value in one Stats panel."""
+
+    def __init__(self, markup: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.cells: list[tuple[str, str]] = []
+        self.attributes: list[str] = []
+        self._text: list[str] | None = None
+        self._style = ""
+        self.feed(markup)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for _name, value in attrs:
+            if value:
+                self.attributes.append(value)
+        if tag == "td" and self._text is None:
+            self._text = []
+            self._style = dict(attrs).get("style") or ""
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "td" and self._text is not None:
+            self.cells.append((self._style, "".join(self._text).strip()))
+            self._text = None
+
+    def handle_data(self, data: str) -> None:
+        if self._text is not None:
+            self._text.append(data)
+
+
+def _blocking_type_vip_cells(markup: str) -> list[str]:
+    """Blocking Type cell text that names the WebServer/VIP response. Button titles and values are attributes."""
+    parsed = _StatsPanelMarkup(markup)
+    return [text for style, text in parsed.cells if style == _BLOCKING_TYPE_STYLE and _VIP_MENTION_RE.search(text)]
+
+
+def _vip_mentions_without_notice(markups: Iterable[str]) -> list[str]:
+    """Cell text and attribute values that name WebServer/VIP and omit the deprecation notice."""
+    stale: list[str] = []
+    for markup in markups:
+        parsed = _StatsPanelMarkup(markup)
+        for _style, text in parsed.cells:
+            stale.extend(run for run in _VIP_MENTION_RE.findall(text) if "deprecated" not in run.lower())
+        for value in parsed.attributes:
+            stale.extend(run for run in _VIP_MENTION_RE.findall(value) if "deprecated" not in run.lower())
+    return stale
+
+
+def _assert_deprecated_blocking_type(panels: list[dict[str, Any]]) -> None:
+    """Both seeded ``dnsblagent`` Blocking Type cells show the deprecated label, and no panel mention omits it."""
+    agent_markup: str | None = None
+    markups: list[str] = []
+    for panel in panels:
+        markup = panel.get("html")
+        assert isinstance(markup, str), f"stats panel html is {type(markup).__name__}, expected str"
+        markups.append(markup)
+        if panel.get("id") == "dnsblagent":
+            agent_markup = markup
+    assert agent_markup is not None, "dnsbl_stat stats data has no dnsblagent (Blocking Type) panel"
+    cells = _blocking_type_vip_cells(agent_markup)
+    assert cells == [_VIP_LABEL, _VIP_LABEL], f"both seeded Blocking Type cells must show {_VIP_LABEL!r}, got {cells!r}"
+    stale = _vip_mentions_without_notice(markups)
+    assert not stale, f"a Stats panel cell or attribute names WebServer/VIP without the deprecation notice: {stale!r}"
+
+
 @pytest.mark.ui_render
 def test_alerts_dnsbl_stat_unknown_blocking_type_rows_use_the_deprecated_label(
     webui: WebUI, _seeded_unknown_agent_rows: None
 ) -> None:
-    """issue #3539: both Alerts paths that print the WebServer/VIP label (the empty-agent
-    unknown message and the literal `Unknown` row) render the deprecated shared label."""
+    """Both seeded DNSBL Stats rows show Blocking Type as the deprecated WebServer/VIP label.
+
+    The page stays on the Tier-A render oracle. Blocking Type cells are the ``dnsblagent``
+    panel from ``?view=dnsbl_stat&stats_data=1``. No cell or attribute in those panels names
+    the WebServer/VIP response without the deprecation notice.
+    """
     resp = webui.get(ALERTS_DNSBL_STAT_PAGE)
     result = evaluate_render(ALERTS_DNSBL_STAT_PAGE, resp.status_code, resp.text, ("Alert Settings",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL stats page: {result.detail}"
-    labels = re.findall(r"DNSBL Web ?Server/VIP[^<\"']*", resp.text, re.IGNORECASE)
-    # Fixture sanity: both seeded rows must surface the label, or the assertion below is vacuous.
-    assert len(labels) >= 2, f"the two seeded unknown-agent rows did not both render the VIP label: {labels!r}"
-    stale = [label for label in labels if "deprecated" not in label.lower()]
-    assert not stale, f"Alerts renders the WebServer/VIP label without the deprecation notice: {stale!r}"
+    _assert_deprecated_blocking_type(_stats_data(webui, "dnsbl_stat")["panels"])
 
 
 @pytest.mark.ui_e2e
