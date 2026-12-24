@@ -601,7 +601,7 @@ func KeepsList(dir string, f Feed) bool {
 		return true
 	}
 	record, _ := os.ReadFile(filepath.Join(dir, f.Name+ResolvedSource))
-	return string(record) == digest.Bytes([]byte(f.CustomText))
+	return f.WhoisConvert && string(record) == digest.Bytes([]byte(f.CustomText))
 }
 
 func (s *Stage) request(f Feed) (feedfetch.Request, string) {

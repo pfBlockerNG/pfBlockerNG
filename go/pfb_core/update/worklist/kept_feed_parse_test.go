@@ -100,6 +100,10 @@ func TestAResolvedCustomListOfANeverListIsResolvedOnce(t *testing.T) {
 
 			f.group["customList"], f.group["whoisConvert"] = "198.51.100.7\n", false
 			run("typed", settle, 0, "198.51.100.7")
+			f.group["whoisConvert"] = true
+			run("Domain/AS for the same text", settle, 1, "203.0.113.2")
+			f.group["whoisConvert"] = false
+			run("typed, the same text", settle, 0, "198.51.100.7")
 			f.group["customList"], f.group["whoisConvert"] = "other.example\n", true
 			run("Domain/AS again", settle, 1, "203.0.113.2")
 
