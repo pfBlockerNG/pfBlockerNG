@@ -270,8 +270,8 @@ connection is closed at once. Any other end of the client's stream (a reset, an 
 cannot be written abandon what is in flight and free the slot. A connection at its limit is not read, so it learns of
 such an end when one of them finishes (at most one whole-query limit).
 
-A DoT connection ends with a TLS close_notify (RFC 8446 6.1) whatever ends it: the idle timeout, a failed write, or
-the gateway stopping. A client that does not take it is cut off at the TCP level after 250 ms.
+A DoT connection ends with a TLS close_notify (RFC 8446 6.1) whatever ends it: the idle timeout, a failed write, the
+gateway stopping, or an ACL deny. A client that does not take it is cut off at the TCP level after 250 ms.
 
 ## Stopping
 
@@ -309,11 +309,13 @@ New rows that make a client deny also end its open connections: each open TCP, D
 while it is open, and once new rows serve the gateway closes those whose peer now resolves to deny, an HTTP/2 DoH
 connection and a DoQ connection that opens no stream included; one denied during its handshake is ended once it is
 served. A trusted DoH front end's connection is not ended: its clients are judged per request. A denied client is also
-hung up on whatever it sends, before its frame is checked. A refused client keeps its connection and gets REFUSED per
-query. DoH judges a request on its headers before it reads the body: a denied client is aborted, a wrong path gets 404,
+hung up on whatever it sends, before its frame is checked. Either way a TCP or DoT connection's queries in flight are
+given up (what they forward fails at once) and nothing more is written to it; a DoT session ends with close_notify. A
+refused client keeps its connection and gets REFUSED per query. DoH judges a request on its headers before it reads the body: a denied client is aborted, a wrong path gets 404,
 a POST of another media type 415 and one whose Content-Length is over a DNS message 413, all unread. HTTP/2 flow-control
-windows are one DNS message. A refusal over HTTP/1.x is answered, the write side is half-closed, what still arrives is
-dropped for at most 500 ms, and then the connection is closed.
+windows are one DNS message. A refusal over HTTP/1.x of a request with a body left unread is answered, the write side is
+half-closed, what still arrives is dropped for at most 500 ms, and then the connection is closed; a refused request with
+no body (a GET, or a Content-Length of 0) keeps its connection for the next request.
 
 Two Unbound rules the gateway follows too. A netblock named only by `access-control-view`, `access-control-tag`,
 `access-control-tag-action` or `access-control-tag-data` is allowed, unless an identical `access-control` row names it.
