@@ -234,7 +234,13 @@ if ($_POST) {
 		}
 
 		if (!$input_errors) {
-			write_config('[pfBlockerNG] save XMLRPC sync settings');
+			if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save XMLRPC sync settings'))) {
+				$input_errors[] = gettext('Sync: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+				$pconfig = array_intersect_key($_POST, $pconfig);	// show what was typed; the rows are in $pfb['sconfig']
+			}
+		}
+
+		if (!$input_errors) {
 			// Saving the Sync page is the deliberate role flip: this node may send its policy again (#3452).
 			pfb_sync_receive_accepted_clear($pfb['dbdir']);
 			header('Location: /pfblockerng/pfblockerng_sync.php');

@@ -66,13 +66,13 @@ $pfb['maxheight']	= (int) $pfb['maxheight'];
 if ($_GET) {
 
 	// Called by Ajax to update failed download contents
-	if ($_GET['getNewFailed']) {
+	if (!empty($_GET['getNewFailed'])) {
 		pfBlockerNG_get_failed();
 		return;
 	}
 
 	// Called by Ajax to update widget contents
-	elseif ($_GET['getNewWidget']) {
+	elseif (!empty($_GET['getNewWidget'])) {
 		// Lines of plain text for the poller; never a page a browser may read as HTML.
 		header('Content-Type: text/plain; charset=UTF-8');
 		header('X-Content-Type-Options: nosniff');
@@ -132,6 +132,22 @@ if ($_POST) {
 			config_set_path('installedpackages/pfblockerngglobal/widget-maxheight', $pfb['wglobal']['widget-maxheight']);
 		}
 
+		// Remove old settings
+		if (isset($pfb['wglobal']['widget-maxpivot'])) {
+			unset($pfb['wglobal']['widget-maxpivot']);
+			// foreign key: pfblockerngglobal/widget-* are dashboard widget keys, not in registry
+			config_del_path('installedpackages/pfblockerngglobal/widget-maxpivot');
+		}
+		unset($pfb['wglobal']['widget-dnsblquery']);
+		// foreign key: pfblockerngglobal/widget-* are dashboard widget keys, not in registry
+		config_del_path('installedpackages/pfblockerngglobal/widget-dnsblquery');
+
+		// The cron jobs below follow the stored settings: a save that is not written changes none of them.
+		if (pfb_dns_config_write_failed(write_config('pfBlockerNG: Saved Widget customizations via Dashboard'))) {
+			header('Location: /?pfb_widget_save=failed');
+			exit(0);
+		}
+
 		// Define pfBlockerNG clear [ dnsbl and/or IP ] counter CRON job
 		foreach (array( 'clearip', 'cleardnsbl') as $type) {
 			$pfb_cmd = "/usr/local/bin/php /usr/local/www/pfblockerng/pfblockerng.php {$type} >/dev/null 2>&1";
@@ -172,17 +188,6 @@ if ($_POST) {
 			}
 		}
 
-		// Remove old settings
-		if (isset($pfb['wglobal']['widget-maxpivot'])) {
-			unset($pfb['wglobal']['widget-maxpivot']);
-			// foreign key: pfblockerngglobal/widget-* are dashboard widget keys, not in registry
-			config_del_path('installedpackages/pfblockerngglobal/widget-maxpivot');
-		}
-		unset($pfb['wglobal']['widget-dnsblquery']);
-		// foreign key: pfblockerngglobal/widget-* are dashboard widget keys, not in registry
-		config_del_path('installedpackages/pfblockerngglobal/widget-dnsblquery');
-
-		write_config('pfBlockerNG: Saved Widget customizations via Dashboard');
 		header("Location: /");
 		exit(0);
 	}
@@ -990,6 +995,11 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 <style>
 #pfb-tbl .pfb-widget-upstream { font-style: italic; opacity: 0.65; }
 </style>
+<?php
+if (($_GET['pfb_widget_save'] ?? '') === 'failed') {
+	print_info_box(gettext('Widget settings: the configuration could not be written, so these settings were not saved. Save again in a moment.'));
+}
+?>
 <form id="formicons" action="/widgets/widgets/pfblockerng.widget.php" method="post" class="form-horizontal">
 <input type="hidden" name="pfblockerngack" id="pfblockerngack" value="">
 <input type="hidden" name="pfblockerngclear" id="pfblockerngclear" value="">
