@@ -231,6 +231,7 @@ SH
 			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($unlock): void {
 				global $pfb;
 				$pfb_ip_unlock_forced = $unlock;
+				$pfb_alias_last_sets = array();		// set before the region, as sync_package_pfblockerng() does
 				eval(self::$loadRegion);
 			};
 		} else {
@@ -238,6 +239,7 @@ SH
 				global $pfb;
 				$pfb_active_aliases = $active ?? $all;
 				$new_aliases_list = $all;
+				$pfb_alias_last_sets = array();		// set before the region, as sync_package_pfblockerng() does
 				eval(self::$ruleChangeRegion);
 			};
 		}
