@@ -39,4 +39,15 @@ Describe 'pfblockerng.sh suppress dispatch'
 		The stderr should not equal ''
 		The contents of file "${work}/deny/Own_custom_v4.txt" should equal ''
 	End
+
+	It 'exits non-zero when iprange is not executable, and leaves the member file'
+		sed -e "s#/var/db/#${work}/db/#g" -e "s#/var/log/#${work}/log/#g" \
+			-e "s#/usr/local/bin/iprange#${work}/no-such-iprange#g" \
+			"${PFB_PKGDIR}/pfblockerng.sh" > "${work}/pfblockerng-missing.sh"
+		When run sh "${work}/pfblockerng-missing.sh" suppress Own_custom_v4 "${work}/deny" off
+		The status should be failure
+		The stdout should include 'Not found'
+		The stderr should not equal ''
+		The contents of file "${work}/deny/Own_custom_v4.txt" should equal '192.0.2.100'
+	End
 End

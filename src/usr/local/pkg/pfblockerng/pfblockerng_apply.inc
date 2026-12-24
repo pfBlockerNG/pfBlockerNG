@@ -247,10 +247,18 @@ function pfb_ip_suppress_member(string $header, string $vtype, string $pfbfolder
 	if ($suppression_body_active && $vtype == '_v4'
 	    && pfb_ip_suppress_list_present($pfb['supptxt'])) {
 		$typed_arg = $typed ? 'typed' : '';
+		$supp_out = array();
+		$supp_rc = 0;
 		if ($pfb['dup'] === PfbToggle::On) {
-			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} on {$typed_arg} {$elog}");
+			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} on {$typed_arg} {$elog}", $supp_out, $supp_rc);
 		} else {
-			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} off {$typed_arg} {$elog}");
+			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} off {$typed_arg} {$elog}", $supp_out, $supp_rc);
+		}
+		if ($supp_rc !== 0) {
+			pfb_logger(" Suppression {$header}: suppression failed; keeping previous list", 2);
+			if (!empty($pfb['supp_state_write'])) {
+				$pfb['supp_apply_failed'] = TRUE;
+			}
 		}
 	}
 
@@ -276,6 +284,10 @@ function pfb_ip_suppress_member(string $header, string $vtype, string $pfbfolder
 			@file_put_contents("{$pfb['log']}", sprintf("%-20s %-10s %-10s\n", $header, $pre_count, $post_count), FILE_APPEND);
 		} else {
 			pfb_logger(" Suppression {$header}: v6 suppression failed; keeping previous list", 2);
+			// The record stays: the next Update carves this list again. An Alerts click does not hold that record.
+			if (!empty($pfb['supp_state_write'])) {
+				$pfb['supp_apply_failed'] = TRUE;
+			}
 		}
 	}
 }
@@ -437,19 +449,307 @@ function pfb_unapplied_write(string $name, string $data): void {
 	}
 }
 
+/** {dbdir}/pfb_supp_applied — the Suppression setting and entries the last finished Update applied. */
+function pfb_supp_applied_path(): string {
+	global $pfb;
+	return "{$pfb['dbdir']}/pfb_supp_applied";
+}
+
+/** @return list<string> Unique decoded lines, sorted. Blank lines are not entries. */
+function pfb_supp_state_lines(string $text): array {
+	$lines = array();
+	foreach (explode("\n", $text) as $line) {
+		if ($line !== '') {
+			$lines[$line] = TRUE;
+		}
+	}
+	$lines = array_keys($lines);
+	sort($lines, SORT_STRING);
+	return $lines;
+}
+
+/**
+ * The live Suppression state: the setting, then the decoded IPv4 and IPv6 entries.
+ *
+ * @return array{setting:string,v4:list<string>,v6:list<string>}
+ */
+function pfb_supp_state_current(): array {
+	global $pfb;
+	return array(
+		'setting' => $pfb['supp'] === PfbToggle::On ? 'on' : 'off',
+		'v4'      => pfb_supp_state_lines((string) pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', FALSE, TRUE)),
+		'v6'      => pfb_supp_state_lines((string) pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', FALSE, TRUE)),
+	);
+}
+
+/** @param array{setting:string,v4:list<string>,v6:list<string>} $state */
+function pfb_supp_state_format(array $state): string {
+	$body = '';
+	foreach ($state['v4'] as $entry) {
+		$body .= "v4 {$entry}\n";
+	}
+	foreach ($state['v6'] as $entry) {
+		$body .= "v6 {$entry}\n";
+	}
+	return "setting={$state['setting']}\n{$body}";
+}
+
+/**
+ * @return array{setting:string,v4:list<string>,v6:list<string>}|null Null when the file is not that record.
+ * Each entry line carries its family, so a line whose text is "--" is one entry.
+ */
+function pfb_supp_state_parse(string $data): ?array {
+	if (!str_ends_with($data, "\n")) {
+		return NULL;
+	}
+	$lines = explode("\n", substr($data, 0, -1));
+	if ($lines[0] !== 'setting=on' && $lines[0] !== 'setting=off') {
+		return NULL;
+	}
+	$v4 = array();
+	$v6 = array();
+	$n = count($lines);
+	for ($i = 1; $i < $n; $i++) {
+		$line = $lines[$i];
+		if (str_starts_with($line, 'v4 ')) {
+			$entry = substr($line, 3);
+			$family = 'v4';
+		} elseif (str_starts_with($line, 'v6 ')) {
+			$entry = substr($line, 3);
+			$family = 'v6';
+		} else {
+			return NULL;
+		}
+		if ($entry === '') {
+			return NULL;
+		}
+		if ($family === 'v4') {
+			$v4[] = $entry;
+		} else {
+			$v6[] = $entry;
+		}
+	}
+	return array(
+		'setting' => substr($lines[0], 8),
+		'v4'      => pfb_supp_state_lines(implode("\n", $v4)),
+		'v6'      => pfb_supp_state_lines(implode("\n", $v6)),
+	);
+}
+
+/** @return array{setting:string,v4:list<string>,v6:list<string>}|null */
+function pfb_supp_applied_read(): ?array {
+	$data = @file_get_contents(pfb_supp_applied_path());
+	if ($data === FALSE) {
+		return NULL;
+	}
+	return pfb_supp_state_parse($data);
+}
+
+/**
+ * @param array{setting:string,v4:list<string>,v6:list<string>}|null $a
+ * @param array{setting:string,v4:list<string>,v6:list<string>}|null $b
+ * @return array{setting:string,v4:list<string>,v6:list<string>}|null
+ */
+function pfb_supp_state_union(?array $a, ?array $b): ?array {
+	if ($a === NULL) {
+		return $b;
+	}
+	if ($b === NULL) {
+		return $a;
+	}
+	return array(
+		'setting' => ($a['setting'] === 'on' || $b['setting'] === 'on') ? 'on' : 'off',
+		'v4'      => pfb_supp_state_lines(implode("\n", array_merge($a['v4'], $b['v4']))),
+		'v6'      => pfb_supp_state_lines(implode("\n", array_merge($a['v6'], $b['v6']))),
+	);
+}
+
+/**
+ * How this pass applies a Suppression change. No record and no maybe-set suppresses the current Deny lists once
+ * when the setting is on, and only records the state when it is off. Entries removed from the applied record or
+ * from the maybe-set, or the setting switched off, build those lists again. The setting switched on, or entries
+ * only added since the applied record, suppresses the lists as they are. A removal and an addition in one pass
+ * do both. Nothing changed is not written.
+ *
+ * @param array{setting:string,v4:list<string>,v6:list<string>}|null $applied
+ * @param array{setting:string,v4:list<string>,v6:list<string>}|null $maybe Entries carved before the record advanced.
+ * @param array{setting:string,v4:list<string>,v6:list<string>} $now
+ * @return array{add_v4:bool,add_v6:bool,restore_v4:bool,restore_v6:bool,write:bool}
+ */
+function pfb_supp_apply_plan(?array $applied, ?array $maybe, array $now): array {
+	$plan = array('add_v4' => FALSE, 'add_v6' => FALSE, 'restore_v4' => FALSE, 'restore_v6' => FALSE, 'write' => FALSE);
+	if ($applied === NULL && $maybe === NULL) {
+		$plan['write'] = TRUE;
+		if ($now['setting'] === 'on') {
+			$plan['add_v4'] = TRUE;
+			$plan['add_v6'] = TRUE;
+		}
+		return $plan;
+	}
+	$held = pfb_supp_state_union($applied, $maybe);
+	$maybe_v4 = is_array($maybe) ? $maybe['v4'] : array();
+	$maybe_v6 = is_array($maybe) ? $maybe['v6'] : array();
+	$held_keeps = !pfb_supp_removed($held['v4'], $now['v4'], $maybe_v4) && !pfb_supp_removed($held['v6'], $now['v6'], $maybe_v6);
+	if ($applied !== NULL && $applied === $now && $held_keeps) {
+		return $plan;
+	}
+	$plan['write'] = TRUE;
+	if ($now['setting'] === 'off') {
+		if ($held['setting'] === 'on') {
+			$plan['restore_v4'] = TRUE;
+			$plan['restore_v6'] = TRUE;
+		}
+		return $plan;
+	}
+	if ($held['setting'] !== 'on') {
+		$plan['add_v4'] = TRUE;
+		$plan['add_v6'] = TRUE;
+		return $plan;
+	}
+	if (pfb_supp_removed($held['v4'], $now['v4'], $maybe_v4)) {
+		$plan['restore_v4'] = TRUE;
+	}
+	if (pfb_supp_removed($held['v6'], $now['v6'], $maybe_v6)) {
+		$plan['restore_v6'] = TRUE;
+	}
+	$base = $applied ?? array('setting' => 'off', 'v4' => array(), 'v6' => array());
+	if (array_diff($now['v4'], $base['v4']) !== array()) {
+		$plan['add_v4'] = TRUE;
+	}
+	if (array_diff($now['v6'], $base['v6']) !== array()) {
+		$plan['add_v6'] = TRUE;
+	}
+	return $plan;
+}
+
+/** TRUE when a held entry is gone from $now, other than a maybe-set host $now still covers. */
+function pfb_supp_removed(array $held, array $now, array $maybe): bool {
+	foreach ($held as $entry) {
+		if (in_array($entry, $now, TRUE)) {
+			continue;
+		}
+		if (in_array($entry, $maybe, TRUE) && pfb_supp_maybe_host_covered($entry, $now)) {
+			continue;
+		}
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/** A maybe-set /32 or /128 whose host $now still contains. A broader entry is compared as text. */
+function pfb_supp_maybe_host_covered(string $entry, array $now): bool {
+	$mask = str_contains($entry, ':') ? '/128' : '/32';
+	if (!str_ends_with($entry, $mask)) {
+		return FALSE;
+	}
+	$host = substr($entry, 0, -strlen($mask));
+	if ($host === '' || str_contains($host, '/')) {
+		return FALSE;
+	}
+	return pfb_ip_suppressed($host, $now);
+}
+
+/** Replace one Suppression record whole. FALSE leaves the previous file. */
+function pfb_supp_record_replace(string $path, string $bytes): bool {
+	if (@file_put_contents("{$path}.new", $bytes, LOCK_EX) === strlen($bytes) && @rename("{$path}.new", $path)) {
+		return TRUE;
+	}
+	@unlink("{$path}.new");
+	return FALSE;
+}
+
+/** Replace the applied-state record whole. A write that does not land leaves the previous record. */
+function pfb_supp_applied_write(string $bytes): bool {
+	$path = pfb_supp_applied_path();
+	if (pfb_supp_record_replace($path, $bytes)) {
+		return TRUE;
+	}
+	pfb_logger("\nCould not record the Suppression state this Update applied [ {$path} ]\n", 2);
+	return FALSE;
+}
+
+/** {dbdir}/pfb_supp_maybe — Suppression carved into a list before the applied record advanced. */
+function pfb_supp_maybe_path(): string {
+	global $pfb;
+	return "{$pfb['dbdir']}/pfb_supp_maybe";
+}
+
+/** @return array{setting:string,v4:list<string>,v6:list<string>}|null */
+function pfb_supp_maybe_read(): ?array {
+	$data = @file_get_contents(pfb_supp_maybe_path());
+	if ($data === FALSE) {
+		return NULL;
+	}
+	return pfb_supp_state_parse($data);
+}
+
+/** Remember $now until the applied record is written. A later note keeps every entry either copy held. */
+function pfb_supp_maybe_note(array $now): bool {
+	$prev = pfb_supp_maybe_read();
+	$merged = pfb_supp_state_union($prev, $now);
+	if ($merged === NULL || $merged === $prev) {
+		return TRUE;
+	}
+	$path = pfb_supp_maybe_path();
+	if (pfb_supp_record_replace($path, pfb_supp_state_format($merged))) {
+		return TRUE;
+	}
+	pfb_logger("\nCould not record Suppression that may already be applied [ {$path} ]\n", 2);
+	return FALSE;
+}
+
+function pfb_supp_maybe_clear(): void {
+	$path = pfb_supp_maybe_path();
+	unlink_if_exists($path);
+	unlink_if_exists("{$path}.new");
+}
+
+/** @return string|null The maybe-set's bytes, or null when there is no file. */
+function pfb_supp_maybe_snapshot(): ?string {
+	$data = @file_get_contents(pfb_supp_maybe_path());
+	return $data === FALSE ? NULL : $data;
+}
+
+/** Put the maybe-set back. Null removes it: the click changed no list. */
+function pfb_supp_maybe_restore(?string $bytes): void {
+	$path = pfb_supp_maybe_path();
+	if ($bytes === NULL) {
+		unlink_if_exists($path);
+		unlink_if_exists("{$path}.new");
+		return;
+	}
+	pfb_supp_record_replace($path, $bytes);
+}
+
 /**
  * Did an earlier Update end while it worked on this Deny list? Its alias waits (pfb_ip_unapplied()) and De-Duplication's copy of
  * the list is missing: it goes before the list is replaced, and is taken again after the list's own steps. Such a list is
- * built again from its last download ($orig).
+ * built again from its last download ($orig). A header named for a Suppression removal, or Suppression switched off, is
+ * built again the same way while that copy is still there (issue #5704).
  */
 function pfb_ip_row_unfinished(string $alias, string $header, string $folder, string $orig): bool {
 	global $pfb;
-	return in_array($alias, pfb_ip_unapplied(), TRUE) && $folder === $pfb['denydir'] && file_exists($orig)
+	if (!file_exists($orig)) {
+		return FALSE;
+	}
+	// A Suppression removal names the header, including a Deny list Advanced Invert keeps in the native folder.
+	if (!empty($pfb['supp_restore_headers'][$header])) {
+		return TRUE;
+	}
+	if ($folder !== $pfb['denydir']) {
+		return FALSE;
+	}
+	return in_array($alias, pfb_ip_unapplied(), TRUE)
 	    && !file_exists(pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header));
 }
 
 /** Replace a list file whole, or leave it as it is (a full disk): FALSE. $copy, made from the list before, goes just before. */
 function pfb_list_stage(string $path, string $data, string $copy): bool {
+	// Tests watch the list the moment before it is replaced.
+	$observe = $GLOBALS['pfb_test_list_stage'] ?? NULL;
+	if ($observe instanceof Closure) {
+		$observe($path);
+	}
 	$staged = substr($path, 0, -strlen('.txt')) . '.bk';
 	if (pfb_dnsbl_concat_write_ok(@file_put_contents($staged, $data, LOCK_EX), $data)) {
 		unlink_if_exists($copy);
@@ -1499,6 +1799,35 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// never enters -- or the key stays undefined (NULL) and TypeErrors the strictly-typed
 	// bool parameter.
 	$pfb['supp_update'] = FALSE;
+	// issue #5704: read once, here. The same state is written where pfb_ip_unapplied is cleared, so a pass that stops keeps the old record.
+	$pfb['supp_add_v4'] = FALSE;
+	$pfb['supp_add_v6'] = FALSE;
+	$pfb['supp_restore_v4'] = FALSE;
+	$pfb['supp_restore_v6'] = FALSE;
+	$pfb['supp_restore_headers'] = array();
+	$pfb['supp_restore_keep_resolution'] = array();
+	$pfb['supp_state_write'] = FALSE;
+	$pfb['supp_state_now'] = NULL;
+	$pfb['supp_apply_failed'] = FALSE;
+	if (!$pfb['save'] && $pfb['enable'] === PfbToggle::On) {
+		$pfb['supp_state_now'] = pfb_supp_state_current();
+		$pfb_supp_plan = pfb_supp_apply_plan(pfb_supp_applied_read(), pfb_supp_maybe_read(), $pfb['supp_state_now']);
+		$pfb['supp_add_v4'] = $pfb_supp_plan['add_v4'];
+		$pfb['supp_add_v6'] = $pfb_supp_plan['add_v6'];
+		$pfb['supp_restore_v4'] = $pfb_supp_plan['restore_v4'];
+		$pfb['supp_restore_v6'] = $pfb_supp_plan['restore_v6'];
+		$pfb['supp_state_write'] = $pfb_supp_plan['write'];
+		if ($pfb['supp_add_v4'] || $pfb['supp_add_v6']) {
+			// Before any list is carved, so a pass that stops still recorded what it may have applied.
+			if (pfb_supp_maybe_note($pfb['supp_state_now'])) {
+				$pfb['supp_update'] = TRUE;
+			} else {
+				$pfb['supp_add_v4'] = FALSE;
+				$pfb['supp_add_v6'] = FALSE;
+				$pfb['supp_apply_failed'] = TRUE;
+			}
+		}
+	}
 	// $pfb['save'] is used to determine if user pressed "save" button to avoid collision with CRON.
 
 	// For 'script' calls using exec() (used to shorten length of line)
@@ -4518,6 +4847,21 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// keeps its schedule: rebuilt from its previous download, or left for its schedule without one.
 						$pfb_feed_due	= pfb_schedule_feed_selected($scheduled_family, $header);
 						$pfb_unstaged	= !file_exists("{$pfbfolder}/{$header}.txt");
+						// issue #5704: only this family. A typed Custom List is never rebuilt for Suppression; a resolved one
+						// whose own list did not change is rebuilt from the resolution it already has.
+						// Advanced Invert is not $pfbadv; a Deny list still gets its native folder built back.
+						$pfb_deny_action = in_array($list['action'] ?? '', array('Deny_Both', 'Deny_Inbound', 'Deny_Outbound', 'Alias_Deny'), TRUE);
+						if ($pfb_deny_action && (($list['vtype'] === '_v4' && !empty($pfb['supp_restore_v4']))
+						    || ($list['vtype'] === '_v6' && !empty($pfb['supp_restore_v6'])))) {
+							if (!$custom) {
+								$pfb['supp_restore_headers'][$header] = TRUE;
+							} elseif (pfb_ip_custom_list_resolved($list, TRUE, TRUE) && !file_exists("{$pfbfolder}/{$header}.update")) {
+								$pfb['supp_restore_headers'][$header] = TRUE;
+								if (file_exists("{$pfborig}/{$header}.orig")) {
+									$pfb['supp_restore_keep_resolution'][$header] = TRUE;
+								}
+							}
+						}
 						// A list whose own steps an ended Update did not finish is built again from its last download, due or not.
 						$pfb_unfinished	= pfb_ip_row_unfinished($alias, $header, $pfbfolder, "{$pfborig}/{$header}.orig");
 						$scheduled_selected = $pfb_unstaged || $pfb_unfinished || $pfb_feed_due;
@@ -4555,7 +4899,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 						if ($pfb_ip_reuse_decision['verbatim']) {
 
-							if ($row['state'] == 'Hold') {
+							if (!empty($pfb['supp_restore_headers'][$header]) && !file_exists("{$pfborig}/{$header}.orig")) {
+								$log = "\n[ {$header} ]{$logtab} No last download; the list is left as it is.";
+							} elseif ($row['state'] == 'Hold') {
 								$log = "\n[ {$header} ]{$logtab} static hold.";
 							} else {
 								$log = "\n[ {$header} ]{$logtab} exists.";
@@ -4740,12 +5086,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							}
 							else {
 								if ($list['whois_convert'] == 'on') {
-									// Process Domain/AS based custom list
-									$custom_list = str_replace("\n", ',', pfb_text_area_decode($list['custom'], FALSE, TRUE, TRUE));
-									if (!empty(pfb_filter($custom_list, PFB_FILTER_CSV_WHOIS, 'Process Domain/AS based custom list'))) {
-										exec("{$pfb['script']} whoisconvert {$header_esc} {$list['vtype']} {$custom_list} " . pfb_whois_dnsbl_vip_arg($list['vtype']) . " {$elog}");
-									} else {
-										pfb_logger("\nFailed to process customlist [AS/Whois convert | " . htmlspecialchars($custom_list) . " ]", 1);
+									// The last resolution is already in .orig; resolving again would replace it.
+									if (empty($pfb['supp_restore_keep_resolution'][$header])) {
+										$custom_list = str_replace("\n", ',', pfb_text_area_decode($list['custom'], FALSE, TRUE, TRUE));
+										if (!empty(pfb_filter($custom_list, PFB_FILTER_CSV_WHOIS, 'Process Domain/AS based custom list'))) {
+											exec("{$pfb['script']} whoisconvert {$header_esc} {$list['vtype']} {$custom_list} " . pfb_whois_dnsbl_vip_arg($list['vtype']) . " {$elog}");
+										} else {
+											pfb_logger("\nFailed to process customlist [AS/Whois convert | " . htmlspecialchars($custom_list) . " ]", 1);
+										}
 									}
 								}
 								else {
@@ -4821,6 +5169,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									    "[ {$alias} - {$header} ] Pre-script FAIL - serving last known-good",
 									    $pfb['dbdir'], "{$pfbfolder}/{$header}.update", $pfb_script_state,
 									    FALSE, "{$pfbfolder}/{$header}.txt");
+									if (!empty($pfb['supp_restore_headers'][$header])) {
+										$pfb['supp_apply_failed'] = TRUE;
+									}
 									continue;
 								}
 								$pfb_parse_path = $pfb_pre['path'];
@@ -4947,7 +5298,32 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								pfb_ip_unapplied_mark($alias);
 								if (!pfb_list_stage("{$pfbfolder}/{$header}.txt", $ip_data, pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header))) {
 									pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold');
+									if (!empty($pfb['supp_restore_headers'][$header])) {
+										$pfb['supp_apply_failed'] = TRUE;
+									}
 									continue;
+								}
+								// A removal rebuilds an inverted Deny list from its download. Hosts still suppressed leave it as an Alerts click would.
+								if (!empty($pfb['supp_restore_headers'][$header]) && !$pfbadv && $pfb['supp'] === PfbToggle::On) {
+									$pfb_v6 = $list['vtype'] === '_v6';
+									$pfb_mask = $pfb_v6 ? '/128' : '/32';
+									$pfb_lines = @file("{$pfbfolder}/{$header}.txt", FILE_IGNORE_NEW_LINES) ?: [];
+									$pfb_carved = FALSE;
+									foreach (($pfb['supp_state_now'][$pfb_v6 ? 'v6' : 'v4'] ?? []) as $pfb_entry) {
+										if (!str_ends_with($pfb_entry, $pfb_mask)) {
+											continue;
+										}
+										$pfb_plan = pfb_live_punch_plan(substr($pfb_entry, 0, -strlen($pfb_mask)), $pfb_lines);
+										if ($pfb_plan['delete'] === []) {
+											continue;
+										}
+										$pfb_lines = pfb_alerts_suppress_kept($pfb_lines, $pfb_plan);
+										$pfb_carved = TRUE;
+									}
+									$pfb_body = $pfb_lines === [] ? '' : implode("\n", $pfb_lines) . "\n";
+									if ($pfb_carved && !pfb_list_stage("{$pfbfolder}/{$header}.txt", $pfb_body, "{$pfbfolder}/{$header}.txt.copy")) {
+										$pfb['supp_apply_failed'] = TRUE;
+									}
 								}
 							}
 
@@ -5252,7 +5628,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					$urlvalue	= '';	// Firewall: Aliases value field
 					// issue #5460: a missing alias file is rebuilt from the member files, like an empty table.
 					$pfb_alias_file_absent = !file_exists("{$pfb['aliasdir']}/{$alias}.txt");
-					$suppression_body_active = pfb_ip_suppress_body_for_vtype($pfb['supp'] === PfbToggle::On, $vtype, $pfb['supp_update'], $pfbadv, in_array($alias, $final_alias_old), $pfb_recompute_ran_v4, $pfb_recompute_ran_v6);
+					// issue #5704: entries only added. The feed-changed/recompute predicate is unchanged; this is the other way in.
+					$pfb_supp_add = $pfbadv && $pfb['supp'] === PfbToggle::On
+					    && (($vtype === '_v4' && !empty($pfb['supp_add_v4'])) || ($vtype === '_v6' && !empty($pfb['supp_add_v6'])));
+					$suppression_body_active = pfb_ip_suppress_body_for_vtype($pfb['supp'] === PfbToggle::On, $vtype, $pfb['supp_update'], $pfbadv, in_array($alias, $final_alias_old), $pfb_recompute_ran_v4, $pfb_recompute_ran_v6)
+					    || $pfb_supp_add;
 
 					if (isset($list['row'])) {
 						foreach ($list['row'] as $row) {
@@ -5281,7 +5661,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								//   (c) kernel table is empty (boot/repopulation).
 								$member_eligible = $pfb_cross_list
 									|| in_array($alias, $final_alias_old)
-									|| empty($pfctlck) || $pfb_alias_file_absent;
+									|| empty($pfctlck) || $pfb_alias_file_absent
+									|| $pfb_supp_add;
 								if (file_exists("{$pfbfolder}/{$header}.txt") && $member_eligible) {
 									pfb_ip_suppress_member($header, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce);
 
@@ -5301,7 +5682,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$urlvalue .= "{$aliasname},";
 						// ADR-40: same scope logic for custom lists.
 						$custom_eligible = file_exists("{$pfbfolder}/{$aliasname}.txt")
-							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck) || $pfb_alias_file_absent);
+							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck) || $pfb_alias_file_absent || $pfb_supp_add);
 						if ($custom_eligible) {
 							// A Custom List that Enable Domain/AS resolved is suppressed like a feed (issue #5431). A typed
 							// one keeps what is typed and loses only the rest of a /24 made of its rows (issue #5746); no IPv6 step makes one.
@@ -5991,9 +6372,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	pfb_alias_members_settle($pfb_alias_members_now, !$pfb['save'] && !$pfb_filter_reload_unknown, $pfb_alias_member_files_now);
 	// A filter reload that is still owed loads every table from its alias file. An alias file that was not written keeps its alias waiting.
 	if (!$pfb['save']) {
-		if (empty($pfb_ip_unwritten)) {
+		// An alias file still waiting, or a list this pass could not rebuild or suppress, does not advance the record.
+		if (empty($pfb_ip_unwritten) && empty($pfb['supp_apply_failed'])) {
 			unlink_if_exists("{$pfb['dbdir']}/pfb_ip_unapplied");
-		} else {
+			if (!empty($pfb['supp_state_write']) && is_array($pfb['supp_state_now'])) {
+				if (pfb_supp_applied_write(pfb_supp_state_format($pfb['supp_state_now']))) {
+					pfb_supp_maybe_clear();
+				}
+			}
+		} elseif (!empty($pfb_ip_unwritten)) {
 			pfb_unapplied_write('pfb_ip_unapplied', implode("\n", array_unique($pfb_ip_unwritten)) . "\n");
 		}
 	}

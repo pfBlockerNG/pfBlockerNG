@@ -50,6 +50,10 @@ phpunit:LogFolderOwnerAndTrimTest::testAModuleLogNameThatCannotBeMovedAsideIsRep
 phpunit:LogFolderOwnerAndTrimTest::testAModuleLogThatCannotBeMadeLeavesTheFolderNotClean  # root makes names inside a folder of mode 0555, so the refused new name cannot be made; the ci image runs as root
 phpunit:AlertsPfctlCheckedSitesTest::testDeleteIpWhitelistWhoseMirrorCannotBeUpdatedSaysSo with data set "the alias file cannot be read"  # root reads an alias file of mode 0000; the ci image runs as root (the "folder" row of the same test runs as root)
 phpunit:AlertsPfctlCheckedSitesTest::testDeleteIpWhitelistWhoseMirrorCannotBeUpdatedSaysSo with data set "the alias file cannot be written"  # root writes into a folder of mode 0555; the ci image runs as root (the "folder" row of the same test runs as root)
+phpunit:AlertsSuppressAliasFilesTest::testSuppressWhoseAliasFileCannotBeWrittenLeavesTheAliasForTheNextUpdate  # root writes into a folder of mode 0555; the ci image runs as root
+phpunit:AlertsSuppressAliasFilesTest::testSuppressWhoseMemberListKeepsTheHostLeavesTheAliasForTheNextUpdate  # root writes into a folder of mode 0555; the ci image runs as root
+phpunit:AlertsSuppressAliasFilesTest::testSuppressThatChangesNoFileLeavesNoMaybeSet  # root writes into a folder of mode 0555; the ci image runs as root
+phpunit:SuppressionUpdateAppliesTest::testAnAliasFileThatCannotBeWrittenDoesNotAdvanceTheRecord  # root writes into a folder of mode 0555; the ci image runs as root
 phpunit:AliasMemberHeldScopeTest::testAMemberFileThatCannotBeReadIsNotRecordedAsAFile  # root reads a member file of mode 0000; the ci image runs as root
 phpunit:AliasUserRuleApplyTest::testAPassThatCannotWriteTheMissingFileLaunchesNoReload  # root writes into a folder of mode 0555; the ci image runs as root
 phpunit:AliasMemberRecordHeldTest::testAMemberFileThatCannotBeReadIsMissing  # root reads a member file of mode 0000; the ci image runs as root
