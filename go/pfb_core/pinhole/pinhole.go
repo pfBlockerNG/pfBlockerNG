@@ -45,8 +45,11 @@ func New() *Table {
 // times. opened is what was not open before. closed is what has expired by now, for any client, and what made room at a
 // limit: the pinholes closest to their expiry, but none of this reply's. No pinhole is in both.
 func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) (opened, closed []Pinhole) {
-	to = to.Unmap().WithZone("")
-	found := addresses(reply)
+	return t.openAll(to.Unmap().WithZone(""), addresses(reply), now)
+}
+
+// openAll is Open of found, each address with the time its record has left.
+func (t *Table) openAll(to netip.Addr, found map[netip.Addr]time.Duration, now time.Time) (opened, closed []Pinhole) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var entries []*entry // the reply's, out of the table until there is room
@@ -62,9 +65,7 @@ func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) (opened, closed
 		}
 		entries = append(entries, e)
 	}
-	for len(t.all.entries) > 0 && !t.all.entries[0].Expires.After(now) {
-		closed = append(closed, t.close(t.all.entries[0]))
-	}
+	closed = t.expired(now)
 	for q := t.clients[to]; q != nil && len(q.entries)+len(entries) > maxClient; {
 		closed = append(closed, t.close(q.entries[0]))
 	}
@@ -78,6 +79,31 @@ func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) (opened, closed
 		}
 	}
 	return opened, closed
+}
+
+// expire closes what has expired by now.
+func (t *Table) expire(now time.Time) []Pinhole {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.expired(now)
+}
+
+// expired is expire; t.mu is held.
+func (t *Table) expired(now time.Time) (closed []Pinhole) {
+	for len(t.all.entries) > 0 && !t.all.entries[0].Expires.After(now) {
+		closed = append(closed, t.close(t.all.entries[0]))
+	}
+	return closed
+}
+
+// adopt takes over p, which the firewall had open already, unless the table has it or is at a limit.
+func (t *Table) adopt(p Pinhole) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	q := t.clients[p.Client]
+	if t.open[key{p.Client, p.Destination}] == nil && len(t.all.entries) < maxTotal && (q == nil || len(q.entries) < maxClient) {
+		t.add(&entry{Pinhole: p})
+	}
 }
 
 // add puts e in the table; t.mu is held.
