@@ -18029,6 +18029,13 @@ function pfb_collect_localip() {
 		if (!is_array($int)) {
 			continue;
 		}
+		// The configuration has no address of an OpenVPN interface; the network of a server's holds its clients.
+		if (str_starts_with($int['if'] ?? '', 'ovpns')) {
+			$network = get_interface_ip($ifname) . '/' . get_interface_subnet($ifname);
+			if (is_subnet($network)) {
+				$pfb_localsub[] = $network;
+			}
+		}
 		if ($int['ipaddr'] != 'dhcp') {
 			if (is_ipaddrv4($int['ipaddr']) && pfb_interface_is_wan((string) $ifname, FALSE)) {
 				$pfb_local[] = $int['ipaddr'];
