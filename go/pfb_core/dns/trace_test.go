@@ -51,15 +51,16 @@ type traceRig struct {
 func newTraceRig(t *testing.T, edit func(*traceRig)) *traceRig {
 	t.Helper()
 	r := &traceRig{t: t, path: filepath.Join(t.TempDir(), "dnsbl.snapshot"), cnames: map[string]string{
-		"shop.example": "cdn.example", "cdn.example": "tracker.example", "alias.example": "cdn.example.net", "loop.example": "pool.example", "pool.example": "loop.example"}}
+		"shop.example": "cdn.example", "cdn.example": "tracker.example", "alias.example": "cdn.example.net", "idn.example": "xn--pple-43d.example", "loop.example": "pool.example", "pool.example": "loop.example"}}
 	for i := range maxChain + 1 {
 		r.cnames[fmt.Sprintf("c%d.example", i)] = fmt.Sprintf("c%d.example", i+1)
 	}
 	r.up = newFakeUpstream(t, answering(func(q seenQuery) [][]byte { return r.unbound(q.wire) }))
 	r.dns, r.policy = coretest.Settings()
 	r.dns["cnameValidation"], r.dns["groupPolicy"], r.dns["groupPolicyBypassList"] = true, true, []any{map[string]any{"cidr": tracedListed}}
+	r.dns["idnMode"], r.dns["idnBlockMalicious"], r.dns["control"] = "confusable", false, true
 	r.dns["noAaaa"], r.dns["noAaaaList"] = true, []any{map[string]any{"domain": "v4.example"}}
-	r.set = dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Base", Group: "DNSBL_Base", LogFlag: "1", Rows: []string{"ads.example", "tracker.example"}}},
+	r.set = dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Base", Group: "DNSBL_Base", LogFlag: "1", Rows: []string{"ads.example", "tracker.example", "spared.example"}}}, Whitelist: []string{"spared.example"},
 		SafeSearch: []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.80", List: "safesearch"}, {Host: "video.example", A: "cname", AAAA: "strict.example", List: "youtube"}}}
 	r.layers = []decider.Layer{{ID: "p.kid", DNS: r.dns, Policy: r.policy, Deny: []string{"games.example"},
 		Set: dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"ads.example"}}}, {ID: "p.all", Bypass: true}}
@@ -222,6 +223,9 @@ func TestATraceNamesEachStepAndEndsInTheLiveAnswer(t *testing.T) {
 		{tracedOther, "alias.example", dnsmessage.TypeAAAA, "", from("unbound") + "; cname skipped not_judged; answer pass nodata"}, // one record is not judged
 		{tracedOther, "alias.example", dnsmessage.TypeCNAME, "", from("unbound") + "; cname skipped not_judged; answer pass answered"},
 		{tracedOther, "search.example", dnsmessage.TypeAAAA, "", "layers pass safesearch " + base + " rule=search.example; answer pass nodata"},
+		{tracedOther, "spared.example", 0, "", "layers pass listed " + base + " rule=spared.example; " + from("unbound") + "; answer pass answered"},
+		{tracedOther, "xn--pple-43d.example", 0, "", "layers alert idn_alert; " + from("unbound") + "; answer pass answered"},
+		{tracedOther, "idn.example", 0, "", from("unbound") + "; cname alert idn_alert; answer pass answered"},
 		{tracedKid, "ads.example", 0, "", "layers pass permit policy=p.kid rule=ads.example; " + from("unbound") + "; answer pass answered"},
 		{tracedKid, "games.example", 0, "", "layers blocked block policy=p.kid rule=games.example; answer blocked blocked"},
 		{tracedOther, "shop.example", 0, "", from("unbound") + "; cname blocked block " + base + " rule=tracker.example; answer blocked blocked"},
@@ -324,6 +328,11 @@ func TestATraceWithoutDNSBL(t *testing.T) {
 		"resolution pass answered rcode=NOERROR route=unbound; answer pass answered"; got != want {
 		t.Errorf("DNSBL off: %s, want %s", got, want)
 	}
+	off.g.srv.view.lost["dnsbl"] = "it did not boot" // as when DNSBL is on, and the gateway serves without it
+	if got, want := steps(off.trace(free), "allowed", "none", "no_cname"), "clients unknown no_snapshot; layers unknown no_snapshot reason=it did not boot; "+
+		"resolution pass answered rcode=NOERROR route=unbound; answer unknown unknown because=clients,layers"; got != want {
+		t.Errorf("DNSBL did not boot: %s, want %s", got, want)
+	}
 	none := newTraceRig(t, func(r *traceRig) { r.path = "" })
 	got := steps(none.trace(free), "allowed", "none", "no_cname")
 	if !strings.HasPrefix(got, "clients unknown no_snapshot; layers unknown no_snapshot reason=") || !strings.HasSuffix(got, "answer unknown unknown because=clients,layers") {
@@ -411,7 +420,7 @@ func TestATraceRefusesWhatIsNoQuery(t *testing.T) {
 
 // Scenario (#4299): the deprecated DNS-TXT control command is not run, and the trace does not say that it knows the answer.
 func TestATraceOfAControlCommandIsUnknown(t *testing.T) {
-	r := newTraceRig(t, func(r *traceRig) { r.dns["control"], r.dns["controlLegacy"] = true, true })
+	r := newTraceRig(t, func(r *traceRig) { r.dns["controlLegacy"] = true })
 	r.g.SetACL(aclRows(t, "access-control: 127.0.0.1/32 allow"))
 	got := steps(r.trace(TraceQuery{Name: "python_control.disable", Type: uint16(dnsmessage.TypeTXT), Client: netip.MustParseAddr("127.0.0.1")}))
 	if !strings.Contains(got, "layers unknown control_command") || !strings.HasSuffix(got, "answer unknown unknown because=layers") {
@@ -422,15 +431,50 @@ func TestATraceOfAControlCommandIsUnknown(t *testing.T) {
 // Scenario (#4299): pfB-DNS stops while a trace waits for Unbound. The trace ends with it and does not hold the stop up.
 func TestAStopEndsATrace(t *testing.T) {
 	r := newTraceRig(t, nil)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = r.g.Trace(t.Context(), TraceQuery{Name: "silent.example"})
-	}()
-	r.up.next()
+	done := make(chan error, 2)
+	traced := func(ctx context.Context) {
+		go func() {
+			_, err := r.g.Trace(ctx, TraceQuery{Name: "silent.example"})
+			done <- err
+		}()
+		r.up.next()
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	traced(ctx)
+	cancel()
+	if err := <-done; err == nil {
+		t.Error("a trace that its caller ended says that the client gets SERVFAIL")
+	}
+	traced(t.Context())
 	r.g.Stop()
-	<-done
+	if err := <-done; err == nil {
+		t.Error("a trace that the stop ended says that the client gets SERVFAIL")
+	}
 	if strings.Contains(r.logs.text(), "still running") {
 		t.Errorf("the stop waited for the trace: %s", r.logs.text())
+	}
+}
+
+// Scenario (#4299): DNSBL Control switched blocking off. The trace says so, and not that no list holds the name: Baseline's
+// are not asked.
+func TestATraceWhileBlockingIsOff(t *testing.T) {
+	r := newTraceRig(t, nil)
+	if ok, _, text, err := r.g.Control("disable"); !ok || err != nil {
+		t.Fatal(text, err)
+	}
+	got := steps(r.trace(TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedOther)}), "allowed", "none", "no_cname")
+	if want := "clients pass blocking_off; layers skipped blocking_off; resolution pass answered rcode=NOERROR route=unbound; answer pass answered"; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+}
+
+// Scenario (#4299): Unbound is asked as the client, whose view it may answer by, and as 127.0.0.1 without one.
+func TestATraceAsksUnboundAsTheClient(t *testing.T) {
+	r := newTraceRig(t, nil)
+	for client, want := range map[netip.Addr]string{netip.MustParseAddr(tracedOther): tracedOther, netip.MustParseAddr("::ffff:" + tracedKid): tracedKid, {}: "127.0.0.1"} {
+		r.trace(TraceQuery{Name: "free.example", Client: client})
+		if got, _ := netip.AddrFromSlice(r.up.next().header[16:20]); got.String() != want {
+			t.Errorf("for %s, Unbound is asked as %s, want %s", client, got, want)
+		}
 	}
 }

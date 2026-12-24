@@ -477,6 +477,16 @@ func (c *lruCache[V]) get(key string) (V, bool) {
 	return element.Value.(*lruItem[V]).value, true
 }
 
+// peek is get without a mark.
+func (c *lruCache[V]) peek(key string) (value V, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if element, found := c.items[key]; found {
+		return element.Value.(*lruItem[V]).value, true
+	}
+	return value, false
+}
+
 func (c *lruCache[V]) set(key string, value V) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

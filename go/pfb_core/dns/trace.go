@@ -3,6 +3,7 @@ package dns
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
@@ -179,9 +180,12 @@ func (t *tracer) build() error {
 	return nil
 }
 
+// errLate ends a trace that took as long as a client's query may.
+var errLate = errors.New("the time of a query is over")
+
 func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	g := srv.g
-	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace) // a client's query has as long
+	ctx, cancel := context.WithTimeoutCause(ctx, 2*g.timeout+g.grace, errLate) // a client's query has as long
 	defer cancel()
 	defer context.AfterFunc(g.ctx, cancel)() // the gateway stops
 	client, listener := t.q.Client.Unmap().WithZone(""), t.q.Listener.Unmap().WithZone("")
@@ -242,15 +246,21 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 		explain(tr.Clients, client)
 	}
 
+	late := context.Cause(ctx) == errLate
+	if ctx.Err() != nil && !late {
+		return Trace{}, fmt.Errorf("the trace was cut off: %w", ctx.Err())
+	}
+
+	tr.Unbuilt = cmp.Or(tr.Unbuilt, srv.view.lost["dnsbl"])
 	t.clients(tr, who)
-	t.layers(tr, srv.view.lost["dnsbl"])
-	chainEnd := t.resolution(&res, asked, ctx.Err() != nil)
+	t.layers(tr)
+	chainEnd := t.resolution(&res, asked, late)
 	t.aliases(tr, res, chainEnd)
 
 	answer := Answer{}
 	if !asked || !t.q.NoUpstream {
 		reply := tr.Reply
-		if ctx.Err() != nil {
+		if late {
 			reply = buildServfail(t.wire) // as a client's query that took too long
 		}
 		answer = answerOf(reply)
@@ -295,11 +305,11 @@ func (t *tracer) clients(tr decider.Trace, who *clientpolicy.Explanation) {
 	}
 	status, code, params := Pass, "policies", map[string]string(nil)
 	switch {
-	case tr.NoModule:
-		t.add(SegmentClients, Skipped, "dnsbl_off", nil, nil)
-		return
 	case tr.Unbuilt != "":
 		t.add(SegmentClients, Unknown, "no_snapshot", nil, nil)
+		return
+	case tr.NoModule:
+		t.add(SegmentClients, Skipped, "dnsbl_off", nil, nil)
 		return
 	case tr.Bypass != "":
 		code, params = "bypassed", map[string]string{"by": tr.Bypass}
@@ -313,14 +323,16 @@ func (t *tracer) clients(tr decider.Trace, who *clientpolicy.Explanation) {
 	t.add(SegmentClients, status, code, params, details)
 }
 
-// layers is what the policies' layers said of the name; lost is why the gateway runs without the DNSBL it is asked for.
-func (t *tracer) layers(tr decider.Trace, lost string) {
-	for i := range tr.Layers {
-		tr.Layers[i].Policy = policyID(tr.Layers[i].Policy)
+// layers is what the policies' layers said of the name.
+func (t *tracer) layers(tr decider.Trace) {
+	said := make([]decider.AliasTrace, len(tr.Layers))
+	for i, l := range tr.Layers {
+		tr.Layers[i].Policy = policyID(l.Policy)
+		said[i] = decider.AliasTrace{Policy: l.Policy, NameTrace: l.NameTrace}
 	}
-	switch reason := cmp.Or(tr.Unbuilt, lost); {
-	case reason != "":
-		t.add(SegmentLayers, Unknown, "no_snapshot", map[string]string{"reason": reason}, nil)
+	switch {
+	case tr.Unbuilt != "":
+		t.add(SegmentLayers, Unknown, "no_snapshot", map[string]string{"reason": tr.Unbuilt}, nil)
 		return
 	case tr.NoModule:
 		t.add(SegmentLayers, Skipped, "dnsbl_off", nil, nil)
@@ -332,8 +344,10 @@ func (t *tracer) layers(tr decider.Trace, lost string) {
 		t.add(SegmentLayers, Skipped, "bypassed", nil, nil)
 		return
 	}
-	alert := slices.ContainsFunc(tr.Layers, func(l decider.LayerTrace) bool { return l.Alert != nil })
-	status, code, params := decided(nameDecided(tr), alert)
+	status, code, params := decided(nameDecided(tr), said)
+	if code == "no_match" && tr.BlockingOff { // Baseline's lists are not asked
+		status, code = Skipped, "blocking_off"
+	}
 	t.add(SegmentLayers, status, code, params, tr.Layers)
 }
 
@@ -345,14 +359,18 @@ func nameDecided(tr decider.Trace) decider.Decided {
 	return tr.Bypassed
 }
 
-// decided is the status and the code of a step that ended in d; alert is whether a name in it raises an IDN alert.
-func decided(d decider.Decided, alert bool) (status StepStatus, code string, params map[string]string) {
-	status, code = Pass, "no_match"
-	if alert {
-		status, code = Alert, "idn_alert"
-	}
+// decided is the status and the code of a step that ended in d, or of what the layers said of its names when nothing decided.
+func decided(d decider.Decided, said []decider.AliasTrace) (status StepStatus, code string, params map[string]string) {
+	status, code = Pass, d.Action
 	if d.Action == "" {
-		return status, code, nil
+		if slices.ContainsFunc(said, func(a decider.AliasTrace) bool { return a.Alert != nil }) {
+			return Alert, "idn_alert", nil
+		}
+		i := slices.IndexFunc(said, func(a decider.AliasTrace) bool { return a.Match != nil })
+		if i < 0 {
+			return Pass, "no_match", nil
+		}
+		code, d.Policy, d.Rule = "listed", said[i].Policy, said[i].Permit
 	}
 	if d.Action == "block" || d.Action == "noaaaa" {
 		status = Blocked
@@ -361,7 +379,7 @@ func decided(d decider.Decided, alert bool) (status StepStatus, code string, par
 	if d.Rule != "" {
 		params["rule"] = d.Rule
 	}
-	return status, d.Action, params
+	return status, code, params
 }
 
 // resolution is what came back, asked or not; chainEnd is why the chain of CNAMEs has no end, "" when it has.
@@ -413,12 +431,10 @@ func (t *tracer) aliases(tr decider.Trace, res Resolution, chainEnd string) {
 	if d.Policy, before.Policy = policyID(d.Policy), policyID(before.Policy); d == before {
 		d = decider.Decided{} // the name did, not a target
 	}
-	alert := false
 	for i, a := range tr.Aliases {
 		tr.Aliases[i].Policy = policyID(a.Policy)
-		alert = alert || a.Alert != nil
 	}
-	status, code, params := decided(d, alert)
+	status, code, params := decided(d, tr.Aliases)
 	switch {
 	case status != Blocked && chainEnd != "":
 		status, code, params = Alert, chainEnd, nil

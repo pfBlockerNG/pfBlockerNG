@@ -1017,8 +1017,9 @@ type layerVerdict struct {
 
 // judgedName is one name with what a layer says of it.
 type judgedName struct {
-	name  string
-	dnsbl *dnsblDecision
+	name       string
+	dnsbl      *dnsblDecision
+	remembered bool
 }
 
 // nameAlert is an IDN alert for a name that is not blocked.
@@ -1209,7 +1210,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 		if dec, ok := m.decisionDB.get(l.key + qName); ok && dec.snapGen == snap.gen {
 			memo = dec.getDnsbl()
 		}
-		target := qName
+		target, remembered := qName, false
 		var dnsbl *dnsblDecision
 		if memo == UNSET {
 			// The original query's TLD comes from qstate; a CNAME target has its own TLD, so derive it from the target
@@ -1221,6 +1222,11 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 				tld = getTld(qstate)
 			}
 			dnsbl = evaluateDomain(qName, qNameOriginal, tld, isCNAME, cfg, snap.containers())
+			if m.trace != nil && !isCNAME && (!dnsbl.isFound || dnsbl.inWhitelist) {
+				if block := m.trace.remembered(l.key+qName, snap.gen); block != nil {
+					dnsbl, remembered = block, true
+				}
+			}
 
 			// A block found via a CNAME chain is recorded against the ORIGINAL queried name, so a later query for it
 			// short-circuits on this entry.
@@ -1258,7 +1264,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 		}
 
 		if m.trace != nil {
-			v.names = append(v.names, judgedName{target, dnsbl})
+			v.names = append(v.names, judgedName{target, dnsbl, remembered})
 		}
 		// Block iff found and not whitelisted; an allow decision falls through to the resolver.
 		if blocks && dnsbl.isFound && !dnsbl.inWhitelist {

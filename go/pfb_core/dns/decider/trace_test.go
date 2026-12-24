@@ -253,18 +253,25 @@ func TestATraceKeepsItsSnapshotAndPolicies(t *testing.T) {
 	}
 }
 
-// A DNS-TXT control command (deprecated) is not run by a trace.
-func TestATraceRunsNoControlCommand(t *testing.T) {
-	b := baseline("ads.example")
-	b.dns["control"], b.dns["controlLegacy"] = true, true
+// Scenario (#4299): a client's answer had a blocked CNAME target, and pfB-DNS remembers the block for the name asked. The name has no CNAME
+// any more; the client still gets the block, so the trace says so, and that it is remembered.
+func TestATraceKnowsABlockThatIsRemembered(t *testing.T) {
+	b := everyMechanism()
 	f := b.open(t)
-	gen := f.module.snapshot.Load().gen
-	tracesIn(t, f, "127.0.0.1", "python_control.disable", RR_TYPE_TXT, upstream(t), nil)
-	if s := f.module.snapshot.Load(); s.gen != gen || s.settings.dnsblDisabled {
-		t.Error("the trace switched DNSBL off")
+	policies := func([]byte, netip.Addr) []string { return b.of[kid] }
+	wire := qtypeWire(t, "shop.example.", RR_TYPE_A)
+	plain := func([]byte) []byte { return replyTo(t, wire, 0, opRR(t, "shop.example. 300 IN A "+real)) }
+	if tr := tracesIn(t, f, kid, "shop.example", RR_TYPE_A, plain, policies); tr.Decided.Action != "" {
+		t.Fatalf("before a client asked: %s", said(tr))
 	}
-	if !f.module.snapshot.Load().settings.pythonControlLegacy {
-		t.Fatal("the legacy channel is off, so this test shows nothing")
+	f.Resolve(wire, kid, upstream(t), "TCP", "", "")
+	tr, live := tracesIn(t, f, kid, "shop.example", RR_TYPE_A, plain, policies), f.Resolve(wire, kid, plain, "TCP", "", "")
+	last := tr.Layers[len(tr.Layers)-1]
+	if !slices.Equal(tr.Reply, live) || !last.Remembered || tr.Decided != (Decided{Action: "block", Rule: "tracker.example"}) {
+		t.Errorf("the trace says %s and ends in %x, the client gets %x", said(tr), tr.Reply, live)
+	}
+	if tr := tracesIn(t, f, kid, "ads.example", RR_TYPE_A, plain, policies); tr.Layers[len(tr.Layers)-1].Remembered {
+		t.Error("a listed name's block is said to be remembered")
 	}
 }
 

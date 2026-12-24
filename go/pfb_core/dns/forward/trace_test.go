@@ -130,3 +130,32 @@ func TestATraceReadsTheReplyCacheQuietly(t *testing.T) {
 		t.Error("a query's read is not counted either, so this test shows nothing")
 	}
 }
+
+// Scenario (#4299): a trace knows of every server what the router knows: a transport that it settled on is not searched again.
+func TestATraceStartsFromWhatTheRouterKnows(t *testing.T) {
+	server := func(i int) Server {
+		return Server{Transport: Auto, Host: "dns.example", Addr: netip.AddrPortFrom(netip.Addr{}, uint16(850+i))}
+	}
+	r := newRouter(t, Config{Unbound: true, Servers: []Server{server(1)}, Fallback: []Server{server(2), server(3)}, Domains: []DomainRoute{{"corp.example", []Server{server(4)}}}}, newClock(), Seams{})
+	i := 0
+	all := func(r *Router) (out []*upstream) {
+		for _, rt := range r.routes() {
+			out = append(out, rt.upstreams...)
+		}
+		return out
+	}
+	for _, u := range all(r) {
+		i++
+		u.kept, u.next, u.failures, u.downUntil = DoT, i, i, r.now().Add(time.Duration(i)*time.Minute)
+		u.addrs, u.addrsUntil = []netip.Addr{netip.AddrFrom4([4]byte{192, 0, 2, byte(i)})}, r.now().Add(time.Hour)
+	}
+	tr := r.Tracer()
+	defer tr.Close()
+	for i, u := range all(tr.r) {
+		want := all(r)[i]
+		if got := u; got.kept != want.kept || got.next != want.next || got.failures != want.failures || got.downUntil != want.downUntil ||
+			!reflect.DeepEqual(got.addrs, want.addrs) || got.addrsUntil != want.addrsUntil {
+			t.Errorf("of server %d the trace knows %+v", i, u.state())
+		}
+	}
+}
