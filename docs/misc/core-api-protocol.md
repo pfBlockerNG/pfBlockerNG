@@ -1483,10 +1483,11 @@ yet is downloaded once, by any `forceDownload` or `forceParse` of its scope. A `
 and asks no source, so it is still built when that data changes.
 
 An Extra that `all` downloads and that fails keeps its data and is listed among the failures; nothing retries it before its next
-scheduled run. What succeeds counts as a check (`lastSuccessfulCheck`): the MaxMind downloads for `extra:dcc`, the archives for
-`extra:bl`. A scheduled run that is due stays due. An unchanged TOP1M list is not published again; MaxMind and ASN data is converted
-and a Blacklist archive unpacked after each download, as after a scheduled one. While data of `extra:dcc` is missing, all its sources in
-use are downloaded, whatever the scope.
+scheduled run, unless its MaxMind, TOP1M or Blacklist data is missing: any Update but an `apply` asks for that again. What
+succeeds counts as a check (`lastSuccessfulCheck`): the MaxMind downloads for `extra:dcc`, the archives for `extra:bl`. A
+scheduled run that is due stays due. An unchanged TOP1M list is not published again; MaxMind and ASN data is converted and a
+Blacklist archive unpacked after each download, as after a scheduled one. While data of `extra:dcc` is missing, all its sources
+in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whether it changed.
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `forceParse`, `forceDownload`) and nothing

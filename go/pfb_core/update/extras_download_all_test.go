@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,8 @@ import (
 )
 
 // downloads records each row a verb of the stage downloads, as "kind" or "blacklist/<provider>", with a "!" for one fetched without
-// asking the source whether it changed.
+// asking the source whether it changed. As the verb does, a MaxMind download leaves the marker of new data, and none of them may fail for
+// the country conversion to run.
 func downloads(x *Extras, fail ...string) *[]string {
 	var got []string
 	x.RunVerb = func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
@@ -27,6 +29,11 @@ func downloads(x *Extras, fail ...string) *[]string {
 				name += "!"
 			}
 			got = append(got, name)
+			if kind == "geoip" && rows[len(rows)-1].OK {
+				if err := os.WriteFile(filepath.Join(v.DBDir, "geoip.update"), nil, 0o644); err != nil {
+					panic(err)
+				}
+			}
 		}
 		s := v.Settings
 		if v.Name == "bl" {
@@ -43,7 +50,7 @@ func downloads(x *Extras, fail ...string) *[]string {
 			if s.ASNToken != "" {
 				add("asn", "")
 			}
-			if v.Convert != nil {
+			if v.Convert != nil && !slices.Contains(fail, "geoip") {
 				v.Convert(ctx)
 			}
 		}
@@ -102,22 +109,31 @@ func TestAllDownloadableDataIsTheScopesSourcesInUse(t *testing.T) {
 
 // Scenario Outline: GIVEN such a download
 // WHEN every source of an Extra answers THEN the Extra was checked: the country data by its MaxMind downloads, the categories by theirs
-// WHEN one fails THEN that Extra reports nothing, neither a check nor a failed scheduled run, and the other Extra runs all the same.
+// WHEN one of those downloads fails THEN that Extra reports nothing, neither a check nor a failed scheduled run, and the other Extra runs
+// all the same; TOP1M, which is not country data, does not keep the country data from being checked
+// AND the country lists are converted from new MaxMind data alone.
 func TestAllDownloadableDataReportsWhatSucceeded(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, scope, fail, want string }{
-		{"all succeed", "both", "", "extra:dcc extra:bl"},
-		{"MaxMind fails", "both", "geoip", "extra:bl"},
-		{"TOP1M fails", "both", "top1m", "extra:dcc extra:bl"},
-		{"a provider fails", "both", "blacklist/olbat", "extra:dcc"},
-		{"MaxMind is not asked", "dnsbl", "", "extra:bl"},
+	for _, tc := range []struct {
+		name, scope, fail, want string
+		converts                bool
+	}{
+		{"all succeed", "both", "", "extra:dcc extra:bl", true},
+		{"MaxMind fails", "both", "geoip", "extra:bl", false},
+		{"TOP1M fails", "both", "top1m", "extra:dcc extra:bl", true},
+		{"a provider fails", "both", "blacklist/olbat", "extra:dcc", true},
+		{"MaxMind is not asked", "dnsbl", "", "extra:bl", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			x := extrasBox(t)
 			x.Redownload = tc.scope
+			x.Convert = func(context.Context) bool { return true }
 			got := downloads(&x, tc.fail)
 			out := x.Stage(context.Background(), nil)
+			if out.GeoIPChanged != tc.converts {
+				t.Errorf("the country lists were converted: %t, want %t", out.GeoIPChanged, tc.converts)
+			}
 			if strings.Join(out.Succeeded, " ") != tc.want || len(out.Attempted) != 0 {
 				t.Errorf("succeeded %q, attempted %q; want %q and none", out.Succeeded, out.Attempted, tc.want)
 			}
@@ -128,23 +144,33 @@ func TestAllDownloadableDataReportsWhatSucceeded(t *testing.T) {
 	}
 }
 
-// Scenario: GIVEN no MaxMind access and no country lists WHEN all data is downloaded again THEN no country conversion runs, which
-// would fail for want of a file.
-func TestAllDownloadableDataConvertsNothingWithoutMaxMindAccess(t *testing.T) {
+// Scenario Outline: GIVEN no MaxMind access and no country lists
+// WHEN all data is downloaded again THEN the lists are converted from the MaxMind files that are there, as without a forced download;
+// without such files there is nothing to convert.
+func TestAllDownloadableDataWithoutMaxMindAccessConvertsTheFilesThatAreThere(t *testing.T) {
 	t.Parallel()
-	x := extrasBox(t)
-	x.Settings.MaxMindAccount, x.Settings.MaxMindKey = "", ""
-	os.Remove(filepath.Join(x.CCDir, ".geoip_isos"))
-	x.Redownload = "both"
-	x.Convert = func(context.Context) bool { t.Error("the country conversion ran"); return false }
-	downloads(&x)
-	if out := x.Stage(context.Background(), nil); out.Converted != nil {
-		t.Errorf("converted = %v, want no conversion", *out.Converted)
+	for _, scope := range []string{"", "ip", "dnsbl", "both"} {
+		for _, files := range []bool{true, false} {
+			x := extrasBox(t)
+			x.Settings.MaxMindAccount, x.Settings.MaxMindKey, x.Settings.ASNToken = "", "", "token"
+			lose(t, filepath.Join(x.CCDir, ".geoip_isos"), filepath.Join(x.DBDir, "top-1m.csv"))
+			if !files {
+				lose(t, filepath.Join(x.GeoIPShare, "GeoLite2-Country-Blocks-IPv4.csv"))
+			}
+			x.Redownload = scope
+			x.Convert = func(context.Context) bool { return true }
+			downloads(&x)
+			if out := x.Stage(context.Background(), nil); out.GeoIPChanged != files {
+				t.Errorf("scope %q, files %t: converted %t", scope, files, out.GeoIPChanged)
+			}
+		}
 	}
 }
 
-// Scenario: GIVEN a whole manual Update that forces a download of all data, MaxMind refusing its key
-// THEN the failed download is listed as one, the feeds are downloaded, and the Update reports the categories as checked.
+// Scenario: GIVEN a box with all its data, a feed on Hold and a list set to Never, whose sources have new content
+// WHEN a manual Update forces a download of all feeds THEN no Extra runs; of all data THEN the Extras of its scope run;
+// WHEN MaxMind refuses its key THEN the failed download is listed as one, the feeds are downloaded, those two included, and the Update
+// reports the categories as checked.
 func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
 	fx := newLoopFixture(t)
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "12345678", "maxmindKey": "MMKEYsecret01"}
@@ -157,6 +183,45 @@ func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
 	rows["bl"] = []feedfetch.ExtrasRow{{Kind: "blacklist", Download: "ut1.tar.gz", Provider: "ut1", Result: feedfetch.Result{OK: true}}}
 	mkdirs(t, filepath.Join(fx.db, "ut1"))
 	touch(t, filepath.Join(fx.db, "ut1", "ut1_ads"), "ads.example\n")
+	cc := filepath.Join(fx.geoip, "cc")
+	mkdirs(t, cc)
+	for _, path := range []string{filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), filepath.Join(fx.geoip, "GeoLite2-Country-Blocks-IPv4.csv"),
+		filepath.Join(cc, ".geoip_isos"), filepath.Join(cc, "Top_Spammers_v4.info"), filepath.Join(fx.db, "top-1m.csv.zip.orig")} {
+		touch(t, path, "x\n")
+	}
+	touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,first.com\n")
+	policy := fx.settings["policy/dnsbl"]
+	policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(1), []any{map[string]any{"tld": "com"}}
+	groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)["state"] = "hold"
+	groupOf(fx, "feeds/dnsbl")["updateFrequency"] = "Never"
+	fx.reply(t)
+	var ran []string
+	answer := extrasRun // extrasAnswer puts the real one back
+	extrasRun = func(f *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+		name := v.Name
+		if v.Name == "dcc" {
+			name = fmt.Sprintf("dcc maxmind=%t top1m=%t", v.Settings.MaxMindKey != "", v.Settings.Top1M)
+		}
+		ran = append(ran, name)
+		return answer(f, ctx, v)
+	}
+	fx.mustRun(t, manual())
+	for _, tc := range []struct {
+		scope, reach string
+		want         []string
+	}{
+		{"both", "feeds", nil},
+		{"ip", "all", []string{"dcc maxmind=true top1m=false"}},
+		{"dnsbl", "all", []string{"dcc maxmind=false top1m=true", "bl"}},
+	} {
+		ran = nil
+		fx.mustRun(t, Request{Trigger: "manual", Scope: tc.scope, Force: "download", Reach: tc.reach})
+		if !slices.Equal(ran, tc.want) {
+			t.Errorf("scope %s, %s: the Extras %q ran, want %q", tc.scope, tc.reach, ran, tc.want)
+		}
+	}
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.9\n")
+	touch(t, filepath.Join(fx.src, "D.txt"), "new.example\n")
 
 	res, err := fx.run(t, Request{Trigger: "manual", Scope: "both", Force: "download", Reach: "all"})
 	if err != nil {
@@ -164,6 +229,9 @@ func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
 	}
 	if got := res.Outcomes; got["extra:bl"] != "success" || got["extra:dcc"] != "" || slices.Contains(res.Attempted, "extra:dcc") {
 		t.Errorf("outcomes %v, attempted %v; want extra:bl a success and extra:dcc unreported", got, res.Attempted)
+	}
+	if a, d := fx.published(t, "original", "A_v4.parsed.ip"), fx.published(t, "dnsbl", "D.parsed.ndjson"); a != "93.184.216.9" || !strings.Contains(d, "new.example") {
+		t.Errorf("the feed on Hold has %q and that of the list set to Never %q, want their new content", a, d)
 	}
 	open, err := ReadFailures(fx.state)
 	if err != nil {

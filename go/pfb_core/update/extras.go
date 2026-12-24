@@ -19,9 +19,10 @@ import (
 // is missing runs though the schedule did not name it, which folds in today's on-demand fetches: MaxMind
 // (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
 // (apply.inc:2466-2520: the Blacklist enabled, the provider selected with a category, its folder missing or empty; only
-// those providers are fetched). Of such a run only a successful MaxMind download is reported, as the check of the country
-// data it is (#5863): the scheduler did not capture its id. The country conversion runs only when its source changed: after a new
-// MaxMind download (the geoip.update marker the download leaves) or when the country folder lacks its data. It is left out
+// those providers are fetched). A manual Update can also ask for the data again (Redownload, issue #5906). Of a run for missing
+// data only a successful MaxMind download is reported, as the check of the country data it is (#5863): the scheduler did not
+// capture its id. The country conversion runs only when its source changed: after a new MaxMind download (the geoip.update
+// marker the download leaves) or when the country folder lacks its data. It is left out
 // when there is neither MaxMind access nor a CSV to convert.
 //
 // The stage never removes geoip.update: the continent sets and the geoip-format feeds read it later in the Update, as
@@ -65,8 +66,8 @@ type ExtrasOutcome struct {
 	Converted *bool
 }
 
-// Stage runs the Extras of due (schedule.ExtraPlan's ids) and those whose data is missing, extra:dcc first. A download
-// that fails keeps its previous data and does not stop the stage; ExtrasOutcome says what is reported of each Extra.
+// Stage runs the Extras of due (schedule.ExtraPlan's ids), those whose data is missing and those Redownload asks for, extra:dcc
+// first. A download that fails keeps its previous data and does not stop the stage; ExtrasOutcome says what is reported of each Extra.
 func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	var out ExtrasOutcome
 	convert := func(ctx context.Context) bool {
@@ -105,7 +106,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 				continue
 			}
 			v.Args = append(v.Args, strings.Join(providers, ","))
-		} else if !again || settings.MaxMindAccount != "" && settings.MaxMindKey != "" {
+		} else {
 			v.Convert = func(ctx context.Context) bool {
 				if !exists(marker) && !x.countriesMissing() || x.nothingToConvert() {
 					return true

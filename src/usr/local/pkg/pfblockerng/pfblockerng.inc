@@ -611,8 +611,8 @@ const PFB_CLI_UNAVAILABLE_POLLS = 60;
  * in-process: the last `scope=` given, `both` when it is unknown. Every one is a `manual` Update, as the owner decided for these
  * entries ("manual or apply, as fits"): `cron`, verb or pfb_trigger trigger, too, since Core's `retry` runs the due Extras
  * first, which the verb never did. A forced pfb_trigger is a reload (`forceParse`), as `updateip` and `updatednsbl` are;
- * `forcecheck` downloads the scheduled feeds again, or what `download=` names, and with `hashes=true` parses them again too. An unknown
- * `download=` is left for pfb_cli_update_run() to refuse.
+ * `forcecheck` downloads the scheduled feeds of its scope again, or what `download=` names (PfbForceDownload; `all` takes the
+ * scope's data in use besides its feeds), and with `hashes=true` parses the feeds again too. An unknown `download=` is left for pfb_cli_update_run() to refuse.
  *
  * @param list<string> $argv
  * @return ?array{trigger: string, scope: string, forceParse: bool, forceDownload: string}
