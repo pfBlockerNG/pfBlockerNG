@@ -116,3 +116,21 @@ func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 	h.platformChanged()
 	next("replace ")
 }
+
+// Scenario (#5744): a Core that stops still opens the pinholes of the replies that its gateway sends until it stops too.
+func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
+	asked := make(chan string, 8)
+	ctx, cancel := context.WithCancel(t.Context())
+	logger := log.New(io.Discard, "", 0)
+	h := newPfbDNS(ctx, dns.Paths{}, t.TempDir(), pinholePlatform{fileDNS{dir: t.TempDir(), logger: logger}, asked},
+		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, nil, nil, nil, nil, nil, logger)
+	t.Cleanup(h.stop)
+	cancel()
+	<-h.done
+	h.pinholes.Protect([]string{"em1"})
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		t.Error("Core asked the firewall for nothing while its gateway still ran")
+	}
+}

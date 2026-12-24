@@ -96,6 +96,7 @@ type pfbDNS struct {
 	endWait  context.CancelFunc             // stops the wait for the first expiry of the unlocks read last (rereadAtFirstExpiry)
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	pinholes *pinhole.Keeper                // pfB-ZTA's, in the firewall (#5744)
+	endHoles context.CancelFunc             // stops pinholes, once no reply can need one
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 
 	clientState
@@ -759,7 +760,8 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	h.instance = hex.EncodeToString(instance)
 	h.own, _ = binder.(*ownListeners)
 	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
-	h.pinholes = pinhole.NewKeeper(ctx, platform.Pinholes, logger.Printf)
+	holes, end := context.WithCancel(context.WithoutCancel(ctx))
+	h.endHoles, h.pinholes = end, pinhole.NewKeeper(holes, platform.Pinholes, logger.Printf)
 	h.gateway.SetPinholes(h.pinholes.Reply)
 	h.tell(func(w *wants) { w.config = true })
 	h.neighbours = newNeighbours(platform.Neighbours, logger.Printf)
@@ -784,6 +786,7 @@ func (h *pfbDNS) stop() {
 		h.expiry.Stop()
 	}
 	h.gateway.Stop()
+	h.endHoles()
 	h.notices.Wait()
 }
 
