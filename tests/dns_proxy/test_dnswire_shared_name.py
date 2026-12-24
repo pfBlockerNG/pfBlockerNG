@@ -61,12 +61,14 @@ CASES = [
 class CountingBytes(bytes):
     """bytes that count each octet read by parse(); struct reads of the header do not count."""
 
+    reads: list[int]
+
     def __new__(cls, source: bytes) -> CountingBytes:
         obj = bytes.__new__(cls, source)
         obj.reads = [0] * len(source)
         return obj
 
-    def __getitem__(self, item: int | slice) -> int | bytes:
+    def __getitem__(self, item: int | slice) -> int | bytes:  # type: ignore[override]
         if isinstance(item, int):
             index = item if item >= 0 else len(self) + item
             self.reads[index] += 1
