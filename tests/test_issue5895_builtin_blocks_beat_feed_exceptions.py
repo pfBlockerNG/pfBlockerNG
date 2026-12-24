@@ -166,6 +166,14 @@ _CASES = (
         idn_mode=P.IdnMode.All,
     ),
     _Case(
+        "TLD Allow: a name under a feed entry stays blocked and is logged by its own name",
+        "www.shop.ru",
+        "blocked",
+        {"A": ["||shop.ru^"], "F": ["@@||www.shop.ru^"]},
+        tld_allow=_COM,
+        reported=("TLD_Allow", "DNSBL_TLD_Allow", "0", "Python", "www.shop.ru", "DNSBL_TLD_Allow", "builtin"),
+    ),
+    _Case(
         "TLD Allow: a feed exception for the alias leaves its target shop.ru blocked",
         _RU,
         "blocked",
