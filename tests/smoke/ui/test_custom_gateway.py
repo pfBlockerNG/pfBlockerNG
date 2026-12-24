@@ -22,7 +22,7 @@ pytestmark = pytest.mark.ui_e2e
 
 GATEWAY_GROUPS = "gateways/gateway_group"
 DNSBL = "installedpackages/pfblockerngdnsblsettings/config/0"
-AFRICA = "installedpackages/pfblockerngafrica/config/0"
+AFRICA = "installedpackages/pfblockerngafrica"
 
 
 def _php(vm: helpers.SmokeVM, code: str) -> None:
@@ -39,20 +39,21 @@ def pages(smoke_vm: helpers.SmokeVM) -> Iterator[list[str]]:
     paths = (GATEWAY_GROUPS, DNSBL, AFRICA, group)
     before = {
         path: helpers._php_read_scalar(
-            smoke_vm, "", f"base64_encode(json_encode(config_get_path({helpers._php_str(path)})))"
+            smoke_vm, "", f"base64_encode(json_encode(config_get_path({helpers._php_str(path)}), JSON_THROW_ON_ERROR))"
         )
         for path in paths
     }
     stored = "".join(
         f"config_set_path('{path}/agateway_in', '1e1');\nconfig_set_path('{path}/agateway_out', '10e0');\n"
-        for path in (DNSBL, AFRICA, group)
-    )
-    _php(
-        smoke_vm,
-        f"config_set_path('{GATEWAY_GROUPS}', [['name' => '1e1', 'item' => []], ['name' => '10e0', 'item' => []]]);\n"
-        f"config_set_path('{group}', ['aliasname' => 'smoke5908', 'action' => 'Disabled', 'row' => []]);\n{stored}",
+        for path in (DNSBL, f"{AFRICA}/config/0", group)
     )
     try:
+        _php(
+            smoke_vm,
+            f"config_set_path('{GATEWAY_GROUPS}', "
+            "[['name' => '1e1', 'item' => []], ['name' => '10e0', 'item' => []]]);\n"
+            f"config_set_path('{group}', ['aliasname' => 'smoke5908', 'action' => 'Disabled', 'row' => []]);\n{stored}",
+        )
         yield [
             f"{CATEGORY_PAGE}?type=ipv4&rowid={rowid}",
             "/pfblockerng/pfblockerng_dnsbl.php",

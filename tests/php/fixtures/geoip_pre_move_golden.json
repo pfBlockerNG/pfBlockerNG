@@ -29,15 +29,15 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "c56c772f18f920d7b4e45b825944bf3f94c9923e520cce53ba642e157f7499b0",
-    "pfblockerng_Antarctica.php": "8dc05898abd7b8b45f47f2c2cfa7212cb0f5f3696b3d1cd76db8467b308622ca",
-    "pfblockerng_Asia.php": "f73c671969e3456ade362971229966a0a5bca22f27b054a8262984a13210eb38",
-    "pfblockerng_Europe.php": "f9c0870723c17fb844c6fdf0daea7792888bd101c1a3e01a118f7321e198c800",
-    "pfblockerng_North_America.php": "7d7c3bbeb14a76d4a7d7cccd4e32d5785db44bfb05eeacc74ed50aec72703a9b",
-    "pfblockerng_Oceania.php": "85543de24ac004c213cb0f8c40d19851cc740f5cf07c3452195bc1c43e02c948",
-    "pfblockerng_South_America.php": "12e4a8a91ef0fefe6ce2a8ae16a46c470da8145c8e1c803698f59b9d9b37b5f9",
-    "pfblockerng_Proxy_and_Satellite.php": "e43fa0877b6ed2aced0b4a33e8dd5ca2845313c5cc7000196fb85448c6961391",
-    "pfblockerng_Top_Spammers.php": "c983cd6af8450b1b139621ffa9d0a6f662f37b4d7531e5fc46f8b0066db7f8ff"
+    "pfblockerng_Africa.php": "ba37fd2a37b27e13cdda62bde7f1fd67cf4813b7a88654090a372a7d9748f3be",
+    "pfblockerng_Antarctica.php": "54543002e15a8ece69550be13d7dceb5e91afd2c23ac9a20675b0f2c840e95db",
+    "pfblockerng_Asia.php": "365691e303121f377da614cd353d0f2f528add003701072006438acea052f594",
+    "pfblockerng_Europe.php": "53d7639dbea3a38c6f473488ec1c0ab8676788f472db83cedcd3d33e1137ea27",
+    "pfblockerng_North_America.php": "7c4341323b7cbaa802c4132b62ada9fbbd456e73a712c0915900b3c3294b102d",
+    "pfblockerng_Oceania.php": "a73a49bf097e9577c771b42b245e8f25cbc983172e5d0dd9af02fd82560476c5",
+    "pfblockerng_South_America.php": "8a9de95dc05600ffe433c796f775ececcf831dcf734cd17bfa8813d5689a5a0d",
+    "pfblockerng_Proxy_and_Satellite.php": "d15e50930e259dd4a2e954a793d525294b2b29da63c55eb7d28c3857c213e9a2",
+    "pfblockerng_Top_Spammers.php": "dee4b84d0f83dd2d8bfbb0cbb76bbbd095ba4335d16f0447d4f1d96228290436"
   },
   "reputation_empty": "79eb0d7a253545119679adb3e8c9f0bc41e6e140598d91b17aa3e0bc77a39ab0",
   "reputation_populated": "0d4fc8d3102de268b728c55de817a066c6df33cc66a32803be8935d4d71132c3",
@@ -58,5 +58,6 @@
   "reputation_directions_amended": "issue #5119: the Reputation help says the /24 block applies in every direction the replaced addresses were blocked in; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "reputation_match_lists_amended": "issue #5158: the Reputation help names each Match list Core writes to match/generated; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "refused_write_amended": "issue #5294: each generated continent page and the Reputation page shows an error and the posted form when write_config() refuses the save, and the Reputation page prints its errors below the header and reads a list the browser left out as empty; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
-  "reputation_countries_amended": "issues #5862, #5753 and #5864: the Reputation help says that GeoIP networks are neither counted nor replaced and what Max and dMax do without the MaxMind database, and no longer that dMax leaves out a feed named pfB; the continent pages' help says that Reputation does not apply to GeoIP networks; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
+  "reputation_countries_amended": "issues #5862, #5753 and #5864: the Reputation help says that GeoIP networks are neither counted nor replaced and what Max and dMax do without the MaxMind database, and no longer that dMax leaves out a feed named pfB; the continent pages' help says that Reputation does not apply to GeoIP networks; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
+  "gateway_picker_amended": "issue #5908: the Custom Gateway pickers of each generated continent page are built by pfb_name_select(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged"
 }

@@ -56,7 +56,7 @@ final class GatewayPickersTest extends TestCase
 		};
 		pfb_test_page_eval(pfb_test_page_statement($page, '/\$options_agateway_in\s*=/')
 			. pfb_test_page_statement($page, '/\$group->add\([^;]*?\'agateway_\' \. \$advmode/'),
-			['group' => $group, 'advmode' => 'in', 'adv_mode' => 'In', 'pconfig' => ['agateway_in' => $stored]]);
+			['group' => $group, 'advmode' => 'in', 'pconfig' => ['agateway_in' => $stored]]);
 		$html = (string) $group->input;
 		$this->assertStringContainsString('<select name="agateway_in">', $html);
 		preg_match_all('/<option value="([^"]*)"( selected)?>/', $html, $options);
