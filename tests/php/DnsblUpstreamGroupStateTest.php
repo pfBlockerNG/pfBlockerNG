@@ -63,11 +63,15 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		rmdir_recursive($this->root);
 	}
 
-	/** One Update: the Outpost apply saves the statistics of Core's one group, DNSBL_A, and of the regexes Core says its snapshot holds. */
-	private function update(?int $regexes = NULL): void
+	/**
+	 * One Update: the Outpost apply saves the statistics of Core's one group, DNSBL_A, and of the regexes Core says its snapshot holds.
+	 *
+	 * @param list<array<string, string>> $issues what Core reports with the apply request
+	 */
+	private function update(?int $regexes = NULL, array $issues = []): void
 	{
 		$this->saved = NULL;
-		$this->assertTrue(pfb_outpost_dnsbl_stats([['name' => 'A', 'entries' => 5, 'changed' => FALSE]], $regexes), 'the statistics save succeeds');
+		$this->assertTrue(pfb_outpost_dnsbl_stats([['name' => 'A', 'entries' => 5, 'changed' => FALSE]], $regexes, $issues), 'the statistics save succeeds');
 		$this->assertNotNull($this->saved, 'Core was asked to save the statistics');
 	}
 
@@ -213,16 +217,43 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertSame(['DNSBL_A' => '5', 'DNSBL_Regex' => '1'], $this->entries(), 'no new snapshot: the count of the one served');
 	}
 
-	/** Scenario (#5192): Baseline and a policy both use a feature: the row counts the entries of both. */
+	/** Scenario (#5192, #5821): Baseline and a policy both use a feature: the row counts the entries of both, one that both have once. */
 	public function testAPolicysEntriesAreAddedToBaselines(): void
 	{
 		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::On;
 		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,net';
-		$this->policies([['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']]]]);
+		$this->policies([['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com'], ['tld' => 'org']]]]);
 
 		$this->update();
 
 		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '3'], $this->entries());
+	}
+
+	/** Scenario (#5821): two policies have the same Deny rule and the same TLD, and one more of each: an entry that both have counts once. */
+	public function testAnEntryThatSeveralPoliciesHaveCountsOnce(): void
+	{
+		$shared = ['deny' => [['domain' => 'ads.example']], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']]];
+		$this->policies([$shared, ['deny' => [['domain' => 'ads.example'], ['domain' => '.ads.example']], 'tldAllowList' => [['tld' => 'com'], ['tld' => 'org']]] + $shared]);
+
+		$this->update();
+
+		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '2', 'DNSBL_Policy' => '2'], $this->entries());
+	}
+
+	/**
+	 * Scenario (#5821): Core leaves a policy out of the snapshot when a DNSBL group it uses is missing, and loads nothing of one that
+	 * bypasses all. Nothing blocks by their entries, so only the policy that applies counts.
+	 */
+	public function testAPolicyThatDoesNotApplyCountsNothing(): void
+	{
+		$rules = static fn(string $name): array => ['deny' => [['domain' => "{$name}.example"]], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => $name]]];
+		$this->policies([$rules('one') + ['idnMode' => 'on', 'dnsblGroups' => [['group' => 'Gone']]], $rules('two') + ['idnMode' => 'confusable', 'bypassAll' => TRUE], $rules('three')]);
+		$issue = ['stage' => 'apply', 'message' => ''];
+
+		// A policy that only lacks its TOP1M list applies
+		$this->update(NULL, [$issue + ['resource' => 'policy/p0', 'code' => 'policy_group_missing'], $issue + ['resource' => 'policy/p2', 'code' => 'policy_top1m_missing']]);
+
+		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '1', 'DNSBL_Policy' => '1'], $this->entries());
 	}
 
 	/** Scenario (#5192): a policy that is off, or has no Deny rule and its features off or left to Baseline, makes no built-in group active. */

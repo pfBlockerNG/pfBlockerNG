@@ -946,6 +946,29 @@ final class OutpostApplyTest extends TestCase
 	}
 
 	/**
+	 * Issue #5821: Core reports each Group Policy it left out of the snapshot with the request, and the statistics leave it out too.
+	 *
+	 * Scenario: GIVEN two Group Policies that each deny a domain WHEN the request says that one lacks a DNSBL group THEN DNSBL_Policy
+	 * counts the other's domain alone.
+	 */
+	public function testAGroupPolicyThatCoreLeftOutIsNotCounted(): void
+	{
+		$fields = pfb_core_policy_clients_fields();
+		$empty = array_map(static fn (array $field): mixed => match ($field[1]) {
+			'objects' => [], 'toggle' => FALSE, 'range' => $field[2][2], 'enum' => array_key_first($field[2]), default => ''}, $fields['policies'][2][1]);
+		$policy = static fn (string $id): array => ['id' => $id, 'name' => $id, 'enabled' => TRUE, 'deny' => [['domain' => "{$id}.example"]]] + $empty;
+		$clients = ['policies' => [$policy('left-out'), $policy('applies')]] + array_fill_keys(array_keys($fields), []);
+		$r = $this->applyOnce([
+			'config' => ['installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies' => pfb_core_policy_clients_stored($clients)],
+			'apply'  => ['request' => self::request([], ['scope' => 'dnsbl',
+				'dnsbl'  => ['generation' => '9', 'groups' => [['name' => 'Ads', 'entries' => 120, 'changed' => FALSE]]],
+				'issues' => [['resource' => 'policy/left-out', 'stage' => 'apply', 'code' => 'policy_group_missing', 'message' => 'it does not apply']]])]]);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame(['DNSBL_Ads' => '120', 'DNSBL_Policy' => '1'], $r['dnsblStats']);
+	}
+
+	/**
 	 * Issue #4564: an apply of scope dnsbl loads DNSBLIP's sets, which the DNSBL build's lists make, and no other IP resource.
 	 *
 	 * Scenario: GIVEN DNSBL and pfB-DNS on with DNSBLIP's action Deny_Both, and the IP group Abuse built
