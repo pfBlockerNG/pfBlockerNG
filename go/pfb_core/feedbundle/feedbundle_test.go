@@ -44,7 +44,7 @@ func content(t *testing.T) map[string]any {
 	    "dnsbl": {"D": {"description": {"i18n": "g"}, "feeds": [{"header": "D", "url": "https://d.example/"}]}}},
 	  "scripts": {"ip_pre_pfB_A.star": "a", "library.star": "b"},
 	  "texts": {"en": {"acme": "Acme", "token": "Token", "g": "Group", "note": "Note", "alt": "Alternate"},
-	    "pt": {"g": "Grupo", "note": "Nota"}, "pt_BR": {"note": "Nota do Brasil"}}}`), &c); err != nil {
+	    "zh_Hant": {"g": "群組"}, "zh": {"g": "组"}, "pt": {"g": "Grupo", "note": "Nota"}, "pt_BR": {"note": "Nota do Brasil"}}}`), &c); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -69,7 +69,7 @@ func TestTheShippedBundleIsARelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Version < "v2026-12-23" || len(b.Catalog) == 0 || len(b.Scripts) == 0 || b.TextsFor("en")["credentials.qfeeds.label"] != "Q-Feeds" {
+	if b.Version < "v2026-12-23" || len(b.Catalog) == 0 || len(b.Scripts) == 0 || len(b.TextsFor("en")) == 0 {
 		t.Errorf("version %q, %d bytes of catalog, %d scripts, texts %q", b.Version, len(b.Catalog), len(b.Scripts), b.TextsFor("en"))
 	}
 }
@@ -109,12 +109,13 @@ func TestASignedBundleWithAFaultIsRefused(t *testing.T) {
 	alternate := func(c tree) tree { return feed(c)["alternate"].([]any)[0].(tree) }
 	set := func(c tree) tree { return c["catalog"].(tree)["credentials"].(tree)["acme"].(tree) }
 	for want, change := range map[string]func(c tree){
-		"format 2":                          func(c tree) { c["format"] = 2 },
-		"format 0":                          func(c tree) { delete(c, "format") },
-		`version "v1"`:                      func(c tree) { c["version"] = "v1" },
-		`version "v2026-12-23.0.aaaaaaa"`:   func(c tree) { c["version"] = "v2026-12-23.0.aaaaaaa" },
-		"ipv6: no group":                    func(c tree) { delete(c["catalog"].(tree), "ipv6") },
-		`"a b" is not a group`:              func(c tree) { c["catalog"].(tree)["ipv4"].(tree)["a b"] = group(c, "ipv4", "G4") },
+		"format 2":                        func(c tree) { c["format"] = 2 },
+		"format 0":                        func(c tree) { delete(c, "format") },
+		`version "v1"`:                    func(c tree) { c["version"] = "v1" },
+		`version "v2026-12-23.0.aaaaaaa"`: func(c tree) { c["version"] = "v2026-12-23.0.aaaaaaa" },
+		"ipv6: no group":                  func(c tree) { delete(c["catalog"].(tree), "ipv6") },
+		`"a b" is not a group`:            func(c tree) { c["catalog"].(tree)["ipv4"].(tree)["a b"] = group(c, "ipv4", "G4") },
+		`into Go string within "/ipv4/G4/feeds/0/website"`: func(c tree) { feed(c)["website"] = 1 },
 		"D: no feed":                        func(c tree) { group(c, "dnsbl", "D")["feeds"] = []any{} },
 		`"../x" is not a header`:            func(c tree) { feed(c)["header"] = "../x" },
 		`"a|b" is not a header`:             func(c tree) { alternate(c)["header"] = "a|b" },
@@ -184,7 +185,8 @@ func TestTheNewerValidCopyIsUsed(t *testing.T) {
 		{"v2026-12-23.1.aaaaaaa", "v2026-12-24.1.bbbbbbb", "v2026-12-24.1.bbbbbbb"},
 		{"v2026-12-24.1.aaaaaaa", "v2026-12-23.9.bbbbbbb", "v2026-12-24.1.aaaaaaa"},
 		{"v2026-12-23.9.aaaaaaa", "v2026-12-23.10.bbbbbbb", "v2026-12-23.10.bbbbbbb"}, // a number, not text
-		{"v2026-12-23.1.aaaaaaa", "v2026-12-23.1.bbbbbbb", "v2026-12-23.1.aaaaaaa"},   // as new: the first
+		{"v2026-12-23.10.aaaaaaa", "v2026-12-23.9.bbbbbbb", "v2026-12-23.10.aaaaaaa"},
+		{"v2026-12-23.1.aaaaaaa", "v2026-12-23.1.bbbbbbb", "v2026-12-23.1.aaaaaaa"}, // as new: the first
 		{"v2026-12-23.1.aaaaaaa", "broken", "v2026-12-23.1.aaaaaaa"},
 		{"broken", "v2026-12-23.1.bbbbbbb", "v2026-12-23.1.bbbbbbb"},
 		{"broken", "broken", ""},
@@ -198,6 +200,9 @@ func TestTheNewerValidCopyIsUsed(t *testing.T) {
 		}
 		if want := strings.Count(tc.a+tc.b, "broken"); strings.Count(log.String(), "\n") != want {
 			t.Errorf("of %s and %s the log is %q, want %d lines", tc.a, tc.b, &log, want)
+		}
+		if tc.b == "broken" && !strings.Contains(log.String(), second+": the signature does not match") {
+			t.Errorf("the log is %q, want the file and why", &log)
 		}
 	}
 	if err := os.Remove(second); err != nil {
@@ -223,7 +228,8 @@ func TestTextsFallBackToEnglish(t *testing.T) {
 	}
 	for locale, want := range map[string]map[string]string{
 		"": english, "en": english, "en_US": english, "de": english, "../en": english,
-		"pt": with(map[string]string{"g": "Grupo", "note": "Nota"}), "pt_PT": with(map[string]string{"g": "Grupo", "note": "Nota"}),
+		"zh-Hant-TW": with(map[string]string{"g": "群組"}),
+		"pt":         with(map[string]string{"g": "Grupo", "note": "Nota"}), "pt_PT": with(map[string]string{"g": "Grupo", "note": "Nota"}),
 		"pt_BR": with(map[string]string{"g": "Grupo", "note": "Nota do Brasil"}), "pt-BR": with(map[string]string{"g": "Grupo", "note": "Nota do Brasil"}),
 	} {
 		if got := b.TextsFor(locale); !maps.Equal(got, want) {

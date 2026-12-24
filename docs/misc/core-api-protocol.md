@@ -1541,7 +1541,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
 | `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
-| `list_script_refused` | script | a list script of the group does not exist or does not fit, and was skipped; for a missing pre-script that pfBlockerNG ships, the group's lists fail instead (`script_failed`); params: `slot`, `pre` or `post`, and `script`, its name |
+| `list_script_refused` | script | a list script of the group does not exist or does not fit, and was skipped; for a missing pre-script that pfBlockerNG ships, the group's lists are not updated instead (`script_failed`, but for one on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
@@ -2750,7 +2750,8 @@ without it, until the admin renames the script and selects it in the list again.
 
 On pfSense, the Edit List Scripts page calls these methods, and the IP and DNSBL list pages offer the names
 `ListListScripts` gives and the scripts the list already names, so saving a list keeps them while Core does not answer or
-does not have them yet. The page's Create and the import below pass `create`, so neither replaces a script saved since
+does not have them yet. They also offer the built-in pre-script that a feed added from the Feeds page needs, even when Core lacks it
+(issue #5692). The page's Create and the import below pass `create`, so neither replaces a script saved since
 Core was asked for its list. The package resync, and the quarter-hour maintenance for a Core that answered late, send the
 scripts 4.0 kept (`/usr/local/pkg/pfblockerng/list_scripts/`, then `/usr/local/pkg/pfblockerng/`) through
 `SaveListScript` and remove each one Core saved, with the copy 4.0 shadowed; a name Core already keeps is never sent

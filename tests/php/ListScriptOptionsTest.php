@@ -40,15 +40,20 @@ final class ListScriptOptionsTest extends TestCase
 		$this->assertSame(['pre' => [], 'post' => []], pfb_list_script_options('ip', NULL, ['script_pre' => '', 'script_post' => '']));
 	}
 
-	/** Issue #5136: WHEN Core does not answer THEN a built-in script the form has selected is offered too, and no other name is. */
-	public function testWhileCoreDoesNotAnswerASelectedBuiltInScriptIsOnOffer(): void
+	/**
+	 * Issues #5136, #5692: WHEN Core does not answer, or answers without a built-in script the form has selected, THEN that script is
+	 * offered too, and no other name is: without it the list would be saved with no script and take the raw download.
+	 */
+	public function testASelectedBuiltInScriptCoreDoesNotListIsOnOffer(): void
 	{
 		$mine = ['script_pre' => 'ip_pre_mine.sh'];
-		$this->assertSame(['ip_pre_mine.sh', 'ip_pre_pfB_ProjectHoneyPot.star'],
-			array_keys(pfb_list_script_options('ip', NULL, $mine, 'ip_pre_pfB_ProjectHoneyPot.star')['pre']));
+		foreach ([NULL, [], ['ip_pre_mine.sh' => FALSE]] as $scripts) {
+			$this->assertSame(['ip_pre_mine.sh', 'ip_pre_pfB_ProjectHoneyPot.star'],
+				array_keys(pfb_list_script_options('ip', $scripts, $mine, 'ip_pre_pfB_ProjectHoneyPot.star')['pre']));
+		}
 		foreach (['', 'ip_pre_other.sh', 'dnsbl_pre_pfB_X.star', 'ip_post_pfB_X.star', '../ip_pre_pfB_X.star', "ip_pre_pfB_X.star\n", ['ip_pre_pfB_X.star']] as $selected) {
 			$this->assertSame(['pre' => ['ip_pre_mine.sh' => 'ip_pre_mine.sh'], 'post' => []], pfb_list_script_options('ip', NULL, $mine, $selected));
+			$this->assertSame(['pre' => ['ip_pre_mine.sh' => 'ip_pre_mine.sh'], 'post' => []], pfb_list_script_options('ip', [], $mine, $selected));
 		}
-		$this->assertArrayNotHasKey('ip_pre_pfB_Gone.star', pfb_list_script_options('ip', self::SCRIPTS, $mine, 'ip_pre_pfB_Gone.star')['pre']);
 	}
 }

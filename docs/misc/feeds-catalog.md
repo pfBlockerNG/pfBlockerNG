@@ -13,9 +13,10 @@ it, takes the list scripts from it and serves the catalog and the texts through 
 The pages of pfSense still read `pfblockerng_feeds.json` and `i18n/`. Until they ask Core, make each change of a feed or a text in both
 repositories.
 
-To ship a newer release, replace the file with <https://feeds.pfblockerng.com/feeds.bundle>, never by an edit, and run the tests of
-`go/pfb_core/feedbundle` and `go/pfb_core/feedparse`, which run its scripts. A pull request that only does this has no new
-test: write `no-test-needed: a signed release, tested in pfBlockerNG/feeds` on a line of its body.
+To ship a newer release, replace the file with <https://feeds.pfblockerng.com/feeds.bundle>, never by an edit. In `go/`, run
+`go test -count=1 ./pfb_core ./pfb_core/feedbundle ./pfb_core/feedparse`: without `-count=1`, Go may answer with the result of the
+former file. A pull request that only does this has no new test: give it the `no-test-needed` label, and write
+`no-test-needed: a signed release, tested in pfBlockerNG/feeds` on a line of its body.
 
 ## What a feed serves
 

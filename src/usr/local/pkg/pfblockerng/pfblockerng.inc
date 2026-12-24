@@ -13479,13 +13479,14 @@ function pfb_list_script_save(callable $call, string $name, string $content, boo
 
 /**
  * Issue #4454: the pre- and post-scripts a list of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
- * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them. Issue #5136: when Core did
- * not answer, also the pre-script $selected in the form, if its name is a built-in's: a feed added from the Feeds page needs it.
+ * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them. Also the pre-script
+ * $selected in the form, if its name is a built-in's, when Core did not answer (issue #5136) or lacks it (issue #5692): a feed added
+ * from the Feeds page needs it, and Core fails a list whose built-in script is missing, where one without a script takes the raw file.
  */
 function pfb_list_script_options(string $prefix, ?array $scripts, array $row, mixed $selected = ''): array
 {
 	$names = [...array_keys($scripts ?? []), (string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')];
-	if ($scripts === NULL && is_string($selected) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $selected) === 1) {
+	if (is_string($selected) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $selected) === 1) {
 		$names[] = $selected;
 	}
 	$options = ['pre' => [], 'post' => []];

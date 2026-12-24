@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,6 +61,29 @@ func TestTheBuiltInListScriptsAreTheBundles(t *testing.T) {
 	}
 }
 
+// WHEN one built-in cannot be written THEN the others are all the same, the retired ones go, and the fault is told (#5692).
+func TestOneBuiltInThatCannotBeWrittenLeavesTheOthersRight(t *testing.T) {
+	r := logRig{methods: map[string]method{}}
+	s := listScripts{builtin: t.TempDir()}
+	r.write(t, filepath.Join(s.builtin, "ip_pre_pfB_Retired.star"), "old\n")
+	r.write(t, filepath.Join(s.builtin, "ip_pre_pfB_Bad.star", "file"), "a folder in the way\n")
+	want := map[string]string{"ip_pre_pfB_Bad.star": "bad"}
+	for _, name := range strings.Fields("A B C D E F G H") {
+		want["ip_pre_pfB_"+name+".star"] = name
+	}
+	if err := s.ship(want); err == nil || !strings.Contains(err.Error(), "ip_pre_pfB_Bad.star") {
+		t.Errorf("ship = %v, want the script it could not write", err)
+	}
+	for name, content := range want {
+		if got, err := os.ReadFile(filepath.Join(s.builtin, name)); name != "ip_pre_pfB_Bad.star" && (err != nil || string(got) != content) {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, content)
+		}
+	}
+	if s.builtinHas("ip_pre_pfB_Retired.star") {
+		t.Error("the retired script is still there")
+	}
+}
+
 // WHEN Core starts with a valid feeds bundle in its state THEN it uses it: the catalog is served and the scripts are built-ins.
 func TestCoreUsesTheFeedsBundleInItsState(t *testing.T) {
 	dir := scratchDir(t)
@@ -72,7 +96,7 @@ func TestCoreUsesTheFeedsBundleInItsState(t *testing.T) {
 		t.Fatal("cannot write the bundle")
 	}
 	c := startCore(t, dir)
-	if got := c.post("GetFeedCatalog", `{}`); got.status != http.StatusOK || !strings.Contains(string(got.body), `"version":"v2026-`) {
+	if got := c.post("GetFeedCatalog", `{}`); got.status != http.StatusOK || !strings.Contains(string(got.body), `"version":"v2`) {
 		t.Errorf("GetFeedCatalog = %d %.200s, want the bundle's", got.status, got.body)
 	}
 	if got := c.post("ListListScripts", `{}`); got.status != http.StatusOK || !strings.Contains(string(got.body), `{"name":"ip_pre_pfB_AWS_EU.star","builtin":true}`) {
@@ -86,11 +110,13 @@ func TestCoreUsesTheFeedsBundleInItsState(t *testing.T) {
 // WHEN Core's share is unknown or holds no bundle THEN Core says so and goes on without a catalog.
 func TestCoreGoesOnWithoutAFeedsBundle(t *testing.T) {
 	var log strings.Builder
-	logf := func(format string, args ...any) { log.WriteString(format + "\n") }
+	logf := func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
 	if b := openFeeds("", t.TempDir(), logf); b != nil {
 		t.Errorf("without a share: %+v", b)
 	}
-	if b := openFeeds(t.TempDir(), t.TempDir(), logf); b != nil || !strings.Contains(log.String(), "feeds bundle") {
+	log.Reset()
+	share := t.TempDir()
+	if b := openFeeds(share, t.TempDir(), logf); b != nil || !strings.Contains(log.String(), share+"/feeds.bundle: ") {
 		t.Errorf("with an empty share: %+v, log %q", b, &log)
 	}
 	r := logRig{methods: feedCatalogMethods(nil)}

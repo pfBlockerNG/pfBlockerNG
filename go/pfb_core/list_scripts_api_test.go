@@ -153,7 +153,11 @@ func TestListScriptNamesOfPfBlockerNGAreReserved(t *testing.T) {
 func TestShippedListScriptsHaveReservedNames(t *testing.T) {
 	r := newScriptRig(t)
 	scripts := listScripts{builtin: r.builtin, admin: r.admin}
-	if err := scripts.ship(openFeeds(packageShare, r.admin, t.Errorf).Scripts); err != nil {
+	bundle := openFeeds(packageShare, r.admin, t.Errorf)
+	if bundle == nil {
+		t.Fatal("no bundle")
+	}
+	if err := scripts.ship(bundle.Scripts); err != nil {
 		t.Fatal(err)
 	}
 	names, err := listed(r.builtin)

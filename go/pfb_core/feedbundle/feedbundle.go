@@ -21,9 +21,9 @@ import (
 	"strings"
 )
 
-// Format is the highest format of a bundle that this Core reads. The feeds repository raises it for a bundle that needs
+// maxFormat is the highest format of a bundle that this Core reads. The feeds repository raises it for a bundle that needs
 // something an older Core lacks; a key that Core can ignore comes without a new format.
-const Format = 1
+const maxFormat = 1
 
 // signingKey is signing-key.pub.pem of the feeds repository.
 var signingKey = func() ed25519.PublicKey {
@@ -37,7 +37,6 @@ var signingKey = func() ed25519.PublicKey {
 
 // Bundle is one release.
 type Bundle struct {
-	Format  int                          `json:"format"`
 	Version string                       `json:"version"` // v<YYYY-MM-DD>.<N>.<commit>
 	Catalog jsontext.Value               `json:"catalog"`
 	Scripts map[string]string            `json:"scripts"` // by file name
@@ -60,8 +59,8 @@ func Open(file []byte) (*Bundle, error) {
 	if err := json.Unmarshal(payload, &head); err != nil {
 		return nil, err
 	}
-	if head.Format < 1 || head.Format > Format {
-		return nil, fmt.Errorf("format %d is not one that this version reads (1 to %d)", head.Format, Format)
+	if head.Format < 1 || head.Format > maxFormat {
+		return nil, fmt.Errorf("format %d is not one that this version reads (1 to %d)", head.Format, maxFormat)
 	}
 	b := &Bundle{}
 	if err := json.Unmarshal(payload, b); err != nil {

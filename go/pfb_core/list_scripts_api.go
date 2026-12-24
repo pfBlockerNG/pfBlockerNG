@@ -50,21 +50,23 @@ func scriptName(raw string) (string, error) {
 var reservedScript = regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_(?i:pfB_)`)
 
 // ship makes the built-ins those of scripts. An Update that an earlier Core started may still read them, so a file changes at
-// once or not at all, and one that is right already stays. The set does not change at once.
+// once or not at all, and one that is right already stays. The set does not change at once, and a file that cannot be written
+// keeps no other from it: a list whose script is then missing fails (feedstage.ShippedPreScript).
 func (s listScripts) ship(scripts map[string]string) error {
+	entries, err := os.ReadDir(s.builtin)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	for _, e := range entries { // first, as this frees space for the rest
+		if _, ok := scripts[e.Name()]; !ok {
+			err = errors.Join(err, os.RemoveAll(filepath.Join(s.builtin, e.Name())))
+		}
+	}
 	for name, content := range scripts {
 		if old, err := os.ReadFile(filepath.Join(s.builtin, name)); err == nil && string(old) == content {
 			continue
 		}
-		if err := writeScript(s.builtin, name, content, 0o644, false); err != nil {
-			return err
-		}
-	}
-	entries, err := os.ReadDir(s.builtin)
-	for _, e := range entries {
-		if _, ok := scripts[e.Name()]; !ok {
-			err = errors.Join(err, os.RemoveAll(filepath.Join(s.builtin, e.Name())))
-		}
+		err = errors.Join(err, writeScript(s.builtin, name, content, 0o644, false))
 	}
 	return err
 }

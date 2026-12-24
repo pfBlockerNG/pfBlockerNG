@@ -770,7 +770,7 @@ func ShippedPreScript(f Feed) bool {
 }
 
 // RefusedListScripts is the slots ("pre", "post") whose stored script name f sets but no list-script folder serves as a
-// script of f's kind and slot: the scripts the run skips.
+// script of f's kind and slot: the run skips it, or fails f when it is a ShippedPreScript.
 func (s *Stage) RefusedListScripts(f Feed) []string {
 	var refused []string
 	for _, slot := range []struct{ name, script string }{{"pre", f.PreScript}, {"post", f.PostScript}} {

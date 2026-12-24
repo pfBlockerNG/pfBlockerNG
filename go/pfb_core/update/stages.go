@@ -708,7 +708,7 @@ func failedTransfer(r feedstage.Result) bool {
 	return r.Disposition == "failed" && r.Stage == "fetch" && r.Reason != "cancelled"
 }
 
-// noteRefusedScripts files a list_script_refused issue for each stored list script of f's group that the run skips, once
+// noteRefusedScripts files a list_script_refused issue for each stored list script of f's group that cannot run, once
 // per Update for each kind, group, slot and script: the apply raises a notice and a notification from it (owner decision).
 func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 	u.did(scriptWork(f))
@@ -728,7 +728,7 @@ func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 		message := fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
 			f.Group, slot, name)
 		if slot == "pre" && feedstage.ShippedPreScript(f) {
-			message = fmt.Sprintf("[ %s ] pre-script '%s', which pfBlockerNG ships, is missing; the group's lists fail and their last ones stay", f.Group, name)
+			message = fmt.Sprintf("[ %s ] pre-script '%s', which pfBlockerNG ships, is missing; the group's lists are not updated and their last ones stay", f.Group, name)
 		}
 		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused", Message: message}
 		u.issues = append(u.issues, issue)
