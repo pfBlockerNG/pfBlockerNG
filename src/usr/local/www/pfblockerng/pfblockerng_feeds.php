@@ -698,11 +698,12 @@ $section->addInput(new Form_Select(
 	'Catalog Updates',
 	PfbConfig::read('gen/pfb_feeds_catalog_updates'),
 	pfb_feeds_catalog_update_options()
-))->setHelp('pfBlockerNG checks for a new list of predefined feeds once a day.<br />'
-	. '<strong>Notify</strong>: download it, and use it once you accept it here.<br />'
-	. '<strong>Automatic</strong>: use it as soon as it is downloaded and verified.<br />'
-	. '<strong>Off</strong>: never check, and use the list that came with the package.<br />'
-	. 'A new list never changes which feeds your aliases and groups use.')
+))->setHelp('What to do with a new list of predefined feeds, which pfBlockerNG looks for once a day. Default: <strong>Notify</strong>.'
+	. '<div class="infoblock"><ul>'
+	. '<li><strong>Notify</strong>: download it, and use it once you accept it here.</li>'
+	. '<li><strong>Automatic</strong>: use it as soon as it is downloaded and verified.</li>'
+	. '<li><strong>Off</strong>: never check, and use the list that came with the package. A feed added from a newer list may need a script that this one does not have: its group then keeps its last download.</li>'
+	. '</ul><p>A new list never changes which feeds your aliases and groups use. The check does not send the ID of this firewall.</p></div>')
 ->setWidth(3);
 
 $btn_save = new Form_Button(

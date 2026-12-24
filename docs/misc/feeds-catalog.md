@@ -84,11 +84,12 @@ fields go:
 
 ## Changing a set
 
-Field IDs are permanent: never reuse one for something else.
+Field IDs are permanent: never reuse one for something else. So are the groups `PRI1` (IPv4) and `ADs_Basic` (DNSBL), which the setup wizard adds.
 
 - **Rename:** give the new field the old ID, `"was": ["api_key"]`. Stored sets and feeds keep working by either name, without a
   configuration write: Core reads them so (`settings.Store.RenameCredentials`), and the pages (`pfb_credential_sets()`).
-  Once its set is saved on the Credentials page, the value is stored under the new name: a catalog without the rename then does not find it.
+  A catalog without the rename, such as the package's after **Off**, knows neither: a set saved, or a feed added, by the new name then needs its
+  value entered again.
 - **Split:** add the new fields without `was`. They start empty, and the feeds wait for their values.
 - **Retire:** remove the field. A stored value stays, marked as not used by the provider's feeds, until the user removes it.
 

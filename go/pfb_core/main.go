@@ -44,7 +44,7 @@
 //	                    --geoip-dir, --cc-dir, --log-dir, --asn-table, --zoneinfo) and --user-agent in its request
 //	                    (update.log.request), with Core's share: the share folder beside the bin folder Core runs from,
 //	                    which holds the PSL and the SafeSearch lists Core ships (#4454), and the list-script folders in --state-dir:
-//	                    builtin_scripts, which Core fills from the feeds bundle at its start (the newer of feeds.bundle in the share and in
+//	                    builtin_scripts, which Core fills from the feeds bundle it uses (at its start the newer of feeds.bundle in the share and in
 //	                    --state-dir, #5692), then the admin's list_scripts, which the list-script methods change (ListListScripts, ReadListScript, SaveListScript, DeleteListScript). Needs
 //	                    --update-cmd; an Update fails
 //	                    without --resource-dir, --db-dir and --geoip-dir, or when Core could not find its share (its log
@@ -533,7 +533,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	// the list scripts Core keeps in its state (#4454): the built-ins, searched first, then the admin's
 	stateFolder, _ := filepath.Abs(*stateDir) // the worker refuses a relative folder
 	scripts := listScripts{builtin: filepath.Join(stateFolder, "builtin_scripts"), admin: filepath.Join(stateFolder, "list_scripts")}
-	feeds := &feedbundle.Kept{Share: share, Dir: *stateDir, UserAgent: feed.UserAgent, Proxy: feedProxy(store), Logf: logger.Printf,
+	feeds := &feedbundle.Kept{Share: share, Dir: *stateDir, Proxy: feedProxy(store), Logf: logger.Printf,
 		OnUse: func(b *feedbundle.Bundle) error {
 			if err := scripts.ship(b.Scripts); err != nil {
 				return fmt.Errorf("cannot write the built-in list scripts: %w", err)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,6 +26,8 @@ type release struct {
 	state   string
 	file    []byte // what the server has
 	status  int    // 0: as usual
+	padding string // of the ETag
+	agent   string // of the last request
 	asked   int
 	matched int // the 304s
 	used    []string
@@ -36,7 +40,8 @@ func newRelease(t *testing.T, shippedVersion, mode string) *release {
 	r := &release{t: t, sign: signer(t), share: t.TempDir(), state: t.TempDir()}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.asked++
-		etag := `"` + string(r.file[:20]) + `"`
+		r.agent = req.UserAgent()
+		etag := `"` + string(r.file[:20]) + r.padding + `"`
 		switch {
 		case r.status != 0:
 			w.Header().Set("Location", "/elsewhere")
@@ -124,12 +129,24 @@ func TestNotifyChangesNothingBeforeItIsAccepted(t *testing.T) {
 	r.tomorrow()
 	r.Check(t.Context())
 	r.is("downloaded", v1, v2)
+	if r.agent != "pfBlockerNG" {
+		t.Errorf("the request names %q: it must not tell one firewall from another", r.agent)
+	}
 	r.start("notify")
 	r.is("after a restart", v1, v2)
+	r.tomorrow()
+	r.Check(t.Context())
+	if r.matched != 1 {
+		t.Error("a bundle that waits is downloaded again every day")
+	}
 	r.file = r.bundle(v10)
 	r.tomorrow()
 	r.Check(t.Context())
 	r.is("a newer one", v1, v10)
+	r.file = r.bundle(v2)
+	r.tomorrow()
+	r.Check(t.Context())
+	r.is("one between the two, of an old cache", v1, v10)
 	if err := r.Accept(v2); !errors.Is(err, ErrNotWaiting) {
 		t.Error("the page showed v2, and accepting it took another")
 	}
@@ -309,8 +326,8 @@ func TestABundleThatCannotBePutInUseWaitsOn(t *testing.T) {
 func TestABundleThatCannotBeStoredIsAskedForAgain(t *testing.T) {
 	r := newRelease(t, v1, "notify")
 	r.file = r.bundle(v2)
-	inTheWay := filepath.Join(r.state, "feeds.bundle.new.tmp")
-	if err := os.Mkdir(inTheWay, 0o700); err != nil {
+	inTheWay := filepath.Join(r.state, "feeds.bundle.new.tmp", "folder")
+	if err := os.MkdirAll(inTheWay, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	r.Check(t.Context())
@@ -318,11 +335,52 @@ func TestABundleThatCannotBeStoredIsAskedForAgain(t *testing.T) {
 	if strings.Contains(r.log.String(), "refused") {
 		t.Errorf("the log blames the bundle: %s", r.log.String())
 	}
-	if err := os.Remove(inTheWay); err != nil {
+	if err := os.RemoveAll(filepath.Dir(inTheWay)); err != nil {
 		t.Fatal(err)
 	}
 	r.Check(t.Context())
 	r.is("an hour later", v1, v2)
+}
+
+// WHEN an answer has an ETag too long to send back THEN the next check goes without it: a server would refuse it every day.
+func TestAnOversizedETagIsNotSentBack(t *testing.T) {
+	r := newRelease(t, v1, "notify")
+	r.padding = strings.Repeat("x", 4096)
+	r.Check(t.Context())
+	r.tomorrow()
+	r.Check(t.Context())
+	if r.asked != 2 || r.matched != 0 {
+		t.Errorf("%d requests, %d with the long ETag", r.asked, r.matched)
+	}
+}
+
+// WHEN what lies at a bundle's name in Core's state is no plain file, or too large, THEN it is refused unread: root reads there
+// too, for the hooks outside an Update.
+func TestABundleThatIsNoPlainFileIsNotRead(t *testing.T) {
+	r := newRelease(t, v1, "notify")
+	accepted := filepath.Join(r.state, "feeds.bundle")
+	if err := syscall.Mkfifo(accepted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	used := make(chan string, 1)
+	go func() { used <- version(Installed(r.share, r.state, r.Logf)) }()
+	select {
+	case got := <-used:
+		if got != v1 {
+			t.Errorf("in use %s", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a pipe in the state folder holds the reader")
+	}
+	if err := os.Remove(accepted); err != nil {
+		t.Fatal(err)
+	}
+	r.write(accepted, append(r.bundle(v2), bytes.Repeat([]byte(" "), maxFile)...))
+	r.log.Reset()
+	Installed(r.share, r.state, func(format string, args ...any) { fmt.Fprintf(&r.log, format, args...) })
+	if !strings.Contains(r.log.String(), "larger than") {
+		t.Errorf("the log %q does not say that the file is too large", r.log.String())
+	}
 }
 
 // WHEN the platform's proxy cannot be used THEN Core does not go around it.

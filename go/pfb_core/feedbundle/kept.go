@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -23,6 +24,7 @@ const (
 	maxFile  = 8 << 20
 	between  = 24 * time.Hour // checks
 	patience = time.Minute    // for one download
+	maxETag  = 256
 )
 
 // ErrNotWaiting is an Accept of a version that does not wait.
@@ -45,8 +47,7 @@ var RenamedFields = func(share, stateDir string) map[string]map[string][]string 
 // Follow and Check are for one goroutine; InUse and Accept for any. Check only downloads: Follow, with the settings read again
 // after it, is what puts the new bundle in use with "auto".
 type Kept struct {
-	Share, Dir string // Core's share and state
-	UserAgent  string
+	Share, Dir string                   // Core's share and state
 	Proxy      func() (*url.URL, error) // an error: no request
 	OnUse      func(*Bundle) error      // told each bundle put in use, before InUse answers it; after an error a new one waits on
 	Logf       func(string, ...any)
@@ -77,8 +78,11 @@ func (k *Kept) Start(mode string) {
 		k.forget()
 	}
 	k.open()
-	if file, err := os.ReadFile(k.downloaded()); err == nil {
-		b, err := Open(file)
+	if file, err := read(k.downloaded()); !errors.Is(err, os.ErrNotExist) {
+		var b *Bundle
+		if err == nil {
+			b, err = Open(file)
+		}
 		switch {
 		case err != nil:
 			k.Logf("cannot use the feeds bundle %s: %v", k.downloaded(), err)
@@ -158,6 +162,9 @@ func (k *Kept) Check(ctx context.Context) {
 		last = checked{}
 		var b *Bundle
 		if b, refused, err = k.take(file); b != nil {
+			if len(etag) > maxETag {
+				etag = "" // a server may refuse a request with a long one, every day again
+			}
 			last = checked{b.Version, etag}
 		}
 	}
@@ -196,11 +203,11 @@ func (k *Kept) download(ctx context.Context, etag string) ([]byte, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	req.Header.Set("User-Agent", k.UserAgent)
+	req.Header.Set("User-Agent", "pfBlockerNG") // not the one of feeds, which names the firewall: nobody chose this host
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true},
+	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true, DisableCompression: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }} // the address never moves
 	resp, err := client.Do(req)
 	if err != nil {
@@ -214,7 +221,7 @@ func (k *Kept) download(ctx context.Context, etag string) ([]byte, string, error
 		file, err := io.ReadAll(io.LimitReader(resp.Body, maxFile+1))
 		return file, resp.Header.Get("ETag"), err
 	}
-	return nil, "", fmt.Errorf("%s answered %s", address, resp.Status)
+	return nil, "", fmt.Errorf("%s answered %d", address, resp.StatusCode)
 }
 
 // take is the bundle in file, kept when it is newer than those Core has. Some cache servers answer with the whole file
@@ -299,10 +306,30 @@ func (k *Kept) remove(path string) {
 	}
 }
 
+// read is the bundle file at path. In Core's state its account may put anything there, and root reads it too.
+func read(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	switch {
+	case err != nil:
+		return nil, err
+	case !info.Mode().IsRegular():
+		return nil, errors.New("it is no plain file")
+	case info.Size() > maxFile:
+		return nil, fmt.Errorf("it is larger than %d bytes", maxFile)
+	}
+	return io.ReadAll(io.LimitReader(f, maxFile))
+}
+
 // write replaces path at once. It does not wait for the disk: what a power loss cuts short is a bundle whose signature does
 // not match, or a check without an ETag, and is downloaded again.
 func write(path string, data []byte) error {
 	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
+		_ = os.Remove(path + ".tmp") // what a full disk took of it
 		return err
 	}
 	return os.Rename(path+".tmp", path)

@@ -18657,7 +18657,7 @@ function pfb_feeds_catalog(?array &$state = NULL): array {
 function pfb_feeds_catalog_status(array $state): string {
 	[$version, $waiting] = [htmlspecialchars($state['version']), htmlspecialchars($state['waiting'])];
 	if (!$state['core']) {
-		return "{$version}<br />" . gettext('This is the list that came with the package: pfBlockerNG Core serves none at the moment.');
+		return "{$version}<br />" . gettext('This is the list that came with the package: the pfBlockerNG service provides none at the moment.');
 	}
 	if ($waiting === '') {
 		return $version;

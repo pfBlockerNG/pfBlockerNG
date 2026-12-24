@@ -15,7 +15,6 @@ import (
 	"io/fs"
 	"maps"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -110,7 +109,7 @@ func Open(file []byte) (*Bundle, error) {
 // Newest is the newest valid bundle of the files at paths, or nil. Of two with the same date and number, it is the first.
 func Newest(logf func(string, ...any), paths ...string) (newest *Bundle) {
 	for i, path := range paths {
-		file, err := os.ReadFile(path)
+		file, err := read(path)
 		if i > 0 && errors.Is(err, fs.ErrNotExist) {
 			continue // only the first, the shipped copy, is always there
 		}

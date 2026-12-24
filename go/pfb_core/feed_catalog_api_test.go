@@ -202,8 +202,8 @@ func TestAcceptFeedCatalogSaysWhyItFailed(t *testing.T) {
 	}
 }
 
-// WHEN the settings change THEN the mode follows at once and nothing is asked; a check comes with its timer, and only while
-// the package is on and scheduled work is not disabled (#5692, #5029).
+// WHEN the timer of the check fires THEN there is one, again and again, but only while the package is on and
+// scheduled work is not disabled (#5692, #5029).
 func TestTheFeedCatalogFollowsTheSettings(t *testing.T) {
 	for name, c := range map[string]struct {
 		values map[string]any
@@ -215,11 +215,8 @@ func TestTheFeedCatalogFollowsTheSettings(t *testing.T) {
 		"off":                     {map[string]any{"enabled": true, "feedCatalogUpdates": "off"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
-			if c.checks { // it ends with the second check
-				ctx, stop = context.WithTimeout(t.Context(), watchdog)
-			}
-			defer stop()
+			var ctx context.Context
+			var stop context.CancelFunc
 			checks := 0
 			kept := &feedbundle.Kept{Share: packageShare, Dir: t.TempDir(), Logf: t.Logf, OnUse: func(*feedbundle.Bundle) error { return nil },
 				Proxy: func() (*url.URL, error) { // no request leaves the test
@@ -230,8 +227,14 @@ func TestTheFeedCatalogFollowsTheSettings(t *testing.T) {
 				}}
 			lanes := laneSettingsOver(t, c.values, t.Logf)
 			kept.Start(feedUpdates(lanes))
+			long := 50 * time.Millisecond
+			if c.checks { // it ends with the second check
+				long = watchdog
+			}
+			ctx, stop = context.WithTimeout(t.Context(), long)
+			defer stop()
 			followFeeds(ctx, kept, lanes, nil, 0, time.Millisecond)
-			if c.checks != (checks == 2) || !c.checks && checks != 0 {
+			if c.checks != (checks >= 2) || !c.checks && checks != 0 {
 				t.Errorf("%d checks", checks)
 			}
 		})

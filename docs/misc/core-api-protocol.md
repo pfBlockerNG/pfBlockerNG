@@ -2859,7 +2859,7 @@ is answered `not_found`, as for any method Core does not have.
 ## List scripts
 
 Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454). The built-ins come from [the feeds
-bundle](#the-feeds-bundle) and are searched first: Core writes them to `builtin_scripts` in `--state-dir` when it starts. The admin's
+bundle](#the-feeds-bundle) and are searched first: Core writes them to `builtin_scripts` in `--state-dir` when it starts and when it changes to another bundle. The admin's
 sit in `list_scripts` there, which only the list-script methods change. No flag names a folder of them. A name is one file name, stripped of leading and trailing white
 space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then the rest of the name (possibly empty, as 4.0's `ip_pre_*.sh` match allowed), then `.star`, `.sh` or `.py`, with no control or
 format character; anything else is `invalid_argument` (`name`). A feed stores the bare name, so a saved reference survives
@@ -2901,8 +2901,9 @@ Core checks <https://feeds.pfblockerng.com/feeds.bundle> for a newer release (`f
 - **When.** The first check is a minute after Core starts, unless one was answered less than a day ago (the time of `feeds.check` in
   `--state-dir`). Then one check a day. A check without an answer is tried again every hour, and logged once until one is answered. There
   is none while `enabled` is false or `scheduledWorkDisabled` is true, and none by a Core that only serves DNS.
-- **The request** goes through the proxy of the `ingest` settings, and is not sent when that cannot be used. It names Core's user agent and
-  the ETag of the release Core has, nothing else. Core follows no redirect and reads at most 8 MiB.
+- **The request** goes through the proxy of the `ingest` settings, and is not sent when that cannot be used. Its user agent
+  is `pfBlockerNG`, without the ID of the firewall that a feed's download sends, and it names the ETag of the release Core has. Core follows no
+  redirect and reads at most 8 MiB.
 - **A release is taken** only when it is newer than those Core has: by its date, then by its number. The same version is no news. An older
   one, or one of the same date and number with another commit, is refused. The files stay as they are after any failure.
 - **In use** means that `GetFeedCatalog` answers from it and that its list scripts are the built-ins. An Update that runs may take either
