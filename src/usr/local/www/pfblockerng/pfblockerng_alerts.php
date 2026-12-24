@@ -2307,9 +2307,10 @@ function pfb_alerts_domain_error(string $verb, mixed $posted, string $domain, st
 }
 
 // One operand of an action icon's `ACTION|operand|...` id: '%' and '|' percent-encoded, so a '|' in a logged name never
-// splits it (pfb_alerts_id_operands() in the page script decodes each field), then HTML-encoded like any attribute.
+// splits it (pfb_alerts_id_operands() in the page script decodes each field), then HTML-encoded. Not with pfb_hsc(): the
+// operand is the name the action works on, and pfb_hsc() takes out the characters a cell does not show (issue #5651).
 function pfb_alerts_id_token($value): string {
-	return pfb_hsc(strtr((string) $value, array('%' => '%25', '|' => '%7C')));
+	return htmlspecialchars(strtr((string) $value, array('%' => '%25', '|' => '%7C')), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
 // Truncate a RAW log/host-derived token to $length CHARACTERS (never bytes), so a
