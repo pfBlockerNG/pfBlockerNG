@@ -239,7 +239,7 @@ func TestResolveBlocksAnAliasOfAListedNameForEveryQueryType(t *testing.T) {
 	opInstall(t, m, func(s *pfbSettings) { opEnable(s); s.pythonCname = true }, opEvil)
 	var want, got []string
 	for _, tc := range qtNonAddressTypes {
-		alias := fmt.Sprintf("alias%d.example", tc.qtype) // a name of its own: the verdict is remembered per name
+		alias := fmt.Sprintf("alias%d.example", tc.qtype) // tells the log rows apart
 		unbound := &recorder{answer: func(wire []byte) []byte {
 			return replyTo(t, wire, 0, opRR(t, alias+". 300 IN CNAME evil.com."), opRR(t, "evil.com. 300 IN TXT \"data\""))
 		}}

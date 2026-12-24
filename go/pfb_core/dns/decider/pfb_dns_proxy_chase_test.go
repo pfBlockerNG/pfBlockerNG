@@ -803,7 +803,7 @@ func TestAnOversizedChaseIsAServfailAndOneLogLineHoweverOftenItIsAsked(t *testin
 }
 
 // With CNAME Validation on, an alias of a listed host is sinkholed on every lookup from any client, a repeat included: a
-// repeat is answered by the decision memo or judged again when Unbound replies, never relayed as the real address.
+// repeat is judged again when Unbound replies, never relayed as the real address.
 func TestACnameAliasOfAListedHostIsBlockedOnEveryRepeat(t *testing.T) {
 	module := ssBoot(t)
 	recordCache(t, false)
@@ -821,7 +821,7 @@ func TestACnameAliasOfAListedHostIsBlockedOnEveryRepeat(t *testing.T) {
 	}
 }
 
-// Unbound may answer an alias from its message cache after a reload has emptied the decision memo. That cached reply is
+// Unbound may answer an alias from its message cache after a reload. That cached reply is
 // judged when it arrives and sinkholed: the gateway keeps no answer cache that could relay it unjudged.
 func TestACachedAliasReplyAfterAReloadIsStillBlocked(t *testing.T) {
 	recordCache(t, false)

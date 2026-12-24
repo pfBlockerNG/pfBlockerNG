@@ -1008,7 +1008,6 @@ type layerVerdict struct {
 	action string
 	rule   string          // what the action is by: the name asked, or the Permit that matched; a block's is in dnsbl
 	dnsbl  *dnsblDecision  // of the name asked, or of the alias that a block is by; nil when it was not validated
-	name   string          // the name that a block answers with
 	safe   safeSearchEntry // of safesearch
 	alias  string          // the Permit of an alias, which no later layer judges
 	alerts []nameAlert     // those of verdicts that were not memoized yet
@@ -1087,7 +1086,7 @@ func (m *pfbUnbound) act(q *layerQuery, l *queryLayer, v layerVerdict) (answered
 		q.decided(l, "permit", v.alias)
 	}
 	if v.action == "block" {
-		m.block(q, v.name, v.dnsbl)
+		m.block(q, v.dnsbl)
 		return true, true
 	}
 	if v.action == "" {
@@ -1226,7 +1225,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 			// would hold for every client that asks for the target (bug #3775); under the name asked, a block would outlive the
 			// CNAME (issue #5932). The cost is evaluating that target again.
 			// Nor is one with an alert that is not raised now, as DNSBL Control has DNSBL off.
-			if !(isCNAME && (dnsbl.isFound || dnsbl.inWhitelist)) && (blocks || dnsbl.idnAlert == nil) {
+			if !(isCNAME && dnsbl.isFound) && (blocks || dnsbl.idnAlert == nil) {
 				decisionFor(m.decisionDB, l.key+qName, snap.gen).setDnsbl(dnsbl)
 			}
 
@@ -1250,7 +1249,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 		}
 		// Block iff found and not whitelisted; an allow decision falls through to the resolver.
 		if blocks && dnsbl.isFound && !dnsbl.inWhitelist {
-			v.action, v.name, v.dnsbl = "block", qNameOriginal, dnsbl // the block of a CNAME target answers for the name asked
+			v.action, v.dnsbl = "block", dnsbl
 			return ""
 		}
 		if !isCNAME {
@@ -1268,8 +1267,8 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 	return permit
 }
 
-// block answers the query with the block dnsbl of name, and logs it.
-func (m *pfbUnbound) block(q *layerQuery, name string, dnsbl *dnsblDecision) {
+// block answers the query with the block dnsbl, for the name asked also where a CNAME target is listed, and logs it.
+func (m *pfbUnbound) block(q *layerQuery, dnsbl *dnsblDecision) {
 	qstate := q.qstate
 	qstate.by = decidedBy{} // what decided before the aliases were known; the block has its own log
 	// Do not store the synthetic block reply in Unbound's C message cache (#43): a cached block is served ahead
@@ -1284,14 +1283,14 @@ func (m *pfbUnbound) block(q *layerQuery, name string, dnsbl *dnsblDecision) {
 		msg := newDNSMessage(qstate.qinfo.qnameStr, q.qType, RR_CLASS_IN, PKT_QR|PKT_RA)
 		if dnsbl.logType != "5" && dnsbl.logType != "6" {
 			if q.qType == RR_TYPE_A || q.qType == RR_TYPE_ANY {
-				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN A 0.0.0.0", name))
+				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN A 0.0.0.0", q.name))
 			}
 			if q.qType == RR_TYPE_AAAA || q.qType == RR_TYPE_ANY {
-				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN AAAA ::", name))
+				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN AAAA ::", q.name))
 			}
 		}
 		if len(msg.answer) == 0 {
-			noData(msg, name)
+			noData(msg, q.name)
 		}
 		if q.answer(msg); qstate.extState[q.id] == MODULE_ERROR {
 			return

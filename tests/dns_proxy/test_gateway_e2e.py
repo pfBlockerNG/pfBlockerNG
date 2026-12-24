@@ -540,14 +540,14 @@ def test_a_block_through_a_cname_holds_from_unbounds_cache_and_ends_with_the_cna
     gateway: Running, unbound: RunningUnbound
 ) -> None:
     name = f"moved-{uuid.uuid4().hex[:12]}.example."
-    unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 2 IN CNAME {BLOCKED}", f"{BLOCKED} 300 IN A 192.0.2.99"]
+    unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 5 IN CNAME {BLOCKED}", f"{BLOCKED} 300 IN A 192.0.2.99"]
     for _ in range(3):  # the first is resolved, the others come from Unbound's cache
         assert _answers(_udp(gateway.server, name, ALLOWED_CLIENT)) == [(name, dnswire.TYPE_A, NULL4)]
     asked = [dnswire.parse(wire).questions[0].name.lower() for wire in unbound.authoritative.unbound.queries]
     assert asked.count(name) == 1
 
     unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 300 IN A 192.0.2.77"]
-    time.sleep(3)  # past the CNAME's TTL
+    time.sleep(6)  # past the CNAME's TTL
     answer = (name, dnswire.TYPE_A, bytes([192, 0, 2, 77]))
     assert _answers(_udp(gateway.server, name, ALLOWED_CLIENT)) == [answer]
     assert len(gateway.dnsbl_rows(3)) == 3
