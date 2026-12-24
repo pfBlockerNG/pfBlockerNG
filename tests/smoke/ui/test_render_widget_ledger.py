@@ -571,17 +571,21 @@ def test_get_failed_offers_clear_only_for_an_entry_the_click_closes(
     """With no download failure counted today, the "Clear Failed Downloads" icon shows only while a listed entry
     is one the click closes.
 
-    Given only apply entries (the click leaves them open for the tick's apply reconciliation), the list renders
-    without the icon; when a download failure is listed too, the icon appears once.
+    Given only entries the click leaves open (apply, for the tick's reconciliation, and a refused DNSBL update, which
+    the next publication closes), the list renders without the icon; when a download failure is listed too, the icon
+    appears once.
     """
     vm = smoke_vm
     apply_msg = "smoke: synthetic apply failure (icon gate)"
     download_msg = "smoke: synthetic download failure (icon gate)"
+    refused_msg = "smoke: synthetic refused update (icon gate)"
     _ledger_open(vm, "ip", "pfB_SmokeWidget_v4", "apply", apply_msg)
     _ledger_open(vm, "dnsbl", "dnsbl", "apply", apply_msg + " dnsbl")
+    _ledger_open(vm, "dnsbl", "dnsbl", "publish", refused_msg)
     try:
         body = _widget_body(webui)
         assert apply_msg in body and apply_msg + " dnsbl" in body, "the apply entries must still be listed"
+        assert refused_msg in body, "the refused update must be listed"
         assert body.count('id="pfblockerngackicon"') == 0, "an apply-only list must not offer Clear Failed Downloads"
 
         _ledger_open(vm, "ip", "pfB_SmokeWidget_v4", "download", download_msg)
@@ -592,6 +596,7 @@ def test_get_failed_offers_clear_only_for_an_entry_the_click_closes(
         _ledger_close(vm, "ip", "pfB_SmokeWidget_v4", "download")
         _ledger_close(vm, "ip", "pfB_SmokeWidget_v4", "apply")
         _ledger_close(vm, "dnsbl", "dnsbl", "apply")
+        _ledger_close(vm, "dnsbl", "dnsbl", "publish")
 
 
 # --------------------------------------------------------------------------- #
