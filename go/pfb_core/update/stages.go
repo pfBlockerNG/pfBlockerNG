@@ -1255,14 +1255,15 @@ func (u *updater) settle() error {
 		}
 	}
 	if u.store != nil {
-		if u.off && u.requested != nil { // the apply took every set down: the firewall has no generation of any
+		errs = append(errs, u.foldDNSBL()) // a writer: it repairs a damaged index
+		if u.off && u.requested != nil {   // the apply took every set down: the firewall has no generation of any
 			ids, err := u.store.AppliedIDs("ip-")
 			errs = append(errs, err)
 			for _, id := range ids {
 				errs = append(errs, u.store.Applied(id, 0))
 			}
 		}
-		errs = append(errs, u.foldDNSBL(), u.store.Sweep())
+		errs = append(errs, u.store.Sweep())
 	}
 	if u.applied != nil && u.owe(*u.applied) {
 		errs = append(errs, u.saveState())

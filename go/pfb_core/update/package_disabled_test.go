@@ -158,6 +158,9 @@ func TestTheApplyOfASwitchedOffPackageLeavesAPendingRemovalForLater(t *testing.T
 	if removed, _ := fx.request(t)["removed"].([]any); len(removed) != 0 {
 		t.Errorf("request removals = %v, want none while the package is off", removed)
 	}
+	if _, _, _, err := fx.storeOf().AppliedMembers("ip-set/Abuse/ipv4"); !errors.Is(err, resources.ErrNotFound) {
+		t.Errorf("the set to remove, once the package is taken down: %v, want the firewall to have none", err)
+	}
 
 	fx.settings["ingest"]["packageDisabled"] = false
 	fx.reply(t)
@@ -225,5 +228,18 @@ func TestTheStoreFollowsThePackageOffAndOnAsApplied(t *testing.T) {
 	}
 	if got := abuse(false); got != SetHeld {
 		t.Errorf("on again, and applied: %q, want %q", got, SetHeld)
+	}
+}
+
+// Scenario (#4300): a store whose index is damaged, which the Update repairs, does not fail the apply that takes the package down.
+func TestADamagedStoreDoesNotFailTheApplyOfASwitchedOffPackage(t *testing.T) {
+	fx := newLoopFixture(t)
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, filepath.Join(fx.store, "index.json"), "{damaged")
+	switchedOff(t, fx)
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+		t.Errorf("apply Update = %v, want success", err)
 	}
 }
