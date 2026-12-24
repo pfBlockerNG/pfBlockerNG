@@ -22838,7 +22838,8 @@ function pfb_reported_cidr_has(array $net, string $ip): bool {
 	if ($net[0]) {
 		return ((ip2long($ip) & $net[2]) == $net[1]);
 	}
-	$ip = pfb_ipv6_range_end($ip);
+	// A zone names the interface of a link-local address, not part of it: it is cut before inet_pton().
+	$ip = pfb_ipv6_range_end(explode('%', $ip, 2)[0]);
 	return $ip !== NULL && Net_IPv6::isInNetmask($ip, $net[1]);
 }
 
