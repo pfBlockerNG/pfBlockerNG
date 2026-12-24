@@ -684,15 +684,12 @@ jobs:
         # phpstan.neon configures paths, level, stubs, and includes the
         # baseline (phpstan-baseline.neon) so existing legacy errors are
         # suppressed; new errors introduced by future changes will fail CI.
-        # 2G is permanent, and not because the tree needs it: bisected on a former
-        # setup-php build (issue #2671), the run passes at 448M and fails
-        # at 384M once phpstan.neon's parallel.jobSize keeps it off a single
-        # accumulating worker. The limit is a crash guard on a 16 GB runner, not
-        # a budget — the one unexplained worker crash this job ever had happened
-        # at 1G against a 576M requirement, so sitting near the requirement is
-        # the thing that cost us, and 2G costs nothing. Splitting the file
-        # (issue #1122) is worth doing for other reasons; it is not this one.
-        run: vendor/bin/phpstan analyse --no-progress --memory-limit=2G
+        # The limit is a crash guard on a 16 GB runner, not a budget: keep it well above
+        # the need. The need grows with the code (issue #5880): the largest process peaked
+        # at 1510 MB on 2026-12-09 and at 2018 MB on 2026-12-24, close enough to 2G to crash.
+        # phpstan.neon's parallel.jobSize keeps the run off a single accumulating worker
+        # (issue #2671). Splitting the file (issue #1122) is worth doing for other reasons.
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=4G
 
   php-codesniffer:
     name: PHPCS custom sniffs / PHP ${{ matrix.php-version }}

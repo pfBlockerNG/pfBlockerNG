@@ -25,6 +25,10 @@ PHPSTAN_MAX_PROCESSES = 8
 # four; asserting against two keeps the verdict true on the leanest of them.
 LEANEST_RUNNER_CORES = 2
 
+# issue #5880: peak of the largest PHPStan process on 2026-12-24, with an empty result cache and a limit it did
+# not reach. It was 1510 on 2026-12-09: the need grows with the code, whatever the job scheduling.
+MEASURED_PEAK_MB = 2018
+
 # `--memory-limit` is PHPStan's flag and nothing else's (PHPCS spells it
 # `-d memory_limit=`), so the flag alone identifies the invocation — no need to find the
 # word `phpstan` on the same line, which a `\`-continued command would not carry. Only a
@@ -151,6 +155,15 @@ def test_every_phpstan_instruction_quotes_the_limit_composer_actually_carries() 
     ]
 
     assert not disagreeing, f"composer phpstan runs at {expected}; these disagree: " + "; ".join(disagreeing)
+
+
+def test_the_limit_leaves_room_above_the_measured_need() -> None:
+    """A limit near the need crashes the jobs of a pull request that has no finding (issue #5880)."""
+    composer = json.loads((ROOT / "composer.json").read_text(encoding="utf-8"))
+    found = re.search(r"--memory-limit=(\d+)([MG])\b", composer["scripts"]["phpstan"])
+    assert found is not None, "composer.json's phpstan script carries no --memory-limit in M or G"
+    limit_mb = int(found.group(1)) * (1024 if found.group(2) == "G" else 1)
+    assert limit_mb >= 1.5 * MEASURED_PEAK_MB, f"limit {limit_mb} MB, measured need {MEASURED_PEAK_MB} MB"
 
 
 def test_the_limit_scan_catches_a_backslash_continued_command() -> None:
