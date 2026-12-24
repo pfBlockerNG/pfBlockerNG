@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
 )
 
 // A transfer that fails drops the validators: kept, they would let the next probe answer 304 for a body that was never
@@ -186,8 +189,8 @@ func TestEmptyCheckReadsThePreScriptOutput(t *testing.T) {
 	}
 }
 
-// The Suppression CIDR Limit: the global limit never cuts a GeoIP list, a group's own IPv4 limit does, and that limit is over
-// the global one.
+// The Suppression CIDR Limit: neither the global limit nor a group's own cuts a GeoIP list (issue #5861), and a group's own is over the
+// global one for its other feeds.
 func TestSuppressionCIDRLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -197,7 +200,8 @@ func TestSuppressionCIDRLimits(t *testing.T) {
 	}{
 		{name: "the global limit cuts a wider prefix", floor: 24, want: "198.51.0.0/32\n"},
 		{name: "the global limit never cuts a GeoIP list", floor: 24, geoip: true, want: "198.51.0.0/16\n"},
-		{name: "a group's limit cuts a GeoIP list", groupCut: 24, geoip: true, want: "198.51.0.0/32\n"},
+		{name: "a group's limit never cuts a GeoIP list", groupCut: 24, geoip: true, want: "198.51.0.0/16\n"},
+		{name: "both limits never cut a GeoIP list", floor: 20, groupCut: 24, geoip: true, want: "198.51.0.0/16\n"},
 		{name: "the group's limit applies without a global one", groupCut: 24, want: "198.51.0.0/32\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -218,6 +222,40 @@ func TestSuppressionCIDRLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Scenario: a GeoIP list that an earlier Core cut by its group's limit is parsed once more (issue #5861)
+// GIVEN the list, and the record of what it was parsed from, that a Core whose group limit of 24 cut it left
+// WHEN Updates find the country list unchanged
+// THEN the first parses it again, whole, and the next does not; a GeoIP list of a group without a limit is not parsed again when it gets one.
+func TestAGeoIPListCutByItsGroupsLimitIsParsedOnceMore(t *testing.T) {
+	stage, feed, source := localStage(t)
+	stage.Config = Config{Suppression: true, FloorV4: 8}
+	stage.Paths.GeoIPDir = filepath.Dir(source)
+	feed.Format, feed.Source = "geoip", "XX Nowhere"
+	const country = "198.51.0.0/16\n"
+	writeFile(t, filepath.Join(stage.Paths.GeoIPDir, "XX_v4.txt"), country)
+	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
+	step := func(when, disposition string) {
+		t.Helper()
+		if got := run(stage, feed, "none"); got.Disposition != disposition {
+			t.Fatalf("%s: the run = %+v, want %s", when, got, disposition)
+		}
+		if got := readFile(t, list); got != country {
+			t.Fatalf("%s: the list = %q, want %q", when, got, country)
+		}
+	}
+	step("without a limit", "changed")
+	feed.SuppressionCIDR = 24
+	step("with a limit that does not apply", "unchanged")
+
+	cut := stage.ipConfig(feed)
+	cut.FloorV4 = "24"
+	record := digest.Bytes([]byte(digest.Bytes([]byte(country)) + "\n" + fmt.Sprintf("%+v", cut) + "\nno_usable_entry"))
+	writeFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4"+parsedSource+"."+digest.XXH128), record)
+	writeFile(t, list, "198.51.0.0/32\n")
+	step("the first Update after the upgrade", "reparsed")
+	step("the next one", "unchanged")
 }
 
 // A caller's cancellation while the DNSBL post-script runs fails the feed as cancelled and publishes nothing.

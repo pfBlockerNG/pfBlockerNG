@@ -37,4 +37,13 @@ final class CustomListSuppressionHelpTest extends TestCase
 		$this->assertStringContainsString('Enter one domain per line', $help, 'the DNSBL help was read');
 		$this->assertStringNotContainsString('Suppression', $help);
 	}
+
+	/** Issue #5861 -- a list's own Suppression CIDR Limit does not cut the networks of a GeoIP feed, as the global one does not. */
+	public function testTheListsOwnCidrLimitSaysThatItLeavesOutGeoipFeeds(): void
+	{
+		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_category_edit.php');
+		$this->assertSame(1, preg_match('/\'suppression_cidr\',\n\t\t\'Suppression CIDR Limit\',.*?->setHelp\((.*?)\)\n\t  ->setAttribute/s', $page, $help));
+		$this->assertStringContainsString('this limits the CIDR size for this whole IPv4 alias (excluding GeoIP feeds and Custom List entries).',
+			strip_tags($help[1]));
+	}
 }
