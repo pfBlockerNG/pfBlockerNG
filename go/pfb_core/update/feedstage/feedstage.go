@@ -218,13 +218,23 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// As today, a script that does not resolve is no script, for reuse as for Hold (apply.inc:4071, :2641).
 	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
 	post, _ := s.listScript(f.PostScript, f.Kind, "post")
-	// A Reload (force parse) is never held, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800), nor is a
-	// forced download, which fetches every feed (issue #5857).
+	// Only a forced download fetches a feed again that is on Hold or of a group updated Never and has its list (issue #5857). Without
+	// its saved download there is nothing to parse again either. The lists may be back after a reboot only since the work list was
+	// decided (issue #5002), so the stage decides this again.
+	kept := (f.Never || f.State == "hold") && parsedArtifactsExist(live, f.Kind)
+	if kept && !hasOrig && (change.Force == "none" || change.Force == "parse") {
+		result.Disposition, result.Reason = "held", "never"
+		if f.State == "hold" {
+			result.Reason = "hold"
+		}
+		return result
+	}
+	// A Reload (force parse) parses the saved download, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
 	if f.State == "hold" && change.Force == "none" {
 		// Hold is download once: held while its published list stands, unless a script asks for the download to be parsed
 		// again; a list that is gone is parsed again from the download, and a feed never downloaded downloads once.
 		switch {
-		case parsedArtifactsExist(live, f.Kind) && (!hasOrig || pre == "" && post == ""):
+		case kept && pre == "" && post == "":
 			result.Disposition, result.Reason = "held", "hold"
 			return result
 		case hasOrig:
@@ -232,13 +242,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		}
 	}
 
-	kept := (f.Never || f.State == "hold") && parsedArtifactsExist(live, f.Kind)
-	// The lists may be back after a reboot only since the work list was decided (issue #5002), so the stage decides this again.
 	reuse := f.Never && kept && change.Force == "none"
-	if reuse && !hasOrig { // nothing to parse again
-		result.Disposition, result.Reason = "held", "never"
-		return result
-	}
 	if reuse {
 		change.Verdict = VerdictUnchanged
 	}

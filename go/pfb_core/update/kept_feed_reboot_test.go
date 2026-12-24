@@ -10,7 +10,7 @@ import (
 
 // Scenario Outline: a reboot that takes the database folder does not download a feed set to Never or on Hold again (issue #5857)
 // GIVEN such feeds that an Update downloaded, whose sources have new content, and a reboot
-// WHEN Updates run that nobody asked to download, also after a setting that the parse reads changed or a list script was set
+// WHEN Updates run that nobody asked to download, a Reload too, also after a setting that the parse reads changed or a list script was set
 // THEN the lists put back stay whole;
 // WHEN a forced download fails THEN they stay, no retry is asked for, and the next one that works brings the new lists.
 func TestAFeedDownloadedOnceStaysAsItWasAfterAReboot(t *testing.T) {
@@ -51,6 +51,9 @@ func TestAFeedDownloadedOnceStaysAsItWasAfterAReboot(t *testing.T) {
 			same("the second one")
 			fx.update(t, Request{Trigger: "apply"})
 			same("an apply")
+			fx.reboot(t)
+			fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "parse"})
+			same("a Reload after another reboot")
 			fx.settings["ingest"]["suppression"] = true
 			groupOf(fx.loopFixture, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
 			fx.reply(t)

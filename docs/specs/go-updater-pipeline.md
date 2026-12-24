@@ -240,9 +240,9 @@ that force, in a group updated `Never` and on Hold too, which replaces what the 
 feeds of a `Never` group. It changes no setting. When the download of such a feed fails and the feed has its list, the feed keeps the list and
 leaves no `.fail` marker, so nothing retries it. No other Update downloads such a feed again while it has its list, nor resolves a
 `whois` or `asn` one: not for a `.fail` marker, a pending mark, or a saved download that a reboot took (issue #5002). Without its saved
-download the list stays as it is, whatever setting or list script changed. Two things still build it: a Reload (`force` `parse`)
-downloads or resolves a feed whose saved download is gone, on Hold too, and new country data rebuilds a `geoip` feed of a group
-updated `Never`. Custom Lists keep their own rule (`go/pfb_core/update/worklist/worklist.go` `walk` and `keepsList`,
+download the list stays as it is, whatever setting or list script changed, until a forced download; a Reload (`force` `parse`) keeps it
+too. Such a feed asks its source nothing, so only a forced download reports that its credential has no value. New country data still
+rebuilds a `geoip` feed of a group updated `Never`. Custom Lists keep their own rule (`go/pfb_core/update/worklist/worklist.go` `walk` and `keepsList`,
 `go/pfb_core/update/feedstage/feedstage.go` `Run`).*
 
 ### 4. Locks
