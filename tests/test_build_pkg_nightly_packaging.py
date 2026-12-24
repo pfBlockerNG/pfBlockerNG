@@ -30,7 +30,7 @@ EXECUTABLES = (
 )
 DATA = (
     "/usr/local/pkg/pfblockerng/pfblockerng.inc",
-    "/usr/local/pkg/pfblockerng/core/share/list_scripts/ip_pre_pfB_AWS_EU.star",
+    "/usr/local/pkg/pfblockerng/core/share/feeds.bundle",
     "/usr/local/www/pfblockerng/pfblockerng.php",
     "/etc/inc/priv/pfblockerng.priv.inc",
 )

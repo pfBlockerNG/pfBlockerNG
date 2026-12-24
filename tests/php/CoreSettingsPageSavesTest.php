@@ -259,6 +259,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'DNS Reply Logging'  => [['dnsbl/pfb_py_reply' => 'on'], ['pfb_py_reply' => NULL]],
 			'cache maximum TTL'  => [[], ['pfb_dns_cache_max' => '7200']],
 			'DoT port'           => [[], ['pfb_dns_dot_port' => '8853']],
+			'concurrency limit'  => [[], ['pfb_dns_max_udp_queries' => '1024']],
 			'forwarding transport' => [[], ['pfb_dns_transport' => 'dot']],
 		];
 	}

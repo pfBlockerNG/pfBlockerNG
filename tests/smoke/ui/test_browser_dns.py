@@ -197,7 +197,7 @@ def test_dns_general_holds_the_pfb_dns_enable_and_reply_logging_in_one_form_with
     _open(page, webui, DNS_GENERAL_PAGE)
     _assert_dns_navigation(page, "General")
     titles = [title.strip() for title in page.locator(".panel-title").all_inner_texts()]
-    expected = [*PFB_DNS_SECTIONS, "DNS Reply Logging", "Resolver addresses"]
+    expected = [*PFB_DNS_SECTIONS, "DNS Reply Logging", "Resolver addresses", "Advanced Settings"]
     assert titles[: len(expected)] == expected, f"expected the first panels {expected}, got {titles}"
     reply = page.locator('input[name="pfb_py_reply"]')
     assert reply.is_visible() and reply.is_enabled()
@@ -1018,3 +1018,92 @@ def _check_again(page: Page, webui: WebUI, screenshot_dir: Path) -> None:
     warnings = page.locator("#pfb-dns-servercheck .alert-warning").count()
     assert warnings == 0, "the warning outlived a check that answered"
     _shot(page, screenshot_dir, "pfb_dns_status")
+
+
+UDP_QUERIES = "pfb_dns_max_udp_queries"
+
+
+def test_the_advanced_settings_save_a_limit_and_open_for_one_out_of_range_when_their_section_is_closed(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """issue #5728: the concurrency limits are in a section that starts closed.
+
+    Given a hand edit of config.xml over the range of a limit, Then the field shows the value pfB-DNS serves with, the
+    most of the range.
+    When a value under the range is typed, the section closed again and the page saved, Then the section opens at that
+    field and nothing is stored: a browser's own check of a field it cannot show would stop the save without a word.
+    When a value in the range is saved, Then it is stored and shown.
+    """
+    page = browser_page
+    limit_cfg = helpers.dns_config_path(UDP_QUERIES)
+    restored = _read_config_paths(smoke_vm, [*SAVE_RESTORED, limit_cfg])
+    field = page.locator(f'input[name="{UDP_QUERIES}"]')
+    toggle = page.locator('a[data-toggle="collapse"][href="#dns_advanced_panel-body"]')
+    # Bootstrap ignores a click on the toggle while the section still opens, when its fields are visible already
+    section = sync_api.expect(page.locator("#dns_advanced_panel-body"))
+    opened = re.compile(r"\bcollapse in\b")
+    try:
+        _write_config_paths(smoke_vm, {limit_cfg: "99999"})
+        _open(page, webui, DNS_GENERAL_PAGE)
+        assert not field.is_visible(), "the Advanced Settings section must start closed"
+        toggle.click()
+        section.to_have_class(opened, timeout=JS_TIMEOUT_MS)
+        assert field.input_value() == "4096", "a stored value over the range must show as the most pfB-DNS serves with"
+        _shot(page, screenshot_dir, "dns_general_advanced_settings")
+
+        # the last field of the section, which the opening section moves furthest
+        refused = page.locator('input[name="pfb_dns_idle_timeout"]')
+        refused.fill("14")
+        toggle.click()
+        refused.wait_for(state="hidden", timeout=JS_TIMEOUT_MS)
+        page.locator('button[type="submit"][name="save"]').click()
+        section.to_have_class(opened, timeout=JS_TIMEOUT_MS)
+        sync_api.expect(refused).to_be_in_viewport(timeout=JS_TIMEOUT_MS)
+        focused = page.evaluate("document.activeElement.name")
+        assert focused == "pfb_dns_idle_timeout", f"the browser must point at the refused field, not {focused!r}"
+        assert refused.input_value() == "14", "the page must still hold what was typed"
+        assert helpers.config_get(smoke_vm, limit_cfg) == "99999", "a refused save changed config.xml"
+
+        refused.fill("30")
+
+        field.fill("1024")
+        _save(page)
+        assert page.locator(".input-errors").count() == 0, page.locator(".input-errors").inner_text()
+        assert helpers.config_get(smoke_vm, limit_cfg) == "1024"
+        assert field.input_value() == "1024"
+    finally:
+        _write_config_paths(smoke_vm, restored)
+
+
+def test_a_mistyped_ipv6_port_is_never_saved_as_an_empty_one(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
+) -> None:
+    """issue #5728: Given a stored IPv6 DoT port, When text that is no number is typed in its field and the page saved,
+    Then nothing is posted and the port stays stored. A browser posts such text as "", which stands for the IPv4 port,
+    so only its own check of the form can tell the two apart.
+    """
+    page = browser_page
+    port_cfg = helpers.dns_config_path("pfb_dns_dot_port6")
+    restored = _read_config_paths(smoke_vm, list(dict.fromkeys([*SAVE_RESTORED, port_cfg])))
+    posts: list[str] = []
+    try:
+        _write_config_paths(smoke_vm, {port_cfg: "8853"})
+        _open(page, webui, DNS_GENERAL_PAGE)
+        page.on("request", lambda request: posts.append(request.url) if request.method == "POST" else None)
+        field = page.locator('input[name="pfb_dns_dot_port6"]')
+        assert field.input_value() == "8853", "before: the form shows the stored port"
+        field.click()
+        page.keyboard.press("Control+a")
+        page.keyboard.type("885e")
+        assert field.evaluate("el => el.validity.badInput"), "the browser must hold text that is no number"
+
+        page.locator('button[type="submit"][name="save"]').click()
+        page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
+
+        focused = page.evaluate("document.activeElement.name")
+        assert focused == "pfb_dns_dot_port6", f"the browser must refuse the port, not {focused!r}"
+        saves = [url for url in posts if urlsplit(url).path == DNS_GENERAL_PAGE]
+        assert saves == [], "the browser posted a form with a port that is no number"
+        assert helpers.config_get(smoke_vm, port_cfg) == "8853", "the stored IPv6 port was lost"
+    finally:
+        _write_config_paths(smoke_vm, restored)

@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -642,6 +643,12 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	if norm.DroppedNUL > 0 {
 		s.sinks().Line(true, "\n[ %s ] dropped %d of %d lines holding a NUL\n", f.Name, norm.DroppedNUL, norm.Lines)
 	}
+	if pre == "" && ShippedPreScript(f) {
+		// One that pfBlockerNG ships. The raw download would list what it leaves out, such as every AWS region (issue #5692).
+		s.sinks().Line(true, "\n[ %s ] Core does not have the pre-script '%s'; the last list stays\n", f.Name, f.PreScript)
+		result.Disposition, result.Stage, result.Reason, result.PreScriptFailed = "failed", "script", "script_failed", true
+		return result
+	}
 	// Before the reuse below, so that the setting takes effect on a stored download too. A custom list is no download: its text is the
 	// administrator's own.
 	if s.Config.ConverterScripts && pre == "" && !f.Custom {
@@ -756,8 +763,15 @@ func listScriptName(name, kind, slot string) bool {
 		slices.Contains([]string{".sh", ".py", ".star"}, filepath.Ext(name))
 }
 
+var shippedPreScript = regexp.MustCompile(`^(ip|dnsbl)_pre_pfB_\w+\.star$`)
+
+// ShippedPreScript is whether f names a pre-script of its kind that pfBlockerNG ships, which Core may lack.
+func ShippedPreScript(f Feed) bool {
+	return listScriptName(f.PreScript, f.Kind, "pre") && shippedPreScript.MatchString(f.PreScript)
+}
+
 // RefusedListScripts is the slots ("pre", "post") whose stored script name f sets but no list-script folder serves as a
-// script of f's kind and slot: the scripts the run skips.
+// script of f's kind and slot: the run skips it, or fails f when it is a ShippedPreScript.
 func (s *Stage) RefusedListScripts(f Feed) []string {
 	var refused []string
 	for _, slot := range []struct{ name, script string }{{"pre", f.PreScript}, {"post", f.PostScript}} {

@@ -55,10 +55,10 @@ func TestTheSnapshotFileHoldsALayerForEachPolicy(t *testing.T) {
 	})
 	dir := t.TempDir()
 	with, without := filepath.Join(dir, "with"), filepath.Join(dir, "without")
-	if err := WriteSnapshot(with, smallSet(), dns, policy, Policies{[]byte(`{"a":1}`), []Layer{kids, {ID: "p.guests", Bypass: true}, only}}); err != nil {
+	if _, err := WriteSnapshot(with, smallSet(), dns, policy, Policies{[]byte(`{"a":1}`), []Layer{kids, {ID: "p.guests", Bypass: true}, only}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteSnapshot(without, smallSet(), dns, policy); err != nil {
+	if _, err := WriteSnapshot(without, smallSet(), dns, policy); err != nil {
 		t.Fatal(err)
 	}
 	s, err := loadSnapshotFile(with)
@@ -118,7 +118,7 @@ func TestAPolicysOwnRulesComeBeforeItsFeeds(t *testing.T) {
 	permit.PermitRegex, deny.Deny = []string{`^cdn[0-9]\.example$`}, []string{".bad.example"}
 	dns, policy := coretest.Settings()
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-	if err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{permit, deny}}); err != nil {
+	if _, err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{permit, deny}}); err != nil {
 		t.Fatal(err)
 	}
 	s, err := loadSnapshotFile(path)
@@ -154,17 +154,17 @@ func TestALayerThatCannotBeBuiltLeavesTheFile(t *testing.T) {
 	}
 	t.Cleanup(func() { snapshotTotalRAM = real })
 	one := layerOf("p.one", many, nil)
-	if err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{one}}); err != nil {
+	if _, err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{one}}); err != nil {
 		t.Fatalf("before-state: one layer does not fit: %v", err)
 	}
 	if before, err = os.ReadFile(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{one, layerOf("p.two", many, nil), layerOf("p.three", many, nil)}}); err == nil || !strings.Contains(err.Error(), "RAM") {
+	if _, err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{one, layerOf("p.two", many, nil), layerOf("p.three", many, nil)}}); err == nil || !strings.Contains(err.Error(), "RAM") {
 		t.Errorf("three layers that do not fit: %v", err)
 	}
 	broken := layerOf("p.broken", nil, func(dns, _ map[string]any) { delete(dns, "idnMode") })
-	if err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{broken}}); err == nil || !strings.Contains(err.Error(), "p.broken") {
+	if _, err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{broken}}); err == nil || !strings.Contains(err.Error(), "p.broken") {
 		t.Errorf("a layer whose settings do not read: %v", err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -188,7 +188,7 @@ func TestAPolicysOwnRulesCountAgainstTheRAM(t *testing.T) {
 	permit, deny := layerOf("p.permit", nil, nil), layerOf("p.deny", nil, nil)
 	permit.PermitRegex, deny.Deny = patterns, domains
 	for _, l := range []Layer{permit, deny} {
-		err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), smallSet(), dns, policy, Policies{Layers: []Layer{l}})
+		_, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), smallSet(), dns, policy, Policies{Layers: []Layer{l}})
 		if err == nil || !strings.Contains(err.Error(), "RAM-constrained") {
 			t.Errorf("%s: %v, want a refusal for the RAM", l.ID, err)
 		}

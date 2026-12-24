@@ -34,7 +34,7 @@ func writeBlocking(t *testing.T, path string, names ...string) {
 	t.Helper()
 	dns, policy := coretest.Settings()
 	set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: names}}}
-	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 }
@@ -189,7 +189,7 @@ func TestATemporaryLockBlocksTheWhitelistedDomainAndTheNamesBelowIt(t *testing.T
 	dns, policy := coretest.Settings()
 	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"w.example", ".p.example"},
 		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "sub.p.example"}}}}
-	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
@@ -217,7 +217,7 @@ func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) 
 	dns, policy := coretest.Settings()
 	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{".p.example"},
 		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example", "sub.x.p.example"}}}}
-	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
@@ -244,7 +244,7 @@ func TestATemporaryLockBelowAnUnlockBlocksTheNameItLocks(t *testing.T) {
 	dns, policy := coretest.Settings()
 	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{".p.example"},
 		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example"}}}}
-	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
@@ -269,7 +269,7 @@ func TestASnapshotThatDoesNotLoadStillServesTheUnlocksAndLocksCoreHoldsNow(t *te
 	dns, policy := coretest.Settings()
 	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"w.example"},
 		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "b.example"}}}}
-	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
@@ -300,7 +300,7 @@ func TestASnapshotThatDoesNotLoadStillServesTheUnlocksAndLocksCoreHoldsNow(t *te
 func TestAControlDisableHoldsOverTLDAllowInEachGeneration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := tldAllowSaved(map[string]any{"control": true}, "com")
-	if err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(tldAllowPSL)}, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(tldAllowPSL)}, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	f := openOn(t, path, dns, policy)

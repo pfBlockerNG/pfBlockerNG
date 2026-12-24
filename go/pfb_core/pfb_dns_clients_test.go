@@ -239,7 +239,7 @@ func (r *clientsRig) updateTo(values map[string]any) {
 		r.t.Fatal(err)
 	}
 	dnsValues, policy := r.h.dnsSettings()
-	if err := decider.WriteSnapshot(filepath.Join(r.state, snapshotFile), blockingSet("blocked.example"), dnsValues, policy, decider.Policies{Clients: clients, Layers: r.layers}); err != nil {
+	if _, err := decider.WriteSnapshot(filepath.Join(r.state, snapshotFile), blockingSet("blocked.example"), dnsValues, policy, decider.Policies{Clients: clients, Layers: r.layers}); err != nil {
 		r.t.Fatal(err)
 	}
 	r.h.reload()

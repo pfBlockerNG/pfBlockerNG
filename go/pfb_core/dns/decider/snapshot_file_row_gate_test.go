@@ -31,7 +31,7 @@ func TestTheRowCountIsJudgedBeforeTheSettingsAreRead(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			snapshotTotalRAM = func() (uint64, bool) { return c.total, true }
-			err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, nil, nil)
+			_, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, nil, nil)
 			if err == nil {
 				t.Fatal("WriteSnapshot with no settings = nil, want an error")
 			}

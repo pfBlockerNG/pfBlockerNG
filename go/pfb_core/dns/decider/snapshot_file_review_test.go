@@ -21,7 +21,8 @@ import (
 func writeSmall(t *testing.T, path string) error {
 	t.Helper()
 	dns, policy := coretest.Settings()
-	return WriteSnapshot(path, smallSet(), dns, policy)
+	_, err := WriteSnapshot(path, smallSet(), dns, policy)
+	return err
 }
 
 // A panic in the build is an error that keeps the file it had: the Update worker goes on.
@@ -86,7 +87,7 @@ func TestTheSameInputWritesTheSameBytes(t *testing.T) {
 	var files [3][]byte
 	for i := range files {
 		path := filepath.Join(dir, fmt.Sprintf("s%d", i))
-		if err := WriteSnapshot(path, manySet(), dns, policy); err != nil {
+		if _, err := WriteSnapshot(path, manySet(), dns, policy); err != nil {
 			t.Fatal(err)
 		}
 		files[i], _ = os.ReadFile(path)

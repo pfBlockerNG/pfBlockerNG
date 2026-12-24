@@ -62,7 +62,6 @@ final class SourceScanningWiringPolicyTest extends TestCase
 
 	private const EXCLUDED_NON_WIRING = [
 		'DnsblRegexEntryErrorTest.php' => 'executes the shipped Python helper',
-		'FeedsDiscontinuedTest.php' => 'parses the shipped JSON feed catalogue',
 		'HookEditorDeleteTest.php' => 'requires and calls the page-only include',
 		'MaintenanceLogTest.php' => 'calls the bootstrap-loaded entrypoint',
 		'PrivPageMatchesTest.php' => 'requires shipped privilege data',

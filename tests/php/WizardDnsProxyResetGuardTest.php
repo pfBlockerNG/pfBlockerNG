@@ -38,9 +38,9 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		}
 		$this->dir = sys_get_temp_dir() . '/pfb_wizard_reset_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0777, TRUE);
-		file_put_contents("{$this->dir}/feeds.json", '[]');
+		file_put_contents("{$this->dir}/feeds.bundle", '[]');
 		$GLOBALS['pfb'] = [
-			'feeds'  => "{$this->dir}/feeds.json",
+			'feeds'  => "{$this->dir}/feeds.bundle",
 			'logdir' => $this->dir,
 			'log'    => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
@@ -84,10 +84,10 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode('do-ip6: no')];
 		config_set_path('installedpackages/pfblockerngdns/config/0/canary', 'x');
 		// the two default feed groups the reset adds
-		file_put_contents("{$this->dir}/feeds.json", (string) json_encode([
-			'ipv4'  => ['PRI1' => ['description' => 'Primary', 'feeds' => []]],
-			'dnsbl' => ['ADs_Basic' => ['description' => 'Ads', 'feeds' => []]],
-		]));
+		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle([
+			'ipv4'  => ['PRI1' => ['description' => ['i18n' => 'p'], 'feeds' => []]],
+			'dnsbl' => ['ADs_Basic' => ['description' => ['i18n' => 'a'], 'feeds' => []]],
+		], ['en' => ['p' => 'Primary', 'a' => 'Ads']]));
 
 		// When the wizard resets, up to the write of its default configuration
 		try {
@@ -103,6 +103,25 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertNull(config_get_path('installedpackages/pfblockerngdns/config/0/canary'), 'the old package section is gone');
 	}
 
+	/** A catalog without a group that the wizard adds is refused before the reset sweeps anything. */
+	#[DataProvider('missingGroups')]
+	public function testACatalogWithoutADefaultGroupRefusesTheReset(array $catalog): void
+	{
+		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle($catalog, ['en' => ['t' => 'T']]));
+		config_set_path('installedpackages/pfblockerngdns/config/0/canary', 'x');
+		step4_submitphpaction();
+		$this->assertStringContainsString('Feeds database missing', (string) $GLOBALS['input_errors'][0]);
+		$this->assertSame(3, $GLOBALS['stepid']);
+		$this->assertSame('x', config_get_path('installedpackages/pfblockerngdns/config/0/canary'));
+	}
+
+	/** @return array<string, array{0: array<string, mixed>}> */
+	public static function missingGroups(): array
+	{
+		$group = ['description' => ['i18n' => 't'], 'feeds' => []];
+		return ['no PRI1' => [['ipv4' => [], 'dnsbl' => ['ADs_Basic' => $group]]], 'no ADs_Basic' => [['ipv4' => ['PRI1' => $group], 'dnsbl' => []]]];
+	}
+
 	/** A Resolver in this request's copy and in config.xml and the two default feed groups. */
 	private function seedResolverOnDisk(): void
 	{
@@ -111,10 +130,10 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
 		}
 		mkdir($GLOBALS['pfb']['dbdir']);
-		file_put_contents("{$this->dir}/feeds.json", (string) json_encode([
-			'ipv4'  => ['PRI1' => ['description' => 'Primary', 'feeds' => []]],
-			'dnsbl' => ['ADs_Basic' => ['description' => 'Ads', 'feeds' => []]],
-		]));
+		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle([
+			'ipv4'  => ['PRI1' => ['description' => ['i18n' => 'p'], 'feeds' => []]],
+			'dnsbl' => ['ADs_Basic' => ['description' => ['i18n' => 'a'], 'feeds' => []]],
+		], ['en' => ['p' => 'Primary', 'a' => 'Ads']]));
 		$this->configXmlOnDisk();
 	}
 
@@ -161,7 +180,8 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		config_set_path('pfblockerng_wizard/step2/inbound_interface', 'wan');
 		$this->configXmlOnDisk($answer, self::RESET_WRITE);
 		$before = $GLOBALS['config'];
-		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => throw new \RuntimeException("the refused reset asked Core for {$method}");
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => $method === 'GetFeedCatalog' ? ['status' => 0, 'body' => NULL, 'error' => 'no service']
+			: throw new \RuntimeException("the refused reset asked Core for {$method}");
 		$GLOBALS['pfb_test_unbound_configure_hook'] = static fn () => throw new \RuntimeException('the refused reset restarted Unbound');
 
 		step4_submitphpaction();

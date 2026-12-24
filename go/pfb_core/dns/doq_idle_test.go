@@ -26,7 +26,7 @@ func dialDoQPinging(t *testing.T, addr netip.AddrPort, m tlsMaterial) *doqClient
 
 // #5250: a DoQ connection whose client sends PINGs and opens no stream is closed once the idle limit (tcpIdle, as for
 // TCP and DoT) passes, and gives its connection slot back. A slot kept by PINGs is one a client the ACL denied after it
-// connected could keep, and one client can hold all 128 of them. QUIC's own idle timeout is 30 s, longer than the
+// connected could keep, and one client can hold all 128 of them. QUIC's own idle timeout is the whole-query limit here, longer than the
 // waits below, so a gateway that leaves the connection to it fails here.
 func TestADoQConnectionThatOpensNoStreamIsClosedAfterTheIdleLimitWhateverItSends(t *testing.T) {
 	const idle = 400 * time.Millisecond

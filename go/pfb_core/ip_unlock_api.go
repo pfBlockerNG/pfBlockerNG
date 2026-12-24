@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
@@ -47,8 +48,8 @@ var (
 	errIPKept = errors.New("an Unlock covers the entries of feeds only")
 )
 
-// ipUnlockExpiresMessage refuses an expiry: a new unlock must end after now, and every unlock within a day.
-const ipUnlockExpiresMessage = "is not a time, in Unix seconds, after now and within a day"
+// ipUnlockExpiresMessage refuses an expiry. One already past is none of these: its unlock has ended and is left out (ipHoles.set).
+const ipUnlockExpiresMessage = "is not a time, in Unix seconds, at most a day ahead"
 
 // ipHoleJob has the Outpost carry out op on table for address (issue #1508): "punch" takes the address out of the live pf
 // table and the table's alias file, "restore" puts it back into both. Only a test replaces it.
@@ -96,7 +97,8 @@ type ipUnlockRequest struct {
 // (update.HoleTables); each dropped one is put back by the Outpost where the set still holds the address, and removed. A Set the
 // gate refuses while an Update, a recovery or another holder has it is tried again when the gate is given back
 // (Gate.Released) and, for a worker an earlier Core left running, whose end this Core does not see, with the ledger's backoff;
-// one the Outpost finds busy, or that cannot reach it, with that backoff; one that fails otherwise, never.
+// one the Outpost finds busy, or that cannot reach it, with that backoff; one that fails otherwise, never. After an Update, and at
+// its start, the worker also ends the unlocks that lift nothing any more (update.Lapsed), as a Set that leaves them out would.
 type ipHoles struct {
 	store      *resources.Store
 	temp       *ledger
@@ -106,12 +108,17 @@ type ipHoles struct {
 	after      func(time.Duration) <-chan time.Time
 	answerWait time.Duration
 
-	mu    sync.Mutex // the pending file, seq and next
-	seq   int        // the Sets kept so far: a try drops the pending file only when no Set came after it read it
-	next  *ipRound   // the try that will read the pending file next
-	wakeC chan struct{}
-	stop  context.CancelFunc
-	wg    sync.WaitGroup
+	mu   sync.Mutex // the pending file, seq, next and unpunched
+	seq  int        // the Sets kept so far: a try drops the pending file only when no Set came after it read it
+	next *ipRound   // the try that will read the pending file next
+	// the held unlocks whose punch, or whose put-back by a Lock, failed in a table: a Set that gives one another expiry, as the
+	// page's Unlock does, has it punched again. One sent back as held is no click on it, and stays as it is.
+	// shortcut: a restarted Core forgets them and takes such a Set as done; store them if that shows, the next Update opens the tables
+	unpunched []update.IPHole
+	wakeC     chan struct{}
+	built     atomic.Bool // an Update ended, or Core started, and the unlocks are not checked since (flush)
+	stop      context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 // ipRound is one try of the pending Set: done closes once err is known.
@@ -125,12 +132,13 @@ func newIPHoles(store *resources.Store, pending string, logf func(string, ...any
 		next: &ipRound{done: make(chan struct{})}, wakeC: make(chan struct{}, 1)}
 }
 
-// start runs the worker until ctx ends or close, and has it carry out a Set a stopped Core kept.
+// start runs the worker until ctx ends or close, and has it carry out a Set a stopped Core kept, and check the unlocks after an
+// Update that ended since.
 func (h *ipHoles) start(ctx context.Context) {
 	ctx, h.stop = context.WithCancel(ctx)
 	h.wg.Add(1)
 	go h.run(ctx)
-	h.wake()
+	h.updated()
 }
 
 func (h *ipHoles) close() {
@@ -140,7 +148,13 @@ func (h *ipHoles) close() {
 	h.wg.Wait()
 }
 
-// wake has the worker try the pending Set: a Set came, or an Update ended.
+// updated has the worker check the unlocks against what an Update built: one that lifts nothing any more ends (issue #5811).
+func (h *ipHoles) updated() {
+	h.built.Store(true)
+	h.wake()
+}
+
+// wake has the worker try the pending Set, and the check updated asked for: a Set came, or the Update lock was given back.
 func (h *ipHoles) wake() {
 	select {
 	case h.wakeC <- struct{}{}:
@@ -152,7 +166,7 @@ func (h *ipHoles) run(ctx context.Context) {
 	defer h.wg.Done()
 	var retry <-chan time.Time
 	wait := undoRetryMin
-	told := -1 // the Set whose unreachable Outpost is logged: once for each
+	told := -1 // the Set whose unreachable Outpost is logged: once for each, and again after a try that was carried out
 	for {
 		select {
 		case <-ctx.Done():
@@ -163,11 +177,15 @@ func (h *ipHoles) run(ctx context.Context) {
 		h.mu.Lock()
 		round, seq := h.next, h.seq
 		h.next = &ipRound{done: make(chan struct{})}
+		built := h.built.Swap(false) // under mu: a Set kept after this was checked against what that Update built
 		req, ok := h.readPending()
 		h.mu.Unlock()
 		var err error
-		if ok {
-			err = h.flush(ctx, req)
+		if !ok && built { // no Set waits: the unlocks Core holds are checked, and without one no Hold is taken
+			req.Unlocks, err = update.IPHoles(h.store)
+		}
+		if err == nil && (ok || len(req.Unlocks) > 0) {
+			err = h.flush(ctx, req, built)
 		}
 		retry = nil
 		switch {
@@ -180,6 +198,9 @@ func (h *ipHoles) run(ctx context.Context) {
 				default:
 				}
 			}
+			if built { // not checked yet: the next try does
+				h.built.Store(true)
+			}
 			retry, wait = h.after(wait), min(2*wait, undoRetryMax) // asked before the Set answers: a clock moved after it ends it
 			if errors.Is(err, process.ErrUnreachable) && told != seq {
 				told = seq
@@ -187,7 +208,7 @@ func (h *ipHoles) run(ctx context.Context) {
 			}
 		case errors.Is(err, update.ErrStopped): // Core is closing
 		default:
-			wait = undoRetryMin
+			wait, told = undoRetryMin, -1
 			h.mu.Lock()
 			if ok && h.seq == seq { // done, or failed for good: a later Set is kept
 				_ = os.Remove(h.pending)
@@ -214,29 +235,30 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	}
 	prev, _ := h.readPending()
 	now := clockNow()
+	// an unlock that ended since the page read it is no part of the Set: once its undo has run, Core cannot tell it from one it
+	// never held (issue #5813)
+	req.Unlocks = update.LiveIPHoles(req.Unlocks, now)
 	// an expired unlock's address may be back in its table: a renewal of it is checked and punched as a new one
 	live := update.LiveIPHoles(held, now)
-	for i, u := range req.Unlocks { // a known unlock that ended since the page read it is dropped; a new one must end after now
-		known := func(o update.IPHole) bool { return sameHole(o, u) }
-		if u.Expires <= now.Unix() && !slices.ContainsFunc(held, known) && !slices.ContainsFunc(prev.Unlocks, known) {
-			h.mu.Unlock()
-			return false, newError(codeInvalidArgument, "an unlock is not valid; nothing was changed",
-				fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: ipUnlockExpiresMessage})
-		}
-	}
-	for _, w := range update.LiveIPHoles(req.Unlocks, now) { // the flush, under the hold, works out what to punch
+	h.unpunched = slices.DeleteFunc(h.unpunched, func(o update.IPHole) bool {
+		return !slices.ContainsFunc(live, func(l update.IPHole) bool { return sameHole(l, o) })
+	})
+	// what the page may have read, and sends back with a click on another address: none of it is checked as a new unlock
+	read := slices.Concat(live, update.LiveIPHoles(prev.Unlocks, now))
+	for _, w := range req.Unlocks { // the flush, under the hold, works out what to punch
 		known := func(o update.IPHole) bool { return sameHole(o, w) }
-		carried := slices.ContainsFunc(prev.Punch, known)
-		if carried {
-			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet
+		if slices.ContainsFunc(prev.Punch, known) || slices.ContainsFunc(h.unpunched, known) && !slices.Contains(live, w) {
+			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet, or the user's Unlock after one that failed
 		}
-		if carried || !slices.ContainsFunc(live, known) {
+		fresh := !slices.ContainsFunc(read, known)
+		asLong := func(o update.IPHole) bool { return sameHole(o, w) && o.Expires >= w.Expires }
+		if !slices.ContainsFunc(read, asLong) { // new, or longer than what the page read
 			kept, err := update.Kept(h.store, w.Table, w.Address)
 			if kept {
 				err = fmt.Errorf("%w: GeoIP or a Custom List in %s blocks %s", errIPKept, w.Table, w.Address)
 			}
-			var covers bool
-			if err == nil {
+			covers := !fresh // no table need hold the address of one the page read: a feed can bring it back
+			if err == nil && fresh {
 				covers, err = update.Covers(h.store, w.Table, w.Address)
 			}
 			if err == nil && !covers { // read only then: the alert's own table nearly always holds the address
@@ -298,16 +320,37 @@ func sameHole(a, b update.IPHole) bool { return a.Address == b.Address && a.Tabl
 // flush carries out req under the ledger's hold. Each new unlock is recorded and stored before the Outpost punches it, so a
 // Core that stops in between still holds it, and its undo puts the address back. A punch that fails is put back at once and
 // then dropped; one the Outpost refused before it acted is dropped; one whose put-back fails too stays held until its undo.
-// The reply names only failures of unlocks the Set changes: an expired unlock's put-back is its undo's, which the ledger
-// retries. A ctx that ends stops it between jobs with update.ErrStopped, and the Set stays queued for the next start.
-func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
+// The reply names only failures of unlocks the Set changes: the put-back of one that expired, or that the check below ends, is its
+// undo's, which the ledger retries. A ctx that ends stops it between jobs with update.ErrStopped, and the Set stays queued for the next start.
+//
+// With built, an Update ended since the last try: a wanted unlock that lifts nothing any more (update.Lapsed) ends as if the Set
+// did not name it. One Core does not hold is checked always, since Core may have ended it after set checked the Set, and is left
+// out. The reply names, with errIPKept, only one that the Set gives a later end than Core holds; the rest is logged.
+func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) error {
 	return h.temp.hold(func() error {
 		held, err := update.IPHoles(h.store)
 		if err != nil {
 			return err
 		}
 		now := clockNow()
-		want, live := update.LiveIPHoles(req.Unlocks, now), update.LiveIPHoles(held, now)
+		named, live := update.LiveIPHoles(req.Unlocks, now), update.LiveIPHoles(held, now)
+		var errs []error
+		want := slices.DeleteFunc(slices.Clone(named), func(w update.IPHole) bool {
+			i := slices.IndexFunc(live, func(o update.IPHole) bool { return sameHole(o, w) })
+			if !built && i >= 0 {
+				return false
+			}
+			lapsed, err := update.Lapsed(h.store, w)
+			if err != nil {
+				h.logf("the temporary IP unlock of %s from %s stays, as Core cannot tell whether it still lifts a block: %v", w.Address, w.Table, err)
+			}
+			if lapsed && i < 0 {
+				h.logf("the temporary IP unlock of %s from %s is not carried out: only GeoIP or a Custom List blocks the address now", w.Address, w.Table)
+			} else if lapsed && live[i].Expires < w.Expires {
+				errs = append(errs, fmt.Errorf("%w: only GeoIP or a Custom List blocks %s now, so it is not unlocked from %s", errIPKept, w.Address, w.Table))
+			}
+			return lapsed
+		})
 		var punch []update.IPHole // every wanted unlock Core does not hold live yet, and those a try before kept
 		fresh := false
 		for _, w := range want {
@@ -349,32 +392,45 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 			return update.SetIPHoles(h.store, held)
 		}
 		const kept = "Core keeps the unlock until it ends or is locked"
-		var errs []error
+		// what an unlock that ends in this loop put back, no later one of its address puts back again (issue #5812). One that failed
+		// stays held, and its own end blocks every table it covers: the later ones leave those to it only when the reply names it
+		done := slices.Clone(open)
 		for _, o := range slices.Clone(held) {
-			if slices.ContainsFunc(want, func(w update.IPHole) bool { return sameHole(w, o) }) {
+			known := func(w update.IPHole) bool { return sameHole(w, o) }
+			if slices.ContainsFunc(want, known) {
 				continue
 			}
+			lapsed := slices.ContainsFunc(named, known) // the Set names it, and the check above left it out
 			if err := stopped(); err != nil {
 				return err
 			}
 			if !slices.Contains(req.Exempt, o.Address) {
-				if err := h.restore(ctx, o, open); errors.Is(err, update.ErrStopped) {
+				err := h.restore(ctx, o, done)
+				if errors.Is(err, update.ErrStopped) {
 					return err
 				} else if err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
-					if o.Expires > now.Unix() {
-						errs = append(errs, fmt.Errorf("%w; %s", err, kept))
-						// some of its tables may have the address back: a Set that names it again punches it again (set)
+					live := o.Expires > now.Unix()
+					if live && (!lapsed || ipHoleLater(err)) { // the Set's own, or tried again with the whole Set
+						errs, done = append(errs, fmt.Errorf("%w; %s", err, kept)), append(done, o)
+					} else if !ipHoleLater(err) { // its undo retries it: an Outpost away is not news at each try
+						h.logf("the put-back of a temporary IP unlock that has ended is left to its undo: %v", err)
+					}
+					if live {
+						h.setUnpunched(o, true)
+						// some of its tables may have the address back: a queued Set that names it punches it again
 						if err := h.keepPunch([]update.IPHole{o}); err != nil {
 							errs = append(errs, err)
 						}
-					} else if !ipHoleLater(err) { // its undo retries it: an Outpost away is not news at each try
-						h.logf("the put-back of an expired temporary IP unlock is left to its undo: %v", err)
 					}
 					continue
 				}
+				done = append(done, o)
 			}
 			if err := drop(o); err != nil {
 				return err
+			}
+			if lapsed {
+				h.logf("the temporary IP unlock of %s from %s has ended: only GeoIP or a Custom List blocks the address now", o.Address, o.Table)
 			}
 		}
 		next := slices.Clone(held)
@@ -423,6 +479,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 					return back
 				}
 			}
+			h.setUnpunched(p, err != nil && (done > 0 || back != nil)) // failed, and it stays held
 			switch {
 			case err == nil:
 				open = append(open, held[i])
@@ -442,6 +499,16 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 		}
 		return errors.Join(errs...)
 	})
+}
+
+// setUnpunched keeps whether a Set that gives o another expiry has it punched again.
+func (h *ipHoles) setUnpunched(o update.IPHole, unpunched bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.unpunched = slices.DeleteFunc(h.unpunched, func(x update.IPHole) bool { return sameHole(x, o) })
+	if unpunched {
+		h.unpunched = append(h.unpunched, o)
+	}
 }
 
 // keepPunch adds punch to the queued Set's own punches.
@@ -465,8 +532,10 @@ func (h *ipHoles) keepPunch(punch []update.IPHole) error {
 }
 
 // undo ends one temporary IP unlock at its expiry (the ledger's ipUnlockKind undo, run under its hold): when Core still holds
-// exactly that unlock, the Outpost puts the address back if a feed still lists it, and Core holds the unlock no more. An unlock
-// a Lock, an exemption or a later Unlock already replaced changes nothing.
+// exactly that unlock, the Outpost puts the address back if a feed still lists it, and Core holds the unlock no more. The address's
+// other unlocks that have ended too end with it, so that each table gets the address back once (issue #5812); their own undos then
+// find nothing. One whose put-back fails stays held for its own undo. An unlock a Lock, an exemption or a later Unlock already
+// replaced changes nothing.
 func (h *ipHoles) undo(a tempAction) error {
 	held, err := update.IPHoles(h.store)
 	if err != nil {
@@ -476,11 +545,25 @@ func (h *ipHoles) undo(a tempAction) error {
 	if !slices.Contains(held, o) {
 		return nil
 	}
-	others := slices.DeleteFunc(update.LiveIPHoles(held, clockNow()), func(x update.IPHole) bool { return x == o })
-	if err := h.restore(context.Background(), o, others); err != nil {
-		return err
+	live := update.LiveIPHoles(held, clockNow())
+	ended := []update.IPHole{o}
+	for _, x := range held {
+		if x != o && x.Address == o.Address && !slices.Contains(live, x) {
+			ended = append(ended, x)
+		}
 	}
-	return update.SetIPHoles(h.store, slices.DeleteFunc(held, func(x update.IPHole) bool { return x == o }))
+	done := slices.DeleteFunc(live, func(x update.IPHole) bool { return x == o })
+	var failed error // o's: another's is its own undo's to report
+	for _, e := range ended {
+		err := h.restore(context.Background(), e, done)
+		done = append(done, e)
+		if err == nil {
+			held = slices.DeleteFunc(held, func(x update.IPHole) bool { return x == e })
+		} else if e == o {
+			failed = err
+		}
+	}
+	return errors.Join(failed, update.SetIPHoles(h.store, held))
 }
 
 // restore has the Outpost put o's address back into each table o lifts and none of others does (update.HoleTables). One table
@@ -589,7 +672,7 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				if id, ok := update.TableID(u.Table); !ok || valid && strings.HasSuffix(id, "ipv4") != a.Is4() {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].table", i), Message: "is not a table of the address's family"})
 				}
-				if u.Expires == 0 || u.Expires > latest { // one at or before now: ipHoles.set, which knows the unlocks Core holds
+				if u.Expires <= 0 || u.Expires > latest { // one in the past has ended: ipHoles.set leaves it out
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: ipUnlockExpiresMessage})
 				}
 			}
@@ -607,9 +690,6 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				return nil, unavailable
 			}
 			queued, err := h.set(ipUnlockRequest{Unlocks: *p.Unlocks, Exempt: p.Exempt})
-			if refused, ok := errors.AsType[*apiError](err); ok {
-				return nil, refused
-			}
 			if errors.Is(err, errIPNotBlocked) || errors.Is(err, errIPKept) {
 				return nil, newError(codeConflict, err.Error())
 			}

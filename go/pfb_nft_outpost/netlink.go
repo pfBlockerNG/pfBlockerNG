@@ -12,7 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// What the Outpost's netfilter messages share: the firewall events it reads (nflog.go) and the connections it ends (conntrack.go).
+// What the Outpost's netlink messages share: the firewall events it reads (nflog.go), the connections it ends (conntrack.go) and the
+// default routes it looks for (killlisted.go).
 
 const (
 	receiveQueue = 8 << 20 // a socket's buffer, room for a burst of tens of thousands of packets or table entries
@@ -29,18 +30,20 @@ type source interface {
 	Close() error // ends a Read too
 }
 
-// netfilterSocket is a netlink socket to the kernel's netfilter. What is written to it goes to the kernel.
+// netfilterSocket is a netlink socket to the kernel's netfilter, or its routes. What is written to it goes to the kernel.
 type netfilterSocket struct {
 	*os.File
 	raw syscall.RawConn
 }
 
-func openNetfilter() (netfilterSocket, error) {
-	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, unix.NETLINK_NETFILTER)
+func openNetfilter() (netfilterSocket, error) { return openNetlink(unix.NETLINK_NETFILTER) }
+
+func openNetlink(protocol int) (netfilterSocket, error) {
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, protocol)
 	if err != nil {
 		return netfilterSocket{}, fmt.Errorf("a netlink socket: %w", err)
 	}
-	f := os.NewFile(uintptr(fd), "netfilter")
+	f := os.NewFile(uintptr(fd), "netlink")
 	if unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, receiveQueue) != nil {
 		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, receiveQueue) // a container's root may not pass rmem_max
 	}

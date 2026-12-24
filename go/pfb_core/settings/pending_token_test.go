@@ -99,11 +99,11 @@ func TestTheFileBackendHasNoPendingToken(t *testing.T) {
 	}
 }
 
-// Core carries the token and nothing else: only the backend seam, the store, the Core Updater's snapshot and the request
+// Core carries the adapter's token and nothing else (a settings file's, issue #5713, is Core's to compare): only the backend seam, the store, the Core Updater's snapshot and the request
 // writer that hands it to the apply (issue #4038) name it, and none of them hands it to a formatter, a logger, a decoder
 // or a comparison.
 func TestNoCoreCodeInterpretsThePendingToken(t *testing.T) {
-	holders := map[string]bool{"settings/adapter.go": true, "settings/backend.go": true, "settings/store.go": true,
+	holders := map[string]bool{"settings/adapter.go": true, "settings/backend.go": true, "settings/filebackend.go": true, "settings/store.go": true,
 		"update/loop.go": true, "update/stages.go": true, "update/apply/request.go": true}
 	seen := 0
 	err := filepath.WalkDir("..", func(path string, d os.DirEntry, err error) error {

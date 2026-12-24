@@ -103,7 +103,7 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 			l.settings = &set
 			l.useSettings(&set)
 			next.layers[id] = &l
-			next.counts += len(l.dataDB) + len(l.zoneDB) // the status counts the entries of every policy; its Regex is the Regex List's
+			next.counts += len(l.dataDB) + len(l.zoneDB) // the status counts the entries of every policy
 		}
 	}
 	return &next
@@ -288,7 +288,8 @@ func (m *pfbUnbound) applyLiveSettings(prev *pfbSettings) {
 }
 
 // DNSBLStatus is what the serving decider loaded (#4459): the entry total (dataDB and zoneDB, ADR-06), the regex patterns admitted
-// (feed and user, block and allow; ADR-07), the per-entry reject tally of its build, and the status ledger's open entries.
+// (feed and user, block and allow, ADR-07; of the Group Policies those they block by, see regexes), the per-entry reject tally of its build, and the
+// status ledger's open entries.
 type DNSBLStatus struct {
 	Entries int           `json:"entries"`
 	Regex   int           `json:"regex"`

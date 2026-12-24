@@ -380,8 +380,31 @@ func (m *pfbUnbound) deinit() {
 func (m *pfbUnbound) finishSnapshot(s *snapshot, set *pfbSettings, statsWanted bool) {
 	s.groupEpochs = m.dbGroupEpochs(statsWanted, s)
 	s.counts = len(s.dataDB) + len(s.zoneDB)
-	s.regexCount = s.regexDB.len() + s.allowRegexDB.len() + s.userRegexDB.len() + s.userAllowRegexDB.len()
+	s.regexCount = s.regexes()
 	s.useSettings(set)
+}
+
+// regexes is the count of the regex patterns s holds: Baseline's, block and allow, and those that only Group Policies block by, each
+// pattern of a DNSBL group (or of the policies' own lists) once however many policies have it.
+func (s *snapshot) regexes() int {
+	n := s.regexDB.len() + s.allowRegexDB.len() + s.userRegexDB.len() + s.userAllowRegexDB.len()
+	counted := map[[2]string]bool{} // by group and pattern
+	add := func(l *snapshot, step int) {
+		for _, db := range []*regexDB{l.regexDB, l.userRegexDB} {
+			for _, e := range db.items() {
+				if key := [2]string{e.groupOwner, e.re.String()}; !counted[key] {
+					counted[key], n = true, n+step
+				}
+			}
+		}
+	}
+	add(s, 0)
+	for _, l := range s.layers {
+		if l != nil { // nil for one that bypasses all
+			add(l, 1)
+		}
+	}
+	return n
 }
 
 // useSettings takes the TLD Allow roots and the PSL policies of the settings.

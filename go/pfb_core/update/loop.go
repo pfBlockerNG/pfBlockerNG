@@ -121,7 +121,8 @@ var stages = []struct {
 // refusedScript is a stored list script an Update named refused, once per kind, group, slot and name.
 type refusedScript struct{ kind, group, slot, name string }
 
-// updater is one run of the loop. The snapshot and its token stay in memory: nothing of them is written anywhere.
+// updater is one run of the loop. The snapshot and the adapter's token stay in memory: nothing of them is
+// written anywhere. The settings file's token is written once it is applied (settle).
 type updater struct {
 	loop        Loop
 	req         Request
@@ -132,6 +133,7 @@ type updater struct {
 	readTimeout time.Duration   // the adapter's read bound; 0 is its default
 	settings    *settings.Store
 	token       json.RawMessage
+	fileToken   string // the settings file's token this Update settles ("": none)
 	// The worker's: the apply program (Command.Path), the Update log, the lifetime lock the apply's holder inherits, and
 	// update.log.result, the outcome lines.
 	program, logPath  string
@@ -221,9 +223,9 @@ func (u *updater) snapshot() error {
 	}
 	// Only a walk of every feed of this snapshot, an apply Update or a manual Update of both scopes, builds all a pending
 	// change added, so only its apply may settle the change (issue #4621): a retry, scheduled or one-scope Update leaves it
-	// pending, for the apply Update it asks for.
+	// pending, for the apply Update it asks for. changeDetection takes the token back from a Reload that may not build it all.
 	if u.req.Trigger == "apply" || u.req.Trigger == "manual" && u.scope() == "both" {
-		u.token = st.PendingToken()
+		u.token, u.fileToken = st.PendingToken(), st.FileToken()
 	}
 	u.sinks.Line(false, "Core Updater: settings revision %d\n", snap.Revision)
 	if u.req.Trigger == "scheduled" && snap.Projections[0].Value["scheduledWorkDisabled"] == true {

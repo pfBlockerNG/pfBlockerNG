@@ -19,7 +19,8 @@ func writeSettingsWithRAM(t *testing.T, set dnsbl.Set, dns, policy map[string]an
 	saved := snapshotTotalRAM
 	t.Cleanup(func() { snapshotTotalRAM = saved })
 	snapshotTotalRAM = func() (uint64, bool) { return ram, true }
-	return WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy)
+	_, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy)
+	return err
 }
 
 func isRAMRefusal(err error) bool {

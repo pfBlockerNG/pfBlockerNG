@@ -139,8 +139,9 @@ type fileSafeSearch struct{ Host, A, AAAA, List string }
 
 // WriteSnapshot builds the decider's snapshot from set, the DNSBL set Publish published (its Result.Set), and the dns and
 // policy/dnsbl settings of the same Update, with the Group Policies (none, or one argument), and writes it to path. A box the reload's RAM gate says
-// cannot hold the build, a failure or a panic is an error, and path keeps the file it had.
-func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, policies ...Policies) (err error) {
+// cannot hold the build, a failure or a panic is an error, and path keeps the file it had. regexes is what GetDNSStatus counts once the file is
+// served.
+func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, policies ...Policies) (regexes int, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			err = fmt.Errorf("the DNSBL snapshot build panicked: %v", v)
@@ -148,7 +149,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 	}()
 	total, known := snapshotTotalRAM()
 	if !known {
-		return errors.New("the box's total RAM is unknown, so the RAM gate declines the build")
+		return 0, errors.New("the box's total RAM is unknown, so the RAM gate declines the build")
 	}
 	fits := func(retained uint64) bool {
 		return reloadRAMGateBytesOK(retained, func() (uint64, bool) { return total, true })
@@ -177,7 +178,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 		}
 	}
 	if rows := uint64(entries) * RELOAD_BYTES_PER_ENTRY; !fits(rows) {
-		return fmt.Errorf("RAM-constrained box: the build of %d entries (projected ~%d MiB) would not fit total RAM", entries,
+		return 0, fmt.Errorf("RAM-constrained box: the build of %d entries (projected ~%d MiB) would not fit total RAM", entries,
 			2*rows>>20)
 	}
 	var retained uint64
@@ -185,7 +186,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 	for i, l := range builds {
 		settings, tables, err := (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, "")
 		if err != nil {
-			return l.fault(err)
+			return 0, l.fault(err)
 		}
 		var userRegex []string
 		for _, entry := range tables.userRegexDB.items() {
@@ -199,7 +200,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 		l.Set, _ = capRegexFeeds(l.Set, settings.regexCap)
 		more, entries := cappedRetainedBytes(l.Set, userRegex, settings.regexCap, reloadRAMBudget(total))
 		if retained += more + uint64(len(l.Deny))*RELOAD_BYTES_PER_ENTRY; !fits(retained) {
-			return l.fault(fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) would not fit total RAM",
+			return 0, l.fault(fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) would not fit total RAM",
 				entries, 2*retained>>20))
 		}
 		set := l.Set
@@ -208,7 +209,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 		}
 		s, err := cappedSnapshot(set, settings, tables.userRegexDB)
 		if err != nil {
-			return l.fault(err)
+			return 0, l.fault(err)
 		}
 		if i == 0 {
 			base, s.top1m = s, nil // it permits only in a policy
@@ -219,7 +220,10 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 		layers[l.ID] = s
 	}
 	base.clients, base.layers = clients, layers
-	return writeSnapshotFile(path, base)
+	if err := writeSnapshotFile(path, base); err != nil {
+		return 0, err
+	}
+	return base.regexes(), nil
 }
 
 // snapshotRetainedBytes is what set's rows and the user regex retain once built, as the RAM gate charges them, and the

@@ -130,7 +130,7 @@ type candidate struct {
 	feed   feedstage.Feed
 	stage  *feedstage.Stage
 	dir    string
-	walked bool   // a feed the walk visits: a feed row of a group not updated Never
+	walked bool   // a feed every walk visits: a feed row of a group not updated Never
 	stop   string // why the feed is stopped before any file of it is read: its folder or its name
 	marker string // a Blacklist category's provider update marker
 }
@@ -214,7 +214,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	case in.Force == "none" || in.Force == "parse":
 		plan = b.pass(cands, in.Force)
 	default:
-		// A Force Check walks every feed of the scope and hands the stage the force, which downloads
+		// A Force Check walks the feeds and every Custom List of the scope and hands the stage the force, which downloads
 		// (the former PHP pfblockerng_sync_cron() with $force_all; the stage drops the validators, and for both the digests, as
 		// pfb_force_clear_validators()).
 		plan = b.walk(cands, true, nil)
@@ -384,7 +384,8 @@ func unpublished(c candidate) bool {
 }
 
 // pass is a pass without a check (the former PHP sync_package_pfblockerng() called directly): every feed of the scope, a feed
-// with a fail marker or without its lists downloaded, any other reused, or every one parsed again for force parse.
+// with a fail marker or without its lists downloaded, any other reused, or every one parsed again for force parse, which takes the
+// text of a typed Custom List from the settings in an Update of both scopes.
 func (b *builder) pass(cands []candidate, force string) Plan {
 	plan := Plan{Decision: Now}
 	for _, c := range cands {
@@ -398,6 +399,10 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 			continue
 		}
 		change := feedstage.Change{Force: force}
+		if force == "parse" && b.in.Scope == "both" && c.feed.Custom && !c.feed.WhoisConvert {
+			// This Reload settles a pending change: the stage takes a typed list from the settings, with nothing to download (issue #5831).
+			change.Force = "download"
+		}
 		// A custom list compares its own text, and a Reload reads no verdict (feedstage).
 		if !c.feed.Custom && force == "none" {
 			change.Verdict = feedstage.VerdictUnchanged
@@ -411,7 +416,9 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 }
 
 // walk is the former PHP pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and every feed with a fail marker; a Force
-// Check (forceAll) runs every feed of the scope with the force, unchecked.
+// Check (forceAll) runs those of the scope with the force, unchecked, and every Custom List, of a group updated Never too (issue
+// #5718). The feeds of such a group stay out, but for one without its lists or its saved download in an Update of both scopes, which settles the change that
+// added it (issue #5831).
 func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool) Plan {
 	force := "none"
 	if forceAll {
@@ -432,7 +439,7 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Verdict: feedstage.VerdictChanged, Force: force}))
 			}
 			continue
-		case !c.walked:
+		case !c.walked && !(forceAll && (c.feed.Custom || b.in.Scope == "both" && !fetched(c))):
 			continue
 		case c.stop == "" && c.feed.State == "hold" && feedstage.ListsPublished(c.dir, c.feed):
 			// A named feed is a success; a held feed that cannot be prepared is reported, named or not.
@@ -601,7 +608,7 @@ func (b *builder) continentEnabled() bool {
 	return false
 }
 
-// listed is a feed of the settings, and whether the walk (the former PHP pfblockerng_sync_cron()) visits it: a feed row of a group not
+// listed is a feed of the settings, and whether every walk (the former PHP pfblockerng_sync_cron()) visits it: a feed row of a group not
 // updated Never.
 type listed struct {
 	feedstage.Feed

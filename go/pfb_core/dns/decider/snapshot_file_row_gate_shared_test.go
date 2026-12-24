@@ -15,7 +15,7 @@ func TestTheRowCountCountsASharedFeedBodyOnce(t *testing.T) {
 	saved := snapshotTotalRAM
 	t.Cleanup(func() { snapshotTotalRAM = saved })
 	snapshotTotalRAM = func() (uint64, bool) { return 2*rows*RELOAD_BYTES_PER_ENTRY + RELOAD_RAM_HEADROOM_BYTES, true }
-	err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, nil, nil)
+	_, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, nil, nil)
 	if err == nil || strings.Contains(err.Error(), "RAM-constrained") {
 		t.Errorf("WriteSnapshot = %v; want the %d rows counted once, the settings' absence the error", err, rows)
 	}

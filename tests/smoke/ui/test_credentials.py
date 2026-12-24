@@ -26,7 +26,7 @@ import pytest
 from .. import helpers
 from .render_oracle import input_errors_block
 from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _del_rowid, _free_rowid, _ipv4_payload, _post_form
-from .webui import looks_like_login_page, row_containing, scrape_form_fields
+from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -194,6 +194,37 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
+def test_the_pickers_select_the_stored_set_alone_when_two_names_are_equal_numbers(
+    webui: WebUI, credentials: helpers.SmokeVM
+) -> None:
+    """pfSense's Form_Select takes the names `1` and `01` as one value (#5748)."""
+    vm = credentials
+    for name in ("1", "01"):
+        _save(webui, f"{PAGE}?act=edit", {"id": name, "name-0": "token", "value-0": "t0ken"})
+    rowid = _free_rowid(vm, CFG_IPV4)
+    feed = {
+        "format": "auto",
+        "state": "Disabled",
+        "url": f"https://{helpers.unique_domain('pfbequal')}/l",
+        "header": "SmokeEqual",
+        "credential": "1",
+    }
+
+    try:
+        _post_form(webui, _ipv4_payload(rowid, "smokeequalset", **{f"{k}-0": v for k, v in feed.items()}))
+        page = webui.get(CATEGORY_PAGE, params={"type": "ipv4", "rowid": str(rowid)}).text
+        assert selected_options(page, "credential-0") == ["1"]
+
+        try:
+            helpers.set_update_hooks(vm, [{"credential_sets": "01"}])
+            hooks = webui.get("/pfblockerng/pfblockerng_hooks.php").text
+            assert selected_options(hooks, "hook_credentials-0[]") == ["01"]
+        finally:
+            helpers.clear_update_hooks(vm)
+    finally:
+        _del_rowid(vm, CFG_IPV4, rowid)
+
+
 ALT_PHISHTANK = "installedpackages/pfblockerngglobal/feed_alt_phishtank"
 
 
@@ -248,7 +279,7 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     name = re.search(r'<input[^>]*\bname="id"[^>]*>', page)
     assert name and "qfeeds" in name[0] and "readonly" not in name[0], "a name typed and refused can be changed"
 
-    link = f'href="{qfeeds["url"]}"'
+    link = f'href="{qfeeds["url"].replace("&", "&amp;")}"'
     rowid = _free_rowid(vm, CFG_IPV4)
     try:
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}

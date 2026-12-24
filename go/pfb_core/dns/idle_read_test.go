@@ -14,8 +14,8 @@ import (
 // config, so a keepalive would also hold a connection that has finished and gone quiet.
 func TestDoQShortBudgetKeepsTheIdleTimeoutAndSetsNoKeepalive(t *testing.T) {
 	cfg := newGateway(nil, nil, nil, 5*time.Second, nil).doqQUICConfig()
-	if cfg.MaxIdleTimeout != doqIdleTimeout || cfg.KeepAlivePeriod != 0 {
-		t.Fatalf("idle timeout %s keepalive %s, want %s and no keepalive", cfg.MaxIdleTimeout, cfg.KeepAlivePeriod, doqIdleTimeout)
+	if cfg.MaxIdleTimeout != defaultTCPIdle || cfg.KeepAlivePeriod != 0 {
+		t.Fatalf("idle timeout %s keepalive %s, want %s and no keepalive", cfg.MaxIdleTimeout, cfg.KeepAlivePeriod, defaultTCPIdle)
 	}
 }
 
@@ -26,8 +26,8 @@ func TestDoQQueryBudgetLongerThanTheIdleTimeoutIsNotAborted(t *testing.T) {
 	const timeout = 20 * time.Second
 	r, m, addr := newDoQRig(t, rigConfig{timeout: timeout, grace: time.Second})
 	budget := 2*r.g.timeout + r.g.grace
-	if budget <= doqIdleTimeout {
-		t.Fatalf("budget %s is not longer than the DoQ idle timeout %s", budget, doqIdleTimeout)
+	if budget <= defaultTCPIdle {
+		t.Fatalf("budget %s is not longer than the DoQ idle timeout %s", budget, defaultTCPIdle)
 	}
 	cfg := r.g.doqQUICConfig()
 	if cfg.KeepAlivePeriod != 0 {
@@ -51,14 +51,14 @@ func TestDoQQueryBudgetLongerThanTheIdleTimeoutIsNotAborted(t *testing.T) {
 	}()
 	_ = r.nextQuery()
 
-	// Past doqIdleTimeout the connection used to die. The extra second lets that timer win against this wait;
+	// Past defaultTCPIdle the connection used to die. The extra second lets that timer win against this wait;
 	// the budget is what the reply is checked against, not the clock.
 	select {
 	case <-c.conn.Context().Done():
 		t.Fatalf("DoQ idle timeout aborted a query whose budget is %s: %v", budget, context.Cause(c.conn.Context()))
 	case res := <-got:
 		t.Fatalf("in-flight DoQ query ended before the decider answered: %v (%d bytes)", res.err, len(res.data))
-	case <-time.After(doqIdleTimeout + time.Second):
+	case <-time.After(defaultTCPIdle + time.Second):
 	}
 	close(release)
 

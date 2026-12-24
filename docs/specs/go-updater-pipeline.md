@@ -218,6 +218,20 @@ file: a category selected after its provider's download was built. One without a
 the provider's next download runs it and reports it. A category never published makes no scheduled Update due
 (`go/pfb_core/update/worklist/worklist.go` `Build`).*
 
+*Amendment 2026-12-23 (issue #5718): a `manual` Update with `force` `download` or `both` also runs every Custom List of its scope,
+with that force and from the settings as they are, in a group updated `Never` too. The feeds of such a group stay out of it,
+unless one is pending: an earlier Update left it so, or its country data changed.
+Before, it left the Custom Lists as an earlier Update had built them (`go/pfb_core/update/worklist/worklist.go` `walk`).*
+
+*Amendment 2026-12-24 (issue #5831): a `manual` Update of scope `both` settles a pending change, so it builds what the change can
+hold. With `force` `parse` it takes a typed Custom List from the settings, not from the stored text. It does not resolve a Domain/AS list
+again, and nothing records which names the stored answer came from: while a change waits and an enabled group has such a list, it
+hands no token, and the `apply` Update the change asks for builds and settles it. With `force` `download` or `both` it also runs a feed
+of a group updated `Never` that has no list or no saved download, and reports one it
+cannot run, which an `apply` Update leaves out. A feed whose source changed still waits
+for its next check. An Update of one scope settles nothing and works as before (`go/pfb_core/update/worklist/worklist.go` `pass` and `walk`,
+`go/pfb_core/update/stages.go` `changeDetection`).*
+
 ### 4. Locks
 
 | Lock today | Where | After |
@@ -581,7 +595,12 @@ in the apply request:
 
 The apply settles exactly that token (`apply.inc:5617`), so a change marked while the Update ran stays pending. Only an
 `apply` Update or a `manual` Update of scope `both` hands it back: a `retry`, `scheduled` or one-scope walk never builds all a
-pending change added, so it hands no token and settles nothing (issue #4621).
+pending change added, so it hands no token and settles nothing (issue #4621). Nor does a Reload of both scopes while a change waits
+and an enabled group has a Domain/AS list, which it does not resolve again (issue #5831).
+
+*Amendment 2026-12-23 (issue #5713): a platform that renders its settings into a file (`--settings-file`) has no marker for an
+Outpost to settle. The file carries the token, and Core compares it with the one it applied last, which the settle records as
+`appliedToken` in `updater.json`; the same Updates settle it. The request to the apply does not carry it.*
 
 ### 9. DNSBL data
 

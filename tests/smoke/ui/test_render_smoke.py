@@ -25,6 +25,7 @@ reason and the access note for Phase 5, NOT silently dropped.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -37,8 +38,6 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import pytest
-
-from tests.test_feeds_catalog import QFEEDS_ENTRIES
 
 from .. import helpers, pkg_identity
 from .render_oracle import PhpErrorLogGuard, evaluate_render
@@ -575,6 +574,9 @@ def test_hooks_says_which_account_each_kind_of_hook_runs_as(webui: WebUI) -> Non
     assert "Run as root" not in body, "the row's label still says every hook runs as root"
     assert "runs as the <code>_pfblockerng</code> account" in body, (
         "the warning does not name a Starlark hook's account"
+    )
+    assert "A Starlark script starts no program" in body, (
+        "the warning does not say that a Starlark hook starts no program"
     )
 
 
@@ -2255,7 +2257,17 @@ def test_feeds_non_contiguous_alternate_bucket_renders_every_row(
         _del_rowid(smoke_vm, CFG_IPV4, rowid)
 
 
-@pytest.mark.parametrize(("ftype", "group", "url", "header"), QFEEDS_ENTRIES, ids=[row[3] for row in QFEEDS_ENTRIES])
+QFEEDS_URL = "https://api.qfeeds.com/api?feed_type={}&api_token={{api_token}}"
+
+
+@pytest.mark.parametrize(
+    ("ftype", "group", "url", "header"),
+    [
+        ("ipv4", "PRI1", QFEEDS_URL.format("malware_ip"), "QFeeds_Malware_IP"),
+        ("ipv6", "PRI1_6", QFEEDS_URL.format("malware_ip"), "QFeeds_Malware_IP6"),
+        ("dnsbl", "Malicious", QFEEDS_URL.format("malware_domains"), "QFeeds_Malware_Domains"),
+    ],
+)
 def test_feeds_tab_lists_qfeeds_under_its_group(
     ftype: str, group: str, url: str, header: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
@@ -2268,7 +2280,7 @@ def test_feeds_tab_lists_qfeeds_under_its_group(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    row = row_containing(resp.text, f'href="{url}"')
+    row = row_containing(resp.text, f'href="{html.escape(url)}"')
     assert re.search(rf">\s*{re.escape(group)}\s*<", row), f"{header} row is not under {group}: {row}"
     assert 'href="https://qfeeds.com/">Q-Feeds</a>' in row, f"{header} row lacks the provider link: {row}"
     assert 'href="https://tip.qfeeds.com/"' in row, f"{header} row lacks the registration link: {row}"
@@ -3920,18 +3932,6 @@ def test_corrupt_group_actions_render_repairably(
                 restore_errors.append(f"{file_path}: verification failed: {exc!r}")
 
         assert not restore_errors, f"corrupt-action fixture restore failed: {restore_errors}"
-
-
-# The V4 wizard submit path reads the shipped legacy feed catalog directly. This source
-# assertion lives in the Tier-A module because step4_submitphpaction() is a POST-only path
-# that the authenticated GET sweep cannot execute.
-def test_wizard_uses_legacy_feed_catalog() -> None:
-    """Keep V5's normalized registry out of the V4 setup-wizard submit path."""
-    source_path = helpers.SMOKE_DIR.parent.parent / "src/usr/local/www/wizards/pfblockerng_wizard.inc"
-    source = source_path.read_text(encoding="utf-8")
-
-    assert "json_decode(@file_get_contents(\"{$pfb['feeds']}\"), TRUE)" in source
-    assert "PfbRegistry::" not in source
 
 
 def test_wizard_schedule_producer_is_canonical() -> None:

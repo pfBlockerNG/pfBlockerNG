@@ -28,6 +28,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
@@ -45,7 +46,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
 // not be launched (issue #4598: Core owns apply retries), whether an Update left work to the apply outside the window and
-// no apply has applied it since (issue #5486), and each feed's failed downloads on the day FailuresDay (local
+// no apply has applied it since (issue #5486), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -59,6 +60,7 @@ type updaterState struct {
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
+	AppliedToken     string            `json:"appliedToken,omitempty"`
 	Record
 	OpenWork []openWork `json:"openWork,omitempty"` // what GetUpdateFailures answers
 }
@@ -98,6 +100,19 @@ func ApplyOwed(dir string) bool {
 // Update inside the window, whatever the platform records.
 func ApplyHeld(dir string) bool {
 	return readUpdaterState(dir).ApplyHeld
+}
+
+// PendingApply reports whether the platform holds a change that waits for an apply: as the settings adapter answers it, or for
+// a settings file as FilePending finds it.
+func PendingApply(dir string, st *settings.Store) bool {
+	return st.PendingApply() || FilePending(dir, st)
+}
+
+// FilePending reports whether the settings file st read holds a token other than the one the Updater's state in dir records as
+// applied last (issue #5713). A state that cannot be read records none: one apply more, never a lost change.
+func FilePending(dir string, st *settings.Store) bool {
+	token := st.FileToken()
+	return token != "" && token != readUpdaterState(dir).AppliedToken
 }
 
 // lockState takes the lock of the Updater's state in dir, which a reset and the Updater's own saves take around their read
@@ -491,13 +506,20 @@ func (u *updater) changeDetection() error {
 		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once,
 		// whatever the window (owner, 2026-12-11): the window paces Updates, it does not delay switching the package off.
 		u.plan = worklist.Plan{Decision: worklist.Nothing, PendingFeeds: u.pending}
+		if u.supersede() {
+			// The takedown runs without this record too; the settle and the end of the Update write it again.
+			if err := u.saveState(); err != nil {
+				u.sinks.Line(true, "Core Updater: the state could not be saved before the package is taken down: %s\n", oneLine(err))
+			}
+		}
 		return nil
 	}
+	waiting := PendingApply(u.stateDir, u.settings)
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(),
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: waiting,
 		// work held back for the apply (issue #5486) makes a quiet scheduled Update inside the window build, as an owed apply does
 		ApplyOwed: u.state.ApplyOwed || u.state.ApplyHeld && u.inWindow,
 		SkipFeed:  num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
@@ -507,6 +529,12 @@ func (u *updater) changeDetection() error {
 		return err
 	}
 	u.plan = plan
+	// A Reload keeps the answer that a Domain/AS list has, and no record says which names that list was last resolved from: a change that waits may
+	// be that list's, so it is left to the apply Update it asks for (issue #5831).
+	if u.req.Force == "parse" && waiting &&
+		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {
+		u.token, u.fileToken = nil, ""
+	}
 	// Until the settle succeeds, the earlier pending feeds and every feed this Update runs stay pending: an apply that
 	// defers or fails, or a stage that fails, leaves them to the next Update.
 	held := slices.Concat(u.pending, plan.PendingFeeds)
@@ -518,6 +546,9 @@ func (u *updater) changeDetection() error {
 	slices.Sort(held)
 	if plan.Decision == worklist.Pending { // issue #5486: the apply Update the scheduler asks for builds what this one leaves
 		u.state.ApplyHeld = true
+	}
+	if u.building() {
+		u.supersede()
 	}
 	if err := u.pendingAfter(slices.Compact(held)); err != nil {
 		return err
@@ -544,6 +575,16 @@ func (u *updater) changeDetection() error {
 		}
 	}
 	return nil
+}
+
+// supersede forgets the token applied last when the settings file is another one, and says whether it did (issue #5713): what
+// this Update builds may reach the firewall whether or not it settles the file's token, so the earlier file has to wait again.
+func (u *updater) supersede() bool {
+	if u.state.AppliedToken == "" || u.state.AppliedToken == u.settings.FileToken() {
+		return false
+	}
+	u.state.AppliedToken = ""
+	return true
 }
 
 // stoppedMessage names the credential set to fill in for a feed that waits for one.
@@ -708,7 +749,7 @@ func failedTransfer(r feedstage.Result) bool {
 	return r.Disposition == "failed" && r.Stage == "fetch" && r.Reason != "cancelled"
 }
 
-// noteRefusedScripts files a list_script_refused issue for each stored list script of f's group that the run skips, once
+// noteRefusedScripts files a list_script_refused issue for each stored list script of f's group that cannot run, once
 // per Update for each kind, group, slot and script: the apply raises a notice and a notification from it (owner decision).
 func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 	u.did(scriptWork(f))
@@ -725,9 +766,12 @@ func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 			u.refusedScripts = map[refusedScript]bool{}
 		}
 		u.refusedScripts[key] = true
-		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused",
-			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
-				f.Group, slot, name)}
+		message := fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
+			f.Group, slot, name)
+		if slot == "pre" && feedstage.ShippedPreScript(f) {
+			message = fmt.Sprintf("[ %s ] pre-script '%s', which pfBlockerNG ships, is missing; the group's lists are not updated and their last ones stay", f.Group, name)
+		}
+		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused", Message: message}
 		u.issues = append(u.issues, issue)
 		u.did(scriptWork(f), Failure{Resource: scriptWork(f), Stage: issue.Stage, Code: issue.Code, Message: issue.Message, Group: f.Group,
 			Params: map[string]any{"slot": slot, "script": name}})
@@ -948,7 +992,7 @@ func (u *updater) applyPrefixes() []string {
 // removal, within the scope (applyPrefixes); or, outside the window, the pending mark alone. Taken from the store, it also
 // hands the apply what an earlier Update published and no apply took. While the package is off it lists none of them: the
 // apply takes the package's aliases down. The token is the Updater's own snapshot's, and only an apply Update or a manual
-// Update of both scopes has one (issue #4621).
+// Update of both scopes has one (issue #4621), but not a Reload that may not build all of the change (issue #5831).
 func (u *updater) request() (apply.Request, error) {
 	outside := u.plan.Decision == worklist.Pending
 	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), PendingOutsideWindow: outside, Issues: u.issues,
@@ -1215,6 +1259,9 @@ func (u *updater) settle() error {
 		// save that settles the rest
 		if r.Scope == "both" && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0 && !u.reloadKept) {
 			u.state.ApplyHeld = false
+		}
+		if u.fileToken != "" { // a walk of every feed applied the change the file marked (issue #5713)
+			u.state.AppliedToken = u.fileToken
 		}
 	}
 	if err := u.pendingAfter(u.plan.PendingFeeds); err != nil {

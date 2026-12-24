@@ -193,8 +193,7 @@ started by pfBlockerNG Core (`pfb-core`), which runs every Update; a `post` hook
 applied. Create
 the script on the Update page's **Edit Hooks** tab, or place it on the firewall
 in `/usr/local/pkg/pfblockerng/hooks/`, named `hook_pre_<name>.star` or
-`hook_post_<name>.star`, then enable it on the **Hooks** tab. A Starlark hook,
-and every program it starts, runs as the unprivileged `_pfblockerng` account,
+`hook_post_<name>.star`, then enable it on the **Hooks** tab. A Starlark hook runs as the unprivileged `_pfblockerng` account,
 which must be able to read the file (`chgrp _pfblockerng` and `chmod 0640`); a shell or Python hook runs
 as root. Every hook has a timeout; a failing hook is logged and never aborts
 the update.
@@ -203,11 +202,11 @@ A Starlark hook (`.star`) needs no interpreter on the box: pfBlockerNG Core
 calls its `hook(ctx)`, where `ctx` holds the values below, keyed in lower case
 without `PFB_` (`ctx["trigger"]`); the flags are booleans and the changed
 aliases and groups are lists. Besides `print()`, `json` and `load()`, a hook
-gets `run(argv, timeout = 60)`, which runs a program without a shell and
-returns `{"status", "output"}`, and `http.get(url, headers = {}, timeout = 30)`
-and `http.post(url, body, headers = {}, timeout = 30)`, which return
-`{"status", "body"}`. Shell (`.sh`) and Python (`.py`) hooks are deprecated:
-they need a `#!` line and the execute bit, and pfBlockerNG provides no Python.
+gets `http.get(url, headers = {}, timeout = 30)` and
+`http.post(url, body, headers = {}, timeout = 30)`, which return
+`{"status", "body"}`. It cannot start a program: a shell or Python hook can.
+Shell (`.sh`) and Python (`.py`) hooks are deprecated: they need a
+`#!` line and the execute bit, and pfBlockerNG provides no Python.
 Every Starlark script, a hook or a list pre or post script, runs in a child that is stopped once it
 holds more than a quarter of the box's physical memory, at most 2 GiB (a sampled threshold, checked
 every few milliseconds, so one large allocation can pass it before the child stops); a list script
@@ -219,8 +218,7 @@ A Starlark hook can use credential sets (**Feeds > Credentials**): select them
 in the hook's **Credential sets** column on the **Hooks** tab. The hook reads a
 value as `ctx["secrets"]["<set>"]["<field>"]`, a string; `ctx["secrets"]` holds
 the selected sets alone, and is empty without one. The values reach the hook on
-a channel of its own, never on a command line or in the environment, and a
-program it starts with `run()` gets them only if the script hands them over.
+a channel of its own, never on a command line or in the environment.
 pfBlockerNG writes them as `[redacted]` wherever the hook's output goes (Core's
 output, the main log and the Update's log), also in the URL of a failed
 request: as typed, without the spaces around them, and URL-encoded. A value of

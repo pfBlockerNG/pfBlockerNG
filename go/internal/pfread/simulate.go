@@ -35,10 +35,8 @@ func Simulate(ctx context.Context, p fwsim.Packet) (fwsim.Result, error) {
 		if l.Groups, l.Addrs, err = Interfaces(ctx); err != nil {
 			return Env{}, err
 		}
-		policies, err := IPsec(ctx)
-		if err != nil {
-			policies = []Policy{unreadPolicies}
-		}
+		var policies []Policy
+		policies, l.Under = IPsec(ctx, l.Groups["ipsec"])
 		return Env{Loaded: l, Table: c.InTable, Lookup: Lookup, IPsec: policies}, nil
 	})
 }

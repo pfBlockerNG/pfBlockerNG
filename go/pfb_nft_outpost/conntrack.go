@@ -111,7 +111,7 @@ func (c connection) deletion() []byte {
 	return appendAttribute(b, ctaID, c.id...)
 }
 
-// conntrack asks the kernel about its connection tracking table, one request at a time.
+// conntrack asks the kernel about its connection tracking table, or its routes, one request at a time.
 type conntrack struct {
 	netfilter
 	seq uint32
@@ -171,7 +171,7 @@ func (c *conntrack) ask(request []byte, entry func(body []byte) error) error {
 					return errno
 				}
 				return nil
-			case unix.NFNL_SUBSYS_CTNETLINK<<8 | ctMsgNew:
+			case unix.NFNL_SUBSYS_CTNETLINK<<8 | ctMsgNew, unix.RTM_NEWROUTE, unix.RTM_NEWLINK:
 				if err := entry(m.body); err != nil {
 					return err
 				}

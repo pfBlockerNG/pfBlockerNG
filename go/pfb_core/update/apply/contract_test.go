@@ -141,6 +141,7 @@ type rowRequest struct {
 			Entries *int    `json:"entries"`
 			Changed *bool   `json:"changed"`
 		} `json:"groups"`
+		Regexes *int `json:"regexes"`
 	} `json:"dnsbl"`
 	Issues []struct {
 		Resource   *string `json:"resource"`
@@ -220,7 +221,7 @@ func asRequest(stdin []byte) (apply.Request, string) {
 		if in.DNSBL.Groups == nil {
 			return apply.Request{}, "Core writes the groups of a DNSBL, an empty list for none"
 		}
-		r.DNSBL = &apply.DNSBL{Generation: g, Groups: []apply.Group{}}
+		r.DNSBL = &apply.DNSBL{Generation: g, Groups: []apply.Group{}, Regexes: in.DNSBL.Regexes}
 		for _, grp := range *in.DNSBL.Groups {
 			if grp.Name == nil || grp.Entries == nil || grp.Changed == nil {
 				return apply.Request{}, "Core writes every field of a group"
@@ -319,7 +320,7 @@ var writtenOtherwise = map[string]struct{ reason, message string }{
 }
 
 // The rows Core writes byte for byte as the fixture holds them: the rows of #4038 that show what Core writes.
-var writtenByteForByte = []string{"core-writes-scope-ip", "core-writes-scope-dnsbl", "core-writes-dnsbl-without-groups",
+var writtenByteForByte = []string{"core-writes-scope-ip", "core-writes-scope-dnsbl", "core-writes-dnsbl-without-groups", "core-writes-dnsbl-regexes",
 	"core-writes-scope-both", "core-writes-nothing-to-apply", "core-writes-issues-left-out"}
 
 // firstIssue is the first issue of a decoded request, or a failure of the test that names the row.

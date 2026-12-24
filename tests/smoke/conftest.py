@@ -46,7 +46,7 @@ import socket
 import subprocess
 import tempfile
 import threading
-from collections.abc import Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -1409,10 +1409,12 @@ class _MockCallbackSink:
     body/query into a thread-safe :class:`CallbackRecord` list and answers ``200``,
     nothing more (no side effect on the guest). Bound to ``0.0.0.0`` so the WAN
     SLIRP host alias ``192.168.89.2`` reaches it, exactly like :class:`_MockFeedServer`;
-    the guest hits :meth:`guest_url`.
+    the guest hits :meth:`guest_url`. ``before_reply`` is called while the guest waits for its answer.
     """
 
     def __init__(self) -> None:
+        self.before_reply: Callable[[], None] = lambda: None
+        sink = self
         self._callbacks: list[CallbackRecord] = []
         self._condition = threading.Condition()
         self._lock = self._condition
@@ -1432,6 +1434,7 @@ class _MockCallbackSink:
                 with condition:
                     callbacks.append(rec)
                     condition.notify_all()
+                sink.before_reply()
                 self.send_response(200)
                 self.send_header("Content-Length", "0")
                 self.end_headers()

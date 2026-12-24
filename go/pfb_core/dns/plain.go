@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 )
@@ -190,13 +189,39 @@ func (g *gateway) serveUDP(conn *net.UDPConn) {
 			}
 		}
 		src, dst := proxyEndpoints(from, local)
-		switch disp, reply := g.screen(src.Addr(), dst.Addr(), true, true, wire); disp {
+		disp, reply := g.judge(src.Addr(), dst.Addr(), true, true, wire)
+		reply, opened := g.replying(src.Addr(), true, wire, reply)
+		switch disp {
 		case replyNow:
-			_, _ = conn.WriteToUDPAddrPort(decider.FitUDP(wire, reply), from)
+			if opened != nil { // the other clients' queries do not wait with it
+				g.sendUDPOnce(opened, conn, from, reply)
+				continue
+			}
+			_, _ = conn.WriteToUDPAddrPort(reply, from)
 		case toDecider:
 			g.startUDPQuery(conn, from, src, dst, listener, wire)
 		}
 	}
+}
+
+// sendUDPOnce sends reply once opened is closed, a short time at most; at once when too many queries are in flight to wait with it.
+func (g *gateway) sendUDPOnce(opened <-chan struct{}, conn *net.UDPConn, to netip.AddrPort, reply []byte) {
+	if g.udpInflight.Add(1) > int64(g.limits.UDPQueries) {
+		g.udpInflight.Add(-1)
+		_, _ = conn.WriteToUDPAddrPort(reply, to)
+		return
+	}
+	g.queries.Add(1)
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		defer g.queries.Done()
+		<-opened
+		if g.udpInflight.Add(-1) == 0 {
+			g.udpOverload.Store(false)
+		}
+		_, _ = conn.WriteToUDPAddrPort(reply, to)
+	}()
 }
 
 func (g *gateway) startUDPQuery(conn *net.UDPConn, from, src, dst netip.AddrPort, listener netip.Addr, wire []byte) {
@@ -204,10 +229,10 @@ func (g *gateway) startUDPQuery(conn *net.UDPConn, from, src, dst netip.AddrPort
 	if err != nil {
 		return
 	}
-	if g.udpInflight.Add(1) > maxUDPInflight {
+	if g.udpInflight.Add(1) > int64(g.limits.UDPQueries) {
 		g.udpInflight.Add(-1)
 		if g.udpFloor.arm(&g.udpOverload) {
-			g.logf("%d UDP queries in flight: dropping new ones until they drain", maxUDPInflight)
+			g.logf("%d UDP queries in flight: dropping new ones until they drain", g.limits.UDPQueries)
 		}
 		return
 	}
@@ -227,7 +252,7 @@ func (g *gateway) startUDPQuery(conn *net.UDPConn, from, src, dst netip.AddrPort
 			}
 			return g.up.exchangeUDPThenTCP(ctx, src, dst, w)
 		})
-		reply := decider.FitUDP(wire, g.resolve(g.ctx, src.Addr(), listener, clientUDP, wire, fwd))
+		reply := g.resolve(g.ctx, src.Addr(), listener, clientUDP, wire, fwd)
 		if g.udpInflight.Add(-1) == 0 { // the slot is free before the reply goes out
 			g.udpOverload.Store(false)
 		}
@@ -257,10 +282,10 @@ func (g *gateway) serveTCP(ln *net.TCPListener, tlsConf *tls.Config) {
 			_ = conn.Close()
 			continue
 		}
-		if g.tcpConns.Add(1) > maxTCPConns {
+		if g.tcpConns.Add(1) > int64(g.limits.TCPConns) {
 			g.tcpConns.Add(-1)
 			if g.tcpFloor.arm(&g.tcpOverload) {
-				g.logf("TCP client limit of %d reached: closing new connections until the clients drain", maxTCPConns)
+				g.logf("TCP client limit of %d reached: closing new connections until the clients drain", g.limits.TCPConns)
 			}
 			_ = conn.Close()
 			continue
@@ -319,7 +344,7 @@ func (g *gateway) handshakeTLS(tc *tls.Conn) bool {
 	return err == nil
 }
 
-// serveConn answers one client connection: up to connPipeline queries at once, each reply written when it is ready
+// serveConn answers one client connection: up to limits.ConnQueries queries at once, each reply written when it is ready
 // (RFC 7766 6.2.1.1). Unbound is asked over UDP, as a DoH or DoQ client's query is; a truncated reply is asked again
 // over the connection's own Unbound TCP connections. At the limit the connection is not read until a query is
 // answered, nor while a query waits for a slot of the budget all TCP and DoT connections share: one that finds none
@@ -376,7 +401,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		handlers sync.WaitGroup
 		wmu      sync.Mutex // frames are written one at a time, each by one Write
 		broken   bool       // a reply could not be written; guarded by wmu
-		slots    = make(chan struct{}, connPipeline)
+		slots    = make(chan struct{}, g.limits.ConnQueries)
 	)
 	defer func() { // the handlers end before the stream closes: a Close during a Write sends no close_notify
 		cancel()

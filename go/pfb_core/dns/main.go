@@ -42,6 +42,7 @@ type config struct {
 	upstream           string
 	timeout            time.Duration
 	acl                *ACL // who the gateway answers; nil: every client
+	pinholes           Pinholes
 	dotPort            int
 	dotListen          []string
 	dotListen853       []string
@@ -61,6 +62,7 @@ type config struct {
 	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks
 	noModule           bool            // pfB-DNS modes: decider.Options' fields of the same names
 	replyLog           bool
+	limits             Limits   // Config.Limits
 	dnsName            string   // Config.DNSName: DDR's target and the name answered A and AAAA; "" = none
 	nameAnswers        []string // Config.NameAnswers: LOCAL=ADDR[,ADDR] values, each parsed by newNameAnswers; need dnsName
 	ddr                bool     // Config.DDR: answer resolver.arpa. and designate the encrypted transports (RFC 9462); needs dnsName
@@ -272,6 +274,8 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	trace("ready")
 
 	g := newGateway(acl, fe.Resolve, newUpstream(cfg.upstream, cfg.timeout), cfg.timeout, logf)
+	g.setLimits(cfg.limits)
+	g.pinholes = cfg.pinholes
 	g.ddr, g.names = ddrAnswers, names
 	if cfg.forward != nil {
 		g.installRouter(cfg.forward, cfg.notify)

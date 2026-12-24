@@ -4,7 +4,7 @@
   the file is gone, and Core lists and reads it under its bare name.
 * A list whose saved ``script_pre`` names that script by its bare name, as 4.0 saved it, still runs it in an Update:
   the feed row the script drops is not in the pf table.
-* Core's built-ins (its share) are listed as built-in, so a shipped script is found without any folder flag.
+* Core's built-ins (of the shipped feeds bundle) are listed as built-in, so one is found without any folder flag.
 """
 
 from __future__ import annotations

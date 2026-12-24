@@ -860,6 +860,13 @@ if (!function_exists('interface_has_gateway')) {
 	}
 }
 
+if (!function_exists('interface_has_gatewayv6')) {
+	// pfSense interfaces.inc: the IPv6 twin of interface_has_gateway(). Reads $GLOBALS['pfb_test_interfaces_with_gatewayv6'].
+	function interface_has_gatewayv6($friendly) {
+		return in_array($friendly, $GLOBALS['pfb_test_interfaces_with_gatewayv6'] ?? [], TRUE);
+	}
+}
+
 if (!function_exists('get_staticroutes')) {
 	// pfSense util.inc: the static routes of config.xml (staticroutes/route) that are subnets, without the
 	// disabled ones when $returnenabledroutesonly (alias expansion is not modelled).
@@ -906,9 +913,27 @@ if (!function_exists('get_interface_subnetv6')) {
 	// pfSense interfaces.inc: returns the runtime IPv6 prefix length (integer as string)
 	// for a friendly interface name, or null when unconfigured. Tests seed
 	// $GLOBALS['pfb_test_interface_subnetv6'] (map of name => bits string, default []).
+	// As upstream, '_vip<uniqid>' answers with the prefix length of that virtual IP.
 	function get_interface_subnetv6($interface = 'wan') {
 		$map = $GLOBALS['pfb_test_interface_subnetv6'] ?? [];
+		foreach (config_get_path('virtualip/vip', []) as $vip) {
+			if (isset($vip['uniqid']) && $interface === "_vip{$vip['uniqid']}") {
+				return $vip['subnet_bits'] ?? null;
+			}
+		}
 		return $map[$interface] ?? null;
+	}
+}
+
+if (!function_exists('link_interface_to_bridge')) {
+	// pfSense interfaces.inc: the bridge that friendly interface $int is a member of, or null.
+	function link_interface_to_bridge($int) {
+		foreach (config_get_path('bridges/bridged', []) as $bridge) {
+			if (in_array($int, explode(',', $bridge['members']))) {
+				return $bridge['bridgeif'];
+			}
+		}
+		return null;
 	}
 }
 
@@ -934,8 +959,28 @@ if (!function_exists('get_configured_ipv6_addresses')) {
 	// for every interface that currently has an IPv6 address (incl. track6/dhcp6/SLAAC).
 	// Tests seed $GLOBALS['pfb_test_configured_ipv6'] (same map the per-interface
 	// get_interface_ipv6() reads from, so one seed covers both). Default → [].
+	// As upstream, the IPv6 IP aliases and CARP addresses of virtualip/vip follow, keyed '_vip<uniqid>'.
 	function get_configured_ipv6_addresses($linklocal_fallback = false) {
-		return $GLOBALS['pfb_test_configured_ipv6'] ?? [];
+		$addresses = $GLOBALS['pfb_test_configured_ipv6'] ?? [];
+		foreach (config_get_path('virtualip/vip', []) as $vip) {
+			if (isset($vip['uniqid']) && in_array($vip['mode'] ?? '', ['ipalias', 'carp'], TRUE) && is_ipaddrv6($vip['subnet'] ?? '')) {
+				$addresses["_vip{$vip['uniqid']}"] ??= inet_ntop(inet_pton($vip['subnet']));
+			}
+		}
+		return $addresses;
+	}
+}
+
+if (!function_exists('pfSense_get_ifaddrs')) {
+	// pfSense PHP module: every address a REAL interface carries, as ['addrs' => [['addr' => ...], ...], 'addrs6' => ...],
+	// or NULL for an interface the system does not have. Tests seed $GLOBALS['pfb_test_ifaddrs'] (real name => addresses).
+	function pfSense_get_ifaddrs(string $interface): ?array {
+		$addresses = $GLOBALS['pfb_test_ifaddrs'][$interface] ?? NULL;
+		if ($addresses === NULL) {
+			return NULL;
+		}
+		$rows = static fn (string $family): array => array_map(static fn (string $ip): array => ['addr' => $ip], array_values(array_filter($addresses, $family)));
+		return ['addrs' => $rows('is_ipaddrv4'), 'addrs6' => $rows('is_ipaddrv6')];
 	}
 }
 
@@ -1720,6 +1765,25 @@ if (!function_exists('bin_to_compressed_ip6')) {
 	}
 }
 
+if (!function_exists('is_iprange')) {
+	// pfSense util.inc, VENDORED VERBATIM: 4 or 6 for an "a-b" range of one family, else false.
+	// Body byte-identical at CE 2.8.0 (ed6c2eb84595), CE 2.8.1 (97f9eb5c819f) and master
+	// (62d7ebfacbdd, 2026-03-17) on the public pfsense/pfsense mirror.
+	function is_iprange($range) {
+		if (substr_count($range, '-') != 1) {
+			return false;
+		}
+		list($ip1, $ip2) = explode ('-', $range);
+		if (is_ipaddrv4($ip1) && is_ipaddrv4($ip2)) {
+			return 4;
+		}
+		if (is_ipaddrv6($ip1) && is_ipaddrv6($ip2)) {
+			return 6;
+		}
+		return false;
+	}
+}
+
 if (!function_exists('ip_range_to_subnet_array')) {
 	/*
 	 * Convert an IPv4 or IPv6 IP range to an array of subnets which can contain the range.
@@ -2167,6 +2231,33 @@ if (!class_exists('Form_Input', FALSE)) {
 	}
 }
 
+if (!class_exists('Form_Select', FALSE)) {
+	// pfSense's Form_Select: it marks the selected options with the loose comparisons of Form_Select::_getInput().
+	class Form_Select extends Form_Input
+	{
+		public function __construct(string $name, ?string $title, private mixed $selected, private array $options, private bool $multiple = FALSE)
+		{
+			parent::__construct($multiple ? "{$name}[]" : $name, $title);
+		}
+
+		public function setAttribute(string $key, mixed $value = NULL): static
+		{
+			return $this;
+		}
+
+		public function __toString(): string
+		{
+			$options = '';
+			foreach ($this->options as $value => $name) {
+				$selected = $this->multiple ? in_array($value, (array) $this->selected) : $this->selected == $value;
+				$options .= '<option value="' . htmlspecialchars((string) $value) . '"' . ($selected ? ' selected' : '') . '>'
+					. htmlspecialchars((string) $name) . '</option>';
+			}
+			return '<select name="' . htmlspecialchars($this->name) . "\">{$options}</select>";
+		}
+	}
+}
+
 // Stand-ins for the functions of pfSense that expand a firewall alias.
 
 if (!function_exists('alias_make_table')) {
@@ -2181,4 +2272,11 @@ if (!function_exists('filter_expand_alias_array')) {
 		}
 		return isset($GLOBALS['aliastable'][$name]) ? ($GLOBALS['pfb_test_expanded'][$name] ?? ['']) : ['no alias table'];
 	}
+}
+
+/** A feeds bundle (issue #5692) of $catalog and its $texts by locale, as Core's share holds one; pfSense's pages do not check its signature. */
+function pfb_test_feeds_bundle(array $catalog, array $texts = ['en' => []]): string
+{
+	return "signature\n" . json_encode(['format' => 1, 'version' => 'v2026-12-23.1.aaaaaaa', 'catalog' => $catalog, 'scripts' => [], 'texts' => $texts],
+		JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
 }

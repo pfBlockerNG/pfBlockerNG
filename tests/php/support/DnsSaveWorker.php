@@ -144,6 +144,10 @@ $_POST = [
 	// the forwarding settings (issue #4298), at their defaults
 	'pfb_dns_mode' => 'unbound', 'pfb_dns_servers' => 'system', 'pfb_dns_custom_servers' => '', 'pfb_dns_transport' => 'normal',
 	'pfb_dns_cache_max' => '3600', 'pfb_dns_cache_size' => '10000',
+	// the concurrency limits (issue #5728), at their defaults
+	'pfb_dns_max_udp_queries' => '512', 'pfb_dns_max_tcp_queries' => '512', 'pfb_dns_max_doh_doq_queries' => '512',
+	'pfb_dns_max_tcp_conns' => '128', 'pfb_dns_max_doh_conns' => '128', 'pfb_dns_max_doq_conns' => '128',
+	'pfb_dns_max_conn_queries' => '32', 'pfb_dns_idle_timeout' => '30',
 	// the DNS General settings: DNS Reply Logging unticked, no Resolver addresses
 	'pfb_dns_listen_vip4' => 'none', 'pfb_dns_listen_vip6' => 'none', 'pfb_dns_listen_interface' => 'lo0',
 ];

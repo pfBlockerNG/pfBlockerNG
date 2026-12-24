@@ -194,7 +194,7 @@ def group_local_values(tag: str, gateway: str) -> dict[str, str]:
     }
 
 
-# Every ``sync: local`` registry key (pfb_cfg_registry(): the 60 that never leave a node) the two guests keep apart, as
+# Every ``sync: local`` registry key (pfb_cfg_registry(): those that never leave a node) the two guests keep apart, as
 # (A's value, B's value). Each is a value the package reads as given, and none breaks a node's apply pass or DNSBL.
 _LOG_SINKS = (
     "log",
@@ -213,6 +213,15 @@ LOCAL_SEEDS: dict[str, tuple[str, str]] = {
     # pfB-DNS's reply cache bounds (#4303): any value serves
     f"{DNS}/pfb_dns_cache_max": ("1800", "7200"),
     f"{DNS}/pfb_dns_cache_size": ("5000", "20000"),
+    # its concurrency limits (#5728): any value in range serves
+    f"{DNS}/pfb_dns_max_udp_queries": ("1024", "256"),
+    f"{DNS}/pfb_dns_max_tcp_queries": ("1024", "256"),
+    f"{DNS}/pfb_dns_max_doh_doq_queries": ("1024", "256"),
+    f"{DNS}/pfb_dns_max_tcp_conns": ("256", "64"),
+    f"{DNS}/pfb_dns_max_doh_conns": ("256", "64"),
+    f"{DNS}/pfb_dns_max_doq_conns": ("256", "64"),
+    f"{DNS}/pfb_dns_max_conn_queries": ("64", "16"),
+    f"{DNS}/pfb_dns_idle_timeout": ("60", "15"),
     f"{IP}/maxmind_locale": ("de", "fr"),
     f"{IP}/asn_reporting": ("on", ""),
     f"{IP}/enable_rdns": ("on", ""),
@@ -279,6 +288,7 @@ UNSEEDED_LOCAL_KEYS = {
     h.dns_config_path(
         "pfb_dns_ddr_doh_443_interfaces"
     ): "read only while DoH is on (pfb_dns_proxy_ddr_doh_443_addresses()), which this harness leaves off: a seeded value changes nothing",
+    f"{DNS}/pfb_zta_interfaces": "names the interfaces of this node whose clients pfB-ZTA protects (#5744): a seeded one would tag the guests' own connections",
     **{
         h.dns_config_path(
             f"pfb_dns_{leaf}"

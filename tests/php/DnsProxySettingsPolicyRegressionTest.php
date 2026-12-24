@@ -89,6 +89,9 @@ final class DnsProxySettingsPolicyRegressionTest extends TestCase
 			// the forwarding section's own fields, at their defaults, as the page posts them (#4303)
 			'pfb_dns_mode' => 'unbound', 'pfb_dns_servers' => 'system', 'pfb_dns_custom_servers' => '', 'pfb_dns_transport' => 'normal',
 			'pfb_dns_cache_max' => '3600', 'pfb_dns_cache_size' => '10000',
+			'pfb_dns_max_udp_queries' => '512', 'pfb_dns_max_tcp_queries' => '512', 'pfb_dns_max_doh_doq_queries' => '512',
+			'pfb_dns_max_tcp_conns' => '128', 'pfb_dns_max_doh_conns' => '128', 'pfb_dns_max_doq_conns' => '128',
+			'pfb_dns_max_conn_queries' => '32', 'pfb_dns_idle_timeout' => '30',
 		];
 	}
 

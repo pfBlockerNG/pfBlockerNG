@@ -34,6 +34,7 @@ type Facts struct {
 type Interface struct {
 	State     string   `json:"state"`
 	Addresses []string `json:"addresses"`
+	Device    string   `json:"device,omitempty"` // the name the firewall's rules know it by; "": it has none
 }
 
 // Carrier is one configured interface: its description and own addresses.

@@ -1,0 +1,264 @@
+"""Issue #5744: pfB-ZTA tags the connections of a protected interface, on a real box.
+
+``dns/pfb_zta_interfaces`` protects the LAN, and an administrator's own rule blocks what is tagged ``pfb_zta_denied``:
+
+* a client connects to an address only once pfB-DNS gave it that address, and right after the reply;
+* it opens nothing for another client, nor another address, and the administrator's other rules still decide;
+* DNS, the firewall itself, IPv6 neighbour discovery, broadcast and multicast are never denied;
+* the pinholes outlive a filter reload and a restart of Core;
+* a client that a Captive Portal lets through still gets through it: our tag does not take the place of pfSense's;
+* turned off, or with the package removed, nothing is tagged and nothing is left in pf.
+
+Run it on the pool::
+
+    scripts/local-smoke.sh --filter test_smoke_zta
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import socket
+import threading
+from collections.abc import Iterator
+
+import pytest
+
+from . import helpers as h
+from .conftest import CLIENT_LAN_IP, GUEST_TO_HOST_ALIAS, SmokeVM
+
+pytestmark = [pytest.mark.smoke, pytest.mark.timeout(900)]
+
+FIREWALL = "192.168.1.1"
+SECOND = "192.168.1.11"  # a second client, on the LAN client's own interface
+ZTA = h.dns_config_path("pfb_zta_interfaces")
+SAVED = "/var/tmp/smoke5744.json"
+DOMAIN = h.unique_domain("zta")
+PATHS = json.dumps(
+    [ZTA, h.dns_config_path("pfb_dns"), f"{h.CFG_GLOBAL}/enable_cb", "filter/rule", "unbound/hosts", "captiveportal"]
+)
+SETUP = """
+require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
+file_put_contents('%(saved)s', json_encode(array_map(fn($p) => config_get_path($p), json_decode('%(paths)s'))));
+$block = ['type' => 'reject', 'interface' => 'lan', 'source' => ['any' => ''], 'destination' => ['any' => '']];
+$rules = config_get_path('filter/rule', []);
+$denied = ['ipprotocol' => 'inet46', 'tagged' => 'pfb_zta_denied', 'log' => '', 'descr' => 'smoke5744 denied'] + $block;
+$port = ['destination' => ['any' => '', 'port' => '%(port)d'], 'ipprotocol' => 'inet', 'protocol' => 'tcp'] + $block;
+array_unshift($rules, $denied, $port);
+config_set_path('filter/rule', $rules);
+config_set_path('unbound/hosts', [['host' => 'one', 'domain' => '%(domain)s', 'ip' => '%(one)s'],
+    ['host' => 'two', 'domain' => '%(domain)s', 'ip' => '%(two)s']]);
+config_set_path('%(enable)s', 'on');
+config_set_path('%(pfb_dns)s', 'on');
+write_config('smoke 5744');
+echo 'OK';
+"""
+PORTAL = """
+require_once('captiveportal.inc');
+global $cpzone, $cpzoneid;  // pfSsh.php runs this inside a function
+$cpzone = 'smoke5744';
+$cpzoneid = 5744;
+$zone = ['zone' => $cpzone, 'zoneid' => $cpzoneid, 'interface' => 'lan', 'auth_method' => 'none', 'enable' => '',
+    'allowedip' => [['ip' => '%s', 'sn' => '32', 'dir' => 'both']]];
+config_set_path("captiveportal/{$cpzone}", $zone);
+write_config('smoke 5744: portal');
+captiveportal_configure_zone($zone);
+echo 'OK';
+"""
+RESTORE = """
+require_once('captiveportal.inc');
+global $cpzone, $cpzoneid;  // pfSsh.php runs this inside a function
+$cpzone = 'smoke5744';
+$cpzoneid = 5744;
+if (config_get_path("captiveportal/{$cpzone}") !== NULL) {
+    config_del_path("captiveportal/{$cpzone}/enable");
+    captiveportal_configure_zone(config_get_path("captiveportal/{$cpzone}"));
+}
+foreach (array_combine(json_decode('%(paths)s'), json_decode(file_get_contents('%(saved)s'), TRUE)) as $path => $was) {
+    if ($was === NULL) { config_del_path($path); } else { config_set_path($path, $was); }
+}
+write_config('smoke 5744: restore');
+echo 'OK';
+"""
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+class Net:
+    """The box, its LAN client and two web servers behind the WAN, each on two addresses."""
+
+    def __init__(self, box: SmokeVM, client: SmokeVM, two: str, port: int, blocked_port: int) -> None:
+        self.box, self.client = box, client
+        self.one, self.two, self.port, self.blocked_port = GUEST_TO_HOST_ALIAS, two, port, blocked_port
+
+    def on_client(self, script: str) -> str:
+        dev = "dev=$(ip -4 -o addr show | awk '/192\\.168\\.1\\./{print $2; exit}'); "
+        ran = self.client.ssh("/bin/sh", "-c", dev + script, timeout=60)
+        return (ran.stdout + ran.stderr).strip()
+
+    def curl(self, src: str, dst: str, port: int) -> str:
+        return f"curl -s -o /dev/null --connect-timeout 3 --interface {src} http://{dst}:{port}/; echo rc=$?"
+
+    def reaches(self, src: str, dst: str, port: int | None = None) -> bool:
+        return self.on_client(self.curl(src, dst, port or self.port)).endswith("rc=0")
+
+    def pf(self) -> str:
+        return self.box.ssh(
+            "a=userrules/pfb_zta; /sbin/pfctl -a $a -sr; for b in $(jot 64 0); do /sbin/pfctl -a $a/b$b -sr; done;"
+            ' /sbin/pfctl -a "$a/*" -vsT'
+        ).stdout
+
+    def portal(self) -> str:
+        return self.box.ssh(
+            "/sbin/pfctl -a 'cpzoneid_5744_allowedhosts/*' -se; /sbin/pfctl -se; /sbin/pfctl -sr | grep -i portal"
+        ).stdout
+
+
+@pytest.fixture(scope="module")
+def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
+    servers = [http.server.ThreadingHTTPServer(("0.0.0.0", 0), _Handler) for _ in range(2)]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    port, blocked_port = (server.server_address[1] for server in servers)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:  # the runner's own address, which the WAN reaches too
+        s.connect(("192.0.2.1", 9))
+        two = str(s.getsockname()[0])
+    values = {
+        "saved": SAVED,
+        "paths": PATHS,
+        "port": blocked_port,
+        "one": GUEST_TO_HOST_ALIAS,
+        "two": two,
+        "domain": DOMAIN,
+        "enable": f"{h.CFG_GLOBAL}/enable_cb",
+        "pfb_dns": h.dns_config_path("pfb_dns"),
+    }
+    h.deploy(smoke_vm)
+    n = Net(smoke_vm, client_vm, two, port, blocked_port)
+    hosts = f"{n.one} {n.two}"
+    try:
+        done = h.php_eval(smoke_vm, SETUP % values)
+        assert "OK" in done.stdout, done.stdout + done.stderr
+        n.on_client(
+            f"ip addr replace {SECOND}/24 dev $dev; "
+            f"for d in {hosts}; do ip route replace $d/32 via {FIREWALL} dev $dev; done"
+        )
+        h.await_pfb_dns_settings(smoke_vm)
+        yield n
+    finally:
+        try:
+            n.on_client(f"ip addr del {SECOND}/24 dev $dev; for d in {hosts}; do ip route del $d/32; done")
+        finally:
+            for server in servers:
+                server.shutdown()
+            h.release_pfb_dns(smoke_vm)  # while pfBlockerNG is still on: off, no Update gives port 53 back
+            done = h.php_eval(smoke_vm, RESTORE % values)
+            h.tell_core_the_settings_changed(smoke_vm)
+            h.apply_filter_sync(smoke_vm)
+        assert "OK" in done.stdout, done.stdout + done.stderr
+
+
+def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
+    # Given no protected interface: the administrator's rule on the tag matches nothing
+    h.apply_filter_sync(net.box)
+    for src in (CLIENT_LAN_IP, SECOND):
+        assert net.reaches(src, net.one) and net.reaches(src, net.two), f"{src} is blocked with pfB-ZTA off"
+    assert not net.reaches(CLIENT_LAN_IP, net.one, net.blocked_port), "the administrator's port rule does not block"
+
+    # As the Outpost relies on: pfctl lists the tables of an anchor that holds no other yet
+    anchor = "userrules/smoke5744"
+    listed = net.box.ssh(
+        f"echo 'anchor \"*\"' | /sbin/pfctl -q -a {anchor} -f - && /sbin/pfctl -a '{anchor}/*' -vsT; rc=$?;"
+        f" /sbin/pfctl -q -a {anchor} -F rules; exit $rc"
+    )
+    assert (listed.returncode, listed.stdout) == (0, ""), listed.stdout + listed.stderr
+
+    # When the LAN is protected, before any lookup: nothing outside can be reached, and what is on the network can.
+    # No filter reload is needed: pfSense's own ruleset has the anchor's place
+    h.config_set(net.box, ZTA, "lan")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1)
+    held = net.pf()
+    assert "pfb_zta_denied" in held, f"Core set up no tagging:\n{held}"
+    assert not net.reaches(CLIENT_LAN_IP, net.one), f"a connection without a lookup is not denied:\n{held}"
+    assert net.on_client(f"ping -c 1 -W 2 {FIREWALL} >/dev/null; echo rc=$?").endswith("rc=0")
+    lan6 = h.get_lan_ipv6(net.box)
+    pinged = net.on_client(f"ip -6 neigh flush dev $dev; ping -6 -c 3 -W 2 {lan6}; echo rc=$?")
+    assert pinged.endswith("rc=0"), f"the firewall is not reached over IPv6: {pinged}"
+    net.on_client(
+        "bash -c 'echo x > /dev/udp/224.0.0.251/5353'; "
+        "for d in 255.255.255.255 192.168.1.255; do ping -b -c 1 -W 1 $d; done"
+    )
+    logged = net.box.ssh(f"tail -n 300 /var/log/filter.log | grep ',{CLIENT_LAN_IP},'").stdout
+    assert f",{CLIENT_LAN_IP},{net.one}," in logged, f"the denied connection is not logged:\n{logged}"
+    for to in ("224.0.0.251", "255.255.255.255", "192.168.1.255"):
+        assert f",{CLIENT_LAN_IP},{to}," not in logged, f"broadcast or multicast is denied:\n{logged}"
+
+    # When the client asks for a name: its address is open as soon as the reply is there, for it alone
+    asked = f"dig +short +tries=1 +time=5 -b {CLIENT_LAN_IP} @{FIREWALL} one.{DOMAIN}; "
+    said = net.on_client(asked + net.curl(CLIENT_LAN_IP, net.one, net.port))
+    assert said.split() == [net.one, "rc=0"], f"{said}\n{net.pf()}"
+    assert not net.reaches(SECOND, net.one), "another client can use the pinhole"
+    assert not net.reaches(CLIENT_LAN_IP, net.two), "another address is open"
+    assert not net.reaches(CLIENT_LAN_IP, net.one, net.blocked_port), "the pinhole overrides the administrator's rule"
+
+    # Then a filter reload keeps it
+    before = net.pf()
+    h.apply_filter_sync(net.box)
+    assert net.pf() == before
+    assert net.reaches(CLIENT_LAN_IP, net.one), f"the reload lost the pinhole:\n{before}"
+    assert not net.reaches(SECOND, net.one), f"the reload opened the pinhole to another client:\n{before}"
+
+    # and so does the next Core, which knows no lookup; it opens more
+    pid = h.pfb_core_pid(net.box)
+    assert pid, "no Core runs"
+    net.box.ssh(f"kill {pid}")
+    h.wait_until(lambda: h.pfb_core_pid(net.box) not in ("", pid), timeout=60, interval=1)
+    assert h.pfb_core_pid(net.box) not in ("", pid), "the Outpost started no new Core"
+    h.wait_core_api(net.box)
+    h.await_pfb_dns_settings(net.box)
+    said = net.on_client(asked.replace("one.", "two.") + net.curl(CLIENT_LAN_IP, net.two, net.port))
+    assert said.split() == [net.two, "rc=0"], f"{said}\n{net.pf()}"
+    assert net.reaches(CLIENT_LAN_IP, net.one), f"the new Core lost the pinhole:\n{net.pf()}"
+    assert not net.reaches(SECOND, net.one), f"the new Core opened the pinhole to another client:\n{net.pf()}"
+
+    # When the package is removed: Core stops and leaves pf as it is, and the teardown leaves no rule and no table there
+    net.box.ssh(f"{h.PFB_CORE_RC} stop")
+    assert h.pfb_core_pid(net.box) == "", "Core still runs"
+    assert "pfb_zta_denied" in net.pf(), "a Core that stops took the tagging away"
+    h.php_eval(net.box, "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); pfb_zta_teardown();")
+    assert net.pf().strip() == ""
+    assert net.reaches(SECOND, net.one), "a connection is denied after the removal"
+    h.config_set(net.box, ZTA, "")
+    net.box.ssh(f"{h.PFB_CORE_RC} start")
+    h.wait_core_api(net.box)
+    h.await_pfb_dns_settings(net.box)
+
+    # Given a Captive Portal that knows one client: it lets that one through by a tag of its own
+    done = h.php_eval(net.box, PORTAL % CLIENT_LAN_IP)
+    assert "OK" in done.stdout, done.stdout + done.stderr
+    h.apply_filter_sync(net.box)
+    assert net.reaches(CLIENT_LAN_IP, net.one), f"the portal blocks a client it knows:\n{net.portal()}"
+    assert not net.reaches(SECOND, net.one), f"the portal lets a client through that it does not know:\n{net.portal()}"
+
+    # When the LAN is protected again: the portal still lets it through, to the address from the reply only
+    h.config_set(net.box, ZTA, "lan")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1)
+    said = net.on_client(asked + net.curl(CLIENT_LAN_IP, net.one, net.port))
+    assert said.split() == [net.one, "rc=0"], f"{said}\n{net.portal()}\n{net.pf()}"
+    assert not net.reaches(CLIENT_LAN_IP, net.two), "another address is open behind the portal"
+
+    # When it is turned off: nothing is tagged, and pf holds no rule and no table of it
+    h.config_set(net.box, ZTA, "")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1)
+    assert net.pf().strip() == ""
+    assert net.reaches(CLIENT_LAN_IP, net.two), "a connection is denied with pfB-ZTA off"

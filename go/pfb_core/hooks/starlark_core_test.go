@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -61,15 +60,6 @@ func TestAStarlarkHookRunsInCoreAndOnlyTheOthersAreTheOutpostsJobs(t *testing.T)
 	}
 }
 
-// awaitLine waits for a line in f, a FIFO of fifo's.
-func awaitLine(t *testing.T, what string, f *os.File) {
-	t.Helper()
-	_ = f.SetReadDeadline(time.Now().Add(hang))
-	if _, err := f.Read(make([]byte, 8)); err != nil {
-		t.Fatalf("hung: %s: %v", what, err)
-	}
-}
-
 // Core judges a .star hook's file itself, as the Outpost does the others' (hookfile.Vet): one it does not run is skipped with
 // the reason, and so is every one while Core was given no folder, whatever its working directory holds.
 func TestAStarlarkHookCoreDoesNotRunIsSkippedWithItsReason(t *testing.T) {
@@ -99,9 +89,8 @@ func TestAStarlarkHookCoreDoesNotRunIsSkippedWithItsReason(t *testing.T) {
 	}
 }
 
-// Scenario: a .star hook on the link reaches its timeout, or its run is cancelled, while a program of its run() runs. The
-// program holds a FIFO open for writing, so the FIFO's reader gets EOF only once it is dead.
-func TestAStarlarkHookOnTheLinkEndsWithWhatItRuns(t *testing.T) {
+// Scenario: a .star hook on the link reaches its timeout, or its run is cancelled, while it waits for a web service. Its process ends.
+func TestAStarlarkHookOnTheLinkEndsAtItsTimeoutOrWithItsRun(t *testing.T) {
 	if hookstest.AsUser(t) {
 		return
 	}
@@ -116,13 +105,8 @@ func TestAStarlarkHookOnTheLinkEndsWithWhatItRuns(t *testing.T) {
 		{"cancel", 3600, true, "[ pfB Hook ] pre run cancelled; 0 enabled hooks did not run\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			held := fifo(t, filepath.Join(dir, "held"))
-			started := fifo(t, filepath.Join(dir, "started"))
-			writeFile(t, filepath.Join(dir, "hook_pre_t.star"), fmt.Sprintf(`
-def hook(ctx):
-    run(["/bin/sh", "-c", "trap '' TERM; exec 3> %[1]s/held; echo go > %[1]s/started; while :; do /bin/sleep 1; done"], timeout = 3600)
-`, dir), 0o644)
+			dir, service := t.TempDir(), newHeldService(t)
+			writeFile(t, filepath.Join(dir, "hook_pre_t.star"), service.hook(), 0o644)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var log bytes.Buffer
@@ -131,13 +115,7 @@ def hook(ctx):
 				done <- hooks.Runner{Dir: dir, Log: &log, Grace: time.Second}.Run(ctx, "pre",
 					[]hooks.Hook{{When: "pre", Script: "hook_pre_t.star", Enabled: true, Timeout: c.timeout}}, hooks.Context{})
 			}()
-			awaitLine(t, "the program to start", started)
-			reader, err := os.OpenFile(held.Name(), os.O_RDONLY|syscall.O_NONBLOCK, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer reader.Close()
-			_ = held.Close() // the program alone holds its writing end now
+			awaitEvent(t, "the hook to start", service.asked)
 			if c.cancel {
 				cancel()
 			}
@@ -147,10 +125,7 @@ def hook(ctx):
 			case <-time.After(hang):
 				t.Fatal("STUCK: the run did not return")
 			}
-			_ = reader.SetReadDeadline(time.Now().Add(hang))
-			if _, err := io.ReadAll(reader); err != nil {
-				t.Errorf("the program outlives its hook: %v", err)
-			}
+			awaitEvent(t, "the hook's process to end", service.gone)
 			if cut != c.cancel || !strings.HasSuffix(log.String(), c.want) {
 				t.Errorf("cut %v, log %q; want cut %v and %q at the end", cut, log.String(), c.cancel, c.want)
 			}
@@ -159,19 +134,14 @@ def hook(ctx):
 }
 
 // A .star hook keeps its caller's lock (Runner.Hold) until it ends, so that a caller killed while it runs does not free the
-// lock early; no program it runs gets the lock, which a service it leaves running would keep.
-func TestAStarlarkHookKeepsTheCallersLockAndItsProgramsDoNot(t *testing.T) {
+// lock early.
+func TestAStarlarkHookKeepsTheCallersLock(t *testing.T) {
 	if hookstest.AsUser(t) {
 		return
 	}
 	onLink(t, func(link.Job, *net.UnixConn, []*os.File) link.Outcome { return link.Outcome{} })
-	dir := t.TempDir()
-	started, goOn := fifo(t, filepath.Join(dir, "started")), fifo(t, filepath.Join(dir, "go"))
-	writeFile(t, filepath.Join(dir, "hook_pre_t.star"), fmt.Sprintf(`
-def hook(ctx):
-    r = run(["/bin/sh", "-c", "for fd in 3 4 5 6 7 8 9; do ( : >&$fd ) 2>/dev/null && echo open $fd; done; echo go > %[1]s/started; read _ < %[1]s/go"])
-    print("fds=%%r" %% r["output"])
-`, dir), 0o644)
+	dir, service := t.TempDir(), newHeldService(t)
+	writeFile(t, filepath.Join(dir, "hook_pre_t.star"), service.hook(), 0o644)
 	path := filepath.Join(dir, "lock")
 	lock, err := os.Create(path)
 	if err != nil {
@@ -201,25 +171,25 @@ def hook(ctx):
 	held := int(lock.Fd())
 	var log bytes.Buffer
 	done := start(context.Background(), hooks.Runner{Dir: dir, Log: &log, Grace: time.Second, Hold: lock}, pre("hook_pre_t.star"), hooks.Context{})
-	awaitLine(t, "the hook to start", started)
+	awaitEvent(t, "the hook to start", service.asked)
 	if err := unix.Dup2(int(null.Fd()), held); err != nil { // the caller no longer has the lock, as after its death; Close would race with the runner
 		t.Fatal(err)
 	}
 	if free() {
 		t.Error("the lock is free while the hook runs")
 	}
-	release(t, goOn)
+	close(service.answer)
 	finished(t, done)
 	if !free() {
 		t.Error("the lock is held after the hook ended")
 	}
-	if !strings.Contains(log.String(), `fds=""`) {
-		t.Errorf("log %q: a program of the hook got a descriptor", log.String())
+	if !strings.Contains(log.String(), "pre #0 completed") {
+		t.Errorf("log %q, want the hook completed", log.String())
 	}
 }
 
 // Scenario: an Update's worker is KILLed with a .star hook running: its whole process group when the Outpost goes away
-// (process.OnHangup in update.runWorker), or it alone, as by the out-of-memory killer. The hook and its program die with the
+// (process.OnHangup in update.runWorker), or it alone, as by the out-of-memory killer. The hook dies with the
 // worker, and the Update lock is free: nobody is left to enforce the hook's timeout.
 func TestAStarlarkHookDiesWithItsWorker(t *testing.T) {
 	if hookstest.AsUser(t) {
@@ -246,34 +216,21 @@ func TestAStarlarkHookDiesWithItsWorker(t *testing.T) {
 		target int // what of the worker's pid is killed: 1 the process, -1 its group
 	}{{"its group", -1}, {"alone", 1}} {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			held, started := fifo(t, filepath.Join(dir, "held")), fifo(t, filepath.Join(dir, "started"))
+			dir, service := t.TempDir(), newHeldService(t)
 			writeFile(t, filepath.Join(dir, "lock"), "", 0o644)
-			writeFile(t, filepath.Join(dir, "hook_pre_t.star"), fmt.Sprintf(`
-def hook(ctx):
-    run(["/bin/sh", "-c", "exec 3> %[1]s/held; echo go > %[1]s/started; exec sleep 120"], timeout = 120)
-`, dir), 0o644)
+			writeFile(t, filepath.Join(dir, "hook_pre_t.star"), service.hook(), 0o644)
 			cmd := exec.Command(self, "-test.run=^TestAStarlarkHookDiesWithItsWorker$")
 			cmd.Env = append(os.Environ(), worker+"="+dir)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // as the Update's worker
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			awaitLine(t, "the program to start", started)
-			reader, err := os.OpenFile(held.Name(), os.O_RDONLY|syscall.O_NONBLOCK, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer reader.Close()
-			_ = held.Close() // the program alone holds its writing end now
+			awaitEvent(t, "the hook to start", service.asked)
 			if err := syscall.Kill(c.target*cmd.Process.Pid, syscall.SIGKILL); err != nil {
 				t.Fatal(err)
 			}
 			_ = cmd.Wait()
-			_ = reader.SetReadDeadline(time.Now().Add(hang))
-			if _, err := io.ReadAll(reader); err != nil {
-				t.Errorf("the program outlives the worker: %v", err)
-			}
+			awaitEvent(t, "the hook to die with its worker", service.gone)
 			await(t, "the Update lock is held after the worker's death", func() bool {
 				lock, err := os.Open(filepath.Join(dir, "lock"))
 				if err != nil {

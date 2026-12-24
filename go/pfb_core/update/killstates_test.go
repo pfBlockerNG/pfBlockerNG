@@ -95,6 +95,30 @@ func (fx *loopFixture) groupOf(t *testing.T, id, name string) map[string]any {
 	return nil
 }
 
+// While Suppression is off the sets hold the addresses of the suppression lists too, so those end their connections.
+func TestTheSuppressionListsExemptOnlyWhileSuppressionIsOn(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		fx := newLoopFixture(t)
+		fx.everySetKind(t)
+		fx.settings["ingest"]["suppression"] = on
+		fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "93.184.216.0/24"}}
+		fx.settings["policy/ip"]["suppressionV6"] = []any{map[string]any{"cidr": "2606:4700:8::/48"}}
+		k := fx.killStates(t)
+		if _, err := fx.run(t, manual()); err != nil {
+			t.Fatal(err)
+		}
+		got := k.sent("exempt")
+		if len(got) != 1 || !slices.Contains(got[0], "10.0.0.0/8") {
+			t.Fatalf("Suppression %v: exempt = %q, want one request with the private ranges", on, got)
+		}
+		for _, cidr := range []string{"93.184.216.0/24", "2606:4700:8::/48"} {
+			if slices.Contains(got[0], cidr) != on {
+				t.Errorf("Suppression %v: %s exempt: %v", on, cidr, !on)
+			}
+		}
+	}
+}
+
 // #4931: WHEN an Update loaded sets of every kind with Kill States on THEN the Outpost is asked once to test the Deny sets whose
 // list does not have States Removal off, and to leave out the private and similar ranges, the suppression lists and the Permit
 // lists' own entries.

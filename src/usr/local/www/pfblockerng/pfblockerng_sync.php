@@ -269,7 +269,7 @@ $section->addInput(new Form_Select(
 		. '<ul>'
 		. '<li><strong>DNS Name</strong> and <strong>SSL/TLS Certificate</strong>.</li>'
 		. '<li>Transport interface selections and <strong>Advertise DoH on port 443</strong>.</li>'
-		. '<li><strong>Automatic VIP interface</strong>.</li>'
+		. '<li><strong>Automatic VIP interface</strong> and the <strong>Forwarding</strong> and <strong>Advanced Settings</strong> of <strong>DNS &gt; General</strong>.</li>'
 		. '<li>Hook script files and the <strong>Sync</strong> settings. Automatic HA sync copies only the Sync mode.</li>'
 		. '</ul>'
 		. '<p>When the receiver applies the changes:</p>'

@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 
@@ -39,14 +40,15 @@ const maxWire = 65535 // the largest DNS message
 const (
 	// The query budgets bound what queries in flight cost: each holds an upstream socket and up to three DNS messages of
 	// 64 KiB, and a DoH or DoQ query that waits for a slot holds its own. With the connection limits they keep ordinary
-	// load near 1 GB and the hostile worst case near 1.5 GB (docs/misc/dns-gateway-transports.md, "Memory").
+	// load near 1 GB and the hostile worst case near 1.5 GB (docs/misc/dns-gateway-transports.md, "Memory"). They and
+	// defaultTCPIdle are the defaults of Limits, which an administrator may change (#5728).
 	maxUDPInflight   = 512                    // concurrent UDP queries; more are dropped
 	maxTCPInflight   = 512                    // TCP and DoT queries in flight together; more wait for a slot
 	maxMuxInflight   = 512                    // DoH and DoQ queries in flight together; more wait for a slot
 	maxTCPConns      = 128                    // TCP and DoT connections at once; more are closed at accept
 	maxDoHConns      = 128                    // DoH connections at once; more are closed at accept
 	maxDoQConns      = 128                    // DoQ connections at once; more are refused before their handshake
-	connPipeline     = 32                     // queries of one TCP or DoT connection in flight at once; the connection is not read past them
+	maxConnQueries   = 32                     // queries of one TCP or DoT connection in flight at once (it is not read past them); streams of a DoH or DoQ one
 	defaultTCPIdle   = 30 * time.Second       // Unbound's tcp-idle-timeout default
 	defaultGrace     = time.Second            // added to 2 x timeout for the whole query
 	defaultHandshake = 10 * time.Second       // TLS handshake, PROXY header and request headers of a new connection
@@ -96,7 +98,7 @@ type connLimit struct {
 	floor logFloor
 }
 
-func newConnLimit(what string, max int64) *connLimit { return &connLimit{what: what, max: max} }
+func newConnLimit(what string, max int) *connLimit { return &connLimit{what: what, max: int64(max)} }
 
 // take reserves a slot; false means the limit is reached and the connection must be refused.
 func (c *connLimit) take(logf func(format string, args ...any)) bool {
@@ -123,6 +125,7 @@ type gateway struct {
 	up                *upstream
 	timeout           time.Duration // wait for Unbound per exchange
 	grace             time.Duration
+	limits            Limits        // no field zero (setLimits)
 	tcpIdle           time.Duration // idle limit for reading a query and for writing a reply
 	handshake         time.Duration // limit for a TLS handshake, a PROXY header, request headers and a DoQ query read
 	doqHandshakeIdle  time.Duration // QUIC handshake idle timeout, read when the DoQ listener starts; production is 5s
@@ -138,6 +141,7 @@ type gateway struct {
 	listenerInterfaces atomic.Pointer[map[netip.Addr]string]
 	router             atomic.Pointer[forward.Router] // #4298: what the decider forwards goes through it; nil: to Unbound alone
 	records            atomic.Pointer[local.Table]    // #4298: the local records, answered before the decider; nil: none
+	pinholes           Pinholes                       // #5744: opens the addresses of a reply to its client; nil: nothing does
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -154,7 +158,7 @@ type gateway struct {
 	closers []*closer // what stop() closes besides client connections: listeners, servers
 	clients map[net.Conn]struct{}
 
-	now            func() time.Time // the clock of the decider-failure log window and of the limits' log floors; a test sets it
+	now            func() time.Time // the clock of the decider-failure log window and the limits' log floors; a test sets it
 	deciderFailure struct {         // when decideSafely last logged a panic of the decider
 		sync.Mutex
 		logged time.Time
@@ -196,20 +200,26 @@ func (q *idleGroup) Wait() {
 
 func newGateway(acl *ACL, decide decideFunc, up *upstream, timeout time.Duration, logf func(format string, args ...any)) *gateway {
 	g := &gateway{
-		acl: acl, up: up, timeout: timeout, grace: defaultGrace, tcpIdle: defaultTCPIdle, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
+		acl: acl, up: up, timeout: timeout, grace: defaultGrace, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
 		closeBound: defaultCloseWait, stopBound: defaultStopWait,
-		clients:    map[net.Conn]struct{}{},
-		tcpQueries: newQueryBudget("TCP and DoT queries", maxTCPInflight), muxQueries: newQueryBudget("DoH and DoQ queries", maxMuxInflight),
-		dohConns: newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
+		clients: map[net.Conn]struct{}{}, now: time.Now,
 	}
-	g.now = time.Now
+	g.setLimits(Limits{})
+	g.ctx, g.cancel = context.WithCancel(context.Background())
+	g.decide = decide
+	return g
+}
+
+// setLimits has the gateway serve with l. Before it serves only: what is served counts against the budgets it replaces.
+func (g *gateway) setLimits(l Limits) {
+	l = l.orDefaults()
+	g.limits, g.tcpIdle = l, l.Idle
+	g.tcpQueries, g.muxQueries = newQueryBudget("TCP and DoT queries", l.TCPQueries), newQueryBudget("DoH and DoQ queries", l.MuxQueries)
+	g.dohConns, g.doqConns = newConnLimit("DoH", l.DoHConns), newConnLimit("DoQ", l.DoQConns)
 	clock := func() time.Time { return g.now() }
 	for _, f := range []*logFloor{&g.udpFloor, &g.tcpFloor, &g.tcpQueries.floor, &g.muxQueries.floor, &g.dohConns.floor, &g.doqConns.floor} {
 		f.now = clock
 	}
-	g.ctx, g.cancel = context.WithCancel(context.Background())
-	g.decide = decide
-	return g
 }
 
 // disposition is what a client's packet is owed before the decider is asked.
@@ -225,8 +235,14 @@ const (
 // screen applies what never needs the decider: no header or a response (never answered, so no reflection
 // loops), then the Resolver ACL, then DDR when it is on (issue #3583), then the DNS name's A and AAAA (issue #3694). local is
 // the address the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on
-// (it is handed no address on the others), and udp says it came as a datagram.
+// (it is handed no address on the others), and udp says it came as a datagram. The reply is ready to send.
 func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
+	disp, reply := g.judge(client, local, plain, udp, wire)
+	return disp, g.ready(client, udp, wire, reply)
+}
+
+// judge is screen before its reply is made ready.
+func (g *gateway) judge(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
 	if len(wire) < 12 || wire[2]&0x80 != 0 {
 		return discard, nil
 	}
@@ -254,6 +270,28 @@ func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte)
 		return replyNow, reply
 	}
 	return toDecider, nil
+}
+
+// replying is reply as it goes to the client: what a datagram cannot hold is cut, and the addresses that are left are the
+// client's to connect to (#5744). Every reply with an address in it passes here before it is sent, which waits until opened, unless
+// it is nil, is closed.
+func (g *gateway) replying(client netip.Addr, udp bool, wire, reply []byte) (_ []byte, opened <-chan struct{}) {
+	if udp {
+		reply = decider.FitUDP(wire, reply)
+	}
+	if g.pinholes != nil && reply != nil {
+		opened = g.pinholes(client, reply)
+	}
+	return reply, opened
+}
+
+// ready is replying's reply once it can be sent.
+func (g *gateway) ready(client netip.Addr, udp bool, wire, reply []byte) []byte {
+	reply, opened := g.replying(client, udp, wire, reply)
+	if opened != nil {
+		<-opened
+	}
+	return reply
 }
 
 // via is fwd (Unbound) behind the forwarder while pfB-DNS forwards itself (#4298): Unbound is then its Unbound route.
@@ -286,7 +324,7 @@ func (g *gateway) installRouter(c *forward.Config, notify func(string)) {
 }
 
 // resolve asks the decider and serves its FORWARDs through fwd. nil means the decider dropped the query; a query whose
-// 2 x timeout + grace has run out by the time the decider returns gets SERVFAIL built here.
+// 2 x timeout + grace has run out by the time the decider returns gets SERVFAIL built here. The reply is ready to send.
 func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) []byte {
 	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace)
 	defer cancel()
@@ -305,7 +343,7 @@ func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, tran
 	if ctx.Err() != nil {
 		return buildServfail(wire)
 	}
-	return answer
+	return g.ready(client, transport == clientUDP, wire, answer)
 }
 
 // deciderFailureLogInterval is the least time between two lines about a failed decider call: the Python decider's

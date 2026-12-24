@@ -17,16 +17,16 @@ func Simulate(rs *Ruleset, env Env, p Packet) (Result, error) {
 	if err := cmp.Or(checkPacket(p), checkRuleset(rs)); err != nil {
 		return Result{}, err
 	}
-	r := &run{env: env, p: p, is4: p.Src.Addr.Is4(), dnat: No}
-	done := !p.FromFirewall && r.point(Ingress, rs.Ingress) || r.routing()
+	r := &run{env: env, p: p, is4: p.Src.Addr.Is4(), dnat: No, under: rs.Under}
+	done := !p.FromFirewall && r.ingress(rs.Ingress) || r.routing()
 	switch {
 	case done:
 	case r.route.Kind == RouteLocal:
 		done = r.point(Local, rs.Local)
 	case p.FromFirewall:
-		done = r.point(Output, rs.Output) || r.point(Egress, rs.Egress)
+		done = r.point(Output, rs.Output) || r.egress(rs.Egress)
 	default:
-		done = r.point(Forward, rs.Forward) || r.point(Egress, rs.Egress)
+		done = r.point(Forward, rs.Forward) || r.egress(rs.Egress)
 	}
 	if !done {
 		r.verdict = Passed
@@ -131,16 +131,20 @@ func checkMatch(m *Match) error {
 
 // run is one simulation: the packet as it is now, what later steps need of earlier ones, and the steps so far.
 type run struct {
-	env     Env
-	p       Packet
-	is4     bool // the family, which no translation changes
-	tag     string
-	dnat    Truth
-	route   Route
-	iface   string // that the rules are for, as a set may ask
-	gateway *Rule  // of Ingress, whose Gateways are the route
-	steps   []Step
-	verdict Verdict
+	env        Env
+	p          Packet
+	is4        bool // the family, which no translation changes
+	tag        string
+	dnat       Truth
+	route      Route
+	under      map[string]Under
+	keeps      Keeps  // of the rule that passed the last point
+	changed    Truth  // whether a translation of the last point changed the packet
+	redirected bool   // whether the rule that passed the last point sent the packet to a gateway of its own
+	iface      string // that the rules are for, as a set may ask
+	gateway    *Rule  // of Ingress, whose Gateways are the route
+	steps      []Step
+	verdict    Verdict
 }
 
 // step adds the step and says whether it ends the path.
@@ -160,7 +164,48 @@ func (r *run) step(s Step) (done bool) {
 	return true
 }
 
+// ingress is Ingress, for the interface under that of the packet when the rules see it there.
+func (r *run) ingress(lists []List) (done bool) {
+	own := r.p.In
+	under := r.under[own]
+	if under.WhyIn != "" && len(lists) > 0 {
+		return r.step(Step{Point: Ingress, Kind: StepFilter, Why: under.WhyIn})
+	}
+	r.p.In = cmp.Or(under.In, own)
+	defer func() { r.p.In = own }()
+	return r.point(Ingress, lists)
+}
+
+// egress is Egress, and then again for the interface under that of the route, if there is one.
+func (r *run) egress(lists []List) (done bool) {
+	if r.point(Egress, lists) {
+		return true
+	}
+	stop := func(why string) bool { return r.step(Step{Point: Egress, Kind: StepFilter, Why: why}) }
+	under, first, changed := r.under[r.route.Out], r.keeps, r.changed
+	switch {
+	case under.WhyOut != "":
+		return stop(under.WhyOut)
+	case under.Out == "":
+		return false
+	case first == KeepsEverywhere && changed == Maybe:
+		return stop(WhyMayNotChange)
+	case first == KeepsEverywhere && changed == No:
+		// what is kept has the gateway of either end, and sends the packet there over and over
+		return (r.redirected || r.gateway != nil) && stop(WhyPassedTwice)
+	}
+	own := r.p.In
+	r.p.In, r.route = under.Out, Route{Kind: RouteForward, Out: under.Out}
+	defer func() { r.p.In = own }()
+	if r.point(Egress, lists) {
+		return true
+	}
+	// a gateway back into a tunnel sends the packet there over and over; and each keeps it as its translation left it, in one place
+	return (r.redirected && r.under[r.route.Out].Out != "" || changed != No && first != KeepsHere && r.keeps == KeepsEverywhere && r.changed != Yes) && stop(WhyPassedTwice)
+}
+
 func (r *run) point(at Point, lists []List) (done bool) {
+	r.keeps, r.changed, r.redirected = KeepsNothing, No, false
 	if r.iface = r.p.In; at == Output || at == Egress {
 		r.iface = r.route.Out
 	}
@@ -234,6 +279,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 	// A rule that only ended the list does not stand in for a policy that blocks.
 	if by == nil || by.Action == None && l.Default != None && l.Default != Pass {
 		s.Action, s.Rule, s.Default, s.Sets = l.Default, l.DefaultID, true, nil
+		r.keeps = KeepsNothing
 		return finish(nil)
 	}
 	s.Action = by.Action
@@ -241,6 +287,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 	switch {
 	case by.Translate != nil:
 		changed, why := r.translate(at, by.Translate)
+		r.changed = changed
 		if s.Why = why; by.SkipFilter && changed == Maybe {
 			s.Why = cmp.Or(why, WhyMayNotChange)
 		}
@@ -260,10 +307,12 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		for _, g := range s.Routes {
 			s.Why = cmp.Or(s.Why, whyNot(g))
 		}
-		if slices.ContainsFunc(s.Routes, func(g Route) bool { return g.Kind == RouteNone }) {
+		r.route, r.redirected = s.Routes[0], true
+		if slices.ContainsFunc(s.Routes, func(g Route) bool { return g.Kind == RouteNone || r.under[g.Out] != r.under[r.route.Out] }) {
 			s.Why = cmp.Or(s.Why, WhyOneOf)
 		}
 	}
+	r.keeps = by.Keeps
 	return finish(by)
 }
 
@@ -447,11 +496,14 @@ func lastAddr(n netip.Prefix) netip.Addr {
 }
 
 // translate changes the destination at Ingress and the source at Egress, and says whether that changed the packet. It gives a code when
-// the translation does not fit. Each side is translated once, so the address before is known; a source port may not be.
+// the translation does not fit, or when the address before is not known; a source port may not be either.
 func (r *run) translate(at Point, rw *Rewrite) (changed Truth, why string) {
 	e := &r.p.Dst
 	if at == Egress {
 		e = &r.p.Src
+	}
+	if !e.Addr.IsValid() { // a translation on the interface over this one left it open
+		return Maybe, WhyAddress
 	}
 	to := *e
 	changed = No

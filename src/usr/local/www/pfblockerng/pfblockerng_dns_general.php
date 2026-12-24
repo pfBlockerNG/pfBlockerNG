@@ -83,6 +83,7 @@ $pconfig['pfb_dns_custom_rows']		= pfb_dns_custom_rows((string) PfbConfig::read(
 $pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
 $pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
 $pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
+$pconfig = array_merge($pconfig, pfb_dns_limits_read());	// issue #5728
 
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 $pconfig['pfb_dns_listen_vip'] = PfbConfig::read('gen/pfb_dns_listen_vip');
@@ -109,10 +110,11 @@ if ($_POST && isset($_POST['save'])) {
 
 	// issue #4298: the forwarding settings (sanitized at ingestion, then validated); issue #4410: the custom servers are rows
 	$pfb_dns_rows = pfb_dns_custom_rows_post($_POST);
-	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size'] as $pfb_text_field) {
-		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? '') ? $_POST[$pfb_text_field] : ''));
+	$pfb_dns_text_fields = ['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', ...array_keys(pfb_dns_limits())];
+	foreach ($pfb_dns_text_fields as $pfb_text_field) {
+		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? NULL) ? $_POST[$pfb_text_field] : ''));
 	}
-	$input_errors = array_merge($input_errors, pfb_validate_dns_forwarding_post($_POST));
+	$input_errors = array_merge($input_errors, pfb_validate_dns_forwarding_post($_POST), pfb_validate_dns_limits_post($_POST));
 	$input_errors = array_merge($input_errors, pfb_validate_dns_proxy_listeners_post(
 		$_POST,
 		array_map('strval', array_keys($options_dns_interface)),
@@ -149,9 +151,13 @@ if ($_POST && isset($_POST['save'])) {
 		$pfb_written = $pfb_applied = FALSE;
 		if (!$input_errors) {
 			// only what the form changed, so that a save leaves a setting it did not change as stored
-			foreach (['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
+			$pfb_dns_values = ['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
 			    'dns/pfb_dns_custom_servers' => pfb_dns_custom_rows_stored($pfb_dns_rows), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
-			    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']] as $pfb_key => $pfb_value) {
+			    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']];
+			foreach (array_keys(pfb_dns_limits()) as $pfb_dns_field) {
+				$pfb_dns_values["dns/{$pfb_dns_field}"] = (string) (int) $_POST[$pfb_dns_field];
+			}
+			foreach ($pfb_dns_values as $pfb_key => $pfb_value) {
 				if ((string) PfbConfig::read($pfb_key) !== $pfb_value) {
 					PfbConfig::write($pfb_key, $pfb_value);
 				}
@@ -216,7 +222,7 @@ if ($_POST && isset($_POST['save'])) {
 	if (!is_string($pconfig['pfb_dns_name'])) {
 		$pconfig['pfb_dns_name'] = '';	// the validator refused a non-text name: the form cannot show it
 	}
-	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size'] as $pfb_dns_field) {
+	foreach ($pfb_dns_text_fields as $pfb_dns_field) {
 		$pconfig[$pfb_dns_field] = $_POST[$pfb_dns_field];
 	}
 	$pconfig['pfb_dns_custom_rows'] = $pfb_dns_rows;
@@ -317,6 +323,7 @@ $section->addInput(new Form_Checkbox(
 		. '<li>Save the same setting on both nodes: where <strong>Sync Scope</strong> includes it, the primary\'s setting replaces the secondary\'s at the next sync.</li>'
 		. '<li>The <strong>pfB-DNS</strong> switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. Its help says when the receiver applies them.</li>'
 		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and the interface selections stay local.</li>'
+		. '<li><strong>Forwarding</strong> and <strong>Advanced Settings</strong> stay local.</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Select(
@@ -722,6 +729,28 @@ $section->addInput(new Form_Checkbox(
 		. '</ul><p>' . gettext('Manually configured DNS port forwards may temporarily redirect queries from old firewall DNS addresses to the <strong>Resolver VIPs</strong>. For a permanent transition, update client DNS settings and DHCP/RA advertisements, then remove the temporary rules.') . '</p>'
 		. '<p>' . gettext('This setting does not restrict the <strong>DNS Resolver</strong> while <strong>pfB-DNS</strong> is disabled.') . '</p></div>');
 $form->add($section);
+
+// issue #5728
+$section = new Form_Section('Advanced Settings', 'dns_advanced', COLLAPSIBLE|SEC_CLOSED);
+$section->addInput(new Form_StaticText(
+	gettext('Limits'),
+	gettext('How much <strong>pfB-DNS</strong> serves at the same time. The defaults suit most networks.')
+		. '<p><span class="text-danger"><strong>Warning:</strong></span> ' . gettext('One raised limit can let clients make <strong>pfB-DNS</strong> use several GB of memory, and nothing caps the total.') . '</p>'
+		. '<div class="infoblock"><p>' . gettext('Raise a limit when a busy network reaches it.') . '</p>'
+		. '<p>' . gettext('On a firewall with little memory, lower <strong>DoH connections</strong>, <strong>DoQ connections</strong> and <strong>Queries at once per connection</strong> first: DoH and DoQ queries that wait use the most memory.') . '</p>'
+		. '<p>' . gettext('Changing a limit restarts <strong>pfB-DNS</strong>, which closes its open connections.') . '</p></div>'
+));
+foreach (pfb_dns_limits() as $pfb_dns_field => $pfb_dns_limit) {
+	$section->addInput(new Form_Input(
+		$pfb_dns_field,
+		$pfb_dns_limit['label'],
+		'number',
+		$pconfig[$pfb_dns_field],
+		['min' => $pfb_dns_limit['min'], 'max' => $pfb_dns_limit['max']]
+	))->setHelp($pfb_dns_limit['help'] . ' ' . sprintf(gettext('Default: <code>%1$s</code>. Range: %2$d&ndash;%3$d.'),
+		pfb_cfg_registry()["dns/{$pfb_dns_field}"]['default'], $pfb_dns_limit['min'], $pfb_dns_limit['max']));
+}
+$form->add($section);
 print pfb_dns_server_check_style();
 print ($form);
 
@@ -732,6 +761,15 @@ include('foot.inc');
 // edits is checked 750 ms after the last key, its previous result kept, dimmed, until the answer. Saved rows are not checked on load.
 // Each row's labels name its place, after Add and Delete too.
 events.push(function() {
+	// issue #5728: a browser cannot show what is wrong with a field of a closed section, and stops the save without a word: open it,
+	// and have the browser point at the field again once it is where it stays
+	document.getElementById('dns_advanced_panel-body').addEventListener('invalid', function(event) {
+		const form = event.target.form;
+		if (!$(this).is('.in, .collapsing')) {
+			$(this).one('shown.bs.collapse', function() { form.reportValidity(); }).collapse('show');
+		}
+	}, true);
+
 	const timers = new WeakMap();
 	const pending = new WeakMap();
 	const field = function(group, name) { return $(group).find('[id^="pfb_dns_server_' + name + '-"]'); };

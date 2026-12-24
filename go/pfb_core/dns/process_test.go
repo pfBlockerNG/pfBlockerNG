@@ -120,7 +120,7 @@ func writeSnapshotForTest(path string, in io.Reader, stderr io.Writer) int {
 			return 2
 		}
 	}
-	if err := decider.WriteSnapshot(path, set, dns, policy); err != nil {
+	if _, err := decider.WriteSnapshot(path, set, dns, policy); err != nil {
 		fmt.Fprintf(stderr, "--write-snapshot: %v\n", err)
 		return 1
 	}

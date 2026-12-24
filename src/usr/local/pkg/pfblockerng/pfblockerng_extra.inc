@@ -2503,6 +2503,14 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; \'\' = nothing advertised on 443 by choice; per node like the DoH interface list it is drawn from; the retired Nightly toggles are not carried over',
 		],
+		// issue #5744: the interfaces whose clients pfB-ZTA protects: a connection is tagged by whether pfB-DNS gave the client that address
+		'dns/pfb_zta_interfaces' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; \'\' = off; per node like the pinholes, which only the node that answered knows',
+		],
 		// issue #4298: pfB-DNS's forwarding (DNS > General): Unbound or Standalone mode, the servers, the transport and the reply cache
 		'dns/pfb_dns_mode' => [
 			'default'       => 'unbound',
@@ -2546,6 +2554,63 @@ function pfb_cfg_registry(): array
 			'write_adapter' => NULL,
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; absent reads 10000 replies cached at most',
+		],
+		// issue #5728: how much pfB-DNS serves at once; pfb_dns_limits() holds the ranges
+		'dns/pfb_dns_max_udp_queries' => [
+			'default'       => '512',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 512 UDP queries served at once, as before the setting',
+		],
+		'dns/pfb_dns_max_tcp_queries' => [
+			'default'       => '512',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 512 TCP and DoT queries served at once, as before the setting',
+		],
+		'dns/pfb_dns_max_doh_doq_queries' => [
+			'default'       => '512',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 512 DoH and DoQ queries served at once, as before the setting',
+		],
+		'dns/pfb_dns_max_tcp_conns' => [
+			'default'       => '128',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 128 TCP and DoT connections, as before the setting',
+		],
+		'dns/pfb_dns_max_doh_conns' => [
+			'default'       => '128',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 128 DoH connections, as before the setting',
+		],
+		'dns/pfb_dns_max_doq_conns' => [
+			'default'       => '128',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 128 DoQ connections, as before the setting',
+		],
+		'dns/pfb_dns_max_conn_queries' => [
+			'default'       => '32',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 32 queries at once on one connection, as before the setting',
+		],
+		'dns/pfb_dns_idle_timeout' => [
+			'default'       => '30',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 30 seconds before an idle connection is closed, as before the setting',
 		],
 
 		// -------------------------------------------------------------------
@@ -6155,7 +6220,7 @@ function pfb_core_update_v2_list(string $field, mixed $value, int $max = PFB_COR
  *   lifecycle: ?array{lifecycle: string, pkgOp?: string},
  *   resources: list<array{id: string, alias?: string, generation: string, action?: string, direction?: list<string>, entries?: int}>,
  *   removed: list<array{id: string, alias?: string}>,
- *   dnsbl: ?array{generation: string, groups: list<array{name: string, entries: int, changed: bool}>},
+ *   dnsbl: ?array{generation: string, groups: list<array{name: string, entries: int, changed: bool}>, regexes?: int},
  *   issues: list<array{resource: string, stage: string, code: string, message: string}>}
  * @throws InvalidArgumentException the reason, when the request is refused
  */
@@ -6272,7 +6337,11 @@ function pfb_core_update_v2_request(string $stdin): array
 	$dnsbl = NULL;
 	if (isset($request['dnsbl'])) {
 		$dnsbl = pfb_core_update_v2_object('dnsbl', $request['dnsbl'],
-			['generation' => ['a decimal string that fits 64 bits', 'pfb_core_generation'], 'groups' => ['a list', 'is_array']]);
+			['generation' => ['a decimal string that fits 64 bits', 'pfb_core_generation'], 'groups' => ['a list', 'is_array'],
+				'regexes' => ['a non-negative integer', static fn (mixed $value): bool => $value === NULL || $count($value)]]);
+		if ($dnsbl['regexes'] === NULL) {
+			unset($dnsbl['regexes']);
+		}
 		$groups = $names = [];
 		foreach (pfb_core_update_v2_list('dnsbl.groups', $dnsbl['groups']) as $i => $group) {
 			$group = pfb_core_update_v2_object("dnsbl.groups[{$i}]", $group, [
@@ -6713,7 +6782,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$reconciled = FALSE;
 		$hasBody = $request['dnsbl'] !== NULL;	// without a body the apply cannot reconcile the accounting retry marker: the pass does
 		if ($hasBody) {
-			$reconciled = $accounting = pfb_outpost_dnsbl_stats($request['dnsbl']['groups']);
+			$reconciled = $accounting = pfb_outpost_dnsbl_stats($request['dnsbl']['groups'], $request['dnsbl']['regexes'] ?? NULL);
 		}
 		[$mode, $update, $python] = ($seams['dns'] ?? 'pfb_apply_dns')();
 		// as the pass: an accounting retry another process recorded, once this apply's accounting succeeded, reloads the
@@ -6754,7 +6823,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	}
 
 	if ($catalog !== NULL) {
-		$rendered = pfb_geoip_render_catalog($catalog['mirror'], dirname($pfb['feeds']));
+		$rendered = pfb_geoip_render_catalog($catalog['mirror'], $pfb['wwwdir']);
 		$error = $rendered['error'] ?? pfb_outpost_cursor_advance($catalog['id'], $catalog['generation'], $catalog['digest'], $catalog['entries']);
 		if ($error !== NULL) {
 			$fail($catalog['id'], 'apply', $error);
@@ -6864,7 +6933,9 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$failed !== [] => 'a resource was not applied; pending changes kept',
 		$untracked !== [] => 'a table outside the request was not applied; pending changes kept',
 		default        => NULL,
-	}, $request['trigger'] === 'apply' || $request['trigger'] === 'manual' && $request['scope'] === 'both');
+	}, $request['trigger'] === 'apply' || $request['trigger'] === 'manual' && $request['scope'] === 'both'
+		// issue #5831: Core hands no token when a Reload may not have built the change that waits
+		&& ($request['pendingToken'] !== NULL || !pfb_pending_changes()));
 	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
 }
 
@@ -7200,13 +7271,14 @@ function pfb_outpost_list_script_notices(array $issues): void
 
 /**
  * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
- * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as the decider's admitted count for Baseline (else the
- * configured list's). Each enabled Group Policy adds its own: its IDN mode, and the count of its TLDs, regexes and Deny rules.
+ * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as $regexes, the count of
+ * the snapshot this Update wrote, the policies' included (issue #5667), else of the one the decider serves, else the configured
+ * list's. Each enabled Group Policy adds its own: its IDN mode, and the count of its TLDs and Deny rules.
  * Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
  *
  * @return array<string, int>
  */
-function pfb_outpost_dnsbl_builtin_rows(): array
+function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL): array
 {
 	global $pfb;
 	$rows = [];
@@ -7223,8 +7295,8 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 			$rows['DNSBL_TLD_Allow'] += $list === '' ? 0 : count(explode(',', $list));
 		}
 	}
-	// the regex patterns the decider loaded, as Core reports them (GetDNSStatus, issue #4459)
-	$admitted = pfb_dns_core_status()['dnsbl']['regex'] ?? NULL;
+	// the decider's is what Core reports it loaded (GetDNSStatus, issue #4459): the previous snapshot's, until this Update ends
+	$admitted = $regexes ?? pfb_dns_core_status()['dnsbl']['regex'] ?? NULL;
 	$admitted = is_int($admitted) ? $admitted : NULL;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
 		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
@@ -7240,7 +7312,6 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 		};
 		$lists = [
 			'DNSBL_TLD_Allow' => $policy['tldAllow'] === 'on' ? $policy['tldAllowList'] : [],
-			'DNSBL_Regex'     => $policy['regex'] === 'on' ? $policy['denyRegex'] : [],
 			'DNSBL_Policy'    => $policy['deny'],
 		];
 		foreach (array_filter($lists) as $group => $entries) {
@@ -7314,12 +7385,13 @@ function pfb_outpost_dnsbl_configured(): ?array
  * (accounting kept pending) when they cannot be saved.
  *
  * @param list<array{name: string, entries: int, changed: bool}> $groups
+ * @param ?int $regexes the regexes of the snapshot this Update wrote; NULL when it wrote none
  */
-function pfb_outpost_dnsbl_stats(array $groups): bool
+function pfb_outpost_dnsbl_stats(array $groups, ?int $regexes = NULL): bool
 {
 	global $pfb;
 	$rows = array_column(array_map(static fn (array $group): array => ["DNSBL_{$group['name']}", $group['entries']], $groups), 1, 0)
-		+ pfb_outpost_dnsbl_builtin_rows();
+		+ pfb_outpost_dnsbl_builtin_rows($regexes);
 	$pfb['dnsbl_info_stats'] = array_map(static fn (string $name, int $entries): array => ['groupname' => $name,
 		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $entries], array_keys($rows), $rows);
 	$pfb['alias_dnsbl_all'] = array_keys($rows);
@@ -9551,8 +9623,8 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 /** Template for a new Starlark hook (issue #4365): hook(ctx), its context and builtins, as starscript.Context gives them. */
 function pfb_hook_editor_star_template(string $when_label): string {
 	return "# pfBlockerNG update hook, created as a '{$when_label}' hook. pfBlockerNG Core runs hook(ctx)\n" .
-		"# during the update pass, as the unprivileged account " . PFB_CORE_USER . ", and so every program run()\n" .
-		"# starts. A failure (fail(), an error) or a timeout is logged and the update continues. At its timeout the hook is stopped (SIGTERM, then SIGKILL).\n" .
+		"# during the update pass, as the unprivileged account " . PFB_CORE_USER . ".\n" .
+		"# A failure (fail(), an error) or a timeout is logged and the update continues. At its timeout the hook is stopped (SIGTERM, then SIGKILL).\n" .
 		"#\n" .
 		"# ctx on every hook:\n" .
 		"#   ctx[\"when\"]                 \"pre\" or \"post\"\n" .
@@ -9569,7 +9641,6 @@ function pfb_hook_editor_star_template(string $when_label): string {
 		"#\n" .
 		"# Builtins, besides json and load() of .star files in the hook folder:\n" .
 		"#   print(...)                             a line in the pfBlockerNG log\n" .
-		"#   run(argv, timeout = 60)                runs a program (no shell); {\"status\", \"output\"}\n" .
 		"#   http.get(url, headers = {}, timeout = 30)\n" .
 		"#   http.post(url, body, headers = {}, timeout = 30)\n" .
 		"#                                          {\"status\", \"body\"}\n" .

@@ -105,7 +105,7 @@ func TestADNSOnlyCoreThatKeepsExitingIsStartedAgainAndTheNoticeSaysSo(t *testing
 	}
 }
 
-// Scenario: in safe mode Core still reads its settings and has its DNS sockets bound; every other job is refused and runs nothing,
+// Scenario: in safe mode Core still reads its settings, has its DNS sockets bound and opens the pinholes of its replies (#5744); every other job is refused and runs nothing,
 // and the SPOA socket is closed, so HAProxy is refused at once.
 func TestSafeModeServesOnlyTheJobsDNSNeeds(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\necho settings\n", "pfb_core_update.sh": "#!/bin/sh\necho x > \"$0.ran\"\n"})
@@ -137,6 +137,14 @@ func TestSafeModeServesOnlyTheJobsDNSNeeds(t *testing.T) {
 	ctrl, _ := startOn(t, c.(*net.UnixConn), link.Job{Name: "settings"})
 	if o := outcome(t, ctrl); o != (link.Outcome{}) {
 		t.Errorf("settings: %+v, want it run", o)
+	}
+	tables, anchors := newAnchorTables(t)
+	old := pf
+	pf = tables
+	defer func() { pf = old }()
+	open := link.PinholeChange{Interfaces: []string{"vtnet0"}, Open: holes("10.0.0.1 192.0.2.1")}
+	if _, err := link.AskPinholes(t.Context(), c.(*net.UnixConn), link.PinholesReplace, open); err != nil || len(anchors.open(t)) != 1 {
+		t.Errorf("pinholes: %v, open are %q; want it carried out", err, anchors.open(t))
 	}
 	for _, j := range []link.Job{{Name: "apply"}, {Name: "maintenance"}, {Name: "metrics"}, {Name: "counters", Args: []string{"clearip"}}, {Name: "hook", Args: []string{"pre", "hook_pre_a.sh"}}, {Name: link.Tables}} {
 		ctrl, _ := startOn(t, c.(*net.UnixConn), j)

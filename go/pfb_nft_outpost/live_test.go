@@ -275,6 +275,7 @@ func TestLiveNftables(t *testing.T) {
 	liveKill(t, nftPath, s, dial)
 	liveKillListed(t, s, dial)
 	liveCounters(t, nftPath, s, dial)
+	livePinholes(t, nftPath) // last: its links and connections stay, and kill-listed would take them into account
 }
 
 // nftInput runs nft -f - on script.

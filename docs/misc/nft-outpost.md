@@ -17,12 +17,12 @@ pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket 
 | ---- | ------- |
 | `--jobs-socket PATH` | The Unix `SOCK_SEQPACKET` socket the Outpost listens on, an absolute path. The platform makes its folder. The Outpost replaces a socket a previous run left there and sets the mode to `0660`. |
 | `--core-uid UID` | The only user id admitted. Any other connection is closed unanswered, judged by the kernel's credential of the peer (`SO_PEERCRED`). |
-| `--set-dir PATH` | The folder of the set files, their lock and the apply's cursor file, an absolute path. The platform makes it, owned by the Outpost's user. |
+| `--set-dir PATH` | The folder of the set files, their lock, the apply's cursor file and the script of a running `pinholes` request, an absolute path. The platform makes it, owned by the Outpost's user. |
 | `--core-socket PATH` | Core's API socket, an absolute path, from which the `apply` job fetches the sets. Without it the `apply` job is refused. Core must admit the Outpost's user id (`--allow-uid`) and let it reach the socket (`--socket-group`). |
 | `--log-group N` | The NFLOG group, 0 to 65535, whose packets are sent to Core as [firewall events](#firewall-events). It needs `--core-socket`. Without it nothing is read. |
 | `--feed-local-dir DIR` | A folder a local (`file://`) feed may sit directly in, an absolute path; repeatable ([Local feeds](#local-feeds)). Without one the `localfeed` job is refused. |
 | `--table "FAMILY NAME"` | The nftables table that holds the sets. Default `inet andaru`. |
-| `--nft PATH` | The `nft` program, an absolute path, which `counts`, `counters` and `set-counters` run. Default `/usr/sbin/nft`. |
+| `--nft PATH` | The `nft` program, an absolute path, which `counts`, `counters`, `set-counters` and `pinholes` run. Default `/usr/sbin/nft`. |
 
 It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for nftables,
 the NFLOG group and the connection tracking table, and nothing else. Besides the standard library it links `golang.org/x/sys`, `github.com/zeebo/xxh3` (the xxh128 of
@@ -33,7 +33,7 @@ Core's resource digests) and, for the refills, `github.com/google/nftables` with
 
 Core calls the jobs it calls on pfSense; this Outpost carries out the ones it serves on the set files and nftables.
 `tables` requests run one at a time, in the order the Outpost reads them. Core sends a call only once the one before it
-was answered or abandoned, and a request abandoned before its turn never runs. Apply jobs and `iphole` jobs each
+was answered or abandoned, and a request abandoned before its turn never runs. Apply, `iphole` and `pinholes` jobs each
 run in a queue of their own (below). Other jobs are answered at once.
 
 The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
@@ -98,8 +98,33 @@ A `neighbours` request is answered with the kernel's ARP and NDP table as it is 
 the Users known by one ([PlatformChanged](core-api-protocol.md#platformchanged)). It needs `AF_NETLINK` sockets in the unit's sandbox, no
 capability, and the network namespace the clients are on.
 
+A `pinholes` request opens and closes the pinholes of pfB-ZTA ([Pinholes](#pinholes)). It waits for no `tables` request.
+
 A `hook` job is skipped with exit 126 and the reason `is no Starlark (.star) hook, the only kind this platform runs`, which Core
 logs. An Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
+
+## Pinholes
+
+pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave that client that address. The Outpost keeps
+the pairs of client and address in a table of its own, `inet pfb_zta`, which the platform's reload of its own table leaves alone. It holds the
+sets `open_v4` and `open_v6`, whose elements have a timeout, and the chain `forward`, which runs before the platform's filter chains
+(priority `filter - 10`). The chain sees forwarded packets only, so a connection to this host itself is never marked; nor is
+broadcast or multicast.
+
+| Packet mark bit | Meaning |
+| --------------- | ------- |
+| `0x40000000` | Allowed: pfB-DNS gave the client this address. |
+| `0x80000000` | Denied: it did not. |
+
+One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. The table blocks nothing: a rule of the
+platform or the administrator acts on the mark, for example `meta mark & 0x80000000 != 0 drop`. A rule that sets the whole mark after
+this chain removes the bits.
+
+| Operation | What it does |
+| --------- | ------------ |
+| `replace` | Makes the table again with the interfaces and pinholes of the request, in one transaction. Without an interface it deletes the table. |
+| `patch` | Closes and opens the pinholes of the request, in one transaction. It fails without the table: Core then sends a `replace`. |
+| `list` | Answers every open pinhole with the seconds it has left; none without the table. |
 
 ## Update hooks
 
@@ -189,10 +214,14 @@ Any other line refuses the whole request before the kernel is asked anything.
   DNSBLIP has no `statesRemoval`, as on pfSense: with a Deny action its loaded sets are always among them.
 - **Which addresses count as listed:** those in the sets' files, so what was loaded last, without the addresses a temporary unlock took out. The
   direction of the list's rule does not matter.
-- **What is exempt:** the networks of the host's own interfaces, which the Outpost reads itself (of an interface with a prefix length of 0, the address
-  alone), and what Core names: the unspecified, private, shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, the suppression
-  lists, and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country also lists the LAN's
-  public IPv6 addresses, whose connections to unlisted addresses therefore go on. The cost: a listed host in the WAN's own network keeps its connections.
+- **What is exempt:** the networks of the host's own interfaces, which the Outpost reads itself, and what Core names: the unspecified, private,
+  shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, the suppression lists while Suppression is on (while it is off, the
+  sets hold their addresses too), and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country
+  also lists the LAN's public IPv6 addresses, whose connections to unlisted addresses therefore go on.
+- **A WAN's network is not exempt**, only the host's own addresses in it: a listed neighbour there loses its connections. An interface is a WAN of
+  IPv4 or IPv6 when a default route of that family, in any routing table, leaves through it, unless it is a bridge: a bridge puts hosts behind the
+  firewall in the same network, so its network is exempt. An interface with a prefix length of 0 exempts its address alone too. When the routes or
+  the interfaces cannot be read, the request fails and nothing ends.
 - **What is ended:** the Outpost reads the connection tracking table for the four addresses of each entry and tests each address once. When some are
   listed and not exempt, it ends their connections as `kill` does, whatever the other addresses of each are. That reads the table a second time, so a
   connection that such an address made meanwhile ends too. An incomplete read and the bounds are those of `kill`.
@@ -206,15 +235,15 @@ all again. An Update whose apply was deferred, failed or only recorded pending w
 
 How it differs from pfSense's Kill States (`pfb_remove_states()`):
 
-- It tests all four addresses of a connection, on every interface. pfSense tests one address of each state, on the interfaces that have pfBlockerNG rules.
+- It tests the connections of every interface. pfSense tests the states made on the interfaces that have pfBlockerNG rules; a floating state counts for
+  the interface it was made on.
 - It follows a list's action, not the firewall's rules: an alias that an administrator's own rule blocks is not tested.
 - The DNS servers of the system are not exempt: nothing names them to Core or to this Outpost. Put a listed one that is in use on a suppression list.
-- The network of every interface is exempt, also that of an IPv4 WAN whose address comes from DHCP. pfSense exempts the static IPv4 networks and all IPv6
-  ones.
-- Aliases, port forward targets, the sources of 1:1 NAT and networks behind another router of the LAN are not exempt beyond the ranges above: a
-  listed public address in one of them ends its connections. Such networks belong on a suppression list.
-- In a Permit custom list, an IPv6 entry without a prefix length exempts that one address (on pfSense, the whole /32 around it), and the last entry
-  is exempt like the others (on pfSense it is lost).
+- A WAN is an interface with a default route that is no bridge. On pfSense it is an interface with a gateway, but for an OpenVPN server's
+  and one that is a bridge or a member of one.
+- Aliases, the targets and external addresses of port forwards, the addresses of outbound and 1:1 NAT, the external prefixes of NPt
+  and networks behind another router of the LAN are not exempt beyond the ranges above: a listed public address in one of them ends its connections.
+  Such networks belong on a suppression list.
 
 ## The apply job
 
@@ -301,7 +330,7 @@ apply fetches the full body and replaces the set.
 | 75 | Nothing changed, and Core tries again later: an apply runs, or the set lock could not be had within the request's 90 seconds. |
 
 When the `punch` of one table fails and that of another succeeded, Core keeps the unlock, and sends the `restore` when it ends
-(it expires, or is locked). Until then a set whose file could not be written stays punched in nftables while its file holds
+(it expires, is locked, or lifts nothing any more after an Update). Until then a set whose file could not be written stays punched in nftables while its file holds
 the old body, so a load by the platform blocks the address again.
 
 Jobs run one at a time, in arrival order, so a `restore` never runs before the `punch` it undoes. A hang-up does not stop

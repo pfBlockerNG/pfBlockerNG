@@ -14,23 +14,37 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/starscript"
 )
 
-// shippedScripts is Core's built-in list-script folder (its share's list_scripts, #4454), where the AWS region pre-scripts
-// ship, searched before the admin's.
-const shippedScripts = "../../../src/usr/local/pkg/pfblockerng/core/share/list_scripts"
+// shippedScripts is a folder with the list scripts of the feeds bundle the package ships (#5692), as Core's built-in one.
+func shippedScripts(t *testing.T) string {
+	t.Helper()
+	bundle := feedbundle.Newest(t.Logf, "../../../src/usr/local/pkg/pfblockerng/core/share/feeds.bundle")
+	if bundle == nil {
+		t.Fatal("the package ships no valid feeds bundle")
+	}
+	dir := t.TempDir()
+	for name, content := range bundle.Scripts {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
 
 // runShippedStar runs the shipped pre-script name on a copy of feed and returns the result, the staged rows and the log.
 func runShippedStar(t *testing.T, name, feed, family string) (PreScriptResult, string, string) {
 	t.Helper()
+	shipped := shippedScripts(t)
 	work := t.TempDir()
 	norm, staged := filepath.Join(work, "feed"+family+".norm"), filepath.Join(work, "feed"+family+".pre")
 	if err := os.WriteFile(norm, []byte(feed), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var log strings.Builder
-	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, name), []string{shippedScripts, t.TempDir()}, norm, staged, &log, family)
+	r := RunStarPreScript(context.Background(), filepath.Join(shipped, name), []string{shipped, t.TempDir()}, norm, staged, &log, family)
 	rows := ""
 	if r.OK {
 		rows = readText(t, staged)
@@ -41,6 +55,7 @@ func runShippedStar(t *testing.T, name, feed, family string) (PreScriptResult, s
 // Each AWS region pre-script keeps exactly its region's prefixes of ip-ranges.json (the fixture has one /24 and one /48 per
 // region): IPv4 from "prefixes", IPv6 from "ipv6_prefixes". US is "us-", so it takes the us-gov- regions too.
 func TestAWSRegionScriptsSelectTheirRegions(t *testing.T) {
+	shipped := shippedScripts(t)
 	data, err := os.ReadFile("testdata/aws-ip-ranges.json")
 	if err != nil {
 		t.Fatal(err)
@@ -101,9 +116,9 @@ func TestAWSRegionScriptsSelectTheirRegions(t *testing.T) {
 	}
 
 	// Every shipped region script is in the table above.
-	shipped, _ := filepath.Glob(filepath.Join(shippedScripts, "ip_pre_pfB_AWS_*.star"))
-	if len(shipped) != 25 {
-		t.Fatalf("shipped AWS region scripts = %d, want 25", len(shipped))
+	names, _ := filepath.Glob(filepath.Join(shipped, "ip_pre_pfB_AWS_*.star"))
+	if len(names) != 25 {
+		t.Fatalf("shipped AWS region scripts = %d, want 25", len(names))
 	}
 }
 
@@ -226,6 +241,7 @@ func TestTheChildStopsARunawayRecursionAtItsOwnStackBound(t *testing.T) {
 // document it builds (about 600 MB) is bounded by the child's memory ceiling: under a ceiling of 256 MiB the child is
 // stopped, the stage fails and no feed is staged.
 func TestAWSRegionScriptsStopADocumentOfFarMoreEntriesThanTheRealOneAtTheMemoryCeiling(t *testing.T) {
+	shipped := shippedScripts(t)
 	var b strings.Builder
 	b.WriteString(`{"prefixes": [{"ip_prefix": "10.0.1.0/24", "region": "af-south-1"}`)
 	for i := 0; b.Len() < 64<<20; i++ {
@@ -238,8 +254,8 @@ func TestAWSRegionScriptsStopADocumentOfFarMoreEntriesThanTheRealOneAtTheMemoryC
 		t.Fatal(err)
 	}
 	args, _ := json.Marshal([]string{"_v4"})
-	status, rss, log := childRunRequest(t, starscript.Request{Script: filepath.Join(shippedScripts, "ip_pre_pfB_AWS_AF.star"),
-		Dirs: []string{shippedScripts, t.TempDir()}, Call: "transform", Args: args, Input: in, Output: out, MemoryLimit: 256 << 20})
+	status, rss, log := childRunRequest(t, starscript.Request{Script: filepath.Join(shipped, "ip_pre_pfB_AWS_AF.star"),
+		Dirs: []string{shipped, t.TempDir()}, Call: "transform", Args: args, Input: in, Output: out, MemoryLimit: 256 << 20})
 	if status == 0 || !strings.Contains(log, "memory ceiling of 268435456") {
 		t.Fatalf("64 MiB feed = status %d, peak %d MiB (log %.300q), want the child stopped at its memory ceiling", status, rss>>10, log)
 	}
@@ -296,6 +312,7 @@ func TestAWSRegionScriptsFailWhenNoPrefixPassesTheCheck(t *testing.T) {
 
 // A built-in's load() resolves in the built-in folder first: an admin's same-named aws_region_prefixes.star never replaces it.
 func TestABuiltinLoadWinsOverAnAdminScriptOfTheSameName(t *testing.T) {
+	shipped := shippedScripts(t)
 	admin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(admin, "aws_region_prefixes.star"), []byte("fail(\"the admin copy was loaded\")\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -307,7 +324,7 @@ func TestABuiltinLoadWinsOverAnAdminScriptOfTheSameName(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log strings.Builder
-	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, "ip_pre_pfB_AWS_EU.star"), []string{shippedScripts, admin}, norm, staged, &log, "_v4")
+	r := RunStarPreScript(context.Background(), filepath.Join(shipped, "ip_pre_pfB_AWS_EU.star"), []string{shipped, admin}, norm, staged, &log, "_v4")
 	if !r.OK || readText(t, staged) != "10.0.1.0/24\n" {
 		t.Fatalf("built-in EU script with an admin aws_region_prefixes.star = %+v (log %q)", r, log.String())
 	}
@@ -345,13 +362,14 @@ func init() {
 // the child's peak resident memory in kilobytes.
 func childRun(t *testing.T, script, feed, family string) (status int, maxRSSKB int64, log string) {
 	t.Helper()
+	shipped := shippedScripts(t)
 	work := t.TempDir()
 	in, out := filepath.Join(work, "in"), filepath.Join(work, "out")
 	if err := os.WriteFile(in, []byte(feed), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	args, _ := json.Marshal([]string{family})
-	return childRunRequest(t, starscript.Request{Script: script, Dirs: []string{shippedScripts, t.TempDir()}, Call: "transform", Args: args, Input: in, Output: out})
+	return childRunRequest(t, starscript.Request{Script: script, Dirs: []string{shipped, t.TempDir()}, Call: "transform", Args: args, Input: in, Output: out})
 }
 
 // childRunRequest runs the child of req from a fresh process of the test binary and returns its exit status, its peak
@@ -375,6 +393,7 @@ func childRunRequest(t *testing.T, r starscript.Request) (status int, maxRSSKB i
 // A document of more than json.decode's 2,000,000 arrays and objects is refused before it is built, whatever its entries
 // name, and the child holds about the text of the document: the smallest entries cost the most memory per byte built.
 func TestAWSRegionScriptsRefuseADocumentOfMoreThan2000000EntriesInBoundedMemory(t *testing.T) {
+	shipped := shippedScripts(t)
 	entries := func(entry string) string {
 		return `{"prefixes": [{"ip_prefix": "10.0.1.0/24", "region": "af-south-1"}` + strings.Repeat(","+entry, 2000000) + `], "ipv6_prefixes": []}`
 	}
@@ -384,7 +403,7 @@ func TestAWSRegionScriptsRefuseADocumentOfMoreThan2000000EntriesInBoundedMemory(
 		"entries with a prefix of the region": entries(`{"region":"af-","ip_prefix":"10.0.1.0/24"}`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			status, rss, log := childRun(t, filepath.Join(shippedScripts, "ip_pre_pfB_AWS_AF.star"), feed, "_v4")
+			status, rss, log := childRun(t, filepath.Join(shipped, "ip_pre_pfB_AWS_AF.star"), feed, "_v4")
 			if status == 0 || !strings.Contains(log, "json.decode: more than 2000000 containers") {
 				t.Fatalf("status %d (log %.300q), want json.decode refusing the containers", status, log)
 			}
@@ -407,6 +426,7 @@ func TestAWSRegionScriptsDropIPv6RowsThatAreNotStringsAndCountThem(t *testing.T)
 // A value nested deeper than json.decode's 100 levels in one entry refuses the document before it is parsed, in a small
 // amount of memory, however deep it goes.
 func TestAWSRegionScriptsRefuseADeeplyNestedValueInAnEntryInBoundedMemory(t *testing.T) {
+	shipped := shippedScripts(t)
 	doc := func(levels int) string {
 		return `{"prefixes": [{"ip_prefix": "10.0.1.0/24", "region": "af-south-1", "x": ` + strings.Repeat("[", levels) + strings.Repeat("]", levels) + `}], "ipv6_prefixes": []}`
 	}
@@ -415,7 +435,7 @@ func TestAWSRegionScriptsRefuseADeeplyNestedValueInAnEntryInBoundedMemory(t *tes
 		ok     bool
 	}{"95 levels": {95, true}, "5000 levels": {5000, false}, "400000 levels": {400000, false}} {
 		t.Run(name, func(t *testing.T) {
-			status, rss, log := childRun(t, filepath.Join(shippedScripts, "ip_pre_pfB_AWS_AF.star"), doc(tc.levels), "_v4")
+			status, rss, log := childRun(t, filepath.Join(shipped, "ip_pre_pfB_AWS_AF.star"), doc(tc.levels), "_v4")
 			if (status == 0) != tc.ok || rss > memScale*(150<<10) {
 				t.Fatalf("status %d, peak %d MiB (log %.300q), want ok=%v in a small amount of memory", status, rss>>10, log, tc.ok)
 			}

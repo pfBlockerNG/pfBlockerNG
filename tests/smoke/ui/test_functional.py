@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from ..test_smoke_core_api import await_core_up
 from .render_oracle import NO_INPUT_ERRORS, PhpErrorLogGuard, input_errors_block
 from .test_render_smoke import (
     RESOLVER_ADDRESS_KEYS,
@@ -2276,17 +2277,17 @@ def test_update_page_cron_status_reports_permanent_suppression_with_no_cron_entr
 
 
 # --------------------------------------------------------------------------- #
-# Setup wizard Finish refused (issue #3515): a missing feeds catalog. Finish refuses before the sweep, so the package
-# config and the masterfile stay as stored, and the Finalize step (index 4, the <id>5</id> step) renders with its Finish
-# and Skip controls.
+# Setup wizard Finish refused (issue #3515): no feeds catalog, from Core or the package. Finish refuses before the
+# sweep, so the package config and the masterfile stay as stored, and the Finalize step (index 4, the <id>5</id> step)
+# renders with its Finish and Skip controls.
 # --------------------------------------------------------------------------- #
 
 WIZARD_FINISH_PATH = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=4"
-PFB_FEEDS_JSON = "/usr/local/www/pfblockerng/pfblockerng_feeds.json"
+PFB_FEEDS_BUNDLE = "/usr/local/pkg/pfblockerng/core/share/feeds.bundle"
 PFB_MASTERFILE = "/var/db/pfblockerng/core/masterfile"
 WIZARD_CONFIG_BACKUP = "/root/pfb_wizard_finish_config.xml"
 WIZARD_MASTERFILE_BACKUP = "/root/pfb_wizard_finish_masterfile.bak"
-WIZARD_FEEDS_BACKUP = "/root/pfb_wizard_finish_feeds.json.bak"
+WIZARD_FEEDS_BACKUP = "/root/pfb_wizard_finish_feeds.bundle.bak"
 FEEDS_REFUSAL = "Feeds database missing"
 REFUSALS = (FEEDS_REFUSAL,)
 
@@ -2313,14 +2314,19 @@ def _guest_ok(vm: helpers.SmokeVM, *argv: str, timeout: float = 60.0) -> None:
 
 @contextlib.contextmanager
 def _feeds_catalog_removed(vm: helpers.SmokeVM) -> Iterator[None]:
-    """Move the packaged feeds catalog aside for the body; put it back from a backup and verify it after."""
-    _guest_ok(vm, "/bin/cp", "-p", PFB_FEEDS_JSON, WIZARD_FEEDS_BACKUP)
+    """Stop Core, which serves its catalog, and move the packaged one aside for the body; put both back after."""
+    _guest_ok(vm, "/bin/cp", "-p", PFB_FEEDS_BUNDLE, WIZARD_FEEDS_BACKUP)
     try:
-        _guest_ok(vm, "/bin/rm", "-f", PFB_FEEDS_JSON)
+        _guest_ok(vm, helpers.PFB_CORE_RC, "stop")
+        _guest_ok(vm, "/bin/rm", "-f", PFB_FEEDS_BUNDLE)
         yield
     finally:
-        _guest_ok(vm, "/bin/cp", "-p", WIZARD_FEEDS_BACKUP, PFB_FEEDS_JSON)
-        _guest_ok(vm, "/usr/bin/cmp", "-s", WIZARD_FEEDS_BACKUP, PFB_FEEDS_JSON)
+        try:
+            _guest_ok(vm, "/bin/cp", "-p", WIZARD_FEEDS_BACKUP, PFB_FEEDS_BUNDLE)
+            _guest_ok(vm, "/usr/bin/cmp", "-s", WIZARD_FEEDS_BACKUP, PFB_FEEDS_BUNDLE)
+        finally:
+            _guest_ok(vm, helpers.PFB_CORE_RC, "start")
+            await_core_up(vm)
 
 
 def _assert_finalize_page(text: str, case: _FinishCase) -> None:
@@ -2364,7 +2370,7 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
     if had_masterfile:
         _guest_ok(vm, "/bin/cp", "-p", PFB_MASTERFILE, WIZARD_MASTERFILE_BACKUP)
     try:
-        assert vm.ssh("/bin/test", "-s", PFB_FEEDS_JSON).returncode == 0, "precondition: packaged feeds JSON is missing"
+        assert vm.ssh("/bin/test", "-s", PFB_FEEDS_BUNDLE).returncode == 0, "precondition: no packaged feeds bundle"
         _guest_ok(vm, f"printf '%s' {shlex.quote(payload)} > {shlex.quote(PFB_MASTERFILE)}")
         helpers.config_set(vm, sentinel_cfg, token)
         digest_before = helpers.pfb_config_digest(vm)
@@ -2414,7 +2420,7 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
     _guest_ok(vm, "/bin/cp", "/conf/config.xml", WIZARD_CONFIG_BACKUP)
     _guest_ok(vm, "/usr/bin/tar", "-cf", WIZARD_DB_BACKUP, "-C", "/var/db", "pfblockerng", timeout=SAVE_TIMEOUT)
     try:
-        assert vm.ssh("/bin/test", "-s", PFB_FEEDS_JSON).returncode == 0, "precondition: packaged feeds JSON is missing"
+        assert vm.ssh("/bin/test", "-s", PFB_FEEDS_BUNDLE).returncode == 0, "precondition: no packaged feeds bundle"
         _guest_ok(vm, f"printf '%s' {shlex.quote(token)} > {shlex.quote(PFB_MASTERFILE)}")
         helpers.config_set(vm, sentinel_cfg, token)
 
