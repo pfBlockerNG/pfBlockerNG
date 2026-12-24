@@ -826,7 +826,8 @@ to a daemon that wants a login. A user or password with a line break or a NUL fa
 bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path. The reason of a failed transfer quotes rsync's output, but not when that holds the password.
 
 `bindAddress` is the source address of the group's HTTP, FTP and rsync downloads (rsync's `--address`, issue #5329). A feed host that
-is reached by an IPv6 address fails from an IPv4 one.
+is reached by an IPv6 address fails from an IPv4 one. With `0.0.0.0` or `::`, which bind nothing, every such feed fails
+(`bind_address_unspecified`) instead of leaving by the default route.
 
 A group whose stored Source Interface is missing or has no IPv4 address does not project, including IPv6 groups. Hiding a
 group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
@@ -1547,6 +1548,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
+| `bind_address_unspecified` | download | the group's `bindAddress` is `0.0.0.0` or `::`, which names no interface |
 | `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
 | `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays as it is; `message` says why |
 | `cancelled` | download, script, parse | the run was cancelled |

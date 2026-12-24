@@ -5,8 +5,11 @@ package feedfetch_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -82,5 +85,38 @@ func TestTheRsyncArgumentsOfABindAddressAndAnIPv6Pin(t *testing.T) {
 		if got := strings.Split(strings.TrimSpace(recorded("args")), "\n"); !slices.Equal(got, want) {
 			t.Errorf("%s from %q: arguments %q, want %q", c.url, c.bind, got, want)
 		}
+	}
+}
+
+// The unspecified address binds nothing: the feed would leave by the default route, past the group's interface.
+func TestAnUnspecifiedBindAddressIsRefusedBeforeAnyTransfer(t *testing.T) {
+	web, hits := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "web\n") })
+	stub := newFTPStub(t, nil)
+	for name, req := range map[string]feedfetch.Request{
+		"http":  {URL: "http://feed.example:" + port(t, web) + "/list", Timeout: 30 * time.Second},
+		"ftp":   ftpFeed(stub, "/list.txt"),
+		"rsync": {URL: "rsync://feed.example/m/l", Rsync: true, Timeout: 30 * time.Second},
+	} {
+		for _, bind := range []string{"0.0.0.0", "::", "::ffff:0.0.0.0"} {
+			bin, recorded := recordingRsync(t, "", 0)
+			f, feed := quickFetcher(t)
+			f.RsyncBin = bin
+			if err := os.WriteFile(filepath.Join(feed.Dir, "FEED.orig"), []byte("old\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req.BindAddr = netip.MustParseAddr(bind)
+			probe, ingest := f.Probe(context.Background(), feed, req), f.Ingest(context.Background(), feed, req)
+			for step, res := range map[string]feedfetch.Result{"probe": probe, "ingest": ingest} {
+				if res.OK || res.Reason != "bind_address_unspecified" {
+					t.Errorf("%s %s from %s: %+v, want bind_address_unspecified", name, step, bind, res)
+				}
+			}
+			if published(t, feed) != "old\n" || recorded("args") != "<none>" {
+				t.Errorf("%s from %s: published %q, rsync arguments %q, want the old copy and no rsync", name, bind, published(t, feed), recorded("args"))
+			}
+		}
+	}
+	if hits.Load() != 0 || stub.hits.Load() != 0 {
+		t.Errorf("%d HTTP and %d FTP connections, want none", hits.Load(), stub.hits.Load())
 	}
 }
