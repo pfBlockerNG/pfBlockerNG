@@ -17,6 +17,8 @@ from .test_repo_install import pkg_delete, pkg_installed_version, read_compact_v
 from .test_smoke_matrix import _header_counts, _raw_dig, _raw_drill
 from .test_smoke_matrix import deployed_vm as deployed_vm
 
+PY_SOURCES = "/var/unbound/pfb_py_sources.json"
+
 
 @contextlib.contextmanager
 def _hermetic_probe() -> Iterator[None]:
@@ -208,6 +210,76 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
             assert h.is_vip(v4), f"phase4: returning to Default must restore the VIP group's PRESERVED choice, got {v4}"
     finally:
         h.reset(deployed_vm)
+
+
+def _publish_entries(vm: SmokeVM) -> int:
+    """Count the open (dnsbl, dnsbl, publish) entries of the sync-status ledger."""
+    return int(
+        h._php_read_scalar(
+            vm,
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();",
+            "count(array_filter(pfb_sync_status_list_open($GLOBALS['pfb']['dbdir'], 'dnsbl'), "
+            "static fn($e) => ($e['stage'] ?? '') === 'publish'))",
+        )
+    )
+
+
+def _manifest_md5(vm: SmokeVM) -> str:
+    result = vm.ssh("/sbin/md5", "-q", PY_SOURCES)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+@pytest.mark.smoke
+@pytest.mark.timeout(300)  # two update passes and one scheduled pass
+def test_scheduled_pass_closes_the_entry_of_a_change_the_config_history_took_back(deployed_vm: SmokeVM) -> None:
+    """Issue #5687: a configuration history revert marks nothing pending, so no full Update follows it.
+
+    Given published DNSBL groups, and a policy change whose publication fails, which opens a ledger entry
+    When the configuration history takes that change back and a scheduled Update has an IP feed to apply
+    Then the entry is closed, and the published manifest is the one from before the change.
+    """
+    vm = deployed_vm
+    feeds = [h.write_local_feed(vm, f"smoke_policy_revert{i}.txt", f"{h.unique_domain('revert')}\n") for i in (1, 2)]
+    ip_feed = h.write_local_feed(vm, "smoke_policy_revert_ip.txt", "192.0.2.20/32\n")
+    try:
+        h.inject(vm, h.IpCase(aliasname="smokerevert", feed_url=ip_feed, header="smokerevert", family="v4"))
+        _write_policy_config(
+            vm,
+            default_group=("smokerevertdef", "smokerevertdef", feeds[0]),
+            vip_group=("smokerevertvip", "smokerevertvip", feeds[1], "enabled"),
+            global_log_mode="default",
+            global_log="disabled_log",
+        )
+        h.reload(vm, "update")
+        published = _manifest_md5(vm)
+        assert _publish_entries(vm) == 0, "before-state: nothing waits"
+        revision = h.config_get(vm, "revision/time")
+
+        # A rename onto an immutable file fails for root too.
+        assert vm.ssh("/bin/chflags", "schg", PY_SOURCES).returncode == 0
+        _set_global_policy(vm, mode="default", mechanism="nodata_log")
+        h.reload(vm, "update")
+        assert vm.ssh("/bin/chflags", "noschg", PY_SOURCES).returncode == 0
+        assert _publish_entries(vm) == 1, "the change that could not be published is in the ledger"
+
+        # As Diagnostics > Backup & Restore > Config History does.
+        h.php_eval(vm, f"config_restore('/cf/conf/backup/config-{revision}.xml', 'the policy before');")
+        assert h.config_get(vm, f"{h.CFG_DNSBL_SETTINGS}/global_log") == "disabled_log", (
+            "the history took the change back"
+        )
+        assert _publish_entries(vm) == 1, "the revert itself closes nothing"
+
+        h.write_local_feed(vm, "smoke_policy_revert_ip.txt", "192.0.2.20/32\n192.0.2.21/32\n")
+        h.pin_cron_due(vm)
+        h.reload(vm, "cron")
+
+        assert h.member_present(h.pfctl_table_members(vm, "pfB_smokerevert_v4"), "192.0.2.21"), "the scheduled pass ran"
+        assert _publish_entries(vm) == 0
+        assert _manifest_md5(vm) == published
+    finally:
+        vm.ssh("/bin/chflags", "noschg", PY_SOURCES)
+        h.reset(vm)
 
 
 _POLICY_MIGRATION_ALIAS = "smokepolicymig"
