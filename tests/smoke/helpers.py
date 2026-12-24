@@ -5502,10 +5502,8 @@ def pfctl_table_test_raw(vm: SmokeVM, alias: str, ip: str, *, timeout: float = 3
     answers "is this address COVERED by the table", the authoritative oracle for
     the Alerts "+" live-punch e2e (ADR-53 §2.1). ``pfctl`` prints
     ``"1/1 addresses match."`` on a hit and ``"0/1 addresses match."`` on a miss
-    (rc is 0 either way for a well-formed query against an existing table) —
-    on STDERR, not stdout (verified live on FreeBSD; the PHP-side
-    ``pfb_pfctl_test_match_count()`` call sites append ``2>&1`` for the same
-    reason), so both streams are combined here and returned RAW so a caller can
+    (rc 0 when every address matches, 2 when one does not) —
+    on STDERR, not stdout (verified live on FreeBSD), so both streams are combined here and returned RAW so a caller can
     print pf's own actual output on a failing assertion (CLAUDE.md
     "expected vs actual" -- never a bare derived boolean).
     """

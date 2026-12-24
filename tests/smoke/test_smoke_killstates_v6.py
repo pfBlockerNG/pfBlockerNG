@@ -12,9 +12,9 @@ victim; the victim is then added to a pfBlockerNG v6 deny list and an Update run
 
 IPv6-specific facts (probed live on CE 2.8.1 in #3394):
 
-* The victims are PUBLIC (2606:4700:7777::/48). pfb_remove_states skips local subnets
-  (the LAN ``fd00::/64``, the WAN's SLIRP ``fec0::/64``) and anything failing
-  ``FILTER_FLAG_NO_PRIV_RANGE|FILTER_FLAG_NO_RES_RANGE``.
+* The victims are PUBLIC (2606:4700:7777::/48). pfb_remove_states skips the LAN's subnet
+  (``fd00::/64``), the firewall's own address on the WAN (SLIRP's ``fec0::/64``) and anything
+  failing ``FILTER_FLAG_NO_PRIV_RANGE|FILTER_FLAG_NO_RES_RANGE``.
 * pfSense has an IPv6 default route out WAN through QEMU SLIRP (NAT66), so each victim
   gets a pfSense BLACKHOLE host route for the test's duration: the probe never reaches
   the Internet (tcpdump on WAN saw nothing). pf still records the state on LAN ingress,
@@ -40,9 +40,8 @@ from .test_smoke_killstates import _append_permit_customlist, _rule_block_packet
 
 pytestmark = pytest.mark.smoke
 
-# PERMIT_VICTIM also sits on the v6 Permit custom list (module fixture), as an explicit
-# '/128': a bare v6 entry gets '/32' appended (a known quirk, PfbRemoveStatesTest), which
-# would suppress VICTIM too. DUMMY keeps the alias non-empty so the rule stays built.
+# PERMIT_VICTIM also sits on the v6 Permit custom list (module fixture). DUMMY
+# keeps the alias non-empty so the rule stays built.
 VICTIM = "2606:4700:7777::1111"
 PERMIT_VICTIM = "2606:4700:7777::2222"
 DUMMY = "2606:4700:7777::77"
