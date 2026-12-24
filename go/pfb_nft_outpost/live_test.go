@@ -126,7 +126,6 @@ func TestLiveNftables(t *testing.T) {
 	}
 
 	liveRefill(t, nftPath)
-	livePinholes(t, nftPath)
 
 	// Overlapping lines, a prefix and a host inside it, and adjacent prefixes load in the one transaction; the kernel holds
 	// them merged, the file as they were sent.
@@ -276,6 +275,7 @@ func TestLiveNftables(t *testing.T) {
 	liveKill(t, nftPath, s, dial)
 	liveKillListed(t, s, dial)
 	liveCounters(t, nftPath, s, dial)
+	livePinholes(t, nftPath) // last: its links and connections stay, and kill-listed would take them into account
 }
 
 // nftInput runs nft -f - on script.
