@@ -77,6 +77,7 @@ type IPOut struct {
 	Removed   []string         // every ip-set and ip-aggregate the store holds as removed, in id order
 	Issues    []apply.Issue
 	Closing   *ipset.Sanity // the closing pass's verdict, nil when it did not run: the closing report's
+	Countries bool          // no list rests on a Reputation step that had no country lookup; false for DNSBLIPOnly, which reads none
 }
 
 // ipList is one list of a set: its file stem, its text, whether the GeoIP stage built it, and whether it changed.
@@ -143,15 +144,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 	}
 	policy, ingest := in.Settings["policy/ip"], in.Settings["ingest"]
-	cfg := ipset.PipelineConfig{Settings: ipset.Settings{Dup: flag(policy, "dedup"), Agg: flag(policy, "aggregate"),
-		Rep: flag(policy, "max"), DRep: flag(policy, "dMax"), PRep: flag(policy, "pMax"), Supp: flag(ingest, "suppression"),
-		Max: num(policy, "maxLimit"), DMax: num(policy, "dMaxLimit"), PMax: num(policy, "pMaxLimit"), CCWhite: str(policy, "countryWhitelistAction"),
-		CCBlack: str(policy, "countryBlacklistAction"), Geo: s.Geo}}
-	var cc []string
-	for _, r := range rows(policy["countryWhitelist"]) {
-		cc = append(cc, str(r, "code"))
-	}
-	cfg.CC = strings.Join(cc, ",")
+	cfg := ipset.PipelineConfig{Settings: reputationSettings(policy)}
+	cfg.Dup, cfg.Agg, cfg.Supp, cfg.Geo = flag(policy, "dedup"), flag(policy, "aggregate"), flag(ingest, "suppression"), s.Geo
 	cfg.SuppV4, cfg.SuppV6 = holes(policy["suppressionV4"]), holes(policy["suppressionV6"])
 
 	groups, err := s.groups(in, cfg.Agg, &out)
@@ -196,7 +190,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	policyDigest := digestOf(fmt.Sprintf("table-merge %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
 	// the last case: "Without the country database" in docs/misc/architecture-notes.md
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy ||
-		s.Geo != nil && !st.Geo && !in.HoldGeoRecompute && (cfg.Rep || cfg.DRep) {
+		s.Geo != nil && !st.Geo && !in.HoldGeoRecompute && cfg.NeedsCountry() {
 		changed = order
 	} else if !st.Geo && in.HoldGeoRecompute {
 		cfg.Geo = nil // a table that failed, or loaded again, recomputes the lists too: that does not bring the held one forward
@@ -210,6 +204,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	case s.Geo != nil && len(changed) == len(order):
 		st.Geo = true
 	}
+	out.Countries = st.Geo && !in.DNSBLIPOnly
 	next := p.State()
 	matches := matchLists(next.MatchRep, next.MatchExempt)
 	if !in.DNSBLIPOnly {
@@ -382,6 +377,17 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		out.Removed = append(out.Removed, removed...)
 	}
 	return out, nil
+}
+
+// reputationSettings are the Reputation settings of policy/ip.
+func reputationSettings(policy map[string]any) ipset.Settings {
+	var cc []string
+	for _, r := range rows(policy["countryWhitelist"]) {
+		cc = append(cc, str(r, "code"))
+	}
+	return ipset.Settings{Rep: flag(policy, "max"), DRep: flag(policy, "dMax"), PRep: flag(policy, "pMax"),
+		Max: num(policy, "maxLimit"), DMax: num(policy, "dMaxLimit"), PMax: num(policy, "pMaxLimit"),
+		CC: strings.Join(cc, ","), CCWhite: str(policy, "countryWhitelistAction"), CCBlack: str(policy, "countryBlacklistAction")}
 }
 
 // kept are the files of g's GeoIP and Custom Lists, which no unlock opens, a resolved one included. Build has written them.

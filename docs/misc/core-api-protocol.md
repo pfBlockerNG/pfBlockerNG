@@ -1508,6 +1508,9 @@ there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Ex
   the next Update that finds its list, as it is not downloaded again.
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
 - **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
+- **A missing GeoIP database** closes with the next Update that builds the IP lists with one, finds that neither dMax nor Max needs
+  it, or finds one it cannot open (`country_lookup_failed`). An Update of scope `dnsbl` does not build them, and an unattended one
+  outside the apply window leaves lists made without the database as they are, so neither closes it when the database is back.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 
@@ -1544,6 +1547,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
+| `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it leaves them no whole /24 of either, only the listed addresses |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: the reputation checks run without countries |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |

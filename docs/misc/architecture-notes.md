@@ -1289,14 +1289,16 @@ Suppression left nothing but single addresses, besides what the feeds list.
 
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
-countries apart: dMax blocks no /24, and Max, which reads only the IPv4 feeds that changed, treats each /24 of theirs as one of
-no excluded country. The state then says that a list was built without the database, and the first Update that builds the IP
-lists with it again recomputes them all once, with Max or dMax on. A scheduled Update or a retry does so only inside the apply
-window, and one outside it that recomputes the lists for a table that failed, or loaded again (issue #5214), does it as without
+countries apart: dMax blocks no whole /24, and neither does Max while countries are excluded (issue #5864), in the IPv4 feeds that
+changed, the only ones it reads. The listed addresses stay blocked. With no country excluded, Max does not need the database
+(`Settings.NeedsCountry`). The state then says that a list was built without the database, and the first Update that builds the IP
+lists with it again recomputes them all once, with dMax on, or Max and a country excluded. A scheduled
+Update or a retry does so only inside the apply window, and one outside it that recomputes the lists for a table that failed, or loaded again (issue #5214), does it as without
 the database; one asked for by hand does so at any time. A DNSBL Update, or a scheduled one that finds nothing due, does not
 build the IP lists. A new version of the database recomputes nothing by itself: dMax uses it from the next Update that
 recomputes the lists, and Max for each feed from that feed's next change, or for all of them from the next change of a setting
-or Force Reload.
+or Force Reload. While dMax or Max needs the database and there is none, `country_database_missing` is open; it closes once the IP
+lists were built with one.
 
 **Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with the
 rows inside it behind a `!`, to `match/generated/` in Core's database folder, for an Alias Match group to take as its source. A

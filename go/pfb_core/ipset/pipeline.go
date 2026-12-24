@@ -55,6 +55,11 @@ type Settings struct {
 	Placeholder                     string
 }
 
+// NeedsCountry is whether a Reputation step has to know the country of a /24: dMax, and Max while countries are excluded.
+func (s Settings) NeedsCountry() bool {
+	return s.DRep && s.DMax > 0 || s.Rep && s.Max > 0 && s.CC != ""
+}
+
 // PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set, Text its first parse and Scope
 // what it blocks. Country is Feed's.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
@@ -180,7 +185,7 @@ func (p *Pipeline) setMatchRep(name string, rows []string) {
 
 // PassOut is one pass. Canonical is the canonical set per alias and family ("AliasA_v4"), Union the Uber union per family (nil
 // without PipelineConfig.Union), Closing the verdict (nil when closing did not run), Deny the deny folder after the pass and
-// NoCountry whether Max or dMax ran without a country lookup.
+// NoCountry whether Max or dMax ran without a country lookup that it needs.
 type PassOut struct {
 	Matrix       Matrix
 	RanV4, RanV6 bool
@@ -197,7 +202,7 @@ type PassOut struct {
 func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 	cfg := p.cfg
 	rep := Reputation{Max: cfg.DMax, CC: cfg.CC, CCWhite: cfg.CCWhite, CCBlack: cfg.CCBlack, Geo: cfg.Geo}
-	trigger, noCountry := false, false
+	trigger, noCountry, missing := false, false, cfg.Geo == nil && cfg.NeedsCountry()
 	for _, f := range cfg.Feeds {
 		if text, ok := set[f.Name]; ok {
 			p.text[f.Name] = text
@@ -212,7 +217,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			feedRep := rep
 			feedRep.Max = cfg.Max
 			pre := Preprocess(text, PrepIn{Dup: cfg.Dup, Agg: cfg.Agg, Rep: cfg.Rep && !f.Country, DRep: cfg.DRep, Reputation: feedRep})
-			noCountry = noCountry || cfg.Rep && !f.Country && cfg.Geo == nil
+			noCountry = noCountry || missing && cfg.Rep && !f.Country
 			if !slices.Equal(pre.Members, textRows(text)) {
 				text = fileOf(pre.Members)
 			}
@@ -232,7 +237,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		in := RecomputeIn{Family: family, Master: p.master, Dedup: out.Matrix.Dedup, Mode: RepOff, Rep: rep, Placeholder: cfg.Placeholder}
 		if family == V4 {
 			in.Mode = out.Matrix.Mode
-			out.NoCountry = out.NoCountry || in.Mode == RepDMax && cfg.Geo == nil
+			out.NoCountry = out.NoCountry || missing && in.Mode == RepDMax
 		}
 		if in.Mode == RepPMax {
 			in.Rep.Max = cfg.PMax

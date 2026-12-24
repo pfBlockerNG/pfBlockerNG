@@ -147,7 +147,11 @@ func full24(rows []string) []string {
 
 // feedReputation is the _rep stage (reputation_max). An offender /24 outside the country list, or of unknown country, is
 // blocked: with CCBlack "block" its rows become "key.0/24". The match list is written only for CCWhite "match" with DRep off.
+// Without a country lookup no /24 can be told from one of an excluded country, so none is blocked while the list names one (issue #5864).
 func feedReputation(rows []string, in PrepIn) (members, match []string) {
+	if in.Geo == nil && in.CC != "" {
+		return rows, nil
+	}
 	sorted := sortUniq(rows)
 	count := map[string]int{}
 	for _, r := range sorted {

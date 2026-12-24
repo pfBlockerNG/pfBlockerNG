@@ -1484,7 +1484,7 @@
   },
   {
    "id": "pre_rep_geoip_unavailable",
-   "description": "_rep dMax with no mmdblookup at all: the lookup yields nothing, which is the unknown-country path.",
+   "description": "_rep dMax with no mmdblookup at all: no /24 can be told from one of an excluded country, so none is blocked (issue #5864; the shell blocked it).",
    "op": "preprocess",
    "family": "v4",
    "input": {
@@ -1507,7 +1507,10 @@
     "rc": 0,
     "members": [
      "192.0.2.9",
-     "203.0.113.0/24"
+     "203.0.113.1",
+     "203.0.113.2",
+     "203.0.113.3",
+     "203.0.113.4"
     ],
     "match_rep": null,
     "log": [
@@ -14728,7 +14731,7 @@
       },
       "aggregate": [],
       "closing": {
-       "original": "1",
+       "original": "4",
        "final": "8",
        "verdict": "PASSED",
        "masterfile_count": null,
@@ -14914,7 +14917,7 @@
       },
       "aggregate": [],
       "closing": {
-       "original": "1",
+       "original": "4",
        "final": null,
        "verdict": null,
        "masterfile_count": null,

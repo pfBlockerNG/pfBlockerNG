@@ -1035,7 +1035,8 @@ $section->addInput(new Form_StaticText(
 	. ' (a group\'s Custom List by <code>&lt;Group&gt;_custom</code>):'
 	. ' <code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Rep_&lt;Header&gt;_v4.txt</code></li>'
 	. '</ul>'
-	. '<p><strong>Note:</strong> Country Code options require a MaxMind key and a downloaded, updated MaxMind database.</p>'
+	. '<p><strong>Note:</strong> Country Code options require a MaxMind key and a downloaded, updated MaxMind database. '
+	. 'Without the database, dMax blocks no whole range, and neither does Max while countries are excluded.</p>'
 	. '</div>'
 ));
 
