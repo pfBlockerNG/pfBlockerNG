@@ -21,8 +21,6 @@ type Trace struct {
 	Aliases     []AliasTrace // the CNAME targets of the answer that a layer judged, layer by layer
 	Bypassed    Decided      // by a policy that bypasses all, or by Bypass: what decides where no layer before it does
 	Decided     Decided
-
-	served *lruCache[*decision] // the decisions that clients' queries left
 }
 
 // Why a client is bypassed: the settings' list, or a DNSBL Control command.
@@ -60,9 +58,7 @@ type NameTrace struct {
 	Blocked   bool   `json:"blocked,omitempty"`
 	Permit    string `json:"permit,omitempty"`    // the rule that allows it
 	Temporary string `json:"temporary,omitempty"` // "unlock" or "lock": without the administrator's, the layer would say otherwise
-	// Remembered: the block is by a CNAME target of an earlier answer, which pfB-DNS remembers for the name asked; Match is the target's
-	Remembered bool   `json:"remembered,omitempty"`
-	Alert      *Match `json:"alert,omitempty"` // an IDN alert, which blocks nothing: Entry is the name with what it looks like
+	Alert     *Match `json:"alert,omitempty"`     // an IDN alert, which blocks nothing: Entry is the name with what it looks like
 }
 
 // Match is one entry of a DNSBL group.
@@ -97,7 +93,6 @@ func (f *Frontend) Trace(wire []byte, clientIP string, fwd func(wire []byte) []b
 			rcodeDB: m.rcodeDB, held: &Held{}, policiesOf: policiesOf, trace: &t}
 		silent.module.retired.Store(true) // it writes no row and runs no control command
 		snap := m.snapshot.Load()
-		t.served = m.decisionDB
 		silent.module.snapshot.Store(snap)
 		t.Generation, t.Clients, t.Unbuilt, t.BlockingOff = snap.gen, snap.clients, snap.dnsblUnbuilt, snap.settings.dnsblDisabled
 	}
@@ -122,16 +117,6 @@ func (t *Trace) begin(q *layerQuery) {
 		}
 	}
 	t.Decided, t.Aliases = t.Bypassed, nil
-}
-
-// remembered is the block that clients get for a name whatever is evaluated now, by a CNAME target of an earlier answer; nil for none.
-func (t *Trace) remembered(key string, gen int64) *dnsblDecision {
-	if served, ok := t.served.peek(key); ok && served.snapGen == gen {
-		if d, _ := served.getDnsbl().(*dnsblDecision); d != nil && d.isFound && !d.inWhitelist {
-			return d
-		}
-	}
-	return nil
 }
 
 // layer writes down what q's layer i says, v, as act does it.
@@ -184,7 +169,7 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, v layerVerdict) {
 func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameTrace {
 	d, alias := n.dnsbl, n.name != q.name
 	blocking := !q.qstate.snap.settings.dnsblDisabled
-	t := NameTrace{Blocked: blocking && d.isFound && !d.inWhitelist, Permit: d.permit, Remembered: n.remembered}
+	t := NameTrace{Blocked: blocking && d.isFound && !d.inWhitelist, Permit: d.permit}
 	if d.isFound {
 		t.Match = &Match{d.bEval, d.feed, d.group}
 	}
@@ -199,9 +184,6 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 		}
 	}
 
-	if n.remembered {
-		return t
-	}
 	lasting := *l.snap // without what is temporary
 	lasting.whiteDB, lasting.lockDB = lasting.ownWhiteDB, nil
 	tld := getTld(q.qstate)

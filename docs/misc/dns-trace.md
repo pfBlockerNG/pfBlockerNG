@@ -52,9 +52,6 @@ The segments are in this order. A step that ends the query is followed by `answe
 | `cname` | as `layers`, for the CNAME targets, `dnsbl_off` and `no_snapshot` included; `not_resolved`, `no_cname`, `decided_before`, `validation_off`, `not_judged` (skipped); `loop`, `too_long` (alert) | a `decider.AliasTrace` for each target and layer |
 | `answer` | `answered`, `nodata`, `nxdomain`, `redirected`; `blocked`, `refused`, `no_reply` (blocked); `rcode` (error); `unknown` (`because`: the segments) | `Answer`: the RCODE, the records, the addresses, the policy, action and rule that decided, the generation of the DNSBL snapshot |
 
-A block with `remembered` in its details is by a CNAME target of an earlier answer. pfB-DNS keeps such a block for the name asked, whatever
-the name's CNAMEs are now, so the client still gets it.
-
 `not_judged`: CNAME Validation is on, but the decider judges no target of this answer: a CNAME that is its only record, the answer of an
 `in-addr.arpa` name, a DS or DNSKEY answer of a name that only an exact-match entry lists, or, where Baseline alone applies, any answer
 while blocking is switched off. For such a name or type, `layers` says `no_match` also when a list holds the name. `too_long`: `chain` ends

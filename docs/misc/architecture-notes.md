@@ -337,7 +337,8 @@ the client of a query, in order, from the text of the same snapshot; Baseline is
 block, SafeSearch with the DNS over HTTPS list, and a permit, in that order; the first layer that decides ends it. `Bypass all` ends it
 with the upstream's answer: no block, SafeSearch or No AAAA, and so does a temporary bypass. A feature a layer has off is off in every
 layer after it, except Wildcard Blocking, whose Off is for that layer's groups alone. A name that no policy decides gets Baseline's answer; a client without policies asks Baseline alone. A layer's answer is
-remembered per name and policies asked so far. A name of a CNAME chain is asked the same way. Temporary unlocks and locks count in every
+remembered per name and policies asked so far. A name of a CNAME chain is asked the same way, but its
+block is not remembered: every answer's chain is judged anew, so the block ends with the CNAME (issue #5932). Temporary unlocks and locks count in every
 layer. `dnsbl.log` and `dns_reply.log` name the policy that decided ([alerts-reports-pipeline.md](alerts-reports-pipeline.md)).
 `evaluateLayer` only says what a layer decides; `act` answers, logs and counts. A trace (issue #4299, [dns-trace.md](dns-trace.md)) resolves a
 query with the same code in a module of its own, which keeps the verdict of each layer and leaves nothing behind.
