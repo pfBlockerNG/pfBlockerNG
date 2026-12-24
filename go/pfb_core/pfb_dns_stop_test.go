@@ -177,6 +177,9 @@ type heldPinholes struct {
 
 func (p *heldPinholes) Pinholes(ctx context.Context, _ string, _ link.PinholeChange) ([]link.Pinhole, error) {
 	<-ctx.Done()
+	if ctx.Err() != context.Canceled {
+		panic("the request ended by its deadline: the stop did not cancel it")
+	}
 	close(p.cancelled)
 	<-p.release
 	return nil, ctx.Err()
@@ -213,8 +216,10 @@ func TestRunStopsPfbDNSWhenTheAPICannotListen(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	started, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	var stderr syncBuffer
-	pprof.Do(context.Background(), pprof.Labels("core", t.Name()), func(ctx context.Context) {
+	pprof.Do(started, pprof.Labels("core", t.Name()), func(ctx context.Context) {
 		code := run(ctx, []string{"--socket", filepath.Join(file, "s"), "--state-dir", filepath.Join(dir, "state"), "--dns-host", "--dns-only",
 			"--db-dir", filepath.Join(dir, "db"), "--log-dir", filepath.Join(dir, "log")}, &stderr)
 		if code != 1 || !strings.Contains(stderr.String(), "cannot listen on ") {

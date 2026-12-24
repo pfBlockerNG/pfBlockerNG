@@ -185,6 +185,23 @@ func TestAReplyWaitsForItsPinholes(t *testing.T) {
 	})
 }
 
+// A Keeper that pauses after a failure, or has nothing to ask for, stops at once (#5933).
+func TestWaitIsOverAtOnceWhenTheKeeperIsIdle(t *testing.T) {
+	for _, failure := range []error{nil, errors.New("pf is gone")} {
+		keeping(t, func(k *kept) {
+			k.o.set(func(o *outpost) { o.err = failure })
+			k.Protect(lan, false)
+			k.settle()
+			began := time.Now()
+			k.stop()
+			k.Wait()
+			if took := time.Since(began); took != 0 { // of the bubble's clock, which moves only while all wait
+				t.Errorf("after the answer %v, the stop took %v, want no wait", failure, took)
+			}
+		})
+	}
+}
+
 // Two queries at once for one name both wait for the one pinhole.
 func TestASecondReplyWaitsForAPinholeOnItsWay(t *testing.T) {
 	keeping(t, func(k *kept) {
