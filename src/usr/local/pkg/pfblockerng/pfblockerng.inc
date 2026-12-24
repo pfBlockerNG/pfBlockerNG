@@ -27696,7 +27696,7 @@ function pfb_remove_states() {
 	unset($custom);
 
 	$state_lines = $other_lines = $floating_lines = $unknown_lines = 0;
-	$floating_sample = $unknown_sample = $dump_error = '';
+	$floating_sample = $unknown_sample = '';
 	$sample		= static fn (string $line): string => addcslashes(substr($line, 0, 200), "\0..\37\177..\377");
 	$examined	= array();
 	$excluded	= array();
@@ -27705,7 +27705,9 @@ function pfb_remove_states() {
 	$states[6]	= array();
 
 	// Read the state table straight from pfctl: no dump file at a fixed name.
-	$dump = @proc_open([$pfb['pfctl'], '-vv', '-s', 'state'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+	// Its stderr goes to a file: a pipe that is read only after the states could fill up and stop pfctl.
+	$err	= @tmpfile();
+	$dump	= @proc_open([$pfb['pfctl'], '-vv', '-s', 'state'], [1 => ['pipe', 'w'], 2 => $err ?: ['file', '/dev/null', 'w']], $pipes);
 	if ($dump !== FALSE) {
 		foreach (pfb_read_states($pipes[1]) as [$state, $s_if]) {
 			// SAMPLE : em0 udp 93.15.36.22:6881 -> 192.168.0.3:681		MULTIPLE:MULTIPLE
@@ -27782,20 +27784,14 @@ function pfb_remove_states() {
 			}
 		}
 	}
-	else {
-		pfb_logger("\n No Firewall States found", 1);
-	}
 
-	$dump_rc = 0;
-	if ($dump !== FALSE) {
-		$dump_error = rtrim((string) stream_get_contents($pipes[2]));
-		$dump_rc = proc_close($dump);
-	}
+	$dump_rc = ($dump !== FALSE) ? proc_close($dump) : -1;
 	unset($pfb_local, $pfb_localsub, $custom_supp, $excluded);
 	// The error is the last line pfctl writes to stderr, after any notes about the kernel.
 	if ($dump_rc !== 0) {
-		$dump_error = substr((string) strrchr("\n{$dump_error}", "\n"), 1);
-		pfb_logger("\n Kill States skipped: pfctl -vv -s state failed: " . ($dump_error !== '' ? $dump_error : "exit {$dump_rc}") . "\n", 1);
+		$dump_error = ($err !== FALSE && rewind($err))
+		    ? $sample(substr((string) strrchr("\n" . rtrim((string) stream_get_contents($err)), "\n"), 1)) : '';
+		pfb_logger("\n Kill States skipped: pfctl -vv -s state failed: " . ($dump_error ?: ($dump === FALSE ? 'it could not start' : "exit {$dump_rc}")) . "\n", 1);
 		return;
 	}
 
