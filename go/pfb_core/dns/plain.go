@@ -455,7 +455,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		handlers sync.WaitGroup
 		slots    = make(chan struct{}, g.limits.ConnQueries)
 	)
-	defer func() { // the handlers end before the stream closes: a Close during a Write sends no close_notify
+	defer func() { // the handlers end before the stream closes, unless a deny ended it first (endTLS keeps its Close off any Write)
 		cancel()
 		if hungUp.Load() && endTLS != nil { // a denied session ends now: nothing more is written to it
 			endTLS()
@@ -483,6 +483,9 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 			// EOF waits: the client half-closed, and what it asked is owed an answer. A read timeout waits too:
 			// a query still running keeps its own budget, and one the context already cancelled ends at once.
 			if errors.Is(err, io.EOF) || readTimedOut(err) {
+				if hungUp.Load() && endTLS != nil { // a deny ended the read: its session ends now, not once the queries do
+					endTLS()
+				}
 				handlers.Wait()
 			}
 			return
