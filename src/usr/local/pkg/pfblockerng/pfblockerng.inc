@@ -27627,9 +27627,8 @@ function pfb_filterrules() {
 						$rule_list[$id]['type']	= $type;
 						$rule_list[$id]['dir']	= $dir;
 	
-						$int = strstr(ltrim(strstr($result, ' on ', FALSE), ' on '), ' ', TRUE);
-						if (!empty($int)) {
-							 $rule_list['int'][$int] = '';
+						if (preg_match('/ on (\S+)/', $addresses, $on) === 1) {
+							$rule_list['int'][$on[1]] = '';
 						}
 					}
 					else {
