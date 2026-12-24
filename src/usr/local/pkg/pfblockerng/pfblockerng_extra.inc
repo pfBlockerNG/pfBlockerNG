@@ -10289,6 +10289,23 @@ function pfb_ip_unapplied_drop(string $alias): void
 }
 
 /**
+ * Leave the re-block marker beside the IP unlock store: the next Update replaces every alias table from its alias file
+ * (pfb_unlock_pending()). Unlock and Re-Lock leave it once they changed a live table, and Whitelist when it drops the Unlock
+ * row of a host whose table is still changed: that row alone is easily lost. Suppress leaves none. With Suppression on, it
+ * takes the host out of a Deny alias file as well (pfb_alerts_suppress_files()), so the replace keeps it out; a step that
+ * failed leaves the alias for the next Update to build again. Otherwise an Update lists the host again, as configured.
+ * The marker is read when a pass reaches its alias tables, so a pass already running does not lose it, as it would a mark in
+ * pfb_ip_unapplied(): Unlock and a Whitelist of a permitted host do not hold the feed-pass lock when they mark.
+ */
+function pfb_alerts_ip_reblock(): void
+{
+	global $pfb;
+	if (!pfb_ip_unlock_keep("{$pfb['ip_unlock']}.reblock", array())) {
+		pfb_logger("\n[pfb_alerts_ip_reblock] the re-block marker {$pfb['ip_unlock']}.reblock could not be written\n", 2);
+	}
+}
+
+/**
  * Apply an Alerts IP mutation after the page has filtered its inputs.
  *
  * Refuses a table that is not a pfBlockerNG feed alias for every action (Whitelist also takes a
@@ -10371,6 +10388,8 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 					}
 					return $result;
 				}
+				// The saved entry waits for the next Update, as after a Save on the IP page.
+				pfb_mark_pending_changes();
 			}
 
 			if ($stored !== 'exists' && $locked) {
@@ -10435,6 +10454,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		$apply = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $table, $ip);
 		switch ($apply['status']) {
 			case 'applied':
+				pfb_alerts_ip_reblock();	// a host unlocked in another table already has its row: none is written
 				pfb_unlock('unlock', 'ip', $ip_unlock, $ip, $table);
 				$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from table [ {$table} ]!";
 				break;
@@ -10475,6 +10495,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		try {
 			$apply = pfb_pfctl_checked_op($pfb['pfctl'], $table, 'add', $ip);
 			if ($apply['ok']) {
+				pfb_alerts_ip_reblock();	// only the host is added back: covering prefixes the Unlock added stay
 				pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
 				$result['savemsg'] = "The IP [ {$ip} ] has been re-locked into table [ {$table} ]!";
 			} else {
@@ -10500,6 +10521,9 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		if (isset($data[$ip])) {
 			// issue #2670: already permitted — still drop the stale unlock row
 			if (!pfb_alerts_user_config_readonly()) {
+				if (isset($ip_unlock[$ip])) {
+					pfb_alerts_ip_reblock();
+				}
 				pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
 			}
 			$result['redirect'] = FALSE;
@@ -10559,6 +10583,9 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			$result['savemsg'] = "The IP [ {$ip} ] has been added to the [ {$table} ] Permit Alias customlist.";
 			if (!$mirrored) {
 				$result['savemsg'] .= " Its alias file [ {$table}.txt ] could not be updated: run an Update (Run Scope: IP) before a filter reload drops the IP.";
+			}
+			if (isset($ip_unlock[$ip])) {
+				pfb_alerts_ip_reblock();	// the row goes while the table the host was unlocked from is still changed
 			}
 			// issue #2670: durable permit replaces the temporary unlock row
 			pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
