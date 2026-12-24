@@ -17,12 +17,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
-// fetchRsync runs rsync (no rsync client exists in the standard library, and the protocol is far larger than this
-// feature) the way the former PHP pfb_download() did: pinned to the vetted address, under `ulimit -f` at twice the ceiling with a
-// named refusal over it (#2667), and under the request's wall deadline, which ends the whole process group (#2876).
-//
-// The login (#5865) is no argument: any user can list those, and a user in the source could change its host. rsync takes the user
-// from USER and the password from its standard input. RSYNC_PASSWORD is set and empty, so that rsync never asks a terminal for one.
+// fetchRsync runs rsync pinned to the vetted address, under `ulimit -f` at twice the ceiling (#2667) and the request's wall deadline,
+// which ends the whole process group (#2876). The login is no argument: any user can list those, and a user in the source could change
+// its host. RSYNC_PASSWORD is set and empty, so that rsync never asks a terminal for a password (#5865).
 func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst string) transfer {
 	from := src.path
 	if !f.NoFilter {

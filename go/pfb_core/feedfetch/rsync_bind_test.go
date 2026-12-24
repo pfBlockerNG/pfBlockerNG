@@ -125,7 +125,9 @@ func TestAnUnspecifiedBindAddressIsRefusedBeforeAnyTransfer(t *testing.T) {
 func TestASelfHostedFeedIgnoresAnUnspecifiedBindAddress(t *testing.T) {
 	web, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "web\n") })
 	f, feed := quickFetcher(t)
-	f.Resolve = func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil }
+	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}
 	res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "http://localhost:" + port(t, web) + "/list",
 		BindAddr: netip.IPv4Unspecified(), Timeout: 30 * time.Second})
 	if !res.OK || published(t, feed) != "web\n" {

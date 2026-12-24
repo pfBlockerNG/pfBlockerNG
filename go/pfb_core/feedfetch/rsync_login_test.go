@@ -18,10 +18,9 @@ import (
 
 // Issue #5865: an RSync feed's user and password reach the rsync daemon, and nothing else.
 
-// rsyncDaemon serves <module>/list.txt ("192.0.2.1\n") from a real rsync daemon on loopback: the module feeds needs a login of secrets
-// ("user:password" lines), the module open none. The test accepts each connection
-// and hands it to an rsync of its own, as inetd does, so no port is chosen twice. bin runs the client on the daemon's port, which
-// host::module cannot name; from yields the client address of each connection.
+// rsyncDaemon serves list.txt from a real rsync daemon on loopback, in the module feeds to the logins of secrets ("user:password" lines)
+// and in open to anyone. The test accepts each connection and hands it to an rsync, as inetd does, so no port is chosen twice. bin is the
+// client on that port, which host::module cannot name; from yields each client's address.
 func rsyncDaemon(t *testing.T, secrets string) (bin string, from <-chan string) {
 	t.Helper()
 	rsync, err := exec.LookPath("rsync")
