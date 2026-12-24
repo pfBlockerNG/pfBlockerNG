@@ -196,23 +196,59 @@ def name_from_rdata(rdata: bytes) -> str:
     return labels_to_text(_read_labels(rdata, 0)[0])
 
 
-def _read_labels(data: bytes, pos: int) -> tuple[list[bytes], int]:
+# labels, pointer hops, octets this occurrence occupies, expanded length including the root
+_CachedName = tuple[list[bytes], int, int, int]
+
+
+def _remember(
+    cache: dict[int, _CachedName] | None, pos: int, labels: list[bytes], hops: int, resolved: int, wire_len: int
+) -> tuple[list[bytes], int]:
+    if cache is not None:
+        cache[pos] = (labels, hops, resolved - pos, wire_len)
+    return labels, resolved
+
+
+def _read_labels(data: bytes, pos: int, cache: dict[int, _CachedName] | None = None) -> tuple[list[bytes], int]:
     """Labels of the name at `pos` (following compression pointers) and the offset just past it in the stream.
 
-    A pointer must point strictly backwards, so a loop is impossible by construction; at most _MAX_HOPS pointers are
-    followed, because a chain of pointers aimed at the previous pointer costs a hop per link on every read.
+    A pointer must point strictly backwards, so a loop is impossible by construction. An offset already decoded in
+    this message is reused, including one a pointer names in the middle of an earlier name. The hop count still
+    includes that chain, so more than _MAX_HOPS pointers is still refused. The walk stays a loop, 127 hops at most.
     """
+    if cache is not None:
+        hit = cache.get(pos)
+        if hit is not None:
+            labels, _hops, span, _wire = hit
+            return labels, pos + span
     labels: list[bytes] = []
     wire_len = 1  # root octet
     end: int | None = None
     hops = 0
     cur = pos
+    # Followed pointer targets. Each is offset, labels gathered before it, hops, wire length, and where that
+    # target's name ends (0 until the root or the pointer that terminates it).
+    pending: list[tuple[int, int, int, int, int]] = []
+
+    def _close_span(span_end: int) -> None:
+        if pending and pending[-1][4] == 0:
+            target, label_count, hops_then, wire_then, _unknown = pending[-1]
+            pending[-1] = (target, label_count, hops_then, wire_then, span_end)
+
+    def _finish(resolved: int) -> tuple[list[bytes], int]:
+        if cache is not None:
+            for target, label_count, hops_then, wire_then, span_end in pending:
+                # Share the whole list. A tail is a copy, so a later extend cannot change a cached name.
+                suffix = labels[label_count:] if label_count else labels
+                _remember(cache, target, suffix, hops - hops_then, span_end, wire_len - wire_then + 1)
+        return _remember(cache, pos, labels, hops, resolved, wire_len)
+
     while True:
         if cur >= len(data):
             raise WireError("truncated name")
         octet = data[cur]
         if octet == 0:
-            return labels, (end if end is not None else cur + 1)
+            _close_span(cur + 1)
+            return _finish(end if end is not None else cur + 1)
         if octet & 0xC0 == 0xC0:
             if cur + 1 >= len(data):
                 raise WireError("truncated compression pointer")
@@ -221,9 +257,25 @@ def _read_labels(data: bytes, pos: int) -> tuple[list[bytes], int]:
                 end = cur + 2
             if target >= cur:
                 raise WireError("compression pointer does not point backwards")
+            _close_span(cur + 2)
             hops += 1
+            hit = cache.get(target) if cache is not None else None
+            if hit is not None:
+                hops += hit[1]
             if hops > _MAX_HOPS:
                 raise WireError(f"more than {_MAX_HOPS} compression pointers in one name")
+            if hit is not None:
+                cached_labels, _cached_hops, _span, cached_wire = hit
+                wire_len += cached_wire - 1
+                if wire_len > _MAX_NAME:
+                    raise WireError(f"name longer than {_MAX_NAME} octets")
+                if labels:
+                    labels.extend(cached_labels)
+                else:
+                    labels = cached_labels
+                return _finish(end)
+            if cache is not None:
+                pending.append((target, len(labels), hops, wire_len, 0))
             cur = target
             continue
         if octet & 0xC0:
@@ -240,7 +292,7 @@ def _read_labels(data: bytes, pos: int) -> tuple[list[bytes], int]:
 # --- parse ---------------------------------------------------------------------------------------
 
 
-def _expand_rdata(data: bytes, rtype: int, start: int, end: int) -> bytes:
+def _expand_rdata(data: bytes, rtype: int, start: int, end: int, cache: dict[int, _CachedName] | None = None) -> bytes:
     layout = _NAME_LAYOUTS.get(rtype)
     if layout is None:
         return data[start:end]
@@ -248,7 +300,7 @@ def _expand_rdata(data: bytes, rtype: int, start: int, end: int) -> bytes:
     cur = start
     for part in layout:
         if part is None:
-            labels, cur = _read_labels(data, cur)
+            labels, cur = _read_labels(data, cur, cache)
             if cur > end:
                 raise WireError("name overruns rdata")
             out += b"".join(bytes([len(label)]) + label for label in labels) + b"\x00"
@@ -271,8 +323,10 @@ def parse(data: bytes) -> Message:
         raise WireError("record counts exceed packet size")
     pos = _HEADER.size
     message = Message(msg_id, flags)
+    # issue #5140: one decode per offset a name starts at or a pointer names
+    names: dict[int, _CachedName] = {}
     for _ in range(qdcount):
-        labels, pos = _read_labels(data, pos)
+        labels, pos = _read_labels(data, pos, names)
         if pos + 4 > len(data):
             raise WireError("truncated question")
         qtype, qclass = struct.unpack_from("!HH", data, pos)
@@ -280,7 +334,7 @@ def parse(data: bytes) -> Message:
         message.questions.append(Question(labels_to_text(labels), qtype, qclass))
     for section, count in ((message.answers, ancount), (message.authority, nscount), (message.additional, arcount)):
         for _ in range(count):
-            labels, pos = _read_labels(data, pos)
+            labels, pos = _read_labels(data, pos, names)
             if pos + 10 > len(data):
                 raise WireError("truncated record")
             rtype, rclass, ttl, rdlength = struct.unpack_from("!HHIH", data, pos)
@@ -288,7 +342,7 @@ def parse(data: bytes) -> Message:
             if pos + rdlength > len(data):
                 raise WireError("rdata overruns packet")
             section.append(
-                RR(labels_to_text(labels), rtype, rclass, ttl, _expand_rdata(data, rtype, pos, pos + rdlength))
+                RR(labels_to_text(labels), rtype, rclass, ttl, _expand_rdata(data, rtype, pos, pos + rdlength, names))
             )
             pos += rdlength
     return message
