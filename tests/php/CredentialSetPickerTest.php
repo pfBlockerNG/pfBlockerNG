@@ -8,13 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/PageStatementLoader.php';
 
-/**
- * Issue #5748 -- the credential set pickers of the Hooks page and of the group editor select the sets that a row stores and no other.
- * pfSense's Form_Select compares loosely, so `1` and `01`, or `10` and `1e1`, are one value to it: the next save then stored a set
- * that nobody chose, and sent its secrets to that hook or feed.
- *
- * The pages cannot be require()d off-appliance: their own statements that build the options and the picker are evaluated.
- */
+/** Issue #5748 -- the pickers of the Hooks page and of the group editor select the credential sets that a row stores and no other. */
 #[CoversFunction('pfb_credential_select')]
 final class CredentialSetPickerTest extends TestCase
 {
@@ -97,12 +91,16 @@ final class CredentialSetPickerTest extends TestCase
 		$this->assertPicker('credential-0', [$want], ['', '1', '01', '10', '1e1', 'telegram'], (string) $group->input);
 	}
 
-	/** The picker posts the names of the sets as they are, and only $want are selected. */
+	/** The picker posts the names of the sets as they are, each with its label, and only $want are selected. */
 	private function assertPicker(string $name, array $want, array $offered, string $html): void
 	{
 		$this->assertStringContainsString('<select name="' . $name . '"', $html);
-		$this->assertGreaterThan(0, preg_match_all('/<option value="([^"]*)"( selected)?>/', $html, $options));
+		$this->assertGreaterThan(0, preg_match_all('/<option value="([^"]*)"( selected)?>([^<]*)</', $html, $options));
 		$this->assertSame(array_values(array_unique(array_merge($offered, $want))), $options[1], 'the sets offered');
+		foreach ($options[1] as $i => $id) {
+			$label = $id === '' ? 'No credentials' : (in_array($id, $offered, TRUE) ? $id : "{$id} (not on this firewall)");
+			$this->assertSame($label, $options[3][$i], "the label of {$id}");
+		}
 		$this->assertSame($want, array_values(array_intersect_key($options[1], array_filter($options[2]))), 'the sets selected');
 	}
 }

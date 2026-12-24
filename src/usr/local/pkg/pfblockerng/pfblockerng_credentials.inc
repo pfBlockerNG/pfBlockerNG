@@ -327,7 +327,7 @@ function pfb_hook_credential_errors(string $script, bool $enabled, mixed $posted
  * `01` are one value to it: each name carries a prefix while it compares, and the page gets the names as they are.
  *
  * @param string|list<string> $chosen a list makes it a picker of several sets
- * @param array<string> $options label by set name
+ * @param array<int|string> $options label by set name; PHP makes both an int for a name such as `1`
  */
 function pfb_credential_select(string $name, string|array $chosen, array $options): Form_Select {
 	return new class($name, NULL, substr_replace($chosen, 'set:', 0, 0),
