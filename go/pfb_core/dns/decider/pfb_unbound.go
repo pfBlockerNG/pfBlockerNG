@@ -1220,11 +1220,9 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 			}
 			dnsbl = evaluateDomain(qName, qNameOriginal, tld, isCNAME, cfg, snap.containers())
 
-			// Memoize the verdict on the name's Decision (block OR allow), stamped with this query's generation.
-			// Not that of a CNAME target that is listed, which depends on the name asked too: under the target's name, an allow
-			// would hold for every client that asks for the target (bug #3775); under the name asked, a block would outlive the
-			// CNAME (issue #5932). The cost is evaluating that target again.
-			// Nor is one with an alert that is not raised now, as DNSBL Control has DNSBL off.
+			// Memoize the verdict on the name's Decision, stamped with this query's generation. Not that of a listed CNAME target:
+			// under its own name an allow would hold for whoever asks for it (bug #3775), under the name asked a block would
+			// outlive the CNAME (issue #5932). Nor one with an alert that is not raised now, as DNSBL Control has DNSBL off.
 			if !(isCNAME && dnsbl.isFound) && (blocks || dnsbl.idnAlert == nil) {
 				decisionFor(m.decisionDB, l.key+qName, snap.gen).setDnsbl(dnsbl)
 			}

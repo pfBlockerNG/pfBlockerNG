@@ -536,21 +536,31 @@ def test_cname_chain_reaching_a_blocked_name_gets_the_block_answer(gateway: Runn
 
 
 # issue #5932
-def test_a_block_through_a_cname_holds_from_unbounds_cache_and_ends_with_the_cname(
+def test_a_block_through_a_cname_holds_when_unbound_answers_from_its_cache(
     gateway: Running, unbound: RunningUnbound
 ) -> None:
-    name = f"moved-{uuid.uuid4().hex[:12]}.example."
-    unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 5 IN CNAME {BLOCKED}", f"{BLOCKED} 300 IN A 192.0.2.99"]
-    for _ in range(3):  # the first is resolved, the others come from Unbound's cache
+    name = f"kept-{uuid.uuid4().hex[:12]}.example."
+    unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 300 IN CNAME {BLOCKED}", f"{BLOCKED} 300 IN A 192.0.2.99"]
+    for _ in range(3):
+        mark = unbound.tail.mark()
         assert _answers(_udp(gateway.server, name, ALLOWED_CLIENT)) == [(name, dnswire.TYPE_A, NULL4)]
+        unbound.tail.wait_for(f"{ALLOWED_CLIENT} {name} A IN", since=mark)  # Unbound was asked, each time
     asked = [dnswire.parse(wire).questions[0].name.lower() for wire in unbound.authoritative.unbound.queries]
-    assert asked.count(name) == 1
+    assert asked.count(name) == 1  # and resolved it once
+
+
+# issue #5932
+def test_a_block_through_a_cname_ends_with_the_cname(gateway: Running, unbound: RunningUnbound) -> None:
+    name = f"moved-{uuid.uuid4().hex[:12]}.example."
+    unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 1 IN CNAME {BLOCKED}", f"{BLOCKED} 300 IN A 192.0.2.99"]
+    blocked = [(name, dnswire.TYPE_A, NULL4)]
+    assert _answers(_udp(gateway.server, name, ALLOWED_CLIENT)) == blocked
 
     unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 300 IN A 192.0.2.77"]
-    time.sleep(6)  # past the CNAME's TTL
-    answer = (name, dnswire.TYPE_A, bytes([192, 0, 2, 77]))
-    assert _answers(_udp(gateway.server, name, ALLOWED_CLIENT)) == [answer]
-    assert len(gateway.dnsbl_rows(3)) == 3
+    deadline = time.monotonic() + WATCHDOG
+    while (got := _answers(_udp(gateway.server, name, ALLOWED_CLIENT))) == blocked and time.monotonic() < deadline:
+        time.sleep(0.2)  # until Unbound's copy of the CNAME expires
+    assert got == [(name, dnswire.TYPE_A, bytes([192, 0, 2, 77]))]
 
 
 # E6

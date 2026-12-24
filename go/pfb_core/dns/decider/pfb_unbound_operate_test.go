@@ -1262,6 +1262,17 @@ func TestOperateCnameTargetBlocksTheOriginal(t *testing.T) {
 	opSections(t, "cname block", q, []string{"orig.com. 3600 IN A 0.0.0.0"}, nil)
 }
 
+// An unlisted target's verdict is recorded under its own name, so a chain asked again does not evaluate it again.
+func TestOperateCnameUnlistedTargetIsMemoized(t *testing.T) {
+	m := opCnameModule(t, opEvilCname, true)
+	q := opQstate("orig.com.", RR_TYPE_A, "192.0.2.1")
+	q.returnMsg = opCnameReply(t, "orig.com", "fine-cname.com")
+	opWantState(t, "unlisted target", opOperate(m, MODULE_EVENT_NEW, q), MODULE_WAIT_MODULE)
+	if d := opMemo(t, m, "fine-cname.com"); d == nil || d.isFound {
+		t.Errorf("memo for fine-cname.com = %+v, want its own verdict, not listed", d)
+	}
+}
+
 func TestOperateCnameValidationIsOffByDefault(t *testing.T) {
 	m := opCnameModule(t, opEvilCname, false)
 	q := opQstate("orig.com.", RR_TYPE_A, "192.0.2.1")
