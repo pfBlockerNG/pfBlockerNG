@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `b6a28ce20`  ip: leave GeoIP networks out of a list's CIDR limit and of Reputation  (#5896) — reviewed at e6d5b6c69; its two fixes not seen
+- `e8ca590a1`  core: time the country data check by MaxMind's own downloads  (#5892) — reviewed at 8b489135f; then one test and one comment
 - `d5e40cc39`  hooks: send the Host header that a Starlark hook gives  (#5905) — not requested (owner); Leveret triaged, Codex out of quota
 - `ee6566c44`  Core: trace one DNS query through pfB-DNS (#4299)  (#5900) — two quota notices, no review; Leveret triaged, Codex out of quota
 - `0b37c5790`  hooks: a Starlark hook asks to follow redirects, and never from HTTPS to HTTP  (#5860) — not requested (owner); Leveret triaged, Codex out of quota
