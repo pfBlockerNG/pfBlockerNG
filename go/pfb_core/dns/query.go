@@ -6,8 +6,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 
 	"context"
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -157,6 +159,9 @@ type gateway struct {
 	mu      sync.Mutex
 	closers []*closer // what stop() closes besides client connections: listeners, servers
 	clients map[net.Conn]struct{}
+	peers   map[*peerConn]struct{} // the open connections a deny ends (watchPeer)
+
+	unwatchACL func() // ends hangUpDenied's calls from the ACL; stop() calls it
 
 	now            func() time.Time // the clock of the decider-failure log window and the limits' log floors; a test sets it
 	deciderFailure struct {         // when decideSafely last logged a panic of the decider
@@ -202,12 +207,57 @@ func newGateway(acl *ACL, decide decideFunc, up *upstream, timeout time.Duration
 	g := &gateway{
 		acl: acl, up: up, timeout: timeout, grace: defaultGrace, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
 		closeBound: defaultCloseWait, stopBound: defaultStopWait,
-		clients: map[net.Conn]struct{}{}, now: time.Now,
+		clients: map[net.Conn]struct{}{}, peers: map[*peerConn]struct{}{}, now: time.Now,
 	}
 	g.setLimits(Limits{})
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	g.decide = decide
+	g.unwatchACL = func() {}
+	if acl != nil {
+		g.unwatchACL = acl.watch(g.hangUpDenied)
+	}
 	return g
+}
+
+// addrKey is the address as the ACL sees it: IPv4-mapped IPv6 is IPv4, a zone is not part of who it is.
+func addrKey(a netip.Addr) netip.Addr { return a.Unmap().WithZone("") }
+
+// peerConn is one open client connection whose client is its peer: peer is that address now, hangUp ends the connection.
+type peerConn struct {
+	peer   func() netip.Addr
+	hangUp func()
+}
+
+// watchPeer lists an open connection for hangUpDenied, then judges its peer once more: a deny served between the caller's
+// own check and the listing is seen by one of the two. denied means the peer is denied now and the caller ends the
+// connection itself. The connection calls unwatch when it closes, so the list holds open connections only.
+func (g *gateway) watchPeer(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool) {
+	p := &peerConn{peer: peer, hangUp: hangUp}
+	g.mu.Lock()
+	g.peers[p] = struct{}{}
+	g.mu.Unlock()
+	unwatch = func() {
+		g.mu.Lock()
+		delete(g.peers, p)
+		g.mu.Unlock()
+	}
+	return unwatch, g.acl.Lookup(addrKey(peer())) == ACLDrop
+}
+
+// hangUpDenied ends every listed connection whose peer the ACL now denies; the ACL calls it once new rows serve. A refused
+// peer keeps its connection and is answered REFUSED per query, as before. No lock is held while a connection is ended. The
+// hang-ups run at once, not one after another: ending a DoQ connection waits for it to close, and Set waits for them all.
+func (g *gateway) hangUpDenied() {
+	g.mu.Lock()
+	peers := slices.Collect(maps.Keys(g.peers))
+	g.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, p := range peers {
+		if g.acl.Lookup(addrKey(p.peer())) == ACLDrop {
+			wg.Go(p.hangUp)
+		}
+	}
+	wg.Wait()
 }
 
 // setLimits has the gateway serve with l. Before it serves only: what is served counts against the budgets it replaces.
@@ -232,10 +282,11 @@ const (
 	hangUp                       // ACL deny: send nothing; a TCP connection is closed
 )
 
-// screen applies what never needs the decider: no header or a response (never answered, so no reflection
-// loops), then the Resolver ACL, then DDR when it is on (issue #3583), then the DNS name's A and AAAA (issue #3694). local is
-// the address the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on
-// (it is handed no address on the others), and udp says it came as a datagram. The reply is ready to send.
+// screen applies what never needs the decider: the Resolver ACL's deny first, whatever the packet is, so that a denied
+// client is hung up on by any frame it sends; then no header or a response (never answered, so no reflection loops); then
+// the ACL's refuse; then DDR when it is on (issue #3583), then the DNS name's A and AAAA (issue #3694). local is the address
+// the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on (it is handed
+// no address on the others), and udp says it came as a datagram. The reply is ready to send.
 func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
 	disp, reply := g.judge(client, local, plain, udp, wire)
 	return disp, g.ready(client, udp, wire, reply)
@@ -243,13 +294,14 @@ func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte)
 
 // judge is screen before its reply is made ready.
 func (g *gateway) judge(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
+	action := g.acl.Lookup(client)
+	if action == ACLDrop {
+		return hangUp, nil
+	}
 	if len(wire) < 12 || wire[2]&0x80 != 0 {
 		return discard, nil
 	}
-	switch g.acl.Lookup(client) {
-	case ACLDrop:
-		return hangUp, nil
-	case ACLRefuse:
+	if action == ACLRefuse {
 		return replyNow, buildRefused(wire)
 	}
 	if reply, _ := g.own(local, plain, udp, wire); reply != nil {

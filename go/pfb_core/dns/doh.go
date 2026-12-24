@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	proxyproto "github.com/pires/go-proxyproto"
 )
@@ -63,6 +64,9 @@ type limitedListener struct {
 	trusted []netip.Prefix // front ends: their PROXY header or X-Forwarded-For names the client
 	acl     *ACL           // an untrusted TCP peer; a trusted front end is accepted and screened per request
 	logf    func(format string, args ...any)
+	// watch lists an untrusted peer's connection so that a later deny ends it (gateway.watchPeer); a trusted front end's
+	// connection carries other clients and stays, its denied clients are screened per request
+	watch func(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool)
 }
 
 func (l *limitedListener) Accept() (net.Conn, error) {
@@ -74,14 +78,31 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 		peer := addrPortOf(conn.RemoteAddr()).Addr()
 		// the TCP peer: a PROXY header or X-Forwarded-For is only believed from a trusted one, so only an untrusted denied
 		// peer is closed here, before it holds a slot
-		if !trusts(l.trusted, peer) && l.acl.Lookup(peer.Unmap().WithZone("")) == ACLDrop {
+		trusted := trusts(l.trusted, peer)
+		if !trusted && l.acl.Lookup(peer.Unmap().WithZone("")) == ACLDrop {
 			_ = conn.Close()
 			continue
 		}
-		if l.limit.take(l.logf) {
+		if !l.limit.take(l.logf) {
+			_ = conn.Close()
+			continue
+		}
+		if trusted {
 			return &countedConn{Conn: conn, release: sync.OnceFunc(l.limit.release)}, nil
 		}
-		_ = conn.Close()
+		unwatch := func() {}
+		counted := &countedConn{Conn: conn, release: sync.OnceFunc(func() {
+			unwatch()
+			l.limit.release()
+		})}
+		// A deny closes the connection under the server, which then closes counted: the release runs on the server's
+		// goroutine, after unwatch is set here.
+		var denied bool
+		if unwatch, denied = l.watch(func() netip.Addr { return peer }, func() { _ = conn.Close() }); denied {
+			_ = counted.Close()
+			continue
+		}
+		return counted, nil
 	}
 }
 
@@ -128,7 +149,7 @@ func rawConnInfo(c net.Conn) connInfo {
 // serveDoH answers DoH on ln until stop() or the returned closeNow. Connections: TCP, the cap, PROXY header parsing for
 // trusted peers only (everyone else's bytes are never parsed as one), TLS, HTTP.
 func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []netip.Prefix) (closeNow func()) {
-	limited := &limitedListener{Listener: ln, limit: g.dohConns, trusted: trusted, acl: g.acl, logf: g.logf}
+	limited := &limitedListener{Listener: ln, limit: g.dohConns, trusted: trusted, acl: g.acl, logf: g.logf, watch: g.watchPeer}
 	proxied := &proxyproto.Listener{
 		Listener:          limited,
 		ReadHeaderTimeout: g.handshake,
@@ -147,8 +168,11 @@ func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []neti
 		IdleTimeout:       g.tcpIdle,
 		MaxHeaderBytes:    maxDoHHeaders,
 		// WriteTimeout is per stream over HTTP/2; WriteByteTimeout closes a connection the client stops reading, as
-		// writeReply does on TCP and DoT.
-		HTTP2:    &http.HTTP2Config{MaxConcurrentStreams: g.limits.ConnQueries, WriteByteTimeout: g.tcpIdle},
+		// writeReply does on TCP and DoT. The flow-control windows are one DNS message: the request bodies a connection
+		// may park unread stay as small as one POST, not Go's default megabyte. 65535 is also the least window a
+		// connection may have.
+		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: g.limits.ConnQueries, WriteByteTimeout: g.tcpIdle,
+			MaxReceiveBufferPerConnection: maxWire, MaxReceiveBufferPerStream: maxWire},
 		ErrorLog: log.New(io.Discard, "", 0), // handshake failures of hostile clients are not events
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, connInfoKey{}, rawConnInfo(c))
@@ -163,15 +187,92 @@ func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []neti
 	return closeNow
 }
 
+// abortDoH ends a request with nothing sent: the client sees the request reset. Over HTTP/2 that resets the stream. Over
+// HTTP/1.1 the connection is closed at once: the server would otherwise first read what is left of the body, as long as
+// the client takes to send it.
+func abortDoH(w http.ResponseWriter, r *http.Request) {
+	if r.ProtoMajor == 1 {
+		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = c.Close()
+		}
+	}
+	panic(http.ErrAbortHandler)
+}
+
+// retryLater is HTTP's own overload signal: a front end or client can try another server.
+func retryLater(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+}
+
+// refuseUnread answers status to a request whose body is not read. Over HTTP/1.x the connection then ends without
+// waiting for the body: the server would otherwise read what is left of it, as long as the client takes to send it, and
+// the socket and its DoH slot would be held that long (lingerClose). The answer carries its length, so the client has
+// all of it when the connection ends.
+func refuseUnread(w http.ResponseWriter, r *http.Request, status int) {
+	if r.ProtoMajor != 1 {
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
+	body := http.StatusText(status) + "\n"
+	h := w.Header()
+	h.Set("Connection", "close")
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, body)
+	rc := http.NewResponseController(w)
+	if rc.Flush() == nil {
+		if c, _, err := rc.Hijack(); err == nil {
+			lingerClose(c)
+		}
+	}
+}
+
+// refuseLinger bounds how long lingerClose reads and throws away what a refused client still sends.
+const refuseLinger = 500 * time.Millisecond
+
+// lingerClose ends a hijacked connection whose answer is sent while its client may still be sending a body. Closing the
+// socket with those bytes unread would reset the connection, and a reset can throw away the answer before the client
+// reads it. So the TCP write side is closed first (the client reads the answer, then the end), what still arrives is read
+// and dropped for at most refuseLinger, and only then is the connection closed and its slot released.
+func lingerClose(c net.Conn) {
+	defer c.Close() //nolint:errcheck // the connection is done with either way
+	if t, ok := c.(*tls.Conn); ok {
+		_ = t.CloseWrite() // close_notify: TLS's own end of the answer
+		c = t.NetConn()
+	}
+	if p, ok := c.(*proxyproto.Conn); ok {
+		c = p.Raw()
+	}
+	if counted, ok := c.(*countedConn); ok {
+		c = counted.Conn
+	}
+	tcp, ok := c.(*net.TCPConn)
+	if !ok || tcp.CloseWrite() != nil {
+		return
+	}
+	_ = tcp.SetReadDeadline(time.Now().Add(refuseLinger))
+	_, _ = io.Copy(io.Discard, tcp)
+}
+
+// serveDoHRequest answers one request. Its headers alone decide whether its body is read: the ACL's deny aborts it, and a
+// request on another path, of another media type or longer than a DNS message is refused. The gateway never reads the body
+// of a request it refuses, and over HTTP/1.x it closes the connection once the refusal is sent (refuseUnread).
 func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, trusted []netip.Prefix) {
 	if !g.enter() { // stopping
-		w.Header().Set("Retry-After", "1")
-		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		retryLater(w)
 		return
 	}
 	defer g.wg.Done()
+	info := r.Context().Value(connInfoKey{}).(connInfo)
+	src, dst := proxyEndpoints(requestClient(r, info, trusted), info.local)
+	if g.acl.Lookup(src.Addr()) == ACLDrop {
+		abortDoH(w, r)
+	}
 	if r.URL.Path != dohPath {
-		http.NotFound(w, r)
+		refuseUnread(w, r, http.StatusNotFound)
 		return
 	}
 	wire, status := dohWire(w, r)
@@ -179,11 +280,9 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 		w.Header().Set("Allow", "GET, POST")
 	}
 	if status != 0 {
-		http.Error(w, http.StatusText(status), status)
+		refuseUnread(w, r, status)
 		return
 	}
-	info := r.Context().Value(connInfoKey{}).(connInfo)
-	src, dst := proxyEndpoints(requestClient(r, info, trusted), info.local)
 	// The name is answered for the listener's own address; dst is the PROXYv2 form, which differs when the families do.
 	disp, reply := g.screen(src.Addr(), info.local.Addr(), false, false, wire)
 	switch disp {
@@ -191,13 +290,12 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	case hangUp:
-		panic(http.ErrAbortHandler) // nothing may be sent: the client sees the request reset
+		abortDoH(w, r)
 	case toDecider:
 		fwd := g.via(func(ctx context.Context, q []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, q) })
 		var ok bool
 		if reply, ok = g.resolveShared(r.Context(), src.Addr(), info.local.Addr(), clientDoH, wire, fwd); !ok {
-			w.Header().Set("Retry-After", "1") // HTTP's own overload signal: a front end or client can try another server
-			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			retryLater(w)
 			return
 		}
 		if reply == nil {

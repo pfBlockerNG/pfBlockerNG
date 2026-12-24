@@ -73,6 +73,7 @@ func (g *gateway) closeOnStop(closeFn func()) (closeNow func()) {
 // up to stopBound for them). What is still running after stopBound is closed, and after another stopBound stop gives
 // up waiting. It reports whether everything drained: false means a query is still running.
 func (g *gateway) stop() (drained bool) {
+	g.unwatchACL()
 	g.cancel()
 	g.mu.Lock()
 	closers := slices.Clone(g.closers) // a closer may wait: not under g.mu, which new connections and handlers take
@@ -365,6 +366,11 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	}()
 	defer conn.Close()
 	if !g.track(conn) {
+		return
+	}
+	unwatch, denied := g.watchPeer(peer.Addr, func() { _ = conn.Close() }) // a deny served from now on ends it at once
+	defer unwatch()
+	if denied {
 		return
 	}
 	var stream net.Conn = conn

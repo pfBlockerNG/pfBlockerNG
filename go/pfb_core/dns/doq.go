@@ -186,6 +186,15 @@ func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.
 func (g *gateway) serveQUICConn(conn *quic.Conn) {
 	defer g.wg.Done()
 	defer func() { _ = conn.CloseWithError(doqNoError, "") }()
+	// A deny served from now on ends the connection, also one that opens no stream; the address is read at each check, as
+	// doqDenied reads it. One denied between admission and now is ended here.
+	hangUp := func() { _ = conn.CloseWithError(doqRequestCancelled, "") }
+	unwatch, denied := g.watchPeer(func() netip.Addr { return addrPortOf(conn.RemoteAddr()).Addr() }, hangUp)
+	defer unwatch()
+	if denied {
+		hangUp()
+		return
+	}
 	local := addrPortOf(conn.LocalAddr())
 	streams := &doqStreams{limit: g.tcpIdle, idle: time.AfterFunc(g.tcpIdle, func() { _ = conn.CloseWithError(doqNoError, "") })}
 	defer streams.stop()
