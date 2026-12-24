@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `98c9fed1d`  core: end a block through a CNAME when the CNAME ends (#5932, #5189)  (#5956) — two quota notices, no review; Leveret triaged, Codex out of quota
 - `0694bd46f`  pfB-ZTA step 3: the setting and Monitor  (#5891) — quota notice only, no review; Leveret triaged, Codex out of quota
 - `b6a28ce20`  ip: leave GeoIP networks out of a list's CIDR limit and of Reputation  (#5896) — reviewed at e6d5b6c69; its two fixes not seen
 - `e8ca590a1`  core: time the country data check by MaxMind's own downloads  (#5892) — reviewed at 8b489135f; then one test and one comment
