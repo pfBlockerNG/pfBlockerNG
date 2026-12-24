@@ -83,6 +83,31 @@ final class LogAppendSkipNoteTest extends TestCase
 		$this->assertMatchesRegularExpression('/\b1 row\b/', $notes[1], 'the second note has the count of skipped rows');
 	}
 
+	/**
+	 * Scenario: a log trim holds the lock of the log while the daemon wants to write rows to it.
+	 * Then the rows skipped meanwhile leave the same two notes, and the trim itself is as it was.
+	 */
+	public function testRowsSkippedDuringALogTrimLeaveTheNotes(): void
+	{
+		$log = $this->dir . '/unified.log';
+		file_put_contents($log, "row 1\nrow 2\nrow 3\n");
+		$skipped = [];
+		// The line cap keeps the lock from its first read to its copy back; the age step runs in between.
+		pfb_log_trim_one($log, 2, 1, 'field0', 0, function () use ($log, &$skipped): bool {
+			$skipped[] = pfb_log_append($log, "row 4\n", self::WAIT_S);
+			$skipped[] = pfb_log_append($log, "row 5\n", self::WAIT_S);
+			return TRUE;
+		});
+		$this->assertSame([FALSE, FALSE], $skipped, 'fixture: the trim holds the lock while its age step runs');
+		$this->assertCount(1, $this->notes(), "one note while the trim runs\nnotes:\n" . implode("\n", $this->notes()));
+
+		$this->assertTrue(pfb_log_append($log, "row 6\n", self::WAIT_S), 'the log is written after the trim');
+		$notes = $this->notes();
+		$this->assertCount(2, $notes, "one more note after the trim\nnotes:\n" . implode("\n", $notes));
+		$this->assertMatchesRegularExpression('/\b2 rows\b/', $notes[1], 'the second note has the count of skipped rows');
+		$this->assertSame("row 2\nrow 3\nrow 6\n", (string) file_get_contents($log), 'the trim kept the last two rows');
+	}
+
 	/** @return list<string> */
 	private function notes(): array
 	{
