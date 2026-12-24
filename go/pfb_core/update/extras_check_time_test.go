@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
@@ -31,8 +32,11 @@ func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
 		{"a manual Update downloads it, TOP1M fails", manual(), 3, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", false)}, "success", false},
 		{"the daily run downloads it", scheduled, 2, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", true)}, "success", false},
 		{"the daily run downloads it, TOP1M fails", scheduled, 3, []feedfetch.ExtrasRow{row("geoip", true), row("top1m", false)}, "success", false},
+		{"the daily run downloads it, the ASN data fails", scheduled, 1, []feedfetch.ExtrasRow{row("geoip", true), row("asn", false)}, "success", false},
+		{"the daily run downloads it, its conversion fails", scheduled, 1, []feedfetch.ExtrasRow{row("geoip", true), row("geoip", true)}, "success", false},
 		{"the daily run fails to, TOP1M succeeds", scheduled, 3, []feedfetch.ExtrasRow{row("geoip", false), row("top1m", true)}, "", true},
 		{"the daily run asks nothing", scheduled, 0, nil, "retry-cap-reached", false},
+		{"the daily run asks for the ASN data alone", scheduled, 0, []feedfetch.ExtrasRow{row("asn", true)}, "retry-cap-reached", false},
 		{"the daily run asks for TOP1M alone", scheduled, 2, []feedfetch.ExtrasRow{row("top1m", true)}, "retry-cap-reached", false},
 		{"the daily run asks for TOP1M alone, which fails", scheduled, 1, []feedfetch.ExtrasRow{row("top1m", false)}, "", true},
 	} {
@@ -57,8 +61,12 @@ func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
 			if got := res.Outcomes["extra:dcc"]; got != tc.outcome {
 				t.Errorf("extra:dcc outcome = %q, want %q", got, tc.outcome)
 			}
-			if got := len(res.Attempted) == 1; got != tc.attempted {
-				t.Errorf("attempted = %q, want extra:dcc in it: %v", res.Attempted, tc.attempted)
+			var attempted []string
+			if tc.attempted {
+				attempted = []string{"extra:dcc"}
+			}
+			if !slices.Equal(res.Attempted, attempted) {
+				t.Errorf("attempted = %q, want %q", res.Attempted, attempted)
 			}
 		})
 	}

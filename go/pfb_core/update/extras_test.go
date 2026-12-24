@@ -42,18 +42,18 @@ func extrasBox(t *testing.T) Extras {
 }
 
 // stand records each verb and answers with the exit code given for it (0 when none), calling the verb's conversion as
-// RunExtras does for a dcc that downloaded no failed geoip row. A dcc asked MaxMind: its row succeeded unless the code is a failure's.
+// RunExtras does for a dcc without a failed geoip row. A dcc asked MaxMind: its row succeeded unless the code is a failure's.
 func stand(x *Extras, exits map[string]int) *[]verbCall {
 	var calls []verbCall
 	x.RunVerb = func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		calls = append(calls, verbCall{v.Name, v.Args})
-		if v.Name == "dcc" && v.Convert != nil {
-			v.Convert(ctx)
-		}
 		code := exits[v.Name]
 		res := feedfetch.ExtrasResult{OK: code == 0 || code == 2}
 		if v.Name == "dcc" {
 			res.Rows = []feedfetch.ExtrasRow{{Kind: "geoip", Result: feedfetch.Result{OK: res.OK}}}
+			if res.OK && v.Convert != nil {
+				v.Convert(ctx)
+			}
 		}
 		return code, res
 	}

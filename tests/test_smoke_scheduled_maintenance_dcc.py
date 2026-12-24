@@ -55,7 +55,6 @@ class DccSetup:
         *,
         before: dict[str, Any] | None = None,
         after: dict[str, Any] | None = None,
-        successful: Any = None,
         update_result: str = "success",
         previous_install_fails: bool = False,
         current_restore_fails: bool = False,
@@ -152,7 +151,7 @@ class DccSetup:
         }
         completed = after or schedule_reply(
             {DCC: dcc_entry(last_run=SLOT, next_due=NOW + 80_000)},
-            [] if successful is None else successful,
+            [],
         )
         self.schedules = [
             before or schedule_reply({DCC: dcc_entry(last_run=0, next_due=NOW)}, []),
@@ -468,6 +467,29 @@ def test_a_check_time_before_the_retry_is_refused(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(AssertionError, match="DCC has a check of the country data"):
         setup.run()
     assert not setup.retry_started
+
+
+@pytest.mark.parametrize(
+    ("before_yield", "message"),
+    [
+        (
+            schedule_reply({DCC: dcc_entry(last_run=NOW + 5, next_due=NOW + 80_000)}, {DCC: NOW + 5}),
+            "DCC has a check of the country data",
+        ),
+        (
+            schedule_reply({DCC: dcc_entry(last_run=SLOT - 1, next_due=NOW + 80_000)}, []),
+            "DCC has no retained completed run",
+        ),
+    ],
+)
+def test_a_schedule_that_changes_before_the_yield_is_refused(
+    monkeypatch: pytest.MonkeyPatch, before_yield: dict[str, Any], message: str
+) -> None:
+    setup = DccSetup(monkeypatch)
+    setup.schedules[2] = before_yield
+    with pytest.raises(AssertionError, match=message):
+        setup.run()
+    assert setup.retry_started
 
 
 def test_partial_previous_install_failure_still_restores_current_package(
