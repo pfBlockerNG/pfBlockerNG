@@ -205,9 +205,10 @@ aliases and groups are lists. Besides `print()`, `json` and `load()`, a hook
 gets `http.get(url, headers = {}, timeout = 30, follow_redirects = False)` and
 `http.post(url, body, headers = {}, timeout = 30, follow_redirects = False)`, which
 return `{"status", "body"}`. A redirect fails the request unless the hook gives
-`follow_redirects = True`; the address it leads to then gets the hook's headers and
-can get its body. One from HTTPS to HTTP always fails. A Starlark hook cannot start
-a program: a shell or Python hook can.
+`follow_redirects = True`. The new address, which can be on another host, then gets
+the hook's headers (`Authorization` and `Cookie` only on the same host or a subdomain
+of it) and can get its body. A redirect from HTTPS to HTTP always fails. A Starlark
+hook cannot start a program: a shell or Python hook can.
 Shell (`.sh`) and Python (`.py`) hooks are deprecated: they need a
 `#!` line and the execute bit, and pfBlockerNG provides no Python.
 Every Starlark script, a hook or a list pre or post script, runs in a child that is stopped once it

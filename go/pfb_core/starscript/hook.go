@@ -79,8 +79,8 @@ func removedRun(err error) string {
 	return ""
 }
 
-// redirects is the redirect rule of a hook's request, whose headers and body can hold a secret: a redirect is followed only when the
-// hook asks for it, and never from HTTPS to HTTP.
+// redirects is the redirect rule of a hook's request, whose address, headers and body can hold a secret: a redirect is followed only
+// when the hook asks for it, never from HTTPS to HTTP, and without the Referer Go adds, the address before it.
 func redirects(follow bool) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		switch {
@@ -91,6 +91,7 @@ func redirects(follow bool) func(*http.Request, []*http.Request) error {
 		case len(via) >= 10:
 			return errors.New("stopped after 10 redirects")
 		}
+		req.Header.Del("Referer")
 		return nil
 	}
 }
@@ -133,6 +134,9 @@ func httpCall(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 	}
 	resp, err := (&http.Client{CheckRedirect: redirects(follow)}).Do(req)
 	if err != nil {
+		if resp != nil { // redirects refused: the *url.Error holds the new address, in which the service can put a token
+			err = errors.Unwrap(err)
+		}
 		return nil, fmt.Errorf("%s: %w", b.Name(), err)
 	}
 	defer resp.Body.Close()
