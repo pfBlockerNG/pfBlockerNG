@@ -1027,6 +1027,18 @@ if (!function_exists('get_interface_subnetv6')) {
 	}
 }
 
+if (!function_exists('link_interface_to_bridge')) {
+	// pfSense interfaces.inc: the bridge that friendly interface $int is a member of, or null.
+	function link_interface_to_bridge($int) {
+		foreach (config_get_path('bridges/bridged', []) as $bridge) {
+			if (in_array($int, explode(',', $bridge['members']))) {
+				return $bridge['bridgeif'];
+			}
+		}
+		return null;
+	}
+}
+
 if (!function_exists('get_interface_subnet')) {
 	// pfSense interfaces.inc: returns the runtime IPv4 prefix length (integer as string)
 	// for a friendly interface name, or null when unconfigured. Tests seed
