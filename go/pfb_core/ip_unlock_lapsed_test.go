@@ -410,6 +410,7 @@ func setWithTheCheck(t *testing.T, h *ipHoles, store *resources.Store, req ipUnl
 	}()
 	waitFor(t, func() bool { _, queued, _ := h.get(); return queued })
 	between()
+	h.built.Store(true) // before the worker runs, which start does not promise
 	startHoles(t, h, store)
 	return <-answer
 }

@@ -2190,7 +2190,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   puts the address back at its expiry, and the rest of the request is still carried out. A request
   that gives the unlock another `expires` has it punched again, as some of its tables may have the address back (issue #5811). A failed put-back of an unlock
   that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply, and another unlock of the address that ends
-  in the request puts the address back into those tables itself. Which
+  in the request puts the address back itself into those of the tables that it covers too. Which
   unlocks to punch is worked out under the gate, against the unlocks Core holds then, so a request sent while an earlier
   one is still putting the same address back still punches it. An address in `exempt` (a suppression or a permit now
   covers it) is dropped without being put back. A Core that stops runs no further job and keeps the request for its next
@@ -2235,7 +2235,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   otherwise is logged, not reported in the reply, and the unlock stays held until the check after the next Update, or its end. Until the check has run, `GetTemporaryIPUnlocks` still names
   the unlock. Core logs each unlock it ends so. A request that comes once Core has ended an unlock, and
   names it, is refused with `conflict` when a new unlock of that address would be, unless a queued request names it too. When the unlock ends only after Core took the request, the request is carried out without it: Core logs that, and
-  the answer is `conflict` only when the request gives that unlock a later `expires` than Core holds. It is `conflict` also when an address could not be punched
+  the answer is `conflict` only when the request gives that unlock a later `expires` than Core still holds then. It is `conflict` also when an address could not be punched
   or restored in the same request, and the message names both. A request answered `{"queued": true}` gets no such answer, only the log. Without an unlock the check reads `ip-holes` alone.
 
 ### GetTemporaryIPUnlocks
