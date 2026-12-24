@@ -1,0 +1,172 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+)
+
+// zta is the table of pfB-ZTA's pinholes (#5744), the Outpost's own: the platform loads its ruleset again without touching it.
+const zta = "inet pfb_zta"
+
+// The packet marks that a rule of the platform or the administrator acts on: a new connection of a protected client has one of
+// them from its first packet's forward chains on, and its other mark bits stay as they are.
+const markAllowed, markDenied = 0x40000000, 0x80000000
+
+// openSets are the sets of zta: the pairs of client and destination that are open, by family.
+var openSets = map[bool]string{true: "open_v4", false: "open_v6"}
+
+// answerPinholes runs one pinholes request and answers it on its control channel.
+func (s *server) answerPinholes(j link.Job, ctrl *net.UnixConn, files []*os.File) {
+	ctx, cancel := context.WithTimeout(context.Background(), requestWait)
+	defer cancel()
+	_ = ctrl.SetWriteDeadline(time.Now().Add(requestWait + answerWait))
+	if err := link.AnswerPinholes(j, ctrl, files, func(op string, c link.PinholeChange) ([]link.Pinhole, error) {
+		if op == link.PinholesList {
+			return s.listPinholes(ctx)
+		}
+		return nil, s.runScript(ctx, pinholeScript(op, c))
+	}); err != nil {
+		s.logf("cannot answer the pinholes request: %v", err)
+	}
+}
+
+// pinholeScript is the nft script of a replace or a patch, one transaction.
+func pinholeScript(op string, c link.PinholeChange) string {
+	var b strings.Builder
+	if op == link.PinholesReplace {
+		fmt.Fprintf(&b, "add table %s\ndelete table %s\n", zta, zta)
+		if len(c.Interfaces) == 0 {
+			return b.String()
+		}
+		// The chain comes before the filter chains, which act on the mark. It sees forwarded packets only: what goes to this
+		// host itself, DNS to pfB-DNS included, is never marked.
+		fmt.Fprintf(&b, `table %s {
+	set open_v4 { type ipv4_addr . ipv4_addr; flags timeout; }
+	set open_v6 { type ipv6_addr . ipv6_addr; flags timeout; }
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+		iifname != { "%s" } return
+		ct state != new return
+		fib daddr type { broadcast, multicast } return
+		meta mark set meta mark & 0x3fffffff | 0x%08x
+		ip saddr . ip daddr @open_v4 meta mark set meta mark & 0x3fffffff | 0x%08x
+		ip6 saddr . ip6 daddr @open_v6 meta mark set meta mark & 0x3fffffff | 0x%08x
+	}
+}
+`, zta, strings.Join(c.Interfaces, `", "`), markDenied, markAllowed, markAllowed)
+	}
+	// An element that is not there cannot be deleted, and one that is there keeps its time when it is added: so each one that
+	// closes or opens is added, then deleted.
+	var gone []link.Pinhole
+	if op == link.PinholesPatch {
+		seen := map[[2]netip.Addr]bool{} // one command cannot delete an element twice
+		for _, h := range slices.Concat(c.Close, c.Open) {
+			if pair := [2]netip.Addr{h.Client, h.Destination}; !seen[pair] {
+				seen[pair] = true
+				gone = append(gone, h)
+			}
+		}
+	}
+	elements(&b, "add", gone, "1h")
+	elements(&b, "delete", gone, "")
+	elements(&b, "add", c.Open, "own")
+	return b.String()
+}
+
+// elements writes the command that adds or deletes the pairs of holes in the set of each family, with the time to live timeout:
+// "own" is each pinhole's.
+func elements(b *strings.Builder, verb string, holes []link.Pinhole, timeout string) {
+	for v4, set := range openSets {
+		first := true
+		for _, h := range holes {
+			if h.Client.Is4() != v4 {
+				continue
+			}
+			if first {
+				fmt.Fprintf(b, "%s element %s %s { ", verb, zta, set)
+			} else {
+				b.WriteString(", ")
+			}
+			first = false
+			fmt.Fprintf(b, "%s . %s", h.Client, h.Destination)
+			if timeout == "own" {
+				fmt.Fprintf(b, " timeout %ds", h.Seconds)
+			} else if timeout != "" {
+				fmt.Fprintf(b, " timeout %s", timeout)
+			}
+		}
+		if !first {
+			b.WriteString(" }\n")
+		}
+	}
+}
+
+// runScript has nft carry out script, all of it or nothing.
+func (s *server) runScript(ctx context.Context, script string) error {
+	f, err := os.CreateTemp(s.dir, ".pinholes-*.nft") // a file: a script outgrows an argument
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(script)
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	out, err := s.runNft(ctx, "-f", f.Name())
+	if err != nil {
+		out = bytes.TrimSpace(out)
+		return fmt.Errorf("nft: %v: %s", err, out[:min(len(out), 1000)]) // nft repeats the script's line in its error
+	}
+	return nil
+}
+
+// listPinholes is every open pinhole with the time it has left: none without the table.
+func (s *server) listPinholes(ctx context.Context) ([]link.Pinhole, error) {
+	var all []link.Pinhole
+	for _, set := range openSets {
+		out, err := s.runNft(ctx, append([]string{"-j", "list", "set"}, append(strings.Fields(zta), set)...)...)
+		if err != nil {
+			if missing(out) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
+		}
+		var doc struct {
+			Nftables []struct {
+				Set struct {
+					Elem []struct {
+						Elem struct {
+							Val struct {
+								Concat [2]netip.Addr `json:"concat"`
+							} `json:"val"`
+							Expires int `json:"expires"`
+						} `json:"elem"`
+					} `json:"elem"`
+				} `json:"set"`
+			} `json:"nftables"`
+		}
+		if err := json.Unmarshal(out, &doc); err != nil {
+			return nil, fmt.Errorf("nft's list of the pinholes does not read: %w", err)
+		}
+		for _, o := range doc.Nftables {
+			for _, e := range o.Set.Elem {
+				pair := e.Elem.Val.Concat
+				all = append(all, link.Pinhole{Client: pair[0], Destination: pair[1], Seconds: max(e.Elem.Expires, 1)}) // nft cuts a last part of a second to 0
+			}
+		}
+	}
+	return all, nil
+}

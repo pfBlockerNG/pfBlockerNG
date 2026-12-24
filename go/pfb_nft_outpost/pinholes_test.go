@@ -1,0 +1,60 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+)
+
+// A pinholes request does not wait for a tables request, and one that nft fails is an error with nft's own words.
+func TestAPinholesRequestHasAQueueOfItsOwn(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := newTestServer(t, dir)
+	busy, release := make(chan struct{}), make(chan struct{})
+	var script string
+	fail := false
+	s.nft = func(_ context.Context, args ...string) ([]byte, error) {
+		if !slices.Contains(args, "-f") { // the tables request's
+			close(busy)
+			<-release
+			return nil, nil
+		}
+		b, err := os.ReadFile(args[len(args)-1])
+		if script = string(b); fail || err != nil {
+			return []byte("Error: Could not process rule: No such file or directory\n"), errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	dial := listening(t, s)
+	counted := make(chan error, 1)
+	c := dial()
+	go func() {
+		_, err := link.AskTables(context.Background(), c, []string{"counters"}, nil)
+		counted <- err
+	}()
+	<-busy
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	change := link.PinholeChange{Open: []link.Pinhole{{Client: netip.MustParseAddr("10.0.0.1"), Destination: netip.MustParseAddr("198.51.100.7"), Seconds: 60}}}
+	if _, err := link.AskPinholes(ctx, dial(), link.PinholesPatch, change); err != nil || !strings.Contains(script, "10.0.0.1 . 198.51.100.7") {
+		t.Errorf("a patch beside a tables request that runs = %v, script %q; want it carried out", err, script)
+	}
+	fail = true
+	if _, err := link.AskPinholes(ctx, dial(), link.PinholesPatch, change); err == nil || !strings.Contains(err.Error(), "No such file or directory") {
+		t.Errorf("a patch that nft fails = %v; want nft's reason", err)
+	}
+	close(release)
+	<-counted
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("the set folder after it = %v, %v; want no script left", left, err)
+	}
+}

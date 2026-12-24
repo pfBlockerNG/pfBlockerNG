@@ -126,6 +126,7 @@ func TestLiveNftables(t *testing.T) {
 	}
 
 	liveRefill(t, nftPath)
+	livePinholes(t, nftPath)
 
 	// Overlapping lines, a prefix and a host inside it, and adjacent prefixes load in the one transaction; the kernel holds
 	// them merged, the file as they were sent.
