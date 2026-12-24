@@ -23018,8 +23018,11 @@ function pfb_reported_cidr_net(string $cidr, bool $v4_type): ?array {
 	if (!validate_ipv6($cidr)) {
 		return NULL;
 	}
+	// gen_subnetv6() and Net_IPv6 read a dotted IPv4 tail as one hex group, so they get the network and the address
+	// in eight hex groups; text inet_pton() cannot read is no address (issue #5650).
 	list($prefix, $length) = explode('/', $cidr);
-	return array(FALSE, gen_subnetv6($prefix, $length) . "/{$length}");
+	$prefix = pfb_ipv6_range_end($prefix);
+	return $prefix === NULL ? NULL : array(FALSE, gen_subnetv6($prefix, $length) . "/{$length}");
 }
 
 
@@ -23028,7 +23031,9 @@ function pfb_reported_cidr_has(array $net, string $ip): bool {
 	if ($net[0]) {
 		return ((ip2long($ip) & $net[2]) == $net[1]);
 	}
-	return Net_IPv6::isInNetmask($ip, $net[1]);
+	// A zone names the interface of a link-local address, not part of it: it is cut before inet_pton().
+	$ip = pfb_ipv6_range_end(explode('%', $ip, 2)[0]);
+	return $ip !== NULL && Net_IPv6::isInNetmask($ip, $net[1]);
 }
 
 
