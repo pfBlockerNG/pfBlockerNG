@@ -594,6 +594,14 @@ if ($_POST && isset($_POST['save'])) {
 				}
 			}
 
+			// issue #5823: a header names the feed's file, and Core runs only the first feed that has it
+			if (!empty($_POST["header-{$key_1}"])) {
+				if (in_array($_POST["header-{$key_1}"], $pfb_headers_seen ?? array(), TRUE)) {
+					$input_errors[] = "{$type} Source Definitions, Line {$line}: Header field is already used by another feed of this group.";
+				}
+				$pfb_headers_seen[] = $_POST["header-{$key_1}"];
+			}
+
 			foreach (pfb_feed_credential_errors(pfb_feed_posted_row($_POST, $key_1)) as $pfb_credential_error) {
 				$input_errors[] = "{$type} Source Definitions, Line {$line}: " . htmlspecialchars($pfb_credential_error);
 			}
@@ -1161,27 +1169,12 @@ if (empty($rowdata[$rowid]['row'])) {
 // issue #1496: $input_errors is now unconditionally an array -- isset() would
 // always be TRUE and permanently disable the sort/rebuild below; empty()
 // preserves the original "no errors were recorded" semantics.
-// Sort row by Header/Label field followed by Enabled/Disabled State settings
+// Sort row by Enabled/Disabled State settings, then by Header/Label field
+// issue #5823: keep every row, also those that share a header -- the save deletes a stored row that is not posted
 if (empty($input_errors) && (empty($rowdata[$rowid]['sort']) || $rowdata[$rowid]['sort'] == 'sort')) {
-	$new_disabled = $new_enabled = array();
-	foreach ($rowdata[$rowid]['row'] as $key => $data) {
-		if ($data['state'] == 'Disabled') {
-			$new_disabled[$data['header']] = $data;
-		} else {
-			$new_enabled[$data['header']] = $data;
-		}
-	}
-	ksort($new_disabled, SORT_NATURAL | SORT_FLAG_CASE);
-	ksort($new_enabled, SORT_NATURAL | SORT_FLAG_CASE);
-
-	$new = $new_enabled + $new_disabled;
-	// issue #1497: read at 1077; $new is never empty here ($rowdata[$rowid]['row']
-	// always has at least the placeholder row added above), but PHPStan can't
-	// prove that -- array() (not '': $final[] appends, which fatals on a string).
-	$final = array();
-	foreach ($new as $key => $data) {
-		$final[] = $data;
-	}
+	$final = $rowdata[$rowid]['row'];
+	usort($final, static fn(array $a, array $b): int =>
+		(($a['state'] == 'Disabled') <=> ($b['state'] == 'Disabled')) ?: strnatcasecmp($a['header'] ?? '', $b['header'] ?? ''));
 	$rowdata[$rowid]['row'] = $final;
 }
 

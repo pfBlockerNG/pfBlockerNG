@@ -45,7 +45,7 @@ import pytest
 
 from .. import helpers
 from .render_oracle import body_has_php_error, input_errors_block, rejection_verdict
-from .webui import extract_csrf_token, looks_like_login_page
+from .webui import extract_csrf_token, looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -407,6 +407,43 @@ def test_dnsbl_disabled_row_reserved_header_rejected_leaves_config_unchanged(
         assert helpers.config_get(vm, f"{base}/row/0/header") == "", (
             "a Disabled row's reserved Header ('DNSBLIP') must abort the save (row/0/header unchanged), but it changed"
         )
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+
+
+def test_feeds_that_share_a_header_are_all_shown_and_saved_only_with_their_own(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A stored feed whose header another feed of its group has is shown, and no save deletes it (issue #5823)."""
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    base = f"{CFG_DNSBL}/{rowid}"
+    urls = [f"https://{helpers.unique_domain('pfbdup')}/{i}" for i in range(2)]
+    rows = {"header-0": "SmokeDup", "header-1": "SmokeDupB"}
+    for i, url in enumerate(urls):
+        rows |= {f"format-{i}": "auto", f"state-{i}": "Disabled", f"url-{i}": url}
+
+    def stored(field: str) -> list[str]:
+        return [helpers.config_get(vm, f"{base}/row/{i}/{field}") for i in range(2)]
+
+    try:
+        _post_form(webui, _dnsbl_payload(rowid, "smokedup", **rows))
+        # the pair as an earlier version saved it
+        path = helpers._php_str(f"{base}/row/1/header")
+        result = helpers.php_eval(vm, f"config_set_path({path}, 'SmokeDup');\nwrite_config('smoke');\necho 'OK';")
+        assert result.returncode == 0 and "OK" in result.stdout, result.stderr
+
+        form = scrape_form_fields(webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)}).text)
+        assert [form.get(f"url-{i}") for i in range(2)] == urls, "a stored feed is not shown"
+
+        shown = {k: v for k, v in form.items() if k[-2:] in ("-0", "-1") and isinstance(v, str)}
+        _post_form(webui, _dnsbl_payload(rowid, "smokedup", **shown), expect_rejection="already used by another feed")
+        assert stored("url") == urls, "a refused save changed config"
+
+        _post_form(webui, _dnsbl_payload(rowid, "smokedup", **(shown | {"header-1": "SmokeDupC"})))
+        assert stored("url") == urls
+        assert stored("header") == ["SmokeDup", "SmokeDupC"]
     finally:
         _del_rowid(vm, CFG_DNSBL, rowid)
 

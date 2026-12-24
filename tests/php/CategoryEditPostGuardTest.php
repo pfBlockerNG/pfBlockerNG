@@ -482,6 +482,31 @@ final class CategoryEditPostGuardTest extends TestCase
 		$this->assertSame('', $_POST['header-0'], 'the guard must blank the array header value');
 	}
 
+	/** @return array<string, array{0: list<array{0: string, 1: string}>, 1: int}> posted rows as header, state; how many repeat an earlier header */
+	public static function repeatedHeaders(): array
+	{
+		return [
+			'two headers'            => [[['one', 'Enabled'], ['two', 'Enabled']], 0],
+			'both enabled'           => [[['one', 'Enabled'], ['one', 'Enabled']], 1],
+			'a disabled copy'        => [[['one', 'Enabled'], ['one', 'Disabled']], 1],
+			'three times'            => [[['one', 'Disabled'], ['one', 'Disabled'], ['one', 'Disabled']], 2],
+			'equal numbers'          => [[['1', 'Enabled'], ['01', 'Enabled']], 0],
+			'disabled, no header'    => [[['', 'Disabled'], ['', 'Disabled']], 0],
+		];
+	}
+
+	/** Issue #5823: a header names the feed's file, and Core runs the first feed of a header alone. */
+	#[DataProvider('repeatedHeaders')]
+	public function testStateLoopRefusesAHeaderThatAnotherRowHas(array $rows, int $refusals): void
+	{
+		$_POST = ['aliasname' => 'validname'];
+		foreach ($rows as $i => [$header, $state]) {
+			$_POST += ["state-{$i}" => $state, "header-{$i}" => $header, "url-{$i}" => "http://192.0.2.1/{$i}", "format-{$i}" => 'auto'];
+		}
+		$errors = array_filter(pfb_category_oracle_state_loop('DNSBL'), static fn(string $e): bool => str_contains($e, 'already used by another'));
+		$this->assertCount($refusals, $errors);
+	}
+
 	public function testStateLoopUrlArrayValueDoesNotThrow(): void
 	{
 		$_POST = [

@@ -2,17 +2,16 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
  * Category-edit auto-sort golden oracle (ADR-63 Phase 1).
  *
- * Pins TODAY's row-reorder transform applied when 'sort' is absent/empty or
- * literally 'sort': split rows into enabled/disabled buckets keyed by their
- * 'header' field, ksort(SORT_NATURAL | SORT_FLAG_CASE) each bucket, then
- * concatenate enabled-first. A duplicate header within one bucket collapses
- * to the last row seen (array key overwrite) -- a pre-existing lossy quirk
- * this suite pins so a later change to it is a deliberate, visible diff.
+ * Pins the row-reorder transform applied when 'sort' is absent/empty or
+ * literally 'sort': enabled rows first, then disabled ones, each by header in
+ * natural case-insensitive order. Every row stays (issue #5823): the save
+ * deletes a stored row that the form did not post.
  *
  * Like CategoryEditRowMoveTest, the page carries top-level execution and
  * cannot be require()d off-appliance: the sort block is eval-extracted
@@ -141,25 +140,24 @@ final class CategoryEditAutoSortTest extends TestCase
 		);
 	}
 
-	// --- Row 5: duplicate header within one state -- last-wins collapse (lossy) -
+	// --- Row 5: rows that share a header -- every one stays (issue #5823) ------
 
-	public function testDuplicateHeaderWithinSameStateCollapsesToLastWins(): void
+	/** @return array<string, array{0: list<array{0: string, 1: string, 2: string}>, 1: list<string>}> stored rows as header, state, url; the urls shown */
+	public static function sharedHeaders(): array
 	{
-		// Given: two ENABLED rows sharing the header 'dup' -- distinguished by URL
-		// so we can see which one survives.
-		$first = $this->row('dup', 'Enabled');
-		$first['url'] = 'first';
-		$second = $this->row('dup', 'Enabled');
-		$second['url'] = 'second';
-		$rowdata = $this->rowdata([$first, $second], '');
+		return [
+			'both enabled'          => [[['dup', 'Enabled', 'first'], ['dup', 'Enabled', 'second']], ['first', 'second']],
+			'both disabled'         => [[['dup', 'Disabled', 'first'], ['dup', 'Disabled', 'second']], ['first', 'second']],
+			'a disabled copy first' => [[['dup', 'Disabled', 'copy'], ['dup', 'Enabled', 'used']], ['used', 'copy']],
+			'disabled, no header'   => [[['', 'Disabled', 'first'], ['Alpha', 'Enabled', 'used'], ['', 'Disabled', 'second']], ['used', 'first', 'second']],
+		];
+	}
 
-		// When: the auto-sort block runs.
-		$result = pfb_category_oracle_auto_sort($rowdata, 0);
+	#[DataProvider('sharedHeaders')]
+	public function testRowsThatShareAHeaderAllStay(array $stored, array $want): void
+	{
+		$rows = array_map(fn(array $r): array => ['url' => $r[2]] + $this->row($r[0], $r[1]), $stored);
 
-		// Then: TODAY's lossy behaviour -- the row count shrinks to 1 and the
-		// LAST row with that header wins (array-key overwrite in $new_enabled).
-		// Pinned so a later "fix" of this collapse is a visible, deliberate diff.
-		$this->assertCount(1, $result, 'a duplicate header within one state must collapse to a single row');
-		$this->assertSame('second', $result[0]['url'], 'the LAST row with a duplicate header must win the collapse');
+		$this->assertSame($want, array_column(pfb_category_oracle_auto_sort($this->rowdata($rows, 'sort'), 0), 'url'));
 	}
 }
