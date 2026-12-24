@@ -936,6 +936,9 @@ const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 const PFB_UNLOCK_DURATIONS = [60 => '1 minute', 300 => '5 minutes', 900 => '15 minutes', 3600 => '60 minutes', 86400 => '24 hours'];
 const PFB_UNLOCK_DURATION_DEFAULT = 300;
 
+// What Core's logs name as the list of pfB-ZTA's rule (link.ZTAList, issue #5744)
+const PFB_ZTA_LIST = 'pfb_zta';
+
 // issue #2658: ceilings on how much one feed may pull down and how much it may
 // expand to. Real feeds are tens to low hundreds of MB, so both sit far above
 // anything legitimate -- they exist to stop a pathological body or an expansion
@@ -19440,9 +19443,6 @@ function pfb_install_step_rerun(): bool {
 		return FALSE;
 	}
 }
-
-// What Core's logs name as the list of pfB-ZTA's rule (link.ZTAList, issue #5744)
-const PFB_ZTA_LIST = 'pfb_zta';
 
 /**
  * Package removal: take pfB-ZTA's rules and tables out of pf, the tagging first (issue #5744). pfSense's own ruleset evaluates its
