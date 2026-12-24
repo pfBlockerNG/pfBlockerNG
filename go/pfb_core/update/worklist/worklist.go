@@ -417,7 +417,7 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 
 // walk is the former PHP pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and every feed with a fail marker; a Force
 // Check (forceAll) runs those of the scope with the force, unchecked, and every Custom List, of a group updated Never too (issue
-// #5718). The feeds of such a group stay out, but for one never fetched in an Update of both scopes, which settles the change that
+// #5718). The feeds of such a group stay out, but for one without its lists or its saved download in an Update of both scopes, which settles the change that
 // added it (issue #5831).
 func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool) Plan {
 	force := "none"

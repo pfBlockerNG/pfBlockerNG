@@ -31,7 +31,7 @@ declare(strict_types=1);
  * Scenario: `steps`, each a pass. Before a pass, `config` (config path => value; `custom` values of an IP list are
  * written as lines and base64-encoded here), `files` (path under the work directory, or under {aliasdir} => lines, NULL
  * removes), `kernel` (table => lines, NULL removes), `sysctl` (name => value) and `sysctlFail` (TRUE: a sysctl cannot be set), `pfEntries` (pf's own table entries limit), `rulesDebug` (the lines of pfSense's rules.debug; none: no file), `pfctlFail` (list of "<table>.<verb>", "vvsTables" or "limit"), `pending` (TRUE: a GUI
- * change is marked pending before the pass), `openRecord` (TRUE: a received policy's apply record is open),
+ * change is marked pending before the pass), `due` (TRUE: the due flag alone is set), `openRecord` (TRUE: a received policy's apply record is open),
  * `received` (TRUE: the node accepted the legacy payload it now holds, so the pass starts suppressed), `reload` ("ok"
  * or "missing"), `dispatchHeld` (TRUE:
  * the caller already holds the scheduler dispatcher lock, as a scheduled tick does), `writeConfigFail` (write_config()
@@ -638,6 +638,8 @@ foreach ($sc['steps'] as $step) {
 	}
 	if (!empty($step['pending'])) {
 		pfb_mark_pending_changes();
+	}
+	if (!empty($step['pending']) || !empty($step['due'])) {
 		pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 	}
 	$failing = $step['writeConfigFail'] ?? [];

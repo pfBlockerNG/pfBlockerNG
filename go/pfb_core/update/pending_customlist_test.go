@@ -1,7 +1,6 @@
 package update
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,15 +12,11 @@ import (
 
 func reload() Request { return Request{Trigger: "manual", Scope: "both", Force: "parse"} }
 
-// answer writes the adapter's reply: fx.settings with token, which waits for an apply or not.
+// answer has the adapter reply fx.settings with token, which waits for an apply or not.
 func (fx *loopFixture) answer(t *testing.T, token string, waits bool) {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": fx.settings,
-		"platform": map[string]any{"pendingToken": token, "pendingApply": waits}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	touch(t, filepath.Join(fx.adapterDir, "reply"), string(b))
+	fx.token = token
+	fx.replyPending(t, waits)
 }
 
 func (fx *loopFixture) mustRun(t *testing.T, req Request) {
@@ -117,7 +112,7 @@ func TestAOneScopeReloadLeavesAChangedCustomListPending(t *testing.T) {
 	}
 }
 
-// Scenario Outline: a Reload resolves no name, so it leaves a change pending while there is a Domain/AS list
+// Scenario Outline: a Reload resolves no name that has an answer, so it leaves a change pending while there is a Domain/AS list
 // GIVEN a Custom List that an Update built, and a source whose answer for the same AS number changed since
 // WHEN the settings change and a Reload of both scopes runs
 // THEN the list's entries stay and the apply carries no token; the apply Update that follows resolves the list and settles the change.
@@ -144,7 +139,7 @@ func TestAReloadLeavesAChangePendingBesideADomainASList(t *testing.T) {
 			fx.answer(t, "tok-B", true)
 			fx.mustRun(t, reload())
 			if got := fx.published(t, "original", "Abuse_custom_v4.parsed.ip"); got != "93.184.231.1" {
-				t.Errorf("after the Reload: entries %q, want 93.184.231.1: a Reload resolves nothing", got)
+				t.Errorf("after the Reload: entries %q, want 93.184.231.1: a Reload keeps the answer there is", got)
 			}
 			if got, ok := fx.request(t)["pendingToken"]; ok {
 				t.Errorf("the Reload's apply carries the token %v, want none", got)

@@ -529,7 +529,7 @@ func (u *updater) changeDetection() error {
 		return err
 	}
 	u.plan = plan
-	// A Reload resolves nothing, and no record says which names a Domain/AS list was last resolved from: a change that waits may
+	// A Reload keeps the answer that a Domain/AS list has, and no record says which names that list was last resolved from: a change that waits may
 	// be that list's, so it is left to the apply Update it asks for (issue #5831).
 	if u.req.Force == "parse" && waiting &&
 		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {

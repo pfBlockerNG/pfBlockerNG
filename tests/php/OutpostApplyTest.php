@@ -354,14 +354,19 @@ final class OutpostApplyTest extends TestCase
 			'a manual Update of one scope'           => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'ip'],
 			// issue #5831: a Reload beside a Domain/AS list, which it does not resolve
 			'a manual Update that hands no token'    => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
+			// the due flag alone, so that the trigger and the scope decide, not the change that waits
+			'a retry with nothing marked'            => ['retry', ['due' => TRUE], NULL, 'waiting', FALSE, 'both'],
+			'a scheduled walk with nothing marked'   => ['scheduled', ['due' => TRUE], NULL, 'waiting', FALSE, 'both'],
+			'one scope with nothing marked'          => ['manual', ['due' => TRUE], NULL, 'waiting', FALSE, 'ip'],
+			'both scopes with nothing marked'        => ['manual', ['due' => TRUE], NULL, 'applied', FALSE, 'both'],
 			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
 		];
 	}
 
 	/**
 	 * issue #4621 (owner, 2026-12-11): only a walk of every feed of its snapshot, an apply or a manual Update of both scopes,
-	 * settles a pending change. WHEN an HA receive waits for its apply and a retry, scheduled or one-scope manual Update's apply
-	 * completes THEN the receive's apply record stays waiting and the change stays pending, the due flag included: that walk
+	 * settles a pending change. WHEN an HA receive waits for its apply and a retry, scheduled or one-scope manual Update's apply,
+	 * or that of a manual Update that hands no token for it (issue #5831), completes THEN the receive's apply record stays waiting and the change stays pending, the due flag included: that walk
 	 * never built all the receive added.
 	 */
 	#[DataProvider('triggersThatSettle')]
@@ -377,9 +382,7 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(0, $r['exit'], $r['log']);
 		$this->assertSame($record, $r['applyRecord']['outcome'] ?? NULL, "a {$trigger} Update's apply record");
 		$this->assertSame($still, $r['pending'], "after a {$trigger} Update, the change is pending");
-		if ($still) {
-			$this->assertTrue($r['ledgerPending'], "a {$trigger} Update keeps the due flag");
-		}
+		$this->assertSame($record === 'waiting', $r['ledgerPending'], "the due flag after a {$trigger} Update");
 	}
 
 	/**

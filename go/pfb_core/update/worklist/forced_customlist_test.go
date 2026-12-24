@@ -100,18 +100,21 @@ func TestAForcedDownloadBuildsAChangedCustomList(t *testing.T) {
 	}
 }
 
-// WHEN a list set to Never has a feed that was never downloaded THEN a forced download of both scopes runs it, and one of a single
+// WHEN a list set to Never has a feed without its saved download, or without its published list, THEN a forced download of both scopes runs it, and one of a single
 // scope, which settles no change, leaves it (issue #5831).
 func TestAForcedDownloadRunsANeverListsNewFeedInBothScopes(t *testing.T) {
 	t.Parallel()
 	for scope, want := range map[string]int{"both": 1, "ip": 0} {
-		f := newFixture(t, "http://192.0.2.1/list")
-		f.group["updateFrequency"] = "Never"
-		if err := os.Remove(f.path(".orig")); err != nil {
-			t.Fatal(err)
-		}
-		if items := build(t, f.input(Input{Trigger: "manual", Scope: scope, Force: "download"})).Items; len(items) != want {
-			t.Errorf("scope %s: expected %d items, actual %+v", scope, want, items)
+		for _, missing := range []string{".orig", ".parsed.ip"} {
+			f := newFixture(t, "http://192.0.2.1/list")
+			f.group["updateFrequency"] = "Never"
+			if err := os.Remove(f.path(missing)); err != nil {
+				t.Fatal(err)
+			}
+			items := build(t, f.input(Input{Trigger: "manual", Scope: scope, Force: "download"})).Items
+			if len(items) != want || want == 1 && items[0].Stopped != "" {
+				t.Errorf("scope %s without %s: expected %d items to run, actual %+v", scope, missing, want, items)
+			}
 		}
 	}
 }
