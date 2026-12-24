@@ -33,6 +33,8 @@ def test_custom_list_help_names_what_suppression_drops(webui: WebUI, gtype: str,
     assert result.ok, f"Tier-A render oracle failed for {page}: {result.detail}"
     text = " ".join(re.sub(r"<[^>]+>", "", resp.text).split())
     assert (_HELP in text) is shown, f"{gtype}: expected the Suppression help shown={shown}"
+    login = "enter the Source as rsync://user:password@host/module/path." in text  # the Format help (issue #5865)
+    assert login is shown, f"{gtype}: expected the RSync login help shown={shown}, got {login}"
 
 
 def test_the_cidr_limit_help_leaves_out_geoip_feeds(webui: WebUI) -> None:
