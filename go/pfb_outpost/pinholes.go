@@ -172,8 +172,8 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 %[1]s to (self) tag "%[3]s"
 %[1]s inet to { 255.255.255.255 224.0.0.0/4 %[4]s } tag "%[3]s"
 %[1]s inet6 to { fe80::/10 ff00::/8 } tag "%[3]s"
-anchor "*"
-`, on, ztaDenied, ztaAllowed, broadcast), "-q", "-a", zta)
+anchor "*" in on { %[5]s }
+`, on, ztaDenied, ztaAllowed, broadcast, strings.Join(c.Interfaces, " ")), "-q", "-a", zta)
 }
 
 // patchPinholes closes c.Close, then opens c.Open.

@@ -204,14 +204,22 @@ func (g *gateway) serveUDP(conn *net.UDPConn) {
 	}
 }
 
-// sendUDPOnce sends reply once opened is closed, a short time at most.
+// sendUDPOnce sends reply once opened is closed, a short time at most; at once when too many queries are in flight to wait with it.
 func (g *gateway) sendUDPOnce(opened <-chan struct{}, conn *net.UDPConn, to netip.AddrPort, reply []byte) {
+	if g.udpInflight.Add(1) > maxUDPInflight {
+		g.udpInflight.Add(-1)
+		_, _ = conn.WriteToUDPAddrPort(reply, to)
+		return
+	}
 	g.queries.Add(1)
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
 		defer g.queries.Done()
 		<-opened
+		if g.udpInflight.Add(-1) == 0 {
+			g.udpOverload.Store(false)
+		}
 		_, _ = conn.WriteToUDPAddrPort(reply, to)
 	}()
 }

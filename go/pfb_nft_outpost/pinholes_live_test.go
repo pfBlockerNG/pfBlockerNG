@@ -158,9 +158,6 @@ table inet admin {
 	if _, err := try(link.PinholesPatch, link.PinholeChange{Open: []link.Pinhole{hole("10.9.0.10", "198.51.100.7", 60)}}); err == nil {
 		t.Error("a patch before any replace = nil; want an error, so that Core sends the whole")
 	}
-	if _, err := try(link.PinholesPatch, link.PinholeChange{}); err == nil {
-		t.Error("an empty patch before any replace = nil; want an error: Core finds out with it whether the table is still there")
-	}
 	wants("before anything is set up", map[[2]string]string{{"10.9.0.10", "198.51.100.7"}: "none"})
 
 	lan0 := []string{"lan0", "not-there"}
@@ -168,9 +165,6 @@ table inet admin {
 	wants("after the replace", map[[2]string]string{
 		{"10.9.0.10", "198.51.100.7"}: "allowed", {"10.9.0.10", "198.51.100.8"}: "denied", {"10.9.0.11", "198.51.100.7"}: "denied",
 		{"2001:db8:9::10", "2001:db8:1::7"}: "allowed", {"2001:db8:9::10", "2001:db8:1::8"}: "denied", {"2001:db8:9::11", "2001:db8:1::7"}: "denied"})
-
-	must(link.PinholesPatch, link.PinholeChange{})
-	wants("after an empty patch", map[[2]string]string{{"10.9.0.10", "198.51.100.7"}: "allowed"})
 
 	// one closes, one that was never open closes too, one opens, and one that closes and opens gets its new time
 	must(link.PinholesPatch, link.PinholeChange{

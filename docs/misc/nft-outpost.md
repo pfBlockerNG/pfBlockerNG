@@ -123,7 +123,7 @@ this chain removes the bits.
 | Operation | What it does |
 | --------- | ------------ |
 | `replace` | Makes the table again with the interfaces and pinholes of the request, in one transaction. Without an interface it deletes the table. |
-| `patch` | Closes and opens the pinholes of the request, in one transaction. It fails without the table, also when it changes nothing: Core then sends a `replace`. |
+| `patch` | Closes and opens the pinholes of the request, in one transaction. It fails without the table: Core then sends a `replace`. |
 | `list` | Answers every open pinhole with the seconds it has left; none without the table. |
 
 ## Update hooks

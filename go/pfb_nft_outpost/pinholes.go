@@ -68,9 +68,6 @@ func pinholeScript(op string, c link.PinholeChange) string {
 }
 `, zta, strings.Join(c.Interfaces, `", "`), markDenied, markAllowed, markAllowed)
 	}
-	if op == link.PinholesPatch { // it does nothing, and fails without the table, also when nothing opens or closes
-		fmt.Fprintf(&b, "add set %s open_v4 { type ipv4_addr . ipv4_addr; flags timeout; }\n", zta)
-	}
 	// An element that is not there cannot be deleted, and one that is there keeps its time when it is added: so each one that
 	// closes or opens is added, then deleted.
 	var gone []link.Pinhole

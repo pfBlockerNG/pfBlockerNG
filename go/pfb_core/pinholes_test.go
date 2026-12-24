@@ -77,7 +77,7 @@ func (p pinholePlatform) Pinholes(_ context.Context, op string, c link.PinholeCh
 }
 
 // Scenario (#5744): pfB-DNS serving with a protected interface has Core take over what the firewall holds and then set it up for the
-// interface's device; the same settings again only check it, and pfB-DNS turned off protects nothing.
+// interface's device; pfB-DNS turned off protects nothing.
 func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 	dir := scratchDir(t)
 	state := filepath.Join(dir, "state")
@@ -112,8 +112,6 @@ func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 	}
 	next("list ")
 	next("replace em1")
-	h.platformChanged()
-	next("patch ")
 	replaceFile(t, doc, strings.Replace(string(b), `"enabled":true`, `"enabled":false`, 1), 0o600) // no Resolver: pfB-DNS serves nothing
 	h.platformChanged()
 	next("replace ")

@@ -386,7 +386,7 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
-*Pinholes (#5744, pfB-ZTA, in progress). While `dns/pfb_zta_interfaces` names an interface and pfB-DNS serves, every new connection that comes in
+*Pinholes (#5744, pfB-ZTA, in progress). While `dns/pfb_zta_interfaces` names an interface and pfB-DNS is on, every new connection that comes in
 on it is tagged by whether pfB-DNS gave that client that address. Nothing is blocked: no rule acts on the tags yet, and no page sets the interfaces.*
 
 - *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each client got in a reply: the A and AAAA records of the answer and the
@@ -395,11 +395,16 @@ on it is tagged by whether pfB-DNS gave that client that address. Nothing is blo
   whoever made it (the decider, DDR, the DNS name, local records).*
 - *The firewall. `pinhole.Keeper` keeps the firewall's pinholes as the table has them, through the Outpost's `pinholes` job
   (`go/internal/link/pinholes.go`): `patch` opens and closes some, `replace` sets up all of them, `list` reads them back when Core starts. A reply
-  that opens an address waits until the firewall has it, 250 ms at most; it does not wait while the Outpost fails. After a failure Core sends the
-  whole table again. Core closes each pinhole by its own timer; the firewall holds each 5 minutes longer, so that a repeated lookup asks for nothing.*
+  that opens an address waits until the firewall has it, 250 ms at most; it does not wait while the Outpost fails or hangs. After a failure Core sends the
+  whole table again. Core closes each pinhole by its own timer; the firewall holds each 5 minutes longer, so that a repeated lookup asks for nothing.
+  pf keeps no time for a table's addresses: a Core that starts gives the pinholes it finds there the longest time there is, 24 hours and 10 minutes.*
+- *Which clients. Every client of pfB-DNS gets pinholes and waits for them, also one on an interface that is not protected: Core knows a client's
+  address, not the interface its connections will come in on (a router can stand between them).*
+- *Closed on failure. The tagging follows the settings, not the state of the gateway: while pfB-DNS is on but cannot start, no reply opens an
+  address, and a new connection is tagged as denied. With pfB-DNS off nothing is tagged.*
 - *pf (`go/pfb_outpost/pinholes.go`). The anchor `pfb_zta`, which `pfb_crowdsec_rules()` names in the ruleset, tags a connection
   `pfb_zta_denied`, and one of 64 anchors inside it, which the clients share, tags it `pfb_zta_allowed` when the client's own table holds the
-  destination. A filter reload keeps an anchor's rules and tables. What goes to the firewall itself, broadcast, multicast and IPv6 link-local are
+  destination, on the protected interfaces only. A filter reload keeps an anchor's rules and tables. What goes to the firewall itself, broadcast, multicast and IPv6 link-local are
   always `pfb_zta_allowed`.*
 - *nftables (`go/pfb_nft_outpost/pinholes.go`): packet marks in place of the tags ([nft-outpost.md](nft-outpost.md#pinholes)).*
 

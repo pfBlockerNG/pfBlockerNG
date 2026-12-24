@@ -140,15 +140,6 @@ so it needs the right to bind their ports. It binds the same plan, from the sett
 directory ([PlatformChanged](#platformchanged)), whatever the settings backend is. Core leaves the platform's own resolver alone.
 It asks no Outpost for the platform document.
 
-#### Pinholes
-
-While pfB-ZTA protects an interface (`ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link:
-its argument is the operation, `replace`, `patch` or `list`, and descriptor 0 holds the change as JSON,
-`{"interfaces", "open": [{"client", "destination", "seconds"}], "close": [...]}` (`go/internal/link/pinholes.go`). The Outpost
-answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
-since a DNS reply waits for them. [Architecture notes](architecture-notes.md) say what each Outpost does with them. Each interface of
-the platform document has its `device`, the name the firewall's rules know it by, for this.
-
 - **A missing `dns_platform.json`** is a document that cannot be read, as one that is malformed. pfB-DNS serves nothing until the first
   good document, keeps the last good one after that, and reads again after 30 seconds. A platform that has nothing to say writes
   `{"version": 1}`.
@@ -184,6 +175,15 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
   tries again at each `SettingsChanged`, and whenever the settings it holds change. SPOA on without `--spoa-socket` is reported the same way.
 - **Refused as a usage error:** `--spoa-socket` with `--jobs-fd`, a folder that is not its own, `--spoa-socket-group` without `--spoa-socket`, and a
   group the host does not know. With `--dns-only` a valid pair is ignored, as SPOA does not run.
+
+#### Pinholes
+
+While pfB-ZTA protects an interface (`ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link:
+its argument is the operation, `replace`, `patch` or `list`, and descriptor 0 holds the change as JSON,
+`{"interfaces", "open": [{"client", "destination", "seconds"}], "close": [...]}` (`go/internal/link/pinholes.go`). The Outpost
+answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
+since a DNS reply waits for them. [Architecture notes](architecture-notes.md) say what each Outpost does with them. Each interface of
+the platform document has its `device`, the name the firewall's rules know it by, for this.
 
 ### Starlark hooks
 

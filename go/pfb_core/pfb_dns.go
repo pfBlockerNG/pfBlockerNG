@@ -291,7 +291,8 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	facts := &dnsFacts{h.doc.Facts()}
 	in := h.inputs()
 	cfg, warnings := dnsConfigOf(in, facts)
-	var protected []string // none without pfB-DNS: with no replies, no address would ever be opened
+	// none with pfB-DNS off: with no replies, no address would ever be opened. On, a gateway that cannot start opens none either
+	var protected []string
 	if cfg != nil {
 		var warning string
 		if protected, warning = facts.protected(in.pfbdns); warning != "" {

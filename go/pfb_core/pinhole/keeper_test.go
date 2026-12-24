@@ -330,22 +330,157 @@ func TestTheProtectedInterfacesChange(t *testing.T) {
 	})
 }
 
-// When the platform changed, Core finds out whether the firewall still has the pinholes, and sends them all when it does not.
+// The next pinhole tells Core that the firewall lost them, and Core sends them all.
 func TestPinholesThatTheFirewallLostComeBack(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.Protect(lan)
 		k.reply(clientA, 60, dest1)
 		k.o.asked()
 		k.Protect(slices.Clone(lan))
-		k.wantAsked("nothing is lost", "patch")
+		k.wantAsked("the same interfaces again", "")
 		k.o.set(func(o *outpost) { o.open, o.interfaces = map[key]time.Time{}, nil })
-		k.Protect(lan)
+		k.reply(clientB, 60, dest1)
 		k.wantAsked("all is lost", "patch replace")
-		k.wantOpen("all is lost", pairA1)
+		k.wantOpen("all is lost", pairA1, pairB1)
 	})
 }
 
-// Turning it off when the Outpost never knew of it is not tried forever, nor told to the user.
+// A lookup while the firewall closes the same pinhole opens it again, and its reply waits for that.
+func TestALookupWhileItsPinholeCloses(t *testing.T) {
+	for name, closes := range map[string]func(k *kept){
+		"its time is over": func(k *kept) { time.Sleep(11*time.Minute + 50*time.Millisecond) },
+		"it made room": func(k *kept) {
+			for i := 0; i < maxClient; i += 256 {
+				k.Reply(clientA, answers(t, block(i)...))
+			}
+			time.Sleep(150 * time.Millisecond) // the first request took the first block, the second one closes
+		},
+		"another interface is protected as its time is over": func(k *kept) {
+			time.Sleep(11*time.Minute - 300*time.Millisecond)
+			k.reply(clientB, 60, dest1) // Core looks for expired pinholes a second later at the earliest
+			time.Sleep(300 * time.Millisecond)
+			k.Protect([]string{"igb0"})
+			time.Sleep(50 * time.Millisecond)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			keeping(t, func(k *kept) {
+				k.Protect(lan)
+				k.reply(clientA, 60, dest1)
+				k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+				closes(k)
+				if held := k.reply(clientA, 30, dest1); held != 150*time.Millisecond {
+					t.Errorf("the reply was held back %v, want the 150ms until the pinhole is open again", held)
+				}
+				if !slices.Contains(k.o.pairs(), pairA1) {
+					t.Error("the reply went out and its pinhole is closed")
+				}
+				time.Sleep(time.Second)
+				if k.settle(); !slices.Contains(k.o.pairs(), pairA1) {
+					t.Error("the pinhole did not stay open")
+				}
+			})
+		})
+	}
+}
+
+// block is 256 records from the i-th address on, with a time that ends after a short one's.
+func block(i int) (rrs []dnsmessage.Resource) {
+	for j := range 256 {
+		rrs = append(rrs, address(netip.AddrFrom4([4]byte{198, 18, byte(i / 256), byte(j)}), 600))
+	}
+	return rrs
+}
+
+// Core starting again and again does not extend a pinhole that has a time in the firewall.
+func TestRestartsDoNotExtendAPinhole(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		for range 5 {
+			time.Sleep(2 * time.Minute)
+			k.stop()
+			k.settle()
+			k.start()
+			k.Protect(lan)
+		}
+		k.wantOpen("after 10 minutes", pairA1)
+		time.Sleep(50 * time.Second)
+		k.wantOpen("before its time is over", pairA1)
+		time.Sleep(20 * time.Second)
+		k.wantOpen("its time is over")
+	})
+}
+
+// A lookup before Core has read the firewall's pinholes does not shorten the one that is there.
+func TestALookupAsCoreStartsDoesNotShortenAPinhole(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 3600, dest1)
+		k.stop()
+		k.settle()
+		k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+		k.start()
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		time.Sleep(time.Hour)
+		k.wantOpen("an hour later", pairA1)
+		time.Sleep(11 * time.Minute)
+		k.wantOpen("its time is over")
+	})
+}
+
+// Turning it off while the Outpost still reads the pinholes for Core leaves nothing.
+func TestTurnedOffWhileThePinholesAreRead(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.o.set(func(o *outpost) {
+			o.open[key{clientA, dest1}], o.delay = time.Now().Add(time.Hour), 100*time.Millisecond
+		})
+		k.Protect(lan)
+		time.Sleep(50 * time.Millisecond)
+		k.Protect(nil)
+		time.Sleep(time.Second)
+		k.wantAsked("turned off", "list replace")
+		k.wantOpen("turned off")
+	})
+}
+
+// Once one reply has waited in vain, no other waits for a hanging Outpost: they would only pile up.
+func TestNoReplyWaitsForAnOutpostThatHangs(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.settle()
+		k.o.set(func(o *outpost) { o.delay = 10 * time.Second })
+		k.reply(clientA, 60, dest1)
+		if held := k.reply(clientB, 60, dest1); held != 0 {
+			t.Errorf("the next reply was held back %v, want not at all", held)
+		}
+		k.o.set(func(o *outpost) { o.delay = 10 * time.Millisecond })
+		time.Sleep(20 * time.Second)
+		if held := k.reply(clientB, 60, dest2); held != 10*time.Millisecond {
+			t.Errorf("once it answers again, a reply was held back %v, want 10ms", held)
+		}
+	})
+}
+
+// Addresses of the family that a client did not ask over take no room from those it can connect to.
+func TestTheOtherFamilyTakesNoRoom(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Protect(lan)
+		k.reply(clientA, 60, dest1)
+		for i := range maxClient / 256 {
+			var d []netip.Addr
+			for j := range 256 {
+				d = append(d, netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 15: byte(j), 14: byte(i)}))
+			}
+			k.reply(clientA, 3600, d...)
+		}
+		k.wantOpen("after many AAAA records", pairA1)
+	})
+}
+
+// Turning it off at the start is tried again only when the platform is read again, and its failure is not told to the user: the
+// Outpost may know no pinholes.
 func TestAnOutpostWithoutPinholesIsLeftAlone(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.o.set(func(o *outpost) { o.err = errors.New("refused") })
@@ -355,6 +490,11 @@ func TestAnOutpostWithoutPinholesIsLeftAlone(t *testing.T) {
 		if len(k.logs) != 0 {
 			t.Errorf("logged %q, want nothing", k.logs)
 		}
+		k.o.set(func(o *outpost) { o.err = nil })
+		k.Protect(nil) // the platform is read again
+		k.wantAsked("still off", "replace")
+		k.Protect(nil)
+		k.wantAsked("it is off for sure", "")
 	})
 }
 

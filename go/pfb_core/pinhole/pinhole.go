@@ -96,12 +96,18 @@ func (t *Table) expired(now time.Time) (closed []Pinhole) {
 	return closed
 }
 
-// adopt takes over p, which the firewall had open already, unless the table has it or is at a limit.
+// adopt takes over p, which the firewall had open already, unless the table has it for longer or is at a limit.
 func (t *Table) adopt(p Pinhole) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if old := t.open[key{p.Client, p.Destination}]; old != nil {
+		if !p.Expires.After(old.Expires) {
+			return
+		}
+		t.close(old)
+	}
 	q := t.clients[p.Client]
-	if t.open[key{p.Client, p.Destination}] == nil && len(t.all.entries) < maxTotal && (q == nil || len(q.entries) < maxClient) {
+	if len(t.all.entries) < maxTotal && (q == nil || len(q.entries) < maxClient) {
 		t.add(&entry{Pinhole: p})
 	}
 }

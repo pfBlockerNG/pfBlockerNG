@@ -2,6 +2,7 @@ package pinhole
 
 import (
 	"context"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -32,12 +33,12 @@ type Keeper struct {
 	interfaces []string
 	table      *Table            // nil: off
 	next       string            // the operation to come before any patch; "": none
-	check      bool              // ask for a patch even without a change: it fails when the firewall lost what was set up
 	changed    map[key]bool      // what a patch has to open or close
-	held       map[key]time.Time // what the firewall confirmed, and until when it holds it
+	held       map[key]time.Time // what the firewall confirmed, and until when it holds it; nothing that a request on its way may close
 	waiting    []*waiting        // the replies that wait
 	failed     bool              // the last request failed: no reply waits for the next
-	known      bool              // an interface was protected, or an off was sent, in this run
+	late       bool              // a reply waited in vain, and no request succeeded since: no other waits
+	known      bool              // an interface was protected, or an off was carried out, in this run
 }
 
 // waiting is a reply that waits until the firewall holds pairs.
@@ -54,8 +55,7 @@ func NewKeeper(ctx context.Context, ask func(context.Context, string, link.Pinho
 	return k
 }
 
-// Protect has the clients on interfaces (none: off) protected. The interfaces of the last call again have the Keeper find out
-// whether the firewall still has what it holds. It never waits.
+// Protect has the clients on interfaces (none: off) protected. It never waits.
 func (k *Keeper) Protect(interfaces []string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -64,7 +64,7 @@ func (k *Keeper) Protect(interfaces []string) {
 		if k.known && k.table == nil {
 			return
 		}
-		k.table, k.next, k.check = nil, link.PinholesReplace, false
+		k.table, k.next = nil, link.PinholesReplace
 		clear(k.changed)
 		clear(k.held)
 		k.release()
@@ -74,8 +74,6 @@ func (k *Keeper) Protect(interfaces []string) {
 		if k.next == "" {
 			k.next = link.PinholesReplace
 		}
-	default:
-		k.check = true
 	}
 	if len(interfaces) > 0 {
 		k.known = true
@@ -92,6 +90,7 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 		return nil
 	}
 	found := addresses(reply)
+	maps.DeleteFunc(found, func(a netip.Addr, _ time.Duration) bool { return a.Is4() != client.Is4() }) // no connection has both
 	if len(found) == 0 {
 		return nil
 	}
@@ -106,9 +105,6 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	var missing []key
 	for destination := range found {
 		p := key{client, destination}
-		if !matches(p) {
-			continue
-		}
 		until := k.held[p]
 		if until.Before(k.table.open[p].Expires) {
 			k.changed[p] = true
@@ -120,7 +116,7 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	if len(k.changed) > 0 {
 		k.wake()
 	}
-	if len(missing) == 0 || k.failed {
+	if len(missing) == 0 || k.failed || k.late {
 		return nil
 	}
 	w := &waiting{missing, make(chan struct{})}
@@ -128,20 +124,16 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	time.AfterFunc(replyWait, func() {
 		k.mu.Lock()
 		defer k.mu.Unlock()
+		k.late = k.late || slices.Contains(k.waiting, w)
 		k.end(func(other *waiting) bool { return other == w })
 	})
 	return w.done
 }
 
-// matches is whether a connection can have p: its two addresses are of one family.
-func matches(p key) bool { return p.client.Is4() == p.destination.Is4() }
-
 // close has a patch close what the table closed; k.mu is held.
 func (k *Keeper) close(closed []Pinhole) {
 	for _, c := range closed {
-		if p := (key{c.Client, c.Destination}); matches(p) {
-			k.changed[p] = true
-		}
+		k.changed[key{c.Client, c.Destination}] = true
 	}
 }
 
@@ -227,18 +219,18 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 			}
 		}
 		clear(k.changed)
-		k.check = false
-	case r.op == "" && (len(k.changed) > 0 || k.check):
+		clear(k.held)
+	case r.op == "" && len(k.changed) > 0:
 		r.op = link.PinholesPatch
 		for p := range k.changed {
 			if e := k.table.open[p]; e != nil {
 				r.open(p, e.Expires, now)
 			} else {
+				delete(k.held, p)
 				r.change.Close = append(r.change.Close, link.Pinhole{Client: p.client, Destination: p.destination})
 			}
 		}
 		clear(k.changed)
-		k.check = false
 	case r.op == "":
 		sleep = time.Hour
 		if k.table != nil && len(k.table.all.entries) > 0 { // those that end within a second close together
@@ -252,9 +244,6 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 
 // open adds the pair p, open until expires, to the request.
 func (r *request) open(p key, expires, now time.Time) {
-	if !matches(p) {
-		return
-	}
 	left := expires.Sub(now) + spare
 	r.change.Open = append(r.change.Open, link.Pinhole{Client: p.client, Destination: p.destination, Seconds: int(left/time.Second) + 1})
 	r.until[p] = now.Add(left)
@@ -268,7 +257,7 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 		k.refused(r, err)
 		return
 	}
-	k.known = true
+	k.known, k.late = true, false
 	if k.failed {
 		k.failed = false
 		k.logf("pfB-ZTA: the firewall has the pinholes again")
@@ -278,13 +267,10 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 	}
 	switch r.op {
 	case link.PinholesList:
-		if k.table == nil {
-			return
-		}
 		now := time.Now()
 		for _, p := range open {
-			left := time.Duration(p.Seconds) * time.Second
-			if left <= 0 { // pf keeps no time: the longest that it can have been opened for
+			left := time.Duration(p.Seconds)*time.Second - spare
+			if p.Seconds == 0 { // pf keeps no time: the longest that it can have been opened for
 				left = maxTTL + grace
 			}
 			k.table.adopt(Pinhole{Client: p.Client, Destination: p.Destination, Expires: now.Add(left)})
@@ -293,9 +279,6 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 	case link.PinholesReplace:
 		k.held = r.until
 	case link.PinholesPatch:
-		for _, p := range r.change.Close {
-			delete(k.held, key{p.Client, p.Destination})
-		}
 		for p, until := range r.until {
 			k.held[p] = until
 		}
@@ -308,8 +291,7 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 
 // refused has the request that failed followed by one that sends the whole; k.mu is held.
 func (k *Keeper) refused(r *request, err error) {
-	if r.table == nil && !k.known { // nothing was protected in this run, and an earlier one's leftover is not sure to exist
-		k.known = true
+	if r.table == nil && !k.known { // an earlier run's leftover is not sure to exist: the next Protect tries again
 		return
 	}
 	if r.op != link.PinholesPatch && !k.failed {
@@ -319,7 +301,6 @@ func (k *Keeper) refused(r *request, err error) {
 	if k.failed {
 		k.release()
 	}
-	clear(k.held)
 	switch {
 	case r.op == link.PinholesList && k.table != nil:
 		k.next = link.PinholesList // a replace would take away the pinholes that were not read yet
