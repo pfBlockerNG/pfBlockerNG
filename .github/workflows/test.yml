@@ -686,7 +686,7 @@ jobs:
         # suppressed; new errors introduced by future changes will fail CI.
         # The limit is a crash guard on a 16 GB runner, not a budget: keep it well above
         # the need. The need grows with the code (issue #5880): the largest process peaked
-        # at 1.5 GB on 2026-12-09 and at 2.0 GB on 2026-12-24, where a 2G limit crashed it.
+        # at 1510 MB on 2026-12-09 and at 2018 MB on 2026-12-24, close enough to 2G to crash.
         # phpstan.neon's parallel.jobSize keeps the run off a single accumulating worker
         # (issue #2671). Splitting the file (issue #1122) is worth doing for other reasons.
         run: vendor/bin/phpstan analyse --no-progress --memory-limit=4G
