@@ -113,7 +113,7 @@ type ipHoles struct {
 	mu   sync.Mutex // the pending file, seq, next and unpunched
 	seq  int        // the Sets kept so far: a try drops the pending file only when no Set came after it read it
 	next *ipRound   // the try that will read the pending file next
-	// the held unlocks whose punch failed in a table: a Set that names one again has it punched again.
+	// the held unlocks whose punch, or whose put-back by a Lock, failed in a table: a Set that names one again has it punched again.
 	// shortcut: a restarted Core forgets them and takes such a Set as done; store them if that shows, the next Update opens the tables
 	unpunched []update.IPHole
 	wakeC     chan struct{}
@@ -408,6 +408,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				} else if err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
 					if o.Expires > now.Unix() {
 						errs = append(errs, fmt.Errorf("%w; %s", err, kept))
+						h.setUnpunched(o, true)
 						// some of its tables may have the address back: a Set that names it again punches it again (set)
 						if err := h.keepPunch([]update.IPHole{o}); err != nil {
 							errs = append(errs, err)
@@ -468,12 +469,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 					return back
 				}
 			}
-			h.mu.Lock()
-			h.unpunched = slices.DeleteFunc(h.unpunched, func(o update.IPHole) bool { return sameHole(o, p) })
-			if err != nil && (done > 0 || back != nil) { // it stays held
-				h.unpunched = append(h.unpunched, p)
-			}
-			h.mu.Unlock()
+			h.setUnpunched(p, err != nil && (done > 0 || back != nil)) // failed, and it stays held
 			switch {
 			case err == nil:
 				open = append(open, held[i])
@@ -493,6 +489,16 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 		}
 		return errors.Join(errs...)
 	})
+}
+
+// setUnpunched keeps whether a Set that names o again has it punched again.
+func (h *ipHoles) setUnpunched(o update.IPHole, unpunched bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.unpunched = slices.DeleteFunc(h.unpunched, func(x update.IPHole) bool { return sameHole(x, o) })
+	if unpunched {
+		h.unpunched = append(h.unpunched, o)
+	}
 }
 
 // keepPunch adds punch to the queued Set's own punches.

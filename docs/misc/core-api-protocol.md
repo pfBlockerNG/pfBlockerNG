@@ -2187,8 +2187,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   file, so a Core that stops in between still puts it back. An unlock the set no longer names is put back by the `iphole`
   job into each table whose set still covers the address, then dropped; several of one address that end together put it back
   into each table once (issue #5812). One whose put-back fails stays held, so its undo
-  puts the address back at its expiry, and the rest of the request is still carried out. While that request is kept for another
-  try, one that names the unlock again has it punched again, as some of its tables may have the address back. A failed put-back of an unlock
+  puts the address back at its expiry, and the rest of the request is still carried out. A request
+  that names the unlock again has it punched again, as some of its tables may have the address back (issue #5811). A failed put-back of an unlock
   that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply. Which
   unlocks to punch is worked out under the gate, against the unlocks Core holds then, so a request sent while an earlier
   one is still putting the same address back still punches it. An address in `exempt` (a suppression or a permit now
@@ -2211,7 +2211,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   no longer matches the Outpost's cursor, so the next apply of the table fetches the full body and replaces the table. When the punch of some tables fails, the
   others stay unlocked and the unlock stays held until its end; the next Update leaves the address out of the failed ones too.
   A request that names such an unlock again, with any `expires`, has it punched again in each table, and answers `unavailable` while one still fails
-  (issue #5811). Core keeps in memory which unlocks these are: after a restart, such a request is answered as carried out.
+  (issue #5811). Core keeps in memory which unlocks these are, and those whose put-back failed: after a restart, such a request is answered as carried out.
   When every punch fails, Core has the Outpost put the
   address back at once and drops the unlock; one the job refused before it acted (exit status 2) is dropped; one whose
   put-back fails too stays held, so its undo puts the address back at its expiry. The reply is then `unavailable` with the

@@ -101,3 +101,45 @@ func TestAnUnlockNotEveryTableTookDoesNotRefuseASet(t *testing.T) {
 		t.Errorf("Core holds %v, want both unlocks", got)
 	}
 }
+
+// Scenario: an unlock whose Lock failed partway is punched again when a Set names it again: the Lock put its address back into some
+// tables.
+//
+// GIVEN 192.0.2.1 unlocked, and a Lock that restored every table but pfB_Spam_v4, so that Core still holds the unlock
+// WHEN the page sends the unlock again
+// THEN every table that blocks the address is punched
+// WHEN the page sends it once more THEN the Outpost is asked nothing.
+func TestAnUnlockWhoseLockFailedPartwayIsPunchedWhenSentAgain(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	store := tablesStore(t)
+	tables := &fakeTables{}
+	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+	h.job = func(op, table, address string) error {
+		if op == "restore" && table == "pfB_Spam_v4" {
+			return errors.New("pfctl failed")
+		}
+		return tables.job(op, table, address)
+	}
+	startHoles(t, h, store)
+	unlock := ipUnlockRequest{Unlocks: fromTables(now.Add(time.Hour), "pfB_Abuse_v4")}
+	if _, err := h.set(unlock); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.set(ipUnlockRequest{}); err == nil {
+		t.Fatal("the Lock = nil, want the failed put-back")
+	}
+	if got := storedHoles(t, store); !slices.Equal(got, unlock.Unlocks) {
+		t.Fatalf("Core holds %v, want the unlock", got)
+	}
+	n := len(tables.did())
+	if _, err := h.set(unlock); err != nil {
+		t.Errorf("the unlock sent again = %v", err)
+	}
+	ran(t, tables, n, "punch", "pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4")
+	n = len(tables.did())
+	if _, err := h.set(unlock); err != nil {
+		t.Errorf("the unlock sent once more = %v", err)
+	}
+	ran(t, tables, n, "punch")
+}
