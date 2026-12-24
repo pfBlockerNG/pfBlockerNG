@@ -48,6 +48,7 @@ final class InterruptedUpdateTest extends TestCase
 			d={$d}
 			echo "\$*" >> "\$d/pfctl.log"
 			[ "\$1" = -s ] && { ls "\$d/kernel"; exit 0; }
+			[ "\$1" = -vvsTables ] && { for t in "\$d"/kernel/*; do printf -- '-pa-r--\t%s\n\tAddresses:   %s\n' "\$(basename "\$t")" "\$(grep -c . "\$t")"; done; exit 0; }
 			case "\$*" in *"\$(cat "\$d/kill_at" 2>/dev/null || echo ' never ')"*) kill -9 "\$(cat "\$d/pid")"; exit 1 ;; esac
 			t="\$d/kernel/\$2"
 			case "\$4" in
@@ -607,6 +608,147 @@ final class InterruptedUpdateTest extends TestCase
 		$this->update();
 
 		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(), $this->log());
+	}
+
+	// ---- GeoIP continents and Aggregated aliases ------------------------------------------
+
+	private const CONTINENT = 'pfB_Africa_v4';
+	private const AGGREGATE = 'pfB_Deny_Aggregated_v4';
+
+	/** The continent Africa as an Alias Deny group of one country file that holds $rows. */
+	private function africa(string $rows): void
+	{
+		$GLOBALS['pfb']['ccdir']     = "{$this->dir}/cc";
+		$GLOBALS['pfb']['geoip_tmp'] = "{$this->dir}/pfb_continent";
+		@mkdir("{$this->dir}/cc");
+		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", $rows);
+		config_set_path('installedpackages/pfblockerngafrica/config/0', ['action' => 'Alias_Deny', 'countries4' => 'ZZ', 'countries6' => '',
+			'aliaslog' => 'enabled', 'stateremoval' => 'enabled', 'autoproto_in' => '', 'agateway_in' => 'default', 'aaddr_in' => '',
+			'aports_in' => '', 'autoproto_out' => '', 'agateway_out' => 'default', 'aaddr_out' => '', 'aports_out' => '']);
+	}
+
+	/** @return array<string,array{string}> */
+	public static function continentSteps(): array
+	{
+		return ['inside the step on its list' => ['cidr_aggregate pfB_Africa_v4'], 'before its table is loaded' => ['pfB_Africa_v4 -T replace']];
+	}
+
+	#[DataProvider('continentSteps')]
+	public function testTheNextUpdateLoadsAContinentAnEndedUpdateHadBuilt(string $step): void
+	{
+		$this->recordScriptCalls('[ "$1" = cidr_aggregate ] && sed -i \'s,^198.51.100.7$,198.51.100.0/24,\' "$d/deny/$2.txt"');
+		PfbConfig::writeSystem('ip/enable_agg', PfbToggle::On);
+		$this->saveCustomList("203.0.113.1\n");
+		$this->africa("192.0.2.8\n");
+		$this->settle();
+		$this->assertSame(['192.0.2.8'], $this->table(self::CONTINENT), 'given: the continent is loaded');
+
+		$this->africa("192.0.2.8\n198.51.100.7\n");
+		$this->update($this->atCall($step));
+		$this->assertSame(['192.0.2.8'], $this->table(self::CONTINENT), 'given: the ended Update did not load the change');
+
+		$this->update();
+
+		$this->assertSame(['192.0.2.8', '198.51.100.0/24'], $this->table(self::CONTINENT), $this->log());
+		$this->update();
+		$this->assertStringContainsString('No changes to Aliases', $this->log(), 'a later Update has nothing left to load');
+	}
+
+	/** De-Duplication takes rows out of a continent after it is built, and publishes it a second time in the same Update. */
+	#[DataProvider('continentSteps')]
+	public function testAContinentThatWaitsHoldsWhatDeDuplicationLeft(string $step): void
+	{
+		$this->recordScriptCalls('case "$1" in cidr_aggregate) sed -i \'s,^198.51.100.7$,198.51.100.0/24,\' "$d/deny/$2.txt" ;; '
+			. 'recompute) while read -r s; do grep -vx 203.0.113.1 "$s" > "$d/deny/$(basename "$s" .snap).txt"; done < "$3"; cp "$d/snap/Probe_custom_v4.snap" "$d/deny/Probe_custom_v4.txt" ;; esac');
+		PfbConfig::writeSystem('ip/enable_agg', PfbToggle::On);
+		PfbConfig::writeSystem('ip/enable_dup', PfbToggle::On);
+		$this->saveCustomList("203.0.113.1\n");
+		$this->africa("192.0.2.8\n203.0.113.1\n");
+		$this->settle();
+		$this->assertSame(['192.0.2.8'], $this->table(self::CONTINENT), 'given: the row the Custom List has left the continent');
+		$this->africa("192.0.2.8\n198.51.100.7\n203.0.113.1\n");
+		$this->update($this->atCall($step));
+		$GLOBALS['pfb']['save'] = TRUE;
+		sync_package_pfblockerng();
+		$GLOBALS['pfb']['save'] = FALSE;
+		$this->assertSame(['192.0.2.8'], $this->table(self::CONTINENT), 'given: the Save does not load it');
+		$this->assertNotContains(self::CONTINENT, $GLOBALS['pfb']['changed_ip_aliases'], 'the Save tells no hook of a change its table does not have');
+		$this->assertSame([self::CONTINENT], pfb_ip_unapplied(), 'the continent still waits');
+
+		$this->update();
+
+		$this->assertSame(['192.0.2.8', '198.51.100.0/24'], $this->table(self::CONTINENT), $this->log());
+		$this->assertSame(['203.0.113.1'], $this->table());
+		$this->update();
+		$this->assertStringContainsString('No changes to Aliases', $this->log(), 'a later Update has nothing left to load');
+	}
+
+	public function testAContinentWhoseAliasFileStaysUnwrittenIsLoadedOnceItIsWritten(): void
+	{
+		$this->saveCustomList("203.0.113.1\n");
+		$this->africa("192.0.2.8\n");
+		$this->settle();
+		$this->africa("192.0.2.9\n");
+		$undo = $this->blockAliasFile(self::CONTINENT);
+		$this->update();
+		$this->update();
+		$this->assertStringNotContainsString('pfB_Africa_v4 -T replace', (string) file_get_contents("{$this->dir}/pfctl.log"), 'the table is left alone while its alias file is the old one');
+		$undo();
+
+		$this->update();
+
+		$this->assertSame(['192.0.2.9'], $this->table(self::CONTINENT), $this->log());
+	}
+
+	/** One Custom List and the Aggregated alias of the Deny lists; its shell step joins the member files. */
+	private function seedAggregate(): void
+	{
+		$this->recordScriptCalls('[ "$1" = aggregate ] && { xargs cat < "$3" | sort -u > "$4"; cp "$4" "$5"; }');
+		PfbConfig::writeSystem('gen/pfb_agg_types', 'Deny');
+		$this->saveCustomList("192.0.2.1\n");
+		$this->settle();
+		$this->assertSame(['192.0.2.1'], $this->table(self::AGGREGATE), 'given: the Aggregated alias is loaded');
+	}
+
+	public function testTheNextUpdateLoadsAnAggregatedAliasAnEndedUpdateHadBuilt(): void
+	{
+		$this->seedAggregate();
+		$this->saveCustomList("192.0.2.1\n198.51.100.7\n");
+		$this->update($this->atCall(self::AGGREGATE . ' -T replace'));
+		$this->assertStringContainsString('198.51.100.7', (string) file_get_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::AGGREGATE . '.txt'), 'given: its alias file is written');
+		$this->assertSame(['192.0.2.1'], $this->table(self::AGGREGATE), 'given: its table is not loaded');
+
+		$this->update();
+
+		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(self::AGGREGATE), $this->log());
+	}
+
+	public function testBuildingAnAggregatedAliasKeepsTheOtherAliasesWaiting(): void
+	{
+		$this->seedAggregate();
+		PfbConfig::writeSystem('ip/enable_dup', PfbToggle::On);	// a Save reads every alias from its member files again
+		file_put_contents("{$GLOBALS['pfb']['denydir']}/Probe_custom_v4.txt", "192.0.2.1\n198.51.100.7\n");
+
+		$GLOBALS['pfb']['save'] = TRUE;
+		sync_package_pfblockerng();
+		$GLOBALS['pfb']['save'] = FALSE;
+
+		$this->assertSame([self::TABLE], pfb_ip_unapplied());
+	}
+
+	/** A pass that finds nothing changed, a Save too, loads no Aggregated table and leaves nothing waiting. */
+	public function testAnUnchangedAggregatedAliasIsNotLoadedAgain(): void
+	{
+		$this->seedAggregate();
+		$GLOBALS['pfb']['save'] = TRUE;
+		sync_package_pfblockerng();
+		$GLOBALS['pfb']['save'] = FALSE;
+		$this->assertSame([], pfb_ip_unapplied(), 'after a Save');
+
+		$this->update();
+
+		$this->assertStringNotContainsString(self::AGGREGATE . ' -T replace', (string) file_get_contents("{$this->dir}/pfctl.log"));
+		$this->assertNotContains(self::AGGREGATE, $GLOBALS['pfb']['changed_ip_aliases']);
 	}
 
 	// ---- DNSBL -------------------------------------------------------------------------
