@@ -8,7 +8,9 @@
 #   pfctl -vvsr                   -> cat "$PFB_FAKE_RULES"   (pfb_rule_interfaces)
 #   pfctl -vv -s state            -> cat "$PFB_FAKE_STATES"; when PFB_FAKE_STATES_FAIL is set, print it on
 #                                    stderr first and exit 1 (pfctl's stdout is flushed as it ends,
-#                                    after it wrote its error)
+#                                    after it wrote its error). PFB_FAKE_STATES_NOISE is a number
+#                                    of bytes to write to stderr before all that; a write nobody
+#                                    reads is given up with exit 1
 #   pfctl -t <table> -T test <ip> -> "1/1 addresses match." when <ip> is listed in
 #                                    PFB_FAKE_MATCH (space-separated), else "0/1 ..."
 #   pfctl -t <table> -T test -v -f <file>
@@ -33,6 +35,7 @@ case "$1" in
 		;;
 	-vv)
 		[ "$#" -eq 3 ] && [ "$2 $3" = "-s state" ] || { echo "fake_pfctl: unexpected invocation: $*" >&2; exit 64; }
+		[ -z "${PFB_FAKE_STATES_NOISE}" ] || timeout 20 head -c "${PFB_FAKE_STATES_NOISE}" /dev/zero >&2 || exit 1
 		[ -z "${PFB_FAKE_STATES_FAIL}" ] || echo "${PFB_FAKE_STATES_FAIL}" >&2
 		[ -z "${PFB_FAKE_STATES}" ] || cat "${PFB_FAKE_STATES}"
 		[ -z "${PFB_FAKE_STATES_FAIL}" ] || exit 1

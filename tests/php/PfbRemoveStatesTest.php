@@ -130,7 +130,7 @@ final class PfbRemoveStatesTest extends TestCase
 		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_subnet'], $GLOBALS['pfb_test_interface_subnetv6'],
 			$GLOBALS['pfb_test_configured_ipv6'], $GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6'],
 			$GLOBALS['pfb_test_ifaddrs'], $GLOBALS['pfb_test_real_interface'], $GLOBALS['pfb_test_real_interface_inet6']);
-		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_STATES_FAIL', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE'] as $env) {
+		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_STATES_FAIL', 'PFB_FAKE_STATES_NOISE', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE'] as $env) {
 			putenv($env);
 		}
 		// Best-effort recursive cleanup of the sandbox.
@@ -1404,6 +1404,42 @@ final class PfbRemoveStatesTest extends TestCase
 
 		$this->assertStringContainsString('Kill States skipped: pfctl -vv -s state failed: pfctl: DIOCGETSTATES: Cannot allocate memory', $this->removalLog());
 		$this->assertSame('', $kills);
+	}
+
+	/** More on stderr than a pipe holds (64 KiB) must not stop pfctl. */
+	public function test_long_pfctl_stderr_does_not_stop_the_pass(): void
+	{
+		$this->seedConfig();
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
+		putenv('PFB_FAKE_STATES_NOISE=200000');
+
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($this->runRemoveStates()), $this->removalLog());
+	}
+
+	public function test_pfctl_that_cannot_start_is_a_failed_dump(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['pfb']['pfctl'] = "{$this->root}/no_pfctl";
+
+		$kills = $this->runRemoveStates();
+		$log = $this->removalLog();
+
+		$this->assertStringContainsString('Kill States skipped: pfctl -vv -s state failed: it could not start', $log);
+		$this->assertStringNotContainsString('No Firewall States found', $log);
+		$this->assertStringNotContainsString('Kill States examined', $log);
+		$this->assertSame('', $kills);
+	}
+
+	/** pfctl's error is logged as a state line is: escaped and cut at 200 bytes. */
+	public function test_pfctl_error_is_escaped_and_cut_in_the_log(): void
+	{
+		$this->seedConfig();
+		putenv("PFB_FAKE_STATES_FAIL=pfctl: \x1b[31m" . str_repeat('x', 300));
+
+		$this->runRemoveStates();
+
+		$this->assertStringContainsString('failed: pfctl: \033[31m' . str_repeat('x', 188) . "\n", $this->removalLog());
 	}
 
 	/**
