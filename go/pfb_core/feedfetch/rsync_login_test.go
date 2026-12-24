@@ -221,3 +221,15 @@ func TestAnRsyncPasswordIsHeldToWhatRsyncReads(t *testing.T) {
 		t.Fatalf("a password of 512 bytes: %+v, rsync arguments %q, want a refusal before rsync starts", res, recorded("args"))
 	}
 }
+
+// rsync signs in as the user it runs as when the feed names none.
+func TestAnRsyncPasswordWithoutAUserSignsIn(t *testing.T) {
+	t.Setenv("USER", "coreuser")
+	bin, _ := rsyncDaemon(t, "coreuser:s3cret\n")
+	f, feed := quickFetcher(t)
+	f.RsyncBin = bin
+	res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "rsync://feed.example/feeds/list.txt", Rsync: true, Password: "s3cret", Timeout: 30 * time.Second})
+	if !res.OK || published(t, feed) != "192.0.2.1\n" {
+		t.Fatalf("%+v, published %q, want the list", res, published(t, feed))
+	}
+}

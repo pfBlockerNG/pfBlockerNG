@@ -120,3 +120,15 @@ func TestAnUnspecifiedBindAddressIsRefusedBeforeAnyTransfer(t *testing.T) {
 		t.Errorf("%d HTTP and %d FTP connections, want none", hits.Load(), stub.hits.Load())
 	}
 }
+
+// A feed of the box itself binds no address, so an unspecified one does not stop it.
+func TestASelfHostedFeedIgnoresAnUnspecifiedBindAddress(t *testing.T) {
+	web, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "web\n") })
+	f, feed := quickFetcher(t)
+	f.Resolve = func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil }
+	res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "http://localhost:" + port(t, web) + "/list",
+		BindAddr: netip.IPv4Unspecified(), Timeout: 30 * time.Second})
+	if !res.OK || published(t, feed) != "web\n" {
+		t.Fatalf("%+v, published %q, want the feed", res, published(t, feed))
+	}
+}
