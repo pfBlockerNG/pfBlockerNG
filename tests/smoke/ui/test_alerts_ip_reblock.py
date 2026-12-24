@@ -185,3 +185,36 @@ def test_a_suppressed_host_stays_out_when_the_next_update_replaces_every_table(
         matched, raw = helpers.pfctl_table_test_raw(vm, deny.alias, C_IP)
         assert matched, f"after {after}, the Deny table no longer blocks {C_IP}: {raw}"
         helpers.apply_filter_sync(vm)
+
+
+# Scenario 4: an Update that cannot write an alias file leaves its table as it is, also when a re-block is pending.
+# The schg flag keeps the old alias file in place: the rename of the new one fails, also for root.
+NEW_IP = "198.51.100.143"
+
+
+def test_a_re_block_loads_no_table_from_an_alias_file_the_update_could_not_write(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, ip_group: helpers.IpCase
+) -> None:
+    vm = smoke_vm
+    alias_file = f"/var/db/aliastables/{ip_group.alias}.txt"
+    resp = _post_action(webui, {"ip_remove": "unlock", "ip": SUPP_IP, "table": ip_group.alias})
+    assert not looks_like_login_page(resp.text), "the unlock POST returned the login form"
+    assert not helpers.pfctl_table_test(vm, ip_group.alias, SUPP_IP), "given: Unlock takes the host out"
+    assert _exists(vm, REBLOCK), "given: the Unlock leaves the re-block marker"
+    helpers.write_local_feed(vm, "ui_reblock.txt", f"{SUPP_IP}\n{KEEP_IP}\n{NEW_IP}\n")
+    helpers.force_ip_refetch(vm, f"{ip_group.header}_v4")
+    vm.ssh(f"chflags schg {alias_file}")
+    try:
+        helpers.reload(vm, "update")
+        assert NEW_IP not in vm.ssh(f"cat {alias_file}").stdout, "given: the Update could not write the alias file"
+        tried = vm.ssh(f"grep -c 'Failed to write {alias_file}' /var/log/pfblockerng/pfblockerng.log").stdout.strip()
+        assert tried not in ("", "0"), "given: the Update tried to write the new list into the alias file"
+        matched, raw = helpers.pfctl_table_test_raw(vm, ip_group.alias, SUPP_IP)
+        assert not matched, f"the re-block loaded the table from the alias file the Update could not write: {raw}"
+    finally:
+        vm.ssh(f"chflags noschg {alias_file}")
+
+    helpers.reload(vm, "update")
+    members = helpers.pfctl_table_members(vm, ip_group.alias)
+    for ip in (SUPP_IP, KEEP_IP, NEW_IP):
+        assert helpers.member_present(members, ip), f"the next Update did not load the new list: {members}"
