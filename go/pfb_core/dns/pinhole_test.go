@@ -4,9 +4,11 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 
@@ -15,15 +17,23 @@ import (
 
 var pinholeClock = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
-// trackPinholes turns the tracking on, at a clock that stands still.
+// trackedPinholes is what trackPinholes opened, by gateway.
+var trackedPinholes sync.Map
+
+// trackPinholes opens the pinholes in a table of its own, at a clock that stands still, and confirms each at once.
 func trackPinholes(g *gateway) {
-	g.pinholes = pinhole.New()
-	g.now = func() time.Time { return pinholeClock }
+	table := pinhole.New()
+	trackedPinholes.Store(g, table)
+	g.pinholes = func(client netip.Addr, reply []byte) <-chan struct{} {
+		table.Open(client, reply, pinholeClock)
+		return nil
+	}
 }
 
 // tracked is every pinhole of the gateway as "client>destination lifetime", read by letting them all expire.
 func tracked(r *rig) []string {
-	_, closed := r.g.pinholes.Open(netip.Addr{}, nil, pinholeClock.Add(365*24*time.Hour))
+	table, _ := trackedPinholes.Load(r.g)
+	_, closed := table.(*pinhole.Table).Open(netip.Addr{}, nil, pinholeClock.Add(365*24*time.Hour))
 	out := []string{}
 	for _, p := range closed {
 		out = append(out, p.Client.String()+">"+p.Destination.String()+" "+p.Expires.Sub(pinholeClock).String())
@@ -145,5 +155,53 @@ func TestATruncatedReplyOpensNothing(t *testing.T) {
 	r.roundTrip(transports[1], clientAllowed, query)
 	if got := tracked(r); len(got) != len(many) {
 		t.Fatalf("over TCP: %d pinholes, want %d", len(got), len(many))
+	}
+}
+
+// A reply is sent once its pinholes are open, on every transport, and one that waits holds no other client back: neither an answer of the
+// decider nor one that pfB-DNS has itself.
+func TestAReplyIsSentOnceItsPinholesAreOpen(t *testing.T) {
+	for _, tr := range transports {
+		for _, name := range []string{"allowed.example.", "nas.example."} {
+			t.Run(tr.name+" "+name, func(t *testing.T) {
+				opened, asked := make(chan struct{}), make(chan struct{}, 1)
+				r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) {
+					g.records.Store(local.New([]local.Record{{Name: "nas.example", Addrs: []netip.Addr{pinholeDestination}}}))
+					g.pinholes = func(client netip.Addr, _ []byte) <-chan struct{} {
+						if client != netip.MustParseAddr(clientAllowed) {
+							return nil
+						}
+						asked <- struct{}{}
+						return opened
+					}
+				}})
+				r.autoAnswer(func(q decidedQuery) []byte { return replyWithAddresses(t, q.wire, pinholeDestination) })
+				replied := make(chan struct{})
+				go func() {
+					defer close(replied)
+					r.roundTrip(tr, clientAllowed, buildQuery(t, 7, name, true))
+				}()
+				<-asked
+				r.roundTrip(tr, otherClient, buildQuery(t, 8, name, true)) // answered while the first one waits
+				select {
+				case <-replied:
+					t.Error("the reply was sent before its pinhole was open")
+				default:
+				}
+				close(opened)
+				<-replied
+			})
+		}
+	}
+}
+
+// Scenario (#5744): what SetPinholes set opens the pinholes of every server the gateway starts after it.
+func TestAServerOpensThePinholesTheGatewayWasGiven(t *testing.T) {
+	g := &Gateway{}
+	opened := make(chan struct{})
+	g.SetPinholes(func(netip.Addr, []byte) <-chan struct{} { return opened })
+	p := g.config(&Config{}, decider.Options{}, nil).pinholes
+	if p == nil || p(netip.MustParseAddr(clientAllowed), nil) != opened {
+		t.Error("a server that starts does not open the pinholes with what the gateway was given")
 	}
 }

@@ -189,13 +189,31 @@ func (g *gateway) serveUDP(conn *net.UDPConn) {
 			}
 		}
 		src, dst := proxyEndpoints(from, local)
-		switch disp, reply := g.screen(src.Addr(), dst.Addr(), true, true, wire); disp {
+		disp, reply := g.judge(src.Addr(), dst.Addr(), true, true, wire)
+		reply, opened := g.replying(src.Addr(), true, wire, reply)
+		switch disp {
 		case replyNow:
+			if opened != nil { // the other clients' queries do not wait with it
+				g.sendUDPOnce(opened, conn, from, reply)
+				continue
+			}
 			_, _ = conn.WriteToUDPAddrPort(reply, from)
 		case toDecider:
 			g.startUDPQuery(conn, from, src, dst, listener, wire)
 		}
 	}
+}
+
+// sendUDPOnce sends reply once opened is closed, a short time at most.
+func (g *gateway) sendUDPOnce(opened <-chan struct{}, conn *net.UDPConn, to netip.AddrPort, reply []byte) {
+	g.queries.Add(1)
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		defer g.queries.Done()
+		<-opened
+		_, _ = conn.WriteToUDPAddrPort(reply, to)
+	}()
 }
 
 func (g *gateway) startUDPQuery(conn *net.UDPConn, from, src, dst netip.AddrPort, listener netip.Addr, wire []byte) {

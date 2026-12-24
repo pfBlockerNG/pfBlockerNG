@@ -4,7 +4,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 
 	"context"
 	"net"
@@ -142,7 +141,7 @@ type gateway struct {
 	listenerInterfaces atomic.Pointer[map[netip.Addr]string]
 	router             atomic.Pointer[forward.Router] // #4298: what the decider forwards goes through it; nil: to Unbound alone
 	records            atomic.Pointer[local.Table]    // #4298: the local records, answered before the decider; nil: none
-	pinholes           *pinhole.Table                 // #5744: the addresses each client got in a reply; nil: not tracked
+	pinholes           Pinholes                       // #5744: opens the addresses of a reply to its client; nil: nothing does
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -159,7 +158,7 @@ type gateway struct {
 	closers []*closer // what stop() closes besides client connections: listeners, servers
 	clients map[net.Conn]struct{}
 
-	now            func() time.Time // the clock of the pinholes, the decider-failure log window and the limits' log floors; a test sets it
+	now            func() time.Time // the clock of the decider-failure log window and the limits' log floors; a test sets it
 	deciderFailure struct {         // when decideSafely last logged a panic of the decider
 		sync.Mutex
 		logged time.Time
@@ -239,7 +238,7 @@ const (
 // (it is handed no address on the others), and udp says it came as a datagram. The reply is ready to send.
 func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
 	disp, reply := g.judge(client, local, plain, udp, wire)
-	return disp, g.replying(client, udp, wire, reply)
+	return disp, g.ready(client, udp, wire, reply)
 }
 
 // judge is screen before its reply is made ready.
@@ -274,13 +273,23 @@ func (g *gateway) judge(client, local netip.Addr, plain, udp bool, wire []byte) 
 }
 
 // replying is reply as it goes to the client: what a datagram cannot hold is cut, and the addresses that are left are the
-// client's to connect to (#5744). Every reply with an address in it passes here before it is sent.
-func (g *gateway) replying(client netip.Addr, udp bool, wire, reply []byte) []byte {
+// client's to connect to (#5744). Every reply with an address in it passes here before it is sent, which waits until opened, unless
+// it is nil, is closed.
+func (g *gateway) replying(client netip.Addr, udp bool, wire, reply []byte) (_ []byte, opened <-chan struct{}) {
 	if udp {
 		reply = decider.FitUDP(wire, reply)
 	}
 	if g.pinholes != nil && reply != nil {
-		g.pinholes.Open(client, reply, g.now())
+		opened = g.pinholes(client, reply)
+	}
+	return reply, opened
+}
+
+// ready is replying's reply once it can be sent.
+func (g *gateway) ready(client netip.Addr, udp bool, wire, reply []byte) []byte {
+	reply, opened := g.replying(client, udp, wire, reply)
+	if opened != nil {
+		<-opened
 	}
 	return reply
 }
@@ -334,7 +343,7 @@ func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, tran
 	if ctx.Err() != nil {
 		return buildServfail(wire)
 	}
-	return g.replying(client, transport == clientUDP, wire, answer)
+	return g.ready(client, transport == clientUDP, wire, answer)
 }
 
 // deciderFailureLogInterval is the least time between two lines about a failed decider call: the Python decider's

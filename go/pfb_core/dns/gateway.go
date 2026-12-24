@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/netip"
 	"os"
 	"reflect"
 	"slices"
@@ -93,6 +94,10 @@ type Socket struct {
 	File       *os.File
 }
 
+// Pinholes opens the addresses in a reply to client (#5744). The reply is sent once the channel it returns is closed, which the callee
+// does within a bound of its own; nil: at once.
+type Pinholes func(client netip.Addr, reply []byte) (opened <-chan struct{})
+
 // Gateway is pfB-DNS in Core's process (#4303): Apply hands it the Config to serve, and one goroutine of its own makes it so,
 // latest first: a newer Config ends a boot still running (it never waits for one), and nothing waits on a decider's Close for
 // longer than closeBudget. A start that fails is tried again after retryDelay while it is still the Config asked for.
@@ -117,7 +122,8 @@ type Gateway struct {
 	served *Config // what srv serves
 	local  *local.Table
 	quit   bool
-	acl    ACL // who every server answers: the platform's ACL (SetACL)
+	holes  Pinholes // what opens the addresses of every reply (SetPinholes)
+	acl    ACL      // who every server answers: the platform's ACL (SetACL)
 
 	applied uint64  // the latest reconfigure generation whose step ended: the status reports it (#4303)
 	outcome Outcome // what the latest step for a generation came to (#4459)
@@ -422,6 +428,9 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.noModule, cfg.replyLog, cfg.limits = c.NoModule, c.ReplyLog, c.Limits
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
 	cfg.acl, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
+	g.mu.Lock()
+	cfg.pinholes = g.holes
+	g.mu.Unlock()
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward
 	cfg.forward, cfg.notify, cfg.binder, cfg.ready = &fwd, g.notify, g.binder, g.hold
@@ -509,6 +518,13 @@ func (g *Gateway) SetUnlocks(unlocks []dnsbl.Unlock) bool {
 
 // SetACL serves s as the ACL (#4448): to the gateway serving now, from its next lookup, and to every later one (ACL.Set).
 func (g *Gateway) SetACL(s platform.ACLs) { g.acl.Set(s) }
+
+// SetPinholes has p open the addresses of every reply (#5744), of each server that starts from now on.
+func (g *Gateway) SetPinholes(p Pinholes) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.holes = p
+}
 
 // SetLocal serves t as the local records (#4298): the gateway serving now and every later one; nil serves none.
 func (g *Gateway) SetLocal(t *local.Table) {
