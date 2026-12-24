@@ -1009,6 +1009,8 @@ pfb_cidr_dedup() {
 #                  against each offender /24's GeoIP country (below, $rec_cc).
 #   $9 ccwhite     dMax only: 'match' | anything else.
 #  $10 ccblack     dMax only: 'block' | 'match' | anything else.
+#  $11 followup    the pMax value of the pMax follow-up that runs after this
+#                  pass, '0' when none runs (pfb_ip_recompute_followup()).
 #
 # Pipeline (sequential, temp files, no pipes; LC_ALL=C inline per ADR-26):
 #   A cumulative dedup -- for each snapshot in priority order: plain copy
@@ -1073,6 +1075,8 @@ pfb_recompute() {
 	# the dMax match/exempt branches below (both compare against 'match').
 	rec_ccwhite="$(echo "${9:-off}" | tr '[:upper:]' '[:lower:]')"
 	rec_ccblack="$(echo "${10:-off}" | tr '[:upper:]' '[:lower:]')"
+	# The pMax value of the follow-up reputation_pmax() pass, 0 when there is none: part of every stamp.
+	rec_followup="${11:-0}"
 
 	if [ -z "${rec_family}" ] || [ -z "${rec_memberlist}" ] || [ -z "${rec_countsfile}" ]; then
 		log="recompute: missing family/memberlist/countsfile argument."
@@ -1641,10 +1645,12 @@ pfb_recompute_rep_subset() {
 	return 0
 }
 
-# The .rec stamp of the recompute result on stdin: its SHA-256 (sha256(1) on FreeBSD, sha256sum
-# elsewhere). Empty when neither runs; an empty stamp never authorizes a skip.
+# The .rec stamp of the recompute result on stdin: '2', the pMax follow-up value and its SHA-256 (sha256(1) on
+# FreeBSD, sha256sum elsewhere), so a stamp of an earlier format or another follow-up value never matches. Empty
+# when neither runs; an empty stamp never authorizes a skip.
 pfb_recompute_stamp() {
-	if command -v sha256 >/dev/null 2>&1; then sha256 -q; else sha256sum | cut -d ' ' -f 1; fi
+	if command -v sha256 >/dev/null 2>&1; then rs_sha="$(sha256 -q)"; else rs_sha="$(sha256sum | cut -d ' ' -f 1)"; fi
+	[ -z "${rs_sha}" ] || printf '2 %s %s\n' "${rec_followup:-0}" "${rs_sha}"
 }
 
 # One rc-checked swap move: a mid-swap failure cannot be rolled back (earlier
@@ -1656,6 +1662,40 @@ pfb_recompute_swap_mv() { # $1 src  $2 dst  $3 artifact label for the log
 		echo "${log}" | tee -a "${errorlog}"
 		return 1
 	fi
+}
+
+# Drops pmax.applied, so the next pMax pass rebuilds every list from its result. A record that stays (a read-only
+# or full disk) would leave lists uncollapsed or short of rows, so that fails the caller.
+pfb_recompute_forget_groups() {
+	rm -f "${pfbsnap}pmax.applied"
+	[ -f "${pfbsnap}pmax.applied" ] || return 0
+	echo "recompute: cannot remove [ ${pfbsnap}pmax.applied ]; aborting, keeping existing lists." | tee -a "${errorlog}"
+	return 1
+}
+
+# The record names a list that is about to serve its result again. Delete it, or leave it with no 'end' line
+# (written beside it and moved into place; a direct write if the move fails). A record that still ends with
+# 'end' fails: pfb_ip_recompute_mark_ran() ignores this exit, and a finished record would not be rebuilt.
+pfb_recompute_unfinish_groups() {
+	ua_file="${pfbsnap}pmax.applied"
+	rm -f "${ua_file}"
+	[ -f "${ua_file}" ] || return 0
+	ua_rc=0
+	grep -v '^end$' "${ua_file}" > "${ua_file}.new" || ua_rc=$?
+	if [ "${ua_rc}" -eq 0 ] || [ "${ua_rc}" -eq 1 ]; then
+		if mv -f "${ua_file}.new" "${ua_file}" && [ "$(tail -n 1 "${ua_file}")" != 'end' ]; then
+			return 0
+		fi
+		# The move did not unfinish it. Overwrite in place when the file is still writable.
+		if [ -f "${ua_file}.new" ] && cat "${ua_file}.new" > "${ua_file}" && [ "$(tail -n 1 "${ua_file}")" != 'end' ]; then
+			rm -f "${ua_file}.new"
+			echo "recompute: cannot remove [ ${ua_file} ] or replace it." | tee -a "${errorlog}"
+			return 0
+		fi
+	fi
+	rm -f "${ua_file}.new"
+	echo "recompute: cannot remove [ ${ua_file} ] or replace it; aborting, keeping existing lists." | tee -a "${errorlog}"
+	return 1
 }
 
 # The shared recompute artifact tail: mastercat derivation + the rc-checked
@@ -1695,18 +1735,62 @@ pfb_recompute_finish() {
 	# Nor may a stamp preserve what Suppression left of a typed Custom List (issue #5746): the pMAX pass would count
 	# its remainder as rows, and an address typed in another list, whose Suppression entry is gone, would stay out of the
 	# /24. Suppression runs after every recompute. Only the placeholder of a list whose result is still empty is kept.
+	# The pMax follow-up rebuilds a list from a copy of its result (.res). A copy that cannot be written turns the
+	# stamp skip off for this pass, so every list publishes its result, and the old pMax path runs.
+	rec_skip=1
+	while IFS=' ' read -r rec_alias _; do
+		rm -f "${pfbsnap}${rec_alias}.res.new"
+		if [ "${rec_followup:-0}" = '0' ] || [ "${rec_alias#pfB}" != "${rec_alias}" ]; then
+			rm -f "${pfbsnap}${rec_alias}.res"
+		elif ! cp "${pfbdeny}${rec_alias}.txt.new" "${pfbsnap}${rec_alias}.res.new"; then
+			rm -f "${pfbsnap}${rec_alias}.res.new" "${pfbsnap}${rec_alias}.res"
+			rec_skip=0
+		fi
+	done < "${rec_priority}"
+	# pmax.applied, the record of the collapsed /24s, describes the IPv4 lists only: the IPv6 pass, which has no
+	# follow-up, leaves it alone, and it goes without the follow-up (a failed copy sends the pMax pass down the old
+	# path, which drops it). rec_named: the lists it names, which must not serve their result while it stands (the
+	# pMax pass would not rebuild them).
+	rec_named=''
+	if [ "${rec_family}" = 'v4' ]; then
+		if [ "${rec_followup:-0}" = '0' ]; then
+			pfb_recompute_forget_groups || return 1
+		elif [ -f "${pfbsnap}pmax.applied" ]; then
+			rec_named=" $(awk '$1 != "end" { for (i = 2; i <= NF; i++) printf "%s ", $i }' "${pfbsnap}pmax.applied") "
+		fi
+	fi
+	rec_kept=''
 	while IFS=' ' read -r rec_alias _; do
 		rec_new="${pfbdeny}${rec_alias}.txt.new"
 		rec_live="${pfbdeny}${rec_alias}.txt"
 		rec_stamp="${pfbsnap}${rec_alias}.rec"
 		rec_sum=$(pfb_recompute_stamp < "${rec_new}")
-		if [ -f "${rec_live}" ] && {
-			cmp -s "${rec_new}" "${rec_live}" ||
-				{ [ -n "${rec_sum}" ] && [ -f "${rec_stamp}" ] && [ "$(cat "${rec_stamp}")" = "${rec_sum}" ] &&
-					{ cmp -s "${rec_live}" "${pfbsnap}${rec_alias}.snap"; [ "$?" -eq 1 ]; } &&
-					{ ! pfb_recompute_is_typed "${rec_alias}" ||
-						{ [ ! -s "${rec_new}" ] && pfb_holds_placeholder "${rec_live}"; }; }; }
-		}; then
+		if [ -f "${pfbsnap}${rec_alias}.res.new" ]; then
+			# The copy moves before the list. Blank a stamp of a different result first, so a publish that does not
+			# finish cannot leave that stamp beside the new copy.
+			if [ -f "${rec_stamp}" ] && [ "$(cat "${rec_stamp}")" != "${rec_sum}" ]; then
+				true > "${rec_stamp}"
+			fi
+			pfb_recompute_swap_mv "${pfbsnap}${rec_alias}.res.new" "${pfbsnap}${rec_alias}.res" "${rec_alias}.res.new" || return 1
+		fi
+		rec_keep=0
+		if [ -f "${rec_live}" ] && [ -n "${rec_sum}" ] && [ "${rec_skip}" -eq 1 ] && [ -f "${rec_stamp}" ] &&
+			[ "$(cat "${rec_stamp}")" = "${rec_sum}" ] && ! cmp -s "${rec_new}" "${rec_live}"; then
+			cmp -s "${rec_live}" "${pfbsnap}${rec_alias}.snap"
+			[ "$?" -ne 1 ] || rec_keep=1
+		fi
+		# issue #5746: a typed list keeps that stamp only for the placeholder of an empty result.
+		if [ "${rec_keep}" -eq 1 ] && pfb_recompute_is_typed "${rec_alias}" &&
+			{ [ -s "${rec_new}" ] || ! pfb_holds_placeholder "${rec_live}"; }; then
+			rec_keep=0
+		fi
+		# A list the record names that serves its result (the download wrote it, or it is published now) lost
+		# its collapse: the record is removed or left without its end line, so this pMax pass rebuilds every list.
+		if [ "${rec_keep}" -eq 0 ]; then
+			case "${rec_named}" in *" ${rec_alias} "*) pfb_recompute_unfinish_groups || return 1; rec_named='' ;; esac
+		fi
+		if [ "${rec_keep}" -eq 1 ] || { [ -f "${rec_live}" ] && cmp -s "${rec_new}" "${rec_live}"; }; then
+			[ "${rec_keep}" -eq 0 ] || rec_kept="${rec_kept} ${rec_alias}"
 			printf '%s\n' "${rec_sum}" > "${rec_stamp}"
 			rm -f "${rec_new}"
 		else
@@ -1721,6 +1805,24 @@ pfb_recompute_finish() {
 	done < "${rec_priority}"
 
 	if [ "${rec_dedup}" = 'on' ]; then
+		# A list the stamp kept serves its live rows (pMax and Suppression applied): its masterfile rows follow them,
+		# but for the placeholder an emptied list holds, which is no row of its result.
+		if [ -n "${rec_kept}" ]; then
+			rec_keptfiles=''
+			for rec_alias in ${rec_kept}; do rec_keptfiles="${rec_keptfiles} ${pfbdeny}${rec_alias}.txt"; done
+			# shellcheck disable=SC2086  # one file per word; the aliases carry no blanks
+			if ! awk -v kept="${rec_kept}" -v ph="${ip_placeholder}" '
+				BEGIN { n = split(kept, a, " "); for (i = 1; i <= n; i++) k[a[i]] }
+				FILENAME == ARGV[1] { if (!($1 in k)) print; else if ($2 == ph) inres[$1]; next }
+				{ h = FILENAME; sub(/.*\//, "", h); sub(/\.txt$/, "", h); if ($0 != ph || (h in inres)) print h " " $0 }' \
+				"${rec_masterfile_new}" ${rec_keptfiles} > "${rec_masterfile_new}.kept" ||
+				! mv -f "${rec_masterfile_new}.kept" "${rec_masterfile_new}" ||
+				! cut -d ' ' -f2 "${rec_masterfile_new}" > "${rec_mastercat_new}"; then
+				log="recompute [ ${rec_family} ]: masterfile update for the kept lists failed -- family may be partially swapped until the next successful pass"
+				echo "${log}" | tee -a "${errorlog}"
+				return 1
+			fi
+		fi
 		pfb_recompute_swap_mv "${rec_masterfile_new}" "${masterfile}" 'masterfile.new' || return 1
 		pfb_recompute_swap_mv "${rec_mastercat_new}" "${mastercat}" 'mastercat.new' || return 1
 	fi
@@ -2313,6 +2415,90 @@ pfb_pmax_owner_files() {
 }
 
 
+# reputation_pmax() with a result copy (.res) for every list in "$@"; ${data} holds the /24 prefixes over the
+# limit. One line per group, "<prefix> <owner> <list> ...": the owner gets the /24, and it and every other listed
+# list lose their rows of it (pfb_pmax_owner_files()'s rule). pmax.applied holds the groups of the last pass that
+# finished, closed by an 'end' line. When it is there and no group changed, every list keeps its file, with its
+# /24s and its Suppression (the recompute drops the record when a list it names serves its result again).
+# Otherwise every list is rebuilt from its result. The record loses its 'end' line before the first list changes
+# and gets the new groups and 'end' once every list is done: a pass that stops rebuilds every list next time.
+pfb_pmax_groups() {
+	pg="${tmpdir}/pfb_pmax_groups"; pga="${pfbsnap}pmax.applied"
+	rm -rf "${pg}"; mkdir -p "${pg}" || { echo "reputation_pmax: cannot create [ ${pg} ]; aborting." | tee -a "${errorlog}"; return; }
+	for pfbfile do
+		case "${pfbfile##*/}" in pfB*.txt|*_v6.txt) continue ;; esac
+		pfbname="${pfbfile##*/}"; echo "${pfbsnap}${pfbname%.txt}.res"
+	done > "${pg}/res"
+	printf '%s\n' "${data}" > "${pg}/over"
+	# Each line names the lists of the lowest kind (feeds, then resolved, then typed Custom Lists) with a host or
+	# /24-/32 row in the prefix, in glob order.
+	if ! awk -v customfile="${pfbcustomlists}" -v resfile="${pg}/res" '
+		BEGIN {
+			while ((getline line < customfile) > 0) { split(line, f, " "); own[f[1]] = (f[2] == "resolved") ? 1 : 2 }
+			while ((getline line < ARGV[1]) > 0) if (line != "") over[line]
+			while ((getline file < resfile) > 0) {
+				h = file; sub(/.*\//, "", h); sub(/\..*/, "", h); k = (h in own) ? own[h] : 0
+				while ((rc = (getline line < file)) > 0) {
+					n = split(line, r, "/"); if (n > 1 && r[2] + 0 < 24) continue
+					p = r[1]; if (!sub(/\.[0-9]+$/, "", p) || !(p in over) || (p, h) in seen) continue
+					seen[p, h]; if (!(p in low) || k < low[p]) { low[p] = k; m[p] = "" }; if (k == low[p]) m[p] = m[p] " " h
+				}
+				if (rc < 0) exit 1
+				close(file)
+			}
+			for (p in m) print p m[p]
+		}' "${pg}/over" > "${pg}/G.raw" || ! LC_ALL=C sort "${pg}/G.raw" > "${pg}/G" ||
+		! { [ ! -f "${pga}" ] || [ "$(tail -n 1 "${pga}")" != 'end' ] || grep -v '^end$' "${pga}" | LC_ALL=C sort; } > "${pg}/O" ||
+		! LC_ALL=C comm -3 "${pg}/O" "${pg}/G" > "${pg}/changed"; then
+		echo 'reputation_pmax: group scan failed; aborting, the next pass does it again.' | tee -a "${errorlog}"
+		return
+	fi
+	# A finished record with the same groups: the lists are as the groups make them. Otherwise (no record, no
+	# 'end' line, or a group changed) every list is rebuilt from its result.
+	if [ -f "${pga}" ] && [ "$(tail -n 1 "${pga}")" = 'end' ] && [ ! -s "${pg}/changed" ]; then
+		echo "  Ranges [ $(grep -c ^ "${pg}/G") ], unchanged"
+		emptyfiles
+		return
+	fi
+	if ! sed -e 's#.*/##' -e 's#\.res$##' "${pg}/res" > "${pg}/touched"; then
+		echo 'reputation_pmax: list scan failed; aborting, the next pass does it again.' | tee -a "${errorlog}"
+		return
+	fi
+	# The record loses its 'end' line before any list changes. One that already has none is unfinished, and the
+	# lists are rebuilt either way: a pass that stops here rebuilds every list next time.
+	if [ -f "${pga}" ] && [ "$(tail -n 1 "${pga}")" = 'end' ] && { ! grep -v '^end$' "${pga}" > "${pga}.new" || ! mv -f "${pga}.new" "${pga}"; }; then
+		rm -f "${pga}" "${pga}.new"
+		[ ! -f "${pga}" ] || { echo 'reputation_pmax: cannot update pmax.applied; aborting, keeping existing lists.' | tee -a "${errorlog}"; return; }
+	fi
+	count=0
+	while IFS= read -r h; do
+		[ -f "${pfbsnap}${h}.res" ] && [ -f "${pfbdeny}${h}.txt" ] || continue
+		if ! awk -v h="${h}" '
+			FILENAME == ARGV[1] { for (i = 2; i <= NF; i++) if ($i == h) lose[$1]; if ($2 == h) add = add $1 ".0/24\n"; next }
+			{ n = split($0, r, "/"); p = r[1]; if ((n < 2 || r[2] + 0 >= 24) && sub(/\.[0-9]+$/, "", p) && (p in lose)) next; print }
+			END { printf "%s", add }' "${pg}/G" "${pfbsnap}${h}.res" > "${pg}/list" || ! mv -f "${pg}/list" "${pfbdeny}${h}.txt"; then
+			echo "reputation_pmax: cannot rebuild [ ${h} ]; aborting, the next pass rebuilds it." | tee -a "${errorlog}"
+			return
+		fi
+		count=$((count + 1))
+	done < "${pg}/touched"
+	if [ "${dedup}" = 'on' ] && [ "${count}" -gt 0 ]; then
+		if ! ( awk 'FNR==NR{t[$0];next}!($1 in t)' "${pg}/touched" "${masterfile}" &&
+			while IFS= read -r h; do [ ! -f "${pfbdeny}${h}.txt" ] || awk -v a="${h}" '{print a " " $0}' "${pfbdeny}${h}.txt" || exit 1; done < "${pg}/touched"
+		) > "${pg}/master" || ! mv -f "${pg}/master" "${masterfile}" || ! cut -d ' ' -f2 "${masterfile}" > "${mastercat}"; then
+			echo 'reputation_pmax: masterfile update failed; aborting, the next pass rebuilds it.' | tee -a "${errorlog}"
+			return
+		fi
+	fi
+	if ! { cat "${pg}/G" && echo 'end'; } > "${pga}.new" || ! mv -f "${pga}.new" "${pga}"; then
+		echo 'reputation_pmax: cannot record the groups; the next pass rebuilds their lists.' | tee -a "${errorlog}"
+		return
+	fi
+	echo "  Ranges [ $(grep -c ^ "${pg}/G") ], changed [ $(grep -c ^ "${pg}/changed") ], lists rebuilt [ ${count} ]"
+	emptyfiles
+}
+
+
 # Reputation function 'pMax'. (No Country code exclusions)
 reputation_pmax(){
 	echo; echo; echo '===[ Reputation - pMax ]======================================'
@@ -2324,11 +2510,20 @@ reputation_pmax(){
 		echo "${log}" | tee -a "${errorlog}"
 		return
 	fi
+	# Every list has a copy of its recompute result (.res) while the follow-up is on. pmax.applied keeps the
+	# groups; a missing or unfinished record, or any changed group, rebuilds every list (pfb_pmax_groups()).
+	pfbres=1
 	for pfbfile do
 		case "${pfbfile##*/}" in pfB*.txt|*_v6.txt) continue ;; esac
-		# A Custom List's rows that an earlier list covers count once (pfb_recompute()'s .counted).
-		pfbcounted="${pfbfile##*/}"; pfbcounted="${pfbsnap}${pfbcounted%.txt}.counted"
-		[ -f "${pfbcounted}" ] || pfbcounted="${pfbfile}"
+		# A Custom List's rows that an earlier list covers count once (pfb_recompute()'s .counted); every other
+		# list counts its recompute result, never the rows Suppression left.
+		pfbcounted="${pfbfile##*/}"; pfbcounted="${pfbsnap}${pfbcounted%.txt}"
+		[ -f "${pfbcounted}.res" ] || pfbres=0
+		# A .txt.new still beside the list means this recompute died before the swap: the old path runs.
+		[ -f "${pfbfile}.new" ] && pfbres=0
+		if [ -f "${pfbcounted}.counted" ]; then pfbcounted="${pfbcounted}.counted"
+		elif [ -f "${pfbcounted}.res" ]; then pfbcounted="${pfbcounted}.res"
+		else pfbcounted="${pfbfile}"; fi
 		if ! cut -d '.' -f 1-3 "${pfbcounted}" >> "${tempfile}"; then
 			log='reputation_pmax: deny-folder source scan failed; aborting, keeping existing lists.'
 			echo "${log}" | tee -a "${errorlog}"
@@ -2340,6 +2535,12 @@ reputation_pmax(){
 		echo "${log}" | tee -a "${errorlog}"
 		return
 	fi
+	if [ "${pfbres}" -eq 1 ]; then
+		pfb_pmax_groups "$@"
+		return
+	fi
+	# The old path collapses lists that no record names: the next pass with every copy rebuilds every list.
+	pfb_recompute_forget_groups || return
 
 	if [ -n "${data}" ]; then
 		# Find repeat offenders in each individual blocklist outfile
@@ -2981,7 +3182,7 @@ case "${1}" in
 		;;
 	recompute)
 		# issue #1084: pfblockerng.sh recompute <family> <memberlist> <countsfile>
-		#              <dedup> <repmode> <max> <cc> <ccwhite> <ccblack>
+		#              <dedup> <repmode> <max> <cc> <ccwhite> <ccblack> <followup>
 		pfb_ensure_tmpdir
 		pfb_recompute "$@"
 		exitnow "$?"

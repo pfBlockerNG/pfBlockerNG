@@ -13905,6 +13905,16 @@ function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_o
 }
 
 /**
+ * The pMax value the recompute of one family writes into each stamp: the follow-up's pMax when the follow-up runs
+ * after this recompute (IPv4 with dRep and pRep on), else '0'. A change of it makes every list publish its result.
+ *
+ * @param array{legacy_pmax_followup:bool} $matrix pfb_ip_recompute_matrix()'s result.
+ */
+function pfb_ip_recompute_followup(string $family, array $matrix, string $pmax): string {
+	return ($family === 'v4' && $matrix['legacy_pmax_followup']) ? $pmax : '0';
+}
+
+/**
  * issue #1084 review — whether the FINAL REPORTING `closing` verb (emptyfiles() +
  * closingprocess()) fires this reload, and its alias arg ('on'/'off'). Dedup on always
  * fires with 'on' (today's masterfile-sanity contract). Dedup off only fires (with 'off',
@@ -14026,6 +14036,7 @@ function pfb_ip_recompute_forget_header(string $header, string $snapdir, string 
 	unlink_if_exists("{$origdir}/{$header}.aggcount");
 	unlink_if_exists("{$snapdir}/{$header}.rec");
 	unlink_if_exists("{$snapdir}/{$header}.counted");
+	unlink_if_exists("{$snapdir}/{$header}.res");
 }
 
 
