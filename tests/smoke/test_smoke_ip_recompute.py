@@ -814,6 +814,51 @@ def test_recompute_continent_v6_snapshot_tracks_regens(deployed_vm: SmokeVM) -> 
     )
 
 
+def test_changed_v6_continent_starts_the_recompute(deployed_vm: SmokeVM) -> None:
+    """issue #5917: a changed IPv6 continent leaves no row another Deny list already has.
+
+    Given De-Duplication and Suppression on, a v6 Deny group and a v6 continent that share no row,
+    When the country file gains an address the group holds, and a new one, and an Update runs,
+    Then the shared address is in one of the two tables, the new one is loaded, and the address
+      Suppression took out of the group, whose own feed did not change, stays out.
+    """
+    # Suppression drops documentation addresses, so these are ordinary ones.
+    shared, own, suppressed, new = (f"2606:4700:5917::{n}" for n in (7, 8, 9, 10))
+    country = "/usr/local/share/GeoIP/cc/GI_v6.txt"
+    continent = "pfB_Europe_v6"
+    h.seed_geoip_dataset(deployed_vm)
+    h.set_ip_dedup(deployed_vm, True)
+    h.set_ip_reputation(deployed_vm)
+    h.set_ip_suppression(deployed_vm, enabled=True, v6=[f"{suppressed}/128"])
+    feed = h.write_local_feed(deployed_vm, "geo6_feed_v6.txt", f"{shared}\n{own}\n{suppressed}\n")
+    spec = h.IpCase(aliasname="geo6", feed_url=feed, header="geo6", action="Deny_Both", family="v6")
+    h.inject_ip_lists(deployed_vm, [spec])
+    h.set_ip_continent(deployed_vm, "Europe", action="Deny_Both", countries6="GI")
+    try:
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+        group = h.pfctl_table_members(deployed_vm, spec.alias)
+        assert h.member_present(group, shared), f"given: the group holds the address: {group}"
+        assert not h.member_present(group, suppressed), f"given: Suppression ran: {group}"
+
+        added = deployed_vm.ssh("/bin/sh", "-c", f"printf '%s\\n' {shared} {new} >> {country}")
+        assert added.returncode == 0, added.stderr
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+
+        group = h.pfctl_table_members(deployed_vm, spec.alias)
+        members = h.pfctl_table_members(deployed_vm, continent)
+        assert h.member_present(members, new), f"given: the changed continent is loaded: {members}"
+        held = [h.member_present(group, shared), h.member_present(members, shared)]
+        assert held.count(True) == 1, f"{shared} in the group and in the continent: {held}"
+        assert h.member_present(group, own), f"the group keeps its own address: {group}"
+        assert not h.member_present(group, suppressed), f"{suppressed} is back in the group: {group}"
+    finally:
+        h.set_ip_continent(deployed_vm, "Europe", action="Disabled")
+        h.set_ip_suppression(deployed_vm, enabled=False)
+        h.seed_geoip_dataset(deployed_vm)
+
+
 # --------------------------------------------------------------------------- #
 # R8-outage -- GeoIP unavailable this pass: preserve the previous reputation
 # match artifacts, never swap/remove them (issue #1228 tracks the restored leg)
