@@ -827,11 +827,11 @@ function pfb_ipv6_range_end(string $address): ?string {
 	return $packed === FALSE || strlen($packed) !== 16 ? NULL : implode(':', str_split(bin2hex($packed), 4));
 }
 
-// Whether two IPv6 range ends begin with the same group of hex digits, as inet_pton() reads them.
-function pfb_ipv6_first_group_same(string $start, string $end): bool {
+// Whether two IPv6 range ends lie in the same /64 network: their first four groups of hex digits, as inet_pton() reads them.
+function pfb_ipv6_same_64(string $start, string $end): bool {
 	$start = pfb_ipv6_range_end($start);
 	$end = pfb_ipv6_range_end($end);
-	return $start !== NULL && $end !== NULL && strncmp($start, $end, 5) === 0;
+	return $start !== NULL && $end !== NULL && strncmp($start, $end, 19) === 0;
 }
 
 /**
@@ -896,16 +896,15 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 	// The same name before an IPv6 range (issue #5579). A row that starts with an address or a URL has no name, and the
 	// colon that ends a name is no colon of an address: hex digits before it follow a letter ('Ltd:'), not a blank or '>'.
+	// Only a range that loads (its ends in one /64 network) ends a name.
 	static $pfb_range6_built = NULL;
 	$pfb_range6 = $config['range6'] ?? ($pfb_range6_built ??= pfb_ip_regex_config()['range6']);
 	if ($vtype == '_v6' && str_contains($line, '-')) {
 		$pfb_ends = substr($pfb_range6, strlen('/(?<![\w:.])'), -1);	// the pattern without its boundary; it has no flags
-		// Hex digits glued to the start ('ip2001:db8::1-2001:db8::5') begin it when the end begins as the start does with them,
-		// and not without them: then they end no name.
+		// Hex digits glued to the start ('ip2001:db8::1-2001:db8::5') end no name when the range reads with them too.
 		if (preg_match('/^(?![[:xdigit:]]*:|\[|[a-z][a-z0-9+.\-]*:\/\/).*?(?:(?<![[:xdigit:]:])|(?<=[^\W[:xdigit:]])([[:xdigit:]]+)):' .
-		    '(?=' . $pfb_ends . '(?!:' . $pfb_ends . '))/i', $line, $pfb_name) &&
-		    !($pfb_name[1] !== '' && pfb_ipv6_first_group_same("{$pfb_name[1]}:{$pfb_name[2]}", $pfb_name[3]) &&
-		    !pfb_ipv6_first_group_same($pfb_name[2], $pfb_name[3]))) {
+		    '(?=' . $pfb_ends . '(?!:' . $pfb_ends . '))/i', $line, $pfb_name) && pfb_ipv6_same_64($pfb_name[2], $pfb_name[3]) &&
+		    !($pfb_name[1] !== '' && pfb_ipv6_same_64("{$pfb_name[1]}:{$pfb_name[2]}", $pfb_name[3]))) {
 			$raw_line = substr($line, strlen($pfb_name[0]));
 			if ($pftype == 'auto') {
 				$line = $raw_line;
@@ -1183,18 +1182,13 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		// The first entry decides (issue #5579), as on an IPv4 list: a range loads only when no address comes before it.
 		$pfb_range = [];
 		// Its ends reach ip_range_to_subnet_array() in eight hex groups; one inet_pton() cannot read makes it no range, and
-		// the row is searched as one that holds no range is (issue #5632).
+		// the row is searched as one that holds no range is (issue #5632). So is a row whose ends lie in two /64 networks:
+		// a name ending in hex digits ('List A:2607:f8b0::1-2607:f8b0::5') reads as part of the start, and then no range
+		// may load wider than the row's own ends.
 		if (str_contains($raw_line, '-') && preg_match($pfb_range6, $raw_line, $matches, PREG_OFFSET_CAPTURE) &&
-		    pfb_ipv6_range_end($matches[1][0]) !== NULL && pfb_ipv6_range_end($matches[2][0]) !== NULL) {
-			// A name may end in a word of hex digits ('List A:2607:f8b0::1-2607:f8b0::5'). When the end does not begin as the
-			// start does, but as the start does without that word, the word is the name's.
-			$pfb_start = $matches[1][0];
-			if (!pfb_ipv6_first_group_same($pfb_start, $matches[2][0]) && preg_match('/^[[:xdigit:]]{1,4}:(?!:)/', $pfb_start, $pfb_word) &&
-			    pfb_ipv6_first_group_same(substr($pfb_start, strlen($pfb_word[0])), $matches[2][0])) {
-				$pfb_start = substr($pfb_start, strlen($pfb_word[0]));
-			}
+		    pfb_ipv6_same_64($matches[1][0], $matches[2][0])) {
 			if (preg_match($config['ipv6'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) && $pfb_first[0][1] === $matches[0][1]) {
-				$pfb_range = [pfb_ipv6_range_end($pfb_start), pfb_ipv6_range_end($matches[2][0])];
+				$pfb_range = [pfb_ipv6_range_end($matches[1][0]), pfb_ipv6_range_end($matches[2][0])];
 			}
 			// The ends of a range are no single addresses, whether the range loads or not.
 			$raw_line = preg_replace($pfb_range6, ' ', $raw_line);
