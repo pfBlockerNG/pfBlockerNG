@@ -110,9 +110,11 @@ final class PfbDiagExport
 	];
 
 	// A dot can be escaped: a Regex List has addresses and names too
-	private const IPV4 = '(?<![\w.])\d{1,3}(?:\\\\?\.\d{1,3}){3}(?:/\d{1,3})?(?!\w|\\\\?\.\w)';
+	// and a letter before it can be of an escape, such as \b
+	private const IPV4 = '(?:(?<![\w.])|(?<=\\\\[a-z]))\d{1,3}(?:\\\\?\.\d{1,3}){3}(?:/\d{1,3})?(?!\w|\\\\?\.\w)';
 	private const IPV6 = '(?<![\w:.])[0-9a-f]{0,4}:[0-9a-f:]*:(?:[0-9a-f]{0,4}|\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,3})?(?![\w:]|\.\w)';
-	private const MAC = '(?<![\w:-])(?:[0-9a-f]{2}([:-])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})(?![\w:-])';
+	// a word can touch a MAC address, but another group of an IPv6 address cannot
+	private const MAC = '(?<![^\W_]|[:-][:-]|\b[0-9a-f][:-]|\b[0-9a-f]{2}[:-]|\b[0-9a-f]{3}[:-]|\b[0-9a-f]{4}[:-])(?:[0-9a-f]{2}([:-])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})(?![^\W_]|[:-][0-9a-f]{1,4}(?!\w))';
 
 	private readonly string $key;
 	private string $domain = '';
@@ -325,8 +327,8 @@ final class PfbDiagExport
 			return $m[1] . (($m[2] ?? '') === '' ? '' : self::REDACTED . '@') . $this->host($m[3], $own) . ($m[4] ?? '')
 				. ($path === '' || $path === '/' ? $path : '/' . self::REDACTED) . ($query === NULL ? '' : '?' . self::REDACTED);
 		}
-		// an AS number or a country with its name, a domain to look up, or a file of the GeoIP database; else a path or an rsync module
-		return preg_match('~^(?:(?:AS\d+|[A-Z][A-Z0-9](?:_rep)?)(?: \[.*\])?|[\w-]+(?:\.[\w-]+)+|/usr/local/share/GeoIP/[\w./-]+)$~Du', $url) === 1
+		// an AS number, a country or a continent with its name, a domain to look up, or a file of the GeoIP database; else a path or an rsync module
+		return preg_match('~^(?:(?:(?i:AS)\d+|[A-Z][A-Z0-9](?:_rep)?)(?: \[.*\])?|[A-Za-z_]+ \[(?:Continent|GeoIP)\]|[\w-]+(?:\.[\w-]+)+|/usr/local/share/(?:GeoIP|pfb_core/geoip)/[\w./-]+)$~Du', $url) === 1
 			? $this->scan($url) : self::REDACTED;
 	}
 
@@ -391,7 +393,7 @@ final class PfbDiagExport
 		$label = '[\w-]+\\\\?\.';
 		$names = "(?:{$label})+(?:" . implode('|', array_map($pattern, $local)) . ')'
 			. ($dotted && !in_array($this->domain, $local, TRUE) ? "|(?:{$label})*" . $pattern($this->domain) : '');
-		return preg_replace_callback("~(?<![\\w-])(?:{$names})(?![\\w-]|\\\\?\\.\\w)~iu",
+		return preg_replace_callback("~(?:(?<![\\w\\\\-])|(?<=\\\\[a-z]))(?:{$names})(?![\\w-]|\\\\?\\.\\w)~iu",
 			fn(array $m): string => self::unescaped($m[0], $this->localHost(...)), $text) ?? self::REDACTED;
 	}
 

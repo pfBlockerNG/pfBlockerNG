@@ -260,6 +260,8 @@ final class PfbDiagExportTest extends TestCase
 			'a MAC address in a public address' => ['2001:470:1::a683:e7ff:fe11:2233', '~^2001:db8:(?!.*e7ff:fe11)[0-9a-f:]+$~'],
 			'escaped address' => ['^192\.168\.7\.20$', '~^\^192\\\.168\\\.(?!7\\\.20)\d+\\\.\d+\$$~'],
 			'escaped name' => ['^alice-pc\.lan$', '~^\^host-1\\\.home\\\.arpa\$$~'], 'accented name' => ['büro-josé.lan', '~^host-1\.home\.arpa$~'],
+			'escaped address after \b' => ['\b192\.168\.7\.20\b', '~^\\\b192\\\.168\\\.(?!7\\\.20)\d+\\\.\d+\\\b$~'],
+			'escaped name after \b' => ['\bnas\.lan\b', '~^\\\bhost-1\\\.home\\\.arpa\\\b$~'],
 			'router of a home' => ['nas.fritz.box', '~^host-1\.home\.arpa$~'],
 			'a longer name' => ['nas.lan.example.com', '~^nas\.lan\.example\.com$~'],
 			'no address' => ['1.2.3.4.example.com', '~^1\.2\.3\.4\.example\.com$~'], 'a TLD' => ['lan', '~^lan$~']];
@@ -293,11 +295,45 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame('REDACTED', $this->value($xml, 'custom'));
 	}
 
+	/** @return array<string, array{0: string, 1: string}> a note, and what it becomes with the real values */
+	public static function notes(): array
+	{
+		$fake = '02:00:00:00:00:01';
+		return ['a label' => ['MAC:a4:83:e7:11:22:33', "MAC:{$fake}"], 'a label, hyphens' => ['MAC-a4-83-e7-11-22-33', "MAC-{$fake}"],
+			'a colon after it' => ['a4:83:e7:11:22:33: Bobs phone', "{$fake}: Bobs phone"], 'a word after it' => ['a4:83:e7:11:22:33-desk', "{$fake}-desk"],
+			'a word before it' => ['phone-a4:83:e7:11:22:33', "phone-{$fake}"], 'an underscore' => ['mac_a4:83:e7:11:22:33_x', "mac_{$fake}_x"],
+			'dots' => ['mac:a483.e711.2233: x', "mac:{$fake}: x"],
+			'an IPv6 address' => ['2001:db8:11:22:33:44:55:66', '2001:db8:11:22:33:44:55:66'], 'a short IPv6 address' => ['fe80::11:22:33:44:55:66', 'fe80::11:22:33:44:55:66'],
+			'IPv6, pairs only' => ['11:22:33:44:55:66:77:88', '11:22:33:44:55:66:77:88'], 'mixed separators' => ['11:22-33:44-55:66', '11:22-33:44-55:66']];
+	}
+
+	#[DataProvider('notes')]
+	public function testAMacAddressInANote(string $note, string $want): void
+	{
+		$this->assertSame($want, $this->value($this->export(FALSE, FALSE, '<pfsense><installedpackages><pfblockernglistsv4><config>'
+			. self::xml('description', $note, FALSE) . '</config></pfblockernglistsv4></installedpackages></pfsense>'), 'description'));
+	}
+
+	public function testLoopbackAndAPublicDnsServerStayInPersonalSettings(): void
+	{
+		$xml = $this->export(TRUE, FALSE, '<pfsense><installedpackages><pfblockerngipsettings><config><spoa_listen>127.0.0.1:10090</spoa_listen></config>'
+			. '</pfblockerngipsettings><pfblockerngdnsblsettings><config><pfb_gp_bypass_list>' . base64_encode('::1') . '</pfb_gp_bypass_list></config>'
+			. '</pfblockerngdnsblsettings></installedpackages></pfsense>');
+		$this->assertSame('127.0.0.1:10090', $this->value($xml, 'spoa_listen'));
+		$this->assertSame('::1', $this->value($xml, 'pfb_gp_bypass_list'));
+		$this->assertSame([['transport' => 'dot', 'host' => 'REDACTED', 'address' => '9.9.9.9', 'descr' => 'REDACTED']],
+			json_decode((string) $this->value($this->export(TRUE), 'pfb_dns_custom_servers'), TRUE));
+	}
+
 	/** @return array<string, array{0: string, 1: string}> a feed's source, and what it becomes in both states */
 	public static function sources(): array
 	{
 		$s = self::SECRET;
 		return ['a country' => ['US [ United States ]', 'US [ United States ]'], 'a country, reputation' => ['DE_rep [ Germany ]', 'DE_rep [ Germany ]'],
+			'a continent' => ['North_America [Continent]', 'North_America [Continent]'], 'proxies' => ['Proxy_and_Satellite [GeoIP]', 'Proxy_and_Satellite [GeoIP]'],
+			'a file of the GeoIP database' => ['/usr/local/share/pfb_core/geoip/cc/US_v4.txt', '/usr/local/share/pfb_core/geoip/cc/US_v4.txt'],
+			'the same, where it was before' => ['/usr/local/share/GeoIP/cc/US_v4.txt', '/usr/local/share/GeoIP/cc/US_v4.txt'],
+			'an AS number in small letters' => ['as64500', 'as64500'],
 			'a domain' => ['example.net', 'example.net'], 'a bare key' => [$s, 'REDACTED'], 'a login with a slash' => ["https://user:12/{$s}@h.example.net/", 'REDACTED'],
 			'a login with a slash, no port' => ["https://user:{$s}/x@h.example.net/", 'REDACTED'], 'a login with a hash' => ["https://user:12#{$s}@h.example.net/", 'REDACTED'],
 			'no host' => ["https://h.example.net;key={$s}", 'REDACTED'], 'a port' => ["https://h.example.net:8443/{$s}", 'https://h.example.net:8443/REDACTED'],
