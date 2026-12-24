@@ -101,13 +101,13 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 
 const maxOutput = 4096 // what is kept of rsync's output
 
-var escapedByte = regexp.MustCompile(`\\#[0-7]{3}`) // rsync's form of a byte it does not print, and of the \ of such a form in the text
+var escapedByte = regexp.MustCompile(`\\#[0-3][0-7]{2}`) // rsync's form of a byte it does not print, and of the \ of such a form in the text
 
 // quoted is rsync's output for a failure's reason, or a note in its place when it holds the password, as a server can send it back,
 // or may hold the start of it, cut at the output's limit.
 func quoted(out, password string) string {
 	plain := escapedByte.ReplaceAllStringFunc(out, func(e string) string {
-		b, _ := strconv.ParseUint(e[2:], 8, 16)
+		b, _ := strconv.ParseUint(e[2:], 8, 8)
 		return string([]byte{byte(b)})
 	})
 	if password != "" && (len(out) >= maxOutput || strings.Contains(plain, password)) {
