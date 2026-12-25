@@ -789,7 +789,7 @@ func TestTheWordsOfADownloadHaveTheirCodes(t *testing.T) {
 	t.Parallel()
 	want := map[string][]string{
 		"http_status":          {"Unknown Failure Code [%d]"},
-		"feed_host_unresolved": {"feed host did not resolve", "feed host did not resolve"},
+		"feed_host_unresolved": {"feed host did not resolve", "feed host did not resolve", "feed host did not resolve"},
 		"feed_host_refused": {"feed host could not be pinned", "feed host is a bracketed IPv6 literal", "feed host is a non-canonical IP literal",
 			"feed host is empty", "feed host is not a valid IDN name", "feed host is not a valid IDN name", "feed host is percent-encoded",
 			"feed host resolves to a non-permitted address"},

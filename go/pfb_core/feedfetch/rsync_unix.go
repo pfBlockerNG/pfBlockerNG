@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,13 +24,25 @@ import (
 // its host. RSYNC_PASSWORD is set and empty, so that rsync never asks a terminal for a password (#5865).
 func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst string) transfer {
 	from := src.path
-	if !f.NoFilter {
-		pin, _, reason := f.vet(ctx, src.host)
-		if reason != "" {
+	var bind netip.Addr
+	if !f.NoFilter || req.bound() {
+		var addrs []netip.Addr
+		var reason string
+		if f.NoFilter {
+			if addrs = f.candidates(ctx, src.host); len(addrs) == 0 {
+				return transfer{reason: "feed host did not resolve"}
+			}
+		} else if addrs, _, reason = f.vet(ctx, src.host); reason != "" {
 			return transfer{reason: reason}
 		}
-		if from = pinRsync(src.path, pin); from == "" {
-			return transfer{reason: "feed host could not be pinned"}
+		i := slices.IndexFunc(addrs, func(a netip.Addr) (ok bool) { bind, ok = req.source(a); return ok })
+		if i < 0 {
+			return transfer{reason: errNoBindFamily.Error()}
+		}
+		if !f.NoFilter {
+			if from = pinRsync(src.path, addrs[i]); from == "" {
+				return transfer{reason: "feed host could not be pinned"}
+			}
 		}
 	}
 	if strings.ContainsAny(req.Username+req.Password, "\r\n\x00") {
@@ -43,8 +57,8 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 	if req.Password != "" {
 		args = append(args, "--password-file=-")
 	}
-	if req.BindAddr.IsValid() {
-		args = append(args, "--address="+req.BindAddr.Unmap().String()) // rsync connects to no address of the other family
+	if bind.IsValid() {
+		args = append(args, "--address="+bind.String()) // rsync connects to no address of the other family
 	}
 	// rsync's temporary file (".NAME.XXXXXX" beside dst) outlives a kill, this run's or an earlier one's (#3911).
 	temps := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".*")

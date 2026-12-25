@@ -409,7 +409,7 @@ final class PfbDiagExportTest extends TestCase
 	/** The settings that hold a user, a device, the box or a service of the user: 'plain' would show a public one. */
 	public function testPersonalSettingsKeepTheirClass(): void
 	{
-		$classes = ['address' => ['dohTrusted', 'pfb_dns_doh_trusted', 'bindAddress', 'groupPolicyBypassList.cidr', 'feedHostAllowlist.cidr', 'selfAddresses.address'],
+		$classes = ['address' => ['dohTrusted', 'pfb_dns_doh_trusted', 'bindAddress', 'bindAddressV6', 'groupPolicyBypassList.cidr', 'feedHostAllowlist.cidr', 'selfAddresses.address'],
 			'address64' => ['pfb_gp_bypass_list', 'pfb_feed_internal_allowlist'], 'text' => ['scheduleLabel', 'label', 'description', 'descr'],
 			'server' => ['lapiUrl', 'appsecUrl', 'proxyUrl'], 'url' => ['categoryProviders.feed']];
 		foreach ($classes as $class => $names) {

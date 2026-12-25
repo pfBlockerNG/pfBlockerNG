@@ -85,7 +85,7 @@ final class PfbDiagExport
 		'url' => 'url feed',
 		'server' => 'lapi_url appsec_url lapiUrl appsecUrl proxyUrl',
 		'host' => 'pfb_dns_name dnsName',
-		'address' => 'pfb_dns_listen_auto4 pfb_dns_listen_auto6 pfb_dns_listen_added spoa_listen pfb_dns_doh_trusted dohTrusted bindAddress groupPolicyBypassList.cidr feedHostAllowlist.cidr selfAddresses.address
+		'address' => 'pfb_dns_listen_auto4 pfb_dns_listen_auto6 pfb_dns_listen_added spoa_listen pfb_dns_doh_trusted dohTrusted bindAddress bindAddressV6 groupPolicyBypassList.cidr feedHostAllowlist.cidr selfAddresses.address
 			networks.network identifiers.identifier',
 		'server-address' => 'pfb_dns_custom_servers.address',
 		'servers' => 'customServers',

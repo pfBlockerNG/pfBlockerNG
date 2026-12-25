@@ -100,7 +100,7 @@ final class CoreSettingsPendingTokenTest extends TestCase
 		$reply = $this->read(function () use (&$marked): array {
 			file_put_contents($this->marker, 'marked-meanwhile');	// a save lands while the settings are being read
 			$marked = TRUE;
-			return ['em0' => '192.0.2.1'];
+			return ['em0' => ['192.0.2.1', '']];
 		});
 
 		$this->assertTrue($marked, 'the settings read ran the seam');

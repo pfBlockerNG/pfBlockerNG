@@ -890,6 +890,30 @@ if (!function_exists('lookup_gateway_interface_by_name')) {
 	}
 }
 
+if (!function_exists('find_interface_ip')) {
+	// pfSense interfaces.inc: the primary IPv4 address of a real interface, or null when it has none.
+	// Tests seed $GLOBALS['pfb_test_find_interface_ip'] (map of real interface => address, default []).
+	function find_interface_ip($interface, $flush = false) {
+		return $GLOBALS['pfb_test_find_interface_ip'][$interface] ?? null;
+	}
+}
+
+if (!function_exists('find_interface_ipv6')) {
+	// pfSense interfaces.inc: the preferred non-link-local IPv6 address of a real interface, or null when it has none.
+	// Tests seed $GLOBALS['pfb_test_find_interface_ipv6'] (map of real interface => address, default []).
+	function find_interface_ipv6($interface, $flush = false) {
+		return $GLOBALS['pfb_test_find_interface_ipv6'][$interface] ?? null;
+	}
+}
+
+if (!function_exists('get_configured_interface_list_by_realif')) {
+	// pfSense interfaces.inc: real interface => friendly name, of the enabled interfaces.
+	// Tests seed $GLOBALS['pfb_test_realif_list'] (default []).
+	function get_configured_interface_list_by_realif($with_disabled = false) {
+		return $GLOBALS['pfb_test_realif_list'] ?? [];
+	}
+}
+
 if (!function_exists('get_interface_ip')) {
 	// pfSense interfaces.inc: returns the runtime IPv4 address for a friendly interface
 	// name, or null when unconfigured. lo0 defaults to native IPv4; an explicit null models an IPv6-only host.

@@ -45,7 +45,12 @@ type ftpStub struct {
 
 func newFTPStub(t *testing.T, greet func(net.Conn)) *ftpStub {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	return newFTPStubOn(t, "127.0.0.1:0", greet)
+}
+
+func newFTPStubOn(t *testing.T, addr string, greet func(net.Conn)) *ftpStub {
+	t.Helper()
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +123,8 @@ func (s *ftpStub) session(c net.Conn) {
 			if data != nil {
 				data.Close()
 			}
-			if data, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			host, _, _ := net.SplitHostPort(c.LocalAddr().String())
+			if data, err = net.Listen("tcp", net.JoinHostPort(host, "0")); err != nil {
 				return
 			}
 			own := "229 Entering Extended Passive Mode (|||{port}|)"

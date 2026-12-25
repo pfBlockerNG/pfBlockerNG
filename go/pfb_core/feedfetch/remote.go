@@ -18,9 +18,13 @@ import (
 	"time"
 )
 
-var errTooLarge = errors.New("download_too_large")
+// Both texts are the reasons of the failure.
+var (
+	errTooLarge     = errors.New("download_too_large")
+	errNoBindFamily = errors.New("bind_address_family_missing") // the request has no source address of a family that the host has
+)
 
-// fetchHTTP is the former PHP pfb_download()'s cURL path: the connection is pinned to the vetted address, redirects are followed by
+// fetchHTTP is the former PHP pfb_download()'s cURL path: the connection is pinned to a vetted address, redirects are followed by
 // hand with every hop re-vetted and re-pinned (at most maxRedirects), credentials and the request's headers reach the
 // feed's origin only (scheme, host and port: #1919, #1953, #4983) or the same host's move from http to https, and each hop
 // gets three attempts with the body reset between them. Only the final hop's body is kept in dst.
@@ -31,10 +35,10 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 	}
 	defer out.Close()
 
-	var pin netip.Addr
+	var pins []netip.Addr
 	if !f.NoFilter {
 		var reason string
-		if pin, _, reason = f.vet(ctx, src.host); reason != "" {
+		if pins, _, reason = f.vet(ctx, src.host); reason != "" {
 			return transfer{reason: reason}
 		}
 	}
@@ -69,12 +73,14 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 				return transfer{reason: "download file could not be reset"}
 			}
 			out.Seek(0, io.SeekStart)
-			resp, lastErr = f.attempt(ctx, req, withUser(current, src, f.NoFilter && onOrigin), pin, flex, onOrigin, headers, out)
+			resp, lastErr = f.attempt(ctx, req, withUser(current, src, f.NoFilter && onOrigin), pins, flex, onOrigin, headers, out)
 			if lastErr == nil {
 				break
 			}
-			if errors.Is(lastErr, errTooLarge) {
-				return transfer{reason: "download_too_large"}
+			for _, final := range []error{errTooLarge, errNoBindFamily} {
+				if errors.Is(lastErr, final) {
+					return transfer{reason: final.Error()}
+				}
 			}
 			if attempt == 1 && req.Flex && tlsFailure(lastErr) {
 				flex = true
@@ -111,20 +117,20 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 			case <-time.After(f.retryDelay()):
 			case <-ctx.Done():
 			}
-			current, scheme, host, port, pin, hop = src.path, src.scheme, src.host, src.port, netip.Addr{}, -1
+			current, scheme, host, port, pins, hop = src.path, src.scheme, src.host, src.port, nil, -1
 			secure = false
 			continue
 		}
-		target, next, nextPin, reason := f.redirectTarget(ctx, location, current)
+		target, next, nextPins, reason := f.redirectTarget(ctx, location, current)
 		if reason != "" {
 			return transfer{status: t.status, reason: reason}
 		}
-		current, scheme, host, port, pin = target, next.scheme, next.host, next.portNum(), nextPin
+		current, scheme, host, port, pins = target, next.scheme, next.host, next.portNum(), nextPins
 	}
 }
 
 // attempt makes one request and, for a final answer, copies its body to out under the ceiling.
-func (f *Fetcher) attempt(ctx context.Context, req Request, target string, pin netip.Addr, flex,
+func (f *Fetcher) attempt(ctx context.Context, req Request, target string, pins []netip.Addr, flex,
 	onOrigin bool, headers [][2]string, out *os.File) (*http.Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
@@ -149,7 +155,7 @@ func (f *Fetcher) attempt(ctx context.Context, req Request, target string, pin n
 		r.SetBasicAuth(u.Username(), pw)
 	}
 
-	tr := f.transport(req, pin, flex)
+	tr := f.transport(req, pins, flex)
 	defer tr.CloseIdleConnections()
 	resp, err := tr.RoundTrip(r)
 	if err != nil {
@@ -173,26 +179,54 @@ func (f *Fetcher) attempt(ctx context.Context, req Request, target string, pin n
 	return resp, nil
 }
 
+// dial connects to addr, at one of pins in place of its host when there are any, from req's source address of the family of the address it
+// connects to. Without a source address of a family that the host has, it is errNoBindFamily and no connection.
+func (f *Fetcher) dial(ctx context.Context, req Request, pins []netip.Addr, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: connectTimeout}
+	if pins == nil && !req.bound() {
+		return dialer.DialContext(ctx, "tcp", addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	to := pins
+	if pins == nil {
+		if to = f.candidates(ctx, host); len(to) == 0 {
+			return nil, errors.New("host did not resolve")
+		}
+	}
+	err = errNoBindFamily
+	for _, a := range to {
+		from, ok := req.source(a)
+		if !ok {
+			continue
+		}
+		if from.IsValid() {
+			dialer.LocalAddr = &net.TCPAddr{IP: from.AsSlice()}
+		}
+		var c net.Conn
+		if c, err = dialer.DialContext(ctx, "tcp", net.JoinHostPort(a.String(), port)); err == nil || pins != nil {
+			return c, err
+		}
+	}
+	return nil, err
+}
+
 // transport dials host:port at the pinned address (SNI and Host stay the URL's), through the proxy when one is set,
 // with a fresh connection per request and no Accept-Encoding offered (#2634: the digest is of the raw bytes).
-func (f *Fetcher) transport(req Request, pin netip.Addr, flex bool) *http.Transport {
-	dialer := &net.Dialer{Timeout: connectTimeout}
-	if req.BindAddr.IsValid() {
-		dialer.LocalAddr = &net.TCPAddr{IP: req.BindAddr.AsSlice()}
+func (f *Fetcher) transport(req Request, pins []netip.Addr, flex bool) *http.Transport {
+	if f.Proxy != nil {
+		pins = nil // only the feed's own host is ever dialled here, except the proxy, which is not pinned
 	}
+	dial := func(ctx context.Context, _, addr string) (net.Conn, error) { return f.dial(ctx, req, pins, addr) }
 	tlsConf := &tls.Config{RootCAs: f.RootCAs, MinVersion: tls.VersionTLS12}
 	if flex {
 		// Opt-in per feed, only after a failed verified attempt: pfb_download_fetch()'s Flex (pfblockerng.inc:22489-22496).
 		tlsConf.InsecureSkipVerify, tlsConf.MinVersion = true, tls.VersionTLS10
 	}
 	tr := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			// Only the feed's own host is ever dialled here, except the proxy, which is not pinned.
-			if _, p, err := net.SplitHostPort(addr); err == nil && pin.IsValid() && f.Proxy == nil {
-				addr = net.JoinHostPort(pin.String(), p)
-			}
-			return dialer.DialContext(ctx, network, addr)
-		},
+		DialContext:         dial,
 		TLSClientConfig:     tlsConf,
 		TLSHandshakeTimeout: connectTimeout,
 		DisableKeepAlives:   true,
@@ -201,7 +235,7 @@ func (f *Fetcher) transport(req Request, pin netip.Addr, flex bool) *http.Transp
 	}
 	if f.Proxy != nil {
 		tr.Proxy = http.ProxyURL(f.Proxy)
-		tr.RegisterProtocol("ftp", ftpViaProxy{proxy: f.Proxy, dialer: dialer})
+		tr.RegisterProtocol("ftp", ftpViaProxy{proxy: f.Proxy, dial: dial})
 	}
 	return tr
 }
@@ -209,8 +243,8 @@ func (f *Fetcher) transport(req Request, pin netip.Addr, flex bool) *http.Transp
 // ftpViaProxy asks an HTTP proxy for an ftp URL as cURL does, which http.Transport will not: the absolute URL in a plain
 // GET (no CONNECT), the proxy's credentials as Basic. The answer is read as any HTTP answer.
 type ftpViaProxy struct {
-	proxy  *url.URL
-	dialer *net.Dialer
+	proxy *url.URL
+	dial  func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func (p ftpViaProxy) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -219,7 +253,7 @@ func (p ftpViaProxy) RoundTrip(r *http.Request) (*http.Response, error) {
 	if p.proxy.Port() == "" {
 		addr = net.JoinHostPort(p.proxy.Hostname(), "80")
 	}
-	c, err := p.dialer.DialContext(r.Context(), "tcp", addr)
+	c, err := p.dial(r.Context(), "tcp", addr)
 	if err != nil {
 		return nil, err
 	}

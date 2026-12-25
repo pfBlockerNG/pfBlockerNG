@@ -98,13 +98,14 @@ func TestUnknownForceOrVerdictIsRefused(t *testing.T) {
 	}
 }
 
-// The feed's source address (the settings' bindAddress, today's sourceInterface) is the transfer's.
+// The feed's source addresses (the settings' bindAddress and bindAddressV6) are the transfer's.
 func TestBindAddressReachesTheRequest(t *testing.T) {
 	stage := testStage(t)
 	feed := testFeed("ipv4", "enabled", "auto", "http://feed.example/list")
 	feed.BindAddress = netip.MustParseAddr("192.0.2.10")
-	if request, reason := stage.request(feed); reason != "" || request.BindAddr != feed.BindAddress {
-		t.Fatalf("request = %+v (%q), want BindAddr %v", request, reason, feed.BindAddress)
+	feed.BindAddressV6 = netip.MustParseAddr("2001:db8::10")
+	if request, reason := stage.request(feed); reason != "" || request.BindAddr != feed.BindAddress || request.BindAddrV6 != feed.BindAddressV6 {
+		t.Fatalf("request = %+v (%q), want from %v and %v", request, reason, feed.BindAddress, feed.BindAddressV6)
 	}
 }
 
