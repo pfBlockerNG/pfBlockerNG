@@ -42,8 +42,8 @@ final class IpUrlRangeTest extends TestCase
 			'path, scheme in capitals'       => ["HTTP://name.example/{$r}", [], 1],
 			'path, no slashes'               => ["http:name.example/{$r}", [], 1],
 			'path, no slashes, https'        => ["c2,https:name.example/{$r}", [], 1],
-			'path, escaped host'             => ["http://caf\u{E9}.example/{$r}", [], 1],
-			'path, host with a percent sign' => ["http://caf%C3%A9.example/x?r={$r}", [], 1],
+			'path, host not in ASCII'        => ["http://caf\u{E9}.example/{$r}", [], 1],
+			'query, escaped host'            => ["http://caf%C3%A9.example/x?r={$r}", [], 1],
 			'path, blanks before the URL'    => ["  \thttp://name.example/{$r}", [], 1],
 			'path, URL after a name'         => ["Org:http://name.example/{$r}", [], 1],
 			'path, URL after text'           => ["Org http://name.example/{$r}", [], 1],
@@ -64,6 +64,11 @@ final class IpUrlRangeTest extends TestCase
 			'then an address in the query'   => ["http://name.example/?r={$r}&ip=198.51.100.1", ['198.51.100.1'], 1],
 			'link, another address as text'  => ["<a href=\"http://name.example/{$r}\">198.51.100.1</a>", ['198.51.100.1'], 1],
 
+			'then a range with the same start' => ["http://name.example/?r={$wide},64.0.0.0-64.0.0.1", [], 1],
+			'password, after a decoded host' => ["http://1.1 , http://u:{$wide}/192.0.2.0-192.0.2.255", ['1.0.0.1'], 1],
+			'query, after a decoded host'    => ["http://0x08080404 http://name.example/?r={$wide}/192.0.2.0-192.0.2.255", ['8.8.4.4'], 1],
+			'password, a NUL at the row end' => ["http://u:{$r}\0", [], 1],
+
 			// Outside a URL, or a range that a URL does not hold alone: as before.
 			'link, the range as text too'    => ["<a href=\"http://name.example/{$r}\">{$r}</a>", self::RANGE, 0],
 			'link, the range padded as text' => ["<a href=\"http://name.example/{$r}\">192.000.002.000 - 192.000.002.255</a>", self::RANGE, 0],
@@ -78,6 +83,7 @@ final class IpUrlRangeTest extends TestCase
 			'whole host, no slashes'         => ["http:{$r}/x", self::RANGE, 0],
 			'whole host, three slashes'      => ["http:///{$r}/x", self::RANGE, 0],
 			'whole host, backslashes'        => ["http:\\\\{$r}/x", self::RANGE, 0],
+			'whole host, blanks before it'   => ["  http://{$r}/", self::RANGE, 0],
 			'whole host, a user name'        => ["http:u@{$r}:80/x", self::RANGE, 0],
 			'an address before the URL'      => ["198.51.100.1,http://name.example/?r={$r}", ['198.51.100.1'], 0],
 			'PeerGuardian, a path in the name' => ["http://name.example/list:{$r}", self::RANGE, 0],
@@ -118,6 +124,23 @@ final class IpUrlRangeTest extends TestCase
 	{
 		return ['text' => ['a'], 'ampersands' => ['&'], 'parameters' => ['a&'], 'escaped ampersands' => ['&amp;'], 'schemes' => ['http:'],
 		    'slashes' => ['/'], 'colons' => [':'], 'URLs with columns' => ['x http://y/']];
+	}
+
+	/** Many URLs that end in one blank before the range: the search passes each of them once. */
+	public function testManySchemesInTheUrlBeforeTheRange(): void
+	{
+		$line = str_repeat('http://', 149000) . ' http://name.example/?r=' . self::R . ',8.8.8.0/24';
+		$result = pfb_ip_parse_line($line, self::config('regex'));
+		$this->assertSame([['8.8.8.0/24'], 1], [$result['entries'], $result['parse_fail_delta']]);
+	}
+
+	/** A Custom List of resolved addresses says 'suppressed' for a private range, in a URL too, so an emptied list is replaced. */
+	public function testAPrivateRangeInAUrlOfAResolvedListIsMarkedSuppressed(): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line('http://name.example/?r=10.0.0.0-10.0.0.255', ['suppression' => 'on', 'resolved' => TRUE] + self::config($pftype));
+			$this->assertSame([[], 0, TRUE], [$result['entries'], $result['parse_fail_delta'], $result['suppressed']], $pftype);
+		}
 	}
 
 	/** @return array{vtype:string,pftype:string,custom:bool,cidr_floor_v4:string,cidr_floor_v6:string,suppression:string,range:string,ipv4:string,range6:string,ipv6:string} */
