@@ -148,28 +148,41 @@ func setHolding(store *resources.Store, id, family string, addrs []netip.Addr, h
 
 // The kinds of a list.
 const (
-	KindFeed   = "feed"
-	KindGeoIP  = "geoip"
-	KindCustom = "custom"
-	KindDNSBL  = "dnsbl" // DNSBLIP: the addresses that the DNSBL feeds list
+	KindFeed     = "feed"
+	KindGeoIP    = "geoip"
+	KindCustom   = "custom"
+	KindResolved = "resolved" // a Custom List with Enable Domain/AS: the addresses of its domains and AS numbers
+	KindDNSBL    = "dnsbl"    // DNSBLIP: the addresses that the DNSBL feeds list
 )
 
-// ListKind is the kind of the list name, by the settings.
+// ListKind is the kind of the list name, by the settings, and by its name for one that they have no more: the last Update may have published
+// it. For the same reason a group that is off, or whose Custom List is empty by now, counts too.
 func ListKind(settings map[string]map[string]any) func(name string) string {
-	kinds := map[string]string{"DNSBLIP_v4": KindDNSBL, "DNSBLIP_v6": KindDNSBL}
+	kinds, resolved := map[string]string{"DNSBLIP_v4": KindDNSBL, "DNSBLIP_v6": KindDNSBL}, map[string]bool{}
 	for _, family := range []string{"ipv4", "ipv6"} {
-		for _, g := range configuredGroups(settings, family) {
-			for _, l := range g.lists {
-				switch {
-				case l.custom:
-					kinds[l.name] = KindCustom
-				case l.country:
-					kinds[l.name] = KindGeoIP
+		suffix := "_" + short(family)
+		for _, group := range rows(settings["feeds/"+family]["groups"]) {
+			for _, row := range rows(group["feeds"]) {
+				kind := KindFeed
+				if str(row, "format") == "geoip" {
+					kind = KindGeoIP
 				}
+				kinds[str(row, "header")+suffix] = kind
 			}
+			resolved[str(group, "name")+"_custom"+suffix] = flag(group, "whoisConvert")
 		}
 	}
-	return func(name string) string { return cmp.Or(kinds[name], KindFeed) }
+	return func(name string) string {
+		switch {
+		case kinds[name] != "": // a feed may have the name of a Custom List that is empty
+			return kinds[name]
+		case resolved[name]:
+			return KindResolved
+		case strings.HasSuffix(name, "_custom_v4") || strings.HasSuffix(name, "_custom_v6"):
+			return KindCustom
+		}
+		return KindFeed
+	}
 }
 
 // SuppressedList is a list that has an address which Suppression keeps out of the set of Table.

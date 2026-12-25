@@ -976,3 +976,17 @@ func TestParseKeepsEachPrefixedOwnersOwnName(t *testing.T) {
 		t.Error("Parse(an owner whose pointer points forward) succeeded; want the compression error")
 	}
 }
+
+// Scenario (#4300): TypeOf reads what TypeStr writes, in any case, and nothing else.
+func TestTypeOfReadsWhatTypeStrWrites(t *testing.T) {
+	for _, rtype := range []uint16{1, 28, 65, 255, 999, 65535} {
+		if got := TypeOf(strings.ToLower(TypeStr(rtype))); got != rtype {
+			t.Errorf("%s is %d, want %d", TypeStr(rtype), got, rtype)
+		}
+	}
+	for _, name := range []string{"", "NOPE", "28", "TYPE", "TYPE65536", "TYPE0"} {
+		if got := TypeOf(name); got != 0 {
+			t.Errorf("%q is %d", name, got)
+		}
+	}
+}

@@ -736,8 +736,9 @@ func TestLookupListedChangesNothingAndTakesTurns(t *testing.T) {
 	}
 	before := files()
 	r.lookup(`{"addresses": ["192.0.2.9", "203.0.113.9"], "domains": ["bad.example"]}`)
+	simulate(r.lister, t, `{"target": "192.0.2.9"}`)
 	if !maps.Equal(before, files()) {
-		t.Error("the lookup changed a file")
+		t.Error("the lookup or the simulation changed a file")
 	}
 	r.turn <- struct{}{}
 	ctx, cancel := context.WithCancel(t.Context())

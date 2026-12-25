@@ -3,6 +3,7 @@ package decider
 import (
 	"net/netip"
 	"slices"
+	"strings"
 )
 
 // Trace is how one hypothetical query is decided (issue #4299): by the code, the snapshot and the settings that answer clients, without
@@ -42,6 +43,7 @@ type LayerTrace struct {
 	Decided
 	NameTrace
 	Redirect string       `json:"redirect,omitempty"` // of safesearch: the address or the name that the client is sent to
+	Feature  string       `json:"feature,omitempty"`  // of safesearch: the setting that is on, as OffFeature names it
 	Off      []OffFeature `json:"off,omitempty"`      // what this layer has on and skipped, as a policy before it turned it off
 }
 
@@ -58,12 +60,13 @@ type NameTrace struct {
 	Blocked   bool   `json:"blocked,omitempty"`
 	Permit    string `json:"permit,omitempty"`    // the rule that allows it
 	Temporary string `json:"temporary,omitempty"` // "unlock" or "lock": without the administrator's, the layer would say otherwise
+	Lock      string `json:"lock,omitempty"`      // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
 	Alert     *Match `json:"alert,omitempty"`     // an IDN alert, which blocks nothing: Entry is the name with what it looks like
 }
 
 // Match is one entry of a DNSBL group.
 type Match struct {
-	Entry string `json:"entry"` // the domain listed, or the name that a pattern or a setting matched
+	Entry string `json:"entry"` // the domain listed, with a leading dot for a policy's Deny of a subtree, or the name that a pattern or a setting matched
 	Feed  string `json:"feed"`
 	Group string `json:"group"`
 }
@@ -153,6 +156,11 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, v layerVerdict) {
 		case v.safe.a == "cname" || q.qType == RR_TYPE_AAAA:
 			lt.Redirect = v.safe.aaaa
 		}
+		for _, f := range featureNames {
+			if f.bit == listFeatures[v.safe.list] {
+				lt.Feature = f.name
+			}
+		}
 	}
 	off := l.off & l.snap.has()
 	for _, f := range featureNames {
@@ -172,6 +180,9 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 	t := NameTrace{Blocked: blocking && d.isFound && !d.inWhitelist, Permit: d.permit}
 	if d.isFound {
 		t.Match = &Match{d.bEval, d.feed, d.group}
+		if d.groupOwner == PolicyDeny && d.groupOrigin == "builtin" && strings.HasPrefix(d.bType, "TLD") {
+			t.Match.Entry = "." + d.bEval
+		}
 	}
 	if a := d.idnAlert; a != nil && blocking && !t.Blocked {
 		t.Alert = &Match{a.bEval, a.feed, a.group}
@@ -196,6 +207,11 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 		t.Temporary = "unlock"
 	case d.inWhitelist != was.inWhitelist || (d.permit == "") != (was.permit == ""):
 		t.Temporary = "lock"
+	}
+	if t.Blocked || t.Temporary == "lock" {
+		if t.Lock = lockOf(n.name, l.snap.lockDB); t.Lock == "" && alias {
+			t.Lock = lockOf(q.name, l.snap.lockDB)
+		}
 	}
 	return t
 }

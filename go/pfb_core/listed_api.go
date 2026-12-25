@@ -32,7 +32,7 @@ const crowdSecClass = "crowdsec"
 // reasonNotLoaded is why Core cannot tell what those hold: the bouncer that fills them has read no decisions.
 const reasonNotLoaded = "not_loaded"
 
-// lister answers LookupListed (#4300): what the lists that are in force say of addresses and domains. It changes nothing.
+// lister answers LookupListed and SimulateTraffic (#4300): what the lists that are in force say of addresses and domains. It changes nothing.
 type lister struct {
 	store    *resources.Store // nil without --resource-dir
 	settings *settings.Store
@@ -68,6 +68,8 @@ type listedFeed struct {
 	Feed  string `json:"feed"`
 	Kind  string `json:"kind"`
 	Entry string `json:"entry"`
+	made  bool   // eventlog.Holder's
+	own   string
 }
 
 // listedDomain is what LookupListed says of a domain: the trace's step that decides it before anything is resolved (docs/misc/dns-trace.md).
@@ -84,6 +86,7 @@ type listedAnswer struct {
 }
 
 func (l *lister) wrap(methods map[string]method) {
+	methods["SimulateTraffic"] = l.simulator()
 	methods["LookupListed"] = method{call: func(ctx context.Context, params []byte) (any, error) {
 		var p struct {
 			Addresses []string `json:"addresses"`
@@ -111,28 +114,20 @@ func (l *lister) wrap(methods map[string]method) {
 				return nil, err
 			}
 		}
-		var client netip.Addr
-		if p.Client != "" {
-			var err error
-			if client, err = plainAddress("client", p.Client); err != nil {
-				return nil, err
-			}
+		client, err := optionalAddress("client", p.Client)
+		if err != nil {
+			return nil, err
 		}
-		at := l.now()
-		if p.Time != nil {
-			if *p.Time < 0 {
-				return nil, newError(codeInvalidArgument, "no time to look up", fieldError{Field: "time", Message: "must be a time in Unix seconds"})
-			}
-			at = time.Unix(*p.Time, 0)
+		at, err := l.at(p.Time)
+		if err != nil {
+			return nil, err
 		}
-		select {
-		case l.turn <- struct{}{}:
-			defer func() { <-l.turn }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		done, err := take(ctx, l.turn)
+		if err != nil {
+			return nil, err
 		}
+		defer done()
 		answer := listedAnswer{}
-		var err error
 		if answer.Addresses, err = l.addresses(ctx, addrs); err != nil {
 			return nil, err
 		}
@@ -141,6 +136,35 @@ func (l *lister) wrap(methods map[string]method) {
 		}
 		return answer, nil
 	}}
+}
+
+// take waits for one of the places of turn, as long as ctx lasts; done gives it back.
+func take(ctx context.Context, turn chan struct{}) (done func(), err error) {
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// at is the time that a call asks for, now by default.
+func (l *lister) at(unix *int64) (time.Time, error) {
+	if unix == nil {
+		return l.now(), nil
+	}
+	if *unix < 0 {
+		return time.Time{}, newError(codeInvalidArgument, "no time to look up", fieldError{Field: "time", Message: "must be a time in Unix seconds"})
+	}
+	return time.Unix(*unix, 0), nil
+}
+
+// optionalAddress is plainAddress, and no address for "".
+func optionalAddress(field, s string) (netip.Addr, error) {
+	if s == "" {
+		return netip.Addr{}, nil
+	}
+	return plainAddress(field, s)
 }
 
 func plainAddress(field, s string) (netip.Addr, error) {
@@ -250,7 +274,7 @@ func (l *lister) withFeeds(s update.SetEntry, a netip.Addr, kind func(string) st
 		if h.GeoIP {
 			k = update.KindGeoIP
 		}
-		set.Feeds = append(set.Feeds, listedFeed{h.Feed, k, h.Entry})
+		set.Feeds = append(set.Feeds, listedFeed{h.Feed, k, h.Entry, h.Made, h.Own})
 	}
 	if reputed.Network != "" {
 		set.Reputation = &reputed
@@ -268,7 +292,7 @@ func suppressedSets(said []update.SetEntry, lists []update.SuppressedList, kind 
 		if known[s.Table] {
 			continue
 		}
-		feed := listedFeed{s.List, kind(s.List), s.Entry}
+		feed := listedFeed{Feed: s.List, Kind: kind(s.List), Entry: s.Entry}
 		if n := len(sets); n > 0 && sets[n-1].Table == s.Table {
 			sets[n-1].Feeds = append(sets[n-1].Feeds, feed)
 			continue

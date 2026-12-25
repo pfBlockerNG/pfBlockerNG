@@ -157,7 +157,7 @@
 //	                    --firewall-events. Both flags may name one socket; with both, Core writes no unified log
 //	--dns-only          run pfB-DNS alone (#4986), with the rest of the command line as it always is: no Update, maintenance, metrics
 //	                    or counters run, no CrowdSec, SPOA, firewall event log or earlier install's data, and of the API only the
-//	                    settings and resource reads, SettingsChanged, LookupListed and pfB-DNS's own methods. The Outpost's crash-loop safe mode. Needs --dns-host
+//	                    settings and resource reads, SettingsChanged, LookupListed, SimulateTraffic and pfB-DNS's own methods. The Outpost's crash-loop safe mode. Needs --dns-host
 //	--dns-stats-from PATH
 //	                    the folder an earlier install kept the DNS statistics in (an upgrade from 4.0, #4449): at start, each
 //	                    database --db-dir does not have yet moves from there into --db-dir, with its counters. Only a regular

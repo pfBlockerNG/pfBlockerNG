@@ -37,6 +37,14 @@ type Trace struct {
 	Name     string    `json:"name"`
 	Type     string    `json:"type"`
 	Segments []Segment `json:"segments"`
+	Withheld *Withheld `json:"-"` // nil: DNSBL hides no address
+}
+
+// Withheld is the addresses that a client would get for a name if DNSBL did not hide them: by a block, No AAAA, or a SafeSearch row that has none.
+// Known is false when they were not asked, or did not come. One query upstream asks them, which the client's would not.
+type Withheld struct {
+	Known     bool
+	Addresses []netip.Addr
 }
 
 // Segment is one step. Code, with Params, says what happened; Details is of the type that the segment's constant names.
@@ -110,6 +118,9 @@ type Answer struct {
 	Generation int64        `json:"generation,omitempty"` // of the DNSBL snapshot
 }
 
+// IsTransport is whether a client can ask over name.
+func IsTransport(name string) bool { return slices.Contains(transportNames[:], name) }
+
 const maxChain = 16 // CNAMEs followed in one reply; Unbound gives up at fewer
 
 // tracer collects a trace.
@@ -163,7 +174,7 @@ func (g *Gateway) Trace(ctx context.Context, q TraceQuery) (trace Trace, err err
 
 // build makes the query's wire.
 func (t *tracer) build() error {
-	if t.q.Transport != "" && !slices.Contains(transportNames[:], t.q.Transport) {
+	if t.q.Transport != "" && !IsTransport(t.q.Transport) {
 		return fmt.Errorf("%.64q is no transport", t.q.Transport)
 	}
 	t.Name = plainName(t.q.Name)
@@ -233,14 +244,20 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	defer router.Close()
 	res := Resolution{}
 	asked := false
+	last, reads := Answer{}, false // of the last exchange, and whether its reply could be read
+	exchange := func(w []byte) []byte {
+		reply, hop := router.Exchange(ctx, w, func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) })
+		last = answerOf(reply)
+		_, err := dnswire.Parse(reply)
+		reads = err == nil
+		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, last.Rcode, last.Records})
+		return reply
+	}
 	tr := srv.frontend.(*decider.Frontend).Trace(t.wire, clientIP, func(w []byte) []byte {
 		if asked = true; t.q.NoUpstream {
 			return nil
 		}
-		reply, hop := router.Exchange(ctx, w, func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) })
-		a := answerOf(reply)
-		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, a.Rcode, a.Records})
-		return reply
+		return exchange(w)
 	}, explain)
 	late := context.Cause(ctx) == errLate // before the look below, which a client's query does not wait for
 	if ctx.Err() != nil && !late {
@@ -269,6 +286,16 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 		answer.Action, answer.Rule = d.Action, d.Rule
 		if d.Action != "bypass" || tr.Bypass == "" {
 			answer.Policy = policyID(d.Policy)
+		}
+	}
+	safe := tr.Decided.Action == "safesearch" && len(answer.Addresses) == 0 && (answer.Rcode == "NOERROR" || answer.Rcode == "NXDOMAIN")
+	if d := tr.Decided.Action; d == "block" || d == "noaaaa" || safe {
+		hasAddress := t.qtype == dnsmessage.TypeA || t.qtype == dnsmessage.TypeAAAA || t.qtype == dnsmessage.TypeALL
+		if (!asked || safe) && hasAddress && !t.q.NoUpstream { // of safe the name redirected to was asked, not the name itself
+			exchange(t.wire) // t.resolution has written what the answer took
+		}
+		if t.Withheld = (&Withheld{Known: !hasAddress || resolved(res) && reads && (t.qtype != dnsmessage.TypeALL || len(last.Addresses) > 0)}); hasAddress && t.Withheld.Known {
+			t.Withheld.Addresses = last.Addresses
 		}
 	}
 	return t.replied(answer), nil
@@ -512,7 +539,7 @@ func answerOf(reply []byte) (a Answer) {
 			r.Data = plainName(target)
 		case dnsmessage.TypeA, dnsmessage.TypeAAAA:
 			if addr, ok := netip.AddrFromSlice(rr.Rdata); ok {
-				r.Data, a.Addresses = addr.String(), append(a.Addresses, addr)
+				r.Data, a.Addresses = addr.String(), append(a.Addresses, addr.Unmap()) // an IPv4-mapped one is reached over IPv4
 			}
 		}
 		a.Records = append(a.Records, r)
