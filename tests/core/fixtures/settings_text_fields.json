@@ -87,7 +87,6 @@
 	"hooks.rows.id": false,
 	"hooks.rows.script": false,
 	"hooks.rows.when": false,
-	"ingest.applyWindow": false,
 	"ingest.dnsblParseMode": false,
 	"ingest.feedHostAllowlist.cidr": false,
 	"ingest.proxyPassword": true,
