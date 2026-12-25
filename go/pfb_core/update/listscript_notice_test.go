@@ -11,10 +11,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
-// Owner decision: an Update that refuses a group's stored list script tells the user once, with a notice and a notification
+// Owner decision: an Update that refuses a feed's list script tells the user once, with a notice and a notification
 // that name the group and the script; the apply files them from this issue. WHEN several feeds of one group, of each kind,
 // name refused scripts THEN the Update's request holds one list_script_refused issue per kind, group, slot and script, with
-// the group and script in its message; WHEN a group's script is accepted THEN it raises none. A feed the Update does not run
+// the group and script in its message; WHEN a feed's script is accepted THEN it raises none. A feed the Update does not run
 // (Stopped) is still named: its script would not run either.
 func TestARefusedListScriptRaisesOneIssuePerGroupAndScriptPerUpdate(t *testing.T) {
 	dir := t.TempDir()

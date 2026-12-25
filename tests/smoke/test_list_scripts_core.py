@@ -2,8 +2,8 @@
 
 * The package resync's import (``pfb_list_scripts_import()``) moves a script 4.0 kept in the package folder into Core:
   the file is gone, and Core lists and reads it under its bare name.
-* A feed whose saved ``script_pre`` names that script by its bare name, as 4.0 saved it, still runs it in an Update:
-  the feed row the script drops is not in the pf table.
+* A list whose saved ``script_pre`` names that script by its bare name, on the group as 4.0 saved it, still runs it in
+  an Update: the feed row the script drops is not in the pf table.
 * Core's built-ins (of the shipped feeds bundle) are listed as built-in, so one is found without any folder flag.
 """
 
@@ -65,7 +65,7 @@ def test_an_upgraded_script_reference_runs_from_core(scripts_vm: SmokeVM) -> Non
         path = f"{PKG_DIR}/{name}"
         snippet = "\n".join(
             (
-                f"config_set_path('{h.CFG_IP_V4_LISTS}/0/row/0/script_pre', '{name}');",
+                f"config_set_path('{h.CFG_IP_V4_LISTS}/0/script_pre', '{name}');",
                 "write_config('pfBlockerNG smoke: list script reference');",
                 f"file_put_contents('{path}', {h._php_str(body)});",
                 f"chmod('{path}', 0755);",

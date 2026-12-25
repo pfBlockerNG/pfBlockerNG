@@ -823,7 +823,7 @@ secondary-first HA ordering those amendments require for the Resolver no longer 
 `pfb_sync_local_paths()` lists them under `feed`, a new list of the leaves that are local in a feed row. The rules of the
 2026-12-21 note on issue #5136 hold there: a script that pfBlockerNG ships is policy, any other selection is the receiver's
 own. The merge finds the receiver's row by the feed's `header` within the group's `aliasname`, so a feed that changes position
-keeps its scripts, and a renamed one is a new feed without any. A group's own two leaves are now always local.
+keeps its scripts, and a renamed one is a new feed, without the receiver's own choice. A group's own two leaves are now always local.
 
 Both the projection and the merge first give the scripts of a group that still has them to its feeds, so what an older
 sender sends still lands on the feeds. An older receiver keeps a shipped script's name on the feed row but runs only its

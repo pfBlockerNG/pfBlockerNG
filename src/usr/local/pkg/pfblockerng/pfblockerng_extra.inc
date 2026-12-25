@@ -692,7 +692,7 @@ function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR): bool
 }
 
 /**
- * The category editor's help on the list scripts of a feed (issue #5976): `guide`, two entries of its Guidelines list, and `warning`, shown
+ * The category editor's help on the list scripts of a feed (issue #5976): `guide`, entries of its Guidelines list, and `warning`, shown
  * without opening them, '' for none.
  *
  * @return array{guide: string, warning: string}
@@ -713,7 +713,7 @@ function pfb_category_script_help(string $listPrefix): array
 		<dd>Script that runs after the feed is parsed, for example to report on it. Default: none. It cannot add or remove entries: it gets a copy of the downloaded feed, which is discarded afterwards.'
 			. $languages('post', 'gets the text of that copy and returns its rows', 'runs on that copy') . '</dd>
 	<dt>Scripts:</dt>
-		<dd>Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too. No script runs on the <strong>Custom List</strong>.</dd>',
+		<dd>Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too. The choices show once there is a script for this type of list. No script runs on the <strong>Custom List</strong>.</dd>',
 		'warning' => $listPrefix === 'dnsbl' ? '<p><span class="text-danger"><strong>Warning:</strong></span> A pre-process script must not remove lines with IP addresses or Adblock rules: '
 			. '<strong>DNSBL IP</strong> is built from the addresses in domain feeds, and silently shrinks without them.</p>' : '',
 	];
@@ -4543,7 +4543,8 @@ function pfb_feed_scripts_migrate(array $sections): ?array
 	}
 	if ($custom !== []) {
 		file_notice('pfBlockerNG List Script', 'pfBlockerNG: list scripts now run for each feed, and no longer for a Custom List. These groups have a Custom List that a script'
-			. ' changed or read until now: ' . implode(', ', $custom) . '. Check their Custom List entries.', 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
+			. ' changed or read until now: ' . implode(', ', $custom) . '. Check their Custom List entries.', 'pfBlockerNG',
+			'/pfblockerng/pfblockerng_category.php?type=' . strtolower(explode(' | ', $custom[0])[0]), 2);
 	}
 	if (in_array(config_get_path(PFB_SECTIONS['sync'] . '/varsynconchanges'), ['auto', 'manual'], TRUE)) {
 		update_status("\npfBlockerNG: list scripts moved from each group to its feeds. This firewall sends its groups by HA sync, and one that receives them"
@@ -7403,7 +7404,7 @@ function pfb_outpost_list_script_notices(array $issues): void
 		$resource = (string) ($issue['resource'] ?? '');
 		$type = preg_match('#^ip-set/\w+/(ipv4|ipv6)$#D', $resource, $m) || preg_match('#^feed/(?:custom:)?(ipv4|ipv6|dnsbl):#', $resource, $m)
 			? $m[1] : 'ipv4';
-		file_notice('pfBlockerNG List Script', "pfBlockerNG: group {$issue['message']}. Choose another script for them in the group's settings, or none.",
+		file_notice('pfBlockerNG List Script', "pfBlockerNG: group {$issue['message']}. Choose another script for the feed in the group's settings, or none.",
 			'pfBlockerNG', "/pfblockerng/pfblockerng_category.php?type={$type}", 2);
 	}
 }

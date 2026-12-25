@@ -19,6 +19,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 final class FeedScriptsMigrateTest extends TestCase
 {
 	private const V4 = 'installedpackages/pfblockernglistsv4/config';
+	private const V6 = 'installedpackages/pfblockernglistsv6/config';
 	private const DNSBL = 'installedpackages/pfblockerngdnsbl/config';
 	private const SYNC = 'installedpackages/pfblockerngsync/config/0';
 
@@ -88,6 +89,7 @@ final class FeedScriptsMigrateTest extends TestCase
 
 	/** A receiver of whole groups that has an older version reads a script on the group alone: the upgrade log of the sender says so. */
 	#[TestWith(['manual', 1])]
+	#[TestWith(['auto', 1])]
 	#[TestWith(['disabled', 0])]
 	public function testAFirewallThatSendsItsGroupsIsToldToUpgradeTheReceivers(string $sync, int $lines): void
 	{
@@ -96,6 +98,18 @@ final class FeedScriptsMigrateTest extends TestCase
 		$GLOBALS['pfb_test_update_status'] = [];
 		$this->assertTrue(self::upgrade());
 		$this->assertCount($lines, preg_grep('/does not run the scripts of these feeds: install this version on it too/', $GLOBALS['pfb_test_update_status']));
+	}
+
+	/** The notice opens the page of the first group that it names. */
+	public function testTheNoticeOpensThePageOfTheGroupsItNames(): void
+	{
+		config_set_path(self::V6, [['aliasname' => 'Six', 'script_pre' => 'ip_pre_a.sh', 'custom' => base64_encode("2001:db8::1\n"), 'row' => [['header' => 'S']]]]);
+
+		$this->assertTrue(self::upgrade());
+		$this->assertSame('ip_pre_a.sh', config_get_path(self::V6 . '/0/row/0/script_pre'));
+		$notice = $GLOBALS['pfb_test_file_notices'][0];
+		$this->assertStringContainsString('IPv6 | Six.', $notice['notice']);
+		$this->assertStringEndsWith('?type=ipv6', $notice['url']);
 	}
 
 	public function testTheUpgradeMovesTheScriptsAndNamesEachCustomListThatLosesOne(): void

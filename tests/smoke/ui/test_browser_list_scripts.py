@@ -181,9 +181,13 @@ def test_an_added_feed_row_starts_without_a_script(browser_page: Page, webui: We
     """pfSense's Add copies the last feed row; the new one must not take over its script (#5976)."""
     page = browser_page
     _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
-    page.select_option("select[name='script_pre-0']", "ip_pre_pfB_AWS_EU.star")
+    # As the server renders a saved script: a copy of a row keeps the marked option, not a choice made in the browser
+    marked = "(select, name) => select.add(new Option(name, name, true, true))"
+    page.locator("select[name='script_pre-0']").evaluate(marked, "ip_pre_pfB_AWS_EU.star")
+    page.locator("select[name='script_post-0']").evaluate(marked, "ip_post_probe.star")
     page.click("#addrow")
-    expect(page.locator("select[name='script_pre-1']")).to_have_value("", timeout=JS_TIMEOUT_MS)
+    for slot in ("pre", "post"):
+        expect(page.locator(f"select[name='script_{slot}-1']")).to_have_value("", timeout=JS_TIMEOUT_MS)
     expect(page.locator("select[name='script_pre-0']")).to_have_value("ip_pre_pfB_AWS_EU.star")
     page.screenshot(path=str(screenshot_dir / "category_edit_feed_scripts.png"), full_page=True)
 

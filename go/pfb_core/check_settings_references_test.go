@@ -240,6 +240,18 @@ func TestAMissingReferenceNamesTheRowOfTheDocument(t *testing.T) {
 	doc := `{"feeds/dnsbl":{"groups":[{"name":"!!!"},{"name":"g","action":"unbound","feeds":[{"header":"!!!"},{"header":"h","url":"https://a.example/l","credential":"gone"}]}]}}`
 	exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
 	wantVerdict(t, exit, stdout, stderr, "feeds/dnsbl.groups[1].feeds[1].credential", "unknown_credential_set", map[string]any{"set": "gone"})
+
+	saved := coreShare
+	defer func() { coreShare = saved }()
+	coreShare = func() (string, error) { return packageShare, nil }
+	scripts := filepath.Join(t.TempDir(), "scripts.json")
+	if err := os.WriteFile(scripts, []byte(`[]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc = `{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both","feeds":[{"header":"off","url":"https://a.example/l","state":"disabled","preScript":"ip_pre_gone.star"},` +
+		`{"header":"on","url":"https://a.example/m","preScript":"ip_pre_gone.star"}]}]}}`
+	exit, stdout, stderr = runCheckSettings(t, []string{"--check-settings", "--list-scripts", scripts}, doc)
+	wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[0].feeds[1].preScript", "unknown_list_script", map[string]any{"script": "ip_pre_gone.star"})
 }
 
 // #4549: every feed type is checked, in the candidate and in the settings in force, and a missing set and a missing script are both reported.

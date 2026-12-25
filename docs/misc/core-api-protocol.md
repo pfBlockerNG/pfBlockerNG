@@ -1554,7 +1554,7 @@ keeping lists and putting them back fail separately, and so do a feed's pre- and
 copy that Core has.
 
 A failure closes when an Update does the failed work again without it, or when what it names left the settings or was switched off
-there (a feed, a Group Policy, Baseline's TOP1M or an Extra), which the next Update sees:
+there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M or an Extra), which the next Update sees:
 
 - **A feed** closes once its source answers and its list is built, or, for a failure on the copy that Core has, once
   that copy is parsed again without one. A failed download also closes when the source answers with a list that its
