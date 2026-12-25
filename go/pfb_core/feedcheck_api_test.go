@@ -151,6 +151,10 @@ func TestCheckFeedURLAnswersBeforeThePageGivesUpWhenDNSDoesNotAnswer(t *testing.
 	}
 	system := net.DefaultResolver
 	t.Cleanup(func() { net.DefaultResolver = system })
+	// The first lookup makes net's semaphore, for the whole process: not in the bubble, or a later test's lookup is fatal.
+	if _, err := (&net.Resolver{PreferGo: true}).LookupNetIP(t.Context(), "ip", "localhost"); err != nil {
+		t.Fatal(err)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			<-ctx.Done()

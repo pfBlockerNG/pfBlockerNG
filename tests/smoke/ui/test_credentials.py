@@ -296,6 +296,7 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     rowid = _free_rowid(vm, CFG_IPV4)
     try:
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
+        stub_dns.reset_queries()
         _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **row))
         assert stub_dns.received("api.qfeeds.com"), f"the save's lookup missed the fake DNS: {stub_dns.queries()}"
         stored = _read_json(vm, f"{CFG_IPV4}/{rowid}/row")
