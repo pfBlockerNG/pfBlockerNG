@@ -77,6 +77,8 @@ final class SyncPageIpv6TargetTest extends TestCase
 			'with spaces around it'      => [' [2001:db8::1] ', '2001:db8::1'],
 			'link-local with interface'  => ['fe80::1%em0', 'fe80::1%em0'],
 			'the same in brackets'       => ['[fe80::1%em0]', 'fe80::1%em0'],
+			'upper-case digits'          => ['2001:DB8::1', '2001:DB8::1'],
+			'link-local on a VLAN'       => ['fe80::1%em0.10', 'fe80::1%em0.10'],
 			'an embedded IPv4 address'   => ['::ffff:192.0.2.1', '::ffff:192.0.2.1'],
 		];
 	}

@@ -511,6 +511,7 @@ def test_sync_ipv6_target_is_stored_bare_and_reached(
 
         dialled = helpers.php_eval(
             vm,
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
             f"$r = config_get_path({helpers._php_str(f'{CFG_SYNC}/row/0')});\n"
             "$e = NULL;\n"
             "$ok = pfblockerng_do_xmlrpc_sync($r['varsyncipaddress'], $r['varsyncport'], $r['varsyncprotocol'], "
