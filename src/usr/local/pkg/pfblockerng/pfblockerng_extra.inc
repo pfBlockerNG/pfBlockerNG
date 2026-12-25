@@ -8106,7 +8106,7 @@ function pfb_sync_status_locked(string $ledger_dir, callable $fn, float $timeout
  *
  * @param string        $facility   'ip' | 'dnsbl'.
  * @param string        $item       The alias/group/feed name the entry is about.
- * @param string        $stage      'download' | 'script' | 'parse' | 'publish' | 'apply' | 'dedup'.
+ * @param string        $stage      'download' | 'script' | 'parse' | 'publish' | 'apply' | 'dedup' | 'limit'.
  * @param string        $message    Human-readable failure description.
  * @param string        $ledger_dir Directory that contains pfb_sync_status.json.
  * @param callable|null $clock_fn   Returns the current epoch timestamp; defaults to time().
@@ -8144,7 +8144,7 @@ function pfb_sync_status_open(
  *
  * @param string $facility   'ip' | 'dnsbl'.
  * @param string $item       The alias/group/feed name the entry is about.
- * @param string $stage      'download' | 'script' | 'parse' | 'publish' | 'apply' | 'dedup'.
+ * @param string $stage      'download' | 'script' | 'parse' | 'publish' | 'apply' | 'dedup' | 'limit'.
  * @param string $ledger_dir Directory that contains pfb_sync_status.json.
  * @param float  $timeout_s  Bounded acquire budget for the sidecar lock.
  * @return void
@@ -8318,7 +8318,7 @@ function pfb_sync_status_dedup_check(string $log_path, string $ledger_dir): void
  * key shape (pfb_ip/dnsbl_download_ledger_update's own prefix/suffix rules); an empty
  * $aliasname or an unrecognized $gtype (e.g. 'geoip') is a no-op.
  *
- * 'download' and 'script' both close: both are alias-pass-managed, and a removed alias
+ * 'download', 'script' and 'limit' close: they are alias-pass-managed, and a removed alias
  * never gets another pass to run their paired clears (issue #1014/#1019, #2060). 'apply'
  * is tick-managed and 'parse' Python-managed -- both reconcile without the alias; 'dedup'
  * is not alias-keyed at all (item='dedup'), so no $aliasname reaches it (ADR-61 §2.2).
@@ -8354,6 +8354,7 @@ function pfb_sync_status_close_removed_alias(string $gtype, string $aliasname, s
 
 	pfb_sync_status_close($facility, $item, 'download', $ledger_dir);
 	pfb_sync_status_close($facility, $item, 'script', $ledger_dir);
+	pfb_sync_status_close($facility, $item, 'limit', $ledger_dir);
 }
 
 /**
