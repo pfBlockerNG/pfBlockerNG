@@ -111,7 +111,7 @@ Describe 'the record after the settings change'
 	End
 
 	It 'a record with no end, as a full disk leaves it, counts as De-Duplication too'
-		rs_short() { rs_pass off off; true > "${pfbsnap}recompute_v4.state"; rs_break B_v4; rs_pass off off; unset -f mv; rs_state; }
+		rs_short() { rs_pass on off; true > "${pfbsnap}recompute_v4.state"; rs_break B_v4; rs_pass off off; unset -f mv; rs_state; }
 		When call rs_short
 		The output should equal 'dedup end'
 	End
