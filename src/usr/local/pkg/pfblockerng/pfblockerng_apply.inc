@@ -1551,13 +1551,15 @@ function pfb_ip_list_over_limit(string &$ip_data, int &$checked, int $limit, boo
 	if (substr_count($ip_data, "\n") > $limit) {
 		$rows = $aggregate ? pfb_ip_aggregated_rows($ip_data) : '';
 		if ($rows === '') {
-			// A part of the rows at a time, so the table of the rows seen stays small with a large limit too.
+			// A part of the rows at a time, so the table of the rows seen stays small with a large limit too. The random seed
+			// spreads any list evenly over the parts.
 			$parts = intdiv($limit, 500000) + 1;
+			$seed  = ['seed' => random_int(0, 0x7fffffff)];
 			for ($part = 0, $count = 0; $part < $parts && $count <= $limit; $part++, $count += count($seen)) {
 				$seen = [];
 				for ($start = 0; ($end = strpos($ip_data, "\n", $start)) !== FALSE; $start = $end + 1) {
 					$row = substr($ip_data, $start, $end - $start);
-					if (crc32($row) % $parts === $part && !isset($seen[$row])) {
+					if (hexdec(substr(hash('xxh32', $row, FALSE, $seed), 0, 6)) % $parts === $part && !isset($seen[$row])) {
 						$seen[$row] = TRUE;
 						$rows .= "{$row}\n";
 					}
@@ -5175,7 +5177,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								continue;
 							}
 							// issue #6016: the download on hand was refused with the same limit; the row waits until its feed is due.
-							if ($pfb_unstaged && !$pfb_feed_due && @file_get_contents("{$pfborig}/{$header}.limit") === (string) (int) $pfb['table_limit']) {
+							if ($pfb_unstaged && !$pfb_feed_due && !$custom && @file_get_contents("{$pfborig}/{$header}.limit") === (string) (int) $pfb['table_limit']) {
 								pfb_logger("\n[ {$header} ]{$logtab} over Firewall Maximum Table Entries, waits for its next download.", 1);
 								continue;
 							}
