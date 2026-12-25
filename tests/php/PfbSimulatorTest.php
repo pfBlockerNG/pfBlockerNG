@@ -212,6 +212,14 @@ final class PfbSimulatorTest extends TestCase
 		];
 	}
 
+	/** The firewall's loopback addresses are its own; another client that is routed there is not. */
+	public function testALoopbackClientIsTheFirewall(): void
+	{
+		$interface = static fn (string $client): string => pfb_simulator_input(['sim_client' => $client, 'sim_interface' => ''] + self::FORM,
+		    static fn (): string => 'lo0', ['lan' => 'LAN'])[1]['interface'];
+		$this->assertSame(['self', 'self', '', ''], array_map($interface, ['127.0.0.1', '::1', '192.0.2.8', '::127.0.0.1']));
+	}
+
 	/** Each protocol has its number. */
 	public function testUdpIsAskedAsUdp(): void
 	{

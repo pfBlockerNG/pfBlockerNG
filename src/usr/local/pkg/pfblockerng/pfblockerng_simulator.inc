@@ -82,7 +82,9 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 	$interface = $field('interface');
 	if ($interface === '') {
 		$interface = isset($params['client']) ? (string) $behind($client) : '';
-		$interface = $interface === 'lo0' ? '' : $interface; // a blackhole route
+		if ($interface === 'lo0') { // the firewall's loopback, or a blackhole route
+			$interface = preg_match('/^(127[.]|::1$)/', $client) === 1 ? 'self' : '';
+		}
 	} elseif (isset($interfaces[$interface])) {
 		$interface = (string) get_real_interface($interface);
 	} else {
