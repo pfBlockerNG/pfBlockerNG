@@ -789,7 +789,7 @@ function pfb_ipv6_loads_unsuppressed(string $entry): bool {
  * @return array{0:string,1:array{ip:?string}|null}
  */
 function pfb_ip_url_host(string $text): array {
-	$host = preg_replace('/:[0-9]*$/', '', $text);
+	$host = preg_replace('/:[0-9]*+$/', '', $text);
 	if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
 		$mapped = pfb_ipv4_from_mapped(substr($host, 1, -1));
 		return [$host, $mapped === NULL ? NULL : ['ip' => $mapped]];
@@ -949,7 +949,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					}
 				}
 				// The host was the first entry of the row, so no range of the rest loads.
-				$raw_line = preg_replace($config['range'], ' ', substr($pfb_rest, strlen($pfb_authority)));
+				$raw_line = preg_replace($config['range'], ',', substr($pfb_rest, strlen($pfb_authority)));
 			}
 		} elseif (($pfb_mapped = pfb_ipv4_from_mapped($pfb_whole)) !== NULL) {
 			// A whole-line IPv4-mapped IPv6 address on a v4 list is its IPv4 address.
