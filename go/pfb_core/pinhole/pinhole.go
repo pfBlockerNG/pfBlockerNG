@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 const (
@@ -20,13 +22,17 @@ const (
 	// maxAddresses bounds the addresses of one device: those of a phone with its temporary ones, or of the devices behind a Wi-Fi
 	// repeater that shows its own MAC address for all of them. One more is a device of its own.
 	maxAddresses = 64
-	maxTotal     = 65536 // pinholes of all devices; one reply opens a quarter of it at most
+	maxTotal     = 65536 // pinholes of all devices; one reply opens a quarter of it at most for its device, and one of each address for each share
 )
 
 // Device is a client as the platform's neighbour table tells it: its MAC address, "" when none is known, the interface it is on, and its
 // addresses, the one that asks first. Without a MAC address it is that one address. The same MAC address on another interface is another
 // device: a host on one network can take the MAC address of a device on another.
+//
+// With Shared it stands for all clients of the link.PinholeShare with that ID instead, and has no address.
 type Device struct {
+	Shared         string
+	Shares         []string // the IDs of the link.PinholeShares whose clients the lookup counts for too
 	MAC, Interface string
 	Addresses      []netip.Addr
 }
@@ -36,22 +42,28 @@ type identity struct{ mac, iface string }
 
 func (d Device) identity() identity { return identity{d.MAC, d.Interface} }
 
-// Pinhole lets Client connect to Destination until Expires.
+// Pinhole lets Client, or those who share by Shared, connect to Destination until Expires.
 type Pinhole struct {
+	Shared              string
 	Client, Destination netip.Addr
 	Expires             time.Time
 }
 
-type key struct{ client, destination netip.Addr }
+type key struct {
+	shared              string
+	client, destination netip.Addr
+}
 
 // Table holds in memory which destinations each device has open. The pinholes are the pairs of them with the device's addresses of the
-// same family, as no connection has both. It is for one goroutine at a time.
+// same family, as no connection has both; what is shared is one pinhole for each destination. It is for one goroutine at a time.
 type Table struct {
 	macs map[identity]*device   // the devices with a MAC address
 	of   map[netip.Addr]*device // the device of each address
-	all  queue
-	most crowd // every device, the one with the most pinholes first
-	size int   // the pinholes of all devices
+	// what is shared, by Device.Shared
+	shares map[string]*device
+	all    queue
+	most   crowd // every device, the one with the most pinholes first
+	size   int   // the pinholes of all devices
 }
 
 // device is a Device that has a destination open.
@@ -67,7 +79,7 @@ type device struct {
 
 // New is an empty Table.
 func New() *Table {
-	return &Table{macs: map[identity]*device{}, of: map[netip.Addr]*device{}, all: queue{which: inAll}}
+	return &Table{macs: map[identity]*device{}, of: map[netip.Addr]*device{}, shares: map[string]*device{}, all: queue{which: inAll}}
 }
 
 // Open opens the addresses of reply's answer to the client it goes to, whose device is not known: see openFor. It is for tests.
@@ -78,9 +90,9 @@ func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) {
 // Pinholes are all that are open.
 func (t *Table) Pinholes() iter.Seq[Pinhole] {
 	return func(yield func(Pinhole) bool) {
-		for a, d := range t.of {
-			for _, e := range d.entries {
-				if a.Is4() == e.destination.Is4() && !yield(Pinhole{a, e.destination, e.expires}) {
+		for _, d := range t.most {
+			for _, p := range d.pinholes(d.entries...) {
+				if !yield(Pinhole{p.shared, p.client, p.destination, d.open[p.destination].expires}) {
 					return
 				}
 			}
@@ -90,7 +102,13 @@ func (t *Table) Pinholes() iter.Seq[Pinhole] {
 
 // until is when the pinhole p expires; zero: it is not open.
 func (t *Table) until(p key) time.Time {
-	if d := t.of[p.client]; d != nil && p.client.Is4() == p.destination.Is4() {
+	d := t.of[p.client]
+	if p.shared != "" {
+		d = t.shares[p.shared]
+	} else if p.client.Is4() != p.destination.Is4() {
+		return time.Time{}
+	}
+	if d != nil {
 		if e := d.open[p.destination]; e != nil {
 			return e.expires
 		}
@@ -139,7 +157,7 @@ func (t *Table) openFor(to Device, found map[netip.Addr]time.Duration, now time.
 func (t *Table) adopt(p Pinhole) {
 	d := t.of[p.Client]
 	if d == nil {
-		d, _, _ = t.place(Device{Addresses: []netip.Addr{p.Client}})
+		d, _, _ = t.place(Device{Shared: p.Shared, Addresses: []netip.Addr{p.Client}})
 	}
 	t.put(d, p.Destination, p.Expires)
 	t.room(d, 0)
@@ -149,6 +167,12 @@ func (t *Table) adopt(p Pinhole) {
 // place is the device of the address that asks, with the addresses that to tells: changed is whether it got one, and closed is what
 // lost its address. An address that another device had leaves its pinholes there; one whose device was not known brings them along.
 func (t *Table) place(to Device) (d *device, changed bool, closed []key) {
+	if to.Shared != "" {
+		if d = t.shares[to.Shared]; d == nil {
+			d = t.device(Device{Shared: to.Shared})
+		}
+		return d, false, nil
+	}
 	asks := to.Addresses[0]
 	d = t.of[asks]
 	if d != nil && d.MAC == "" && to.MAC == "" {
@@ -269,7 +293,9 @@ func (t *Table) close(e *entry) {
 // device is a new device in the table, without an address yet.
 func (t *Table) device(is Device) *device {
 	d := &device{Device: is, open: map[netip.Addr]*entry{}, queue: queue{which: inDevice}}
-	if d.MAC != "" {
+	if d.Shared != "" {
+		t.shares[d.Shared] = d
+	} else if d.MAC != "" {
 		t.macs[d.identity()] = d
 	}
 	heap.Push(&t.most, d)
@@ -287,7 +313,7 @@ func (t *Table) join(d *device, a netip.Addr) {
 func (t *Table) leave(d *device, a netip.Addr) (closed []key) {
 	for _, e := range d.entries {
 		if a.Is4() == e.destination.Is4() {
-			closed = append(closed, key{a, e.destination})
+			closed = append(closed, key{client: a, destination: e.destination})
 		}
 	}
 	d.Addresses = slices.DeleteFunc(d.Addresses, func(b netip.Addr) bool { return a == b })
@@ -297,10 +323,19 @@ func (t *Table) leave(d *device, a netip.Addr) (closed []key) {
 	return closed
 }
 
-// prune removes d if it has nothing open, or no address.
+// prune removes d if it has nothing open, or nobody it is open to.
 func (t *Table) prune(d *device) {
-	if len(d.open) == 0 || len(d.Addresses) == 0 {
+	if len(d.open) == 0 || len(d.Addresses) == 0 && d.Shared == "" {
 		t.remove(d)
+	}
+}
+
+// retain closes what is shared by none of shares.
+func (t *Table) retain(shares []link.PinholeShare) {
+	for id, d := range t.shares {
+		if !slices.ContainsFunc(shares, func(s link.PinholeShare) bool { return s.ID == id }) {
+			t.remove(d)
+		}
 	}
 }
 
@@ -312,6 +347,7 @@ func (t *Table) remove(d *device) {
 		delete(t.of, a)
 	}
 	delete(t.macs, d.identity())
+	delete(t.shares, d.Shared)
 	heap.Remove(&t.most, d.at)
 }
 
@@ -327,10 +363,10 @@ func (t *Table) count(d *device) {
 }
 
 // weight is how many pinholes destination counts as: one for each address of d of its family. Without such an address it counts as one,
-// as d may get it, but a device that is one address does not.
+// as d may get it, or is shared, but a device that is one address does not.
 func (d *device) weight(destination netip.Addr) int {
 	n := d.addresses[family(destination)]
-	if n == 0 && d.MAC != "" {
+	if n == 0 && (d.MAC != "" || d.Shared != "") {
 		return 1
 	}
 	return n
@@ -338,11 +374,16 @@ func (d *device) weight(destination netip.Addr) int {
 
 // pinholes are those of entries.
 func (d *device) pinholes(entries ...*entry) []key {
-	all := make([]key, 0, len(entries)*len(d.Addresses))
+	all := make([]key, 0, len(entries)*max(len(d.Addresses), 1))
+	if d.Shared != "" {
+		for _, e := range entries {
+			all = append(all, key{shared: d.Shared, destination: e.destination})
+		}
+	}
 	for _, a := range d.Addresses {
 		for _, e := range entries {
 			if a.Is4() == e.destination.Is4() {
-				all = append(all, key{a, e.destination})
+				all = append(all, key{client: a, destination: e.destination})
 			}
 		}
 	}

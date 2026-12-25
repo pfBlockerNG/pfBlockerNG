@@ -341,13 +341,13 @@ func TestWhatThePoliciesSayOfZeroTrust(t *testing.T) {
 	cameras := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}
 	group := []string{"g"}
 	g, problems := compile(t, Config{Groups: []Group{{ID: "g", Name: "G", Networks: []string{"192.0.2.0/24"}}}, Policies: []Policy{
-		{ID: "p.work", Name: "Work", Enabled: true, Groups: group, Schedule: "Work", ZTAMode: "enforce", ZTAExempt: "Cameras"},
+		{ID: "p.work", Name: "Work", Enabled: true, Groups: group, Schedule: "Work", ZTAMode: "enforce", ZTAExempt: "Cameras", ZTAShared: true},
 		{ID: "p.off", Name: "Off", Groups: group, ZTAMode: "monitor"},
 		{ID: "p.dns", Name: "DNS only", Enabled: true, Groups: group},
 		{ID: "p.gone", Name: "Gone", Enabled: true, Groups: group, ZTAMode: "tag", ZTAExempt: "Gone"},
 		{ID: "p.never", Name: "Never", Enabled: true, Groups: group, Schedule: "Gone", ZTAMode: "off"},
 	}}, Platform{Aliases: map[string][]netip.Prefix{"Cameras": cameras}, Schedules: map[string][]PlatformRange{"Work": {{Hour: "9:00-17:00"}}}})
-	if want := []ZTA{{Policy: "p.work", Mode: "enforce", ExemptTo: cameras, Timed: true}, {Policy: "p.dns"}, {Policy: "p.gone", Mode: "tag"}}; !reflect.DeepEqual(g.ZTA(), want) {
+	if want := []ZTA{{Policy: "p.work", Mode: "enforce", ExemptTo: cameras, Shared: true, Timed: true}, {Policy: "p.dns"}, {Policy: "p.gone", Mode: "tag"}}; !reflect.DeepEqual(g.ZTA(), want) {
 		t.Errorf("the policies say %+v; want %+v", g.ZTA(), want)
 	}
 	if want := []Problem{{Policy: "p.gone", Kind: MissingExempt, Name: "Gone"}, {Policy: "p.never", Kind: MissingSchedule, Name: "Gone"}}; !reflect.DeepEqual(problems, want) {
