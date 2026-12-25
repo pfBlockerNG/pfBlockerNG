@@ -99,6 +99,8 @@ def test_replies_that_reach_no_blocked_name_stay_cached() -> None:
         # operate() lets these resolve: names below an exact-listed zone need them to validate.
         "ds": _reply(question="listed.com", qtype=43, address=True),
         "dnskey": _reply(question="listed.com", qtype=48, address=True),
+        "unlisted-ds-alias": _reply("fine.net", question="other.com", qtype=43),
+        "unlisted-dnskey-alias": _reply("fine.net", question="other.com", qtype=48),
     }
     assert [name for name, reply in replies.items() if _kept_out_of_the_cache(reply)] == []
 
@@ -142,7 +144,7 @@ def test_an_in_addr_arpa_alias_of_a_listed_name_is_blocked_and_not_cached() -> N
     alias = "alias.8.8.8.in-addr.arpa"
     assert _kept_out_of_the_cache(_reply("listed.com", question=alias))
     assert _blocked_after_resolution(alias, "listed.com")
-    # Unbound uses a cached CNAME for every type, so the one of a reverse lookup is not kept either.
+    # A reverse lookup is exempt only without a CNAME (issue #6065): this chain is judged like any other.
     assert _kept_out_of_the_cache(_reply("listed.com", question=alias, qtype=12)), "the reverse lookup"
 
 
