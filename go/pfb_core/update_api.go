@@ -24,7 +24,7 @@ import (
 
 // retryApplyDelay is how long after an Update's end the apply refused meanwhile starts: it replaces the ended Update's log and
 // result, which the CLI verbs and the Update page read with one GetUpdate a second.
-const retryApplyDelay = 5 * time.Second
+var retryApplyDelay = 5 * time.Second // a variable for the tests
 
 // newUpdates builds Core's scheduler and Update gate for --update-cmd. An empty path means no scheduler, and both are nil.
 // The optional maintenance command owns a distinct worker lane and fixed maintenance.log receipts in stateDir; the Update log,
@@ -48,11 +48,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	// issue #4450, #4519 M2: after each maintenance tick Core trims its logs, under the admission an Update takes
 	var gate *update.Gate
 	hold := func(fn func() error) error { return gate.Hold(fn) }
-	released := func() { // issue #4993: a recovery takes the operation lock outside the gate
-		if gate.Released != nil {
-			gate.Released()
-		}
-	}
+	released := func() { gate.Released() } // issue #4993: a recovery takes the operation lock outside the gate
 	logDir := ""
 	if loop != nil {
 		logDir = loop.LogDir
@@ -74,6 +70,9 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
 	retryApply := time.AfterFunc(retryApplyDelay, func() { // issue #5868
+		if v, err := gate.View(0, 1); err == nil && v.Running {
+			return // armed as this Update started: its end arms the timer again, and answers the refusal
+		}
 		sched.RetryApply(func() {
 			if _, err := st.Reload(context.Background()); err != nil { // the old values can say that nothing is due: nothing else would log it
 				logf("the settings could not be read again for the refused apply Update, the values read last are used: %v", err)
@@ -177,7 +176,8 @@ func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) 
 	return applyDue(stateDir, st, zone, true)
 }
 
-// applyDue is applyOwed, and with scheduled false the test of an HA receive's notice of a pending change (issue #4599): an
+// applyDue is applyOwed, and with scheduled false the test of an HA receive's notice of a pending change (issue #4599), and one of
+// the two of a refused apply once the Update that ran has ended (issue #5868): an
 // event, as a page save's apply is, so the scheduled-work off switch does not hold it back; work held back for the apply
 // is scheduled work, which the notice does not start.
 func applyDue(stateDir string, st *settings.Store, zone func() *time.Location, scheduled bool) func() bool {

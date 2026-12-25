@@ -110,6 +110,22 @@ func TestARefusalThatWasAnsweredStartsNoApplyLater(t *testing.T) {
 	}
 }
 
+// An Update of another trigger that takes the gate first does not answer the refusal: the apply starts at that one's end.
+func TestAnotherUpdateAdmittedKeepsTheRefusal(t *testing.T) {
+	due := true
+	f := refusedApply(t, &due)
+	if err := f.s.Start("manual", "both", "none"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.requests())
+
+	f.s.RetryApply(func() {})
+
+	if got := f.requests()[before:]; len(got) != 1 {
+		t.Fatalf("%d Updates asked for, want the apply: %+v", len(got), got)
+	}
+}
+
 // Only a refusal because an Update runs is answered. Any other failed start gives the gate back at once, which calls RetryApply:
 // answering it too would ask again without end while the fault lasts.
 func TestRetryApplyDoesNotAnswerAFailedStart(t *testing.T) {

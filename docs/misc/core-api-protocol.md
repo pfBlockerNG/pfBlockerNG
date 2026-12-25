@@ -389,7 +389,7 @@ restart of Core and of the platform: a string of 1 to 64 printable ASCII charact
 new for each change that needs an apply and otherwise leaves as it was. Core records the token it applied last (`appliedToken` in
 `updater.json`), and the change waits for an apply while the file holds another one. It then counts as `platform.pendingApply`
 does for the adapter: Core starts the `apply` Update at the next quarter hour inside the apply window with nothing else due and scheduled work on, or
-at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside the window. A file that switches the package off
+at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside the window ([when it ends](#update-and-schedule), if an Update runs). A file that switches the package off
 does not wait for the window.
 
 - **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
@@ -1251,7 +1251,7 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   `GetUpdate`.
 - **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
   [`SettingsChanged`](#settingschanged) with `pendingApply` or the quarter hour), Core then reads the settings again and starts
-  one `apply` Update if a change still waits for it, a failed apply is owed or, with scheduled work on, held-back work waits, inside the apply window. It starts 5 seconds after the
+  one `apply` Update if a change still waits for it, a failed apply is owed or, with scheduled work on, held-back work waits, inside the apply window (a takedown, with the package off, whatever the window). It starts 5 seconds after the
   end, so that a client that polls `GetUpdate` still reads the ended Update's result. A change the running Update applied starts
   none, and neither does a change no `apply` was asked for: it waits for the next Update. The quarter hour asks instead when that
   start fails, when Core restarted meanwhile or the Update that ran was an earlier Core's, and for an `apply` asked for
@@ -2510,7 +2510,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   tables its teardown removes), and the store keeps its resources. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
   the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
   true, the settings file's `pendingToken` waits, or an earlier apply failed, and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
-  (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
+  (`conflict`) and [none started when the running Update ended](#update-and-schedule). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
   lifecycle: its apply, not a skipped `manual` Update, settles the change the resync marks pending (an apply that fails or
   is deferred leaves it pending).
 - **Output.** The loop writes its lines to `update.log` and, with `--main-log`, appends them to the main log too; without `--log-dir`
@@ -2710,7 +2710,7 @@ An Update that leaves work to the apply outside the window (a changed feed, an e
 TOP1M: every `Pending` decision, as pfSense's pending mark is set) owes an apply too, whatever the platform records of it
 (issue #5486): the nftables Outpost keeps no pending mark, and a settings file's token marks the platform's own changes alone. The Core Updater's state records it
 (`applyHeld` in `updater.json`), and the scheduler asks for the `apply` Update on the first quarter hour with nothing due inside
-the window, with scheduled work and the package on; an HA receive's notice does not start it. A scheduled Update inside the
+the window, with scheduled work and the package on; an HA receive's notice does not start it, unless the `apply` it asked for [was refused](#update-and-schedule). A scheduled Update inside the
 window with nothing changed builds for it, as for an owed apply. It is paid in the settle's last save of `updater.json`, by an
 apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed pending and parsed no
 Blacklist category from its saved download, without failing, while its provider's `.update` marker was there. An apply that

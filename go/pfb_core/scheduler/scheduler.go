@@ -70,6 +70,7 @@ type Config struct {
 	ApplyOwed func() bool
 	// NoticeApply (may be nil: never) is ApplyOwed for a notice that a change waits for an apply (ApplyDue), whatever the
 	// scheduled-work off switch says (issue #4599), without the work held back for it: that is scheduled work (issue #5486).
+	// RetryApply asks it too, whoever asked for the refused apply (issue #5868).
 	NoticeApply func() bool
 	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off or scheduled work
 	// is disabled (issue #5029), and whether a change waits for an apply that may start (issue #4563). It is called without the
