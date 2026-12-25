@@ -2059,18 +2059,70 @@ class TestOperateDnsbl:
         pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
         self._assert_nodata_block(qstate, "_ta-4f66", "client NULL under TLD Allow")
 
-    @pytest.mark.parametrize("qtype", [12, 6])
-    def test_listed_in_addr_arpa_name_still_resolves(self, monkeypatch: Any, qtype: int) -> None:
-        # Reverse IPv4 names are never DNSBL-evaluated, for any type.
+    def test_reverse_lookup_of_a_listed_in_addr_arpa_name_still_resolves(self, monkeypatch: Any) -> None:
+        # A reverse lookup (PTR) of an IPv4 address is never DNSBL-evaluated.
+        self._enable(monkeypatch)
+        add_zone("168.192.in-addr.arpa")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("1.1.168.192.in-addr.arpa.", qtype=12, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert qstate.no_cache_store == 0, f"expected 0, got {qstate.no_cache_store!r}"
+
+    @pytest.mark.parametrize("qtype", [2, 5, 6, 16, 33, 43, 48, 65])
+    def test_listed_in_addr_arpa_name_gets_nodata_for_any_other_type(self, monkeypatch: Any, qtype: int) -> None:
+        # Issue #5999: only the PTR query is a reverse lookup.
         self._enable(monkeypatch)
         add_zone("168.192.in-addr.arpa")
         set_feed_group(0, "TestFeed", "TestGroup")
         qstate = make_qstate("1.1.168.192.in-addr.arpa.", qtype=qtype, q_ip="192.168.1.66")
         pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
-        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
-            f"qtype {qtype}: expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        self._assert_nodata_block(qstate, "1.1.168.192.in-addr.arpa", f"qtype {qtype}")
+
+    @pytest.mark.parametrize(("qtype", "sinkhole"), [(RR_A, "dnsbl_ipv4"), (RR_AAAA, "dnsbl_ipv6")])
+    def test_listed_in_addr_arpa_host_is_sinkholed_and_its_ptr_still_resolves(
+        self, monkeypatch: Any, qtype: int, sinkhole: str
+    ) -> None:
+        # The verdict of the address query is remembered by name; a later PTR query must not take it.
+        self._enable(monkeypatch)
+        add_data("host.8.8.8.in-addr.arpa", log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        blocked = make_qstate("Host.8.8.8.in-addr.arpa.", qtype=qtype, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, blocked, None)
+        assert blocked.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {blocked.ext_state[0]!r}"
+        answer = DNSMessage.instances[-1].answer
+        assert [rr.split()[-1] for rr in answer] == [pfb_unbound.pfb[sinkhole]], f"got {answer!r}"
+        reverse = make_qstate("host.8.8.8.in-addr.arpa.", qtype=12, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, reverse, None)
+        assert reverse.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {reverse.ext_state[0]!r}"
         )
-        assert qstate.no_cache_store == 0, f"qtype {qtype}: expected 0, got {qstate.no_cache_store!r}"
+
+    def test_listed_in_addr_arpa_name_gets_both_sinkholes_for_any(self, monkeypatch: Any) -> None:
+        self._enable(monkeypatch)
+        add_data("host.8.8.8.in-addr.arpa", log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("host.8.8.8.in-addr.arpa.", qtype=255, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        answer = DNSMessage.instances[-1].answer
+        expected = [pfb_unbound.pfb["dnsbl_ipv4"], pfb_unbound.pfb["dnsbl_ipv6"]]
+        assert [rr.split()[-1] for rr in answer] == expected, f"got {answer!r}"
+
+    @pytest.mark.parametrize("whitelisted", [False, True], ids=["not-listed", "whitelisted"])
+    def test_in_addr_arpa_name_no_list_blocks_resolves(self, monkeypatch: Any, whitelisted: bool) -> None:
+        self._enable(monkeypatch)
+        add_zone("8.8.8.in-addr.arpa" if whitelisted else "9.9.9.in-addr.arpa")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        if whitelisted:
+            add_white("host.8.8.8.in-addr.arpa", wildcard=False)
+        qstate = make_qstate("host.8.8.8.in-addr.arpa.", qtype=RR_A, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
 
     def test_listed_ip6_arpa_name_is_blocked(self, monkeypatch: Any) -> None:
         # The reverse-name skip covers in-addr.arpa only; a listed ip6.arpa name is blocked.

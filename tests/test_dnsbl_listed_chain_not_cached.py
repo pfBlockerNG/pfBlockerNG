@@ -123,6 +123,28 @@ def test_an_alias_of_a_listed_reverse_name_is_blocked_and_not_cached() -> None:
     assert _blocked_after_resolution("alias.com", reverse)
 
 
+@pytest.mark.parametrize("qtype", [1, 16, 28], ids=["a", "txt", "aaaa"])
+def test_a_listed_in_addr_arpa_name_is_not_cached_for_a_type_other_than_ptr(qtype: int) -> None:
+    # Issue #5999: only the PTR query is a reverse lookup.
+    host = "host.8.8.8.in-addr.arpa"
+    add_data(host, log="1", index=0)
+    assert _kept_out_of_the_cache(_reply(question=host, qtype=qtype, address=True))
+    assert not _kept_out_of_the_cache(_reply(question=host, qtype=12, address=True)), "the reverse lookup"
+
+
+@pytest.mark.parametrize("qtype", [2, 6, 43, 48, 255], ids=["ns", "soa", "ds", "dnskey", "any"])
+def test_no_type_but_ptr_of_a_listed_in_addr_arpa_zone_is_cached(qtype: int) -> None:
+    add_zone("8.8.8.in-addr.arpa", log="1", index=0)
+    assert _kept_out_of_the_cache(_reply(question="host.8.8.8.in-addr.arpa", qtype=qtype, address=True))
+
+
+def test_an_in_addr_arpa_alias_of_a_listed_name_is_blocked_and_not_cached_unless_ptr() -> None:
+    alias = "alias.8.8.8.in-addr.arpa"
+    assert _kept_out_of_the_cache(_reply("listed.com", question=alias))
+    assert _blocked_after_resolution(alias, "listed.com")
+    assert not _kept_out_of_the_cache(_reply("listed.com", question=alias, qtype=12)), "the reverse lookup"
+
+
 def test_a_listed_ipv6_reverse_name_is_blocked_and_not_cached() -> None:
     reverse = "8.b.d.0.1.0.0.2.ip6.arpa"  # only in-addr.arpa is exempt
     add_data(reverse, log="1", index=0)
