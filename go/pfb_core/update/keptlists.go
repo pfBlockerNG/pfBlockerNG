@@ -134,7 +134,11 @@ func (k keptLists) keep() error {
 		for _, name := range files {
 			if err := copyList(filepath.Join(k.live, name), filepath.Join(k.kept, name), pack); err != nil {
 				errs = errors.Join(errs, err)
-				break // the record of a list that is not kept would pass for that of the copy before it
+				// The record goes with its lists alone: a new one is not kept, and the one of the copies before goes.
+				if record := files[len(files)-1]; strings.HasSuffix(record, feedstage.ResolvedSource) {
+					_ = os.Remove(filepath.Join(k.kept, record))
+				}
+				break
 			}
 		}
 	}

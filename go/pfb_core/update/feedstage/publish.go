@@ -49,14 +49,14 @@ func ProbeFiles() []string { return slices.Clone(probeFiles) }
 // seeded are the suffixes of a feed's published files that a run reads, replaces or removes: each is hard-linked into the
 // run folder before the run starts, and every writer a run reaches replaces such a file by a rename or removes it, never
 // writes through it. ".fail" is not among them: whois touches it in place.
-var seeded = slices.Concat([]string{".orig", ChangedStamp, ResolvedSource}, feedfetch.DigestSuffixes(), retired,
-	[]string{".raw", ".bk", ".norm", ".norm.src." + digest.XXH128})
+var seeded = slices.Concat([]string{".orig", ChangedStamp}, feedfetch.DigestSuffixes(), retired,
+	[]string{".raw", ".bk", ".norm", ".norm.src." + digest.XXH128, ResolvedSource})
 
 // published are the suffixes of every file a commit publishes, in the deterministic order of its renames, which COMMIT lists
-// after the removals: the download with its digests and validators, the lists, and the record of their input. Any other file a run leaves is
-// never published.
-var published = append(slices.Clone(seeded), ".fail", ".parsed.ip", ".parsed.ndjson", ".parsed.v4.ip", ".parsed.v6.ip",
-	parsedSource+"."+digest.XXH128)
+// after the removals: the download with its digests and validators, the lists, the record of their input, and the record of a Custom List,
+// which beside an old list would keep the text from being resolved. Any other file a run leaves is never published.
+var published = append(slices.Clone(seeded[:len(seeded)-1]), ".fail", ".parsed.ip", ".parsed.ndjson", ".parsed.v4.ip", ".parsed.v6.ip",
+	parsedSource+"."+digest.XXH128, ResolvedSource)
 
 // clearable are the suffixes a commit may remove: the seeded files the run removed, and the fail marker a transfer clears.
 var clearable = append(slices.Clone(seeded), ".fail")

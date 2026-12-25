@@ -55,6 +55,7 @@ func TestAResolvedCustomListOfANeverListStaysAfterAReboot(t *testing.T) {
 // Scenario: the record of what a Custom List was resolved from goes with its list (issue #5857): one beside another list would keep that list
 // from being resolved.
 // GIVEN a new list that cannot be kept WHEN the lists are kept THEN neither is its record;
+// GIVEN a record that cannot be kept WHEN its new list is THEN the record of the list before it goes;
 // GIVEN a list that is there without its record WHEN the lists are put back THEN the record is not.
 func TestARecordIsKeptAndPutBackOnlyWithItsList(t *testing.T) {
 	t.Parallel()
@@ -76,6 +77,17 @@ func TestARecordIsKeptAndPutBackOnlyWithItsList(t *testing.T) {
 	}
 
 	lose(t, filepath.Join(kept, "L.parsed.ip"))
+	if err := k.keep(); err != nil {
+		t.Fatal(err)
+	}
+	lose(t, filepath.Join(live, "L.orig.names"))
+	touch(t, filepath.Join(live, "L.parsed.ip"), "newer")
+	mkdirs(t, filepath.Join(live, "L.orig.names")) // cannot be read as a file
+	if err := k.keep(); err == nil || exists(filepath.Join(kept, "L.orig.names")) {
+		t.Errorf("keep of a new list without its record: %v, want an error and no record", err)
+	}
+	lose(t, filepath.Join(live, "L.orig.names"))
+	touch(t, filepath.Join(live, "L.orig.names"), "newer")
 	if err := k.keep(); err != nil {
 		t.Fatal(err)
 	}
