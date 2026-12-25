@@ -287,6 +287,12 @@ may have left that feed out (`Plan.Differs`). A manual Update of both scopes, wh
 when it does not run a feed whose settings differ, as a forced download leaves out one set to Never that has its list
 (`go/pfb_core/update/feedstage/feedstage.go` `SettingsChanged`, `go/pfb_core/update/worklist/worklist.go` `Build`).*
 
+*Amendment 2026-12-25 (issue #5907): MaxMind requires current data, so nothing keeps an older copy of it. There is no switch for the CSV
+download, a stored `hold` of a `geoip` feed reads as `enabled`, and a new country database makes the Update that builds the IP lists
+recompute them when dMax or Max needs it (docs/misc/architecture-notes.md, "A new country database"). A
+conversion removes the country lists before it once its own are published, and a download removes the files it replaced and the archives
+4.0 kept beside them.*
+
 ### 4. Locks
 
 | Lock today | Where | After |
