@@ -211,14 +211,28 @@ func startDelayed(t *testing.T, delay time.Duration, coreArgs ...string) *outpos
 // startWith is startDelayed with flags of the Outpost's own.
 func startWith(t *testing.T, delay time.Duration, flags []string, coreArgs ...string) *outpost {
 	t.Helper()
-	t.Setenv(fakeCoreEnv, "1")
-	restartDelay = delay
+	o := newOutpost(t)
+	o.run(t, delay, flags, coreArgs...)
+	waitFor(t, func() bool { _, err := os.Stat(o.pidfile); return err == nil })
+	return o
+}
+
+// newOutpost is an Outpost that does not run yet, in a folder of its own.
+func newOutpost(t *testing.T) *outpost {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "outpost") // short: a socket path has a length limit
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	o := &outpost{socket: filepath.Join(dir, "run", "api.sock"), pidfile: filepath.Join(dir, "core.pid"), code: make(chan int, 1), stderr: &syncBuffer{}}
+	return &outpost{socket: filepath.Join(dir, "run", "api.sock"), pidfile: filepath.Join(dir, "core.pid"), code: make(chan int, 1), stderr: &syncBuffer{}}
+}
+
+// run runs the Outpost until the test ends.
+func (o *outpost) run(t *testing.T, delay time.Duration, flags []string, coreArgs ...string) {
+	t.Helper()
+	t.Setenv(fakeCoreEnv, "1")
+	restartDelay = delay
 	var ctx context.Context
 	ctx, o.cancel = context.WithCancel(context.Background())
 	args := append([]string{"--socket", o.socket, "--core", os.Args[0], "--core-pidfile", o.pidfile}, flags...)
@@ -232,8 +246,6 @@ func startWith(t *testing.T, delay time.Duration, flags []string, coreArgs ...st
 			t.Error("STUCK: the Outpost did not stop")
 		}
 	})
-	waitFor(t, func() bool { _, err := os.Stat(o.pidfile); return err == nil })
-	return o
 }
 
 func (o *outpost) post(t *testing.T, method string) (int, string) {
@@ -367,6 +379,32 @@ func TestCoreGetsItsArgumentsAfterTheLinkFD(t *testing.T) {
 	o := start(t, "--state-dir", "/x", "--allow-uid", "0")
 	if _, body := o.post(t, "Args"); body != `["--state-dir" "/x" "--allow-uid" "0"]`+"\n" {
 		t.Errorf("Core's arguments = %q", body)
+	}
+}
+
+// Scenario (#5980): who waits for Core's pid file can call Core at once. The write of the pid file is held here, and Core answers
+// meanwhile.
+func TestCoreCanBeCalledBeforeItsPidFileIsThere(t *testing.T) {
+	o := newOutpost(t)
+	held := o.pidfile + ".tmp" // writePID's file: the open of a FIFO waits for its reader
+	if err := syscall.Mkfifo(held, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o.run(t, 50*time.Millisecond, nil)
+	defer func() { // the Outpost's stop waits for the write
+		f, err := os.OpenFile(held, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool { _, err := os.Lstat(o.pidfile); return err == nil })
+		_ = f.Close()
+	}()
+	waitFor(t, func() bool {
+		status, _, err := o.call("GetVersion", "caller")
+		return err == nil && status == http.StatusOK
+	})
+	if _, err := os.Lstat(o.pidfile); err == nil {
+		t.Error("the pid file is there: its write was not held")
 	}
 }
 
