@@ -908,11 +908,11 @@ func (u *updater) publishIP() error {
 		StateDir: u.stateDir, Store: u.store}
 	before := len(u.issues)
 	missing := false
-	geo, closer, err := CountryLookup(filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"))
+	geo, db, err := CountryLookup(filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"))
 	switch {
 	case err == nil:
-		defer closer.Close()
-		sets.Geo = geo
+		defer db.Close()
+		sets.Geo, sets.GeoRelease = geo, db.Metadata.BuildEpoch
 	case errors.Is(err, fs.ErrNotExist):
 		missing = true
 	default:

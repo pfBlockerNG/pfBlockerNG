@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,11 +35,50 @@ func TestAScheduledUpdateRecomputesForTheReturnedDatabase(t *testing.T) {
 	want("with it", Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, "111.235.160.0/24", "93.184.217.1")
 }
 
+// Scenario: a new release of the country database is used by the next Update that builds the IP lists (issue #5907)
+// GIVEN dMax with a limit of 2, which blocks a /24 as a whole, and lists built with a release of the database
+// WHEN a newer release is there, and a scheduled Update that finds the feed unchanged runs
+// THEN the lists were recomputed with the newer release.
+func TestAnUpdateRecomputesForANewCountryDatabase(t *testing.T) {
+	fx := newLoopFixture(t)
+	touch(t, filepath.Join(fx.src, "A.txt"), "111.235.160.1\n111.235.160.2\n111.235.160.3\n")
+	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryBlacklistAction": "block"}
+	mmdb, err := os.ReadFile("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(fx.geoip, "GeoLite2-Country.mmdb")
+	touch(t, database, string(mmdb))
+	fx.reply(t)
+	recorded := func() uint {
+		return IPSets{StateDir: fx.state}.loadState().GeoRelease
+	}
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	old := recorded()
+	if old == 0 {
+		t.Fatal("the lists' state names no release")
+	}
+
+	// the same database with another build time: its last byte in the metadata
+	epoch := bytes.LastIndex(mmdb, []byte("build_epoch"))
+	value := epoch + len("build_epoch") + 2 // the type and length bytes of an extended type
+	mmdb[value+int(mmdb[value-2]&0x1f)-1]++
+	touch(t, database, string(mmdb))
+	if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := recorded(); got != old+1 {
+		t.Fatalf("the lists were built with release %d, want %d", got, old+1)
+	}
+}
+
 // Scenario: Max keeps the lists it built with the country database until an IPv4 feed that it reads changes without it
 // GIVEN Max with a limit of 2, which blocks a US /24 as a whole, an IPv6 feed and an IPv4 GeoIP feed
-// WHEN the database is missing while the IPv6 and the GeoIP feed alone change, and is then back in a version that moves the /24 to the
-// excluded country
-// THEN the /24 stays blocked as a whole: no IPv4 list that Max reads was built without the database, and a new version alone changes none
+// WHEN the database is missing while the IPv6 and the GeoIP feed alone change, and the same release is then back, by which a recompute
+// would find the /24 in the excluded country
+// THEN the /24 stays blocked as a whole: no IPv4 list that Max reads was built without the database
 // WHEN an IPv4 feed changes without the database, which is then back
 // THEN every list is recomputed, and the /24 falls back to its single rows.
 func TestAnIPv6ChangeWithoutTheDatabaseLeavesMaxAlone(t *testing.T) {
