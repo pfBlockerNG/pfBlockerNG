@@ -33,6 +33,12 @@ final class IpAutoColumnSlashTest extends TestCase
 			'/32, path'                    => ['_v4', '9.0.0.0/32,a/b', ['9.0.0.0']],
 			'zero-padded, path'            => ['_v4', '008.008.008.000/24,a/b', ['8.8.8.0/24']],
 			'/0, path'                     => ['_v4', '8.8.8.0/0,a/b', ['8.8.8.0'], ['8.8.8.0/0']],
+			// Such a row is read as in Regex, every column of it.
+			'two networks, comma'          => ['_v4', '8.8.8.0/24,8.8.4.0/24', ['8.8.8.0/24', '8.8.4.0/24']],
+			'two networks, semicolon'      => ['_v4', '8.8.8.0/24;8.8.4.0/24', ['8.8.8.0/24', '8.8.4.0/24']],
+			'two networks, tab'            => ['_v4', "8.8.8.0/24\t8.8.4.0/24", ['8.8.8.0/24', '8.8.4.0/24']],
+			'three networks'               => ['_v4', '8.8.8.0/24,8.8.4.0/24,9.9.9.0/24', ['8.8.8.0/24', '8.8.4.0/24', '9.9.9.0/24']],
+			'network, URL with an address' => ['_v4', '8.8.8.0/24,http://1.2.3.4/x', ['8.8.8.0/24', '1.2.3.4']],
 			// Rows that read so today.
 			'network'                      => ['_v4', '8.8.8.0/24', ['8.8.8.0/24']],
 			'/0'                           => ['_v4', '8.8.8.0/0', ['8.8.8.0'], ['8.8.8.0/0']],
@@ -58,6 +64,19 @@ final class IpAutoColumnSlashTest extends TestCase
 			'IPv6 network, tab, URL'       => ['_v6', "2a00:1450::/32\thttps://www.example.org/list", ['2a00:1450::/32']],
 			'IPv6 address, path'           => ['_v6', '2a00:1450::5/128,a/b', ['2a00:1450::5/128']],
 		];
+	}
+
+	public function testADShieldRowStaysARange(): void
+	{
+		$result = pfb_ip_parse_line("8.8.8.0\t8.8.8.255\t24", pfb_ip_regex_config() + [
+			'vtype'         => '_v4',
+			'pftype'        => 'auto',
+			'custom'        => FALSE,
+			'cidr_floor_v4' => 'Disabled',
+			'cidr_floor_v6' => 'Disabled',
+			'suppression'   => 'off',
+		]);
+		$this->assertSame([['8.8.8.0/24'], 0], [$result['entries'], $result['parse_fail_delta']]);
 	}
 
 	/**
