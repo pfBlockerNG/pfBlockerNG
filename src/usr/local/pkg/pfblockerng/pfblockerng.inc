@@ -19195,14 +19195,15 @@ function pfb_rules_differ(mixed $old, mixed $new): bool {
  * on the rule 'descr'). Returns the descr lists of pfB rules created / modified / removed
  * between $old_rules and $new_rules, plus a 'reordered' flag = TRUE when the arrays differ and
  * no pfB rule was added, modified, or removed (a reorder and/or user-rule edit). User rules are
- * never reported — ADR-41 reorders them but pfB does not own them.
+ * never reported — ADR-41 reorders them but pfB does not own them. A descr that several rules
+ * share is created with its first rule and removed with its last; between them it is modified.
  *
  * @param array $old_rules Rules before the change (created-tag stripped).
  * @param array $new_rules Rules after the change (created-tag stripped).
  * @return array{created: list<string>, modified: list<string>, removed: list<string>, reordered: bool}
  */
 function pfb_diff_managed_rules(array $old_rules, array $new_rules): array {
-	// descr => the texts of its rules, in an order of their own. The rules of an alias share one descr (issue #6037).
+	// descr => its rules as sorted texts, so their order does not count. The rules of an alias share one descr (issue #6037).
 	$texts = static function (array $rules): array {
 		$map = [];
 		foreach ($rules as $rule) {

@@ -955,7 +955,9 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 			$log = "\n===[  Aliastables / Rules  ]================================\n\n";
 			pfb_logger("{$log}", 1);
 
-			$log = localize_text("Firewall rule changes found, applying Filter Reload");
+			$log = pfb_rules_differ($orig_rules_nocreated ?? [], $new_rules_nocreated ?? [])
+				? localize_text("Firewall rule changes found, applying Filter Reload")
+				: localize_text("Applying Filter Reload");
 			logger(LOG_NOTICE, $log, LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_logger("{$log}\n", 1);
 

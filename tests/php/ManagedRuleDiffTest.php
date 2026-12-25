@@ -12,9 +12,6 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * pfb_diff_managed_rules() — pure diff helper that classifies pfBlockerNG-owned
  * filter rules as created / modified / removed between two rule arrays, and sets
  * 'reordered' = TRUE when the rules differ and no pfB rule changed content (only order or user rules differ).
- *
- * Test fail-before/pass-after applies: the function is new, so calling it on the
- * pre-change code raises a fatal (undefined function) — definitively red. Green after.
  */
 #[CoversFunction('pfb_diff_managed_rules')]
 #[CoversFunction('pfb_rules_differ')]
@@ -155,6 +152,31 @@ final class ManagedRuleDiffTest extends TestCase
 			['created' => [], 'modified' => $modified ? ['pfB_Test_v4'] : [], 'removed' => [], 'reordered' => $reordered],
 			pfb_diff_managed_rules($old, $new)
 		);
+	}
+
+	/** What the Update logs before it reloads the filter, as its source stands. */
+	#[DataProvider('rulesOfOneAlias')]
+	public function testTheUpdateLogsWhatChanged(array $old, array $new, bool $modified, bool $reordered): void
+	{
+		$prior = $GLOBALS['pfb'] ?? [];
+		$file  = (string) tempnam(sys_get_temp_dir(), 'pfb_rule_log_');
+		$GLOBALS['pfb'] = ['log' => $file] + $prior;
+		try {
+			pfb_test_page_eval(
+				pfb_test_page_region(self::APPLY, '$log = "\n===[  Aliastables / Rules  ]', 'if (!empty($pfb_alias_lists)) {'),
+				['orig_rules_nocreated' => $old, 'new_rules_nocreated' => $new]
+			);
+			$logged = (string) file_get_contents($file);
+		} finally {
+			$GLOBALS['pfb'] = $prior;
+			unlink($file);
+		}
+
+		$changed = $modified || $reordered;
+		$this->assertStringContainsStringIgnoringCase('applying Filter Reload', $logged);
+		$this->assertSame($changed, str_contains($logged, 'Firewall rule changes found'), $logged);
+		$this->assertSame($modified, str_contains($logged, 'Modified: pfB_Test_v4'), $logged);
+		$this->assertSame($reordered, str_contains($logged, 'Rule order changed'), $logged);
 	}
 
 	/** @return array<string, array{array<string, mixed>, array<string, mixed>, bool}> the stored rule, the generated one, and whether that is a change */
