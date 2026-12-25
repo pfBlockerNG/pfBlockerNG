@@ -2100,6 +2100,17 @@ class TestOperateDnsbl:
             f"expected {MODULE_WAIT_MODULE!r}, got {reverse.ext_state[0]!r}"
         )
 
+    def test_listed_in_addr_arpa_name_gets_both_sinkholes_for_any(self, monkeypatch: Any) -> None:
+        self._enable(monkeypatch)
+        add_data("host.8.8.8.in-addr.arpa", log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("host.8.8.8.in-addr.arpa.", qtype=255, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        answer = DNSMessage.instances[-1].answer
+        expected = [pfb_unbound.pfb["dnsbl_ipv4"], pfb_unbound.pfb["dnsbl_ipv6"]]
+        assert [rr.split()[-1] for rr in answer] == expected, f"got {answer!r}"
+
     @pytest.mark.parametrize("whitelisted", [False, True], ids=["not-listed", "whitelisted"])
     def test_in_addr_arpa_name_no_list_blocks_resolves(self, monkeypatch: Any, whitelisted: bool) -> None:
         self._enable(monkeypatch)

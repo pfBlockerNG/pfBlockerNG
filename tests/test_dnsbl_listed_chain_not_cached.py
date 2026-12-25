@@ -132,6 +132,12 @@ def test_a_listed_in_addr_arpa_name_is_not_cached_for_a_type_other_than_ptr(qtyp
     assert not _kept_out_of_the_cache(_reply(question=host, qtype=12, address=True)), "the reverse lookup"
 
 
+@pytest.mark.parametrize("qtype", [2, 6, 43, 48, 255], ids=["ns", "soa", "ds", "dnskey", "any"])
+def test_no_type_but_ptr_of_a_listed_in_addr_arpa_zone_is_cached(qtype: int) -> None:
+    add_zone("8.8.8.in-addr.arpa", log="1", index=0)
+    assert _kept_out_of_the_cache(_reply(question="host.8.8.8.in-addr.arpa", qtype=qtype, address=True))
+
+
 def test_an_in_addr_arpa_alias_of_a_listed_name_is_blocked_and_not_cached_unless_ptr() -> None:
     alias = "alias.8.8.8.in-addr.arpa"
     assert _kept_out_of_the_cache(_reply("listed.com", question=alias))
