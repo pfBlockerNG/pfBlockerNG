@@ -219,8 +219,6 @@ $options_aliaslog		= [	'enabled' => 'Enabled', 'disabled' => 'Disabled' ];
 
 // Collect all pfSense 'Port' Aliases (+ address-bearing types for Custom Source/Destination)
 $pfb_ac_lists			= pfb_alias_autocomplete_lists(config_get_path('aliases/alias', []));
-$options_aliasports_in		= $options_aliasports_out	= $pfb_ac_lists['ports'];
-$options_aliasaddr_in		= $options_aliasaddr_out	= $pfb_ac_lists['networks'];
 $ports_list			= implode(',', array_keys($pfb_ac_lists['ports']));
 $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 
@@ -292,7 +290,7 @@ if ($_POST) {
 			elseif (is_array($_POST[$s_option])) {
 				$_POST[$s_option] = $s_default;
 			}
-			elseif (!array_key_exists($_POST[$s_option], ${"options_$s_option"})) {
+			elseif (isset(${"options_$s_option"}) && !array_key_exists($_POST[$s_option], ${"options_$s_option"})) {	// the aliases have no options: pfb_adv_alias_field_errors() refuses what the rules cannot use (issue #5979)
 				$_POST[$s_option] = $s_default;
 			}
 		}

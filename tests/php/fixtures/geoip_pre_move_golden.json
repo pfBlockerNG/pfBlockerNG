@@ -29,15 +29,15 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "8ebf10103636b178eb84622f3eb4f11372a387ed7571403d3f1679f375d89728",
-    "pfblockerng_Antarctica.php": "78da6d83165bc2794251684d2ccfe0b6424152b641f3c0e9ec08cdceb46fae9d",
-    "pfblockerng_Asia.php": "6c6554c32c912b4f4b0685784a42f75a724515d0d5ce8db3a2a0e68cefca3b3b",
-    "pfblockerng_Europe.php": "928ecae20482731c9e08eba23db240edf88300efcf7f1391b08ce6be4a431f46",
-    "pfblockerng_North_America.php": "4cf3ba6d7f26d92621be624908c86558f6cd285210ecf45cb7ba38eb34a8221c",
-    "pfblockerng_Oceania.php": "5f570b77077c348cbc1d4eeb48049e3e3274d1a34e10c440dd96bee0e67dfcf3",
-    "pfblockerng_South_America.php": "c3e8f77971d6c0baab83235a0190c6e6dd2c159ed6f34658b7547246c54f1b67",
-    "pfblockerng_Proxy_and_Satellite.php": "f41dd4ae1454dba46510d1cd35014b64b3fe3551ae485a512ffc0fc1fe90a5db",
-    "pfblockerng_Top_Spammers.php": "e4251fb5caf82d0d97536fabcc85c60c05c41e5776d9f36b0226743196fdf733"
+    "pfblockerng_Africa.php": "b3c2150826669a8e8df2dc135153d3b8ed7ec164ebc57710a679e63a14efdc17",
+    "pfblockerng_Antarctica.php": "4874703f26e8a13508100fdd043df29b8372b100ad9b8f420722f5aebd5bef5a",
+    "pfblockerng_Asia.php": "b955823d459d7491e0bd8acae62acdf2307db0eb8f3fe105dcddd004f3555d7a",
+    "pfblockerng_Europe.php": "11c4aad303e1325bd6f5601bf308eebc7ca3eaa0d2d5928f5887f9e8b0025c71",
+    "pfblockerng_North_America.php": "ecd0898b73b278343ce6334dffecbdb3d40abd80029c5f905147ac08212cded8",
+    "pfblockerng_Oceania.php": "79a37fdd53652831291aded9662b2e6e9a80ad29e3760b92b26954b64d78d217",
+    "pfblockerng_South_America.php": "60c172ca3da71b55c360f8de204507bb850c3d069b061b4f260e03b60abd5063",
+    "pfblockerng_Proxy_and_Satellite.php": "ff60abe1cdea661b9182de8d86660c1f498737ea1241f40f8d41a917dd2b56b1",
+    "pfblockerng_Top_Spammers.php": "a7481a7b4818c0f6a1fdf9cfc31761111ff1910049500b47ebf6bfd65685c720"
   },
   "reputation_empty": "197d407d697706b5ec69025e162391a8a52c14179e166a94c5ac0c594a2c6f25",
   "reputation_populated": "874e06528705a853c126c3dfedffd85588c0c7e66870da3dd1817fc26657cb42",
@@ -62,5 +62,6 @@
   "gateway_picker_amended": "issue #5908: the Custom Gateway pickers of each generated continent page are built by pfb_name_select(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged",
   "missing_gateway_amended": "issue #5939: each generated continent page reads its settings before it collects the gateways, and passes the stored ones to pfb_get_gateways(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged",
   "apply_window_amended": "issue #5991: the apply note of each generated continent page and the Reputation page no longer names the Automatic Apply Window; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
-  "diagnostics_tab_amended": "issue #1485: the top row of each generated continent page and of the Reputation page has the Diagnostics tab after Logs; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
+  "diagnostics_tab_amended": "issue #1485: the top row of each generated continent page and of the Reputation page has the Diagnostics tab after Logs; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
+  "kept_alias_amended": "issue #5979: a save of each generated continent page no longer clears a Custom Port or Custom Source/Destination alias that pfBlockerNG cannot use; continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged"
 }

@@ -397,7 +397,6 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$countries = ['ZA' => 'South Africa', 'EG' => 'Egypt'];
 		$geoip_vars = ['conf_type' => 'pfblockerngafrica', 'continent_display' => 'Africa', 'continent_en' => 'Africa', 'options_countries4' => $countries,
 			'options_countries6' => $countries, 'options_action' => ['Disabled' => '', 'Deny_Both' => ''], 'options_aliaslog' => ['enabled' => '', 'disabled' => '']]
-			+ array_fill_keys(['options_aliasports_in', 'options_aliasports_out', 'options_aliasaddr_in', 'options_aliasaddr_out'], ['' => ''])
 			+ array_fill_keys(['options_autoproto_in', 'options_autoproto_out'], ['any' => '', 'tcp' => ''])
 			+ array_fill_keys(['options_agateway_in', 'options_agateway_out'], ['default' => '']);
 		$reputation_vars = ['options_ccexclude' => $countries, 'options_ccwhite' => ['ignore' => '', 'match' => ''], 'options_ccblack' => ['block' => '', 'match' => '']]

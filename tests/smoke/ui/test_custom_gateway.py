@@ -1,5 +1,7 @@
 """Live proof that the Custom Gateway pickers select only the stored gateway, also when it is gone (#5908, #5939).
 
+The last two tests prove that a save with a gone alias is refused, and that a gone cURL Interface is kept (#5979).
+
 Markers ``ui_render`` and ``ui_e2e``: the tests store settings, read the pages, and save them after the gateways are
 deleted. The pages use pfSense's own form classes. pfSense's ``Form_Select`` takes the names ``1e1`` and ``10e0`` as one
 value, and a browser submits the last selected option.
@@ -15,7 +17,7 @@ import pytest
 from .. import helpers
 from .render_oracle import input_errors_block
 from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _free_rowid
-from .webui import selected_options
+from .webui import scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -94,3 +96,43 @@ def test_a_save_keeps_a_custom_gateway_that_is_gone(
         assert input_errors_block(response.text) is None, page
         stored = [helpers.config_get(smoke_vm, f"{path}/{key}") for key in ("aliaslog", "agateway_in", "agateway_out")]
         assert stored == ["disabled", "1e1", "10e0"], page
+
+
+def test_a_save_with_an_alias_that_is_gone_is_refused(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, pages: dict[str, str]
+) -> None:
+    stored = {"autoports_in": "on", "aliasports_in": "smoke_gone", "autoproto_in": "tcp", "aliaslog": "enabled"}
+    _php(
+        smoke_vm,
+        "".join(
+            f"config_set_path('{path}/{key}', '{value}');\n" for path in pages.values() for key, value in stored.items()
+        ),
+    )
+    for page, path in pages.items():
+        response = webui.post(page, {"aliaslog": "disabled", "action": "Deny_Both"}, timeout=120.0)
+        errors = input_errors_block(response.text) or ""
+        assert "Port Inbound Alias error - Must use an existing Alias" in errors, page
+        assert scrape_form_fields(response.text)["aliasports_in"] == "smoke_gone", page
+        assert {key: helpers.config_get(smoke_vm, f"{path}/{key}") for key in stored} == stored, page
+    # With List Action 'Disabled' the DNSBL page hides these fields: it saves, and keeps the alias.
+    response = webui.post(
+        "/pfblockerng/pfblockerng_dnsbl.php", {"aliaslog": "disabled", "action": "Disabled"}, timeout=120.0
+    )
+    assert input_errors_block(response.text) is None
+    assert [helpers.config_get(smoke_vm, f"{DNSBL}/{key}") for key in ("aliaslog", "aliasports_in")] == [
+        "disabled",
+        "smoke_gone",
+    ]
+
+
+def test_a_save_keeps_a_curl_interface_that_is_gone(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, pages: dict[str, str]
+) -> None:
+    page, path = next(iter(pages.items()))
+    _php(smoke_vm, f"config_set_path('{path}/srcint', 'smoke9');")
+    html = webui.get(page).text
+    assert selected_options(html, "srcint") == ["smoke9"]
+    assert "smoke9 (not available)" in html
+    response = webui.post(page, {"aliaslog": "disabled"}, timeout=120.0)
+    assert input_errors_block(response.text) is None
+    assert [helpers.config_get(smoke_vm, f"{path}/{key}") for key in ("aliaslog", "srcint")] == ["disabled", "smoke9"]

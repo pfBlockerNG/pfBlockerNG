@@ -4848,14 +4848,15 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
 
 /**
  * pfb_adv_alias_field_errors — validate the Advanced Inbound/Outbound alias
- * fields of a category-edit POST (issue #356, #636).
+ * fields that a group, the DNSBL page or a GeoIP page posts (issue #356, #636).
  *
  * Each non-empty field must name an EXISTING firewall alias whose type the field
- * accepts (port fields -> a port alias; address fields -> an address-bearing alias).
+ * accepts (port fields -> a port alias; address fields -> an address-bearing alias),
+ * and not one that pfBlockerNG makes (pfB_).
  *
  * Existence AND type are resolved from pfb_alias_type(), which reads the
  * 'aliases/alias' configuration directly — the same source the page builds its
- * alias dropdowns/autocomplete from and the same resolver the DNS-redirect
+ * alias autocomplete from and the same resolver the DNS-redirect
  * exception path uses. This deliberately replaces BOTH pfSense helpers:
  *   - is_alias() consults the in-memory $aliastable cache, populated only by
  *     alias_make_table() during filter generation, so on the category-edit page
@@ -4880,7 +4881,7 @@ function pfb_adv_alias_field_errors(array $post): array
 
 	$errors = [];
 	foreach ($adv_alias_fields as $field => $meta) {
-		if (empty($post[$field])) {
+		if (($post[$field] ?? '') === '') {
 			continue;
 		}
 		// A crafted request can submit the field as an array (aliasaddr_in[]=...);
@@ -4889,6 +4890,8 @@ function pfb_adv_alias_field_errors(array $post): array
 		$alias_type = is_string($post[$field]) ? (pfb_alias_type($post[$field]) ?? '') : '';
 		if ($alias_type === '') {
 			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must use an existing Alias";
+		} elseif (str_starts_with($post[$field], PFB_MANAGED_FILTER_PFX)) {
+			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must not use a pfB_ alias";
 		} elseif (!pfb_alias_field_type_ok($field, $alias_type)) {
 			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must use a {$meta['type_label']} alias";
 		}
