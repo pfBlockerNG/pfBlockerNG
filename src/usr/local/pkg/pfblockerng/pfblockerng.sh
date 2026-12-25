@@ -2633,7 +2633,7 @@ pfb_pmax_groups() {
 	# A finished record with the same groups: the lists are as the groups make them. Otherwise (no record, no
 	# 'end' line, or a group changed) every list is rebuilt from its result.
 	if [ -f "${pga}" ] && [ "$(tail -n 1 "${pga}")" = 'end' ] && [ ! -s "${pg}/changed" ]; then
-		echo "  Ranges [ $(grep -c ^ "${pg}/G") ], unchanged"
+		echo "  Ranges [ $(awk '!s[$1]++ { n++ } END { print n + 0 }' "${pg}/G") ], unchanged"
 		emptyfiles
 		return
 	fi
@@ -2671,7 +2671,7 @@ pfb_pmax_groups() {
 		echo 'reputation_pmax: cannot record the groups; the next pass rebuilds their lists.' | tee -a "${errorlog}"
 		return
 	fi
-	echo "  Ranges [ $(grep -c ^ "${pg}/G") ], changed [ $(grep -c ^ "${pg}/changed") ], lists rebuilt [ ${count} ]"
+	echo "  Ranges [ $(awk '!s[$1]++ { n++ } END { print n + 0 }' "${pg}/G") ], changed [ $(grep -c ^ "${pg}/changed") ], lists rebuilt [ ${count} ]"
 	emptyfiles
 }
 
@@ -2715,15 +2715,15 @@ reputation_pmax(){
 			return
 		fi
 	done
-	if [ "${pfb_once}" -eq 1 ] && { ! awk -v once="${pfb_once}" -v files="${pfb_src}" '
+	if [ "${pfb_once}" -eq 1 ] && { ! awk -v files="${pfb_src}" '
 		BEGIN {
 			n = split(files, a, " ")
 			for (i = 1; i <= n; i++) if (a[i] != "") {
-				once && gen++
+				gen++
 				while ((rc = (getline row < a[i])) > 0) {
-					if (once && (row in seen) && seen[row] < gen) continue
+					if ((row in seen) && seen[row] < gen) continue
 					print row
-					if (once && !(row in seen)) seen[row] = gen
+					if (!(row in seen)) seen[row] = gen
 				}
 				if (rc < 0) exit 1
 				close(a[i])

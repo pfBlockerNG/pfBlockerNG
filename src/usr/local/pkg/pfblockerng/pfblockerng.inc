@@ -15716,10 +15716,10 @@ function pfb_ip_dedup_held_set(?array $read, ?array $prev, ?array $last): array 
  *
  * De-Duplication keeps a row that several Deny aliases of one family share only in the first of them whose scope
  * covers the other's (the same scope, or both covering in or out), in configuration order, the order of $families.
- * A table with no scope on either side keeps the row as before. The members of a family are handed out in that
- * order, in the places the family's aliases take in $load, so an earlier table drops its entries before a later
- * one needs the room. The caller loads
- * each alias from its alias file before it asks for the next one.
+ * A short table's entries are skipped only when both tables have a scope and neither covers the other. A table
+ * without a scope (every row of its group is disabled) keeps them. The members of a family are handed out in that
+ * order, in the places the family's aliases take in $load, so an earlier table drops its entries before a later one
+ * needs the room. The caller loads each alias from its alias file before it asks for the next one.
  *
  * What a table held before its load is its stashed previous set, or what pf shows for it when it is already short of
  * its alias file. An empty pf read is the same as a missing one, and an empty previous set falls through to the last
@@ -15844,10 +15844,10 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 					if ($short_alias === $alias) {
 						continue;
 					}
-					// No scope for either table: keep the entry, as before. Otherwise only when one covers the other.
+					// Skip only when both tables have a scope and neither covers the other. A table without a scope keeps them.
 					$scope_here  = $scopes[$alias] ?? '';
 					$scope_short = $scopes[$short_alias] ?? '';
-					if (($scope_here !== '' || $scope_short !== '')
+					if ($scope_here !== '' && $scope_short !== ''
 					    && !pfb_ip_dedup_scope_covers($scope_here, $scope_short)
 					    && !pfb_ip_dedup_scope_covers($scope_short, $scope_here)) {
 						continue;
