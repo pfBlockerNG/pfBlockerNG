@@ -23,8 +23,14 @@ final class ForcedDownloadHelpTest extends TestCase
 
 	public function testTheNeverHelpNamesTheForcedDownloadOfAllFeeds(): void
 	{
-		$this->assertStringContainsString('With <strong>Never</strong>, a feed that has its list is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.',
+		$this->assertStringContainsString('With <strong>Never</strong>, a feed that has its list and its saved download is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.',
 			self::page('pfblockerng_category_edit.php'));
+	}
+
+	public function testTheScheduledFeedsHelpSaysWhichFeedsAreLeftOut(): void
+	{
+		$this->assertStringContainsString('One that has its list and its saved download is left out when it is on <strong>HOLD</strong>, or when the <strong>Update Frequency</strong> of its group is <strong>Never</strong>.',
+			preg_replace("~'\s*\. '~", '', self::page('pfblockerng_update.php')));
 	}
 
 	public function testTheForceDownloadHelpSaysWhenAnUnchangedFeedIsProcessedAgain(): void

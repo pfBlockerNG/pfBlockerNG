@@ -1633,7 +1633,7 @@ $section->addInput(new Form_Select(
 	$options_cron
 ))->setHelp('Default: <strong>Never</strong><br />'
 		. 'Choose how often feeds are checked. Uses <strong>Default Schedule</strong> on <strong>General</strong> unless <strong>Override Default Schedule</strong> is enabled. <strong>Never</strong> skips scheduled checks.'
-		. '<div class="infoblock"><p>With <strong>Never</strong>, a feed that has its list is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</p>'
+		. '<div class="infoblock"><p>With <strong>Never</strong>, a feed that has its list and its saved download is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</p>'
 		. ($gtype == 'dnsbl' ? '' : '<p>GeoIP feeds are always remade when new country data arrives, whatever you choose here: MaxMind requires current data. '
 			. 'A group that has only GeoIP feeds is not offered <strong>Never</strong>.</p>') . '</div>')
   ->setAttribute('style', 'width: auto');
