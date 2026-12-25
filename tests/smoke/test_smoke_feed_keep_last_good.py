@@ -143,3 +143,63 @@ def test_ip_list_over_the_table_limit_keeps_the_last_good_list(deployed_vm: Smok
         h.config_set(vm, reuse, saved_reuse)
         h.inject_ip_lists(vm, [])
         vm.ssh(f"rm -f {h.PFB_DBDIR}/{FEED} {UPDATE_FLAG}")
+
+
+def test_ip_list_over_the_table_limit_with_aggregation_and_suppression(deployed_vm: SmokeVM) -> None:
+    """issue #6016: a list that only fits aggregated loads, and a kept list follows the Suppression list.
+
+    Given CIDR Aggregation on and Firewall Maximum Table Entries set to 100,
+    When a feed lists the even addresses of a /24 and then the odd ones,
+    Then the table holds the /24;
+    And given a loaded list with one suppressed address, and a next download that is refused,
+    When the address is taken off the Suppression list,
+    Then it is back in the table, though the download is still refused.
+    """
+    vm = deployed_vm
+    limit = "system/maximumtableentries"
+    aggregation = f"{h.CFG_IP_SETTINGS}/enable_agg"
+    reuse = f"{h.CFG_GLOBAL}/pfb_reuse"
+    case = h.IpCase(aliasname="smkkeep", header="smkkeep", feed_url=h.write_local_feed(vm, FEED, f"{KEEP_IP}\n"))
+    saved_reuse = h.config_get(vm, reuse)
+    saved_aggregation = h.config_get(vm, aggregation)
+    h.config_set(vm, reuse, "")
+    h.config_set(vm, aggregation, "on")
+    h.inject_ip_lists(vm, [case])
+    saved_limit = ""
+
+    def download(rows: list[str]) -> list[str]:
+        h.write_local_feed(vm, FEED, "".join(f"{row}\n" for row in rows))
+        assert vm.ssh(f"touch {UPDATE_FLAG}").returncode == 0
+        h.reload(vm, "update")
+        return h.pfctl_table_members(vm, case.alias)
+
+    try:
+        _update(vm)
+        saved_limit = h.config_get(vm, limit)
+        assert h.pfctl_table_members(vm, case.alias) == [KEEP_IP], "precondition: table published"
+        h.config_set(vm, limit, "100")
+
+        members = download([f"203.0.113.{i + odd}" for odd in (0, 1) for i in range(0, 256, 2)])
+        assert members == ["203.0.113.0/24"], f"the list fits aggregated: {len(members)} members {members[:5]}"
+
+        h.set_ip_suppression(vm, enabled=True, v4=["45.33.32.2/32"])
+        members = download(["45.33.32.1", "45.33.32.2"])
+        assert members == ["45.33.32.1"], f"precondition: one address is suppressed: {members}"
+        members = download([f"45.33.{i}.1" for i in range(1, 151)])
+        assert members == ["45.33.32.1"], f"precondition: the next download is refused: {len(members)} members"
+
+        h.set_ip_suppression(vm, enabled=True, v4=[])
+        h.reload(vm, "update")
+        members = h.pfctl_table_members(vm, case.alias)
+        assert [a for a in ("45.33.32.1", "45.33.32.2") if not h.member_present(members, a)] == [], (
+            f"the address is back in the kept list: {members}"
+        )
+        assert not h.member_present(members, "45.33.1.1"), f"the download is still refused: {members}"
+    finally:
+        if saved_limit:
+            h.config_set(vm, limit, saved_limit)
+        h.config_set(vm, reuse, saved_reuse)
+        h.config_set(vm, aggregation, saved_aggregation)
+        h.set_ip_suppression(vm, enabled=False)
+        h.inject_ip_lists(vm, [])
+        vm.ssh(f"rm -f {h.PFB_DBDIR}/{FEED} {UPDATE_FLAG}")
