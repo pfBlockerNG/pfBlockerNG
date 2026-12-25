@@ -223,6 +223,7 @@ if ($_POST && isset($_POST['save'])) {
 				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.');
 			}
 		} elseif (!$input_errors) {
+			pfb_dns_config_write_failed($pfb_written);	// the state of pfB-ZTA below is by the stored Mode
 			$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
 		}
 	}

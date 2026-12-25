@@ -491,12 +491,12 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
     assert "Active: rejects" in net.status(), net.status()
 
     # and one to an address of a reply is let through, by the administrator's other rules
-    def asks(name: str, address: str, port: int) -> str:
-        dig = f"dig +short +tries=1 +time=5 -b {CLIENT_LAN_IP} @{FIREWALL} {name}.{DOMAIN}; "
-        said = net.on_client(dig + net.curl(CLIENT_LAN_IP, address, port)).split()
-        return said[-1] if said[0] == address else f"DNS answers {said[:-1]}"
+    def asks(src: str) -> str:
+        dig = f"dig +short +tries=1 +time=5 -b {src} @{FIREWALL} one.{DOMAIN}; "
+        said = net.on_client(dig + net.curl(src, net.one, net.port)).split()
+        return said[-1] if said[0] == net.one else f"DNS answers {said[:-1]}"
 
-    assert asks("one", net.one, net.port) == "rc=0", net.pf()
+    assert asks(CLIENT_LAN_IP) == "rc=0", net.pf()
     assert not net.reaches(CLIENT_LAN_IP, net.one, net.blocked_port), "Enforce overrides the administrator's rule"
     h.apply_filter_sync(net.box)
     assert not net.reaches(CLIENT_LAN_IP, net.two), f"the reload lost Enforce:\n{net.pf()}"
@@ -506,9 +506,8 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
         # When Core crashes until safe mode: Enforce goes on, and the DNS-only Core opens what it answers
         net.kill_core_until('"safe"')
         assert not net.reaches(CLIENT_LAN_IP, net.two), f"safe mode suspended Enforce:\n{net.pf()}"
-        h.wait_until(
-            lambda: asks("one", net.one, net.port) == "rc=0", timeout=60, interval=2, what="no pinhole in safe mode"
-        )
+        assert not net.reaches(SECOND, net.one), f"a device that asked nothing has a pinhole:\n{net.pf()}"
+        h.wait_until(lambda: asks(SECOND) == "rc=0", timeout=60, interval=2, what="no pinhole in safe mode")
         h.wait_until(lambda: "Active: rejects" in net.status(), timeout=60, interval=2, what="no Enforce in safe mode")
 
         # When that one keeps crashing too: nothing is blocked, also not once a Core runs again, until the reset
@@ -517,9 +516,7 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
         assert net.reaches(CLIENT_LAN_IP, net.two), f"a connection is blocked while Enforce is suspended:\n{net.pf()}"
         assert "pfb_zta_denied" in net.pf(), f"the tagging went too:\n{net.pf()}"
         assert "Suspended since" in net.status(), net.status()
-        h.wait_until(
-            lambda: asks("one", net.one, net.port) == "rc=0", timeout=90, interval=2, what="DNS does not come back"
-        )
+        h.wait_until(lambda: asks(CLIENT_LAN_IP) == "rc=0", timeout=90, interval=2, what="DNS does not come back")
         assert not enforced(), f"the next Core ended the suspension:\n{net.pf()}"
     finally:
         net.box.ssh(reset, timeout=120)

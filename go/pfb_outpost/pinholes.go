@@ -212,9 +212,9 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	on := "match in on " + devices
 	broadcast := "(" + strings.Join(c.Interfaces, ":broadcast) (") + ":broadcast)"
 	monitor, enforce := "", ""
-	if c.Enforce { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address
-		enforce = fmt.Sprintf("block return in log quick on %[1]s flags S/SA tagged \"%[2]s\" ridentifier %[3]s\nblock return in quick on %[1]s tagged \"%[2]s\" ridentifier %[3]s\n",
-			devices, ztaDenied, link.ZTAEnforceRule)
+	if c.Enforce { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address. It is wherever the tagging is
+		enforce = fmt.Sprintf("block return in log quick flags S/SA tagged \"%[1]s\" ridentifier %[2]s\nblock return in quick tagged \"%[1]s\" ridentifier %[2]s\n",
+			ztaDenied, link.ZTAEnforceRule)
 	} else if c.Monitor { // only what opens a TCP connection: a late packet of one that is over is denied too
 		monitor = fmt.Sprintf("match in log on %s flags S/SA tagged \"%s\" ridentifier %s\n", devices, ztaDenied, link.ZTAMonitorRule)
 	}

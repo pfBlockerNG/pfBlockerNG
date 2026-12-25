@@ -49,6 +49,7 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 	file_put_contents($resultFile, json_encode([
 		'disk'          => $disk,
 		'before'        => $before,
+		'copy'          => $GLOBALS['config'],
 		'inputErrors'   => $input_errors,
 		'pconfig'       => $pconfig,
 		'reply'         => $pconfig['pfb_py_reply'] ?? NULL,
@@ -174,6 +175,10 @@ if ($scenario === 'write_refused') {
 	config_set_path('virtualip/vip', [['mode' => 'ipalias', 'interface' => 'lan', 'type' => 'single', 'subnet' => 'fd12::53', 'subnet_bits' => '128', 'descr' => 'operator', 'uniqid' => 'x']]);
 	$disk = $GLOBALS['config'];
 }
+// a re-read brings back what config.xml holds
+$GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {
+	$GLOBALS['config'] = $disk;
+};
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
 	if ($scenario === 'advert_write_fails') {
 		$refused = str_contains($description, 'DNS listener advertisements');

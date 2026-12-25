@@ -86,6 +86,7 @@ final class DnsSettingsSaveTest extends TestCase
 		$this->assertSame('on', $result['pconfig']['pfb_dns'] ?? NULL, 'and the pfB-DNS enable it submitted');
 		$this->assertSame('', self::at($result['disk'], self::DNS . '/pfb_dns'), 'config.xml keeps pfB-DNS Off');
 		$this->assertSame('on', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'and the stored preference');
+		$this->assertSame($result['disk'], $result['copy'], 'what the page shows of the stored settings, as the state of pfB-ZTA by its Mode, is not the refused save');
 		$this->assertFalse($result['pendingMarked'], 'a failed save marks no pending change');
 		$this->assertTrue($result['returned'], 'a failed save renders its errors instead of exiting through a redirect');
 	}

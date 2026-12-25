@@ -297,12 +297,12 @@ func TestMonitorLogsWhatStaysDenied(t *testing.T) {
 }
 
 // Enforce rejects what stays tagged as denied, before any rule of the administrator, by rules in an anchor of their own after the
-// tagging's. They log only what opens a connection. Monitor does not log it too, and the next replace without Enforce takes them away.
+// tagging's, on whatever interface the tagging is. They log only what opens a connection. Monitor does not log it too, and the next replace without Enforce takes them away.
 func TestEnforceRejectsWhatStaysDenied(t *testing.T) {
 	p, f := newAnchorTables(t)
 	on := link.PinholeChange{Interfaces: []string{"vtnet0", "igb0.20"}, Enforce: true, Open: holes("10.0.0.1 192.0.2.1")}
-	want := []string{`block return in log quick on { vtnet0 igb0.20 } flags S/SA tagged "pfb_zta_denied" ridentifier 177400702`,
-		`block return in quick on { vtnet0 igb0.20 } tagged "pfb_zta_denied" ridentifier 177400702`}
+	want := []string{`block return in log quick flags S/SA tagged "pfb_zta_denied" ridentifier 177400702`,
+		`block return in quick tagged "pfb_zta_denied" ridentifier 177400702`}
 	for name, next := range map[string]link.PinholeChange{"Monitor": {Interfaces: []string{"vtnet0"}, Monitor: true}, "off": {}} {
 		if got := carryOut(t, p, f, link.PinholesReplace, on); !slices.Equal(got, []string{"10.0.0.1 192.0.2.1"}) || !slices.Equal(f.rules[enforceAnchor], want) {
 			t.Errorf("open are %q, and Enforce has the rules %q; want %q", got, f.rules[enforceAnchor], want)
