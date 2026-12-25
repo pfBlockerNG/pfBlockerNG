@@ -5669,6 +5669,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		if ($pfb['supp'] === PfbToggle::On) {
 			$pfb['supp_update'] = TRUE;
 		}
+		// Name every alias before the recompute closes its record. An Update that ends after that
+		// leaves the tables for the next one; a finished Update clears these names.
+		foreach ($pfb_alias_lists_all as $pfb_rec_alias) {
+			pfb_ip_unapplied_mark($pfb_rec_alias);
+		}
 	}
 
 	// issue #1084 review: whether the recompute exec actually ran THIS pass, per family --
@@ -6331,11 +6336,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// family lacks. That GeoIP alias drops its saved data after the load, so the next pass publishes its data again.
 	$pfb_geoip_alias_md5 = array();
 	foreach ($pfb_geoip_origs as $pfb_cc => $pfb_cc_orig) {
-		// The map also names continents while De-Duplication is off, for the republish above.
-		// This load only watches a De-Duplication family, as it did before.
-		if (!isset($pfb_dedup_families[$pfb_cc])) {
-			continue;
-		}
 		$pfb_geoip_alias_md5[$pfb_cc] = @md5_file("{$pfb['aliasdir']}/{$pfb_cc}.txt");
 	}
 
@@ -6512,9 +6512,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	unset($rules, $new_rules, $orig_rules_nocreated, $new_rules_nocreated);
 
 	foreach ($pfb_geoip_origs as $pfb_cc => $pfb_cc_orig) {
-		if (!isset($pfb_geoip_alias_md5[$pfb_cc])) {
-			continue;
-		}
 		if (@md5_file("{$pfb['aliasdir']}/{$pfb_cc}.txt") !== $pfb_geoip_alias_md5[$pfb_cc]) {
 			unlink_if_exists($pfb_cc_orig);
 		}

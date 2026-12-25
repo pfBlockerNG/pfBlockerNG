@@ -1348,8 +1348,10 @@ Each finished recompute writes `snapshot/recompute_<family>.state`: the words `d
 IPv4, `dmax`, then `end`. The next Update runs one pass under the settings that are on now for
 each family whose record differs, with no feed change, and a pass that stops is repeated because
 the record keeps the previous words until every list is published. A missing record, or one that
-does not end in `end`, counts as `dedup`, so the first Update with De-Duplication off gives those
-rows back. De-Duplication off does not add a family whose record already matches; pMax still
+does not end in `end`, counts as both, so the next Update gives those rows back whatever is on
+now. Before that pass the Update names every alias, and clears the names when it loads the
+tables; one that ends after the record is closed leaves them for the next Update.
+De-Duplication off does not add a family whose record already matches; pMax still
 follows only `pmax.held` / `pmax.applied`.
 
 Both `drep` and `prep` on is a tie-break: recompute applies dMax, then the caller execs the

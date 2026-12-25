@@ -1701,7 +1701,7 @@ pfb_recompute_unfinish_groups() {
 
 # recompute_<family>.state: "dedup " and "dmax " for this pass, then end. hold (before the first
 # publish) is the union with the file. A file that is not "end" and does not end in " end" counts
-# as "dedup end". A failed write is logged; the hold caller cleans up.
+# as "dedup dmax end". A failed write is logged; the hold caller cleans up.
 pfb_recompute_record() {
 	rec_state_file="${pfbsnap}recompute_${rec_family}.state"
 	rec_state_now=''
@@ -1710,7 +1710,7 @@ pfb_recompute_record() {
 	rec_state_old=$(cat "${rec_state_file}" 2>/dev/null) || rec_state_old=''
 	rec_state_live="${rec_state_old}"
 	if [ "$1" = 'hold' ]; then
-		case "${rec_state_old}" in end|*' end') ;; *) rec_state_old='dedup end' ;; esac
+		case "${rec_state_old}" in end|*' end') ;; *) rec_state_old='dedup dmax end' ;; esac
 		rec_state_both=" ${rec_state_now}${rec_state_old} "
 		rec_state_now=''
 		case "${rec_state_both}" in *' dedup '*) rec_state_now='dedup ' ;; esac

@@ -14093,8 +14093,8 @@ function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_o
 
 /**
  * TRUE when this family's last recompute ran under other De-Duplication or dMax settings.
- * FALSE when $memberlist_path is absent. A record whose last word is not `end` counts as
- * De-Duplication on. v6 has no dMax.
+ * FALSE when $memberlist_path is absent. A missing record, or one whose last word is not
+ * `end`, returns TRUE whatever is on now. v6 has no dMax.
  */
 function pfb_ip_recompute_settings_changed(string $family, bool $dup_on, bool $drep_on, string $snapdir, string $memberlist_path): bool {
 	if (!is_file($memberlist_path)) {
@@ -14102,7 +14102,7 @@ function pfb_ip_recompute_settings_changed(string $family, bool $dup_on, bool $d
 	}
 	$words = explode(' ', trim((string) @file_get_contents("{$snapdir}/recompute_{$family}.state")));
 	if (end($words) !== 'end') {
-		return !$dup_on;
+		return TRUE;
 	}
 	return in_array('dedup', $words, TRUE) !== $dup_on
 		|| ($family === 'v4' && in_array('dmax', $words, TRUE) !== $drep_on);
