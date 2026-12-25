@@ -5,11 +5,17 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"os"
+	"path/filepath"
+	"runtime/pprof"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 )
 
@@ -160,5 +166,74 @@ func TestAStuckDismissalDoesNotHoldTheStopForGood(t *testing.T) {
 	stopAfterTERM(t, p, "")
 	if p.late != 0 || len(p.filed) != 0 || len(p.ended) != 1 {
 		t.Fatalf("a held dismissal: handed an ended context %d times, filed %q, ended %v; want 0, none, one", p.late, p.filed, p.ended)
+	}
+}
+
+// heldPinholes is a platform whose pinholes request lasts until its context ends and release closes.
+type heldPinholes struct {
+	filingPlatform
+	cancelled, release chan struct{}
+}
+
+func (p *heldPinholes) Pinholes(ctx context.Context, _ string, _ link.PinholeChange) ([]link.Pinhole, error) {
+	<-ctx.Done()
+	if ctx.Err() != context.Canceled {
+		panic("the request ended by its deadline: the stop did not cancel it")
+	}
+	close(p.cancelled)
+	<-p.release
+	return nil, ctx.Err()
+}
+
+// Scenario (#5933): a pinholes request is in progress when pfB-DNS stops; the stop cancels it and returns only once it has ended, so
+// that Core's run never closes the Outpost link under it. A second stop, as Core's run makes, returns too.
+func TestStopWaitsForThePinholesRequestInProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &heldPinholes{cancelled: make(chan struct{}), release: make(chan struct{})}
+		h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
+		h.pinholes.Protect([]string{"em1"}, false)
+		synctest.Wait() // the request is in progress
+		stopped := make(chan struct{})
+		go func() { h.stop(); close(stopped) }()
+		<-p.cancelled
+		synctest.Wait() // the stop has returned, or waits for the request
+		select {
+		case <-stopped:
+			t.Error("stop returned while a pinholes request was still in progress")
+		default:
+		}
+		close(p.release)
+		<-stopped
+		h.stop()
+	})
+}
+
+// Scenario (#5933): Core's API cannot listen, after pfB-DNS was started; run stops pfB-DNS before it returns, although its context
+// goes on: every goroutine that run started, which has its label, ends.
+func TestRunStopsPfbDNSWhenTheAPICannotListen(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file") // no folder: no socket can be made in it
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr syncBuffer
+	pprof.Do(started, pprof.Labels("core", t.Name()), func(ctx context.Context) {
+		code := run(ctx, []string{"--socket", filepath.Join(file, "s"), "--state-dir", filepath.Join(dir, "state"), "--dns-host", "--dns-only",
+			"--db-dir", filepath.Join(dir, "db"), "--log-dir", filepath.Join(dir, "log")}, &stderr)
+		if code != 1 || !strings.Contains(stderr.String(), "cannot listen on ") {
+			t.Fatalf("run = %d, %q; want 1 as the API cannot listen", code, stderr.String())
+		}
+	})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) { // one that has done its work may still be ending
+		var left strings.Builder
+		_ = pprof.Lookup("goroutine").WriteTo(&left, 1)
+		if !strings.Contains(left.String(), `"core":"`+t.Name()+`"`) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutines that run started are left after it returned:\n%s", left.String())
+		}
 	}
 }
