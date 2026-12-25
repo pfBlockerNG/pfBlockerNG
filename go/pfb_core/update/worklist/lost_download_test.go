@@ -113,7 +113,7 @@ func TestAFailedDownloadOfAKeptFeedRetriesAsOneJustAdded(t *testing.T) {
 							}
 							in.SkipFeed, in.Failures, in.PendingFeeds = capped, failures, pending
 							plan, results := f.update(t, in)
-							if len(results) == 1 && results[0].Disposition == "failed" {
+							if failedTransfer(results) {
 								failures["A_v4"]++
 							}
 							pending = plan.PendingFeeds
@@ -138,8 +138,59 @@ func TestAFailedDownloadOfAKeptFeedRetriesAsOneJustAdded(t *testing.T) {
 	}
 }
 
+// failedTransfer is whether the one feed's transfer failed, which counts against the retry cap.
+func failedTransfer(results []feedstage.Result) bool {
+	return len(results) == 1 && results[0].Disposition == "failed" && results[0].Stage == "fetch"
+}
+
+// Scenario Outline: the retry cap counts the failed downloads of a feed that lost its saved download as those of any feed
+// GIVEN such a feed with its list, a retry cap of 2 and a server that is down
+// WHEN Updates run, one after the other
+// THEN each asks the source, until the second failure; from then on a check of a feed on Hold asks nothing, holds it and removes its marker,
+// and a manual Update, which has no cap, still asks. A feed set to Never is never checked, so its marker stays until a failure past the cap.
+func TestTheRetryCapStopsTheChecksOfAFeedWithoutItsDownload(t *testing.T) {
+	t.Parallel()
+	type step struct {
+		when     string
+		requests int32
+		marker   bool
+		result   string
+	}
+	for name, steps := range map[string][]step{
+		"Hold": {{"an apply", 1, true, "failed"}, {"a scheduled check", 2, true, "failed"}, {"a scheduled check", 2, false, "held"},
+			{"a retry", 2, false, ""}, {"a plain Update", 3, false, "failed"}},
+		"Never": {{"an apply", 1, true, "failed"}, {"a scheduled check", 1, true, ""}, {"a plain Update", 2, true, "failed"},
+			{"a retry", 2, true, ""}, {"a plain Update", 3, false, "failed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, hits, down := keptFixture(t, keptBy[name])
+			f.lost(t)
+			down.Store(true)
+			failures := map[string]int{}
+			for i, want := range steps {
+				in := quiet[want.when]
+				in.SkipFeed, in.Failures = 2, failures
+				_, results := f.update(t, in)
+				if failedTransfer(results) {
+					failures["A_v4"]++
+				}
+				got := step{want.when, hits.Load(), present(f.path(".fail")), ""}
+				if len(results) == 1 {
+					got.result = results[0].Disposition
+				}
+				if got != want {
+					t.Fatalf("Update %d: expected %+v, actual %+v", i+1, want, got)
+				}
+				f.wantList(t, want.when, "1.2.3.4\n")
+			}
+		})
+	}
+}
+
 // Scenario Outline: such a feed has a credential set without a value
-// WHEN an Update runs THEN the feed is stopped and waits as one that was just added, no source is asked, and its list stays.
+// WHEN an Update runs THEN no source is asked, and the feed is stopped, or left out, and waits, or does not, as one that was just added: an
+// apply without an earlier pending mark leaves both out, with nothing pending.
 func TestAKeptFeedWithoutItsDownloadWaitsForItsCredential(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {

@@ -1535,7 +1535,8 @@ A `manual` Update without a force follows a changed parse setting too, and so fo
 A feed set to `Never` or on `hold` that has its list and its saved download is downloaded again by `feeds` and `all` alone. When that
 download fails, the feed keeps its list and nothing retries it. A feed that has no list yet is downloaded once, by an `apply`, by a
 `manual` Update of its scope, forced or not, or, on `hold`, when its schedule comes to it. So is one whose saved download is gone, as after a power loss with
-`/var` on a RAM disk: the same Updates download it and retry it as one that was just added, and its list stays in use until that succeeds (issue #6055).
+`/var` on a RAM disk: the same Updates download it and retry it as one that was just added, and its list stays in use until the feed
+has been downloaded and its new list made (issue #6055). A download whose script or parse fails is not saved, so each Update that comes to the feed asks for it again, as for one that was just added.
 A `whois` or `asn` feed set to `Never` or on `hold` that has its list is resolved again by `feeds` and `all` alone, also without its stored answer:
 `forceParse` then leaves its list as it is. A `geoip` feed set to `Never` reads the country data
 and asks no source, so it is still built when that data changes.
@@ -1618,7 +1619,7 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
   that copy is parsed again without one. A failed download also closes when the source answers with a list that its
   script or its parse then fails at. A failure of
   its script or its parse stays open beside a later failed download or check, which ends before either runs again. An
-  Update that does not ask the source (the feed is not due, is of the other scope, is past the retry cap, or is only
+  Update that does not ask the source (the feed is not due, is of the other scope, is past the retry cap, when a feed without a saved download is not parsed either, or is only
   parsed again by a Reload) says nothing about a new download. Core does not keep a new download that its script or its
   parse failed at. A Reload parses the one before it (but a Reload of scope `both` takes a typed Custom List from the settings again, issue #5831), so that failure stays open until an Update asks the source and then
   runs the script and the parse again. The script or the parse can also fail on the copy that Core has: in a Reload,

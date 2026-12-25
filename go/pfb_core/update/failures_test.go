@@ -914,6 +914,11 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 			t.Errorf("%s: source %s, copy %d; want %s and %d", name, source, copied, tc.source, tc.copied)
 		}
 	}
+	u := &updater{}
+	u.didFeed(worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{Disposition: "held"}, nil)
+	if len(u.works) != 0 {
+		t.Errorf("past the retry cap and without a copy: %v; want nothing said of the feed", u.works)
+	}
 	for _, tc := range []struct {
 		feed feedstage.Feed
 		want string

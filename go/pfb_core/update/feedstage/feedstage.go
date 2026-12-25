@@ -240,7 +240,10 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// A script that does not resolve is no script for Hold (apply.inc:2641), nor, for a post-script, for reuse (apply.inc:4071).
 	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
 	post, _ := s.listScript(f.PostScript, f.Kind, "post")
-	if kept && !hasOrig {
+	resolves := f.Custom || f.Format == "whois" || f.Format == "asn"
+	// An unchanged feed without its saved download is one whose download the retry cap stopped: there is nothing to parse (issue #6055).
+	stopped := !resolves && force == "none" && change.Verdict == VerdictUnchanged
+	if !hasOrig && (kept || stopped) {
 		result.Disposition = "held"
 		return result
 	}
@@ -610,7 +613,8 @@ func ListsPublished(dir string, f Feed) bool {
 }
 
 // KeepsList reports whether only a forced download of all feeds fetches f again (issue #5857): a feed on Hold, or of a group updated
-// Never, that has its list and its saved download. Without the download it is treated as one that was just added (issue #6055), but for a
+// Never, that has its list and its saved download. Without the download it is treated as one that was just added, until it has been
+// downloaded and its list made (issue #6055): a download whose script or parse fails is not saved, so the feed is asked again. Not so a
 // whois, asn or geoip feed, which downloads no list and needs its list alone. A Custom List keeps what its text was resolved to: one
 // with another text, or typed before, is resolved again, and a typed one has nothing to keep.
 func KeepsList(dir string, f Feed) bool {

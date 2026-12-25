@@ -20,16 +20,18 @@ type lostListsFixture struct {
 	*loopFixture
 	mu     sync.Mutex
 	bodies map[string]string
+	asked  map[string]int // the requests for each path
 	url    string
 }
 
 func newLostListsFixture(t *testing.T) *lostListsFixture {
 	t.Helper()
-	fx := &lostListsFixture{loopFixture: newLoopFixture(t), bodies: map[string]string{
+	fx := &lostListsFixture{loopFixture: newLoopFixture(t), asked: map[string]int{}, bodies: map[string]string{
 		"A": "93.184.216.1\n", "B": "93.184.217.1\n", "D": "ads.example\n151.101.1.7\n", "E": "more.example\n"}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fx.mu.Lock()
 		text, ok := fx.bodies[strings.TrimPrefix(r.URL.Path, "/")]
+		fx.asked[strings.TrimPrefix(r.URL.Path, "/")]++
 		fx.mu.Unlock()
 		if !ok {
 			http.Error(w, "down", http.StatusServiceUnavailable)
@@ -63,6 +65,12 @@ func (fx *lostListsFixture) serve(name, text string) {
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
 	fx.bodies[name] = text
+}
+
+func (fx *lostListsFixture) requestsFor(name string) int {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	return fx.asked[name]
 }
 
 func (fx *lostListsFixture) down(names ...string) {

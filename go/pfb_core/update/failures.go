@@ -115,9 +115,9 @@ func (u *updater) did(work string, found ...Failure) {
 // didFeed records the run of item, whose result is r and whose failure is issue, nil for none. A run that never asked the feed's
 // source, such as a Reload or one past the retry cap, says nothing about a new download, which Core does not keep when its script or
 // its parse fails: it closes only what failed on the copy that Core has, or on a download with the same bytes. One that left a feed of
-// a group updated Never as it is says nothing (issue #5857).
+// a group updated Never as it is says nothing (issue #5857), nor one that the retry cap stopped without a copy to parse (issue #6055).
 func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.Issue) {
-	if r.Kept && r.Disposition == "held" {
+	if r.Disposition == "held" && (r.Kept || item.Outcome == worklist.OutcomeRetryCapReach) {
 		return
 	}
 	var found []Failure
