@@ -1578,6 +1578,132 @@ function pfb_filter_reload_exec(): int {
 	return ($retval === 0) ? 0 : -1;
 }
 
+// While an aggregated list is read the ceiling is four times the limit, at most 8 million rows, and never
+// below the limit. The whole list is judged against the limit at the end.
+const PFB_IP_AGGREGATE_READ_FACTOR = 4;
+const PFB_IP_AGGREGATE_READ_MAX    = 8000000;
+
+/**
+ * TRUE when the rows of an IP list collected so far, one per line, are more networks than $limit, pfSense's Firewall Maximum
+ * Table Entries (issue #6016); $ip_data is empty then. Repeated rows count once; with $aggregate the rows count as CIDR
+ * Aggregation leaves them. While such a list is read the ceiling is four times the limit, at most 8 million rows and never
+ * below the limit; at the end the bound is the limit. When aggregation cannot run, the rows count against the limit then too.
+ * $checked is the length at the last look: the shortest row, '1::' and its line end, is 4 bytes, so a normal list costs one
+ * comparison per row, and the buffer never grows past about twice the bound.
+ */
+function pfb_ip_list_over_limit(string &$ip_data, int &$checked, int $limit, bool $last, bool $aggregate): bool {
+	if ($limit < 1) {
+		return FALSE;
+	}
+	$ceiling = PFB_IP_AGGREGATE_READ_FACTOR * $limit;
+	if ($ceiling > PFB_IP_AGGREGATE_READ_MAX) {
+		$ceiling = max(PFB_IP_AGGREGATE_READ_MAX, $limit);
+	}
+	$bound = ($aggregate && !$last) ? $ceiling : $limit;
+	if (!$last && strlen($ip_data) - $checked < $bound * 4) {
+		return FALSE;
+	}
+	$lines = substr_count($ip_data, "\n");
+	if ($lines > $bound) {
+		$aggregated = $aggregate && pfb_ip_aggregated_rows($ip_data);
+		if ($aggregated) {
+			if (substr_count($ip_data, "\n") > $bound) {
+				$ip_data = '';
+				return TRUE;
+			}
+		} elseif ($aggregate && $ip_data === '') {
+			// Freed onto the work file and not read back whole: not a list.
+			return TRUE;
+		} else {
+			// About 500,000 of the rows in the buffer at a time, so the table of the rows seen stays small. The random seed
+			// spreads any list evenly over the parts. Counted against the limit: a failed aggregation does not use the ceiling.
+			$parts = intdiv($lines, 500000) + 1;
+			$seed  = ['seed' => random_int(0, 0x7fffffff)];
+			$rows  = '';
+			for ($part = 0, $count = 0; $part < $parts && $count <= $limit; $part++, $count += count($seen)) {
+				$seen = [];
+				for ($start = 0; ($end = strpos($ip_data, "\n", $start)) !== FALSE; $start = $end + 1) {
+					$row = substr($ip_data, $start, $end - $start);
+					if (hexdec(substr(hash('xxh32', $row, FALSE, $seed), 0, 6)) % $parts === $part && !isset($seen[$row])) {
+						$seen[$row] = TRUE;
+						$rows .= "{$row}\n";
+					}
+				}
+			}
+			if (substr_count($rows, "\n") > $limit) {
+				$ip_data = '';
+				return TRUE;
+			}
+			$ip_data = $rows;
+		}
+	}
+	$checked = strlen($ip_data);
+	return FALSE;
+}
+
+/**
+ * Put iprange's aggregation of these rows back into $rows. FALSE when iprange cannot: the rows are read back from the
+ * work file, or left empty when that read is short — a short read is not a list. The output is a pipe, so a full disk
+ * cuts it and iprange still exits 0.
+ */
+function pfb_ip_aggregated_rows(string &$rows): bool {
+	global $pfb;
+	$in     = (string) @tempnam($pfb['dbdir'], 'pfb_lim_');
+	$length = strlen($rows);
+	if ($in === '' || @file_put_contents($in, $rows) !== $length) {
+		if ($in !== '') {
+			@unlink($in);
+		}
+		return FALSE;
+	}
+	$rows = '';
+	$pipe = popen(escapeshellarg($pfb['iprange'] ?? '/usr/local/bin/iprange') . ' ' . escapeshellarg($in) . ' 2>/dev/null', 'r');
+	$made = '';
+	$ok   = FALSE;
+	if ($pipe !== FALSE) {
+		$made = (string) stream_get_contents($pipe);
+		$ok   = pclose($pipe) === 0 && str_ends_with($made, "\n");
+	}
+	if ($ok) {
+		$rows = $made;
+		@unlink($in);
+		return TRUE;
+	}
+	$made = '';
+	$back = @file_get_contents($in);
+	@unlink($in);
+	if (!is_string($back) || strlen($back) !== $length) {
+		return FALSE;
+	}
+	$rows = $back;
+	return FALSE;
+}
+
+// The sync status names the alias while any of its lists is over the limit. The '.limit' file of a refused list holds the limit it
+// was read with and stays until the list is built again, so a pass that does not read the list keeps the entry.
+function pfb_ip_limit_ledger(array $list, string $alias, string $origdir, string $ledger_dir): void {
+	$over = [];
+	$limit = 0;
+	$vtype = (string) ($list['vtype'] ?? '');
+	foreach ($list['row'] ?? [] as $row) {
+		if (empty($row['url']) || ($row['state'] ?? '') == 'Disabled') {
+			continue;
+		}
+		$header = ($row['header'] ?? '') . $vtype;
+		if (is_file("{$origdir}/{$header}.limit")) {
+			$over[] = $header;
+			$limit = max($limit, (int) @file_get_contents("{$origdir}/{$header}.limit"));
+		}
+	}
+	if ($over === []) {
+		pfb_sync_status_close('ip', $alias, 'limit', $ledger_dir);
+		return;
+	}
+	pfb_sync_status_open('ip', $alias, 'limit',
+		"[ {$alias} - " . implode(', ', $over) . " ] more than {$limit} networks, the Firewall Maximum Table Entries",
+		$ledger_dir);
+}
+
 // Main pfBlockerNG function
 function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool {
 	global $g, $pfb, $pfbarr;
@@ -5090,18 +5216,22 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// keeps its schedule: rebuilt from its previous download, or left for its schedule without one.
 						$pfb_feed_due	= pfb_schedule_feed_selected($scheduled_family, $header);
 						$pfb_unstaged	= !file_exists("{$pfbfolder}/{$header}.txt");
-						// issue #5704: only this family. A typed Custom List is never rebuilt for Suppression; a resolved one
-						// whose own list did not change is rebuilt from the resolution it already has.
+						// issue #5704: only this family. A typed Custom List is never rebuilt for Suppression. A resolved one
+						// whose own list did not change is rebuilt from the resolution it already has; a refused one (.limit)
+						// is named too, and with its .update marker it is resolved again.
 						// Advanced Invert is not $pfbadv; a Deny list still gets its native folder built back.
 						$pfb_deny_action = in_array($list['action'] ?? '', array('Deny_Both', 'Deny_Inbound', 'Deny_Outbound', 'Alias_Deny'), TRUE);
 						if ($pfb_deny_action && (($list['vtype'] === '_v4' && !empty($pfb['supp_restore_v4']))
 						    || ($list['vtype'] === '_v6' && !empty($pfb['supp_restore_v6'])))) {
 							if (!$custom) {
 								$pfb['supp_restore_headers'][$header] = TRUE;
-							} elseif (pfb_ip_custom_list_resolved($list, TRUE, TRUE) && !file_exists("{$pfbfolder}/{$header}.update")) {
-								$pfb['supp_restore_headers'][$header] = TRUE;
-								if (file_exists("{$pfborig}/{$header}.orig")) {
-									$pfb['supp_restore_keep_resolution'][$header] = TRUE;
+							} elseif (pfb_ip_custom_list_resolved($list, TRUE, TRUE)) {
+								$pfb_has_update = file_exists("{$pfbfolder}/{$header}.update");
+								if (!$pfb_has_update || file_exists("{$pfborig}/{$header}.limit")) {
+									$pfb['supp_restore_headers'][$header] = TRUE;
+									if (!$pfb_has_update && file_exists("{$pfborig}/{$header}.orig")) {
+										$pfb['supp_restore_keep_resolution'][$header] = TRUE;
+									}
 								}
 							}
 						}
@@ -5173,6 +5303,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							if ($pfb_unstaged && !empty($pfb['scheduled_runtime_cron']) && !$custom
 							    && !file_exists("{$pfborig}/{$header}.orig")
 							    && pfb_unstaged_fetch_skipped($header, $logtab, $pfb_feed_due)) {
+								continue;
+							}
+							// issue #6016: the download on hand was refused with the same limit; the row waits until its feed is due.
+							if ($pfb_unstaged && !$pfb_feed_due && !$custom && @file_get_contents("{$pfborig}/{$header}.limit") === (string) (int) $pfb['table_limit']) {
+								pfb_logger("\n[ {$header} ]{$logtab} over Firewall Maximum Table Entries, waits for its next download.", 1);
 								continue;
 							}
 							$orig_exists_if_reused = $pfbreuse_on && file_exists("{$pfborig}/{$header}.orig");
@@ -5433,6 +5568,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							}
 
 								$feed_oversize = 0;
+								$ip_limit = (int) $pfb['table_limit'];
+								$ip_aggregate = $list['vtype'] == '_v4' && $pfb['agg'] === PfbToggle::On;
+								$ip_checked = 0;
+								$ip_over = FALSE;
 								if (($fhandle = @fopen($pfb_parse_path, 'r')) !== FALSE) {
 									$ip_notice_budget = array('shown' => 0, 'dropped' => 0);
 									unset($pfb['parse_fail_rows']["{$pfb['ip_parse_err']}|{$header}"]);
@@ -5457,11 +5596,59 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										if ($replayed_line['detailed_parse_fail']) {
 											pfb_parse_fail_log($header, $line, $replayed_line['raw_line'], $pfb['ip_parse_err'], $ip_lineno, TRUE);
 										}
+										if (pfb_ip_list_over_limit($ip_data, $ip_checked, $ip_limit, FALSE, $ip_aggregate)) {
+											$ip_over = TRUE;
+											break;
+										}
 								}
+									$ip_over = $ip_over || pfb_ip_list_over_limit($ip_data, $ip_checked, $ip_limit, TRUE, $ip_aggregate);
+									unlink_if_exists("{$file_dwn}.limit");
 							}
 							if ($fhandle) {
 								@fclose($fhandle);
 								pfb_log_feed_notices_summary($ip_notice_budget);
+							}
+							// issue #6016: the last good list stays in service. When Suppression took entries out of it, the snapshot from
+							// before Suppression is put back, because this refused download cannot bring those entries back. A row
+							// with none, in an alias without entries, gets an empty list, as one without IPs does below.
+							if ($ip_over) {
+								unlink_if_exists("{$file_dwn}.pre");	// a pre-script's copy
+								pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold',
+									"More than {$ip_limit} networks, the Firewall Maximum Table Entries of pfSense");
+								@file_put_contents("{$file_dwn}.limit", (string) $ip_limit);
+								$pfb_kept = "{$pfbfolder}/{$header}.txt";
+								$pfb_kept_exists = file_exists($pfb_kept);
+								if (!$pfb_kept_exists && !@filesize("{$pfb['aliasdir']}/{$alias}.txt")) {
+									@file_put_contents($pfb_kept, $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}\n" : '', LOCK_EX);
+								}
+								if ($pfb_kept_exists && !empty($pfb['supp_restore_headers'][$header])) {
+									$pfb_snap = pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header);
+									$pfb_before = ($pfbadv && is_file($pfb_snap)) ? @file_get_contents($pfb_snap) : FALSE;
+									// copy() does not check the disk: an empty or cut snapshot is not this list.
+									$pfb_whole = FALSE;
+									if (is_string($pfb_before) && $pfb_before !== '' && str_ends_with($pfb_before, "\n")) {
+										$pfb_agg = @file_get_contents("{$pfborig}/{$header}.aggcount");
+										$pfb_whole = is_string($pfb_agg) && substr_count($pfb_before, "\n") === (int) $pfb_agg;
+									}
+									if ($pfb_whole) {
+										pfb_ip_unapplied_mark($alias);
+										// pfb_list_stage() unlinks its third path, so that path is a copy and the snapshot stays.
+										if (pfb_list_stage($pfb_kept, $pfb_before, "{$pfbfolder}/{$header}.txt.copy")) {
+											$pfb_alias_lists[] = "{$alias}";
+											$pfb['repcheck'] = TRUE;
+											if ($pfb['supp'] === PfbToggle::On) {
+												$pfb['supp_update'] = TRUE;
+											}
+										} else {
+											$pfb['supp_apply_failed'] = TRUE;
+										}
+										unset($pfb_before);
+									} else {
+										// The record still advances: holding it would rebuild every Deny list on each pass.
+										pfb_logger("\n[ {$header} ] The removed Suppression entries wait for a download that fits.\n", 1);
+									}
+								}
+								continue;
 							}
 							if ($feed_oversize > 0) {
 								pfb_logger("\n[ {$header} ] {$feed_oversize} line(s) over " . PFB_FEED_MAX_LINE_BYTES . " bytes skipped\n", 2);
@@ -5667,6 +5854,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// alias-pass, iff no row in it failed -- a per-row close let a later
 				// feed's success mask an earlier feed's still-live failure.
 				pfb_download_ledger_close_if_clean('ip', $alias, $pfb_dl_failed, $pfb['dbdir']);
+				pfb_ip_limit_ledger($list, $alias, $pfb['origdir'], $pfb['dbdir']);
 
 				// issue #1958/#2059: ADR-61 symmetric ownership -- close the 'script'
 				// stage entry once for the WHOLE alias-pass, iff no row's pre- or
