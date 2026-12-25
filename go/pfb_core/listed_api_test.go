@@ -102,6 +102,7 @@ func newListedRig(t *testing.T) *listedRig {
 	r.set("ip-set/Own/ipv4", map[string]any{"action": "alias_only", "listClass": "native"}, "100.64.0.0/10")
 	r.set("ip-set/Seen/ipv4", map[string]any{"action": "match", "listClass": "match"}, "100.64.0.1")
 	r.set("ip-aggregate/deny/ipv4", map[string]any{"action": "alias_only", "listClass": "deny"}, "192.0.2.0/25", "198.51.100.0/24", "2.125.160.0/24")
+	r.write("state/ipsets.state", "{}")
 	return r
 }
 
@@ -279,7 +280,9 @@ func TestLookupListedSaysWhatAnUnlockTookOut(t *testing.T) {
 // Scenario (#4300): an address that a feed lists and Suppression keeps out of the feed's set is said to be suppressed, with that feed.
 func TestLookupListedSaysWhatSuppressionTookOut(t *testing.T) {
 	r := newListedRig(t)
-	r.write("db/original/A1_v4.parsed.ip", "192.0.2.0/25\n203.0.113.9\n")
+	r.write("db/original/A1_v4.parsed.ip", "192.0.2.0/25\n203.0.113.9\n203.0.113.10\n")
+	r.write("db/original/Land_v4.parsed.ip", "203.0.113.10\n")
+	r.wants("203.0.113.10", "pfB_Abuse_v4 suppressed 203.0.113.10 [A1_v4 feed 203.0.113.10, Land_v4 geoip 203.0.113.10]")
 	r.write("db/original/S1_v4.parsed.ip", "203.0.113.0/24")
 	r.write("db/original/Land_v4.parsed.ip", "198.51.100.200\n")
 	r.write("db/original/Abuse_custom_v4.parsed.ip", "203.0.113.8\n") // what the administrator typed is not suppressed
@@ -495,6 +498,24 @@ func TestLookupListedSaysWhatItCannotTell(t *testing.T) {
 	r.wants("192.0.2.77", "pfB_Abuse_v4 held 192.0.2.0/25 []", "pfB_DNSBLIP_v4 held 192.0.2.77 []", "pfB_Deny_Aggregated_v4 held 192.0.2.0/25 []")
 
 	r = newListedRig(t)
+	if err := os.Remove(filepath.Join(r.stateDir, "ipsets.state")); err != nil { // an Update of the DNSBL alone builds DNSBLIP's sets, and no other
+		t.Fatal(err)
+	}
+	if got := unknown(r, "192.0.2.77"); got != "sets" || len(r.said("192.0.2.77")) != 3 {
+		t.Errorf("with sets, before an Update of the IP lists: unknown %q, %q", got, r.said("192.0.2.77"))
+	}
+	r.write("state/ipsets.state", "{}")
+	r.write("db/original/S1_v4.parsed.ip/x", "") // a folder: no list that can be read
+	if got := unknown(r, "203.0.113.9"); got != "sets" {
+		t.Errorf("with a feed's list that cannot be read: %q", got)
+	}
+	r.write("db/ip_lists.groups", "damaged")
+	r.events.ListsChanged()
+	if got := unknown(r, "192.0.2.77"); got != "feeds" {
+		t.Errorf("with groups that cannot be read: %q", got)
+	}
+
+	r = newListedRig(t)
 	if _, err := r.store.Publish("ip-set/New/ipv4", []string{"203.0.113.77"}, map[string]any{"action": "deny", "listClass": "deny"}); err != nil {
 		t.Fatal(err)
 	}
@@ -509,11 +530,19 @@ func TestLookupListedSaysWhatItCannotTell(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.wants("192.0.2.200", "pfB_New_v4 unknown not_applied []", "pfB_Spam_v4 unknown unreadable []")
+	for _, a := range r.lookup(`{"addresses": ["192.0.2.200", "::ffff:192.0.2.200"]}`).Addresses {
+		if len(a.Sets) != 2 {
+			t.Errorf("an address asked twice: %d sets, want 2", len(a.Sets))
+		}
+	}
 	if spam := r.lookup(`{"addresses": ["192.0.2.200"]}`).Addresses[0].Sets[1]; !spam.Pending {
 		t.Errorf("a set that cannot be read, with a newer one to come: %+v", spam)
 	}
 
 	r.store = resources.Open(filepath.Join(r.dir, "none"))
+	if err := os.Remove(filepath.Join(r.stateDir, "ipsets.state")); err != nil {
+		t.Fatal(err)
+	}
 	if got := unknown(r, "192.0.2.5"); got != "sets" {
 		t.Errorf("before the first Update: %q", got)
 	}
@@ -526,9 +555,6 @@ func TestLookupListedSaysWhatItCannotTell(t *testing.T) {
 	r.write("state/ipsets.state", "{}")
 	if got := unknown(r, "192.0.2.5"); got != "" {
 		t.Errorf("after an Update that had no set to build: %q", got)
-	}
-	if err := os.Remove(filepath.Join(r.stateDir, "ipsets.state")); err != nil {
-		t.Fatal(err)
 	}
 	r.write("none/index.json", "damaged")
 	if got := unknown(r, "192.0.2.5"); got != "sets" {
@@ -669,6 +695,7 @@ func TestLookupListedRefusesWhatItCannotLookUp(t *testing.T) {
 		`{"domains": ["."]}`:                                       "domains[0]",
 		`{"domains": ["a b.example"]}`:                             "domains[0]",
 		`{"domains": ["` + strings.Repeat("a", 64) + `.example"]}`: "domains[0]",
+		`{"domains": ["` + strings.Repeat("a.", 124) + `aaaaaa"]}`: "domains[0]", // 254 characters
 		`{"domains": ["a.example"], "client": "x"}`:                "client",
 		`{"domains": ["a.example"], "time": -1}`:                   "time",
 		`{"addresses": [` + many(1025, `"192.0.2.1"`) + `]}`:       "addresses",
@@ -716,7 +743,7 @@ func TestLookupListedChangesNothingAndTakesTurns(t *testing.T) {
 	methods, done := map[string]method{}, make(chan error, 1)
 	r.wrap(methods)
 	go func() {
-		_, err := methods["LookupListed"].call(ctx, []byte(`{"addresses": ["192.0.2.9"]}`))
+		_, err := methods["LookupListed"].call(ctx, []byte(`{"domains": ["a.example"]}`)) // which needs no context but for its turn
 		done <- err
 	}()
 	cancel()
@@ -737,6 +764,7 @@ func TestCoreAnswersLookupListed(t *testing.T) {
 		if g, err := store.Publish("ip-set/A/ipv4", []string{"192.0.2.0/24"}, map[string]any{"action": "deny", "listClass": "deny"}); err != nil || store.Applied("ip-set/A/ipv4", g) != nil {
 			t.Fatal(err)
 		}
+		writeFile(t, filepath.Join(dir, "state", "ipsets.state"), "{}")
 		args, want := dnsOnlyFlags(t, dir), "country asn"
 		if safe {
 			args, want = append(args, "--dns-only"), "feeds country asn"

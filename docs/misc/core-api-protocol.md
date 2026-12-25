@@ -29,7 +29,7 @@ whether pfB-DNS is enabled or not.
 - Any HTTP method but `POST` is `method_not_allowed` (`Allow: POST`). A path that is not `/v1/<a method Core has>` is
   `not_found`, an unknown version included. On pfSense the Outpost answers [SimulateFirewall](#simulatefirewall) itself.
 - A Core started with `--dns-only` (issue #4986: the Outpost's crash-loop safe mode) serves the settings and resource reads,
-  `SettingsChanged` and pfB-DNS's own methods; `FilterReloaded` does what `PlatformChanged` does. Any other mutating method is `unavailable`, and the methods of the parts it
+  `SettingsChanged`, `LookupListed` and pfB-DNS's own methods; `FilterReloaded` does what `PlatformChanged` does. Any other mutating method is `unavailable`, and the methods of the parts it
   leaves out (the logs, the DNS statistics, the metrics, CrowdSec, the list scripts, the feeds catalog) are `not_found`.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
@@ -2033,7 +2033,8 @@ it does or may too, or the anchor is stepped into again and matches there, pf's 
 Read-only. Issue #4300: what the lists in force say of up to 1024 addresses and domains, for a page that shows many. It resolves nothing and
 changes nothing. One lookup runs at a time; another waits for it. The answers are in the order asked. An address or a domain that is none is
 `invalid_argument`, naming it (`addresses[<index>]`, `domains[<index>]`), and nothing is looked up. An IDN may be given as text or in its `xn--` form.
-A domain is any name that a client can ask: a URL or an address among them is taken as a name.
+A domain is any name that a client can ask: a URL or an address among them is taken as a name. The answer spells each address and domain
+its own way: `::ffff:192.0.2.5` is `192.0.2.5`, and a domain is in lower case, in its `xn--` form and without the trailing dot.
 
 ```json
 {"addresses": [{"address": "192.0.2.5", "country": "NL", "asn": "  ASN:  AS64500 | domain:  example.com |", "unknown": [],
@@ -2053,22 +2054,31 @@ be those of the newer one. Once an Update has applied that the package is off, t
 | `class` | `deny`, `permit`, `match`, `native`, or `crowdsec` |
 | `action`, `direction` | what pfBlockerNG's own rules do with the set: `deny`, `permit` or `match`, for new connections that go out (`egress`) or come in (`ingress`). `alias_only`: it has no rule of pfBlockerNG's, and only the administrator's rules say what it does. CrowdSec's set has neither key |
 | `state` | `held`; `unlocked`: a temporary unlock keeps the address out of it until `expires` (Unix seconds); `suppressed`: a feed lists the address and Suppression keeps it out; `unknown`, with `reason` |
-| `reason` | `not_applied`: the firewall has not been given the set yet, or not since the package was turned on; `unreadable`; `not_loaded`: CrowdSec's bouncer has read no decisions since it started, does not run although it is on, or is off with its tables not emptied yet, so its table keeps what it had |
-| `entry` | the set's own row that holds the address, which Aggregation can have made wider than the feed's; of a `suppressed` one, the feed's |
+| `reason` | `not_applied`: the firewall has not been given the set yet, or not since the package was turned on; `unreadable`; `not_loaded`: CrowdSec's bouncer has read no decisions since it started, could not write the table last, or does not run and has not emptied its tables, so the table keeps what it had |
+| `entry` | the set's own row that holds the address, which Aggregation can have made wider than the feed's; of a `suppressed` one, the feed's; and the address itself where the set was built without it for an unlock |
 | `feeds` | the lists that the set was made from and that have the address, each with its `entry` as the last Update published it and its `kind`: `feed`, `geoip`, `custom` (the group's Custom List) or `dnsbl` (DNSBLIP). `feed` of a continent's set is the country's list that has the address, else the continent's. De-Duplication leaves an address in one list of several |
 | `reputation` | `{"network", "feed", "entry"}`, only for a /24 that Reputation blocks as a whole: the feed that lists the address itself, or the word `Reputation` and the /24 |
 | `origin`, `scenario` | of CrowdSec's decision |
 
 `suppressed` is judged by the settings and the feeds' parsed lists of now, for the Deny groups' own sets; DNSBLIP, GeoIP and the combined sets have no such row.
+
+**A record, not a reading.** Core answers from what it had the firewall load, and reads no table. So an answer can differ from the firewall:
+
+- while an Update applies its sets, until it ends;
+- while a temporary unlock is being carried out or taken back, or that fails: the unlock's own state counts, `unlocked` until `expires` and `held` after it;
+- when an unlock ended because the address was added to Suppression or a Permit list: the address stays out of the table, and the set is `held`, until the next Update is applied;
+- when an address was unlocked after a newer set without it was published: the older set that the firewall still has (`pending`) says `unlocked`, and keeps the address;
+- with the package off on nftables, where the Outpost leaves its sets loaded and none is named.
+
 Core evaluates no firewall rule here: a set that holds an address blocks it only where a rule uses the set.
 
 `unknown` of an address names what Core cannot tell, so that its absence from the answer means nothing: `sets` (no resource store, one that
-cannot be read, a feed's list that cannot be read, or no Update of the IP lists yet), `feeds` (a Core without the event log), `country` and `asn` (the database is missing or cannot be read).
+cannot be read, a feed's list that cannot be read, or no Update of the IP lists yet: then the sets named may not be all), `feeds` (a Core without the event log, or a published list that cannot be read), `country` and `asn` (the database is missing or cannot be read).
 
 **Domains.** `result` is the step of [the DNS trace](dns-trace.md) that decides the name before anything is resolved, mostly `layers`, for an
 A query: its codes and details are listed there. A CNAME target is not judged, as that takes an answer. `client` is the address whose Group
 Policies apply, and `time` (Unix seconds, default now) the moment their Schedules are read at. The answer's `client` is the trace's `clients`
-step: without a client its code is `no_client`, and the domains were looked up for Baseline alone. `mac_unknown` there means that the client
+step: without a client its code is `no_client`, or one that says more, such as `no_snapshot`, `dnsbl_off` or `blocking_off`, and the domains were looked up for Baseline alone. `mac_unknown` there means that the client
 may be a User whose policies are not in the answer. It is left out when no domain came as far, as when pfB-DNS refuses the client. `generation`
 is that of the DNSBL snapshot that the domain was looked up in. Without pfB-DNS each `result` is
 `unknown` with the code `not_serving`.

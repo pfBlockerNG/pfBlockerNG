@@ -51,23 +51,19 @@ var errNoSets = errors.New("no Update has built the IP sets")
 
 // SetsHolding are the sets that say something of each of addrs, by table: those the firewall was last given, less the unlocks of now; and
 // tables is every table it was given of their families. A set that it does not have yet is unknown, or left out while the package is off
-// and nothing will give it one. An error means that nothing is known of any set. It writes nothing.
+// and nothing will give it one. With an error there may be sets that says leaves out. It writes nothing.
 func SetsHolding(ctx context.Context, store *resources.Store, stateDir string, off bool, addrs []netip.Addr, now time.Time) (says map[netip.Addr][]SetEntry, tables map[string]bool, err error) {
 	ids, err := store.AppliedIDs("ip-")
 	if err != nil {
 		return nil, nil, err
 	}
 	ids = slices.DeleteFunc(ids, func(id string) bool { _, ok := apply.Alias(id); return !ok })
-	if len(ids) == 0 {
-		if _, err := os.Stat(filepath.Join(stateDir, ipStateName)); err != nil {
-			return nil, nil, errNoSets
-		}
-	}
 	holes, err := IPHoles(store)
 	if err != nil {
 		return nil, nil, err
 	}
 	holes = LiveIPHoles(holes, now)
+	addrs = slices.Compact(slices.SortedFunc(slices.Values(addrs), netip.Addr.Compare)) // each once
 	says, tables = map[netip.Addr][]SetEntry{}, map[string]bool{}
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
@@ -98,6 +94,9 @@ func SetsHolding(ctx context.Context, store *resources.Store, stateDir string, o
 	}
 	for _, entries := range says {
 		slices.SortFunc(entries, func(a, b SetEntry) int { return cmp.Compare(a.Table, b.Table) })
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, ipStateName)); err != nil { // the sets there are came from an Update of the DNSBL alone
+		return says, tables, errNoSets
 	}
 	return says, tables, nil
 }

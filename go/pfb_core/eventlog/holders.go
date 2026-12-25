@@ -22,7 +22,8 @@ type Reputed struct {
 }
 
 // Holders are the lists that the table alias, of the list class class (deny, permit, match or native), was made from and that have addr.
-func (l *Log) Holders(class, alias string, addr netip.Addr) (holders []Holder, reputed Reputed) {
+// Not whole: a file of the lists could not be read, so one may be missing.
+func (l *Log) Holders(class, alias string, addr netip.Addr) (holders []Holder, reputed Reputed, whole bool) {
 	x := l.index()
 	family := "ipv6"
 	if addr.Is4() {
@@ -48,7 +49,7 @@ func (l *Log) Holders(class, alias string, addr netip.Addr) (holders []Holder, r
 		}
 		holders = append(holders, h)
 	}
-	return holders, reputed
+	return holders, reputed, !x.partial.Load()
 }
 
 // reputedIn is the network of Reputation by which the list p has addr; the zero one when p has it by an entry of its own, or not at all.

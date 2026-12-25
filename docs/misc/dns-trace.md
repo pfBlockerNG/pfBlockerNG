@@ -11,7 +11,7 @@ The trace runs the code that answers clients: it is not a second evaluator.
 | Part | Code | What the trace uses |
 | --- | --- | --- |
 | The composition | `Gateway.Trace` (`go/pfb_core/dns/trace.go`) | the Resolver ACL, DDR, the DNS name and the local records served now |
-| The clients | `Generation.Explain` (`go/pfb_core/clientpolicy`), through `pfbDNS.trace` | the function that `Resolve` uses, which also says why a policy does not apply |
+| The clients | `Generation.Explain` (`go/pfb_core/clientpolicy`), through `pfbDNS.tracer` | the function that `Resolve` uses, which also says why a policy does not apply |
 | The decider | `Frontend.Trace` (`go/pfb_core/dns/decider/trace.go`) | `Frontend.Resolve` on a module of its own, with the snapshot, the settings and the unlocks served now |
 | The forwarder | `Router.Tracer` (`go/pfb_core/dns/forward/trace.go`) | a router of its own, with copies of what the served one knows of its servers |
 
@@ -32,7 +32,7 @@ Nothing limits how many traces run at once: the caller has to.
 ## The query
 
 `TraceQuery`: the name (an IDN in its `xn--` form), the type (A by default), the client, the transport, the address asked (the listener) and
-`NoUpstream`. `pfbDNS.trace` also takes the time. The time applies to the Schedules of Group Policies alone: settings, temporary unlocks,
+`NoUpstream`. `pfbDNS.tracer` takes the time, for all the queries of one call. The time applies to the Schedules of Group Policies alone: settings, temporary unlocks,
 DNSBL Control and the servers are those of now. Without a client, Baseline alone applies and Unbound is asked as 127.0.0.1.
 
 The answer is the whole one, which a UDP client may get only after it asked again over TCP. A trace has as long as a client's query: twice

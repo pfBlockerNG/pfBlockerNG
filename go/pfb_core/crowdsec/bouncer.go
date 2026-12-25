@@ -107,7 +107,7 @@ type Ban struct {
 }
 
 // Banned is the ban that holds ip, a zero one for none, of those the bouncer keeps its table to. Not known: no pull has succeeded, and the
-// tables hold what an earlier bouncer left there.
+// tables hold what an earlier bouncer left there; or the last write to the table failed.
 func (b *Bouncer) Banned(ip netip.Addr) (ban Ban, known bool) { return b.d.banned(ip) }
 
 // Status is the bouncer's last published status; nil before its first.

@@ -41,7 +41,7 @@ type crowdSecHost struct {
 	retry          time.Duration
 
 	kick        chan struct{}
-	mu          sync.Mutex // guards running and answers for the API's reads
+	mu          sync.Mutex // guards running, answers and flushed for the API's reads
 	running     bouncer
 	answers     bouncer          // answers the SPOA: running, or last while it is started again (#4805); nil for none
 	cfg         *crowdsec.Config // what last runs or ran with

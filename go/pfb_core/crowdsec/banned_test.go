@@ -2,6 +2,7 @@ package crowdsec
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"testing"
 )
@@ -61,4 +62,31 @@ func TestABanIsAskedAboutDuringAPull(t *testing.T) {
 		}
 	}
 	<-done
+}
+
+// Scenario (#4300): what the bouncer knows says nothing about a table that it could not write, until a later pull has repaired that table.
+func TestABanIsNotKnownWhileItsTableCouldNotBeWritten(t *testing.T) {
+	h := newHarness(t, ok(startupBody), ok(emptyDelta))
+	h.pf.failOn = func(c tablesCall) error {
+		if c.op == "replace" && c.table == "crowdsec_v4" {
+			return errors.New("the table is refused")
+		}
+		return nil
+	}
+	b := &Bouncer{d: h.d}
+	known := func() (v4, v6 bool) {
+		if err := h.d.pull(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		_, v4 = b.Banned(netip.MustParseAddr("203.0.113.9"))
+		_, v6 = b.Banned(netip.MustParseAddr("2001:db8::1"))
+		return v4, v6
+	}
+	if v4, v6 := known(); v4 || !v6 {
+		t.Errorf("the IPv4 table was refused: known %t for IPv4, %t for IPv6", v4, v6)
+	}
+	h.pf.failOn = nil
+	if v4, v6 := known(); !v4 || !v6 {
+		t.Errorf("repaired: known %t for IPv4, %t for IPv6", v4, v6)
+	}
 }

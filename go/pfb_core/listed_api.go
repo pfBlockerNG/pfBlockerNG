@@ -208,11 +208,13 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 		if setsUnknown {
 			r.Unknown = append(r.Unknown, "sets")
 		}
-		if l.events == nil {
-			r.Unknown = append(r.Unknown, "feeds")
-		}
+		feeds := l.events != nil
 		for _, s := range sets[a] {
-			r.Sets = append(r.Sets, l.withFeeds(s, a, kind))
+			set, whole := l.withFeeds(s, a, kind)
+			r.Sets, feeds = append(r.Sets, set), feeds && whole
+		}
+		if !feeds {
+			r.Unknown = append(r.Unknown, "feeds")
 		}
 		r.Sets = append(r.Sets, suppressedSets(sets[a], suppressed[a], kind)...)
 		if s, ok := l.crowdSecSet(a); ok {
@@ -236,13 +238,13 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 	return out, nil
 }
 
-// withFeeds is s with the lists that have a in it.
-func (l *lister) withFeeds(s update.SetEntry, a netip.Addr, kind func(string) string) listedSet {
-	set := listedSet{SetEntry: s, Feeds: []listedFeed{}}
+// withFeeds is s with the lists that have a in it, and whether Core can tell them.
+func (l *lister) withFeeds(s update.SetEntry, a netip.Addr, kind func(string) string) (set listedSet, whole bool) {
+	set = listedSet{SetEntry: s, Feeds: []listedFeed{}}
 	if l.events == nil || s.State == update.SetUnknown {
-		return set
+		return set, l.events != nil
 	}
-	holders, reputed := l.events.Holders(s.Class, s.Table, a)
+	holders, reputed, whole := l.events.Holders(s.Class, s.Table, a)
 	for _, h := range holders {
 		k := kind(h.Feed)
 		if h.GeoIP {
@@ -253,7 +255,7 @@ func (l *lister) withFeeds(s update.SetEntry, a netip.Addr, kind func(string) st
 	if reputed.Network != "" {
 		set.Reputation = &reputed
 	}
-	return set
+	return set, whole
 }
 
 // suppressedSets are the sets of lists, but for those that said says something of already.
