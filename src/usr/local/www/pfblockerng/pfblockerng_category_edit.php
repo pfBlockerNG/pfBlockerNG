@@ -557,7 +557,7 @@ if ($_POST && isset($_POST['save'])) {
 			$pfb_posted_rows[] = array('url' => $pfb_posted, 'format' => $_POST['format-' . substr((string) $pfb_field, 4)] ?? '');
 		}
 	}
-	if (($_POST['cron'] ?? '') === 'Never' && pfb_group_geoip_only(array('row' => $pfb_posted_rows, 'whois_convert' => $_POST['whois_convert'] ?? ''))) {
+	if (($_POST['cron'] ?? '') === 'Never' && pfb_group_geoip_only($gtype, array('row' => $pfb_posted_rows, 'whois_convert' => $_POST['whois_convert'] ?? ''))) {
 		$input_errors[] = "Settings: Update Frequency cannot be 'Never' for a group that has only GeoIP feeds. MaxMind requires current data.";
 	}
 
@@ -655,7 +655,7 @@ if ($_POST && isset($_POST['save'])) {
 				}
 			}
 
-			if ($value == 'Hold' && $_POST["format-{$key_1}"] == 'geoip') {	// issue #5907
+			if ($value == 'Hold' && $_POST["format-{$key_1}"] == 'geoip' && $gtype != 'dnsbl') {	// issue #5907
 				$input_errors[] = "{$type} Source Definitions, Line {$line}: State cannot be 'HOLD' for a GeoIP feed. MaxMind requires current data.";
 			}
 
@@ -1289,7 +1289,7 @@ foreach ($rowdata[$rowid] as $tags) {
 			$row['state'] = 'Enabled';
 		}
 		// issue #5907: a GeoIP feed stored on Hold runs as ON; pfb_geoip_choices() leaves HOLD out for it
-		if ($row['state'] == 'Hold' && strtolower((string) ($row['format'] ?? '')) === 'geoip') {
+		if ($gtype != 'dnsbl' && $row['state'] == 'Hold' && strtolower((string) ($row['format'] ?? '')) === 'geoip') {
 			$row['state'] = 'Enabled';
 		}
 
@@ -1629,7 +1629,7 @@ $section->addInput(new Form_Select(
 $section->addInput(new Form_Select(
 	'cron',
 	'Update Frequency',
-	pfb_group_frequency_shown(['whois_convert' => $pconfig['whois_convert'] ?? ''] + $rowdata[$rowid], $pconfig['cron']),
+	pfb_group_frequency_shown($gtype, ['whois_convert' => $pconfig['whois_convert'] ?? ''] + $rowdata[$rowid], $pconfig['cron']),
 	$options_cron
 ))->setHelp('Default: <strong>Never</strong><br />'
 		. 'Choose how often feeds are checked. Uses <strong>Default Schedule</strong> on <strong>General</strong> unless <strong>Override Default Schedule</strong> is enabled. <strong>Never</strong> skips scheduled checks.'

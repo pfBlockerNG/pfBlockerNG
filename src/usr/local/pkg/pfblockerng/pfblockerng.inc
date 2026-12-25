@@ -1535,11 +1535,14 @@ function pfb_general_schedule_validate(array $post): array
 }
 
 /**
- * Has $group (stored, or posted in that shape) only GeoIP feeds, at least one (issue #5907)? They follow the country data whatever the group's
- * Update Frequency, so `Never`, which would seem to keep old data, is not offered. An empty row is no feed; a Custom List of domains and AS
- * numbers follows the frequency as a feed does.
+ * Has $group (stored, or posted in that shape), an IP group, only GeoIP feeds, at least one (issue #5907)? They follow the country data whatever
+ * the group's Update Frequency, so `Never`, which would seem to keep old data, is not offered. An empty row is no feed; a Custom List of domains
+ * and AS numbers follows the frequency as a feed does. A DNSBL group has no GeoIP feeds: Core takes `auto` and `rsync` there.
  */
-function pfb_group_geoip_only(array $group): bool {
+function pfb_group_geoip_only(string $gtype, array $group): bool {
+	if ($gtype === 'dnsbl') {
+		return FALSE;
+	}
 	$geoip = FALSE;
 	foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
 		if (!is_array($row) || empty($row['url'])) {
@@ -1554,13 +1557,13 @@ function pfb_group_geoip_only(array $group): bool {
 }
 
 /** The Update Frequency that $group, stored with $cron, shows (issue #5907): Once a day where `Never` is not offered. */
-function pfb_group_frequency_shown(array $group, string $cron): string {
-	return $cron === 'Never' && pfb_group_geoip_only($group) ? 'EveryDay' : $cron;
+function pfb_group_frequency_shown(string $gtype, array $group, string $cron): string {
+	return $cron === 'Never' && pfb_group_geoip_only($gtype, $group) ? 'EveryDay' : $cron;
 }
 
 /** $options, the Update Frequencies, without `Never` where $group is not offered it (issue #5907). */
-function pfb_group_frequency_options(array $group, array $options): array {
-	return pfb_group_geoip_only($group) ? array_diff_key($options, ['Never' => '']) : $options;
+function pfb_group_frequency_options(string $gtype, array $group, array $options): array {
+	return pfb_group_geoip_only($gtype, $group) ? array_diff_key($options, ['Never' => '']) : $options;
 }
 
 /** Validate and canonicalize a feed-group schedule override before config save. */
