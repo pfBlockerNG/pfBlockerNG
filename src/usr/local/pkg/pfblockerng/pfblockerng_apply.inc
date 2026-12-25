@@ -1538,13 +1538,16 @@ function pfb_filter_reload_exec(): int {
 	return ($retval === 0) ? 0 : -1;
 }
 
-// While an aggregated list is read it may hold four times the limit; the whole list is judged at the end.
+// While an aggregated list is read the ceiling is four times the limit, at most 8 million rows, and never
+// below the limit. The whole list is judged against the limit at the end.
 const PFB_IP_AGGREGATE_READ_FACTOR = 4;
+const PFB_IP_AGGREGATE_READ_MAX    = 8000000;
 
 /**
  * TRUE when the rows of an IP list collected so far, one per line, are more networks than $limit, pfSense's Firewall Maximum
  * Table Entries (issue #6016); $ip_data is empty then. Repeated rows count once; with $aggregate the rows count as CIDR
- * Aggregation leaves them. While such a list is read the bound is four times the limit; at the end it is the limit.
+ * Aggregation leaves them. While such a list is read the ceiling is four times the limit, at most 8 million rows and never
+ * below the limit; at the end the bound is the limit. When aggregation cannot run, the rows count against the limit then too.
  * $checked is the length at the last look: the shortest row, '1::' and its line end, is 4 bytes, so a normal list costs one
  * comparison per row, and the buffer never grows past about twice the bound.
  */
@@ -1552,18 +1555,32 @@ function pfb_ip_list_over_limit(string &$ip_data, int &$checked, int $limit, boo
 	if ($limit < 1) {
 		return FALSE;
 	}
-	$bound = ($aggregate && !$last) ? PFB_IP_AGGREGATE_READ_FACTOR * $limit : $limit;
+	$ceiling = PFB_IP_AGGREGATE_READ_FACTOR * $limit;
+	if ($ceiling > PFB_IP_AGGREGATE_READ_MAX) {
+		$ceiling = max(PFB_IP_AGGREGATE_READ_MAX, $limit);
+	}
+	$bound = ($aggregate && !$last) ? $ceiling : $limit;
 	if (!$last && strlen($ip_data) - $checked < $bound * 4) {
 		return FALSE;
 	}
-	if (substr_count($ip_data, "\n") > $bound) {
-		$rows = $aggregate ? pfb_ip_aggregated_rows($ip_data) : '';
-		if ($rows === '') {
-			// A part of the rows at a time, so the table of the rows seen stays small with a large limit too. The random seed
-			// spreads any list evenly over the parts.
-			$parts = intdiv($bound, 500000) + 1;
+	$lines = substr_count($ip_data, "\n");
+	if ($lines > $bound) {
+		$aggregated = $aggregate && pfb_ip_aggregated_rows($ip_data);
+		if ($aggregated) {
+			if (substr_count($ip_data, "\n") > $bound) {
+				$ip_data = '';
+				return TRUE;
+			}
+		} elseif ($aggregate && $ip_data === '') {
+			// Freed onto the work file and not read back whole: not a list.
+			return TRUE;
+		} else {
+			// About 500,000 of the rows in the buffer at a time, so the table of the rows seen stays small. The random seed
+			// spreads any list evenly over the parts. Counted against the limit: a failed aggregation does not use the ceiling.
+			$parts = intdiv($lines, 500000) + 1;
 			$seed  = ['seed' => random_int(0, 0x7fffffff)];
-			for ($part = 0, $count = 0; $part < $parts && $count <= $bound; $part++, $count += count($seen)) {
+			$rows  = '';
+			for ($part = 0, $count = 0; $part < $parts && $count <= $limit; $part++, $count += count($seen)) {
 				$seen = [];
 				for ($start = 0; ($end = strpos($ip_data, "\n", $start)) !== FALSE; $start = $end + 1) {
 					$row = substr($ip_data, $start, $end - $start);
@@ -1573,29 +1590,53 @@ function pfb_ip_list_over_limit(string &$ip_data, int &$checked, int $limit, boo
 					}
 				}
 			}
+			if (substr_count($rows, "\n") > $limit) {
+				$ip_data = '';
+				return TRUE;
+			}
+			$ip_data = $rows;
 		}
-		if (substr_count($rows, "\n") > $bound) {
-			$ip_data = '';
-			return TRUE;
-		}
-		$ip_data = $rows;
 	}
 	$checked = strlen($ip_data);
 	return FALSE;
 }
 
-/** The IPv4 rows as iprange aggregates them, or '' when it cannot. Its output is read from a pipe: written to a full disk it is cut, with exit status 0. */
-function pfb_ip_aggregated_rows(string $rows): string {
+/**
+ * Put iprange's aggregation of these rows back into $rows. FALSE when iprange cannot: the rows are read back from the
+ * work file, or left empty when that read is short — a short read is not a list. The output is a pipe, so a full disk
+ * cuts it and iprange still exits 0.
+ */
+function pfb_ip_aggregated_rows(string &$rows): bool {
 	global $pfb;
-	$in   = (string) @tempnam($pfb['dbdir'], 'pfb_lim_');
-	$made = '';
-	if ($in !== '' && @file_put_contents($in, $rows) === strlen($rows) &&
-	    ($pipe = popen(escapeshellarg($pfb['iprange'] ?? '/usr/local/bin/iprange') . ' ' . escapeshellarg($in) . ' 2>/dev/null', 'r')) !== FALSE) {
-		$made = (string) stream_get_contents($pipe);
-		$made = pclose($pipe) === 0 && str_ends_with($made, "\n") ? $made : '';
+	$in     = (string) @tempnam($pfb['dbdir'], 'pfb_lim_');
+	$length = strlen($rows);
+	if ($in === '' || @file_put_contents($in, $rows) !== $length) {
+		if ($in !== '') {
+			@unlink($in);
+		}
+		return FALSE;
 	}
+	$rows = '';
+	$pipe = popen(escapeshellarg($pfb['iprange'] ?? '/usr/local/bin/iprange') . ' ' . escapeshellarg($in) . ' 2>/dev/null', 'r');
+	$made = '';
+	$ok   = FALSE;
+	if ($pipe !== FALSE) {
+		$made = (string) stream_get_contents($pipe);
+		$ok   = pclose($pipe) === 0 && str_ends_with($made, "\n");
+	}
+	if ($ok) {
+		$rows = $made;
+		@unlink($in);
+		return TRUE;
+	}
+	$made = '';
+	$back = @file_get_contents($in);
 	@unlink($in);
-	return $made;
+	if (!is_string($back) || strlen($back) !== $length) {
+		return FALSE;
+	}
+	$rows = $back;
+	return FALSE;
 }
 
 // The sync status names the alias while any of its lists is over the limit. The '.limit' file of a refused list holds the limit it
@@ -5099,18 +5140,22 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// keeps its schedule: rebuilt from its previous download, or left for its schedule without one.
 						$pfb_feed_due	= pfb_schedule_feed_selected($scheduled_family, $header);
 						$pfb_unstaged	= !file_exists("{$pfbfolder}/{$header}.txt");
-						// issue #5704: only this family. A typed Custom List is never rebuilt for Suppression; a resolved one
-						// whose own list did not change is rebuilt from the resolution it already has.
+						// issue #5704: only this family. A typed Custom List is never rebuilt for Suppression. A resolved one
+						// whose own list did not change is rebuilt from the resolution it already has; a refused one (.limit)
+						// is named too, and with its .update marker it is resolved again.
 						// Advanced Invert is not $pfbadv; a Deny list still gets its native folder built back.
 						$pfb_deny_action = in_array($list['action'] ?? '', array('Deny_Both', 'Deny_Inbound', 'Deny_Outbound', 'Alias_Deny'), TRUE);
 						if ($pfb_deny_action && (($list['vtype'] === '_v4' && !empty($pfb['supp_restore_v4']))
 						    || ($list['vtype'] === '_v6' && !empty($pfb['supp_restore_v6'])))) {
 							if (!$custom) {
 								$pfb['supp_restore_headers'][$header] = TRUE;
-							} elseif (pfb_ip_custom_list_resolved($list, TRUE, TRUE) && !file_exists("{$pfbfolder}/{$header}.update")) {
-								$pfb['supp_restore_headers'][$header] = TRUE;
-								if (file_exists("{$pfborig}/{$header}.orig")) {
-									$pfb['supp_restore_keep_resolution'][$header] = TRUE;
+							} elseif (pfb_ip_custom_list_resolved($list, TRUE, TRUE)) {
+								$pfb_has_update = file_exists("{$pfbfolder}/{$header}.update");
+								if (!$pfb_has_update || file_exists("{$pfborig}/{$header}.limit")) {
+									$pfb['supp_restore_headers'][$header] = TRUE;
+									if (!$pfb_has_update && file_exists("{$pfborig}/{$header}.orig")) {
+										$pfb['supp_restore_keep_resolution'][$header] = TRUE;
+									}
 								}
 							}
 						}
@@ -5500,17 +5545,22 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								if (!$pfb_kept_exists && !@filesize("{$pfb['aliasdir']}/{$alias}.txt")) {
 									@file_put_contents($pfb_kept, $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}\n" : '', LOCK_EX);
 								}
-								// The refused download cannot bring back what Suppression took out of the kept list. The snapshot is that list from before Suppression.
 								if ($pfb_kept_exists && !empty($pfb['supp_restore_headers'][$header])) {
 									$pfb_snap = pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header);
-									if ($pfbadv && is_file($pfb_snap)) {
+									$pfb_before = ($pfbadv && is_file($pfb_snap)) ? @file_get_contents($pfb_snap) : FALSE;
+									// copy() does not check the disk: an empty or cut snapshot is not this list.
+									$pfb_whole = FALSE;
+									if (is_string($pfb_before) && $pfb_before !== '' && str_ends_with($pfb_before, "\n")) {
+										$pfb_agg = @file_get_contents("{$pfborig}/{$header}.aggcount");
+										$pfb_whole = is_string($pfb_agg) && substr_count($pfb_before, "\n") === (int) $pfb_agg;
+									}
+									if ($pfb_whole) {
 										pfb_ip_unapplied_mark($alias);
 										// pfb_list_stage() unlinks its third path, so that path is a copy and the snapshot stays.
-										$pfb_before = @file_get_contents($pfb_snap);
-										if ($pfb_before !== FALSE && pfb_list_stage($pfb_kept, $pfb_before, "{$pfbfolder}/{$header}.txt.copy")) {
+										if (pfb_list_stage($pfb_kept, $pfb_before, "{$pfbfolder}/{$header}.txt.copy")) {
 											$pfb_alias_lists[] = "{$alias}";
 											$pfb['repcheck'] = TRUE;
-											if (pfb_supp_update_active($pfbadv, $pfb['supp'] === PfbToggle::On)) {
+											if ($pfb['supp'] === PfbToggle::On) {
 												$pfb['supp_update'] = TRUE;
 											}
 										} else {
