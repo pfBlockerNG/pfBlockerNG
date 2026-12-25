@@ -60,8 +60,9 @@ final class RuntimeToggleOwnershipFlowTest extends TestCase
 			'assign',
 			"call:\$toggle_enabled('autonot'.\$dir)",
 			"call:\$toggle_enabled('autoaddrnot'.\$dir)",
-			"call:\$toggle_enabled(\$akey.\$dir)",
-		], $uses, 'the ownership-selected reader must not be replaced or bypassed before its three field-loop calls');
+			"call:\$toggle_enabled('autoports'.\$dir)",
+			"call:\$toggle_enabled('autoaddr'.\$dir)",
+		], $uses, 'the ownership-selected reader must not be replaced or bypassed before its four field-loop calls');
 	}
 
 	private static function tokenText(array|string $token): string

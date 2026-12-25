@@ -4863,9 +4863,8 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
  *     that cache is empty and every existing alias is reported missing (#636);
  *   - alias_get_type() gives reserved system table names (bogons, virusprot, ...)
  *     precedence over the configuration, so a reserved name passes save-time
- *     validation here while the rule builder (which requires an aliases/alias
- *     entry with a non-empty address) silently ignores it — an accepted setting
- *     that is dead at rule build. Reserved names must be rejected at save.
+ *     validation here although it names no alias of the user's: the rule would
+ *     be limited to a system table. Reserved names must be rejected at save.
  *
  * @param  array $post           The submitted form ($_POST).
  * @return array<int, string>    Human-readable input-error strings (empty when valid).
