@@ -444,7 +444,8 @@ func (u *updater) outcome(line Result) error {
 		Outcomes   map[string]string `json:"outcomes"`
 		Attempted  []string          `json:"attempted,omitempty"`
 		GeoIPReady *bool             `json:"geoipReady,omitempty"`
-	}{protocolVersion, line.Outcomes, line.Attempted, line.GeoIPReady})
+		Checked    []string          `json:"checked,omitempty"`
+	}{protocolVersion, line.Outcomes, line.Attempted, line.GeoIPReady, line.Checked})
 	if err == nil {
 		_, err = u.result.Write(append(b, '\n'))
 	}
@@ -457,7 +458,8 @@ func (u *updater) extrasStage() error {
 		u.extrasOut = u.extras.Stage(context.Background(), u.req.Extras)
 		u.didExtras(u.extrasOut)
 	}
-	line := Result{Outcomes: map[string]string{}, Attempted: u.extrasOut.Attempted, GeoIPReady: new(true)}
+	line := Result{Outcomes: map[string]string{}, Attempted: u.extrasOut.Attempted, GeoIPReady: new(true),
+		Checked: u.extrasOut.Succeeded}
 	for _, id := range u.extrasOut.Succeeded {
 		line.Outcomes[id] = worklist.OutcomeSuccess
 	}
@@ -710,13 +712,30 @@ func (u *updater) runFeeds(kinds ...string) error {
 		if item.Outcome == "" && r.PreScriptFailed && slices.Contains(u.stages[item.Feed.Kind].RefusedListScripts(item.Feed), "pre") {
 			item.Outcome = worklist.OutcomeRetryCapReach // as for a missing credential set: else the feed is due again each quarter hour
 		}
+		line := Result{Outcomes: map[string]string{}}
 		if item.Outcome != "" {
-			if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
+			line.Outcomes[item.Feed.ID] = item.Outcome
+		}
+		if checkedSource(item, r) {
+			line.Checked = []string{item.Feed.ID}
+		}
+		if item.Outcome != "" || line.Checked != nil {
+			if err := u.outcome(line); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// checkedSource is whether item, whose run is r, is a feed of the schedule whose source this Update asked and got all of: in its run, or in
+// the change probe before it.
+func checkedSource(item worklist.Item, r feedstage.Result) bool {
+	if item.Feed.Custom || strings.HasPrefix(item.Feed.ID, "blacklist:") {
+		return false
+	}
+	probed := item.Checked && item.Feed.Format != "whois" && item.Feed.Format != "asn" // which are resolved in their run alone
+	return r.Answered || probed && (r.SourceChanged || item.Change.Verdict == feedstage.VerdictUnchanged && item.Outcome == worklist.OutcomeSuccess)
 }
 
 // refusedAccess names the credential set to check when the server answered a feed that uses one with 401 or 403.

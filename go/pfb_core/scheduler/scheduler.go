@@ -392,12 +392,21 @@ func (s *Scheduler) recoverReceipt() error {
 func (s *Scheduler) reconcile(at int64, reserved map[string]int64, res update.Result, runErr error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if errors.Is(runErr, update.ErrDeferred) {
-		return nil
+	if errors.Is(runErr, update.ErrDeferred) && len(res.Checked) == 0 {
+		return nil // else res holds what it checked alone
 	}
 	next := maps.Clone(s.st)
 	if next == nil {
 		next = schedule.State{}
+	}
+	check := func(id string) { // stamps the check and completes nothing: an occurrence that is due stays due
+		if _, err := schedule.RecordOutcome(schedule.State{}, id, schedule.Success, at, nil); err != nil {
+			s.cfg.Logf("scheduler: the check of %q was rejected: %v", id, err)
+			return
+		}
+		it := next[id]
+		it.LastSuccessfulCheck = &at
+		next[id] = it
 	}
 	for id, outcome := range res.Outcomes {
 		it := next[id]
@@ -413,13 +422,11 @@ func (s *Scheduler) reconcile(at int64, reserved map[string]int64, res update.Re
 			continue
 		}
 		if outcome == "success" {
-			if _, recErr := schedule.RecordOutcome(schedule.State{}, id, schedule.Success, at, nil); recErr != nil {
-				s.cfg.Logf("scheduler: the outcome %q of %q was rejected: %v", outcome, id, recErr)
-				continue
-			}
-			it.LastSuccessfulCheck = &at
-			next[id] = it
+			check(id)
 		}
+	}
+	for _, id := range res.Checked {
+		check(id)
 	}
 	for _, id := range res.Attempted {
 		if !strings.HasPrefix(id, extraPrefix) {

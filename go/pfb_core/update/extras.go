@@ -20,8 +20,9 @@ import (
 // (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
 // (apply.inc:2466-2520: the Blacklist enabled, the provider selected with a category, its folder missing or empty; only
 // those providers are fetched). A manual Update can also ask for the data again (Redownload, issue #5906). Of a run for missing
-// data only a successful MaxMind download is reported, as the check of the country data it is (#5863): the scheduler did not
-// capture its id. The country conversion runs only when its source changed: after a new MaxMind download (the geoip.update
+// data only what is a check is reported, as the scheduler did not capture its id: MaxMind downloads that all succeeded, of the country
+// data (#5863), and the archives of all selected Blacklist providers (#5886). The country conversion runs only when its source changed: after a
+// new MaxMind download (the geoip.update
 // marker the download leaves), when the country folder lacks its data or when the MaxMind locale changed (localeChanged). It is left out
 // when there is neither MaxMind access nor a CSV to convert. CSVs left unconverted (feedfetch.GeoIPUnconverted: a conversion that failed,
 // was stopped, or was skipped as the database download failed) are converted by the next due extra:dcc, whatever its downloads did. An
@@ -58,7 +59,7 @@ type Extras struct {
 // ExtrasOutcome is what stage 5 did.
 type ExtrasOutcome struct {
 	// The outcomes, in run order. Succeeded: an extra:dcc, due or not, whose MaxMind downloads all succeeded, whatever else
-	// failed, a due extra:bl that succeeded, and one run for Redownload whose archives were all downloaded. Unchecked: a due
+	// failed, a due extra:bl that succeeded, and one, due or not, that downloaded the archives of all selected providers. Unchecked: a due
 	// extra:dcc that succeeded without asking MaxMind. Attempted: the other due ones, which failed or had nothing to run.
 	Succeeded, Unchecked, Attempted []string
 	// GeoIPChanged: the country conversion published new country lists (worklist.Input.GeoIPChanged, GeoSets.GeoIPChanged).
@@ -139,7 +140,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		}
 		out.Changed = out.Changed || id == "extra:dcc" && (code == 2 || code == 3)
 		switch {
-		case downloaded("geoip", res.Rows), again && downloaded("blacklist", res.Rows):
+		case downloaded("geoip", res.Rows), len(providers) == len(x.selected()) && downloaded("blacklist", res.Rows):
 			out.Succeeded = append(out.Succeeded, id)
 		case !isDue:
 		case code != 0 && code != 2:

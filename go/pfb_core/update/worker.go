@@ -219,7 +219,7 @@ func decodeWorkerState(r io.Reader) (workerState, error) {
 		}
 	}
 	if state.FinishedAt == nil {
-		if state.Settled || state.ExitCode != nil || state.Signal != 0 || state.CoreDumped || state.Failure != "" || len(state.Result.Outcomes) != 0 || len(state.Result.Attempted) != 0 || state.Result.GeoIPReady != nil {
+		if state.Settled || state.ExitCode != nil || state.Signal != 0 || state.CoreDumped || state.Failure != "" || len(state.Result.Outcomes) != 0 || len(state.Result.Attempted) != 0 || len(state.Result.Checked) != 0 || state.Result.GeoIPReady != nil {
 			return state, errors.New("the unfinished worker state contains a terminal result")
 		}
 	} else if *state.FinishedAt < state.StartedAt || state.Signal < 0 || state.Signal > 255 ||
@@ -280,7 +280,7 @@ func salvageUnfinished(logPath string) error {
 	}
 	defer f.Close()
 	res, readErr := readResult(f)
-	if len(res.Outcomes) == 0 && len(res.Attempted) == 0 && res.GeoIPReady == nil {
+	if len(res.Outcomes) == 0 && len(res.Attempted) == 0 && len(res.Checked) == 0 && res.GeoIPReady == nil {
 		return nil
 	}
 	state.Result = res
@@ -350,7 +350,7 @@ func (s workerState) outcome() (Result, error) {
 		return s.Result, errors.New("the worker was interrupted before publishing completion")
 	}
 	if s.ExitCode != nil && *s.ExitCode == deferredStatus {
-		return Result{}, ErrDeferred
+		return s.Result, ErrDeferred // what runWorker left of it
 	}
 	if s.Signal != 0 {
 		dump := ""
@@ -597,7 +597,7 @@ func runWorker(logPath string) int {
 		state.Failure = err.Error()
 	}
 	if state.ExitCode != nil && *state.ExitCode == deferredStatus {
-		state.Result = Result{}
+		state.Result = Result{Checked: state.Result.Checked}
 	}
 	finished := max(time.Now().Unix(), state.StartedAt)
 	state.FinishedAt = &finished

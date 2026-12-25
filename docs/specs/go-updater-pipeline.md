@@ -606,7 +606,7 @@ body, and a set that reaches or leaves the empty set is replaced, never changed 
 | A feed fails to fetch, a script fails, a parse is empty | The feed keeps last-known-good; an issue is raised; its outcome is not `success` | The schedule (the occurrence stays pending) and the feed's `.fail` state; a pre-script that is missing completes the occurrence (`retry-cap-reached`, #4381) |
 | A due Extra fails (`extra:dcc` with its MaxMind downloads good is `success`, stage 5) | `attempted`; previous data kept | Its next occurrence; sooner, any Update but an `apply` while MaxMind, TOP1M or Blacklist data that the settings ask for is missing (missing ASN data starts none) |
 | The Core Updater dies before the apply | The Update is `failed`; published generations stay; no cursor moved | The next Update finds generation and cursor apart and applies |
-| The apply defers (exit 75) | `skipped`; nothing settled | The tick asks the Core API for an `apply` Update (`extra.inc:6489-6505`) |
+| The apply defers (exit 75) | `skipped`; nothing settled, but the times of the source checks are recorded (issue #5886) | The tick asks the Core API for an `apply` Update (`extra.inc:6489-6505`) |
 | The apply fails for one resource | That cursor stays; the others advance; exit 1 | The pending marker and ledger flag stay (`extra.inc:6859-6863`); the tick's `apply` Update and the ADR-61 reconcile retry |
 | The Core API is down | No new Update; a running one continues, and its apply defers if it cannot fetch | The tick logs it and tries again |
 
