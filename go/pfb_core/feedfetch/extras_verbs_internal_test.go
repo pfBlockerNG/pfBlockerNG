@@ -244,17 +244,18 @@ func TestADccWithNoRowStillConvertsAndReportsTheGeoIPChange(t *testing.T) {
 }
 
 // A run's configuration carries every setting the transfers need: the MaxMind credentials, the IPinfo and TOP1M tokens,
-// the database folder for the update markers, the ASN table hook, and the change detector for dcc alone (#4119 review).
+// the database folder for the update markers, the ASN table hook, and the change detector for dcc alone (#4119 review), and the force of a forced
+// download (issue #5906).
 func TestAVerbsConfigurationCarriesItsSettings(t *testing.T) {
 	s := verbSettings()
 	s.Top1MToken = "tt"
 	for verb, detect := range map[string]bool{"dcc": true, "dc": false, "al": false, "bl": false} {
 		ran := false
-		c := ExtrasVerb{Name: verb, GeoIPShare: "/share", DBDir: "/db", Settings: s,
+		c := ExtrasVerb{Name: verb, GeoIPShare: "/share", DBDir: "/db", Settings: s, Force: detect,
 			ASNTable: func(context.Context) { ran = true }}.config()
 		if c.DBDir != "/db" || c.MaxMindAccount != "1" || c.MaxMindKey != "mk" || c.ASNToken != "it" || c.Top1MToken != "tt" ||
-			c.Detect != detect || c.ASNTable == nil {
-			t.Errorf("%s: config = %+v, want every setting and detect %v", verb, c, detect)
+			c.Detect != detect || c.Force != detect || c.ASNTable == nil {
+			t.Errorf("%s: config = %+v, want every setting, and detect and force %v", verb, c, detect)
 			continue
 		}
 		if c.ASNTable(context.Background()); !ran {

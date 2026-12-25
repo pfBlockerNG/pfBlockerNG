@@ -18,12 +18,12 @@ final class ForcedDownloadHelpTest extends TestCase
 	public function testTheHoldHelpNamesTheForcedDownloadOfAllFeeds(): void
 	{
 		$this->assertSame(1, preg_match('~<dt><strong>HOLD</strong></dt><dd>(.*?)</dd>~', self::page('pfblockerng_category_edit.php'), $help), 'the HOLD help was not found');
-		$this->assertSame('Download List only once. To download it again, set Force download to All feeds on Update.', strip_tags($help[1]));
+		$this->assertSame('Download List only once. To download it again, set Force download to All feeds or All downloadable data on Update.', strip_tags($help[1]));
 	}
 
 	public function testTheNeverHelpNamesTheForcedDownloadOfAllFeeds(): void
 	{
-		$this->assertStringContainsString('With <strong>Never</strong>, a feed that has its list is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> on <strong>Update</strong>.',
+		$this->assertStringContainsString('With <strong>Never</strong>, a feed that has its list is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.',
 			self::page('pfblockerng_category_edit.php'));
 	}
 
@@ -34,6 +34,7 @@ final class ForcedDownloadHelpTest extends TestCase
 			'nothing chosen'       => [[], FALSE, 'none'],
 			'both chosen'          => [['pfb_force_parse' => 'on', 'pfb_force_download' => 'feeds'], TRUE, 'feeds'],
 			'the scheduled feeds'  => [['pfb_force_download' => 'scheduled'], FALSE, 'scheduled'],
+			'all data'             => [['pfb_force_download' => 'all'], FALSE, 'all'],
 			'an unknown download'  => [['pfb_force_download' => '../../etc/passwd'], FALSE, 'none'],
 			'a list of downloads'  => [['pfb_force_download' => ['feeds']], FALSE, 'none'],
 			'an unknown parse'     => [['pfb_force_parse' => ['on']], FALSE, 'none'],

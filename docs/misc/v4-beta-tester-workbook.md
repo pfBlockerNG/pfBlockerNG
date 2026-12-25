@@ -265,7 +265,9 @@ On **Update**, before you press Run Now:
   unless they are downloaded too. Off = only lists that actually changed
 - **Force download** — **None** = everyday run. **Scheduled feeds** =
   re-fetch the feeds, but not one that has its list and is on **HOLD** or in
-  a group set to **Never**. **All feeds** = re-fetch those too
+  a group set to **Never**. **All feeds** = re-fetch those too.
+  **All downloadable data** = also re-fetch the MaxMind, ASN, TOP1M and
+  DNSBL Category data in use, by the Run Scope
 
 If a run is already going, Run Now may be skipped. Use **View** / **End
 View** to watch the live log.

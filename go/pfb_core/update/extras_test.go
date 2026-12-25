@@ -54,6 +54,8 @@ func stand(x *Extras, exits map[string]int) *[]verbCall {
 			if res.OK && v.Convert != nil {
 				v.Convert(ctx)
 			}
+		} else {
+			res.Rows = []feedfetch.ExtrasRow{{Kind: "blacklist", Result: feedfetch.Result{OK: res.OK}}}
 		}
 		return code, res
 	}

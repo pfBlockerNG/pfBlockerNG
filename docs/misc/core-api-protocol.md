@@ -863,7 +863,7 @@ rebuilt from the projection by a `manual` Update of its scope that is no Reload 
 inside the apply window, by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. A `manual`
 Update of scope `both` that is a Reload rebuilds from the projection too, but for a Domain/AS list (`whoisConvert`), whose stored
 answer it parses again (issue #5831). In a group whose `updateFrequency` is `Never`, a Domain/AS list is resolved once: again only when its
-text changed, when it was a typed list before, or by `forceDownload` `feeds` (issue #5857). Every other Update leaves the list as it is; a Reload of one scope parses the stored text again.
+text changed, when it was a typed list before, or by `forceDownload` `feeds` or `all` (issue #5857). Every other Update leaves the list as it is; a Reload of one scope parses the stored text again.
 Any `parse` takes the projection's text when none is stored.
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
@@ -1461,7 +1461,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 
 | `trigger` | Runs | Other parameters |
 |---|---|---|
-| `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled` or `feeds`, default `none`); of the Extras, whatever the scope and what is forced, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
+| `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
 | `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope`, `forceParse` and `forceDownload` are refused |
 
@@ -1472,15 +1472,23 @@ What `forceDownload` downloads again, whether it is due or not and without askin
 | `none` | nothing |
 | `scheduled` | the enabled feeds of the scope, but for one that has its list and whose group's `updateFrequency` is `Never` or whose `state` is `hold` |
 | `feeds` | every enabled feed of the scope, those included (issue #5857) |
+| `all` | what `feeds` does, and of the Extras what is set up and in use: with scope `ip` the MaxMind and ASN data, with `dnsbl` the TOP1M list and the archives of the selected Blacklist providers, with `both` all of them |
 
 A feed whose body turns out unchanged is not parsed again without `forceParse`, but for one with a list script and a typed Custom
 List. With it every feed of the scope is parsed again, whatever `forceDownload` is, one that `scheduled` leaves out from its saved
 download, without a request. Only a feed that `forceDownload` downloads while its credential set lacks a value is not run.
 
-A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` alone. Without its saved download,
+A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` and `all` alone. Without its saved download,
 `forceParse` leaves its list as it is. When its download fails, the feed keeps its list and nothing retries it. A feed that has no list
 yet is downloaded once, by any `forceDownload` or `forceParse` of its scope. A `geoip` feed set to `Never` reads the country data
 and asks no source, so it is still built when that data changes.
+
+An Extra that `all` downloads and that fails keeps its data and is listed among the failures; nothing retries it before its next
+scheduled run, unless its MaxMind, TOP1M or Blacklist data is missing: any Update but an `apply` asks for that again. What
+succeeds counts as a check (`lastSuccessfulCheck`): the MaxMind downloads for `extra:dcc`, the archives for `extra:bl`. A
+scheduled run that is due stays due. An unchanged TOP1M list is not published again; MaxMind and ASN data is converted and a
+Blacklist archive unpacked after each download, as after a scheduled one. While data of `extra:dcc` is missing, all its sources
+in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whether it changed.
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `forceParse`, `forceDownload`) and nothing
@@ -2406,9 +2414,9 @@ family covers besides its own `table`, each as far as its feeds hold the address
 The worker receives this request on stdin and reports progress and results as follows:
 
 - **stdin:** one JSON object, `{"version": 1, "trigger": "scheduled|manual|apply|retry", "scope": "ip|dnsbl|both",
-  "force": "none|parse|download|both", "reach": "feeds", "feeds": [ids], "extras": ["extra:dcc", "extra:bl"], "lifecycle": "install", "pkgOp":
+  "force": "none|parse|download|both", "reach": "feeds|all", "feeds": [ids], "extras": ["extra:dcc", "extra:bl"], "lifecycle": "install", "pkgOp":
   "install|upgrade|reinstall|delete"}`. `force` is the forced parts of `StartUpdate`, `both` for a parse and a download, and `reach` is there only when the
-  forced download takes all feeds. `reach`, `feeds`, `extras`, `lifecycle` and `pkgOp` are left out when empty, and the last two
+  forced download takes all feeds (`feeds`) or the Extras too (`all`). `reach`, `feeds`, `extras`, `lifecycle` and `pkgOp` are left out when empty, and the last two
   are what `StartUpdate` was given; a feed id is the schedule's (`ipv4:<header>_v4`, `ipv6:<header>_v6`, `dnsbl:<header>`). A `scheduled` or `retry`
   Update names what to run; a `manual` one runs its scope. `lifecycle` is only
   `install` and `pkgOp` only `install`, `upgrade`, `reinstall` or `delete`; absent or `null` is none, and any other value or

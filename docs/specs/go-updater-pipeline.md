@@ -235,9 +235,10 @@ cannot run, which an `apply` Update leaves out. A feed whose source changed stil
 for its next check. An Update of one scope settles nothing and works as before (`go/pfb_core/update/worklist/worklist.go` `pass` and `walk`,
 `go/pfb_core/update/stages.go` `changeDetection`).*
 
-*Amendment 2026-12-24 (issues #5857 and #5906): `StartUpdate` takes `forceParse` and `forceDownload` (`none`, `scheduled` or `feeds`) in
+*Amendment 2026-12-24 (issues #5857 and #5906): `StartUpdate` takes `forceParse` and `forceDownload` (`none`, `scheduled`, `feeds` or `all`) in
 place of `force`. The request the worker reads keeps `force`, whose `none`, `parse`, `download` and `both` this document names, and gains
-`reach`: `feeds` when the forced download takes all feeds. A feed set to `Never` or on Hold that has its list is downloaded or
+`reach`: `feeds` when the forced download takes all feeds, `all` when it takes the Extras of its scope too, due or not
+(`go/pfb_core/update/extras.go` `Stage`). A feed set to `Never` or on Hold that has its list is downloaded or
 resolved again only by such a download, which replaces what the amendments for issues #5718 and #5831 say of the feeds of a `Never`
 group. No other Update does it: not for a `.fail` marker, a pending mark, a changed source, or a saved download that a reboot took
 (issue #5002), without which the list stays as it is. It changes no setting. When the download fails and the feed has its list, the

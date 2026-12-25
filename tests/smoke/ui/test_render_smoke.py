@@ -1269,6 +1269,7 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
         'id="pfb_force_download_none"',
         'id="pfb_force_download_scheduled"',
         'id="pfb_force_download_feeds"',
+        'id="pfb_force_download_all"',
     ):
         assert needle in body, f"Update page missing force control {needle!r}"
     assert 'name="pfb_force_mode"' not in body, "Update page still has the one Force group"

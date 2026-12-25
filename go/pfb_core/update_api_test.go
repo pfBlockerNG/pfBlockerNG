@@ -339,6 +339,7 @@ func TestAManualUpdateTakesForceParseAndForceDownload(t *testing.T) {
 		{false, "none", "none", ""}, {true, "none", "parse", ""},
 		{false, "scheduled", "download", ""}, {true, "scheduled", "both", ""},
 		{false, "feeds", "download", `,"reach":"feeds"`}, {true, "feeds", "both", `,"reach":"feeds"`},
+		{false, "all", "download", `,"reach":"all"`}, {true, "all", "both", `,"reach":"all"`},
 	} {
 		t.Run(fmt.Sprintf("%s, parse %v", tc.download, tc.parse), func(t *testing.T) {
 			c, f := startUpdateCore(t)

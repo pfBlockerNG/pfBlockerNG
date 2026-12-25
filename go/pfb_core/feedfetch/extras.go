@@ -50,6 +50,8 @@ type ExtrasConfig struct {
 	ASNTable func(ctx context.Context)
 	// Detect is the dcc verb: the TOP1M row runs its change detector first and is downloaded only when it changed.
 	Detect bool
+	// Force downloads the TOP1M list without asking its source whether it changed (issue #5906); the other rows never ask.
+	Force bool
 }
 
 // ExtrasRow is one Extra's outcome. A refused row's Reason, Stage and Detected say why, as Result does for a feed, so the

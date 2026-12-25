@@ -34,7 +34,7 @@ type Request struct {
 	Trigger string   `json:"trigger"`         // "scheduled", "manual", "apply" or "retry"
 	Scope   string   `json:"scope,omitempty"` // "ip", "dnsbl", "both"
 	Force   string   `json:"force,omitempty"` // "none", "parse", "download", "both"
-	Reach   string   `json:"reach,omitempty"` // of a forced download: "" the scheduled feeds, "feeds" all feeds (issue #5857)
+	Reach   string   `json:"reach,omitempty"` // of a forced download: "" the scheduled feeds, "feeds" all feeds (issue #5857), "all" the Extras too (#5906)
 	Feeds   []string `json:"feeds,omitempty"`
 	Extras  []string `json:"extras,omitempty"`
 	// The package operation the Update runs for (StartUpdate), which its hooks see as PFB_POST_INSTALL and PFB_PKG_OP
@@ -76,7 +76,7 @@ type Status struct {
 }
 
 // ForceDownloads are StartUpdate's values of forceDownload.
-var ForceDownloads = []string{"none", "scheduled", "feeds"}
+var ForceDownloads = []string{"none", "scheduled", "feeds", "all"}
 
 // SetForce sets the force and the reach that StartUpdate's two settings ask for (issue #5906). The request keeps them apart from the
 // settings, so that a Core reads the receipt of an Update that an earlier version started.
