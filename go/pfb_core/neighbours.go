@@ -142,8 +142,7 @@ func (n *neighbours) took(began time.Time, table map[netip.Addr]link.Neighbour, 
 	if n.at, n.failed = began, err != nil; err == nil {
 		changed := false
 		for addr, is := range table {
-			last, found := n.table[addr]
-			changed = changed || !found || last.Neighbour != is
+			changed = changed || n.table[addr].Neighbour != is
 			n.table[addr] = holder{is, began}
 		}
 		if changed && n.changed != nil {

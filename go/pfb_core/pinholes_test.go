@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"maps"
@@ -44,7 +45,7 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 		"none":                      {"monitor", "", "Cameras", "", "", "", "", ""},
 		"off":                       {"off", "opt1,opt9", "Gone", "", "", "", "", ""},
 		"two":                       {"monitor", "opt1, lan", "", "em1 em2.20", "em1 em3", "em4", "", ""},
-		"two tokens of one device":  {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "198.51.100.0/24 203.0.113.0/24", ""},
+		"two tokens of one device":  {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "203.0.113.0/24", ""},
 		"unknown and without a one": {"tag", "opt9,lan,tun", "Empty", "em1", "em1 em3", "em2.20 em4", "", "opt9, tun"},
 		"an alias that is gone":     {"tag", "lan", "Gone", "em1", "em1 em3", "em2.20 em4", "", "Gone"},
 	} {
@@ -99,6 +100,74 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	}
 	exempt("a temporary bypass", "192.0.2.77/32", "198.51.100.0/24")
 	exempt("and its end", "198.51.100.0/24")
+}
+
+// replaces is a clientsPlatform that tells every replace.
+type replaces struct {
+	clientsPlatform
+	asked chan link.PinholeChange
+}
+
+func (p replaces) Pinholes(_ context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	if op == link.PinholesReplace {
+		p.asked <- c
+	}
+	return nil, nil
+}
+
+// noListeners is a Binder that cannot bind.
+type noListeners struct{}
+
+func (noListeners) Up(context.Context) (dns.Handed, error) {
+	return dns.Handed{}, errors.New("no listeners")
+}
+func (noListeners) Down(context.Context) {}
+
+// Scenario (#5744): Given a client that a Group Policy bypasses, When Core starts again, Then the firewall is never asked to protect the
+// interface without that exemption, nor while pfB-DNS is down later; but it is asked to protect it when pfB-DNS cannot start.
+func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
+	r := newClientsRigOf(t, loadedAliases(consoles), loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "0:00-24:00"}}}),
+		map[string]any{"ztaMode": "tag", "ztaInterfaces": "lan"})
+	if err := r.save(strings.ReplaceAll(clientPolicies, `"deny":[{"domain":"bad.example"}]`, `"bypassAll":true`)); err != nil {
+		t.Fatal(err)
+	}
+	r.layers = []decider.Layer{{ID: "p.lan", Bypass: true}}
+	r.update()
+	bypassed := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	waitFor(t, func() bool { c := r.replaced.Load(); return c != nil && slices.Equal(c.ExemptFrom, bypassed) })
+	r.h.stop()
+
+	logger := log.New(io.Discard, "", 0)
+	again := func(b dns.Binder) chan link.PinholeChange {
+		p := replaces{clientsPlatform{fileDNS{dir: r.state, logger: logger}, nil, nil, nil}, make(chan link.PinholeChange, 8)}
+		r.h = newPfbDNS(t.Context(), dns.Paths{StatsDir: r.state, LogDir: r.state}, r.state, p, b, r.store, nil, nil, nil, r.location, logger)
+		t.Cleanup(r.h.stop)
+		return p.asked
+	}
+	next := func(asked chan link.PinholeChange, want []netip.Prefix) {
+		t.Helper()
+		select {
+		case c := <-asked:
+			if !slices.Equal(c.Interfaces, []string{"em1"}) || !slices.Equal(c.ExemptFrom, want) {
+				t.Errorf("the firewall is asked to protect %v and to exempt %v; want em1 and %v", c.Interfaces, c.ExemptFrom, want)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("the firewall is asked to protect nothing")
+		}
+	}
+	asked := again(&ownListeners{logf: logger.Printf, held: map[string]*os.File{}})
+	next(asked, bypassed)
+	r.settled()
+	r.h.gateway.Stop()
+	r.h.tell(func(w *wants) { w.exempt = true })
+	r.settled()
+	select {
+	case c := <-asked:
+		t.Errorf("while pfB-DNS is down the firewall is asked to exempt %v", c.ExemptFrom)
+	case <-time.After(200 * time.Millisecond):
+	}
+	r.h.stop()
+	next(again(noListeners{}), nil)
 }
 
 // controlled is Core's projections with DNSBL Control on.

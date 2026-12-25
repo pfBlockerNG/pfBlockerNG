@@ -527,12 +527,19 @@ func (g *Gateway) SetPinholes(p Pinholes) {
 	g.holes = p
 }
 
-// Bypass is who pfB-DNS permits every domain now (#5744); the zero value when nothing serves.
-func (g *Gateway) Bypass() decider.Bypass {
+// Bypass is who pfB-DNS permits every domain now (#5744); false when nothing serves, which tells nothing of it.
+func (g *Gateway) Bypass() (decider.Bypass, bool) {
 	if d := g.decider(); d != nil {
-		return d.Bypass()
+		return d.Bypass(), true
 	}
-	return decider.Bypass{}
+	return decider.Bypass{}, false
+}
+
+// Failed is whether the last start failed, also while it is tried again.
+func (g *Gateway) Failed() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.outcome.Error != ""
 }
 
 // SetLocal serves t as the local records (#4298): the gateway serving now and every later one; nil serves none.

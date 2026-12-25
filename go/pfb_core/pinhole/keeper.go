@@ -56,6 +56,7 @@ type Protection struct {
 	Internal    []string       // the interfaces whose networks are never denied
 	ExemptTo    []netip.Prefix // destinations never denied
 	ExemptFrom  []netip.Prefix // clients never denied
+	Unsettled   bool           // ExemptFrom is not known yet: the firewall keeps what it has until it is
 }
 
 // waiting is a reply that waits until the firewall holds pairs; nil: its client's device is not looked up yet.
@@ -275,6 +276,8 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 		k.close(k.table.expire(now))
 	}
 	switch {
+	case r.op == link.PinholesReplace && k.table != nil && k.now.Unsettled:
+		return nil, time.Hour
 	case r.op == link.PinholesReplace:
 		if k.table != nil {
 			r.change = link.PinholeChange{Interfaces: k.now.Interfaces, Monitor: k.now.Monitor, Internal: k.now.Internal,

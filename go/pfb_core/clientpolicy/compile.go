@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gaissmai/bart"
+	"go4.org/netipx"
 )
 
 // Generation is one compiled Config on one Platform. Its answers depend only on the client and the time, and it is safe for
@@ -139,6 +140,8 @@ func (g *Generation) Covered(policies []string, known map[netip.Addr]string, now
 		return nil, false
 	}
 	var edges bart.Table[string] // where the answer may differ from the network around it, with the MAC address
+	edges.Insert(netip.PrefixFrom(netip.IPv4Unspecified(), 0), "")
+	edges.Insert(netip.PrefixFrom(netip.IPv6Unspecified(), 0), "")
 	for p := range g.nets.All() {
 		edges.Insert(p, "")
 	}
@@ -147,40 +150,16 @@ func (g *Generation) Covered(policies []string, known map[netip.Addr]string, now
 			edges.Insert(full(a), mac)
 		}
 	}
-	// whole is whether all of p is covered; when only a part is, it adds that part
-	var whole func(p netip.Prefix) bool
-	whole = func(p netip.Prefix) bool {
-		for inner := range edges.Subnets(p) {
-			if inner == p {
-				continue
-			}
-			low, high := halves(p)
-			l, h := whole(low), whole(high)
-			if l && !h {
-				covered = append(covered, low)
-			} else if h && !l {
-				covered = append(covered, high)
-			}
-			return l && h
-		}
-		mac, _ := edges.Get(p)
-		return slices.ContainsFunc(g.resolve(p, mac, now, nil).Policies, func(id string) bool { return slices.Contains(policies, id) })
-	}
-	for _, all := range []netip.Prefix{netip.PrefixFrom(netip.IPv4Unspecified(), 0), netip.PrefixFrom(netip.IPv6Unspecified(), 0)} {
-		if whole(all) {
-			covered = append(covered, all)
+	var set netipx.IPSetBuilder
+	for p, mac := range edges.AllSorted() { // each network before those in it
+		if slices.ContainsFunc(g.resolve(p, mac, now, nil).Policies, func(id string) bool { return slices.Contains(policies, id) }) {
+			set.AddPrefix(p)
+		} else {
+			set.RemovePrefix(p)
 		}
 	}
-	return covered, timed
-}
-
-// halves are the two networks that p, which is no single address, consists of.
-func halves(p netip.Prefix) (low, high netip.Prefix) {
-	bits := p.Bits()
-	b := p.Addr().AsSlice()
-	b[bits/8] |= 0x80 >> (bits % 8)
-	half, _ := netip.AddrFromSlice(b)
-	return netip.PrefixFrom(p.Addr(), bits+1), netip.PrefixFrom(half, bits+1)
+	all, _ := set.IPSet() // it fails for a prefix that is not valid only, and the table holds none
+	return all.Prefixes(), timed
 }
 
 // Explain is Resolve with why the other policies do not apply (issue #4299).

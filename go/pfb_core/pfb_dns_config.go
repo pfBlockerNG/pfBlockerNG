@@ -190,13 +190,7 @@ func (f *dnsFacts) protection(s pfbSettings, aliases map[string][]netip.Prefix) 
 func networks(all []netip.Prefix) []netip.Prefix {
 	out := make([]netip.Prefix, 0, len(all))
 	for _, p := range all {
-		if p.Addr().Is4In6() {
-			if p.Bits() < 96 {
-				continue
-			}
-			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
-		}
-		if p.IsValid() {
+		if p.IsValid() && !p.Addr().Is4In6() { // pfB-DNS takes an IPv4-mapped one for no client either
 			out = append(out, p.Masked())
 		}
 	}

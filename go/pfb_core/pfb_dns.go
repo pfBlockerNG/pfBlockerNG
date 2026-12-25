@@ -99,7 +99,9 @@ type pfbDNS struct {
 	pinholes *pinhole.Keeper                // pfB-ZTA's, in the firewall (#5744)
 	endHoles context.CancelFunc             // stops pinholes, once no reply can need one
 	protects pinhole.Protection             // what the settings and the platform have pinholes protect, without ExemptFrom; the worker's alone
-	exempts  *time.Timer                    // looks again who is exempt, when a Schedule may have changed it; the worker's alone
+	exempts  *time.Timer                    // looks again who is exempt, when that may have changed; the worker's alone
+	exempt   []netip.Prefix                 // the clients exempt as pfB-DNS last served; the worker's alone
+	settled  bool                           // exempt is known in this run, or pfB-DNS could not start; the worker's alone
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 
 	clientState
@@ -328,22 +330,33 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 }
 
 // protect has the pinholes protect h.protects, with the clients that pfB-DNS permits every domain now exempt (#5744): what a Group Policy
-// or an administrator bypasses is not held to pfB-DNS's answers either.
+// or an administrator bypasses is not held to pfB-DNS's answers either. While pfB-DNS does not serve, those it bypassed last stay exempt.
+// Until it first serves in this run, or cannot start, the firewall keeps what the run before told it.
 func (h *pfbDNS) protect() {
 	if h.exempts != nil {
 		h.exempts.Stop()
 	}
 	p := h.protects
 	if len(p.Interfaces) > 0 {
-		b, now := h.gateway.Bypass(), time.Now()
-		if len(b.Policies) > 0 {
-			covered, timed := h.compiled(b.Clients).Covered(b.Policies, h.neighbours.macs(), now)
-			b.List = append(b.List, covered...)
-			if timed { // a Schedule changes with the minute, and a clock that is set is seen within one
-				h.exempts = time.AfterFunc(now.Truncate(time.Minute).Add(time.Minute).Sub(now), func() { h.tell(func(w *wants) { w.exempt = true }) })
-			}
+		again := func(after time.Duration) {
+			h.exempts = time.AfterFunc(after, func() { h.tell(func(w *wants) { w.exempt = true }) })
 		}
-		p.ExemptFrom = networks(b.List)
+		now := time.Now()
+		if b, serves := h.gateway.Bypass(); serves {
+			timed := false
+			if len(b.Policies) > 0 {
+				var covered []netip.Prefix
+				covered, timed = h.compiled(b.Clients).Covered(b.Policies, h.neighbours.macs(), now)
+				b.List = append(b.List, covered...)
+			}
+			h.exempt, h.settled = networks(b.List), true
+			if timed { // a Schedule changes with the minute, and a clock that is set is seen within one
+				again(now.Truncate(time.Minute).Add(time.Minute).Sub(now))
+			}
+		} else if h.settled = h.settled || h.gateway.Failed(); !h.settled {
+			again(time.Second) // booted tells of a start, and nothing of a failed one
+		}
+		p.ExemptFrom, p.Unsettled = h.exempt, !h.settled
 	}
 	h.pinholes.Protect(p)
 }

@@ -404,7 +404,7 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
   pf keeps no time for a table's addresses: a Core that starts gives the pinholes it finds there the longest time there is, 24 hours and 10 minutes. While Core is down, its pinholes in pf stay open.*
 - *Devices. A pinhole is a pair of a client address and a destination, and a lookup opens it for every address of the client's device of the
   destination's family: the addresses with its MAC address in the neighbour table (`neighbours.device()`) on the same interface, those of the last 24 hours (with more
-  than 16,384 addresses known, only those with an entry), 64 at most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. The table keeps the destinations of each device beside its addresses, also,
+  than 16,384 addresses known, only those with an entry), 64 at most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. A link-local address that the table has on two interfaces belongs to no known device: a lookup over it covers nothing else. The table keeps the destinations of each device beside its addresses, also,
   for a device with a MAC address, destinations of a family that it has no address of yet. An address that moves to another device loses its pinholes once Core sees that in the neighbour table: at a lookup or a logged denied connection of one of the two. What it sees is up to 5 seconds old. The look at the neighbour table
   runs beside the reply, within the same 250 ms. Core
   learns a new address at the device's next lookup, or when Monitor logs a denied connection of it (`Keeper.Denied()`): pfSense 2.9 and 26.10 know the
@@ -419,7 +419,8 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
 - *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; the firewall
   follows the networks itself), to the members of the alias `dns/pfb_zta_exempt`, and from the clients that a Group Policy with Bypass all, a temporary
   bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
-  change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one.*
+  change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While pfB-DNS does not serve, the clients it bypassed last stay exempt. A Core that starts
+  leaves the firewall as it is until pfB-DNS serves, or fails to start: before that it does not know who is bypassed.*
 - *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot
   start, no reply opens an address, and a new connection is tagged as denied. Nothing is tagged without one: pfBlockerNG or pfB-DNS is off, or
   pfB-DNS needs a DNS Resolver that is disabled. After a boot nothing is tagged until Core has read the platform document.*

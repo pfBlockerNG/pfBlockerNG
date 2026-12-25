@@ -92,7 +92,8 @@ foreach ($pconfig['pfb_zta_interfaces'] as $pfb_zta_interface) {
 	$options_zta_interfaces[$pfb_zta_interface] ??= "{$pfb_zta_interface} (not currently available)";
 }
 $pconfig['pfb_zta_exempt']		= (string) PfbConfig::read('dns/pfb_zta_exempt');
-$options_zta_exempt = ['' => gettext('None')] + array_combine(pfb_policy_alias_names(), pfb_policy_alias_names());
+$pfb_zta_aliases = pfb_policy_alias_names();
+$options_zta_exempt = ['' => gettext('None')] + array_combine($pfb_zta_aliases, $pfb_zta_aliases);
 $options_zta_exempt[$pconfig['pfb_zta_exempt']] ??= "{$pconfig['pfb_zta_exempt']} (not currently available)";
 
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');

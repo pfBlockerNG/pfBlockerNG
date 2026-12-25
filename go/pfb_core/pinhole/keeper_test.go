@@ -948,6 +948,22 @@ func TestWhatIsExemptIsPartOfEveryReplace(t *testing.T) {
 	})
 }
 
+// While it is not known who is exempt, the firewall keeps what it has, and what replies open meanwhile comes with the first replace.
+func TestNoReplaceBeforeItIsKnownWhoIsExempt(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Keeper.Protect(Protection{Interfaces: lan, Unsettled: true})
+		k.wantAsked("unsettled", "list")
+		k.reply(clientA, 60, dest1)
+		k.wantAsked("a reply while it is unsettled", "")
+		k.Keeper.Protect(Protection{Interfaces: lan})
+		k.wantAsked("settled", "replace")
+		k.wantOpen("settled", pairA1)
+		k.Keeper.Protect(Protection{Interfaces: lan, Unsettled: true})
+		k.Keeper.Protect(Protection{})
+		k.wantAsked("off", "replace")
+	})
+}
+
 // A client that is known on an interface that is not protected gets no pinhole, and its reply waits for no firewall; one on an interface that
 // Core knows nothing of does.
 func TestAClientOnAnUnprotectedInterfaceWaitsForNothing(t *testing.T) {

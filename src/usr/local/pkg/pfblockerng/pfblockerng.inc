@@ -5848,7 +5848,7 @@ function pfb_zta_modes(): array {
 
 /**
  * The DNS General page's pfB-ZTA settings (issue #5744): a Mode, interfaces of $valid_interfaces, which every Mode but off needs, and one of
- * $valid_aliases or none.
+ * $valid_aliases, '' for none.
  *
  * @param array<string, mixed> $post
  * @param list<string> $valid_interfaces
@@ -5867,7 +5867,7 @@ function pfb_validate_zta_post(array $post, array $valid_interfaces, array $vali
 	} elseif ($interfaces === [] && $mode !== 'off') {
 		$errors[] = gettext('Zero Trust: select at least one interface, or set the Mode to Disabled.');
 	}
-	if (!in_array($post['pfb_zta_exempt'] ?? '', ['', ...$valid_aliases], TRUE)) {
+	if (!in_array($post['pfb_zta_exempt'] ?? '', $valid_aliases, TRUE)) {
 		$errors[] = gettext('Zero Trust: select an alias from the list.');
 	}
 	return $errors;
