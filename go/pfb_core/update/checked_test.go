@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
 // Feature: what an Update reports as checked (issue #5886)
@@ -53,5 +56,15 @@ func TestADeferredReceiptKeepsTheChecksAlone(t *testing.T) {
 	kept := workerState{FinishedAt: &finished, ExitCode: &code, Result: Result{Checked: []string{"extra:dcc"}}}
 	if res, err := kept.outcome(); err != ErrDeferred || !slices.Equal(res.Checked, []string{"extra:dcc"}) || res.Outcomes != nil {
 		t.Errorf("expected the check of extra:dcc and ErrDeferred, actual %+v, %v", res, err)
+	}
+}
+
+// WHEN the source of a Custom List or of a Blacklist category answers THEN no check is reported: neither is a feed of the schedule.
+func TestOnlyAFeedOfTheScheduleIsReportedAsChecked(t *testing.T) {
+	for id, want := range map[string]bool{"ipv4:A_v4": true, "custom:ipv4:Alpha": false, "blacklist:p:c": false} {
+		item := worklist.Item{Feed: feedstage.Feed{ID: id, Custom: id == "custom:ipv4:Alpha"}}
+		if got := checkedSource(item, feedstage.Result{Answered: true}); got != want {
+			t.Errorf("%s: expected %v, actual %v", id, want, got)
+		}
 	}
 }
