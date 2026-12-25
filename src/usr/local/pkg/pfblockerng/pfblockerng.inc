@@ -16380,8 +16380,8 @@ EOF;
 }
 
 
-// Function to create DNSBL SSL certificate
-function pfb_create_dnsbl_cert() {
+// TRUE when the certificate file holds the full key and certificate. A partial write is removed: Update creates the certificate only when the file does not exist.
+function pfb_create_dnsbl_cert(): bool {
 	global $pfb, $cert_strict_values;
 
 	$cert		= array();
@@ -16400,13 +16400,17 @@ function pfb_create_dnsbl_cert() {
 			logger(LOG_ERR, localize_text("Could not create DNSBL Certificate: openssl library returns: %s", $ssl_err), LOG_PREFIX_PKG_PFBLOCKERNG);
 		}
 		error_reporting($old_err_level);
-		return null;
+		return FALSE;
 	}
 	error_reporting($old_err_level);
 	$privatekey	= base64_decode($cert['prv']);
 	$publickey	= base64_decode($cert['crt']);
- 
-	@file_put_contents("{$pfb['dnsbl_cert']}", "{$privatekey}{$publickey}", LOCK_EX);
+	$pem		= "{$privatekey}{$publickey}";
+	if (@file_put_contents("{$pfb['dnsbl_cert']}", $pem, LOCK_EX) !== strlen($pem)) {
+		unlink_if_exists($pfb['dnsbl_cert']);
+		return FALSE;
+	}
+	return TRUE;
 }
 
 
@@ -16528,10 +16532,13 @@ function pfb_create_dnsbl($mode) {
 
 		// Create DNSBL SSL certificate
 		if (!file_exists("{$pfb['dnsbl_cert']}")) {
-			pfb_create_dnsbl_cert();
-
-			$log = "\nNew DNSBL certificate created";
-			pfb_logger("{$log}", 1);
+			if (pfb_create_dnsbl_cert()) {
+				$log = "\nNew DNSBL certificate created";
+				pfb_logger("{$log}", 1);
+			} else {
+				$log = "\nDNSBL certificate could not be created";
+				pfb_logger("{$log}", 2);
+			}
 		}
 
 		if ($pfbupdate || !is_service_running('pfb_dnsbl')) {
