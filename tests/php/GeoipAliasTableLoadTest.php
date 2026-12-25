@@ -304,6 +304,35 @@ final class GeoipAliasTableLoadTest extends TestCase
 		    'and the table is loaded from it; log: ' . $this->log());
 	}
 
+	/**
+	 * issue #4929: a list file that cannot be written keeps the earlier list. That is no saved empty continent: the alias
+	 * keeps its last good file, and the next pass tries again. The file is a link to a read-only file of /sys, which not even root can write.
+	 */
+	public function testAnEmptyContinentWhoseListCannotBeWrittenIsTriedAgainOnTheNextPass(): void
+	{
+		$this->africa('192.0.2.8');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$this->tablesHold('192.0.2.8', self::CONTINENT, self::ALIAS);
+		$file = "{$this->dir}/aliastables/" . self::CONTINENT . '.txt';
+		$list = "{$this->dir}/deny/" . self::CONTINENT . '.txt';
+		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", '');
+		unlink($list);
+		$this->assertTrue(symlink('/sys/kernel/uevent_seqnum', $list), 'setup: a list file that no write reaches');
+
+		$this->updatePass(TRUE, $group);
+
+		$this->assertStringNotContainsString('Found no unique IPs', $this->log(), 'given: the earlier list is still in place');
+		$this->assertSame('192.0.2.8', trim((string) @file_get_contents($file)), 'the alias keeps its last good file; log: ' . $this->log());
+
+		unlink($list);
+		file_put_contents($list, "192.0.2.8\n");
+		$this->updatePass(TRUE, $group);
+
+		$this->assertStringContainsString('Found no unique IPs', $this->log(), 'the next pass saves the empty continent');
+		$this->assertSame($GLOBALS['pfb']['ip_ph'], trim((string) @file_get_contents($file)), 'and publishes the placeholder; log: ' . $this->log());
+	}
+
 	public function testAContinentWithoutAddressesIsNotPublishedAgainEachPass(): void
 	{
 		$this->africa('192.0.2.8');
