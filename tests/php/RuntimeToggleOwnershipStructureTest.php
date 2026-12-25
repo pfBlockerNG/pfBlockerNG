@@ -41,13 +41,13 @@ $toggle_enabled = static function (string $field) use ($conf_config, $registered
 };
 $pfbarr['anot' . $dir] = $toggle_enabled('autonot' . $dir) ? 'on' : '';
 $pfbarr['aaddrnot' . $dir] = $toggle_enabled('autoaddrnot' . $dir) ? 'on' : '';
-if ($toggle_enabled($akey . $dir)) {}
+$pfbarr['aports' . $dir] = $toggle_enabled('autoports' . $dir) ? $conf_value('aliasports' . $dir) : '';
 $conf_value = static function (string $field) use ($conf_config, $registered): mixed {
 	return $registered ? PfbConfig::read("dnsbl/{$field}") : $conf_config[$field];
 };
 $pfbarr['aproto' . $dir] = $conf_value('autoproto' . $dir);
 $pfbarr['agateway' . $dir] = $conf_value('agateway' . $dir);
-$alias_name = $conf_value($atype . $dir);
+$pfbarr['aaddr' . $dir] = $toggle_enabled('autoaddr' . $dir) ? $conf_value('aliasaddr' . $dir) : '';
 PHP
 		);
 		$this->assertIsArray($expected);
@@ -69,24 +69,19 @@ PHP
 		self::assertOneMatchingNode($expressions, $expected[1], 'the complete selected-reader closure');
 		self::assertOneMatchingNode($expressions, $expected[2], 'the complete autonot consumer expression');
 		self::assertOneMatchingNode($expressions, $expected[3], 'the complete autoaddrnot consumer expression');
+		self::assertOneMatchingNode($expressions, $expected[4], 'the complete port-alias consumer expression');
 		self::assertOneMatchingNode($expressions, $expected[5], 'the complete plain-scalar reader closure');
 		self::assertOneMatchingNode($expressions, $expected[6], 'the complete autoproto consumer expression');
 		self::assertOneMatchingNode($expressions, $expected[7], 'the complete agateway consumer expression');
-		self::assertOneMatchingNode($expressions, $expected[8], 'the complete alias-name consumer expression');
-
-		$expectedCondition = $expected[4] instanceof Stmt\If_ ? $expected[4]->cond : NULL;
-		$this->assertInstanceOf(Expr::class, $expectedCondition);
-		$conditions = $finder->find($function->stmts, static fn (Node $node): bool =>
-			$node instanceof Stmt\If_ && self::canonical($node->cond) === self::canonical($expectedCondition));
-		$this->assertCount(1, $conditions, 'the autoports/autoaddr condition must be exactly the selected-reader call');
+		self::assertOneMatchingNode($expressions, $expected[8], 'the complete address-alias consumer expression');
 
 		$toggleCalls = $finder->find($function->stmts, static fn (Node $node): bool =>
 			$node instanceof Expr\FuncCall && self::isVariable($node->name, 'toggle_enabled'));
-		$this->assertCount(3, $toggleCalls, 'the selected reader must feed exactly the three advanced-field consumers');
+		$this->assertCount(4, $toggleCalls, 'the selected reader must feed exactly the four advanced-field consumers');
 
 		$valueCalls = $finder->find($function->stmts, static fn (Node $node): bool =>
 			$node instanceof Expr\FuncCall && self::isVariable($node->name, 'conf_value'));
-		$this->assertCount(3, $valueCalls, 'the plain-scalar reader must feed exactly the protocol, gateway and alias consumers');
+		$this->assertCount(4, $valueCalls, 'the plain-scalar reader must feed exactly the protocol, gateway, port-alias and address-alias consumers');
 
 		$gatewayCalls = $finder->find($function->stmts, static fn (Node $node): bool =>
 			$node instanceof Expr\StaticCall
