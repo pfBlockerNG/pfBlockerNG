@@ -22,6 +22,12 @@ final class CoreSettingsPendingTokenTest extends TestCase
 	private string $dir;
 	private string $marker;
 
+	/** The read's platform member without the settings of the apply (CoreApplySettingsTest). */
+	private static function pending(array $reply): array
+	{
+		return array_diff_key($reply['platform'] ?? ['no platform member'], ['applySettings' => TRUE]);
+	}
+
 	protected function setUp(): void
 	{
 		$this->priorConfig = $GLOBALS['config'] ?? [];
@@ -59,7 +65,7 @@ final class CoreSettingsPendingTokenTest extends TestCase
 		$reply = $this->read();
 
 		$this->assertArrayHasKey('settings', $reply, json_encode($reply));
-		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => FALSE], $reply['platform'] ?? 'no platform member', 'no marker, no token, nothing pending');
+		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => FALSE], self::pending($reply), 'no marker, no token, nothing pending');
 		$this->assertFileDoesNotExist($this->marker, 'a read creates no marker');
 	}
 
@@ -69,7 +75,7 @@ final class CoreSettingsPendingTokenTest extends TestCase
 
 		$reply = $this->read();
 
-		$this->assertSame(['pendingToken' => '0123456789abcdef', 'pendingApply' => TRUE], $reply['platform'] ?? 'no platform member');
+		$this->assertSame(['pendingToken' => '0123456789abcdef', 'pendingApply' => TRUE], self::pending($reply));
 		$this->assertSame('0123456789abcdef', file_get_contents($this->marker), 'the marker is as it was');
 		$this->assertFileDoesNotExist("{$this->marker}.applied", 'a read settles nothing');
 	}
@@ -130,7 +136,7 @@ final class CoreSettingsPendingTokenTest extends TestCase
 			file_put_contents($this->marker, 'marked-meanwhile');
 		};
 
-		$this->assertSame(['pendingToken' => 'applied-already', 'pendingApply' => TRUE], $this->read()['platform'] ?? 'no platform member');
+		$this->assertSame(['pendingToken' => 'applied-already', 'pendingApply' => TRUE], self::pending($this->read()));
 	}
 
 	public function testTheRevisionDoesNotDependOnTheToken(): void
@@ -196,7 +202,7 @@ final class CoreSettingsPendingTokenTest extends TestCase
 		$reply = json_decode(pfb_core_settings_serve('{"version":1,"op":"read"}'), TRUE, 512, JSON_THROW_ON_ERROR);
 
 		$this->assertArrayHasKey('settings', $reply, 'the read answered ' . json_encode(array_keys($reply)));
-		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => TRUE], $reply['platform'] ?? NULL);
+		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => TRUE], self::pending($reply));
 		$this->assertTrue($token === file_get_contents($this->marker), 'the marker is as it was');
 	}
 }

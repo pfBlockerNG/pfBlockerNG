@@ -38,6 +38,7 @@ type Request struct {
 	Trigger      string          // "scheduled", "manual", "apply" or "retry"
 	Scope        string          // "ip", "dnsbl" or "both": a dnsbl scope lists DNSBLIP's sets alone (#4564), an ip scope no DNSBL
 	PendingToken json.RawMessage // the settings store's token, written verbatim and never looked inside; nil or empty for none
+	Settings     []byte          // what the apply uses of the settings the Update read at its start (issue #5990), never looked inside; nil for none
 	Reload       bool            // the firewall reload an earlier apply reported not launched (issue #4598): the apply launches it
 	// Lifecycle and PkgOp: the install lifecycle the platform recorded (issue #4599), which this Update carried to its hooks:
 	// the apply drops the record. Empty Lifecycle: none.
@@ -96,6 +97,7 @@ type wireRequest struct {
 	Trigger      string          `json:"trigger"`
 	Scope        string          `json:"scope"`
 	PendingToken json.RawMessage `json:"pendingToken,omitempty"`
+	Settings     []byte          `json:"settings,omitempty"`
 	Reload       bool            `json:"reload,omitempty"`
 	Lifecycle    *wireLifecycle  `json:"lifecycle,omitempty"`
 	Resources    []wireResource  `json:"resources,omitempty"`
@@ -181,7 +183,7 @@ func Encode(r Request) ([]byte, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
-	w := wireRequest{Version: Version, Trigger: r.Trigger, Scope: r.Scope, PendingToken: r.PendingToken,
+	w := wireRequest{Version: Version, Trigger: r.Trigger, Scope: r.Scope, PendingToken: r.PendingToken, Settings: r.Settings,
 		Reload: r.Reload, Removed: r.Removed}
 	if r.Lifecycle != "" {
 		w.Lifecycle = &wireLifecycle{Lifecycle: r.Lifecycle, PkgOp: r.PkgOp}

@@ -135,6 +135,8 @@ type updater struct {
 	settings    *settings.Store
 	token       json.RawMessage
 	fileToken   string // the settings file's token this Update settles ("": none)
+	// applySettings is what the apply uses of the settings of the snapshot (issue #5990)
+	applySettings []byte
 	// The worker's: the apply program (Command.Path), the Update log, the lifetime lock the apply's holder inherits, and
 	// update.log.result, the outcome lines.
 	program, logPath  string
@@ -217,7 +219,7 @@ func (u *updater) snapshot() error {
 	if !snap.Initialized {
 		return errors.New("the settings are not initialized")
 	}
-	u.settings = st
+	u.settings, u.applySettings = st, st.ApplySettings()
 	if u.service != nil {
 		u.service.Hide(secrets(st))
 	}

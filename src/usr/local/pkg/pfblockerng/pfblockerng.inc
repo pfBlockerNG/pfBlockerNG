@@ -7432,7 +7432,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$now = is_file(pfb_pending_changes_marker()) ? @file_get_contents(pfb_pending_changes_marker()) : FALSE;
 		$pending = ($now !== FALSE && $now !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
 			|| pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
-		$platform = ['pendingToken' => $token, 'pendingApply' => $pending];
+		$platform = ['pendingToken' => $token, 'pendingApply' => $pending, 'applySettings' => pfb_update_settings_export()];
 		// issue #4599: an install lifecycle the resync could not hand Core waits for the apply that carries it (#3977)
 		$recorded = is_file(pfb_resync_lifecycle_file()) ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
 		$lifecycle = $recorded === FALSE ? NULL : pfb_resync_lifecycle_read($recorded);
