@@ -517,8 +517,8 @@ when the method's 25 s deadline cut it off), and Core keeps the values it last r
 
 The one optional parameter, `pendingApply` (bool, default false), says that a change waits for an apply. Once the read
 succeeds, Core starts the `apply` Update at once when an apply is owed or a change waits for one inside the apply window,
-as its quarter hour would, though the scheduled-work off switch is present: the receive is an event, as a page save is (an Update that already runs is no error: the next quarter hour asks
-again); outside the window it waits for the window. A save page never sends it: a deferred page's change waits for the
+as its quarter hour would, though the scheduled-work off switch is present: the receive is an event, as a page save is (an Update that already runs is no error: Core asks
+again [when it ends](#update-and-schedule)); outside the window it waits for the window. A save page never sends it: a deferred page's change waits for the
 next Update. Any other parameter is `invalid_argument`.
 
 A failed notice never blocks or undoes the Outpost's change: it is reported. The next maintenance run sends
@@ -1249,6 +1249,11 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   queued. A `scheduled` trigger that finds it taken is skipped (its occurrences stay unreserved, so the next quarter hour
   plans them again); a `StartUpdate` gets `conflict` ("an Update is running") and can read the running Update with
   `GetUpdate`.
+- **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
+  [`SettingsChanged`](#settingschanged) with `pendingApply` or the quarter hour), Core then reads the settings again and starts
+  one `apply` Update if a change still waits for it, or a failed apply is owed, inside the apply window. So a change the running Update applied starts
+  none, and neither does a change no `apply` was asked for: it waits for the next Update. Core keeps this in memory only; after a
+  restart, or when that start fails, the quarter hour asks.
 - **Scheduler.** At every quarter-hour boundary (a Unix time that is a multiple of 900 s) Core reads the schedule in the
   host's time zone, which `--zoneinfo PATH` names as a time zone file (TZif) that Core reads again at every evaluation and at
   every `GetSchedule`, so a change of the host's zone applies at the next one without a restart. Without the flag, or when the

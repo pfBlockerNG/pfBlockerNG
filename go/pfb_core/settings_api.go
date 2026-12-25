@@ -108,7 +108,7 @@ func pendingNotice(changed method, sched *scheduler.Scheduler) method {
 		}
 		res, err := reload(ctx, []byte(`{}`))
 		if err == nil && p.PendingApply && sched != nil {
-			_ = sched.ApplyDue() // logged by the scheduler; a change not started waits for the quarter hour
+			_ = sched.ApplyDue() // logged by the scheduler; a change not started waits for the running Update's end or the quarter hour
 		}
 		return res, err
 	}

@@ -84,7 +84,10 @@ type Scheduler struct {
 	mu         sync.Mutex // everything below; held while start runs, so a result waits for its own reservation
 	st         schedule.State
 	geoipReady bool // the Outpost's last report; true until it makes one
-	start      func(update.Request, func() (map[string]int64, error)) error
+	// applyRefused: an apply was refused because an Update ran, and none was admitted since (issue #5868). In memory only: after a
+	// restart the quarter hour asks.
+	applyRefused bool
+	start        func(update.Request, func() (map[string]int64, error)) error
 }
 
 // New loads the state file: absent is an empty state; unreadable or invalid is logged and an empty state too, because the
@@ -162,7 +165,7 @@ func (s *Scheduler) Tick() error {
 
 // ApplyDue starts the apply Update now when an apply is due (NoticeApply: owed or pending, inside the apply window): the
 // platform just reported a change that waits for one (issue #4599), and the quarter hour need not be waited for. An Update
-// that runs is no error: the quarter hour after it asks again.
+// that runs is no error: RetryApply asks again when it ends.
 func (s *Scheduler) ApplyDue() error {
 	if s.cfg.NoticeApply == nil || !s.cfg.NoticeApply() {
 		return nil
@@ -176,6 +179,21 @@ func (s *Scheduler) ApplyDue() error {
 		s.cfg.Logf("scheduler: the apply Update was not started: %v", err)
 	}
 	return err
+}
+
+// RetryApply starts the apply Update that was refused because one ran (issue #5868), if an apply is still due once refresh has
+// read the settings again: the Update that ran may have applied the change. It is called when the gate is free again; an apply
+// refused anew waits for the next call.
+func (s *Scheduler) RetryApply(refresh func()) {
+	s.mu.Lock()
+	refused := s.applyRefused
+	s.applyRefused = false
+	s.mu.Unlock()
+	if !refused {
+		return
+	}
+	refresh()
+	_ = s.ApplyDue() // logged there; an apply not started waits for the quarter hour
 }
 
 // evaluate plans what is due and asks for an Update of asked's trigger and package operation with it (always: force),
@@ -263,12 +281,17 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	return nil
 }
 
-// launch passes req and this admission's commit closure to the bound gate. The caller holds s.mu.
+// launch passes req and this admission's commit closure to the bound gate, and notes an apply refused because an Update runs
+// (RetryApply). The caller holds s.mu, so a RetryApply at that Update's end waits for the note.
 func (s *Scheduler) launch(req update.Request, commit func() (map[string]int64, error)) error {
 	if s.start == nil {
 		return errors.New("scheduler: no Update gate is bound")
 	}
-	return s.start(req, commit)
+	err := s.start(req, commit)
+	if req.Trigger == "apply" && (err == nil || errors.Is(err, update.ErrRunning)) {
+		s.applyRefused = err != nil
+	}
+	return err
 }
 
 // Start asks for an Update. Trigger "manual" runs scope (ip, dnsbl or both) with force (none, parse, download or both);

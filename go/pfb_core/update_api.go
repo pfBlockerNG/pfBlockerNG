@@ -69,6 +69,14 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
+	// issue #5868: beside the caller, which can be a GetUpdate that recorded the Update's end: the settings read takes a while
+	gate.Released = func() {
+		go sched.RetryApply(func() {
+			if _, err := st.Reload(context.Background()); err != nil {
+				logf("the settings could not be read again before the apply Update, the values read last are used: %v", err)
+			}
+		})
+	}
 	sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
 		return gate.Start(req, commit)
 	})

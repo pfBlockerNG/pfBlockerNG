@@ -664,7 +664,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd
 	if gate != nil && holes != nil {
-		gate.Released = holes.wake // onUpdateDone runs before the Update gives the gate back
+		retryApply := gate.Released
+		gate.Released = func() { // onUpdateDone runs before the Update gives the gate back
+			retryApply()
+			holes.wake()
+		}
 	}
 	var temp *ledger // nil without --resource-dir
 	if holes != nil {

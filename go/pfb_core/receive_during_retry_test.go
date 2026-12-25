@@ -20,7 +20,7 @@ import (
 //
 //	Given a failed feed Feed1 in group Alpha and nothing else due, so the quarter hour asks for a retry
 //	And an HA receive that adds the group Beta (update frequency Never) with pending token rx1, landing while the gate's
-//	    Launch reads the settings again, and whose own notice finds the gate busy
+//	    Launch reads the settings again, and that asks for no apply Update itself
 //	When the retry Update finishes, and the platform settles whatever token its apply carried
 //	Then the retry's apply request carries no pending token
 //	And the next quarter hour starts an apply Update whose request carries rx1 and names Beta
@@ -93,7 +93,7 @@ cat "$D/reply"`)
 	}
 	adapter.reply(received) // the HA receive writes config.xml and the pending marker
 	notice := make(chan reply, 1)
-	go func() { notice <- c.post("SettingsChanged", `{"pendingApply":true}`) }()
+	go func() { notice <- c.post("SettingsChanged", `{}`) }() // asks for no apply: one refused now would start at the retry's end (#5868)
 	if err := os.WriteFile(filepath.Join(adapter.dir, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
