@@ -1,7 +1,10 @@
 package dns
 
 import (
+	"maps"
 	"net/netip"
+	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
@@ -46,16 +49,46 @@ type aclRules struct {
 // serves. Lookup is safe alongside Set.
 type ACL struct {
 	rules atomic.Pointer[aclRules]
+
+	mu       sync.Mutex
+	watchers map[*aclWatcher]struct{} // told after each Set that serves rows (watch)
 }
 
+type aclWatcher struct{ served func() }
+
 // Set serves s from the next lookup on: loaded, its rows; absent, every client. A failed section changes nothing: Core keeps the
-// last good rows, and serves none before it has them.
+// last good rows, and serves none before it has them. Once the rows serve, every watcher is told, with no lock of the ACL held.
 func (a *ACL) Set(s platform.ACLs) {
 	switch s.State {
 	case platform.Loaded:
 		a.rules.Store(newACLRules(s.Rows))
 	case platform.Absent, "":
 		a.rules.Store(newACLRules(everyClient))
+	default:
+		return
+	}
+	a.mu.Lock()
+	watchers := slices.Collect(maps.Keys(a.watchers))
+	a.mu.Unlock()
+	for _, w := range watchers {
+		w.served()
+	}
+}
+
+// watch has served called after each Set that serves rows, once they serve, until the returned unwatch (safe to call more than
+// once). served runs with no lock of the ACL held.
+func (a *ACL) watch(served func()) (unwatch func()) {
+	w := &aclWatcher{served: served}
+	a.mu.Lock()
+	if a.watchers == nil {
+		a.watchers = map[*aclWatcher]struct{}{}
+	}
+	a.watchers[w] = struct{}{}
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		delete(a.watchers, w)
+		a.mu.Unlock()
 	}
 }
 

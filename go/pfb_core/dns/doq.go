@@ -180,12 +180,22 @@ func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.
 }
 
 // serveQUICConn accepts the connection's query streams. A connection with no stream open for tcpIdle is closed, as an
-// idle TCP or DoT one is: QUIC's idle timer is reset by any packet, PINGs included, so a client the ACL denied after it
-// connected would otherwise keep its slot (#5250). The limit counts from the last stream's end, which leaves its reply
-// the whole limit to be delivered; a close right after it would discard what is still unsent.
+// idle TCP or DoT one is: QUIC's idle timer is reset by any packet, PINGs included, so one that only sends them would
+// otherwise keep its slot (#5250). A client the ACL denies after connecting is ended at once. The limit counts from the
+// last stream's end, which leaves its reply the whole limit to be delivered; a close right after it would discard what
+// is still unsent.
 func (g *gateway) serveQUICConn(conn *quic.Conn) {
 	defer g.wg.Done()
 	defer func() { _ = conn.CloseWithError(doqNoError, "") }()
+	// A deny served from now on ends the connection, also one that opens no stream; the address is read at each check, as
+	// doqDenied reads it. One denied between admission and now is ended here.
+	hangUp := func() { _ = conn.CloseWithError(doqRequestCancelled, "") }
+	unwatch, denied := g.watchPeer(func() netip.Addr { return addrPortOf(conn.RemoteAddr()).Addr() }, hangUp)
+	defer unwatch()
+	if denied {
+		hangUp()
+		return
+	}
 	local := addrPortOf(conn.LocalAddr())
 	streams := &doqStreams{limit: g.tcpIdle, idle: time.AfterFunc(g.tcpIdle, func() { _ = conn.CloseWithError(doqNoError, "") })}
 	defer streams.stop()

@@ -216,7 +216,8 @@ func TestDoTACLDenyClosesAtAcceptAndRefuseAnswersRefused(t *testing.T) {
 	r.requireNoOtherQuery()
 }
 
-// A deny that arrives while the TLS connection is open closes it, as for plain TCP.
+// A deny the next frame of an open TLS connection meets closes it, as for plain TCP: the frame's own check, apart from the
+// hang-up a Set does.
 func TestDoTDenyRuleArrivingOnAnOpenConnectionClosesIt(t *testing.T) {
 	m := newTLSMaterial(t)
 	r := newRig(t, rigConfig{acl: "access-control: 127.0.0.0/8 allow\n"})
@@ -226,7 +227,7 @@ func TestDoTDenyRuleArrivingOnAnOpenConnectionClosesIt(t *testing.T) {
 	query := buildQuery(t, 1, "example.", true)
 	tcpSend(t, c, query)
 	tcpReply(t, c)
-	rewriteACL(t, r, "access-control: 127.0.0.1/32 deny\n")
+	serveRowsUnannounced(t, r.g.acl, "access-control: 127.0.0.1/32 deny\n")
 	tcpSend(t, c, query)
 	requireTCPClosed(t, c)
 }
@@ -235,4 +236,12 @@ func TestDoTDenyRuleArrivingOnAnOpenConnectionClosesIt(t *testing.T) {
 func rewriteACL(t *testing.T, r *rig, content string) {
 	t.Helper()
 	r.g.acl.Set(aclRows(t, content))
+}
+
+// serveRowsUnannounced serves content's rows as Set does but tells no watcher, so no open connection is hung up on by the
+// change itself: what a frame or a stream meets between a Set's rows serving and its hang-up of the denied connections. The
+// checks each frame and stream gets are then judged alone.
+func serveRowsUnannounced(t *testing.T, a *ACL, content string) {
+	t.Helper()
+	a.rules.Store(newACLRules(aclRows(t, content).Rows))
 }

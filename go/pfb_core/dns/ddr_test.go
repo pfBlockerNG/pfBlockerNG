@@ -946,7 +946,7 @@ func TestDDRKeepsTheResolverACL(t *testing.T) {
 		c := r.tcpClient("") // 127.0.0.1, open across the rewrite
 		tcpSend(t, c, query)
 		requireDDR(t, query, tcpReply(t, c), r.records()) // before the rule: answered
-		r.g.acl.Set(aclRows(t, "access-control: 127.0.0.1/32 deny\n"))
+		serveRowsUnannounced(t, r.g.acl, "access-control: 127.0.0.1/32 deny\n")
 		tcpSend(t, c, query)
 		requireTCPClosed(t, c)
 	})
