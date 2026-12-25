@@ -76,6 +76,7 @@ type Protection struct {
 	ExemptFrom        []netip.Prefix // clients never denied
 	Exempt            []link.PinholeExemption
 	Shared            []link.PinholeShare // clients to whom a lookup by any of them opens too
+	Bypassed          []netip.Prefix      // but not one from these addresses: no policy applies to them, so blocked names are answered
 	Unsettled         bool                // what depends on the client is not known yet: the firewall keeps what it has until it is
 }
 
@@ -155,7 +156,17 @@ func (k *Keeper) State() (state, mode, refused string) {
 
 // mode is the strongest mode that a client has who is not exempt: enforce, monitor or tag, or off without one.
 func (p Protection) mode() string {
-	has := func(clients []netip.Prefix) bool { return len(Without(clients, p.ExemptFrom)) > 0 }
+	has := func(clients []netip.Prefix) bool {
+		var left netipx.IPSetBuilder
+		for _, n := range clients {
+			left.AddPrefix(n)
+		}
+		for _, n := range p.ExemptFrom {
+			left.RemovePrefix(n)
+		}
+		set, _ := left.IPSet() // it fails for a prefix that is not valid only
+		return len(set.Ranges()) > 0
+	}
 	switch {
 	case has(p.Enforce):
 		return "enforce"
@@ -165,19 +176,6 @@ func (p Protection) mode() string {
 		return "tag"
 	}
 	return "off"
-}
-
-// Without is what of networks is not in out.
-func Without(networks, out []netip.Prefix) []netip.Prefix {
-	var left netipx.IPSetBuilder
-	for _, n := range networks {
-		left.AddPrefix(n)
-	}
-	for _, n := range out {
-		left.RemovePrefix(n)
-	}
-	set, _ := left.IPSet() // it fails for a prefix that is not valid only
-	return set.Prefixes()
 }
 
 // Reply opens the addresses in reply's answer to client, for all addresses of its device and all who share with it, and does not wait for it unless
@@ -235,17 +233,19 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 		to.Addresses = routed
 	}
 	asks := []netip.Addr{client}
+	holds := func(n netip.Prefix) bool { return slices.ContainsFunc(asks, n.Contains) }
 	if client.IsLinkLocalUnicast() { // no network of clients has one; the device's others stand for it
 		asks = routed
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	bypassed := slices.ContainsFunc(k.now.Bypassed, func(n netip.Prefix) bool { return n.Contains(client) })
 	var all []Device
 	if len(to.Addresses) > 0 && !slices.Contains(k.now.Unprotected, to.Interface) {
 		all = append(all, to)
 	}
 	for _, s := range k.now.Shared { // also from an interface that is not protected: a downstream resolver can be on one
-		if len(found) > 0 && slices.ContainsFunc(s.From, func(n netip.Prefix) bool { return slices.ContainsFunc(asks, n.Contains) }) {
+		if len(found) > 0 && !bypassed && slices.ContainsFunc(s.From, holds) {
 			all = append(all, Device{Shared: s.ID})
 		}
 	}

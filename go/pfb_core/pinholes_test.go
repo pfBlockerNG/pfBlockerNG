@@ -267,7 +267,13 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 		t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
 	}
 	serve(nil, one, policy("some", "some", `"ztaShared":true`))
-	shares("one that is bypassed looks up for itself", "f27fadd0 198.51.100.0/30 198.51.100.4/32 198.51.100.6/31 198.51.100.8/29")
+	shares("one of whom is bypassed", "f27fadd0 198.51.100.0/28")
+	r.settled()
+	b, _ := r.h.gateway.Bypass()
+	var p pinhole.Protection
+	if r.h.perClient(&p, r.h.compiled(b.Clients), clockNow()); text(p.Bypassed) != "198.51.100.5/32" {
+		t.Errorf("the Keeper is told that %v are bypassed; want the one, whose lookups are not for the others", p.Bypassed)
+	}
 	if _, _, _, err := r.h.gateway.Control("removebypass", "198.51.100.5"); err != nil {
 		t.Fatal(err)
 	}

@@ -421,7 +421,7 @@ func (h *pfbDNS) perClient(p *pinhole.Protection, g *clientpolicy.Generation, no
 		})
 	}
 	p.ExemptFrom = networks(slices.Concat(h.bypass.List, of(off)))
-	p.Monitor, p.Enforce = of("monitor"), of("enforce")
+	p.Monitor, p.Enforce, p.Bypassed = of("monitor"), of("enforce"), h.bypass.List
 	for _, z := range all {
 		to := networks(z.ExemptTo)
 		if len(to) == 0 && !z.Shared {
@@ -437,8 +437,7 @@ func (h *pfbDNS) perClient(p *pinhole.Protection, g *clientpolicy.Generation, no
 		if len(to) > 0 {
 			p.Exempt = append(p.Exempt, link.PinholeExemption{From: from, To: to})
 		}
-		// no policy applies to a client that is bypassed: what it looks up, blocked names too, is not for the others
-		if from = pinhole.Without(from, h.bypass.List); z.Shared && len(from) > 0 { // the ID is the policy's in the next Core too, which takes over what is open
+		if z.Shared { // the ID is the policy's in the next Core too, which takes over what is open
 			id := sha256.Sum256([]byte(z.Policy))
 			p.Shared = append(p.Shared, link.PinholeShare{ID: hex.EncodeToString(id[:4]), From: from})
 		}
