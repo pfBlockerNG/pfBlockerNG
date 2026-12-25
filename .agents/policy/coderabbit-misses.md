@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `f3eceae22`  update (4.0): remove the Automatic Apply Window (#5991)  (#6014) — not requested (owner); Leveret triaged, Codex out of quota
 - `7bf9596b8`  outpost: let Core be called before its pid file is there (#5980)  (#5993) — quota notice, no review; Leveret triaged, Codex out of quota
 - `3b332a5f3`  core, www: never deny what is exempt in pfB-ZTA (#5744)  (#6018) — quota notice, no review; Leveret triaged, Codex out of quota
 - `c3b71e533`  update: remove the Automatic Apply Window (#5991)  (#5996) — not requested (owner); Leveret triaged, Codex out of quota
