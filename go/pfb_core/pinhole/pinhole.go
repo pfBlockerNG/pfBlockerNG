@@ -329,29 +329,6 @@ func (t *Table) prune(d *device) {
 	}
 }
 
-// share opens to those who share by s what each of them has open.
-func (t *Table) share(s link.PinholeShare) {
-	var found []*entry
-	for _, d := range t.most {
-		if holdsAny(s.From, d.Addresses) {
-			found = append(found, d.entries...)
-		}
-	}
-	if len(found) == 0 {
-		return
-	}
-	all, _, _ := t.place(Device{Shared: s.ID})
-	for _, e := range found {
-		t.put(all, e.destination, e.expires)
-	}
-	t.room(all, 0)
-}
-
-// holdsAny is whether one of networks holds one of addresses.
-func holdsAny(networks []netip.Prefix, addresses []netip.Addr) bool {
-	return slices.ContainsFunc(networks, func(n netip.Prefix) bool { return slices.ContainsFunc(addresses, n.Contains) })
-}
-
 // retain closes what is shared by none of shares.
 func (t *Table) retain(shares []link.PinholeShare) {
 	for id, d := range t.shares {

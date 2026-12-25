@@ -125,11 +125,6 @@ func (k *Keeper) Protect(p Protection) {
 	case k.table == nil:
 		k.table, k.next = New(), link.PinholesList
 	case !reflect.DeepEqual(k.now, p):
-		for _, s := range p.Shared { // who starts to share, for example by a Schedule, may not ask again: a resolver has a cache
-			if !slices.ContainsFunc(k.now.Shared, func(had link.PinholeShare) bool { return had.ID == s.ID }) {
-				k.table.share(s)
-			}
-		}
 		if k.next == "" {
 			k.next = link.PinholesReplace
 		}
@@ -235,10 +230,13 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 	k.order.Lock()
 	defer k.order.Unlock()
 	to := tell()
-	addresses := to.Addresses
 	routed := slices.DeleteFunc(slices.Clone(to.Addresses), netip.Addr.IsLinkLocalUnicast)
 	if len(routed) > 0 || to.MAC == "" {
 		to.Addresses = routed
+	}
+	asks := []netip.Addr{client}
+	if client.IsLinkLocalUnicast() { // no network of clients has one; the device's others stand for it
+		asks = routed
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -247,7 +245,7 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 		all = append(all, to)
 	}
 	for _, s := range k.now.Shared { // also from an interface that is not protected: a downstream resolver can be on one
-		if len(found) > 0 && holdsAny(s.From, addresses) {
+		if len(found) > 0 && slices.ContainsFunc(s.From, func(n netip.Prefix) bool { return slices.ContainsFunc(asks, n.Contains) }) {
 			all = append(all, Device{Shared: s.ID})
 		}
 	}

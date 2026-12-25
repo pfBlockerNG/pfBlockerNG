@@ -309,6 +309,7 @@ $section->addInput($check('ztaShared', gettext('A lookup by one of these clients
 		. '<li><strong>pfB-DNS</strong> then sees one address that asks, such as that of the other DNS server, and the connections come from others. The User Groups of this policy must contain both.</li>'
 		. '<li>Each client of this policy can then connect to every address that any of them looked up. The lookups of a client that has a bypass count for that client only. To limit that, use a policy for each such network.</li>'
 		. '<li>If the other router translates the addresses of its clients to one address (NAT), and sends their DNS queries to <strong>pfB-DNS</strong> too, this is not necessary.</li>'
+		. '<li>Only lookups made while this policy applies count, and the other DNS server does not ask again for what it has in its cache. If the <strong>Zero Trust Mode</strong> must follow a <strong>Schedule</strong>, set this option in another policy, without one.</li>'
 		. '<li>If the other DNS server answers from a cache for longer than the DNS record permits, <strong>pfB-DNS</strong> does not see the lookups, and connections can be denied.</li>'
 		. '</ul></div>');
 $form->add($section);
