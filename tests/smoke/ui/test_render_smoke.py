@@ -211,11 +211,11 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page("alerts_ip_block_stat", "/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat", ("IP Block Stats",)),
     Page("alerts_dnsbl_stat", "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat", ("DNSBL Block Stats",)),
     Page("log", "/pfblockerng/pfblockerng_log.php", ("Log/File Browser selections",)),
-    # issue #1485: the sanitized export of the settings
+    # issue #1485: the sanitized export of the settings; issue #4301: the traffic simulator
     Page(
         "diagnostics",
         "/pfblockerng/pfblockerng_diagnostics.php",
-        ("Sanitized Settings Export", "Replace the names and addresses of users and devices"),
+        ("Traffic Simulator", "Sanitized Settings Export", "Replace the names and addresses of users and devices"),
     ),
     Page("sync", "/pfblockerng/pfblockerng_sync.php", ("XMLRPC Sync Settings",)),
     # issue #4071: CrowdSec's Settings page
