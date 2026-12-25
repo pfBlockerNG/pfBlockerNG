@@ -481,7 +481,7 @@ final class InterruptedUpdateTest extends TestCase
 		$this->feed("192.0.2.1\n198.51.100.7\n");
 		$this->settle();
 		$this->recordScriptCalls('case "$1" in _*) sed -i \'s,^198.51.100.7$,198.51.100.0/24,\' "$d/deny/$2.txt" ;; '
-			. 'recompute) while read -r s; do cp "$s" "$d/deny/$(basename "$s" .snap).txt"; done < "$3" ;; esac');
+			. 'recompute) while read -r s _; do cp "$s" "$d/deny/$(basename "$s" .snap).txt"; done < "$3" ;; esac');
 		config_set_path($path, 'on');
 		$reload = static fn () => config_set_path('installedpackages/pfblockerng/config/0/pfb_reuse', 'on');
 		$end = $this->atCall("{$step} Feed_v4");
