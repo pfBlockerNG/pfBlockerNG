@@ -917,6 +917,54 @@ def test_a_continent_table_keeps_its_addresses_when_its_alias_file_is_empty_or_c
         h.seed_geoip_dataset(deployed_vm)
 
 
+def test_an_empty_continent_whose_list_could_not_be_written_is_emptied_by_the_next_update(deployed_vm: SmokeVM) -> None:
+    """issue #4929: an empty GeoIP continent counts as saved only when its list file was written.
+
+    Given an IPv4 Deny continent whose address is loaded,
+    When its country file becomes empty, one Update cannot write the list file (schg), and the next one can,
+    Then the address is no longer in the table.
+    """
+    address = "172.104.95.12"  # Suppression drops documentation addresses, so this is an ordinary one.
+    country = "/usr/local/share/GeoIP/cc/GI_v4.txt"
+    continent = "pfB_Europe_v4"
+    list_file = f"/var/db/pfblockerng/deny/{continent}.txt"
+    fresh = (
+        f"chflags noschg {list_file} 2>/dev/null;"
+        f" rm -f /var/db/aliastables/{continent}.txt /var/db/pfblockerng/original/{continent}.orig {list_file};"
+        f" pfctl -t {continent} -T flush 2>/dev/null; true"
+    )
+    deployed_vm.ssh("/bin/sh", "-c", fresh)
+    h.seed_geoip_dataset(deployed_vm)
+    written = deployed_vm.ssh("/bin/sh", "-c", f"echo {address} > {country}")
+    assert written.returncode == 0, written.stderr
+    # An IP group turns the IP side on, which builds the continents.
+    feed = h.write_local_feed(deployed_vm, "geo4_feed_v4.txt", "172.104.95.20\n")
+    h.inject_ip_lists(deployed_vm, [h.IpCase(aliasname="geo4", feed_url=feed, header="geo4", action="Deny_Both")])
+    h.set_ip_continent(deployed_vm, "Europe", action="Deny_Both", countries4="GI")
+    try:
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+        members = h.pfctl_table_members(deployed_vm, continent)
+        assert h.member_present(members, address), f"given: loaded: {members}"
+
+        locked = deployed_vm.ssh("/bin/sh", "-c", f"true > {country} && chflags schg {list_file}")
+        assert locked.returncode == 0, locked.stderr
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        kept = deployed_vm.ssh("/bin/cat", list_file).stdout
+        assert address in kept, f"given: the Update could not write the list file: {kept!r}"
+
+        unlocked = deployed_vm.ssh("/bin/chflags", "noschg", list_file)
+        assert unlocked.returncode == 0, unlocked.stderr
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+        members = h.pfctl_table_members(deployed_vm, continent)
+        assert not h.member_present(members, address), f"the empty continent still holds its old address: {members}"
+    finally:
+        h.set_ip_continent(deployed_vm, "Europe", action="Disabled")
+        deployed_vm.ssh("/bin/sh", "-c", fresh)
+        h.seed_geoip_dataset(deployed_vm)
+
+
 # --------------------------------------------------------------------------- #
 # R8-outage -- GeoIP unavailable this pass: preserve the previous reputation
 # match artifacts, never swap/remove them (issue #1228 tracks the restored leg)
