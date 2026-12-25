@@ -103,7 +103,7 @@ func TestAnExtraNotDueWithItsDataDoesNotRun(t *testing.T) {
 // Scenario Outline: an Extra whose data is missing runs, though the schedule did not name it (today's on-demand
 // fetches: MaxMind at apply.inc:3434-3439, TOP1M at pfb_top1m_refresh_needed(), a Blacklist category never downloaded,
 // apply.inc:2466-2520, which fetches the missing providers alone). A dcc that MaxMind answered is a check of the country
-// data (#5863); a bl is not reported: the scheduler did not capture it.
+// data (#5863); a bl is one only when the archives of all selected providers are downloaded (#5886), which none of these Updates does.
 func TestAnExtraWhoseDataIsMissingIsDue(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

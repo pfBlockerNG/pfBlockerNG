@@ -122,7 +122,9 @@ The order is today's order (Appendix A), so the parity corpus compares stage by 
    Extra whose data is missing is due, which folds in today's
    on-demand fetches (`apply.inc:2428,2553,3761`). `extra:dcc` is `success` when every MaxMind download it made succeeded, due or
    not and whatever became of TOP1M, ASN and the country conversion; a due one that succeeded without asking MaxMind is
-   `retry-cap-reached` (#5863). Without MaxMind access and without a GeoLite2 CSV there is no country conversion to run or fail.
+   `retry-cap-reached` (#5863). `extra:bl` is `success` when the archives of all selected providers were downloaded, due or not; a due
+   one that ended well without all of them, as when a provider's feed names no file, is `retry-cap-reached` (#5886). Without MaxMind
+   access and without a GeoLite2 CSV there is no country conversion to run or fail.
    CSVs that the country lists were not made from (the marker `.geoip.unconverted` beside them) are converted by the next due
    `extra:dcc`, whether or not its downloads succeed, once per run. An `extra:dcc` that is not due converts new CSVs whose database
    download failed only for a forced download or while the country lists are missing (issue #5899).

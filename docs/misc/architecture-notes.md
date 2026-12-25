@@ -2489,7 +2489,7 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    issue #4598: a failure marks nothing pending and sets no due flag, Core owes the apply); exits 0, or 1 when a resource failed, the reload was not launched, the
    DNSBL statistics could not be written, the line was not written or the settlement could not clear the due flag (a due ledger that cannot be
    read is not clear). A deferral (exit 75: a lock is held or Core does not serve) adds no pending mark. Core retries a deferred
-   `scheduled` or `retry` Update on its next tick (a deferred Update records nothing, so its occurrences stay pending), and
+   `scheduled` or `retry` Update on its next tick (a deferred Update records only the times of its checks, so its occurrences stay pending), and
    does not retry a `manual` one or the `apply` trigger: a deferral after the locks are held sets the due flag for a
    `manual` Update, and for the `apply` trigger only when it cleared the flag. A non-zero exit other than 75 sets the pending mark and the due flag again.
 

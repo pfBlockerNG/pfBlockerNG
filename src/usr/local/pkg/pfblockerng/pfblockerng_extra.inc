@@ -6757,8 +6757,8 @@ function pfb_outpost_report($out, array $report): bool
  * or, for a scheduled request, the cron-disable sentinel stops scheduled work; 1 when a resource failed, the filter reload was
  * not launched, the DNSBL accounting failed or the line could not be written. The apply trigger clears the due-ledger flag first. A failed apply (exit 1, an apply
  * that throws included) marks nothing pending and sets no due flag: Core saw the failure and owes the apply (issue #4598). A
- * deferral (exit 75) adds no pending mark. Core retries a deferred scheduled or retry Update at its next quarter hour (a deferred Update records nothing, so
- * its occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
+ * deferral (exit 75) adds no pending mark. Core retries a deferred scheduled or retry Update at its next quarter hour (a deferred Update records only the
+ * times of its checks, so its occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
  * Update, and for the apply trigger only when it cleared the flag, so Core's quarter hour starts the apply (issue #4599). The
  * install lifecycle record the request carries is dropped only once the apply succeeded (pfb_resync_lifecycle_carried()).
  *

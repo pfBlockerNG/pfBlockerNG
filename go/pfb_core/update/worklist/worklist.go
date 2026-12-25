@@ -90,7 +90,8 @@ type Item struct {
 	Change feedstage.Change
 	// Checked: stage 6 checked the feed (the former PHP pfb_update_check()), with a probe unless its markers or format decided.
 	Checked bool
-	// Probed: that check asked the feed's source with a probe, which answered whether it has a new file.
+	// Probed: that check ran a probe of the feed's source, which did not fail. An unchanged verdict is an answer of the source; a changed
+	// one need not be: the probe asks no self-hosted source, and takes a driver that failed and a file it cannot read as changed.
 	Probed  bool
 	Outcome string // OutcomeSuccess, OutcomeRetryCapReach or "": what stage 17 reports for the feed
 	// Stopped is why the feed is not run this Update (its folder could not be recovered, or a kept probe or a fail marker
@@ -480,7 +481,7 @@ type verdict struct {
 	reason  string
 	outcome string
 	stop    string
-	probed  bool // the source was asked and answered
+	probed  bool // Item.Probed
 }
 
 // changed is a change found: today's "Update found".
