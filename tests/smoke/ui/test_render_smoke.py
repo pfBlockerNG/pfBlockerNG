@@ -1339,6 +1339,8 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
     # The help of Force download: a term per choice.
     for needle in ("<dt>None</dt>", "<dt>Scheduled feeds</dt>", "<dt>All feeds</dt>"):
         assert needle in body, f"Force download help not itemized — missing {needle!r}"
+    # It also says when an unchanged feed is processed again (issue #5909).
+    assert "or if a setting for its processing changed." in body, "Force download help lacks the changed setting"
 
     # Run button: inline right margin (desktop spacing). Scope to the Run Now <button>
     # element itself, not the whole body, so the margin is proven to be ON that button.
