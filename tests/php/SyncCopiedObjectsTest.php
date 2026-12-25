@@ -1057,6 +1057,67 @@ final class SyncCopiedObjectsTest extends TestCase
 		$this->assertTrue($pfb['filter_configure'], 'removing the DoT row flags a pf reload');
 	}
 
+	/** Issue #5990: a save that landed since the apply loaded config.xml is in the file the writer stores. */
+	#[DataProvider('dnsRuleWriters')]
+	public function testAWriterKeepsWhatWasSavedSinceConfigXmlWasLoaded(string $writer): void
+	{
+		global $pfb;
+
+		$GLOBALS['config'] = [];
+		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir'] = $this->dir;
+		$spec = self::writerSpec($writer);
+		PfbConfig::write($spec['toggle'], 'on');
+		PfbConfig::write($spec['ifaces'], 'lan');
+		$stored = $GLOBALS['config'];
+		$stored['system']['hostname'] = 'saved-meanwhile';
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use (&$stored): void {
+			$GLOBALS['config'] = $stored;
+		};
+		try {
+			$spec['writer']('enabled');
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertSame($spec['kept'], array_column(config_get_path($spec['section'], []), 'descr'), 'the rules are written');
+		$this->assertSame('saved-meanwhile', config_get_path('system/hostname'));
+	}
+
+	/** Issue #5990: so it is when the apply raises pf's table entries limit. */
+	public function testARaisedTableLimitKeepsWhatWasSavedSinceConfigXmlWasLoaded(): void
+	{
+		global $pfb;
+
+		$prior = $pfb;
+		$pfb['enable'] = PfbToggle::On;
+		$pfb['pfctl'] = "{$this->dir}/pfctl";
+		file_put_contents($pfb['pfctl'], "#!/bin/sh\ncase \"\$*\" in *'-f -') cat >/dev/null ;; esac\n");
+		chmod($pfb['pfctl'], 0755);
+		$pfb['log'] = "{$this->dir}/pfb.log";
+		$GLOBALS['config'] = ['system' => ['maximumtableentries' => '400000']];
+		$stored = ['system' => ['maximumtableentries' => '400000', 'hostname' => 'saved-meanwhile']];
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($stored): void {
+			$GLOBALS['config'] = $stored;
+		};
+		try {
+			$limit = pfb_table_limit_apply(['pfB_Big_v4' => 900000], []);
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+			$pfb = $prior;
+		}
+
+		$this->assertGreaterThan(900000, $limit);
+		$this->assertSame((string) $limit, config_get_path('system/maximumtableentries'));
+		$this->assertSame('saved-meanwhile', config_get_path('system/hostname'));
+	}
+
+	/** @return array<string,array{string}> */
+	public static function dnsRuleWriters(): array
+	{
+		return ['DNS redirect' => ['redirect'], 'DoT/DoQ block' => ['dot']];
+	}
+
 	/** @return array<string,array{string}> */
 	public static function modesThatAreNotEnabled(): array
 	{

@@ -87,6 +87,8 @@ type Store struct {
 	notified     *[]string                 // the faults the notifier last took (at start: none)
 	watch        []func()                  // who is told a revision moved
 	catalog      feedbundle.Catalog        // what GetClear takes from the feeds catalog
+	// applySettings is Stored.ApplySettings of the last read
+	applySettings []byte
 }
 
 // UseCatalog has GetClear answer the settings as an Update runs them with the feeds catalog c (#5692): fromCatalog. What the store holds
@@ -163,6 +165,7 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	s.set(stored.Initialized, stored.Revision, r.values)
 	s.mu.Lock()
 	s.pendingToken, s.pendingApply, s.renamed = stored.PendingToken, stored.PendingApply, nil
+	s.applySettings = stored.ApplySettings
 	s.lifecycle = [2]string{stored.Lifecycle, stored.PkgOp}
 	if len(r.renamed) > 0 {
 		s.renamed = r.renamed
@@ -475,6 +478,13 @@ func (s *Store) PendingToken() json.RawMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.pendingToken)
+}
+
+// ApplySettings is Stored.ApplySettings of the last read: the settings an Update started with, for its apply (issue #5990).
+func (s *Store) ApplySettings() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.applySettings)
 }
 
 // FileToken is Stored.FileToken of the last read.

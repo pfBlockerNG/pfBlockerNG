@@ -538,8 +538,8 @@ final class OutpostApplyTest extends TestCase
 		$this->assertStringContainsString('table entries limit', $r['resultLines'][0]['failed'][0]['message']);
 	}
 
-	/** Decision 2 on #4037: a resource whose action disagrees with config.xml is not applied and keeps its cursor. */
-	public function testAResourceWhoseActionChangedSinceTheSnapshotFails(): void
+	/** A resource whose action disagrees with the settings is not applied and keeps its cursor. */
+	public function testAResourceWhoseActionIsNotTheSettingsFails(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
 			'request' => self::request([self::resource(self::ABUSE, '2', 3, 'permit')])]];
@@ -753,8 +753,8 @@ final class OutpostApplyTest extends TestCase
 
 	// ---- the coverage matrix, continued ----------------------------------------------------------
 
-	/** Decision 2 on #4037: a resource whose direction disagrees with config.xml is not applied and keeps its cursor. */
-	public function testAResourceWhoseDirectionChangedSinceTheSnapshotFails(): void
+	/** A resource whose direction disagrees with the settings is not applied and keeps its cursor. */
+	public function testAResourceWhoseDirectionIsNotTheSettingsFails(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)])]];
 		$r = $this->runSteps([self::prime([self::group('Abuse', 'Deny_Inbound')]), $apply])[1];
@@ -1821,7 +1821,7 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
-		$this->assertStringContainsString("settings changed since the Update's snapshot", $r['resultLines'][0]['failed'][0]['message']);
+		$this->assertStringContainsString("the Update's settings still hold pfB_Beta_v4", $r['resultLines'][0]['failed'][0]['message']);
 		$this->assertArrayNotHasKey('removed', $r['resultLines'][0]);
 		$this->assertSame(self::OLD, $r['kernel']['pfB_Beta_v4'] ?? NULL);
 		$this->assertSame(self::OLD, $r['mirrors']['pfB_Beta_v4.txt'] ?? NULL);

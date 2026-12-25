@@ -370,7 +370,7 @@ func (fx *loopFixture) serveHook(j link.Job, _ *net.UnixConn, files []*os.File) 
 // reply writes the adapter's answer from fx.settings and fx.token.
 func (fx *loopFixture) reply(t *testing.T) {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": fx.settings, "platform": map[string]any{"pendingToken": fx.token}})
+	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": fx.settings, "platform": map[string]any{"pendingToken": fx.token, "applySettings": "c3RhcnQ="}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,6 +536,9 @@ func TestAManualUpdateBuildsPublishesAppliesAndSettles(t *testing.T) {
 	req := fx.request(t)
 	if req["trigger"] != "manual" || req["scope"] != "both" || req["pendingToken"] != "tok-A" {
 		t.Errorf("request head = %v %v %v, want manual both tok-A", req["trigger"], req["scope"], req["pendingToken"])
+	}
+	if req["settings"] != "c3RhcnQ=" {
+		t.Errorf("settings = %v, want what the settings read answered for the apply", req["settings"])
 	}
 	ids := requestIDs(req)
 	for _, id := range []string{"geo-catalog", "ip-set/Abuse/ipv4", "ip-set/DNSBLIP/ipv4"} {

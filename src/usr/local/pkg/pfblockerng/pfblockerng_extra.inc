@@ -6333,7 +6333,7 @@ function pfb_core_update_v2_list(string $field, mixed $value, int $max = PFB_COR
  * what the lists hold: the apply honours it when it acts. The normal form gives each ip-set and ip-aggregate its alias, and
  * each issue's message as bounded text (pfb_core_update_v2_message()); generations stay the strings Core sent.
  *
- * @return array{trigger: string, scope: string, pendingToken: ?string, reload: bool,
+ * @return array{trigger: string, scope: string, pendingToken: ?string, settings?: string, reload: bool,
  *   lifecycle: ?array{lifecycle: string, pkgOp?: string},
  *   resources: list<array{id: string, alias?: string, generation: string, action?: string, direction?: list<string>, entries?: int}>,
  *   removed: list<array{id: string, alias?: string}>,
@@ -6348,11 +6348,15 @@ function pfb_core_update_v2_request(string $stdin): array
 		throw new InvalidArgumentException('the request is not of version 2');
 	}
 	pfb_core_update_v2_known('the request', $request,
-		['version', 'trigger', 'scope', 'pendingToken', 'reload', 'lifecycle', 'resources', 'removed', 'dnsbl', 'issues']);
+		['version', 'trigger', 'scope', 'pendingToken', 'settings', 'reload', 'lifecycle', 'resources', 'removed', 'dnsbl', 'issues']);
 	$trigger = pfb_core_update_choose($request, 'trigger', ['scheduled', 'manual', 'apply', 'retry'], NULL);
 	$scope = pfb_core_update_choose($request, 'scope', ['ip', 'dnsbl', 'both'], 'both');
 	// issue #4263 (owner, 2026-11-23): any other token is read as none; the apply replaces the marker's token
 	$token = pfb_pending_token_valid($request['pendingToken'] ?? NULL) ? $request['pendingToken'] : NULL;
+	$settings = $request['settings'] ?? NULL;	// issue #5990: pfb_update_settings_export() as the Update's settings read answered it
+	if ($settings !== NULL && (!is_string($settings) || preg_match('/^[A-Za-z0-9+\/]+={0,2}\z/', $settings) !== 1)) {
+		throw new InvalidArgumentException('settings is not a string of base64 characters');
+	}
 	$reload = $request['reload'] ?? FALSE;	// issue #4598: Core asks for the firewall reload an earlier apply could not launch
 	if (!is_bool($reload)) {
 		throw new InvalidArgumentException('reload is not a boolean');
@@ -6501,7 +6505,7 @@ function pfb_core_update_v2_request(string $stdin): array
 	}
 
 	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'reload' => $reload, 'lifecycle' => $lifecycle,
-		'resources' => $resources, 'removed' => $removed, 'dnsbl' => $dnsbl, 'issues' => $issues];
+		'resources' => $resources, 'removed' => $removed, 'dnsbl' => $dnsbl, 'issues' => $issues] + ($settings === NULL ? [] : ['settings' => $settings]);
 }
 
 /**
@@ -6589,6 +6593,117 @@ function pfb_core_update_v2_result(array $report): string
 	$refuse(strlen($written) <= PFB_CORE_UPDATE_V2_LINE_BYTES,
 		'the report does not fit one result line of ' . PFB_CORE_UPDATE_V2_LINE_BYTES . ' bytes, even with its failure messages shortened');
 	return $written;
+}
+
+// issue #5990: an Update uses the settings it read at its start until it ends. The settings read answers what the Outpost apply
+// takes of them (platform.applySettings), and Core hands it back in the apply's request. No secret and no list text is among them.
+// The apply runs as root and Core does not, so the settings carry a proof, made with root's key, that they are the export's.
+const PFB_UPDATE_SETTINGS_KEYS = [
+	'gen/enable_cb', 'gen/pfb_agg_types', 'gen/pfb_alias_delta_mode', 'gen/pfb_alias_delta_batch', 'gen/pfb_metrics_export', 'dns/pfb_dns',
+	'ip/inbound_deny_action', 'ip/outbound_deny_action', 'ip/enable_float', 'ip/fw_self_outbound', 'ip/pass_order', 'ip/enable_log',
+	'ip/autorule_suffix', 'ip/killstates', 'ip/ip_placeholder', 'ip/inbound_interface', 'ip/outbound_interface',
+	'ip/enable_dup', 'ip/enable_agg', 'rep/enable_rep', 'rep/enable_pdup', 'rep/enable_dedup',
+	'dnsbl/pfb_dnsbl', 'dnsbl/action', 'dnsbl/aliaslog',
+	'dnsbl/dnsbl_redir', 'dnsbl/dnsbl_redir_int', 'dnsbl/dnsbl_redir_exclude', 'dnsbl/dnsbl_dot_block', 'dnsbl/dnsbl_dot_block_int',
+	'dnsbl/dnsbl_dot_block_exclude', 'dnsbl/dnsbl_dot_block_action', 'dnsbl/dnsbl_dot_block_floating',
+	'dnsbl/autoproto_in', 'dnsbl/autonot_in', 'dnsbl/autoaddrnot_in', 'dnsbl/agateway_in', 'dnsbl/autoports_in', 'dnsbl/aliasports_in',
+	'dnsbl/autoaddr_in', 'dnsbl/aliasaddr_in', 'dnsbl/autoproto_out', 'dnsbl/autonot_out', 'dnsbl/autoaddrnot_out', 'dnsbl/agateway_out',
+	'dnsbl/autoports_out', 'dnsbl/aliasports_out', 'dnsbl/autoaddr_out', 'dnsbl/aliasaddr_out',
+];
+
+/**
+ * The settings of config.xml, as loaded, that the Outpost apply uses: one string of base64 characters. A group keeps whether it
+ * has a custom list and which rows have a URL, not what they are; one that is off keeps its place alone.
+ * The raw stored values, which PfbConfig does not give: the apply reads them through PfbConfig once they are back in place.
+ */
+function pfb_update_settings_export(): string
+{
+	global $pfb;
+	$settings = [];	// config path => stored value, NULL for none
+	foreach (PFB_UPDATE_SETTINGS_KEYS as $key) {
+		[$section, $name] = explode('/', $key);
+		$settings[PFB_SECTIONS[$section] . "/{$name}"] = config_get_path(PFB_SECTIONS[$section] . "/{$name}");
+	}
+	foreach (array_keys($pfb['continents']) as $continent) {
+		$path = 'installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config';
+		$settings[$path] = config_get_path($path);
+	}
+	foreach (['pfblockernglistsv4', 'pfblockernglistsv6'] as $type) {
+		$path = "installedpackages/{$type}/config";
+		$groups = config_get_path($path);
+		foreach (is_array($groups) ? $groups : [] as $i => $group) {
+			if (!is_array($group) || ($group['action'] ?? '') === 'Disabled') {
+				$groups[$i] = ['action' => 'Disabled'];
+				continue;
+			}
+			unset($groups[$i]['description']);	// free text of any length, which the apply does not use
+			if (!empty($group['custom'])) {
+				$groups[$i]['custom'] = 'set';
+			}
+			foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $j => $row) {
+				$row = array_intersect_key((array) $row, ['url' => 0, 'state' => 0, 'header' => 0]);
+				$groups[$i]['row'][$j] = empty($row['url']) ? $row : ['url' => 'set'] + $row;
+			}
+		}
+		$settings[$path] = $groups;
+	}
+	$packed = (string) gzdeflate(json_encode($settings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+	return base64_encode(hash_hmac('sha256', $packed, pfb_core_revision_key(), TRUE) . $packed);
+}
+
+/**
+ * What pfb_update_settings_export() wrote, config path => stored value.
+ *
+ * @throws UnexpectedValueException when $settings is anything else
+ */
+function pfb_update_settings_import(string $settings): array
+{
+	$signed = (string) base64_decode($settings, TRUE);
+	$packed = substr($signed, 32);
+	if (!hash_equals(hash_hmac('sha256', $packed, pfb_core_revision_key(), TRUE), substr($signed, 0, 32))) {
+		throw new UnexpectedValueException('the settings of the Update are not the ones its settings read answered');
+	}
+	return json_decode((string) gzinflate($packed), TRUE, 512, JSON_THROW_ON_ERROR);
+}
+
+/**
+ * What $read returns with the settings of the Update's start ($pfb['update_settings']) in place of config.xml's; without them, as in
+ * the disable pass, config.xml's are used. $read must neither load nor write config.xml: it would drop them, or store them over what
+ * the user saved meanwhile.
+ */
+function pfb_update_settings_with(callable $read): mixed
+{
+	global $pfb;
+	$put = static function (string $path, mixed $value): void {
+		$value === NULL ? config_del_path($path) : config_set_path($path, $value);
+	};
+	$now = [];
+	foreach ($pfb['update_settings'] ?? [] as $path => $value) {
+		if (($current = config_get_path($path)) !== $value) {
+			$now[$path] = $current;
+			$put($path, $value);
+		}
+	}
+	try {
+		return $read();
+	} finally {
+		foreach ($now as $path => $value) {
+			$put($path, $value);
+		}
+	}
+}
+
+/** Set what pfb_global() took from config.xml, of what the apply decides by, to the Update's start: run in pfb_update_settings_with(). */
+function pfb_update_settings_globals(): void
+{
+	global $pfb;
+	if (isset($pfb['update_settings'])) {
+		$pfb['enable'] = PfbConfig::read('gen/enable_cb');
+		$pfb['pfb_dns'] = PfbConfig::read('dns/pfb_dns');
+		$pfb['dnsbl'] = PfbConfig::read('dnsbl/pfb_dnsbl');
+		$pfb['agg_types'] = pfb_agg_types(PfbConfig::read('gen/pfb_agg_types'));
+		$pfb['dnsblconfig'] = PfbConfig::readSection(PFB_SECTIONS['dnsbl']);
+	}
 }
 
 // issue #4037 (slice 8e): the Outpost apply of a version 2 request. Contract: docs/misc/core-api-protocol.md, "Update command,
@@ -6680,6 +6795,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	$timed = FALSE;
 	$carried = FALSE;	// the apply is about to run: the lifecycle it carries is dropped once it applied
 	try {
+		$pfb['update_settings'] = isset($request['settings']) ? pfb_update_settings_import($request['settings']) : NULL;
 		pfb_global();
 		// what an earlier release left of its IP unlocks, when the install could not put it back without the lock
 		pfb_ip_unlock_upgrade_retire();
@@ -6698,6 +6814,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		}
 		return $status = pfb_outpost_apply_run($request, $out, $socket, pfb_apply_enter(), $started, $seams);
 	} finally {
+		unset($pfb['update_settings']);
 		if ($timed) {
 			pfb_pass_status_record('last_end', time());
 		}
@@ -6740,7 +6857,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 {
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
-	pfb_apply_settings();	// the rule options the expected aliases are built from
+	pfb_aliastables('conf');	// the RAM-disk registrations
 	pfb_syslog_logging_register();	// ADR-38: as the update pass did on every run, since a pkg add install leaves it out
 
 	$pfb['dnsbl_publish_failed'] = $pfb['dnsbl_accounting_failed'] = FALSE;	// as the pass starts: set by this apply's accounting only
@@ -6749,9 +6866,13 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$failed[] = ['id' => $id, 'stage' => $stage, 'message' => $message];
 		pfb_logger("\n Outpost apply: {$id} is not applied ({$stage}): {$message}\n", 2);
 	};
-	// config.xml at apply time decides whether an alias is removed: a group it still holds is never torn down
-	$held = static fn (string $alias): string => "settings changed since the Update's snapshot: config.xml still holds {$alias}";
-	$expected = pfb_outpost_expected_aliases();
+	// the Update's settings decide whether an alias is removed: a group they hold is never torn down
+	$held = static fn (string $alias): string => "the Update's settings still hold {$alias}";
+	$expected = pfb_update_settings_with(static function (): array {
+		pfb_update_settings_globals();
+		pfb_apply_settings();	// the rule options the expected aliases are built from
+		return pfb_outpost_expected_aliases();
+	});
 	$cursors = pfb_outpost_cursors_read()['cursors'];
 	// issue #4598: a table whose last pfctl operation failed (its ip/<alias>/apply entry is open) is brought to its mirror
 	$stuck = pfb_sync_status_read_all($pfb['outpostdir'])['ip'] ?? [];
@@ -6782,9 +6903,9 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 					$fail($id, 'apply', "{$alias} is not an alias the configuration holds");
 					continue;
 				}
-				// decision 2 on #4037: the rules come from config.xml, so a set is never loaded behind another action's rule
+				// a set is never loaded behind another action's rule
 				if ($want['action'] !== $resource['action'] || $want['direction'] !== $direction) {
-					$fail($id, 'apply', "the action or direction of {$alias} changed since the Update read the settings");
+					$fail($id, 'apply', "the action or direction of {$alias} is not the one of the Update's settings");
 					continue;
 				}
 				if ($resource['entries'] > $limit) {
@@ -6934,6 +7055,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		}
 	}
 
+	pfb_update_settings_with('pfb_update_settings_globals');	// the DNS step loaded config.xml's
 	// The aliases and rule templates of every expected alias that has a mirror, as the update pass registers them
 	$new_aliases = $new_aliases_list = [];
 	foreach ($expected as $alias => $want) {
@@ -7106,6 +7228,8 @@ function pfb_table_limit_apply(array $wanted, array $gone): int
 			if ((int) get_single_sysctl('net.pf.request_maxcount') < $limit && !set_single_sysctl('net.pf.request_maxcount', (string) $limit)) {
 				pfb_logger("\nnet.pf.request_maxcount could not be set to {$limit}\n", 2);
 			}
+			// Reload config.xml to get any recent changes: the write below stores the whole file
+			config_read_file(FALSE, TRUE);
 			config_set_path('system/maximumtableentries', (string) $limit);
 			PfbConfig::writeSystem('apply/pfb_table_limit', (string) $limit);
 			if (in_array(write_config('pfBlockerNG: save max Firewall table entries limit', FALSE), [FALSE, -1], TRUE)) {
@@ -7165,7 +7289,7 @@ function pfb_outpost_mirror_sweep(array $expected, string $aliasdir): void
 }
 
 /**
- * The aliases config.xml expects at apply time, in the order the update pass registers them (continents, IP groups with the
+ * The aliases the settings expect (config.xml's, or in pfb_update_settings_with() those of the Update's start), in the order the update pass registers them (continents, IP groups with the
  * DNSBL IP group, aggregates): alias => its request action and sorted direction, its alias object, and the arguments of its
  * pfb_firewall_rule() (NULL for an aggregate, which has no rule). An enabled group whose alias the pass would skip is not one.
  *

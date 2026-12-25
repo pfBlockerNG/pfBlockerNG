@@ -32,7 +32,7 @@ const (
 //
 //	request {"version":1,"op":"read"} or {"version":1,"op":"write","expectedRevision":N,"settings":{<projection>:{<field>:<value>}}}
 //	        (N: the revision of the last read)
-//	reply   {"version":1,"revision":N,"settings":{...},"platform":{"pendingToken":...,"pendingApply":bool}} for a read, {"version":1,"revision":N} for a write, or
+//	reply   {"version":1,"revision":N,"settings":{...},"platform":{"pendingToken":...,"pendingApply":bool,"applySettings":...}} for a read, {"version":1,"revision":N} for a write, or
 //	        {"version":1,"error":{"code":"conflict"|"invalid_argument"|"unavailable","message":"...","fieldErrors":[{"field","message"}]}}
 //
 // Its settings always exist, so Read is always Initialized. Every failure is a *BackendError: a non-zero exit (with the
@@ -65,9 +65,10 @@ type reply struct {
 	Revision uint64                                `json:"revision"`
 	Settings map[string]map[string]json.RawMessage `json:"settings"`
 	Platform *struct {
-		PendingToken json.RawMessage `json:"pendingToken"`
-		PendingApply json.RawMessage `json:"pendingApply"` // absent is false; present, a JSON bool (null is no bool)
-		Lifecycle    *struct {
+		PendingToken  json.RawMessage `json:"pendingToken"`
+		PendingApply  json.RawMessage `json:"pendingApply"`  // absent is false; present, a JSON bool (null is no bool)
+		ApplySettings []byte          `json:"applySettings"` // base64 in the reply
+		Lifecycle     *struct {
 			Lifecycle string `json:"lifecycle"`
 			PkgOp     string `json:"pkgOp"`
 		} `json:"lifecycle"` // absent: no install lifecycle waits for an apply (issue #4599)
@@ -88,7 +89,7 @@ func (a *AdapterBackend) Read(ctx context.Context) (Stored, error) {
 	}
 	stored := Stored{Initialized: true, Revision: r.Revision, Projections: r.Settings}
 	if r.Platform != nil {
-		stored.PendingToken = r.Platform.PendingToken
+		stored.PendingToken, stored.ApplySettings = r.Platform.PendingToken, r.Platform.ApplySettings
 		switch string(r.Platform.PendingApply) {
 		case "", "false":
 		case "true":

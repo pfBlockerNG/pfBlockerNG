@@ -2379,8 +2379,7 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
 `pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade, which a removal skips so it creates nothing,
 issue #5288; the DNS listener VIPs are
-the save's, the HA receive's and the maintenance's, issue #4798), `pfb_apply_settings()` (the RAM-disk
-registrations, the rule options, tracker ids, the auto rule suffix and the rule interfaces),
+the save's, the HA receive's and the maintenance's, issue #4798), `pfb_apply_settings()` (the rule options, tracker ids, the auto rule suffix and the rule interfaces),
 `pfb_apply_dns()` (the Resolver integration, the retired block-page objects, then `pfb_apply_dns_redirect()` and
 `pfb_apply_dot_block()`), `pfb_apply_objects()` (alias and rule writes, the pfctl table updates,
 the saved settings, the filter reload, kill states, the XMLRPC sync and the metrics export; it returns the changed
@@ -2390,6 +2389,23 @@ pending mark, the due-ledger flag and the apply record). The v2 apply calls them
 routing, nothing applied) only `pfb_apply_enter()`, each under the apply lock. The settings and DNS steps are pinned by behaviour
 (owner decision on #4037, 2026-11-22: `RuntimeGatewayReadsStructureTest`, `SyncCopiedObjectsTest`).
 
+**An Update uses the settings of its start (#5990).** Core reads the settings once per Update. That read also answers what the
+apply uses of them (`pfb_update_settings_export()`: `PFB_UPDATE_SETTINGS_KEYS`, the GeoIP continents and the IP groups, with no
+secret and no list text), and the apply's request hands it back (`settings`). It carries an HMAC made with root's revision key, so
+Core, which is not root, cannot send settings of its own. The apply decides by it: groups, actions, directions,
+rule options, the DNS redirect and the DoT/DoQ block. A read runs in `pfb_update_settings_with()`, which puts those values in place
+of config.xml's in memory and takes them out again before anything is written, so a write starts from the latest config.xml and
+keeps every setting the user saved. A change saved meanwhile stays stored and pending, for the next Update. A new
+setting that the apply reads belongs in the export. These follow config.xml as it is now:
+
+- what takes effect without an Update: whether pfB-DNS runs, its listeners (the IPv6 target of the DNS redirect), the Resolver
+  integration and the SPOA switch. The DNS redirect and DoT/DoQ rules need the pfBlockerNG, pfB-DNS and DNSBL switches on at the
+  start and now, so an Update that writes them (any scope but `ip`) leaves none for a switch turned off meanwhile;
+- the addresses Kill States spares (Suppression and the Permit groups' custom lists: the export holds no list text), the
+  placeholder address of an empty table, the names of the DNSBL statistics rows, and the XMLRPC sync.
+
+This replaces decision 2 of #4037.
+
 **The Outpost apply (#4037).** Core's Updater runs the update command (`pfb_core_update.sh`, the `core_update` verb) once
 per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it to `pfb_outpost_apply()`
 (`pfblockerng_extra.inc`) and refuses any other version (exit 2, nothing run, no result). The apply:
@@ -2398,9 +2414,9 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    takes the scheduler dispatcher lock and the feed-pass lock as the apply lock (held: exit 75);
    the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
-2. runs `pfb_apply_enter()`, then
-   `pfb_apply_settings()`;
-3. walks config.xml for the aliases it expects (`pfb_outpost_expected_aliases()`:
+2. runs `pfb_apply_enter()`, then `pfb_aliastables('conf')` (the RAM-disk registrations), then `pfb_apply_settings()` on the
+   settings of the Update's start;
+3. walks the settings of the Update's start for the aliases it expects (`pfb_outpost_expected_aliases()`:
    continents, IP groups with DNSBLIP, aggregates, with their alias objects and rule templates as the apply builds
    them); a `dnsbl` scope acts on its request's DNSBLIP resources and removals (`ip-set/DNSBLIP/*`) alone (issue #4564).
    `pfb_table_limit_apply()` then settles pf's table entries limit (issues #5240 and #5290) from one `pfctl -vvsTables`:
@@ -2416,7 +2432,7 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    `rules.debug`: `pfctl` resets what a load of options does not name of these, also with `-m`. A second notice stands
    while the need is more than half of the limit or of that ceiling, and is critical for the ceiling. A listing that
    fails changes nothing.
-   A resource whose alias is not expected, whose action or direction disagrees with config.xml (decision 2), or
+   A resource whose alias is not expected, whose action or direction disagrees with those settings, or
    whose request entries exceed that limit fails with stage `apply` and is not fetched. The others
    are fetched one by one (`pfb_outpost_fetch()`), each new mirror staged beside the old one: a body whose entries
    exceed the limit fails and its staged file is removed, and an unreachable or unavailable Core API, or a body
@@ -2424,8 +2440,8 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    a table or a cursor changed (a raised limit stays); an item `GetResources` answers `unavailable` fails its resource
    alone. An `unchanged` reply whose kernel table
    is empty while its cursor counts members (`pfb_pfctl_table_empty()`, which reads the first line of `pfctl -T show`
-   only) is pushed as a replace from its mirror, which the cursor sent has verified. A `removed` id, or a `not_found` reply, for an alias config.xml still
-   holds fails with stage `apply` ("settings changed since the Update's snapshot") and keeps its table, mirror and
+   only) is pushed as a replace from its mirror, which the cursor sent has verified. A `removed` id, or a `not_found` reply, for an alias those settings still
+   hold fails with stage `apply` ("the Update's settings still hold ...") and keeps its table, mirror and
    cursor; one for an alias it no longer holds is a removal. Once every resource is fetched, the staged mirrors replace
    the old ones by rename;
 4. files Core's issues (`pfb_outpost_issues()`: an ADR-61 entry per issue, facility `dnsbl` for a DNSBL feed or

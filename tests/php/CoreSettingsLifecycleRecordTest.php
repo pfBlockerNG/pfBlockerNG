@@ -18,6 +18,12 @@ final class CoreSettingsLifecycleRecordTest extends TestCase
 	private array $priorPfb;
 	private string $dir;
 
+	/** The read's platform member without the settings of the apply (CoreApplySettingsTest). */
+	private static function pending(array $reply): array
+	{
+		return array_diff_key($reply['platform'] ?? ['no platform member'], ['applySettings' => TRUE]);
+	}
+
 	protected function setUp(): void
 	{
 		$this->priorConfig = $GLOBALS['config'] ?? [];
@@ -54,7 +60,7 @@ final class CoreSettingsLifecycleRecordTest extends TestCase
 		$reply = $this->read();
 
 		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => TRUE, 'lifecycle' => ['lifecycle' => 'install', 'pkgOp' => 'upgrade']],
-			$reply['platform'] ?? 'no platform member', 'the record is reported, and it waits for an apply');
+			self::pending($reply), 'the record is reported, and it waits for an apply');
 		$this->assertFileExists(pfb_resync_lifecycle_file(), 'a read leaves the record: only the apply that carries it drops it');
 	}
 
@@ -64,12 +70,12 @@ final class CoreSettingsLifecycleRecordTest extends TestCase
 
 		$reply = $this->read();
 
-		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => FALSE], $reply['platform'] ?? 'no platform member');
+		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => FALSE], self::pending($reply));
 		$this->assertFileDoesNotExist(pfb_resync_lifecycle_file(), 'an unreadable record is discarded');
 	}
 
 	public function testWithoutARecordTheReplyIsAsBefore(): void
 	{
-		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => FALSE], $this->read()['platform'] ?? 'no platform member');
+		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => FALSE], self::pending($this->read()));
 	}
 }

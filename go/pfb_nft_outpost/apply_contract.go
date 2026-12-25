@@ -25,7 +25,8 @@ import (
 type accepted struct {
 	Trigger      string        `json:"trigger"`
 	Scope        string        `json:"scope"`
-	PendingToken *string       `json:"pendingToken"` // nil for none, and for a token outside its rule (issue #4263)
+	PendingToken *string       `json:"pendingToken"`       // nil for none, and for a token outside its rule (issue #4263)
+	Settings     string        `json:"settings,omitempty"` // pfSense's alone (issue #5990): Core reads this platform's settings itself, and nothing here uses it
 	Reload       bool          `json:"reload"`
 	Lifecycle    *recorded     `json:"lifecycle"`
 	Resources    []item        `json:"resources"`
@@ -63,6 +64,7 @@ var (
 	generation   = regexp.MustCompile(`^[0-9]{1,20}$`)
 	groupName    = regexp.MustCompile(`^[A-Za-z0-9_]{1,128}$`)
 	pendingToken = regexp.MustCompile(`^[\x21-\x7e]{1,64}$`)
+	settingsText = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
 	issueField   = regexp.MustCompile(fmt.Sprintf(`^[\x20-\x7e]{1,%d}$`, apply.MaxField))
 	fieldRule    = fmt.Sprintf("a string of 1 to %d printable ASCII characters", apply.MaxField)
 )
@@ -98,7 +100,7 @@ func decodeRequest(stdin []byte) (a accepted, err error) {
 	if v, ok := integer(req.get("version")); !ok || v != apply.Version {
 		return a, errors.New("the request is not of version 2")
 	}
-	if err := req.known("the request", "version", "trigger", "scope", "pendingToken", "reload", "lifecycle",
+	if err := req.known("the request", "version", "trigger", "scope", "pendingToken", "settings", "reload", "lifecycle",
 		"resources", "removed", "dnsbl", "issues"); err != nil {
 		return a, err
 	}
@@ -110,6 +112,11 @@ func decodeRequest(stdin []byte) (a accepted, err error) {
 	}
 	if t, ok := text(req.get("pendingToken")); ok && pendingToken.MatchString(t) {
 		a.PendingToken = &t
+	}
+	if raw := req.get("settings"); !isNull(raw) {
+		if a.Settings, ok = text(raw); !ok || !settingsText.MatchString(a.Settings) {
+			return a, errors.New("settings is not a string of base64 characters")
+		}
 	}
 	if raw := req.get("reload"); !isNull(raw) {
 		if a.Reload, ok = boolean(raw); !ok {

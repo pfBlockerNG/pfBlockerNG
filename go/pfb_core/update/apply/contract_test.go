@@ -120,6 +120,7 @@ type rowRequest struct {
 	Trigger      *string         `json:"trigger"`
 	Scope        *string         `json:"scope"`
 	PendingToken json.RawMessage `json:"pendingToken"`
+	Settings     []byte          `json:"settings"`
 	Reload       *bool           `json:"reload"`
 	Lifecycle    *struct {
 		Lifecycle string `json:"lifecycle"`
@@ -182,7 +183,10 @@ func asRequest(stdin []byte) (apply.Request, string) {
 	if in.Version == nil || *in.Version != apply.Version {
 		return apply.Request{}, "Core writes version 2"
 	}
-	r := apply.Request{Trigger: str(in.Trigger), Scope: str(in.Scope), PendingToken: in.PendingToken, Removed: in.Removed}
+	if in.Settings != nil && len(in.Settings) == 0 {
+		return apply.Request{}, "Core leaves out empty settings"
+	}
+	r := apply.Request{Trigger: str(in.Trigger), Scope: str(in.Scope), PendingToken: in.PendingToken, Settings: in.Settings, Removed: in.Removed}
 	if r.Scope == "" {
 		r.Scope = "both"
 	}

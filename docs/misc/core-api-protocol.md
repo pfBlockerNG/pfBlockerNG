@@ -426,7 +426,7 @@ Protocol, version 1:
 
 | Request | Reply |
 |---|---|
-| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}, "spoa": {...}, "credentials": {...}, "policy/clients": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
+| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}, "spoa": {...}, "credentials": {...}, "policy/clients": {...}}, "platform": {"pendingToken": "...", "pendingApply": false, "applySettings": "..."}}` |
 | `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
 
 A write's `expectedRevision` is the revision of Core's last read. The pfSense adapter checks only that it is a non-negative
@@ -477,6 +477,11 @@ The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; 
   `""` (`pfb_core_dns_notice()`).
 - `core_notice` is the Outpost's, not Core's (issue #4451): it files the crash-loop safe-mode notice (`pfBlockerNG Core safe mode`), or
   closes it when `text` is `""`.
+
+A read also answers `platform.applySettings` (issue #5990): what the Outpost apply uses of these settings, as base64. Core keeps
+it in memory, never looks inside and hands it back in the apply's request (`settings`); it holds no secret, no API method answers
+it, and it is not part of the revision. Its first 32 bytes are an HMAC-SHA-256 of the rest, made with the Outpost's revision key: the
+apply runs as root and refuses settings that Core made or changed.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the configuration, so a change
@@ -2684,6 +2689,7 @@ writes no result and exits 2. A field that is `null` is absent; an unknown field
 | `trigger` | required: `scheduled`, `manual`, `apply` or `retry` |
 | `scope` | `ip`, `dnsbl` or `both`; `both` when absent |
 | `pendingToken` | 1 to 64 printable ASCII characters other than the space; compared and stored, never parsed |
+| `settings` | a string of base64 characters: `platform.applySettings` of the settings read the Update began with, which the apply uses in place of the current settings (issue #5990); without it the apply uses the current ones. pfSense's alone: the nftables Outpost ignores it |
 | `lifecycle` | `{"lifecycle": "install", "pkgOp": ...}` with `pkgOp` absent or one of `install`, `upgrade`, `reinstall`, `delete`; absent by default. The install lifecycle a package resync recorded, which an `apply` Update carries (issue #4599): the apply removes the record it equals |
 | `reload` | a boolean; `false` when absent. `true` asks for the firewall reload an earlier apply reported not launched: the apply takes the path with a rule change and launches the reload, though config.xml's rules compare equal (issue #4598) |
 | `resources` | a list of resources (below) |

@@ -992,7 +992,7 @@ func (u *updater) applyPrefixes() []string {
 // Update of both scopes has one (issue #4621), but not a Reload that may not build all of the change (issue #5831).
 func (u *updater) request() (apply.Request, error) {
 	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), Issues: u.issues,
-		PendingToken: u.token, Reload: u.state.ReloadOwed}
+		PendingToken: u.token, Settings: u.applySettings, Reload: u.state.ReloadOwed}
 	if u.req.Lifecycle != "" { // issue #4599: the apply drops the install record this Update carried; a pkgOp alone is the hooks'
 		r.Lifecycle, r.PkgOp = u.req.Lifecycle, u.req.PkgOp
 	}

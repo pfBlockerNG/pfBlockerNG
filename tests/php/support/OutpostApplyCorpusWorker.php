@@ -53,6 +53,11 @@ declare(strict_types=1);
  * `retryMarker` (the marker's text, NULL: none). Its record is not compacted and adds the exit status, the result lines, the cursor file, the
  * requests Core received, the notices filed, the DNSBL statistics rows Core acknowledged, the GeoIP pages and what is left of the apply's work
  * folder. A step's `files` entry of NULL removes that file, or that folder with what it holds.
+ *
+ * A step with `savedMeanwhile` (config path => value) runs its apply as Core's Updater does (issue #5990): Core reads the
+ * settings, the user then saves these values (which marks a pending change), and the request hands back what the read answered in platform.applySettings.
+ * The record's `savedNow` is what those paths hold after the apply. A load or a write of config.xml that would drop these values
+ * or store others over them throws.
  */
 
 [, $scenarioFile, $work, $resultFile] = $argv;
@@ -577,11 +582,10 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	]];
 }
 
-(new CorpusSeed())->seed();
-$records  = [];
-$previous = NULL;
-foreach ($sc['steps'] as $step) {
-	foreach ($step['config'] ?? [] as $path => $value) {
+/** Stores a scenario's config values; an IP list's `custom` lines are base64-encoded, as the page stores them. */
+function corpus_config(array $values): void
+{
+	foreach ($values as $path => $value) {
 		if (str_starts_with($path, 'installedpackages/pfblockernglistsv') && is_array($value)) {
 			foreach ($value as &$list) {
 				if (isset($list['custom']) && is_array($list['custom'])) {
@@ -592,6 +596,13 @@ foreach ($sc['steps'] as $step) {
 		}
 		config_set_path($path, $value);
 	}
+}
+
+(new CorpusSeed())->seed();
+$records  = [];
+$previous = NULL;
+foreach ($sc['steps'] as $step) {
+	corpus_config($step['config'] ?? []);
 	foreach ($step['files'] ?? [] as $path => $lines) {
 		$file = corpus_path($path, $work);
 		if ($lines === NULL) {
@@ -676,7 +687,32 @@ foreach ($sc['steps'] as $step) {
 	if (!isset($step['apply'])) {
 		throw new InvalidArgumentException('every step is an apply: the update pass is gone (#3977)');
 	}
+	if (isset($step['savedMeanwhile'])) {
+		$read = pfb_core_settings_backend(['version' => 1, 'op' => 'read'], interfaces: static fn (): array => []);
+		if (!isset($read['settings'])) {
+			throw new RuntimeException('the settings read failed: ' . json_encode($read));
+		}
+		if (isset($read['platform']['applySettings'])) {
+			$step['apply']['request']['settings'] = $read['platform']['applySettings'];
+		}
+		corpus_config($step['savedMeanwhile']);
+		pfb_mark_pending_changes();
+		$stored = static fn (): array => array_map(static fn (string $path): mixed => config_get_path($path), array_keys($step['savedMeanwhile']));
+		$saved = $stored();
+		$kept = static function (string $what) use ($stored, $saved): void {
+			if ($stored() !== $saved) {
+				throw new RuntimeException("{$what} while the settings of the Update's start stand in for what the user saved");
+			}
+		};
+		$GLOBALS['pfb_test_config_read_hook'] = static fn () => $kept('config_read_file()');
+		$scenario = $GLOBALS['pfb_test_write_config_hook'];
+		$GLOBALS['pfb_test_write_config_hook'] = static function (string $desc) use ($kept, $scenario): void {
+			$kept("write_config({$desc})");
+			$scenario($desc);
+		};
+	}
 	[$returned, $v2] = corpus_v2_apply($step['apply'], $work, $repo);
+	unset($GLOBALS['pfb_test_config_read_hook']);
 	corpus_assert_sandboxed($pfb, $work, $repo);
 
 	$mirrors = [];
@@ -719,6 +755,8 @@ foreach ($sc['steps'] as $step) {
 			return $rule;
 		}, config_get_path('filter/rule', [])),
 		'nat'          => config_get_path('nat/rule', []),
+		'savedNow'     => array_map(static fn (string $path): mixed => config_get_path($path),
+			array_combine(array_keys($step['savedMeanwhile'] ?? []), array_keys($step['savedMeanwhile'] ?? []))),
 		// issue #5290: the table entries limit in config.xml, the number pfBlockerNG recorded as its own, and pf's largest request
 		'tableLimit'   => [config_get_path('system/maximumtableentries'), config_get_path('installedpackages/pfblockerngapply/config/0/pfb_table_limit'),
 			$GLOBALS['pfb_test_sysctl']['net.pf.request_maxcount'] ?? NULL],

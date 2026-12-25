@@ -12,6 +12,9 @@ type Stored struct {
 	Projections map[string]map[string]json.RawMessage // projection → field → JSON value, as stored: the Store validates it
 	// PendingToken is the platform's opaque token of this read, as JSON (nil: none). Core hands it back and never looks inside.
 	PendingToken json.RawMessage
+	// ApplySettings is what the platform's apply uses of the settings of this read (nil: none; issue #5990). Core hands it back in
+	// the apply's request and never looks inside.
+	ApplySettings []byte
 	// PendingApply: the platform holds a change that waits for an apply (issue #4038), as this read answered it.
 	PendingApply bool
 	// FileToken names the change a PlatformFile's document holds for an apply ("": none). Core records the one it applied, and

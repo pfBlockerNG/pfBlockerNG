@@ -175,3 +175,18 @@ func TestAPendingApplyThatIsNoBoolFailsTheRead(t *testing.T) {
 		}
 	}
 }
+
+func TestTheStoreCarriesTheApplySettingsOfTheLastRead(t *testing.T) {
+	f := newFakeAdapter(t, tokenReply(t, 7, `{"applySettings":"c3RhcnQ="}`))
+	st := loadFake(t, f, 0)
+	if got := string(st.ApplySettings()); got != "start" {
+		t.Fatalf("after Load ApplySettings = %q, want what the adapter encoded", got)
+	}
+	f.reply(tokenReply(t, 7, `{}`))
+	if _, err := st.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.ApplySettings(); got != nil {
+		t.Errorf("after a read without them ApplySettings = %s, want none", got)
+	}
+}

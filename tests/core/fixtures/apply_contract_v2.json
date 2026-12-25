@@ -154,6 +154,80 @@
 			}
 		},
 		{
+			"id": "settings",
+			"description": "Issue #5990: the settings of the Update's start, as the settings read answered them, kept as the string they are.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"scope": "both",
+				"settings": "q1YqLkksKVayUlBKTixOVdJRUEpJTSxW0gGAA+/+/w=="
+			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": [],
+				"settings": "q1YqLkksKVayUlBKTixOVdJRUEpJTSxW0gGAA+/+/w=="
+			}
+		},
+		{
+			"id": "settings-null",
+			"description": "A null field is absent.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"settings": null
+			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": []
+			}
+		},
+		{
+			"id": "settings-not-a-string",
+			"description": "The settings are one string of base64 characters.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"settings": {
+					"a": 1
+				}
+			},
+			"refused": "settings is not a string of base64 characters"
+		},
+		{
+			"id": "settings-empty",
+			"description": "The settings are one string of base64 characters.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"settings": ""
+			},
+			"refused": "settings is not a string of base64 characters"
+		},
+		{
+			"id": "settings-other-characters",
+			"description": "The settings are one string of base64 characters.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"settings": "a b"
+			},
+			"refused": "settings is not a string of base64 characters"
+		},
+		{
 			"id": "spec-example",
 			"description": "The example of spec section 8.1, without the withdrawn sinkholeRequired: every field of the request.",
 			"request": {

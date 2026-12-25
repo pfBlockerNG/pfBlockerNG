@@ -759,8 +759,11 @@ final class CoreSettingsBackendTest extends TestCase
 		// The pending token is the sandbox marker's own (issue #4031): none or one version, the rest is exact; a token nothing applied is pending (#4038)
 		$token = json_decode($run['stdout'], TRUE)['platform']['pendingToken'] ?? NULL;
 		$this->assertMatchesRegularExpression('/^(?:[0-9a-f]{16})?$/D', (string) $token, $run['stdout']);
+		// What the settings of the apply hold is CoreApplySettingsTest's
+		$apply = json_decode($run['stdout'], TRUE)['platform']['applySettings'] ?? NULL;
+		$this->assertIsString($apply, $run['stdout']);
 		$this->assertSame(
-			json_encode(['version' => 1, 'revision' => $revision, 'settings' => self::settings($defaults, 'disabled_log'), 'platform' => ['pendingToken' => $token, 'pendingApply' => $token !== NULL]]),
+			json_encode(['version' => 1, 'revision' => $revision, 'settings' => self::settings($defaults, 'disabled_log'), 'platform' => ['pendingToken' => $token, 'pendingApply' => $token !== NULL, 'applySettings' => $apply]]),
 			$run['stdout'],
 			'nothing but the reply on stdout: ' . $run['stderr']
 		);

@@ -72,18 +72,15 @@ function pfb_apply_enter(): bool {
 }
 
 /**
- * The apply's settings: the RAM-disk registrations, the rule options and the DNSBL and Reputation
+ * The apply's settings: the rule options and the DNSBL and Reputation
  * settings into $pfb, the rule tracker ids, the auto rule suffix and the rule interfaces. Shared by the version 2
  * apply and the uninstall's disable pass. Returns the pass's locals it sets up (the run's log redirection, its empty alias accumulators and the
- * group and continent family maps).
+ * group and continent family maps). It neither reads config.xml from disk nor writes it, so it can run in pfb_update_settings_with().
  *
  * @return array{elog:string,new_aliases:array,new_aliases_list:array,pfb_alias_lists:array,ip_types:array<string,string>,cont_types:array<string,string>}
  */
 function pfb_apply_settings(): array {
 	global $pfb;
-
-	// Call function for Ramdisk processes.
-	pfb_aliastables('conf');
 
 	// Collect local web gui configuration
 	$pfb['weblocal'] = config_get_path('system/webgui/protocol', 'http');
@@ -109,6 +106,9 @@ function pfb_apply_settings(): array {
 	$pfb['global_log']	= PfbConfig::read('ip/enable_log');				// Enable Global IP logging
 	$pfb['suffix']		= PfbConfig::read('ip/autorule_suffix');			// Suffix used for autorules
 	$pfb['kstates'] 	= PfbConfig::read('ip/killstates');				// Firewall states removal
+	$pfb['delta_mode']	= (string) PfbConfig::read('gen/pfb_alias_delta_mode')->toStored();	// ADR-40: how a changed table is updated
+	$pfb['delta_batch']	= pfb_alias_delta_batch_clamp((string) PfbConfig::read('gen/pfb_alias_delta_batch'));
+	$pfb['metrics_export']	= PfbConfig::read('gen/pfb_metrics_export');
 
 	$pfb['ip_ph']		= pfb_filter(PfbConfig::read('ip/ip_placeholder'), PFB_FILTER_IPV4, 'Placeholder IP Address', '127.1.7.7');	// Placeholder IP Address
 	// issue #3140/#3144: pfblockerng.sh init prefers the PHP-exported values; its shell
@@ -425,6 +425,7 @@ function pfb_outpost_disable_pass_run(): bool {
 		$pfb['dnsbl_publish_failed'] = $pfb['dnsbl_accounting_failed'] = FALSE;
 		pfb_pass_hooks('pre', ['TRIGGER' => 'update']);
 		pfb_logger("\n**Saving configuration**\n", 1);
+		pfb_aliastables('conf');	// the RAM-disk registrations
 		['new_aliases' => $new_aliases, 'new_aliases_list' => $new_aliases_list] = pfb_apply_settings();
 
 		if (file_exists("{$pfb['dnsbl_file']}.conf")) {
@@ -476,6 +477,12 @@ function pfb_apply_dns(): array {
 	#	UNBOUND INTEGRATION	#
 	#################################
 
+	// issue #5990: pfB-DNS and the Resolver follow the switches as they are now; the rules below also need them on at the Update's start
+	$wanted = pfb_dnsbl_active();
+	if (isset($pfb['update_settings'])) {
+		pfb_global();
+	}
+
 	$pfbupdate = $pfbpython = FALSE;
 	// $mode must be a defined string for the consumers below; the if/elseif does not cover every state
 	// (e.g. DNSBL enabled while the DNS Resolver is disabled). '' is a no-op mode.
@@ -496,8 +503,9 @@ function pfb_apply_dns(): array {
 	// issue #4053: strip the block-page web server, NAT and auto-VIP an older version left.
 	pfb_dnsbl_webserver_retire();
 
-	pfb_apply_dns_redirect($mode);
-	pfb_apply_dot_block($mode);
+	$rules_mode = $mode === 'enabled' && !$wanted ? 'disabled' : $mode;
+	pfb_apply_dns_redirect($rules_mode);
+	pfb_apply_dot_block($rules_mode);
 
 	return [$mode, (bool) $pfbupdate, (bool) $pfbpython];
 }
@@ -505,7 +513,7 @@ function pfb_apply_dns(): array {
 // Sync DNS-redirect NAT rules (create / reconcile / prune / remove).
 // Each rule uses associated-rule-id='pass' — pfSense emits an inline rdr pass and
 // manages the companion firewall pass automatically; no filter/rule entry is written.
-// Reads dnsbl_redir (toggle) via PfbConfig; manages nat/rule directly
+// Reads dnsbl_redir (toggle) via PfbConfig, as the Update's start had it; manages nat/rule directly
 // (pfSense-core foreign section — ADR-29 exclusion list).
 // Coupled to DNSBL being enabled: rules are created only when $mode === 'enabled'
 // (master enable + pfB-DNS + DNSBL toggle + resolver up); force-removed otherwise. Feeds/lists
@@ -513,8 +521,12 @@ function pfb_apply_dns(): array {
 function pfb_apply_dns_redirect(string $mode): void {
 	global $pfb;
 
+	// Reload config.xml to get any recent changes: the write below stores the whole file
+	config_read_file(FALSE, TRUE);
+	[$redir_toggle, $redir_iface_raw, $redir_exception] = pfb_update_settings_with(static fn (): array => [PfbConfig::read('dnsbl/dnsbl_redir'),
+		(string) PfbConfig::read('dnsbl/dnsbl_redir_int'), trim((string) PfbConfig::read('dnsbl/dnsbl_redir_exclude'))]);
+
 	$redir_changed = FALSE;
-	$redir_toggle  = PfbConfig::read('dnsbl/dnsbl_redir');
 	$redir_enabled = ($mode === 'enabled') && ($redir_toggle instanceof PfbToggle && $redir_toggle === PfbToggle::On);
 
 	// Read before any removal below: the detector must still see an external row the writer erases.
@@ -526,10 +538,7 @@ function pfb_apply_dns_redirect(string $mode): void {
 			$redir_changed = TRUE;
 		}
 	} else {
-		// ENABLED: read interfaces (comma-separated) and exception alias.
-		$redir_iface_raw = (string) PfbConfig::read('dnsbl/dnsbl_redir_int');
-		$redir_exception = trim((string) PfbConfig::read('dnsbl/dnsbl_redir_exclude'));
-
+		// ENABLED: the interfaces are comma-separated.
 		$redir_ifaces_raw = array_filter(array_map('trim', explode(',', $redir_iface_raw)), 'strlen');
 		$redir_ifaces     = [];
 		foreach ($redir_ifaces_raw as $redir_iface_entry) {
@@ -605,7 +614,7 @@ function pfb_apply_dns_redirect(string $mode): void {
 }
 
 // Sync DoT/DoQ block filter rules (create / reconcile / prune / remove).
-// Reads dnsbl_dot_block (toggle) via PfbConfig; manages filter/rule directly
+// Reads dnsbl_dot_block (toggle) via PfbConfig, as the Update's start had it; manages filter/rule directly
 // (pfSense-core foreign section — ADR-29 exclusion list).
 // Coupled to DNSBL being enabled: rules are created only when $mode === 'enabled'
 // (master enable + pfB-DNS + DNSBL toggle + resolver up); force-removed otherwise. Feeds/lists
@@ -613,8 +622,14 @@ function pfb_apply_dns_redirect(string $mode): void {
 function pfb_apply_dot_block(string $mode): void {
 	global $pfb;
 
+	// Reload config.xml to get any recent changes: the write below stores the whole file
+	config_read_file(FALSE, TRUE);
+	[$dot_toggle, $dot_iface_raw, $dot_exclude_alias, $dot_action, $dot_floating_cfg] = pfb_update_settings_with(static fn (): array => [
+		PfbConfig::read('dnsbl/dnsbl_dot_block'), (string) PfbConfig::read('dnsbl/dnsbl_dot_block_int'),
+		trim((string) PfbConfig::read('dnsbl/dnsbl_dot_block_exclude')),
+		pfb_dot_block_action((string) PfbConfig::read('dnsbl/dnsbl_dot_block_action')), PfbConfig::read('dnsbl/dnsbl_dot_block_floating')]);
+
 	$dot_changed = FALSE;
-	$dot_toggle  = PfbConfig::read('dnsbl/dnsbl_dot_block');
 	$dot_enabled = ($mode === 'enabled') && ($dot_toggle instanceof PfbToggle && $dot_toggle === PfbToggle::On);
 
 	// Read before any removal below: the detector must still see an external row the writer erases.
@@ -626,11 +641,7 @@ function pfb_apply_dot_block(string $mode): void {
 			$dot_changed = TRUE;
 		}
 	} else {
-		// ENABLED: read interfaces (comma-separated), exception alias, rule action, floating mode.
-		$dot_iface_raw    = (string) PfbConfig::read('dnsbl/dnsbl_dot_block_int');
-		$dot_exclude_alias = trim((string) PfbConfig::read('dnsbl/dnsbl_dot_block_exclude'));
-		$dot_action       = pfb_dot_block_action((string) PfbConfig::read('dnsbl/dnsbl_dot_block_action'));
-		$dot_floating_cfg = PfbConfig::read('dnsbl/dnsbl_dot_block_floating');
+		// ENABLED: the interfaces are comma-separated.
 		$dot_floating     = ($dot_floating_cfg instanceof PfbToggle && $dot_floating_cfg === PfbToggle::On);
 
 		$dot_ifaces_raw = array_filter(array_map('trim', explode(',', $dot_iface_raw)), 'strlen');
@@ -1030,26 +1041,22 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 			if (!empty($final_alias)) {
 				pfb_logger(localize_text("Alias table changes detected, updating:") . "\n", 1);
 
-				// ADR-40: read mode/batch once for the loop (PfbConfig gateway).
-				$pfb_delta_mode  = (string) PfbConfig::read('gen/pfb_alias_delta_mode')->toStored();
-				$pfb_delta_batch = pfb_alias_delta_batch_clamp((string) PfbConfig::read('gen/pfb_alias_delta_batch'));
-
 				foreach ($final_alias as $final) {
 					if ($pfb_push !== NULL && file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
-						$pfb_push($final, $pfb_delta_mode, $pfb_delta_batch);
+						$pfb_push($final, $pfb['delta_mode'], $pfb['delta_batch']);
 						continue;
 					}
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
 						// No previous set is known here, so the table is fully replaced.
 						$mirror_path = "{$pfb['aliasdir']}/{$final}.txt";
 						$desired     = pfb_canonical_alias_set(@file_get_contents($mirror_path) ?: '');
-						pfb_apply_alias_delta($pfb['pfctl'], $final, $mirror_path, $desired, $desired, $pfb_delta_mode, $pfb_delta_batch, TRUE);
+						pfb_apply_alias_delta($pfb['pfctl'], $final, $mirror_path, $desired, $desired, $pfb['delta_mode'], $pfb['delta_batch'], TRUE);
 					} else {
 						pfb_logger(" Updating [ {$final} ]: Aliastable file not found\n", 1);
 					}
 				}
 				pfb_logger("\n", 1);
-				unset($pfb_delta_mode, $pfb_delta_batch, $desired, $mirror_path);
+				unset($desired, $mirror_path);
 
 				// Call function for Ramdisk processes.
 				pfb_aliastables('update');
@@ -1108,7 +1115,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	#########################################
 
 	pfb_metrics_configure_export(
-		$pfb['enable'] === PfbToggle::On && PfbConfig::read('gen/pfb_metrics_export') === PfbToggle::On
+		$pfb['enable'] === PfbToggle::On && $pfb['metrics_export'] === PfbToggle::On
 	);
 
 	// Core runs every schedule; this pass only retires the crontab entries earlier versions installed, after the metrics lock is released.
