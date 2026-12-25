@@ -1,0 +1,323 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/UpdatePassTrait.php';
+
+/**
+ * An IP list that holds more networks than pfSense's Firewall Maximum Table Entries is refused while it is read (issue #6016).
+ * The last good list, its alias file and its pf table stay; the sync status names the alias until the list fits again.
+ *
+ * Networks count as the list would load: repeated rows once, a range as its networks, and with CIDR Aggregation on after it.
+ * Whole passes run on a temp tree. The pf tables are the files of "{dir}/kernel".
+ */
+#[CoversFunction('sync_package_pfblockerng')]
+#[CoversFunction('pfb_ip_list_over_limit')]
+#[CoversFunction('pfb_ip_limit_ledger')]
+final class IpListTableLimitTest extends TestCase
+{
+	use UpdatePassTrait {
+		setUp as private updatePassSetUp;
+	}
+
+	private const GOOD = "198.51.100.1\n198.51.100.2\n";
+	private const LIMIT = 8;
+
+	protected function setUp(): void
+	{
+		$this->updatePassSetUp();
+		$pfb = &$GLOBALS['pfb'];
+		$pfb['snapdir']    = "{$this->dir}/snap";
+		$pfb['supptxt']    = "{$this->dir}/pfbsuppression.txt";
+		$pfb['supptxt_v6'] = "{$this->dir}/pfbsuppression_v6.txt";
+		$pfb['script']     = '/usr/bin/true';
+		$pfb['iprange']    = "{$this->dir}/bin/iprange.sh";
+		unset($pfb);
+		mkdir("{$this->dir}/snap");
+		mkdir("{$this->dir}/kernel");
+		$d = escapeshellarg($this->dir);
+		file_put_contents("{$this->dir}/bin/pfctl.sh", <<<SH
+			#!/bin/sh
+			d={$d}
+			[ "\$1" = -s ] && { ls "\$d/kernel"; exit 0; }
+			t="\$d/kernel/\$2"
+			case "\$4" in
+			show) cat "\$t" 2>/dev/null ;;
+			replace) cp "\$6" "\$t" ;;
+			add) cat "\$6" >> "\$t" ;;
+			delete) grep -vxFf "\$6" "\$t" > "\$t.new"; mv "\$t.new" "\$t" ;;
+			kill) rm -f "\$t" ;;
+			esac
+			exit 0
+			SH);
+		file_put_contents("{$this->dir}/bin/reload.sh", "#!/bin/sh\nd={$d}\nfor f in \"\$d\"/aliastables/*.txt; do cp \"\$f\" \"\$d/kernel/\$(basename \"\$f\" .txt)\"; done\necho launched >> \"\$d/reload.log\"\n");
+		$this->limit(self::LIMIT);
+	}
+
+	public function testAListOverTheLimitLeavesTheLastGoodListInPlace(): void
+	{
+		$this->download('Feed', self::GOOD);
+		$this->assertSame(self::GOOD, $this->text($this->member('Feed')), 'given: a list within the limit loads');
+		$this->assertSame(self::GOOD, $this->text("{$this->dir}/kernel/pfB_Probe_v4"), 'given: its table is loaded');
+		$this->assertSame([], $this->open(), 'given: no open entry');
+
+		$log = $this->download('Feed', self::hosts(self::LIMIT + 1));
+
+		$this->assertSame(self::GOOD, $this->text($this->member('Feed')), "the last good list stays, nothing is cut off\n{$log}");
+		$this->assertSame(self::GOOD, $this->text("{$GLOBALS['pfb']['aliasdir']}/pfB_Probe_v4.txt"), 'so does the alias file');
+		$this->assertSame(self::GOOD, $this->text("{$this->dir}/kernel/pfB_Probe_v4"), 'and the pf table');
+		$this->assertStringContainsString('[ Feed_v4 ] More than ' . self::LIMIT . ' networks', $log);
+		$this->assertStringContainsString('Firewall Maximum Table Entries', $log);
+		$open = $this->open();
+		$this->assertSame(['pfB_Probe_v4'], array_keys($open), 'the widget shows the alias');
+		$this->assertStringContainsString('Feed_v4', $open['pfB_Probe_v4']);
+		$this->assertStringContainsString((string) self::LIMIT, $open['pfB_Probe_v4']);
+	}
+
+	public function testAListOfExactlyTheLimitLoads(): void
+	{
+		$this->download('Feed', self::hosts(self::LIMIT));
+
+		$this->assertSame(self::LIMIT, substr_count($this->text($this->member('Feed')), "\n"));
+		$this->assertSame([], $this->open());
+	}
+
+	public function testRepeatedRowsCountOnce(): void
+	{
+		$log = $this->download('Feed', str_repeat(self::hosts(self::LIMIT), 5));
+
+		$this->assertSame(self::LIMIT, count(array_unique(file($this->member('Feed'), FILE_IGNORE_NEW_LINES) ?: [])), $log);
+		$this->assertSame([], $this->open());
+	}
+
+	public function testARangeCountsAsItsNetworks(): void
+	{
+		$this->download('Feed', self::GOOD);
+
+		$this->download('Feed', "198.51.100.1-198.51.100.254\n");	// 14 networks
+
+		$this->assertSame(self::GOOD, $this->text($this->member('Feed')));
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
+	}
+
+	public function testTheRestOfARefusedListIsNotRead(): void
+	{
+		$log = $this->download('Feed', self::hosts(200) . "300.300.300.300\n");
+
+		$this->assertStringContainsString('More than ' . self::LIMIT . ' networks', $log);
+		$this->assertStringNotContainsString('Parse Errors', $log, 'the row that cannot be read stands after the limit');
+	}
+
+	public function testTheSameDownloadIsReadAgainAndLoadsOnceItFits(): void
+	{
+		$this->download('Feed', self::GOOD);
+		$over = self::hosts(self::LIMIT + 1);
+		$this->download('Feed', $over);
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: the list was refused');
+		$this->assertFileExists("{$GLOBALS['pfb']['denydir']}/Feed_v4.update", 'the next check of the feed finds an update');
+
+		$log = $this->pass();
+		$this->assertStringContainsString('More than ' . self::LIMIT . ' networks', $log, 'the same download is no unchanged one');
+		$this->assertSame(self::GOOD, $this->text($this->member('Feed')));
+
+		$this->limit(self::LIMIT + 1);
+		$log = $this->pass();
+		$this->assertSame($over, $this->text($this->member('Feed')), "the list loads once it fits\n{$log}");
+		$this->assertSame([], $this->open(), 'and its entry closes');
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['denydir']}/Feed_v4.update");
+	}
+
+	public function testTheEntryStaysOpenInAPassThatDoesNotReadTheList(): void
+	{
+		$this->download('Feed', self::GOOD);
+		$this->download('Feed', self::hosts(self::LIMIT + 1));
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: the list was refused');
+
+		$log = $this->pass('cron');
+
+		$this->assertStringNotContainsString('More than ', $log, 'given: the feed is not due, so it is not read');
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
+	}
+
+	public function testTheEntryStaysOpenUntilEveryListOfTheAliasFits(): void
+	{
+		$this->configure([['A', self::hosts(20)], ['B', self::hosts(30)], ['C', self::GOOD]]);
+		$this->pass();
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: two of three lists are refused');
+		$this->assertSame(self::GOOD, $this->text("{$GLOBALS['pfb']['aliasdir']}/pfB_Probe_v4.txt"), 'the list that fits loads');
+
+		file_put_contents("{$this->dir}/B.src", "198.51.100.200\n");
+		$this->pass();
+		$this->assertStringContainsString('198.51.100.200', $this->text("{$GLOBALS['pfb']['aliasdir']}/pfB_Probe_v4.txt"), 'given: B fits now');
+		$this->assertStringContainsString('A_v4', $this->open()['pfB_Probe_v4'] ?? '', 'A is still refused');
+
+		file_put_contents("{$this->dir}/A.src", "198.51.100.201\n");
+		$this->pass();
+		$this->assertSame([], $this->open());
+	}
+
+	public function testAFirstDownloadOverTheLimitLoadsNothing(): void
+	{
+		$log = $this->download('Feed', self::hosts(self::LIMIT + 1));
+
+		$this->assertSame('', $this->text($this->member('Feed')), "there is no earlier list, and no part of this one loads\n{$log}");
+		$this->assertStringNotContainsString('198.51.100.', $this->text("{$this->dir}/kernel/pfB_Probe_v4"));
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
+
+		$log = $this->pass('cron');
+		$this->assertStringNotContainsString('More than ', $log, 'the list waits for its schedule, it is not read in each pass');
+	}
+
+	public function testAnIpv6ListIsRefusedToo(): void
+	{
+		$rows = '';
+		for ($i = 1; $i <= self::LIMIT + 1; $i++) {
+			$rows .= '2606:4700:' . dechex($i) . "::/48\n";
+		}
+		$log = $this->download('Feed', $rows, 'v6');
+
+		$this->assertStringContainsString('[ Feed_v6 ] More than ' . self::LIMIT . ' networks', $log);
+		$this->assertStringNotContainsString('2606:', $this->text($this->member('Feed', 'v6')));
+		$this->assertArrayHasKey('pfB_Probe_v6', $this->open());
+	}
+
+	public function testACustomListIsRefusedToo(): void
+	{
+		$group = self::group('Probe', 'Deny_Inbound');
+		$group['custom'] = base64_encode(self::GOOD);
+		config_set_path('installedpackages/pfblockernglistsv4/config', [$group]);
+		$this->pass();
+		$this->assertSame(self::GOOD, $this->text($this->member('Probe_custom')), 'given: the Custom List loads');
+
+		$group['custom'] = base64_encode(self::hosts(self::LIMIT + 1));
+		config_set_path('installedpackages/pfblockernglistsv4/config', [$group]);
+		touch("{$GLOBALS['pfb']['denydir']}/Probe_custom_v4.update");
+		$this->pass();
+
+		$this->assertSame(self::GOOD, $this->text($this->member('Probe_custom')));
+		$this->assertStringContainsString('Probe_custom_v4', $this->open()['pfB_Probe_v4'] ?? '');
+	}
+
+	public function testWithCidrAggregationTheAggregatedNetworksCount(): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
+		$this->iprange("echo 198.51.100.0/28\n");
+		$log = $this->download('Feed', self::hosts(15));
+		$fits = $this->text($this->member('Feed'));
+		$this->assertStringStartsWith("198.51.100.0/28\n", $fits, "the list fits once it is aggregated\n{$log}");
+		$this->assertStringEndsWith("198.51.100.15\n", $fits, 'and it is read to its end');
+		$this->assertSame([], $this->open());
+
+		$this->iprange("cat \"\$1\"\n");
+		$this->download('Feed', self::hosts(16));
+		$this->assertSame($fits, $this->text($this->member('Feed')), 'one that does not fit is refused');
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
+	}
+
+	public function testAnAggregationThatFailsCountsTheRows(): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
+		foreach (["echo 198.51.100.0/28\nexit 1\n", "exit 0\n"] as $body) {
+			$this->iprange($body);
+			$this->download('Feed', self::hosts(self::LIMIT + 1));
+			$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), $body);
+			$this->download('Feed', str_repeat(self::hosts(self::LIMIT), 3));
+			$this->assertSame([], $this->open(), "{$body}: repeated rows count once");
+		}
+	}
+
+	public function testDeletingTheAliasClosesItsEntry(): void
+	{
+		$this->download('Feed', self::hosts(self::LIMIT + 1));
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: the list was refused');
+
+		pfb_sync_status_close_removed_alias('ipv4', 'Probe', $this->dir);
+
+		$this->assertSame([], $this->open());
+	}
+
+	private static function hosts(int $count): string
+	{
+		$rows = '';
+		for ($i = 1; $i <= $count; $i++) {
+			$rows .= "198.51.100.{$i}\n";
+		}
+		return $rows;
+	}
+
+	private function limit(int $limit): void
+	{
+		config_set_path('system/maximumtableentries', (string) $limit);
+	}
+
+	private function iprange(string $body): void
+	{
+		file_put_contents($GLOBALS['pfb']['iprange'], "#!/bin/sh\n{$body}");
+		chmod($GLOBALS['pfb']['iprange'], 0755);
+	}
+
+	/**
+	 * One group 'Probe' of [header, body] feeds, each marked due.
+	 *
+	 * @param list<array{string, string}> $feeds
+	 */
+	private function configure(array $feeds, string $family = 'v4'): void
+	{
+		$group = self::group('Probe', 'Deny_Inbound');
+		$group['custom'] = '';
+		$group['row'] = [];
+		foreach ($feeds as [$header, $body]) {
+			file_put_contents("{$this->dir}/{$header}.src", $body);
+			touch("{$GLOBALS['pfb']['denydir']}/{$header}_{$family}.update");
+			$group['row'][] = ['format' => 'auto', 'state' => 'Enabled', 'url' => "{$this->dir}/{$header}.src", 'header' => $header];
+		}
+		config_set_path("installedpackages/pfblockernglists{$family}/config", [$group]);
+	}
+
+	/** An Update in which the only feed holds $body. */
+	private function download(string $header, string $body, string $family = 'v4'): string
+	{
+		$this->configure([[$header, $body]], $family);
+		return $this->pass();
+	}
+
+	/** One Update. 'cron' is a scheduled one in which no feed is due. */
+	private function pass(string $cron = ''): string
+	{
+		@unlink($GLOBALS['pfb']['log']);
+		@unlink("{$this->dir}/reload.log");
+		$GLOBALS['pfb']['scheduled_runtime_cron'] = $cron !== '';
+		$GLOBALS['pfb']['scheduled_selected_ids'] = [];
+		$GLOBALS['pfb']['filter_configure_sync'] = "{$this->dir}/bin/reload.sh";
+		pfb_mark_pending_changes();
+		$ok  = sync_package_pfblockerng($cron);
+		$log = $this->text($GLOBALS['pfb']['log']);
+		for ($i = 0; $i < 300 && str_contains($log, 'applying Filter Reload') && !is_file("{$this->dir}/reload.log"); $i++) {
+			usleep(100000);
+		}
+		$this->assertTrue($ok, $log);
+		$this->assertStringContainsString('UPDATE PROCESS ENDED', $log);
+		return $log;
+	}
+
+	/** @return array<string, string> the aliases the sync status shows for the limit, with their messages */
+	private function open(): array
+	{
+		$rows = array_filter(pfb_sync_status_list_open($this->dir, 'ip'), static fn (array $e): bool => $e['stage'] === 'limit');
+		return array_column($rows, 'message', 'item');
+	}
+
+	private function member(string $header, string $family = 'v4'): string
+	{
+		return "{$GLOBALS['pfb']['denydir']}/{$header}_{$family}.txt";
+	}
+
+	private function text(string $path): string
+	{
+		clearstatcache();
+		return (string) @file_get_contents($path);
+	}
+}
