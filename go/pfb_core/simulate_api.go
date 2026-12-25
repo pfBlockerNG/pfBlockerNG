@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -139,6 +140,8 @@ func (l *lister) simulator() method {
 	}}
 }
 
+var prefixLength = regexp.MustCompile(`^/[0-9]{1,3}$`)
+
 // simulatedTarget is the domain or the address that s, a URL (its scheme can be left out), a domain or an address, leads to.
 func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 	refused := newError(codeInvalidArgument, "no target", fieldError{Field: "target", Message: "must be a URL, a domain name, or an IPv4 or IPv6 address"})
@@ -149,7 +152,7 @@ func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 	if i := strings.IndexAny(host, "/?#"); i >= 0 {
 		host, path = host[:i], host[i:]
 	}
-	if _, err := netip.ParseAddr(host); err == nil && !isURL && len(path) > 1 && strings.Trim(path[1:], "0123456789") == "" {
+	if _, err := netip.ParseAddr(host); err == nil && !isURL && prefixLength.MatchString(path) {
 		return "", address, refused // a network, and no address with a path
 	}
 	host = host[strings.LastIndex(host, "@")+1:]
@@ -168,7 +171,7 @@ func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 			return "", netip.Addr{}, refused
 		}
 	}
-	if strings.Trim(port, "0123456789") != "" || strings.ContainsAny(host, `<>[]%\`) {
+	if strings.Trim(port, "0123456789") != "" {
 		return "", netip.Addr{}, refused
 	}
 	if address.IsValid() {
@@ -180,7 +183,7 @@ func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 	}
 	name, err = plainDomain("target", host)
 	last := name[strings.LastIndex(name, ".")+1:]
-	if err != nil || strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x") { // no domain ends in a number: an address mistyped
+	if err != nil || strings.ContainsAny(name, `<>[]%\/?#@:`) || strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x") { // no domain ends in a number: an address mistyped
 		return "", address, refused
 	}
 	return name, address, nil
@@ -446,11 +449,11 @@ func ipSolutions(judged []simulatedAddress, suppression bool) (out []solution) {
 			for _, f := range s.Feeds {
 				switch f.Kind {
 				case update.KindCustom:
-					if rep := s.Reputation; rep != nil { // nobody typed the /24, or what Suppression left of it, and it opens those
-						if suppress = true; rep.Feed != f.Feed {
+					if f.made { // nobody typed the /24, or what Suppression left of it, and it opens those
+						if suppress = true; f.own == "" {
 							continue
 						}
-						f.Entry = rep.Entry
+						f.Entry = f.own
 					}
 					add("remove_custom_entry", map[string]string{"address": a.Address, "table": s.Table, "feed": f.Feed, "entry": f.Entry})
 				case update.KindGeoIP: // a country's networks: Suppression opens those of a group's own row, and none of a continent's set

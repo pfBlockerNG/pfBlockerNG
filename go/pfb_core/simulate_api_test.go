@@ -374,14 +374,14 @@ func TestSimulateTrafficsSegments(t *testing.T) {
 		t.Errorf("the firewall's step: %+v", f)
 	}
 	for target, want := range map[string]string{"192.0.2.9": "192.0.2.9", "https://192.0.2.9/x": "192.0.2.9", "::ffff:192.0.2.9": "192.0.2.9", "http://[2001:db8::1]:80/": "2001:db8::1", "2001:DB8::1": "2001:db8::1",
-		"192.0.2.9.": "192.0.2.9", "http://192.0.2.9./x": "192.0.2.9", "192.0.2.9/admin": "192.0.2.9", "192.0.2.9:443/": "192.0.2.9", "2001:db8::1/path": "2001:db8::1", "[2001:db8::1]:443": "2001:db8::1"} {
+		"192.0.2.9.": "192.0.2.9", "http://192.0.2.9./x": "192.0.2.9", "192.0.2.9/admin": "192.0.2.9", "192.0.2.9/2024": "192.0.2.9", "192.0.2.9?80": "192.0.2.9", "http://192.0.2.9/24": "192.0.2.9", "192.0.2.9:443/": "192.0.2.9", "2001:db8::1/path": "2001:db8::1", "[2001:db8::1]:443": "2001:db8::1"} {
 		got := r.simulate(fmt.Sprintf(`{"target": %q}`, target))
 		if ids(got) != "ip_lists firewall" || got.Input.Kind != "address" || got.Input.Target != want || details(got)[0].Address != want || got.segment("ip_lists").Code != "blocked" {
 			t.Errorf("%s: %+v", target, got)
 		}
 	}
 	for target, want := range map[string]string{"bücher.example/path": "xn--bcher-kva.example", "free.example:443/": "free.example", "free.example/login?next=https://other.example/": "free.example",
-		"https://free.example/sale-50%-off": "free.example", "https://user:p@ss@free.example?x=/@y": "free.example", "free.example#a@b": "free.example"} {
+		"https://free.example/sale-50%-off": "free.example", "https://user:p@ss@free.example?x=/@y": "free.example", "free.example#a@b": "free.example", "http://free.example:/": "free.example"} {
 		if got := r.simulate(fmt.Sprintf(`{"target": %q}`, target)).Input; got.Target != want || got.Kind != "domain" {
 			t.Errorf("%s: %+v, want %s", target, got, want)
 		}
@@ -561,6 +561,23 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 			t.Errorf("%s, of a /24 in pieces:\n got %s\nwant %s", addr, got, want)
 		}
 	}
+	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"A1_v4":["198.51.100.7"],"Abuse_custom_v4":["198.51.100.0/26","198.51.100.65"]}}}`)
+	r.lists(map[string]string{"deny/A1_v4": "198.51.100.0/24", "deny/Abuse_custom_v4": "198.51.100.0/26 198.51.100.65"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	for addr, entry := range map[string]string{"198.51.100.7": "198.51.100.0/26", "198.51.100.65": "198.51.100.65"} { // both typed, beside the /24 of another list
+		want := "ip blocked > ip remove_custom_entry address=" + addr + " entry=" + entry + " feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=" + addr
+		if got := short(addr); got != want {
+			t.Errorf("%s, typed beside a /24 of Reputation:\n got %s\nwant %s", addr, got, want)
+		}
+	}
+	r.lists(map[string]string{"deny/Abuse_custom_v4": "198.51.100.0/25"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	want := "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.0/26 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7"
+	if got := short("198.51.100.7"); got != want { // Aggregation made the /25 of what was typed
+		t.Errorf("a typed network that was aggregated:\n got %s\nwant %s", got, want)
+	}
+	r.lists(map[string]string{"deny/A1_v4": "", "deny/Abuse_custom_v4": "198.51.100.0/24"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	if got := short("198.51.100.7"); got != want { // De-Duplication left the /24 to the Custom List
+		t.Errorf("a typed network in a list that has the /24 itself:\n got %s\nwant %s", got, want)
+	}
 }
 
 // Scenario (#4300): a client that the Resolver ACL keeps out is told so, and that the ACL is what to change.
@@ -609,6 +626,11 @@ func TestSimulateTrafficRefusesWhatItCannotSimulate(t *testing.T) {
 		`{"target": "http:/example.com"}`:              "target",
 		`{"target": "https:"}`:                         "target",
 		`{"target": "<script>"}`:                       "target",
+		`{"target": "＜a＞.example"}`:                    "target",
+		`{"target": "192.0.2.9／24"}`:                   "target",
+		`{"target": "a＠b.example"}`:                    "target",
+		`{"target": "free.example：443"}`:               "target",
+		`{"target": "2001:db8::1/128"}`:                "target",
 		`{"target": "a]b.example"}`:                    "target",
 		`{"target": "a.example%2f"}`:                   "target",
 		`{"target": "http://[fe80::1%25em0]/"}`:        "target",

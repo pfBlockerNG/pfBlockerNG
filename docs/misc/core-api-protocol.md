@@ -2146,7 +2146,7 @@ firewall's own rules, the route and the server.
 
 | Layer | Codes |
 |---|---|
-| `dns` | `blocked`, `cname_blocked` (a CNAME target, `name`), `no_aaaa` (No AAAA) and `safesearch` (SafeSearch hides the name or its IPv6), each with `policy` and `rule`; `refused` and `no_reply`: the Resolver ACL; `resolution_failed` and `no_record`, with `rcode`; `no_record` beside one of the first four, without it: the name has no address of the type asked, so there is no solution; `unknown` (`because`: the segments) |
+| `dns` | `blocked`, `cname_blocked` (a CNAME target, `name`), `no_aaaa` (No AAAA) and `safesearch` (SafeSearch hides the name or its IPv6), each with `policy` and `rule`; `refused` and `no_reply`: the Resolver ACL; `resolution_failed` and `no_record`, with `rcode`; `no_record` as a second finding, without it: the name has no address of the type asked, so there is no solution; `unknown` (`because`: the segments) |
 | `ip` | `blocked`, `some_blocked`, `firewall_decides`, `unknown`, `not_resolved`. Beside `some_blocked` there is a second finding when an address is not known |
 
 **Solutions.** Each names its `layer`, the kind of change, what to change, and its `guardrails`. Those of one layer do nothing for the other. For an address in several lists there is one for each, but a
@@ -2161,7 +2161,7 @@ after that Update. What Core cannot tell has no solution.
 | `dns` | `turn_off` (`policy`, `feature`) | the setting that hides the addresses: `noAaaa`, `safeSearch`, `safeSearchYoutube` or `safeSearchDoh`. `noAaaa` and `safeSearchDoh` have a list too, which can leave the name out instead |
 | `dns` | `allow_client` (`client`) | let the client ask, in the Resolver ACL |
 | `ip` | `suppress_address` (`address`) | add it to Suppression |
-| `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the group's Custom List, which Suppression does not open. For one with Enable Domain/AS it is `suppress_address` |
+| `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the group's Custom List, which Suppression does not open. Where Aggregation merged what was typed, `entry` can be the wider network that covers it. For a list with Enable Domain/AS the change is `suppress_address` |
 | `ip` | `permit_address` (`address`) | add it to a Permit group, where Suppression does not help, or not for sure: a GeoIP list, a set that is not suppressed, or Suppression is off |
 | `ip` | `end_crowdsec_decision` (`table`, `entry`, `address`) | delete CrowdSec's decision |
 
