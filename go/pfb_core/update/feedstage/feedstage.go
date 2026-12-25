@@ -74,8 +74,8 @@ type Feed struct {
 	Request    *feedcred.Request
 	Missing    []string
 
-	BindAddress           netip.Addr // the source address of the transfer (the settings' bindAddress); the zero value is none
-	PreScript, PostScript string     // file names, looked up in Paths.ScriptDirs
+	BindAddress, BindAddressV6 netip.Addr // the source addresses of the transfer (the settings' fields of these names); the zero value is none
+	PreScript, PostScript      string     // file names, looked up in Paths.ScriptDirs
 
 	Custom          bool
 	CustomText      string // the custom list, decoded

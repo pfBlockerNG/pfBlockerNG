@@ -27,7 +27,7 @@ final class CoreSettingsFeedsScheduleTest extends TestCase
 		$path = 'installedpackages/pfblockernglistsv4/config/0';
 		config_set_path($path, ['aliasname' => 'Bound', 'action' => 'Deny_Both', 'cron' => 'Never', 'srcint' => 'em0']);
 		$this->configXmlOnDisk();
-		$interfaces = static fn(): array => ['em0' => '192.0.2.1'];
+		$interfaces = static fn(): array => ['em0' => ['192.0.2.1', '']];
 		try {
 			$read = pfb_core_settings_backend(['version' => 1, 'op' => 'read'], "{$dir}/metrics", $interfaces);
 			$this->assertSame('192.0.2.1', $read['settings']['feeds/ipv4']['groups'][0]['bindAddress']);

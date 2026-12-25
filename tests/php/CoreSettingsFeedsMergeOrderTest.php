@@ -136,7 +136,7 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 		$read = $this->backend(['version' => 1, 'op' => 'read']);
 		$settings = $read['settings'];
 		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
-		$group = ['name' => 'A', 'action' => 'Deny_Inbound', 'updateFrequency' => 'Never', 'bindAddress' => '',
+		$group = ['name' => 'A', 'action' => 'Deny_Inbound', 'updateFrequency' => 'Never', 'bindAddress' => '', 'bindAddressV6' => '',
 			'customList' => '', 'suppressionCidr' => 0, 'whoisConvert' => FALSE, 'listClass' => 'deny', 'feeds' => [$feed]];
 		$settings['feeds/ipv4']['groups'] = [$group, ['name' => 'B'] + $group];
 

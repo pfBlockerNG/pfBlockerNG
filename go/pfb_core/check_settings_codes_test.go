@@ -88,6 +88,10 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 			"must hold each of the 9 continents once"},
 		{"", `{"schedule":{"minute":7}}`, "schedule.minute", "not_a_quarter_hour", "", "must be 0, 15, 30 or 45"},
 		{"", ipv4Group(`"bindAddress":"x"`), "feeds/ipv4.groups[0].bindAddress", "invalid_bind_address", "", "must be an IP address or empty"},
+		{"", ipv4Group(`"bindAddressV6":"192.0.2.1"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_v6", "", "must be an IPv6 address or empty"},
+		{"", ipv4Group(`"bindAddressV6":"::ffff:192.0.2.1"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_v6", "", "must be an IPv6 address or empty"},
+		{"", ipv4Group(`"bindAddressV6":"fe80::1%em0"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_v6", "", "must be an IPv6 address or empty"},
+		{"", ipv4Group(`"bindAddressV6":"x"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_v6", "", "must be an IPv6 address or empty"},
 		{`{}`, `{"feeds/ipv4":{"groups":[{"name":"Top"}]}}`, "feeds/ipv4.groups[0].name", "reserved_group_name", `{"name":"Top"}`,
 			`"Top" is reserved: pfBlockerNG builds the alias pfB_Top_v4/_v6 itself`},
 		{"", `{"feeds/ipv4":{"groups":[{"name":"a","feeds":[{"header":"h","url":"https://a.example/l"}]},` +

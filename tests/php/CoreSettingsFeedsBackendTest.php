@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
  *   - bindAddress is an interface's IPv4 address, mapped to and from `srcint` through the adapter's interface seam; an address no
  *     interface holds, like any value outside a field's rule, is invalid_argument naming the field, and changes nothing.
  *   - the adapter leaves out and never touches what it cannot project faithfully (issue #3946): a group whose Source Interface does not
- *     resolve to an IPv4 address, whose name or whose rows' headers Core can then not repeat; a custom list is read as valid UTF-8, a script
+ *     resolve to an address, whose name or whose rows' headers Core can then not repeat; a custom list is read as valid UTF-8, a script
  *     name is a plain file name, and a changed custom list is flagged for a rebuild, as the Groups editor flags it, once the write is stored.
  */
 #[CoversFunction('pfb_core_settings_backend')]
@@ -34,8 +34,8 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	private const DNSBL = 'installedpackages/pfblockerngdnsbl/config';
 	private const MESSAGE = '[pfBlockerNG] pfBlockerNG Core saved the settings';
 
-	/** The interfaces the seam reports: realif => its IPv4 address ('' when it has none). */
-	private const INTERFACES = ['em0' => '192.0.2.1', 'em1' => '10.0.0.1', 'em2' => ''];
+	/** The interfaces the seam reports: realif => its IPv4 and its IPv6 address ('' for one it does not have). */
+	private const INTERFACES = ['em0' => ['192.0.2.1', '2001:db8::1'], 'em1' => ['10.0.0.1', ''], 'em2' => ['', ''], 'em3' => ['', '2001:db8::3']];
 
 	/** The list folders a rebuild marker lands in, each as the sandbox folder name => the $pfb key that holds its path. */
 	private const LIST_FOLDERS = ['deny' => 'denydir', 'permit' => 'permitdir', 'match' => 'matchdir', 'native' => 'nativedir', 'dnsbl' => 'dnsdir'];
@@ -205,18 +205,72 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		}
 	}
 
-	public function testBindAddressIsTheIpv4AddressOfTheSourceInterface(): void
+	public function testBindAddressAndBindAddressV6AreTheAddressesOfTheSourceInterface(): void
 	{
 		$groups = [];
-		foreach (['Plain' => '', 'Local' => 'lo0', 'Bound' => 'em1'] as $name => $srcint) {
+		foreach (['Plain' => '', 'Local' => 'lo0', 'Dual' => 'em0', 'Four' => 'em1', 'Six' => 'em3'] as $name => $srcint) {
 			$groups[] = ['aliasname' => $name, 'action' => 'Disabled', 'cron' => 'Never', 'srcint' => $srcint];
 		}
 		$this->arrange([self::V4 => $groups]);
 
 		$read = $this->read();
 
-		$this->assertSame(['Plain' => '', 'Local' => '127.0.0.1', 'Bound' => '10.0.0.1'],
-			array_column($read['settings']['feeds/ipv4']['groups'], 'bindAddress', 'name'));
+		$this->assertSame(['Plain' => ['', ''], 'Local' => ['127.0.0.1', '::1'], 'Dual' => ['192.0.2.1', '2001:db8::1'], 'Four' => ['10.0.0.1', ''], 'Six' => ['', '2001:db8::3']],
+			self::bound($read, 'feeds/ipv4'));
+	}
+
+	/** @return array<string, array{0: mixed, 1: mixed}> group name => its bindAddress and bindAddressV6 */
+	private static function bound(array $read, string $projection): array
+	{
+		return array_map(static fn(array $g): array => [$g['bindAddress'] ?? NULL, $g['bindAddressV6'] ?? NULL], array_column($read['settings'][$projection]['groups'], NULL, 'name'));
+	}
+
+	public function testAnInterfacesAddressesAreReadFromPfSenseAndAnUnspecifiedOneIsNone(): void
+	{
+		$doubles = ['pfb_test_realif_list', 'pfb_test_find_interface_ip', 'pfb_test_find_interface_ipv6'];
+		$prior = array_intersect_key($GLOBALS, array_flip($doubles));
+		$GLOBALS['pfb_test_realif_list'] = ['em0' => 'wan', 'em1' => 'lan', 'em2' => 'opt1', 'em3' => 'opt2'];
+		$GLOBALS['pfb_test_find_interface_ip'] = ['em0' => '192.0.2.1', 'em1' => '0.0.0.0'];
+		$GLOBALS['pfb_test_find_interface_ipv6'] = ['em0' => '2001:db8::1', 'em1' => '2001:db8::2', 'em2' => '::'];
+		try {
+			$this->assertSame(['em0' => ['192.0.2.1', '2001:db8::1'], 'em1' => ['', '2001:db8::2'], 'em2' => ['', ''], 'em3' => ['', '']], pfb_core_interface_addresses());
+		} finally {
+			foreach ($doubles as $double) {
+				unset($GLOBALS[$double]);
+			}
+			foreach ($prior as $name => $value) {
+				$GLOBALS[$name] = $value;
+			}
+		}
+	}
+
+	/** @return array<string, array{0: string, 1: string, 2: string, 3: string}> the stored srcint, the addresses Core writes, and the srcint stored then */
+	public static function bindWrites(): array
+	{
+		return [
+			'an interface with both'           => ['', '192.0.2.1', '2001:db8::1', 'em0'],
+			'an interface with IPv6 alone'     => ['', '', '2001:db8::3', 'em3'],
+			'from both to IPv4 alone'          => ['em0', '10.0.0.1', '', 'em1'],
+			'from IPv6 alone to the default'   => ['em3', '', '', ''],
+			'loopback'                         => ['', '127.0.0.1', '::1', 'lo0'],
+		];
+	}
+
+	#[DataProvider('bindWrites')]
+	public function testTheAddressesOfAnInterfaceAreStoredAsThatInterface(string $was, string $v4, string $v6, string $srcint): void
+	{
+		$this->arrange([self::V4 => [['srcint' => $was] + self::v4Group()]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+		$settings['feeds/ipv4']['groups'][0]['bindAddress'] = $v4;
+		$settings['feeds/ipv4']['groups'][0]['bindAddressV6'] = $v6;
+		$before = $GLOBALS['config'];
+
+		$this->assertWritten($this->write($settings, $read['revision']));
+
+		$this->assertSame($srcint, config_get_path(self::V4 . '/0/srcint'));
+		$this->assertSame([self::V4 . '/0/srcint'], self::changedLeaves($before, $GLOBALS['config']), 'no other config.xml key is touched');
+		$this->assertSame($settings, $this->read()['settings'], 'the read gives back what Core asked for');
 	}
 
 	// ----- a changed field -----
@@ -245,7 +299,6 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 			'whoisConvert: off to on'            => [[], 'whoisConvert', TRUE, 'whois_convert', 'on'],
 			'whoisConvert: on to off'            => [['whois_convert' => 'on'], 'whoisConvert', FALSE, 'whois_convert', ''],
 			'bindAddress: an interface address'  => [[], 'bindAddress', '10.0.0.1', 'srcint', 'em1'],
-			'bindAddress: loopback'              => [[], 'bindAddress', '127.0.0.1', 'srcint', 'lo0'],
 			'bindAddress: back to the default'   => [['srcint' => 'em1'], 'bindAddress', '', 'srcint', ''],
 			'feed state: disabled'               => [[], 'feeds.0.state', 'disabled', 'row/0/state', 'Disabled'],
 			'feed state: hold'                   => [[], 'feeds.0.state', 'hold', 'row/0/state', 'Hold'],
@@ -389,7 +442,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	{
 		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => 'pfb_post.sh', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$row = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/f.txt', 'header' => 'F', 'script_post' => 'pfb_post.sh'];
-		$group = ['name' => 'New', 'action' => 'Deny_Both', 'updateFrequency' => '01hour', 'bindAddress' => '10.0.0.1', 'customList' => 'x'];
+		$group = ['name' => 'New', 'action' => 'Deny_Both', 'updateFrequency' => '01hour', 'bindAddress' => '10.0.0.1', 'bindAddressV6' => '', 'customList' => 'x'];
 		$stored = ['aliasname' => 'New', 'action' => 'Deny_Both', 'cron' => '01hour', 'srcint' => 'em1',
 			'custom' => base64_encode('x')];
 		return [
@@ -467,12 +520,27 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 	// ----- refusals -----
 
-	public function testAnAddressNoInterfaceHoldsIsRefusedBeforeAnyLockAndChangesNothing(): void
+	/** @return array<string, array{0: string, 1: string}> a bindAddress and a bindAddressV6 that no single interface has */
+	public static function addressesOfNoInterface(): array
+	{
+		return [
+			'an unknown IPv4 address'                 => ['198.51.100.9', ''],
+			'an unknown IPv6 address'                 => ['', '2001:db8::9'],
+			'the IPv4 address of a dual one alone'    => ['192.0.2.1', ''],
+			'the IPv6 address of a dual one alone'    => ['', '2001:db8::1'],
+			'the addresses of two interfaces'         => ['10.0.0.1', '2001:db8::3'],
+			'the two addresses in each other\'s field' => ['2001:db8::1', '192.0.2.1'],
+		];
+	}
+
+	#[DataProvider('addressesOfNoInterface')]
+	public function testAddressesNoInterfaceHoldsAreRefusedBeforeAnyLockAndChangeNothing(string $v4, string $v6): void
 	{
 		$this->arrange([self::V4 => [self::v4Group()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['bindAddress'] = '198.51.100.9';
+		$settings['feeds/ipv4']['groups'][0]['bindAddress'] = $v4;
+		$settings['feeds/ipv4']['groups'][0]['bindAddressV6'] = $v6;
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);
@@ -518,6 +586,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 			'a DNSBL action on an IP group'     => [$set('action', 'unbound'), "{$prefix}.action"],
 			'an update frequency not a token'   => [$set('updateFrequency', 'Daily'), "{$prefix}.updateFrequency"],
 			'a bindAddress not a string'        => [$set('bindAddress', 5), "{$prefix}.bindAddress"],
+			'a bindAddressV6 not a string'      => [$set('bindAddressV6', 5), "{$prefix}.bindAddressV6"],
 			'a script with a slash'             => [$feedSet('preScript', 'a/b.sh'), "{$prefix}.feeds[0].preScript"],
 			'a script with a control character' => [$feedSet('postScript', "b\x01.sh"), "{$prefix}.feeds[0].postScript"],
 			'a catalogFeed that is no ID'       => [$feedSet('catalogFeed', 'Spamhaus DROP'), "{$prefix}.feeds[0].catalogFeed"],
@@ -628,15 +697,15 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	public function testAGroupWhoseSourceInterfaceDoesNotResolveIsLeftOutOfTheRead(string $projection, string $path): void
 	{
 		$groups = [];
-		foreach (['Plain' => '', 'Local' => 'lo0', 'Bound' => 'em1', 'Missing' => 'em9', 'NoAddress' => 'em2', 'Second' => 'em0'] as $name => $srcint) {
+		foreach (['Plain' => '', 'Local' => 'lo0', 'Bound' => 'em1', 'Missing' => 'em9', 'NoAddress' => 'em2', 'Second' => 'em0', 'Six' => 'em3'] as $name => $srcint) {
 			$groups[] = ['aliasname' => $name, 'action' => 'Disabled', 'cron' => 'Never', 'srcint' => $srcint];
 		}
 		$this->arrange([$path => $groups]);
 
 		$read = $this->read();
 
-		$this->assertSame(['Plain' => '', 'Local' => '127.0.0.1', 'Bound' => '10.0.0.1', 'Second' => '192.0.2.1'],
-			array_column($read['settings'][$projection]['groups'], 'bindAddress', 'name'), 'neither a missing interface nor one with no IPv4 reads as the default route');
+		$this->assertSame(['Plain' => ['', ''], 'Local' => ['127.0.0.1', '::1'], 'Bound' => ['10.0.0.1', ''], 'Second' => ['192.0.2.1', '2001:db8::1'], 'Six' => ['', '2001:db8::3']],
+			self::bound($read, $projection), 'neither a missing interface nor one with no address reads as the default route');
 	}
 
 	/** @return list<array<string, mixed>> a group that projects, and one whose Source Interface does not resolve, with a row of its own */
@@ -668,7 +737,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::V4 => self::unresolvedGroups()]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$new = ['name' => 'Unbound', 'action' => 'Deny_Both', 'updateFrequency' => 'Never', 'bindAddress' => '',
+		$new = ['name' => 'Unbound', 'action' => 'Deny_Both', 'updateFrequency' => 'Never', 'bindAddress' => '', 'bindAddressV6' => '',
 			'customList' => '', 'suppressionCidr' => 0, 'whoisConvert' => FALSE, 'listClass' => 'deny', 'feeds' => []];
 		$at = count($settings['feeds/ipv4']['groups']);
 		$settings['feeds/ipv4']['groups'][] = $new;
@@ -858,7 +927,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertSame([], $this->markers());
 	}
 
-	/** @return callable(): array<string, string> a lookup that counts its calls in $calls and answers $maps in turn (the last one thereafter) */
+	/** @return callable(): array<string, array{0: string, 1: string}> a lookup that counts its calls in $calls and answers $maps in turn (the last one thereafter) */
 	private static function lookup(int &$calls, array ...$maps): callable
 	{
 		return static function () use (&$calls, $maps): array {
@@ -885,6 +954,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$read = $this->read();
 		$settings = $read['settings'];
 		$settings['feeds/ipv4']['groups'][1]['bindAddress'] = '192.0.2.1';
+		$settings['feeds/ipv4']['groups'][1]['bindAddressV6'] = '2001:db8::1';
 		$calls = 0;
 
 		$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings], "{$this->dir}/node_exporter",
@@ -907,7 +977,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 		// When Core writes that address
 		$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings], "{$this->dir}/node_exporter",
-			self::lookup($calls, self::INTERFACES, ['em0' => '192.0.2.1', 'em1' => '']));
+			self::lookup($calls, self::INTERFACES, ['em0' => ['192.0.2.1', ''], 'em1' => ['', '']]));
 
 		// Then the address the request was validated against is the one stored, as its interface
 		$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
@@ -1011,7 +1081,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 		// When em0 is gone by the time Core writes
 		$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings],
-			"{$this->dir}/node_exporter", static fn(): array => ['em1' => '10.0.0.1']);
+			"{$this->dir}/node_exporter", static fn(): array => ['em1' => ['10.0.0.1', '']]);
 
 		// Then the write is refused for the group's name and its address, and nothing is written or flagged
 		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));

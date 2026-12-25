@@ -230,7 +230,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 	 */
 	private static function filled(array $input, string $projection): array
 	{
-		$group = ['action' => 'Disabled', 'updateFrequency' => 'Never', 'bindAddress' => '', 'customList' => ''];
+		$group = ['action' => 'Disabled', 'updateFrequency' => 'Never', 'bindAddress' => '', 'bindAddressV6' => '', 'customList' => ''];
 		if ($projection === 'feeds/ipv4') {
 			$group['suppressionCidr'] = 0;
 		}

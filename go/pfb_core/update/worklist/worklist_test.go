@@ -271,14 +271,15 @@ func TestCustomListRunsOnManualAndApply(t *testing.T) {
 // A feed is resolved from its projection rows as the stage reads it.
 func TestFeedResolvedFromTheSettings(t *testing.T) {
 	f := newFixture(t, "https://feed.example/list")
-	f.group["bindAddress"], f.group["suppressionCidr"] = "192.0.2.7", int64(20)
+	f.group["bindAddress"], f.group["bindAddressV6"], f.group["suppressionCidr"] = "192.0.2.7", "2001:db8::7", int64(20)
 	row := f.group["feeds"].([]any)[0].(map[string]any)
 	row["state"], row["format"], row["credentials"] = "flex", "regex", "user:p%40ss"
 	row["preScript"], row["postScript"] = "pre.sh", "post.sh"
 	got := onlyItem(t, build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: "parse"}))).Feed
 	want := feedstage.Feed{ID: "ipv4:A_v4", Kind: "ipv4", Name: "A_v4", Group: "G4", State: "flex", Format: "regex",
 		Source: "https://feed.example/list", Username: "user", Password: "p@ss", BindAddress: netip.MustParseAddr("192.0.2.7"),
-		PreScript: "pre.sh", PostScript: "post.sh", SuppressionCIDR: 20}
+		BindAddressV6: netip.MustParseAddr("2001:db8::7"),
+		PreScript:     "pre.sh", PostScript: "post.sh", SuppressionCIDR: 20}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("feed\n got  %+v\n want %+v", got, want)
 	}

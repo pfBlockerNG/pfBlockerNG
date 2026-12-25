@@ -96,7 +96,9 @@ type Request struct {
 	Timeout            time.Duration // whole transfer per attempt; zero is 300 s
 	MaxBytes           int64         // transfer ceiling; zero is DefaultMaxBytes
 	Flex               bool          // after a first TLS failure, retry without verification
-	BindAddr           netip.Addr    // source address (the Outpost's source interface)
+	// The source addresses, of the Outpost's source interface: a connection leaves from the first one of the family of the address it goes
+	// to, and is not made without one. The zero value is none, and without either the system chooses.
+	BindAddr, BindAddrV6 netip.Addr
 }
 
 // Feed names where a feed's files live.
