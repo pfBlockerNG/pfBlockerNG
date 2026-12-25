@@ -308,6 +308,7 @@ class RequireConfigGatewaySniff implements Sniff
 		// issue #5744: pfB-ZTA's mode, and the interfaces whose clients it protects
 		'installedpackages/pfblockerngdns/config/0/pfb_zta_mode',
 		'installedpackages/pfblockerngdns/config/0/pfb_zta_interfaces',
+		'installedpackages/pfblockerngdns/config/0/pfb_zta_exempt',
 		'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot_port6',
 		'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doh_port6',
 		'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doq_port6',
