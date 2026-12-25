@@ -1265,6 +1265,8 @@ final class SuppressionUpdateAppliesTest extends TestCase
 					[ -f "\$snap" ] || continue
 					cp "\$snap" "\$d/deny/\$(basename "\$snap" .snap).txt"
 				done < "\$3"
+				w=end; [ "\$6" != dmax ] || w='dmax end'; [ "\$5" != on ] || w="dedup \$w"
+				echo "\$w" > "\$d/snap/recompute_\$2.state"
 				exit 0
 			fi
 			if [ "\$1" != suppress ] || [ "\$2" = suppressheader ]; then
