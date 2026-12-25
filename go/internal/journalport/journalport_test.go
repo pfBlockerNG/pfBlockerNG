@@ -326,6 +326,9 @@ func TestAFloodPastAFullJournalIsCounted(t *testing.T) {
 	if len(got)+log.lost(t) != flood {
 		t.Errorf("%d entries arrived and %d are counted as lost, want %d together", len(got), log.lost(t), flood)
 	}
+	if len(got) < maxQueued {
+		t.Errorf("%d entries arrived, want at least the %d that the queue holds", len(got), maxQueued)
+	}
 	// The oldest ones arrive. A flood that lasts longer than sendWait has gaps after them: the sender dials again, and what the new
 	// socket takes makes room in the queue (#5026).
 	for i, n := range got {
