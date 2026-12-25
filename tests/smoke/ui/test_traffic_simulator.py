@@ -151,6 +151,17 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     assert "Connection: TCP 443, from this firewall" in report and reached in report
     assert "In on" not in report
 
+    # A client behind an IPsec policy, which is no route: the routing table names the WAN for it
+    policy = "10.99.43.0/24 0.0.0.0/0 any -P in"
+    try:
+        added = deployed_vm.ssh(
+            "/bin/sh", "-c", f"echo 'spdadd {policy} ipsec esp/tunnel/192.0.2.43-{PFSENSE_LAN_IP}/require;' | setkey -c"
+        )
+        assert added.returncode == 0, added.stderr
+        assert "Connection: TCP 443, in on enc0" in _report(_simulate(webui, FREE_IP, "10.99.43.5"))
+    finally:
+        deployed_vm.ssh("/bin/sh", "-c", f"echo 'spddelete {policy};' | setkey -c")
+
     # Without a client: Baseline, which does not deny the domain, and no firewall
     report = _report(_simulate(webui, names.denied))
     assert "Client: none" in report and "Kids blocks" not in report
@@ -161,6 +172,10 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     errors = html.unescape(input_errors_block(page) or "")
     assert all(f"{field}: enter" in errors for field in ("Target", "Client", "Port")), errors
     assert 'id="pfb-sim-result"' not in page and "tablet" in page
+
+    # pfSense takes any text after the % of a link-local address, and puts it into a shell command
+    page = _simulate(webui, FREE_IP, "fe80::1%;id>x")
+    assert "Client: enter" in html.unescape(input_errors_block(page) or "")
 
 
 @pytest.mark.ui_browser

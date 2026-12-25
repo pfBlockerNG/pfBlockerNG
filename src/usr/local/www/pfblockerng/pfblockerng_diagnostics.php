@@ -43,10 +43,9 @@ if (isset($_POST['export'])) {
 
 // issue #4301: the traffic simulator
 $pfb_sim_result = array();
-$pfb_sim_interfaces = get_configured_interface_with_descr();
+$pfb_sim_interfaces = get_configured_interface_with_descr() + (ipsec_enabled() ? ['enc0' => 'IPsec'] : []);
 if (isset($_POST['simulate'])) {
-	[$pfb_sim_params, $pfb_sim_traffic, $input_errors] = pfb_simulator_input($_POST,
-	    static fn (string $client): string|false => where_is_ipaddr_configured($client) ? 'self' : guess_interface_from_ip($client), $pfb_sim_interfaces);
+	[$pfb_sim_params, $pfb_sim_traffic, $input_errors] = pfb_simulator_input($_POST, 'pfb_simulator_behind', $pfb_sim_interfaces);
 	if (!$input_errors) {
 		$pfb_sim_result = pfb_simulate($pfb_sim_params, $pfb_sim_traffic, 'pfb_core_call', static function (): array {
 			exec('/sbin/pfctl -vvsr 2>/dev/null', $rules);
@@ -100,7 +99,7 @@ $section->addInput(new Form_Input('sim_target', 'Target', 'text', $pfb_sim_value
 $section->addInput(new Form_Input('sim_client', 'Client', 'text', $pfb_sim_value('client'), ['aria-label' => 'Client', 'placeholder' => 'IPv4 or IPv6 address']))
 	->setHelp('The address of the device. Without it, the DNS answer is that of Baseline alone, and the firewall rules are not simulated.');
 $section->addInput(new Form_Input('sim_time', 'Time', 'datetime-local', $pfb_sim_value('time'), ['aria-label' => 'Time']))
-	->setHelp('When the Schedules of the Group Policies are read at. Default: now.');
+	->setHelp('When the Schedules of the Group Policies are read at, in the time zone of the firewall. Default: now.');
 $section->addInput(new Form_Select('sim_qtype', 'Query Type', $pfb_sim_value('qtype', 'A'), array_combine(PFB_SIMULATOR_QTYPES, PFB_SIMULATOR_QTYPES)))
 	->setAttribute('aria-label', 'Query Type');
 $section->addInput(new Form_Select('sim_proto', 'Protocol', $pfb_sim_value('proto', 'tcp'), PFB_SIMULATOR_PROTOCOLS))

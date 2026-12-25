@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
  * each answer becomes words. The answers have the form of docs/misc/core-api-protocol.md (SimulateTraffic, SimulateFirewall).
  */
 #[CoversFunction('pfb_simulator_input')]
+#[CoversFunction('pfb_simulator_behind')]
 #[CoversFunction('pfb_simulate')]
 #[CoversFunction('pfb_simulator_html')]
 #[CoversFunction('pfb_simulator_report')]
@@ -35,6 +36,8 @@ final class PfbSimulatorTest extends TestCase
 	protected function tearDown(): void
 	{
 		$GLOBALS['config'] = $this->savedConfig;
+		unset($GLOBALS['pfb_test_real_interface'], $GLOBALS['pfb_test_real_interface_inet6'], $GLOBALS['pfb_test_route_interface'], $GLOBALS['pfb_test_ipsec_spd'],
+		    $GLOBALS['pfb_test_configured_subnets'], $GLOBALS['pfb_test_interfaces_with_gateway']);
 	}
 
 	/** Core's answer: the segments given, with those that always follow. */
@@ -118,7 +121,9 @@ final class PfbSimulatorTest extends TestCase
 		return [
 			'a domain' => ['a.example', '', 443],
 			'http' => ['http://a.example/x', '', 80],
-			'HTTPS' => ['HTTPS://a.example/x', '', 443],
+			'HTTPS' => ['https://a.example/x', '', 443],
+			'a scheme in capitals' => ['HTTP://a.example/x', '', 80],
+			'a name and a password' => ['http://u:p@a.example:8080/x', '', 8080],
 			'a port in the URL' => ['http://a.example:8080/x', '', 8080],
 			'another scheme' => ['ftp://a.example:21/x', '', 21],
 			'without a scheme' => ['a.example:8443/x', '', 8443],
@@ -143,6 +148,7 @@ final class PfbSimulatorTest extends TestCase
 			'an array' => [['sim_target' => ['a.example']], 'Target'],
 			'a client that is no address' => [['sim_client' => 'laptop'], 'Client'],
 			'a network' => [['sim_client' => '192.0.2.0/24'], 'Client'],
+			'a zone, after which pfSense takes any text' => [['sim_client' => 'fe80::1%;id>x'], 'Client'],
 			'a time' => [['sim_time' => 'tomorrow'], 'Time'],
 			'a time that is no date' => [['sim_time' => '2026-02-31T09:30'], 'Time'],
 			'a type' => [['sim_qtype' => 'MX'], 'Query Type'],
@@ -160,7 +166,7 @@ final class PfbSimulatorTest extends TestCase
 		[$params, , $errors] = pfb_simulator_input(['sim_proto' => 'icmp', 'sim_port' => '70000', 'sim_client' => '::FFFF:192.0.2.8'] + self::FORM,
 		    static fn (): bool => FALSE, ['lan' => 'LAN']);
 		$this->assertSame([[], '192.0.2.8'], [$errors, $params['client']]);
-		$this->assertSame('::ffff:1234', pfb_simulator_input(['sim_client' => '::ffff:1234'] + self::FORM, static fn (): bool => FALSE, ['lan' => 'LAN'])[0]['client']);
+		$this->assertSame(inet_pton('::ffff:1234'), inet_pton(pfb_simulator_input(['sim_client' => '::ffff:1234'] + self::FORM, static fn (): bool => FALSE, ['lan' => 'LAN'])[0]['client']));
 	}
 
 	// ---- what is asked ---------------------------------------------------------------------------
@@ -218,6 +224,65 @@ final class PfbSimulatorTest extends TestCase
 		$interface = static fn (string $client): string => pfb_simulator_input(['sim_client' => $client, 'sim_interface' => ''] + self::FORM,
 		    static fn (): string => 'lo0', ['lan' => 'LAN'])[1]['interface'];
 		$this->assertSame(['self', 'self', '', ''], array_map($interface, ['127.0.0.1', '::1', '192.0.2.8', '::127.0.0.1']));
+		$this->assertSame('self', $interface('0:0:0:0:0:0:0:1'));
+	}
+
+	/** pfSense puts the address into a shell command as it is, so nothing but an address may get there. */
+	public function testOnlyAnAddressReachesTheRouteLookup(): void
+	{
+		$asked = [];
+		$behind = static function (string $client) use (&$asked): string {
+			$asked[] = $client;
+			return 'igb9';
+		};
+		foreach (['fe80::1%;id>x', 'fe80::1%em0', '192.0.2.8;id', '::1 $(id)', '2001:DB8:0::8', '::ffff:c000:208'] as $client) {
+			pfb_simulator_input(['sim_client' => $client, 'sim_interface' => ''] + self::FORM, $behind, ['lan' => 'LAN']);
+		}
+		$this->assertSame(['2001:db8::8', '192.0.2.8'], $asked);
+	}
+
+	/** An interface can have another device for IPv6, as with 6rd. */
+	public function testAnIpv6ClientComesInOnTheDeviceForIpv6(): void
+	{
+		$GLOBALS['pfb_test_real_interface'] = ['wan' => 'igb0'];
+		$GLOBALS['pfb_test_real_interface_inet6'] = ['wan' => 'wan_stf'];
+		foreach (['192.0.2.8' => 'igb0', '2001:db8::8' => 'wan_stf'] as $client => $device) {
+			foreach (['wan', ''] as $chosen) {
+				$traffic = pfb_simulator_input(['sim_client' => $client, 'sim_interface' => $chosen] + self::FORM, static fn (): string => $device, ['wan' => 'WAN'])[1];
+				$this->assertSame([$device, 'in on WAN'], [$traffic['interface'], $traffic['from']]);
+			}
+		}
+	}
+
+	/** A client behind an IPsec policy has no route of its own: only the default one, or none. */
+	#[DataProvider('clients')]
+	public function testTheInterfaceThatAClientIsBehind(string $client, string|false $route, array $policy, string $want): void
+	{
+		$GLOBALS['config']['interfaces'] = ['wan' => ['if' => 'igb0'], 'lan' => ['if' => 'igb1']];
+		$GLOBALS['pfb_test_real_interface'] = ['wan' => 'igb0', 'lan' => 'igb1'];
+		$GLOBALS['pfb_test_configured_subnets'] = ['192.0.2.1/32'];
+		$GLOBALS['pfb_test_interfaces_with_gateway'] = ['wan'];
+		$GLOBALS['pfb_test_route_interface'] = $route;
+		$GLOBALS['pfb_test_ipsec_spd'] = [$policy + ['srcid' => '10.9.0.0/24', 'dir' => 'in', 'scope' => 'global']];
+		$this->assertSame($want, pfb_simulator_behind($client));
+	}
+
+	public static function clients(): array
+	{
+		return [
+			'the firewall' => ['192.0.2.1', 'igb1', [], 'self'],
+			'a local one' => ['192.0.2.8', 'igb1', [], 'igb1'],
+			'a tunnel' => ['10.9.0.5', 'igb0', [], 'enc0'],
+			'a tunnel without a default route' => ['10.9.0.5', FALSE, [], 'enc0'],
+			'a mobile client' => ['10.9.0.5', 'igb0', ['srcid' => '10.9.0.5'], 'enc0'],
+			'another mobile client' => ['10.9.0.6', 'igb0', ['srcid' => '10.9.0.5'], 'igb0'],
+			'a mobile client, IPv6' => ['2001:db8::5', 'igb0', ['srcid' => '2001:db8::5'], 'enc0'],
+			'not in the tunnel' => ['10.8.0.5', 'igb0', [], 'igb0'],
+			'the other direction' => ['10.9.0.5', 'igb0', ['dir' => 'out'], 'igb0'],
+			'a routed tunnel, whose policy holds everything' => ['10.8.0.5', 'igb0', ['srcid' => '0.0.0.0/0', 'scope' => 'ifnet'], 'igb0'],
+			'a local network inside the tunnel\'s' => ['10.9.0.5', 'igb1', [], 'igb1'],
+			'no route' => ['10.8.0.5', FALSE, [], ''],
+		];
 	}
 
 	/** Each protocol has its number. */
@@ -307,6 +372,18 @@ final class PfbSimulatorTest extends TestCase
 		$sim = $this->simulate(self::answer([$lists], $diagnosis), $firewall === NULL ? [] : [self::firewall($firewall)], $firewall === NULL ? ['sim_client' => ''] : []);
 		$this->assertSame($status, $sim['status'], $sim['verdict']);
 		$this->assertStringContainsString($text, $sim['verdict']);
+	}
+
+	/** A list can hold the address of a connection that no rule stops: then there is nothing to change. */
+	public function testAListWithoutARuleNeedsNoChange(): void
+	{
+		$held = self::lists(['198.51.100.7' => ['blocked', 'blocked']], 'blocked', 'blocked');
+		$core = self::answer([$held], [['layer' => 'ip', 'code' => 'blocked']], [['layer' => 'ip', 'code' => 'suppress_address', 'params' => ['address' => '198.51.100.7'], 'guardrails' => []]]);
+		$held = 'A list that pfBlockerNG blocks holds the address.';
+		foreach ([1 => ["{$held}|No firewall rule stops this connection because of a list.", 0], 2 => [$held, 1]] as $verdict => $want) {
+			$sim = $this->simulate($core, [self::firewall($verdict)]);
+			$this->assertSame($want, [implode('|', $sim['findings']), count($sim['solutions'])]);
+		}
 	}
 
 	/** An address type that is missing says nothing of the other: the client can still connect over that. */
@@ -565,6 +642,36 @@ final class PfbSimulatorTest extends TestCase
 			'Out: passed by filter/90'], $this->step($sim, 'Firewall: 198.51.100.7')['details']);
 	}
 
+	/** A rule that says "do not translate" matches, and changes nothing. */
+	public function testARuleAgainstTranslationIsNoTranslation(): void
+	{
+		$passed = self::firewall(1, ['Kind' => 1, 'Action' => 0, 'Rule' => 'rdr/1']);
+		$same = $passed['Steps'][0];
+		$translated = $same['After'];
+		$translated['Src']['Addr'] = '203.0.113.2';
+		$passed['Steps'] = [$same, ['Point' => 5, 'Rule' => 'nat/2', 'After' => $translated] + $same, ['Point' => 5, 'Rule' => 'nat/3', 'After' => $translated] + $same];
+		$sim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [$passed]);
+		$this->assertSame(['In on igb1: not translated, by rdr/1', 'Out: translated by nat/2, to 203.0.113.2 → 198.51.100.7:443', 'Out: not translated, by nat/3'],
+		    $this->step($sim, 'Firewall: 198.51.100.7')['details']);
+	}
+
+	/** An outbound rule with a gateway sends the connection there, whatever the routing said. */
+	public function testTheGatewayOfAnOutboundRuleIsNamed(): void
+	{
+		$passed = self::firewall(1, ['Point' => 5, 'Routes' => [['ID' => '203.0.113.9', 'Kind' => 3, 'Out' => 'igb2', 'NextHop' => '203.0.113.9', 'Source' => '', 'Why' => '']]]);
+		$sim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [$passed]);
+		$this->assertSame(['Out: passed by "Block <b>the</b> list", out on igb2 by 203.0.113.9'], $this->step($sim, 'Firewall: 198.51.100.7')['details']);
+	}
+
+	/** A port after an IPv6 address needs brackets around it. */
+	public function testAnIpv6AddressWithAPortHasBrackets(): void
+	{
+		$passed = self::firewall(1, ['Kind' => 1, 'Action' => 0, 'Rule' => 'rdr/1']);
+		$passed['Steps'][0]['After']['Dst']['Addr'] = '2001:db8::1';
+		$sim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [$passed]);
+		$this->assertSame(['In on igb1: translated by rdr/1, to 192.0.2.8 → [2001:db8::1]:443'], $this->step($sim, 'Firewall: 198.51.100.7')['details']);
+	}
+
 	/** An address that the firewall picks from several is not one of its own. */
 	public function testAnAddressPickedFromSeveralIsNamedByThem(): void
 	{
@@ -602,7 +709,7 @@ final class PfbSimulatorTest extends TestCase
 	public function testASolutionLinksToItsPage(string $layer, string $code, array $params, string $link): void
 	{
 		$sim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])], [['layer' => $layer, 'code' => 'blocked', 'params' => []]],
-			[['layer' => $layer, 'code' => $code, 'params' => $params, 'guardrails' => [['code' => 'later_permit_no_effect', 'policies' => ['group-policy.dnsbl.baseline']]]]]), [self::firewall(1)]);
+			[['layer' => $layer, 'code' => $code, 'params' => $params, 'guardrails' => [['code' => 'later_permit_no_effect', 'policies' => ['group-policy.dnsbl.baseline']]]]]), [self::firewall(2)]);
 		$this->assertSame($link, $sim['solutions'][0]['url']);
 		$html = pfb_simulator_html($sim);
 		$this->assertStringContainsString('href="' . htmlspecialchars($link) . '"', $html);

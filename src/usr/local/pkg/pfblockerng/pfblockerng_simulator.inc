@@ -53,12 +53,14 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 	if (!in_array($params['qtype'], PFB_SIMULATOR_QTYPES, TRUE)) {
 		$errors[] = gettext('Query Type: choose one of the list.');
 	}
-	$client = (string) preg_replace('/^::ffff:(?=[0-9]+[.])/i', '', $field('client'));
-	if ($client !== '' && !is_ipaddr($client)) {
+	$client = $field('client');
+	// Not is_ipaddr(): it takes any text after the `%` of a link-local address, and pfSense's route_get() puts that into a shell command
+	if ($client !== '' && filter_var($client, FILTER_VALIDATE_IP) === FALSE) {
 		$errors[] = gettext('Client: enter an IPv4 or IPv6 address.');
 	} elseif ($client !== '') {
-		$params['client'] = $client;
+		$params['client'] = $client = pfb_ipv4_from_mapped($client) ?? (string) inet_ntop((string) inet_pton($client));
 	}
+	$device = static fn (string $if): string => (string) get_real_interface($if, is_ipaddrv6($client) ? 'inet6' : 'all'); // 6rd has another for IPv6
 	if (($time = $field('time')) !== '') {
 		$at = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $time);
 		if ($at === FALSE || $at->format('Y-m-d\TH:i') !== $time) {
@@ -86,16 +88,36 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 			$interface = preg_match('/^(127[.]|::1$)/', $client) === 1 ? 'self' : '';
 		}
 	} elseif (isset($interfaces[$interface])) {
-		$interface = (string) get_real_interface($interface);
+		$interface = $device($interface);
 	} else {
 		$errors[] = gettext('Interface: choose one of the list.');
 	}
 	$from = match ($interface) {
 		'' => '',
 		'self' => gettext('from this firewall'),
-		default => sprintf(gettext('in on %s'), $interfaces[array_search($interface, array_map('get_real_interface', array_combine(array_keys($interfaces), array_keys($interfaces))), TRUE)] ?? $interface),
+		default => sprintf(gettext('in on %s'), $interfaces[array_search($interface, array_map($device, array_combine(array_keys($interfaces), array_keys($interfaces))), TRUE)] ?? $interface),
 	};
 	return [$params, ['proto' => $proto, 'port' => (int) $port, 'interface' => $interface, 'from' => $from], $errors];
+}
+
+/** The device that a client's connections come in on, 'self' for an address of the firewall, or '' when it is not known. */
+function pfb_simulator_behind(string $client): string {
+	if (where_is_ipaddr_configured($client)) {
+		return 'self';
+	}
+	$device = (string) guess_interface_from_ip($client);
+	$interface = (string) convert_real_interface_to_friendly_interface_name($device);
+	if ($device !== '' && !interface_has_gateway($interface) && !interface_has_gatewayv6($interface)) {
+		return $device;
+	}
+	// The default route, or none: an IPsec policy is no route. The policies of a routed tunnel (`ifnet`) hold every address.
+	foreach (ipsec_dump_spd() as $policy) {
+		$from = $policy['srcid'] . (str_contains($policy['srcid'], '/') ? '' : (is_ipaddrv6($policy['srcid']) ? '/128' : '/32'));
+		if (($policy['dir'] ?? '') === 'in' && ($policy['scope'] ?? '') !== 'ifnet' && ip_in_subnet($client, $from)) {
+			return 'enc0';
+		}
+	}
+	return $device;
 }
 
 /**
@@ -132,6 +154,11 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 	[$status, $verdict] = pfb_simulator_verdict($answer['diagnosis'], array_column($firewall, 'status'), $params['qtype'],
 	    (array_column($answer['segments'], 'details', 'id')['answer']['rcode'] ?? '') !== 'NXDOMAIN');
 
+	$findings = array_map('pfb_simulator_finding', $answer['diagnosis']);
+	if ($unstopped = $status === 'pass' && array_intersect(array_column($answer['diagnosis'], 'code'), ['blocked', 'some_blocked']) !== []) {
+		$findings[] = gettext('No firewall rule stops this connection because of a list.');
+	}
+
 	$input = $answer['input'];
 	$asked = [gettext('Target') . ": {$input['target']}",
 		gettext('Client') . ': ' . ($input['client'] ?? gettext('none, so the DNS answer is that of Baseline alone')),
@@ -139,8 +166,8 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 		gettext('Query Type') . ": {$input['qtype']}",
 		gettext('Connection') . ': ' . PFB_SIMULATOR_PROTOCOLS[$traffic['proto']] . ($traffic['proto'] === 'icmp' ? '' : " {$traffic['port']}")
 		    . ($traffic['from'] === '' ? '' : ", {$traffic['from']}")];
-	return ['input' => $asked, 'status' => $status, 'verdict' => $verdict, 'findings' => array_map('pfb_simulator_finding', $answer['diagnosis']),
-		'steps' => [...$steps, ...$firewall], 'solutions' => array_map('pfb_simulator_solution', $answer['solutions'])];
+	return ['input' => $asked, 'status' => $status, 'verdict' => $verdict, 'findings' => $findings,
+		'steps' => [...$steps, ...$firewall], 'solutions' => $unstopped ? [] : array_map('pfb_simulator_solution', $answer['solutions'])];
 }
 
 /** What a policy is called: its name, Baseline, or its ID when it is gone. */
@@ -379,7 +406,7 @@ function pfb_simulator_firewall(array $lists, string $client, array $traffic, ca
 		return [$step('', 'unknown', gettext('The interface of the client was not found. Choose one to simulate the firewall rules.'))];
 	}
 	$steps = [];
-	$down = $names = NULL;
+	$down = NULL;
 	foreach (array_slice($addresses, 0, PFB_SIMULATOR_ADDRESSES) as $address) {
 		if (is_ipaddrv4($address) !== is_ipaddrv4($client)) {
 			$steps[] = $step($address, 'unknown', is_ipaddrv4($address)
@@ -397,8 +424,7 @@ function pfb_simulator_firewall(array $lists, string $client, array $traffic, ca
 			$reply = $call('SimulateFirewall', $packet, NULL, 10);
 			$failure = pfb_update_core_failure($reply);
 			if ($failure === NULL) {
-				$names ??= $rules();
-				$steps[] = $step($address, ...pfb_simulator_path($reply['body'], $names));
+				$steps[] = $step($address, ...pfb_simulator_path($reply['body'], $rules(), $packet));
 				continue;
 			}
 			$down = $reply['status'] === 0 ? $failure : NULL; // the others would wait as long
@@ -415,9 +441,10 @@ function pfb_simulator_firewall(array $lists, string $client, array $traffic, ca
  * An fwsim.Result (go/fwsim/model.go) in words. Its kinds are numbers, in the order that model.go declares them.
  *
  * @param array<int|string, string> $names the descriptions of pf's rules, by number
+ * @param array<string, mixed> $packet what was asked
  * @return array{string, string, list<string>} the status, the sentence and the details
  */
-function pfb_simulator_path(array $result, array $names): array {
+function pfb_simulator_path(array $result, array $names, array $packet): array {
 	$whys = [
 		'source_port'     => gettext('a rule asks for the source port, which is not known'),
 		'port'            => gettext('the port after the translation is not known'),
@@ -452,14 +479,23 @@ function pfb_simulator_path(array $result, array $names): array {
 	    implode(gettext(' and '), array_map(static fn (string $c): string => $assumes[$c] ?? $c, array_unique($codes))));
 	$by = static fn (string $id): string => $id === '' ? '' : ' ' . sprintf(gettext('by %s'),
 	    preg_match('~^filter/([0-9]+)$~D', $id, $m) === 1 && isset($names[$m[1]]) ? "\"{$names[$m[1]]}\"" : $id);
-	$at = static fn (array $end): string => match (TRUE) {
-		$end['Addr'] !== '' => $end['Addr'],
-		!empty($end['Among']) => sprintf(gettext('one of %s'), implode(', ', $end['Among'])),
-		default => gettext('an address of the firewall'),
-	}
-	    . ($end['Port']['First'] !== 0 && $end['Port']['First'] === $end['Port']['Last'] ? ":{$end['Port']['First']}" : '');
+	$at = static function (array $end): string {
+		$port = ($end['Port']['First'] ?? 0) !== 0 && $end['Port']['First'] === $end['Port']['Last'] ? ":{$end['Port']['First']}" : '';
+		return match (TRUE) {
+			$end['Addr'] !== '' => $port !== '' && is_ipaddrv6($end['Addr']) ? "[{$end['Addr']}]" : $end['Addr'],
+			!empty($end['Among']) => sprintf(gettext('one of %s'), implode(', ', $end['Among'])),
+			default => gettext('an address of the firewall'),
+		} . $port;
+	};
+	$ends = static fn (array $of): string => $at($of['Src']) . ' → ' . $at($of['Dst']);
+	$routes = static fn (array $step): string => implode(', ', array_map(static fn (array $r): string => match ($r['Kind']) {
+		1 => gettext('no route'),
+		2 => gettext('the firewall itself'),
+		default => sprintf(gettext('out on %s'), $r['Out']) . ($r['NextHop'] === '' ? '' : ' ' . sprintf(gettext('by %s'), $r['NextHop'])),
+	}, $step['Routes'] ?? []));
 	$actions = [gettext('no decision'), gettext('passed'), gettext('blocked'), gettext('rejected')];
 	$last = $lines = $given = [];
+	$before = $ends($packet);
 	foreach ($result['Steps'] ?? [] as $step) {
 		if ($step['Kind'] === 1 && $step['Why'] === '' && $step['Rule'] === '') {
 			continue; // no translation rule matched
@@ -469,16 +505,14 @@ function pfb_simulator_path(array $result, array $names): array {
 		if ($step['Why'] !== '') {
 			$what = sprintf(gettext('not known%1$s: %2$s'), $by($step['Rule']), $why($step['Why']));
 		} elseif ($step['Kind'] === 2) {
-			$what = implode(', ', array_map(static fn (array $r): string => match ($r['Kind']) {
-				1 => gettext('no route'),
-				2 => gettext('the firewall itself'),
-				default => sprintf(gettext('out on %s'), $r['Out']) . ($r['NextHop'] === '' ? '' : ' ' . sprintf(gettext('by %s'), $r['NextHop'])),
-			}, $step['Routes'] ?? []));
+			$what = $routes($step);
 		} elseif ($step['Kind'] === 1) {
-			$what = sprintf(gettext('translated%1$s, to %2$s'), $by($step['Rule']), $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']));
+			$what = $ends($step['After']) === $before ? sprintf(gettext('not translated,%s'), $by($step['Rule']))
+			    : sprintf(gettext('translated%1$s, to %2$s'), $by($step['Rule']), $ends($step['After']));
 		} else {
-			$what = ($actions[$step['Action']] ?? '?') . $by($step['Rule']);
+			$what = ($actions[$step['Action']] ?? '?') . $by($step['Rule']) . (empty($step['Routes']) ? '' : ", {$routes($step)}"); // a rule with a gateway
 		}
+		$before = $ends($step['After']);
 		foreach ($step['Sets'] ?? [] as $set) {
 			if ($set['Is'] === 2) {
 				$what .= '; ' . sprintf(gettext('%1$s holds %2$s'), $set['Set'], ($set['Entry'] ?? '') === '' ? $set['Addr'] : $set['Entry']);
