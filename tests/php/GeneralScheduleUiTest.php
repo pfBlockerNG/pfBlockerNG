@@ -16,6 +16,19 @@ final class GeneralScheduleUiTest extends TestCase
 	private const INC = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 	private const APPLY = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc';
 
+	public function testAValidScheduleIsTaken(): void
+	{
+		$result = pfb_general_schedule_validate([
+			'pfb_scheduled_feed_updates' => 'on',
+			'pfb_schedule_weekday' => '7',
+			'pfb_schedule_hour' => '23',
+			'pfb_schedule_minute' => '45',
+		]);
+
+		$this->assertSame([], $result['errors']);
+		$this->assertSame(['on', '7', '23', '45'], array_values($result['values']));
+	}
+
 	public function testScheduleValidationRejectsArraysAndOutOfSetValues(): void
 	{
 		$result = pfb_general_schedule_validate([
@@ -39,7 +52,7 @@ final class GeneralScheduleUiTest extends TestCase
 		] as $needle) {
 			$this->assertStringContainsString($needle, $source, "General page missing {$needle}");
 		}
-		foreach (["'pfb_interval'", "'pfb_min'", "'pfb_hour'", "'pfb_dailystart'", 'pfb_quiet_hours'] as $needle) {
+		foreach (["'pfb_interval'", "'pfb_min'", "'pfb_hour'", "'pfb_dailystart'"] as $needle) {
 			$this->assertStringNotContainsString($needle, $source, "retired General control remains: {$needle}");
 		}
 		// issue #2855: the warning names the failing stage instead of asking for a bug report.

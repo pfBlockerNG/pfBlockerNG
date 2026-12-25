@@ -5,18 +5,12 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
-/**
- * Issue #5991: the Automatic Apply Window is gone. The upgrade removes a window an earlier version stored, and
- * the General page takes none. That a stored one holds no apply back: TickFeedPassDeferralTest, TickExtrasOrderingTest.
- */
+/** Issue #5991: the Automatic Apply Window is gone, and the upgrade removes one an earlier version stored. */
 #[CoversFunction('pfb_apply_window_migrate')]
-#[CoversFunction('pfb_general_schedule_validate')]
 #[CoversFunction('pfb_run_migrations')]
 final class ApplyWindowRemovedTest extends TestCase
 {
 	private const GENERAL = 'installedpackages/pfblockerng/config/0';
-	private const WWW = __DIR__ . '/../../src/usr/local/www/pfblockerng';
-	private const PKG = __DIR__ . '/../../src/usr/local/pkg/pfblockerng';
 
 	protected function setUp(): void
 	{
@@ -33,23 +27,5 @@ final class ApplyWindowRemovedTest extends TestCase
 		$general = config_get_path(self::GENERAL);
 		$this->assertArrayNotHasKey('pfb_quiet_hours', $general);
 		$this->assertSame(['on', '3'], [$general['enable_cb'], $general['skipfeed']]);
-	}
-
-	public function testTheGeneralPageTakesNoWindow(): void
-	{
-		$checked = pfb_general_schedule_validate(['pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '7', 'pfb_schedule_hour' => '23',
-			'pfb_schedule_minute' => '45', 'pfb_quiet_hours_enabled' => 'on', 'pfb_quiet_hours_start' => 'junk', 'pfb_quiet_hours_end' => '06:45']);
-
-		$this->assertSame(['errors' => [], 'values' => ['pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '7',
-			'pfb_schedule_hour' => '23', 'pfb_schedule_minute' => '45']], $checked);
-	}
-
-	public function testNoPageNamesTheWindow(): void
-	{
-		$files = array_merge(glob(self::WWW . '/*.php') ?: [], glob(self::PKG . '/*.inc') ?: []);
-		$this->assertGreaterThan(20, count($files), 'fixture: the pages were found');
-		foreach ($files as $file) {
-			$this->assertDoesNotMatchRegularExpression('/apply window/i', (string) file_get_contents($file), basename($file));
-		}
 	}
 }

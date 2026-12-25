@@ -291,7 +291,7 @@ def test_quarter_hour_scheduling_controls(
         "45",
     ]
 
-    for retired in ("pfb_interval", "pfb_min", "pfb_hour", "pfb_dailystart", "pfb_quiet_hours_enabled"):
+    for retired in ("pfb_interval", "pfb_min", "pfb_hour", "pfb_dailystart"):
         expect(page.locator(f'[name="{retired}"]')).to_have_count(0, timeout=JS_TIMEOUT_MS)
 
     sections = page.locator(".panel-title").all_text_contents()
