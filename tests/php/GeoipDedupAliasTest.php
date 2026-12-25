@@ -483,15 +483,22 @@ SH);
 		$this->assertHolds('pfB_Africa_v4', ['192.0.2.7', '192.0.2.8']);
 	}
 
+	/** issue #6007: each family reads its own record; here the IPv4 lists were built without De-Duplication already. */
+	public function testIpv6GetsItsRowsBackWhenOnlyItsOwnRecordNamesDeDuplication(): void
+	{
+		$this->trimAfrica('_v6', '2001:db8::7', '2001:db8::8');
+		file_put_contents("{$this->dir}/snapshot/recompute_v4.state", "end\n");
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertHolds('pfB_Africa_v6', ['2001:db8::7', '2001:db8::8']);
+	}
+
 	/** issue #6007: a Save and a disabled package build no list, so the next Update gives the rows back. */
 	#[DataProvider('familyProvider')]
 	public function testASaveAndADisabledPackageLeaveTheRowsToTheNextUpdate(string $vtype, string $shared, string $own): void
 	{
 		$this->trimAfrica($vtype, $shared, $own);
-		if ($vtype === '_v6') {
-			// Each family has its own record.
-			file_put_contents("{$this->dir}/snapshot/recompute_v4.state", "end\n");
-		}
 
 		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
 		$GLOBALS['pfb']['save'] = TRUE;
