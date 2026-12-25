@@ -112,10 +112,10 @@ type kept struct {
 	mu   sync.Mutex
 	// the neighbour table: the MAC address of each address
 	macs map[netip.Addr]string
-	on   map[string]string       // the interface of each MAC address
+	on   map[string]string // the interface of each MAC address
 	// the IDs of those who share with each address
 	shares map[netip.Addr][]string
-	wait func(client netip.Addr) // what a look at it waits for; nil: nothing
+	wait   func(client netip.Addr) // what a look at it waits for; nil: nothing
 }
 
 // keeping runs test with a Keeper over a fresh outpost, in a bubble of its own where time is not real.

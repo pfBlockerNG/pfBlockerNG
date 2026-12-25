@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -319,7 +320,7 @@ func TestALookupIsSharedByThePoliciesOfWhoAsks(t *testing.T) {
 	r := newClientsRigOf(t, loadedAliases(nil), loadedSchedules(nil), map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lan"})
 	if err := r.save(`{"dns":{"control":true},"policy/clients":{
 		"users":[{"name":"Box","identifiers":[{"identifier":"02:00:00:00:00:07"}]}],
-		"userGroups":[{"id":"g.net","name":"Net","users":[{"user":"Box"}],"networks":[{"network":"198.51.100.0/24"},{"network":"fe80::9"}]},
+		"userGroups":[{"id":"g.net","name":"Net","users":[{"user":"Box"}],"networks":[{"network":"198.51.100.0/24"},{"network":"fe80::9"},{"network":"fe80::b"}]},
 			{"id":"g.all","name":"All","networks":[{"network":"198.51.100.64/28"},{"network":"fe80::8"}]}],
 		"policies":[{"id":"p.net","name":"net","enabled":true,"userGroups":[{"group":"g.net"}],"ztaShared":true},
 			{"id":"p.all","name":"all","enabled":true,"userGroups":[{"group":"g.all"}],"bypassAll":true}]}}`); err != nil {
@@ -328,7 +329,12 @@ func TestALookupIsSharedByThePoliciesOfWhoAsks(t *testing.T) {
 	r.layers = []decider.Layer{{ID: "p.all", Bypass: true}}
 	held, release := make(chan struct{}), make(chan struct{})
 	hold := sync.OnceFunc(func() { close(held); <-release })
-	r.macs[netip.MustParseAddr("fe80::8")], r.macs[netip.MustParseAddr("198.51.100.30")] = "02:00:00:00:00:08", "02:00:00:00:00:08"
+	for mac, addresses := range map[string][]string{"02:00:00:00:00:08": {"fe80::8", "198.51.100.30"}, "02:00:00:00:00:0a": {"fe80::a", "198.51.100.40", "192.0.2.40"},
+		"02:00:00:00:00:0b": {"fe80::b", "198.51.100.41", "198.51.100.66"}} {
+		for _, a := range addresses {
+			r.macs[netip.MustParseAddr(a)] = mac
+		}
+	}
 	r.update()
 	waitFor(t, func() bool { c := r.replaced.Load(); return c != nil && len(c.Shared) == 1 })
 	r.settled()
@@ -356,7 +362,11 @@ func TestALookupIsSharedByThePoliciesOfWhoAsks(t *testing.T) {
 	}
 	asks("a client of the policy", "198.51.100.5", true)
 	asks("a link-local address in the group", "fe80::9", true)
+	asks("a link-local address of a device in the group", "fe80::a", true)
 	asks("a client of no policy", "192.0.2.5", false)
+	asks("another address of a device in the group", "192.0.2.40", false)
+	asks("a client of the policy with Bypass all on its other address", "198.51.100.41", true)
+	asks("a link-local address in the group with Bypass all on its device's other", "fe80::b", false)
 	asks("Bypass all after the policy that shares", "198.51.100.65", false)
 	asks("Bypass all on the link-local address that asks", "fe80::8", false)
 
@@ -370,6 +380,28 @@ func TestALookupIsSharedByThePoliciesOfWhoAsks(t *testing.T) {
 		t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
 	}
 	asks("a temporary bypass that has just begun", "198.51.100.5", false)
+
+	served := filepath.Join(r.state, snapshotFile) // the reload that an Update brings waits to open it, and no reply waits for that
+	if err := errors.Join(os.Remove(served), syscall.Mkfifo(served, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := make(chan struct{})
+	go func() { r.h.gateway.Reload(nil); close(reloaded) }()
+	defer func() {
+		if writer, err := os.OpenFile(served, os.O_WRONLY, 0); err != nil {
+			t.Error(err)
+		} else {
+			_ = writer.Close()
+			<-reloaded
+		}
+	}()
+	time.Sleep(100 * time.Millisecond)
+	asks("a reload that runs", "198.51.100.6", true)
+	select {
+	case <-reloaded:
+		t.Error("the reload waited for nothing")
+	default:
+	}
 }
 
 // replaces is a clientsPlatform that tells every replace.

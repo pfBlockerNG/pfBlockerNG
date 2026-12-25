@@ -453,7 +453,7 @@ func shareID(policy string) string {
 // look is what the pinholes are to know of client as it asks: its device, and whom its lookups count for too.
 func (h *pfbDNS) look(ctx context.Context, client netip.Addr) func() pinhole.Device {
 	device := h.neighbours.look(ctx, client)
-	shares := h.sharesOf(ctx, device())
+	shares := h.sharesOf(device())
 	return func() pinhole.Device {
 		d := device()
 		d.Shares = shares
@@ -464,8 +464,8 @@ func (h *pfbDNS) look(ctx context.Context, client netip.Addr) func() pinhole.Dev
 // sharesOf are the IDs of those who share with the address of d that asks, by the policies that decide its queries now: the Keeper hears of a bypass or
 // a new address later. A lookup under a bypass is for its device alone, as blocked names are answered too. For a link-local address the
 // routed ones of its device count as well, as it is in no network of clients.
-func (h *pfbDNS) sharesOf(ctx context.Context, d pinhole.Device) (shares []string) {
-	b, _ := h.gateway.Bypass()
+func (h *pfbDNS) sharesOf(d pinhole.Device) (shares []string) {
+	b := h.gateway.Served()
 	if len(b.Clients) == 0 {
 		return nil
 	}
@@ -485,7 +485,7 @@ func (h *pfbDNS) sharesOf(ctx context.Context, d pinhole.Device) (shares []strin
 		if slices.ContainsFunc(b.List, func(n netip.Prefix) bool { return n.Contains(a) }) {
 			return nil
 		}
-		for _, policy := range h.client(ctx, g, a, clockNow()).Policies {
+		for _, policy := range g.Resolve(a, d.MAC, clockNow()).Policies {
 			if slices.Contains(b.Policies, policy) {
 				return nil
 			}
