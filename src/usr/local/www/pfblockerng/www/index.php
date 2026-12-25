@@ -20,6 +20,83 @@
  * limitations under the License.
  */
 
+// ::ffff:a.b.c.d is that IPv4 client. Any other IPv6 form is a different client,
+// and a value that is not an address matches nothing.
+function pfb_block_page_ip(string $address): ?string {
+	if (filter_var($address, FILTER_VALIDATE_IP) === FALSE) {
+		return NULL;
+	}
+	$packed = inet_pton($address);
+	if ($packed === FALSE) {
+		return NULL;
+	}
+	if (strlen($packed) === 16 && str_starts_with($packed, "\0\0\0\0\0\0\0\0\0\0\xff\xff")) {
+		return substr($packed, 12);
+	}
+	return $packed;
+}
+
+/** @return array{string, string, string, string}|null Type, group, evaluated domain, feed. */
+function pfb_block_page_row(string $name, string $client, string $today, string $previous_minute): ?array {
+	$client_ip = pfb_block_page_ip($client);
+	if ($client_ip === NULL || $name === '') {
+		return NULL;
+	}
+	$handle = @fopen('/var/log/pfblockerng/dnsbl.log', 'rb');
+	if ($handle === FALSE) {
+		return NULL;
+	}
+	$stat = fstat($handle);
+	if (!is_array($stat)) {
+		fclose($handle);
+		return NULL;
+	}
+	$bytes = (int)$stat['size'];
+	$tail = 64 * 1024;
+	$cut = $bytes > $tail;
+	if ($cut && fseek($handle, $bytes - $tail) !== 0) {
+		fclose($handle);
+		return NULL;
+	}
+	// Cap the read: the file can grow after fstat().
+	$chunk = stream_get_contents($handle, $tail);
+	fclose($handle);
+	if ($chunk === FALSE || $chunk === '') {
+		return NULL;
+	}
+	if ($cut) {
+		// The window can open in the middle of a row.
+		$split = strpos($chunk, "\n");
+		if ($split === FALSE) {
+			return NULL;
+		}
+		$chunk = substr($chunk, $split + 1);
+	}
+
+	$found = NULL;
+	foreach (explode("\n", $chunk) as $line) {
+		if ($line === '' || stripos($line, $name) === FALSE) {
+			continue;
+		}
+		$fields = str_getcsv($line, ',', '"', '');
+		if (count($fields) < 9 || strtolower((string)$fields[2]) !== $name) {
+			continue;
+		}
+		$when = (string)$fields[1];
+		// The whole of today, plus the previous minute so a row written just
+		// before midnight still belongs to a request just after it.
+		if (!str_starts_with($when, $today) && !str_starts_with($when, $previous_minute)) {
+			continue;
+		}
+		$logged = pfb_block_page_ip((string)$fields[3]);
+		if ($logged === NULL || $logged !== $client_ip) {
+			continue;
+		}
+		$found = array((string)$fields[5], (string)$fields[6], (string)$fields[7], (string)$fields[8]);
+	}
+	return $found;
+}
+
 if (strpos($_SERVER['HTTP_HOST'], ':') !== FALSE) {
 	$_SERVER['HTTP_HOST'] = strstr($_SERVER['HTTP_HOST'], ':', TRUE);
 }
@@ -41,59 +118,8 @@ foreach (array('HTTP_HOST', 'HTTP_REFERER', 'HTTP_USER_AGENT', 'REMOTE_ADDR') as
 }
 
 $ptype['type'] = $ptype['group'] = $ptype['evald'] = $ptype['feed'] = '-';
-// issue #1496: the included dnsbl_default.php template interpolates $ts
-// unconditionally; the file_exists() block below is the only assigner, so a
-// fresh install (no log yet) hit this undefined on every DNSBL block-page.
-$ts = '';
-if (file_exists('/var/log/pfblockerng/dnsbl.log')) {
-	for ($i=0; $i <= 5; $i++) {
-
-		// Search for blocked domain within last minutes
-		// dnsbl.log timestamps are ISO (Y-m-d H:i:s); the guard charset below
-		// must include '-' or every $ts here fails preg_match and aborts render.
-		$timestamp = date('Y-m-d H:i', htmlspecialchars($_SERVER['REQUEST_TIME']));
-		if (!preg_match("/^[a-zA-Z0-9:\- ]+$/", $timestamp)) {
-			exit;
-		}
-
-		foreach (array( $timestamp,
-				date('Y-m-d H:i', strtotime('-1 minute', strtotime($timestamp))),
-				date('Y-m-d', strtotime($timestamp))) as $ts) {
-
-			if (!preg_match("/^[a-zA-Z0-9:\- ]+$/", $ts)) {
-				exit;
-			}
-
-			$data = array();
-			$now = escapeshellarg($ts);
-			$domain = escapeshellarg(',' . $ptype['HTTP_HOST'] . ',');
-
-			// issue #1652: -F -- the host is data, not a pattern; as a BRE its
-			// '.' wildcard-matched any char and could select a DIFFERENT
-			// entry's row (ads.example.com matching ads-example.com).
-			exec("/usr/bin/tail -n50 /var/log/pfblockerng/dnsbl.log | /usr/bin/grep -F -- {$domain} | /usr/bin/grep {$now} | /usr/bin/tail -1", $data, $retval);
-			if (isset($data[0]) && !empty($data[0])) {
-				$data = explode(',', $data[0]);
-				if (is_array($data) && !empty($data)) {
-					$ptype['type']  = htmlspecialchars($data[5]);
-					$ptype['group'] = htmlspecialchars($data[6]);
-					$ptype['evald'] = htmlspecialchars($data[7]);
-					$ptype['feed']  = htmlspecialchars($data[8]);
-					break 2;
-				}
-			}
-			usleep(50000);
-		}
-
-		if ($i == 0) {
-			@require_once('util.inc');
-			if (is_ipaddrv4($ptype['HTTP_HOST'])) {
-				$ptype['type'] = "DNSBL VIP: {$ptype['HTTP_HOST']}";
-				break;
-			}
-		}
-	}
-}
+$request_time = (int)$_SERVER['REQUEST_TIME'];
+$ts = date('Y-m-d H:i', $request_time);
 
 if (pathinfo($ptype['REQUEST_URI'], PATHINFO_EXTENSION) == 'js') {
 	$type = 'DNSBL-JS';
@@ -112,7 +138,7 @@ else {
 	header("Pragma: no-cache");
 	header("Expires: Sat, 26 Jul 2014 05:00:00 GMT");
 
-	if (empty($ptype['REQUEST_URI']) || $ptype['REQUEST_URI'] != '/') {
+	if ($ptype['REQUEST_URI'] !== '/') {
 		$type = 'DNSBL-1x1';
 		header("Content-Type: image/gif");
 		echo base64_decode('R0lGODlhAQABAJAAAP8AAAAAACH5BAUQAAAALAAAAAABAAEAAAICBAEAOw==');
@@ -125,6 +151,45 @@ else {
 
 // Send blocked domain message for root domain requests only
 if ($type == 'DNSBL-Full' && file_exists('/usr/local/www/pfblockerng/www/dnsbl_active.php')) {
+	$host = (string)$_SERVER['HTTP_HOST'];
+	if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== FALSE) {
+		$ptype['type'] = htmlspecialchars('DNSBL VIP: ' . $host);
+	}
+	else {
+		if (str_ends_with($host, '.')) {
+			$host = substr($host, 0, -1);
+		}
+		$name = strtolower($host);
+		$today = substr($ts, 0, 10);
+		$previous_minute = date('Y-m-d H:i', $request_time - ($request_time % 60) - 60);
+		// python_nolog = on: the web server appends its row after this answer,
+		// so waiting cannot see it and the template has to load the page again.
+		$ini = @file_get_contents('/var/unbound/pfb_unbound.ini');
+		// One assignment line. A leading ';' is a comment and does not count.
+		$web_logs = is_string($ini) && preg_match('/^[ \t]*python_nolog[ \t]*=[ \t]*on[ \t]*\r?$/m', $ini) === 1;
+		// One look when the web server logs; otherwise four 50 ms waits.
+		$attempts = $web_logs ? 1 : 5;
+		$row = NULL;
+		for ($try = 0; $try < $attempts; $try++) {
+			if ($try > 0) {
+				usleep(50000);
+			}
+			$row = pfb_block_page_row($name, (string)($_SERVER['REMOTE_ADDR'] ?? ''), $today, $previous_minute);
+			if ($row !== NULL) {
+				break;
+			}
+		}
+		if ($row !== NULL) {
+			$ptype['type']  = htmlspecialchars($row[0]);
+			$ptype['group'] = htmlspecialchars($row[1]);
+			$ptype['evald'] = htmlspecialchars($row[2]);
+			$ptype['feed']  = htmlspecialchars($row[3]);
+		}
+		elseif (!$web_logs) {
+			// No later row is coming, so the template must not reload.
+			$ptype['type'] = 'Unknown';
+		}
+	}
 	include('/usr/local/www/pfblockerng/www/dnsbl_active.php');
 }
 ?>
