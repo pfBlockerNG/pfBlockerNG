@@ -720,7 +720,7 @@ $section->addInput(new Form_Select(
 	. '<li><strong>Notify</strong>: download it, and use it once you accept it here.</li>'
 	. '<li><strong>Automatic</strong>: use it as soon as it is downloaded and verified.</li>'
 	. '<li><strong>Off</strong>: never check, and use the list that came with the package. A feed added from a newer list may need a script that this one does not have: it then keeps its last download.</li>'
-	. '</ul><p>A new list never changes which feeds your aliases and groups use. The check does not send the ID of this firewall.</p></div>')
+	. '</ul><p>A new list never adds a feed to your aliases and groups, or removes one. A feed that takes its source or script from the catalog follows the new list. The check does not send the ID of this firewall.</p></div>')
 ->setWidth(3);
 
 $btn_save = new Form_Button(

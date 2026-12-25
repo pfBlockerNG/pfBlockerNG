@@ -51,7 +51,7 @@ final class FeedCatalogLinksTest extends TestCase
 				$plain('moved', 'Moved', 'https://moved.example/new', ['script' => self::SCRIPT, 'past_urls' => ['https://moved.example/old']]),
 				$plain('page', 'Page', 'https://page.example/', ['script' => self::SCRIPT]),
 				$plain('keyed', 'Keyed', 'https://keyed.example/{token}', ['credential' => 'paid', 'headers' => ['X-B' => 'b'],
-					'alternate' => [$plain('alt', 'Alt', 'https://alt.example/')]]),
+					'alternate' => [$plain('alt', 'Alt', 'https://alt.example/', ['past_urls' => ['https://alt.example/old']])]]),
 				$plain('day', 'Day', 'https://twice.example/'), $plain('year', 'Year', 'https://twice.example/'),
 				$plain('ask', 'Ask', 'https://ask.example/?k=_API_KEY_', ['status' => 'discontinued']))],
 			'ipv6' => ['G6' => $group($plain('open6', 'Open', 'https://open.example/new'))],
@@ -402,12 +402,17 @@ final class FeedCatalogLinksTest extends TestCase
 	}
 
 	/** An alternate has a row and an ID of its own. */
-	public function testTheFeedsPageOffersTheLinkToAnAlternate(): void
+	#[TestWith([['url' => 'https://alt.example/'], TRUE])]
+	#[TestWith([['url' => 'https://alt.example/old'], TRUE])]
+	#[TestWith([['url' => 'https://mirror.example/', 'catalog_feed' => 'alt'], FALSE])]
+	public function testTheFeedsPageFindsAnAlternateToo(array $row, bool $offered): void
 	{
 		$feed = ['credential' => ''] + pfb_catalog_feeds('ipv4')['keyed'];
-		$this->feedsPageIcon(['url' => 'https://alt.example/'], $feed);
+		$this->feedsPageIcon($row, $feed);
 
-		$this->assertStringContainsString('act=link&atype=alt"', $GLOBALS['alt_feeds']['ipv4']['G']['Keyed'][0]['icon']);
+		$icon = $GLOBALS['alt_feeds']['ipv4']['G']['Keyed'][0]['icon'];
+		$this->assertStringContainsString('Feed exists in [ G ]', $icon);
+		$this->assertSame($offered, str_contains($icon, 'act=link&atype=alt"'));
 	}
 
 	/** The upgrade links after the steps that move credentials and scripts to the feeds, and runs on the three kinds of lists. */

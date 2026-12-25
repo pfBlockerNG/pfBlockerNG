@@ -2005,6 +2005,9 @@ events.push(function() {
 	}
 	$('#sourcedefinitions [id^=catalog_source-]').each(syncSource);
 	$('#sourcedefinitions').on('change', '[id^=catalog_source-], [id^=format-]', syncSource);
+	$('form').on('submit', function() {	// a disabled selection is not posted, and a save without Core may have a catalog that lacks the feed
+		$('#sourcedefinitions').find('[id^=credential-], [id^=auth-]').prop('disabled', false);
+	});
 	$('#addrow').click(function() {
 		var row = $('#sourcedefinitions .repeatable').last();
 		row.find('[id^=catalog_source-]').parent().remove();

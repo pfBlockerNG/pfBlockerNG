@@ -79,7 +79,8 @@ How a row gets the cells (`pfblockerng_credentials.inc`):
 - **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all three.
 - **Upgraded** (`pfb_catalog_feeds_link()`): a row with exactly the source of one catalog feed is linked to it, so the upgrade changes no
   download. Where two feeds share an address, the name decides. The script is the catalog's only if the row had that one already.
-  The step reads the catalog of the package, which is the one an installation has at hand.
+  The step reads the catalog of the package, which is the one an installation has at hand: if Core uses a newer one that has moved the feed
+  since, the list follows it at the next check.
 - **Offered:** the Feeds page has a link icon at a feed that a list has by its address, or by one of its `past_urls`, without the ID. It opens the
   group with the feed linked (`act=link`), and the user's Save stores it. A feed without a script takes the catalog's too, because its new address may need one.
 
