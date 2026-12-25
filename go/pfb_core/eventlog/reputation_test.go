@@ -143,6 +143,41 @@ func TestReputationIsThatOfTheListThatHoldsTheAddress(t *testing.T) {
 	}
 }
 
+// Scenario (#6049): Reputation never acts on the list of a continent
+// GIVEN a /24 that Reputation blocks in the group C, whose Custom List has addresses there, and a continent that has them too
+// WHEN a packet of one is logged, and the row is checked
+// THEN the row of the continent has no /24. That of a combined list has it, and so has that of an older group with a continent's name.
+func TestARowOfAContinentHasNoReputationOfAnotherAlias(t *testing.T) {
+	r := start(t, func(r *rig, _ *Config) {
+		writeLists(t, r.dir, map[string][]string{
+			"deny/C1_v4.txt":         {"198.51.100.0/24"},
+			"deny/C_custom_v4.txt":   {"198.51.100.7", "198.51.100.8"},
+			"deny/pfB_Europe_v4.txt": {"198.51.0.0/16"},
+			"deny/Old_v4.txt":        {"203.0.113.0/24"},
+			"ip_lists.groups":        {`{"pfB_C_v4": ["deny/C1_v4", "deny/C_custom_v4"], "pfB_Europe_v4": ["deny/pfB_Europe_v4"], "pfB_Asia_v4": ["deny/Old_v4"]}`},
+			"ip_lists.reputation":    {`{"pfB_C_v4": {"networks": ["198.51.100.0/24"], "entries": {}}, "pfB_Asia_v4": {"networks": ["203.0.113.0/24"], "entries": {}}}`},
+		})
+	})
+	for i, c := range []struct{ list, addr, entry, feed, reputation string }{
+		{"pfB_Europe_v4", "198.51.100.7", "198.51.100.7", "C_custom_v4", ""},
+		{"pfB_Deny_Aggregated_v4", "198.51.100.8", "198.51.100.0/24", "Reputation", "198.51.100.0/24"},
+		{"pfB_Asia_v4", "203.0.113.9", "203.0.113.0/24", "Reputation", "203.0.113.0/24"},
+	} {
+		r.Events([]firewall.Event{blockedBy(c.list, c.addr)})
+		end := []string{"+"}
+		if c.reputation != "" {
+			end = []string{c.reputation, "+"}
+		}
+		if row := strings.Split(r.rows("ip_block.log", i+1)[i], ","); row[15] != c.entry || row[16] != c.feed || !slices.Equal(row[22:], end) {
+			t.Errorf("%s: %q, want the entry %s of %s and the end %q", c.list, row, c.entry, c.feed, end)
+		}
+		want := Current{Listed: true, Reputation: c.reputation, Custom: c.list == "pfB_Deny_Aggregated_v4"}
+		if got := r.Check(Logged{Action: firewall.Block, List: c.list, Feed: c.feed, Entry: c.entry, Address: netip.MustParseAddr(c.addr)}); got != want {
+			t.Errorf("%s: %+v, want %+v", c.list, got, want)
+		}
+	}
+}
+
 // WHEN the feed that holds an address of such a /24 is an ET IQRisk one THEN the row names its category, as without Reputation; an address
 // no feed holds has no category.
 func TestAnETCategoryIsNamedWithReputation(t *testing.T) {

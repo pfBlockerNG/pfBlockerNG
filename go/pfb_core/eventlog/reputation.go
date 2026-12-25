@@ -56,8 +56,9 @@ func (x *index) readReputation(path string) error {
 
 // reputationOf is what holds addr for a rule of list when that is a /24 of Reputation, else the zero Current: the feed that lists addr
 // itself, with its entry, or reputationFeed and the /24. A rule on a combined list has no feeds of its own: those of the first alias that
-// was made from the list index.find finds count, and read is what they had there. Suppression can leave addr in a Custom List alone: it is no
-// /24 of Reputation that holds it then, but an entry that list has itself.
+// was made from the list index.find finds count, and read is what they had there. Not so for a
+// continent's, on which Reputation never acts: only an older group of its name counts (#6049). Suppression can leave addr in a Custom List
+// alone: it is no /24 of Reputation that holds it then, but an entry that list has itself.
 func (x *index) reputationOf(action firewall.Action, list string, addr netip.Addr) (now Current, read *table) {
 	if len(x.reputation) == 0 {
 		return now, nil
@@ -70,7 +71,7 @@ func (x *index) reputationOf(action firewall.Action, list string, addr netip.Add
 	holder, _, in := x.find(action, list, addr)
 	for _, r := range here {
 		g := x.groups[r.alias]
-		if (now.Alias == "" || r.alias == list) && g.table == in && slices.ContainsFunc(g.lists, func(l uint32) bool { return in.names[l] == holder }) {
+		if (r.alias == list || now.Alias == "" && !ofContinent(list)) && g.table == in && slices.ContainsFunc(g.lists, func(l uint32) bool { return in.names[l] == holder }) {
 			now.Alias, read = r.alias, r.read
 		}
 	}
