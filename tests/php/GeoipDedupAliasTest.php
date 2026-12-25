@@ -468,6 +468,21 @@ SH);
 		$this->assertAQuietPassRecomputesNothing($vtype);
 	}
 
+	/** issue #6007: Reputation starts the IPv4 pass itself here, as a list changed. IPv6 had its rows back already. */
+	public function testAnUpdateWithAChangedListGivesTheContinentItsRowsBackToo(): void
+	{
+		PfbConfig::write('rep/enable_pdup', PfbToggle::On);
+		config_set_path('installedpackages/pfblockerngreputation/config/0/p24_pmax_var', '50');
+		$this->trimAfrica('_v4', '192.0.2.7', '192.0.2.8');
+		file_put_contents("{$this->dir}/snapshot/recompute_v6.state", "end\n");
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
+		touch("{$this->dir}/deny/Watch_custom_v4.update");
+		$this->pass('', self::group('Watch', 'Alias_Deny', "192.0.2.1\n192.0.2.3"));
+		$this->assertSame(['192.0.2.1', '192.0.2.3'], $this->setOf("{$this->dir}/deny/Watch_custom_v4.txt"), 'the changed list was built');
+		$this->assertHolds('pfB_Africa_v4', ['192.0.2.7', '192.0.2.8']);
+	}
+
 	/** issue #6007: a Save loads no table and builds no list, so the next Update gives the rows back. */
 	public function testASaveWithDeDuplicationOffLeavesTheRowsToTheNextUpdate(): void
 	{
