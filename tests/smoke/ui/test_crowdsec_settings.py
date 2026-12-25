@@ -359,10 +359,11 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
 ) -> None:
     """#4788: a save that does not redirect (an Update runs, so its apply Update waits) renders what it stored."""
     vm = crowdsec
-    entered, _release = held_update
+    entered, release = held_update
     key = f"smoke4788-{uuid.uuid4().hex}"
     secret = f"smoke4788-{uuid.uuid4().hex}"
     await_core_up(vm)
+    before = helpers.core_update_view(vm)["update"]
     start = helpers.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "dnsbl"})
     assert start["status"] == 200, f"the held Update was not started: {start}"
     helpers.wait_until(lambda: helpers.hook_marker_exists(vm, entered), timeout=HELD_SALVAGE_S, interval=1.0)
@@ -383,6 +384,13 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
     assert key not in html and secret not in html, "the page renders the key or the secret"
     assert "A key is stored" in html and "No key is stored" not in html, "the page says no key is stored"
     assert "A secret is stored" in html and "No secret is stored" not in html, "the page says no secret is stored"
+
+    # #5868: Core starts the refused apply seconds after the held Update's end. Unwaited, it runs in the next test.
+    vm.ssh("/usr/bin/touch", release)
+    held = helpers.await_core_update_end(vm, before=before)["update"]
+    assert held["trigger"] == "manual", f"vacuity guard: the held Update ended: {held}"
+    applied = helpers.await_core_update_end(vm, before=held, watchdog=120.0)["update"]
+    assert (applied["trigger"], applied["result"]) == ("apply", "success"), f"the refused apply is {applied}"
 
 
 def test_a_read_only_users_save_is_refused_and_shows_the_stored_settings(
