@@ -4745,7 +4745,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 													pfb_ip_recompute_write_snapshot($mirror, $cc_alias, $pfb['snapdir'], $pfb['origdir']);
 											}
 										}
-									) || $geoip_empty;
+									);
+									// issue #4929: empty data counts as saved only when the list file is empty after the pipeline
+									clearstatcache(TRUE, "{$pfbfolder}/{$cc_alias}.txt");
+									$geoip_saved = $geoip_saved || ($geoip_empty && @filesize("{$pfbfolder}/{$cc_alias}.txt") === 0);
 
 									// Save Continent data to aliastable folder. Data that was not saved whole (a short write) keeps the last
 									// good alias; it, or a mirror that cannot be published, drops the baseline just advanced, so the next pass
