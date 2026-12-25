@@ -1041,14 +1041,21 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		}
 
 		if (!$parse_error) {
-			$sanitized = pfb_sanitize_ipaddr($line, $custom, $pfbcidr, $suppression);
-			$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
-			if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
-				array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-				$result['line'] = $line;
-				return $result;
+			// issue #5974: the #1933 bare-host reading of a later column's slash.
+			$pfb_sep = strcspn($line, "\t,;|\"'");
+			$pfb_token = substr($line, 0, $pfb_sep);
+			if (str_contains($pfb_token, '/') && strpos($line, '/', $pfb_sep) !== FALSE) {
+				$parse_error = TRUE;
+			} else {
+				$sanitized = pfb_sanitize_ipaddr($line, $custom, $pfbcidr, $suppression);
+				$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
+				if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
+					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
+					$result['line'] = $line;
+					return $result;
+				}
+				$parse_error = TRUE;
 			}
-			$parse_error = TRUE;
 		}
 	}
 
