@@ -117,12 +117,13 @@ function pfb_ip_regex_matches(string $family, string $line, array $config, ?stri
 		return [];
 	}
 	$found = preg_match_all($pattern, $line, $matches) ? $matches[0] : [];
-	// A '/N' is a prefix length only when that same match also stands outside every URL of the row. An escaped
-	// ampersand goes on with the URL. A scheme right after a digit, '+', '.' or '-' is none (issue #5504).
+	// A '/N' is a prefix length only when that same match also stands outside every URL of the row. '&' is an
+	// ordinary URL byte; the group repeats only at the ';' of an escaped ampersand. A failed replace keeps no
+	// prefix length. A scheme right after a digit, '+', '.' or '-' is none (issue #5504).
 	$row ??= $line;
 	if (str_contains(implode("\n", $found), '/')) {
-		$bare = preg_replace('/(?<![a-z0-9+.\-])(?:https?+:|[a-z][a-z0-9+.\-]*+:\/\/)(?:[^\s,;&|"\'<>]++|&(?:amp;|#x0*+26;|#0*+38;)?+)*+/i', ' ', $row);
-		if ($bare === NULL || $bare === $row) {
+		$bare = (string) preg_replace('/(?<![a-z0-9+.\-])(?:https?+:|[a-z][a-z0-9+.\-]*+:\/\/)(?:[^\s,;|"\'<>]++|(?<=&amp|&#38|&#038|&#x26);)*+/i', ' ', $row);
+		if ($bare === $row) {
 			return $found;
 		}
 		$outside = array_flip(preg_match_all($pattern, $bare, $matches) ? $matches[0] : []);
