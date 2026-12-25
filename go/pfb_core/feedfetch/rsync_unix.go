@@ -35,11 +35,10 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 		} else if addrs, _, reason = f.vet(ctx, src.host); reason != "" {
 			return transfer{reason: reason}
 		}
-		i := slices.IndexFunc(addrs, func(a netip.Addr) bool { _, ok := req.source(a); return ok })
+		i := slices.IndexFunc(addrs, func(a netip.Addr) (ok bool) { bind, ok = req.source(a); return ok })
 		if i < 0 {
 			return transfer{reason: errNoBindFamily.Error()}
 		}
-		bind, _ = req.source(addrs[i])
 		if !f.NoFilter {
 			if from = pinRsync(src.path, addrs[i]); from == "" {
 				return transfer{reason: "feed host could not be pinned"}
