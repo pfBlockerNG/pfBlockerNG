@@ -6,19 +6,21 @@ import (
 	"log/slog"
 	"net/netip"
 	"runtime/debug"
-	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// daemon keeps the two tables equal to the LAPI's active bans (spec D1). All of its state lives in one goroutine; run
+// daemon keeps the two tables equal to the LAPI's active bans (spec D1). One goroutine alone changes its state; run
 // makes its LAPI requests on others and takes their results back.
 type daemon struct {
 	cfg    *Config
 	log    *slog.Logger
 	pf     Tables
 	api    *lapiClient
+	mu     sync.RWMutex // held while bans, pulled or dirty change, and by banned, which other goroutines call
 	bans   *banSet
+	pulled bool // a pull succeeded
 	spoa   *spoaState
 	now    func() time.Time
 	after  func(time.Duration) <-chan time.Time // the early retries of a start-up pull that failed; nil: none (tests)
@@ -106,7 +108,9 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 // apply patches the pull's net change into the tables and returns its new single addresses, whose states are to be killed once
 // the tables are reconciled (so also when a patch failed and the reconcile installed them).
 func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
+	d.mu.Lock()
 	res := d.bans.apply(resp)
+	d.mu.Unlock()
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
@@ -134,8 +138,11 @@ func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 // addresses that were not banned before, whose states are to be killed.
 func (d *daemon) replace(ctx context.Context, resp *streamResponse) []netip.Addr {
 	old := d.bans
-	d.bans = newBanSet()
-	res := d.bans.apply(resp)
+	bans := newBanSet()
+	res := bans.apply(resp)
+	d.mu.Lock()
+	d.bans, d.pulled = bans, true
+	d.mu.Unlock()
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
@@ -162,11 +169,17 @@ func (d *daemon) logUnused(res applyResult) {
 	}
 }
 
+func (d *daemon) setDirty(f Family, to bool) {
+	d.mu.Lock()
+	d.dirty[f] = to
+	d.mu.Unlock()
+}
+
 // loaded reports how a patch or replace of f's table ended; a failure marks the table for replacement by the next reconcile.
 func (d *daemon) loaded(f Family, what string, err error) bool {
 	if err != nil {
 		d.log.Error("{what} table {table}: {err}", "what", what, "table", d.tables()[f], "err", err)
-		d.dirty[f] = true
+		d.setDirty(f, true)
 		return false
 	}
 	return true
@@ -178,6 +191,30 @@ func prefixesOf(bans []ban) []netip.Prefix {
 		out[i] = b.prefix
 	}
 	return out
+}
+
+// banned is Bouncer.Banned.
+func (d *daemon) banned(ip netip.Addr) (ban Ban, known bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	f := inet
+	if ip.Is6() {
+		f = inet6
+	}
+	if !d.pulled || d.dirty[f] {
+		return Ban{}, false
+	}
+	for bits := range ip.BitLen() + 1 {
+		key := netip.PrefixFrom(ip, bits).Masked().String()
+		if bits == ip.BitLen() {
+			key = ip.String()
+		}
+		if e := d.bans.entries[key]; e != nil {
+			m := e.lowestMeta()
+			return Ban{e.prefix, redactOrigin(m.origin, d.cfg.APIKey), m.scenario}, true
+		}
+	}
+	return Ban{}, true
 }
 
 // killStates cuts the existing connections of newly banned single addresses.
@@ -220,7 +257,7 @@ func (d *daemon) reconcile(ctx context.Context) {
 			d.log.Error("replacing table {table}: {err}", "table", table, "err", err)
 			continue
 		}
-		d.dirty[f] = false
+		d.setDirty(Family(f), false)
 		if missing {
 			d.log.Info("{table}: restored {values} values (table was missing)", "table", table, "values", len(want))
 		} else {
@@ -248,10 +285,7 @@ func (d *daemon) readCounters(ctx context.Context) {
 func (d *daemon) origins(f Family) map[string]int {
 	out := map[string]int{}
 	for origin, n := range d.bans.origins(f) {
-		if strings.Contains(origin, d.cfg.APIKey) {
-			origin = "(hidden)"
-		}
-		out[origin] += n
+		out[redactOrigin(origin, d.cfg.APIKey)] += n
 	}
 	return out
 }

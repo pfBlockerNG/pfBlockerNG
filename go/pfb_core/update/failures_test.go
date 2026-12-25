@@ -933,7 +933,7 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 
 // notCodes are the words of the sources below that look like a code and are none, and feed_files_removed, whose feed has left the
 // settings, so it is never open.
-var notCodes = []string{"asn_shell", "rank_domain", "normalized_unchanged", "alias_only", "iso_code", "ip_parse_error", "dnsbl_parse_error",
+var notCodes = []string{"not_applied", "asn_shell", "rank_domain", "normalized_unchanged", "alias_only", "iso_code", "ip_parse_error", "dnsbl_parse_error",
 	"nxdomain_log", "nodata_log", "dnsbl_psl", "feed_files_removed"}
 
 // Every code the sources of an Update name is in failureCodes, which names no other, and the protocol document explains each.

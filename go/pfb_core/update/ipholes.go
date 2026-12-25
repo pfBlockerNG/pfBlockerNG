@@ -66,6 +66,8 @@ func SetIPHoles(store *resources.Store, holes []IPHole) error {
 // setMeta is what the unlocks read of a set's metadata; one Core cannot read is empty.
 type setMeta struct {
 	ListClass string   `json:"listClass"`
+	Action    string   `json:"action"`
+	Direction []string `json:"direction"`
 	Unlocked  []string `json:"unlocked"` // the addresses its build left out as unlocks
 	Kept      []string `json:"kept"`     // the files of its GeoIP and Custom Lists, whose rows no unlock lifts
 }
@@ -116,9 +118,10 @@ func Kept(store *resources.Store, table, address string) (bool, error) {
 	return len(held) > 0, err
 }
 
-// heldBy are those of addrs that a row of r holds, found in one pass over r.
-func heldBy(r io.Reader, family string, addrs []netip.Addr) (map[netip.Addr]bool, error) {
-	held := map[netip.Addr]bool{}
+// heldBy are those of addrs that a row of r holds, each with the first such row, found in one pass over r.
+func heldBy(r io.Reader, family string, addrs []netip.Addr) (map[netip.Addr]netip.Prefix, error) {
+	addrs = slices.Compact(slices.SortedFunc(slices.Values(addrs), netip.Addr.Compare))
+	held := map[netip.Addr]netip.Prefix{}
 	rows := bufio.NewScanner(r)
 	rows.Buffer(nil, resources.MaxMemberLength+1)
 	for len(held) < len(addrs) && rows.Scan() {
@@ -126,9 +129,10 @@ func heldBy(r io.Reader, family string, addrs []netip.Addr) (map[netip.Addr]bool
 		if err != nil {
 			continue
 		}
-		for _, a := range addrs {
-			if p.Contains(a) {
-				held[a] = true
+		i, _ := slices.BinarySearchFunc(addrs, p.Addr(), netip.Addr.Compare)
+		for ; i < len(addrs) && p.Contains(addrs[i]); i++ {
+			if _, ok := held[addrs[i]]; !ok {
+				held[addrs[i]] = p
 			}
 		}
 	}
@@ -136,8 +140,8 @@ func heldBy(r io.Reader, family string, addrs []netip.Addr) (map[netip.Addr]bool
 }
 
 // keptOf are those of addrs that a row of lists, the files of a set's GeoIP and Custom Lists, holds. A list that is gone has none.
-func keptOf(lists []string, family string, addrs []netip.Addr) (map[netip.Addr]bool, error) {
-	kept := map[netip.Addr]bool{}
+func keptOf(lists []string, family string, addrs []netip.Addr) (map[netip.Addr]netip.Prefix, error) {
+	kept := map[netip.Addr]netip.Prefix{}
 	for _, path := range lists {
 		if len(addrs) == 0 {
 			break
@@ -316,7 +320,7 @@ func punched(body []string, family, id string, holes []IPHole, kept []string, me
 	if err != nil {
 		return nil, err
 	}
-	out, carved := punch(body, family, slices.DeleteFunc(addrs, func(a netip.Addr) bool { return held[a] }))
+	out, carved := punch(body, family, slices.DeleteFunc(addrs, func(a netip.Addr) bool { return held[a].IsValid() }))
 	if carved != nil {
 		meta["unlocked"] = carved
 	}

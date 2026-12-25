@@ -23,6 +23,7 @@ type bouncer interface {
 	Done() <-chan struct{}
 	CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool)
 	Status() *crowdsec.Status
+	Banned(ip netip.Addr) (ban crowdsec.Ban, known bool)
 }
 
 // crowdSecHost is the CrowdSec bouncer in Core's process (#4303 slice C): it runs while pfBlockerNG and the bouncer are on and a key
@@ -40,12 +41,12 @@ type crowdSecHost struct {
 	retry          time.Duration
 
 	kick        chan struct{}
-	mu          sync.Mutex // guards running and answers for the API's reads
+	mu          sync.Mutex // guards running, answers and flushed for the API's reads
 	running     bouncer
 	answers     bouncer          // answers the SPOA: running, or last while it is started again (#4805); nil for none
 	cfg         *crowdsec.Config // what last runs or ran with
 	last        bouncer          // the last bouncer that ran, running or stopped, for the next start (#4792); nil once off empties the tables
-	flushed     bool             // the tables were emptied since the bouncer last ran
+	flushed     bool             // the tables were emptied since the bouncer last ran; written with mu held
 	failed      string           // the last start's error, logged once while it repeats
 	flushFailed string           // the last flush's error, logged once while it repeats
 	stopped     chan struct{}    // closed when the worker returned
@@ -128,6 +129,12 @@ func (h *crowdSecHost) set(running, answers bouncer) {
 	h.mu.Unlock()
 }
 
+func (h *crowdSecHost) setFlushed(to bool) {
+	h.mu.Lock()
+	h.flushed = to
+	h.mu.Unlock()
+}
+
 // apply brings the bouncer to what the settings ask for; false when it should run and could not start, or should not and its
 // tables could not be emptied.
 func (h *crowdSecHost) apply() bool {
@@ -168,7 +175,7 @@ func (h *crowdSecHost) apply() bool {
 	h.failed, h.flushFailed = "", ""
 	h.set(b, b)
 	h.last, h.cfg = b, want
-	h.flushed = false
+	h.setFlushed(false)
 	return true
 }
 
@@ -186,7 +193,8 @@ func (h *crowdSecHost) off() bool {
 		}
 		return false
 	}
-	h.flushed, h.flushFailed = true, ""
+	h.setFlushed(true)
+	h.flushFailed = ""
 	return true
 }
 
@@ -200,6 +208,17 @@ func (h *crowdSecHost) checkSPOA(ctx context.Context, ip netip.Addr, msg spoa.Me
 		return nil, false
 	}
 	return answers.CheckSPOA(ctx, ip, msg, listsBan)
+}
+
+// banned is the ban that holds ip, a zero one for none, and whether Core can tell: without a bouncer it can once the tables were emptied.
+func (h *crowdSecHost) banned(ip netip.Addr) (ban crowdsec.Ban, known bool) {
+	h.mu.Lock()
+	last, empty := h.answers, h.flushed
+	h.mu.Unlock()
+	if last == nil {
+		return crowdsec.Ban{}, empty
+	}
+	return last.Banned(ip)
 }
 
 // status is the running bouncer's status; nil while none runs.

@@ -1242,8 +1242,8 @@ func (u *updater) postHook() error {
 
 // settle is stage 20: what the apply applied becomes the store's baseline and what it removed is deleted (a failed id
 // keeps its cursor), pfB-DNS's report is folded, and every file the index does not keep is swept: what a stopped
-// removal or a stopped Applied left (#4181). An apply that failed fails the Update here, once what it applied is
-// settled.
+// removal or a stopped Applied left (#4181). An apply that took the package down leaves no IP set a baseline. One that
+// failed fails the Update here, once what it applied is settled.
 func (u *updater) settle() error {
 	var errs []error
 	if u.applied != nil {
@@ -1255,7 +1255,15 @@ func (u *updater) settle() error {
 		}
 	}
 	if u.store != nil {
-		errs = append(errs, u.foldDNSBL(), u.store.Sweep())
+		errs = append(errs, u.foldDNSBL()) // a writer: it repairs a damaged index
+		if u.off && u.requested != nil {   // the apply took every set down: the firewall has no generation of any
+			ids, err := u.store.AppliedIDs("ip-")
+			errs = append(errs, err)
+			for _, id := range ids {
+				errs = append(errs, u.store.Applied(id, 0))
+			}
+		}
+		errs = append(errs, u.store.Sweep())
 	}
 	if u.applied != nil && u.owe(*u.applied) {
 		errs = append(errs, u.saveState())

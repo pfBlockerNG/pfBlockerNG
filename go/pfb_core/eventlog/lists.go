@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
@@ -29,6 +30,7 @@ type index struct {
 	published []published                // the lists of the aliases, by alias
 	// the /24s that Reputation blocks, each with the aliases it does so for: none while it is off
 	reputation map[netip.Prefix][]repAlias
+	partial    atomic.Bool // a file of it could not be read
 }
 
 // published is one list the last Update published an alias from.
@@ -68,9 +70,11 @@ func compare6(a, b entry6) int {
 
 // loadIndex reads the lists the last Update published in dbDir, and those of the countries in ccDir when they are first asked for.
 func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
+	x := &index{groups: map[string]group{}}
 	read := func(skip func(string) bool, dirs ...string) *table {
 		t, err := loadTable(skip, dirs...)
 		if err != nil {
+			x.partial.Store(true)
 			logf("the firewall events' lists cannot be read whole: %v", err)
 		}
 		return t
@@ -81,21 +85,19 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 		}
 		return read(nil, dirs...)
 	}
-	x := &index{
-		classes: map[firewall.Action]*table{
-			firewall.Block:  in("deny"),
-			firewall.Permit: in("permit"),
-			firewall.Match:  in("match", "match/generated"),
-		},
-		native:  in("native"),
-		et:      in("ET"),
-		country: sync.OnceValue(func() *table { return read(noCountry, ccDir) }),
-		groups:  map[string]group{},
+	x.classes = map[firewall.Action]*table{
+		firewall.Block:  in("deny"),
+		firewall.Permit: in("permit"),
+		firewall.Match:  in("match", "match/generated"),
 	}
+	x.native, x.et = in("native"), in("ET")
+	x.country = sync.OnceValue(func() *table { return read(noCountry, ccDir) })
 	if err := x.readGroups(filepath.Join(dbDir, groupsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // an earlier Core wrote none
+		x.partial.Store(true)
 		logf("the groups of the firewall events' lists cannot be read: %v", err)
 	}
 	if err := x.readReputation(filepath.Join(dbDir, reputationFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // there is none while Reputation is off
+		x.partial.Store(true)
 		logf("the entries that Reputation replaced cannot be read: %v", err)
 	}
 	return x
@@ -112,12 +114,11 @@ func (x *index) readGroups(path string) error {
 	if err := json.Unmarshal(b, &aliases); err != nil {
 		return err
 	}
-	folders := map[string]*table{"deny": x.classes[firewall.Block], "permit": x.classes[firewall.Permit], "match": x.classes[firewall.Match], "native": x.native}
 	for _, alias := range slices.Sorted(maps.Keys(aliases)) {
 		var g group
 		for _, l := range aliases[alias] { // all of one folder
 			folder, name, _ := strings.Cut(l, "/")
-			if t := folders[folder]; t != nil {
+			if t := x.folder(folder); t != nil {
 				if i := slices.Index(t.names, name); i >= 0 {
 					x.published = append(x.published, published{alias, t, uint32(i)})
 					if name != alias || !ofContinent(alias) {
@@ -130,6 +131,21 @@ func (x *index) readGroups(path string) error {
 			slices.Sort(g.lists)
 			x.groups[alias] = g
 		}
+	}
+	return nil
+}
+
+// folder is the lists of a class by its folder's name, nil for none.
+func (x *index) folder(name string) *table {
+	switch name {
+	case "deny":
+		return x.classes[firewall.Block]
+	case "permit":
+		return x.classes[firewall.Permit]
+	case "match":
+		return x.classes[firewall.Match]
+	case "native":
+		return x.native
 	}
 	return nil
 }

@@ -54,14 +54,15 @@ func (b *csBackend) Write(context.Context, uint64, map[string]map[string]any, se
 
 // fakeBouncer records what the host does with it.
 type fakeBouncer struct {
-	cfg     crowdsec.Config
-	prev    bouncer // what the host handed its start
-	done    chan struct{}
-	once    sync.Once
-	asked   atomic.Int32 // how often the host asked its CheckSPOA
-	stops   chan struct{}
-	watched sync.Once
-	started chan<- *fakeBouncer // gets the bouncer at the host's first Done, which comes after the host recorded it as running
+	cfg      crowdsec.Config
+	prev     bouncer // what the host handed its start
+	done     chan struct{}
+	once     sync.Once
+	starting atomic.Bool  // no pull has succeeded
+	asked    atomic.Int32 // how often the host asked its CheckSPOA
+	stops    chan struct{}
+	watched  sync.Once
+	started  chan<- *fakeBouncer // gets the bouncer at the host's first Done, which comes after the host recorded it as running
 }
 
 func (f *fakeBouncer) Stop() {
@@ -78,6 +79,13 @@ func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message
 }
 func (f *fakeBouncer) Status() *crowdsec.Status {
 	return &crowdsec.Status{LastError: f.cfg.APIURL}
+}
+
+func (f *fakeBouncer) Banned(ip netip.Addr) (crowdsec.Ban, bool) {
+	if ban := netip.MustParsePrefix("198.51.100.0/24"); ban.Contains(ip) {
+		return crowdsec.Ban{Entry: ban, Origin: "CAPI", Scenario: "ssh-bf"}, true
+	}
+	return crowdsec.Ban{}, !f.starting.Load()
 }
 
 // csHarness is a host over csBackend with a fake bouncer: every start, start failure, stop and flush is an event.
@@ -296,6 +304,21 @@ func TestOffStopsAndFlushesButCoreStoppingOnlyStops(t *testing.T) {
 	<-h.host.stopped
 	<-b.stops
 	h.quiet()
+}
+
+// A bouncer turned on again fills the tables again, so the next off empties them again; until then nobody knows what they hold.
+func TestEachOffEmptiesTheTables(t *testing.T) {
+	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
+	h.next()
+	for range 2 {
+		<-h.started
+		h.set(map[string]any{}, true)
+		if e := h.next(); e != "flush" {
+			t.Fatalf("event = %q; want the tables emptied", e)
+		}
+		h.set(bouncerOn("https://lapi.test/"), true)
+		h.next()
+	}
 }
 
 // A Core that starts with the bouncer off empties the tables once: it may have been down when the bouncer was turned off.
