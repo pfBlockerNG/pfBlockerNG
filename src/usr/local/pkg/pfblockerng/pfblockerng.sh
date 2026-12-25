@@ -2251,7 +2251,19 @@ iptoasn() {
 	ip="${alias}"
 	# Every IP log row carries this line: keep 16 lines (8 fields), each value at most 255 bytes
 	# (a line is " value "); a cut line also loses its last multibyte character, which the cut may split.
-	asn="$(${pathgeoip} -f "${pathasndat}" -i "${ip}" 2>&1 | tr -d '"{},' | grep -v '^[[:space:]]*$' | cut -d '<' -f1 | tr -s ' ' \
+	# issue #6000: "|" and ":" in a value become blanks, and its lines join into one.
+	asn="$(${pathgeoip} -f "${pathasndat}" -i "${ip}" 2>&1 \
+		| LC_ALL=C awk '
+			open == 0 && /^[[:space:]]*"[^"]*":[[:space:]]*$/ { print; key = 1; next }
+			open == 0 && key && /^[[:space:]]*"/ { open = 1; key = 0 }
+			open == 0 { key = 0; print; next }
+			{
+				gsub(/[|:]/, " ")
+				val = n++ ? val " " $0 : $0
+				if ($0 ~ /" <utf8_string>$/) { print val; open = 0; n = 0 }
+			}
+		' \
+		| tr -d '"{},' | grep -v '^[[:space:]]*$' | cut -d '<' -f1 | tr -s ' ' \
 		| LC_ALL=C awk 'NR > 16 { exit } length($0) > 257 { $0 = substr($0, 1, 256); sub(/[\300-\377][\200-\277]*$/, "") } { print }' \
 		| tr '\n' '|' | sed -e 's/: |/: /g' -e 's/asn:/ ASN:/g')"
 
