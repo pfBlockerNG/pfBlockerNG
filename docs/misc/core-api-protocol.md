@@ -868,14 +868,17 @@ output. The sign-in does not protect the connection nor prove which server answe
 issues #5329 and #5902): a connection leaves from the one of the family of the address it goes to. A feed host, or the host of a redirect, is
 reached at its first address of a family that the group has a source address for; the feed-host filter, when on, still judges all of
 its addresses first. With the filter on, no other address is tried when that one does not answer. With it off, HTTP and FTP go on to
-the next address that the group has a source address for, and rsync to the next one of the same family. A host without an address of such a family fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a
-proxy it is the proxy's address that counts, not the feed host's. With `0.0.0.0` or `::`, which bind nothing, in either field every such
-feed fails (`bind_address_unspecified`) instead of leaving by the default route. A feed that the firewall itself serves over HTTP
-ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
+the next address that the group has a source address for, and rsync to the next one of the same family. A host without an address of
+such a family fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a proxy, HTTP and FTP connect
+to the proxy: its addresses count, not the feed host's, and with the filter on or off they go on to its next one. With
+`0.0.0.0` or `::`, which bind nothing, in either field every such feed fails (`bind_address_unspecified`) instead of leaving by the
+default route. A feed that the firewall itself serves over HTTP ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
 
-On pfSense they are the interface's primary IPv4 address and its preferred IPv6 address, never a link-local one; `0.0.0.0`, `::`
-and an address with a zone count as none. A group whose stored Source Interface is missing or has neither address does not project. Hiding a
-group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
+On pfSense they are the interface's primary IPv4 address and its preferred IPv6 address, never a link-local one. For 6rd, 6to4, DHCPv6
+and SLAAC the IPv6 address is read from the device that pfSense keeps it on, which can be another one than the IPv4 address's (6rd,
+PPPoE). `::` and an address with a zone count as none, and so does `0.0.0.0` when there is an IPv6 address; without one, `0.0.0.0` is
+given to Core, so the feeds fail and keep their lists. A group whose stored Source Interface is missing or has neither address does
+not project. Hiding a group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
 earlier group holds (a row of a hidden group included). A new group cannot take the name of a stored group that does not
 project; a new feed cannot take the header of any stored row of its type that does not project. Edit these entries on
 the Groups page first. A write leaves a hidden group's own fields and rows untouched; the one exception is the type-wide

@@ -6385,16 +6385,22 @@ function pfb_core_events_settings(): array {
 
 /**
  * realif => its IPv4 and its IPv6 address ('' for one it does not have; the IPv6 one is never link-local), for every interface the Groups
- * editor offers as a Source Interface (issues #3937, #5902). An unspecified address counts as none, as it would bind no
- * interface, and so does what is no plain IP address (one with a zone): Core would refuse all the settings for it.
+ * editor offers as a Source Interface (issues #3937, #5902). `::` counts as none, and so does what is no plain IP address (one with a
+ * zone): Core would refuse all the settings for it. `0.0.0.0` counts as none beside an IPv6 address and is given to Core without one:
+ * Core then fails the group's feeds and keeps their lists, where a group without an address does not project and loses them.
  *
  * @return array<string, array{string, string}>
  */
 function pfb_core_interface_addresses(): array {
 	$addresses = [];
-	foreach (array_keys(get_configured_interface_list_by_realif()) as $realif) {
-		$addresses[(string) $realif] = array_map(static fn(mixed $ip): string => in_array($ip, ['0.0.0.0', '::'], TRUE) ? '' : (string) filter_var($ip, FILTER_VALIDATE_IP),
-			[find_interface_ip($realif), find_interface_ipv6($realif)]);
+	foreach (get_configured_interface_list_by_realif() as $realif => $name) {
+		// These can have their IPv6 address on another device: the tunnel's, or the port below PPPoE. For any other type pfSense names
+		// that port too, though a static address is on the PPPoE device and the port's own address is another interface's.
+		$other = in_array(config_get_path("interfaces/{$name}/ipaddrv6"), ['6rd', '6to4', 'dhcp6', 'slaac'], TRUE);
+		$v4 = (string) filter_var(find_interface_ip($realif), FILTER_VALIDATE_IP);
+		$v6 = (string) filter_var(find_interface_ipv6($other ? get_real_interface($name, 'inet6') : $realif), FILTER_VALIDATE_IP);
+		$v6 = $v6 === '::' ? '' : $v6;
+		$addresses[(string) $realif] = [$v4 === '0.0.0.0' && $v6 !== '' ? '' : $v4, $v6];
 	}
 	return $addresses;
 }

@@ -188,7 +188,7 @@ def group_local_values(tag: str, gateway: str) -> dict[str, str]:
     """
     return {
         # The editor stores a realif (get_configured_interface_list_by_realif()); Core drops a group whose Source Interface
-        # resolves to no IPv4 address. vtnet2 is the image's LAN (192.168.1.1); lo0 binds 127.0.0.1.
+        # has neither an IPv4 nor an IPv6 address. vtnet2 is the image's LAN (192.168.1.1); lo0 binds 127.0.0.1 and ::1.
         "srcint": "vtnet2" if tag == "A" else "lo0",
         "script_pre": f"/tmp/{sentinel(tag, 'script_pre')}.sh",
         "script_post": f"/tmp/{sentinel(tag, 'script_post')}.sh",

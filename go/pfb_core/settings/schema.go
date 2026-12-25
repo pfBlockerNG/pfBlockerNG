@@ -201,8 +201,8 @@ var ipActions = []string{"Disabled", "Deny_Inbound", "Deny_Outbound", "Deny_Both
 	"Permit_Both", "Match_Inbound", "Match_Outbound", "Match_Both", "Alias_Deny", "Alias_Permit", "Alias_Match", "Alias_Native"}
 
 // feeds is the projection feeds/<kind>: the groups of one Groups editor tab (IPv4, IPv6, DNSBL) with their feeds. The
-// Outpost translates what is local to it: the source interface is the address to bind, a local file a file:// URL, and a
-// URL's userinfo the write-only credentials.
+// Outpost translates what is local to it: the source interface is the IPv4 and the IPv6 address to bind, a local file a
+// file:// URL, and a URL's userinfo the write-only credentials.
 func feeds(kind string) Projection {
 	ip := kind != "dnsbl"
 	name, actions, formats := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}
