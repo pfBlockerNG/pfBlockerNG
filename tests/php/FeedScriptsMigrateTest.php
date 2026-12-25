@@ -81,7 +81,7 @@ final class FeedScriptsMigrateTest extends TestCase
 	{
 		$region = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_category_edit.php', '// Add empty row placeholder if no rows defined',
 			"// Issue #4983: the columns of a feed's credential set");
-		$page = pfb_test_page_eval($region, ['rowid' => 0, 'input_errors' => [], 'rowdata' => [
+		$page = pfb_test_page_eval($region, ['rowid' => 0, 'input_errors' => [], 'pfb_catalog_feeds' => [], 'rowdata' => [
 			['script_pre' => 'ip_pre_a.sh', 'sort' => 'no', 'row' => [['header' => 'A', 'state' => 'Enabled'], ['header' => 'B', 'state' => 'Enabled', 'script_pre' => '']]]]]);
 
 		$this->assertSame(['ip_pre_a.sh', ''], array_column($page['rowdata'][0]['row'], 'script_pre'));

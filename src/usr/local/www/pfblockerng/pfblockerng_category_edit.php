@@ -1189,6 +1189,9 @@ if (empty($rowdata[$rowid]['row'])) {
 
 $rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);	// issue #5976
 
+// issue #5692: a feed that takes its source or script from the catalog shows what it is now
+$rowdata[$rowid]['row'] = array_map(static fn(mixed $row): mixed => is_array($row) ? pfb_catalog_row_now($row, $pfb_catalog_feeds) : $row, $rowdata[$rowid]['row']);
+
 // issue #1496: $input_errors is now unconditionally an array -- isset() would
 // always be TRUE and permanently disable the sort/rebuild below; empty()
 // preserves the original "no errors were recorded" semantics.
@@ -1199,9 +1202,6 @@ if (empty($input_errors) && (empty($rowdata[$rowid]['sort']) || $rowdata[$rowid]
 		(($a['state'] == 'Disabled') <=> ($b['state'] == 'Disabled')) ?: strnatcasecmp($a['header'] ?? '', $b['header'] ?? ''));
 	$rowdata[$rowid]['row'] = $final;
 }
-
-// issue #5692: a feed that takes its source or script from the catalog shows what it is now
-$rowdata[$rowid]['row'] = array_map(static fn(mixed $row): mixed => is_array($row) ? pfb_catalog_row_now($row, $pfb_catalog_feeds) : $row, $rowdata[$rowid]['row']);
 
 $numrows	= (count($rowdata[$rowid]['row']) -1) ?: 0;
 
