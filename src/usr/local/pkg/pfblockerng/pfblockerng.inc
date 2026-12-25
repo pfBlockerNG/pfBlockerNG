@@ -12677,7 +12677,7 @@ function pfb_prune_failed_bl_lists(array $lists, array $pfb_return): array {
 }
 
 // The twelve Advanced arguments pfb_firewall_rule() takes after $pfb_log, from a list's $pfbarr
-// (pfb_determine_list_detail()). A key the list did not set (no config row, Advanced option off)
+// (pfb_determine_list_detail()). A key the list did not set (no config row)
 // is passed as '', which builds the same rule as the old NULL did.
 //
 // PURE -- no I/O, no globals, no side effects.
