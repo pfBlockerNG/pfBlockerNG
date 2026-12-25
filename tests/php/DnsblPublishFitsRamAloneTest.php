@@ -109,7 +109,8 @@ final class DnsblPublishFitsRamAloneTest extends TestCase
 	}
 
 	/**
-	 * Write one downloaded feed per entry of $feeds (header => its domains) and publish them all.
+	 * Write one Custom List per entry of $feeds (header => its domains) and publish them all. A Custom List never waits alone
+	 * (issue #6019, DnsblHeldFeedsTest), so lists that do not fit are refused whole.
 	 *
 	 * @param array<string, list<string>> $feeds
 	 */
@@ -122,7 +123,7 @@ final class DnsblPublishFitsRamAloneTest extends TestCase
 				$ndjson .= pfb_dnsbl_ndjson_emit_row(PfbDnsblRowKind::Domain, $domain);
 			}
 			file_put_contents("{$this->tmp}/dnsbl/{$header}.txt", $ndjson);
-			$rows[] = ['header' => $header, 'group' => 'Group', 'log' => '1', 'provenance' => 'feed'];
+			$rows[] = ['header' => $header, 'group' => 'Group', 'log' => '1', 'provenance' => 'user'];
 		}
 		// The sandbox has no 'unbound' user to own the TOP1M sidecar.
 		$owned = static fn(): bool => TRUE;
@@ -334,7 +335,7 @@ final class DnsblPublishFitsRamAloneTest extends TestCase
 			$rows .= pfb_dnsbl_ndjson_emit_row(PfbDnsblRowKind::Abp, "||{$name}^");
 		}
 		file_put_contents("{$this->tmp}/dnsbl/allow.txt", $rows);
-		$feed = [['header' => 'allow', 'group' => 'Group', 'log' => '1', 'provenance' => 'feed', 'mode' => 'permit']];
+		$feed = [['header' => 'allow', 'group' => 'Group', 'log' => '1', 'provenance' => 'user', 'mode' => 'permit']];
 		$owned = static fn(): bool => TRUE;
 		$ops = ['top1m_atomic' => ['chown' => $owned, 'chgrp' => $owned, 'chmod' => $owned]];
 		$this->ramFor(1);
