@@ -22,7 +22,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfblockerng_maintenance')]
 final class SyncPolicyApplyRecordTest extends TestCase
 {
-	private const REASON_WINDOW = 'outside the apply window';
 	private const REASON_FAILED = 'apply failed; pending changes kept';
 
 	private string $dir = '';
@@ -73,7 +72,6 @@ final class SyncPolicyApplyRecordTest extends TestCase
 			'pfb_schedule_weekday'       => $slot->format('N'),
 			'pfb_schedule_hour'          => $slot->format('G'),
 			'pfb_schedule_minute'        => (string) (intdiv((int) $slot->format('i'), 15) * 15),
-			'pfb_quiet_hours'            => '',
 			'skipfeed'                   => '0',
 		];
 		foreach ($general as $key => $value) {
@@ -192,18 +190,6 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		);
 	}
 
-	/** A pending manual apply in the due ledger (or, with $ledgerPending FALSE, none), inside the apply window unless $outsideWindow. */
-	private function seedPendingCron(bool $outsideWindow, bool $ledgerPending = TRUE): void
-	{
-		if ($outsideWindow) {
-			$start = ((int) date('G') + 12) % 24;
-			PfbConfig::writeSystem('gen/pfb_quiet_hours', sprintf('%02d:00-%02d:01', $start, $start));
-		}
-		if ($ledgerPending) {
-			$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
-		}
-	}
-
 	// ---- (a) the receive opens the record -----------------------------------------------
 
 	public function testChangedReceiveOpensAWaitingApplyRecord(): void
@@ -256,26 +242,6 @@ final class SyncPolicyApplyRecordTest extends TestCase
 
 		$this->assertNull($this->apply());
 		$this->assertSame('refused', $this->state()['last']['outcome']);
-	}
-
-	// ---- (b) maintenance outside the window ----------------------------------------------------
-
-	public function testMaintenanceOutsideTheWindowSettlesAnOpenRecordAsWaitingWithReason(): void
-	{
-		$this->seedRecord('failed', self::REASON_FAILED);
-		$this->seedPendingCron(TRUE);
-		$manualRuns = 0;
-
-		$this->tick(static function () use (&$manualRuns): void {
-			$manualRuns++;
-		});
-
-		$this->assertSame(0, $manualRuns, 'the apply stays deferred outside its window');
-		$this->assertTrue(pfb_due_ledger_read_entry('cron', $this->dir)['pending_apply'] ?? FALSE, 'pending changes are kept');
-		$apply = $this->apply();
-		$this->assertSame('waiting', $apply['outcome'] ?? NULL);
-		$this->assertSame(self::REASON_WINDOW, $apply['reason'] ?? NULL);
-		$this->assertLastStillChanged();
 	}
 
 	// ---- (d2) what a completed pass records for the receiver (#3453) ---------------------
@@ -368,17 +334,17 @@ final class SyncPolicyApplyRecordTest extends TestCase
 
 	// ---- (e) a local apply never creates or changes a record ----------------------------
 
-	public function testLocalApplyWithNoOpenRecordLeavesTheApplyRecordNull(): void
+	public function testMaintenanceWithNoOpenRecordLeavesTheApplyRecordNull(): void
 	{
-		$this->seedPendingCron(TRUE);
+		$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
 		$this->tick(static function (): void {});
-		$this->assertNull($this->apply(), 'deferred outside the window');
+		$this->assertNull($this->apply(), 'a local change that waits for an apply');
 	}
 
 	public function testAnAppliedRecordIsNotReopenedByALaterLocalDeferral(): void
 	{
 		$time = $this->seedRecord('applied');
-		$this->seedPendingCron(TRUE);
+		$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
 		$this->tick(static function (): void {});
 		$this->assertSame(['time' => $time, 'outcome' => 'applied'], $this->apply(), 'a deferred local apply');
 	}

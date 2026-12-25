@@ -64,8 +64,8 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st, zone),
-		NoticeApply: applyDue(stateDir, st, zone, false)})
+		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st),
+		NoticeApply: applyDue(stateDir, st, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
@@ -170,39 +170,21 @@ func feedFailed(loop *update.Loop, st *settings.Store) func(schedule.Model) bool
 }
 
 // applyOwed is the scheduler's test of issue #4598: an apply failed and none succeeded since (update.ApplyOwed), or the
-// platform holds a change that waits for one (issue #4599), scheduled work is on, and the package is off or now is inside the
-// apply window, read in zone (nil: time.Local) as the Updater reads it. An Update that left work to the apply outside the
-// window (update.ApplyHeld) owes one too, with the package on (issue #5486), whatever the platform records.
-func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) func() bool {
-	return applyDue(stateDir, st, zone, true)
+// platform holds a change that waits for one (issue #4599), and scheduled work is on.
+func applyOwed(stateDir string, st *settings.Store) func() bool {
+	return applyDue(stateDir, st, true)
 }
 
-// applyDue is applyOwed, and with scheduled false the test of an HA receive's notice of a pending change (issue #4599), and one of
-// the two of a refused apply once the Update that ran has ended (issue #5868): an
-// event, as a page save's apply is, so the scheduled-work off switch does not hold it back; work held back for the apply
-// is scheduled work, which the notice does not start.
-func applyDue(stateDir string, st *settings.Store, zone func() *time.Location, scheduled bool) func() bool {
+// applyDue is applyOwed, and with scheduled false the test of an HA receive's notice of a pending change (issue #4599) and of a
+// refused apply once the Update that ran has ended (issue #5868): an event, as a page save's apply is, so the scheduled-work
+// off switch does not hold it back.
+func applyDue(stateDir string, st *settings.Store, scheduled bool) func() bool {
 	return func() bool {
-		owed := update.ApplyOwed(stateDir) || update.PendingApply(stateDir, st)
-		if !owed && !(scheduled && update.ApplyHeld(stateDir)) {
+		if !update.ApplyOwed(stateDir) && !update.PendingApply(stateDir, st) {
 			return false
 		}
 		snap, err := st.Get([]string{"ingest"})
-		if err != nil || !snap.Initialized || scheduled && snap.Projections[0].Value["scheduledWorkDisabled"] == true {
-			return false
-		}
-		if snap.Projections[0].Value["packageDisabled"] == true {
-			// a takedown that failed runs whatever the window, as a pending one does (issue #4563); held-back work waits for the package
-			return owed
-		}
-		loc := time.Local
-		if zone != nil {
-			if z := zone(); z != nil {
-				loc = z
-			}
-		}
-		window, _ := snap.Projections[0].Value["applyWindow"].(string)
-		return schedule.InApplyWindow(time.Now().Unix(), window, loc)
+		return err == nil && snap.Initialized && !(scheduled && snap.Projections[0].Value["scheduledWorkDisabled"] == true)
 	}
 }
 

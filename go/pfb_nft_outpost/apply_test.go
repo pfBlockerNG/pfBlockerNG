@@ -881,17 +881,12 @@ func TestAnApplyFailsWhenTheStatisticsAreNotSavedAndSavesNoneForAnIPUpdate(t *te
 	}
 }
 
-// Outside the apply window the apply loads nothing and reports nothing; Core's issues go to the Update log only.
-func TestAnApplyOutsideTheWindowLoadsNothingAndLogsCoresIssues(t *testing.T) {
+// Core's issues go to the Update log only.
+func TestAnApplyLogsCoresIssues(t *testing.T) {
 	r := newApplyRig(t, nil)
-	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
-	issues := `,"issues":[{"resource":"feed/ipv4:Foo_v4","stage":"download","code":"curl_incomplete","message":"the transfer\nstopped"}]`
-	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, `,"pendingOutsideWindow":true`+issues))
+	a := r.apply(t, request("scheduled", nil,
+		`,"issues":[{"resource":"feed/ipv4:Foo_v4","stage":"download","code":"curl_incomplete","message":"the transfer\nstopped"}]`))
 	wantExit(t, a, 0)
-	wantLine(t, a, `{"version":2}`)
-	if r.core.count() != 0 || len(r.nft.ran()) != 0 {
-		t.Errorf("an apply outside the window called Core %d times and ran nft %q; want neither", r.core.count(), r.nft.ran())
-	}
 	if !strings.Contains(a.log, "feed/ipv4:Foo_v4 download curl_incomplete: the transfer stopped") {
 		t.Errorf("the Update log = %q; want Core's issue on it", a.log)
 	}

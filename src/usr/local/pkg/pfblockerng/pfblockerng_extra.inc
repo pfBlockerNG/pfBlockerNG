@@ -1386,18 +1386,6 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'ADR-40 companion; delta mode is new in 4.0, grandfathered installs run \'replace\' where batch is inert',
 		],
 
-		// ADR-43: optional apply-on-change maintenance window ("HH:MM-HH:MM", local time).
-		// When set: detected changes outside the window are deferred (pending); the first tick
-		// inside the window applies them. Empty string (default) = apply immediately (no deferral).
-		// Wrapping windows (e.g. "23:00-03:00") span midnight. Malformed = fail-safe (apply now).
-		'gen/pfb_quiet_hours' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'policy',
-			'no_grandfather' => 'ADR-43 opt-in apply-on-change window; new 4.0 field, \'\' = no window',
-		],
-
 		// issue #1669 slice C / #1888: client-side editor (syntax highlighting, line numbers,
 		// linting, undo/redo) for list/script fields
 		// (CodeMirror 6), gating asset emission on pfblockerng_dnsbl.php. NEW feature --
@@ -4115,6 +4103,16 @@ function pfb_reuse_switch_migrate(array $cfg): ?array
 	return $cfg;
 }
 
+/** Retire the apply-window setting (issue #5991); the other General settings stay. */
+function pfb_apply_window_migrate(array $cfg): ?array
+{
+	if (!array_key_exists('pfb_quiet_hours', $cfg)) {
+		return NULL;
+	}
+	unset($cfg['pfb_quiet_hours']);
+	return $cfg;
+}
+
 /**
  * issue #4303: config.xml never records pfB-DNS's takeover any more. A Resolver an earlier version moved aside is put back: each key
  * the snapshot (dns/pfb_dns_saved: base64 JSON of active_interface, enablessl and custom_options, each {present, value}) recorded, as it
@@ -4510,6 +4508,13 @@ function pfb_migration_registry(): array
 			'section' => $dnsbl,
 			'apply'   => 'pfb_decision_cache_max_migrate',
 			'message' => 'pfBlockerNG: reset an out-of-range DNSBL decision cache maximum to the default (issue #4607)',
+			'since'   => '4.0.0',
+		],
+		[
+			'id'      => 'issue5991-apply-window-retire',
+			'section' => PFB_SECTIONS['gen'],
+			'apply'   => 'pfb_apply_window_migrate',
+			'message' => 'pfBlockerNG: removed the retired apply-window setting (issue #5991)',
 			'since'   => '4.0.0',
 		],
 	];
@@ -6007,58 +6012,11 @@ function pfb_next_tick_boundary(int $tick_min, int $cur_hour, int $cur_min, int 
 }
 
 // ---------------------------------------------------------------------------
-// ADR-43 — apply-on-change maintenance window + pending helpers
+// ADR-43 — pending-apply helpers
 // ---------------------------------------------------------------------------
 
 /**
- * The window "HH:MM-HH:MM" as [start, end] in minutes after midnight, or NULL for no window: empty, malformed, out of range
- * (the pattern allows hour 25 or minute 99) or zero-width. No window applies at once, so a bad value never defers forever.
- * One trailing newline still matches (no D modifier). Core's ingest.applyWindow is this, zero-padded (pfb_core_ingest_settings()).
- *
- * @return array{0: int, 1: int}|null
- */
-function pfb_quiet_hours_bounds(string $window): ?array
-{
-	if (!preg_match('/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/', $window, $m)
-	    || (int)$m[1] > 23 || (int)$m[2] > 59 || (int)$m[3] > 23 || (int)$m[4] > 59) {
-		return NULL;
-	}
-	$start = (int)$m[1] * 60 + (int)$m[2];
-	$end   = (int)$m[3] * 60 + (int)$m[4];
-	return $start === $end ? NULL : [$start, $end];
-}
-
-/**
- * pfb_quiet_hours_in_window — is $now inside the configured apply-on-change window?
- *
- * When set, detected changes are only applied INSIDE the window; outside they are
- * deferred (pending) until Core's first quarter hour inside the window. Format: "HH:MM-HH:MM"
- * in local time (e.g. "02:00-06:00"). Wrapping midnight is supported ("23:00-03:00").
- *
- * Empty string ⇒ TRUE (apply immediately, no deferral — the default).
- * Malformed string ⇒ TRUE (fail-safe: apply immediately rather than defer forever).
- * Zero-width window (start == end) ⇒ TRUE (no meaningful deferral, apply immediately).
- *
- * @param int    $now    Current epoch timestamp (injectable for tests).
- * @param string $window "HH:MM-HH:MM" (local time) or '' (no window, apply immediately).
- * @return bool          TRUE = apply now; FALSE = outside window, defer.
- */
-function pfb_quiet_hours_in_window(int $now, string $window): bool
-{
-	$bounds = pfb_quiet_hours_bounds($window);
-	if ($bounds === NULL) {
-		return TRUE;
-	}
-	[$start, $end] = $bounds;
-	$cur = (int)date('G', $now) * 60 + (int)date('i', $now);
-	if ($start < $end) {
-		return $cur >= $start && $cur < $end;	// normal window e.g. 02:00–06:00
-	}
-	return $cur >= $start || $cur < $end;		// wraps midnight e.g. 23:00–03:00
-}
-
-/**
- * pfb_due_ledger_set_pending — mark a job as pending-apply (deferred by quiet-hours window).
+ * pfb_due_ledger_set_pending — mark a job as pending-apply.
  *
  * Reads and updates the existing entry while holding the ledger sidecar lock.
  * If no entry exists, creates a "due-now" placeholder with pending_apply=TRUE.
@@ -6113,11 +6071,11 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
 /**
  * pfblockerng_maintenance — the Outpost's duties in Core's quarter-hour maintenance lane (issue #4599, which retired the tick).
  *
- * Core decides and starts every Update: its scheduler starts the apply of a pending change inside the apply window and the
+ * Core decides and starts every Update: its scheduler starts the apply of a pending change and the
  * retry of a failed feed, and wakes pfB-DNS to read the platform again. The maintenance keeps what only the Outpost does: the
  * gateway's certificate file, pfB-DNS's Resolver hook (pfb_dns_resolver_hook_keep()), its Resolver VIPs and advertisements (pfb_dns_listen_vips_upkeep()), the notice to Core
  * that the settings moved, the move of 4.0's list scripts into Core when the resync could not make it
- * (pfb_list_scripts_import()), the apply record of a change that waits for the window, the DNSBL apply entry's reading and log
+ * (pfb_list_scripts_import()), the DNSBL apply entry's reading and log
  * maintenance. It asks Core for no Update.
  *
  * The Resolver hook and VIP upkeep and log maintenance (pfb_log_mgmt) are skipped while an Update runs (one Core reports in GetUpdate, or a
@@ -6148,12 +6106,6 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	pfb_feeds_catalog_notice($core_call);
 
 	$dbdir = $pfb['outpostdir'];
-	// #3977: a recorded install lifecycle waits for an apply as a pending change does
-	if ((pfb_core_update_pending_apply() || file_exists(pfb_resync_lifecycle_file()))
-	    && !pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours'))) {
-		pfb_sync_apply_record('waiting', 'outside the apply window', $dbdir);
-	}
-
 	// ADR-61: an open DNSBL apply entry closes once pfB-DNS runs. A status reading, not an apply: Core owns those (issue #4598).
 	foreach (pfb_sync_status_list_open($dbdir, 'dnsbl') as $entry) {
 		if ($entry['stage'] === 'apply') {
@@ -6355,7 +6307,7 @@ function pfb_core_update_v2_list(string $field, mixed $value, int $max = PFB_COR
  * what the lists hold: the apply honours it when it acts. The normal form gives each ip-set and ip-aggregate its alias, and
  * each issue's message as bounded text (pfb_core_update_v2_message()); generations stay the strings Core sent.
  *
- * @return array{trigger: string, scope: string, pendingToken: ?string, pendingOutsideWindow: bool, reload: bool,
+ * @return array{trigger: string, scope: string, pendingToken: ?string, reload: bool,
  *   lifecycle: ?array{lifecycle: string, pkgOp?: string},
  *   resources: list<array{id: string, alias?: string, generation: string, action?: string, direction?: list<string>, entries?: int}>,
  *   removed: list<array{id: string, alias?: string}>,
@@ -6370,15 +6322,11 @@ function pfb_core_update_v2_request(string $stdin): array
 		throw new InvalidArgumentException('the request is not of version 2');
 	}
 	pfb_core_update_v2_known('the request', $request,
-		['version', 'trigger', 'scope', 'pendingToken', 'pendingOutsideWindow', 'reload', 'lifecycle', 'resources', 'removed', 'dnsbl', 'issues']);
+		['version', 'trigger', 'scope', 'pendingToken', 'reload', 'lifecycle', 'resources', 'removed', 'dnsbl', 'issues']);
 	$trigger = pfb_core_update_choose($request, 'trigger', ['scheduled', 'manual', 'apply', 'retry'], NULL);
 	$scope = pfb_core_update_choose($request, 'scope', ['ip', 'dnsbl', 'both'], 'both');
 	// issue #4263 (owner, 2026-11-23): any other token is read as none; the apply replaces the marker's token
 	$token = pfb_pending_token_valid($request['pendingToken'] ?? NULL) ? $request['pendingToken'] : NULL;
-	$outside = $request['pendingOutsideWindow'] ?? FALSE;
-	if (!is_bool($outside)) {
-		throw new InvalidArgumentException('pendingOutsideWindow is not a boolean');
-	}
 	$reload = $request['reload'] ?? FALSE;	// issue #4598: Core asks for the firewall reload an earlier apply could not launch
 	if (!is_bool($reload)) {
 		throw new InvalidArgumentException('reload is not a boolean');
@@ -6526,7 +6474,7 @@ function pfb_core_update_v2_request(string $stdin): array
 		$issues[] = $issue;
 	}
 
-	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'pendingOutsideWindow' => $outside, 'reload' => $reload, 'lifecycle' => $lifecycle,
+	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'reload' => $reload, 'lifecycle' => $lifecycle,
 		'resources' => $resources, 'removed' => $removed, 'dnsbl' => $dnsbl, 'issues' => $issues];
 }
 
@@ -6664,8 +6612,7 @@ function pfb_outpost_report($out, array $report): bool
  * dispatcher lock, then the feed-pass lock as the apply lock), and write its result line to $out. Returns the exit status: 0
  * when everything was applied; PFB_EXIT_LOCKED with no result line when a lock is held, the Core API does not serve a resource
  * or, for a scheduled request, the cron-disable sentinel stops scheduled work; 1 when a resource failed, the filter reload was
- * not launched, the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
- * marked pending and nothing is applied. The apply trigger clears the due-ledger flag first. A failed apply (exit 1, an apply
+ * not launched, the DNSBL accounting failed or the line could not be written. The apply trigger clears the due-ledger flag first. A failed apply (exit 1, an apply
  * that throws included) marks nothing pending and sets no due flag: Core saw the failure and owes the apply (issue #4598). A
  * deferral (exit 75) adds no pending mark. Core retries a deferred scheduled or retry Update at its next quarter hour (a deferred Update records nothing, so
  * its occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
@@ -6705,7 +6652,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	// the metrics export's update-pass timing, for an Update with feed work (the update pass skipped a settings save's), with
 	// its end on every exit
 	$timed = FALSE;
-	$carried = FALSE;	// the apply went past the window check: the lifecycle it carries is dropped once it applied
+	$carried = FALSE;	// the apply is about to run: the lifecycle it carries is dropped once it applied
 	try {
 		pfb_global();
 		// what an earlier release left of its IP unlocks, when the install could not put it back without the lock
@@ -6713,17 +6660,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
 		$pfb['save'] = FALSE;
 		// first: the deferrals below write a mark over a bad token, and its issue is filed with Core's wherever they are
-		$repaired = pfb_outpost_repair_pending_marker();
-		$request['issues'] = [...$request['issues'], ...$repaired];
-		if ($request['pendingOutsideWindow']) {
-			if ($repaired !== []) {
-				pfb_outpost_issues($request['issues']);
-			}
-			pfb_mark_pending_changes();
-			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
-			pfb_logger("\n Outpost apply: outside the apply window, the changes are marked pending.\n", 1);
-			return $status = pfb_outpost_report($out, []) ? 0 : 1;
-		}
+		$request['issues'] = [...$request['issues'], ...pfb_outpost_repair_pending_marker()];
 		$carried = $request['lifecycle'] !== NULL;
 		if ($request['trigger'] === 'apply') {
 			$was = pfb_due_ledger_is_pending('cron', $pfb['outpostdir']);

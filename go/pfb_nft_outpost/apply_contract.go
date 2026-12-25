@@ -23,16 +23,15 @@ import (
 // Defaults are filled, generations stay the strings Core sent, each ip-set and ip-aggregate carries its alias, and each issue's
 // message is bounded text as the apply keeps it.
 type accepted struct {
-	Trigger              string        `json:"trigger"`
-	Scope                string        `json:"scope"`
-	PendingToken         *string       `json:"pendingToken"` // nil for none, and for a token outside its rule (issue #4263)
-	PendingOutsideWindow bool          `json:"pendingOutsideWindow"`
-	Reload               bool          `json:"reload"`
-	Lifecycle            *recorded     `json:"lifecycle"`
-	Resources            []item        `json:"resources"`
-	Removed              []item        `json:"removed"` // id and alias only
-	DNSBL                *received     `json:"dnsbl"`
-	Issues               []apply.Issue `json:"issues"`
+	Trigger      string        `json:"trigger"`
+	Scope        string        `json:"scope"`
+	PendingToken *string       `json:"pendingToken"` // nil for none, and for a token outside its rule (issue #4263)
+	Reload       bool          `json:"reload"`
+	Lifecycle    *recorded     `json:"lifecycle"`
+	Resources    []item        `json:"resources"`
+	Removed      []item        `json:"removed"` // id and alias only
+	DNSBL        *received     `json:"dnsbl"`
+	Issues       []apply.Issue `json:"issues"`
 }
 
 // recorded is the install lifecycle a request carries (issue #4599).
@@ -99,7 +98,7 @@ func decodeRequest(stdin []byte) (a accepted, err error) {
 	if v, ok := integer(req.get("version")); !ok || v != apply.Version {
 		return a, errors.New("the request is not of version 2")
 	}
-	if err := req.known("the request", "version", "trigger", "scope", "pendingToken", "pendingOutsideWindow", "reload", "lifecycle",
+	if err := req.known("the request", "version", "trigger", "scope", "pendingToken", "reload", "lifecycle",
 		"resources", "removed", "dnsbl", "issues"); err != nil {
 		return a, err
 	}
@@ -112,16 +111,9 @@ func decodeRequest(stdin []byte) (a accepted, err error) {
 	if t, ok := text(req.get("pendingToken")); ok && pendingToken.MatchString(t) {
 		a.PendingToken = &t
 	}
-	for _, f := range []struct {
-		name string
-		to   *bool
-	}{{"pendingOutsideWindow", &a.PendingOutsideWindow}, {"reload", &a.Reload}} {
-		raw := req.get(f.name)
-		if isNull(raw) {
-			continue
-		}
-		if *f.to, ok = boolean(raw); !ok {
-			return a, fmt.Errorf("%s is not a boolean", f.name)
+	if raw := req.get("reload"); !isNull(raw) {
+		if a.Reload, ok = boolean(raw); !ok {
+			return a, errors.New("reload is not a boolean")
 		}
 	}
 	if raw := req.get("lifecycle"); !isNull(raw) {

@@ -1,5 +1,5 @@
 {
-	"common.changes_applied": "Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. If an **Automatic Apply Window** is set on **General**, changes wait for that window. To apply them now, open **Update** and use **Run Now**.",
+	"common.changes_applied": "Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open **Update** and use **Run Now**.",
 	"common.default": "Default: **{value}**",
 	"common.disabled": "Disabled",
 	"common.enable": "Enable",

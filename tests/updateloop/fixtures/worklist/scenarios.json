@@ -1082,7 +1082,7 @@
           "ipv4:B_v4": "unchanged"
         }
       },
-      "departure": "Today's pending apply (pfb_core_update_apply(), a pass of scope both) rebuilds every feed with an update or fail marker or no list. Core's apply builds exactly the feeds an Update outside the window recorded as pending (Plan.PendingFeeds, carried by the Core Updater's state), and nothing else.",
+      "departure": "Today's pending apply (pfb_core_update_apply(), a pass of scope both) rebuilds every feed with an update or fail marker or no list. Core's apply builds exactly the feeds an earlier Update recorded as pending (Plan.PendingFeeds, carried by the Core Updater's state), and nothing else.",
       "expect": {
         "checked": [],
         "outcomes": {},
@@ -1851,115 +1851,6 @@
       }
     },
     {
-      "id": "outside_window_changed",
-      "description": "Outside the apply window a found change is pending: the feed is left to the apply.",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [
-          "ipv4:A_v4"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "A",
-              "state": "enabled",
-              "format": "auto",
-              "source": "changed"
-            },
-            {
-              "header": "B",
-              "state": "enabled",
-              "format": "auto",
-              "source": "same"
-            }
-          ]
-        }
-      ],
-      "window": "outside",
-      "expect": {
-        "checked": [
-          "ipv4:A_v4"
-        ],
-        "outcomes": {
-          "ipv4:A_v4": "success"
-        },
-        "changes": {
-          "ipv4:A_v4": "changed"
-        },
-        "fail": [],
-        "stopped": [],
-        "apply": "pending",
-        "pending": [
-          "ipv4:A_v4"
-        ]
-      }
-    },
-    {
-      "id": "pending_feeds_carried",
-      "description": "Outside the window the feeds an earlier Update left pending stay pending with the new ones, in walk order.",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [
-          "ipv4:A_v4"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "A",
-              "state": "enabled",
-              "format": "auto",
-              "source": "changed"
-            },
-            {
-              "header": "B",
-              "state": "enabled",
-              "format": "auto",
-              "source": "same"
-            }
-          ]
-        }
-      ],
-      "window": "outside",
-      "pendingFeeds": [
-        "ipv4:B_v4"
-      ],
-      "files": {
-        "ipv4:B_v4": {
-          "update": true
-        }
-      },
-      "expect": {
-        "checked": [
-          "ipv4:A_v4"
-        ],
-        "outcomes": {
-          "ipv4:A_v4": "success"
-        },
-        "changes": {
-          "ipv4:A_v4": "changed"
-        },
-        "fail": [],
-        "stopped": [],
-        "apply": "pending",
-        "pending": [
-          "ipv4:A_v4",
-          "ipv4:B_v4"
-        ]
-      }
-    },
-    {
       "id": "hold_unnamed_consumes_fail_marker",
       "description": "A Hold feed with its list that Core did not name is neither checked nor run, and its stale fail marker goes, so it asks for no later walk.",
       "request": {
@@ -2056,135 +1947,8 @@
       }
     },
     {
-      "id": "outside_window_unchanged",
-      "description": "Outside the window with nothing found and nothing pending, the pass still runs (today's no-update pass).",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [
-          "ipv4:A_v4"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "A",
-              "state": "enabled",
-              "format": "auto",
-              "source": "304"
-            }
-          ]
-        }
-      ],
-      "window": "outside",
-      "expect": {
-        "checked": [
-          "ipv4:A_v4"
-        ],
-        "outcomes": {
-          "ipv4:A_v4": "success"
-        },
-        "changes": {
-          "ipv4:A_v4": "unchanged"
-        },
-        "fail": [],
-        "stopped": [],
-        "apply": "now",
-        "pending": []
-      }
-    },
-    {
-      "id": "outside_window_pending_apply",
-      "description": "Outside the window an earlier pending change stays pending.",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [
-          "ipv4:A_v4"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "A",
-              "state": "enabled",
-              "format": "auto",
-              "source": "304"
-            }
-          ]
-        }
-      ],
-      "window": "outside",
-      "pendingApply": true,
-      "expect": {
-        "checked": [
-          "ipv4:A_v4"
-        ],
-        "outcomes": {
-          "ipv4:A_v4": "success"
-        },
-        "changes": {
-          "ipv4:A_v4": "unchanged"
-        },
-        "fail": [],
-        "stopped": [],
-        "apply": "pending",
-        "pending": []
-      }
-    },
-    {
-      "id": "pending_apply_inside_window",
-      "description": "Inside the window an earlier pending change is applied by the pass.",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [
-          "ipv4:A_v4"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "A",
-              "state": "enabled",
-              "format": "auto",
-              "source": "304"
-            }
-          ]
-        }
-      ],
-      "pendingApply": true,
-      "expect": {
-        "checked": [
-          "ipv4:A_v4"
-        ],
-        "outcomes": {
-          "ipv4:A_v4": "success"
-        },
-        "changes": {
-          "ipv4:A_v4": "unchanged"
-        },
-        "fail": [],
-        "stopped": [],
-        "apply": "now",
-        "pending": []
-      }
-    },
-    {
-      "id": "extras_changed_no_feeds_inside",
-      "description": "An Extra changed and no feed is due: inside the window the pass runs over every feed, unchecked, as today's pass for a changed Extra does.",
+      "id": "extras_changed_no_feeds",
+      "description": "An Extra changed and no feed is due: the pass runs over every feed, unchecked, as today's pass for a changed Extra does.",
       "request": {
         "trigger": "scheduled",
         "feeds": [],
@@ -2244,64 +2008,6 @@
       }
     },
     {
-      "id": "extras_changed_no_feeds_outside",
-      "description": "An Extra changed and no feed is due: pending outside the window.",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [],
-        "extras": [
-          "extra:dcc"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "A",
-              "state": "enabled",
-              "format": "auto",
-              "source": "changed"
-            },
-            {
-              "header": "B",
-              "state": "enabled",
-              "format": "auto",
-              "source": "same"
-            }
-          ]
-        },
-        {
-          "kind": "dnsbl",
-          "name": "GD",
-          "action": "unbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "D",
-              "state": "enabled",
-              "format": "auto",
-              "source": "changed"
-            }
-          ]
-        }
-      ],
-      "extrasChanged": true,
-      "window": "outside",
-      "expect": {
-        "checked": [],
-        "outcomes": {},
-        "changes": {},
-        "fail": [],
-        "stopped": [],
-        "apply": "pending",
-        "pending": []
-      }
-    },
-    {
       "id": "nothing_due",
       "description": "No feed named, no marker, no Extra changed: nothing runs.",
       "request": {
@@ -2351,49 +2057,6 @@
         "fail": [],
         "stopped": [],
         "apply": "nothing",
-        "pending": []
-      }
-    },
-    {
-      "id": "continent_forces_the_pass",
-      "description": "With nothing changed, an enabled continent still asks for the pass (today's continent rule).",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [
-          "ipv4:A_v4"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "A",
-              "state": "enabled",
-              "format": "auto",
-              "source": "304"
-            }
-          ]
-        }
-      ],
-      "continent": "Deny_Inbound",
-      "window": "outside",
-      "expect": {
-        "checked": [
-          "ipv4:A_v4"
-        ],
-        "outcomes": {
-          "ipv4:A_v4": "success"
-        },
-        "changes": {
-          "ipv4:A_v4": "unchanged"
-        },
-        "fail": [],
-        "stopped": [],
-        "apply": "pending",
         "pending": []
       }
     },
@@ -2461,8 +2124,8 @@
       }
     },
     {
-      "id": "pending_built_in_window",
-      "description": "An in-window scheduled Update builds the feeds an earlier Update left pending, unchecked and with no outcome, besides the feeds Core named.",
+      "id": "pending_built",
+      "description": "A scheduled Update builds the feeds an earlier Update left pending, unchecked and with no outcome, besides the feeds Core named.",
       "request": {
         "trigger": "scheduled",
         "feeds": [
@@ -2646,53 +2309,6 @@
       }
     },
     {
-      "id": "outside_window_missing_list",
-      "description": "Outside the window a named feed without its list is left to the apply, as today's apply rebuilds a feed without a list.",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [
-          "ipv4:A_v4"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "A",
-              "state": "enabled",
-              "format": "auto",
-              "source": "changed"
-            }
-          ]
-        }
-      ],
-      "window": "outside",
-      "files": {
-        "ipv4:A_v4": {
-          "list": false
-        }
-      },
-      "expect": {
-        "checked": [
-          "ipv4:A_v4"
-        ],
-        "outcomes": {},
-        "changes": {
-          "ipv4:A_v4": "changed"
-        },
-        "fail": [],
-        "stopped": [],
-        "apply": "pending",
-        "pending": [
-          "ipv4:A_v4"
-        ]
-      }
-    },
-    {
       "id": "whois_invalid_source",
       "description": "A whois or asn feed whose source today's check refuses has no outcome. With its list published it is not run; without one it is run, and the stage's failed resolution leaves the fail marker as today's failed download does.",
       "request": {
@@ -2753,51 +2369,6 @@
         "stopped": [
           "ipv4:W_v4"
         ],
-        "apply": "now",
-        "pending": []
-      }
-    },
-    {
-      "id": "invalid_source_without_list_outside_window",
-      "description": "Outside the window a whois or asn feed whose source today's check refuses and that has no list changes nothing: the no-update pass still runs, and runs the feed.",
-      "request": {
-        "trigger": "scheduled",
-        "feeds": [
-          "ipv4:N_v4"
-        ]
-      },
-      "groups": [
-        {
-          "kind": "ipv4",
-          "name": "G4",
-          "action": "Deny_Inbound",
-          "frequency": "01hour",
-          "feeds": [
-            {
-              "header": "N",
-              "state": "enabled",
-              "format": "asn",
-              "source": "AS64-500"
-            }
-          ]
-        }
-      ],
-      "window": "outside",
-      "files": {
-        "ipv4:N_v4": {
-          "list": false
-        }
-      },
-      "expect": {
-        "checked": [
-          "ipv4:N_v4"
-        ],
-        "outcomes": {},
-        "changes": {
-          "ipv4:N_v4": "changed"
-        },
-        "fail": [],
-        "stopped": [],
         "apply": "now",
         "pending": []
       }

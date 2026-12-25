@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
@@ -428,54 +427,5 @@ func TestARefusedTableHoldsNoReputationNetworkForAnotherList(t *testing.T) {
 				})
 			}
 		}
-	}
-}
-
-// Scenario Outline: a refusal outside the apply window does not bring the recompute for the country database forward (issue #5159)
-// GIVEN dMax with a limit of 2, three addresses of one /24 blocked one by one as there was no country database, and their table
-// refused, or refused and then loaded by the next apply
-// WHEN the database is there, and a scheduled Update that finds the feed unchanged runs outside the window
-// THEN it leaves the addresses as they are, and the next Update inside the window blocks the /24.
-func TestARefusalDoesNotBringTheCountryRecomputeForward(t *testing.T) {
-	const id = "ip-set/Abuse/ipv4"
-	single, scheduled := []string{"111.235.160.1", "111.235.160.2", "111.235.160.3", "93.184.217.1"}, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
-	prev := loopNow
-	t.Cleanup(func() { loopNow = prev })
-	loopNow = func() time.Time { return time.Date(2026, 6, 10, 12, 0, 0, 0, time.Local) }
-	for name, loaded := range map[string]bool{"it begins": false, "it ends": true} {
-		t.Run(name, func(t *testing.T) {
-			fx := newLoopFixture(t)
-			touch(t, filepath.Join(fx.src, "A.txt"), "111.235.160.1\n111.235.160.2\n111.235.160.3\n")
-			fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryBlacklistAction": "block"}
-			fx.reply(t)
-			update := func(req Request, fails bool, want []string) {
-				t.Helper()
-				if _, err := fx.run(t, req); (err != nil) != fails {
-					t.Fatalf("%s Update = %v, want an error: %t", req.Trigger, err, fails)
-				}
-				if got := storeMembers(t, fx.storeOf(), id); !slices.Equal(got, want) {
-					t.Fatalf("%s Update: %s = %q, want %q", req.Trigger, id, got, want)
-				}
-			}
-			update(manual(), false, single)
-			failApply(t, fx, `{"version":2,"failed":[{"id":"`+id+`","stage":"apply","message":"no"}]}`, "1")
-			update(Request{Trigger: "apply"}, true, single)
-			succeedApply(t, fx)
-			if loaded {
-				update(Request{Trigger: "apply"}, false, single)
-			}
-
-			mmdb, err := os.ReadFile("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
-			if err != nil {
-				t.Fatal(err)
-			}
-			touch(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), string(mmdb))
-			fx.settings["ingest"]["applyWindow"] = "05:00-06:00"
-			fx.reply(t)
-			update(scheduled, false, single)
-			fx.settings["ingest"]["applyWindow"] = ""
-			fx.reply(t)
-			update(scheduled, false, []string{"111.235.160.0/24", "93.184.217.1"})
-		})
 	}
 }

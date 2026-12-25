@@ -73,12 +73,9 @@ type corpusCase struct {
 	Request       corpusRequest          `json:"request"`
 	Groups        []corpusGroup          `json:"groups"`
 	Files         map[string]corpusFiles `json:"files"`
-	Window        string                 `json:"window"`
-	PendingApply  bool                   `json:"pendingApply"`
 	ExtrasChanged bool                   `json:"extrasChanged"`
 	GeoIPChanged  bool                   `json:"geoipChanged"`
 	PendingFeeds  []string               `json:"pendingFeeds"`
-	Continent     string                 `json:"continent"`
 	SkipFeed      int                    `json:"skipfeed"`
 	Failures      map[string]int         `json:"failures"`
 	Folder        string                 `json:"folder"`
@@ -116,9 +113,9 @@ func loadCorpus(t *testing.T) corpusDoc {
 	seen := map[string]bool{}
 	for _, c := range doc.Cases {
 		if c.ID == "" || c.Description == "" || seen[c.ID] || (len(c.OldExpect) != 0) != (c.Departure != "") ||
-			c.Expect.Apply == "" || (c.Window != "" && c.Window != "outside") || (c.Folder != "" && c.Folder != "link") {
-			t.Fatalf("case %q: a unique id, a description, an apply decision, old_expect only with a departure, window "+
-				"outside and folder link when present", c.ID)
+			c.Expect.Apply == "" || (c.Folder != "" && c.Folder != "link") {
+			t.Fatalf("case %q: a unique id, a description, an apply decision, old_expect only with a departure, and "+
+				"folder link when present", c.ID)
 		}
 		seen[c.ID] = true
 	}
@@ -272,17 +269,7 @@ func corpusInput(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) (Input
 	for _, kind := range []string{"ipv4", "ipv6", "dnsbl"} {
 		settings["feeds/"+kind] = map[string]any{"groups": []any{}}
 	}
-	geoip := []any{}
-	for _, name := range []string{"pfB_Top", "pfB_Africa", "pfB_Antarctica", "pfB_Asia", "pfB_Europe", "pfB_NAmerica",
-		"pfB_Oceania", "pfB_SAmerica", "pfB_PS"} {
-		action := "Disabled"
-		if name == "pfB_Top" && c.Continent != "" {
-			action = c.Continent
-		}
-		geoip = append(geoip, map[string]any{"name": name, "action": action, "listClass": "none", "countriesV4": []any{},
-			"countriesV6": []any{}})
-	}
-	settings["feeds/geoip"] = map[string]any{"groups": geoip}
+	settings["feeds/geoip"] = map[string]any{"groups": []any{}}
 	digestBaseline := digest.Bytes([]byte(doc.Baseline))
 	for _, g := range c.Groups {
 		feeds := []any{}
@@ -337,8 +324,8 @@ func corpusInput(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) (Input
 	}
 	in := Input{
 		Trigger: c.Request.Trigger, Scope: c.Request.Scope, Force: c.Request.Force, Feeds: c.Request.Feeds,
-		PendingFeeds: c.PendingFeeds, Settings: settings, Stages: stages, InWindow: c.Window != "outside",
-		ExtrasChanged: c.ExtrasChanged, PendingApply: c.PendingApply, GeoIPChanged: c.GeoIPChanged, SkipFeed: c.SkipFeed,
+		PendingFeeds: c.PendingFeeds, Settings: settings, Stages: stages,
+		ExtrasChanged: c.ExtrasChanged, GeoIPChanged: c.GeoIPChanged, SkipFeed: c.SkipFeed,
 		Failures: failures,
 	}
 	return in, dirs

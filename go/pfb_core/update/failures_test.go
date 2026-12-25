@@ -155,14 +155,12 @@ func TestAnUpdateThatDoesNotTryAFeedLeavesItsFailureOpen(t *testing.T) {
 		{"the Update fails before its feeds", func(t *testing.T, fx *loopFixture) { fx.logs = filepath.Join(fx.state, "missing") }, manual(), true},
 		{"pfBlockerNG is switched off", func(t *testing.T, fx *loopFixture) { fx.settings["ingest"]["packageDisabled"] = true },
 			Request{Trigger: "apply"}, false},
-		{"outside the apply window", func(t *testing.T, fx *loopFixture) { fx.settings["ingest"]["applyWindow"] = "05:00-06:00" },
-			Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := failingFeeds(t)
 			tc.given(t, fx)
 			fx.reply(t)
-			at := time.Date(1970, 1, 1, 12, 0, 0, 0, time.Local).Unix() // the day of the failures, outside the window
+			at := time.Date(1970, 1, 1, 12, 0, 0, 0, time.Local).Unix() // the day of the failures
 			must(t, fx, tc.req, at, tc.fails)
 			wantOpen(t, fx, tc.name, openD, openA)
 		})
@@ -221,33 +219,6 @@ func TestAHeldFeedClosesItsFailure(t *testing.T) {
 	}
 }
 
-// GIVEN an open failure of a check, outside the apply window, which no build follows
-// WHEN the feed answers again, unchanged THEN its failure closes: the check settled it.
-func TestACheckOutsideTheWindowOpensAndClosesAFailure(t *testing.T) {
-	fx := newLoopFixture(t)
-	must(t, fx, manual(), 500, false)
-	fx.settings["ingest"]["applyWindow"] = "05:00-06:00"
-	fx.reply(t)
-	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local).Unix()
-	check := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "ipv4:B_v4"}}
-	baseline := filepath.Join(fx.db, "original", "A_v4.orig")
-	held := baseline + ".held"
-	if err := os.Rename(baseline, held); err != nil {
-		t.Fatal(err)
-	}
-	mkdirs(t, baseline) // a baseline that is no file fails the check
-	touch(t, filepath.Join(fx.src, "B.txt"), "93.184.217.2\n")
-	must(t, fx, check, noon, false)
-	want := fmt.Sprintf("feed/ipv4:A_v4 download baseline_unavailable %d", noon)
-	wantOpen(t, fx, "after the failed check", want)
-	lose(t, baseline)
-	if err := os.Rename(held, baseline); err != nil {
-		t.Fatal(err)
-	}
-	must(t, fx, check, noon+900, false)
-	wantOpen(t, fx, "after a check that found it unchanged")
-}
-
 // GIVEN a feed whose pre-script fails
 // WHEN its source then fails, at a check or a download, THEN both failures are open: the script did not run again. Once the source
 // answers unchanged the script's stays, until a run in which the script works.
@@ -285,8 +256,6 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 		t.Errorf("after the source answered: open %q, want the script's of A and not the download's", got)
 	}
 
-	fx.settings["ingest"]["applyWindow"] = "05:00-06:00"
-	fx.reply(t)
 	baseline := filepath.Join(fx.db, "original", "A_v4.orig")
 	if err := os.Rename(baseline, baseline+".held"); err != nil {
 		t.Fatal(err)
@@ -307,8 +276,6 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 		t.Errorf("after an unchanged check: open %q, want the script's of A alone", got)
 	}
 
-	fx.settings["ingest"]["applyWindow"] = ""
-	fx.reply(t)
 	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
 	must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "download"}, noon+4500, false)
 	wantOpen(t, fx, "after the script worked")

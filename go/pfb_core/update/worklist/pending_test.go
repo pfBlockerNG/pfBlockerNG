@@ -52,16 +52,6 @@ func TestPendingFeedsAreNeverLost(t *testing.T) {
 	}
 }
 
-// Outside the window the pending feeds stay pending, with the ones this Update found changed.
-func TestPendingFeedsWaitOutsideTheWindow(t *testing.T) {
-	f := newFixture(t, "http://192.0.2.1/list")
-	in := f.input(Input{Trigger: "scheduled", PendingFeeds: []string{"ipv4:A_v4"}})
-	in.InWindow = false
-	if plan := build(t, in); plan.Decision != Pending || !slices.Equal(plan.PendingFeeds, []string{"ipv4:A_v4"}) {
-		t.Fatalf("plan %+v, want pending with the feed left to the apply", plan)
-	}
-}
-
 // An apply holds a pending feed now on Hold with its list, as the walk does: not built, its fail marker consumed.
 func TestApplyHoldsAPendingFeedOnHold(t *testing.T) {
 	f := newFixture(t, "http://192.0.2.1/list")
@@ -75,30 +65,18 @@ func TestApplyHoldsAPendingFeedOnHold(t *testing.T) {
 	}
 }
 
-// A GeoIP change leaves every geoip feed to be built: now in the window, pending outside it (today's geoip.update).
+// A GeoIP change builds every geoip feed (today's geoip.update).
 func TestGeoIPChangeBuildsEveryGeoIPFeed(t *testing.T) {
-	for _, inWindow := range []bool{true, false} {
-		f := newFixture(t, "http://192.0.2.1/list")
-		f.group["feeds"] = append(f.group["feeds"].([]any), map[string]any{"header": "C", "state": "enabled",
-			"format": "geoip", "url": "US", "credentials": ""})
-		writeFile(t, filepath.Join(f.dir, "C_v4.parsed.ip"), "1.2.3.4\n")
-		f.stage.Paths.GeoIPDir = t.TempDir() // the stage can read country lists
-		writeFile(t, f.path(".fail"), "")    // A is checked without a probe
-		in := f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}, GeoIPChanged: true})
-		in.InWindow = inWindow
-		plan := build(t, in)
-		var geoip *Item
-		for i := range plan.Items {
-			if plan.Items[i].Feed.ID == "ipv4:C_v4" {
-				geoip = &plan.Items[i]
-			}
-		}
-		switch {
-		case inWindow && (geoip == nil || geoip.Change.Verdict != feedstage.VerdictChanged || len(plan.PendingFeeds) != 0):
-			t.Errorf("in the window: plan %+v, want the geoip feed built as changed", plan)
-		case !inWindow && (plan.Decision != Pending || !slices.Contains(plan.PendingFeeds, "ipv4:C_v4")):
-			t.Errorf("outside the window: plan %+v, want the geoip feed left pending", plan)
-		}
+	f := newFixture(t, "http://192.0.2.1/list")
+	f.group["feeds"] = append(f.group["feeds"].([]any), map[string]any{"header": "C", "state": "enabled",
+		"format": "geoip", "url": "US", "credentials": ""})
+	writeFile(t, filepath.Join(f.dir, "C_v4.parsed.ip"), "1.2.3.4\n")
+	f.stage.Paths.GeoIPDir = t.TempDir() // the stage can read country lists
+	writeFile(t, f.path(".fail"), "")    // A is checked without a probe
+	plan := build(t, f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}, GeoIPChanged: true}))
+	i := slices.IndexFunc(plan.Items, func(item Item) bool { return item.Feed.ID == "ipv4:C_v4" })
+	if i < 0 || plan.Items[i].Change.Verdict != feedstage.VerdictChanged || len(plan.PendingFeeds) != 0 {
+		t.Errorf("plan %+v, want the geoip feed built as changed", plan)
 	}
 }
 

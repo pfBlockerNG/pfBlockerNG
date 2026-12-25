@@ -17,7 +17,7 @@ final class GeneralApplySettingsTest extends TestCase
 
 	/** The policy-synced fields the General page saves that the apply only sends to the HA peers. */
 	private const SYNCED_KEYS = ['gen/pfb_feed_internal_filter', 'gen/pfb_feed_internal_allowlist', 'gen/pfb_scheduled_feed_updates',
-		'gen/pfb_schedule_weekday', 'gen/pfb_schedule_hour', 'gen/pfb_schedule_minute', 'gen/pfb_quiet_hours', 'gen/skipfeed',
+		'gen/pfb_schedule_weekday', 'gen/pfb_schedule_hour', 'gen/pfb_schedule_minute', 'gen/skipfeed',
 		'gen/pfb_require_converter_scripts'];
 
 	/** The other fields the General page saves. */

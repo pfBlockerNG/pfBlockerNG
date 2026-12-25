@@ -424,40 +424,25 @@ final class OutpostApplyTest extends TestCase
 		$this->assertStringNotContainsString('pending-marker', $r['syncStatus']['pfb_sync_status.json'] ?? '');
 	}
 
-	/** issue #4263: outside the window the apply marks the changes pending over a bad token, and still reports the repair. */
-	public function testOutsideTheWindowABadTokenIsStillReported(): void
-	{
-		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['pendingToken' => "bad token\n", 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingOutsideWindow' => TRUE])]];
-		$r = $this->applyOnce($apply);
-
-		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertTrue($r['pending']);
-		$this->assertStringContainsString('pending_token_invalid', $r['syncStatus']['pfb_sync_status.json'] ?? '',
-			'the status page shows the repair');
-	}
-
 	/**
 	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN an Update carrying it applies THEN the record is
-	 * dropped, and WHEN the Update defers outside the window THEN the record stays for the apply that follows.
+	 * dropped.
 	 */
 	public function testAnAppliedUpdateDropsTheLifecycleItCarried(): void
 	{
 		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
-		foreach (['applied' => [[], FALSE], 'outside the window' => [['pendingOutsideWindow' => TRUE], TRUE]] as $case => [$more, $kept]) {
-			$apply = self::at([self::ABUSE => ['2', self::OLD]]);
-			$apply['files']['{outpostdir}/pfb_resync_lifecycle.json'] = [json_encode($lifecycle)];
-			$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['lifecycle' => $lifecycle] + $more),
-				'core' => [self::unchanged(self::ABUSE, '2')]];
-			$r = $this->applyOnce($apply);
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]);
+		$apply['files']['{outpostdir}/pfb_resync_lifecycle.json'] = [json_encode($lifecycle)];
+		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['lifecycle' => $lifecycle]),
+			'core' => [self::unchanged(self::ABUSE, '2')]];
+		$r = $this->applyOnce($apply);
 
-			$this->assertSame(0, $r['exit'], "{$case}: {$r['log']}");
-			$this->assertSame($kept, $r['lifecycleRecorded'], $case);
-		}
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertFalse($r['lifecycleRecorded']);
 	}
 
 	/**
-	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN the Update carrying it defers inside the window (Core
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN the Update carrying it defers (Core
 	 * serves no resource body) THEN the record stays: a deferred Update runs no post hook, and the next apply carries it again.
 	 */
 	public function testADeferredUpdateKeepsTheLifecycleItCarried(): void
@@ -485,22 +470,6 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertTrue($r['lifecycleRecorded'], 'the failed apply dropped the install lifecycle it carried');
-	}
-
-	/** With pendingOutsideWindow the apply marks the changes pending, applies nothing and writes one line without applied. */
-	public function testOutsideTheWindowTheChangesAreMarkedPendingAndNothingIsApplied(): void
-	{
-		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingOutsideWindow' => TRUE])]];
-		$r = $this->applyOnce($apply);
-
-		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertSame([['version' => 2]], $r['resultLines']);
-		$this->assertSame(0, $r['fetches']['calls'], 'nothing was fetched');
-		$this->assertSame([], self::pushes($r));
-		$this->assertTrue($r['pending']);
-		$this->assertTrue($r['ledgerPending']);
-		$this->assertSame([self::ABUSE => '1'], self::generations($r));
 	}
 
 	// ---- issues --------------------------------------------------------------------------------
@@ -698,18 +667,18 @@ final class OutpostApplyTest extends TestCase
 
 	/**
 	 * The update pass recorded its end on every exit, a deferral included, so a start later than the end means hung or killed
-	 * only. Scenario: GIVEN an earlier Update's timing, WHEN a manual Update's apply defers outside the window THEN it records
+	 * only. Scenario: GIVEN an earlier Update's timing, WHEN a manual Update's apply defers THEN it records
 	 * its start and an end no earlier. WHEN a manual Update's apply throws THEN it records both too.
 	 */
 	public function testAnApplyRecordsItsEndOnADeferralAndOnAnException(): void
 	{
 		$before = time();
 		$deferral = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingOutsideWindow' => TRUE])]];
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)])]];
 		$deferral['files'] += self::EARLIER_PASS;
 		$deferred = $this->applyOnce($deferral);
 
-		$this->assertSame([['version' => 2]], $deferred['resultLines'], 'before: the apply deferred');
+		$this->assertSame(PFB_EXIT_LOCKED, $deferred['exit'], 'before: the apply deferred');
 		$this->assertGreaterThanOrEqual($before, $deferred['passStatus']['last_start'], 'the deferred apply records its start');
 		$this->assertGreaterThanOrEqual($deferred['passStatus']['last_start'], $deferred['passStatus']['last_end'], 'and its end');
 
@@ -2555,14 +2524,14 @@ final class OutpostApplyTest extends TestCase
 			'the stray mirror and its sidecars go; the expected mirror, a foreign file and a file that is no mirror stay');
 	}
 
-	/** Scenario: GIVEN a stray mirror, WHEN an apply defers outside the window, or throws before it knows the aliases THEN nothing is deleted. */
+	/** Scenario: GIVEN a stray mirror, WHEN an apply defers, or throws before it knows the aliases THEN nothing is deleted. */
 	public function testAnApplyThatDefersOrFailsDeletesNothing(): void
 	{
 		$deferral = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingOutsideWindow' => TRUE])]];
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)])]];
 		$deferral['files'] += self::STRAY;
 		$deferred = $this->applyOnce($deferral);
-		$this->assertSame([['version' => 2]], $deferred['resultLines'], 'before: the apply deferred');
+		$this->assertSame(PFB_EXIT_LOCKED, $deferred['exit'], 'before: the apply deferred');
 		$this->assertArrayHasKey('pfB_Gone_v4.txt', $deferred['mirrors'], 'a deferred apply deletes nothing');
 
 		$throw = self::at([self::ABUSE => ['2', self::OLD]]) + ['config' => ['system/maximumtableentries' => ''],

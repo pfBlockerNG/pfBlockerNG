@@ -27,7 +27,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
@@ -45,8 +44,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
-// not be launched (issue #4598: Core owns apply retries), whether an Update left work to the apply outside the window and
-// no apply has applied it since (issue #5486), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
+// not be launched (issue #4598: Core owns apply retries), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -56,7 +54,6 @@ type updaterState struct {
 	Requested        map[string]uint64 `json:"requested,omitempty"`
 	RequestedRemoved []string          `json:"requestedRemoved,omitempty"`
 	ApplyOwed        bool              `json:"applyOwed,omitempty"`
-	ApplyHeld        bool              `json:"applyHeld,omitempty"`
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
@@ -93,13 +90,6 @@ func readUpdaterState(dir string) updaterState {
 // included) and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
 func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
-}
-
-// ApplyHeld reports whether the Updater's state in dir records work an Update left to the apply outside the apply window
-// that is not paid yet (issue #5486; when it is paid: docs/misc/core-api-protocol.md): Core's scheduler asks for the apply
-// Update inside the window, whatever the platform records.
-func ApplyHeld(dir string) bool {
-	return readUpdaterState(dir).ApplyHeld
 }
 
 // PendingApply reports whether the platform holds a change that waits for an apply: as the settings adapter answers it, or for
@@ -438,8 +428,7 @@ func (u *updater) hooks(ctx context.Context, when string, vars map[string]string
 	runner.Run(ctx, when, hooks.Rows(u.snap["hooks"]), hooks.Context{Lifecycle: u.req.Lifecycle, PkgOp: u.req.PkgOp, Vars: vars})
 }
 
-// preHook is stage 4, where today's pass fires it: at its top, so only when a pass runs (not when nothing is due, nor
-// outside the apply window).
+// preHook is stage 4, where today's pass fires it: at its top, so only when a pass runs (not when nothing is due).
 func (u *updater) preHook() error {
 	if u.building() {
 		u.hooks(context.Background(), "pre", map[string]string{})
@@ -498,7 +487,7 @@ func (u *updater) top1mWhitelist() {
 	}
 }
 
-// changeDetection is stages 6 and 7: the work list and its change detection, and the apply-window decision.
+// changeDetection is stages 6 and 7: the work list, its change detection and the decision whether anything is due.
 func (u *updater) changeDetection() error {
 	zone := time.Local
 	if u.loop.Zoneinfo != "" {
@@ -513,14 +502,13 @@ func (u *updater) changeDetection() error {
 	_, manifestErr := u.store.Get(dnsbl.ManifestID, nil)
 	// A manual request without a force is none, as the update program reads it.
 	u.zone = zone
-	u.inWindow = schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), zone)
 	// The failed downloads of today only, as pfb_failures() greps the error log for today's date.
 	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
 		u.state.FailuresDay, u.state.Failures, u.written = day, nil, nil
 	}
 	if u.off {
-		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once,
-		// whatever the window (owner, 2026-12-11): the window paces Updates, it does not delay switching the package off.
+		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once.
+		u.sinks.Line(false, "Core Updater: pfBlockerNG is disabled: the apply runs with no IP resource\n")
 		u.plan = worklist.Plan{Decision: worklist.Nothing, PendingFeeds: u.pending}
 		if u.supersede() {
 			// The takedown runs without this record too; the settle and the end of the Update write it again.
@@ -530,15 +518,11 @@ func (u *updater) changeDetection() error {
 		}
 		return nil
 	}
-	waiting := PendingApply(u.stateDir, u.settings)
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
 		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
-		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: waiting,
-		// work held back for the apply (issue #5486) makes a quiet scheduled Update inside the window build, as an owed apply does
-		ApplyOwed: u.state.ApplyOwed || u.state.ApplyHeld && u.inWindow,
-		SkipFeed:  num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
+		ExtrasChanged: u.extrasOut.Changed, ApplyOwed: u.state.ApplyOwed,
+		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
 	if err != nil {
@@ -547,7 +531,7 @@ func (u *updater) changeDetection() error {
 	u.plan = plan
 	// A Reload resolves no Domain/AS list that has an answer: a change that waits may be a new text of one, so it is left to the apply Update
 	// it asks for (issue #5831).
-	if u.req.Force == "parse" && waiting &&
+	if u.req.Force == "parse" && PendingApply(u.stateDir, u.settings) &&
 		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {
 		u.token, u.fileToken = nil, ""
 	}
@@ -560,9 +544,6 @@ func (u *updater) changeDetection() error {
 		}
 	}
 	slices.Sort(held)
-	if plan.Decision == worklist.Pending { // issue #5486: the apply Update the scheduler asks for builds what this one leaves
-		u.state.ApplyHeld = true
-	}
 	if u.building() {
 		u.supersede()
 	}
@@ -577,18 +558,16 @@ func (u *updater) changeDetection() error {
 			}
 			u.issues = append(u.issues, issue)
 			u.didFeed(item, feedstage.Result{}, &issue)
-		} else if plan.Decision != worklist.Now && item.Change.Verdict == feedstage.VerdictFailed {
-			u.checked(item.Feed.ID, feedFailure(item.Feed, apply.Issue{Stage: "download", Code: item.Change.Reason,
-				Message: "the feed failed at its check; its last list stays"}))
-		} else if plan.Decision != worklist.Now && item.Change.Verdict == feedstage.VerdictUnchanged && asked(item, feedstage.Result{}) {
-			u.checked(item.Feed.ID)
 		}
-		// A feed the stage does not run now finished with its check.
-		if item.Outcome != "" && (plan.Decision != worklist.Now || item.Stopped != "") {
+		// A feed the stage does not run finished with its check.
+		if item.Outcome != "" && item.Stopped != "" {
 			if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
 				return err
 			}
 		}
+	}
+	if !u.building() {
+		u.sinks.Line(false, "Core Updater: nothing is due\n")
 	}
 	return nil
 }
@@ -613,19 +592,6 @@ func stoppedMessage(item worklist.Item) string {
 		return fmt.Sprintf("the feed is not run: the credential set %s does not exist", f.Credential)
 	}
 	return fmt.Sprintf("the feed is not run: the credential set %s has no usable value for %s", f.Credential, strings.Join(f.Missing, ", "))
-}
-
-// applyWindow is the rest of stage 7: outside the window nothing is built and the apply only records the pending work.
-func (u *updater) applyWindow() error {
-	switch {
-	case u.off:
-		u.sinks.Line(false, "Core Updater: pfBlockerNG is disabled: the apply runs with no IP resource\n")
-	case u.plan.Decision == worklist.Pending:
-		u.sinks.Line(false, "Core Updater: outside the apply window: %d feeds are left to the apply\n", len(u.plan.PendingFeeds))
-	case u.plan.Decision == worklist.Nothing:
-		u.sinks.Line(false, "Core Updater: nothing is due\n")
-	}
-	return nil
 }
 
 // building is whether this Update builds and publishes: stages 8 to 16.
@@ -739,7 +705,6 @@ func (u *updater) runFeeds(kinds ...string) error {
 		if item.Marker != "" {
 			// a provider's marker stays while a category of it failed, or a Reload did not read its new download (issue #5554)
 			unread := item.Change.Force == "parse" && !r.SourceChanged
-			u.reloadKept = u.reloadKept || unread
 			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed" || unread
 		}
 		if item.Outcome == "" && r.PreScriptFailed && slices.Contains(u.stages[item.Feed.Kind].RefusedListScripts(item.Feed), "pre") {
@@ -943,14 +908,13 @@ func (u *updater) publishIP() error {
 		u.did(countryWork, u.buildFailures([]apply.Issue{issue})...)
 	}
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
-		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow()), Refused: refused,
-		HoldGeoRecompute: !u.inWindow && (u.req.Trigger == "scheduled" || u.req.Trigger == "retry")})
+		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow()), Refused: refused})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
 	if err == nil {
 		u.didIPSets(out.Issues, only)
 	}
-	// with a database there, the failure ends once the IP lists were built with it, which may wait for the apply window
+	// with a database there, the failure ends once the IP lists were built with it
 	if !missing && (sets.Geo == nil || err == nil && out.Countries) {
 		u.did(countryWork)
 	}
@@ -1022,18 +986,13 @@ func (u *updater) applyPrefixes() []string {
 }
 
 // request is the apply's version 2 request: every ip-set, ip-aggregate and the geo-catalog the store holds, and every
-// removal, within the scope (applyPrefixes); or, outside the window, the pending mark alone. Taken from the store, it also
-// hands the apply what an earlier Update published and no apply took. While the package is off it lists none of them: the
+// removal, within the scope (applyPrefixes). Taken from the store, it also hands
+// the apply what an earlier Update published and no apply took. While the package is off it lists none of them: the
 // apply takes the package's aliases down. The token is the Updater's own snapshot's, and only an apply Update or a manual
 // Update of both scopes has one (issue #4621), but not a Reload that may not build all of the change (issue #5831).
 func (u *updater) request() (apply.Request, error) {
-	outside := u.plan.Decision == worklist.Pending
-	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), PendingOutsideWindow: outside, Issues: u.issues,
-		PendingToken: u.token}
-	if outside {
-		return r, nil
-	}
-	r.Reload = u.state.ReloadOwed
+	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), Issues: u.issues,
+		PendingToken: u.token, Reload: u.state.ReloadOwed}
 	if u.req.Lifecycle != "" { // issue #4599: the apply drops the install record this Update carried; a pkgOp alone is the hooks'
 		r.Lifecycle, r.PkgOp = u.req.Lifecycle, u.req.PkgOp
 	}
@@ -1077,7 +1036,7 @@ func (u *updater) request() (apply.Request, error) {
 // update.log.apply, read with the version 2 rules. Its state is saved first: the plan's pending feeds.
 func (u *updater) applyStage() error {
 	if u.plan.Decision == worklist.Nothing && !u.off {
-		// Nothing is due, but inside the window the store may hold what an earlier Update published and no apply that
+		// Nothing is due, but the store may hold what an earlier Update published and no apply that
 		// ran to its end was requested to load: it is applied now.
 		waiting, err := u.unrequested()
 		if err != nil || !waiting {
@@ -1134,21 +1093,20 @@ func (u *updater) applyStage() error {
 			u.applyErr = fmt.Errorf("the apply failed: exit status %d", status)
 		}
 	}
-	if exit == apply.Succeeded && !req.PendingOutsideWindow {
+	if exit == apply.Succeeded {
 		u.requested = &req // recorded once the settle reconciled the result
 	}
 	res, err := apply.ReadResult(result, req)
 	unreadable := err != nil && !errors.Is(err, apply.ErrCut)
 	// a failed apply whose result is not whole may have needed a firewall reload it did not launch (ErrCut's lower bounds)
 	blind := exit == apply.Failed && (err != nil || emptyFile(result))
-	if !req.PendingOutsideWindow { // saved below, at the settle, or as the Update ends
-		kept := u.state.Open
-		if !blind && err == nil { // a result that is not whole does not show that an earlier failure is gone
-			kept = slices.DeleteFunc(kept, u.covers)
-		}
-		u.state.Open = openFailures(kept, u.issues, res.Failed)
-		u.didApply(!blind && err == nil, res.Failed)
+	// saved below, at the settle, or as the Update ends
+	kept := u.state.Open
+	if !blind && err == nil { // a result that is not whole does not show that an earlier failure is gone
+		kept = slices.DeleteFunc(kept, u.covers)
 	}
+	u.state.Open = openFailures(kept, u.issues, res.Failed)
+	u.didApply(!blind && err == nil, res.Failed)
 	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
 	// it reported, or may have left, not launched; recorded at once, in one write, whatever follows
 	if exit == apply.Failed || unreadable || res.ReloadOwed {
@@ -1174,8 +1132,8 @@ func emptyFile(f *os.File) bool {
 	return err != nil || fi.Size() == 0
 }
 
-// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded inside the
-// window, an owed firewall reload by any apply that launched one. It reports whether the state changed.
+// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded,
+// an owed firewall reload by any apply that launched one. It reports whether the state changed.
 func (u *updater) owe(res apply.Result) bool {
 	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
@@ -1188,14 +1146,10 @@ func (u *updater) owe(res apply.Result) bool {
 	return paid || reloaded
 }
 
-// unrequested reports whether, inside the apply window, the store holds a generation within the scope (applyPrefixes), or a
+// unrequested reports whether the store holds a generation within the scope (applyPrefixes), or a
 // removal, that no apply that ran to its end was requested to load. An owed apply is not its to start (issue #4598): the
 // scheduler retries it with an apply Update, which builds the DNSBL data this one leaves out.
 func (u *updater) unrequested() (bool, error) {
-	// the window is read again now: the change detection's reading may have gone stale
-	if !schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), u.zone) {
-		return false, nil
-	}
 	for _, prefix := range u.applyPrefixes() {
 		ids, err := u.store.IDs(prefix)
 		if err != nil {
@@ -1225,7 +1179,7 @@ func (u *updater) unrequested() (bool, error) {
 }
 
 // postHook is stage 19: after the apply returned, under the Update lock, before the Update is reported finished; only
-// after an apply that succeeded in the window.
+// after an apply that succeeded.
 func (u *updater) postHook() error {
 	if u.applied == nil || u.applyErr != nil || !u.building() {
 		return nil
@@ -1295,12 +1249,6 @@ func (u *updater) settle() error {
 			requested[res.ID] = res.Generation
 		}
 		u.state.Requested, u.state.RequestedRemoved = requested, removed
-		// issue #5486: the work left to the apply outside the window is paid by an apply of both scopes of an Update that built
-		// it (an apply Update, or one that leaves no feed pending and no new download a Reload did not read: issue #5554), in the
-		// save that settles the rest
-		if r.Scope == "both" && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0 && !u.reloadKept) {
-			u.state.ApplyHeld = false
-		}
 		if u.fileToken != "" { // a walk of every feed applied the change the file marked (issue #5713)
 			u.state.AppliedToken = u.fileToken
 		}

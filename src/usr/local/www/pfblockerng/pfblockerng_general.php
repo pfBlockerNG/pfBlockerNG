@@ -70,17 +70,6 @@ $pconfig['pfb_schedule_hour'] = PfbConfig::read('gen/pfb_schedule_hour');
 $pconfig['pfb_schedule_minute'] = PfbConfig::read('gen/pfb_schedule_minute');
 $pconfig['skipfeed'] = PfbConfig::read('gen/skipfeed');
 
-$pconfig['pfb_quiet_hours_enabled'] = '';
-$pconfig['pfb_quiet_hours_start'] = '00:00';
-$pconfig['pfb_quiet_hours_end'] = '06:00';
-$pfb_quiet_hours = (string) PfbConfig::read('gen/pfb_quiet_hours');
-if (preg_match('/^((?:[01][0-9]|2[0-3]):(?:00|15|30|45))-((?:[01][0-9]|2[0-3]):(?:00|15|30|45))$/D', $pfb_quiet_hours, $matches) === 1
-	&& $matches[1] !== $matches[2]) {
-	$pconfig['pfb_quiet_hours_enabled'] = 'on';
-	$pconfig['pfb_quiet_hours_start'] = $matches[1];
-	$pconfig['pfb_quiet_hours_end'] = $matches[2];
-}
-
 // Flat list of per-log suffixes shared by the log_max_*/log_max_days_* key families below
 // (read here, saved further down) and their validation loops -- one source of truth for
 // the per-log key set, in the same order as $log_types further down the file.
@@ -246,7 +235,6 @@ if ($_POST) {
 			$pfb['gconfig']['pfb_schedule_weekday'] = $schedule_values['pfb_schedule_weekday'];
 			$pfb['gconfig']['pfb_schedule_hour'] = $schedule_values['pfb_schedule_hour'];
 			$pfb['gconfig']['pfb_schedule_minute'] = $schedule_values['pfb_schedule_minute'];
-			$pfb['gconfig']['pfb_quiet_hours'] = $schedule_values['pfb_quiet_hours'];
 			$pfb['gconfig']['skipfeed']			= $_POST['skipfeed']				?: 0;
 
 			// Remove old Line Limit setting
@@ -513,27 +501,6 @@ $group->add(new Form_Select(
 ))->setHelp('Quarter-hour minute.');
 $section->add($group);
 
-$section->addInput(new Form_Checkbox('pfb_quiet_hours_enabled',
-	'Automatic Apply Window',
-	gettext('Restrict automatic applies to a time window'),
-	$pconfig['pfb_quiet_hours_enabled'] === 'on',
-	'on'
-))->setHelp('Pending changes are applied only inside this window.');
-
-$group = new Form_Group('Apply Window');
-$group->add((new Form_Input(
-	'pfb_quiet_hours_start',
-	'Start',
-	'time',
-	$pconfig['pfb_quiet_hours_start']
-))->setAttribute('step', '900'))->setWidth(4);
-$group->add((new Form_Input(
-	'pfb_quiet_hours_end',
-	'End',
-	'time',
-	$pconfig['pfb_quiet_hours_end']
-))->setAttribute('step', '900'))->setWidth(4);
-$section->add($group);
 $form->add($section);
 
 // issue #489: Log Settings — grouped by category, one row per log. Column titles
@@ -712,15 +679,6 @@ events.push(function() {
 
 	$('#pfb_feed_internal_filter').click(pfb_sync_internal_filter);
 	pfb_sync_internal_filter();
-
-	function pfb_sync_quiet_hours() {
-		var enabled = $('#pfb_quiet_hours_enabled').prop('checked');
-		disableInput('pfb_quiet_hours_start', !enabled);
-		disableInput('pfb_quiet_hours_end', !enabled);
-	}
-
-	$('#pfb_quiet_hours_enabled').click(pfb_sync_quiet_hours);
-	pfb_sync_quiet_hours();
 
 <?=$pfb_general_editor['lists']?>
 <?=pfb_autogrow_textarea_js('pfb_feed_internal_allowlist', 5)?>

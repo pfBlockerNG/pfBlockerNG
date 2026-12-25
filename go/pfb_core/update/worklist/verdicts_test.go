@@ -52,7 +52,7 @@ func TestPendingFeedThatCanNeverBeBuiltIsDropped(t *testing.T) {
 		set  func(f *fixture)
 	}{
 		{"name, apply", Input{Trigger: "apply"}, func(f *fixture) { f.row()["header"] = "../x" }},
-		{"name, outside the window", Input{Trigger: "scheduled"}, func(f *fixture) { f.row()["header"] = "../x" }},
+		{"name, nothing due", Input{Trigger: "scheduled"}, func(f *fixture) { f.row()["header"] = "../x" }},
 		{"invalid whois, apply", Input{Trigger: "apply"}, func(f *fixture) {
 			f.row()["format"], f.row()["url"] = "whois", "exa\x01mple.com"
 		}},
@@ -65,9 +65,7 @@ func TestPendingFeedThatCanNeverBeBuiltIsDropped(t *testing.T) {
 			c.set(f)
 			id := "ipv4:" + f.row()["header"].(string) + "_v4"
 			c.in.PendingFeeds = []string{id}
-			in := f.input(c.in)
-			in.InWindow = c.name != "name, outside the window"
-			plan := build(t, in)
+			plan := build(t, f.input(c.in))
 			if len(plan.PendingFeeds) != 0 {
 				t.Fatalf("plan %+v, want %s dropped from pending", plan, id)
 			}

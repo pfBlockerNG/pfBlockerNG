@@ -396,7 +396,6 @@ final class MaintenanceLogTest extends TestCase
 		// Tick cadence knobs under test (issue #573: 'Disabled' must not gate
 		// log maintenance -- see pfblockerng_maintenance()).
 		config_set_path("{$gen}/pfb_interval",    $rawInterval);
-		config_set_path("{$gen}/pfb_quiet_hours", ''); // apply immediately, no deferral
 
 		// pfb_log_mgmt(): cap 'log' to 3 lines; every other type stays at the
 		// registry default (20000) -> no-op trim, keeping the test single-purpose.

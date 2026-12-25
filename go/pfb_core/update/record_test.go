@@ -114,11 +114,11 @@ func TestAKilledUpdateLeavesItsStartLaterThanTheEnd(t *testing.T) {
 }
 
 // GIVEN a feed that cannot be downloaded and a set the apply could not load
-// THEN the record holds both open with the labels pfSense's ledger gives them, until an apply that meets neither; an Update outside the
-// window and one the apply deferred leave them open.
+// THEN the record holds both open with the labels pfSense's ledger gives them, until an apply that meets neither; an Update the
+// apply deferred leaves them open.
 func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 	fx := newLoopFixture(t)
-	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local).Unix() // the window is read in the local zone
+	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local).Unix()
 	for _, name := range []string{"A.txt", "D.txt"} {
 		if err := os.Remove(filepath.Join(fx.src, name)); err != nil {
 			t.Fatal(err)
@@ -137,16 +137,6 @@ func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 	}
 	stands("after the failures")
 
-	succeedApply(t, fx)
-	fx.settings["ingest"]["applyWindow"] = "05:00-06:00"
-	fx.reply(t)
-	outside := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
-	if err := timedRun(t, fx, outside, noon+200, noon+210); err != nil || fx.request(t)["pendingOutsideWindow"] != true {
-		t.Fatalf("run = %v, request %v; want the pending work recorded only", err, fx.request(t))
-	}
-	stands("after an Update outside the window")
-	delete(fx.settings["ingest"], "applyWindow")
-	fx.reply(t)
 	touch(t, filepath.Join(fx.applyDir, "exit"), "75")
 	if err := timedRun(t, fx, manual(), noon+300, noon+310); err == nil {
 		t.Fatal("run = nil, want the Update deferred")

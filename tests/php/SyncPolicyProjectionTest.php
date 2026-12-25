@@ -141,7 +141,7 @@ final class SyncPolicyProjectionTest extends TestCase
 			'pfblockerng'           => ['config' => [0 => [
 				'skipfeed'      => '',
 				'pfb_agg_types' => [],
-				'pfb_quiet_hours' => NULL,
+				'pfb_schedule_minute' => NULL,
 			]]],
 			'pfblockerngsafesearch' => ['safesearch_enable' => [], 'safesearch_doh' => NULL, 'safesearch_youtube' => ''],
 		];

@@ -175,14 +175,14 @@ func TestProbeSourceOfACredentialSetCoversItsHeadersAndBasicFields(t *testing.T)
 // A feed that waits for its value makes no Update due by itself. Once the value is there it runs at the next Update, due or not, and
 // then waits no more.
 func TestAFeedRunsAtTheUpdateAfterItsCredentialIsFilledIn(t *testing.T) {
-	quarterHour := Input{Trigger: "scheduled", InWindow: true}
+	quarterHour := Input{Trigger: "scheduled"}
 	f := newFixture(t, "https://feed.example/list")
 	plan := build(t, f.withSet(quarterHour, ""))
 	if plan.Decision != Nothing || !slices.Equal(plan.PendingFeeds, []string{"ipv4:A_v4"}) {
 		t.Fatalf("without the value: decision %q, pending %v; want nothing run and the feed pending", plan.Decision, plan.PendingFeeds)
 	}
 	for _, trigger := range []string{"scheduled", "apply"} {
-		filled := f.input(Input{Trigger: trigger, InWindow: true, PendingFeeds: plan.PendingFeeds})
+		filled := f.input(Input{Trigger: trigger, PendingFeeds: plan.PendingFeeds})
 		filled.Settings["credentials"] = credentialSets("v")
 		got := build(t, filled)
 		if item := onlyItem(t, got); item.Stopped != "" || item.Change.Verdict != feedstage.VerdictChanged || len(got.PendingFeeds) != 0 {
@@ -195,7 +195,7 @@ func TestAFeedRunsAtTheUpdateAfterItsCredentialIsFilledIn(t *testing.T) {
 func TestAFeedNeverUpdatedDoesNotWaitForItsCredential(t *testing.T) {
 	f := newFixture(t, "https://feed.example/list")
 	f.group["updateFrequency"] = "Never"
-	if plan := build(t, f.withSet(Input{Trigger: "scheduled", InWindow: true}, "")); len(plan.PendingFeeds) != 0 {
+	if plan := build(t, f.withSet(Input{Trigger: "scheduled"}, "")); len(plan.PendingFeeds) != 0 {
 		t.Errorf("pending = %v, want none", plan.PendingFeeds)
 	}
 }

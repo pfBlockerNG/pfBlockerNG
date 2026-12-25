@@ -66,10 +66,10 @@ type Config struct {
 	// gate: a writer refused while they had the receipt's lifetime lock can try again (issue #4993). It must not recover.
 	Released func()
 	// ApplyOwed (may be nil: never) reports that an apply failed and none has succeeded since, or that a change waits for an
-	// apply (issue #4599) or work was left to it outside the window (issue #5486), inside the apply window and with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
+	// apply (issue #4599), with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
 	ApplyOwed func() bool
 	// NoticeApply (may be nil: never) is ApplyOwed for a notice that a change waits for an apply (ApplyDue), whatever the
-	// scheduled-work off switch says (issue #4599), without the work held back for it: that is scheduled work (issue #5486).
+	// scheduled-work off switch says (issue #4599).
 	// RetryApply asks it too, whoever asked for the refused apply (issue #5868).
 	NoticeApply func() bool
 	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off or scheduled work
@@ -156,7 +156,7 @@ func (s *Scheduler) Tick() error {
 	return nil
 }
 
-// ApplyDue starts the apply Update now when an apply is due (NoticeApply: owed or pending, inside the apply window): the
+// ApplyDue starts the apply Update now when an apply is due (NoticeApply: owed or pending): the
 // platform just reported a change that waits for one (issue #4599), and the quarter hour need not be waited for. An Update
 // that runs is no error: RetryApply asks again when it ends.
 func (s *Scheduler) ApplyDue() error {
@@ -191,8 +191,7 @@ func (s *Scheduler) RetryApply(refresh func()) {
 		return
 	}
 	refresh()
-	notice, owed := s.cfg.NoticeApply, s.cfg.ApplyOwed // the quarter hour's test too: it can have asked for held-back work
-	if notice != nil && notice() || owed != nil && owed() {
+	if due := s.cfg.NoticeApply; due != nil && due() {
 		_ = s.startApply() // logged there; an apply not started waits for the quarter hour
 	}
 }
@@ -207,9 +206,9 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		return fmt.Errorf("%w: %w", ErrModel, err)
 	}
 	// issue #2607: a missing manifest leaves pfB-DNS matching nothing, so a quarter hour asks for a retry Update even when
-	// nothing is due, as the PHP tick did (scheduled updates on, whatever the apply window).
+	// nothing is due, as the PHP tick did (scheduled updates on).
 	manifest := trigger == "scheduled" && m.Scheduled && cfg.ManifestMissing != nil && cfg.ManifestMissing()
-	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked (whatever the window)
+	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked
 	failed := trigger == "scheduled" && m.Scheduled && !manifest && cfg.FeedFailed != nil && cfg.FeedFailed(m)
 	owed := trigger == "scheduled" && cfg.ApplyOwed != nil && cfg.ApplyOwed()
 	loc := s.zone()

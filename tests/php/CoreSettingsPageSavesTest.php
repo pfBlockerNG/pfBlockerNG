@@ -413,7 +413,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertTrue($result['returned'], 'the page renders, rather than exiting through its redirect');
 		$this->assertSame([], $result['headers']);
 		$this->assertStringContainsString('An Update is already running', (string) $result['savemsg']);
-		$this->assertStringNotContainsString('15 minutes', (string) $result['savemsg'], 'an Automatic Apply Window can hold the change for longer');
+		$this->assertStringNotContainsString('15 minutes', (string) $result['savemsg'], 'the Update that runs can hold the change for longer');
 	}
 
 	public function testADnsGeneralSaveThatTurnsPfbDnsOnJudgesWhatCoreServesAfterTellingIt(): void

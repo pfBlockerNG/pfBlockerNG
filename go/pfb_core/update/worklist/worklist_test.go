@@ -49,7 +49,7 @@ func (f *fixture) setURL(url string) {
 // input is the request in, inside the window, with the fixture's group as the only settings and its stage for IPv4.
 func (f *fixture) input(in Input) Input {
 	empty := map[string]any{"groups": []any{}}
-	in.InWindow, in.Stages = true, map[string]*feedstage.Stage{"ipv4": f.stage}
+	in.Stages = map[string]*feedstage.Stage{"ipv4": f.stage}
 	in.Settings = map[string]map[string]any{"feeds/ipv4": {"groups": []any{f.group}}, "feeds/ipv6": empty, "feeds/dnsbl": empty,
 		"feeds/geoip": empty}
 	return in
@@ -105,11 +105,7 @@ func TestKeptProbeBodyIsPublishedOnlyForItsSource(t *testing.T) {
 			bodies := map[string]string{"/old": "9.9.9.9\n", "/new": "5.6.7.8\n"}
 			srv := servedBodies(t, bodies)
 			f := newFixture(t, remoteURL(srv)+"/old")
-			in := f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
-			in.InWindow = false
-			if plan := build(t, in); plan.Decision != Pending {
-				t.Fatalf("the first Update = %v, want pending", plan.Decision)
-			}
+			build(t, f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})) // an Update that ends before its feed stage
 			if !present(f.path(".probe")) || !present(f.path(".probe.src")) {
 				t.Fatal("before: the changed probe body and the record of its source stand")
 			}

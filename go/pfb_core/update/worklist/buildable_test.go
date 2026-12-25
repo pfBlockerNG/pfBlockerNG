@@ -9,22 +9,18 @@ import (
 
 // A capped pending feed leaves pending once its cap verdict stands: the next Update, given what this one left pending, does
 // not build it past the cap.
-// Inside the window or outside it, where the build waits for the apply.
 func TestRetryCappedPendingFeedIsNotBuiltLater(t *testing.T) {
-	for _, inWindow := range []bool{true, false} {
-		f := newFixture(t, "http://192.0.2.1/list")
-		writeFile(t, f.path(".fail"), "") // checked without a probe
-		in := f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}, PendingFeeds: []string{"ipv4:A_v4"}})
-		in.SkipFeed, in.Failures, in.InWindow = 1, map[string]int{"A_v4": 1}, inWindow
-		first := build(t, in)
-		if item := onlyItem(t, first); item.Outcome != OutcomeRetryCapReach || present(f.path(".fail")) {
-			t.Fatalf("in window %v, first Update: item %+v, fail marker stands %v; want the cap reached and its marker "+
-				"consumed", inWindow, item, present(f.path(".fail")))
-		}
-		next := build(t, f.input(Input{Trigger: "apply", PendingFeeds: first.PendingFeeds}))
-		if len(next.Items) != 0 || len(next.PendingFeeds) != 0 {
-			t.Fatalf("in window %v, next Update: plan %+v, want the capped feed neither built nor pending", inWindow, next)
-		}
+	f := newFixture(t, "http://192.0.2.1/list")
+	writeFile(t, f.path(".fail"), "") // checked without a probe
+	in := f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}, PendingFeeds: []string{"ipv4:A_v4"}})
+	in.SkipFeed, in.Failures = 1, map[string]int{"A_v4": 1}
+	first := build(t, in)
+	if item := onlyItem(t, first); item.Outcome != OutcomeRetryCapReach || present(f.path(".fail")) {
+		t.Fatalf("first Update: item %+v, fail marker stands %v; want the cap reached and its marker consumed", item, present(f.path(".fail")))
+	}
+	next := build(t, f.input(Input{Trigger: "apply", PendingFeeds: first.PendingFeeds}))
+	if len(next.Items) != 0 || len(next.PendingFeeds) != 0 {
+		t.Fatalf("next Update: plan %+v, want the capped feed neither built nor pending", next)
 	}
 }
 

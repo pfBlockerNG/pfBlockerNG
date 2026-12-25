@@ -203,17 +203,6 @@ func TestThePreHookFiresOnlyWhenAPassRuns(t *testing.T) {
 			t.Error("the pre hook fired on an Update with nothing due")
 		}
 	})
-	t.Run("outside the window", func(t *testing.T) {
-		fx := newLoopFixture(t)
-		fx.settings["ingest"]["applyWindow"] = outsideWindow(t)
-		fx.reply(t)
-		if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}); err != nil {
-			t.Fatal(err)
-		}
-		if _, ran := readHook(t, fx, "pre"); ran {
-			t.Error("the pre hook fired on an Update deferred outside the apply window")
-		}
-	})
 	t.Run("no Outpost link", func(t *testing.T) { // Core has no hook folder of its own (#4452), nor takes its working directory for one
 		fx := newLoopFixture(t)
 		process.SetLink(nil)

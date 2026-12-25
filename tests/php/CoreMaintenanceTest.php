@@ -56,7 +56,7 @@ final class CoreMaintenanceTest extends TestCase
 		$GLOBALS['pfb_test_logger_calls'] = [];
 		config_set_path('installedpackages/pfblockerng/config/0', [
 			'skipfeed' => '0', 'pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '7',
-			'pfb_schedule_hour' => '0', 'pfb_schedule_minute' => '0', 'pfb_quiet_hours' => '',
+			'pfb_schedule_hour' => '0', 'pfb_schedule_minute' => '0',
 		]);
 		config_set_path('installedpackages/pfblockernglistsv4/config', [[
 			'aliasname' => 'Test', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'schedule_override' => '',
@@ -90,13 +90,6 @@ final class CoreMaintenanceTest extends TestCase
 				return ['status' => 200, 'body' => ['running' => $running, 'update' => NULL, 'log' => '', 'next' => 0], 'error' => NULL];
 			}
 		);
-	}
-
-	private function windowShut(): void
-	{
-		$start = ((int) date('G') + 12) % 24;
-		PfbConfig::writeSystem('gen/pfb_quiet_hours', sprintf('%02d:00-%02d:01', $start, $start));
-		$this->assertFalse(pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')), 'fixture: now is outside the window');
 	}
 
 	/** @return array<string, array{bool, list<string>}> whether Core reports an Update running, the VIP rows the run leaves */
@@ -196,19 +189,7 @@ final class CoreMaintenanceTest extends TestCase
 		$this->assertFileExists($record, 'the apply Core starts carries it, and the apply drops it');
 	}
 
-	public function testAPendingChangeOutsideTheWindowIsRecordedAsWaiting(): void
-	{
-		$this->windowShut();
-		pfb_mark_pending_changes();
-		pfb_sync_apply_record('failed', 'an earlier apply', $this->dir, TRUE);
-
-		$this->maintain();
-
-		$apply = pfb_sync_receive_state_read($this->dir)['apply'];
-		$this->assertSame(['waiting', 'outside the apply window'], [$apply['outcome'], $apply['reason']]);
-	}
-
-	public function testInsideTheWindowNoWaitingIsRecorded(): void
+	public function testAPendingChangeLeavesTheApplyRecordAsItIs(): void
 	{
 		pfb_mark_pending_changes();
 		pfb_sync_apply_record('failed', 'an earlier apply', $this->dir, TRUE);

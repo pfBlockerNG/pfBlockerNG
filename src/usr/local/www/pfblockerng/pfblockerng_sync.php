@@ -274,7 +274,7 @@ $section->addInput(new Form_Select(
 		. '</ul>'
 		. '<p>When the receiver applies the changes:</p>'
 		. '<ul>'
-		. '<li><strong>Policy and lists (local settings stay local)</strong>: <strong>pfB-DNS</strong> settings at once; DNSBL and the DNS redirect rules in the Update it then starts, inside its apply window.</li>'
+		. '<li><strong>Policy and lists (local settings stay local)</strong>: <strong>pfB-DNS</strong> settings at once; DNSBL and the DNS redirect rules in the Update it then starts.</li>'
 		. '<li>The legacy scopes: <strong>pfB-DNS</strong> settings within 15 minutes; everything an Update builds at its next Update or <strong>Run Now</strong> on <strong>Update</strong>.</li>'
 		. '</ul>'
 		. '<p><strong>Note:</strong> If <strong>System &gt; High Availability Sync</strong> also copies firewall rules, enable matching <strong>DNSBL IP</strong> settings on both nodes. Otherwise the peer skips the <code>pfB_DNSBLIP_v4</code> and <code>pfB_DNSBLIP_v6</code> rules as "Unresolvable alias".</p></div>');
