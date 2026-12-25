@@ -2925,8 +2925,8 @@ the blockers below are structural, not version drift.
   `vpn_networks`/`negate_networks`/`tonatsubnets` (`network`), identical CE 2.8.0..master,
   extensible at runtime via `add_reserved_table()` — are ALL address-bearing types, so they
   pass any address-field validation while having **no `aliases/alias` entry**: the Advanced
-  In/Outbound rule builder (`pfblockerng.inc`, non-empty `address` required) silently drops
-  them, and `pfb_redirect_exclude_source()` would risk emitting a negated source for a pf
+  In/Outbound rule builder (`pfblockerng.inc`) would limit the rule to a system table, and
+  `pfb_redirect_exclude_source()` would risk emitting a negated source for a pf
   table that may not exist (`bogons` without block-bogons ⇒ whole-ruleset load failure, the
   #664 class). Save-time validators therefore resolve via `pfb_alias_type()` (returns `NULL`
   for anything not in the configuration — reserved names included) so a reserved name is

@@ -258,6 +258,90 @@ def test_709_invert_v4_list_members_reach_pf_table(download_loop_vm: SmokeVM) ->
 
 
 # --------------------------------------------------------------------------- #
+# #6048 — a rule never loads without the aliases that limit it
+# --------------------------------------------------------------------------- #
+
+_LIMIT_PORTS = "smoke6048ports"
+_LIMIT_HOSTS = "smoke6048hosts"
+
+
+def _set_limit_aliases(vm: SmokeVM, addresses: dict[str, str]) -> None:
+    """Make ``addresses`` (alias name to address) the only #6048 aliases in pfSense's config."""
+    types = {_LIMIT_PORTS: "port", _LIMIT_HOSTS: "host"}
+    rows = ", ".join(
+        h._php_kv_array({"name": name, "type": types[name], "address": address, "descr": "", "detail": ""})
+        for name, address in addresses.items()
+    )
+    snippet = (
+        "$aliases = array_filter(config_get_path('aliases/alias', []) ?: [],\n"
+        "    fn($alias) => !str_starts_with($alias['name'] ?? '', 'smoke6048'));\n"
+        f"config_set_path('aliases/alias', array_merge(array_values($aliases), [{rows}]));\n"
+        "write_config('pfBlockerNG smoke: set limit aliases');\n"
+        "echo 'OK';"
+    )
+    result = h.php_eval(vm, snippet)
+    if result.returncode != 0 or "OK" not in result.stdout:
+        raise RuntimeError(f"_set_limit_aliases failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
+
+
+def test_6048_permit_rule_never_loads_without_its_limits(download_loop_vm: SmokeVM) -> None:
+    """A Permit rule limited by aliases is limited, or is not loaded at all.
+
+    **Given** a Permit Inbound IP group whose rule is limited to a port alias and a host alias,
+
+    **When** an Update runs while both aliases hold an entry, then while one is empty or gone,
+
+    **Then** pf holds the rule with both limits, also when the host alias is empty (an empty table
+    matches nothing); in every other case pfSense skips the rule and files a notice that names the alias.
+    """
+    vm = download_loop_vm
+    both = {_LIMIT_PORTS: "8443", _LIMIT_HOSTS: "192.0.2.10"}
+    spec = h.IpCase(aliasname="smoke6048", feed_url="", header="smoke6048", action="Permit_Inbound", family="v4")
+    spec.feed_url = h.write_local_feed(vm, "smoke6048.txt", "203.0.113.60\n")
+
+    def loaded_rules() -> list[str]:
+        h.reload(vm, "update")
+        h.apply_filter_sync(vm)
+        result = vm.ssh(h.PFCTL, "-sr", timeout=30)
+        assert result.returncode == 0, f"pfctl -sr failed: {result.stderr!r}"
+        return [line for line in result.stdout.splitlines() if f"<{spec.alias}" in line]
+
+    def unlimited(rules: list[str]) -> list[str]:
+        return [line for line in rules if "port = 8443" not in line or f"to <{_LIMIT_HOSTS}" not in line]
+
+    try:
+        _set_limit_aliases(vm, both)
+        h.inject(vm, spec)
+        limits = {"autoproto_in": "tcp", "autoports_in": "on", "aliasports_in": _LIMIT_PORTS}
+        limits |= {"autoaddr_in": "on", "aliasaddr_in": _LIMIT_HOSTS}
+        _set_row_advanced_fields(vm, "pfblockernglistsv4", "0", _ADVANCED_FIELD_DEFAULTS | limits)
+
+        rules = loaded_rules()
+        assert rules and not unlimited(rules), f"expected the rule with both limits, got: {rules!r}"
+
+        _set_limit_aliases(vm, both | {_LIMIT_HOSTS: ""})
+        rules = loaded_rules()
+        assert rules and not unlimited(rules), f"empty host alias: expected the rule with both limits, got: {rules!r}"
+        members = h.pfctl_table_members(vm, _LIMIT_HOSTS)
+        assert members == [], f"empty host alias: expected an empty table, got: {members!r}"
+
+        for state, unresolved, addresses in (
+            ("empty port alias", _LIMIT_PORTS, both | {_LIMIT_PORTS: ""}),
+            ("no port alias", _LIMIT_PORTS, {_LIMIT_HOSTS: both[_LIMIT_HOSTS]}),
+            ("no host alias", _LIMIT_HOSTS, {_LIMIT_PORTS: both[_LIMIT_PORTS]}),
+        ):
+            _set_limit_aliases(vm, addresses)
+            h.php_eval(vm, "require_once('notices.inc'); close_notice('all');")
+            rules = loaded_rules()
+            assert not rules, f"{state}: expected pfSense to skip the rule, got: {rules!r}"
+            notices = h.php_eval(vm, "require_once('notices.inc'); echo json_encode(get_notices() ?: []);").stdout
+            assert unresolved in notices, f"{state}: expected a notice that names {unresolved}, got: {notices!r}"
+    finally:
+        _set_limit_aliases(vm, {})
+        h.php_eval(vm, "require_once('notices.inc'); close_notice('all');")
+
+
+# --------------------------------------------------------------------------- #
 # #710 — the DNSBLIP auto rule keeps its configured Invert (index != 0)
 # --------------------------------------------------------------------------- #
 

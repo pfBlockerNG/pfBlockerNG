@@ -4761,8 +4761,8 @@ function pfb_alias_rename_followup(string $old_name, string $new_name): bool
 	// Single-config sections store the same four keys on config/0: the DNSBL
 	// settings tab (pfblockerng_dnsbl.php) and every GeoIP continent tab
 	// (pfblockerng.php). pfSense's alias rename skips installedpackages/* here
-	// too, so the built DNSBL/GeoIP rule stops matching the stale name and
-	// silently drops its In/Out restriction (#708). The continent section names
+	// too, so the built DNSBL/GeoIP rule would keep the stale name and pfSense
+	// would skip the rule (#708). The continent section names
 	// are 'pfblockerng' + the continent name lowercased with spaces removed
 	// (the $conf_type the GeoIP page derives from $pfb['continents']).
 	$cfg0_sections = [
@@ -4863,9 +4863,8 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
  *     that cache is empty and every existing alias is reported missing (#636);
  *   - alias_get_type() gives reserved system table names (bogons, virusprot, ...)
  *     precedence over the configuration, so a reserved name passes save-time
- *     validation here while the rule builder (which requires an aliases/alias
- *     entry with a non-empty address) silently ignores it — an accepted setting
- *     that is dead at rule build. Reserved names must be rejected at save.
+ *     validation here although it names no alias of the user's: an address limit
+ *     would be a system table. Reserved names must be rejected at save.
  *
  * @param  array $post           The submitted form ($_POST).
  * @return array<int, string>    Human-readable input-error strings (empty when valid).

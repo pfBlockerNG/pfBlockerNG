@@ -11936,35 +11936,15 @@ function pfb_determine_list_detail($list='', $header='', $confconfig='', $key=''
 		$conf_value	= static function (string $field) use ($conf_config, $registered): mixed {
 			return $registered ? PfbConfig::read("dnsbl/{$field}") : ($conf_config[$field] ?? '');
 		};
-		$autotype	= array( 'autoports' => 'aliasports', 'autoaddr' => 'aliasaddr');
-
 		foreach (array('_out', '_in') as $dir) {
 
 			$pfbarr['aproto' . $dir]	= $conf_value('autoproto' . $dir);
 			$pfbarr['anot' . $dir]		= $toggle_enabled('autonot' . $dir) ? 'on' : '';
 			$pfbarr['aaddrnot' . $dir]	= $toggle_enabled('autoaddrnot' . $dir) ? 'on' : '';
 			$pfbarr['agateway' . $dir]	= $conf_value('agateway' . $dir);
-			$pfbarr['aports' . $dir]	= $pfbarr['aaddr' . $dir] = '';	// no alias selected, or it is empty: no port/destination match
-
-			foreach ($autotype as $akey => $atype) {
-				if ($toggle_enabled($akey . $dir)) {
-					$alias_name = $conf_value($atype . $dir);
-					foreach (config_get_path('aliases/alias', []) as $palias) {
-						if ($palias['name'] == $alias_name) {
-							if (!empty($palias['address'])) {
-								switch($akey) {
-									case 'autoports':
-										$pfbarr["aports{$dir}"] = $alias_name;
-										break;
-									case 'autoaddr':
-										$pfbarr["aaddr{$dir}"] = $alias_name;
-										break;
-								}
-							}
-						}
-					}
-				}
-			}
+			// issue #6048: by name, whatever the alias holds. pfSense skips a rule when an alias is gone or its port alias is empty; an empty host or network alias is an empty table
+			$pfbarr['aports' . $dir]	= $toggle_enabled('autoports' . $dir) ? $conf_value('aliasports' . $dir) : '';
+			$pfbarr['aaddr' . $dir]		= $toggle_enabled('autoaddr' . $dir) ? $conf_value('aliasaddr' . $dir) : '';
 		}
 	}
 
