@@ -113,6 +113,7 @@
 	"pfbdns.mode": false,
 	"pfbdns.servers": false,
 	"pfbdns.transport": false,
+	"pfbdns.ztaExempt": false,
 	"pfbdns.ztaInterfaces": false,
 	"pfbdns.ztaMode": false,
 	"policy/clients.policies.cnameValidation": false,

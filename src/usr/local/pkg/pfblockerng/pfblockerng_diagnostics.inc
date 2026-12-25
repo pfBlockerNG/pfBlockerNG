@@ -63,7 +63,7 @@ final class PfbDiagExport
 			uniupstream uniupstream2
 			pfb_dns pfb_dns_dnsbl_migrated pfb_dns_doh pfb_dns_doh_port pfb_dns_doh_port6 pfb_dns_doh_interface pfb_dns_doq pfb_dns_doq_port
 			pfb_dns_doq_port6 pfb_dns_doq_interface pfb_dns_ddr pfb_dns_interface pfb_dns_dot pfb_dns_dot_port pfb_dns_dot_port6
-			pfb_dns_dot_interface pfb_dns_sslcertref pfb_dns_ddr_doh_443_interfaces pfb_zta_interfaces pfb_zta_mode pfb_dns_mode pfb_dns_servers pfb_dns_transport
+			pfb_dns_dot_interface pfb_dns_sslcertref pfb_dns_ddr_doh_443_interfaces pfb_zta_exempt pfb_zta_interfaces pfb_zta_mode pfb_dns_mode pfb_dns_servers pfb_dns_transport
 			pfb_dns_cache_max pfb_dns_cache_size pfb_dns_max_* pfb_dns_idle_timeout
 			enable log_level rules_all_interfaces rules_interfaces rules_log rules_tag rule_v4 rule_v6 appsec_timeout appsec_failure_action captcha_provider
 			aliasname format state header credential script_pre script_post cron dow order sort logging srcint filter_top1m whois_convert stateremoval
@@ -73,7 +73,7 @@ final class PfbDiagExport
 			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader maxmindLocale top1mProvider postScript
 			preScript updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
-			transport ztaInterfaces ztaMode cnameValidation deny.domain permit.domain whitelist.domain
+			transport ztaExempt ztaInterfaces ztaMode cnameValidation deny.domain permit.domain whitelist.domain
 			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
 			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldBlacklist.tld tldExclusions.domain tldWildcard
 			top1m top1mInclusions.tld aliases.alias blacklistLogging dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
