@@ -146,7 +146,7 @@ type Stage struct {
 	// Redact knows, so it is left out of the record of a line that holds one.
 	Redact func(text string) string
 
-	// starFiles is scriptInput's digest of the Starlark files, read once for all feeds of the Update. A file edited after that differs from
+	// starFiles is scriptInput's digest of the Starlark files, read once for all feeds of this Stage. A file edited after that differs from
 	// it at the next Update.
 	starFiles string
 }
@@ -847,7 +847,7 @@ func (s *Stage) sinks() output.Sinks {
 	return output.Sinks{Log: s.Log, Transcript: s.Transcript, Errors: s.Errors}
 }
 
-// parseInput is the record of what a parse of f makes its lists of: the normalized download at path, every setting the parse reads and
+// parseInput is the record of what a parse of f makes its lists of: the normalized download at path, the settings the parse reads (parseSettings) and
 // the list scripts that run (scriptInput); "" when the download cannot be read. A whois that resolved only ASes with no prefix of the
 // family publishes the list empty where the same input otherwise keeps a custom list's last one, so noPrefixes is part of it (issue #4473).
 func (s *Stage) parseInput(path string, f Feed, pre, post string, noPrefixes bool) string {
@@ -961,7 +961,7 @@ func (s *Stage) settingsChanged(f Feed, pre, post string) bool {
 	return recorded == "" || recorded != s.parseInput(norm, f, pre, post, false) && recorded != s.parseInput(norm, f, pre, post, true)
 }
 
-// parseSettings is every setting the parse of f reads, as its configuration.
+// parseSettings is the settings the parse of f reads, as its configuration, but for the converter requirement and the ET IQRisk categories.
 func (s *Stage) parseSettings(f Feed) string {
 	if f.Kind == "dnsbl" {
 		// A permit feed is not held to the regex caps: its action is part of the input, so that a feed turned to deny

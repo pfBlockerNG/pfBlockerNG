@@ -65,7 +65,7 @@ type Config struct {
 	// Released (may be nil) runs once the recoveries of a Recover or a Start are over, whatever they found, and a Start has asked the
 	// gate: a writer refused while they had the receipt's lifetime lock can try again (issue #4993). It must not recover.
 	Released func()
-	// ApplyOwed (may be nil: never) reports that an apply is owed (update.ApplyOwed) and none has succeeded since, or that a change waits for an
+	// ApplyOwed (may be nil: never) reports that an apply is owed (update.ApplyOwed), or that a change waits for an
 	// apply (issue #4599), with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
 	ApplyOwed func() bool
 	// NoticeApply (may be nil: never) is ApplyOwed for a notice that a change waits for an apply (ApplyDue), whatever the

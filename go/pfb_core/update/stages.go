@@ -86,8 +86,9 @@ func readUpdaterState(dir string) updaterState {
 	return st
 }
 
-// ApplyOwed reports whether the Updater's state in dir records an apply that failed (a firewall reload it did not launch
-// included), or that began to parse feeds again after a changed setting (issue #5909), and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
+// ApplyOwed reports whether the Updater's state in dir records an apply as owed: one failed (a firewall reload it did not launch
+// included) or began to parse feeds again after a changed setting, or a manual Update left out a feed with one (issue #5909), and none
+// has made that good since. Core's scheduler then asks for an apply Update.
 func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
 }

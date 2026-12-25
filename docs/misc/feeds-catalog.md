@@ -67,9 +67,10 @@ A feed of a list can hold that ID (issue #5692), in these cells of its row:
 - A row with the format GeoIP, Whois, ASN or RSync always has its own source, and so has a feed whose catalog URL holds `_API_KEY_`, which the user
   fills in.
 - Everything else of the row, such as its name, state, format and action, is the user's. The catalog only fills it in when the feed is added.
-- Core records the source that a feed has (`<header>.orig.src`) and sends no `If-None-Match` or `If-Modified-Since` of one source to
+- Core records the source that a feed's saved download came from (`<header>.orig.src`) and sends no `If-None-Match` or `If-Modified-Since` of one source to
   another. So the next check of a feed that moved, on its schedule, downloads the whole list, and so does a forced download that reaches the feed (one on Hold, or in a
-  group updated Never, only with all feeds). An Update that does not check the feed uses the list it has, as for any other feed.
+  group updated Never, only with all feeds). An Update that does not check the feed uses the list it has, as for any other feed, and an
+  `apply` does not parse the download of the former source again for a changed setting.
   The first check after an upgrade from a version without the record downloads the whole list too.
 - A feed that no longer exists stays in the catalog with the status `discontinued`, and a script that lists may name stays in the
   bundle.
