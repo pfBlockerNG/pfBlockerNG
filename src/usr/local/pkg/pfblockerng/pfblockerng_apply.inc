@@ -434,6 +434,18 @@ function pfb_dnsbl_publish_result(bool $published, ?callable $logger = NULL): bo
 	return TRUE;
 }
 
+// Group => lines of the lists this publication put in use. A group of $feeds with no published file is 0.
+function pfb_dnsbl_published_counts(array $manifest, array $feeds): array {
+	global $pfb;
+
+	$counts = array_fill_keys(array_column($feeds, 'group'), 0);
+	$root = dirname($pfb['unbound_py_sources']);
+	foreach ($manifest['feeds'] as $row) {
+		$counts[$row['group']] += pfb_count_lines("{$root}/{$row['raw']}") ?? 0;
+	}
+	return $counts;
+}
+
 /**
  * The IP aliases an Update built a list or an alias file for and has not loaded into their tables yet. The names of an
  * Update that ended partway stay here, and the next Update takes those aliases for changed.
@@ -2491,6 +2503,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// Lists an earlier Update built and did not publish, or published and did not load into the resolver: it ended partway,
 	// or the publication failed. They are published and loaded in this pass.
 	$pfb_dnsbl_unapplied		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
+	$pfb_dnsbl_held		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_held");	// tried again each Update; an unchanged set does not reload
 	$pfb['updateip']		= $pfb_dnsbl_unapplied;	// Flag to signal updates to DNSBL IP lists
 	$pfb['unapplied_write_failed']	= FALSE;	// pfb_unapplied_write() has logged in this pass
 	$pfb_py_feeds			= array();	// ADR-06: per-feed manifest rows [header,group,log] for pfb_unbound_python_sources()
@@ -4044,10 +4057,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// issue #5497: a changed group order, mode or manifest setting is published even when no list was built again.
 	// A scheduled pass applies no saved change, so it leaves this to the next full pass. Lists that an earlier pass built and
-	// did not apply go out in either.
-	$pfb_dnsbl_republish = !$pfb['domain_update'] && !empty($lists_dnsbl_all) && ($pfb_dnsbl_unapplied
+	// did not apply, and a feed held back for RAM, go out in either. The held set is not a resolver reload by itself.
+	$pfb_dnsbl_republish = !$pfb['domain_update'] && !empty($lists_dnsbl_all) && ($pfb_dnsbl_unapplied || $pfb_dnsbl_held
 	    || empty($pfb['scheduled_runtime_cron']) && pfb_dnsbl_manifest_outdated($pfb_py_feeds));
-	$pfb['dnsbl_publish_retry'] = !$pfb['domain_update'] && $pfb_dnsbl_unapplied;	// no list built in this pass
+	$pfb['dnsbl_publish_retry'] = !$pfb['domain_update'] && ($pfb_dnsbl_unapplied || $pfb_dnsbl_held);	// no list built in this pass
 	if ($pfb_dnsbl_republish) {
 		$pfb['domain_update'] = TRUE;
 	} elseif (!$pfb['domain_update'] && !$pfb['save'] && !empty($lists_dnsbl_all)
@@ -4070,7 +4083,28 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// parse/normalise/classify (the dropped shell/PHP passes) and emits
 			// pfb_py_count itself.
 			$pfb['dnsbl_publish_for'] = md5(serialize([$pfb_py_feeds, pfb_unbound_py_manifest_settings()]));	// what a notice is told for
-			$pfb_dnsbl_published = pfb_dnsbl_publish_result(pfb_unbound_python_sources($pfb_py_feeds) !== FALSE);
+			// Read only while a feed is waiting: no list is built when it goes out, so a pass that ends after this publication
+			// leaves the record and the next one reloads.
+			$pfb_dnsbl_md5 = $pfb_dnsbl_held ? @md5_file($pfb['unbound_py_sources']) : FALSE;
+			$pfb_dnsbl_manifest = pfb_unbound_python_sources($pfb_py_feeds);
+			$pfb_dnsbl_published = pfb_dnsbl_publish_result($pfb_dnsbl_manifest !== FALSE);
+			if ($pfb_dnsbl_held && $pfb_dnsbl_published && @md5_file($pfb['unbound_py_sources']) !== $pfb_dnsbl_md5) {
+				pfb_unapplied_write('pfb_dnsbl_unapplied', '');
+			}
+			// The group loop counted the lists it built. A feed held back for RAM is not in use at that size.
+			if ($pfb_dnsbl_manifest !== FALSE && ($pfb_dnsbl_held || !empty($pfb['dnsbl_held']))) {
+				$counts = pfb_dnsbl_published_counts($pfb_dnsbl_manifest, $pfb_py_feeds);
+				if ($pfb['dnsbl_tld_wildcard']) {
+					$dnsbl_tld_group_counts = $counts + $dnsbl_tld_group_counts;
+				} else {
+					$shown = array_column($pfb['dnsbl_info_stats'] ?? array(), 'entries', 'groupname');
+					foreach ($counts as $group => $lines) {
+						if (!array_key_exists($group, $shown) || (int) $shown[$group] !== $lines) {
+							dnsbl_stats_update('update', $group, $lines);
+						}
+					}
+				}
+			}
 			// No list is new here, and a cause that stays (lists that do not fit in RAM, a full disk) fails every pass:
 			// the hold for it would keep the whitelist, the ini and every reload back for good.
 			if ($pfb_dnsbl_republish && $pfb['dnsbl_publish_failed']) {
@@ -4125,6 +4159,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			pfb_top1m_teardown_call();
 			unlink_if_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
 			@unlink("{$pfb['dbdir']}/pfb_dnsbl_told");
+			@unlink("{$pfb['dbdir']}/pfb_dnsbl_held");
 			pfb_sync_status_close('dnsbl', 'dnsbl', 'publish', $pfb['dbdir']);
 		}
 	}
