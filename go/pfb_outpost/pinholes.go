@@ -166,7 +166,7 @@ func (p *pfTables) suspendEnforce(ctx context.Context, announced bool) error {
 
 // replacePinholes makes c all there is. The tagging comes after the pinholes, so that none is missing once connections are tagged, and
 // Enforce after that. Turned off, the tagging goes first, and Enforce goes before anything that can fail. A client's anchor that pf
-// refuses holds up no other: Enforce can be on already, and what does not open is rejected.
+// refuses holds up no other and no exemption, as Enforce can be on already, and what does not open is rejected. Only Enforce does not start then.
 func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) error {
 	var off error
 	if len(c.Interfaces) == 0 {
@@ -204,7 +204,7 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 			}
 		}
 	}
-	if refused != nil || len(c.Interfaces) == 0 {
+	if len(c.Interfaces) == 0 {
 		return refused
 	}
 	// What goes to the firewall itself, and what no router forwards, is never denied.
@@ -233,14 +233,14 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 %[1]s inet6 to { fe80::/10 ff00::/8 } tag "%[3]s"
 %[7]sanchor "*" in on %[5]s
 %[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor, exempt), "-q", "-a", ztaAnchor); err != nil {
-		return err
+		return cmp.Or(refused, err)
 	}
-	if c.Enforce {
+	if c.Enforce && refused == nil {
 		if err := p.enforce(ctx, enforce); err != nil {
 			return err
 		}
 	}
-	return p.killExemptions(ctx, c)
+	return cmp.Or(refused, p.killExemptions(ctx, c))
 }
 
 // exemption is a table of what is never denied. No client's table has its name: see tableClient.

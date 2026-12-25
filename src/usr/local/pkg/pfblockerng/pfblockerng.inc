@@ -3790,9 +3790,9 @@ EOF;
 	done
 	/bin/rm -f {$daemonpid} {$childpid} {$corepid}
 	# issue #5744: nothing opens a pinhole from here on, so pfB-ZTA's Enforce rejects nothing until a Core runs. pfctl can fail beside a
-	# filter reload
+	# filter reload. An empty load, not -F, which fails in newer versions when the anchor is not there
 	tries=1
-	until /usr/bin/timeout -s TERM -k 2 10 {$pfctl} -q -a userrules/pfb_zta_enforce -F rules 2>/dev/null; do
+	until /usr/bin/timeout -s TERM -k 2 10 {$pfctl} -q -a userrules/pfb_zta_enforce -f /dev/null 2>/dev/null; do
 		if [ "\${tries}" -ge 3 ]; then
 			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] pfB-ZTA: Enforce could not be suspended, so it may go on blocking new connections"
 			break

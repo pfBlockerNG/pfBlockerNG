@@ -130,6 +130,8 @@ each attempt. A connection whose first packet was let through is marked as allow
 
 With `enforce` in the request, the chain `enforce` of the same table rejects what the chain `forward` marks as denied, before the platform's
 filter chains, and logs what `monitor` logs. TCP gets a reset, everything else an ICMP error.
+The table sees only packets that conntrack calls `new`. The platform has to drop those that it calls `invalid` or `untracked` itself, as a client could send some to a
+denied address.
 
 Core and this Outpost leave the table as it is when they stop, so Enforce goes on rejecting. While no Core runs, no reply opens an address: the
 platform has to suspend Enforce when it stops the service, and when Core cannot keep running. `nft flush chain inet pfb_zta enforce` does that, and leaves the marks. The first

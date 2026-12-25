@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,11 +249,13 @@ table inet admin {
 	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Enforce: true, Open: open})
 	wants("with Enforce", map[[2]string]string{{"10.9.0.10", "198.18.0.7"}: "allowed", {"2001:db8:9::10", "2001:db8:8::7"}: "allowed"})
 	nftRun(t, nftPath, platform)
-	for _, c := range [][]string{{"bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/11"}, {"bash", "-c", "exec 3<>/dev/tcp/2001:db8:8::8/11"},
-		{"ping", "-n", "-c", "1", "-W", "9", "-I", "10.9.0.11", "198.18.0.7"}} {
-		began := time.Now()
-		if out, err := lan(c...); err == nil || time.Since(began) > 5*time.Second {
-			t.Errorf("with Enforce, %q took %v, %v: %s; want it rejected at once", c, time.Since(began), err, out)
+	for _, c := range []struct {
+		answer  string
+		command []string
+	}{{"refused", []string{"bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/11"}}, {"refused", []string{"bash", "-c", "exec 3<>/dev/tcp/2001:db8:8::8/11"}},
+		{"From ", []string{"ping", "-n", "-c", "1", "-W", "9", "-I", "10.9.0.11", "198.18.0.7"}}} {
+		if out, err := lan(c.command...); err == nil || !strings.Contains(string(out), c.answer) {
+			t.Errorf("with Enforce, %q = %v: %s; want the answer of a reject, %q", c.command, err, out, c.answer)
 		}
 	}
 	_, _ = lan("timeout", "1", "bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/9") // its packet opens no connection: rejected, and not logged
@@ -280,16 +283,20 @@ table inet admin {
 
 	// a flow that nobody answers goes on when its pinhole closes, as one with a state in pf does, and a new one does not
 	nftRun(t, nftPath, platform)
-	flow := make(chan struct{})
+	flow, closed := make(chan struct{}), filepath.Join(t.TempDir(), "closed")
 	go func() {
 		defer close(flow)
-		_, _ = lan("bash", "-c", "exec 3<>/dev/udp/198.18.0.7/515; echo x >&3; sleep 2; for i in 1 2 3 4; do echo x >&3; sleep 0.1; done")
+		_, _ = lan("bash", "-c", "exec 3<>/dev/udp/198.18.0.7/515; echo x >&3; until [ -e "+closed+" ]; do sleep 0.1; done; for i in 1 2 3 4; do echo x >&3; done")
 	}()
-	time.Sleep(time.Second)
-	if n := counted("allowed"); n != 1 {
-		t.Errorf("%d packets of the flow were allowed before its pinhole closed; want 1", n)
+	for deadline := time.Now().Add(20 * time.Second); counted("allowed") == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first packet of the flow was not allowed")
+		}
 	}
 	must(link.PinholesPatch, link.PinholeChange{Close: open[:1]})
+	if err := os.WriteFile(closed, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	<-flow
 	going := counted("allowed")
 	if going < 2 {

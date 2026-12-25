@@ -437,7 +437,7 @@ and `enforce` rejects and logs them. A save takes effect at once, without an Upd
   pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass all` are exempt, so they are not logged.*
 - *Enforce. The anchor `userrules/pfb_zta_enforce`, which pf evaluates after `userrules/pfb_zta`, rejects what is still tagged `pfb_zta_denied`, before
   any rule of the administrator. It logs what Monitor logs, with a tracker of its own (`link.ZTAEnforceRule`), and Core writes the events to
-  `ip_block.log`. It rejects, and does not drop, so that the client stops at once and the firewall learns its MAC address. A `replace` loads the anchor last, and one that turns Enforce off empties it before
+  `ip_block.log`. It rejects, and does not drop, so that the client stops at once and the firewall learns its MAC address. A `replace` loads the anchor last, and not at all while pf refuses the pinholes of a client, and one that turns Enforce off empties it before
   anything that can fail. Connections that are open keep their states. A Core that crashes, and safe mode, change nothing in pf: Enforce goes on, though the DNS-only Core of safe mode
   logs nothing and learns no new address from a denied connection. While pfB-DNS cannot start, Enforce rejects every new connection that is not exempt. It is suspended only when no Core opens pinholes for long.
   The stop in Core's rc script empties the anchor once Core and the Outpost are gone, also when the Outpost died first. The Outpost empties it when the DNS-only Core of safe mode spends a

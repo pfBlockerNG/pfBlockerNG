@@ -19,7 +19,7 @@ const (
 	spare      = 5 * time.Minute
 	askWait    = 4 * time.Minute // bounds one request, past the Outposts' own bounds: one given up on would still run
 	maxOpening = 1024            // replies whose addresses are being opened at once
-	tellAfter  = 4               // failures in a row, 7 seconds at least, before the user is told: one beside a filter reload passes at once
+	tellAfter  = 4               // failures in a row, some seconds, before the user is told: one beside a filter reload passes at once
 	retryMost  = time.Minute     // a failing Outpost is asked again after a second, then after twice as long each time, up to this
 )
 

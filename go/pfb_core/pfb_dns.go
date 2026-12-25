@@ -42,7 +42,7 @@ import (
 const snapshotFile = "dnsbl.snapshot"
 
 // dnsPlatform is the DNS platform driver (outpostDNS on pfSense, fileDNS elsewhere): the platform document pfB-DNS is configured
-// from (go/internal/platform, #4448), and pfB-DNS's notice. The Outpost stops and starts Unbound for Standalone (#4303).
+// from (go/internal/platform, #4448), and the notices of pfB-DNS and pfB-ZTA. The Outpost stops and starts Unbound for Standalone (#4303).
 type dnsPlatform interface {
 	Platform(ctx context.Context) (json.RawMessage, error)
 	Notice(ctx context.Context, which, text string) error // which: settings.NoticeDNS or NoticeZTA

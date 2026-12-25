@@ -89,6 +89,7 @@ func TestSafeModeRunsCoreForDNSOnlyAndStartsItAgainHoweverOftenItExits(t *testin
 
 func TestADNSOnlyCoreThatKeepsExitingIsStartedAgainAndTheNoticeSaysSo(t *testing.T) {
 	shortRestarts(t)
+	enforcing(t)
 	dir := t.TempDir()
 	p := &fakePlatform{mode: "unbound", port: freePort(t)}
 	core := filepath.Join(dir, "core.sh")
@@ -153,9 +154,9 @@ func TestEnforceIsSuspendedOnceCoreCannotKeepRunning(t *testing.T) {
 	pf.enforcing.suspended = false // a new Outpost
 	carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true})
 	runSupervisor(t, &supervisor{core: filepath.Join(dir, "core.sh"), pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
-	waitFor(t, func() bool { return len(p.noticesFiled()) == 4 })
-	if last := p.noticesFiled()[3]; anchors.rejects() || !strings.Contains(last, "Enforce") {
-		t.Errorf("the next Outpost: rejecting %v, the notice %q; want it still suspended", anchors.rejects(), last)
+	waitFor(t, func() bool { return len(p.noticesFiled()) == 5 })
+	if last := p.noticesFiled()[3:]; anchors.rejects() || !strings.Contains(last[0], "Enforce") || !strings.Contains(last[1], "Enforce") || !strings.Contains(last[1], "DNS may not answer") {
+		t.Errorf("the next Outpost: rejecting %v, the notices %q; want it still suspended, and the last one to say that Core keeps stopping", anchors.rejects(), last)
 	}
 }
 
@@ -195,11 +196,12 @@ func TestTheSuspensionOfEnforceIsTriedAgain(t *testing.T) {
 	refusals = 1
 	anchors.fail = refuse
 	stop = runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
-	waitFor(t, func() bool { return len(p.noticesFiled()) == 5 })
-	if filed := p.noticesFiled()[3:]; anchors.rejects() || strings.Contains(filed[0], "Enforce") || !strings.Contains(filed[1], "Enforce") {
-		t.Errorf("the next Outpost: rejecting %v, notices %q; want it suspended, and only the last one to say so", anchors.rejects(), filed)
+	waitFor(t, func() bool { return len(p.noticesFiled()) >= 5 })
+	if filed := p.noticesFiled()[3:5]; anchors.rejects() || strings.Contains(filed[0], "Enforce") || !strings.Contains(filed[1], "Enforce") {
+		t.Errorf("the next Outpost: rejecting %v, notices %q; want it suspended, and only the second one to say so", anchors.rejects(), filed)
 	}
 	stop()
+	before := len(p.noticesFiled())
 
 	anchors = enforcing(t) // another one, whose Core stays up: the page says that Enforce is suspended, from the crash file
 	refusals = 1
@@ -208,7 +210,7 @@ func TestTheSuspensionOfEnforceIsTriedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
-	waitFor(t, func() bool { return len(p.noticesFiled()) == 6 })
+	waitFor(t, func() bool { return len(p.noticesFiled()) == before+1 })
 	if carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true}); anchors.rejects() {
 		t.Error("the replace of a Core that stays up ended the suspension that the crash file holds")
 	}

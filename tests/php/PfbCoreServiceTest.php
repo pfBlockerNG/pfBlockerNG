@@ -740,7 +740,7 @@ final class PfbCoreServiceTest extends TestCase
 	 */
 	public function testTheStopSuspendsEnforceOnceNothingRuns(): void
 	{
-		$flush = '-q -a userrules/pfb_zta_enforce -F rules';
+		$flush = '-q -a userrules/pfb_zta_enforce -f /dev/null'; // -F fails on an anchor that is not there, in newer versions of pfctl
 		foreach ([[TRUE, 0, 1], [FALSE, 0, 1], [TRUE, 2, 3], [TRUE, 9, 3]] as [$running, $fails, $runs]) {
 			$this->arrangeInstalled(running: $running, scenario: ['PFCTL_FAILS' => (string) $fails]);
 

@@ -754,11 +754,11 @@ $section->addInput(new Form_Select(
 	$pconfig['pfb_zta_mode'],
 	pfb_zta_modes()
 ))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
-  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. Default: <strong>Disabled</strong>.')
+  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Default: <strong>Disabled</strong>.')
 		. '<div class="infoblock"><ul>'
 		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
 		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>. Blocks nothing.') . '</li>'
-		. '<li>' . gettext('<strong>Enforce</strong>: also rejects them. They are <strong>Block</strong> entries there. Use <strong>Monitor</strong> first, and exempt what your devices need.') . '</li>'
+		. '<li>' . gettext('<strong>Enforce</strong>: also rejects them. They are <strong>Block</strong> entries there. Before that, exempt what <strong>Monitor</strong> shows that your devices need.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('Your own firewall rules can match the tags. Enter one in <strong>Tagged</strong>, under the rule\'s <strong>Advanced Options</strong>:') . '</p>'
 		. '<ul>'

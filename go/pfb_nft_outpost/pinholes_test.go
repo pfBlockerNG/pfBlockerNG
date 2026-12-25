@@ -91,7 +91,7 @@ func TestEnforceRejectsInAChainOfItsOwn(t *testing.T) {
 		_, enforce, ok := strings.Cut(script, "chain enforce {")
 		enforce, forward, _ := strings.Cut(enforce, "}")
 		if !ok || !strings.Contains(enforce, "reject with tcp reset") || strings.Contains(forward, "reject") || strings.Contains(forward, " log ") || !strings.Contains(forward, "0x80000000 != 0 jump enforce") ||
-			strings.Contains(enforce, ` log group 7 prefix "pfB block pfb_zta destination 177400702"`) != (group != "") {
+			strings.Contains(enforce, ` log group 7 prefix "pfB block pfb_zta destination 177400702"`) != (group != "") || strings.Contains(enforce, " log ") != (group != "") {
 			t.Errorf("with group %q:\n%s", group, script)
 		}
 	}

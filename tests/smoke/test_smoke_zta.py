@@ -493,7 +493,8 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
     # and one to an address of a reply is let through, by the administrator's other rules
     def asks(name: str, address: str, port: int) -> str:
         dig = f"dig +short +tries=1 +time=5 -b {CLIENT_LAN_IP} @{FIREWALL} {name}.{DOMAIN}; "
-        return net.on_client(dig + net.curl(CLIENT_LAN_IP, address, port)).split()[-1]
+        said = net.on_client(dig + net.curl(CLIENT_LAN_IP, address, port)).split()
+        return said[-1] if said[0] == address else f"DNS answers {said[:-1]}"
 
     assert asks("one", net.one, net.port) == "rc=0", net.pf()
     assert not net.reaches(CLIENT_LAN_IP, net.one, net.blocked_port), "Enforce overrides the administrator's rule"
@@ -527,11 +528,15 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
     assert not net.reaches(CLIENT_LAN_IP, net.two), f"the reset did not bring Enforce back:\n{net.pf()}"
 
     # When the administrator stops the service: nothing is blocked until it starts again
-    net.box.ssh(f"{h.PFB_CORE_RC} stop")
-    assert not enforced(), f"Enforce outlives the service:\n{net.pf()}"
-    assert net.reaches(CLIENT_LAN_IP, net.two), f"a connection is blocked without the service:\n{net.pf()}"
-    assert "does not answer" in net.status(), net.status()
-    net.box.ssh(f"{h.PFB_CORE_RC} start")
+    try:
+        net.box.ssh(f"{h.PFB_CORE_RC} stop")
+        assert not enforced(), f"Enforce outlives the service:\n{net.pf()}"
+        assert net.reaches(CLIENT_LAN_IP, net.two), f"a connection is blocked without the service:\n{net.pf()}"
+        assert "does not answer" in net.status(), net.status()
+    finally:
+        net.box.ssh(f"{h.PFB_CORE_RC} start")  # it stops first, and finds no Enforce rules: no failure either
+    said = net.box.ssh("grep -c 'Enforce could not be suspended' /var/log/system.log || true").stdout.strip()
+    assert said == "0", f"{said} stops say that they could not suspend Enforce"
     h.wait_core_api(net.box)
     h.wait_until(enforced, timeout=60, interval=1, what="the start did not bring Enforce back")
     assert not net.reaches(CLIENT_LAN_IP, net.two), f"the start did not bring Enforce back:\n{net.pf()}"
