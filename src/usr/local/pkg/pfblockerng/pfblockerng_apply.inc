@@ -938,6 +938,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	$pfb_padding = '/\b0+(?=\d)/';
 	$pfb_name_cut = '';
 	$pfb_auto_span = 0;
+	$pfb_unblanked = NULL;	// the row before a host is blanked in $raw_line, which keeps its length
 
 	if ($vtype == '_v4') {
 		// iBlocklist/PeerGuardian ".p2p": "<Org Name>:<start-ip>-<end-ip>" (sample "JKS Media, LLC:4.53.2.12-4.53.2.15").
@@ -993,6 +994,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				if (preg_match('/[%\x80-\xff]/', $pfb_host)) {
 					$pfb_rest = substr_replace($pfb_rest, str_repeat(' ', $pfb_length), $pfb_start, $pfb_length);
 					$raw_line = $pfb_scheme[0] . $pfb_rest;
+					$pfb_unblanked = $pfb_whole;
 				}
 			}
 			if ($pfb_numeric !== NULL && $pfb_numeric['ip'] !== $pfb_host) {
@@ -1009,6 +1011,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				}
 				// The host was the first entry of the row, so no range of the rest loads.
 				$raw_line = preg_replace($config['range'], ',', substr($pfb_rest, strlen($pfb_authority)));
+				$pfb_unblanked = NULL;
 			}
 		} elseif (($pfb_mapped = pfb_ipv4_from_mapped($pfb_whole)) !== NULL) {
 			// A whole-line IPv4-mapped IPv6 address on a v4 list is its IPv4 address.
@@ -1142,9 +1145,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			preg_match($config['range'], $raw_line, $matches, PREG_OFFSET_CAPTURE)) {
 			if (preg_match($config['ipv4'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) && $pfb_first[0][1] === $matches[0][1]) {
 				$pfb_pair = preg_replace($pfb_padding, '', [$matches[1][0], $matches[2][0]]);
-				// Where the range stands in the row as written: $raw_line may still have the blanks before the row.
-				$pfb_at   = strlen($pfb_name_cut) + $matches[0][1] - (strlen($raw_line) - strlen(ltrim($raw_line)));
-				if (pfb_ip_range_in_url($result['line'], $pfb_at, strlen($matches[0][0]), $pfb_pair, $config)) {
+				if (pfb_ip_range_in_url($pfb_unblanked ?? $pfb_name_cut . $raw_line, strlen($pfb_name_cut) + $matches[0][1],
+				    strlen($matches[0][0]), $pfb_pair, $config)) {
 					$a_cidr = ip_range_to_subnet_array($pfb_pair[0], $pfb_pair[1]);
 					$pfb_loads = FALSE;
 					if (!empty($a_cidr)) {
@@ -1152,7 +1154,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 							$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
 							if (!pfb_is_empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
 								$pfb_loads = TRUE;
-							} elseif (!$resolved) {
+							} elseif ($resolved) {
+								$result['suppressed'] = TRUE;
+							} else {
 								$result['parse_fail_delta']++;
 							}
 						}
