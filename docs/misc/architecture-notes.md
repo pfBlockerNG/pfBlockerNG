@@ -2254,7 +2254,8 @@ judges the normalized download, so decompressed and decoded, before the reuse ru
 pre-script is configured; one that is configured but missing fails the feed at `script` instead (issue #4381). A feed judged no plain text fails at `parse` with `converter_script_needed`,
 and as for `no_usable_entry` nothing of the run is published. The two never come together: this one ends the run before the parse. Because the stored download is judged on every run, a switched
 setting takes effect at the next Update that runs the feed, without a download. Not every Update does: an apply-only one leaves out a
-feed it already has, and a feed on Hold with a list and no script waits for a Reload. A custom list is no download and is not judged; the text Core
+feed it already has, and a feed on Hold with a list and no script waits for a Reload, unless a setting that the list was made with
+changed too (issue #5909). A custom list is no download and is not judged; the text Core
 makes itself (whois, ASN, GeoIP, a workbook's addresses) is in lines. The MIME gates and `pfb_feed_sanity` are as before and come first.
 
 - **A web page** opens with `<!doctype html>`, `<html>` or another tag that opens a page (`<head>`, `<title>`, `<div>`, ...), after

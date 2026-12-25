@@ -1500,7 +1500,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `trigger` | Runs | Other parameters |
 |---|---|---|
 | `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
-| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
+| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added), every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope`, `forceParse` and `forceDownload` are refused |
 
 What `forceDownload` downloads again, whether it is due or not and without asking the source whether it changed (issue #5906):
@@ -1515,6 +1515,11 @@ What `forceDownload` downloads again, whether it is due or not and without askin
 A feed whose body turns out unchanged is not parsed again without `forceParse`, but for one with a list script and a typed Custom
 List. With it every feed of the scope is parsed again, whatever `forceDownload` is, one that `scheduled` leaves out from its saved
 download, without a request. Only a feed that `forceDownload` downloads while its credential set lacks a value is not run.
+
+An `apply` parses a feed or a Blacklist category again, without asking its source, when a setting that its parse reads is not the one its list was made with: a
+list script, a CIDR limit, the format or another one. A script counts by its name: an edited one runs at the next Update that parses the
+feed. A feed that was never downloaded is downloaded, and a changed URL waits for the next scheduled check. An `apply` also runs a feed whose list
+script cannot run, so that `list_script_refused` is reported. A `manual` Update without a force follows such a change too, and so for a feed on `hold`.
 
 A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` and `all` alone. Without its saved download,
 `forceParse` leaves its list as it is. When its download fails, the feed keeps its list and nothing retries it. A feed that has no list

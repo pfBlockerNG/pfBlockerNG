@@ -167,7 +167,8 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	var want func(id string) bool
 	if in.Trigger == "apply" {
 		// an apply reads the folders of the kinds it has a stage for: it runs the pending feeds, every feed whose list was never
-		// published (a group a page save or an HA receive added), the custom lists (#3977: a page save's apply rebuilds a
+		// published (a group a page save or an HA receive added), every feed that a changed setting makes another list of, from its saved
+		// download (issue #5909), the custom lists (#3977: a page save's apply rebuilds a
 		// custom list it edited; one left as it was compares equal), and the Blacklist categories of a provider downloaded anew
 		// (#5500: a download no Update has built yet) or never published, from the file the provider's folder holds (#5555)
 		want = func(id string) bool {
@@ -179,15 +180,23 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	reparse := map[string]bool{} // the feeds an apply parses again from their saved download
 	if in.Trigger == "apply" {
 		kept := cands[:0]
 		for _, c := range cands {
 			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) {
 				b.pending[c.feed.ID] = true
 			}
-			if b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)) {
-				kept = append(kept, c)
+			switch {
+			case b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)):
+			case c.stop == "feed_folder_unrecoverable": // nothing can be compared: reported
+				b.pending[c.feed.ID] = c.marker == ""
+			case c.stop == "" && fetched(c) && c.stage.SettingsChanged(c.feed):
+				reparse[c.feed.ID] = true
+			default:
+				continue
 			}
+			kept = append(kept, c)
 		}
 		cands = kept
 	}
@@ -197,11 +206,15 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		plan = b.scheduled(cands)
 	case in.Trigger == "apply":
 		// the pending feeds, which settle adds, the custom lists, as a pass runs them, and the categories of a new download, as
-		// the walk runs them (a stopped one carries the marker, which keeps it), or never published: no probe, no outcome, no
-		// Extras
+		// the walk runs them (a stopped one carries the marker, which keeps it), or never published, and the feeds to parse again, for
+		// which the stage asks no source: no probe, no outcome, no Extras
 		plan = Plan{Decision: Now}
 		for _, c := range cands {
 			switch {
+			case reparse[c.feed.ID] && keepsList(c): // the stage follows the change, or holds one whose pre-script cannot run
+				plan.Items = append(plan.Items, b.hold(c, "none"))
+			case reparse[c.feed.ID]:
+				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Force: "parse"}))
 			case c.feed.Custom:
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Force: "none"}))
 			case c.marker != "":
@@ -682,7 +695,8 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 		case err != nil:
 			c.stop = "feed_folder_unrecoverable"
 		case f.Missing != nil && b.in.Force == "parse" && regularExists(c.path(".orig")),
-			f.Missing != nil && !b.in.AllFeeds && keepsList(c):
+			f.Missing != nil && !b.in.AllFeeds && keepsList(c),
+			f.Missing != nil && b.in.Trigger == "apply" && !b.pending[f.ID] && fetched(c):
 			// makes no request
 		case f.Missing != nil:
 			// Its fail marker goes: it would start a retry each quarter hour, and no retry can download the feed.
