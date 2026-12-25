@@ -771,16 +771,18 @@ final class OutpostApplyTest extends TestCase
 		$moved = $this->runSteps([$prime, ['config' => $on + ['nat/rule' => $created['nat'],
 			'filter/rule' => [...$rules, ['type' => 'pass', 'interface' => 'lan', 'descr' => 'My rule'], $dot]]] + $apply])[1];
 
+		$redir  = 'DNS redirect rule changes found';
+		$block  = 'DoT/DoQ block rule changes found';
 		$reload = 'Applying Filter Reload';
 		foreach ([
-			[$created, ['Created: pfB_DNS_Redirect_lan_v4', 'Created: pfB_DNS_Redirect_lan_v6', 'Created: pfB_DoT_Block_lan', $reload]],
+			[$created, [$redir, 'Created: pfB_DNS_Redirect_lan_v4', 'Created: pfB_DNS_Redirect_lan_v6', $block, 'Created: pfB_DoT_Block_lan', $reload]],
 			[$same, ['No changes to Firewall rules, skipping Filter Reload']],
-			[$modified, ['Modified: pfB_DoT_Block_lan', $reload]],
-			[$removed, ['Removed: pfB_DNS_Redirect_lan_v4', 'Removed: pfB_DNS_Redirect_lan_v6', 'Removed: pfB_DoT_Block_lan', $reload]],
-			[$moved, ['Rule order changed', $reload]],
+			[$modified, [$block, 'Modified: pfB_DoT_Block_lan', $reload]],
+			[$removed, [$redir, 'Removed: pfB_DNS_Redirect_lan_v4', 'Removed: pfB_DNS_Redirect_lan_v6', $block, 'Removed: pfB_DoT_Block_lan', $reload]],
+			[$moved, [$block, 'Rule order changed', $reload]],
 		] as [$r, $lines]) {
 			$this->assertSame(0, $r['exit'], $r['log']);
-			preg_match_all('/(?:Created|Modified|Removed): \S+|Rule order changed|.*Filter Reload/', preg_replace('/^<d> <t> /m', '', $r['log']), $logged);
+			preg_match_all('/(?:Created|Modified|Removed): \S+|Rule order changed|.* rule changes found$|.*Filter Reload/m', preg_replace('/^<d> <t> /m', '', $r['log']), $logged);
 			$this->assertSame($lines, $logged[0], $r['log']);
 		}
 	}
