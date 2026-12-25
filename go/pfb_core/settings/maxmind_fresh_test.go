@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 )
 
 // #5907: MaxMind requires current data, so no setting keeps old country data. The switch that stopped the country lists' download is
@@ -63,5 +65,22 @@ func TestAGeoIPFeedOnHoldLoadsAsEnabled(t *testing.T) {
 				t.Errorf("%s: %s of a GeoIP feed on hold = %v, want geoip_hold at its state", id, call, err)
 			}
 		}
+	}
+}
+
+// Scenario: GIVEN a GeoIP feed stored on hold that also names a feed of the feeds catalog (issues #5692, #5907)
+// WHEN the settings are read as an Update runs them THEN the feed is enabled, and still a GeoIP feed with its own source.
+func TestAStoredHoldOfAGeoIPFeedEndsWithACatalogFeedToo(t *testing.T) {
+	dir := writeStore(t, `{"format":1,"revision":3,"projections":{"feeds/ipv4":{"values":{"groups":[{"name":"G","feeds":[`+
+		`{"header":"NL","format":"geoip","state":"hold","url":"NL Netherlands","catalogFeed":"plain","catalogSource":true}]}]}}}}`)
+	st := open(t, dir)
+	st.UseCatalog(feedbundle.Catalog{Feeds: map[string]map[string]feedbundle.Source{"ipv4": {"plain": {URL: "https://new.example/list"}}}})
+	values, err := st.GetClear("feeds/ipv4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed := values["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)
+	if feed["state"] != "enabled" || feed["format"] != "geoip" || feed["url"] != "NL Netherlands" {
+		t.Errorf("the feed reads %v", feed)
 	}
 }
