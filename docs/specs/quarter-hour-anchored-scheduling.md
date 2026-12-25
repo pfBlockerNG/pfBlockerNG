@@ -77,7 +77,7 @@ and defaults On. Its help text is:
 > Extras refreshes, or pending applies.
 
 Turning scheduled feed updates Off suppresses future scheduled feed checks only. The Default
-Schedule and apply-window controls remain editable so an administrator can stage settings before
+Schedule controls remain editable so an administrator can stage settings before
 reenabling scheduled updates.
 
 **Default Schedule** is one control group backed by these registered fields:
@@ -197,7 +197,7 @@ last-known-good data, never clears or partially replaces good data, and never bl
 It retries at its next scheduled occurrence, not the next fixed tick; sooner only in an Update, other than an `apply`, that
 finds MaxMind, TOP1M or Blacklist data missing which the settings ask for.
 
-### Automatic Apply Window
+### Automatic Apply Window (removed by issue #5991)
 
 Expose registered `gen/pfb_quiet_hours` after Default Schedule as **Automatic Apply Window**:
 
@@ -304,7 +304,7 @@ migrated installation. Fresh groups inherit the Default Schedule (`schedule_over
     preservation, unchanged override values while Off, delta-aware authorization, disposable
     candidate validation without active-cache replacement, and saved configuration plus a visible
     warning on candidate failure.
-11. Automatic Apply Window tests prove empty, inclusive start, exclusive end, midnight wrap, equal-
+11. (Removed by issue #5991.) Automatic Apply Window tests prove empty, inclusive start, exclusive end, midnight wrap, equal-
     endpoint rejection, canonical storage, forgotten endpoints when unchecked, and pending apply at
     the first eligible tick.
 12. `PfbConfig` registry, adapter, inventory, grandfathering, and registered-path sniff tests cover

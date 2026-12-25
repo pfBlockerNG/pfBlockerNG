@@ -27,7 +27,7 @@ func TestPendingFeedsAreNeverLost(t *testing.T) {
 			feedstage.Change{Force: "download"}, nil},
 		{"outside the scope", Input{Trigger: "manual", Scope: "dnsbl", Force: "none"}, false,
 			feedstage.Change{}, []string{"ipv4:A_v4"}},
-		{"in-window walk", Input{Trigger: "scheduled"}, false,
+		{"scheduled walk", Input{Trigger: "scheduled"}, false,
 			feedstage.Change{Verdict: feedstage.VerdictChanged, Force: "none"}, nil},
 		{"apply", Input{Trigger: "apply"}, false, feedstage.Change{Verdict: feedstage.VerdictChanged, Force: "none"}, nil},
 		{"apply with the folder broken", Input{Trigger: "apply"}, true, feedstage.Change{}, []string{"ipv4:A_v4"}},

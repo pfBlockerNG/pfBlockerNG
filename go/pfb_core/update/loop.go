@@ -38,8 +38,8 @@ type Loop struct {
 	// and native, original for IP feeds and baselines, dnsbl for DNSBL feeds, the Blacklist providers), the GeoIP share
 	// ($pfb['geoipshare']), the country folder ($pfb['ccdir']; empty: cc in the share), the log folder ($pfb['logdir'];
 	// empty: the error, Extras and parse-error logs are not written) and Core's share, the files Core ships (dnsbl_psl and
-	// the SafeSearch lists, #4454). ASNTable is the ASN choices file (pfblockerng_asn.txt), Zoneinfo the time zone file the apply
-	// window is read in (--zoneinfo; empty: the local zone).
+	// the SafeSearch lists, #4454). ASNTable is the ASN choices file (pfblockerng_asn.txt), Zoneinfo the time zone file the days
+	// are counted in (--zoneinfo; empty: the local zone).
 	DBDir    string `json:"dbDir,omitempty"`
 	GeoIPDir string `json:"geoipShareDir,omitempty"`
 	CCDir    string `json:"ccDir,omitempty"`

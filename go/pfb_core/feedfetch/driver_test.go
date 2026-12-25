@@ -122,7 +122,7 @@ func TestALocalFeedTheDriverDoesNotServeInTimeTimesOut(t *testing.T) {
 	}
 }
 
-// An apply left outside the window ingests a local feed later than its probe (#4783 review): it publishes the bytes the file
+// A local feed may be ingested later than its probe (#4783 review): it publishes the bytes the file
 // holds at the ingest, never the probe's, as a local file Core reads itself.
 func TestALocalFeedIngestedAfterItsProbePublishesTheBytesOfTheIngest(t *testing.T) {
 	body := "192.0.2.1\n"

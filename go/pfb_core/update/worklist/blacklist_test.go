@@ -31,7 +31,7 @@ func newCategoryFixture(t *testing.T) *categoryFixture {
 	stage := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: feeds}, Fetcher: fetcher}
 	return &categoryFixture{db: db, feeds: feeds, in: Input{BlacklistDir: db,
 		Stages: map[string]*feedstage.Stage{"ipv4": stage, "ipv6": stage, "dnsbl": stage},
-		Settings: map[string]map[string]any{"feeds/ipv4": empty, "feeds/ipv6": empty, "feeds/dnsbl": empty, "feeds/geoip": empty,
+		Settings: map[string]map[string]any{"feeds/ipv4": empty, "feeds/ipv6": empty, "feeds/dnsbl": empty,
 			"schedule": {"categoryUpdates": true, "categoryProviders": []any{
 				map[string]any{"id": "UT1", "title": "UT1", "selected": true, "categories": "ads,porn-x"},
 				map[string]any{"id": "Other", "title": "Other", "selected": false, "categories": "ads"}}}}}}

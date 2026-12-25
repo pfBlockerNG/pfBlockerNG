@@ -558,11 +558,11 @@ func (u *updater) changeDetection() error {
 			}
 			u.issues = append(u.issues, issue)
 			u.didFeed(item, feedstage.Result{}, &issue)
-		}
-		// A feed the stage does not run finished with its check.
-		if item.Outcome != "" && item.Stopped != "" {
-			if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
-				return err
+			// A feed the stage does not run finished with its check.
+			if item.Outcome != "" {
+				if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
+					return err
+				}
 			}
 		}
 	}

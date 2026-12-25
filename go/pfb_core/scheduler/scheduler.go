@@ -191,9 +191,7 @@ func (s *Scheduler) RetryApply(refresh func()) {
 		return
 	}
 	refresh()
-	if due := s.cfg.NoticeApply; due != nil && due() {
-		_ = s.startApply() // logged there; an apply not started waits for the quarter hour
-	}
+	_ = s.ApplyDue() // logged there; an apply not started waits for the quarter hour
 }
 
 // evaluate plans what is due and asks for an Update of asked's trigger and package operation with it (always: force),

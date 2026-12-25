@@ -269,7 +269,6 @@ func corpusInput(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) (Input
 	for _, kind := range []string{"ipv4", "ipv6", "dnsbl"} {
 		settings["feeds/"+kind] = map[string]any{"groups": []any{}}
 	}
-	settings["feeds/geoip"] = map[string]any{"groups": []any{}}
 	digestBaseline := digest.Bytes([]byte(doc.Baseline))
 	for _, g := range c.Groups {
 		feeds := []any{}

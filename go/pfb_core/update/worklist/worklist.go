@@ -1,6 +1,6 @@
 // Package worklist decides the Core Updater's work for one Update (spec §3, stages 3 and 6, and the decision of stage 7):
 // which feeds stage 6 checks, in which order, what each feed the per-feed stage runs is handed (feedstage.Change), the
-// outcomes stage 17 reports, and whether the pass applies now, is left pending, or does not run. It ports the
+// outcomes stage 17 reports, and whether the pass applies or does not run. It ports the
 // former PHP pfb_core_update_run() routing, pfblockerng_sync_cron() walk and pfb_update_check(), held to the corpus
 // tests/updateloop/fixtures/worklist/scenarios.json. Its only I/O is the feed folders: feedstage.Recover, the probe, the
 // fail marker "<name>.fail" the stage leaves after a failed download (read; removed only where the walk consumes it),
@@ -57,7 +57,7 @@ type Input struct {
 	// PendingFeeds are the feeds earlier Updates left to the apply (Plan.PendingFeeds), which the Core Updater's state
 	// carries (sub-slice 9i).
 	PendingFeeds []string
-	// Settings are the projections as Store.GetClear answers them: feeds/ipv4, feeds/ipv6, feeds/dnsbl and feeds/geoip.
+	// Settings are the projections as Store.GetClear answers them: feeds/ipv4, feeds/ipv6 and feeds/dnsbl.
 	Settings map[string]map[string]any
 	// Stages are the per-feed stages by kind (ipv4, ipv6, dnsbl): their Paths.FeedDir is the kind's feed folder, their
 	// Fetcher makes the probe. Two kinds may share a folder.
@@ -512,11 +512,8 @@ func (b *builder) check(c candidate) verdict {
 		}
 		return verdict{verdict: feedstage.VerdictUnchanged, outcome: OutcomeRetryCapReach}
 	}
-	if present(c.path(".fail")) {
-		return changed("") // re-attempted, with no outcome until it succeeds
-	}
-	if !feedstage.ListsPublished(c.dir, f) {
-		return changed("") // a missing list is downloaded
+	if present(c.path(".fail")) || !feedstage.ListsPublished(c.dir, f) {
+		return changed("") // a failed or missing list is downloaded, with no outcome until it succeeds
 	}
 	info, err := os.Lstat(c.path(".orig"))
 	switch {

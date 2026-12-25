@@ -14,7 +14,7 @@ import (
 type Record struct {
 	LastStart int64         `json:"lastStart,omitempty"`
 	LastEnd   int64         `json:"lastEnd,omitempty"`
-	Open      []OpenFailure `json:"openFailures,omitempty"` // what the applies inside the window left failed
+	Open      []OpenFailure `json:"openFailures,omitempty"` // what the applies left failed
 }
 
 // OpenFailure is one open failure, under the labels pfSense's status ledger gives it (pfb_outpost_issues()), but for a DNSBL group's

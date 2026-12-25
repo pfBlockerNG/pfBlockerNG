@@ -6659,7 +6659,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		pfb_ip_unlock_upgrade_retire();
 		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
 		$pfb['save'] = FALSE;
-		// first: the deferrals below write a mark over a bad token, and its issue is filed with Core's wherever they are
+		// first: the mark is written over a bad token, and its issue is filed with Core's wherever they are
 		$request['issues'] = [...$request['issues'], ...pfb_outpost_repair_pending_marker()];
 		$carried = $request['lifecycle'] !== NULL;
 		if ($request['trigger'] === 'apply') {

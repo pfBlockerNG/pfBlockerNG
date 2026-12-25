@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * Issue #4599: Core's quarter-hour maintenance lane runs the Outpost's own duties and nothing that decides an Update. Core's
  * scheduler starts the apply of a pending change and the retry of a failed feed, and its apply carries a recorded install
  * lifecycle; the maintenance only tells Core that the settings moved, renews the gateway's certificate file, reads the DNSBL
- * apply entry, records an apply that waits for the window and trims the logs while no Update runs.
+ * apply entry and trims the logs while no Update runs.
  */
 #[CoversFunction('pfblockerng_maintenance')]
 final class CoreMaintenanceTest extends TestCase

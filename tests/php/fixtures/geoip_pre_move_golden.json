@@ -29,18 +29,18 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "ac56f3e5da71a7f28ba0a1dbad2b6963a9550203aa638d51bda06653cad2cefd",
-    "pfblockerng_Antarctica.php": "417914f0dd21562a38223935c3e0ec3256fb42cdc7c29dc22115bb747e250397",
-    "pfblockerng_Asia.php": "3c26c1e406af98a468b7fe23ab95e0e13e876e88abc69f2abc73111490030af5",
-    "pfblockerng_Europe.php": "6e215f5729ed27393df626a04a174e0ef6e1e40587d09bc1f79a88d4fbbdcd16",
-    "pfblockerng_North_America.php": "d5a64272d971b3afb2bced269304410d26d47e48b6496f24bacda3813df2f8d2",
-    "pfblockerng_Oceania.php": "801ba0ae51c752ce9b422464f87fbdafc453090bcd7d584600be110912dd3348",
-    "pfblockerng_South_America.php": "b7099f1e580feaa68f08f0919f4528ed9d417c44141caa7f952025ec0942cfb3",
-    "pfblockerng_Proxy_and_Satellite.php": "a32f97900029d889479cd28e8556b223c0e5529db841ec10e643952ca12afe06",
-    "pfblockerng_Top_Spammers.php": "b05c68ae0482f45f1c8587fc7acdccc4d173c080f4612acd6ad6568b9c61f01c"
+    "pfblockerng_Africa.php": "61e1d529e3ba40c9423ba26ca85876e61f2435ef2cb7dfe2adbd97d3b17efb58",
+    "pfblockerng_Antarctica.php": "360e5e03673e845cc6372234d2cb246a4d22b664a8bf2654273f3b2c30d8a7e2",
+    "pfblockerng_Asia.php": "22003d54197697f6bd5b55afc81002347a3c543818658cb02f10e3c87e351223",
+    "pfblockerng_Europe.php": "1b34e650446e58833d0a17b03e5275b495a15c5e5ef8532538bb274a6b28ee89",
+    "pfblockerng_North_America.php": "da87759d4e8ac6e893a473b63f9aa4a7b922934f2da1d6fdc3737e9c64da7882",
+    "pfblockerng_Oceania.php": "42a69f0b2b9f11e45a177ca9f3b4d5f28594e932076e75399703271da25c9c62",
+    "pfblockerng_South_America.php": "3f45a38da288306200d27e78eb7e7ab4c504e318d26689ff1a55107e2f2b1a9c",
+    "pfblockerng_Proxy_and_Satellite.php": "9fd1dbfaf70343c62424c6a01b5a452faa60af56abc23dd23c284235b00d7665",
+    "pfblockerng_Top_Spammers.php": "49c05bc482d0b7945cef0ac597d5cdf0a57452ee0f64120d68bf54a0eec6187e"
   },
-  "reputation_empty": "79eb0d7a253545119679adb3e8c9f0bc41e6e140598d91b17aa3e0bc77a39ab0",
-  "reputation_populated": "0d4fc8d3102de268b728c55de817a066c6df33cc66a32803be8935d4d71132c3",
+  "reputation_empty": "2b2ee3130a34d35d53f1036228016e525cbe479d504afd27933d827ec292b3f7",
+  "reputation_populated": "c6a54d9f2027faf427badb94dadb8e91d8c80ff2d82d357341d73717407854be",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
   "continent_behavior_amended": "issue #2103: generated pages route anchor layout and MaxMind documentation rendering through behavior-tested helpers",
@@ -60,5 +60,6 @@
   "refused_write_amended": "issue #5294: each generated continent page and the Reputation page shows an error and the posted form when write_config() refuses the save, and the Reputation page prints its errors below the header and reads a list the browser left out as empty; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
   "reputation_countries_amended": "issues #5862, #5753 and #5864: the Reputation help says that GeoIP networks are neither counted nor replaced and what Max and dMax do without the MaxMind database, and no longer that dMax leaves out a feed named pfB; the continent pages' help says that Reputation does not apply to GeoIP networks; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
   "gateway_picker_amended": "issue #5908: the Custom Gateway pickers of each generated continent page are built by pfb_name_select(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged",
-  "missing_gateway_amended": "issue #5939: each generated continent page reads its settings before it collects the gateways, and passes the stored ones to pfb_get_gateways(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged"
+  "missing_gateway_amended": "issue #5939: each generated continent page reads its settings before it collects the gateways, and passes the stored ones to pfb_get_gateways(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged",
+  "apply_window_amended": "issue #5991: the apply note of each generated continent page and the Reputation page no longer names the Automatic Apply Window; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
 }

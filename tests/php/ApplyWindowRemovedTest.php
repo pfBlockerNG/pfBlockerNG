@@ -6,8 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #5991: the Automatic Apply Window is gone. A window an earlier version stored, or an HA peer still sends, reaches neither Core nor
- * the General page, and the upgrade removes it.
+ * Issue #5991: the Automatic Apply Window is gone. A window an earlier version stored reaches neither Core nor the General page, and
+ * the upgrade removes it.
  */
 #[CoversFunction('pfb_apply_window_migrate')]
 #[CoversFunction('pfb_core_ingest_settings')]

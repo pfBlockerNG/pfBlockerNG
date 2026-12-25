@@ -394,10 +394,7 @@ The receiver's own `syncscope` is not consulted.
   when the window opens. Outside the window, the receive's apply record says `waiting: outside the apply window` at
   once. The tick is retired. Issue #5991, 2026-12-25: the apply window is removed, so Core always applies the change at once,
   and the apply record's `waiting` lasts only until that apply ends.)
-- The tick applies pending changes through its manual-apply branch inside the apply window
-  (`pfblockerng_extra.inc:6449`, `:6595-6611`). Without a `pfb_quiet_hours` window, the change
-  takes effect right after the receive instead of at the next `*/15` cron tick
-  (`pfblockerng.inc:8819`). Inside a window, it waits as a local page save does. A failed apply
+- The change takes effect right after the receive instead of at the next quarter hour. A failed apply
   keeps the pending marker, as it does today. The receive record states only that the
   configuration was accepted; the apply has its own record (see [Reporting](#reporting), item 4).
 - Legacy-scope receives trigger no apply, so their behaviour is unchanged.

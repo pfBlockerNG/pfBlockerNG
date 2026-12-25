@@ -2677,8 +2677,8 @@ strings in the UI.
 
 ### Tests & DoD
 
-Off-appliance (PHPUnit): `TriggerAdaptersTest` (deprecation + force-vs-detector), `DueLedgerTest` (round-trip/corrupt),
-`TickCronTest` (single-tick generator + due computation), `DueLedgerPendingTest` (the pending flag), `CfgGatewayTest` (knob round-trips), `CoreMaintenanceTest` (issue #4599: the maintenance asks Core for no Update). Live-VM
+Off-appliance (PHPUnit): `TriggerAdaptersTest` (deprecation + force-vs-detector), `DueLedgerTest` (round-trip/corrupt, the pending flag),
+`TickCronTest` (single-tick generator + due computation), `CfgGatewayTest` (knob round-trips), `CoreMaintenanceTest` (issue #4599: the maintenance asks Core for no Update). Live-VM
 (ADR-04 / ADR-14, dispatch-only): `tests/smoke/test_core_scheduled_maintenance.py` (Core's quarter hour applies a pending change and
 retries a failed feed with no tick; opt-in), `test_smoke_apply_on_change.py` (apply without Force),
 `test_trigger_api.py` (new API + deprecation log + HA), and the Update-page Tier A/B in
@@ -2735,8 +2735,7 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 Issue #4598 (owner, 2026-12-11) retired the tick's apply reconciliation (`pfb_ip_apply_retry()` and its
 `pfb_apply_reconcile.lock`). Nothing in PHP retries a table or a reload on its own: the Outpost apply reports each resource's
 outcome, and Core's scheduler starts an apply Update while an apply is owed (`docs/misc/core-api-protocol.md`, "Update
-command, version 2"), and inside the window for work an Update left to the apply outside it, whatever the platform records
-(issue #5486). In that apply an unchanged table whose `ip/<alias>/apply` entry is open is replaced from its mirror,
+command, version 2"). In that apply an unchanged table whose `ip/<alias>/apply` entry is open is replaced from its mirror,
 as the retired tick did. The ledger stays the record the widget and the Sync Status page show. The quarter-hour maintenance
 (issue #4599) calls `pfb_dnsbl_apply_ledger_update()` while the DNSBL apply entry is open, a status reading that closes it once pfB-DNS runs;
 `pfb_reload_unbound()` calls it too.

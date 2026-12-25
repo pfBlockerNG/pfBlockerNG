@@ -43,7 +43,7 @@ func runCustom(t *testing.T, stage *feedstage.Stage, kind, class, text string, r
 	t.Helper()
 	empty := map[string]any{"groups": []any{}}
 	in := Input{Trigger: "manual", Scope: "ip", Force: "none", Stages: map[string]*feedstage.Stage{kind: stage},
-		Settings: map[string]map[string]any{"feeds/ipv4": empty, "feeds/ipv6": empty, "feeds/dnsbl": empty, "feeds/geoip": empty}}
+		Settings: map[string]map[string]any{"feeds/ipv4": empty, "feeds/ipv6": empty, "feeds/dnsbl": empty}}
 	in.Settings["feeds/"+kind] = map[string]any{"groups": []any{map[string]any{"name": "G", "action": "Deny_Both", "listClass": class,
 		"updateFrequency": "01hour", "customList": text, "whoisConvert": resolved, "suppressionCidr": int64(0), "feeds": []any{}}}}
 	item := onlyItem(t, build(t, in))
