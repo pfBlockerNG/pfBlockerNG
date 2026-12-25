@@ -1132,10 +1132,10 @@ const PFB_FEED_LOCAL_DIRS = [
 	'/var/db/pfblockerng/core/dnsblorig/', '/var/db/pfblockerng/core/ET/', '/var/db/pfblockerng/core/ut1/', '/var/db/pfblockerng/core/shallalist/',
 	'/usr/local/www/', '/usr/local/share/pfb_core/geoip/', '/usr/local/share/pfb_core/geoip/cc/',
 ];
-// issue #4454: Core keeps the list scripts; these are the folders 4.0 kept the admin's in, which pfb_list_scripts_import() empties
-// into Core, the first winning a name both hold.
 // issue #5976: the columns of a feed row that name its list scripts
 const PFB_FEED_SCRIPT_CELLS = ['script_pre', 'script_post'];
+// issue #4454: Core keeps the list scripts; these are the folders 4.0 kept the admin's in, which pfb_list_scripts_import() empties
+// into Core, the first winning a name both hold.
 const PFB_LIST_SCRIPT_IMPORT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 // Issue #4365: the AWS region shell pre-scripts 3.3 and 4.0 shipped, replaced by ip_pre_pfB_AWS_<region>.star (issue #5137). Frozen:
 // issue #5173, only these names are ours; any other ip_pre_AWS_* name is the administrator's.
@@ -6643,13 +6643,13 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 		[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
 		$feed = ['header' => $cell('header'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled', 'format' => $format,
 			'url' => $url, 'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'),
-			'basicPassword' => $cell('basic_password'), 'headers' => []];
+			'basicPassword' => $cell('basic_password'), 'headers' => [],
+			'preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post'))];
 		// An entry that is no header keeps its place, without a name: the row then does not project, as no request is sent without a header
 		foreach (is_array($row['headers']['item'] ?? NULL) ? $row['headers']['item'] : [] as $header) {
 			$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
 			$feed['headers'][] = ['name' => $part('name'), 'value' => $part('value')];
 		}
-		$feed += ['preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post'))];
 		if ($gtype === 'dnsbl') {
 			$feed['action'] = ($row['action'] ?? NULL) === 'Permit' ? 'permit' : 'deny';
 		}
@@ -20102,7 +20102,7 @@ function pfb_sync_settings_sections(): array {
  * the other node may run a version, or hold a group, that has them on the group.
  */
 function pfb_sync_feed_scripts(array $sections): array {
-	foreach (array('pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl') as $section) {
+	foreach (PFB_CREDENTIALS_GROUPS as $section) {
 		if (is_array($sections[$section]['config'] ?? NULL)) {
 			$sections[$section]['config'] = array_map(static fn(mixed $group): mixed => is_array($group) ? pfb_feed_group_scripts($group) : $group, $sections[$section]['config']);
 		}
@@ -20270,8 +20270,8 @@ function pfb_sync_policy_digest(array $projection): string {
  * section) is kept as is and an incoming value for it is ignored. Rows of the
  * aliasname/xml identity lists take the sender's order and keys, matched rows keep the
  * receiver's local leaves, new rows get the editor's local defaults, absent rows drop with
- * their locals. The feed rows of a group do the same by their header (issue #5976). When the receiver's policy already equals the incoming one the result is
- * identical (===) to $current, and merging twice equals merging once. An incoming script that pfBlockerNG ships
+ * their locals. The feed rows of a group do the same by their header, once the scripts of a group are on its feeds (issue #5976).
+ * When the receiver's policy already equals the incoming one the result is identical (===) to $current so read, and merging twice equals merging once. An incoming script that pfBlockerNG ships
  * (issue #5136) fills an empty selection only; one that is kept out is reported in $ignored.
  *
  * A payload without any pfblockerngdns section (a sender older than #3770, which never sent the pfB-DNS enable) leaves
@@ -20318,7 +20318,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	$lists  = array(
 		'pfblockernglistsv4'   => array('config', 'aliasname', $ip_row),
 		'pfblockernglistsv6'   => array('config', 'aliasname', $ip_row),
-		'pfblockerngdnsbl'     => array('config', 'aliasname', array_slice($ip_row, 0, 1)),
+		'pfblockerngdnsbl'     => array('config', 'aliasname', array('srcint' => '')),
 		'pfblockerngblacklist' => array('item', 'xml', array('username' => '', 'password' => '')),
 	);
 	$flat = array('pfblockerngsafesearch' => TRUE, 'pfblockerngglobal' => TRUE);
@@ -20468,13 +20468,17 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 		$in  = is_array($iv) ? $iv : array();
 		$cur = is_array($cv) ? $cv : array();
-		// A feed's own scripts follow it by its header, wherever the sender has it now
+		// A feed's own scripts follow it by its header, wherever the sender has it now; rows that share one (issue #5823) pair up in order
 		if (isset($lists[$s]) && count($p) === 3 && $p[2] === 'row') {
-			$by  = array_column(array_filter($cur, static fn(mixed $row): bool => is_array($row) && is_string($row['header'] ?? NULL)), NULL, 'header');
+			$header = static fn(mixed $row): string => is_array($row) && is_string($row['header'] ?? NULL) ? $row['header'] : '';
+			$by     = array();
+			foreach ($cur as $row) {
+				$by[$header($row)][] = $row;
+			}
 			$cur = array();
 			foreach ($in as $k => $row) {
 				if (!$is_local($s, array_merge($p, array((string) $k)))) {
-					$cur[$k] = $by[is_array($row) && is_string($row['header'] ?? NULL) ? $row['header'] : ''] ?? array();
+					$cur[$k] = (isset($by[$header($row)]) ? array_shift($by[$header($row)]) : NULL) ?? array();
 				}
 			}
 		}

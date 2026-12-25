@@ -143,18 +143,17 @@ func TestCheckSettingsRefusesAListScriptThatDoesNotExist(t *testing.T) {
 	const gone = "unknown_list_script"
 	for name, tc := range map[string]struct{ doc, field, script string }{
 		"none":                        {referring("Deny_Both", feedOf(on)), "", ""},
-		"0, which is no name":         {referring("Deny_Both", pre("0")+feedOf(on)), "", ""},
-		"the administrator's":         {referring("Deny_Both", pre("ip_pre_mine.star")+`"postScript":"ip_post_mine.sh",`+feedOf(on)), "", ""},
-		"a shipped one":               {referring("Deny_Both", pre("ip_pre_pfB_AWS_EU.star")+feedOf(on)), "", ""},
-		"a shipped one of no release": {referring("Deny_Both", pre("ip_pre_pfB_Gone.star")+feedOf(on)), "preScript", "ip_pre_pfB_Gone.star"},
-		"one that does not exist":     {referring("Deny_Both", pre("ip_pre_gone.star")+feedOf(on)), "preScript", "ip_pre_gone.star"},
-		"a post-script that does not": {referring("Deny_Both", `"postScript":"ip_post_gone.sh",`+feedOf(on)), "postScript", "ip_post_gone.sh"},
-		"one of the other slot":       {referring("Deny_Both", pre("ip_post_mine.sh")+feedOf(on)), "preScript", "ip_post_mine.sh"},
-		"one of the other type":       {referring("Deny_Both", pre("dnsbl_pre_mine.py")+feedOf(on)), "preScript", "dnsbl_pre_mine.py"},
-		"for the group's entries":     {referring("Deny_Both", pre("ip_pre_gone.star")+`"customList":"192.0.2.1"`), "preScript", "ip_pre_gone.star"},
-		"a group that is off":         {referring("Disabled", pre("ip_pre_gone.star")+feedOf(on)), "", ""},
-		"a feed on hold":              {referring("Deny_Both", pre("ip_pre_gone.star")+feedOf(on+`,"state":"hold"`)), "preScript", "ip_pre_gone.star"},
-		"a group whose feeds are off": {referring("Deny_Both", pre("ip_pre_gone.star")+feedOf(on+`,"state":"disabled"`)), "", ""},
+		"0, which is no name":         {referring("Deny_Both", feedOf(pre("0")+on)), "", ""},
+		"the administrator's":         {referring("Deny_Both", feedOf(pre("ip_pre_mine.star")+`"postScript":"ip_post_mine.sh",`+on)), "", ""},
+		"a shipped one":               {referring("Deny_Both", feedOf(pre("ip_pre_pfB_AWS_EU.star")+on)), "", ""},
+		"a shipped one of no release": {referring("Deny_Both", feedOf(pre("ip_pre_pfB_Gone.star")+on)), "preScript", "ip_pre_pfB_Gone.star"},
+		"one that does not exist":     {referring("Deny_Both", feedOf(pre("ip_pre_gone.star")+on)), "preScript", "ip_pre_gone.star"},
+		"a post-script that does not": {referring("Deny_Both", feedOf(`"postScript":"ip_post_gone.sh",`+on)), "postScript", "ip_post_gone.sh"},
+		"one of the other slot":       {referring("Deny_Both", feedOf(pre("ip_post_mine.sh")+on)), "preScript", "ip_post_mine.sh"},
+		"one of the other type":       {referring("Deny_Both", feedOf(pre("dnsbl_pre_mine.py")+on)), "preScript", "dnsbl_pre_mine.py"},
+		"a group that is off":         {referring("Disabled", feedOf(pre("ip_pre_gone.star")+on)), "", ""},
+		"a feed on hold":              {referring("Deny_Both", feedOf(pre("ip_pre_gone.star")+on+`,"state":"hold"`)), "preScript", "ip_pre_gone.star"},
+		"a feed that is off":          {referring("Deny_Both", feedOf(pre("ip_pre_gone.star")+on+`,"state":"disabled"`)), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, params := "", map[string]any(nil)
@@ -162,7 +161,7 @@ func TestCheckSettingsRefusesAListScriptThatDoesNotExist(t *testing.T) {
 				code, params = gone, map[string]any{"script": tc.script}
 			}
 			exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings", "--list-scripts", path}, tc.doc)
-			wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[0]."+tc.field, code, params)
+			wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[0].feeds[0]."+tc.field, code, params)
 			exit, stdout, stderr = runCheckSettings(t, []string{"--check-settings"}, tc.doc)
 			wantVerdict(t, exit, stdout, stderr, "", "", nil)
 		})
@@ -170,12 +169,12 @@ func TestCheckSettingsRefusesAListScriptThatDoesNotExist(t *testing.T) {
 
 	// The names are those there will be: a list in force whose script is gone from them is refused too.
 	current := filepath.Join(t.TempDir(), "current.json")
-	doc := referring("Deny_Both", pre("ip_pre_gone.star")+feedOf(on))
+	doc := referring("Deny_Both", feedOf(pre("ip_pre_gone.star")+on))
 	if err := os.WriteFile(current, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings", "--current-settings", current, "--list-scripts", path}, doc)
-	wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[0].preScript", gone, map[string]any{"script": "ip_pre_gone.star"})
+	wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[0].feeds[0].preScript", gone, map[string]any{"script": "ip_pre_gone.star"})
 }
 
 // #4549: without the names, or without Core's own scripts, there is no verdict on a script: exit 2 and the reason.
@@ -254,14 +253,14 @@ func TestCheckSettingsChecksTheReferencesOfEveryFeedType(t *testing.T) {
 		"ipv6":  {"Deny_Both", "ip_post_mine.star", "ip_pre_gone.star"},
 		"dnsbl": {"unbound", "dnsbl_post_mine.star", "dnsbl_pre_gone.star"},
 	} {
-		doc := `{"feeds/` + kind + `":{"groups":[{"name":"g","action":"` + tc.action + `","preScript":"` + tc.gone + `","postScript":"` + tc.mine + `",` +
-			feedOf(`"url":"https://a.example/l","credential":"gone"`) + `}]}}`
+		doc := `{"feeds/` + kind + `":{"groups":[{"name":"g","action":"` + tc.action + `",` +
+			feedOf(`"preScript":"`+tc.gone+`","postScript":"`+tc.mine+`","url":"https://a.example/l","credential":"gone"`) + `}]}}`
 		for path, content := range map[string]string{scripts: `["` + tc.mine + `"]`, current: doc} {
 			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		set, script := "feeds/"+kind+".groups[0].feeds[0].credential", "feeds/"+kind+".groups[0].preScript"
+		set, script := "feeds/"+kind+".groups[0].feeds[0].credential", "feeds/"+kind+".groups[0].feeds[0].preScript"
 		for _, run := range []struct {
 			args []string
 			want []string

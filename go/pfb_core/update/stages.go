@@ -773,7 +773,7 @@ func failedTransfer(r feedstage.Result) bool {
 func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 	u.did(scriptWork(f))
 	for _, slot := range u.stages[f.Kind].RefusedListScripts(f) {
-		name, outcome := f.PreScript, "the lists of its feeds are not updated and their last ones stay"
+		name, outcome := f.PreScript, "the lists of the feeds that use it are not updated and their last ones stay"
 		if slot == "post" {
 			name, outcome = f.PostScript, "it was skipped"
 		}

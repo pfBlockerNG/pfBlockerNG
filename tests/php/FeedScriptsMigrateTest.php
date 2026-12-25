@@ -34,19 +34,15 @@ final class FeedScriptsMigrateTest extends TestCase
 		$GLOBALS['pfb_test_file_notices'] = [];
 	}
 
-	/** Runs the upgrade's step on the stored configuration, as pfb_run_migrations() does. @return array{0: bool, 1: list<string>} whether it wrote, its log */
-	private static function upgrade(): array
+	/** Runs the upgrade's step on the stored configuration, as pfb_run_migrations() does. @return bool whether it wrote */
+	private static function upgrade(): bool
 	{
-		$lines = [];
 		$entry = array_column(pfb_migration_registry(), NULL, 'id')['issue5976-scripts-per-feed'];
-		$sections = array_map(static fn(string $path): mixed => config_get_path($path, []), array_combine($entry['sections'], $entry['sections']));
-		$result = ($entry['apply'])($sections, static function (string $line) use (&$lines): void {
-			$lines[] = $line;
-		});
+		$result = ($entry['apply'])(array_map(static fn(string $path): mixed => config_get_path($path, []), array_combine($entry['sections'], $entry['sections'])));
 		foreach ($result ?? [] as $path => $section) {
 			config_set_path($path, $section);
 		}
-		return [$result !== NULL, $lines];
+		return $result !== NULL;
 	}
 
 	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> a stored group, and the group with its scripts on its feeds */
@@ -84,11 +80,10 @@ final class FeedScriptsMigrateTest extends TestCase
 			['aliasname' => 'NoCustom', 'script_pre' => 'ip_pre_a.sh', 'custom' => '', 'row' => [['header' => 'Q']]],
 			['aliasname' => 'NoScript', 'script_pre' => '', 'custom' => $custom, 'row' => [['header' => 'R']]],
 			'']);
+		config_set_path(self::SYNC, ['varsynconchanges' => 'auto', 'syncscope' => 'all']);	// a sender of whole groups is no exception
 		config_set_path(self::DNSBL, [['aliasname' => 'Ads', 'script_post' => 'dnsbl_post_b.sh', 'custom' => $custom, 'row' => [['header' => 'H']]]]);
 
-		[$wrote] = self::upgrade();
-
-		$this->assertTrue($wrote);
+		$this->assertTrue(self::upgrade());
 		$this->assertSame(['ip_pre_a.sh', 'ip_pre_a.sh', NULL], array_map(static fn(int $g): ?string => config_get_path(self::V4 . "/{$g}/row/0/script_pre"), [0, 1, 2]));
 		$this->assertSame(['header' => 'H', 'script_post' => 'dnsbl_post_b.sh'], config_get_path(self::DNSBL . '/0/row/0'));
 		$this->assertNull(config_get_path(self::V4 . '/0/script_pre'));
@@ -97,33 +92,7 @@ final class FeedScriptsMigrateTest extends TestCase
 		$this->assertStringContainsString('IPv4 | Pot, DNSBL | Ads.', $notices[0]['notice']);
 
 		$GLOBALS['pfb_test_file_notices'] = [];
-		$this->assertFalse(self::upgrade()[0], 'a second run finds nothing');
+		$this->assertFalse(self::upgrade(), 'a second run finds nothing');
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices']);
-	}
-
-	/** @return array<string, array{0: array<string, string>, 1: bool}> the Sync page's stored settings, and whether the upgrade moves the scripts */
-	public static function senders(): array
-	{
-		return [
-			'all settings, to an older firewall maybe' => [['varsynconchanges' => 'auto', 'syncscope' => 'all'], FALSE],
-			'the lists alone' => [['varsynconchanges' => 'manual', 'syncscope' => 'lists'], FALSE],
-			'the policy scope, which gives each feed its own' => [['varsynconchanges' => 'auto', 'syncscope' => 'policy'], TRUE],
-			'no sender' => [['varsynconchanges' => 'disabled', 'syncscope' => 'all'], TRUE],
-		];
-	}
-
-	/** An older firewall reads a script on the group alone, and gets the whole group from a sender of this version. */
-	#[DataProvider('senders')]
-	public function testAFirewallThatSendsWholeGroupsKeepsThemUntilTheyAreSaved(array $sync, bool $moves): void
-	{
-		config_set_path(self::SYNC, $sync);
-		config_set_path(self::V4, [['aliasname' => 'Pot', 'script_pre' => 'ip_pre_a.sh', 'row' => [['header' => 'P']]]]);
-
-		[$wrote, $lines] = self::upgrade();
-
-		$this->assertSame($moves, $wrote);
-		$this->assertSame($moves ? NULL : 'ip_pre_a.sh', config_get_path(self::V4 . '/0/script_pre'));
-		$this->assertStringContainsString($moves ? '' : 'HA sync', implode('', $lines));
-		$this->assertSame($moves ? 0 : 1, count($lines));
 	}
 }

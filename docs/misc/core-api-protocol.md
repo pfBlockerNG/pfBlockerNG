@@ -587,9 +587,9 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
     feed on `hold` that has its list makes no request and reports nothing, but is refused all the same. Both are at the feed's `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
     group were on, is accepted. A field that the `feeds.bundle` of Core's share renamed has its value by its old and its new name, as in an Update.
   - With `--list-scripts`, which names a file (an absolute path) with the names of the administrator's list scripts as a JSON list of strings
-    (`["ip_pre_mine.star"]`), a `preScript` or `postScript` (`unknown_list_script`) that is not the name of a script of the group's
+    (`["ip_pre_mine.star"]`), a feed's `preScript` or `postScript` (`unknown_list_script`) that is not the name of a script of the group's
     type and slot, or is neither in that list nor in the `feeds.bundle` of Core's share, whose scripts need no naming. A newer
-    `feeds.bundle` in a state directory is not looked at, so the list also names the scripts that only that one has. Only a group that is not `Disabled` and has a custom list or a feed that is not `disabled`
+    `feeds.bundle` in a state directory is not looked at, so the list also names the scripts that only that one has. Only a feed that is not `disabled`, in a group that is not `Disabled`,
     is checked. The list is what there will be with the candidate, so the settings in force excuse nothing here. Without the
     flag no script is checked.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],

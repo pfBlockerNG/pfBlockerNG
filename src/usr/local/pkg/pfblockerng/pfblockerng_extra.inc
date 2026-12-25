@@ -4502,7 +4502,7 @@ function pfb_migration_registry(): array
 				'installedpackages/pfblockerngdnsbl/config',
 			],
 			'apply'    => 'pfb_feed_scripts_migrate',
-			'message'  => 'pfBlockerNG: moved the list scripts of each group to its feeds (issue #5976)',
+			'message'  => 'pfBlockerNG: moved the list scripts of each group to its feeds; a firewall that receives them by HA sync needs this version too (issue #5976)',
 			'since'    => '4.1.0',
 		],
 		[
@@ -4517,14 +4517,12 @@ function pfb_migration_registry(): array
 
 /**
  * Issue #5976: the scripts of each group move to its feeds (pfb_feed_group_scripts()). No script runs on a Custom List any more: a notice
- * names each one that loses one. A firewall that sends whole groups to others keeps the scripts on the groups, as a peer of an earlier
- * version reads them only there; this version reads both.
+ * names each one that loses one.
  *
  * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL groups, by config path
- * @param ?callable(string): void $log (default: the installer's update_status())
  * @return ?array<string, mixed> NULL when nothing changed
  */
-function pfb_feed_scripts_migrate(array $sections, ?callable $log = NULL): ?array
+function pfb_feed_scripts_migrate(array $sections): ?array
 {
 	$migrated = $sections;
 	$custom = [];
@@ -4546,11 +4544,6 @@ function pfb_feed_scripts_migrate(array $sections, ?callable $log = NULL): ?arra
 	if ($custom !== []) {
 		file_notice('pfBlockerNG List Script', 'pfBlockerNG: list scripts now run for each feed, and no longer for a Custom List. These groups have a Custom List that a script'
 			. ' changed or read until now: ' . implode(', ', $custom) . '. Check their Custom List entries.', 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
-	}
-	if (in_array(config_get_path(PFB_SECTIONS['sync'] . '/varsynconchanges'), ['auto', 'manual'], TRUE) && in_array(pfb_sync_stored_scope(), ['all', 'lists'], TRUE)) {
-		($log ?? 'update_status')("\npfBlockerNG: this firewall sends its groups by HA sync, so the list script of a group stays stored on it until the group is saved."
-			. ' Its feeds use it as before (issue #5976)');
-		return NULL;
 	}
 	return $migrated;
 }
@@ -7406,7 +7399,7 @@ function pfb_outpost_list_script_notices(array $issues): void
 		$resource = (string) ($issue['resource'] ?? '');
 		$type = preg_match('#^ip-set/\w+/(ipv4|ipv6)$#D', $resource, $m) || preg_match('#^feed/(?:custom:)?(ipv4|ipv6|dnsbl):#', $resource, $m)
 			? $m[1] : 'ipv4';
-		file_notice('pfBlockerNG List Script', "pfBlockerNG: group {$issue['message']}. Choose a script in the group's settings.",
+		file_notice('pfBlockerNG List Script', "pfBlockerNG: group {$issue['message']}. Choose another script for them in the group's settings, or none.",
 			'pfBlockerNG', "/pfblockerng/pfblockerng_category.php?type={$type}", 2);
 	}
 }

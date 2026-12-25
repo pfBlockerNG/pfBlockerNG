@@ -60,7 +60,7 @@ func TestAFeedDownloadedOnceStaysAsItWasAfterAReboot(t *testing.T) {
 				same("a force " + force + " after another reboot")
 			}
 			fx.settings["ingest"]["suppression"] = true
-			groupOf(fx.loopFixture, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+			setPreScript(fx.loopFixture, "ip_pre_x.sh")
 			fx.reply(t)
 			fx.update(t, manual())
 			same("an Update after a changed setting and a new script")
@@ -74,7 +74,7 @@ func TestAFeedDownloadedOnceStaysAsItWasAfterAReboot(t *testing.T) {
 					t.Errorf("%s: %v, want none, as it asks for a retry", marker, err)
 				}
 			}
-			groupOf(fx.loopFixture, "feeds/ipv4")["preScript"] = ""
+			setPreScript(fx.loopFixture, "")
 			fx.reply(t)
 			fx.serve("A", "93.184.216.3\n")
 			fx.serve("B", "93.184.217.1\n")

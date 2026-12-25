@@ -569,6 +569,16 @@ final class SyncPolicyMergeTest extends TestCase
 			$this->merge($inc, $cur));
 	}
 
+	/** The store keeps rows that share a header (issue #5823): each has its own script, by its place among them. */
+	public function testRowsThatShareAHeaderKeepEachTheirOwnScript(): void
+	{
+		$row = static fn (string $url, string $script): array => ['header' => 'X', 'url' => $url] + ($script === '' ? [] : ['script_pre' => $script]);
+		$group = static fn (array $locals, array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => self::grow('G', '', $locals, $rows)])];
+		$mine = [$row('a', 'ip_pre_one.sh'), $row('b', ''), $row('c', 'ip_pre_three.sh')];
+
+		$this->assertSame($group([], $mine), $this->merge($group([], [$row('a', ''), $row('b', ''), $row('c', '')]), $group([], $mine)));
+	}
+
 	/** Issue #5976: a sender, or a receiver, that still has the script on the group gives it to each feed. */
 	public function testAScriptOfTheGroupIsMergedAsItsFeeds(): void
 	{
