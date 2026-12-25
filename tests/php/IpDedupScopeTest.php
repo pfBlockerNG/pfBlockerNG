@@ -22,6 +22,7 @@ final class IpDedupScopeTest extends TestCase
 	private static string $orderRegion = '';
 	private static string $runRegion = '';
 	private static string $loadRegion = '';
+	private static string $ruleChangeRegion = '';
 
 	private string $tmp;
 	private mixed $savedPfb;
@@ -39,6 +40,7 @@ final class IpDedupScopeTest extends TestCase
 		self::$orderRegion = $region("\tif (pfb_ip_recompute_order_scope(", "\t// issue #1084: batch recompute replaces");
 		// The region ends inside the open "changes detected" branch; close it.
 		self::$loadRegion = $region('$final_alias = array_unique($pfb_alias_lists);', 'unset($pfb_delta_mode, $pfb_delta_batch') . "\n}\n";
+		self::$ruleChangeRegion = $region("exec(\"{\$pfb['pfctl']} -s Tables | {\$pfb['grep']} '^pfB_'\", \$pfb_tables);", "\$pfb['filter_configure'] = TRUE;");
 		self::$runRegion = $region("\tforeach (array('v4', 'v6') as \$pfb_rec_family) {", "\t// Both dRep and pRep enabled:");
 	}
 
@@ -54,9 +56,10 @@ final class IpDedupScopeTest extends TestCase
 #!/bin/sh
 T='{$this->tmp}/tables'; table=''; op=''; file=''
 while [ "\$#" -gt 0 ]; do
-	case "\$1" in -t) table="\$2"; shift 2 ;; -T) op="\$2"; shift 2 ;; -f) file="\$2"; shift 2 ;; *) shift ;; esac
+	case "\$1" in -t) table="\$2"; shift 2 ;; -T) op="\$2"; shift 2 ;; -f) file="\$2"; shift 2 ;; -s) op=tables; shift 2 ;; *) shift ;; esac
 done
 case "\$op" in
+	tables) ls "\$T"; exit 0 ;;
 	show) [ -f "\$T/\$table" ] || exit 1; cat "\$T/\$table"; exit 0 ;;
 esac
 [ -f '{$this->tmp}/refuse.'"\$table" ] && { echo 'pfctl: Cannot allocate memory.' >&2; exit 1; }
@@ -73,7 +76,7 @@ SH
 		chmod("{$this->tmp}/script.sh", 0755);
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
 			'dbdir' => $this->tmp, 'snapdir' => "{$this->tmp}/snap", 'denydir' => "{$this->tmp}/deny",
-			'script' => "{$this->tmp}/script.sh", 'pfctl' => "{$this->tmp}/pfctl.sh", 'aliasdir' => "{$this->tmp}/aliases",
+			'script' => "{$this->tmp}/script.sh", 'pfctl' => "{$this->tmp}/pfctl.sh", 'aliasdir' => "{$this->tmp}/aliases", 'grep' => 'grep',
 			'save' => FALSE, 'enable' => PfbToggle::On, 'dup' => PfbToggle::On,
 			'drep' => PfbToggle::Off, 'prep' => PfbToggle::Off, 'supp' => PfbToggle::Off, 'repcheck' => FALSE,
 			'pmax' => '50', 'dmax' => '50', 'ccexclude' => 'US', 'ccwhite' => 'off', 'ccblack' => 'off',
@@ -162,10 +165,10 @@ SH
 		$this->assertFalse($this->nextUpdateRecomputes());
 	}
 
-	/** @return array<string, array{string, string, bool}> */
+	/** @return array<string, array{string, ?string, ?string, bool}> */
 	public static function refusedProvider(): array
 	{
-		return [
+		$rows = [
 			'a table that stood in for the refused one'            => ['both', 'out', TRUE],
 			'the refused table stands in for this one now'         => ['in', 'both', TRUE],
 			'both tables block the same'                           => ['in', 'in', TRUE],
@@ -173,7 +176,16 @@ SH
 			'the refused table belongs to an Alias Deny group'     => ['both', 'alias:pfB_Short_v4', FALSE],
 			'this table belongs to an Alias Deny group'            => ['alias:pfB_Long_v4', 'both', FALSE],
 			'the tables belong to two Alias Deny groups'           => ['alias:pfB_Long_v4', 'alias:pfB_Short_v4', FALSE],
+			'every row of this table\'s group was disabled'        => [NULL, 'both', TRUE],
+			'every row of the refused table\'s group was disabled' => ['both', NULL, TRUE],
 		];
+		$cases = [];
+		foreach ($rows as $name => $row) {
+			foreach (['no rule changed', 'rules changed'] as $path) {
+				$cases["{$name}, {$path}"] = [$path, ...$row];
+			}
+		}
+		return $cases;
 	}
 
 	/**
@@ -182,7 +194,7 @@ SH
 	 * Then  pfB_Long_v4 keeps the address only when one of the two stands in for the other.
 	 */
 	#[DataProvider('refusedProvider')]
-	public function testATableKeepsAnAddressOnlyForARefusedTableItSharesRowsWith(string $long, string $short, bool $keeps): void
+	public function testATableKeepsAnAddressOnlyForARefusedTableItSharesRowsWith(string $path, ?string $long, ?string $short, bool $keeps): void
 	{
 		file_put_contents("{$this->tmp}/tables/pfB_Long_v4", "198.51.100.9\n203.0.113.1\n");
 		file_put_contents("{$this->tmp}/tables/pfB_Short_v4", "203.0.113.2\n");
@@ -190,15 +202,16 @@ SH
 		file_put_contents("{$this->tmp}/aliases/pfB_Short_v4.txt", "198.51.100.9\n203.0.113.2\n");
 		touch("{$this->tmp}/refuse.pfB_Short_v4");
 
-		$GLOBALS['pfb']['alias_scope'] = ['pfB_Long_v4' => $long, 'pfB_Short_v4' => $short];
-		(static function (): void {
+		$GLOBALS['pfb']['alias_scope'] = array_filter(['pfB_Long_v4' => $long, 'pfB_Short_v4' => $short]);
+		(static function () use ($path): void {
 			global $pfb;
 			$pfb_ip_unlock_forced = FALSE;
 			$pfb_dedup_families = ['pfB_Long_v4' => '_v4', 'pfB_Short_v4' => '_v4'];
 			$pfb_alias_lists = array_keys($pfb_dedup_families);
 			$pfb_alias_prev_sets = ['pfB_Long_v4' => ['198.51.100.9', '203.0.113.1'], 'pfB_Short_v4' => ['203.0.113.2']];
 			$pfb_alias_last_sets = [];
-			eval(self::$loadRegion);
+			$pfb_active_aliases = $new_aliases_list = $pfb_alias_lists;
+			eval($path === 'rules changed' ? self::$ruleChangeRegion : self::$loadRegion);
 		})();
 
 		$want = $keeps ? "198.51.100.9\n203.0.113.1\n" : "203.0.113.1\n";
