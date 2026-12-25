@@ -1251,9 +1251,11 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   `GetUpdate`.
 - **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
   [`SettingsChanged`](#settingschanged) with `pendingApply` or the quarter hour), Core then reads the settings again and starts
-  one `apply` Update if a change still waits for it, or a failed apply is owed, inside the apply window. So a change the running Update applied starts
-  none, and neither does a change no `apply` was asked for: it waits for the next Update. Core keeps this in memory only; after a
-  restart, or when that start fails, the quarter hour asks.
+  one `apply` Update if a change still waits for it, or a failed apply is owed, inside the apply window. It starts 3 seconds after the
+  end, so that a client that polls `GetUpdate` still reads the ended Update's result. A change the running Update applied starts
+  none, and neither does a change no `apply` was asked for: it waits for the next Update. The quarter hour asks instead when that
+  start fails, when Core restarted meanwhile or the Update that ran was an earlier Core's, and for an `apply` asked for
+  while an ended Update's result waits to be recorded (`unavailable`, not `conflict`).
 - **Scheduler.** At every quarter-hour boundary (a Unix time that is a multiple of 900 s) Core reads the schedule in the
   host's time zone, which `--zoneinfo PATH` names as a time zone file (TZif) that Core reads again at every evaluation and at
   every `GetSchedule`, so a change of the host's zone applies at the next one without a restart. Without the flag, or when the

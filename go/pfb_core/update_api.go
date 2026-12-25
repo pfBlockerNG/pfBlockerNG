@@ -22,6 +22,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
+// retryApplyDelay is how long after an Update's end the apply refused meanwhile starts: it replaces the ended Update's log and
+// result, which the CLI verbs and the Update page read with one GetUpdate a second.
+const retryApplyDelay = 3 * time.Second
+
 // newUpdates builds Core's scheduler and Update gate for --update-cmd. An empty path means no scheduler, and both are nil.
 // The optional maintenance command owns a distinct worker lane and fixed maintenance.log receipts in stateDir; the Update log,
 // scheduler state and Update receipts remain independent. The schedule is read in the --zoneinfo zone (empty: the local zone).
@@ -69,14 +73,10 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
-	// issue #5868: beside the caller, which can be a GetUpdate that recorded the Update's end: the settings read takes a while
-	gate.Released = func() {
-		go sched.RetryApply(func() {
-			if _, err := st.Reload(context.Background()); err != nil {
-				logf("the settings could not be read again before the apply Update, the values read last are used: %v", err)
-			}
-		})
-	}
+	retryApply := time.AfterFunc(retryApplyDelay, func() { // issue #5868
+		sched.RetryApply(func() { _, _ = st.Reload(context.Background()) }) // a failed read keeps the values read last; Launch logs it
+	})
+	gate.Released = func() { retryApply.Reset(retryApplyDelay) } // one timer: a release as an Update starts must not cut the delay after its end
 	sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
 		return gate.Start(req, commit)
 	})

@@ -53,15 +53,25 @@ func TestRetryApplyStartsOnlyARefusedApplyThatIsStillDue(t *testing.T) {
 	}
 }
 
-// Another Update can take the gate before the refused apply does: the apply is refused again and starts when that one ends.
-func TestRetryApplyRefusedAgainWaitsForTheNextEnd(t *testing.T) {
+// refusedApply is a Scheduler whose apply was just refused because an Update runs; the gate is free again. An apply is due while due.
+func refusedApply(t *testing.T, due *bool) *fixture {
+	t.Helper()
 	f := newFixture(t, allEntries(), quiet)
 	cfg := f.config()
-	cfg.NoticeApply = func() bool { return true }
+	cfg.NoticeApply = func() bool { return *due }
 	f.s = New(cfg)
 	f.s.Bind(f.start)
 	f.setStartErr(update.ErrRunning)
 	_ = f.s.Start("apply", "", "")
+	f.setStartErr(nil)
+	return f
+}
+
+// Another Update can take the gate before the refused apply does: the apply is refused again and starts when that one ends.
+func TestRetryApplyRefusedAgainWaitsForTheNextEnd(t *testing.T) {
+	due := true
+	f := refusedApply(t, &due)
+	f.setStartErr(update.ErrRunning)
 	f.s.RetryApply(func() {})
 	f.setStartErr(nil)
 	before := len(f.requests())
@@ -70,5 +80,29 @@ func TestRetryApplyRefusedAgainWaitsForTheNextEnd(t *testing.T) {
 
 	if got := f.requests()[before:]; len(got) != 1 {
 		t.Fatalf("%d Updates asked for after the second end, want the apply: %+v", len(got), got)
+	}
+}
+
+// A refusal is answered once: it starts no apply at the end of a later Update, for a change nobody asked an apply for.
+func TestARefusalThatWasAnsweredStartsNoApplyLater(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer func(f *fixture, due *bool)
+	}{
+		{"no apply was due when the Update ended", func(f *fixture, due *bool) { *due = false; f.s.RetryApply(func() {}); *due = true }},
+		{"another apply was admitted before", func(f *fixture, _ *bool) { _ = f.s.Start("apply", "", "") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			due := true
+			f := refusedApply(t, &due)
+			tc.answer(f, &due)
+			before := len(f.requests())
+
+			f.s.RetryApply(func() {})
+
+			if got := f.requests()[before:]; len(got) != 0 {
+				t.Fatalf("%d Updates asked for, want none: %+v", len(got), got)
+			}
+		})
 	}
 }
