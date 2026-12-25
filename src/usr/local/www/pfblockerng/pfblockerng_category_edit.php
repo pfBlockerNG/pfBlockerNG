@@ -325,9 +325,9 @@ include_once('head.inc');
 // Collect pre/post processing scripts
 $list_prefix = ($gtype == 'ipv4' || $gtype == 'ipv6') ? 'ip' : 'dnsbl';
 // issue #4454: the scripts Core keeps, its built-ins and the admin's, and the ones the group's feeds have; issue #5136: posted, or selected above
-$pfb_script_group = PfbConfig::readSection("installedpackages/{$conf_type}/config")[$rowid] ?? [];
+$pfb_script_row = PfbConfig::readSection("installedpackages/{$conf_type}/config")[$rowid] ?? [];
 $pfb_script_rows = is_array($rowdata[$rowid]['row'] ?? NULL) ? $rowdata[$rowid]['row'] : [];
-$pfb_script_options = pfb_list_script_options($list_prefix, pfb_list_scripts_core(), is_array($pfb_script_group) ? $pfb_script_group : [],
+$pfb_script_options = pfb_list_script_options($list_prefix, pfb_list_scripts_core(), is_array($pfb_script_row) ? $pfb_script_row : [],
     array_merge(array_column($pfb_script_rows, 'script_pre'),
 	array_filter($_POST, static fn(int|string $key): bool => str_starts_with((string) $key, 'script_pre-'), ARRAY_FILTER_USE_KEY)));
 
