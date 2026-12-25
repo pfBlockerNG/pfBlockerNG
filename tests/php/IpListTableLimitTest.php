@@ -253,6 +253,52 @@ final class IpListTableLimitTest extends TestCase
 		$this->assertSame(1, substr_count($this->text("{$this->dir}/iprange.log"), 'run'));
 	}
 
+	/** While a list is read the bound is four times the limit, and no more than 8 million rows unless the limit is higher. */
+	public function testTheCeilingForAggregation(): void
+	{
+		$this->iprange("cat \"\$1\"\n");
+		foreach ([[5, 20], [3000000, 8000000]] as [$limit, $ceiling]) {
+			$checked = 0;
+			$rows = str_repeat("198.51.100.1\n", $ceiling);
+			$this->assertFalse(pfb_ip_list_over_limit($rows, $checked, $limit, FALSE, TRUE), "{$ceiling} rows, limit {$limit}");
+			$checked = 0;
+			$rows .= "198.51.100.1\n";
+			$this->assertTrue(pfb_ip_list_over_limit($rows, $checked, $limit, FALSE, TRUE), "one row more, limit {$limit}");
+		}
+	}
+
+	/** The rows are on disk while iprange reads them, so PHP holds them once. */
+	public function testAggregationHoldsTheRowsOnce(): void
+	{
+		$this->iprange("cat \"\$1\"\n");
+		$rows = '';
+		for ($i = 0; $i < 2000000; $i++) {
+			$rows .= long2ip(0x2d000000 + $i * 4) . "/30\n";
+		}
+		$size = strlen($rows);
+		$checked = 0;
+		memory_reset_peak_usage();
+		$before = memory_get_peak_usage();
+		$this->assertFalse(pfb_ip_list_over_limit($rows, $checked, 2000000, TRUE, TRUE));
+		$this->assertSame($size, strlen($rows));
+		$rows .= "198.51.100.1\n";
+		$this->assertTrue(pfb_ip_list_over_limit($rows, $checked, 2000000, TRUE, TRUE));
+		$this->assertLessThan(0.5 * $size, memory_get_peak_usage() - $before);
+	}
+
+	/** Without iprange nothing joins the rows later either: more than the limit is too many as soon as it is seen. */
+	public function testAListIsNotReadToTheCeilingWhenAggregationFails(): void
+	{
+		$this->iprange("exit 1\n");
+		$checked = 0;
+		$rows = str_repeat(self::hosts(6), 4);
+		$this->assertTrue(pfb_ip_list_over_limit($rows, $checked, 5, FALSE, TRUE));
+		$checked = 0;
+		$rows = str_repeat(self::hosts(5), 5);
+		$this->assertFalse(pfb_ip_list_over_limit($rows, $checked, 5, FALSE, TRUE));
+		$this->assertSame(self::hosts(5), implode("\n", self::sorted($rows)) . "\n", 'the rows are kept');
+	}
+
 	public function testTheRowsHeldForAggregationStayWithinTheCeiling(): void
 	{
 		$this->iprange("printf '198.51.100.0/24\\n'\n");
@@ -362,6 +408,98 @@ final class IpListTableLimitTest extends TestCase
 
 		$this->assertStringContainsString('More than ' . self::LIMIT . ' networks', $log, 'given: the download of the same Update is refused');
 		$this->assertSame(implode("\n", $hosts) . "\n", $this->table($family), $log);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function brokenCopies(): array
+	{
+		return ['empty' => [''], 'a row less' => ["45.33.32.1\n45.33.32.2\n"], 'cut inside the last row' => ["45.33.32.1\n45.33.32.2\n45.33"]];
+	}
+
+	/** The copy from before Suppression may be cut by a full disk: then the kept list stays. */
+	#[DataProvider('brokenCopies')]
+	public function testABrokenCopyDoesNotReplaceTheKeptList(string $copy): void
+	{
+		$this->refusedWithTwoSuppressed();
+		file_put_contents("{$this->dir}/snap/Feed_v4.snap", $copy);
+
+		$this->suppress('v4', "45.33.32.3/32\n");
+		$log = $this->pass('cron');
+
+		$this->assertSame("45.33.32.1\n", $this->text($this->member('Feed')), $log);
+		$this->assertSame("45.33.32.1\n", $this->table('v4'));
+		$this->assertStringContainsString('[ Feed_v4 ] The removed Suppression entries wait for a download that fits', $log);
+	}
+
+	public function testTheCopyFromBeforeSuppressionStays(): void
+	{
+		$this->refusedWithTwoSuppressed();
+		$observed = NULL;
+		$GLOBALS['pfb_test_list_stage'] = function (string $path) use (&$observed): void {
+			$observed = [basename($path), pfb_ip_unapplied()];
+		};
+		try {
+			$this->suppress('v4', "45.33.32.3/32\n");
+			$this->pass('cron');
+		} finally {
+			unset($GLOBALS['pfb_test_list_stage']);
+		}
+		$this->assertSame(['Feed_v4.txt', ['pfB_Probe_v4']], $observed, 'an Update that ends here leaves the alias to the next one');
+		$this->assertSame("45.33.32.1\n45.33.32.2\n45.33.32.3\n", $this->text("{$this->dir}/snap/Feed_v4.snap"));
+
+		$this->suppress('v4', '');
+		$this->pass('cron');
+		$this->assertSame("45.33.32.1\n45.33.32.2\n45.33.32.3\n", $this->table('v4'), 'the next change finds the copy again');
+	}
+
+	public function testAKeptListThatCannotBeWrittenIsPutBackByTheNextUpdate(): void
+	{
+		$this->refusedWithTwoSuppressed();
+		mkdir("{$GLOBALS['pfb']['denydir']}/Feed_v4.bk");	// the list is written there first
+		$this->suppress('v4', "45.33.32.3/32\n");
+		$this->pass('cron');
+		$this->assertSame("45.33.32.1\n", $this->table('v4'), 'given: the list could not be written');
+
+		rmdir("{$GLOBALS['pfb']['denydir']}/Feed_v4.bk");
+		$this->pass('cron');
+		$this->assertSame("45.33.32.1\n45.33.32.2\n", $this->table('v4'));
+	}
+
+	/** De-Duplication builds every list again from its copy, so a list put back must start it. */
+	public function testAKeptListIsPutBackWithDeDuplicationOn(): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_dup', 'on');
+		$this->refusedWithTwoSuppressed();
+		$this->suppress('v4', "45.33.32.3/32\n");
+		@unlink("{$this->dir}/script.log");
+		$this->pass('cron');
+
+		$this->assertSame("45.33.32.1\n45.33.32.2\n", $this->table('v4'));
+		$this->assertStringContainsString('recompute v4', $this->text("{$this->dir}/script.log"));
+	}
+
+	/** A Custom List of host names is resolved, and refused like a feed. */
+	public function testARemovedSuppressionEntryComesBackIntoARefusedResolvedCustomList(): void
+	{
+		$this->suppressDouble();
+		$this->suppress('v4', "45.33.32.2/32\n45.33.32.3/32\n");
+		$group = self::group('Probe', 'Deny_Inbound');
+		$group['whois_convert'] = 'on';
+		$group['custom'] = base64_encode("example.com\n");
+		config_set_path('installedpackages/pfblockernglistsv4/config', [$group]);
+		file_put_contents("{$this->dir}/resolved", "45.33.32.1\n45.33.32.2\n45.33.32.3\n");
+		$this->pass();
+		$this->assertSame("45.33.32.1\n", $this->table('v4'), 'given: two hosts are suppressed');
+		file_put_contents("{$this->dir}/resolved", $this->tooMany('v4'));
+		touch("{$GLOBALS['pfb']['denydir']}/Probe_custom_v4.update");
+		$this->pass();
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: the next resolution is refused');
+
+		$this->suppress('v4', "45.33.32.3/32\n");
+		$log = $this->pass('cron');
+
+		$this->assertSame("45.33.32.1\n45.33.32.2\n", $this->table('v4'), $log);
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
 	}
 
 	/** Advanced Invert keeps no copy from before Suppression: such a list stays as it is until a download fits. */
@@ -556,6 +694,25 @@ final class IpListTableLimitTest extends TestCase
 		config_set_path("{$ip}/{$family}suppression", $entries === '' ? '' : base64_encode($entries));
 	}
 
+	/** The kept list is 45.33.32.1 to .3 with .2 and .3 suppressed, and the next download was refused. */
+	private function refusedWithTwoSuppressed(): void
+	{
+		$this->suppressDouble();
+		$this->suppress('v4', "45.33.32.2/32\n45.33.32.3/32\n");
+		$this->download('Feed', "45.33.32.1\n45.33.32.2\n45.33.32.3\n");
+		$this->assertSame("45.33.32.1\n", $this->table('v4'), 'given: two hosts are suppressed');
+		$this->download('Feed', $this->tooMany('v4'));
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: the next download is refused');
+	}
+
+	/** @return list<string> */
+	private static function sorted(string $rows): array
+	{
+		$list = explode("\n", rtrim($rows, "\n"));
+		sort($list, SORT_NATURAL);
+		return $list;
+	}
+
 	private function tooMany(string $family): string
 	{
 		$rows = '';
@@ -565,13 +722,33 @@ final class IpListTableLimitTest extends TestCase
 		return $rows;
 	}
 
-	/** A list script whose 'suppress' drops each suppressed host from the list. */
+	/**
+	 * A list script: 'suppress' drops each suppressed host from the list, 'recompute' copies each list from its copy of before
+	 * Suppression, 'whoisconvert' resolves a Custom List to the rows of "{dir}/resolved".
+	 */
 	private function suppressDouble(): void
 	{
 		$GLOBALS['pfb']['script'] = "{$this->dir}/bin/script.sh";
-		file_put_contents($GLOBALS['pfb']['script'], "#!/bin/sh\n[ \"\$1\" = suppress ] && [ \"\$2\" != suppressheader ] || exit 0\n"
-			. "sed 's,/32\$,,' " . escapeshellarg($GLOBALS['pfb']['supptxt']) . " > \"\$3/work\"\n"
-			. "grep -vxFf \"\$3/work\" \"\$3/\$2.txt\" > \"\$3/work2\"; mv \"\$3/work2\" \"\$3/\$2.txt\"; rm \"\$3/work\"\n");
+		$d = escapeshellarg($this->dir);
+		$entries = escapeshellarg($GLOBALS['pfb']['supptxt']);
+		file_put_contents($GLOBALS['pfb']['script'], <<<SH
+			#!/bin/sh
+			d={$d}
+			echo "\$*" >> "\$d/script.log"
+			case "\$1" in
+			suppress)
+				[ "\$2" = suppressheader ] && exit 0
+				sed 's,/32\$,,' {$entries} > "\$3/work"
+				grep -vxFf "\$3/work" "\$3/\$2.txt" > "\$3/work2"
+				mv "\$3/work2" "\$3/\$2.txt"
+				rm "\$3/work" ;;
+			recompute)
+				while IFS= read -r snap; do cp "\$snap" "\$d/deny/\$(basename "\$snap" .snap).txt"; done < "\$3" ;;
+			whoisconvert)
+				cp "\$d/resolved" "\$d/orig/\$2.orig" ;;
+			esac
+			exit 0
+			SH);
 		chmod($GLOBALS['pfb']['script'], 0755);
 	}
 
