@@ -29,6 +29,14 @@ def _pointer(ptr: Ptr) -> bytes:
     )
 
 
+@dataclass(frozen=True)
+class Uint:
+    """An unsigned integer of 16, 32 or 64 bits; a plain int is written with 32."""
+
+    value: int
+    bits: int
+
+
 class Pairs(list[tuple[str, Any]]):
     """A map written entry by entry, so a key may repeat."""
 
@@ -56,8 +64,10 @@ def encode(value: Any) -> bytes:
     if isinstance(value, bool):
         return _ctrl(14, int(value))
     if isinstance(value, int):
-        raw = value.to_bytes((value.bit_length() + 7) // 8, "big") if value else b""
-        return _ctrl(6, len(raw)) + raw
+        value = Uint(value, 32)
+    if isinstance(value, Uint):
+        raw = value.value.to_bytes((value.value.bit_length() + 7) // 8, "big") if value.value else b""
+        return _ctrl({16: 5, 32: 6, 64: 9}[value.bits], len(raw)) + raw
     if isinstance(value, dict):
         value = Pairs(value.items())
     if isinstance(value, Pairs):
@@ -124,11 +134,11 @@ def database(
     metadata = encode(
         {
             "node_count": count,
-            "record_size": record_size,
-            "ip_version": ip_version,
-            "binary_format_major_version": major_version,
-            "binary_format_minor_version": 0,
-            "build_epoch": 1_766_000_000,
+            "record_size": Uint(record_size, 16),  # libmaxminddb refuses metadata of another integer type
+            "ip_version": Uint(ip_version, 16),
+            "binary_format_major_version": Uint(major_version, 16),
+            "binary_format_minor_version": Uint(0, 16),
+            "build_epoch": Uint(1_766_000_000, 64),
             "database_type": "GeoLite2-Country",
             "languages": ["en"],
             "description": {"en": "test"},
