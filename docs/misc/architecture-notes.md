@@ -403,15 +403,16 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
   the list again when that is what failed. Core closes each pinhole by its own timer; the firewall holds each 5 minutes longer, so that a repeated lookup asks for nothing.
   pf keeps no time for a table's addresses: a Core that starts gives the pinholes it finds there the longest time there is, 24 hours and 10 minutes. While Core is down, its pinholes in pf stay open.*
 - *Devices. A pinhole is a pair of a client address and a destination, and a lookup opens it for every address of the client's device of the
-  destination's family: the addresses with its MAC address in the neighbour table (`neighbours.device()`), those of the last 24 hours, 64 at
-  most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. The table keeps the destinations of each device beside its addresses, also,
+  destination's family: the addresses with its MAC address in the neighbour table (`neighbours.device()`), those of the last 24 hours (with more
+  than 16,384 addresses known, only those with an entry), 64 at most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. The table keeps the destinations of each device beside its addresses, also,
   for a device with a MAC address, destinations of a family that it has no address of yet. An address that moves to another device loses its pinholes once Core sees that in the neighbour table: at a lookup or a logged denied connection of one of the two. What it sees is up to 5 seconds old. The look at the neighbour table
   runs beside the reply, within the same 250 ms. Core
   learns a new address at the device's next lookup, or when Monitor logs a denied connection of it (`Keeper.Denied()`): pfSense 2.9 and 26.10 know the
   MAC address of a client whose connection they rejected, but not always after a silent drop. A client without a MAC address, for example behind another router, is a
   device of its own; a router or repeater that shows its own MAC address for its clients makes them one device.*
 - *Limits. All devices together have 65,536 pairs at most. At the limit, the device that has the most makes room, with its destination that is closest to
-  its expiry. A device with many addresses has as many pairs of each destination, so the clients behind a repeater reach the limit sooner.*
+  its expiry. A device with many addresses has as many pairs of each destination, so the clients behind a repeater reach the limit sooner.
+  1,024 replies at most have their pinholes opened at once: one more waits for its turn, in every state, before its own 250 ms begin.*
 - *Which clients. Every client of pfB-DNS gets pinholes and waits for them, also one on an interface that is not protected: Core knows a client's
   address, not the interface its connections will come in on (a router can stand between them).*
 - *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot

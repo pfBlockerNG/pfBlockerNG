@@ -21,8 +21,9 @@ const (
 )
 
 // neighbours is which MAC address holds each client address (#1621), from the platform's neighbour table. It is read when a query
-// or a denied connection (#5744) needs it and not on a clock: a new address is known at its first query, as the client asked for the platform's own MAC address before
-// it. A client that was silent for a while may ask without that, and the kernel has dropped its entry meanwhile: the address stays its.
+// or a denied connection (#5744) needs it and not on a clock: a new address is known at its first query, as the client asked for the
+// platform's own MAC address before it. A client that was silent for a while may ask without that, and the kernel has
+// dropped its entry meanwhile: the address stays its.
 type neighbours struct {
 	read    func(context.Context) (map[netip.Addr]string, error)
 	logf    func(string, ...any)

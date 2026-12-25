@@ -158,6 +158,18 @@ func TestTheNeighboursKeptAreBounded(t *testing.T) {
 				t.Fatalf("after %d reads, %d addresses are kept", i+1, n)
 			}
 		}
+		table := map[netip.Addr]string{phoneAddr: phoneMAC}
+		for i := range 17000 {
+			table[netip.AddrFrom4([4]byte{10, 99, byte(i >> 8), byte(i)})] = otherMAC
+		}
+		r.set(table, nil)
+		time.Sleep(neighboursFor)
+		r.mac(t.Context(), phoneAddr)
+		r.set(nil, errors.New("no answer"))
+		time.Sleep(neighboursFor)
+		if got := r.mac(t.Context(), phoneAddr); got != phoneMAC || len(r.neighbours.table) != 17001 {
+			t.Errorf("after a failed read, the phone has %q and %d addresses are kept, want all", got, len(r.neighbours.table))
+		}
 	})
 }
 

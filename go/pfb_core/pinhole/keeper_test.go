@@ -724,7 +724,7 @@ func TestADeniedAddressJoinsItsDevice(t *testing.T) {
 		k.wantAsked("an address without a device", "")
 		k.settle()
 		k.macs[clientB] = phone
-		k.Denied(clientB)
+		k.Denied(netip.AddrFrom16(clientB.As16())) // written as IPv6
 		k.wantOpen("its device is known", pairA1, pairB1)
 		k.wantAsked("its device is known", "patch")
 		k.Denied(clientB)
@@ -732,7 +732,7 @@ func TestADeniedAddressJoinsItsDevice(t *testing.T) {
 		k.reply(clientA, 60, dest6) // looked up before the device's IPv6 address is known
 		k.wantOpen("no IPv6 address is known", pairA1, pairB1)
 		k.macs[phoneV6] = phone
-		k.Denied(phoneV6)
+		k.Denied(phoneV6.WithZone("em1"))
 		k.wantOpen("its first IPv6 connection", pairA1, pairB1, "2001:db8:1::7>2001:db8:2::1")
 	})
 }

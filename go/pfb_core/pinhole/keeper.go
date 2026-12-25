@@ -55,7 +55,7 @@ type waiting struct {
 
 // NewKeeper is a Keeper that asks the Outpost with ask, off until Protect, and works until ctx ends. What is open then stays open:
 // the next Core takes it over. look looks up the device that holds a client's address, and may wait for the platform. What it returns tells
-// the device, with that address first, and does not wait: called one at a time, each tells no less than the one before.
+// the device, with that address first, and does not wait: called one at a time, none tells an older state than the one before.
 func NewKeeper(ctx context.Context, ask func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error), look func(netip.Addr) func() Device,
 	logf func(string, ...any)) *Keeper {
 	k := &Keeper{ask: ask, look: look, logf: logf, kick: make(chan struct{}, 1), denied: make(chan netip.Addr, 64), done: make(chan struct{}), opening: make(chan struct{}, maxOpening), changed: map[key]bool{}, held: map[key]time.Time{}}

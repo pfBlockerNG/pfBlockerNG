@@ -1827,11 +1827,11 @@ pfSense causes when a change of an alias, a Schedule or the time zone is applied
 and Core reads the document and the time zone again.
 
 A client's MAC address is not in the document, as it must be known at the first query. Core asks the Outpost for the kernel's ARP and NDP
-table (the `neighbours` request on the job link, data-free, `go/internal/link`) when a query needs it, and only while a User has a MAC
-address. The nftables Outpost answers the request too ([nft-outpost.md](nft-outpost.md)). Core never reads the table
+table (the `neighbours` request on the job link, data-free, `go/internal/link`) when a query needs it while a User has a MAC
+address, and while pfB-ZTA is on also for a reply with an address and for a denied connection. The nftables Outpost answers the request too ([nft-outpost.md](nft-outpost.md)). Core never reads the table
 itself: while the Outpost is down, the addresses it knows stay. An answer holds for
 5 seconds, and reading it holds a query back 250 ms at most. An address the kernel has no entry for any more stays its last device's for
-24 hours, until another device has it: a device that was silent for a while may ask before the kernel knows it again. An IPv6 link-local
+24 hours, until another device has it, or until Core knows more than 16,384 addresses and forgets those without an entry: a device that was silent for a while may ask before the kernel knows it again. An IPv6 link-local
 address that two devices hold, on two networks, has no MAC address.
 
 ### ClearDNSCache
