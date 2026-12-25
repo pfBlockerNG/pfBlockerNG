@@ -274,8 +274,8 @@ func TestTheLossesAreSaidOnceAMinute(t *testing.T) {
 	})
 }
 
-// Nothing waits for a journal that does not read, and the others go on: the entries past the queue's bound are lost, the newest ones,
-// and each entry either arrives or is counted.
+// Nothing waits for a journal that does not read, and the others go on: the entries that the queue holds arrive, one that
+// finds it full is lost, and each entry either arrives or is counted.
 func TestAFloodPastAFullJournalIsCounted(t *testing.T) {
 	t.Parallel() // it waits out a port's own bound
 	stuckPath, path := socketPath(t), socketPath(t)
@@ -295,7 +295,7 @@ func TestAFloodPastAFullJournalIsCounted(t *testing.T) {
 		t.Fatal("no entry is lost past the bound")
 	}
 
-	arrived := make(chan []int)
+	arrived, held := make(chan []int), make(chan struct{})
 	go func() { // until the marker, which the test sends last
 		var got []int
 		for {
@@ -309,10 +309,17 @@ func TestAFloodPastAFullJournalIsCounted(t *testing.T) {
 			}
 			e, _ := journaltest.Decode(b[:n])
 			i, _ := strconv.Atoi(e["PFB_N"])
-			got = append(got, i)
+			if got = append(got, i); len(got) == maxQueued {
+				close(held)
+			}
 		}
 		arrived <- got
 	}()
+	select { // before the stop, which gives what is left a second only
+	case <-held:
+	case <-time.After(time.Minute):
+		t.Fatalf("fewer than the %d entries that the queue holds arrived", maxQueued)
+	}
 	h.Stop()
 	marker, err := net.Dial("unixgram", stuckPath)
 	if err == nil {
@@ -326,14 +333,11 @@ func TestAFloodPastAFullJournalIsCounted(t *testing.T) {
 	if len(got)+log.lost(t) != flood {
 		t.Errorf("%d entries arrived and %d are counted as lost, want %d together", len(got), log.lost(t), flood)
 	}
-	if len(got) < maxQueued {
-		t.Errorf("%d entries arrived, want at least the %d that the queue holds", len(got), maxQueued)
-	}
-	// The oldest ones arrive. A flood that lasts longer than sendWait has gaps after them: the sender dials again, and what the new
+	// The oldest ones arrive. A flood that lasts longer than sendWait can have gaps after them: the sender dials again, and what the new
 	// socket takes makes room in the queue (#5026).
 	for i, n := range got {
 		if i < maxQueued && n != i || i > 0 && n <= got[i-1] {
-			t.Fatalf("entry %d arrived in the place of %d: want the oldest ones, in order", n, i)
+			t.Fatalf("entry %d arrived at place %d, after %v: want the oldest ones, in order", n, i, got[max(i-1, 0):i])
 		}
 	}
 }

@@ -265,7 +265,7 @@ func (o *outpost) post(t *testing.T, method string) (int, string) {
 
 func (o *outpost) corePID(t *testing.T) int {
 	t.Helper()
-	waitFor(t, func() bool { _, err := os.Stat(o.pidfile); return err == nil }) // a Core that answers may not have it yet (#5980)
+	o.waitCore(t) // a Core that answers may not have its pid file yet (#5980)
 	b, err := os.ReadFile(o.pidfile)
 	if err != nil {
 		t.Fatal(err)
