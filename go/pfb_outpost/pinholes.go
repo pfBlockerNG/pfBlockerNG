@@ -252,7 +252,9 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 			if out, err = p.run(ctx, "-a", enforceAnchor, "-t", enforceTable, "-T", "show"); err != nil {
 				return refused
 			}
-			c.Enforce = within(c.Enforce, strings.Fields(string(out)))
+			if c.Enforce = within(c.Enforce, strings.Fields(string(out))); len(c.Enforce) == 0 {
+				refused = cmp.Or(refused, p.enforce(ctx, ""), p.killTable(ctx, enforceAnchor, enforceTable))
+			}
 		}
 	}
 	if len(c.Enforce) > 0 && starts { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address. It is wherever the tagging is

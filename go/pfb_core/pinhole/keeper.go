@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go4.org/netipx"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -150,17 +152,28 @@ func (k *Keeper) State() (state, mode, refused string) {
 	return StateOn, k.now.mode(), ""
 }
 
-// mode is the strongest mode that a client has: enforce, monitor or tag, or off when every client is exempt.
+// mode is the strongest mode that a client has who is not exempt: enforce, monitor or tag, or off without one.
 func (p Protection) mode() string {
-	switch {
-	case len(p.Enforce) > 0:
-		return "enforce"
-	case len(p.Monitor) > 0:
-		return "monitor"
-	case !slices.ContainsFunc(link.Everyone(), func(all netip.Prefix) bool { return !slices.Contains(p.ExemptFrom, all) }):
-		return "off"
+	has := func(clients []netip.Prefix) bool {
+		var left netipx.IPSetBuilder
+		for _, n := range clients {
+			left.AddPrefix(n)
+		}
+		for _, n := range p.ExemptFrom {
+			left.RemovePrefix(n)
+		}
+		set, _ := left.IPSet() // it fails for a prefix that is not valid only
+		return len(set.Ranges()) > 0
 	}
-	return "tag"
+	switch {
+	case has(p.Enforce):
+		return "enforce"
+	case has(p.Monitor):
+		return "monitor"
+	case has(link.Everyone()):
+		return "tag"
+	}
+	return "off"
 }
 
 // Reply opens the addresses in reply's answer to client, for all addresses of its device, and does not wait for it unless

@@ -1110,19 +1110,34 @@ func TestAClientOnAnUnprotectedInterfaceWaitsForNothing(t *testing.T) {
 	})
 }
 
-// Scenario (#5744): the status names the strongest mode that a client has, off when each is exempt, and none until the firewall has the rules.
+// Scenario (#5744): the status names the strongest mode that a client has who is not exempt, off without one, and none until the firewall has the rules.
 func TestTheStrongestModeIsNamed(t *testing.T) {
-	some := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}
-	for want, p := range map[string]Protection{"tag": {ExemptFrom: some}, "monitor": {Monitor: some}, "enforce": {Monitor: some, Enforce: some}, "off": {ExemptFrom: link.Everyone()}} {
+	nets := func(all ...string) (out []netip.Prefix) {
+		for _, n := range all {
+			out = append(out, netip.MustParsePrefix(n))
+		}
+		return out
+	}
+	some, all := nets("10.0.0.0/24"), nets("0.0.0.0/1", "128.0.0.0/1", "::/0") // all as Core can send it: not merged
+	for _, c := range []struct {
+		want string
+		p    Protection
+	}{
+		{"tag", Protection{ExemptFrom: some}}, {"monitor", Protection{Monitor: some}}, {"enforce", Protection{Monitor: some, Enforce: some}},
+		{"off", Protection{ExemptFrom: link.Everyone()}}, {"off", Protection{ExemptFrom: all, Enforce: some, Monitor: some}},
+		{"enforce", Protection{ExemptFrom: some, Enforce: nets("10.0.0.0/23")}}, {"tag", Protection{ExemptFrom: some, Enforce: some, Monitor: some}},
+	} {
 		keeping(t, func(k *kept) {
-			p.Interfaces = lan
-			k.Keeper.Protect(p)
+			k.o.set(func(o *outpost) { o.delay = 10 * time.Millisecond })
+			c.p.Interfaces = lan
+			k.Keeper.Protect(c.p)
 			if state, mode, _ := k.State(); state != StatePending || mode != "" {
 				t.Errorf("on its way, the state is %q and the mode %q; want pending, and none", state, mode)
 			}
+			time.Sleep(time.Second)
 			k.settle()
-			if state, mode, _ := k.State(); state != StateOn || mode != want {
-				t.Errorf("the state is %q and the mode %q; want on, and %q", state, mode, want)
+			if state, mode, _ := k.State(); state != StateOn || mode != c.want {
+				t.Errorf("%+v: the state is %q and the mode %q; want on, and %q", c.p, state, mode, c.want)
 			}
 		})
 	}

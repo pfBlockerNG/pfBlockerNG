@@ -69,6 +69,7 @@ final class ZtaStatusTest extends TestCase
 		foreach ([$on('enforce'), NULL] as $status) {
 			$this->assertStringContainsString('Suspended since ' . date('Y-m-d H:i:s', 1800000900), pfb_zta_status('enforce', $status));
 		}
+		$this->assertStringContainsString('Suspended since', pfb_zta_status('off', $on('enforce'), [['enabled' => TRUE, 'ztaMode' => 'enforce']]), 'that of a policy too');
 		$this->assertStringContainsString('Active: logs', pfb_zta_status('monitor', $on('monitor')), 'only Enforce is suspended');
 	}
 
@@ -93,21 +94,27 @@ final class ZtaStatusTest extends TestCase
 	{
 		$policies = static fn(string $mode): array => [['enabled' => TRUE, 'ztaMode' => $mode]];
 		$on = static fn(string $mode): array => ['zta' => ['state' => 'on', 'mode' => $mode]];
-		[$only, $update] = ['Only clients of a Group Policy have this mode.', 'A Group Policy applies with the next Update, within its Schedule, and to devices that are on the network.'];
+		$only = 'Only clients of a Group Policy have this mode.';
+		$none = static fn(string $mode): string => "A Group Policy sets {$mode}, which no client has at the moment. A change of a Group Policy applies with the next Update.";
+		$ends = 'The stored settings no longer set this mode. It ends with the next Update.';
 		foreach ([
-			'the mode of the page'       => ['enforce', $on('enforce'), [], 'Active: rejects', FALSE, FALSE],
-			'that of a policy'           => ['tag', $on('enforce'), $policies('enforce'), 'Active: rejects', TRUE, FALSE],
-			'a policy that waits'        => ['tag', $on('tag'), $policies('enforce'), 'Active: tags', FALSE, TRUE],
-			'one alone that waits'       => ['off', ['zta' => ['state' => 'off']], $policies('monitor'), 'Not active', FALSE, TRUE],
-			'one turned off that waits'  => ['off', $on('enforce'), $policies('off'), 'Active: rejects', TRUE, TRUE],
-			'one outside its Schedule'   => ['off', $on('off'), $policies('enforce'), 'Active for no client at the moment.', FALSE, TRUE],
-			'no policy is left, and the firewall refuses' => ['off', ['zta' => ['state' => 'refused', 'error' => 'busy']], [], 'refuses the rules: busy', FALSE, FALSE],
-			'one whose device is away'   => ['tag', $on('tag'), $policies('monitor'), 'to devices that are on the network', FALSE, TRUE],
-			'Core is silent'             => ['off', NULL, $policies('enforce'), 'Enforce blocks nothing while', FALSE, FALSE],
-		] as $case => [$mode, $status, $all, $want, $isOnly, $waits]) {
+			'the mode of the page'       => ['enforce', $on('enforce'), [], 'Active: rejects', ''],
+			'that of a policy'           => ['tag', $on('enforce'), $policies('enforce'), 'Active: rejects', $only],
+			'a policy that waits'        => ['tag', $on('tag'), $policies('enforce'), 'Active: tags', $none('Enforce')],
+			'one alone that waits'       => ['off', ['zta' => ['state' => 'off']], $policies('monitor'), 'Not active', $none('Monitor')],
+			'one turned off that waits'  => ['off', $on('enforce'), $policies('off'), 'Active: rejects', $ends],
+			'one outside its Schedule'   => ['off', $on('off'), $policies('enforce'), 'Active for no client at the moment.', $none('Enforce')],
+			'one that is off for all'    => ['enforce', $on('off'), $policies('off'), 'Active for no client at the moment.', ''],
+			'a weaker mode of the page, which Core does not have yet'   => ['monitor', $on('enforce'), [], 'Active: rejects', $ends],
+			'a stronger mode of the page, which Core does not have yet' => ['enforce', $on('monitor'), [], 'Active: logs', ''],
+			'no policy is left, and the firewall refuses' => ['off', ['zta' => ['state' => 'refused', 'error' => 'busy']], [], 'refuses the rules: busy', ''],
+			'Core is silent'             => ['off', NULL, $policies('enforce'), 'Enforce blocks nothing while', ''],
+		] as $case => [$mode, $status, $all, $want, $why]) {
 			$got = pfb_zta_status($mode, $status, $all);
 			$this->assertStringContainsString($want, $got, $case);
-			$this->assertSame([$isOnly, $waits], [str_contains($got, $only), str_contains($got, $update)], "{$case}: {$got}");
+			foreach ([$only, $none('Enforce'), $none('Monitor'), $ends] as $says) {
+				$this->assertSame($says === $why, str_contains($got, $says), "{$case}: {$got}");
+			}
 		}
 		foreach ([NULL, ['zta' => ['state' => 'off']], ['zta' => ['state' => 'pending']]] as $status) {
 			$this->assertSame('', pfb_zta_status('off', $status, $policies('off')), 'nothing is on, nor is to be');

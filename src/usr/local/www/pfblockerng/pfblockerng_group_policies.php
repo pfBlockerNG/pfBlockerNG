@@ -158,7 +158,7 @@ if ($act === '') {
 		. '<li>The policies of a client are asked from the top. The first one that permits, blocks or redirects a domain decides.</li>'
 		. '<li>Within one policy, a block wins over SafeSearch, and SafeSearch wins over a permit.</li>'
 		. '<li><strong>Baseline</strong> is always last and applies to every client. It is what the <strong>DNSBL</strong>, <strong>DNSBL Groups</strong>, <strong>DNSBL Category</strong> and <strong>DNSBL SafeSearch</strong> pages say.</li>'
-		. '<li>The first policy of a client that sets a <strong>Zero Trust Mode</strong> decides it. Without one, the <strong>Mode</strong> on the <strong>DNS General</strong> page applies.</li>'
+		. '<li>The first policy of a client that sets a <strong>Zero Trust Mode</strong> decides it. <strong>Bypass all</strong> counts as <strong>Off</strong>. Without one, the <strong>Mode</strong> on the <strong>DNS General</strong> page applies.</li>'
 		. '<li><strong>DNSBLIP</strong> and the other firewall rules of pfBlockerNG apply to the whole firewall, whatever a policy says.</li>'
 		. '</ul>', 'info', FALSE);
 ?>
@@ -292,7 +292,7 @@ $section->addInput($feature('ztaMode'))
 		. '<li><strong>Tag only</strong>, <strong>Monitor</strong> and <strong>Enforce</strong>: as on that page.</li>'
 		. '</ul>'
 		. '<p>Works only on the <strong>Protected interfaces</strong> of that page, and while <strong>DNSBL</strong> is enabled. To protect only the clients of a policy, select their interfaces there, leave its <strong>Mode</strong> on <strong>Disabled</strong>, and set the mode here.</p>'
-		. '<p>A User Group with only IPv4 addresses does not cover the IPv6 connections of its devices. Add their IPv6 network to the group, or a User with the MAC address of the device. A new address of such a device can have the <strong>Mode</strong> of <strong>DNS General</strong> for up to a minute.</p></div>');
+		. '<p>A User Group with only IPv4 addresses does not cover the IPv6 connections of its devices. Add their IPv6 network to the group, or a User with the MAC address of the device. A new address of such a device can have the <strong>Mode</strong> of <strong>DNS General</strong> for up to a minute, and a device can take new addresses again and again. To leave no such gap, set <strong>Enforce</strong> there and <strong>Off</strong> in the policies of the other clients.</p></div>');
 $alias = $value('ztaExempt');
 $aliases = pfb_policy_alias_names();
 $alias_options = array('' => gettext('None')) + array_combine($aliases, $aliases);

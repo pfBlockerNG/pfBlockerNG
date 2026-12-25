@@ -771,7 +771,7 @@ $section->addInput(new Form_Select(
 		. '<li>' . gettext('To the firewall itself and to the networks of interfaces without a gateway, also through a port forward, 1:1 NAT or NAT reflection.') . '</li>'
 		. '<li>' . gettext('To the addresses in <strong>Exempt destinations</strong>, here or in a Group Policy of the client. Use it for networks behind another router or a VPN, and for addresses that a device connects to without a DNS lookup.') . '</li>'
 		. '<li>' . gettext('From clients whose Group Policy sets the mode <strong>Off</strong>.') . '</li>'
-		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, or that have a temporary bypass.') . '</li>'
+		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, unless a policy before it sets a mode, and from clients that have a temporary bypass.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('Group Policies and temporary bypasses need <strong>DNSBL</strong> to be enabled.') . '</p>'
 		. '<p>' . gettext('These connections count as denied too:') . '</p>'

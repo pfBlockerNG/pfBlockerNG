@@ -5862,7 +5862,7 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 		return sprintf(gettext('Suspended since %s, and blocks nothing: the pfBlockerNG Core service keeps stopping. Reset safe mode in <strong>General</strong> to start again.'),
 		    date('Y-m-d H:i:s', $safe['suspended']));
 	}
-	$modes = array_keys(pfb_zta_modes());
+	$modes = pfb_zta_modes();
 	$says = [match ($state) {
 		'on' => ['off' => gettext('Active for no client at the moment.'), 'tag' => gettext('Active: tags new connections.'), 'monitor' => gettext('Active: logs the connections that count as denied.'),
 			'enforce' => gettext('Active: rejects and logs the connections that count as denied.')][$used],
@@ -5875,11 +5875,13 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 	if ($state === 'on' && $safe !== NULL && in_array($used, ['monitor', 'enforce'], TRUE)) {
 		$says[] = gettext('While safe mode is on, it logs nothing.');
 	}
-	if ($state === 'on' && array_search($used, $modes, TRUE) > array_search($mode, $modes, TRUE)) {
+	$rank = array_flip(array_keys($modes));
+	if ($state === 'on' && $rank[$used] > $rank[$stored]) {
+		$says[] = gettext('The stored settings no longer set this mode. It ends with the next Update.');
+	} elseif ($state === 'on' && $rank[$used] > $rank[$mode]) {
 		$says[] = gettext('Only clients of a Group Policy have this mode.');
-	}
-	if ($state === 'on' ? $used !== $stored : $state === 'off' && $stored !== $mode) {
-		$says[] = gettext('A Group Policy applies with the next Update, within its Schedule, and to devices that are on the network.');
+	} elseif (in_array($state, ['on', 'off'], TRUE) && $rank[$stored] > $rank[$mode] && ($state === 'off' || $used !== $stored)) {
+		$says[] = sprintf(gettext('A Group Policy sets %s, which no client has at the moment. A change of a Group Policy applies with the next Update.'), $modes[$stored]);
 	}
 	return implode(' ', $says);
 }

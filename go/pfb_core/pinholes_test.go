@@ -226,12 +226,18 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 		"198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25 to 203.0.113.0/24")
 	serve(all, some, bypass)
 	is("Bypass all after it", "198.51.100.0/28", "")
+	serve(nil, policy("one", "one", `"ztaMode":"tag"`))
+	waitFor(t, func() bool { // Tag only alone turns it on too
+		c := r.replaced.Load()
+		return len(c.Interfaces) > 0 && len(c.Enforce)+len(c.Monitor) == 0 && len(c.ExemptFrom) == 33 && !slices.Contains(c.ExemptFrom, netip.MustParsePrefix("198.51.100.5/32"))
+	})
 
 	storeOwnSettings(t, r.state, 100, map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lan"})
 	if _, err := r.store.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	is("Enforce on DNS > General", "0.0.0.0/0 ::/0", "")
+	serve(nil, net)
+	is("Enforce on DNS > General, which a policy falls through to", "0.0.0.0/0 ::/0", "", "198.51.100.0/24 to 203.0.113.0/24")
 	exempt := func(when, want string) {
 		t.Helper()
 		var last string
@@ -247,6 +253,12 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 	}
 	serve(all, policy("all", "some", `"bypassAll":true,"schedule":"Work"`))
 	exempt("Bypass all within its Schedule", "198.51.100.0/28")
+	serve(all, bypass, policy("some", "some", `"ztaExempt":"Cameras"`), net)
+	waitFor(t, func() bool { // the Outpost refuses an exemption without clients
+		c := r.replaced.Load()
+		return len(c.Exempt) == 1 && text(c.Exempt[0].From) == "198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25"
+	})
+	serve(all, policy("all", "some", `"bypassAll":true,"schedule":"Work"`))
 	at(17*time.Hour - 200*time.Millisecond)
 	r.h.tell(func(w *wants) { w.exempt = true })
 	exempt("and once that ends, which nothing tells of", "")
@@ -254,7 +266,7 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 	serve(nil, policy("one", "one", `"ztaMode":"off","ztaExempt":"Printers"`))
 	waitFor(t, func() bool {
 		c := r.replaced.Load()
-		return text(c.ExemptFrom) == "198.51.100.5/32" && len(c.Enforce) == 33 && !slices.ContainsFunc(c.Enforce, func(p netip.Prefix) bool { return p.Contains(lan) })
+		return text(c.ExemptFrom) == "198.51.100.5/32" && len(c.Exempt) == 1 && len(c.Enforce) == 33 && !slices.ContainsFunc(c.Enforce, func(p netip.Prefix) bool { return p.Contains(lan) })
 	})
 	r.document(loadedAliases(nil), loadedSchedules(nil))
 	r.h.platformChanged()

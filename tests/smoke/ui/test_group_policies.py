@@ -342,7 +342,7 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
 
     # DNS > General says what becomes of it although its own mode is off, while DNSBL is on
     mode, dnsbl = helpers.dns_config_path("pfb_zta_mode"), f"{helpers.CFG_DNSBL_SETTINGS}/pfb_dnsbl"
-    before = {path: helpers.config_get(vm, path) or "" for path in (mode, dnsbl)}
+    before = {path: helpers.config_get_state(vm, path) for path in (mode, dnsbl)}
     try:
         for on in ("on", ""):
             helpers.config_set(vm, mode, "off")
@@ -350,8 +350,8 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
             shown = 'id="pfb_zta_status"' in webui.get("/pfblockerng/pfblockerng_dns_general.php").text
             assert shown == (on == "on"), f"DNSBL {on!r}: a status is shown: {shown}"
     finally:
-        for path, value in before.items():
-            helpers.config_set(vm, path, value)
+        for path, state in before.items():
+            helpers.config_restore_state(vm, path, state)
 
 
 def test_baseline_leaves_a_dnsbl_group_to_the_policies(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:

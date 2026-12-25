@@ -350,6 +350,7 @@ func TestAPartThatPfRefusesHoldsUpNoOther(t *testing.T) {
 	f.fail = func(args []string) bool {
 		return slices.Contains(args, bucketOf(netip.MustParseAddr("10.0.0.1"))) || slices.Contains(args, bucketOf(netip.MustParseAddr("10.0.0.4")))
 	}
+	fail := f.fail
 	_, err := p.pinholes(t.Context(), link.PinholesReplace, on)
 	if n := f.tableCount(); n != 3 {
 		t.Errorf("%d tables; want 3: the table of 10.0.0.5 goes with its rules", n)
@@ -366,11 +367,17 @@ func TestAPartThatPfRefusesHoldsUpNoOther(t *testing.T) {
 	if _, err := p.pinholes(t.Context(), link.PinholesReplace, left); err == nil || f.sets[enforceAnchor][enforceTable] != "10.0.0.1/32" {
 		t.Errorf("clients put on Enforce while two clients' anchors are refused = %v, Enforce has %q; want an error, and still only 10.0.0.1", err, f.sets[enforceAnchor])
 	}
+	left.Enforce = left.Enforce[1:] // 10.0.0.1 is taken off too
+	if _, err := p.pinholes(t.Context(), link.PinholesReplace, left); err == nil || len(f.rules[enforceAnchor])+len(f.sets[enforceAnchor]) != 0 {
+		t.Errorf("all clients replaced on Enforce while two clients' anchors are refused = %v, Enforce has %q and %q; want an error, and nothing", err, f.rules[enforceAnchor], f.sets[enforceAnchor])
+	}
+	f.fail = nil
+	carryOut(t, p, f, link.PinholesReplace, on)
+	f.fail = fail
 	exempts := func() bool { return strings.Contains(strings.Join(f.rules[ztaAnchor], "\n"), "(vtnet9:network)") }
 	if !exempts() {
 		t.Errorf("a new exemption waits for the anchors of two clients:\n%s", strings.Join(f.rules[ztaAnchor], "\n"))
 	}
-	fail := f.fail
 	f.fail = nil
 	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{Interfaces: on.Interfaces, Monitor: link.Everyone()})
 	f.fail = fail
