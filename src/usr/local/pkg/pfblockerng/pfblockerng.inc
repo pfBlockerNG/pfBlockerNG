@@ -3637,10 +3637,10 @@ function pfb_dnsbl_save_feed_ip_files(bool $parse_ok, bool $over_cap, string $ba
 	return pfb_dnsbl_save_feed_ips($parse_ok, $base, $v4, $v6);
 }
 
-// A DNSBL build, or an IP list, that did not finish (a file that would not open, a full disk) keeps the last
-// good list and asks for the rebuild: the '.update' marker stays (the next scheduled check reads it,
-// see pfb_update_check()), and the downloaded copy loses its hash and validators, so a conditional
-// fetch cannot answer "unchanged". The copy itself stays: a pass that cannot download keeps serving it.
+// A DNSBL build, or an IP list, that did not finish ($reason: a file that would not open, a full disk, a list over
+// the table entries limit) keeps the last good list and asks for the rebuild: the '.update' marker stays (the next
+// scheduled check reads it, see pfb_update_check()), and the downloaded copy loses its hash and validators, so a
+// conditional fetch cannot answer "unchanged". The copy itself stays: a pass that cannot download keeps serving it.
 function pfb_dnsbl_build_failed_retry(string $folder, string $header, string $orig_path, bool $hold = FALSE,
 	string $reason = 'The list could not be written whole'): void {
 	unlink_if_exists("{$folder}/{$header}.bk");
