@@ -91,17 +91,6 @@ func (p *pendingPOST) status() any {
 	return p.resp.StatusCode
 }
 
-func requireRetryLater(t *testing.T, what string, resp *http.Response) {
-	t.Helper()
-	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
-		status, retry := any("none"), ""
-		if resp != nil {
-			status, retry = resp.StatusCode, resp.Header.Get("Retry-After")
-		}
-		t.Fatalf("%s: status %v, Retry-After %q; want 503 with a Retry-After", what, status, retry)
-	}
-}
-
 func TestDoHAbortsADeniedClientsPOSTWithoutReadingItsBody(t *testing.T) {
 	for _, h2 := range []bool{false, true} {
 		t.Run(protoName(h2), func(t *testing.T) {

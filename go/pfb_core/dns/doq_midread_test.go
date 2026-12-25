@@ -6,8 +6,9 @@ import "testing"
 // dropped. Each row is synchronized the same way: the head of the stream is sent, one round trip on a second stream
 // follows, the ACL then denies the client (unannounced: only the stream's own checks act), and the tail and the FIN arrive. The round trip cannot start until the
 // gateway has accepted the first stream, so the first stream's admission check has run while its client was allowed.
-// The short frame, the runt and the non-zero Message ID never reach screen, so only the check at the end of the read
-// can close them.
+// The short frame and the non-zero Message ID never reach screen, so only the check at the end of the read can close
+// them. The runt reaches screen, which judges the deny before the frame's shape; a deny seen at the end of the read
+// closes it before that.
 func TestDoQDenyLandingMidReadClosesTheConnection(t *testing.T) {
 	valid := framed(doqQuery(t, "midread.example."))
 	withID := framed(buildQuery(t, 0x1234, "midread.example.", true))

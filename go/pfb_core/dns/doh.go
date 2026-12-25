@@ -258,10 +258,10 @@ func lingerClose(c net.Conn) {
 	_, _ = io.Copy(io.Discard, tcp)
 }
 
-// serveDoHRequest answers one request. Its headers alone decide whether its body is read: the ACL's deny aborts it, and a
-// request on another path, of another media type or longer than a DNS message is refused. The gateway never reads the body
-// of a request it refuses, and over HTTP/1.x it closes the connection of such a request that has a body once the refusal
-// is sent (refuseUnread).
+// serveDoHRequest answers one request. The ACL's deny aborts it; another path, another media type or a POST's
+// Content-Length over a DNS message is refused unread. A POST with no Content-Length that turns out over a DNS message, and a POST
+// whose read fails, are read and then refused. The connection closes after a refusal only when a body was left unread
+// (a runt POST was read and keeps its connection). A GET's body is not read and does not hold back its answer or other requests.
 func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, trusted []netip.Prefix) {
 	if !g.enter() { // stopping
 		retryLater(w)
@@ -311,10 +311,18 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 }
 
 // dohWire is the DNS query of the request (RFC 8484 4.1: GET with dns=base64url, POST with the message as body) or
-// the status that refuses it. A body over 65535 bytes is refused from its Content-Length, unread.
+// the status that refuses it. A POST's body over 65535 bytes is refused from its Content-Length, unread.
 func dohWire(w http.ResponseWriter, r *http.Request) ([]byte, int) {
 	switch r.Method {
 	case http.MethodGet:
+		// 0 is no body. Anything else must not delay the answer (HTTP/1) or keep the connection window (HTTP/2).
+		if r.ContentLength != 0 {
+			if r.ProtoMajor == 1 {
+				_ = http.NewResponseController(w).EnableFullDuplex()
+			} else {
+				_ = r.Body.Close()
+			}
+		}
 		param := strings.TrimRight(r.URL.Query().Get("dns"), "=") // padding is tolerated
 		if param == "" {
 			return nil, http.StatusBadRequest

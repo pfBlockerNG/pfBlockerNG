@@ -354,7 +354,7 @@ func (g *gateway) handshakeTLS(tc *tls.Conn) bool {
 // within its whole-query limit is answered SERVFAIL. A client that closes its sending side between frames still gets
 // its answers before the connection is closed, and so does one whose next read hits the idle timeout while a query is
 // still running. Any other read
-// error, a timeout with nothing running, or a reply that cannot be written, abandons what is in flight. The slot
+// error, a timeout with nothing running, a reply that cannot be written, or an ACL deny, abandons what is in flight. The slot
 // was taken at accept, so the TLS handshake (bounded by g.handshake) happens inside it.
 func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls.Config) {
 	defer g.wg.Done()

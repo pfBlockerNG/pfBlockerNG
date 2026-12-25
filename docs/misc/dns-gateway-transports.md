@@ -312,8 +312,8 @@ served. A trusted DoH front end's connection is not ended: its clients are judge
 hung up on whatever it sends, before its frame is checked. Either way a TCP or DoT connection's queries in flight are
 given up (what they forward fails at once) and nothing more is written to it; a DoT session ends with close_notify. A
 refused client keeps its connection and gets REFUSED per query. DoH judges a request on its headers before it reads the body: a denied client is aborted, a wrong path gets 404,
-a POST of another media type 415 and one whose Content-Length is over a DNS message 413, all unread. HTTP/2 flow-control
-windows are one DNS message. A refusal over HTTP/1.x of a request with a body left unread is answered, the write side is
+a POST of another media type 415 and a POST whose Content-Length is over a DNS message 413. A GET's body is ignored: the answer does not wait for it, and over HTTP/2 it does not hold back the other requests on the connection; over HTTP/1.x the next request is served once the body has arrived. HTTP/2 flow-control
+windows are one DNS message. A refusal over HTTP/1.x of a request with a body left unread, other than the 400 to a GET whose query is a runt or a response, is answered, the write side is
 half-closed, what still arrives is dropped for at most 500 ms, and then the connection is closed; a refused request with
 no body (a GET, or a Content-Length of 0) keeps its connection for the next request.
 
@@ -350,7 +350,7 @@ carried to the decider. Neither a proxy header nor HTTP Host can supply the rece
 
 The same messages get the same result on every listener (`hostile_transports_test.go`, UDP, TCP, DoT, DoH and DoQ). The
 gateway judges only a runt (under 12 bytes) and a message that is already a response: neither is answered or sent to
-Unbound (DoH: 400; DoQ: the stream is reset with `DOQ_PROTOCOL_ERROR`). Everything else, malformed or not (another opcode,
+Unbound (DoH: 400, and a denied client's is aborted, the deny judged first; DoQ: the stream is reset with `DOQ_PROTOCOL_ERROR`). Everything else, malformed or not (another opcode,
 QDCOUNT 0 or 2, oversized counts, TC set, a bad OPT), goes through the decider to Unbound as the client sent it, and Unbound
 owns the answer; the client gets it back unchanged. A DoQ message differs only in the Message ID the gateway picks (RFC 9250
 4.2.1). The parsers of what comes from outside have fuzz targets with a committed seed corpus (`testdata/fuzz/`): Unbound
@@ -374,7 +374,7 @@ same directory.
 - A query that carries the edns-tcp-keepalive option (code 11, RFC 7828): RFC 9250 4.3.3 lists receiving it as a
   protocol error and 5.5.2 forbids sending it on DoQ ("because it is specific to the use of TCP/TLS as a transport").
   The connection is closed with `DOQ_PROTOCOL_ERROR`, as for a non-zero Message ID, and a denied current address gets
-  `DOQ_REQUEST_CANCELLED` instead. Other options, padding for one, pass.
+  `DOQ_REQUEST_CANCELLED` instead. The check reads the first OPT record only. Other options, padding for one, pass.
 - Other malformed streams (FIN before the announced length, more bytes than announced, a second query, no FIN after
   a complete message, fewer bytes than a DNS header, a response instead of a query) are reset with `DOQ_PROTOCOL_ERROR`
   and the connection goes on. RFC 9250 4.3.3 lists most of these as connection-fatal with the same SHOULD; the gateway
@@ -387,7 +387,7 @@ same directory.
   FIN at once, and a stream has no idle wait between queries as a TCP connection has.
 - The gateway closes a connection with no stream open with `DOQ_NO_ERROR` after the 30 s TCP idle timeout, counted from
   the connect or the end of its last stream, whatever packets its client sends: QUIC PINGs reset QUIC's own idle timer,
-  and a connection that only sends them would otherwise keep its slot, also after the ACL denies its address. This limit
+  and a connection that only sends them would otherwise keep its slot. A deny of its address ends the connection at once. This limit
   never closes a connection while it serves a stream, and the last reply has the whole 30 s to be delivered. QUIC's own
   idle timeout ends the connection of a client that goes silent, without that close, and sooner if the client asked for
   a shorter one.
@@ -399,9 +399,9 @@ same directory.
 - An ACL deny of a connection's current address closes the connection with `DOQ_REQUEST_CANCELLED`, whatever the stream
   holds (a query, a non-zero Message ID, edns-tcp-keepalive, a malformed or partial frame, a response), and frees its
   admission slot. The address is checked before a stream's read and again when the read ends, before the stream is
-  parsed. A path that moves onto a denied address is judged the same way. A stream already being read when the deny
-  arrives is judged when its read ends, which the read deadline bounds (the shorter of the query timeout and the
-  handshake budget). A decider DROP cancels only its stream, with the same code.
+  parsed. A deny served while the connection is open closes it at once, whatever its streams do. The check at the end of
+  the read remains for an address the path moved onto, which the read deadline bounds (the shorter of the query timeout
+  and the handshake budget). A decider DROP cancels only its stream, with the same code.
 - Over the 512 queries in flight that DoQ shares with DoH, a stream waits for a slot (see "Waiting for a slot"); one
   still waiting at its whole-query limit is answered with a SERVFAIL (Message ID 0) built by the gateway, without asking
   the decider or Unbound. DoQ has no status code to use instead.
