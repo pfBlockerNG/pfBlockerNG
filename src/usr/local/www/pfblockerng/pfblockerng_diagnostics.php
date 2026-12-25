@@ -41,6 +41,24 @@ if (isset($_POST['export'])) {
 	}
 }
 
+// issue #4301: the traffic simulator
+$pfb_sim_result = array();
+$pfb_sim_interfaces = get_configured_interface_with_descr() + (ipsec_enabled() ? ['enc0' => 'IPsec'] : []);
+if (isset($_POST['simulate'])) {
+	[$pfb_sim_params, $pfb_sim_traffic, $input_errors] = pfb_simulator_input($_POST, 'pfb_simulator_behind', $pfb_sim_interfaces);
+	if (!$input_errors) {
+		$pfb_sim_result = pfb_simulate($pfb_sim_params, $pfb_sim_traffic, 'pfb_core_call', static function (): array {
+			exec('/sbin/pfctl -vvsr 2>/dev/null', $rules);
+			return pfb_simulator_rules($rules);
+		});
+		if (isset($pfb_sim_result['error'])) {
+			$input_errors[] = 'The traffic could not be simulated: ' . $pfb_sim_result['error'];
+			$pfb_sim_result = array();
+		}
+	}
+}
+$pfb_sim_value = static fn (string $name, string $default = ''): string => is_string($_POST["sim_{$name}"] ?? NULL) ? $_POST["sim_{$name}"] : $default;
+
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Diagnostics'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
 $shortcut_section = 'pfblockerng';
@@ -68,6 +86,38 @@ display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
 $form = new Form(FALSE);
+$section = new Form_Section('Traffic Simulator');
+$section->addInput(new Form_StaticText(
+	NULL,
+	'Shows why a client does or does not reach a target: the DNS answer with its Group Policies, the IP lists and the firewall rules as they are now. It changes nothing.'
+	. '<div class="infoblock"><ul><li>The name is resolved for real: the DNS servers see the query, also for a blocked domain.</li>'
+	. '<li>The answer is about a new connection. One that is already open can pass whatever the rules say.</li>'
+	. '<li>The query type decides which addresses are tried: simulate again with <strong>AAAA</strong> for IPv6.</li></ul></div>'
+));
+$section->addInput(new Form_Input('sim_target', 'Target', 'text', $pfb_sim_value('target'), ['aria-label' => 'Target', 'placeholder' => 'https://www.example.com/']))
+	->setHelp('A URL, a domain or an IP address.');
+$section->addInput(new Form_Input('sim_client', 'Client', 'text', $pfb_sim_value('client'), ['aria-label' => 'Client', 'placeholder' => 'IPv4 or IPv6 address']))
+	->setHelp('The address of the device. Without it, the DNS answer is that of Baseline alone, and the firewall rules are not simulated.');
+$section->addInput(new Form_Input('sim_time', 'Time', 'datetime-local', $pfb_sim_value('time'), ['aria-label' => 'Time']))
+	->setHelp('When the Schedules of the Group Policies are read at, in the time zone of the firewall. Default: now.');
+$section->addInput(new Form_Select('sim_qtype', 'Query Type', $pfb_sim_value('qtype', 'A'), array_combine(PFB_SIMULATOR_QTYPES, PFB_SIMULATOR_QTYPES)))
+	->setAttribute('aria-label', 'Query Type');
+$section->addInput(new Form_Select('sim_proto', 'Protocol', $pfb_sim_value('proto', 'tcp'), PFB_SIMULATOR_PROTOCOLS))
+	->setAttribute('aria-label', 'Protocol');
+$section->addInput(new Form_Input('sim_port', 'Port', 'number', $pfb_sim_value('port'), ['aria-label' => 'Port', 'min' => 1, 'max' => 65535]))
+	->setHelp('Default: the port of the URL, or 443.');
+$section->addInput(new Form_Select('sim_interface', 'Interface', $pfb_sim_value('interface'),
+	['' => 'Automatic'] + $pfb_sim_interfaces))
+	->setAttribute('aria-label', 'Interface')
+	->setHelp('Where the connection comes in. Default: <strong>Automatic</strong>, the interface that the client is behind, or none for an address of the firewall itself.');
+$form->add($section);
+$form->addGlobal(new Form_Button('simulate', 'Simulate', NULL, 'fa-solid fa-play'))->addClass('btn-primary');
+print($form);
+if ($pfb_sim_result) {
+	print(pfb_simulator_html($pfb_sim_result));
+}
+
+$form = new Form(FALSE);
 $section = new Form_Section('Sanitized Settings Export');
 $section->addInput(new Form_StaticText(
 	NULL,
@@ -93,5 +143,17 @@ $form->addGlobal(new Form_Button(
 	'fa-solid fa-download'
 ))->addClass('btn-primary');
 print($form);
-
+?>
+<script>
+//<![CDATA[
+events.push(function() {
+	$('#pfb-sim-copy').on('click', function() {
+		// The Clipboard API needs HTTPS with a certificate that the browser trusts; execCommand does not
+		$('#pfb-sim-report').trigger('select');
+		$('#pfb-sim-copied').text(document.execCommand('copy') ? 'Copied.' : 'Not copied. Press Ctrl+C.');
+	});
+});
+//]]>
+</script>
+<?php
 include('foot.inc');

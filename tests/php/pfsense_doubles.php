@@ -1324,6 +1324,7 @@ if (!function_exists('where_is_ipaddr_configured')) {
 		}
 		foreach ($subnets as $cidr) {
 			[$net, $bits] = explode('/', $cidr, 2) + [1 => '32'];
+			$bits = $check_subnets ? $bits : '32'; // the interface's own address alone
 			$net_long = ip2long($net);
 			if ($net_long === FALSE) {
 				continue;
@@ -1519,6 +1520,21 @@ if (!function_exists('get_real_interface')) {
 		}
 		$map = $GLOBALS['pfb_test_real_interface'] ?? [];
 		return array_key_exists($interface, $map) ? $map[$interface] : $interface;
+	}
+}
+
+if (!function_exists('guess_interface_from_ip')) {
+	// pfSense interfaces.inc: the device of the route to an address, FALSE without one. pfSense puts the address into a shell
+	// command as it is. Tests seed $GLOBALS['pfb_test_route_interface'].
+	function guess_interface_from_ip($ipaddress) {
+		return $GLOBALS['pfb_test_route_interface'] ?? FALSE;
+	}
+}
+
+if (!function_exists('ipsec_dump_spd')) {
+	// pfSense ipsec.inc: the kernel's IPsec policies, as setkey prints them. Tests seed $GLOBALS['pfb_test_ipsec_spd'].
+	function ipsec_dump_spd() {
+		return $GLOBALS['pfb_test_ipsec_spd'] ?? [];
 	}
 }
 
