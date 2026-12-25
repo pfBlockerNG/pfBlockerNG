@@ -229,6 +229,30 @@ final class IpListTableLimitTest extends TestCase
 		}
 	}
 
+	public function testAListOfRepeatedRowsStaysSmallInMemory(): void
+	{
+		$rows = '';
+		$checked = $longest = 0;
+		for ($i = 0; $i < 5000; $i++) {
+			$rows .= '198.51.100.' . ($i % 100) . "\n";
+			$this->assertFalse(pfb_ip_list_over_limit($rows, $checked, 100, FALSE, FALSE));
+			$longest = max($longest, substr_count($rows, "\n"));
+		}
+		$this->assertLessThanOrEqual(200, $longest, 'the buffer never holds more than twice the limit');
+		$this->assertFalse(pfb_ip_list_over_limit($rows, $checked, 100, TRUE, FALSE));
+		$this->assertLessThanOrEqual(100, substr_count($rows, "\n"));
+	}
+
+	public function testAggregationLeavesNoWorkFiles(): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
+		foreach (["cat \"\$1\"\n", "exit 1\n"] as $body) {
+			$this->iprange($body);
+			$this->download('Feed', self::hosts(self::LIMIT + 1));
+			$this->assertSame([], glob("{$this->dir}/pfb_lim_*"), $body);
+		}
+	}
+
 	public function testDeletingTheAliasClosesItsEntry(): void
 	{
 		$this->download('Feed', self::hosts(self::LIMIT + 1));
