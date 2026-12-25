@@ -62,6 +62,16 @@ final class AliasRenameFollowupTest extends TestCase
 	// pfb_alias_rename_followup() — rename-follow tests
 	// -----------------------------------------------------------------------
 
+	/** Issue #5744: the exempt destinations of pfB-ZTA follow the rename of their alias, and of no other. */
+	public function testTheAliasOfExemptDestinationsIsRenamed(): void
+	{
+		PfbConfig::writeSystem('dns/pfb_zta_exempt', 'VPN_nets');
+		$this->assertFalse(pfb_alias_rename_followup('Other', 'Another'));
+		$this->assertSame('VPN_nets', PfbConfig::read('dns/pfb_zta_exempt'));
+		$this->assertTrue(pfb_alias_rename_followup('VPN_nets', 'VPN_networks'));
+		$this->assertSame('VPN_networks', PfbConfig::read('dns/pfb_zta_exempt'));
+	}
+
 	/**
 	 * A row in pfblockernglistsv4 with aliasaddr_in = 'OldAlias' is rewritten
 	 * to 'NewAlias' after the rename, and the function returns TRUE.

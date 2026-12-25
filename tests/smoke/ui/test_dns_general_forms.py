@@ -158,8 +158,8 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
             assert "Zero Trust: select an alias from the list" in _errors_text(unknown.text), _errors_text(unknown.text)
             assert _stored(vm, [exempt]) == {exempt: "smoke5744"}, "a refused save changed config.xml"
     finally:
-        _rm_alias(vm, "smoke5744")
         _write_config_paths(vm, priors)
+        _rm_alias(vm, "smoke5744")
 
 
 def _pending_marker(vm: SmokeVM) -> object:

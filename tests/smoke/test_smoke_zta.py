@@ -239,7 +239,9 @@ def test_what_is_exempt_is_never_denied(net: Net) -> None:
         assert not net.denied(CLIENT_LAN_IP, INSIDE), f"an internal network is denied:\n{net.pf()}"
     finally:
         net.box.ssh(f"/sbin/ifconfig {lan} inet {INSIDE_FIREWALL} -alias")
+        gone = net.denied(CLIENT_LAN_IP, INSIDE)
         net.on_client(f"ip route del {INSIDE}/32")
+    assert gone, f"a network that the interface has no more is still exempt:\n{net.pf()}"
 
     # When an alias is exempt: its address is reached, by every client, and no other is; a filter reload keeps that
     h.config_set(net.box, EXEMPT, ALIAS)
@@ -255,7 +257,8 @@ def test_what_is_exempt_is_never_denied(net: Net) -> None:
     h.config_set(net.box, EXEMPT, "")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: "pfb_zta_exempt_to" not in net.pf(), timeout=20, interval=1, what="the alias stays in pf")
-    assert not net.reaches(CLIENT_LAN_IP, net.two), f"the alias is still exempt:\n{net.pf()}"
+    for src in (CLIENT_LAN_IP, SECOND):
+        assert not net.reaches(src, net.two), f"the alias is still exempt for {src}:\n{net.pf()}"
 
     # When a client gets a temporary bypass: it is not held to the answers of pfB-DNS either, until the bypass ends
     feed = h.write_local_feed(net.box, "smoke5744.txt", f"{h.unique_domain('listed')}\n")

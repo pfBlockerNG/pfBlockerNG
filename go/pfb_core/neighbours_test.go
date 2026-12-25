@@ -192,6 +192,19 @@ func TestAChangeOfTheNeighboursIsTold(t *testing.T) {
 		look("one is silent", 0)
 		time.Sleep(neighboursKept)
 		look("and forgotten", 1)
+
+		// a look on its own reads the table too, unless that was just done
+		reads := r.reads.Load()
+		r.fresh(t.Context())
+		if got := r.reads.Load(); got != reads {
+			t.Errorf("a look right after a read read the table again")
+		}
+		time.Sleep(neighboursFor)
+		told = 0
+		r.set(map[netip.Addr]string{otherAddr: phoneMAC}, nil)
+		if r.fresh(t.Context()); told != 1 || r.macs()[otherAddr] != phoneMAC {
+			t.Errorf("a look on its own told %d times of %v", told, r.macs())
+		}
 	})
 }
 

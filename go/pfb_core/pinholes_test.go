@@ -35,7 +35,7 @@ const ztaFacts = `{"interfaces":{"lan":{"state":"up","device":"em1","internal":t
 // one of a bridge that is not known.
 func TestWhatTheSettingsProtect(t *testing.T) {
 	f := factsOf(t, ztaFacts)
-	aliases := map[string][]netip.Prefix{"Cameras": {netip.MustParsePrefix("203.0.113.9/24"), netip.MustParsePrefix("::ffff:198.51.100.0/120"), netip.MustParsePrefix("203.0.113.0/24")}, "Empty": {}}
+	aliases := map[string][]netip.Prefix{"Cameras": {netip.MustParsePrefix("203.0.113.9/24"), netip.MustParsePrefix("::ffff:198.51.100.0/120"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("203.0.113.0/24")}, "Empty": {}}
 	for name, c := range map[string]struct {
 		mode, stored, alias   string
 		want, internal, other string
@@ -45,7 +45,7 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 		"none":                      {"monitor", "", "Cameras", "", "", "", "", ""},
 		"off":                       {"off", "opt1,opt9", "Gone", "", "", "", "", ""},
 		"two":                       {"monitor", "opt1, lan", "", "em1 em2.20", "em1 em3", "em4", "", ""},
-		"two tokens of one device":  {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "203.0.113.0/24", ""},
+		"two tokens of one device":  {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "192.0.2.0/24 203.0.113.0/24", ""},
 		"unknown and without a one": {"tag", "opt9,lan,tun", "Empty", "em1", "em1 em3", "em2.20 em4", "", "opt9, tun"},
 		"an alias that is gone":     {"tag", "lan", "Gone", "em1", "em1 em3", "em2.20 em4", "", "Gone"},
 	} {
@@ -55,8 +55,8 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 			to = append(to, p.String())
 		}
 		warning := strings.Join(warnings, "; ")
-		if len(got.InternalAddresses) > 0 != (c.want != "") { // a change of them is a change of what is protected
-			t.Errorf("%s: the internal interfaces have the addresses %v", name, got.InternalAddresses)
+		if a := strings.Join(got.InternalAddresses, " "); c.want != "" && a != "192.0.2.1" || c.want == "" && a != "" { // a change of them is a change of what is protected
+			t.Errorf("%s: the internal interfaces have the addresses %q", name, a)
 		}
 		if strings.Join(got.Interfaces, " ") != c.want || strings.Join(got.Internal, " ") != c.internal || strings.Join(got.Unprotected, " ") != c.other || strings.Join(to, " ") != c.to ||
 			got.Monitor != (c.mode == "monitor" && c.want != "") || (warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
@@ -80,6 +80,12 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 		map[string]any{"ztaMode": "tag", "ztaInterfaces": "lan"})
 	exempt := func(when string, want ...string) {
 		t.Helper()
+		t.Logf("%s: want %v", when, want)
+		defer func() {
+			if c := r.replaced.Load(); t.Failed() && c != nil {
+				t.Logf("got %v", c.ExemptFrom)
+			}
+		}()
 		waitFor(t, func() bool {
 			c := r.replaced.Load()
 			if c == nil || len(c.Interfaces) == 0 {
@@ -91,7 +97,6 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 			}
 			return slices.Equal(got, want)
 		})
-		t.Log(when)
 	}
 	exempt("no policy")
 	if err := r.save(strings.ReplaceAll(clientPolicies, `"deny":[{"domain":"bad.example"}]`, `"bypassAll":true`)); err != nil {
@@ -99,9 +104,7 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	}
 	r.layers = []decider.Layer{{ID: "p.kids", Bypass: true}, {ID: "p.lan", Bypass: true}}
 	r.update()
-	exempt("the policies", "198.51.100.0/24", "203.0.113.8/30")
-	r.h.neighbours.mac(t.Context(), otherAddr)
-	exempt("the Kid's phone has an address", "192.0.2.8/32", "198.51.100.0/24", "203.0.113.8/30")
+	exempt("the policies, with the address of the Kid's phone, which has asked nothing", "192.0.2.8/32", "198.51.100.0/24", "203.0.113.8/30")
 	at(17*time.Hour - 200*time.Millisecond)
 	r.h.tell(func(w *wants) { w.exempt = true }) // the worker sees the new time, and then the end of the Schedule by itself
 	exempt("outside the Schedule", "198.51.100.0/24")
@@ -119,8 +122,10 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	bypass(true, "1")
 	exempt("and its end", "198.51.100.0/24")
 
+	r.layers = nil // without a policy, only the bypass has the worker look again
+	r.update()
 	bypass(true)
-	exempt("a bypass, before pfB-DNS stops", "192.0.2.77/32", "198.51.100.0/24")
+	exempt("a bypass, before pfB-DNS stops", "192.0.2.77/32")
 	r.h.gateway.Stop()
 	r.h.tell(func(w *wants) { w.exempt = true })
 	r.settled()
@@ -130,7 +135,11 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	bypass(false, "1")
 	at(18*time.Hour - 1500*time.Millisecond)
 	r.h.tell(func(w *wants) { w.exempt = true }) // the worker looks now, and by itself at the full minute: the bypass is over then
-	exempt("and its end while pfB-DNS does not serve", "198.51.100.0/24")
+	exempt("and its end while pfB-DNS does not serve")
+	bypass(false)
+	at(19*time.Hour - 200*time.Millisecond)
+	r.h.tell(func(w *wants) { w.exempt = true })
+	exempt("and one that begins then", "192.0.2.77/32")
 }
 
 // replaces is a clientsPlatform that tells every replace.
@@ -177,6 +186,19 @@ func (noListeners) Up(context.Context) (dns.Handed, error) {
 }
 func (noListeners) Down(context.Context) {}
 
+// lostListeners is a Binder that cannot bind any more once lost is set.
+type lostListeners struct {
+	dns.Binder
+	lost atomic.Bool
+}
+
+func (l *lostListeners) Up(ctx context.Context) (dns.Handed, error) {
+	if l.lost.Load() {
+		return dns.Handed{}, errors.New("the listeners are lost")
+	}
+	return l.Binder.Up(ctx)
+}
+
 // Scenario (#5744): Given a client that a Group Policy bypasses, When Core starts again, Then the firewall is never asked to protect the
 // interface without that exemption, nor while pfB-DNS is down later; but it is asked to protect it when pfB-DNS cannot start.
 func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
@@ -185,15 +207,16 @@ func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
 	if err := r.save(strings.ReplaceAll(clientPolicies, `"deny":[{"domain":"bad.example"}]`, `"bypassAll":true`)); err != nil {
 		t.Fatal(err)
 	}
-	r.layers = []decider.Layer{{ID: "p.lan", Bypass: true}}
+	r.layers = []decider.Layer{{ID: "p.lan", Bypass: true}, {ID: "p.kids", Bypass: true}}
 	r.update()
-	bypassed := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	bypassed := []netip.Prefix{netip.MustParsePrefix("192.0.2.8/32"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.8/30")}
 	waitFor(t, func() bool { c := r.replaced.Load(); return c != nil && slices.Equal(c.ExemptFrom, bypassed) })
+	plan := r.h.own.plan.Load()
 	r.h.stop()
 
-	logger := log.New(io.Discard, "", 0)
+	logger := log.New(&r.log, "", 0)
 	again := func(b dns.Binder) chan link.PinholeChange {
-		p := replaces{clientsPlatform{fileDNS{dir: r.state, logger: logger}, nil, nil, nil}, make(chan link.PinholeChange, 8)}
+		p := replaces{clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, nil, nil}, make(chan link.PinholeChange, 8)}
 		r.h = newPfbDNS(t.Context(), dns.Paths{StatsDir: r.state, LogDir: r.state}, r.state, p, b, r.store, nil, nil, nil, r.location, logger)
 		t.Cleanup(r.h.stop)
 		return p.asked
@@ -209,10 +232,18 @@ func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
 			t.Fatal("the firewall is asked to protect nothing")
 		}
 	}
-	asked := again(&ownListeners{logf: logger.Printf, held: map[string]*os.File{}})
+	own := &ownListeners{logf: logger.Printf, held: map[string]*os.File{}}
+	own.plan.Store(plan) // Core tells it to its own binder only
+	listeners := &lostListeners{Binder: own}
+	asked := again(listeners)
 	next(asked, bypassed)
 	r.settled()
-	r.h.gateway.Stop()
+	schedules := loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "0:00-24:00"}}})
+	listeners.lost.Store(true)
+	storeOwnPlatform(t, r.state, freeDNSPort(t), "127.0.0.1:53") // another port: pfB-DNS starts again, and cannot
+	r.document(loadedAliases(consoles), schedules)
+	r.h.platformChanged()
+	waitFor(t, r.h.gateway.Failed)
 	r.h.tell(func(w *wants) { w.exempt = true })
 	r.settled()
 	select {
@@ -220,6 +251,10 @@ func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
 		t.Errorf("while pfB-DNS is down the firewall is asked to exempt %v", c.ExemptFrom)
 	case <-time.After(200 * time.Millisecond):
 	}
+	// another address in the alias of a policy: the exemption follows it
+	r.document(loadedAliases(map[string][]netip.Prefix{"Consoles": {netip.MustParsePrefix("203.0.113.64/30")}}), schedules)
+	r.h.platformChanged()
+	next(asked, []netip.Prefix{bypassed[0], bypassed[1], netip.MustParsePrefix("203.0.113.64/30")})
 	r.h.stop()
 	next(again(noListeners{}), nil)
 }

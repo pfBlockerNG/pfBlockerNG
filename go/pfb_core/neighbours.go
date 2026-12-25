@@ -21,8 +21,8 @@ const (
 	neighboursWait = 250 * time.Millisecond // how long the table may hold a query back
 )
 
-// neighbours is which MAC address holds each client address (#1621), from the platform's neighbour table. It is read when a query
-// or a denied connection (#5744) needs it and not on a clock: a new address is known at its first query, as the client asked for the
+// neighbours is which MAC address holds each client address (#1621), and on which interface, from the platform's neighbour table. It is
+// read when a query or a denied connection (#5744) needs it, and on a clock only while a User with a MAC address is exempt (fresh): a new address is known at its first query, as the client asked for the
 // platform's own MAC address before it. A client that was silent for a while may ask without that, and the kernel has
 // dropped its entry meanwhile: the address stays its.
 type neighbours struct {
@@ -111,6 +111,28 @@ func (n *neighbours) device(addr netip.Addr) pinhole.Device {
 		return cmp.Or(n.table[b].at.Compare(n.table[a].at), a.Compare(b))
 	})
 	return d
+}
+
+// fresh reads the table unless the last read is recent.
+func (n *neighbours) fresh(ctx context.Context) {
+	wait, cancel := context.WithTimeout(ctx, neighboursWait)
+	defer cancel()
+	select {
+	case n.reading <- struct{}{}:
+		defer func() { <-n.reading }()
+	case <-wait.Done():
+		return
+	}
+	began := time.Now()
+	n.mu.Lock()
+	recent := began.Sub(n.at) < neighboursFor
+	n.mu.Unlock()
+	if recent {
+		return
+	}
+	if table, err := n.read(wait); err == nil || ctx.Err() == nil {
+		n.took(began, table, err)
+	}
 }
 
 // macs is the MAC address of each address known now.

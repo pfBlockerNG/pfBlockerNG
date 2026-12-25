@@ -94,7 +94,7 @@ Refused for now, each in the form Core reads its answer in:
   [listeners](core-api-protocol.md#listeners) beside this Outpost, and the one for HAProxy ([the SPOA socket](core-api-protocol.md#the-spoa-socket)) when it is given
   `--spoa-socket` and the settings have SPOA on.
 
-A `neighbours` request is answered with the kernel's ARP and NDP table as it is then: which MAC address holds each client address, for
+A `neighbours` request is answered with the kernel's ARP and NDP table as it is then: which MAC address holds each client address and on which interface, for
 the Users known by one ([PlatformChanged](core-api-protocol.md#platformchanged)). It needs `AF_NETLINK` sockets in the unit's sandbox, no
 capability, and the network namespace the clients are on.
 

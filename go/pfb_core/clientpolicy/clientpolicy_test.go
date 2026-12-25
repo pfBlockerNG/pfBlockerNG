@@ -3,6 +3,7 @@ package clientpolicy
 import (
 	"net/netip"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -309,18 +310,20 @@ func TestTheNetworksThatAPolicyCovers(t *testing.T) {
 		t.Errorf("every address = %v; want 0.0.0.0/0", got)
 	}
 
-	// every second address, of 16,384: the time to work that out does not grow with its square
-	many := make([]string, 0, 1<<13)
-	for i := range 1 << 13 {
+	// every second address, of 4,096: the work does not grow with its square, which takes over 300 MB
+	many := make([]string, 0, 1<<11)
+	for i := range 1 << 11 {
 		many = append(many, netip.AddrFrom4([4]byte{10, 0, byte(i >> 7), byte(i << 1)}).String())
 	}
 	all.Groups = []Group{{ID: "g", Name: "All", Networks: many}, {ID: "h", Name: "Others", Networks: others(many)}}
 	g, _ = compile(t, all, Platform{})
-	began := time.Now()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
 	if got, _ := g.Covered([]string{"p"}, nil, noon); len(got) != len(many) {
 		t.Errorf("%d networks; want %d", len(got), len(many))
 	}
-	if took := time.Since(began); took > 2*time.Second {
-		t.Errorf("it took %v", took)
+	runtime.ReadMemStats(&after)
+	if took := after.TotalAlloc - before.TotalAlloc; took > 32<<20 {
+		t.Errorf("it took %d bytes", took)
 	}
 }

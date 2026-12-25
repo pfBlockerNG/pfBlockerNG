@@ -25,6 +25,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
@@ -45,7 +46,7 @@ const snapshotFile = "dnsbl.snapshot"
 type dnsPlatform interface {
 	Platform(ctx context.Context) (json.RawMessage, error)
 	Notice(ctx context.Context, text string) error
-	// Neighbours is which MAC address holds each client address now (#1621)
+	// Neighbours is which MAC address holds each client address now, and on which interface (#1621)
 	Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error)
 	// Pinholes carries out op on the firewall's pinholes (#5744)
 	Pinholes(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error)
@@ -331,7 +332,7 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 
 // protect has the pinholes protect h.protects, with the clients exempt that a Group Policy with Bypass all, a temporary bypass or the
 // bypass list applies to now (#5744): they are not held to pfB-DNS's answers either. While pfB-DNS does not serve, what it bypassed last
-// stays in force, but for what ended on the bypass list since.
+// stays in force, with the bypass list as it is by then.
 // Until it first serves in this run, or cannot start, the firewall keeps what the run before told it.
 func (h *pfbDNS) protect() {
 	if h.exempts != nil {
@@ -345,17 +346,25 @@ func (h *pfbDNS) protect() {
 		now := clockNow()
 		minute := now.Truncate(time.Minute).Add(time.Minute).Sub(now)
 		var again time.Duration // until the next look; 0: at a change only
+		var compiled *clientpolicy.Generation
 		if b, serves := h.gateway.Bypass(); serves {
 			h.bypass, h.settled = b, true
+			compiled = h.compiled(b.Clients)
 		} else if h.settled = h.settled || h.gateway.Failed(); !h.settled {
 			again = time.Second // booted tells of a start, and nothing of a failed one
-		} else if len(h.bypass.List) > 0 { // nothing tells that a bypass ended
-			h.bypass.List = slices.DeleteFunc(h.bypass.List, func(p netip.Prefix) bool { return !slices.Contains(b.List, p) })
-			again = minute
+		} else { // nothing tells of a bypass that begins or ends
+			h.bypass.List, again = b.List, minute
 		}
 		p.ExemptFrom, p.Unsettled = networks(h.bypass.List), !h.settled
 		if len(h.bypass.Policies) > 0 {
-			covered, timed := h.compiled(h.bypass.Clients).Covered(h.bypass.Policies, h.neighbours.macs(), now)
+			if compiled == nil {
+				compiled = h.compile(h.bypass.Clients, true).policies // compileClients leaves them as they are until pfB-DNS serves
+			}
+			if compiled.NeedsMAC() { // an exempt device may never ask, and one that took its address is never denied
+				h.neighbours.fresh(h.ctx)
+				again = minute
+			}
+			covered, timed := compiled.Covered(h.bypass.Policies, h.neighbours.macs(), now)
 			p.ExemptFrom = networks(slices.Concat(h.bypass.List, covered))
 			if timed { // a Schedule changes with the minute, and a clock that is set is seen within one
 				again = minute

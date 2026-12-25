@@ -766,8 +766,8 @@ $section->addInput(new Form_Select(
 		. '<p>' . gettext('Exempt are connections:') . '</p>'
 		. '<ul>'
 		. '<li>' . gettext('To the firewall itself and to the networks of interfaces without a gateway, also through a port forward, 1:1 NAT or NAT reflection.') . '</li>'
-		. '<li>' . gettext('To the addresses in <strong>Exempt destinations</strong>.') . '</li>'
-		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, or that have a temporary bypass.') . '</li>'
+		. '<li>' . gettext('To the addresses in <strong>Exempt destinations</strong>. Use it for networks behind another router or a VPN, and for addresses that a device connects to without a DNS lookup.') . '</li>'
+		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, or that have a temporary bypass. Both need <strong>DNSBL</strong> to be enabled.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('These connections count as denied too:') . '</p>'
 		. '<ul>'
@@ -793,7 +793,7 @@ $section->addInput(new Form_Select(
 	$pconfig['pfb_zta_exempt'],
 	$options_zta_exempt
 ))->setAttribute('aria-label', gettext('Exempt destinations'))
-  ->setHelp(gettext('A Host or Network alias. Connections to its addresses never count as denied. Use it for networks behind another router or a VPN, and for addresses that a device connects to without a DNS lookup.'));
+  ->setHelp(gettext('Connections to the addresses in this Host or Network alias never count as denied. Default: <strong>None</strong>.'));
 $form->add($section);
 
 // issue #5728
