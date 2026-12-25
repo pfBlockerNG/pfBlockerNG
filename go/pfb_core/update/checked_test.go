@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
@@ -44,10 +45,35 @@ func TestAnUpdateReportsTheFeedsWhoseSourceAnswered(t *testing.T) {
 	run("a scheduled check that finds A unchanged", Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, "ipv4:A_v4")
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.9\n")
 	run("a scheduled check that finds A changed", Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, "ipv4:A_v4")
+	touch(t, filepath.Join(fx.src, "A.txt"), "no address\n")
+	run("a forced download of a file for A that its parse refuses", forced("download"), all...)
+	if open := openAt(t, fx); len(open) != 1 || !strings.Contains(open[0], "no_usable_entry") {
+		t.Errorf("expected the parse of A to fail alone, actual %q", open)
+	}
 	if err := os.Remove(filepath.Join(fx.src, "B.txt")); err != nil {
 		t.Fatal(err)
 	}
 	run("a forced download that fails for B", forced("download"), "dnsbl:D", "ipv4:A_v4")
+}
+
+// WHEN a scheduled Update names a feed on Hold that has its list THEN the occurrence is a success, though no source was asked.
+func TestAHeldFeedThatIsDueSucceedsWithoutACheck(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.reply(t)
+	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "both"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows(groupOf(fx, "feeds/ipv4")["feeds"]) {
+		row["state"] = "hold"
+	}
+	fx.reply(t)
+	res, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcomes["ipv4:A_v4"] != worklist.OutcomeSuccess || len(res.Checked) != 0 {
+		t.Errorf("expected success and no check, actual %q, checked %q", res.Outcomes, res.Checked)
+	}
 }
 
 // WHEN a scheduled check finds a feed changed on its server, and the feed is built from the answer of that check
