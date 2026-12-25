@@ -11,10 +11,9 @@ use PHPUnit\Framework\TestCase;
  *
  * The update pass hands $pfbarr's advanced keys (agateway, aaddrnot, aaddr,
  * aports, aproto and anot, each _in and _out) to pfb_firewall_rule() for every
- * IP list and GeoIP group. pfb_determine_list_detail() sets aaddr / aports only
- * when the Advanced "auto" destination or port option is on and names a
- * non-empty alias, and sets the rest only when the list's config row exists, so
- * each of the list shapes below raised `Undefined array key` warnings at the two
+ * IP list and GeoIP group. pfb_determine_list_detail() sets them only when the
+ * list's config row exists, and once set aaddr / aports only for an alias that
+ * held an entry, so each of the list shapes below raised `Undefined array key` warnings at the two
  * call sites. The function also read `aaddrnot_in` itself, warning on every call
  * without a row (the scheduled download passes no config path at all).
  *
@@ -72,6 +71,7 @@ final class ListDetailAdvancedKeysTest extends TestCase
 		]);
 		$GLOBALS['config'] = ['aliases' => ['alias' => [
 			['name' => 'EmptyAlias', 'type' => 'host', 'address' => ''],
+			['name' => 'EmptyPorts', 'type' => 'port', 'address' => ''],
 			['name' => 'AddrIn', 'type' => 'host', 'address' => '192.0.2.1'],
 			['name' => 'AddrOut', 'type' => 'host', 'address' => '192.0.2.2'],
 			['name' => 'PortsIn', 'type' => 'port', 'address' => '25'],
@@ -395,5 +395,44 @@ final class ListDetailAdvancedKeysTest extends TestCase
 	public function test_the_guard_scan_flags_only_unguarded_reads(string $line, array $keys): void
 	{
 		$this->assertSame($keys, array_column(self::unguardedReads($line), 1));
+	}
+
+	/**
+	 * Scenario — a rule names the aliases that limit it whatever they hold (issue #6048).
+	 *
+	 * Given: a list limited to a port and an address alias that hold an entry, are empty, or are gone.
+	 * When:  the rules are built.
+	 * Then:  they carry both limits, so pfSense skips a rule it cannot resolve instead of loading it unlimited.
+	 */
+	#[DataProvider('limitProvider')]
+	public function test_a_rule_keeps_the_aliases_that_limit_it(string $ports, string $address): void
+	{
+		$row = [];
+		foreach (['_in', '_out'] as $dir) {
+			$row += ["autoproto{$dir}" => 'tcp', "agateway{$dir}" => 'default', "autonot{$dir}" => '', "autoaddrnot{$dir}" => '',
+				"autoports{$dir}" => 'on', "aliasports{$dir}" => $ports, "autoaddr{$dir}" => 'on', "aliasaddr{$dir}" => $address];
+		}
+		$this->seedRow($row);
+
+		foreach (['Deny_Both' => 'deny', 'Permit_Both' => 'permit', 'Match_Both' => 'match'] as $action => $bucket) {
+			pfb_determine_list_detail($action, '', 'pfblockernglistsv4', '0');
+			pfb_firewall_rule($action, 'pfB_unit_v4', '_v4', 'enabled', ...pfb_list_rule_args($GLOBALS['pfbarr']));
+			[$in]	= $GLOBALS['pfb']["{$bucket}_inbound"];
+			[$out]	= $GLOBALS['pfb']["{$bucket}_outbound"];
+
+			$this->assertSame(['address' => $address, 'port' => $ports], $in['destination'], $action);
+			$this->assertSame(['address' => $address], $out['source'], $action);
+			$this->assertSame(['address' => 'pfB_unit_v4', 'port' => $ports], $out['destination'], $action);
+		}
+	}
+
+	/** @return array<string, array{string, string}> [port alias, address alias] */
+	public static function limitProvider(): array
+	{
+		return [
+			'aliases with entries' => ['PortsIn', 'AddrIn'],
+			'empty aliases'        => ['EmptyPorts', 'EmptyAlias'],
+			'aliases that are gone' => ['NoSuchPorts', 'NoSuchAlias'],
+		];
 	}
 }

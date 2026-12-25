@@ -12677,8 +12677,8 @@ function pfb_prune_failed_bl_lists(array $lists, array $pfb_return): array {
 }
 
 // The twelve Advanced arguments pfb_firewall_rule() takes after $pfb_log, from a list's $pfbarr
-// (pfb_determine_list_detail()). A key the list did not set (no config row, Advanced option off, or
-// its alias missing or empty) is passed as '', which builds the same rule as the old NULL did.
+// (pfb_determine_list_detail()). A key the list did not set (no config row, Advanced option off)
+// is passed as '', which builds the same rule as the old NULL did.
 //
 // PURE -- no I/O, no globals, no side effects.
 function pfb_list_rule_args(array $pfbarr): array {
@@ -12747,34 +12747,15 @@ function pfb_determine_list_detail($list='', $header='', $confconfig='', $key=''
 		$conf_value	= static function (string $field) use ($conf_config, $registered): mixed {
 			return $registered ? PfbConfig::read("dnsbl/{$field}") : $conf_config[$field];
 		};
-		$autotype	= array( 'autoports' => 'aliasports', 'autoaddr' => 'aliasaddr');
-
 		foreach (array('_out', '_in') as $dir) {
 
 			$pfbarr['aproto' . $dir]	= $conf_value('autoproto' . $dir);
 			$pfbarr['anot' . $dir]		= $toggle_enabled('autonot' . $dir) ? 'on' : '';
 			$pfbarr['aaddrnot' . $dir]	= $toggle_enabled('autoaddrnot' . $dir) ? 'on' : '';
 			$pfbarr['agateway' . $dir]	= $conf_value('agateway' . $dir);
-
-			foreach ($autotype as $akey => $atype) {
-				if ($toggle_enabled($akey . $dir)) {
-					$alias_name = $conf_value($atype . $dir);
-					foreach (config_get_path('aliases/alias', []) as $palias) {
-						if ($palias['name'] == $alias_name) {
-							if (!empty($palias['address'])) {
-								switch($akey) {
-									case 'autoports':
-										$pfbarr["aports{$dir}"] = $alias_name;
-										break;
-									case 'autoaddr':
-										$pfbarr["aaddr{$dir}"] = $alias_name;
-										break;
-								}
-							}
-						}
-					}
-				}
-			}
+			// issue #6048: by name, whatever the alias holds. pfSense skips a rule when an alias is gone or its port alias is empty; an empty host or network alias is an empty table
+			$pfbarr['aports' . $dir]	= $toggle_enabled('autoports' . $dir) ? $conf_value('aliasports' . $dir) : '';
+			$pfbarr['aaddr' . $dir]		= $toggle_enabled('autoaddr' . $dir) ? $conf_value('aliasaddr' . $dir) : '';
 		}
 	}
 
