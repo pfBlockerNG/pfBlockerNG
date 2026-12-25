@@ -113,7 +113,7 @@ broadcast or multicast.
 
 | Packet mark bit | Meaning |
 | --------------- | ------- |
-| `0x40000000` | Allowed: pfB-DNS gave the device this address, or the connection is exempt. |
+| `0x40000000` | Allowed: pfB-DNS gave this address to the device or to a client that shares with it, or the connection is exempt. |
 | `0x80000000` | Denied: neither. |
 
 One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. Without `enforce` the table blocks nothing: a rule of the

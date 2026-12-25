@@ -377,10 +377,13 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     )
     assert (listed.returncode, listed.stdout) == (0, ""), listed.stdout + listed.stderr
 
-    # and a table without addresses is empty when its list is, although it held one
+    # and pfctl fills a table that no rule names yet, and empties it by an empty list; rules that name it change nothing
     kept = net.box.ssh(
-        f"for list in 192.0.2.1 ''; do echo \"table <smoke> persist {{ $list }}\" | /sbin/pfctl -q -a {anchor} -f -;"
-        f' echo "[$(/sbin/pfctl -q -a {anchor} -t smoke -T show)]"; done; /sbin/pfctl -q -a {anchor} -t smoke -T kill'
+        f"for list in 192.0.2.1 ''; do echo $list > /tmp/smoke5744; "
+        f"/sbin/pfctl -q -a {anchor} -t smoke -T replace -f /tmp/smoke5744; "
+        f"echo 'table <smoke> persist' | /sbin/pfctl -q -a {anchor} -f -; "
+        f'echo "[$(/sbin/pfctl -q -a {anchor} -t smoke -T show)]"; done; '
+        f"/sbin/pfctl -q -a {anchor} -t smoke -T kill; rm /tmp/smoke5744"
     )
     assert kept.stdout.replace(" ", "").split() == ["[192.0.2.1]", "[]"], kept.stdout + kept.stderr
 

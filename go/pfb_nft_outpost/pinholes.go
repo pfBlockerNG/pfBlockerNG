@@ -241,8 +241,8 @@ func (s *server) listPinholes(ctx context.Context) ([]link.Pinhole, error) {
 	var doc struct {
 		Nftables []struct {
 			Set struct {
-				Name string          `json:"name"`
-				Elem json.RawMessage `json:"elem"` // the other sets have elements of other forms
+				Name string            `json:"name"`
+				Elem []json.RawMessage `json:"elem"` // the other sets have elements of other forms
 			} `json:"set"`
 		} `json:"nftables"`
 	}
@@ -250,21 +250,20 @@ func (s *server) listPinholes(ctx context.Context) ([]link.Pinhole, error) {
 	var all []link.Pinhole
 	for _, o := range doc.Nftables {
 		id, shared := strings.CutPrefix(o.Set.Name, sharedTo)
-		if !shared && !strings.HasPrefix(o.Set.Name, open) || o.Set.Elem == nil {
+		if !shared && !strings.HasPrefix(o.Set.Name, open) {
 			continue
 		}
-		id, _, _ = strings.Cut(id, "_")
-		var elements []struct {
-			Elem struct {
-				Val     json.RawMessage `json:"val"`
-				Expires int             `json:"expires"`
-			} `json:"elem"`
-		}
-		err = errors.Join(err, json.Unmarshal(o.Set.Elem, &elements))
-		for _, e := range elements {
+		for _, element := range o.Set.Elem {
+			var e struct {
+				Elem struct {
+					Val     json.RawMessage `json:"val"`
+					Expires int             `json:"expires"`
+				} `json:"elem"`
+			}
+			err = errors.Join(err, json.Unmarshal(element, &e))
 			h := link.Pinhole{Seconds: max(e.Elem.Expires, 1)} // nft cuts a last part of a second to 0
 			if shared {
-				h.Shared = id
+				h.Shared, _, _ = strings.Cut(id, "_")
 				err = errors.Join(err, json.Unmarshal(e.Elem.Val, &h.Destination))
 			} else {
 				var pair struct {

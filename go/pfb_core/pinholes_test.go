@@ -234,6 +234,11 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 
 	shares := func(when string, want ...string) {
 		t.Helper()
+		defer func() {
+			if t.Failed() {
+				t.Logf("%s: the firewall got %+v", when, r.replaced.Load())
+			}
+		}()
 		waitFor(t, func() bool {
 			var got []string
 			for _, s := range r.replaced.Load().Shared {
@@ -241,9 +246,6 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 			}
 			return slices.Equal(got, want)
 		})
-		if t.Failed() {
-			t.Logf("%s: the firewall got %v", when, r.replaced.Load().Shared)
-		}
 	}
 	netShares := policy("net", "net", `"ztaShared":true`)
 	serve(all, one, bypass, netShares)
@@ -254,6 +256,21 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 	r.h.tell(func(w *wants) { w.exempt = true })
 	shares("one that is outside its Schedule has none", "5c44ce53 198.51.100.0/24")
 	at(12 * time.Hour)
+	serve(nil, one, policy("net", "net", `"ztaExempt":"Cameras","ztaShared":false`)) // a save keeps what it does not name
+	is("one that only exempts", "", "198.51.100.5/32", "198.51.100.0/24 to 203.0.113.0/24")
+	shares("does not share")
+	if err := r.save(`{"dns":{"control":true}}`); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	if applied, live, text, err := r.h.gateway.Control("addbypass", "198.51.100.5", "600"); !applied || !live || err != nil {
+		t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
+	}
+	serve(nil, one, policy("some", "some", `"ztaShared":true`))
+	shares("one that is bypassed looks up for itself", "f27fadd0 198.51.100.0/30 198.51.100.4/32 198.51.100.6/31 198.51.100.8/29")
+	if _, _, _, err := r.h.gateway.Control("removebypass", "198.51.100.5"); err != nil {
+		t.Fatal(err)
+	}
 	storeOwnSettings(t, r.state, 100, map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lan"})
 	if _, err := r.store.Reload(t.Context()); err != nil {
 		t.Fatal(err)

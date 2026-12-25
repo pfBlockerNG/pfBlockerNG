@@ -18,7 +18,7 @@ import (
 )
 
 // anchorPf stands in for pfctl's anchors as pfSense 2.9 and 26.10 have them: a load replaces an anchor's rules and the tables it
-// gives a list, an empty one too, a table that a load names without one keeps its own, and one that no rule names any more stays until it is killed.
+// gives addresses, a table that a load names without any keeps its own, and one that no rule names any more stays until it is killed.
 type anchorPf struct {
 	mu     sync.Mutex
 	rules  map[string][]string                       // anchor -> rules
@@ -29,7 +29,7 @@ type anchorPf struct {
 }
 
 var (
-	tableLine = regexp.MustCompile(`^table <([A-Za-z0-9_-]{1,31})> persist(?: \{ (.*) \})?$`)
+	tableLine = regexp.MustCompile(`^table <([A-Za-z0-9_-]{1,31})> persist(?: \{ (.+) \})?$`)
 	setLine   = regexp.MustCompile(`^table <([A-Za-z0-9_-]{1,31})> \{ (.+) \}$`)
 	matchLine = regexp.MustCompile(`^match in (inet6?) from (\S+) to <([^>]+)> tag "pfb_zta_allowed"$`)
 )
@@ -102,7 +102,7 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 				continue
 			}
 			if m := tableLine.FindStringSubmatch(line); m != nil {
-				if strings.Contains(line, "{") || f.tables[anchor][m[1]] == nil {
+				if m[2] != "" || f.tables[anchor][m[1]] == nil {
 					f.tables[anchor][m[1]] = map[netip.Addr]bool{}
 				}
 				for _, a := range strings.Fields(m[2]) {
@@ -122,7 +122,7 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 			return []byte("   " + strings.NewReplacer("/32", "", "/128", "", " ", "\n   ").Replace(networks) + "\n"), nil
 		}
 		table := f.tables[anchor][args[1]]
-		if table == nil && args[3] != "add" {
+		if table == nil && args[3] != "add" && args[3] != "replace" {
 			return nil, errors.New("exit status 255: pfctl: Table does not exist.")
 		}
 		switch args[3] {
@@ -135,13 +135,20 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 		case "kill":
 			delete(f.tables[anchor], args[1])
 			return nil, nil
-		case "add", "delete":
+		case "add", "delete", "replace":
+			if args[3] == "replace" { // it makes a table that is not there
+				table = map[netip.Addr]bool{}
+				if f.tables[anchor] == nil {
+					f.tables[anchor] = map[string]map[netip.Addr]bool{}
+				}
+				f.tables[anchor][args[1]] = table
+			}
 			text, err := content()
 			if err != nil {
 				return nil, err
 			}
 			for _, a := range strings.Fields(text) {
-				if args[3] == "add" {
+				if args[3] != "delete" {
 					table[netip.MustParseAddr(a)] = true
 				} else {
 					delete(table, netip.MustParseAddr(a))
@@ -561,18 +568,26 @@ func TestClientsThatShareHaveATableOfDestinations(t *testing.T) {
 	if err != nil || len(held) != 3 || slices.ContainsFunc(held, func(h link.Pinhole) bool { return h.Shared != "0a1b2c3d" || h.Client.IsValid() }) {
 		t.Errorf("list = %v, %v; want the three that are shared", held, err)
 	}
-	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Close: shared("192.0.2.2", "192.0.2.3", "2001:db8:1::1")})
+	change.Open = nil
+	carryOut(t, p, f, link.PinholesReplace, change)
+	has("a replace without a pinhole")
+	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Open: shared("192.0.2.2")})
+	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Close: shared("192.0.2.2")})
 	has("a patch that closes the last")
 	if !slices.Contains(f.rules[ztaAnchor], rule) {
 		t.Error("the rule went with the last pinhole: the next patch opens nothing")
 	}
 
-	change.Open = nil
+	// what pf has no room for holds up no exemption
+	change.Open, change.Internal = shared("192.0.2.4"), []string{"vtnet9"}
+	f.fail = func(args []string) bool { return slices.Contains(args, to) }
+	if _, err := p.pinholes(t.Context(), link.PinholesReplace, change); err == nil || !strings.Contains(strings.Join(f.rules[ztaAnchor], "\n"), "(vtnet9:network)") {
+		t.Errorf("what is shared is refused = %v; want an error, and the exemption all the same:\n%s", err, strings.Join(f.rules[ztaAnchor], "\n"))
+	}
+	f.fail = nil
 	carryOut(t, p, f, link.PinholesReplace, change)
-	has("a replace without a pinhole")
-	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Open: shared("192.0.2.4")})
-	has("and a patch after it", "192.0.2.4")
-	change.Shared = nil
+	has("and the replace after it", "192.0.2.4")
+	change.Shared, change.Open = nil, nil
 	carryOut(t, p, f, link.PinholesReplace, change)
 	if f.tables[ztaAnchor][to] != nil || len(f.sets[ztaAnchor]) != 0 {
 		t.Errorf("without the policy the tables %v and %v are left", f.tables[ztaAnchor], f.sets[ztaAnchor])

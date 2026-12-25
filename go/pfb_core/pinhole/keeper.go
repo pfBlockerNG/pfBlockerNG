@@ -67,7 +67,7 @@ type Protection struct {
 	Interfaces []string // whose clients are protected; none: off
 	// the clients of whom what is denied is logged, and those of whom it is rejected and logged; of the others it is tagged only
 	Monitor, Enforce []netip.Prefix
-	// Unprotected are the interfaces whose clients are known not to be: their replies wait for nothing and open nothing
+	// Unprotected are the interfaces whose clients are known not to be: their replies wait for nothing and open nothing, but for those who share
 	Unprotected []string
 	Internal    []string // the interfaces whose networks are never denied
 	// InternalAddresses are those of Internal: an Outpost may look up their networks when it gets a replace only, so a change of them is one
@@ -125,6 +125,11 @@ func (k *Keeper) Protect(p Protection) {
 	case k.table == nil:
 		k.table, k.next = New(), link.PinholesList
 	case !reflect.DeepEqual(k.now, p):
+		for _, s := range p.Shared { // who starts to share, for example by a Schedule, may not ask again: a resolver has a cache
+			if !slices.ContainsFunc(k.now.Shared, func(had link.PinholeShare) bool { return had.ID == s.ID }) {
+				k.table.share(s)
+			}
+		}
 		if k.next == "" {
 			k.next = link.PinholesReplace
 		}
@@ -155,17 +160,7 @@ func (k *Keeper) State() (state, mode, refused string) {
 
 // mode is the strongest mode that a client has who is not exempt: enforce, monitor or tag, or off without one.
 func (p Protection) mode() string {
-	has := func(clients []netip.Prefix) bool {
-		var left netipx.IPSetBuilder
-		for _, n := range clients {
-			left.AddPrefix(n)
-		}
-		for _, n := range p.ExemptFrom {
-			left.RemovePrefix(n)
-		}
-		set, _ := left.IPSet() // it fails for a prefix that is not valid only
-		return len(set.Ranges()) > 0
-	}
+	has := func(clients []netip.Prefix) bool { return len(Without(clients, p.ExemptFrom)) > 0 }
 	switch {
 	case has(p.Enforce):
 		return "enforce"
@@ -175,6 +170,19 @@ func (p Protection) mode() string {
 		return "tag"
 	}
 	return "off"
+}
+
+// Without is what of networks is not in out.
+func Without(networks, out []netip.Prefix) []netip.Prefix {
+	var left netipx.IPSetBuilder
+	for _, n := range networks {
+		left.AddPrefix(n)
+	}
+	for _, n := range out {
+		left.RemovePrefix(n)
+	}
+	set, _ := left.IPSet() // it fails for a prefix that is not valid only
+	return set.Prefixes()
 }
 
 // Reply opens the addresses in reply's answer to client, for all addresses of its device and all who share with it, and does not wait for it unless
@@ -227,6 +235,7 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 	k.order.Lock()
 	defer k.order.Unlock()
 	to := tell()
+	addresses := to.Addresses
 	routed := slices.DeleteFunc(slices.Clone(to.Addresses), netip.Addr.IsLinkLocalUnicast)
 	if len(routed) > 0 || to.MAC == "" {
 		to.Addresses = routed
@@ -238,7 +247,7 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 		all = append(all, to)
 	}
 	for _, s := range k.now.Shared { // also from an interface that is not protected: a downstream resolver can be on one
-		if len(found) > 0 && slices.ContainsFunc(s.From, func(n netip.Prefix) bool { return n.Contains(client) }) {
+		if len(found) > 0 && holdsAny(s.From, addresses) {
 			all = append(all, Device{Shared: s.ID})
 		}
 	}
