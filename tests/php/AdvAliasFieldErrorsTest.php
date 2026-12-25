@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  * is empty on the category-edit page (only populated during filter generation),
  * so it reports every existing alias as missing (#636); alias_get_type() gives
  * reserved system table names (bogons, virusprot, ...) precedence over the
- * configuration, so it accepts names the rule builder then silently ignores.
+ * configuration, so it accepts names that are no alias of the user's.
  * These tests seed firewall aliases into the configuration — the source the
  * fixed check reads. Red->green: against an is_alias()-backed implementation
  * the "existing alias is accepted" cases fail; against an alias_get_type()-
@@ -215,9 +215,8 @@ final class AdvAliasFieldErrorsTest extends TestCase
 	// -----------------------------------------------------------------------
 	// pfSense reserved system table names (bogons, virusprot, ...) — rejected
 	// as non-existent. They are dynamic pf tables with NO aliases/alias config
-	// entry, so the Advanced-alias rule builder (pfblockerng.inc, non-empty
-	// 'address' required) silently ignores them: accepting one at save time
-	// yields a setting that is dead at rule build. pfSense's alias_get_type()
+	// entry: accepting one at save time would limit the rule to a system table.
+	// pfSense's alias_get_type()
 	// resolves them WITH precedence (get_reserved_table_names(), identical
 	// CE 2.8.0..master), which is exactly why the validator must resolve via
 	// the config-read pfb_alias_type() instead — matching the autocomplete

@@ -322,6 +322,8 @@ def test_6048_permit_rule_never_loads_without_its_limits(download_loop_vm: Smoke
         _set_limit_aliases(vm, both | {_LIMIT_HOSTS: ""})
         rules = loaded_rules()
         assert rules and not unlimited(rules), f"empty host alias: expected the rule with both limits, got: {rules!r}"
+        members = h.pfctl_table_members(vm, _LIMIT_HOSTS)
+        assert members == [], f"empty host alias: expected an empty table, got: {members!r}"
 
         for state, unresolved, addresses in (
             ("empty port alias", _LIMIT_PORTS, both | {_LIMIT_PORTS: ""}),
@@ -336,6 +338,7 @@ def test_6048_permit_rule_never_loads_without_its_limits(download_loop_vm: Smoke
             assert unresolved in notices, f"{state}: expected a notice that names {unresolved}, got: {notices!r}"
     finally:
         _set_limit_aliases(vm, {})
+        h.php_eval(vm, "require_once('notices.inc'); close_notice('all');")
 
 
 # --------------------------------------------------------------------------- #
