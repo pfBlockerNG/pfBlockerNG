@@ -18913,8 +18913,9 @@ function pfb_feeds_catalog_notice(callable $call): void {
 
 /**
  * The notice while Core lists the MaxMind country data as old (issue #5907): one for each date and reason, whether or not it was
- * dismissed, closed once the data is current. The reason updates_off has no text: the file that sets it stops the maintenance that
- * calls this too.
+ * dismissed, closed once the data is current. A reason that comes back is not told again for the same date: the notice that stands stays.
+ * One that cannot be recorded (a full RAM disk) is not filed, else each quarter hour would file it. The reason updates_off has no text:
+ * the file that sets it stops the maintenance that calls this too.
  */
 function pfb_country_data_notice(callable $call): void {
 	global $pfb;
@@ -18927,7 +18928,7 @@ function pfb_country_data_notice(callable $call): void {
 	foreach ($failures as $failure) {
 		if (($failure['code'] ?? '') === 'country_data_old') {
 			$reason = $failure['params']['reason'] ?? '';
-			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data was last updated on %s. MaxMind requires current data.'), date('Y-m-d', (int) ($failure['since'] ?? 0))) . ' ' . match (TRUE) {
+			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data has not been updated since %s. MaxMind requires current data.'), date('Y-m-d', (int) ($failure['since'] ?? 0))) . ' ' . match (TRUE) {
 				$reason === 'http_status' && in_array($failure['params']['status'] ?? 0, [401, 403], TRUE) => gettext('MaxMind refused the Account ID or the License Key: correct them in Firewall > pfBlockerNG > IP.'),
 				$reason === 'country_conversion_failed' => gettext('The downloaded data could not be made into country lists: see Firewall > pfBlockerNG > Logs.'),
 				default => gettext('No download from MaxMind has succeeded since: see Firewall > pfBlockerNG > Logs.'),
@@ -18935,14 +18936,24 @@ function pfb_country_data_notice(callable $call): void {
 		}
 	}
 	$told = "{$pfb['outpostdir']}/country_data.notified";
-	if ($text === (string) @file_get_contents($told)) {
+	$texts = @file($told, FILE_IGNORE_NEW_LINES) ?: [];	// each text told since the data was current
+	if ($text === '') {
+		if ($texts !== []) {
+			pfb_core_dns_notice('', 'pfBlockerNG GeoIP');
+			unlink_if_exists($told);
+		}
+		return;
+	}
+	if (in_array($text, $texts, TRUE)) {
+		return;
+	}
+	$record = implode("\n", [...$texts, $text]);
+	if (@file_put_contents("{$told}.new", $record) !== strlen($record) || !@rename("{$told}.new", $told)) {
+		unlink_if_exists("{$told}.new");
 		return;
 	}
 	pfb_core_dns_notice('', 'pfBlockerNG GeoIP');
-	if ($text !== '') {
-		pfb_core_dns_notice($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php');
-	}
-	@file_put_contents($told, $text);
+	pfb_core_dns_notice($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php');
 }
 
 /** $value of the catalog with the text of each {"i18n": key}, and with a list of them, a group's or feed's info, as one text of a line each. */
