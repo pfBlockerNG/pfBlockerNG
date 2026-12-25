@@ -224,11 +224,11 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertContains('198.51.100.7', $this->table(), $this->log());
 	}
 
-	/** The list script records its calls in "{dir}/script.log" and does $work, a shell command. */
+	/** The list script records its calls in "{dir}/script.log" and, for a recompute, its settings; and does $work, a shell command. */
 	private function recordScriptCalls(string $work = ''): void
 	{
 		$d = escapeshellarg($this->dir);
-		file_put_contents("{$this->dir}/bin/script.sh", "#!/bin/sh\nd={$d}\n[ -f \"\$d/kill_at\" ] && { case \"\$* \" in *\"\$(cat \"\$d/kill_at\")\"*) kill -9 \"\$(cat \"\$d/pid\")\"; exit 1 ;; esac; }\necho \"\$* \" >> \"\$d/script.log\"\n{$work}\nexit 0\n");
+		file_put_contents("{$this->dir}/bin/script.sh", "#!/bin/sh\nd={$d}\n[ -f \"\$d/kill_at\" ] && { case \"\$* \" in *\"\$(cat \"\$d/kill_at\")\"*) kill -9 \"\$(cat \"\$d/pid\")\"; exit 1 ;; esac; }\necho \"\$* \" >> \"\$d/script.log\"\n[ \"\$1\" = recompute ] && { w=end; [ \"\$6\" = dmax ] && w='dmax end'; [ \"\$5\" = on ] && w=\"dedup \$w\"; echo \"\$w\" > \"\$d/snap/recompute_\$2.state\"; }\n{$work}\nexit 0\n");
 		chmod("{$this->dir}/bin/script.sh", 0755);
 		$GLOBALS['pfb']['script'] = "{$this->dir}/bin/script.sh";
 	}
@@ -242,7 +242,7 @@ final class InterruptedUpdateTest extends TestCase
 	public function testTheNextUpdateLoadsTheRowsAnEndedUpdateGaveBack(string $step): void
 	{
 		$this->recordScriptCalls('[ "$1" = recompute ] || exit 0; while read -r s _; do grep -vx "$([ "$5" = on ] && echo 192.0.2.7)" "$s" '
-			. '> "$d/deny/$(basename "$s" .snap).txt"; done < "$3"; [ "$5" = on ] && w="dedup end" || w=end; echo "$w" > "$d/snap/recompute_$2.state"');
+			. '> "$d/deny/$(basename "$s" .snap).txt"; done < "$3"');
 		$rows = array_map(static fn (int $i): string => "192.0.2.{$i}", range(1, 20));
 		$this->saveCustomList(implode("\n", $rows) . "\n");
 		$this->settle();
