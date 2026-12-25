@@ -39,6 +39,16 @@ final class IpUrlPrefixTest extends TestCase
 			'query, capitals'                => ['HTTP://name.example/?ip=8.8.8.8/1', ['8.8.8.8']],
 			'query, other scheme'            => ['x,svn+ssh://name.example/?ip=8.8.8.8/1', ['8.8.8.8']],
 			'query, long'                    => ['http://name.example/?a=' . str_repeat('a', 10000) . '&ip=8.8.8.8/1', ['8.8.8.8']],
+			'query, escaped ampersand'       => ['<a href="http://name.example/?a=1&amp;ip=8.8.8.8/1">x</a>', ['8.8.8.8']],
+			'query, ampersand as a number'   => ['<a href="http://name.example/?a=1&#38;ip=8.8.8.8/1">x</a>', ['8.8.8.8']],
+			'query, ampersand in hex'        => ['<a href="http://name.example/?a=1&#x26;ip=8.8.8.8/1">x</a>', ['8.8.8.8']],
+			'query, two URLs'                => ['http://a.example/?ip=8.8.8.8/1 http://b.example/?ip=9.9.9.9/1', ['8.8.8.8', '9.9.9.9']],
+			'query, URL after a name'        => ['Org:http://name.example/?ip=8.8.8.8/1', ['8.8.8.8']],
+			'query, scheme with a digit'     => ['s3://name.example/?ip=8.8.8.8/1', ['8.8.8.8']],
+			'query, scheme with a dot'       => ['a.b://name.example/?ip=8.8.8.8/1', ['8.8.8.8']],
+			'query, scheme with a hyphen'    => ['a-b://name.example/?ip=8.8.8.8/1', ['8.8.8.8']],
+			'path, after a parenthesis'      => ['http://name.example/x)8.8.8.8/1', ['8.8.8.8']],
+			'path, after a bracket'          => ['http://name.example/x]8.8.8.8/1', ['8.8.8.8']],
 			'fragment'                       => ['http://name.example/#8.8.8.8/1', ['8.8.8.8']],
 			'fragment, named'                => ['http://name.example/x#ip=8.8.8.8/1', ['8.8.8.8']],
 			'path, after an equals sign'     => ['http://name.example/ip=8.8.8.8/1', ['8.8.8.8']],
@@ -67,6 +77,10 @@ final class IpUrlPrefixTest extends TestCase
 			'network after a query key only' => ['ip=8.8.8.0/24', ['8.8.8.0/24']],
 			'network after "http: "'         => ['http: 8.8.8.0/24', ['8.8.8.0/24']],
 			'address host, a path'           => ['http://8.8.8.8/1', ['8.8.8.8']],
+			'link text, no-break space'      => ['http://name.example/?a&nbsp;8.8.8.0/24', ['8.8.8.0/24']],
+			'network after a drive letter'   => ['c:/x=8.8.8.0/24', ['8.8.8.0/24']],
+			'network after a digit and http' => ['1http:8.8.8.0/24', ['8.8.8.0/24']],
+			'network after a hyphen'         => ['-http:8.8.8.0/24', ['8.8.8.0/24']],
 		];
 		// Every byte that ends a URL.
 		foreach ([' ', "\t", "\v", "\f", "\r", "\n", ',', ';', '|', '"', "'", '<', '>'] as $byte) {
@@ -94,7 +108,9 @@ final class IpUrlPrefixTest extends TestCase
 		return [
 			'query'                 => ['http://name.example/?ip=2001:4860::8888/1', ['2001:4860::8888']],
 			'query, then a hash'    => ['http://name.example/?ip=2001:4860::8888/1#top', ['2001:4860::8888']],
+			'query, escaped ampersand' => ['http://name.example/?a=1&amp;ip=2001:4860::8888/1', ['2001:4860::8888']],
 			'fragment'              => ['http://name.example/#2001:4860::8888/16', ['2001:4860::8888']],
+			'comment, then network' => ['x#y 2001:4860::/32', ['2001:4860::/32']],
 			'URL, blank, network'   => ['http://name.example/?q 2001:4860::/32', ['2001:4860::/32']],
 			'column, then network'  => ['x,2001:4860::/32', ['2001:4860::/32']],
 			'network, then a URL'   => ['2001:4860::/32,http://name.example/?a', ['2001:4860::/32']],
@@ -108,6 +124,11 @@ final class IpUrlPrefixTest extends TestCase
 		foreach (['auto', 'regex'] as $pftype) {
 			$this->assertSame($entries, pfb_ip_parse_line($line, self::config('_v6', $pftype))['entries'], "{$pftype}: {$line}");
 		}
+	}
+
+	public function testTheSearchedTextIsTheRowWhenNoRowIsGiven(): void
+	{
+		$this->assertSame(['8.8.8.8'], pfb_ip_regex_matches('v4', 'http://name.example/?ip=8.8.8.8/1', pfb_ip_regex_config()));
 	}
 
 	/** @return array{vtype:string,pftype:string,custom:bool,cidr_floor_v4:string,cidr_floor_v6:string,suppression:string,range:string,ipv4:string,range6:string,ipv6:string} */
