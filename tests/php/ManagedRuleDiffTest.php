@@ -132,8 +132,10 @@ final class ManagedRuleDiffTest extends TestCase
 		$wan  = self::rule('pfB_Test_v4', ['gateway' => 'WAN1', 'tracker' => '1770000002']);
 		$wan2 = ['gateway' => 'WAN2'] + $wan;
 		$opt  = self::rule('pfB_Test_v4', ['interface' => 'opt1', 'tracker' => '1770000003']);
+		$other = self::rule('pfB_Other_v4', ['tracker' => '1770000004']);
 		return [
 			'the first one changes'      => [[$wan, $out], [$wan2, $out], TRUE, FALSE],
+			'beside another alias'       => [[$other, $wan, $out], [$other, $wan2, $out], TRUE, FALSE],
 			'the last one changes'       => [[$out, $wan], [$out, $wan2], TRUE, FALSE],
 			'one more interface'         => [[$wan, $out], [$opt, $wan, $out], TRUE, FALSE],
 			'one interface less'         => [[$opt, $wan, $out], [$wan, $out], TRUE, FALSE],
@@ -160,7 +162,7 @@ final class ManagedRuleDiffTest extends TestCase
 	{
 		$prior = $GLOBALS['pfb'] ?? [];
 		$file  = (string) tempnam(sys_get_temp_dir(), 'pfb_rule_log_');
-		$GLOBALS['pfb'] = ['log' => $file] + $prior;
+		$GLOBALS['pfb'] = ['log' => $file, 'run_stdout_override' => FALSE] + $prior;
 		try {
 			pfb_test_page_eval(
 				pfb_test_page_region(self::APPLY, '$log = "\n===[  Aliastables / Rules  ]', 'if (!empty($pfb_alias_lists)) {'),
@@ -194,6 +196,7 @@ final class ManagedRuleDiffTest extends TestCase
 			'a text for a nested field'       => [['source' => 'any'], ['source' => ['any' => '']], TRUE],
 			'the same'                        => [['gateway' => '1e1'], ['gateway' => '1e1'], FALSE],
 			'a tracker as a number'           => [['tracker' => '1770012345'], ['tracker' => 1770012345], FALSE],
+			'nested keys in another order'    => [$nested('80'), ['destination' => ['port' => '80', 'address' => 'pfB_Test_v4']], FALSE],
 			'the keys in another order'       => [['log' => '', 'gateway' => 'WAN_DHCP'], ['gateway' => 'WAN_DHCP', 'log' => ''], FALSE],
 		];
 	}
