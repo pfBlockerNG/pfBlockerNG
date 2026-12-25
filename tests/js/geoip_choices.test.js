@@ -58,6 +58,31 @@ test('Never is offered only while a feed that is no GeoIP feed can follow it', (
 	assert.deepEqual(offered(p.cron), ['Never', 'EveryDay', 'Weekly'], 'a Custom List of domains and AS numbers follows it too');
 });
 
+test('HOLD and Never come back when the change that took them away is undone', () => {
+	const p = page('Never', ['auto', 'Hold', 'https://lists.example/a']);
+	p.rows[0].format.value = 'geoip';
+	sync(p);
+	assert.deepEqual([p.rows[0].state.value, p.cron.value], ['Enabled', 'EveryDay']);
+	p.rows[0].format.value = 'auto';
+	sync(p);
+	assert.deepEqual([p.rows[0].state.value, p.cron.value], ['Hold', 'Never']);
+	p.rows[0].state.value = 'Enabled';
+	p.cron.value = 'EveryDay';
+	sync(p);
+	assert.deepEqual([p.rows[0].state.value, p.cron.value], ['Enabled', 'EveryDay'], 'given back once, not at each change');
+});
+
+test('a choice made meanwhile stays', () => {
+	const p = page('Never', ['auto', 'Hold', 'https://lists.example/a']);
+	p.rows[0].format.value = 'geoip';
+	sync(p);
+	p.rows[0].state.value = 'Disabled';
+	p.cron.value = 'Weekly';
+	p.rows[0].format.value = 'auto';
+	sync(p);
+	assert.deepEqual([p.rows[0].state.value, p.cron.value], ['Disabled', 'Weekly']);
+});
+
 test('a group without a feed keeps its frequency', () => {
 	const p = page('Never', ['auto', 'Disabled', '']);
 	sync(p);

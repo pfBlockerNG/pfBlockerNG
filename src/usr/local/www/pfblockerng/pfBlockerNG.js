@@ -154,6 +154,10 @@ function pfb_geoip_choices(rows, cron, followsFrequency) {
 		});
 		if (!offered && select.value === value) {
 			select.value = instead;
+			select.pfbReplaced = true;	// given back once it is offered again, unless the user chose another meanwhile
+		} else if (offered && select.pfbReplaced) {
+			select.value = select.value === instead ? value : select.value;
+			select.pfbReplaced = false;
 		}
 	}
 	rows.forEach(function(row) {
