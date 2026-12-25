@@ -752,8 +752,9 @@ final class OutpostApplyTest extends TestCase
 	}
 
 	/**
-	 * Issue #6053: the DNS step writes its rules before the IP rules are compared. WHEN an apply creates, modifies, removes or moves them
-	 * THEN its log names them and the reload; WHEN nothing changes THEN the log says that the reload is skipped.
+	 * Issue #6053: the DNS step writes its rules before the IP rules are compared. WHEN an apply creates, modifies or removes some
+	 * THEN its log names them and the reload; WHEN it only moves one THEN the log says that the order changed; WHEN nothing changes THEN
+	 * the log says that the reload is skipped.
 	 */
 	public function testTheLogNamesTheDnsRulesThatChangeAndTheirReload(): void
 	{
@@ -762,8 +763,9 @@ final class OutpostApplyTest extends TestCase
 		$on    = ['installedpackages/pfblockerngdns/config/0/pfb_dns' => 'on', "{$dnsbl}/pfb_dnsbl" => 'on', 'unbound/enable' => '',
 			"{$dnsbl}/dnsbl_redir" => 'on', "{$dnsbl}/dnsbl_redir_int" => 'lan', "{$dnsbl}/dnsbl_dot_block" => 'on', "{$dnsbl}/dnsbl_dot_block_int" => 'lan'];
 		$prime = self::prime([self::group('Abuse')]);
-		[, $created, $same, $modified, $removed] = $this->runSteps([$prime, ['config' => $on] + $apply, $apply,
+		[$first, $created, $same, $modified, $switched, $removed] = $this->runSteps([$prime, ['config' => $on] + $apply, $apply,
 			['config' => ["{$dnsbl}/dnsbl_dot_block_action" => 'block']] + $apply,
+			['config' => ["{$dnsbl}/dnsbl_redir_int" => 'wan', "{$dnsbl}/dnsbl_dot_block_int" => 'wan']] + $apply,
 			['config' => ["{$dnsbl}/dnsbl_redir" => '', "{$dnsbl}/dnsbl_dot_block" => '']] + $apply]);
 		$rules = $created['rules'];
 		$dot   = array_pop($rules);
@@ -775,10 +777,14 @@ final class OutpostApplyTest extends TestCase
 		$block  = 'DoT/DoQ block rule changes found';
 		$reload = 'Applying Filter Reload';
 		foreach ([
+			[$first, ['Firewall rule changes found, applying Filter Reload', 'Created: pfB_Abuse_v4', 'Alias tables: skipped (Filter Reload']],
 			[$created, [$redir, 'Created: pfB_DNS_Redirect_lan_v4', 'Created: pfB_DNS_Redirect_lan_v6', $block, 'Created: pfB_DoT_Block_lan', $reload]],
 			[$same, ['No changes to Firewall rules, skipping Filter Reload']],
 			[$modified, [$block, 'Modified: pfB_DoT_Block_lan', $reload]],
-			[$removed, [$redir, 'Removed: pfB_DNS_Redirect_lan_v4', 'Removed: pfB_DNS_Redirect_lan_v6', $block, 'Removed: pfB_DoT_Block_lan', $reload]],
+			[$switched, [$redir, 'Created: pfB_DNS_Redirect_wan_v4', 'Created: pfB_DNS_Redirect_wan_v6',
+				'Removed: pfB_DNS_Redirect_lan_v4', 'Removed: pfB_DNS_Redirect_lan_v6',
+				$block, 'Created: pfB_DoT_Block_wan', 'Removed: pfB_DoT_Block_lan', $reload]],
+			[$removed, [$redir, 'Removed: pfB_DNS_Redirect_wan_v4', 'Removed: pfB_DNS_Redirect_wan_v6', $block, 'Removed: pfB_DoT_Block_wan', $reload]],
 			[$moved, [$block, 'Rule order changed', $reload]],
 		] as [$r, $lines]) {
 			$this->assertSame(0, $r['exit'], $r['log']);
