@@ -392,11 +392,9 @@ The receiver's own `syncscope` is not consulted.
   path, and starts the direct `pfblockerng.php tick` verb in the background. (Issue #4599, 2026-12-11: the receive now tells
   Core of the pending change, `SettingsChanged` with `pendingApply`; Core applies it at once inside the apply window, else
   when the window opens. Outside the window, the receive's apply record says `waiting: outside the apply window` at
-  once. The tick is retired.)
-- The tick applies pending changes through its manual-apply branch inside the apply window
-  (`pfblockerng_extra.inc:6449`, `:6595-6611`). Without a `pfb_quiet_hours` window, the change
-  takes effect right after the receive instead of at the next `*/15` cron tick
-  (`pfblockerng.inc:8819`). Inside a window, it waits as a local page save does. A failed apply
+  once. The tick is retired. Issue #5991, 2026-12-25: the apply window is removed, so Core applies the change at once, or when it ends, if an Update runs,
+  and the apply record's `waiting` lasts only until that apply ends.)
+- The change takes effect right after the receive instead of at the next quarter hour. A failed apply
   keeps the pending marker, as it does today. The receive record states only that the
   configuration was accepted; the apply has its own record (see [Reporting](#reporting), item 4).
 - Legacy-scope receives trigger no apply, so their behaviour is unchanged.
@@ -455,8 +453,8 @@ node's own classification.
 3. **Drift.** The current digest, recomputed on demand, differs from the accepted digest: a local
    edit, a restore, or a lost update since the last receive.
 4. **Apply outcome and effective policy.** The receive outcome in item 1 never claims that the
-   policy is running. The apply that a changed receive triggers has its own record: waiting for the
-   quiet-hours window, applied (the update pass completed, and when it changed rules the firewall
+   policy is running. The apply that a changed receive triggers has its own record: waiting for its
+   apply, applied (the update pass completed, and when it changed rules the firewall
    reload started; the reload is detached, so the record does not claim it finished), or failed with its reason (a failed apply keeps the pending
    marker). Once an apply has completed, received policy that cannot take effect locally is
    listed. Examples are DNSBL forced off by VIP validation (`pfblockerng.inc:3563-3585`), the
@@ -603,8 +601,8 @@ Off-box suites; each behaviour test runs RED before its production change, per
    separately.
 10. `plugin_xmlrpc_recv_done` marks pending changes and dispatches exactly once for a changed
     policy receive, never for legacy or unchanged receives, and ignores its argument. The receive
-    record reads accepted in every case, while the apply record is separate: waiting inside a
-    quiet-hours window, failed with the pending marker kept after a failed apply, and applied
+    record reads accepted in every case, while the apply record is separate: waiting until its
+    apply ends, failed with the pending marker kept after a failed apply, and applied
     after a completed one.
 11. Received-digest suppression holds in every scope. With an accepted receive and the payload of
     the node's own scope unchanged since (the policy digest in `policy` scope, the legacy payload in
@@ -635,7 +633,7 @@ never elapsed time.
    credentials, alert preferences, and hooks remain byte-identical (issue #4053 removed the auto-created DNSBL VIP that
    once followed A's synced address, #3540).
 2. **Manual transport.** The automatic transport row passes with "Sync to host(s) defined below".
-3. **Apply within one receive.** With no apply window, B enforces the change after the receive,
+3. **Apply within one receive.** B enforces the change after the receive,
    proven by B's record of a receive-triggered apply and an on-box probe, without any cron tick.
 4. **Deletion and empty values.** Deleting a scalar policy setting, one list group, and every group
    in a section on A is reflected on B. A policy leaf stored `''` on A is stored `''` on B. Surviving

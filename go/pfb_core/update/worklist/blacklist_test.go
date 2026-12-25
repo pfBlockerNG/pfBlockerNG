@@ -29,9 +29,9 @@ func newCategoryFixture(t *testing.T) *categoryFixture {
 	empty := map[string]any{"groups": []any{}}
 	fetcher := &feedfetch.Fetcher{Policy: feedfetch.Policy{LocalDirs: []string{filepath.Join(db, "UT1")}}, RetryDelay: 1}
 	stage := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: feeds}, Fetcher: fetcher}
-	return &categoryFixture{db: db, feeds: feeds, in: Input{InWindow: true, BlacklistDir: db,
+	return &categoryFixture{db: db, feeds: feeds, in: Input{BlacklistDir: db,
 		Stages: map[string]*feedstage.Stage{"ipv4": stage, "ipv6": stage, "dnsbl": stage},
-		Settings: map[string]map[string]any{"feeds/ipv4": empty, "feeds/ipv6": empty, "feeds/dnsbl": empty, "feeds/geoip": empty,
+		Settings: map[string]map[string]any{"feeds/ipv4": empty, "feeds/ipv6": empty, "feeds/dnsbl": empty,
 			"schedule": {"categoryUpdates": true, "categoryProviders": []any{
 				map[string]any{"id": "UT1", "title": "UT1", "selected": true, "categories": "ads,porn-x"},
 				map[string]any{"id": "Other", "title": "Other", "selected": false, "categories": "ads"}}}}}}
@@ -72,7 +72,7 @@ func categories(plan Plan) map[string]Item {
 func TestTheBlacklistCategoriesAreFeedsOfThePerFeedStage(t *testing.T) {
 	c := newCategoryFixture(t)
 	manual := Input{Trigger: "manual", Scope: "dnsbl", Force: "none"}
-	manual.InWindow, manual.Stages, manual.Settings, manual.BlacklistDir = true, c.in.Stages, c.in.Settings, c.in.BlacklistDir
+	manual.Stages, manual.Settings, manual.BlacklistDir = c.in.Stages, c.in.Settings, c.in.BlacklistDir
 
 	got := categories(build(t, manual))
 	if len(got) != 2 || got["Other_ads"].Feed.Name != "" {

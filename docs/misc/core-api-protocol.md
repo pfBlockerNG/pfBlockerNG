@@ -90,7 +90,7 @@ the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-l
   [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached, unless it has ended by then. An Update a caller asked for
   fails, with the reason in its log, which `GetUpdate` answers, and is the caller's to ask for again: a platform that asked for an
   `apply` Update and sees it end as failed has to ask again, unless its [settings file](#settings-backends) carries the
-  `pendingToken` of the change, for which Core asks again itself, but only on its schedule: at a quarter hour inside the apply window with nothing else due, and
+  `pendingToken` of the change, for which Core asks again itself, but only on its schedule: at a quarter hour with nothing else due, and
   not while scheduled work is off. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
 - **Who may reach the socket:** the platform must give access to the socket's folder to nobody but the Outpost's and Core's users. Whoever can
   listen at `PATH` receives the jobs with their data (settings with their secrets, and the descriptors that go with them), and
@@ -388,9 +388,8 @@ The document may carry one member more, `pendingToken` (issue #5713), so that a 
 restart of Core and of the platform: a string of 1 to 64 printable ASCII characters (`0x21` to `0x7e`), which the platform makes
 new for each change that needs an apply and otherwise leaves as it was. Core records the token it applied last (`appliedToken` in
 `updater.json`), and the change waits for an apply while the file holds another one. It then counts as `platform.pendingApply`
-does for the adapter: Core starts the `apply` Update at the next quarter hour inside the apply window with nothing else due and scheduled work on, or
-at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside the window ([when it ends](#update-and-schedule), if an Update runs). A file that switches the package off
-does not wait for the window.
+does for the adapter: Core starts the `apply` Update at the next quarter hour with nothing else due and scheduled work on, or
+at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` ([when it ends](#update-and-schedule), if an Update runs).
 
 - **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
   Update read at its start: one placed while it runs still waits. A Reload (`forceParse` alone) does not settle it while an enabled group has a
@@ -516,9 +515,9 @@ when the method's 25 s deadline cut it off), and Core keeps the values it last r
   migration), reaches Core by the next maintenance run.
 
 The one optional parameter, `pendingApply` (bool, default false), says that a change waits for an apply. Once the read
-succeeds, Core starts the `apply` Update at once when an apply is owed or a change waits for one inside the apply window,
+succeeds, Core starts the `apply` Update at once when an apply is owed or a change waits for one,
 as its quarter hour would, though the scheduled-work off switch is present: the receive is an event, as a page save is (an Update that already runs is no error: Core asks
-again [when it ends](#update-and-schedule)); outside the window it waits for the window. A save page never sends it: a deferred page's change waits for the
+again [when it ends](#update-and-schedule)). A save page never sends it: a deferred page's change waits for the
 next Update. Any other parameter is `invalid_argument`.
 
 A failed notice never blocks or undoes the Outpost's change: it is reported. The next maintenance run sends
@@ -859,8 +858,8 @@ project; a new feed cannot take the header of any stored row of its type that do
 the Groups page first. A write leaves a hidden group's own fields and rows untouched; the one exception is the type-wide
 rule above: a header Core drops from the type is removed from every group of the type, hidden ones included.
 A write flags no custom list for a rebuild (issues #4450 and #5718). While the package is on, an enabled group's custom list is
-rebuilt from the projection by a `manual` Update of its scope that is no Reload (`forceParse` without a `forceDownload`), by an `apply` Update, and,
-inside the apply window, by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. A `manual`
+rebuilt from the projection by a `manual` Update of its scope that is no Reload (`forceParse` without a `forceDownload`), by an `apply` Update, and
+by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. A `manual`
 Update of scope `both` that is a Reload rebuilds from the projection too, but for a Domain/AS list (`whoisConvert`), whose stored
 answer it parses again (issue #5831). In a group whose `updateFrequency` is `Never`, a Domain/AS list is resolved once: again only when its
 text changed, when it was a typed list before, or by `forceDownload` `feeds` or `all` (issue #5857). Every other Update leaves the list as it is; a Reload of one scope parses the stored text again.
@@ -972,7 +971,6 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 | `proxyUnusable` | bool, `false` | A configured proxy that Core cannot represent; remote transfers refuse instead of bypassing it |
 | `scheduledWorkDisabled` | bool, `false` | The `.pfb_cron_disable` marker is a file (`pfb_cron_disabled()`); its content is ignored (issue #4031) |
 | `packageDisabled` | bool, `false` | General `enable_cb` is not `on`: pfBlockerNG's master switch is off (issue #4563) |
-| `applyWindow` | string `HH:MM-HH:MM` (zero-padded, local time) or `""`; `""` | General `pfb_quiet_hours` as `pfb_quiet_hours_in_window()` reads it (`pfb_quiet_hours_bounds()`); `""` is no window (issue #4038) |
 | `skipFeedLimit` | int 0 to 6 (0: no limit), `0` | General `skipfeed`, the retry cap Core compares a feed's failed downloads today with (issue #4038) |
 | `feedSanity` | bool, `false` | General `pfb_feed_sanity` is `on`, the ADR-49 feed sanity scan (issue #4038) |
 | `requireConverterScripts` | bool, `true` | General `pfb_require_converter_scripts` is `on`: a feed whose download is a web page, or JSON or XML Core has no reader for, fails with `converter_script_needed` unless a pre-script runs (issue #5136); one whose pre-script is missing fails with `script_failed` first |
@@ -994,14 +992,9 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 - **Sinkhole addresses.** What `pfb_global()` resolves from the stored VIP ids, whatever the DNSBL state. A VIP id that resolves to
   nothing, or to an address of the other family or with a zone (a link-local VIP: today's PHP writes it as typed), reads as `""`.
   *Withdrawn 2026-11-18 (issue #4053): the fields are removed with the VIP response; see the amendment above.*
-- **Apply window.** Outside it, stage 7 defers an Update's apply (`schedule.InApplyWindow`): start inclusive,
-  end exclusive, across midnight when the start is later. Today's reader also takes one-digit hours, any minute up to 59 and one
-  trailing newline; the adapter answers that window zero-padded, without the newline. Every value today's reader takes as no
-  window (empty, malformed, an hour beyond 23 or a minute beyond 59, start equal to end, an array where the string belongs) is
-  `""`. Core refuses any other spelling but a start equal to the end, which the adapter never sends and
-  `InApplyWindow` also takes as no window. Parity fixture: `tests/core/fixtures/settings_apply_window_parity.json`, frozen by
-  `CoreSettingsApplyWindowParityTest`; `go/pfb_core/settings/apply_window_parity_test.go` proves `InApplyWindow` on `applyWindow`
-  decides as today's PHP on the stored value.
+- *Amendment 2026-12-25 (issue #5991): the Automatic Apply Window is removed. `applyWindow` is a retired field: a stored one is
+  dropped as the settings load. Version 2 apply requests no longer hold `pendingOutsideWindow`, and `updater.json` no longer
+  records `applyHeld` (issue #5486): every Update that finds work builds and applies it.*
 - **Retry cap.** A value the General page and the wizard never write (hand-edited config.xml: 10, `03`, 2.5, negative, a
   leading or trailing space as in `" 3"` or `"3 "`, which PHP 8 compares as 3) reads
   as 0, no limit, as a suppression limit out of its range does; today's PHP compares such a value as typed (`-1` stops every
@@ -1251,7 +1244,7 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   `GetUpdate`.
 - **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
   [`SettingsChanged`](#settingschanged) with `pendingApply` or the quarter hour), Core then reads the settings again and starts
-  one `apply` Update if a change still waits for it, a failed apply is owed or, with scheduled work on, held-back work waits, inside the apply window (a takedown, with the package off, whatever the window). It starts 5 seconds after the
+  one `apply` Update if a change still waits for it, or a failed apply is owed. It starts 5 seconds after the
   end, so that a client that polls `GetUpdate` still reads the ended Update's result. A change the running Update applied starts
   none, and neither does a change no `apply` was asked for: it waits for the next Update. The quarter hour asks instead when that
   start fails, when Core restarted meanwhile or the Update that ran was an earlier Core's, and for an `apply` asked for
@@ -1565,7 +1558,7 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
 
 - **A feed** closes once its source answers and its list is built, or, for a failure on the copy that Core has, once
   that copy is parsed again without one. A failed download also closes when the source answers with a list that its
-  script or its parse then fails at, and when a check outside the apply window finds the feed unchanged. A failure of
+  script or its parse then fails at. A failure of
   its script or its parse stays open beside a later failed download or check, which ends before either runs again. An
   Update that does not ask the source (the feed is not due, is of the other scope, is past the retry cap, or is only
   parsed again by a Reload) says nothing about a new download. Core does not keep a new download that its script or its
@@ -1579,8 +1572,8 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
 - **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
 - **A missing GeoIP database** closes with the next Update that builds the IP lists with one, finds that neither dMax nor Max needs
-  it, or finds one it cannot open (`country_lookup_failed`). An Update of scope `dnsbl` does not build them, and an unattended one
-  outside the apply window leaves lists made without the database as they are, so neither closes it when the database is back.
+  it, or finds one it cannot open (`country_lookup_failed`). An Update of scope `dnsbl` does not build them, so it does not close it
+  when the database is back.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 
@@ -1937,7 +1930,7 @@ exported. The `metricsExport` setting still only starts pfSense's job.
 | `crowdsec`, `spoa` | `CrowdSecStatus` and `GetSPOAStatus`; no such source while the bouncer, or pfBlockerNG's lists on the SPOA listener, are off |
 
 - **Update times:** a start later than the end is an Update that runs or was cut short, also after Core started again.
-- **Open failures** stay until the next apply inside the apply window, which replaces those of its scope: a manual Update of one scope
+- **Open failures** stay until the next apply, which replaces those of its scope: a manual Update of one scope
   keeps the other's. An Update that ends without an apply keeps them all, and an apply whose result is not whole only adds to them. A
   feed that failed is built again at its next check, so its entry closes also when it returns unchanged.
 - **Client addresses** are in the answer only while `metricsClientIp` is on and the database grants them. Right before it answers, Core
@@ -2505,7 +2498,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   0, or holds no initialized settings fails the Update before any later stage. A `scheduled` Update ends `skipped` when
   `ingest.scheduledWorkDisabled` is true, as for exit status 75; other triggers run. While `ingest.packageDisabled` is
   true (issue #4563), every Update but an `apply` ends `skipped` the same way. An `apply`, which a save that turns the
-  package off starts, builds nothing and runs the apply at once, whatever the apply window, with no `ip-set`,
+  package off starts, builds nothing and runs the apply at once, with no `ip-set`,
   `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down (its rules, and the pfB
   tables its teardown removes), and the store keeps its resources. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
   the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
@@ -2524,8 +2517,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `dbDir`, `geoipShareDir` or `shareDir` fails when it reaches the work list, before any stage publishes. Feed outcomes are written
   to `update.log.result` in the version 1 shape as each feed finishes; the Extras line also carries `attempted` and
   `"geoipReady": true`. The `--update-cmd` program is the Outpost apply: it runs once, with a version 2 request on stdin
-  (also outside the apply window, with `pendingOutsideWindow: true`) and `update.log.apply` as its fd 3, read with the
-  version 2 rules. An Update the work list finds nothing due for runs the apply only inside the apply window and while
+  and `update.log.apply` as its fd 3, read with the
+  version 2 rules. An Update the work list finds nothing due for runs the apply only while
   the store holds an `ip-set`, `ip-aggregate` or `geo-catalog` generation, or a removal, that no apply which ran to its end
   (exit status 0) was requested to load: `updater.json` records each such request, so an id the apply refuses is not
   requested again until it changes. The request lists what the store holds, so such an Update applies what an earlier
@@ -2546,8 +2539,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
-  ones and every feed that Update ran, whether an Update left work to the apply outside the window that no apply has applied
-  since (`applyHeld`, issue #5486), the token of the settings file applied last, unless an Update since began to build another file's lists or found the package switched off by it (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
+  ones and every feed that Update ran, the token of the settings file applied last, unless an Update since began to build another file's lists or found the package switched off by it (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
   day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
@@ -2578,7 +2570,7 @@ same meaning of the exit status (0 success, 75 deferred, 2 a refused request, an
 that appear twice in one object, the last is read:
 
 ```json
-{"version": 2, "trigger": "apply", "scope": "both", "pendingToken": "0123456789abcdef", "pendingOutsideWindow": false,
+{"version": 2, "trigger": "apply", "scope": "both", "pendingToken": "0123456789abcdef",
  "resources": [{"id": "ip-set/Abuse/ipv4", "generation": "42", "action": "deny", "direction": ["ingress", "egress"], "entries": 15234},
                {"id": "ip-aggregate/deny/ipv4", "generation": "17", "action": "alias_only", "entries": 90211},
                {"id": "geo-catalog", "generation": "3"}],
@@ -2596,7 +2588,6 @@ writes no result and exits 2. A field that is `null` is absent; an unknown field
 | `trigger` | required: `scheduled`, `manual`, `apply` or `retry` |
 | `scope` | `ip`, `dnsbl` or `both`; `both` when absent |
 | `pendingToken` | 1 to 64 printable ASCII characters other than the space; compared and stored, never parsed |
-| `pendingOutsideWindow` | a boolean; `false` when absent |
 | `lifecycle` | `{"lifecycle": "install", "pkgOp": ...}` with `pkgOp` absent or one of `install`, `upgrade`, `reinstall`, `delete`; absent by default. The install lifecycle a package resync recorded, which an `apply` Update carries (issue #4599): the apply removes the record it equals |
 | `reload` | a boolean; `false` when absent. `true` asks for the firewall reload an earlier apply reported not launched: the apply takes the path with a rule change and launches the reload, though config.xml's rules compare equal (issue #4598) |
 | `resources` | a list of resources (below) |
@@ -2693,37 +2684,23 @@ unterminated last line of a file within 1 MiB that the apply's death cut short. 
 of printable ASCII, that opens an object and ends before the object does. Then the lines before it count. An unterminated
 last line that is complete, malformed or followed by other data is refused like any other line.
 
-With `pendingOutsideWindow` true the apply applies nothing, so its one line holds no `applied`; pfSense's apply marks the changes
-pending, and the nftables Outpost's keeps no mark (Core records the work held back itself, below).
-
 Core owns every retry of the apply (issue #4598, owner 2026-12-11). The apply reports each resource's outcome, including a
 table it could not remove or re-block, and keeps no retry state: a failed apply marks nothing pending and sets no due flag.
 Core records an apply owed after any apply that failed (a non-zero exit other than 2 and 75, a signal or an unreadable
-result), and while one is owed its scheduler asks for an `apply` Update on a quarter hour with nothing due, inside the apply
-window with scheduled work on; that Update builds the DNSBL data and applies the store again under the Update lock. A
-scheduled Update inside the window with feeds or Extras due but nothing changed runs its pass for the same reason. In an
+result), and while one is owed its scheduler asks for an `apply` Update on a quarter hour with nothing due and
+scheduled work on; that Update builds the DNSBL data and applies the store again under the Update lock. A
+scheduled Update with feeds or Extras due but nothing changed runs its pass for the same reason. In an
 apply an unchanged table whose `ip/<alias>/apply` ledger entry is open is replaced from its mirror. The debt is paid by an
-apply of both scopes that succeeded inside the window; an owed reload, by any apply that launched one. A failed apply that
+apply of both scopes that succeeded; an owed reload, by any apply that launched one. A failed apply that
 wrote no result line, or one Core cannot read whole, owes the firewall reload too: it may have needed one it did not launch.
 
-An Update that leaves work to the apply outside the window (a changed feed, an enabled continent, a changed Extra such as
-TOP1M: every `Pending` decision, as pfSense's pending mark is set) owes an apply too, whatever the platform records of it
-(issue #5486): the nftables Outpost keeps no pending mark, and a settings file's token marks the platform's own changes alone. The Core Updater's state records it
-(`applyHeld` in `updater.json`), and the scheduler asks for the `apply` Update on the first quarter hour with nothing due inside
-the window, with scheduled work and the package on; an HA receive's notice does not start it, unless the `apply` it asked for [was refused](#update-and-schedule). A scheduled Update inside the
-window with nothing changed builds for it, as for an owed apply. It is paid in the settle's last save of `updater.json`, by an
-apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed pending and parsed no
-Blacklist category from its saved download, without failing, while its provider's `.update` marker was there. An apply that
-defers, refuses its request or fails, a stage that fails the Update (the build or the settle), or a crash before that save
-leaves it owed, so the Update is asked for again on each quarter hour inside the window while the fault lasts. Besides the
-pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is there, as a
-scheduled Update inside the window does (issue #5500): a new download held back outside the window. Its settle
+Besides the pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is
+there, as a scheduled Update does (issue #5500): a new download that no Update has built whole. Its settle
 consumes the marker once every selected category of the provider was built; a category it cannot run or that fails keeps the
 marker. It also builds, without a marker, a selected category that can run and lacks its published list or its saved download,
 when the provider's folder holds its file (issue #5555): a category selected after its provider's download was built. Any
 `apply` Update does so while the package and the Blacklist categories are on, a page save's too. A Reload (`forceParse` alone)
-that does not read a category's new download, as it parses the saved one, keeps the provider's marker and does not pay
-`applyHeld` (issue #5554). A category without a marker that fails is tried again by the next `apply` Update. A feed, category,
+that does not read a category's new download, as it parses the saved one, keeps the provider's marker (issue #5554). A category without a marker that fails is tried again by the next `apply` Update. A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
 value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending
@@ -3336,11 +3313,10 @@ Core does not hold a php-fpm worker. Pinned by `UpdateViewResponseTest`, `Update
 The quarter-hour maintenance (`pfblockerng_maintenance()`, the `core_maintenance` verb; issue #4599 retired the tick and its
 `tick`, `cron-tick` and `ss_refresh` verbs) keeps the Outpost's own duties and asks Core for no Update: the gateway's
 certificate file, pfB-DNS's Resolver VIPs and advertisements unless an Update runs (issue #4798), the unforced settings notice, the
-move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the apply record `waiting` for a change that waits outside the apply window,
-the DNSBL apply entry's reading, and log maintenance unless Core reports an Update running or a pass runs. Core's scheduler
+move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the DNSBL apply entry's reading, and log maintenance unless Core reports an Update running or a pass runs. Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
-`platform.pendingApply`, or work an Update left to the apply outside the window, issue #5486) inside the apply window, and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
-feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), whatever the window. The apply comes before any
+`platform.pendingApply`), and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
+feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds). The apply comes before any
 retry. While `scheduledWorkDisabled` is set, the quarter hour starts none of it: no apply for a change that waits, no retry for a
 missing DNSBL manifest or a failed feed, and no feed that is due. Pinned by `CoreMaintenanceTest`,
 `MaintenanceLogTest` and the Go scheduler tests.

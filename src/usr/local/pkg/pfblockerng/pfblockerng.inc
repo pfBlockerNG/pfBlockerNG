@@ -1503,7 +1503,7 @@ function pfb_dns_redirect_rule(string $iface, string $family, string $exclude_al
 	];
 }
 
-/** Validate the General-page quarter-hour schedule and optional apply window. */
+/** Validate the General-page quarter-hour schedule. */
 function pfb_general_schedule_validate(array $post): array
 {
 	$errors = [];
@@ -1530,28 +1530,6 @@ function pfb_general_schedule_validate(array $post): array
 	$scalar_set('pfb_schedule_weekday', ['1', '2', '3', '4', '5', '6', '7'], 'Schedule weekday');
 	$scalar_set('pfb_schedule_hour', array_map('strval', range(0, 23)), 'Schedule hour');
 	$scalar_set('pfb_schedule_minute', ['0', '15', '30', '45'], 'Schedule minute');
-
-	$window_enabled = $post['pfb_quiet_hours_enabled'] ?? '';
-	if (is_array($window_enabled) || !in_array($window_enabled, ['', 'on'], TRUE)) {
-		$errors[] = 'Automatic Apply Window is invalid.';
-		$window_enabled = '';
-	}
-	if ($window_enabled === 'on') {
-		$start = $post['pfb_quiet_hours_start'] ?? NULL;
-		$end = $post['pfb_quiet_hours_end'] ?? NULL;
-		$time_valid = static function (mixed $value): bool {
-			return is_string($value) && preg_match('/^(?:[01][0-9]|2[0-3]):(?:00|15|30|45)$/D', $value) === 1;
-		};
-		if (!$time_valid($start) || !$time_valid($end)) {
-			$errors[] = 'Automatic Apply Window endpoints must be quarter-hour times.';
-		} elseif ($start === $end) {
-			$errors[] = 'Automatic Apply Window endpoints must differ.';
-		} else {
-			$values['pfb_quiet_hours'] = $start . '-' . $end;
-		}
-	} else {
-		$values['pfb_quiet_hours'] = '';
-	}
 
 	return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
 }
@@ -4939,12 +4917,11 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
  * link-local, IPv4-mapped): the interfaces' addresses, the virtual IPs and the PPPoE server's, IPv4 then IPv6, as pfSense lists them.
  *
  * `scheduledWorkDisabled` is pfb_cron_disabled(), `packageDisabled` the master switch General `enable_cb` off (issue #4563).
- * `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it, zero-padded, or '' for every value
- * today's reader takes as no window (tests/core/fixtures/settings_apply_window_parity.json). `skipFeedLimit` is the retry cap
+ * `skipFeedLimit` is the retry cap
  * `gen/skipfeed` (0: none) when it is one the General page offers, else 0. `feedSanity` is the ADR-49 switch
  * `gen/pfb_feed_sanity`, `requireConverterScripts` the General page's `gen/pfb_require_converter_scripts`.
  *
- * @return array<string, mixed> the 18 fields, in the protocol's order
+ * @return array<string, mixed> the 17 fields, in the protocol's order
  */
 function pfb_core_ingest_settings(): array {
 	$on = static fn(string $key): bool => PfbConfig::read($key) === PfbToggle::On;
@@ -4954,7 +4931,6 @@ function pfb_core_ingest_settings(): array {
 	};
 	$listed = static fn(array $values, callable $valid): array => array_values(array_unique(array_filter(array_map('strval', $values), $valid)));
 	$self = $listed(array_merge(array_values(get_configured_ip_addresses()), array_values(get_configured_ipv6_addresses())), 'pfb_core_ingest_self_valid');
-	$window = pfb_quiet_hours_bounds(pfb_core_table_text('gen/pfb_quiet_hours'));	// an array stored there is no window, and no warning
 	return [
 		'suppression'       => $on('ip/suppression'),
 		'suppressionCidrV4' => $limit('ip/suppression_cidr', 17),
@@ -4967,7 +4943,6 @@ function pfb_core_ingest_settings(): array {
 	] + pfb_core_proxy_settings() + [
 		'scheduledWorkDisabled' => pfb_cron_disabled(),
 		'packageDisabled'       => !$on('gen/enable_cb'),
-		'applyWindow'           => $window === NULL ? '' : sprintf('%02d:%02d-%02d:%02d', intdiv($window[0], 60), $window[0] % 60, intdiv($window[1], 60), $window[1] % 60),
 		'skipFeedLimit'         => (int) (pfb_schedule_numeric_token(pfb_core_table_text('gen/skipfeed'), 0, 6) ?? 0),
 		'feedSanity'            => $on('gen/pfb_feed_sanity'),
 		'requireConverterScripts' => $on('gen/pfb_require_converter_scripts'),
@@ -7590,8 +7565,7 @@ function pfb_core_settings_serve(string $stdin): string {
  * Core was told (or agrees), else the reason: logged once per outage and kept in $pfb['core_settings_failed'] until a notice succeeds,
  * which the next maintenance run retries by finding Core's revision still different. A failure never undoes the change; with pfB-DNS off it
  * also gives Unbound port 53 back.
- * With $pending_apply (an HA receive, issue #4599) a forced notice also says a change waits for an apply: Core starts it at once
- * inside the apply window, else when the window opens, as for any pending change.
+ * With $pending_apply (an HA receive, issue #4599) a forced notice also says a change waits for an apply: Core starts it at once.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
  * @param ?int $generation set to the pfB-DNS reconfigure generation Core's answer names (issue #4303), else NULL
@@ -11489,8 +11463,7 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
 	if (!pfb_pending_changes()) {
 		return;
 	}
-	$msg = gettext('Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. '
-		. 'If an <strong>Automatic Apply Window</strong> is set on <strong>General</strong>, changes wait for that window.');
+	$msg = gettext('Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled.');
 	if ($on_update_page) {
 		$msg .= ' ' . gettext('To apply them now, use <strong>Run Now</strong> below.');
 	} else {
@@ -20994,7 +20967,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 		$applied = 'no apply record';
 	} else {
 		$applied = match ($apply['outcome'] ?? NULL) {
-			'waiting' => 'waiting for the quiet-hours window (opened ' . $when($apply['opened'] ?? $apply['time'] ?? NULL) . ')',
+			'waiting' => 'waiting for its apply (opened ' . $when($apply['opened'] ?? $apply['time'] ?? NULL) . ')',
 			'failed'  => 'failed' . $why($apply['reason'] ?? NULL) . ' (' . $when($apply['time'] ?? NULL) . ')',
 			'applied' => 'applied: the update pass completed (' . $when($apply['time'] ?? NULL) . ')',
 			default   => 'unknown apply state',
@@ -21162,8 +21135,7 @@ function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, stri
  * reason). Only a changed receive opens one ($open); every other caller moves an OPEN record
  * (waiting|failed), so a purely local apply never creates or changes it. The record keeps the time it
  * was opened ('opened'; a record without one falls back to its last move). With $moved_by set, a record
- * opened after that time stays as it is (a pass settles only what it could have applied); a later
- * move of an older record, such as the maintenance's waiting re-stamp, does not hide it from the pass.
+ * opened after that time stays as it is (a pass settles only what it could have applied).
  */
 function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?int $moved_by = NULL, array $io = []): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {
@@ -21648,12 +21620,11 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	}
 	pfb_sync_receive_changed(FALSE);
 	// Record before mark: a pass that cleared an earlier mark then still settles this record, and one that missed it leaves both.
-	$reason = pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')) ? '' : 'outside the apply window';
-	pfb_sync_apply_record('waiting', $reason, $pfb['outpostdir'], TRUE);
+	pfb_sync_apply_record('waiting', '', $pfb['outpostdir'], TRUE);
 	pfb_mark_pending_changes();
 	pfb_dns_listen_vips_upkeep();	// issue #4798: the received Resolver VIPs and the Resolver hook are in place before Core serves the received settings
 	pfb_dns_resolver_hook_write();
-	// issue #4599: Core reads the received settings and starts the apply inside the apply window, else once it opens. A Core that
+	// issue #4599: Core reads the received settings and starts the apply. A Core that
 	// is not told now still finds the pending change at its next quarter hour.
 	pfb_core_settings_changed(force: TRUE, pending_apply: TRUE);
 }

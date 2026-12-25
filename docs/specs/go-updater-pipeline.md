@@ -189,6 +189,10 @@ update?" Without it, a group a page save or an HA receive added got its rule and
 frequency fell due (`go/pfb_core/update/worklist/worklist.go` `Build`; corpus cases `apply_does_no_feed_work` and
 `apply_builds_a_feed_with_no_list`).*
 
+*Amendment 2026-12-25 (issue #5991): the Automatic Apply Window is removed. Stage 7, the `Pending` decision, `applyHeld` and the
+request's `pendingOutsideWindow`, which this specification and its amendments describe, are gone: an Update that finds work
+always builds and applies it.*
+
 *Amendment 2026-12-22 (issue #5486): the work a `Pending` decision leaves asks for the `apply` Update itself. The
 Updater records `applyHeld` in `updater.json` at every `Pending` decision (a changed feed, an enabled continent, a changed
 Extra), and pays it in the settle's last save, once an apply of both scopes succeeded in an `apply` Update or in an Update
@@ -483,7 +487,6 @@ stdin, one JSON object, protocol version 2:
   "trigger": "scheduled|manual|apply|retry",
   "scope": "ip|dnsbl|both",
   "pendingToken": "<opaque, from the settings adapter>",
-  "pendingOutsideWindow": false,
   "resources": [
     {"id": "ip-set/Abuse/ipv4", "generation": "42", "action": "deny", "direction": ["ingress", "egress"], "entries": 15234},
     {"id": "ip-aggregate/deny/ipv4", "generation": "17", "action": "alias_only", "entries": 90211},
@@ -780,7 +783,7 @@ with the PHP sequencing.
 | Dispatcher lock, then feed-pass lock | `extra.inc:6792-6831` | Gone; apply lock (§4) |
 | Extras first: `dcc`, then `bl`, each a PHP re-entry | `extra.inc:6875-6909,6260-6272`; `pfb.inc:11021` | Core Updater |
 | GeoIP readiness gate | `extra.inc:6910-6916,3605` | Gone |
-| Apply window; pending when outside | `extra.inc:6918-6924`; `cron.inc:443-458` | Core Updater checks; Outpost apply keeps the marker |
+| Apply window; pending when outside | `extra.inc:6918-6924`; `cron.inc:443-458` | Gone (issue #5991) |
 | `apply` trigger: clear the flag, sync, restore on failure | `extra.inc:6835-6866` | Outpost apply |
 | `manual` trigger: Run Now, forced parse, Force Check | `extra.inc:6792-6801` | Core Updater |
 

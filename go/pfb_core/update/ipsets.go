@@ -64,9 +64,6 @@ type IPInput struct {
 	// Holes are the live temporary IP unlocks (issues #1508, #4716): each Deny set, and the set of the table one names, is
 	// published without its address unless GeoIP or a Custom List of the set holds it (punched).
 	Holes []IPHole
-	// HoldGeoRecompute leaves the recompute for a returned country database (issue #5159) to a later Update: this one may not
-	// change what is blocked.
-	HoldGeoRecompute bool
 	// Refused are the aliases that the last apply reported as failed (issue #5214).
 	Refused map[string]bool
 }
@@ -190,10 +187,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	policyDigest := digestOf(fmt.Sprintf("table-merge %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
 	// the last case: "Without the country database" in docs/misc/architecture-notes.md
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy ||
-		s.Geo != nil && !st.Geo && !in.HoldGeoRecompute && cfg.NeedsCountry() {
+		s.Geo != nil && !st.Geo && cfg.NeedsCountry() {
 		changed = order
-	} else if !st.Geo && in.HoldGeoRecompute {
-		cfg.Geo = nil // a table that failed, or loaded again, recomputes the lists too: that does not bring the held one forward
 	}
 	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchRepDRep: st.MatchRepDRep, MatchExempt: st.MatchExempt})
 	pass := p.Pass(changed, nil)

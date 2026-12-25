@@ -528,13 +528,6 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 		}
 		return err == nil
 	}
-	if req.PendingOutsideWindow {
-		logf("outside the apply window: the changes stay pending")
-		if !write() {
-			return 1
-		}
-		return 0
-	}
 	if req.Scope == "dnsbl" { // a dnsbl Update acts on DNSBLIP's sets alone (issue #4564)
 		notDNSBLIP := func(it item) bool { return !strings.HasPrefix(it.ID, apply.DNSBLIPPrefix) }
 		req.Resources, req.Removed = slices.DeleteFunc(req.Resources, notDNSBLIP), slices.DeleteFunc(req.Removed, notDNSBLIP)

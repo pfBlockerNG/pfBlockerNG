@@ -1,13 +1,11 @@
 package update
 
 import (
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Reputation without the MaxMind country database (issue #5864).
@@ -85,7 +83,7 @@ const databaseMissing = "geoip dedup country_database_missing"
 
 // Scenario: a missing country database stays open until the IP lists were built with one
 // GIVEN dMax, and lists built without the database
-// WHEN the database is there, and a DNSBL Update and a scheduled one outside the apply window run, which leave the lists as they are
+// WHEN the database is there, and a DNSBL Update runs, which leaves the lists as they are
 // THEN the failure stays open
 // WHEN the database is damaged, missing again, and back
 // THEN the failure gives way to that of a damaged one, is open again, and is closed by the Update that recomputes the lists
@@ -106,11 +104,6 @@ func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
 	touch(t, path, string(mmdb))
 	must(t, fx, Request{Trigger: "manual", Scope: "dnsbl", Force: "none"}, 2000, false)
 	wantOpen(t, fx, "after a DNSBL Update", databaseMissing+" 1000")
-	hour := time.Unix(3000, 0).In(time.Local).Hour()
-	fx.settings["ingest"]["applyWindow"] = fmt.Sprintf("%02d:00-%02d:00", (hour+6)%24, (hour+7)%24)
-	fx.reply(t)
-	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, 3000, false)
-	wantOpen(t, fx, "after a scheduled one outside the window", databaseMissing+" 1000")
 	touch(t, path, "not a MaxMind database") // it is there, but cannot be opened, which has a code of its own
 	must(t, fx, manual(), 3500, false)
 	wantOpen(t, fx, "with a damaged database", "geoip dedup country_lookup_failed 1000")

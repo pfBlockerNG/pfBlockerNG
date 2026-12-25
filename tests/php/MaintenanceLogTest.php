@@ -92,7 +92,7 @@ final class MaintenanceLogTest extends TestCase
 	 * the prior value afterwards so later suites see no side effect from this one.
 	 *
 	 * $pfb['runlog']/['extraslog'] get the SAME treatment (PR #790 review): a
-	 * dispatching case below (a due, in-window cron/dcc/bl job) triggers a REAL
+	 * dispatching case below (a due cron/dcc/bl job) triggers a REAL
 	 * exec("... >> {$pfb['runlog']|extraslog} 2>&1 &") -- the shell opens that
 	 * redirect target regardless of whether /usr/local/bin/php exists on this
 	 * box, so an un-repointed path would write stray content into the SHARED
@@ -349,8 +349,7 @@ final class MaintenanceLogTest extends TestCase
 	/**
 	 * Seed the minimum config keys pfb_global() reads (avoids undefined-array-key
 	 * warnings against a near-empty test config), the tick cadence knob under
-	 * test ($rawInterval), an always-apply quiet-hours window, and a scheduled
-	 * line-cap ('log') so a real tick call exercises pfb_log_mgmt().
+	 * test ($rawInterval), and a scheduled line-cap ('log') so a real tick call exercises pfb_log_mgmt().
 	 */
 	private function seedTickPrereqs(string $rawInterval): void
 	{
@@ -396,7 +395,6 @@ final class MaintenanceLogTest extends TestCase
 		// Tick cadence knobs under test (issue #573: 'Disabled' must not gate
 		// log maintenance -- see pfblockerng_maintenance()).
 		config_set_path("{$gen}/pfb_interval",    $rawInterval);
-		config_set_path("{$gen}/pfb_quiet_hours", ''); // apply immediately, no deferral
 
 		// pfb_log_mgmt(): cap 'log' to 3 lines; every other type stays at the
 		// registry default (20000) -> no-op trim, keeping the test single-purpose.

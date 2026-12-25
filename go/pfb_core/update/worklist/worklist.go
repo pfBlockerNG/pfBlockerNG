@@ -1,6 +1,6 @@
 // Package worklist decides the Core Updater's work for one Update (spec §3, stages 3 and 6, and the decision of stage 7):
 // which feeds stage 6 checks, in which order, what each feed the per-feed stage runs is handed (feedstage.Change), the
-// outcomes stage 17 reports, and whether the pass applies now, is left pending, or does not run. It ports the
+// outcomes stage 17 reports, and whether the pass applies or does not run. It ports the
 // former PHP pfb_core_update_run() routing, pfblockerng_sync_cron() walk and pfb_update_check(), held to the corpus
 // tests/updateloop/fixtures/worklist/scenarios.json. Its only I/O is the feed folders: feedstage.Recover, the probe, the
 // fail marker "<name>.fail" the stage leaves after a failed download (read; removed only where the walk consumes it),
@@ -37,7 +37,6 @@ type Decision string
 
 const (
 	Now     Decision = "now"     // the pass runs and applies (the former PHP sync_package_pfblockerng(), noupdates included)
-	Pending Decision = "pending" // outside the apply window: no build; the apply records the pending work
 	Nothing Decision = "nothing" // a scheduled or retry Update with nothing due: no pass at all
 )
 
@@ -58,19 +57,15 @@ type Input struct {
 	// PendingFeeds are the feeds earlier Updates left to the apply (Plan.PendingFeeds), which the Core Updater's state
 	// carries (sub-slice 9i).
 	PendingFeeds []string
-	// Settings are the projections as Store.GetClear answers them: feeds/ipv4, feeds/ipv6, feeds/dnsbl and feeds/geoip.
+	// Settings are the projections as Store.GetClear answers them: feeds/ipv4, feeds/ipv6 and feeds/dnsbl.
 	Settings map[string]map[string]any
 	// Stages are the per-feed stages by kind (ipv4, ipv6, dnsbl): their Paths.FeedDir is the kind's feed folder, their
 	// Fetcher makes the probe. Two kinds may share a folder.
 	Stages map[string]*feedstage.Stage
-	// InWindow is stage 7's window test for now, the caller's: schedule.InApplyWindow on the snapshot's
-	// ingest.applyWindow, in the zone today's date() reads (the scheduler's), once sub-slice 9i wires the loop.
-	InWindow bool
-	// ExtrasChanged: an Extra of this Update changed its data (today's $dcc_changed). PendingApply: the Outpost holds a
-	// change that waits for an apply (pfb_core_update_pending_apply()).
-	ExtrasChanged, PendingApply bool
-	// ApplyOwed: an earlier apply failed and is owed until one of both scopes succeeds (issue #4598); inside the window a
-	// scheduled Update with nothing changed runs the pass, which applies it.
+	// ExtrasChanged: an Extra of this Update changed its data (today's $dcc_changed).
+	ExtrasChanged bool
+	// ApplyOwed: an earlier apply failed and is owed until one of both scopes succeeds (issue #4598); a scheduled Update with
+	// nothing changed runs the pass, which applies it.
 	ApplyOwed bool
 	// GeoIPChanged: this Update's GeoIP conversion changed the country lists (the Extras stage, sub-slice 9f; today's
 	// geoip.update).
@@ -108,10 +103,8 @@ type Item struct {
 type Plan struct {
 	Items    []Item
 	Decision Decision
-	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A
-	// Pending decision builds nothing, so they are Input.PendingFeeds and the feeds this Update found changed, but for the
-	// feeds it settled as an applied pass would: held, or checked unchanged or past the retry cap. Any other
-	// decision hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
+	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A plan
+	// that builds hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
 	// a held feed with its list is held, and counts as built, as does a feed its check found unchanged or past the retry
 	// cap (its fail marker consumed, as today, so no later Update builds it past the cap). What stays are the feeds it could
 	// not build and that can be built later without a settings change: outside the scope, under a Reload, failed by its
@@ -173,7 +166,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		// an apply reads the folders of the kinds it has a stage for: it runs the pending feeds, every feed whose list was never
 		// published (a group a page save or an HA receive added), the custom lists (#3977: a page save's apply rebuilds a
 		// custom list it edited; one left as it was compares equal), and the Blacklist categories of a provider downloaded anew
-		// (#5500: a download the window held back) or never published, from the file the provider's folder holds (#5555)
+		// (#5500: a download no Update has built yet) or never published, from the file the provider's folder holds (#5555)
 		want = func(id string) bool {
 			kind, _, _ := strings.Cut(id, ":")
 			return b.pending[id] || kind == "custom" || in.Stages[kind] != nil || kind == "blacklist" && in.Stages["dnsbl"] != nil
@@ -252,16 +245,16 @@ func refusedListSource(c candidate) bool {
 
 func keepsList(c candidate) bool { return feedstage.KeepsList(c.dir, c.feed) }
 
-// stillPending are the feeds of the settings, in walk order, pending, in extra or waiting for a value of their credential set, and
-// not done, without those that can never be built.
-func (b *builder) stillPending(cands []candidate, done map[string]bool, extra []string) []string {
+// stillPending are the feeds of the settings, in walk order, pending or waiting for a value of their credential set, and not done,
+// without those that can never be built.
+func (b *builder) stillPending(cands []candidate, done map[string]bool) []string {
 	never, waits := map[string]bool{}, map[string]bool{}
 	for _, c := range cands {
 		never[c.feed.ID], waits[c.feed.ID] = b.never(c), c.walked && c.stop == "credential_missing" && !keepsList(c)
 	}
 	var out []string
 	for _, id := range b.configured {
-		if (b.pending[id] || waits[id] || slices.Contains(extra, id)) && !done[id] && !never[id] {
+		if (b.pending[id] || waits[id]) && !done[id] && !never[id] {
 			out = append(out, id)
 		}
 	}
@@ -270,11 +263,8 @@ func (b *builder) stillPending(cands []candidate, done map[string]bool, extra []
 
 // settle hands every pending feed of a plan that builds to the stage, and sets what stays pending.
 func (b *builder) settle(plan Plan, cands []candidate) Plan {
-	switch plan.Decision {
-	case Pending:
-		return plan
-	case Nothing:
-		plan.PendingFeeds = b.stillPending(cands, nil, nil)
+	if plan.Decision == Nothing {
+		plan.PendingFeeds = b.stillPending(cands, nil)
 		return plan
 	}
 	items := map[string]Item{}
@@ -293,7 +283,7 @@ func (b *builder) settle(plan Plan, cands []candidate) Plan {
 			plan.Items = append(plan.Items, item)
 		}
 	}
-	plan.PendingFeeds = b.stillPending(cands, done, nil)
+	plan.PendingFeeds = b.stillPending(cands, done)
 	return plan
 }
 
@@ -348,7 +338,7 @@ func (b *builder) consumeFail(c candidate, item Item) Item {
 }
 
 // scheduled is pfb_core_update_scheduled(): a walk when a feed is named, a fail marker or the missing DNSBL manifest asks
-// for one, else the pass of a changed Extra, or of an apply owed inside the window (issue #4598).
+// for one, else the pass of a changed Extra, or of an owed apply (issue #4598).
 func (b *builder) scheduled(cands []candidate) Plan {
 	due := len(b.in.Feeds) > 0 || b.in.ManifestMissing || b.buildable(cands) || slices.ContainsFunc(cands, func(c candidate) bool {
 		return c.walked && c.stop == "" && present(c.path(".fail")) || c.downloaded()
@@ -360,19 +350,10 @@ func (b *builder) scheduled(cands []candidate) Plan {
 			pending[id] = true
 		}
 		return b.walk(cands, false, pending)
-	case !b.in.ExtrasChanged && !(b.in.ApplyOwed && b.in.InWindow):
+	case !b.in.ExtrasChanged && !b.in.ApplyOwed:
 		return Plan{Decision: Nothing}
-	case !b.in.InWindow:
-		return b.deferred(Plan{}, cands, nil, nil)
 	}
 	return b.pass(cands, "none")
-}
-
-// deferred makes plan a Pending decision: the feeds of the settings, in walk order, that earlier Updates left pending or this
-// one found changed are left to the apply, but for those done: settled by this Update as an applied pass would settle them.
-func (b *builder) deferred(plan Plan, cands []candidate, changed []string, done map[string]bool) Plan {
-	plan.Decision, plan.PendingFeeds = Pending, b.stillPending(cands, done, changed)
-	return plan
 }
 
 // fetched reports whether c's lists and the download they came from are there: lists put back after a reboot have none (#5002).
@@ -427,9 +408,7 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 		force = b.in.Force
 	}
 	all := forceAll && b.in.AllFeeds
-	var plan Plan
-	found := b.buildable(cands) // today's $pfb['update_cron']: a check found a change, or feeds are left to build
-	var changed []string        // the feeds today's check marks for an update ({header}.update)
+	plan := Plan{Decision: Now}
 	for _, c := range cands {
 		id := c.feed.ID
 		selected := forceAll || pending[id]
@@ -438,7 +417,6 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 			// A category is never checked: built after its provider's download, or by a Force Check.
 			// a stopped one stays in the plan, carrying the marker, which keeps it unconsumed
 			if forceAll || present(c.marker) {
-				found = found || !forceAll && c.stop == ""
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Verdict: feedstage.VerdictChanged, Force: force}))
 			}
 			continue
@@ -461,10 +439,6 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 		item := b.prepare(c, feedstage.Change{Force: force, AllFeeds: all})
 		if item.Stopped == "" && !forceAll {
 			v := b.check(c)
-			found = found || v.found
-			if v.marked {
-				changed = append(changed, id)
-			}
 			item.Change.Verdict, item.Change.Reason, item.Outcome, item.Stopped = v.verdict, v.reason, v.outcome, v.stop
 			item.Checked = v.stop == ""
 			if v.stop != "" {
@@ -473,17 +447,6 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 		}
 		plan.Items = append(plan.Items, item)
 	}
-	// An enabled continent asks for the pass as a found change does; outside the window the pass waits for the apply.
-	if !forceAll && !b.in.InWindow && (found || b.continentEnabled() || b.in.ExtrasChanged || b.in.PendingApply) {
-		// A feed held, or checked unchanged or past the retry cap (its fail marker consumed), is settled as an applied
-		// pass settles it: the apply must not build it past the cap.
-		done := map[string]bool{}
-		for _, item := range plan.Items {
-			done[item.Feed.ID] = item.Stopped == "" && item.Change.Verdict == feedstage.VerdictUnchanged
-		}
-		return b.deferred(plan, cands, changed, done)
-	}
-	plan.Decision = Now // a change applied, or today's no-update pass
 	return plan
 }
 
@@ -509,19 +472,17 @@ func (b *builder) prepare(c candidate, change feedstage.Change) Item {
 // downloaded reports whether c is a Blacklist category whose provider the Extras stage downloaded anew.
 func (c candidate) downloaded() bool { return c.marker != "" && c.stop == "" && present(c.marker) }
 
-// verdict is what check decided for one feed: stage 6's answer, the outcome, or why the feed stops, whether today's check
-// sets $pfb['update_cron'] (found), and whether the feed is left to the apply when the window defers its build (marked).
+// verdict is what check decided for one feed: stage 6's answer, the outcome, or why the feed stops.
 type verdict struct {
-	verdict       feedstage.Verdict
-	reason        string
-	outcome       string
-	stop          string
-	found, marked bool
+	verdict feedstage.Verdict
+	reason  string
+	outcome string
+	stop    string
 }
 
-// changed is a change found: today's "Update found", which marks the feed for an update.
+// changed is a change found: today's "Update found".
 func changed(outcome string) verdict {
-	return verdict{verdict: feedstage.VerdictChanged, outcome: outcome, found: true, marked: true}
+	return verdict{verdict: feedstage.VerdictChanged, outcome: outcome}
 }
 
 // check is the former PHP pfb_update_check() for a feed of a scheduled walk, rule by rule in today's order.
@@ -538,7 +499,7 @@ func (b *builder) check(c candidate) verdict {
 		case refusedListSource(c):
 			return verdict{stop: "feed_source_invalid"}
 		}
-		return verdict{verdict: feedstage.VerdictChanged, marked: true}
+		return changed("")
 	}
 	request, reason := c.stage.Request(f)
 	if reason != "" {
@@ -551,12 +512,8 @@ func (b *builder) check(c candidate) verdict {
 		}
 		return verdict{verdict: feedstage.VerdictUnchanged, outcome: OutcomeRetryCapReach}
 	}
-	if present(c.path(".fail")) {
-		return changed("") // re-attempted, with no outcome until it succeeds
-	}
-	if !feedstage.ListsPublished(c.dir, f) {
-		// Today's check marks no update for a missing list, which its pass and its pending apply download.
-		return verdict{verdict: feedstage.VerdictChanged, found: true, marked: true}
+	if present(c.path(".fail")) || !feedstage.ListsPublished(c.dir, f) {
+		return changed("") // a failed or missing list is downloaded, with no outcome until it succeeds
 	}
 	info, err := os.Lstat(c.path(".orig"))
 	switch {
@@ -601,15 +558,6 @@ func validListSource(f feedstage.Feed) bool {
 // transfers reports whether the stage transfers f's source: not a custom list, a whois or an asn feed.
 func transfers(f feedstage.Feed) bool {
 	return !f.Custom && f.Format != "whois" && f.Format != "asn"
-}
-
-func (b *builder) continentEnabled() bool {
-	for _, group := range list(b.in.Settings["feeds/geoip"], "groups") {
-		if action := text(group, "action"); action != "" && action != "Disabled" {
-			return true
-		}
-	}
-	return false
 }
 
 // listed is a feed of the settings, and whether every walk (the former PHP pfblockerng_sync_cron()) visits it: a feed row of a group not

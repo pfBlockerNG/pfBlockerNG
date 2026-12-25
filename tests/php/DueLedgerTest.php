@@ -362,6 +362,14 @@ final class DueLedgerTest extends TestCase
 		$this->assertFalse($successUnavailable, 'a successful read must never report $unavailable = TRUE');
 	}
 
+	/** Given no ledger file, then nothing is pending; when set_pending() runs, then an apply is. */
+	public function testAnApplyIsPendingOnlyOnceItIsSet(): void
+	{
+		$this->assertFalse(pfb_due_ledger_is_pending('cron', $this->dir));
+		$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
+		$this->assertTrue(pfb_due_ledger_is_pending('cron', $this->dir));
+	}
+
 	/**
 	 * is_pending() must return FALSE (not pending) on a lock-acquire expiry: an
 	 * unreadable ledger is not evidence of a pending deferred apply.

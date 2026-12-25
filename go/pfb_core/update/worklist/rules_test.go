@@ -208,16 +208,12 @@ func TestGroupsAreWalkedInConfigOrder(t *testing.T) {
 	}
 }
 
-// A missing DNSBL manifest makes a scheduled Update due though no feed is named, and its pass runs whatever the window
+// A missing DNSBL manifest makes a scheduled Update due though no feed is named
 // (pfb_core_update_retry_due(): deferring the repair of an outage would extend it).
 func TestMissingManifestMakesAScheduledUpdateDue(t *testing.T) {
 	f := newFixture(t, "http://192.0.2.1/list")
-	for _, inWindow := range []bool{true, false} {
-		in := f.input(Input{Trigger: "scheduled", ManifestMissing: true})
-		in.InWindow = inWindow
-		if plan := build(t, in); plan.Decision != Now || len(plan.Items) != 0 {
-			t.Errorf("in window %v: plan %+v, want the pass now with no feed", inWindow, plan)
-		}
+	if plan := build(t, f.input(Input{Trigger: "scheduled", ManifestMissing: true})); plan.Decision != Now || len(plan.Items) != 0 {
+		t.Errorf("plan %+v, want the pass now with no feed", plan)
 	}
 	if plan := build(t, f.input(Input{Trigger: "scheduled"})); plan.Decision != Nothing {
 		t.Fatalf("before: with the manifest present the plan is %+v, want nothing", plan)

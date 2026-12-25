@@ -46,12 +46,11 @@ func (f *fixture) setURL(url string) {
 	f.group["feeds"].([]any)[0].(map[string]any)["url"] = url
 }
 
-// input is the request in, inside the window, with the fixture's group as the only settings and its stage for IPv4.
+// input is the request in, with the fixture's group as the only settings and its stage for IPv4.
 func (f *fixture) input(in Input) Input {
 	empty := map[string]any{"groups": []any{}}
-	in.InWindow, in.Stages = true, map[string]*feedstage.Stage{"ipv4": f.stage}
-	in.Settings = map[string]map[string]any{"feeds/ipv4": {"groups": []any{f.group}}, "feeds/ipv6": empty, "feeds/dnsbl": empty,
-		"feeds/geoip": empty}
+	in.Stages = map[string]*feedstage.Stage{"ipv4": f.stage}
+	in.Settings = map[string]map[string]any{"feeds/ipv4": {"groups": []any{f.group}}, "feeds/ipv6": empty, "feeds/dnsbl": empty}
 	return in
 }
 
@@ -90,7 +89,7 @@ func servedBodies(t *testing.T, bodies map[string]string) *httptest.Server {
 
 // Scenario: a probe body kept for one source is never published for another (issue #4038, note from the review of #4195),
 // and one kept for the same source is used once, as today's ingest uses the probe's body.
-// Given an Update outside the window probed the feed at /old and kept the changed body,
+// Given an Update probed the feed at /old and kept the changed body,
 // When the feed's source stays or moves to /new and its fail marker adds it to the next walk, which runs it without a probe,
 // Then the stage publishes the kept body for the same source, and what /new serves for another: the kept body was dropped.
 func TestKeptProbeBodyIsPublishedOnlyForItsSource(t *testing.T) {
@@ -105,11 +104,7 @@ func TestKeptProbeBodyIsPublishedOnlyForItsSource(t *testing.T) {
 			bodies := map[string]string{"/old": "9.9.9.9\n", "/new": "5.6.7.8\n"}
 			srv := servedBodies(t, bodies)
 			f := newFixture(t, remoteURL(srv)+"/old")
-			in := f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
-			in.InWindow = false
-			if plan := build(t, in); plan.Decision != Pending {
-				t.Fatalf("the first Update = %v, want pending", plan.Decision)
-			}
+			build(t, f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})) // an Update that ends before its feed stage
 			if !present(f.path(".probe")) || !present(f.path(".probe.src")) {
 				t.Fatal("before: the changed probe body and the record of its source stand")
 			}

@@ -267,7 +267,7 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 		$GLOBALS['pfb']['php'] = $php;
 		$gen = 'installedpackages/pfblockerng/config/0';
 		$ip = 'installedpackages/pfblockerngipsettings/config/0';
-		foreach (['pfb_min' => '0', 'pfb_hour' => '0', 'pfb_dailystart' => '0', 'skipfeed' => '0', 'pfb_interval' => 'Disabled', 'pfb_quiet_hours' => ''] as $leaf => $value) {
+		foreach (['pfb_min' => '0', 'pfb_hour' => '0', 'pfb_dailystart' => '0', 'skipfeed' => '0', 'pfb_interval' => 'Disabled'] as $leaf => $value) {
 			config_set_path("{$gen}/{$leaf}", $value);
 		}
 		foreach (['suppression' => '', 'database_cc' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '', 'maxmind_account' => '', 'maxmind_key' => ''] as $leaf => $value) {

@@ -1311,9 +1311,7 @@ leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole
 countries apart: dMax blocks no whole /24, and neither does Max while countries are excluded (issue #5864), in the IPv4 feeds that
 changed, the only ones it reads. The listed addresses stay blocked. With no country excluded, Max does not need the database
 (`Settings.NeedsCountry`). The state then says that a list was built without the database, and the first Update that builds the IP
-lists with it again recomputes them all once, with dMax on, or Max and a country excluded. A scheduled
-Update or a retry does so only inside the apply window, and one outside it that recomputes the lists for a table that failed, or loaded again (issue #5214), does it as without
-the database; one asked for by hand does so at any time. A DNSBL Update, or a scheduled one that finds nothing due, does not
+lists with it again recomputes them all once, with dMax on, or Max and a country excluded. A DNSBL Update, or a scheduled one that finds nothing due, does not
 build the IP lists. A new version of the database recomputes nothing by itself: dMax uses it from the next Update that
 recomputes the lists, and Max for each feed from that feed's next change, or for all of them from the next change of a setting
 or an Update with **Force parse**. While dMax or Max needs the database and there is none, `country_database_missing` is open; it closes once the IP
@@ -2391,8 +2389,7 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
 
 1. validates the request whole (exit 2, no result); a `scheduled` request while the cron-disable sentinel exists exits 75;
    takes the scheduler dispatcher lock and the feed-pass lock as the apply lock (held: exit 75);
-   with `pendingOutsideWindow`, it marks the changes pending, sets the
-   due-ledger flag, writes `{"version":2}` and exits 0; the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
+   the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
 2. runs `pfb_apply_enter()`, then
    `pfb_apply_settings()`;
@@ -2535,8 +2532,7 @@ three programs. It runs the maintenance (`--maintenance-cmd`, `pfb_core_maintena
 the smoke suite's scheduler off switch, installed before the package and never removed; the Update page reports the suppression) is
 absent; the verb itself has no gate. Issue #4599 retired the PHP tick and its `tick`, `cron-tick` and `ss_refresh` verbs: the
 maintenance carries **no** scheduling logic, keeps no due-ledger entry of its own and asks Core for no Update. It does the Outpost's
-own work (the gateway certificate file, the notice to Core of a changed configuration, the `waiting` apply record outside the apply
-window, the DNSBL apply entry's reading, and log maintenance); Core's scheduler starts the apply of a pending change and the retry of a
+own work (the gateway certificate file, the notice to Core of a changed configuration, the DNSBL apply entry's reading, and log maintenance); Core's scheduler starts the apply of a pending change and the retry of a
 failed feed, and Core wakes pfB-DNS to read the platform again after each run. Install, upgrade, every apply (`pfb_apply_objects()`) and the deinstall call
 `pfblockerng_retire_cron_jobs()`, which removes every crontab entry an earlier version installed (the tick, the old fleet jobs, `metrics`,
 `clearip`/`cleardnsbl`, quoted forms included) and installs none; non-pfB cron jobs are left untouched.
@@ -2631,10 +2627,9 @@ lines (`Package uninstall proceeding WITHOUT the feed-pass lock`).
 cadence, their pending occurrences and outcomes live in Core (`schedule_state.json`, `docs/misc/core-api-protocol.md`
 "Update and schedule"), and Core starts every Update through the `core_update` verb (`pfb_core_update_serve()`).
 `pfb_due_ledger.json` keeps only the Outpost's own: the `cron` entry's `pending_apply` flag (`ss_refresh` and `apply_reconcile`
-entries an earlier version wrote stay and are ignored since issue #3996). Core's scheduler starts an `apply` (pending change inside
-the apply window, which it reads as the adapter's `platform.pendingApply`, as a settings file's `pendingToken` that is not the
-one Core applied last (issue #5713), or as work an Update left to the apply outside the
-window, `applyHeld` in Core's `updater.json`, issue #5486) or a `retry` (a `*.fail` marker of an enabled feed, or a
+entries an earlier version wrote stay and are ignored since issue #3996). Core's scheduler starts an `apply` (pending change,
+which it reads as the adapter's `platform.pendingApply`, as a settings file's `pendingToken` that is not the
+one Core applied last (issue #5713)) or a `retry` (a `*.fail` marker of an enabled feed, or a
 missing DNSBL manifest) at a quarter hour with nothing else due (issue #4599; the PHP tick asked for these before). A waiting
 apply comes first, since it builds the DNSBL data too; the scheduled-work switch holds all of them back (issue #5029).
 Every install and upgrade drops the PHP state file and the retired ledger entries once (`pfb_core_service()`).
@@ -2654,17 +2649,15 @@ Legacy cadence knobs (`pfb_interval`, per-feed `freq`/`updatefreq`; `dcc` daily;
 are read at the ADR-28/29 boundary and reinterpreted as ledger next-due intervals — **no `config.xml`
 migration**.
 
-### Apply-on-change + quiet-hours window
+### Apply-on-change
 
 Because ADR-40/ADR-10 make apply cheap, a due Update applies a detected change **immediately** — Core
 starts it (nothing forced), the ADR-42 detector gates reparse, and ADR-40 (the v2 apply's mirror compare and
-`pfb_apply_alias_delta_files()`) / ADR-10 (pfB-DNS's zero-downtime swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone; the only
-batching control is an **optional quiet-hours window** (`pfb_quiet_hours`, default empty = apply
-immediately). When set and the current time is **outside** the window, a detected change is recorded
-**pending** in the ledger and **deferred**; Core's first quarter hour **inside** the window applies it (an HA receive's notice
-applies it at once inside the window). The
-window boundary check (`pfb_quiet_hours_in_window()`) is clock-injectable and handles
-midnight-wrapping ranges.
+`pfb_apply_alias_delta_files()`) / ADR-10 (pfB-DNS's zero-downtime swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone, and so is the
+optional quiet-hours window that could hold a change back (`pfb_quiet_hours`, the Automatic Apply Window; removed with issue #5991):
+a detected change is applied by the Update that finds it, and a saved one by **Run Now** or by the
+apply Update Core starts at the next quarter hour with nothing else due and scheduled work on (an HA receive's notice starts it at once,
+or when it ends, if an Update runs).
 
 ### Operator surface — the Update page & the knobs
 
@@ -2683,18 +2676,12 @@ downloaded feed whose body is unchanged is not parsed again unless **Force parse
 error); a tidied update-log pane. No raw verb
 strings in the UI.
 
-One registered `PfbConfig` knob remains (ADR-29), with a safe default and **no GUI control** — set
-via config/CLI for advanced tuning:
-
-- **`pfb_quiet_hours`** (default `''` = apply immediately) — maintenance window that defers apply.
-
 ### Tests & DoD
 
-Off-appliance (PHPUnit): `TriggerAdaptersTest` (deprecation + force-vs-detector), `DueLedgerTest` (round-trip/corrupt),
-`TickCronTest` (single-tick generator + due computation), `QuietHoursApplyTest` (apply-now / defer /
-boundary), `CfgGatewayTest` (knob round-trips), `CoreMaintenanceTest` (issue #4599: the maintenance asks Core for no Update). Live-VM
+Off-appliance (PHPUnit): `TriggerAdaptersTest` (deprecation + force-vs-detector), `DueLedgerTest` (round-trip/corrupt, the pending flag),
+`TickCronTest` (single-tick generator + due computation), `CfgGatewayTest` (knob round-trips), `CoreMaintenanceTest` (issue #4599: the maintenance asks Core for no Update). Live-VM
 (ADR-04 / ADR-14, dispatch-only): `tests/smoke/test_core_scheduled_maintenance.py` (Core's quarter hour applies a pending change and
-retries a failed feed with no tick; opt-in), `test_smoke_apply_on_change.py` (apply without Force; the apply window),
+retries a failed feed with no tick; opt-in), `test_smoke_apply_on_change.py` (apply without Force),
 `test_trigger_api.py` (new API + deprecation log + HA), and the Update-page Tier A/B in
 `tests/smoke/ui/`. Per CLAUDE.md "ADR acceptance", ADR-43 moves to Accepted on the green CE+Plus
 live-VM fan-out of those cases.
@@ -2749,8 +2736,7 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 Issue #4598 (owner, 2026-12-11) retired the tick's apply reconciliation (`pfb_ip_apply_retry()` and its
 `pfb_apply_reconcile.lock`). Nothing in PHP retries a table or a reload on its own: the Outpost apply reports each resource's
 outcome, and Core's scheduler starts an apply Update while an apply is owed (`docs/misc/core-api-protocol.md`, "Update
-command, version 2"), and inside the window for work an Update left to the apply outside it, whatever the platform records
-(issue #5486). In that apply an unchanged table whose `ip/<alias>/apply` entry is open is replaced from its mirror,
+command, version 2"). In that apply an unchanged table whose `ip/<alias>/apply` entry is open is replaced from its mirror,
 as the retired tick did. The ledger stays the record the widget and the Sync Status page show. The quarter-hour maintenance
 (issue #4599) calls `pfb_dnsbl_apply_ledger_update()` while the DNSBL apply entry is open, a status reading that closes it once pfB-DNS runs;
 `pfb_reload_unbound()` calls it too.

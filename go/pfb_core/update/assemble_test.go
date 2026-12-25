@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -19,7 +18,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
@@ -28,7 +26,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
@@ -51,8 +48,7 @@ func init() {
 
 // standInApply is the Outpost apply as the contract describes it: it records its stdin, refuses (exit status 2, no result)
 // a request the contract fixture would not accept, exits with the status in the file "exit" without a result when it
-// exists, and otherwise writes one result line that applies every resource and removal of the request, or, outside the
-// window, one line that applies nothing. A file "dnsbl-unchanged" makes the line report no DNSBL change, a file "line" is
+// exists, and otherwise writes one result line that applies every resource and removal of the request. A file "dnsbl-unchanged" makes the line report no DNSBL change, a file "line" is
 // written as the result line instead, and a file "lockpath" names the Update lock, whose state at each run ("held" or
 // "free") the stand-in appends to the file "locks".
 func standInApply(dir string) int {
@@ -81,32 +77,30 @@ func standInApply(dir string) int {
 			ID         string `json:"id"`
 			Generation string `json:"generation"`
 		} `json:"resources"`
-		Removed              []string        `json:"removed"`
-		DNSBL                json.RawMessage `json:"dnsbl"`
-		PendingOutsideWindow bool            `json:"pendingOutsideWindow"`
-		Reload               bool            `json:"reload"`
+		Removed []string        `json:"removed"`
+		DNSBL   json.RawMessage `json:"dnsbl"`
+		Reload  bool            `json:"reload"`
 	}
 	if json.Unmarshal(in, &req) != nil {
 		return 1
 	}
 	line := map[string]any{"version": 2}
-	if !req.PendingOutsideWindow {
-		applied, aliases := map[string]string{}, []string{}
-		for _, r := range req.Resources {
-			applied[r.ID] = r.Generation
-			if alias, ok := apply.Alias(r.ID); ok {
-				aliases = append(aliases, alias)
-			}
-		}
-		line["applied"], line["removed"], line["changedAliases"] = applied, append([]string{}, req.Removed...), aliases
-		line["ipChanged"], line["dnsblChanged"] = len(req.Resources) > 0, len(req.DNSBL) > 0 && string(req.DNSBL) != "null"
-		if req.Reload {
-			line["reloadLaunched"] = true // as the apply does: a reload Core asks for is always launched
-		}
-		if _, err := os.Stat(filepath.Join(dir, "dnsbl-unchanged")); err == nil {
-			line["dnsblChanged"] = false // an apply that reports no DNSBL change of its own
+	applied, aliases := map[string]string{}, []string{}
+	for _, r := range req.Resources {
+		applied[r.ID] = r.Generation
+		if alias, ok := apply.Alias(r.ID); ok {
+			aliases = append(aliases, alias)
 		}
 	}
+	line["applied"], line["removed"], line["changedAliases"] = applied, append([]string{}, req.Removed...), aliases
+	line["ipChanged"], line["dnsblChanged"] = len(req.Resources) > 0, len(req.DNSBL) > 0 && string(req.DNSBL) != "null"
+	if req.Reload {
+		line["reloadLaunched"] = true // as the apply does: a reload Core asks for is always launched
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dnsbl-unchanged")); err == nil {
+		line["dnsblChanged"] = false // an apply that reports no DNSBL change of its own
+	}
+
 	b, _ := json.Marshal(line)
 	if l, err := os.ReadFile(filepath.Join(dir, "line")); err == nil { // the result line the scenario gives, in place of this one
 		b = bytes.TrimSpace(l)
@@ -540,8 +534,8 @@ func TestAManualUpdateBuildsPublishesAppliesAndSettles(t *testing.T) {
 		t.Fatalf("the apply ran %d times, want once", fx.applyRuns(t))
 	}
 	req := fx.request(t)
-	if req["trigger"] != "manual" || req["scope"] != "both" || req["pendingToken"] != "tok-A" || req["pendingOutsideWindow"] == true {
-		t.Errorf("request head = %v %v %v %v, want manual both tok-A in the window", req["trigger"], req["scope"], req["pendingToken"], req["pendingOutsideWindow"])
+	if req["trigger"] != "manual" || req["scope"] != "both" || req["pendingToken"] != "tok-A" {
+		t.Errorf("request head = %v %v %v, want manual both tok-A", req["trigger"], req["scope"], req["pendingToken"])
 	}
 	ids := requestIDs(req)
 	for _, id := range []string{"geo-catalog", "ip-set/Abuse/ipv4", "ip-set/DNSBLIP/ipv4"} {
@@ -831,65 +825,6 @@ func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *te
 	b, _ := os.ReadFile(filepath.Join(fx.logs, "error.log"))
 	if !strings.Contains(string(b), "TOP1M whitelist not rebuilt: top-1m.csv not found") {
 		t.Errorf("error.log = %q, want the reason the TOP1M whitelist was not rebuilt", b)
-	}
-}
-
-// outsideWindow is an apply window that does not hold now, three hours wide around it.
-func outsideWindow(t *testing.T) string {
-	now := time.Now()
-	for _, w := range []string{
-		fmt.Sprintf("%02d:00-%02d:00", (now.Hour()+2)%24, (now.Hour()+23)%24),
-		fmt.Sprintf("%02d:00-%02d:00", (now.Hour()+23)%24, (now.Hour()+2)%24),
-	} {
-		if !schedule.InApplyWindow(now.Unix(), w, time.Local) {
-			return w
-		}
-	}
-	t.Fatal("no window excludes now")
-	return ""
-}
-
-// Ordering case: outside the apply window.
-//
-// GIVEN a published feed A whose source then changed, and an apply window that does not hold now
-// WHEN a scheduled Update names A
-// THEN nothing is built: the apply runs once with pendingOutsideWindow and no resource, the post hook does not run, and A
-// is left pending; a later apply Update inside the window builds it.
-func TestOutsideTheApplyWindowTheApplyOnlyRecordsThePendingWork(t *testing.T) {
-	fx := newLoopFixture(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	before := generation(t, fx.storeOf(), "ip-set/Abuse/ipv4")
-	os.Remove(filepath.Join(fx.hookDir, "post.json"))
-	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.5\n")
-	fx.settings["ingest"]["applyWindow"] = outsideWindow(t)
-	fx.reply(t)
-	res, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := fx.request(t)
-	if fx.applyRuns(t) != 2 || req["pendingOutsideWindow"] != true || len(requestIDs(req)) != 0 || req["dnsbl"] != nil {
-		t.Errorf("apply runs %d, request %v; want a second run with pendingOutsideWindow and nothing to load", fx.applyRuns(t), req)
-	}
-	if after := generation(t, fx.storeOf(), "ip-set/Abuse/ipv4"); after.Generation != before.Generation {
-		t.Errorf("ip-set/Abuse/ipv4 moved from %d to %d outside the window", before.Generation, after.Generation)
-	}
-	if _, ran := readHook(t, fx, "post"); ran {
-		t.Error("the post hook ran outside the window: no pass ran")
-	}
-	if res.Outcomes["ipv4:A_v4"] != "success" || !slices.Contains(readUpdaterState(fx.state).PendingFeeds, "ipv4:A_v4") {
-		t.Errorf("outcomes %v, pending %q; want A checked and left pending", res.Outcomes, readUpdaterState(fx.state).PendingFeeds)
-	}
-
-	delete(fx.settings["ingest"], "applyWindow")
-	fx.reply(t)
-	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(got, "93.184.216.5") {
-		t.Errorf("after the apply Update: %q, want A's pending change built", got)
 	}
 }
 

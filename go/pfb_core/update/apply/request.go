@@ -35,11 +35,10 @@ func leftOut(n int) Issue {
 // apply would refuse and the narrower forms Core never writes (the scope rule, below), except issues and the pending token:
 // Encode writes issues in the form the apply keeps and leaves out what does not fit, and the token as it is.
 type Request struct {
-	Trigger              string          // "scheduled", "manual", "apply" or "retry"
-	Scope                string          // "ip", "dnsbl" or "both": a dnsbl scope lists DNSBLIP's sets alone (#4564), an ip scope no DNSBL
-	PendingToken         json.RawMessage // the settings store's token, written verbatim and never looked inside; nil or empty for none
-	PendingOutsideWindow bool
-	Reload               bool // the firewall reload an earlier apply reported not launched (issue #4598): the apply launches it
+	Trigger      string          // "scheduled", "manual", "apply" or "retry"
+	Scope        string          // "ip", "dnsbl" or "both": a dnsbl scope lists DNSBLIP's sets alone (#4564), an ip scope no DNSBL
+	PendingToken json.RawMessage // the settings store's token, written verbatim and never looked inside; nil or empty for none
+	Reload       bool            // the firewall reload an earlier apply reported not launched (issue #4598): the apply launches it
 	// Lifecycle and PkgOp: the install lifecycle the platform recorded (issue #4599), which this Update carried to its hooks:
 	// the apply drops the record. Empty Lifecycle: none.
 	Lifecycle, PkgOp string
@@ -93,17 +92,16 @@ type MissingCredential struct {
 }
 
 type wireRequest struct {
-	Version              int             `json:"version"`
-	Trigger              string          `json:"trigger"`
-	Scope                string          `json:"scope"`
-	PendingToken         json.RawMessage `json:"pendingToken,omitempty"`
-	PendingOutsideWindow bool            `json:"pendingOutsideWindow,omitempty"`
-	Reload               bool            `json:"reload,omitempty"`
-	Lifecycle            *wireLifecycle  `json:"lifecycle,omitempty"`
-	Resources            []wireResource  `json:"resources,omitempty"`
-	Removed              []string        `json:"removed,omitempty"`
-	DNSBL                *wireDNSBL      `json:"dnsbl,omitempty"`
-	Issues               []Issue         `json:"issues,omitempty"`
+	Version      int             `json:"version"`
+	Trigger      string          `json:"trigger"`
+	Scope        string          `json:"scope"`
+	PendingToken json.RawMessage `json:"pendingToken,omitempty"`
+	Reload       bool            `json:"reload,omitempty"`
+	Lifecycle    *wireLifecycle  `json:"lifecycle,omitempty"`
+	Resources    []wireResource  `json:"resources,omitempty"`
+	Removed      []string        `json:"removed,omitempty"`
+	DNSBL        *wireDNSBL      `json:"dnsbl,omitempty"`
+	Issues       []Issue         `json:"issues,omitempty"`
 }
 
 // PkgOps are the package operations a lifecycle names (hooks.PkgOps, the apply's pfb_resync_lifecycle_read()): a copy,
@@ -184,7 +182,7 @@ func Encode(r Request) ([]byte, error) {
 		return nil, err
 	}
 	w := wireRequest{Version: Version, Trigger: r.Trigger, Scope: r.Scope, PendingToken: r.PendingToken,
-		PendingOutsideWindow: r.PendingOutsideWindow, Reload: r.Reload, Removed: r.Removed}
+		Reload: r.Reload, Removed: r.Removed}
 	if r.Lifecycle != "" {
 		w.Lifecycle = &wireLifecycle{Lifecycle: r.Lifecycle, PkgOp: r.PkgOp}
 	}

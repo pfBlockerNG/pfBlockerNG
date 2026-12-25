@@ -120,7 +120,7 @@ function pfb_test_general_save_vars(string $region, array $post): array
 		'pfb'                      => ['gconfig' => ['enable_cb' => 'on']],
 		'input_errors'             => [],
 		'log_suffixes'             => $log_suffixes,
-		'schedule_values'          => array_fill_keys(['pfb_scheduled_feed_updates', 'pfb_schedule_weekday', 'pfb_schedule_hour', 'pfb_schedule_minute', 'pfb_quiet_hours'], ''),
+		'schedule_values'          => array_fill_keys(['pfb_scheduled_feed_updates', 'pfb_schedule_weekday', 'pfb_schedule_hour', 'pfb_schedule_minute'], ''),
 		'metrics_export_pkg'       => FALSE,
 		'metrics_export_stored_on' => FALSE,
 	];

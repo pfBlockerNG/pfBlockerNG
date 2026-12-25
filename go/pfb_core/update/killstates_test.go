@@ -237,26 +237,6 @@ func TestOnlyAnUpdateThatLoadedSetsAsksForConnections(t *testing.T) {
 	}
 }
 
-// #4931: an Update outside the apply window, whose apply loads nothing, asks for nothing.
-func TestAnUpdateOutsideTheApplyWindowAsksForNoConnections(t *testing.T) {
-	fx := newLoopFixture(t)
-	k := fx.killStates(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	fx.settings["ingest"]["applyWindow"] = outsideWindow(t)
-	fx.replyPending(t, true)
-	if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}); err != nil {
-		t.Fatal(err)
-	}
-	if fx.request(t)["pendingOutsideWindow"] != true {
-		t.Fatal("the second apply ran inside the window: it shows nothing")
-	}
-	if got := k.sent("set"); len(got) != 1 {
-		t.Errorf("%d requests came, want the first Update's one", len(got))
-	}
-}
-
 // #4931: an Update with nothing to apply asks for nothing, and the one that loads what a failed apply left asks for it.
 func TestTheRetryOfAFailedApplyAsksForConnections(t *testing.T) {
 	fx := newLoopFixture(t)

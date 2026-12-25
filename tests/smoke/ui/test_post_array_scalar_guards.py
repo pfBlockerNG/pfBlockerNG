@@ -39,9 +39,6 @@ _GENERAL_ARRAY_ERRORS = {
     "pfb_schedule_weekday": "Schedule weekday is invalid.",
     "pfb_schedule_hour": "Schedule hour is invalid.",
     "pfb_schedule_minute": "Schedule minute is invalid.",
-    "pfb_quiet_hours_enabled": "Automatic Apply Window is invalid.",
-    "pfb_quiet_hours_start": "Automatic Apply Window endpoints must be quarter-hour times.",
-    "pfb_quiet_hours_end": "Automatic Apply Window endpoints must be quarter-hour times.",
 }
 
 
@@ -163,9 +160,6 @@ _ARRAY_FIELD_CASES: list[tuple[str, str, dict[str, str] | None]] = [
     ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_weekday", None),
     ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_hour", None),
     ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_minute", None),
-    ("/pfblockerng/pfblockerng_general.php", "pfb_quiet_hours_enabled", None),
-    ("/pfblockerng/pfblockerng_general.php", "pfb_quiet_hours_start", {"pfb_quiet_hours_enabled": "on"}),
-    ("/pfblockerng/pfblockerng_general.php", "pfb_quiet_hours_end", {"pfb_quiet_hours_enabled": "on"}),
     # issue #1106: category_edit's own ingress guard (bypasses pfb_filter entirely).
     ("/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", "aliasname", None),  # preg_match/strlen
     ("/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", "custom", None),  # explode

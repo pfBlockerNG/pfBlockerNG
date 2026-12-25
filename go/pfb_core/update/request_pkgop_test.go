@@ -26,7 +26,7 @@ func TestAnUpdateWithAPkgOpAloneHandsTheApplyNoLifecycle(t *testing.T) {
 
 // Issue #4599: the install lifecycle an Update carries (a resync's record, which Core read through the settings adapter) goes
 // to the apply's request, so the apply drops that record once it applies; without it Core would start an apply for it at every
-// quarter hour inside the window.
+// quarter hour.
 func TestAnUpdateWithAnInstallLifecycleHandsItToTheApply(t *testing.T) {
 	u := &updater{req: Request{Trigger: "apply", Lifecycle: "install", PkgOp: "upgrade"}, off: true}
 	r, err := u.request()

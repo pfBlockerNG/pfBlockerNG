@@ -28,7 +28,6 @@ final class TempDirLeakGuardTest extends TestCase
 		'DueLedgerTest.php',
 		'TickCronInstallTest.php',
 		'TickCronTest.php',
-		'QuietHoursApplyTest.php',
 		'PfbSyncStatusLedgerTest.php',
 	];
 

@@ -38,8 +38,8 @@ type Loop struct {
 	// and native, original for IP feeds and baselines, dnsbl for DNSBL feeds, the Blacklist providers), the GeoIP share
 	// ($pfb['geoipshare']), the country folder ($pfb['ccdir']; empty: cc in the share), the log folder ($pfb['logdir'];
 	// empty: the error, Extras and parse-error logs are not written) and Core's share, the files Core ships (dnsbl_psl and
-	// the SafeSearch lists, #4454). ASNTable is the ASN choices file (pfblockerng_asn.txt), Zoneinfo the time zone file the apply
-	// window is read in (--zoneinfo; empty: the local zone).
+	// the SafeSearch lists, #4454). ASNTable is the ASN choices file (pfblockerng_asn.txt), Zoneinfo the time zone file the days
+	// are counted in (--zoneinfo; empty: the local zone).
 	DBDir    string `json:"dbDir,omitempty"`
 	GeoIPDir string `json:"geoipShareDir,omitempty"`
 	CCDir    string `json:"ccDir,omitempty"`
@@ -112,7 +112,7 @@ var stages = []struct {
 	run  func(*updater) error
 }{
 	{"snapshot", (*updater).snapshot}, {"work-list", (*updater).workList}, {"extras", (*updater).extrasStage},
-	{"change-detection", (*updater).changeDetection}, {"apply-window", (*updater).applyWindow}, {"pre-hook", (*updater).preHook},
+	{"change-detection", (*updater).changeDetection}, {"pre-hook", (*updater).preHook},
 	{"dnsbl", (*updater).dnsblStage}, {"dnsblip", nil}, {"publish-dnsbl", (*updater).publishDNSBLStage},
 	{"geoip-sets", (*updater).geoSets}, {"ip", (*updater).ipStage}, {"recompute", nil}, {"suppression", nil}, {"uber", nil},
 	{"publish-ip", (*updater).publishIP}, {"apply", (*updater).applyStage}, {"post-hook", (*updater).postHook},
@@ -148,7 +148,6 @@ type updater struct {
 	added    map[string]int            // the failed downloads counted and not written yet (saveState)
 	written  map[string]int            // the counts saveState last wrote
 	pending  []string                  // the Updater state's pending feeds
-	inWindow bool                      // now is inside the apply window, at the change detection
 	off      bool                      // pfBlockerNG's master switch is off (ingest.packageDisabled)
 	zone     *time.Location
 	// requested is the request of an apply that ran to its end, recorded in state once the settle succeeds
@@ -161,7 +160,6 @@ type updater struct {
 	plan                                         worklist.Plan
 	changed                                      map[string]bool // the feeds (names) parsed this Update
 	markers                                      map[string]bool // Blacklist provider markers: whether the marker stays
-	reloadKept                                   bool            // a Reload did not read a category's new download
 	issues                                       []apply.Issue
 	works                                        map[string][]Failure   // the work this Update did, and what of it failed (did)
 	refusedScripts                               map[refusedScript]bool // the list scripts this Update named refused

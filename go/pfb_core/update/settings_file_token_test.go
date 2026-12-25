@@ -129,7 +129,7 @@ func TestTheFileAppliedLastWaitsForNoFurtherApply(t *testing.T) {
 // apply Update that succeeds settles the change. The apply's request names no token.
 func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 	noApply := func(t *testing.T, fx *fileFixture) {
-		atStage(t, "apply-window", func() {
+		atStage(t, "pre-hook", func() {
 			if token := readUpdaterState(fx.state).AppliedToken; token != "" {
 				t.Errorf("the state still names the token %q once the Update has decided to build", token)
 			}
@@ -213,22 +213,20 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 	}
 }
 
-// WHEN an Update other than a walk of every feed applies THEN the change still waits (issue #4621), and it does after one
-// outside the apply window; a manual Update of both scopes settles it, and so does the apply of a switched-off package. The file
-// before it, placed again, waits after each of them but the one outside the window, which loads nothing.
+// WHEN an Update other than a walk of every feed applies THEN the change still waits (issue #4621); a manual Update of both scopes settles it, and so does the apply of a switched-off package. The file
+// before it, placed again, waits after each of them.
 func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		req          Request
-		outside, off bool
-		waits        bool
+		name  string
+		req   Request
+		off   bool
+		waits bool
 	}{
 		{name: "manual, both scopes", req: Request{Trigger: "manual", Scope: "both", Force: "parse"}},
 		{name: "apply with the package off", req: Request{Trigger: "apply"}, off: true},
 		{name: "manual, ip", req: Request{Trigger: "manual", Scope: "ip", Force: "parse"}, waits: true},
 		{name: "manual, dnsbl", req: Request{Trigger: "manual", Scope: "dnsbl", Force: "parse"}, waits: true},
 		{name: "scheduled", req: Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, waits: true},
-		{name: "scheduled, outside the window", req: Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, outside: true, waits: true},
 		{name: "retry", req: Request{Trigger: "retry", Feeds: []string{"ipv4:A_v4"}}, waits: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -236,9 +234,6 @@ func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
 			fx.place(t, `"tok-0"`)
 			if err := fx.update(t, manual()); err != nil {
 				t.Fatal(err)
-			}
-			if tc.outside {
-				fx.settings["ingest"]["applyWindow"] = outsideWindow(t)
 			}
 			fx.settings["ingest"]["packageDisabled"] = tc.off
 			fx.place(t, `"tok-A"`)
@@ -249,14 +244,11 @@ func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
 			if fx.applyRuns(t) != runs+1 {
 				t.Fatalf("the apply ran %d times, want once", fx.applyRuns(t)-runs)
 			}
-			if got := fx.request(t)["pendingOutsideWindow"] == true; got != tc.outside {
-				t.Fatalf("the apply's pendingOutsideWindow is %t, want %t", got, tc.outside)
-			}
 			if got := fx.waits(t); got != tc.waits {
 				t.Errorf("after the Update the change waits: %t, want %t", got, tc.waits)
 			}
-			if fx.place(t, `"tok-0"`); fx.waits(t) == tc.outside {
-				t.Errorf("the earlier file, placed again, waits: %t, want %t", tc.outside, !tc.outside)
+			if fx.place(t, `"tok-0"`); !fx.waits(t) {
+				t.Error("the earlier file, placed again, does not wait")
 			}
 		})
 	}

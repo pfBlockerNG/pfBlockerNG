@@ -17,7 +17,7 @@ set_include_path(__DIR__ . '/../shims' . PATH_SEPARATOR . get_include_path());
 $GLOBALS['g'] = ['vardb_path' => "$root/db", 'varlog_path' => "$root/log", 'tmp_path' => "$root/tmp", 'varrun_path' => "$root/tmp", 'pfblockerng_install' => FALSE, 'unbound_chroot_path' => '/var/unbound'];
 $GLOBALS['pfb'] = [];
 $GLOBALS['config'] = [];
-config_set_path('installedpackages/pfblockerng/config/0', ['enable_cb' => ($argv[3] ?? 'on'), 'pfb_quiet_hours' => '', 'skipfeed' => '3']);
+config_set_path('installedpackages/pfblockerng/config/0', ['enable_cb' => ($argv[3] ?? 'on'), 'skipfeed' => '3']);
 config_set_path('installedpackages/pfblockernglistsv4/config', [[
 	'aliasname' => 'Maintenance', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay',
 	'row' => [['header' => 'maintenance', 'url' => 'https://example.test/feed', 'state' => 'Enabled']],

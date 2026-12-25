@@ -21,7 +21,7 @@ func TestAnApplyRefusedWhileAnUpdateRunsStartsWhenThatUpdateEnds(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, params string
 		status               int
-		late                 bool // the change counts as due only shortly before the manual Update ends, as when the window opens then
+		late                 bool // the change counts as due only shortly before the manual Update ends
 	}{
 		{name: "a page save's StartUpdate", method: "StartUpdate", params: `{"requestId":"save","trigger":"apply"}`, status: http.StatusConflict},
 		{name: "a StartUpdate whose change is due only at the end", method: "StartUpdate", params: `{"requestId":"save","trigger":"apply"}`, status: http.StatusConflict, late: true},

@@ -3,9 +3,7 @@ package schedule
 import (
 	"errors"
 	"math"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -303,34 +301,4 @@ func CacheEntries(m Model, st State, now int64, loc *time.Location) map[string]L
 		out["cron"] = LedgerEntry{LastRun: cronLastRun, NextDue: *next}
 	}
 	return out
-}
-
-// The regexp has no D flag in PHP, so one trailing newline still matches.
-var windowRe = regexp.MustCompile(`^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})\n?$`)
-
-// InApplyWindow reports whether an update may apply at now given a "HH:MM-HH:MM" quiet-hours window read in loc: start is
-// inclusive, end exclusive, and a window across midnight wraps. An empty, malformed, out-of-range or zero-width window
-// answers true (apply now) so an update can never be deferred forever.
-func InApplyWindow(now int64, window string, loc *time.Location) bool {
-	m := windowRe.FindStringSubmatch(window)
-	if m == nil {
-		return true
-	}
-	var n [4]int
-	for i := range n {
-		n[i], _ = strconv.Atoi(m[i+1])
-	}
-	if n[0] > 23 || n[1] > 59 || n[2] > 23 || n[3] > 59 {
-		return true
-	}
-	start, end := n[0]*60+n[1], n[2]*60+n[3]
-	t := time.Unix(now, 0).In(loc)
-	cur := t.Hour()*60 + t.Minute()
-	switch {
-	case start == end:
-		return true
-	case start < end:
-		return cur >= start && cur < end
-	}
-	return cur >= start || cur < end
 }

@@ -1,17 +1,11 @@
 # Schedule evaluation parity corpus
 
-Language-neutral record of how the scheduler decides what runs (issue #3938, map #3813). Two runners replayed every case
-and had to agree with it; since the cutover (#3941) Core owns the scheduler, its state and its Extras plan, and since the
-PHP runtime model was removed (#4614, after the tick retired in #4599) Go holds the only model. One PHP function remains:
+Language-neutral record of how the scheduler decides what runs (issue #3938, map #3813). It was written while PHP and Go both
+decided, and both replayed it. Core owns the scheduler, its state and its Extras plan since the cutover (#3941) and the only
+model since #4614, and the last PHP function, that of the removed apply window, went with #5991:
+`go/pfb_core/schedule/corpus_test.go` (the Core package) is the only runner.
 
-- Go: `go/pfb_core/schedule/corpus_test.go` (the Core package). The authority for every section, and the only runner of
-  `next_occurrence`, `plan`, `extra_plan`, `next_due`, `state_valid`, `set_pending`, `record_outcome`, `model` and
-  `blacklist`.
-- PHP: `tests/php/ScheduleCorpusTest.php`, through the production function itself, for the section whose function is
-  still there: `quiet_hours`. It skips the nine retired sections (`RETIRED` in that test).
-
-A retired section stays in the file: its cases are the frozen record of what the PHP function answered, and Go replays them
-alone. A change to one of them is a change to Core's behavior, decided in the Go runner.
+The cases are the frozen record of what the PHP functions answered. A change to one of them is a change to Core's behavior, decided in the Go runner.
 
 The expectations were produced by the old path (PHP 8.4 reading the host's system tz database, `timezone_version_get()`
 `0.system`) and then reviewed row by row; they are frozen.
@@ -19,9 +13,9 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 ## Common rules
 
 - One JSON object: `schema` (1), then one list per section in this order: `next_occurrence`, `plan`, `extra_plan`,
-  `next_due`, `quiet_hours`, `state_valid`, `set_pending`, `record_outcome`, `model`, `blacklist`.
+  `next_due`, `state_valid`, `set_pending`, `record_outcome`, `model`, `blacklist`.
 - A case holds exactly its section's keys, in order: `id`, `description`, the inputs, `expect`. A missing, unknown or
-  reordered key and a duplicate `id` in a section are errors in both runners, never skips.
+  reordered key and a duplicate `id` in a section are errors, never skips.
 - Times are Unix seconds. `timezone` is an IANA name; the zones and dates used have had stable rules for years.
 - Weekdays are ISO (1 Monday to 7 Sunday); minutes are quarter hours (0, 15, 30, 45). Cadences: `Never`, `01hour`,
   `02hours`, `03hours`, `04hours`, `06hours`, `08hours`, `12hours`, `EveryDay`, `Weekly`.
@@ -41,7 +35,6 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 | `plan` | `pfb_schedule_plan()` (removed, #3941) | `timezone`, `default` schedule, `now`, `groups` (entries, each with an optional `last_completed_occurrence`) | `{due, next_due, occurrences}`: due ids in group order, the earliest next occurrence of an eligible group (or null), and each due id's latest occurrence |
 | `extra_plan` | `pfb_schedule_extra_plan()` (removed, #3941) | `timezone`, `default`, `now`, `entries` (the Extras), `state`, `cache` (null, or id to `{next_due}`), `geoip_ready` | `{due, occurrences}` |
 | `next_due` | `pfb_schedule_cache_refresh()` into an empty ledger directory (removed, #3941) | `timezone`, `scheduled`, `default`, `now`, `entries`, `state` | the ledger entries it writes, `cron`, `extra:dcc`, `extra:bl`, each `{last_run, next_due, jitter}` |
-| `quiet_hours` | `pfb_quiet_hours_in_window()` | `timezone` (the system zone), `now`, `window` | true: apply now; false: defer |
 | `state_valid` | `pfb_schedule_state_read()` (removed, #3941) | `input`, the file's text | whether the file is a valid state |
 | `set_pending` | `pfb_schedule_state_set_pending()` (removed, #3941) | `state`, `occurrences` (id to occurrence) | the state written, or `"rejected"` |
 | `record_outcome` | `pfb_schedule_state_record_outcome()` (removed, #3941) | `state`, `item` (an id), `outcome` (`success`, `retry-cap-reached`), `now`, `expected_occurrence` (null or an occurrence) | the state written, or `"rejected"` |
@@ -53,8 +46,6 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 - DST: New York (a skipped 02:xx hour, a repeated 01:xx hour whose second pass is a separate occurrence), Berlin, Lord
   Howe (30-minute shifts), Apia's skipped 2011-12-30, Monrovia 1970's -0:44:30 offset, Kathmandu's +05:45.
 - Missed occurrences collapse into the latest one; the search reaches back 15 days at most.
-- Quiet hours: local time, start inclusive and end exclusive, a window across midnight, and every fail-safe (empty,
-  malformed, out of range, zero width) answering apply-now.
 - Extras: `extra:dcc` precedes `extra:bl` in the model; a GeoIP generation in the middle of a swap forces `extra:dcc`
   due, appended after a due `extra:bl`.
 

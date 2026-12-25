@@ -3,7 +3,7 @@ package scheduler
 import "testing"
 
 // issue #4598 (owner, 2026-12-11): Core owns apply retries. A quarter hour with nothing due asks for an apply Update while an
-// apply that failed is owed (ApplyOwed reads the apply window and the scheduled-work switch), whatever the scheduled updates
+// apply that failed is owed (ApplyOwed reads the scheduled-work switch), whatever the scheduled updates
 // setting: the apply Update builds the DNSBL data, which an Update with nothing due leaves out. Work due makes it a scheduled
 // Update; one whose feeds all probe unchanged builds nothing, and the next quiet quarter hour asks for the apply.
 func TestAnOwedApplyMakesAQuietQuarterHourAnApply(t *testing.T) {

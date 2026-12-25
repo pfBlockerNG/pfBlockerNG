@@ -16,20 +16,17 @@ final class GeneralScheduleUiTest extends TestCase
 	private const INC = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 	private const APPLY = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc';
 
-	public function testValidScheduleAndWrappingWindowCanonicalize(): void
+	public function testAValidScheduleIsTaken(): void
 	{
 		$result = pfb_general_schedule_validate([
 			'pfb_scheduled_feed_updates' => 'on',
 			'pfb_schedule_weekday' => '7',
 			'pfb_schedule_hour' => '23',
 			'pfb_schedule_minute' => '45',
-			'pfb_quiet_hours_enabled' => 'on',
-			'pfb_quiet_hours_start' => '23:00',
-			'pfb_quiet_hours_end' => '06:45',
 		]);
 
 		$this->assertSame([], $result['errors']);
-		$this->assertSame('23:00-06:45', $result['values']['pfb_quiet_hours']);
+		$this->assertSame(['on', '7', '23', '45'], array_values($result['values']));
 	}
 
 	public function testScheduleValidationRejectsArraysAndOutOfSetValues(): void
@@ -39,32 +36,10 @@ final class GeneralScheduleUiTest extends TestCase
 			'pfb_schedule_weekday' => ['7'],
 			'pfb_schedule_hour' => '24',
 			'pfb_schedule_minute' => '5',
-			'pfb_quiet_hours_enabled' => ['on'],
 		]);
 
-		$this->assertCount(5, $result['errors']);
+		$this->assertCount(4, $result['errors']);
 		$this->assertSame([], $result['values']);
-	}
-
-	public function testDisabledWindowIgnoresMalformedEndpointsAndEqualWindowFails(): void
-	{
-		$disabled = pfb_general_schedule_validate([
-			'pfb_scheduled_feed_updates' => '',
-			'pfb_schedule_weekday' => '1',
-			'pfb_schedule_hour' => '0',
-			'pfb_schedule_minute' => '0',
-			'pfb_quiet_hours_enabled' => '',
-			'pfb_quiet_hours_start' => 'not-a-time',
-			'pfb_quiet_hours_end' => ['06:00'],
-		]);
-		$this->assertSame([], $disabled['errors']);
-		$this->assertSame('', $disabled['values']['pfb_quiet_hours']);
-
-		$equal = pfb_general_schedule_validate([
-			'pfb_schedule_weekday' => '1', 'pfb_schedule_hour' => '0', 'pfb_schedule_minute' => '0',
-			'pfb_quiet_hours_enabled' => 'on', 'pfb_quiet_hours_start' => '06:00', 'pfb_quiet_hours_end' => '06:00',
-		]);
-		$this->assertCount(1, $equal['errors']);
 	}
 
 	public function testGeneralPageContainsSchedulingControlsAndRemovesLegacyControls(): void
@@ -73,8 +48,7 @@ final class GeneralScheduleUiTest extends TestCase
 
 		foreach ([
 			'pfb_scheduled_feed_updates', 'pfb_schedule_weekday', 'pfb_schedule_hour',
-			'pfb_schedule_minute', 'pfb_quiet_hours_enabled', 'pfb_quiet_hours_start',
-			'pfb_quiet_hours_end', 'Automatic Apply Window',
+			'pfb_schedule_minute',
 		] as $needle) {
 			$this->assertStringContainsString($needle, $source, "General page missing {$needle}");
 		}

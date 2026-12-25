@@ -90,27 +90,6 @@ func TestTheFeedSanitySwitchReachesTheFetcher(t *testing.T) {
 	}
 }
 
-// GIVEN a published feed that has not changed, and an apply window that does not hold now
-// WHEN a scheduled Update names it, without and then with a change the Outpost holds for an apply
-// THEN without one the Update runs today's no-update pass; with one the pass waits for the window and the apply only records
-// the pending work (pendingOutsideWindow), as pfb_core_update_pending_apply() makes today's pass wait.
-func TestAChangeTheOutpostHoldsWaitsForTheApplyWindow(t *testing.T) {
-	fx := newLoopFixture(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	fx.settings["ingest"]["applyWindow"] = outsideWindow(t)
-	for _, pending := range []bool{false, true} {
-		fx.replyPending(t, pending)
-		if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}); err != nil {
-			t.Fatal(err)
-		}
-		if got := fx.request(t)["pendingOutsideWindow"] == true; got != pending {
-			t.Errorf("pendingApply %v: the apply's pendingOutsideWindow is %v, request %v", pending, got, fx.request(t))
-		}
-	}
-}
-
 // GIVEN ingest.dnsblParseMode and the package's dnsbl_psl
 // WHEN the loop builds its stages
 // THEN the DNSBL stage parses with that mode and with the PSL's ICANN TLDs, which an Adblock feed's hostnames need (#4273).

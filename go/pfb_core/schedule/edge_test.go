@@ -7,7 +7,7 @@ import (
 )
 
 // Behaviours of the old path that testdata/schedule.json does not pin. Every verdict below was taken from PHP 8.4
-// (pfb_schedule_state_valid(json_decode($text, true)), is_numeric(), pfb_quiet_hours_in_window()), not from this port.
+// (pfb_schedule_state_valid(json_decode($text, true)), is_numeric()), not from this port.
 
 func stateWith(key string) string {
 	return `{"schema":1,"items":{"` + key + `":{"pending_occurrence":1}}}`
@@ -84,20 +84,6 @@ func TestStateUpdatesLeaveTheInputAlone(t *testing.T) {
 	}
 	if len(pending) != 3 || len(done) != 2 || done["ipv4:a_v4"].PendingOccurrence != nil {
 		t.Errorf("updates not applied: %#v %#v", pending, done)
-	}
-}
-
-func TestInApplyWindowTrailingNewline(t *testing.T) {
-	noon := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC).Unix()
-	for window, want := range map[string]bool{
-		"02:00-06:00":     false, // outside the window: defer
-		"02:00-06:00\n":   false, // PHP's $ without the D flag still matches before one final newline
-		"02:00-06:00\n\n": true,  // malformed: apply now
-		" 02:00-06:00":    true,
-	} {
-		if got := InApplyWindow(noon, window, time.UTC); got != want {
-			t.Errorf("%q: %v, want %v", window, got, want)
-		}
 	}
 }
 

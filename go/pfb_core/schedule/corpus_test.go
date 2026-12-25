@@ -11,18 +11,15 @@ import (
 	_ "time/tzdata" // the corpus's zones resolve on a host without zoneinfo too
 )
 
-// Replays testdata/schedule.json (schema: testdata/README.md). This is the authority for every section. The PHP runner,
-// tests/php/ScheduleCorpusTest.php, still replays the section whose PHP function remains (quiet_hours), so a case where
-// Core and PHP differ fails on one side; the other sections lost their PHP functions with the cutover (#3941) or the tick's
-// retirement (model and blacklist, #4614), and only this runner replays them.
+// Replays testdata/schedule.json (schema: testdata/README.md), the authority for every section. The PHP functions it was written
+// against are gone.
 
-// sectionKeys are the keys of each section's cases, in order (the PHP runner holds the same list, retired sections included).
+// sectionKeys are the keys of each section's cases, in order.
 var sectionKeys = map[string][]string{
 	"next_occurrence": {"id", "description", "timezone", "cadence", "weekday", "hour", "minute", "reference", "expect"},
 	"plan":            {"id", "description", "timezone", "default", "now", "groups", "expect"},
 	"extra_plan":      {"id", "description", "timezone", "default", "now", "entries", "state", "cache", "geoip_ready", "expect"},
 	"next_due":        {"id", "description", "timezone", "scheduled", "default", "now", "entries", "state", "expect"},
-	"quiet_hours":     {"id", "description", "timezone", "now", "window", "expect"},
 	"state_valid":     {"id", "description", "input", "expect"},
 	"set_pending":     {"id", "description", "state", "occurrences", "expect"},
 	"record_outcome":  {"id", "description", "state", "item", "outcome", "now", "expected_occurrence", "expect"},
@@ -30,7 +27,7 @@ var sectionKeys = map[string][]string{
 	"blacklist":       {"id", "description", "blacklist", "expect"},
 }
 
-var sectionOrder = []string{"next_occurrence", "plan", "extra_plan", "next_due", "quiet_hours", "state_valid", "set_pending",
+var sectionOrder = []string{"next_occurrence", "plan", "extra_plan", "next_due", "state_valid", "set_pending",
 	"record_outcome", "model", "blacklist"}
 
 type corpusCase struct {
@@ -291,14 +288,6 @@ func TestScheduleCorpus(t *testing.T) {
 					got = map[string]LedgerEntry{}
 				}
 				check(t, c, wantEntries, got)
-			case "quiet_hours":
-				var now int64
-				var window string
-				var want bool
-				c.strict(t, "now", &now)
-				c.strict(t, "window", &window)
-				c.strict(t, "expect", &want)
-				check(t, c, want, InApplyWindow(now, window, c.loc(t)))
 			case "state_valid":
 				var input string
 				var want bool

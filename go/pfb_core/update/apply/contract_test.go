@@ -116,13 +116,12 @@ func input(t *testing.T, row contractRow) []byte {
 
 // A request as the fixture holds it. Pointers tell a field that is absent (or null) from one Core would write empty.
 type rowRequest struct {
-	Version              *int            `json:"version"`
-	Trigger              *string         `json:"trigger"`
-	Scope                *string         `json:"scope"`
-	PendingToken         json.RawMessage `json:"pendingToken"`
-	PendingOutsideWindow *bool           `json:"pendingOutsideWindow"`
-	Reload               *bool           `json:"reload"`
-	Lifecycle            *struct {
+	Version      *int            `json:"version"`
+	Trigger      *string         `json:"trigger"`
+	Scope        *string         `json:"scope"`
+	PendingToken json.RawMessage `json:"pendingToken"`
+	Reload       *bool           `json:"reload"`
+	Lifecycle    *struct {
 		Lifecycle string `json:"lifecycle"`
 		PkgOp     string `json:"pkgOp"`
 	} `json:"lifecycle"`
@@ -187,9 +186,6 @@ func asRequest(stdin []byte) (apply.Request, string) {
 	if r.Scope == "" {
 		r.Scope = "both"
 	}
-	if in.PendingOutsideWindow != nil {
-		r.PendingOutsideWindow = *in.PendingOutsideWindow
-	}
 	if in.Lifecycle != nil {
 		r.Lifecycle, r.PkgOp = in.Lifecycle.Lifecycle, in.Lifecycle.PkgOp
 	}
@@ -253,7 +249,7 @@ func normalForm(t *testing.T, written []byte) any {
 		t.Fatalf("Core wrote what is not one JSON object: %v", err)
 	}
 	delete(m, "version")
-	defaults := map[string]any{"scope": "both", "pendingToken": nil, "pendingOutsideWindow": false, "reload": false, "lifecycle": nil, "resources": []any{},
+	defaults := map[string]any{"scope": "both", "pendingToken": nil, "reload": false, "lifecycle": nil, "resources": []any{},
 		"removed": []any{}, "dnsbl": nil, "issues": []any{}}
 	for k, v := range defaults {
 		if _, ok := m[k]; !ok {

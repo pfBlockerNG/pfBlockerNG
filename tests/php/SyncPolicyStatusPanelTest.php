@@ -796,8 +796,8 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$cases = [
 			'no record'      => [self::receive(), 'no apply record'],
 			'junk record'    => [self::receive([], ['apply' => 'applied']), 'no apply record'],
-			'waiting'        => [self::receive([], ['apply' => ['outcome' => 'waiting', 'time' => self::T0 + 60, 'opened' => self::T0]]), 'waiting for the quiet-hours window (opened ' . self::T0_TEXT . ')'],
-			'waiting legacy' => [self::receive([], ['apply' => ['outcome' => 'waiting', 'time' => self::T0]]), 'waiting for the quiet-hours window (opened ' . self::T0_TEXT . ')'],
+			'waiting'        => [self::receive([], ['apply' => ['outcome' => 'waiting', 'time' => self::T0 + 60, 'opened' => self::T0]]), 'waiting for its apply (opened ' . self::T0_TEXT . ')'],
+			'waiting legacy' => [self::receive([], ['apply' => ['outcome' => 'waiting', 'time' => self::T0]]), 'waiting for its apply (opened ' . self::T0_TEXT . ')'],
 			'failed'         => [self::receive([], ['apply' => ['outcome' => 'failed', 'reason' => 'the update pass failed', 'time' => self::T0]]), 'failed: the update pass failed (' . self::T0_TEXT . ')'],
 			'failed bare'    => [self::receive([], ['apply' => ['outcome' => 'failed', 'time' => self::T0]]), 'failed (' . self::T0_TEXT . ')'],
 			'applied'        => [self::receive([], ['apply' => ['outcome' => 'applied', 'time' => self::T0]]), 'applied: the update pass completed (' . self::T0_TEXT . ')'],
@@ -969,7 +969,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$this->assertSame('failed (unknown time)', $this->cell($html, 'apply'));
 
 		$html = $this->receiverPanel(['last' => ['outcome' => 'unchanged'], 'apply' => ['outcome' => 'waiting', 'time' => 'x', 'opened' => []]]);
-		$this->assertSame('waiting for the quiet-hours window (opened unknown time)', $this->cell($html, 'apply'));
+		$this->assertSame('waiting for its apply (opened unknown time)', $this->cell($html, 'apply'));
 	}
 
 	// ---- 7. the sender panel ---------------------------------------------------------------

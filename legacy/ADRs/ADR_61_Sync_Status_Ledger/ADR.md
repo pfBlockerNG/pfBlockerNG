@@ -546,3 +546,8 @@ the entire process/what/when to apply". From this amendment on:
   (`reload: true`) until one is launched. Its scheduler starts an apply Update inside the apply window while one is owed.
 - The ledger stays as the record the widget and the Sync Status page read. The apply Core asks for replaces from its mirror
   an unchanged table whose `ip` `stage=apply` entry is open.
+
+### 2026-12-25 — an owed apply waits for no window (issue #5991)
+
+The apply window is removed. Core starts an apply Update while one is owed at any quarter hour with nothing else due and
+scheduled work on, not only inside the window as the amendment of issue #4598 above says.

@@ -3,45 +3,11 @@ package update
 // The light review of 7cc5e5137..42b7ad279 (issue #4038, sub-slice 9i).
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 )
-
-// Required fix 1: the apply of what the store holds unapplied waits for the apply window, as every apply does.
-//
-// GIVEN an action edit an apply Update published and whose apply deferred
-// WHEN a scheduled Update with nothing due runs outside the apply window
-// THEN no apply runs.
-func TestTheApplyOfUnappliedGenerationsWaitsForTheWindow(t *testing.T) {
-	fx := newLoopFixture(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	before := generation(t, fx.storeOf(), "ip-set/Abuse/ipv4").Generation
-	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["action"] = "Deny_Both"
-	fx.reply(t)
-	touch(t, filepath.Join(fx.applyDir, "exit"), "75")
-	if _, err := fx.run(t, Request{Trigger: "apply"}); !errors.Is(err, ErrDeferred) {
-		t.Fatalf("run = %v, want ErrDeferred", err)
-	}
-	if g := generation(t, fx.storeOf(), "ip-set/Abuse/ipv4").Generation; g <= before {
-		t.Fatalf("ip-set/Abuse/ipv4 at %d, want the action edit published after %d", g, before)
-	}
-	os.Remove(filepath.Join(fx.applyDir, "exit"))
-	fx.settings["ingest"]["applyWindow"] = outsideWindow(t)
-	fx.reply(t)
-	runs := fx.applyRuns(t)
-	if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
-		t.Fatal(err)
-	}
-	if fx.applyRuns(t) != runs {
-		t.Errorf("apply runs %d, want %d: outside the window nothing is applied", fx.applyRuns(t), runs)
-	}
-}
 
 // Required fix 2: an id the apply refuses does not make every later Update run the apply.
 //

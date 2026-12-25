@@ -330,7 +330,7 @@ func (f *Fetcher) Probe(ctx context.Context, feed Feed, req Request) Result {
 		return Result{OK: true, Decision: localDecision(src.path, feed)}
 	case kindDriver:
 		// As a local file Core reads itself, and no body kept: the ingest reads the feed again, so it publishes the bytes the
-		// file holds then (an apply outside the window comes later), and alone fails a feed refused or too large, counted.
+		// file holds then, and alone fails a feed refused or too large, counted.
 		part := feed.path(".probe.part")
 		defer os.Remove(part)
 		if t := f.fetchDriver(ctx, src, req, part); t.reason != "" {

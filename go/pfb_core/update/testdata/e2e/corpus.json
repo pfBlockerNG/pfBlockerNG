@@ -323,7 +323,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -678,7 +677,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -1035,7 +1033,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -1369,7 +1366,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -1733,7 +1729,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -2045,7 +2040,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -2423,7 +2417,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -2736,7 +2729,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -3055,7 +3047,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -3315,7 +3306,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -3631,7 +3621,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": true,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [
@@ -3970,7 +3959,6 @@
         "rows": []
        },
        "ingest": {
-        "applyWindow": "",
         "dnsblIp": false,
         "dnsblParseMode": "ports",
         "feedHostAllowlist": [

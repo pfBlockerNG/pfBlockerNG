@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "projection": "ingest",
-  "defaults": {"suppression": true, "suppressionCidrV4": 0, "suppressionCidrV6": 0, "dnsblIp": false, "dnsblParseMode": "ports", "feedHostFilter": true, "feedHostAllowlist": [], "selfAddresses": [], "proxyUrl": "", "proxyUser": "", "proxyPassword": "", "proxyUnusable": false, "scheduledWorkDisabled": false, "packageDisabled": false, "applyWindow": "", "skipFeedLimit": 0, "feedSanity": false, "requireConverterScripts": true},
+  "defaults": {"suppression": true, "suppressionCidrV4": 0, "suppressionCidrV6": 0, "dnsblIp": false, "dnsblParseMode": "ports", "feedHostFilter": true, "feedHostAllowlist": [], "selfAddresses": [], "proxyUrl": "", "proxyUser": "", "proxyPassword": "", "proxyUnusable": false, "scheduledWorkDisabled": false, "packageDisabled": false, "skipFeedLimit": 0, "feedSanity": false, "requireConverterScripts": true},
   "skipFeedFailures": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   "cases": [
     {"id":"defaults","description":"Nothing stored: suppression on with no CIDR limit, the DNSBL IP action off and Allow Ports parsing, the feed-host filter on with an empty allowlist, no address of the box, no proxy.","config":{},"ingest":{},"php":{"supp":true,"floors":["Disabled","Disabled"],"dnsblIp":false,"parseMode":"ports","filter":true,"allow":[],"proxy":{"host":null,"port":null,"userpwd":null}}},

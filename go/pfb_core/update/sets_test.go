@@ -3,6 +3,7 @@ package update
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -172,5 +173,30 @@ func TestAnIDTwoGroupsTakeIsNamedForTheFirst(t *testing.T) {
 	got := Sets(ipSettings([]any{group("Same", "Deny_Both", "deny", "A"), group("Same", "Permit_Inbound", "permit", "B")}, nil))
 	if len(got) != 1 || got[0].Name != "pfB_Same_v4" || got[0].Action != "deny" || !slices.Equal(got[0].Direction, []string{"egress", "ingress"}) {
 		t.Errorf("sets = %+v, want pfB_Same_v4 once, deny in both directions", got)
+	}
+}
+
+// Scenario: an apply Update rebuilds a continent whose country list changed
+//
+//	Given the continent pfB_NAmerica built from the country list US_v4
+//	When the country list changes and an apply Update runs
+//	Then the continent's list holds the changed country list
+func TestAnApplyUpdateRebuildsAChangedContinent(t *testing.T) {
+	fx := newLoopFixture(t)
+	cc := filepath.Join(fx.geoip, "cc")
+	mkdirs(t, cc)
+	touch(t, filepath.Join(cc, ".geoip_isos"), "US\n")
+	touch(t, filepath.Join(cc, "US_v4.txt"), "151.101.1.7\n")
+	fx.settings["feeds/geoip"] = map[string]any{"groups": continentGroups()}
+	fx.reply(t)
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, filepath.Join(cc, "US_v4.txt"), "151.101.1.7\n151.101.3.3\n")
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(fx.db, "deny", "pfB_NAmerica_v4.txt")); string(b) != "151.101.1.7\n151.101.3.3\n" {
+		t.Errorf("the continent's list = %q, want the changed country list", b)
 	}
 }

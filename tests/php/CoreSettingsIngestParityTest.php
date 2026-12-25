@@ -209,7 +209,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
 		$this->assertSame(['suppression', 'suppressionCidrV4', 'suppressionCidrV6', 'dnsblIp', 'dnsblParseMode', 'feedHostFilter', 'feedHostAllowlist', 'selfAddresses',
-			'proxyUrl', 'proxyUser', 'proxyPassword', 'proxyUnusable', 'scheduledWorkDisabled', 'packageDisabled', 'applyWindow', 'skipFeedLimit', 'feedSanity',
+			'proxyUrl', 'proxyUser', 'proxyPassword', 'proxyUnusable', 'scheduledWorkDisabled', 'packageDisabled', 'skipFeedLimit', 'feedSanity',
 			'requireConverterScripts'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 	}
 

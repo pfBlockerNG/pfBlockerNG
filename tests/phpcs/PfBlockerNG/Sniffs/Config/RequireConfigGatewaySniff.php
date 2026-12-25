@@ -160,8 +160,6 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerng/config/0/pfb_alias_delta_batch',
 		// issue #5290: the table entries limit pfBlockerNG set itself
 		'installedpackages/pfblockerngapply/config/0/pfb_table_limit',
-		// ADR-43: apply-on-change window
-		'installedpackages/pfblockerng/config/0/pfb_quiet_hours',
 		// issue #1109: log-retention trim hysteresis margin percent
 		'installedpackages/pfblockerng/config/0/pfb_log_trim_margin_pct',
 		// issue #2851: the one global nested-pass re-entry timeout

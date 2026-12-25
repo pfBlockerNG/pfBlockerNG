@@ -262,8 +262,7 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
 
 1. The request is read with the apply's validator; a refused request exits 2 with its reason in the log and no line.
    Core's issues go to the log only.
-2. Outside the apply window (`pendingOutsideWindow`) nothing is fetched or changed, and the line is `{"version":2}`. The
-   Outpost keeps no pending mark: the pending-changes flag stays pfBlockerNG's.
+2. The Outpost keeps no pending mark: the pending-changes flag stays pfBlockerNG's.
 3. A `dnsbl` Update acts on `ip-set/DNSBLIP/*` alone. The `geo-catalog` is reported applied without being fetched: nothing
    on this platform reads it.
 4. Every set the request names is fetched from Core's API before any set changes: `GetResources`, at most 16 ids a call,

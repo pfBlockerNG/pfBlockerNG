@@ -57,9 +57,8 @@ test_dot_doq_block.py::test_user_filter_rule_survives_disable_and_uninstall 17.3
 test_feed_pass_lock.py 8.90
 test_feed_pass_lock.py::test_cron_verb_proceeds_when_lock_free 4.72
 test_feed_pass_lock.py::test_cron_verb_skips_while_feed_pass_lock_held 4.18
-test_ha_policy_authority.py 586.74
-test_ha_policy_authority.py::test_apply_window_defers_and_failure_keeps_pending[reload-failure] 15.89
-test_ha_policy_authority.py::test_apply_window_defers_and_failure_keeps_pending[window] 20.79
+test_ha_policy_authority.py 565.95
+test_ha_policy_authority.py::test_a_failed_apply_keeps_the_change_pending 15.89
 test_ha_policy_authority.py::test_carp_demotion_leaves_b_silent 28.75
 test_ha_policy_authority.py::test_copied_pfb_rules_report_only_real_differences[different] 24.71
 test_ha_policy_authority.py::test_copied_pfb_rules_report_only_real_differences[equal] 16.80
@@ -247,11 +246,8 @@ test_smoke_alias_rename.py::test_alias_rename_followup_leaves_unrelated_alias_un
 test_smoke_alias_rename.py::test_alias_rename_followup_rewrites_addr_and_port_keys 2.70
 test_smoke_alias_rename.py::test_alias_rename_same_name_is_noop 5.19
 test_smoke_alias_rename.py::test_hook_shim_file_exists_on_deployed_build 1.92
-test_smoke_apply_on_change.py 26.96
-test_smoke_apply_on_change.py::test_apply_inside_window_dispatches 5.06
-test_smoke_apply_on_change.py::test_apply_no_window_dispatches_immediately 9.27
-test_smoke_apply_on_change.py::test_apply_outside_window_defers 3.39
-test_smoke_apply_on_change.py::test_apply_pending_cleared_by_window_open 9.24
+test_smoke_apply_on_change.py 9.27
+test_smoke_apply_on_change.py::test_pending_change_is_applied_at_once 9.27
 test_smoke_autorule_immutable.py 135.37
 test_smoke_autorule_immutable.py::test_force_update_is_idempotent 6.00
 test_smoke_autorule_immutable.py::test_order0_pfb_block_before_user_pass 3.58
