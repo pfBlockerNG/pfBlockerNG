@@ -312,6 +312,42 @@ func withFilePending(get method, stateDir string, st *settings.Store) method {
 	return get
 }
 
+// withCountryDataAge is GetUpdateFailures with the age of the MaxMind data (update.CountryDataOld, issue #5907), while pfBlockerNG is on
+// and has MaxMind access. Data that no check of this Core is recorded for, as 4.0's, is as old as its file.
+func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Scheduler, geoipDir string, now func() time.Time) method {
+	failures := get.call
+	get.call = func(ctx context.Context, params []byte) (any, error) {
+		res, err := failures(ctx, params)
+		answer, ok := res.(map[string][]update.Failure)
+		if err != nil || !ok {
+			return res, err
+		}
+		extras, xerr := st.GetClear("extras")
+		ingest, ierr := st.GetClear("ingest")
+		account, _ := extras["maxmindAccount"].(string)
+		key, _ := extras["maxmindKey"].(string)
+		if xerr != nil || ierr != nil || account == "" || key == "" || ingest["packageDisabled"] == true {
+			return res, nil
+		}
+		view, err := sched.View()
+		if err != nil {
+			return res, nil // no schedule model: the failures stand without it
+		}
+		checked := view.LastSuccessfulCheck["extra:dcc"]
+		if checked == 0 {
+			if data, err := os.Stat(filepath.Join(geoipDir, "GeoLite2-Country.mmdb")); err == nil {
+				checked = data.ModTime().Unix()
+			}
+		}
+		if f, old := update.CountryDataOld(answer["failures"], checked, !view.Scheduled || ingest["scheduledWorkDisabled"] == true, now()); old {
+			answer["failures"] = append(answer["failures"], f)
+			update.SortFailures(answer["failures"])
+		}
+		return answer, nil
+	}
+	return get
+}
+
 // updateMethods are the Update and schedule methods over sched and gate (docs/misc/core-api-protocol.md, "Update and
 // schedule"). Without a scheduler (no --update-cmd) each answers unavailable.
 func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gate) map[string]method {
@@ -417,7 +453,7 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 			}
 			return view, nil
 		}},
-		// issue #5121: only an Update changes the answer
+		// issue #5121: only an Update changes the answer, but for what withCountryDataAge adds
 		"GetUpdateFailures": {call: func(_ context.Context, params []byte) (any, error) {
 			if err := decodeParams(params, &struct{}{}); err != nil {
 				return nil, err

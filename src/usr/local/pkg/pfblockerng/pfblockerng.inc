@@ -18908,6 +18908,40 @@ function pfb_feeds_catalog_notice(callable $call): void {
 	@file_put_contents($told, $waiting);
 }
 
+/**
+ * The notice while Core lists the MaxMind country data as old (issue #5907): one for each date and reason, whether or not it was
+ * dismissed, closed once the data is current.
+ */
+function pfb_country_data_notice(callable $call): void {
+	global $pfb;
+
+	$failures = $call('GetUpdateFailures', [])['body']['failures'] ?? NULL;
+	if (!is_array($failures)) {
+		return;
+	}
+	$text = '';
+	foreach ($failures as $failure) {
+		if (($failure['code'] ?? '') === 'country_data_old') {
+			$reason = $failure['params']['reason'] ?? '';
+			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data was last updated on %s. MaxMind requires current data.'), date('Y-m-d', (int) ($failure['since'] ?? 0))) . ' ' . match (TRUE) {
+				$reason === 'updates_off' => gettext('Turn on Scheduled Feed Updates in Firewall > pfBlockerNG > General.'),
+				$reason === 'http_status' && in_array($failure['params']['status'] ?? 0, [401, 403], TRUE) => gettext('MaxMind refused the Account ID or the License Key: correct them in Firewall > pfBlockerNG > IP.'),
+				$reason === 'country_conversion_failed' => gettext('The downloaded data could not be made into country lists: see Firewall > pfBlockerNG > Logs.'),
+				default => gettext('No download from MaxMind has succeeded since: see Firewall > pfBlockerNG > Logs.'),
+			};
+		}
+	}
+	$told = "{$pfb['outpostdir']}/country_data.notified";
+	if ($text === (string) @file_get_contents($told)) {
+		return;
+	}
+	pfb_core_dns_notice('', 'pfBlockerNG GeoIP');
+	if ($text !== '') {
+		pfb_core_dns_notice($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php');
+	}
+	@file_put_contents($told, $text);
+}
+
 /** $value of the catalog with the text of each {"i18n": key}, and with a list of them, a group's or feed's info, as one text of a line each. */
 function pfb_feeds_catalog_texts(array $value, array $texts): array {
 	foreach ($value as $name => $item) {

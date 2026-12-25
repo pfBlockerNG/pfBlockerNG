@@ -1,0 +1,49 @@
+package update
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+// Scenario Outline: MaxMind data that no check has updated for a week is listed (issue #5907)
+// GIVEN the last successful check of the country data, and what Updates left failed
+// WHEN the failures are read THEN the data's age is one of them from the seventh day on, with the reason when one is known.
+func TestCountryDataOld(t *testing.T) {
+	t.Parallel()
+	const checked = int64(1_800_000_000)
+	day := int64(24 * time.Hour / time.Second)
+	refused := Failure{Resource: "extra/geoip/GeoLite2-Country-CSV.zip", Stage: "download", Code: "http_status", Params: map[string]any{"status": 401.0}, Since: checked + day}
+	conversion := Failure{Resource: conversionWork, Stage: "parse", Code: "country_conversion_failed", Since: checked + day}
+	other := Failure{Resource: "extra/top1m", Stage: "download", Code: "curl_incomplete", Since: checked}
+	for _, tc := range []struct {
+		name   string
+		open   []Failure
+		at     int64
+		now    int64
+		off    bool
+		since  int64 // 0: not listed
+		params map[string]any
+	}{
+		{"six days", []Failure{refused}, checked, checked + 7*day - 1, false, 0, nil},
+		{"seven days, no reason known", []Failure{other}, checked, checked + 7*day, false, checked, nil},
+		{"a refused key", []Failure{other, refused}, checked, checked + 7*day, false, checked, map[string]any{"reason": "http_status", "status": 401.0}},
+		{"scheduled updates off", []Failure{refused}, checked, checked + 7*day, true, checked, map[string]any{"reason": "updates_off"}},
+		{"downloads work, the conversion does not", []Failure{conversion}, checked + 9*day, checked + 9*day, false, checked + day,
+			map[string]any{"reason": "country_conversion_failed"}},
+		{"the conversion failed first today", []Failure{conversion}, checked + day, checked + 2*day, false, 0, nil},
+		{"no country data yet", []Failure{refused}, 0, checked, false, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, old := CountryDataOld(tc.open, tc.at, tc.off, time.Unix(tc.now, 0))
+			if old != (tc.since != 0) {
+				t.Fatalf("listed %t, want %t", old, tc.since != 0)
+			}
+			if old && (f.Resource != "extra/geoip" || f.Stage != "download" || f.Code != "country_data_old" || f.Since != tc.since ||
+				f.Message == "" || !reflect.DeepEqual(f.Params, tc.params)) {
+				t.Errorf("failure = %+v, want since %d and params %v", f, tc.since, tc.params)
+			}
+		})
+	}
+}

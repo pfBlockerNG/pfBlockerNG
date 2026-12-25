@@ -935,7 +935,7 @@ final class MaintenanceLogTest extends TestCase
 				return ['status' => 200, 'body' => ['running' => FALSE], 'error' => NULL];
 			}
 		);
-		$this->assertSame(['GetFeedCatalog', 'GetUpdate'], $methods, 'two reads: Core starts the apply itself');
+		$this->assertSame(['GetFeedCatalog', 'GetUpdateFailures', 'GetUpdate'], $methods, 'reads alone: Core starts the apply itself');
 		$this->assertTrue(pfb_due_ledger_is_pending('cron', $GLOBALS['pfb']['dbdir']), 'the Update that runs the apply clears the flag');
 
 		clearstatcache(TRUE, $logPath);

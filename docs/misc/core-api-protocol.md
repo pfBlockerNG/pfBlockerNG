@@ -1631,6 +1631,9 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
   when the database is back.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
+- **Old country data** (`country_data_old`, resource `extra/geoip`, issue #5907) is no failure an Update found: Core adds it to the
+  answer while pfBlockerNG is on, has the MaxMind Account ID and License Key, and the last successful check of the country data is
+  seven days old or more. Without a recorded check, the time of the country database's file counts. Nothing is deleted.
 
 Any other setting that changes inside such work closes nothing by itself: a list script taken away from one of a feed's
 two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,
@@ -1643,7 +1646,7 @@ says of that Update.
 While pfBlockerNG is off, no source is asked and nothing is built, but the apply that runs then closes the failures of sets. An
 Update that fails as a whole is `failed` in [GetUpdate](#getupdate), and is no entry here.
 
-Only an Update changes the answer, and before `GetUpdate` shows it finished: a client that follows Updates reads the failures again
+But for `country_data_old`, which comes with time and goes with a change of the settings too, only an Update changes the answer, and before `GetUpdate` shows it finished: a client that follows Updates reads the failures again
 when `update.finishedAt` appears or `update.startedAt` moves, and needs no other signal.
 
 ```json
@@ -1667,6 +1670,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download; the next daily run tries again, from the files that are there |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
+| `country_data_old` | download | the MaxMind country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, or `updates_off` while scheduled updates are off; none when no reason is known |
 | `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
@@ -3463,7 +3467,9 @@ Core does not hold a php-fpm worker. Pinned by `UpdateViewResponseTest`, `Update
 The quarter-hour maintenance (`pfblockerng_maintenance()`, the `core_maintenance` verb; issue #4599 retired the tick and its
 `tick`, `cron-tick` and `ss_refresh` verbs) keeps the Outpost's own duties and asks Core for no Update: the gateway's
 certificate file, pfB-DNS's Resolver VIPs and advertisements unless an Update runs (issue #4798), the unforced settings notice, the
-move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the DNSBL apply entry's reading, and log maintenance unless Core reports an Update running or a pass runs. Core's scheduler
+move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the notice for country data that
+`GetUpdateFailures` lists as old (`pfb_country_data_notice()`, issue #5907), the DNSBL apply entry's reading, and log
+maintenance unless Core reports an Update running or a pass runs. Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
 `platform.pendingApply`), and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
 feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds). The apply comes before any

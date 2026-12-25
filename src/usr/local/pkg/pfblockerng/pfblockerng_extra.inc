@@ -6095,7 +6095,7 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  * retry of a failed feed, and wakes pfB-DNS to read the platform again. The maintenance keeps what only the Outpost does: the
  * gateway's certificate file, pfB-DNS's Resolver hook (pfb_dns_resolver_hook_keep()), its Resolver VIPs and advertisements (pfb_dns_listen_vips_upkeep()), the notice to Core
  * that the settings moved, the move of 4.0's list scripts into Core when the resync could not make it
- * (pfb_list_scripts_import()), the DNSBL apply entry's reading and log
+ * (pfb_list_scripts_import()), the notices of a feeds catalog that waits and of old country data, the DNSBL apply entry's reading and log
  * maintenance. It asks Core for no Update.
  *
  * The Resolver hook and VIP upkeep and log maintenance (pfb_log_mgmt) are skipped while an Update runs (one Core reports in GetUpdate, or a
@@ -6124,6 +6124,7 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	// issue #4454: 4.0's list scripts the resync could not move (Core answered after its wait) go to Core now
 	pfb_list_scripts_import($core_call);
 	pfb_feeds_catalog_notice($core_call);
+	pfb_country_data_notice($core_call);
 
 	$dbdir = $pfb['outpostdir'];
 	// ADR-61: an open DNSBL apply entry closes once pfB-DNS runs. A status reading, not an apply: Core owns those (issue #4598).
