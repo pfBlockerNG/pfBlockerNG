@@ -127,7 +127,7 @@ func TestAFeedWhoseCredentialSetDoesNotExistIsStopped(t *testing.T) {
 	}
 }
 
-// What needs no request needs no value: a Reload parses the saved download again, and a held feed keeps its list.
+// What needs no request needs no value: a Reload parses the saved download again, and a held feed with its download keeps its list.
 func TestAFeedWithAMissingValueThatMakesNoRequestIsNotStopped(t *testing.T) {
 	f := newFixture(t, "https://feed.example/list")
 	in := f.withSet(Input{Trigger: "manual", Scope: "both", Force: "parse"}, "")
@@ -140,9 +140,9 @@ func TestAFeedWithAMissingValueThatMakesNoRequestIsNotStopped(t *testing.T) {
 	if item := onlyItem(t, build(t, in)); item.Stopped != "credential_missing" {
 		t.Errorf("a Reload without a saved download = %+v, want it stopped", item)
 	}
-	f.row()["state"] = "hold" // a Reload keeps its list (issue #5857)
-	if item := onlyItem(t, build(t, in)); item.Stopped != "" {
-		t.Errorf("a Reload of a held feed without a saved download = %+v, want it not stopped", item)
+	f.row()["state"] = "hold" // a feed on Hold without its download is downloaded once (issue #6055)
+	if item := onlyItem(t, build(t, in)); item.Stopped != "credential_missing" {
+		t.Errorf("a Reload of a held feed without a saved download = %+v, want it stopped", item)
 	}
 
 	f = newFixture(t, "https://feed.example/list")

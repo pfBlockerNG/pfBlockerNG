@@ -90,7 +90,7 @@ type Feed struct {
 	// setting against $pfb['failed'][$header], as pfb_download_failure() does (worklist.Build).
 	SkipFeedPassed bool
 	// Never: a feed of a group updated Never but for a geoip feed, which asks no source. As one on Hold, it is
-	// downloaded or resolved again only with Change.AllFeeds once it has its list (KeepsList, issue #5857).
+	// downloaded or resolved again only with Change.AllFeeds once it has what KeepsList asks for (issue #5857).
 	Never bool
 }
 
@@ -166,7 +166,7 @@ type Change struct {
 	Verdict Verdict
 	Reason  string // a failed verdict's reason, feedfetch's; reported only when it names no path or credential
 	Force   string // none, parse (from the baseline), download, or both (download and drop the digests too)
-	// AllFeeds: a forced download also of a feed on Hold or of a group updated Never that has its list (issue #5857).
+	// AllFeeds: a forced download also of a feed on Hold or of a group updated Never that keeps its list (KeepsList, issue #5857).
 	AllFeeds bool
 }
 
@@ -223,9 +223,10 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		return failedFeed(f.ID, "fetch", "baseline_unavailable")
 	}
 	hasOrig := baseline != nil
-	// Only AllFeeds fetches a feed again that is on Hold or of a group updated Never and has its list (issue #5857): forced both, it is
-	// parsed alone. Without its saved download there is nothing to parse again either. The lists may be back after a reboot only since
-	// the work list was decided (issue #5002), so the stage decides this again.
+	// Only AllFeeds fetches a feed again that is on Hold or of a group updated Never and has its list (KeepsList, issues #5857
+	// and #6055): forced both, it is parsed alone. One that is resolved, or made from the country data, has nothing to parse again without
+	// its saved copy. The lists may be back after a reboot only since the work list was decided (issue #5002), so the stage decides this
+	// again.
 	keeps := KeepsList(dir, f)
 	kept := !change.AllFeeds && keeps
 	defer func() { result.Kept = kept && f.Never && f.State != "hold" }()
@@ -609,14 +610,15 @@ func ListsPublished(dir string, f Feed) bool {
 }
 
 // KeepsList reports whether only a forced download of all feeds fetches f again (issue #5857): a feed on Hold, or of a group updated
-// Never, that has its list. A Custom List keeps what its text was resolved to: one with another text, or typed
-// before, is resolved again, and a typed one has nothing to keep.
+// Never, that has its list and its saved download. Without the download it is treated as one that was just added (issue #6055), but for a
+// whois, asn or geoip feed, which downloads no list and needs its list alone. A Custom List keeps what its text was resolved to: one
+// with another text, or typed before, is resolved again, and a typed one has nothing to keep.
 func KeepsList(dir string, f Feed) bool {
 	if !f.Never && f.State != "hold" || !ListsPublished(dir, f) {
 		return false
 	}
 	if !f.Custom {
-		return true
+		return slices.Contains([]string{"whois", "asn", "geoip"}, f.Format) || regularExists(filepath.Join(dir, f.Name+".orig"))
 	}
 	record, _ := os.ReadFile(filepath.Join(dir, f.Name+ResolvedSource))
 	return f.WhoisConvert && string(record) == digest.Bytes([]byte(f.CustomText))

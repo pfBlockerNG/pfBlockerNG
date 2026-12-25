@@ -114,7 +114,7 @@ type Plan struct {
 	Differs bool
 	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A plan
 	// that builds hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
-	// a held feed with its list is held, and counts as built, as does a feed its check found unchanged or past the retry
+	// a feed that keeps its list (keepsList) is held, and counts as built, as does a feed its check found unchanged or past the retry
 	// cap (its fail marker consumed, as today, so no later Update builds it past the cap). What stays are the feeds it could
 	// not build and that can be built later without a settings change: outside the scope, under a Reload, failed by its
 	// check, or stopped for a reason that can clear (its folder unrecoverable, its kept probe or its fail marker not

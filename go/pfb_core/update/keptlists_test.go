@@ -241,18 +241,6 @@ func TestAnApplyFetchesAFeedPutBack(t *testing.T) {
 	fx.want(t, dnsbl.FeedPrefix+"D", "back.example")
 }
 
-// A feed on Hold is downloaded once: after a reboot its list is put back, and the feed is not fetched again.
-func TestAHeldFeedKeepsItsListAfterAReboot(t *testing.T) {
-	fx := newLostListsFixture(t)
-	fx.update(t, manual())
-	fx.settings["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["state"] = "hold"
-	fx.reply(t)
-	fx.reboot(t)
-	fx.serve("D", "new.example\n")
-	fx.update(t, manual())
-	fx.want(t, dnsbl.FeedPrefix+"D", "ads.example")
-}
-
 // A Blacklist category is read from the database folder, so a reboot takes its source too.
 func TestACategoryKeepsItsListAfterAReboot(t *testing.T) {
 	fx := newLostListsFixture(t)

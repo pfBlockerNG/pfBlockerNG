@@ -7,23 +7,22 @@ import (
 	"testing"
 )
 
-// Scenario Outline: a Reload fetches nothing for a feed that keeps its list (issue #5857)
-// GIVEN a feed set to Never or on Hold that has its list but no saved download
+// Scenario Outline: a Reload resolves nothing for a feed that keeps its list (issue #5857)
+// GIVEN a whois or asn feed set to Never or on Hold that has its list but no saved copy
 // WHEN a Reload runs THEN no source is asked, nothing is reported and the list stays;
-// GIVEN such a feed without a list WHEN a Reload runs THEN it is fetched, as before.
+// GIVEN such a feed without a list WHEN a Reload runs THEN it is resolved, as before.
 func TestAReloadFetchesNothingForAKeptFeed(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		for _, c := range []struct{ format, source, fetched string }{
-			{"auto", "", "5.6.7.8\n"}, {"whois", "feed.example", "93.184.216.2\n"}, {"asn", "AS64500 Example", "93.184.216.2\n"},
+			{"whois", "feed.example", "93.184.216.2\n"}, {"asn", "AS64500 Example", "93.184.216.2\n"},
 		} {
 			for _, scope := range []string{"ip", "both"} {
 				t.Run(name+", "+c.format+", "+scope, func(t *testing.T) {
 					t.Parallel()
 					f, hits, _ := keptFixture(t, keep)
-					if f.row()["format"] = c.format; c.source != "" {
-						f.setURL(c.source)
-					}
+					f.row()["format"] = c.format
+					f.setURL(c.source)
 					csv := f.path(".asn.csv")
 					writeFile(t, csv, "93.184.216.2,93.184.216.2,AS64500,Example,example.net\n")
 					f.stage.Fetcher.ASNCSV = csv
@@ -54,38 +53,31 @@ func TestAReloadFetchesNothingForAKeptFeed(t *testing.T) {
 }
 
 // Scenario Outline: a kept feed whose credential has no value is not reported by an Update that asks its source nothing (issue #5857)
-// GIVEN a feed set to Never or on Hold that has its list, with or without its saved download, and a credential without a value
+// GIVEN a feed set to Never or on Hold that has its list and its saved download, and a credential without a value
 // WHEN any Update but a forced download of all feeds runs THEN the feed is not stopped, waits for nothing and keeps its list.
 func TestAKeptFeedsMissingCredentialIsReportedOnlyByForcingAllFeeds(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
 		for when, in := range quiet {
-			for _, saved := range []bool{true, false} {
-				t.Run(name+", "+when+map[bool]string{false: ", no saved download"}[saved], func(t *testing.T) {
-					t.Parallel()
-					in := in // the subtests of one Update run side by side
-					f, hits, _ := keptFixture(t, keep)
-					if !saved {
-						if err := os.Remove(f.path(".orig")); err != nil {
-							t.Fatal(err)
-						}
+			t.Run(name+", "+when, func(t *testing.T) {
+				t.Parallel()
+				in := in // the subtests of one Update run side by side
+				f, hits, _ := keptFixture(t, keep)
+				plan := build(t, f.withSet(in, ""))
+				for _, item := range plan.Items {
+					if item.Stopped != "" {
+						t.Errorf("expected nothing reported, actual %q", item.Stopped)
+						continue
 					}
-					plan := build(t, f.withSet(in, ""))
-					for _, item := range plan.Items {
-						if item.Stopped != "" {
-							t.Errorf("expected nothing reported, actual %q", item.Stopped)
-							continue
-						}
-						if r := f.stage.Run(t.Context(), item.Feed, item.Change); r.Disposition == "failed" {
-							t.Errorf("expected the feed not to fail, actual %+v", r)
-						}
+					if r := f.stage.Run(t.Context(), item.Feed, item.Change); r.Disposition == "failed" {
+						t.Errorf("expected the feed not to fail, actual %+v", r)
 					}
-					if hits.Load() != 0 || len(plan.PendingFeeds) != 0 {
-						t.Errorf("expected no request and nothing pending, actual %d and %q", hits.Load(), plan.PendingFeeds)
-					}
-					f.wantList(t, when, "1.2.3.4\n")
-				})
-			}
+				}
+				if hits.Load() != 0 || len(plan.PendingFeeds) != 0 {
+					t.Errorf("expected no request and nothing pending, actual %d and %q", hits.Load(), plan.PendingFeeds)
+				}
+				f.wantList(t, when, "1.2.3.4\n")
+			})
 		}
 	}
 }

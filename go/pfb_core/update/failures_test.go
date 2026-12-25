@@ -145,9 +145,8 @@ func TestAnUpdateThatDoesNotTryAFeedLeavesItsFailureOpen(t *testing.T) {
 			Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, false},
 		{"a manual Update that uses the lists it has", func(t *testing.T, fx *loopFixture) { lose(t, markers(fx)...) }, manual(), false},
 		{"a Reload", func(t *testing.T, fx *loopFixture) {}, Request{Trigger: "manual", Scope: "both", Force: "parse"}, false},
-		{"set to Never, one without its saved download", func(t *testing.T, fx *loopFixture) {
+		{"set to Never", func(t *testing.T, fx *loopFixture) {
 			groupOf(fx, "feeds/ipv4")["updateFrequency"], groupOf(fx, "feeds/dnsbl")["updateFrequency"] = "Never", "Never"
-			lose(t, filepath.Join(fx.db, "original", "A_v4.orig"))
 		}, manual(), false},
 		{"nothing is due", func(t *testing.T, fx *loopFixture) { lose(t, markers(fx)...) }, Request{Trigger: "scheduled"}, false},
 		{"past the retry cap", func(t *testing.T, fx *loopFixture) { fx.settings["ingest"]["skipFeedLimit"] = 1 },
@@ -313,10 +312,11 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 			wantOpen(t, fx, "after the script failed", "feed/ipv4:A_v4 script script_failed 1000")
 
 			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
-			// set to Never and without its saved download, the feed is left as it is: nothing settles its failure (issue #5857)
+			// as a whois feed set to Never and without its saved copy, it is left as it is: nothing settles its failure (issue #5857)
 			group, baseline := groupOf(fx, "feeds/ipv4"), filepath.Join(fx.db, "original", "A_v4.orig")
-			frequency := group["updateFrequency"]
-			group["updateFrequency"] = "Never"
+			feed := group["feeds"].([]any)[0].(map[string]any)
+			frequency, format, url := group["updateFrequency"], feed["format"], feed["url"]
+			group["updateFrequency"], feed["format"], feed["url"] = "Never", "whois", "feed.example"
 			fx.reply(t)
 			if err := os.Rename(baseline, baseline+".away"); err != nil {
 				t.Fatal(err)
@@ -328,7 +328,7 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 			if err := os.Rename(baseline+".away", baseline); err != nil {
 				t.Fatal(err)
 			}
-			group["updateFrequency"] = frequency
+			group["updateFrequency"], feed["format"], feed["url"] = frequency, format, url
 			fx.reply(t)
 
 			must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "parse"}, 2000, false)

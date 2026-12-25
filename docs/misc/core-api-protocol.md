@@ -597,7 +597,7 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   - A feed that is not `disabled`, in a group that is not `Disabled`, whose `credential` names no set of the `credentials` projection
     (`unknown_credential_set`), or a set without a usable value for a field that the feed's `basicUser`, `basicPassword`, `url` or
     headers name (`credential_fields_missing`): what makes an Update report `credential_missing` when the feed has to run. A
-    feed on `hold` that has its list makes no request and reports nothing, but is refused all the same. Both are at the feed's `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
+    feed on `hold` that has its list and its saved download makes no request and reports nothing, but is refused all the same. Both are at the feed's `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
     group were on, is accepted. A field that the `feeds.bundle` of Core's share renamed has its value by its old and its new name, as in an Update.
     A feed that takes its source or script from the catalog (`catalogSource`, `catalogScript`) is checked with what that `feeds.bundle` gives it, here and below.
   - With `--list-scripts`, which names a file (an absolute path) with the names of the administrator's list scripts as a JSON list of strings
@@ -1502,7 +1502,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `trigger` | Runs | Other parameters |
 |---|---|---|
 | `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
-| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added), every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
+| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) or whose saved download is gone, every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope`, `forceParse` and `forceDownload` are refused |
 
 What `forceDownload` downloads again, whether it is due or not and without asking the source whether it changed (issue #5906):
@@ -1510,7 +1510,7 @@ What `forceDownload` downloads again, whether it is due or not and without askin
 | `forceDownload` | Downloads |
 |---|---|
 | `none` | nothing |
-| `scheduled` | the enabled feeds of the scope, but for one that has its list and whose group's `updateFrequency` is `Never` or whose `state` is `hold` |
+| `scheduled` | the enabled feeds of the scope, but for one that has its list and its saved download and whose group's `updateFrequency` is `Never` or whose `state` is `hold` |
 | `feeds` | every enabled feed of the scope, those included (issue #5857) |
 | `all` | what `feeds` does, and of the Extras what is set up and in use: with scope `ip` the MaxMind and ASN data, with `dnsbl` the TOP1M list and the archives of the selected Blacklist providers, with `both` all of them |
 
@@ -1532,9 +1532,12 @@ runs the feed, which keeps its list and fails (`script_failed`), or on `hold` is
 A `manual` Update without a force follows a changed parse setting too, and so for a feed on `hold`. One of both scopes that leaves out a feed with such a change, as
 `forceDownload` alone does for one set to `Never`, leaves an apply owed ([below](#update-command-version-2)), which follows it.
 
-A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` and `all` alone. Without its saved download,
-`forceParse` leaves its list as it is. When its download fails, the feed keeps its list and nothing retries it. A feed that has no list
-yet is downloaded once, by any `forceDownload` or `forceParse` of its scope. A `geoip` feed set to `Never` reads the country data
+A feed set to `Never` or on `hold` that has its list and its saved download is downloaded again by `feeds` and `all` alone. When that
+download fails, the feed keeps its list and nothing retries it. A feed that has no list yet is downloaded once, by an `apply`, by a
+`manual` Update of its scope, forced or not, or, on `hold`, when its schedule comes to it. So is one whose saved download is gone, as after a power loss with
+`/var` on a RAM disk: the same Updates download it and retry it as one that was just added, and its list stays in use until that succeeds (issue #6055).
+A `whois` or `asn` feed set to `Never` or on `hold` that has its list is resolved again by `feeds` and `all` alone, also without its stored answer:
+`forceParse` then leaves its list as it is. A `geoip` feed set to `Never` reads the country data
 and asks no source, so it is still built when that data changes.
 
 An Extra that `all` downloads and that fails keeps its data and is listed among the failures; nothing retries it before its next
@@ -1621,7 +1624,7 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
   runs the script and the parse again. The script or the parse can also fail on the copy that Core has: in a Reload,
   after a check that finds the feed unchanged, or on a download with the same bytes. That failure closes with the next
   Update that parses the copy without one, such as a Reload (issue #5337). The failures of a feed put on hold close with
-  the next Update that finds its list, as it is not downloaded again. Those of a feed set to `Never` that has its list stay
+  the next Update that finds its list and its saved download, as it is not downloaded again. Those of a feed set to `Never` that has both stay
   open: a failed download, or what failed on a new one, until all feeds are forced, and what failed on the copy until an
   Update parses that again, or finds it unchanged, without one (issue #5857).
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
@@ -1772,7 +1775,7 @@ id or an Extra) that has had one, `{}` when none has; its feeds are the metrics 
 `pfblockerng_feed_last_success_timestamp_seconds`, but for those that the export leaves out, such as the feeds of a group set to `Never`. The time is the one at which the Update ended,
 or, for an Update that was interrupted, at which Core recorded it. A feed's is that of the last Update, of any trigger, that downloaded it or was told that its file is unchanged (a `geoip` or `asn` feed: that read the country or ASN data on this machine), also when the apply of that
 Update deferred, and for a group set to `Never` too (issue #5886). An Update that asks the feed's source for
-nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, but for the schedule of a feed on `hold` that has its list. So does a
+nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, but for the schedule of a feed on `hold` that has its list and its saved download. So does a
 download that failed or a domain or AS
 list of which only a part was resolved. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
 last Update, of any trigger, that asked MaxMind and in which every MaxMind download succeeded, an unchanged file included. TOP1M

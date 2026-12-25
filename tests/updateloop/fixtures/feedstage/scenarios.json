@@ -203,7 +203,7 @@
     },
     {
       "id": "ip_hold_reload_without_download",
-      "description": "A Reload of a Hold feed whose list stands but whose download is gone transfers nothing and keeps the list.",
+      "description": "A Reload of a Hold feed whose list stands but whose download is gone downloads it, as one that was just added.",
       "kind": "ipv4",
       "custom": false,
       "state": "hold",
@@ -213,9 +213,7 @@
       "source": "198.51.100.2\n",
       "pre": null,
       "post": null,
-      "expect": {"outcome": "held", "stage": "", "postFailed": false, "entries": ["198.51.100.1"], "placeholder": "", "orig": ""},
-      "old_expect": {"outcome": "updated", "entries": ["198.51.100.2"], "orig": "198.51.100.2\n"},
-      "departure": "Only a forced download of all feeds fetches a Hold feed again while its list stands (issue #5857): without the saved download a Reload has nothing to parse and keeps the list. Today's Reload transfers the source."
+      "expect": {"outcome": "updated", "stage": "", "postFailed": false, "entries": ["198.51.100.2"], "placeholder": "", "orig": "198.51.100.2\n"}
     },
     {
       "id": "ip_pre_script_unresolved",
@@ -364,7 +362,7 @@
     },
     {
       "id": "dnsbl_hold_reload_without_download",
-      "description": "A Reload of a DNSBL Hold feed whose rows stand but whose download is gone transfers nothing and keeps the rows.",
+      "description": "A Reload of a DNSBL Hold feed whose rows stand but whose download is gone downloads it, as one that was just added.",
       "kind": "dnsbl",
       "custom": false,
       "state": "hold",
@@ -374,9 +372,7 @@
       "source": "b.example\n",
       "pre": null,
       "post": null,
-      "expect": {"outcome": "held", "stage": "", "postFailed": false, "entries": ["a.example"], "placeholder": "", "orig": ""},
-      "old_expect": {"outcome": "updated", "entries": ["b.example"], "orig": "b.example\n"},
-      "departure": "Only a forced download of all feeds fetches a Hold feed again while its list stands (issue #5857): without the saved download a Reload has nothing to parse and keeps the list. Today's Reload transfers the source."
+      "expect": {"outcome": "updated", "stage": "", "postFailed": false, "entries": ["b.example"], "placeholder": "", "orig": "b.example\n"}
     },
     {
       "id": "dnsbl_pre_script_unresolved",
