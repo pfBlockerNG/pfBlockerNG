@@ -1,11 +1,10 @@
 """Live-VM proof the DNSBL sinkhole page correlates a real block (issue #1013).
 
-``tests/php/LogFormatConsumersTest.php`` proves off-box that ``index.php``'s
-``dnsbl.log`` correlation grep tolerates the ISO-8601 timestamp format (ADR-60
-Phase 5), but nothing drives the real script end-to-end: a genuine DNS block, a
-genuine ``dnsbl.log`` line, a genuine HTTP hit on the sinkhole, and a genuine
-Type/Group/Evaluated-Domain/Feed render -- as opposed to the ``-`` placeholders
-``index.php`` falls back to when the correlation grep misses.
+``tests/php/DnsblBlockPageRowTest.php`` proves off-box which ``dnsbl.log`` row
+``index.php`` picks, but only this test drives the page end-to-end: a genuine DNS
+block, a genuine ``dnsbl.log`` line, a genuine HTTP hit on the sinkhole, and a
+genuine Type/Group/Evaluated-Domain/Feed render -- as opposed to the placeholders
+``index.php`` shows when the client has no row.
 
 Tier B (``ui_e2e``): the sinkhole listener (lighttpd on the DNSBL VIP, port
 80) is outside the authenticated webConfigurator's reach, so Tier A
@@ -44,6 +43,8 @@ def test_dnsbl_block_page_shows_real_correlation_detail(
     Type/Group/Evaluated-Domain/Feed cells are populated from the real
     ``dnsbl.log`` match -- never the ``-`` fallback -- with the Evaluated Domain
     cell equal to the queried name.
+    And a second client, which never asked for the name, gets the page without
+    those details (issue #6004): the row belongs to the first client.
     """
     base_domain = helpers.unique_domain("dnsblpage")
     domain = f"target.{base_domain}"
@@ -130,6 +131,9 @@ def test_dnsbl_block_page_shows_real_correlation_detail(
             "3",
             "--max-time",
             "8",
+            # The client that made the DNS query above: drill asked 127.0.0.1 from 127.0.0.1.
+            "--interface",
+            "127.0.0.1",
             "-H",
             f"Host: {domain}",
             f"http://{helpers.DEFAULT_DNSBL_VIP4}/",
@@ -166,10 +170,23 @@ def test_dnsbl_block_page_shows_real_correlation_detail(
             f"expected 6 <td> cells (Referer/Client/Type/Group/Evaluated Domain/Feed), got {len(cells)}: {cells}"
         )
 
-        _referer, _client, ptype, group, evald, feed = cells
+        _referer, client, ptype, group, evald, feed = cells
         for label, value in (("Type", ptype), ("Group", group), ("Evaluated Domain", evald), ("Feed", feed)):
             assert value != "-", (
                 f"{label} cell fell back to the '-' placeholder -- dnsbl.log correlation missed for "
                 f"{domain!r}; full cells: {cells}"
             )
         assert evald == domain, f"Evaluated Domain cell expected {domain!r}, got {evald!r} (cells: {cells})"
+        assert client == "127.0.0.1", f"expected the page for the client that asked, got {client!r}"
+
+        # The other client: without --interface the box reaches its own VIP from the VIP's address.
+        other_argv = tuple(arg for arg in curl_argv if arg not in ("--interface", "127.0.0.1"))
+        other = deployed_vm.ssh(*other_argv, timeout=15.0)
+        assert other.returncode == 0 and "Site blocked via DNSBL" in other.stdout, (
+            f"the second client got no block page: rc={other.returncode} stderr={other.stderr!r}"
+        )
+        other_cells = re.findall(r"<td>(.*?)</td>", other.stdout, re.DOTALL)
+        assert other_cells[1:] == [helpers.DEFAULT_DNSBL_VIP4, "Unknown", "-", "-", "-"], (
+            f"a client that never asked for {domain!r} was shown a row of dnsbl.log: {other_cells}"
+        )
+        assert 'http-equiv="refresh"' not in other.stdout, "no row is due for this client, so the page must not reload"
