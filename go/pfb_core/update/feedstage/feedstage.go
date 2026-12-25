@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,6 +145,10 @@ type Stage struct {
 	// Redact is what ParseErrors shows of a text (#5010); nil: all of it. The parser's form of a line may hold a secret in no form
 	// Redact knows, so it is left out of the record of a line that holds one.
 	Redact func(text string) string
+
+	// starFiles is scriptInput's digest of the Starlark files, read once for all feeds of this Stage. A file edited after that differs from
+	// it at the next Update.
+	starFiles string
 }
 
 // Verdict is stage 6's change detection answer for a transferred feed (sub-slice 9d produces it): Run never probes.
@@ -240,9 +246,11 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// A Reload (force parse) parses the saved download, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
 	if f.State == "hold" && change.Force != "parse" && !change.AllFeeds {
 		// Hold is download once: held while its published list stands, unless a script asks for the download to be parsed
-		// again; a list that is gone is parsed again from the download, and a feed never downloaded downloads once.
+		// again or a setting its list was made with changed (issue #5909); a list that is gone is parsed again from the download, and a
+		// feed never downloaded downloads once.
+		noPre := pre == "" && f.PreScript != "" && f.PreScript != "0" // a parse without its pre-script would fail
 		switch {
-		case kept && pre == "" && post == "":
+		case kept && pre == "" && post == "" && (noPre || !s.settingsChanged(f, pre, post)):
 			result.Disposition, result.Reason = "held", "hold"
 			return result
 		case hasOrig:
@@ -413,6 +421,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			}) != nil) {
 				return failedFeed(f.ID, "whois", "whois_failed")
 			}
+			if s.recordSource(feed, f) != nil {
+				return failedFeed(f.ID, "whois", "whois_failed")
+			}
 			sourceChanged, whoisPartial, whoisNoPrefixes = true, whois.Failed, whois.NoPrefixesOnly
 			answered = !whois.Failed
 		default:
@@ -485,6 +496,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				return failedFeed(f.ID, "fetch", "probe_record_remove_failed")
 			}
 			sourceChanged, clearFail, answered = ingested.Status != httpStatusNotModified, true, !probeKept
+			if s.recordSource(feed, f) != nil {
+				return failedFeed(f.ID, "fetch", "run_folder_failed")
+			}
 			if probeKept {
 				// The ingest consumed the live probe body, which a failure later in the run must not leave to be staged again.
 				retire = slices.Clone(probeFiles)
@@ -719,25 +733,15 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 			return refused
 		}
 	}
-	// The input the lists will stand for: the normalized download, when no script takes part (issue #1960: a configured
-	// script runs every pass, so a feed with one is never reused), with every setting the parse reads, so that a changed
-	// setting parses an unchanged download once again. Today's reuse has no settings term: a deliberate improvement, which
-	// the Go tests cover and no corpus row can (today's block differs by design).
-	// A whois that resolved only ASes with no prefix of the family publishes the list empty where the same input otherwise
-	// keeps a custom list's last one, so the outcome is part of the input (issue #4473).
+	// The input the lists will stand for, so that a changed setting parses an unchanged download once again. Today's reuse has no
+	// settings term: a deliberate improvement, which the Go tests cover and no corpus row can (today's block differs by design). A
+	// configured script runs every pass, so a feed with one is never reused (issue #1960).
 	source := ""
-	if norm.Normalized && pre == "" && post == "" {
-		if normalized, err := digest.File(norm.Path); err == nil {
-			// The last term: an earlier Core recorded a download without a usable entry as read (issue #5126).
-			key := normalized + "\n" + s.parseSettings(f) + "\nno_usable_entry"
-			if whoisNoPrefixes {
-				key += "\nno_prefixes_only"
-			}
-			source = digest.Bytes([]byte(key))
-		}
+	if norm.Normalized {
+		source = s.parseInput(norm.Path, f, pre, post, whoisNoPrefixes)
 	}
 	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}
-	if force == "none" && source != "" && !whoisPartial && parsedArtifactsExist(live, f.Kind) && recordedSource(live) == source {
+	if force == "none" && source != "" && pre == "" && post == "" && !whoisPartial && parsedArtifactsExist(live, f.Kind) && recordedSource(live) == source {
 		result.Disposition, result.Stage, result.Reason = "unchanged", "normalize", "normalized_unchanged"
 		return result
 	}
@@ -792,9 +796,9 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 		script.Dirs = nil
 	}
 	if f.Kind == "dnsbl" {
-		result = s.parseDNSBL(ctx, f, feed, input, script, source, disposition, result, sink)
+		result = s.parseDNSBL(ctx, f, feed, input, script, post != "", source, disposition, result, sink)
 	} else {
-		result = s.parseIP(ctx, f, feed, input, probePath, script, source, disposition, whoisNoPrefixes, norm.DroppedNUL > 0, result, sink)
+		result = s.parseIP(ctx, f, feed, input, probePath, script, post != "", source, disposition, whoisNoPrefixes, norm.DroppedNUL > 0, result, sink)
 	}
 	return result
 }
@@ -843,7 +847,121 @@ func (s *Stage) sinks() output.Sinks {
 	return output.Sinks{Log: s.Log, Transcript: s.Transcript, Errors: s.Errors}
 }
 
-// parseSettings is every setting the parse of f reads, as its configuration.
+// parseInput is the record of what a parse of f makes its lists of: the normalized download at path, the settings the parse reads (parseSettings) and
+// the list scripts that run (scriptInput); "" when the download cannot be read. A whois that resolved only ASes with no prefix of the
+// family publishes the list empty where the same input otherwise keeps a custom list's last one, so noPrefixes is part of it (issue #4473).
+func (s *Stage) parseInput(path string, f Feed, pre, post string, noPrefixes bool) string {
+	normalized, err := digest.File(path)
+	if err != nil {
+		return ""
+	}
+	// The last term: an earlier Core recorded a download without a usable entry as read (issue #5126).
+	key := normalized + "\n" + s.parseSettings(f) + "\nno_usable_entry"
+	if pre != "" || post != "" {
+		key += fmt.Sprintf("\nscripts %q %q", s.scriptInput(pre), s.scriptInput(post))
+	}
+	if noPrefixes {
+		key += "\nno_prefixes_only"
+	}
+	return digest.Bytes([]byte(key))
+}
+
+// scriptInput is the name of the list script at path and a digest of what it runs: its file, and for a Starlark script every Starlark
+// file of the list-script folders, as it can load any of them. "" for no script.
+func (s *Stage) scriptInput(path string) string {
+	if path == "" {
+		return ""
+	}
+	content := s.starFiles
+	switch {
+	case !strings.HasSuffix(path, ".star"):
+		content, _ = digest.File(path) // one that cannot be read cannot run either
+	case content == "":
+		var files strings.Builder
+		for _, dir := range s.Paths.ScriptDirs {
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				if file, ok := feedparse.ResolveListScript(e.Name(), []string{dir}); ok && strings.HasSuffix(file, ".star") {
+					sum, _ := digest.File(file)
+					fmt.Fprintf(&files, "%q %s\n", file, sum)
+				}
+			}
+		}
+		content = digest.Bytes([]byte(files.String()))
+		s.starFiles = content
+	}
+	return filepath.Base(path) + " " + content
+}
+
+// SourceIdentity names the source f is downloaded or resolved from, by a digest: the transfer request's URL, user and rsync flag, or the
+// names. The password is no part of it, nor any value of a credential set: what the same URL gave the same user is that source's content
+// whatever the password. A feed with a credential set is named by its template and its set. A custom list has none, nor a feed whose
+// source is refused.
+func (s *Stage) SourceIdentity(f Feed) (string, bool) {
+	request, reason := s.Request(f)
+	var parts []string
+	switch {
+	case f.Custom:
+		return "", false
+	case f.Format == "whois" || f.Format == "asn":
+		parts = []string{f.Format, s.listSource(f)}
+	case f.Request != nil && f.Source != "":
+		parts = []string{fmt.Sprintf("%q", f.Template), f.Credential}
+	case reason != "":
+		return "", false
+	default:
+		parts = []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:]), true
+}
+
+// recordSource writes the CopySource of the run's download.
+func (s *Stage) recordSource(run feedfetch.Feed, f Feed) error {
+	source, ok := s.SourceIdentity(f)
+	if !ok {
+		return nil // a custom list
+	}
+	return newFile(feedPath(run, CopySource), func(w io.Writer) error { _, err := io.WriteString(w, source); return err })
+}
+
+// ofAnotherSource reports whether the saved download of f came from another source than f has now. Without a record of it, it counts as
+// this source's.
+func (s *Stage) ofAnotherSource(f Feed) bool {
+	record := feedPath(feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}, CopySource)
+	if !regularExists(record) {
+		return false
+	}
+	recorded, err := os.ReadFile(record)
+	source, _ := s.SourceIdentity(f)
+	return err == nil && string(recorded) != source
+}
+
+// SettingsChanged reports whether a parse of f's saved download would not make the lists f has: a setting that the parse reads, or a list
+// script, is not the one they were made with, or the script was edited since (issue #5909). The caller made sure that
+// both the lists and the download are there.
+func (s *Stage) SettingsChanged(f Feed) bool {
+	if !slices.Contains(formats, f.Format) {
+		f.Format = "auto"
+	}
+	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
+	post, _ := s.listScript(f.PostScript, f.Kind, "post")
+	return s.settingsChanged(f, pre, post)
+}
+
+// settingsChanged is SettingsChanged for the list scripts found. Lists without a record are left
+// alone: nothing says what they were made with. So are those of a download of another source, which waits for the feed's next check, and
+// DNSBL lists while no ICANN TLDs are loaded, as a parse would leave the Adblock hostnames out.
+func (s *Stage) settingsChanged(f Feed, pre, post string) bool {
+	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}
+	if !regularExists(feedPath(live, parsedSource+"."+digest.XXH128)) || s.ofAnotherSource(f) || f.Kind == "dnsbl" && s.Config.ICANN.Len() == 0 {
+		return false
+	}
+	recorded, norm := recordedSource(live), feedPath(live, ".norm")
+	return recorded == "" || recorded != s.parseInput(norm, f, pre, post, false) && recorded != s.parseInput(norm, f, pre, post, true)
+}
+
+// parseSettings is the settings the parse of f reads, as its configuration, but for the converter requirement and the ET IQRisk categories.
 func (s *Stage) parseSettings(f Feed) string {
 	if f.Kind == "dnsbl" {
 		// A permit feed is not held to the regex caps: its action is part of the input, so that a feed turned to deny
@@ -881,7 +999,7 @@ func (s *Stage) dnsblConfig(f Feed) feedparse.DNSBLConfig {
 }
 
 func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input io.Reader, probePath string,
-	post feedparse.PostScript, source, disposition string, whoisNoPrefixes, nulDropped bool, result Result, sink feedparse.Sink) Result {
+	post feedparse.PostScript, postNamed bool, source, disposition string, whoisNoPrefixes, nulDropped bool, result Result, sink feedparse.Sink) Result {
 	cfg := s.ipConfig(f)
 	list := &lazyFile{path: feedPath(feed, ".parsed.ip")}
 	// The empty check reads the file after the post-script, so the parse counts no content here.
@@ -916,8 +1034,8 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		return failedFeed(f.ID, "post-script", "cancelled")
 	}
 	result.PostScriptFailed = ran.Reason != ""
-	if !ran.Skipped {
-		source = "" // a script shaped the list, one that RunIP found though the first lookup did not: nothing is reused
+	if !ran.Skipped && !postNamed {
+		source = "" // a script that RunIP found though the first lookup did not shaped the list: nothing is reused
 	}
 	if !ran.Skipped && ran.Reason == "" {
 		step("post-script")
@@ -994,7 +1112,7 @@ func readsZeroBytes(path string) bool {
 }
 
 func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, input io.ReadSeeker, post feedparse.PostScript,
-	source, disposition string, result Result, sink feedparse.Sink) Result {
+	postNamed bool, source, disposition string, result Result, sink feedparse.Sink) Result {
 	// An Adblock feed is parsed as Adblock (issue #4272): its kind is read from the whole feed first.
 	cfg := s.dnsblConfig(f)
 	abp, err := feedparse.DNSBLFeedIsABP(input, f.Custom)
@@ -1054,8 +1172,8 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	if parsed.NoUsableEntry() {
 		return s.noUsableEntry(f, parsed.Reading, parsed.SchemeSkipped, result)
 	}
-	if !ran.Skipped {
-		source = "" // as for an IP feed: a script that took part leaves no reuse record
+	if !ran.Skipped && !postNamed {
+		source = "" // as for an IP feed: a script the first lookup did not find leaves no record
 	}
 	result.Disposition, result.Stage = disposition, "parse"
 	result.DNSBLRows, result.IPv4Count, result.IPv6Count = parsed.Rows, len(parsed.IP4), len(parsed.IP6)

@@ -11,8 +11,6 @@ package worklist
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -64,8 +61,8 @@ type Input struct {
 	Stages map[string]*feedstage.Stage
 	// ExtrasChanged: an Extra of this Update changed its data (today's $dcc_changed).
 	ExtrasChanged bool
-	// ApplyOwed: an earlier apply failed and is owed until one of both scopes succeeds (issue #4598); a scheduled Update with
-	// nothing changed runs the pass, which applies it.
+	// ApplyOwed: an apply is owed (issue #4598, issue #5909), until one of both scopes succeeds, but in an Update whose plan Differs; a
+	// scheduled Update with nothing changed runs the pass, which applies it.
 	ApplyOwed bool
 	// GeoIPChanged: this Update's GeoIP conversion changed the country lists (the Extras stage, sub-slice 9f; today's
 	// geoip.update).
@@ -97,6 +94,9 @@ type Item struct {
 	// Stopped is why the feed is not run this Update (its folder could not be recovered, or a kept probe or a fail marker
 	// could not be handled): no change and no outcome, so the occurrence stays pending.
 	Stopped string
+	// Reparse: an apply runs the feed only because a changed setting makes another list of its saved download (issue #5909). The
+	// caller leaves it out of the pending feeds, which are downloaded, and records an apply owed instead.
+	Reparse bool
 	// Marker is a Blacklist category's provider update marker, when it exists: the caller removes it once every category
 	// of the provider ran without failing or stopping, as today's pass consumes it.
 	Marker string
@@ -106,6 +106,12 @@ type Item struct {
 type Plan struct {
 	Items    []Item
 	Decision Decision
+	// Refused are the feeds an apply does not run, of which a list script cannot run: the caller reports that (RefusedListScripts).
+	Refused []feedstage.Feed
+	// Differs: this Update, which is no apply, leaves an apply owed (issue #5909), as a feed's list was made with other settings than
+	// its own when the Update began: any such feed while an apply is owed already, else, in a manual Update of both scopes, which
+	// settles every saved change, one that the Update does not run.
+	Differs bool
 	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A plan
 	// that builds hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
 	// a held feed with its list is held, and counts as built, as does a feed its check found unchanged or past the retry
@@ -167,7 +173,8 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	var want func(id string) bool
 	if in.Trigger == "apply" {
 		// an apply reads the folders of the kinds it has a stage for: it runs the pending feeds, every feed whose list was never
-		// published (a group a page save or an HA receive added), the custom lists (#3977: a page save's apply rebuilds a
+		// published (a group a page save or an HA receive added), every feed that a changed setting makes another list of, from its saved
+		// download (issue #5909), the custom lists (#3977: a page save's apply rebuilds a
 		// custom list it edited; one left as it was compares equal), and the Blacklist categories of a provider downloaded anew
 		// (#5500: a download no Update has built yet) or never published, from the file the provider's folder holds (#5555)
 		want = func(id string) bool {
@@ -179,15 +186,29 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	reparse := map[string]bool{} // the feeds an apply parses again from their saved download
+	var refused []feedstage.Feed
 	if in.Trigger == "apply" {
 		kept := cands[:0]
 		for _, c := range cands {
 			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) {
 				b.pending[c.feed.ID] = true
 			}
-			if b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)) {
-				kept = append(kept, c)
+			if source, ok := probeIdentity(c); ok && c.stop == "" && fetched(c) && !present(c.path(feedstage.CopySource)) {
+				_ = dropStaleValidators(c, source) // a download of before the record gets one; without it the next apply tries again
 			}
+			switch {
+			case b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)):
+			case c.stop == "feed_folder_unrecoverable": // nothing can be compared: reported, and a later apply compares
+			case c.stop == "" && fetched(c) && c.stage.SettingsChanged(c.feed):
+				reparse[c.feed.ID] = true
+			default:
+				if c.stop == "" && len(c.stage.RefusedListScripts(c.feed)) > 0 {
+					refused = append(refused, c.feed)
+				}
+				continue
+			}
+			kept = append(kept, c)
 		}
 		cands = kept
 	}
@@ -197,11 +218,20 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		plan = b.scheduled(cands)
 	case in.Trigger == "apply":
 		// the pending feeds, which settle adds, the custom lists, as a pass runs them, and the categories of a new download, as
-		// the walk runs them (a stopped one carries the marker, which keeps it), or never published: no probe, no outcome, no
-		// Extras
-		plan = Plan{Decision: Now}
+		// the walk runs them (a stopped one carries the marker, which keeps it), or never published, and the feeds to parse again, for
+		// which the stage asks no source: no probe, no outcome, no Extras
+		plan = Plan{Decision: Now, Refused: refused}
 		for _, c := range cands {
 			switch {
+			case c.stop == "feed_folder_unrecoverable":
+				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{}))
+			case reparse[c.feed.ID]:
+				item := b.prepare(c, feedstage.Change{Force: "parse"})
+				if keepsList(c) { // the stage follows the change, or holds one whose pre-script cannot run
+					item = b.hold(c, "none")
+				}
+				item.Reparse = item.Stopped == ""
+				plan.Items = append(plan.Items, item)
 			case c.feed.Custom:
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Force: "none"}))
 			case c.marker != "":
@@ -216,7 +246,17 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		// pfb_force_clear_validators()).
 		plan = b.walk(cands, true, nil)
 	}
-	return b.settle(plan, cands), nil
+	plan = b.settle(plan, cands)
+	runs := map[string]bool{}
+	for _, item := range plan.Items {
+		runs[item.Feed.ID] = true
+	}
+	settles := in.Trigger == "manual" && scope == "both"
+	plan.Differs = in.Trigger != "apply" && (in.ApplyOwed || settles) && slices.ContainsFunc(cands, func(c candidate) bool {
+		return (in.ApplyOwed || !runs[c.feed.ID]) && (c.stop == "" || c.stop == "credential_missing") && !c.feed.Custom && fetched(c) &&
+			c.stage.SettingsChanged(c.feed)
+	})
+	return plan, nil
 }
 
 // buildable reports whether a pending feed of cands can be built now: one stopped already makes no Update due.
@@ -531,6 +571,14 @@ func (b *builder) check(c candidate) verdict {
 	probe := c.stage.Fetcher.Probe(b.ctx, feedfetch.Feed{Dir: c.dir, Name: f.Name}, request)
 	switch probe.Decision {
 	case feedfetch.Unchanged:
+		// The source has the bytes of the saved download, which is its own from now on.
+		if source, ok := probeIdentity(c); ok {
+			if recorded, err := readRecord(c.path(feedstage.CopySource)); (err != nil || recorded != source) &&
+				writeWhole(c.path(feedstage.CopySource), source) != nil {
+				_ = dropStaleValidators(c, source) // the probe left the new source's
+				return verdict{stop: "probe_source_write_failed"}
+			}
+		}
 		return verdict{verdict: feedstage.VerdictUnchanged, outcome: OutcomeSuccess, probed: true}
 	case feedfetch.Changed:
 		if source, ok := probeIdentity(c); ok && regularExists(c.path(".probe")) &&
@@ -682,7 +730,8 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 		case err != nil:
 			c.stop = "feed_folder_unrecoverable"
 		case f.Missing != nil && b.in.Force == "parse" && regularExists(c.path(".orig")),
-			f.Missing != nil && !b.in.AllFeeds && keepsList(c):
+			f.Missing != nil && !b.in.AllFeeds && keepsList(c),
+			f.Missing != nil && b.in.Trigger == "apply" && !b.pending[f.ID] && fetched(c):
 			// makes no request
 		case f.Missing != nil:
 			// Its fail marker goes: it would start a retry each quarter hour, and no retry can download the feed.
@@ -777,25 +826,8 @@ func suffix(kind string) string { return map[string]string{"ipv4": "_v4", "ipv6"
 
 func (c candidate) path(suffix string) string { return filepath.Join(c.dir, c.feed.Name+suffix) }
 
-// probeIdentity names the source that a kept probe body and the published copy's validators are of: the transfer request's URL, user and rsync flag, by a digest.
-// The password is no part of it, nor any value of a credential set: a body fetched from the same URL as the same user is that
-// source's content whatever the password. A feed with a credential set is named by its template and its set. A feed that
-// transfers nothing has none.
-func probeIdentity(c candidate) (string, bool) {
-	if c.feed.Custom || c.feed.Format == "whois" || c.feed.Format == "asn" {
-		return "", false
-	}
-	request, reason := c.stage.Request(c.feed)
-	if reason != "" {
-		return "", false
-	}
-	parts := []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
-	if c.feed.Request != nil {
-		parts = []string{fmt.Sprintf("%q", c.feed.Template), c.feed.Credential}
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return hex.EncodeToString(sum[:]), true
-}
+// probeIdentity names the source a kept probe body stands for.
+func probeIdentity(c candidate) (string, bool) { return c.stage.SourceIdentity(c.feed) }
 
 // dropStaleProbe removes a kept probe body, its validators and its record unless the record names source: the next
 // ingest publishes a kept body without fetching (feedfetch), so a body fetched for another source must never reach it.
@@ -813,19 +845,22 @@ func dropStaleProbe(c candidate, source string) error {
 	return errors.Join(errs...)
 }
 
-// dropStaleValidators removes the published copy's validators when they are of another source than source, or of an unknown one, and
-// records source ("": no record): docs/misc/feeds-catalog.md, "A feed's ID".
+// dropStaleValidators removes the validators of the saved download when it came from another source than source: the next check then
+// asks the new address for its list, where one older than the copy would be "not modified" (issue #5692). Without a record nobody knows
+// whose they are: they go too, and from then on the download counts as source's, so that a later change of the source is seen (issue
+// #5909).
 func dropStaleValidators(c candidate, source string) error {
-	if source == "" {
-		return removeIfExists(c.path(feedstage.CopySource))
-	}
-	if recorded, err := readRecord(c.path(feedstage.CopySource)); err == nil && recorded == source {
+	recorded, err := readRecord(c.path(feedstage.CopySource))
+	if source == "" || err == nil && recorded == source {
 		return nil
 	}
 	for _, suffix := range feedfetch.ValidatorSuffixes() {
 		if err := removeIfExists(c.path(suffix)); err != nil {
 			return err
 		}
+	}
+	if err == nil || !present(c.path(".orig")) {
+		return nil
 	}
 	return writeWhole(c.path(feedstage.CopySource), source)
 }

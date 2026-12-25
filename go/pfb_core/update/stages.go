@@ -43,8 +43,8 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
-// apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
-// not be launched (issue #4598: Core owns apply retries), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
+// apply's DNSBLIP sets beside the others), whether an apply is owed since one failed or began to parse feeds again (issue #5909)
+// and a firewall reload since one could not be launched (issue #4598: Core owns apply retries), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -86,8 +86,9 @@ func readUpdaterState(dir string) updaterState {
 	return st
 }
 
-// ApplyOwed reports whether the Updater's state in dir records an apply that failed (a firewall reload it did not launch
-// included) and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
+// ApplyOwed reports whether the Updater's state in dir records an apply as owed: one failed (a firewall reload it did not launch
+// included) or began to parse feeds again after a changed setting, or a manual Update left out a feed with one (issue #5909), and none
+// has made that good since. Core's scheduler then asks for an apply Update.
 func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
 }
@@ -538,10 +539,14 @@ func (u *updater) changeDetection() error {
 		u.token, u.fileToken = nil, ""
 	}
 	// Until the settle succeeds, the earlier pending feeds and every feed this Update runs stay pending: an apply that
-	// defers or fails, or a stage that fails, leaves them to the next Update.
+	// defers or fails, or a stage that fails, leaves them to the next Update. For a feed that an apply only parses again
+	// (worklist.Item.Reparse) an apply is owed from here on instead.
+	u.state.ApplyOwed = u.state.ApplyOwed || plan.Differs
 	held := slices.Concat(u.pending, plan.PendingFeeds)
 	for _, item := range plan.Items {
-		if item.Stopped == "" && !slices.Contains(held, item.Feed.ID) {
+		if item.Reparse {
+			u.state.ApplyOwed = true
+		} else if item.Stopped == "" && !slices.Contains(held, item.Feed.ID) {
 			held = append(held, item.Feed.ID)
 		}
 	}
@@ -551,6 +556,9 @@ func (u *updater) changeDetection() error {
 	}
 	if err := u.pendingAfter(slices.Compact(held)); err != nil {
 		return err
+	}
+	for _, f := range plan.Refused {
+		u.noteRefusedScripts(f)
 	}
 	for _, item := range plan.Items {
 		if item.Stopped != "" {
@@ -748,9 +756,10 @@ func refusedAccess(f feedstage.Feed, reason string) string {
 }
 
 // failedTransfer is whether r counts against the retry cap: a failed transfer, as pfb_download_failure() logs its FAIL line;
-// not a cancelled one, nor a feed that fails at another stage.
+// not a cancelled one, nor a feed that fails at another stage or before it could ask its source (issue #5909).
 func failedTransfer(r feedstage.Result) bool {
-	return r.Disposition == "failed" && r.Stage == "fetch" && r.Reason != "cancelled"
+	return r.Disposition == "failed" && r.Stage == "fetch" &&
+		!slices.Contains([]string{"cancelled", "baseline_unavailable", "run_folder_failed"}, r.Reason)
 }
 
 // noteRefusedScripts records a failure of f for each of its list scripts that cannot run, and files a list_script_refused issue once
@@ -1152,10 +1161,11 @@ func emptyFile(f *os.File) bool {
 	return err != nil || fi.Size() == 0
 }
 
-// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded,
-// an owed firewall reload by any apply that launched one. It reports whether the state changed.
+// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded, but
+// for that of an Update that may have left out a feed with changed settings (worklist.Plan.Differs), an owed firewall
+// reload by any apply that launched one. It reports whether the state changed.
 func (u *updater) owe(res apply.Result) bool {
-	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
+	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both" && !u.plan.Differs
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
 	if paid {
 		u.state.ApplyOwed = false

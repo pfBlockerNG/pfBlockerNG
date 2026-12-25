@@ -1280,7 +1280,7 @@ list is Native, are not filtered.
 Lists stored by a Core without these rules change by themselves. The first Update that builds the IP lists recomputes every Deny
 list, as the stored digest of each names no kind and does not say whether it is a country's. The private and reserved addresses leave a Domain/AS list when it is next
 resolved, as a manual Update without a force and an apply do; a Reload filters the stored answer. The parse setting is new in the
-digest of every IP feed, so each is parsed once more from its stored download when it next runs, a held one at the next Reload.
+digest of every IP feed, so each is parsed once more from its stored download by the next apply or when it next runs, a held one too (issue #5909).
 
 **A table that did not load (issue #5214).** A Deny group whose set the last apply reported as failed stands in for no
 list of another group, a custom list included: from the next Update on, a list that gave up an address for it alone
@@ -2258,7 +2258,8 @@ judges the normalized download, so decompressed and decoded, before the reuse ru
 pre-script is configured; one that is configured but missing fails the feed at `script` instead (issue #4381). A feed judged no plain text fails at `parse` with `converter_script_needed`,
 and as for `no_usable_entry` nothing of the run is published. The two never come together: this one ends the run before the parse. Because the stored download is judged on every run, a switched
 setting takes effect at the next Update that runs the feed, without a download. Not every Update does: an apply-only one leaves out a
-feed it already has, and a feed on Hold with a list and no script waits for a Reload. A custom list is no download and is not judged; the text Core
+feed it already has, and a feed on Hold with a list and no script waits for a Reload, unless a setting that the list was made with
+changed too (issue #5909). A custom list is no download and is not judged; the text Core
 makes itself (whois, ASN, GeoIP, a workbook's addresses) is in lines. The MIME gates and `pfb_feed_sanity` are as before and come first.
 
 - **A web page** opens with `<!doctype html>`, `<html>` or another tag that opens a page (`<head>`, `<title>`, `<div>`, ...), after
@@ -2710,7 +2711,7 @@ and views it. With nothing forced, the Update is a plain detector-respecting one
 without downloading it. **Force download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
 that has its list and is on Hold or in a group whose Update Frequency is Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
 downloadable data** also takes the MaxMind, ASN, TOP1M and Blacklist data of the scope. A
-downloaded feed whose body is unchanged is not parsed again unless **Force parse** is on as well. The log is polled, not streamed: the client calls
+downloaded feed whose body is unchanged is not parsed again unless **Force parse** is on as well, it has a list script, or a setting that its parse reads changed. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque
 `next` string, and `update.startedAt` changing starts a clean log. A read-only **Schedule** view is Core's `GetSchedule`
 (last-run / next-due per job; "The pfBlockerNG service is not answering" in a row when no reply came, Core's own message when it answered with an

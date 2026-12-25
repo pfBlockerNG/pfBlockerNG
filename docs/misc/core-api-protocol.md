@@ -1502,7 +1502,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `trigger` | Runs | Other parameters |
 |---|---|---|
 | `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
-| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
+| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added), every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope`, `forceParse` and `forceDownload` are refused |
 
 What `forceDownload` downloads again, whether it is due or not and without asking the source whether it changed (issue #5906):
@@ -1514,9 +1514,23 @@ What `forceDownload` downloads again, whether it is due or not and without askin
 | `feeds` | every enabled feed of the scope, those included (issue #5857) |
 | `all` | what `feeds` does, and of the Extras what is set up and in use: with scope `ip` the MaxMind and ASN data, with `dnsbl` the TOP1M list and the archives of the selected Blacklist providers, with `both` all of them |
 
-A feed whose body turns out unchanged is not parsed again without `forceParse`, but for one with a list script and a typed Custom
+A feed whose body turns out unchanged is not parsed again without `forceParse`, but for one with a list script, one whose parse settings changed (below) and a typed Custom
 List. With it every feed of the scope is parsed again, whatever `forceDownload` is, one that `scheduled` leaves out from its saved
 download, without a request. Only a feed that `forceDownload` downloads while its credential set lacks a value is not run.
+
+An `apply` parses a feed or a Blacklist category again, without asking its source, when a setting that its parse reads is not the one its list was made with: a
+list script, a CIDR limit, the format or another one, but not `requireConverterScripts` or the ET IQRisk categories. An edited script counts as another one, and for a Starlark script so does a
+change of any `.star` file in the script folders, as it can `load` each of them. A feed that was never downloaded is downloaded. A changed
+source waits for the feed's next check: while the saved download came from another source than the feed has, an `apply` leaves the feed
+alone, whatever else changed. A DNSBL feed is not parsed again for a changed setting while the ICANN suffix list cannot be read. A pending feed whose credential set lacks a
+value is not parsed: the Update that runs it once the value is there follows its settings too.
+
+An `apply` also reports a feed whose list script cannot run (`list_script_refused`), and does not parse it for that alone, unless that script
+was there when the list was made: a feed whose post-script was deleted is parsed once more, and for a deleted pre-script each `apply`
+runs the feed, which keeps its list and fails (`script_failed`), or on `hold` is held.
+
+A `manual` Update without a force follows a changed parse setting too, and so for a feed on `hold`. One of both scopes that leaves out a feed with such a change, as
+`forceDownload` alone does for one set to `Never`, leaves an apply owed ([below](#update-command-version-2)), which follows it.
 
 A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` and `all` alone. Without its saved download,
 `forceParse` leaves its list as it is. When its download fails, the feed keeps its list and nothing retries it. A feed that has no list
@@ -1697,7 +1711,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
 | `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
-| `list_script_refused` | script | a list script of the feed does not exist or does not fit; a post-script is skipped, and for a pre-script the feed's list is not updated (`script_failed`, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
+| `list_script_refused` | script | a list script of the feed does not exist or does not fit; a post-script is skipped, and for a pre-script the feed's list is not updated (`script_failed` when the Update runs the feed, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
@@ -1724,7 +1738,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `rsync_failed` | download | rsync failed |
 | `rsync_too_large` | download | what rsync brought is over the size limit |
 | `rsync_unavailable` | download | Core was started without an rsync program |
-| `run_folder_failed` | download | the working folder of the feed could not be made |
+| `run_folder_failed` | download | the working folder of the feed could not be made, or the record of the download's source could not be written in it |
 | `run_folder_unrecoverable` | parse | an interrupted run of the feed could not be finished |
 | `safesearch_row_refused` | parse | a row of the SafeSearch data has the wrong shape and was left out |
 | `script_directory_invalid` | download | Core was started with a script folder it cannot use |
@@ -2820,9 +2834,14 @@ table it could not remove or re-block, and keeps no retry state: a failed apply 
 Core records an apply owed after any apply that failed (a non-zero exit other than 2 and 75, a signal or an unreadable
 result), and while one is owed its scheduler asks for an `apply` Update on a quarter hour with nothing due and
 scheduled work on; that Update builds the DNSBL data and applies the store again under the Update lock. A
-scheduled Update with feeds or Extras due but nothing changed runs its pass for the same reason. In an
+scheduled Update with feeds or Extras due but nothing changed runs its pass for the same reason. An
+`apply` that parses feeds again after a changed setting (issue #5909) records the debt before it parses the first: whatever then ends
+it, a crash, a deferral and a refused request included, a later apply loads their new lists. In an
 apply an unchanged table whose `ip/<alias>/apply` ledger entry is open is replaced from its mirror. The debt is paid by an
-apply of both scopes that succeeded; an owed reload, by any apply that launched one. A failed apply that
+apply of both scopes that succeeded, but not by that of a scheduled, retry or manual Update at whose start the list of a feed was made
+with other settings than the feed has now: such an Update may leave that feed out, so the `apply` Update is still asked for
+(issue #5909). A manual Update of both scopes, which settles every saved change, records the debt itself when it leaves out a feed whose
+settings changed since its list was made. An owed reload is paid by any apply that launched one. A failed apply that
 wrote no result line, or one Core cannot read whole, owes the firewall reload too: it may have needed one it did not launch.
 
 Besides the pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is
@@ -2833,8 +2852,8 @@ when the provider's folder holds its file (issue #5555): a category selected aft
 `apply` Update does so while the package and the Blacklist categories are on, a page save's too. A Reload (`forceParse` alone)
 that does not read a category's new download, as it parses the saved one, keeps the provider's marker (issue #5554). A category without a marker that fails is tried again by the next `apply` Update. A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
-at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
-value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending
+at its own next check or by the next Update that builds; a pending feed the apply could not start (a credential set without its
+value, a folder it cannot recover) stays in `pendingFeeds`; one that was not pending is only reported. Neither asks for another apply. On pfSense the Outpost's pending
 mark asks for the same `apply` Update, so nothing changes there.
 
 ### Hooks outside an Update

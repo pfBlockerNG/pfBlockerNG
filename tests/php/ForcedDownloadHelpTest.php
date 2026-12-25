@@ -27,6 +27,12 @@ final class ForcedDownloadHelpTest extends TestCase
 			self::page('pfblockerng_category_edit.php'));
 	}
 
+	public function testTheForceDownloadHelpSaysWhenAnUnchangedFeedIsProcessedAgain(): void
+	{
+		$this->assertStringContainsString('Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again only if it has a <strong>Pre-process Script</strong>'
+			. ' or a <strong>Post-process Script</strong>, or if a setting for its processing changed.', preg_replace("~'\s*\. '~", '', self::page('pfblockerng_update.php')));
+	}
+
 	/** @return array<string, array{array<string, mixed>, bool, string}> */
 	public static function posts(): array
 	{

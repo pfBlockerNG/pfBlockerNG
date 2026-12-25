@@ -33,15 +33,16 @@ const parsedSource = ".parsed.src"
 // digest of its text (issue #5857). A typed one has none.
 const ResolvedSource = ".orig.names"
 
+// CopySource is the suffix of the record of the source the saved download came from (SourceIdentity), published with it: a feed whose
+// source has changed since keeps the former download until it is downloaded again (issues #5692, #5909).
+const CopySource = ".orig.src"
+
 // retired are what a failed transfer still publishes: the validators it drops and the probe body it consumes (#2820).
 var retired = slices.Concat(feedfetch.ValidatorSuffixes(), probeFiles)
 
 // probeFiles are the change probe's body, its validators and the record of its source (stage 6), which an ingest consumes;
 // the body comes first.
 var probeFiles = []string{".probe", ".probe.etag", ".probe.lastmod", ".probe.size", ProbeSource}
-
-// CopySource is the suffix of the record stage 6 keeps of the source that the published copy's validators are of (issue #5692).
-const CopySource = ".orig.src"
 
 // ProbeSource is the suffix of the record stage 6 writes beside a kept probe body: the source the body was fetched from.
 const ProbeSource = ".probe.src"
@@ -59,7 +60,7 @@ var seeded = slices.Concat([]string{".orig", ChangedStamp}, feedfetch.DigestSuff
 // after the removals: the download with its digests and validators, the lists, the record of their input, and the record of a Custom List,
 // which beside an old list would keep the text from being resolved. Any other file a run leaves is never published.
 var published = append(slices.Clone(seeded[:len(seeded)-1]), ".fail", ".parsed.ip", ".parsed.ndjson", ".parsed.v4.ip", ".parsed.v6.ip",
-	parsedSource+"."+digest.XXH128, ResolvedSource)
+	parsedSource+"."+digest.XXH128, CopySource, ResolvedSource)
 
 // clearable are the suffixes a commit may remove: the seeded files the run removed, and the fail marker a transfer clears.
 var clearable = append(slices.Clone(seeded), ".fail")
