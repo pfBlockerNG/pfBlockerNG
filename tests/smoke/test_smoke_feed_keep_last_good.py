@@ -1,6 +1,8 @@
-"""A feed that fails past the Download Failure Threshold, on a live pfSense: keep the last good list.
+"""A feed that cannot be used, on a live pfSense: keep the last good list.
 
-Scenario:
+A list over Firewall Maximum Table Entries: see test_ip_list_over_the_table_limit_keeps_the_last_good_list.
+
+Scenario, a feed that fails past the Download Failure Threshold:
   Given an IPv4 Deny feed published by a full pass, a Download Failure Threshold of 1,
   and two download failures for the feed already counted today,
   when its source goes away and an update pass fails to download it,
@@ -96,3 +98,48 @@ def test_failed_feed_keeps_last_good_list_past_threshold(deployed_vm: SmokeVM) -
             f"[ ! -e {ERRLOG_SAVED} ] || {{ grep -v '{HEADER} ] Download FAIL' {ERRLOG} >> {ERRLOG_SAVED}; "
             f"mv -f {ERRLOG_SAVED} {ERRLOG}; }}"
         )
+
+
+def test_ip_list_over_the_table_limit_keeps_the_last_good_list(deployed_vm: SmokeVM) -> None:
+    """issue #6016: a list with more networks than Firewall Maximum Table Entries is refused until it fits.
+
+    Given a feed whose list is in its pf table, and Firewall Maximum Table Entries set to 100 (no filter reload follows, so
+    pf itself still takes more),
+    When the feed grows to 150 addresses and an Update downloads it,
+    Then the table keeps the earlier list and the sync status names the alias,
+    And once the limit is back, the next Update loads the same download and the entry closes.
+    """
+    vm = deployed_vm
+    limit = "system/maximumtableentries"
+    reuse = f"{h.CFG_GLOBAL}/pfb_reuse"
+    case = h.IpCase(aliasname="smkkeep", header="smkkeep", feed_url=h.write_local_feed(vm, FEED, f"{KEEP_IP}\n"))
+    saved_reuse = h.config_get(vm, reuse)
+    h.config_set(vm, reuse, "")
+    h.inject_ip_lists(vm, [case])
+    saved_limit = ""
+    try:
+        _update(vm)
+        saved_limit = h.config_get(vm, limit)
+        assert h.pfctl_table_members(vm, case.alias) == [KEEP_IP], "precondition: table published"
+
+        h.write_local_feed(vm, FEED, "".join(f"203.0.113.{i}\n" for i in range(1, 151)))
+        h.config_set(vm, limit, "100")
+        assert vm.ssh(f"touch {UPDATE_FLAG}").returncode == 0
+        h.reload(vm, "update")
+        members = h.pfctl_table_members(vm, case.alias)
+        assert members == [KEEP_IP], f"the last good list must stay in the table: {len(members)} members {members[:5]}"
+        status = vm.ssh(f"cat {h.PFB_DBDIR}/pfb_sync_status.json").stdout
+        assert f"{case.alias} - {HEADER} ] more than 100 networks" in status, status
+
+        h.config_set(vm, limit, saved_limit)
+        h.reload(vm, "update")
+        members = h.pfctl_table_members(vm, case.alias)
+        assert len(members) == 150, f"the same download must load once it fits: {len(members)} members {members[:5]}"
+        status = vm.ssh(f"cat {h.PFB_DBDIR}/pfb_sync_status.json").stdout
+        assert "networks" not in status, status
+    finally:
+        if saved_limit:
+            h.config_set(vm, limit, saved_limit)
+        h.config_set(vm, reuse, saved_reuse)
+        h.inject_ip_lists(vm, [])
+        vm.ssh(f"rm -f {h.PFB_DBDIR}/{FEED} {UPDATE_FLAG}")
