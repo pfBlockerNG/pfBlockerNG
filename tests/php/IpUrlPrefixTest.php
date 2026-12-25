@@ -41,6 +41,8 @@ final class IpUrlPrefixTest extends TestCase
 			'query, long'                    => ['http://name.example/?a=' . str_repeat('a', 10000) . '&ip=8.8.8.8/1', ['8.8.8.8']],
 			'query, escaped ampersand'       => ['<a href="http://name.example/?a=1&amp;ip=8.8.8.8/1">x</a>', ['8.8.8.8']],
 			'query, ampersand as a number'   => ['<a href="http://name.example/?a=1&#38;ip=8.8.8.8/1">x</a>', ['8.8.8.8']],
+			'query, ampersand, padded number' => ['<a href="http://name.example/?a=1&#038;ip=8.8.8.8/1">x</a>', ['8.8.8.8']],
+			'query, ampersand in capitals'   => ['<a href="http://name.example/?a=1&AMP;ip=8.8.8.8/1">x</a>', ['8.8.8.8']],
 			'query, ampersand in hex'        => ['<a href="http://name.example/?a=1&#x26;ip=8.8.8.8/1">x</a>', ['8.8.8.8']],
 			'query, two URLs'                => ['http://a.example/?ip=8.8.8.8/1 http://b.example/?ip=9.9.9.9/1', ['8.8.8.8', '9.9.9.9']],
 			'query, URL after a name'        => ['Org:http://name.example/?ip=8.8.8.8/1', ['8.8.8.8']],
@@ -77,6 +79,7 @@ final class IpUrlPrefixTest extends TestCase
 			'network after a query key only' => ['ip=8.8.8.0/24', ['8.8.8.0/24']],
 			'network after "http: "'         => ['http: 8.8.8.0/24', ['8.8.8.0/24']],
 			'address host, a path'           => ['http://8.8.8.8/1', ['8.8.8.8']],
+			'URL ending in amp, a semicolon' => ['http://name.example/camp;8.8.8.0/24', ['8.8.8.0/24']],
 			'link text, no-break space'      => ['http://name.example/?a&nbsp;8.8.8.0/24', ['8.8.8.0/24']],
 			'network after a drive letter'   => ['c:/x=8.8.8.0/24', ['8.8.8.0/24']],
 			'network after a digit and http' => ['1http:8.8.8.0/24', ['8.8.8.0/24']],
@@ -126,7 +129,7 @@ final class IpUrlPrefixTest extends TestCase
 		}
 	}
 
-	/** A feed row holds up to 1 MiB; its URL is read whole, whatever fills it. */
+	/** A feed row holds up to 1 MiB: whatever fills its URL, the address in it loads alone. */
 	#[DataProvider('fillers')]
 	public function testPrefixLengthInAUrlAsLongAsARowMayBe(string $filler): void
 	{
@@ -140,8 +143,35 @@ final class IpUrlPrefixTest extends TestCase
 		return ['text' => ['a'], 'ampersands' => ['&'], 'parameters' => ['a&'], 'escaped ampersands' => ['&amp;'], 'in hex' => ['&#x26;']];
 	}
 
+	/** The URL is read to its end, so the network before it keeps its prefix length. */
+	#[DataProvider('longUrls')]
+	public function testNetworkBesideALongUrlKeepsItsPrefixLength(string $filler): void
+	{
+		$line = '8.8.8.0/24,http://name.example/?' . str_repeat($filler, intdiv(1048000, strlen($filler))) . 'ip=9.9.9.9/1';
+		$this->assertSame(['8.8.8.0/24', '9.9.9.9'], pfb_ip_parse_line($line, self::config('_v4', 'regex'))['entries']);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function longUrls(): array
+	{
+		return ['ampersands' => ['&'], 'parameters' => ['a&'], 'escaped ampersands' => ['&amp;']];
+	}
+
+	public function testASearchForUrlsThatFailsKeepsNoPrefixLength(): void
+	{
+		$line = 'http://name.example/?' . str_repeat('&amp;', 20000) . 'ip=8.8.8.8/1';
+		$limit = ini_set('pcre.backtrack_limit', '3000');
+		try {
+			$this->assertSame(['8.8.8.8'], pfb_ip_regex_matches('v4', $line, pfb_ip_regex_config()));
+		} finally {
+			ini_set('pcre.backtrack_limit', (string) $limit);
+		}
+	}
+
 	public function testTheSearchedTextIsTheRowWhenNoRowIsGiven(): void
 	{
+		$this->assertSame(['8.8.8.0/24', '9.9.9.9'],
+		    pfb_ip_regex_matches('v4', '8.8.8.0/24 http://name.example/?ip=9.9.9.9/1', pfb_ip_regex_config()));
 		$this->assertSame(['8.8.8.8'], pfb_ip_regex_matches('v4', 'http://name.example/?ip=8.8.8.8/1', pfb_ip_regex_config()));
 	}
 
