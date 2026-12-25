@@ -3641,7 +3641,8 @@ function pfb_dnsbl_save_feed_ip_files(bool $parse_ok, bool $over_cap, string $ba
 // good list and asks for the rebuild: the '.update' marker stays (the next scheduled check reads it,
 // see pfb_update_check()), and the downloaded copy loses its hash and validators, so a conditional
 // fetch cannot answer "unchanged". The copy itself stays: a pass that cannot download keeps serving it.
-function pfb_dnsbl_build_failed_retry(string $folder, string $header, string $orig_path, bool $hold = FALSE): void {
+function pfb_dnsbl_build_failed_retry(string $folder, string $header, string $orig_path, bool $hold = FALSE,
+	string $reason = 'The list could not be written whole'): void {
 	unlink_if_exists("{$folder}/{$header}.bk");
 	if (!$hold) {	// a Hold feed downloads once and never again: the marker would send it to the network
 		@touch("{$folder}/{$header}.update");
@@ -3656,7 +3657,7 @@ function pfb_dnsbl_build_failed_retry(string $folder, string $header, string $or
 		@unlink("{$src_base}.md5");
 		@unlink(substr($orig_path, 0, -strlen('.orig')) . '.rules');
 	}
-	pfb_logger("\n[ {$header} ] The list could not be written whole -- the last good list stays" . ($hold ? " (Hold: no retry)" : " and the next update retries") . "\n", 2);
+	pfb_logger("\n[ {$header} ] {$reason} -- the last good list stays" . ($hold ? " (Hold: no retry)" : " and the next update retries") . "\n", 2);
 }
 
 // issue #1097: fwrite(FALSE)/fclose(FALSE) throw TypeError on PHP 8 ('@' only

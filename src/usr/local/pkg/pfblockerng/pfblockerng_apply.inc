@@ -1538,6 +1538,77 @@ function pfb_filter_reload_exec(): int {
 	return ($retval === 0) ? 0 : -1;
 }
 
+/**
+ * TRUE when the rows of an IP list collected so far, one per line, are more networks than $limit, pfSense's Firewall Maximum
+ * Table Entries (issue #6016); $ip_data is empty then. Repeated rows count once; with $aggregate the rows count as CIDR
+ * Aggregation leaves them. $checked is the length at the last look: the shortest row, '1::' and its line end, is 4 bytes, so
+ * a normal list costs one comparison per row, and the buffer never grows past about twice the limit.
+ */
+function pfb_ip_list_over_limit(string &$ip_data, int &$checked, int $limit, bool $last, bool $aggregate): bool {
+	if ($limit < 1 || (!$last && strlen($ip_data) - $checked < $limit * 4)) {
+		return FALSE;
+	}
+	if (substr_count($ip_data, "\n") > $limit) {
+		$rows = $aggregate ? pfb_ip_aggregated_rows($ip_data) : '';
+		if ($rows === '') {
+			$seen = [];
+			for ($start = 0; ($end = strpos($ip_data, "\n", $start)) !== FALSE && count($seen) <= $limit; $start = $end + 1) {
+				$row = substr($ip_data, $start, $end - $start);
+				$key = ip2long($row);	// an integer key takes less memory than a string
+				if (!isset($seen[$key === FALSE ? $row : $key])) {
+					$seen[$key === FALSE ? $row : $key] = TRUE;
+					$rows .= "{$row}\n";
+				}
+			}
+		}
+		if (substr_count($rows, "\n") > $limit) {
+			$ip_data = '';
+			return TRUE;
+		}
+		$ip_data = $rows;
+	}
+	$checked = strlen($ip_data);
+	return FALSE;
+}
+
+/** The IPv4 rows as iprange aggregates them, or '' when it cannot. */
+function pfb_ip_aggregated_rows(string $rows): string {
+	global $pfb;
+	$in  = (string) @tempnam($pfb['dbdir'], 'pfb_lim_');
+	$out = (string) @tempnam($pfb['dbdir'], 'pfb_lim_');
+	$made = '';
+	if ($in !== '' && $out !== '' && @file_put_contents($in, $rows) === strlen($rows)) {
+		exec(escapeshellarg($pfb['iprange'] ?? '/usr/local/bin/iprange') . ' ' . escapeshellarg($in) . ' > ' . escapeshellarg($out) . ' 2>/dev/null', $none, $status);
+		$made = $status === 0 ? (string) @file_get_contents($out) : '';
+	}
+	@unlink($in);
+	@unlink($out);
+	return $made;
+}
+
+// The sync status names the alias while any of its lists is over the limit. The '.limit' file of a refused list stays until the
+// list is built again, so a pass that does not read the list keeps the entry.
+function pfb_ip_limit_ledger(array $list, string $alias, string $origdir, int $limit, string $ledger_dir): void {
+	$over = [];
+	$vtype = (string) ($list['vtype'] ?? '');
+	foreach ($list['row'] ?? [] as $row) {
+		if (empty($row['url']) || ($row['state'] ?? '') == 'Disabled') {
+			continue;
+		}
+		$header = ($row['header'] ?? '') . $vtype;
+		if (is_file("{$origdir}/{$header}.limit")) {
+			$over[] = $header;
+		}
+	}
+	if ($over === []) {
+		pfb_sync_status_close('ip', $alias, 'limit', $ledger_dir);
+		return;
+	}
+	pfb_sync_status_open('ip', $alias, 'limit',
+		"[ {$alias} - " . implode(', ', $over) . " ] more than {$limit} networks, the Firewall Maximum Table Entries",
+		$ledger_dir);
+}
+
 // Main pfBlockerNG function
 function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool {
 	global $g, $pfb, $pfbarr;
@@ -5357,6 +5428,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							}
 
 								$feed_oversize = 0;
+								$ip_limit = (int) $pfb['table_limit'];
+								$ip_aggregate = $list['vtype'] == '_v4' && $pfb['agg'] === PfbToggle::On;
+								$ip_checked = 0;
+								$ip_over = FALSE;
 								if (($fhandle = @fopen($pfb_parse_path, 'r')) !== FALSE) {
 									$ip_notice_budget = array('shown' => 0, 'dropped' => 0);
 									unset($pfb['parse_fail_rows']["{$pfb['ip_parse_err']}|{$header}"]);
@@ -5381,11 +5456,32 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										if ($replayed_line['detailed_parse_fail']) {
 											pfb_parse_fail_log($header, $line, $replayed_line['raw_line'], $pfb['ip_parse_err'], $ip_lineno, TRUE);
 										}
+										if (pfb_ip_list_over_limit($ip_data, $ip_checked, $ip_limit, FALSE, $ip_aggregate)) {
+											$ip_over = TRUE;
+											break;
+										}
 								}
+									$ip_over = $ip_over || pfb_ip_list_over_limit($ip_data, $ip_checked, $ip_limit, TRUE, $ip_aggregate);
+									unlink_if_exists("{$file_dwn}.limit");
 							}
 							if ($fhandle) {
 								@fclose($fhandle);
 								pfb_log_feed_notices_summary($ip_notice_budget);
+							}
+							// issue #6016: the last good list stays in service. A row with none gets an empty list, as one without IPs
+							// does below, and waits for its feed to be due.
+							if ($ip_over) {
+								pfb_list_script_cleanup_staged($pfb_parse_path, $pfb_staged_path, known_path: "{$file_dwn}.pre");
+								pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold',
+									"More than {$ip_limit} networks, the Firewall Maximum Table Entries of pfSense");
+								@touch("{$file_dwn}.limit");
+								if (!file_exists("{$pfbfolder}/{$header}.txt") && !@filesize("{$pfb['aliasdir']}/{$alias}.txt")) {
+									@file_put_contents("{$pfbfolder}/{$header}.txt", $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}\n" : '', LOCK_EX);
+								}
+								if (!empty($pfb['supp_restore_headers'][$header])) {
+									$pfb['supp_apply_failed'] = TRUE;
+								}
+								continue;
 							}
 							if ($feed_oversize > 0) {
 								pfb_logger("\n[ {$header} ] {$feed_oversize} line(s) over " . PFB_FEED_MAX_LINE_BYTES . " bytes skipped\n", 2);
@@ -5591,6 +5687,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// alias-pass, iff no row in it failed -- a per-row close let a later
 				// feed's success mask an earlier feed's still-live failure.
 				pfb_download_ledger_close_if_clean('ip', $alias, $pfb_dl_failed, $pfb['dbdir']);
+				pfb_ip_limit_ledger($list, $alias, $pfb['origdir'], (int) $pfb['table_limit'], $pfb['dbdir']);
 
 				// issue #1958/#2059: ADR-61 symmetric ownership -- close the 'script'
 				// stage entry once for the WHOLE alias-pass, iff no row's pre- or
