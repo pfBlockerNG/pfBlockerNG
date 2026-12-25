@@ -921,7 +921,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 			}
 
 			// Update config.xml, if changes required
-			if ($orig_rules_nocreated != $new_rules_nocreated) {
+			if (pfb_rules_differ($orig_rules_nocreated, $new_rules_nocreated)) {
 				config_set_path('filter/rule', $new_rules);
 				write_config('pfBlockerNG: saving Firewall rules');
 			}
@@ -938,7 +938,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 
 	// If 'Rule Changes' are found, utilize the 'filter_configure()' function, if not, utilize 'pfctl replace' command
 	$pfb_table_failed = [];
-	if ($pfb_reload || $pfb['autorules'] && ($orig_rules_nocreated ?? []) != ($new_rules_nocreated ?? []) || $pfb['enable'] !== PfbToggle::On || $pfb['remove']) {
+	if ($pfb_reload || $pfb['autorules'] && pfb_rules_differ($orig_rules_nocreated ?? [], $new_rules_nocreated ?? []) || $pfb['enable'] !== PfbToggle::On || $pfb['remove']) {
 
 		if (!$pfb['save']) {
 			$log = "\n===[  Aliastables / Rules  ]================================\n\n";

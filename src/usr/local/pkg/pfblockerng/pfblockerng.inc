@@ -19109,6 +19109,25 @@ function pfb_syslog_logging_needs_update($current, $want) {
 }
 
 /**
+ * Whether two rules, or two lists of rules, differ in the text that config.xml holds: != takes the gateways '1e1' and '10e0' for the same,
+ * and !== a tracker that is a number for another one than its text (issue #5959). The order of a rule's keys is no difference.
+ */
+function pfb_rules_differ(mixed $old, mixed $new): bool {
+	if (!is_array($old) || !is_array($new)) {
+		return is_array($old) || is_array($new) || (string) $old !== (string) $new;
+	}
+	if (count($old) !== count($new)) {
+		return TRUE;
+	}
+	foreach ($old as $key => $value) {
+		if (!array_key_exists($key, $new) || pfb_rules_differ($value, $new[$key])) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/**
  * Diff two filter-rule arrays, restricted to pfBlockerNG-owned rules (pfb_is_managed_obj()
  * on the rule 'descr'). Returns the descr lists of pfB rules created / modified / removed
  * between $old_rules and $new_rules, plus a 'reordered' flag = TRUE when no pfB rule was
@@ -19141,7 +19160,7 @@ function pfb_diff_managed_rules(array $old_rules, array $new_rules): array {
 	$removed  = array_values(array_diff(array_keys($old_map), array_keys($new_map)));
 	$modified = [];
 	foreach (array_intersect(array_keys($old_map), array_keys($new_map)) as $descr) {
-		if ($old_map[$descr] != $new_map[$descr]) {
+		if (pfb_rules_differ($old_map[$descr], $new_map[$descr])) {
 			$modified[] = $descr;
 		}
 	}
