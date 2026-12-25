@@ -1041,7 +1041,10 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		}
 
 		if (!$parse_error) {
-			$sanitized = pfb_sanitize_ipaddr($line, $custom, $pfbcidr, $suppression);
+			// issue #5974: pass the cut token only when it holds a '/' and $line holds another '/' after that separator, the one case a later column's slash makes pfb_sanitize_ipaddr() read the row as a bare host (#1933).
+			$pfb_sep = strcspn($line, "\t,;|\"'");
+			$pfb_token = substr($line, 0, $pfb_sep);
+			$sanitized = pfb_sanitize_ipaddr(str_contains($pfb_token, '/') && strpos($line, '/', $pfb_sep) !== FALSE ? $pfb_token : $line, $custom, $pfbcidr, $suppression);
 			$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 			if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
 				array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
