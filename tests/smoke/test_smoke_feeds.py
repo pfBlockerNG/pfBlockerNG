@@ -313,6 +313,29 @@ def test_ip_http_range_feed_loads(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
         assert h.pfctl_rule_has_alias(deployed_vm, spec.alias), f"no loaded pf rule references {spec.alias}"
 
 
+def test_ip_feed_reads_a_number_after_an_address_in_a_url_as_part_of_the_url(deployed_vm: SmokeVM) -> None:
+    """issue #5504: an address inside a URL loads alone; a network beside the URL keeps its prefix length.
+
+    Given an IPv4 feed with two URLs whose query holds an address and a number, and a network in the column after a URL,
+    When an Update loads it,
+    Then the table holds the two addresses and not their neighbours, and all of the network.
+    """
+    rows = (
+        "http://name.example/?ip=203.0.113.9/25\n"
+        '<a href="http://name.example/?a=1&amp;ip=203.0.113.201/25">x</a>\n'
+        "http://name.example/list,198.51.100.0/24\n"
+    )
+    feed = h.write_local_feed(deployed_vm, "url_prefix_v4.txt", rows)
+    spec = h.IpCase(aliasname="smokeurlprefix", feed_url=feed, header="smokeurlprefix", family="v4")
+
+    with h.CaseContext(deployed_vm, spec):
+        members = h.pfctl_table_members(deployed_vm, spec.alias)
+        for address in ("203.0.113.9", "203.0.113.201", "198.51.100.7"):
+            assert _covered_by(members, address), f"{address} not in {spec.alias}: {members}"
+        for neighbour in ("203.0.113.10", "203.0.113.202"):
+            assert not _covered_by(members, neighbour), f"{neighbour} is in {spec.alias}: {members}"
+
+
 def test_ipv6_http_feed_loads(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """IPv6 over HTTP: ``ip_ipv6.txt`` (single + /48) loads into the v6 alias table.
 
