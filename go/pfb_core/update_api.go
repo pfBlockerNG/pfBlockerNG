@@ -24,7 +24,7 @@ import (
 
 // retryApplyDelay is how long after an Update's end the apply refused meanwhile starts: it replaces the ended Update's log and
 // result, which the CLI verbs and the Update page read with one GetUpdate a second.
-const retryApplyDelay = 3 * time.Second
+const retryApplyDelay = 5 * time.Second
 
 // newUpdates builds Core's scheduler and Update gate for --update-cmd. An empty path means no scheduler, and both are nil.
 // The optional maintenance command owns a distinct worker lane and fixed maintenance.log receipts in stateDir; the Update log,
@@ -74,7 +74,11 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
 	retryApply := time.AfterFunc(retryApplyDelay, func() { // issue #5868
-		sched.RetryApply(func() { _, _ = st.Reload(context.Background()) }) // a failed read keeps the values read last; Launch logs it
+		sched.RetryApply(func() {
+			if _, err := st.Reload(context.Background()); err != nil { // the old values can say that nothing is due: nothing else would log it
+				logf("the settings could not be read again for the refused apply Update, the values read last are used: %v", err)
+			}
+		})
 	})
 	gate.Released = func() { retryApply.Reset(retryApplyDelay) } // one timer: a release as an Update starts must not cut the delay after its end
 	sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {

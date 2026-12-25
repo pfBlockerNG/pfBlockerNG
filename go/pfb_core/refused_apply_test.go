@@ -23,7 +23,7 @@ func TestAnApplyRefusedWhileAnUpdateRunsStartsWhenThatUpdateEnds(t *testing.T) {
 			adapter := newFakeAdapter(t, `{"version":1,"revision":5,"settings":{}}`)
 			flags, _ := loopFlags(t)
 			c := startCore(t, scratchDir(t), append([]string{"--update-cmd", f.path, "--update-loop", "--settings-backend-cmd", adapter.path}, flags...)...)
-			wantJSON(t, c.post("StartUpdate", `{"requestId":"run-now","trigger":"manual","scope":"both","force":"none"}`), http.StatusOK, `{}`)
+			wantJSON(t, c.post("StartUpdate", `{"requestId":"run-now","trigger":"manual","scope":"both"}`), http.StatusOK, `{}`)
 			waitFor(t, func() bool { return f.runs() == 1 }) // the manual Update has read its settings and waits in its apply
 
 			adapter.reply(`{"version":1,"revision":6,"settings":{},"platform":{"pendingToken":"new","pendingApply":true}}`)
