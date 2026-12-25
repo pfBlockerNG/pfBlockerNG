@@ -7018,6 +7018,8 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 		if (array_key_exists('action', $feed)) {
 			$cells['action'] = ['action', ucfirst($feed['action'])];
 		}
+		// issue #5907: the read gives a GeoIP feed stored on Hold as enabled
+		$old['state'] = array_search($row['state'] ?? '', PFB_CORE_FEED_STATES, TRUE) ?: ($old['state'] ?? NULL);
 		foreach ($cells as $field => [$key, $token]) {
 			if ($feed[$field] !== ($old[$field] ?? NULL) || ($key === 'url' && $feed['format'] !== ($old['format'] ?? NULL))) {
 				$row[$key] = $token;
