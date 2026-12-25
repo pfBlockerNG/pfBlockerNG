@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -225,13 +226,18 @@ func TestResourceCallsAllocateAConstant(t *testing.T) {
 		"GetResourceBody":    func() { discard("GetResourceBody", bodyParams("ip-set/G0/ipv4", "1", "members", "")) },
 	} {
 		call() // warm the connection
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		call()
-		runtime.ReadMemStats(&after)
-		if got := after.TotalAlloc - before.TotalAlloc; got > budget {
-			t.Errorf("%s allocated %d bytes; want at most %d", what, got, budget)
+		// The count is the whole process's, and what else runs in it only adds to it (#5894): the smallest of a few calls tells.
+		least := uint64(math.MaxUint64)
+		for range 5 {
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			call()
+			runtime.ReadMemStats(&after)
+			least = min(least, after.TotalAlloc-before.TotalAlloc)
+		}
+		if least > budget {
+			t.Errorf("%s allocated %d bytes at least; want at most %d", what, least, budget)
 		}
 	}
 }

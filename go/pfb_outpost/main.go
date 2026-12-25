@@ -324,10 +324,10 @@ func (s *supervisor) once(ctx context.Context) string {
 		s.logf("cannot start Core: %v", err)
 		return "cannot start Core: " + err.Error()
 	}
+	s.link.Store(mine) // before the pid file: who finds that one can call Core (#5980)
 	if err := writePID(s.pidfile, cmd.Process.Pid); err != nil {
 		s.logf("cannot write %s: %v", s.pidfile, err)
 	}
-	s.link.Store(mine)
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	why := ""
