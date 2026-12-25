@@ -18729,6 +18729,69 @@ function pfb_unbound_py_new_lists_fit_alone(array $paths, int $whitelist_entries
 }
 
 
+// Feeds to keep at their last published list so the rest fits in RAM: largest growth first, and the
+// shortest prefix of that order for which $fits is TRUE. NULL when no feed grew, or when the lists do
+// not fit even with every one of those feeds held. At most one check of the full set, then a halving.
+function pfb_unbound_py_feeds_to_hold(array $manifest_feeds, array $raw_metadata, string $stage_dir, callable $fits): ?array {
+	global $pfb;
+
+	$last = array();
+	foreach (pfb_unbound_py_manifest_raw_paths($pfb['unbound_py_sources']) as $path) {
+		// A link is not the list the resolver has (it can name a file outside this generation).
+		if (!is_link($path) && is_file($path)) {
+			$last[basename($path, '.raw')] = $path;
+		}
+	}
+	$growth = array();
+	foreach ($manifest_feeds as $row) {
+		if ($row['provenance'] !== 'feed') {
+			continue;
+		}
+		$header = $row['feed'];
+		$new = "{$stage_dir}/{$header}.raw";
+		$prev = $last[$header] ?? '';
+		// Identical bytes are not growth: a sampled estimate could say otherwise.
+		if ($prev !== '' && $raw_metadata[$header] === array('bytes' => @filesize($prev), 'hash' => @hash_file('xxh128', $prev))) {
+			continue;
+		}
+		$permit = ($row['mode'] ?? '') === 'permit';
+		$charge = static fn(string $path): int => pfb_unbound_py_distinct_lines_bytes(array($path), $permit ? array($path) : array()) ?? 0;
+		$grown = $charge($new) - $charge($prev);
+		if ($grown <= 0) {
+			continue;
+		}
+		$growth[$header] = $grown;
+	}
+	if ($growth === array()) {
+		return NULL;
+	}
+	arsort($growth);
+	$order = array_keys($growth);
+	$prefix = static function (int $count) use ($order, $last): array {
+		$held = array();
+		foreach (array_slice($order, 0, $count) as $name) {
+			$held[$name] = $last[$name] ?? '';
+		}
+		return $held;
+	};
+	$count = count($order);
+	if (!$fits($prefix($count))) {
+		return NULL;
+	}
+	$low = 0;
+	$high = $count;
+	while ($high - $low > 1) {
+		$mid = intdiv($low + $high, 2);
+		if ($fits($prefix($mid))) {
+			$high = $mid;
+		} else {
+			$low = $mid;
+		}
+	}
+	return $prefix($high);
+}
+
+
 // ADR-10: PRIMARY RAM gate for the zero-downtime swap (the Python watcher re-checks it as a
 // safety net). The background rebuild holds the live matcher structures and the new ones
 // resident at once; on a constrained box that bust would OOM mid-swap. Mirrors the Python
@@ -18928,12 +18991,12 @@ function pfb_dnsbl_manifest_outdated(array $feeds): bool {
 // Tell why a publication failed. Each Update tries again, and the log has the cause each time. The notice comes once for the
 // same cause, rows and settings ('pfb_dnsbl_told' holds the last one told; a list built since removes it). A retry of a waiting
 // list whose record cannot be written (a full disk) only logs: it would tell the cause on every Update.
-function pfb_dnsbl_publish_notice(string $notice): void {
+function pfb_dnsbl_publish_notice(string $notice, string $told = 'pfb_dnsbl_told'): void {
 	global $pfb;
 
 	// The lists in use are converged, so the ledger's 'apply' entry closes: what waits has a stage of its own, with the last cause.
 	pfb_sync_status_open('dnsbl', 'dnsbl', 'publish', $notice, $pfb['dbdir']);
-	$told	= "{$pfb['dbdir']}/pfb_dnsbl_told";
+	$told	= "{$pfb['dbdir']}/{$told}";
 	$record	= $notice . "\n" . ($pfb['dnsbl_publish_for'] ?? '');
 	if (@file_get_contents($told) === $record) {
 		return;
@@ -19088,6 +19151,66 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		}
 	}
 
+	// Every later restart builds these lists with no RAM gate: what cannot fit even alone is not published.
+	// A feed that grew too far is held back, so the rest still goes out. HSTS/PSL are the files this pass's
+	// settings name: the apply writes the module ini after this.
+	$user_whitelist = pfb_dnsbl_whitelist_lines();
+	$fit_top1m = $top1m_enabled ? array($top1m_source) : array();
+	$fit_resident = array_filter(pfb_unbound_py_resident_files(pfb_unbound_py_resident_switches()) ?? array(), 'is_file');
+	$permit = array_column(array_filter($manifest_feeds, static fn(array $row): bool => ($row['mode'] ?? '') === 'permit'), 'feed');
+	// $held is header => last list, or '' when that feed has none and is left out.
+	$fits = static function (array $held) use ($stage_dir, $raw_metadata, $permit, $user_whitelist, $fit_top1m, $fit_resident): bool {
+		$paths = $plain = array();
+		foreach (array_keys($raw_metadata) as $header) {
+			$path = $held[$header] ?? "{$stage_dir}/{$header}.raw";
+			if ($path === '') {
+				continue;
+			}
+			$paths[] = $path;
+			if (in_array($header, $permit, TRUE)) {
+				$plain[] = $path;
+			}
+		}
+		return pfb_unbound_py_new_lists_fit_alone(array_merge($paths, $fit_top1m, $fit_resident), count($user_whitelist), $plain) !== FALSE;
+	};
+	$held = array();
+	if (!$fits(array())) {
+		$chosen = pfb_unbound_py_feeds_to_hold($manifest_feeds, $raw_metadata, $stage_dir, $fits);
+		if ($chosen === NULL) {
+			rmdir_recursive($stage_dir);
+			$pfb['dnsbl_held'] = array();
+			$pfb['dnsbl_publish_refused'] = TRUE;
+			pfb_logger("\nDNSBL update not published: the new lists do not fit in RAM even on their own (hw.usermem; an"
+				. " estimate with a safety margin); the previous lists are still in use", 2);
+			pfb_dnsbl_publish_notice('DNSBL update not applied: the new lists do not fit in RAM even on their own'
+				. ' (an estimate with a safety margin, so lists close to the limit can be refused),'
+				. ' so they were not published and the previous lists are still in use. If this update built a list again,'
+				. ' it did not apply the whitelist or DNSBL setting changes made since the last applied update either. Reduce the DNSBL lists or add RAM,'
+				. ' then run an Update.');
+			return FALSE;
+		}
+		$held = $chosen;
+		foreach ($held as $header => $last_path) {
+			$staged = "{$stage_dir}/{$header}.raw";
+			if ($last_path === '') {
+				@unlink($staged);
+				unset($raw_metadata[$header]);
+				continue;
+			}
+			if (!@unlink($staged) || (!@link($last_path, $staged) && !@copy($last_path, $staged))) {
+				return $abort_generation('last list');
+			}
+			$hash = @hash_file('xxh128', $staged);
+			if ($hash === FALSE) {
+				return $abort_generation('last list');
+			}
+			$raw_metadata[$header] = array('bytes' => filesize($staged), 'hash' => $hash);
+		}
+		$manifest_feeds = array_values(array_filter($manifest_feeds,
+			static fn(array $row): bool => ($held[$row['feed']] ?? NULL) !== ''));
+	}
+	$pfb['dnsbl_publish_refused'] = FALSE;
+
 	$generation_hash = hash_init('xxh128');
 	ksort($raw_metadata, SORT_STRING);
 	foreach ($raw_metadata as $header => $meta) {
@@ -19127,32 +19250,6 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		$manifest_feed['raw'] = "{$generation_base}/{$manifest_feed['raw']}";
 	}
 	unset($manifest_feed);
-
-	// Every later restart builds the published lists with no RAM gate of its own: lists that cannot
-	// fit in RAM even alone are not published, and the previous publication stays. The HSTS/PSL files
-	// are the ones this pass's settings name: the apply writes the module ini after this.
-	$user_whitelist = pfb_dnsbl_whitelist_lines();
-	$fit_paths = array_merge(array_map(static fn($header) => "{$generation_dir}/{$header}.raw", array_keys($raw_metadata)),
-		$top1m_enabled ? array($top1m_source) : array(),
-		array_filter(pfb_unbound_py_resident_files(pfb_unbound_py_resident_switches()) ?? array(), 'is_file'));
-	$allow_paths = array();
-	foreach ($manifest_feeds as $manifest_feed) {
-		if (($manifest_feed['mode'] ?? '') === 'permit') {
-			$allow_paths[] = "{$raw_parent}/{$manifest_feed['raw']}";
-		}
-	}
-	$pfb['dnsbl_publish_refused'] = pfb_unbound_py_new_lists_fit_alone($fit_paths, count($user_whitelist), $allow_paths) === FALSE;
-	if ($pfb['dnsbl_publish_refused']) {
-		$discard_unpublished_generation();
-		pfb_logger("\nDNSBL update not published: the new lists do not fit in RAM even on their own (hw.usermem; an"
-			. " estimate with a safety margin); the previous lists are still in use", 2);
-		pfb_dnsbl_publish_notice('DNSBL update not applied: the new lists do not fit in RAM even on their own'
-			. ' (an estimate with a safety margin, so lists close to the limit can be refused),'
-			. ' so they were not published and the previous lists are still in use. If this update built a list again,'
-			. ' it did not apply the whitelist or DNSBL setting changes made since the last applied update either. Reduce the DNSBL lists or add RAM,'
-			. ' then run an Update.');
-		return FALSE;
-	}
 
 	// Synthetic whole-TLD blacklist feed (DNSBL_TLD): the Python build emits these
 	// as whole-TLD ZONE entries from config.tld_wildcard_blacklist, so no raw file is needed.
@@ -19258,7 +19355,24 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		return FALSE;
 	}
 
-	pfb_sync_status_close('dnsbl', 'dnsbl', 'publish', $pfb['dbdir']);
+	$pfb['dnsbl_held'] = array_keys($held);
+	sort($pfb['dnsbl_held'], SORT_STRING);
+	if ($pfb['dnsbl_held'] === array()) {
+		@unlink("{$pfb['dbdir']}/pfb_dnsbl_held");
+		pfb_sync_status_close('dnsbl', 'dnsbl', 'publish', $pfb['dbdir']);
+	} else {
+		$named = array();
+		foreach ($pfb['dnsbl_held'] as $name) {
+			$named[] = ($held[$name] === '')
+				? "{$name} (no earlier list, so it is not in use yet)"
+				: "{$name} (its last list stays in use)";
+		}
+		$text = 'DNSBL: the new lists do not fit in RAM (an estimate with a safety margin), so these feeds were held back: '
+			. implode(', ', $named)
+			. '. Everything else was published. They are tried again at each Update; reduce the DNSBL lists or add RAM.';
+		pfb_logger("\n{$text}", 2);
+		pfb_dnsbl_publish_notice($text, 'pfb_dnsbl_held');
+	}
 	return $manifest;
 }
 
