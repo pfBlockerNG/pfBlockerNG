@@ -388,7 +388,7 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
-*Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on. While `dns/pfb_zta_mode` is `tag`, `monitor` or `enforce`, `dns/pfb_zta_interfaces` names an interface
+*Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on, or a Group Policy for its clients. While `dns/pfb_zta_mode` or the `ztaMode` of a policy is `tag`, `monitor` or `enforce`, `dns/pfb_zta_interfaces` names an interface
 and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client's device that address, or it is exempt. `monitor` also logs the denied ones,
 and `enforce` rejects and logs them. A save takes effect at once, without an Update or a filter reload.*
 
@@ -416,8 +416,12 @@ and `enforce` rejects and logs them. A save takes effect at once, without an Upd
 - *Which clients. A client of pfB-DNS gets pinholes and waits for them unless the neighbour table has it on an interface that is not protected. A client without
   an entry there gets them, as a router can stand between them. So does one on a bridge or a member of one: pf sees its connections on
   the member, and the neighbour table has it on the bridge.*
+- *Group Policies. `pfbDNS.perClient()` works out the mode of each client: that of its first policy that sets one (`ztaMode`), else `dns/pfb_zta_mode`; Bypass all is `off` at
+  its place in the order. The firewall gets networks, not policies: those of the clients that are off (`exemptFrom`), of Monitor and of Enforce (`clientpolicy.Generation.Covered()`), and for each
+  policy with exempt destinations (`ztaExempt`) its clients with them (`exempt`). The interfaces are the same for all policies. A policy counts from the Update that brings it, and only
+  while DNSBL is on. When an exempt alias does not exist, the policy exempts nothing and the notice about Group Policies names it.*
 - *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; pf
-  follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, and from the clients that a Group Policy with Bypass all, a temporary
+  follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, to the members of a policy's `ztaExempt` from its clients, and from the clients that a Group Policy with the mode off or Bypass all, a temporary
   bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
   change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While a policy exempts its clients and some User has a MAC address, Core reads the neighbour table each minute: an exempt device may never ask pfB-DNS, and one that took its address is never denied. With DNSBL off, no policy and no bypass applies, so no client is exempt. While pfB-DNS does not serve, the policies it served last stay in force, and a temporary bypass that begins or ends then counts within a minute. After a restart of Core whose pfB-DNS cannot start, no policy exempts anybody. A Core that starts
   leaves the firewall as it is until pfB-DNS serves, or fails to start: before that it does not know who is bypassed.*
@@ -432,10 +436,10 @@ and `enforce` rejects and logs them. A save takes effect at once, without an Upd
   of ours is in the ruleset. pf sees a destination there after its translation, so a port forward, 1:1 NAT or NAT
   reflection to an internal network is exempt with it. The exempt networks are in tables of `userrules/pfb_zta` itself.
   The package's removal flushes the anchors (`pfb_zta_teardown()`), as pfSense would go on evaluating them.*
-- *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied`, only the packet that opens a connection for TCP. It
+- *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied` from the clients in the table `pfb_zta_monitor`, only the packet that opens a connection for TCP. It
   is pfB-ZTA's own rule in its own anchor, so Core switches it with a `replace`. The Outpost knows it by its tracker (`link.ZTAMonitorRule`), as
   pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass all` are exempt, so they are not logged.*
-- *Enforce. The anchor `userrules/pfb_zta_enforce`, which pf evaluates after `userrules/pfb_zta`, rejects what is still tagged `pfb_zta_denied`, before
+- *Enforce. The anchor `userrules/pfb_zta_enforce`, which pf evaluates after `userrules/pfb_zta`, rejects what is still tagged `pfb_zta_denied` from the clients in its table `pfb_zta_enforce`, before
   any rule of the administrator. It logs what Monitor logs, with a tracker of its own (`link.ZTAEnforceRule`), and Core writes the events to
   `ip_block.log`. It rejects, and does not drop, so that the client stops at once and the firewall learns its MAC address. A `replace` loads the anchor last, and not at all while pf refuses the pinholes of a client, and one that turns Enforce off empties it before
   anything that can fail. Connections that are open keep their states. A Core that crashes, and safe mode, change nothing in pf: Enforce goes on, though the DNS-only Core of safe mode

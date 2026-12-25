@@ -65,6 +65,8 @@ const PFB_POLICY_LABELS = [
 	'safeSearchDoh'         => 'Block DNS over HTTPS Servers',
 	'safeSearchDohList'     => 'DNS over HTTPS Servers',
 	'logging'               => 'Block Response and Logging',
+	'ztaMode'               => 'Zero Trust Mode',
+	'ztaExempt'             => 'Zero Trust Exempt Destinations',
 	'policyOnlyGroups'      => 'DNSBL Groups for Policies Only',
 ];
 
@@ -446,6 +448,11 @@ function pfb_policy_content_parse(array $post, array $stored, array $servers): a
 			if (!ctype_digit($value) || $content[$field] < $arg[0] || $content[$field] > $arg[1]) {
 				$errors[] = sprintf(gettext('%1$s must be a whole number from %2$d to %3$d.'), $label, $arg[0], $arg[1]);
 			}
+		} elseif ($field === 'ztaExempt') {
+			$content[$field] = $value;
+			if ($value !== '' && $value !== ($stored[$field] ?? '') && !in_array($value, pfb_policy_alias_names(), TRUE)) {
+				$errors[] = sprintf(gettext('The Host or Network alias "%s" does not exist.'), $value);
+			}
 		} else {
 			$content[$field] = $value;
 			if (!array_key_exists($value, $arg)) {
@@ -591,7 +598,7 @@ function pfb_policy_clients_put(array $now, array $wanted): void {
  */
 function pfb_policy_features(): array {
 	$names = ['fallthrough' => gettext('Fall through'), 'on' => gettext('On'), 'off' => gettext('Off'), 'confusable' => gettext('Confusable names only'),
-		'Disable' => gettext('Off'), 'Moderate' => gettext('Moderate'), 'Strict' => gettext('Strict')];
+		'Disable' => gettext('Off'), 'Moderate' => gettext('Moderate'), 'Strict' => gettext('Strict')] + pfb_zta_modes();
 	$features = [];
 	foreach (pfb_core_policy_content_fields() as $field => [, $kind, $settings]) {
 		if ($kind === 'enum' && isset($settings['fallthrough'])) {
@@ -618,10 +625,14 @@ function pfb_policy_summary(array $policy): array {
 			$parts[] = PFB_POLICY_LABELS[$feature] . ': ' . $settings[$policy[$feature]];
 		}
 	}
+	if ($policy['ztaExempt'] !== '') { // the policy applies without it too, so pfb_policy_missing() does not name it
+		$parts[] = PFB_POLICY_LABELS['ztaExempt'] . ': ' . (in_array($policy['ztaExempt'], pfb_policy_alias_names(), TRUE) ? $policy['ztaExempt']
+			: sprintf(gettext('%s (does not exist)'), $policy['ztaExempt']));
+	}
 	return $parts;
 }
 
-/** The firewall aliases a User Group can point at: Host and Network ones that are not pfBlockerNG's own. @return list<string> */
+/** The firewall aliases a User Group, or Zero Trust, can point at: Host and Network ones that are not pfBlockerNG's own. @return list<string> */
 function pfb_policy_alias_names(): array {
 	$aliases = array_filter((array) config_get_path('aliases/alias', []), static fn(mixed $a): bool => is_array($a) && in_array($a['type'] ?? '', ['host', 'network'], TRUE)
 		&& ($a['name'] ?? '') !== '' && !str_starts_with((string) $a['name'], 'pfB_'));

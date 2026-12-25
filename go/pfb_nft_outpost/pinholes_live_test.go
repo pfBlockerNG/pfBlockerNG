@@ -204,7 +204,7 @@ table inet admin {
 	}
 	s.logGroup = "7"
 	open := []link.Pinhole{hole("10.9.0.10", "198.18.0.7", 600), hole("2001:db8:9::10", "2001:db8:8::7", 600)}
-	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Monitor: true, Open: open})
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Monitor: link.Everyone(), Open: open})
 	// a TCP packet that opens no connection is of one that is over: denied, and not logged
 	// (the flags byte alone, an ACK: "tcp flags set" writes the header length with it, and Linux 7.0 skips such a write)
 	if out, err := lan("nft", "add table ip late; add chain ip late out { type filter hook output priority mangle; tcp dport 9 @th,104,8 set 0x10; }"); err != nil {
@@ -246,7 +246,7 @@ table inet admin {
 		packets, _ = strconv.Atoi(strings.Fields(after)[0])
 		return packets
 	}
-	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Enforce: true, Open: open})
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Enforce: link.Everyone(), Open: open})
 	wants("with Enforce", map[[2]string]string{{"10.9.0.10", "198.18.0.7"}: "allowed", {"2001:db8:9::10", "2001:db8:8::7"}: "allowed"})
 	nftRun(t, nftPath, platform)
 	for _, c := range []struct {
@@ -310,7 +310,7 @@ table inet admin {
 	// the platform suspends Enforce with one command: what is denied stays marked, and the next replace has it reject again
 	nftRun(t, nftPath, "flush chain inet pfb_zta enforce\n")
 	wants("suspended", map[[2]string]string{{"10.9.0.10", "198.18.0.8"}: "denied", {"2001:db8:9::10", "2001:db8:8::7"}: "allowed"})
-	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Enforce: true})
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Enforce: link.Everyone()})
 	nftRun(t, nftPath, platform)
 	_, _ = lan("ping", "-n", "-c", "1", "-W", "1", "-I", "10.9.0.10", "198.18.0.8")
 	if n := counted("denied"); n != 0 {

@@ -99,8 +99,9 @@ type pfbDNS struct {
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	pinholes *pinhole.Keeper                // pfB-ZTA's, in the firewall (#5744)
 	endHoles context.CancelFunc             // stops pinholes, once no reply can need one
-	protects *pinhole.Protection            // what the settings and the platform have pinholes protect, without ExemptFrom; nil before the first configuration; the worker's alone
+	protects *pinhole.Protection            // what the settings and the platform have pinholes protect, without what depends on the client; nil before the first configuration; the worker's alone
 	exempts  *time.Timer                    // looks again who is exempt, when that may have changed; the worker's alone
+	mode     string                         // pfB-ZTA's for a client whose policies set none; the worker's alone
 	bypass   decider.Bypass                 // whom pfB-DNS bypassed when it last served; the worker's alone
 	noDNSBL  bool                           // the configuration to serve has no DNSBL, so nobody is bypassed; the worker's alone
 	settled  bool                           // bypass is known in this run, or pfB-DNS could not start; the worker's alone
@@ -307,6 +308,7 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	if cfg != nil {
 		h.noDNSBL = cfg.NoModule
 		var missing []string
+		h.mode = pfbSettings(in.pfbdns).text("ztaMode")
 		*h.protects, missing = facts.protection(in.pfbdns, h.held.Load().aliases.Aliases)
 		warnings = append(warnings, missing...)
 	}
@@ -332,9 +334,10 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	return clients
 }
 
-// protect has the pinholes protect h.protects, with the clients exempt that a Group Policy with Bypass all, a temporary bypass or the
-// bypass list applies to now (#5744): they are not held to pfB-DNS's answers either. While pfB-DNS does not serve, what it bypassed last
-// stays in force, with the bypass list as it is by then.
+// protect has the pinholes protect h.protects, with the mode that each client has now (#5744): that of its first Group Policy that sets one, else
+// h.mode. The clients that are off are exempt, and so are those that a Group Policy with Bypass all, a temporary bypass or the bypass list
+// applies to: they are not held to pfB-DNS's answers either. While pfB-DNS does not serve, what it decided by last stays in force, with the bypass
+// list as it is by then.
 // Until it first serves in this run, or cannot start, the firewall keeps what the run before told it.
 func (h *pfbDNS) protect() {
 	if h.exempts != nil {
@@ -360,18 +363,11 @@ func (h *pfbDNS) protect() {
 		if h.noDNSBL {
 			h.bypass = decider.Bypass{}
 		}
-		p.ExemptFrom, p.Unsettled = networks(h.bypass.List), !h.settled
-		if len(h.bypass.Policies) > 0 {
+		if p.Unsettled = !h.settled; h.settled {
 			if compiled == nil {
 				compiled = h.compile(h.bypass.Clients, true).policies // compileClients leaves them as they are until pfB-DNS serves
 			}
-			if compiled.NeedsMAC() { // one of them may be exempt by it: an exempt device may never ask, and one that took its address is never denied
-				h.neighbours.fresh(h.ctx)
-				again = minute
-			}
-			covered, timed := compiled.Covered(h.bypass.Policies, h.neighbours.macs(), now)
-			p.ExemptFrom = networks(slices.Concat(h.bypass.List, covered))
-			if timed { // a Schedule changes with the minute, and a clock that is set is seen within one
+			if h.perClient(&p, compiled, now) {
 				again = minute
 			}
 		}
@@ -380,6 +376,62 @@ func (h *pfbDNS) protect() {
 		}
 	}
 	h.pinholes.Protect(p)
+}
+
+// perClient sets what of p depends on the client, by the policies of g at now, and reports whether nothing tells of the next change of it. p protects
+// nothing when no policy can set a mode but off, and h.mode is off.
+func (h *pfbDNS) perClient(p *pinhole.Protection, g *clientpolicy.Generation, now time.Time) (again bool) {
+	const off = "off"
+	all, modes, on := g.ZTA(), map[string]string{clientpolicy.Baseline: h.mode}, h.mode != off
+	for _, z := range all {
+		modes[z.Policy] = z.Mode
+		on, again = on || z.Mode != "" && z.Mode != off, again || z.Timed // a Schedule changes with the minute, and a clock that is set is seen within one
+	}
+	if !on {
+		*p = pinhole.Protection{}
+		return false
+	}
+	for _, id := range h.bypass.Policies {
+		modes[id] = off
+	}
+	p.ExemptFrom = networks(h.bypass.List)
+	covered := func(is func(policies []string) bool) []netip.Prefix {
+		return networks(g.Covered(is, h.neighbours.macs(), now))
+	}
+	if len(modes) == 1 && len(all) == 0 { // no policy says anything
+		covered = func(is func(policies []string) bool) []netip.Prefix {
+			if is([]string{clientpolicy.Baseline}) {
+				return link.Everyone()
+			}
+			return nil
+		}
+	} else if g.NeedsMAC() { // an exempt device may never ask, and one that took its address is never denied
+		h.neighbours.fresh(h.ctx)
+		again = true
+	}
+	of := func(mode string) []netip.Prefix {
+		return covered(func(policies []string) bool {
+			i := slices.IndexFunc(policies, func(id string) bool { return modes[id] != "" }) // Baseline has one
+			return modes[policies[i]] == mode
+		})
+	}
+	p.ExemptFrom = networks(slices.Concat(p.ExemptFrom, of(off)))
+	p.Monitor, p.Enforce = of("monitor"), of("enforce")
+	for _, z := range all {
+		to := networks(z.ExemptTo)
+		from := covered(func(policies []string) bool {
+			for _, id := range policies {
+				if id == z.Policy || slices.Contains(h.bypass.Policies, id) { // after Bypass all no policy applies
+					return id == z.Policy
+				}
+			}
+			return false
+		})
+		if len(from) > 0 && len(to) > 0 {
+			p.Exempt = append(p.Exempt, link.PinholeExemption{From: from, To: to})
+		}
+	}
+	return again
 }
 
 // serveLeases has the gateway serve the local records with the document's leases that have not expired, a failed family's kept

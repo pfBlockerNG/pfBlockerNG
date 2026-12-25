@@ -5835,17 +5835,27 @@ function pfb_zta_modes(): array {
 	return ['off' => gettext('Disabled'), 'tag' => gettext('Tag only'), 'monitor' => gettext('Monitor'), 'enforce' => gettext('Enforce')];
 }
 
+/** The strongest Mode of pfB-ZTA in use: $mode, that of DNS > General, or one that an enabled policy of $policies sets for its clients. */
+function pfb_zta_strongest_mode(string $mode, array $policies): string {
+	$used = [$mode, ...array_column(array_filter($policies, static fn(array $p): bool => $p['enabled']), 'ztaMode')];
+	return array_key_last(array_intersect_key(pfb_zta_modes(), array_flip($used))) ?? 'off';
+}
+
 /**
- * What the Zero Trust section says of pfB-ZTA's rules (issue #5744), HTML: '' while the stored $mode is off, else what Core's DNS $status
- * (pfb_dns_core_status()) reports, and that the Outpost suspended Enforce because Core cannot run in safe mode either.
+ * What the Zero Trust section says of pfB-ZTA's rules (issue #5744), HTML: '' while $mode is off, else what Core's DNS $status
+ * (pfb_dns_core_status()) reports, and that the Outpost suspended Enforce because Core cannot run in safe mode either. $policyOnly: no
+ * more than Group Policies set $mode.
  *
  * @param ?array<string, mixed> $status
  */
-function pfb_zta_status(string $mode, ?array $status): string {
+function pfb_zta_status(string $mode, ?array $status, bool $policyOnly = FALSE): string {
 	$active = ['tag' => gettext('Active: tags new connections.'), 'monitor' => gettext('Active: logs the connections that count as denied.'),
 		'enforce' => gettext('Active: rejects and logs the connections that count as denied.')][$mode] ?? '';
 	if ($active === '') {
 		return '';
+	}
+	if ($policyOnly) {
+		$active .= ' ' . sprintf(gettext('Only a Group Policy sets <strong>%s</strong>, for its clients.'), pfb_zta_modes()[$mode]);
 	}
 	$safe = pfb_core_safe_mode();
 	if ($mode === 'enforce' && ($safe['suspended'] ?? 0) > 0) {
@@ -5860,7 +5870,8 @@ function pfb_zta_status(string $mode, ?array $status): string {
 		'on' => $active,
 		'pending' => gettext('The rules are being set up.'),
 		'refused' => sprintf(gettext('The firewall refuses the rules: %s'), htmlspecialchars((string) ($zta['error'] ?? ''), ENT_QUOTES)),
-		'off' => gettext('Not active. It needs <strong>pfB-DNS</strong> to be enabled and a protected interface that exists.'),
+		'off' => gettext('Not active. It needs <strong>pfB-DNS</strong> to be enabled and a protected interface that exists.') . (!$policyOnly ? ''
+		    : ' ' . gettext('A change of a Group Policy applies with the next Update.')),
 		default => gettext('The pfBlockerNG Core service does not answer.') . ($mode !== 'enforce' ? ''
 		    : ' ' . gettext('Enforce blocks nothing while the service is stopped, and keeps blocking while it restarts after a crash.')),
 	};
@@ -6343,6 +6354,8 @@ function pfb_core_policy_content_fields(): array {
 		'safeSearchDoh'         => $feature,
 		'safeSearchDohList'     => $list('host', $listed),
 		'logging'               => $enum(...PFB_DNSBL_CONCRETE_MECHANISMS),
+		'ztaMode'               => $enum('fallthrough', ...array_keys(pfb_zta_modes())),
+		'ztaExempt'             => ['', 'string', static fn(string $v): bool => preg_match('/^[^\p{C}<>"]{0,128}$/Du', $v) === 1],
 	];
 }
 
@@ -6357,6 +6370,9 @@ function pfb_core_policy_clients_settings(): array {
 	$stored = pfb_core_table_text('dnsbl/pfb_client_policies');
 	if ($stored !== '') {
 		$value = json_decode((string) base64_decode($stored, TRUE), TRUE);
+		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744)
+			$value['policies'] = array_map(static fn(mixed $p): mixed => is_array($p) ? $p + ['ztaMode' => 'fallthrough', 'ztaExempt' => ''] : $p, $value['policies']);
+		}
 		if (pfb_core_table_faults($value, $fields, 'policy/clients') === []) {
 			return pfb_core_table_ordered($value, $fields);
 		}

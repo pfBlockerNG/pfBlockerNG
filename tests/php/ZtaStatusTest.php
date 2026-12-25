@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /** Issue #5744 -- what the Zero Trust section says of pfB-ZTA's rules, and the notice of a firewall that refuses them. */
 #[CoversFunction('pfb_zta_status')]
+#[CoversFunction('pfb_zta_strongest_mode')]
 #[CoversFunction('pfb_core_settings_backend')]
 #[CoversFunction('pfb_core_settings_request_refusal')]
 final class ZtaStatusTest extends TestCase
@@ -69,6 +70,27 @@ final class ZtaStatusTest extends TestCase
 			$this->assertStringContainsString('Suspended since ' . date('Y-m-d H:i:s', 1800000900), pfb_zta_status('enforce', $status));
 		}
 		$this->assertStringContainsString('Active: logs', pfb_zta_status('monitor', $on), 'only Enforce is suspended');
+	}
+
+	/** The section also reports what a Group Policy sets for its clients, and which of the two it is. */
+	public function testTheStatusIsThatOfTheStrongestModeInUse(): void
+	{
+		$policies = static fn(string ...$modes): array => array_map(static fn(string $m): array => ['enabled' => TRUE, 'ztaMode' => $m], $modes);
+		foreach ([
+			'no policy'                 => ['off', [], 'off'],
+			'policies that set none'    => ['tag', $policies('fallthrough', 'off'), 'tag'],
+			'a policy alone'            => ['off', $policies('monitor', 'fallthrough'), 'monitor'],
+			'a stronger policy'         => ['monitor', $policies('enforce', 'tag'), 'enforce'],
+			'a weaker one'              => ['enforce', $policies('monitor'), 'enforce'],
+			'one that is off'           => ['off', [['enabled' => FALSE, 'ztaMode' => 'enforce']], 'off'],
+		] as $case => [$mode, $all, $want]) {
+			$this->assertSame($want, pfb_zta_strongest_mode($mode, $all), $case);
+		}
+		$on = pfb_zta_status('enforce', ['zta' => ['state' => 'on']], TRUE);
+		$this->assertStringContainsString('Active: rejects', $on);
+		$this->assertStringContainsString('Only a Group Policy sets <strong>Enforce</strong>', $on);
+		$this->assertStringContainsString('the next Update', pfb_zta_status('enforce', ['zta' => ['state' => 'off']], TRUE));
+		$this->assertStringNotContainsString('Group Policy', pfb_zta_status('enforce', ['zta' => ['state' => 'on']]) . pfb_zta_status('enforce', ['zta' => ['state' => 'off']]));
 	}
 
 	public function testANoticeOfItsOwnSaysThatTheFirewallRefusesTheRules(): void

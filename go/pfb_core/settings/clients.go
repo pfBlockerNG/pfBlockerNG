@@ -2,13 +2,16 @@ package settings
 
 import "github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 
-const clientName = `^[^\p{C}<>"]{1,128}$`
+const (
+	clientName       = `^[^\p{C}<>"]{1,128}$`
+	clientNameOrNone = `^[^\p{C}<>"]{0,128}$`
+)
 
 // policyClientsProjection is settings/policy/clients (issue #1621): the Users, the User Groups, and which policies apply to which groups
 // and when, in their order. clientpolicy has its rules. A User is named by its name, as are the platform's aliases and Schedules; a
 // group and a policy by IDs that stay when the name changes. A label is what to call an alias or a Schedule whose name is an ID. tests/core/fixtures/settings_policy_clients_parity.json is the parity fixture.
 func policyClientsProjection() Projection {
-	const name, nameOrNone, id = clientName, `^[^\p{C}<>"]{0,128}$`, `^[A-Za-z0-9._-]{1,128}$`
+	const name, nameOrNone, id = clientName, clientNameOrNone, `^[A-Za-z0-9._-]{1,128}$`
 	text := func(field, pattern string) Field {
 		return Field{Name: field, Type: TypeString, Default: "", Pattern: pattern}
 	}
@@ -57,9 +60,13 @@ func ClientPolicies(values map[string]any) clientpolicy.Config {
 			Users: texts(g, "users", "user"), Networks: texts(g, "networks", "network"), Aliases: texts(g, "aliases", "alias"), AliasLabels: labels})
 	}
 	for _, p := range items(values, "policies") {
+		mode := p["ztaMode"].(string)
+		if mode == FallThrough {
+			mode = ""
+		}
 		c.Policies = append(c.Policies, clientpolicy.Policy{ID: p["id"].(string), Name: p["name"].(string), Enabled: p["enabled"].(bool),
 			Groups: texts(p, "userGroups", "group"), Schedule: p["schedule"].(string), ScheduleLabel: p["scheduleLabel"].(string),
-			DNSBLGroups: texts(p, "dnsblGroups", "group")})
+			DNSBLGroups: texts(p, "dnsblGroups", "group"), ZTAMode: mode, ZTAExempt: p["ztaExempt"].(string)})
 	}
 	return c
 }

@@ -175,6 +175,8 @@ func clientFaults(c clientpolicy.Config, problems []clientpolicy.Problem) []stri
 			group := groups[p.Group]
 			faults = append(faults, fmt.Sprintf("the Group Policy %q does not apply: there is no Host or Network alias %q, which its User Group %q points at",
 				policy.Name, cmp.Or(group.AliasLabels[p.Name], p.Name), group.Name))
+		case p.Kind == clientpolicy.MissingExempt:
+			faults = append(faults, fmt.Sprintf("the Group Policy %q exempts no destination from Zero Trust: there is no Host or Network alias %q", policy.Name, p.Name))
 		case p.Kind == clientpolicy.MissingGroup:
 			faults = append(faults, fmt.Sprintf("the Group Policy %q does not apply: the DNSBL group %q, which it uses, does not exist or is disabled", policy.Name, p.Name))
 		default:

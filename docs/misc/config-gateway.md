@@ -298,7 +298,7 @@ Authorization = property of **write**, not call site (generalises
     (`dnsConfigOf()`) for `DDR`, which needs a DNS Name.
   - **`dns/pfb_zta_mode`** (issue #5744, plain string): `off`, `tag` (tag each new connection), `monitor` (also log the denied ones) or `enforce` (reject and log them); default
     `off`, and anything else reads as `off` in Core. Sync `local`, as the interfaces below. New key, no grandfather. Written by DNS > General, read by Core's
-    configuration.
+    configuration. It is the mode of the clients without a Group Policy that sets one (`ztaMode` in `dnsbl/pfb_client_policies`).
   - **`dns/pfb_zta_interfaces`** (issue #5744, plain string): the interface tokens whose clients pfB-ZTA protects, comma-joined; default `''` =
     none, sync `local` (per node: only the node that answered a client knows its pinholes). New key, no grandfather. Written by DNS > General, which
     refuses a mode other than `off` without one (`pfb_validate_zta_post()`). Read by Core's configuration (`dnsFacts.protection()`).

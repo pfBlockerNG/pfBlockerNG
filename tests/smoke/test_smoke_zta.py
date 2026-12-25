@@ -10,6 +10,7 @@
 * Monitor logs the connections that are tagged as denied, and no others, for the reports;
 * Enforce rejects and logs them without a rule of the administrator, also in safe mode, until Core
   cannot run or the service stops;
+* a Group Policy has a mode and exempt destinations of its own for its clients;
 * a network of an interface without a gateway, the alias of exempt destinations and a bypassed client are
   never denied, and are again once that ends;
 * the pinholes outlive a filter reload and a restart of Core;
@@ -48,6 +49,7 @@ EXEMPT = h.dns_config_path("pfb_zta_exempt")
 ALIAS = "smoke5744"
 INSIDE, INSIDE_FIREWALL = "10.57.44.2", "10.57.44.1"  # a second network of the LAN interface; no host has the first
 SAVED = "/var/tmp/smoke5744.json"
+RESET = "/usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc core_reset"
 DOMAIN = h.unique_domain("zta")
 PATHS = json.dumps(
     [
@@ -107,6 +109,17 @@ if (config_get_path("captiveportal/{$cpzone}") !== NULL) {
     captiveportal_configure_zone(config_get_path("captiveportal/{$cpzone}"));
 }
 """
+# What the Group Policy editor posts for the second device, as the page's administrator
+POLICY = """
+require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
+if (!function_exists('isAllowedPage')) { function isAllowedPage($page) { return TRUE; } }
+$of = fn(string $kind): string => pfb_core_policy_clients_settings()[$kind][0]['id'] ?? '';
+$no = $of('userGroups') === '' ? pfb_policy_user_group_save(['name' => 'Second', 'networks' => '%(second)s']) : [];
+$post = ['ztaMode' => '%(mode)s', 'ztaExempt' => '%(exempt)s', 'loaded' => $of('policies'), 'name' => 'Second',
+    'enabled' => 'on', 'userGroups' => [$of('userGroups')], 'top1mCount' => '1000', 'logging' => 'disabled_log'];
+$no = array_merge($no, pfb_policy_save($post + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough')));
+echo $no ? implode('; ', $no) : 'OK';
+"""
 RESTORE = (
     PORTAL_OFF
     + """
@@ -157,7 +170,7 @@ class Net:
 
     def pf(self) -> str:
         return self.box.ssh(
-            "a=userrules/pfb_zta; /sbin/pfctl -a ${a}_enforce -sr; /sbin/pfctl -a $a -sr;"
+            "a=userrules/pfb_zta; for s in r T; do /sbin/pfctl -a ${a}_enforce -s$s; done; /sbin/pfctl -a $a -sr;"
             " for b in $(jot 64 0); do /sbin/pfctl -a $a/b$b -sr; done;"
             ' /sbin/pfctl -a "$a/*" -vsT'
         ).stdout
@@ -169,6 +182,32 @@ class Net:
 
     def monitored(self) -> list[tuple[str, str]]:
         return self.logged("ip_match.log", "177400701")
+
+    def rejects(self, src: str, dst: str) -> bool:
+        """Whether Enforce rejects a new connection, at once."""
+        return self.on_client(self.curl(src, dst, self.port)).endswith("rc=7")
+
+    def enforced(self) -> bool:
+        return "block return" in self.pf()
+
+    def asks(self, src: str) -> str:
+        """curl's exit status for the first server, right after a lookup of its name."""
+        dig = f"dig +short +tries=1 +time=5 -b {src} @{FIREWALL} one.{DOMAIN}; "
+        said = self.on_client(dig + self.curl(src, self.one, self.port)).split()
+        return said[-1] if said[0] == self.one else f"DNS answers {said[:-1]}"
+
+    def without_a_rule_on_the_tag(self) -> None:
+        """No rule of the administrator on the tag, no portal (it blocks the second device) and no crash of Core."""
+        self.box.ssh(RESET, timeout=120)
+        done = h.php_eval(
+            self.box,
+            PORTAL_OFF
+            + "$rules = array_filter(config_get_path('filter/rule', []), fn($r) => $r['descr'] !== 'smoke5744 denied');"
+            "config_set_path('filter/rule', array_values($rules)); write_config('smoke 5744: no rule'); echo 'OK';",
+        )
+        assert "OK" in done.stdout, done.stdout + done.stderr
+        h.apply_filter_sync(self.box)
+        h.wait_core_api(self.box)
 
     def kill_core_until(self, mark: str) -> None:
         """Kill each Core as it comes up until the Outpost's crash file has mark."""
@@ -195,7 +234,9 @@ class Net:
         return h.php_eval(
             self.box,
             "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
-            "echo pfb_zta_status((string) PfbConfig::read('dns/pfb_zta_mode'), pfb_dns_core_status());",
+            "$general = (string) PfbConfig::read('dns/pfb_zta_mode');"
+            "$used = pfb_zta_strongest_mode($general, pfb_core_policy_clients_settings()['policies']);"
+            "echo pfb_zta_status($used, pfb_dns_core_status(), $used !== $general);",
         ).stdout
 
     def portal(self) -> str:
@@ -460,18 +501,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
 
 
 def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) -> None:
-    # Given no rule of the administrator on the tag, no portal (it blocks the second device) and no crash of Core
-    reset = "/usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc core_reset"
-    net.box.ssh(reset, timeout=120)
-    done = h.php_eval(
-        net.box,
-        PORTAL_OFF
-        + "$rules = array_filter(config_get_path('filter/rule', []), fn($r) => $r['descr'] !== 'smoke5744 denied');"
-        "config_set_path('filter/rule', array_values($rules)); write_config('smoke 5744: enforce'); echo 'OK';",
-    )
-    assert "OK" in done.stdout, done.stdout + done.stderr
-    h.apply_filter_sync(net.box)
-    h.wait_core_api(net.box)
+    net.without_a_rule_on_the_tag()
     h.config_set(net.box, ZTA, "lan")
     h.config_set(net.box, MODE, "tag")
     h.await_pfb_dns_settings(net.box)
@@ -479,12 +509,9 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
     assert net.reaches(CLIENT_LAN_IP, net.two), f"something blocks without Enforce:\n{net.pf()}"
 
     # When Enforce is on: a connection without a lookup is rejected, at once, and logged as blocked
-    def enforced() -> bool:
-        return "block return" in net.pf()
-
     h.config_set(net.box, MODE, "enforce")
     h.await_pfb_dns_settings(net.box)
-    h.wait_until(enforced, timeout=20, interval=1, what="no Enforce rule in pf")
+    h.wait_until(net.enforced, timeout=20, interval=1, what="no Enforce rule in pf")
     refused = net.on_client(net.curl(CLIENT_LAN_IP, net.two, net.port))
     assert refused.endswith("rc=7"), f"not rejected (curl 7) but {refused}:\n{net.pf()}"
     blocked = (CLIENT_LAN_IP, net.two)
@@ -497,12 +524,7 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
     assert "Active: rejects" in net.status(), net.status()
 
     # and one to an address of a reply is let through, by the administrator's other rules
-    def asks(src: str) -> str:
-        dig = f"dig +short +tries=1 +time=5 -b {src} @{FIREWALL} one.{DOMAIN}; "
-        said = net.on_client(dig + net.curl(src, net.one, net.port)).split()
-        return said[-1] if said[0] == net.one else f"DNS answers {said[:-1]}"
-
-    assert asks(CLIENT_LAN_IP) == "rc=0", net.pf()
+    assert net.asks(CLIENT_LAN_IP) == "rc=0", net.pf()
     assert not net.reaches(CLIENT_LAN_IP, net.one, net.blocked_port), "Enforce overrides the administrator's rule"
     h.apply_filter_sync(net.box)
     assert not net.reaches(CLIENT_LAN_IP, net.two), f"the reload lost Enforce:\n{net.pf()}"
@@ -513,27 +535,27 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
         net.kill_core_until('"safe"')
         assert not net.reaches(CLIENT_LAN_IP, net.two), f"safe mode suspended Enforce:\n{net.pf()}"
         assert not net.reaches(SECOND, net.one), f"a device that asked nothing has a pinhole:\n{net.pf()}"
-        h.wait_until(lambda: asks(SECOND) == "rc=0", timeout=60, interval=2, what="no pinhole in safe mode")
+        h.wait_until(lambda: net.asks(SECOND) == "rc=0", timeout=60, interval=2, what="no pinhole in safe mode")
         h.wait_until(lambda: "Active: rejects" in net.status(), timeout=60, interval=2, what="no Enforce in safe mode")
 
         # When that one keeps crashing too: nothing is blocked, also not once a Core runs again, until the reset
         net.kill_core_until('"suspended"')
-        h.wait_until(lambda: not enforced(), timeout=20, interval=1, what="Enforce is not suspended")
+        h.wait_until(lambda: not net.enforced(), timeout=20, interval=1, what="Enforce is not suspended")
         assert net.reaches(CLIENT_LAN_IP, net.two), f"a connection is blocked while Enforce is suspended:\n{net.pf()}"
         assert "pfb_zta_denied" in net.pf(), f"the tagging went too:\n{net.pf()}"
         assert "Suspended since" in net.status(), net.status()
-        h.wait_until(lambda: asks(CLIENT_LAN_IP) == "rc=0", timeout=90, interval=2, what="DNS does not come back")
-        assert not enforced(), f"the next Core ended the suspension:\n{net.pf()}"
+        h.wait_until(lambda: net.asks(CLIENT_LAN_IP) == "rc=0", timeout=90, interval=2, what="DNS does not come back")
+        assert not net.enforced(), f"the next Core ended the suspension:\n{net.pf()}"
     finally:
-        net.box.ssh(reset, timeout=120)
+        net.box.ssh(RESET, timeout=120)
     h.wait_core_api(net.box)
-    h.wait_until(enforced, timeout=60, interval=1, what="the reset did not bring Enforce back")
+    h.wait_until(net.enforced, timeout=60, interval=1, what="the reset did not bring Enforce back")
     assert not net.reaches(CLIENT_LAN_IP, net.two), f"the reset did not bring Enforce back:\n{net.pf()}"
 
     # When the administrator stops the service: nothing is blocked until it starts again
     try:
         net.box.ssh(f"{h.PFB_CORE_RC} stop")
-        assert not enforced(), f"Enforce outlives the service:\n{net.pf()}"
+        assert not net.enforced(), f"Enforce outlives the service:\n{net.pf()}"
         assert net.reaches(CLIENT_LAN_IP, net.two), f"a connection is blocked without the service:\n{net.pf()}"
         assert "does not answer" in net.status(), net.status()
     finally:
@@ -541,7 +563,7 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
     said = net.box.ssh("grep -c 'Enforce could not be suspended' /var/log/system.log || true").stdout.strip()
     assert said == "0", f"{said} stops say that they could not suspend Enforce"
     h.wait_core_api(net.box)
-    h.wait_until(enforced, timeout=60, interval=1, what="the start did not bring Enforce back")
+    h.wait_until(net.enforced, timeout=60, interval=1, what="the start did not bring Enforce back")
     assert not net.reaches(CLIENT_LAN_IP, net.two), f"the start did not bring Enforce back:\n{net.pf()}"
 
     # When it is turned off: pf holds no rule and no table of it
@@ -549,3 +571,67 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1, what="pfB-ZTA stays in pf")
     assert net.reaches(CLIENT_LAN_IP, net.two), "a connection is blocked with pfB-ZTA off"
+
+
+def test_a_group_policy_sets_the_mode_of_its_clients(net: Net) -> None:
+    """What a policy says applies with the Update; the mode on DNS > General, that of everybody else, at once."""
+
+    def policy(mode: str, exempt: str) -> None:
+        done = h.php_eval(net.box, POLICY % {"second": SECOND, "mode": mode, "exempt": exempt})
+        assert "OK" in done.stdout, done.stdout + done.stderr
+        h.reload(net.box, "update")
+
+    # Given pfB-ZTA off on DNS > General, but with an interface, and DNSBL on
+    net.without_a_rule_on_the_tag()
+    h.config_set(net.box, MODE, "off")
+    h.config_set(net.box, ZTA, "lan")
+    feed = h.write_local_feed(net.box, "smoke5744.txt", f"{h.unique_domain('listed')}\n")
+    h.inject(net.box, h.DnsblCase(aliasname=ALIAS, feed_url=feed, header=ALIAS))
+    try:
+        h.reload(net.box, "update")
+        h.await_pfb_dns_settings(net.box)
+        assert net.pf().strip() == "", f"something is in pf with pfB-ZTA off:\n{net.pf()}"
+
+        # When a policy enforces for the second device: that one alone is rejected, but not to what the policy exempts
+        policy("enforce", ALIAS)
+        h.wait_until(net.enforced, timeout=30, interval=1, what="no Enforce rule in pf")
+        assert net.rejects(SECOND, net.one), f"a client of the policy is not rejected:\n{net.pf()}"
+        assert net.reaches(SECOND, net.two), f"what the policy exempts is denied:\n{net.pf()}"
+        assert net.reaches(CLIENT_LAN_IP, net.one), f"a client without a policy is rejected:\n{net.pf()}"
+        assert "Only a Group Policy sets <strong>Enforce</strong>" in net.status(), net.status()
+        assert net.asks(SECOND) == "rc=0", net.pf()
+        h.apply_filter_sync(net.box)
+        assert net.reaches(SECOND, net.two), f"the reload lost the exemption:\n{net.pf()}"
+        assert net.reaches(CLIENT_LAN_IP, net.two), f"the reload has everybody rejected:\n{net.pf()}"
+
+        # When it is the other way around: everybody but the second device is rejected, and nothing is exempt
+        policy("off", "")
+        h.wait_until(lambda: net.pf().strip() == "", timeout=30, interval=1, what="the policy's rules stay in pf")
+        h.config_set(net.box, MODE, "enforce")
+        h.await_pfb_dns_settings(net.box)
+        h.wait_until(net.enforced, timeout=30, interval=1, what="no Enforce rule in pf")
+        assert net.rejects(CLIENT_LAN_IP, net.two), f"a client without a policy is not rejected:\n{net.pf()}"
+        assert net.reaches(SECOND, net.two), f"a client of a policy that is off is rejected:\n{net.pf()}"
+
+        # When only Monitor is left, and for the second device alone: nothing is rejected, and the log has it alone
+        h.config_set(net.box, MODE, "off")
+        policy("monitor", "")
+        h.wait_until(lambda: "pfb_zta_monitor" in net.pf(), timeout=30, interval=1, what="no Monitor rule in pf")
+        assert not net.enforced(), f"Enforce stays in pf:\n{net.pf()}"
+        seen = net.monitored()
+        assert net.reaches(CLIENT_LAN_IP, net.two) and net.reaches(SECOND, net.two), net.pf()
+        h.wait_until(
+            lambda: (SECOND, net.two) in net.monitored()[len(seen) :],
+            timeout=30,
+            interval=1,
+            what="the connection is not in ip_match.log",
+        )
+        new = net.monitored()[len(seen) :]
+        assert CLIENT_LAN_IP not in {client for client, _ in new}, f"a client without a policy is logged: {new}"
+    finally:
+        h.clear_dnsbl_settings(net.box)
+        h.reload(net.box, "update")
+
+    # Then nothing is left in pf without the policy
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1, what="pfB-ZTA stays in pf")

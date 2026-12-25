@@ -45,7 +45,7 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 	}
 	exists := false // an anchor is there while it, or one in it, holds something
 	for a := range f.rules {
-		exists = exists || len(f.rules[a])+len(f.tables[a]) > 0
+		exists = exists || len(f.rules[a])+len(f.tables[a])+len(f.sets[a]) > 0
 	}
 	if slices.Equal(args, []string{"-vsA"}) {
 		if exists {
@@ -76,7 +76,9 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 		}
 		for a, sets := range f.sets {
 			for name := range sets {
-				fmt.Fprintf(&b, "--a-r--\t%s@%s\n", name, a)
+				if a == ztaAnchor || strings.HasPrefix(a, ztaAnchor+"/") {
+					fmt.Fprintf(&b, "--a-r--\t%s@%s\n", name, a)
+				}
 			}
 		}
 		return []byte(b.String()), nil
@@ -112,7 +114,7 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 		}
 		return nil, nil
 	case len(args) >= 4 && args[0] == "-t" && args[2] == "-T":
-		if args[3] == "kill" && (anchor == "userrules/pfb_zta" || f.tables[anchor][args[1]] == nil) { // of none, it is no error
+		if args[3] == "kill" && (f.tables[anchor][args[1]] == nil) { // of none, it is no error
 			delete(f.sets[anchor], args[1])
 			return nil, nil
 		}
@@ -284,13 +286,17 @@ func TestPinholesOpenAndCloseInPf(t *testing.T) {
 func TestMonitorLogsWhatStaysDenied(t *testing.T) {
 	p, f := newAnchorTables(t)
 	for _, monitor := range []bool{false, true} {
-		carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0", "igb0.20"}, Monitor: monitor})
+		c := link.PinholeChange{Interfaces: []string{"vtnet0", "igb0.20"}}
+		if monitor {
+			c.Monitor = link.Everyone()
+		}
+		carryOut(t, p, f, link.PinholesReplace, c)
 		rules := f.rules["userrules/pfb_zta"]
 		last := rules[len(rules)-1]
 		if !monitor && slices.ContainsFunc(rules, func(r string) bool { return strings.Contains(r, " log ") }) {
 			t.Errorf("without Monitor a rule logs:\n%s", strings.Join(rules, "\n"))
 		}
-		if want := `match in log on { vtnet0 igb0.20 } flags S/SA tagged "pfb_zta_denied" ridentifier 177400701`; monitor && last != want {
+		if want := `match in log on { vtnet0 igb0.20 } from <pfb_zta_monitor> flags S/SA tagged "pfb_zta_denied" ridentifier 177400701`; monitor && last != want {
 			t.Errorf("the last rule is %q; want %q", last, want)
 		}
 	}
@@ -300,10 +306,10 @@ func TestMonitorLogsWhatStaysDenied(t *testing.T) {
 // tagging's, on whatever interface the tagging is. They log only what opens a connection. Monitor does not log it too, and the next replace without Enforce takes them away.
 func TestEnforceRejectsWhatStaysDenied(t *testing.T) {
 	p, f := newAnchorTables(t)
-	on := link.PinholeChange{Interfaces: []string{"vtnet0", "igb0.20"}, Enforce: true, Open: holes("10.0.0.1 192.0.2.1")}
-	want := []string{`block return in log quick flags S/SA tagged "pfb_zta_denied" ridentifier 177400702`,
-		`block return in quick tagged "pfb_zta_denied" ridentifier 177400702`}
-	for name, next := range map[string]link.PinholeChange{"Monitor": {Interfaces: []string{"vtnet0"}, Monitor: true}, "off": {}} {
+	on := link.PinholeChange{Interfaces: []string{"vtnet0", "igb0.20"}, Enforce: link.Everyone(), Open: holes("10.0.0.1 192.0.2.1")}
+	want := []string{`block return in log quick from <pfb_zta_enforce> flags S/SA tagged "pfb_zta_denied" ridentifier 177400702`,
+		`block return in quick from <pfb_zta_enforce> tagged "pfb_zta_denied" ridentifier 177400702`}
+	for name, next := range map[string]link.PinholeChange{"Monitor": {Interfaces: []string{"vtnet0"}, Monitor: link.Everyone()}, "off": {}} {
 		if got := carryOut(t, p, f, link.PinholesReplace, on); !slices.Equal(got, []string{"10.0.0.1 192.0.2.1"}) || !slices.Equal(f.rules[enforceAnchor], want) {
 			t.Errorf("open are %q, and Enforce has the rules %q; want %q", got, f.rules[enforceAnchor], want)
 		}
@@ -324,8 +330,8 @@ func TestEnforceRejectsWhatStaysDenied(t *testing.T) {
 // holds up no other client's pinholes and no new exemption, nor does it take away the rules there are. Enforce does not start then.
 func TestAPartThatPfRefusesHoldsUpNoOther(t *testing.T) {
 	p, f := newAnchorTables(t)
-	on := link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true, Open: holes("10.0.0.1 192.0.2.1")}
-	for name, next := range map[string]link.PinholeChange{"Monitor": {Interfaces: []string{"vtnet0"}, Monitor: true}, "off": {}} {
+	on := link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: link.Everyone(), Open: holes("10.0.0.1 192.0.2.1")}
+	for name, next := range map[string]link.PinholeChange{"Monitor": {Interfaces: []string{"vtnet0"}, Monitor: link.Everyone()}, "off": {}} {
 		carryOut(t, p, f, link.PinholesReplace, on)
 		f.fail = func(args []string) bool { return !slices.Contains(args, enforceAnchor) }
 		if _, err := p.pinholes(t.Context(), link.PinholesReplace, next); err == nil || len(f.rules[enforceAnchor]) != 0 {
@@ -354,7 +360,7 @@ func TestAPartThatPfRefusesHoldsUpNoOther(t *testing.T) {
 	}
 	fail := f.fail
 	f.fail = nil
-	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{Interfaces: on.Interfaces, Monitor: true})
+	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{Interfaces: on.Interfaces, Monitor: link.Everyone()})
 	f.fail = fail
 	if _, err := p.pinholes(t.Context(), link.PinholesReplace, on); err == nil || !exempts() || len(f.rules[enforceAnchor]) != 0 {
 		t.Errorf("Monitor to Enforce while two clients' anchors are refused = %v, exempting %v, Enforce has %q; want an error, and only the exemption", err, exempts(), f.rules[enforceAnchor])
@@ -364,7 +370,7 @@ func TestAPartThatPfRefusesHoldsUpNoOther(t *testing.T) {
 // Suspended, nothing is rejected, whatever Core asks for later: the tagging and the pinholes stay.
 func TestEnforceStaysSuspended(t *testing.T) {
 	p, f := newAnchorTables(t)
-	on := link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true, Open: holes("10.0.0.1 192.0.2.1")}
+	on := link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: link.Everyone(), Open: holes("10.0.0.1 192.0.2.1")}
 	carryOut(t, p, f, link.PinholesReplace, on)
 	for range 2 {
 		if err := p.suspendEnforce(t.Context(), false); err != nil {
@@ -418,7 +424,7 @@ func TestWhatIsExemptIsTaggedAsAllowed(t *testing.T) {
 		}
 		return parsed
 	}
-	change := link.PinholeChange{Interfaces: []string{"vtnet0"}, Monitor: true, Internal: []string{"vtnet0", "igb0.20"},
+	change := link.PinholeChange{Interfaces: []string{"vtnet0"}, Monitor: link.Everyone(), Internal: []string{"vtnet0", "igb0.20"},
 		ExemptTo: networks("10.8.0.0/16", "2001:db8:8::/48"), ExemptFrom: networks("192.168.1.9/32"), Open: holes("10.0.0.1 192.0.2.1")}
 	if got := carryOut(t, p, f, link.PinholesReplace, change); !slices.Equal(got, []string{"10.0.0.1 192.0.2.1"}) {
 		t.Errorf("open are %q", got)
@@ -432,14 +438,14 @@ func TestWhatIsExemptIsTaggedAsAllowed(t *testing.T) {
 	if len(rules) < 6 || !slices.Equal(rules[len(rules)-5:len(rules)-2], want) {
 		t.Errorf("the rules are:\n%s\nwant before the last two:\n%s", strings.Join(rules, "\n"), strings.Join(want, "\n"))
 	}
-	if got := f.sets["userrules/pfb_zta"]; !maps.Equal(got, map[string]string{"pfb_zta_exempt_to": "10.8.0.0/16 2001:db8:8::/48", "pfb_zta_exempt_from": "192.168.1.9/32"}) {
+	if got := f.sets["userrules/pfb_zta"]; !maps.Equal(got, map[string]string{"pfb_zta_exempt_to": "10.8.0.0/16 2001:db8:8::/48", "pfb_zta_exempt_from": "192.168.1.9/32", "pfb_zta_monitor": "0.0.0.0/0 ::/0"}) {
 		t.Errorf("the tables are %q", got)
 	}
 	if held, err := p.pinholes(context.Background(), link.PinholesList, link.PinholeChange{}); err != nil || len(held) != 1 {
 		t.Errorf("list beside them = %v, %v; want the one pinhole", held, err)
 	}
 
-	change.Internal, change.ExemptTo, change.ExemptFrom = nil, nil, nil
+	change.Internal, change.ExemptTo, change.ExemptFrom, change.Monitor = nil, nil, nil, nil
 	carryOut(t, p, f, link.PinholesReplace, change)
 	if text := strings.Join(f.rules["userrules/pfb_zta"], "\n"); strings.Contains(text, "exempt") || strings.Contains(text, ":network") || len(f.sets["userrules/pfb_zta"]) != 0 {
 		t.Errorf("with nothing exempt the rules are:\n%s\nand the tables %q", text, f.sets)
@@ -449,6 +455,48 @@ func TestWhatIsExemptIsTaggedAsAllowed(t *testing.T) {
 	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{})
 	if len(f.sets["userrules/pfb_zta"]) != 0 {
 		t.Errorf("turned off, the tables are %q", f.sets)
+	}
+}
+
+// Group Policies give clients modes and exempt destinations of their own: Monitor and Enforce each act on their own clients, and a destination
+// is exempt for the clients of its policy alone. What the next replace does not name goes with its tables.
+func TestClientsHaveModesAndExemptionsOfTheirOwn(t *testing.T) {
+	p, f := newAnchorTables(t)
+	networks := func(n string) []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix(n)} }
+	change := link.PinholeChange{Interfaces: []string{"vtnet0"}, Monitor: networks("10.0.1.0/24"), Enforce: networks("10.0.2.0/24"),
+		Exempt: []link.PinholeExemption{{From: networks("10.0.2.0/25"), To: networks("192.0.2.0/24")}, {From: networks("10.0.1.8/32"), To: networks("198.51.100.0/24")}}}
+	carryOut(t, p, f, link.PinholesReplace, change)
+	rules := f.rules[ztaAnchor]
+	for _, want := range []string{`match in on { vtnet0 } from <pfb_zta_exempt_from_0> to <pfb_zta_exempt_to_0> tag "pfb_zta_allowed"`,
+		`match in on { vtnet0 } from <pfb_zta_exempt_from_1> to <pfb_zta_exempt_to_1> tag "pfb_zta_allowed"`} {
+		if !slices.Contains(rules, want) {
+			t.Errorf("no rule %q in:\n%s", want, strings.Join(rules, "\n"))
+		}
+	}
+	if last := rules[len(rules)-1]; !strings.Contains(last, " log ") || !strings.Contains(last, "from <pfb_zta_monitor>") {
+		t.Errorf("the last rule of the tagging is %q; want Monitor's", last)
+	}
+	if want := map[string]string{"pfb_zta_monitor": "10.0.1.0/24", "pfb_zta_exempt_from_0": "10.0.2.0/25", "pfb_zta_exempt_to_0": "192.0.2.0/24",
+		"pfb_zta_exempt_from_1": "10.0.1.8/32", "pfb_zta_exempt_to_1": "198.51.100.0/24"}; !maps.Equal(f.sets[ztaAnchor], want) {
+		t.Errorf("the tables are %q; want %q", f.sets[ztaAnchor], want)
+	}
+	if want := map[string]string{"pfb_zta_enforce": "10.0.2.0/24"}; !maps.Equal(f.sets[enforceAnchor], want) || len(f.rules[enforceAnchor]) != 2 {
+		t.Errorf("Enforce has the tables %q and the rules %q; want %q and two rules", f.sets[enforceAnchor], f.rules[enforceAnchor], want)
+	}
+
+	change.Exempt = change.Exempt[1:]
+	carryOut(t, p, f, link.PinholesReplace, change)
+	if want := map[string]string{"pfb_zta_monitor": "10.0.1.0/24", "pfb_zta_exempt_from_0": "10.0.1.8/32", "pfb_zta_exempt_to_0": "198.51.100.0/24"}; !maps.Equal(f.sets[ztaAnchor], want) {
+		t.Errorf("with one exemption the tables are %q; want %q", f.sets[ztaAnchor], want)
+	}
+	change.Monitor, change.Enforce = nil, nil
+	carryOut(t, p, f, link.PinholesReplace, change)
+	if len(f.sets[enforceAnchor])+len(f.rules[enforceAnchor]) != 0 || strings.Contains(strings.Join(f.rules[ztaAnchor], "\n"), " log ") {
+		t.Errorf("without Monitor and Enforce: %q, %q and %q", f.sets[enforceAnchor], f.rules[enforceAnchor], f.rules[ztaAnchor])
+	}
+	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{})
+	if len(f.sets[ztaAnchor]) != 0 {
+		t.Errorf("turned off, the tables are %q", f.sets[ztaAnchor])
 	}
 }
 
@@ -475,7 +523,7 @@ func TestEachPinholeClientHasItsOwnTable(t *testing.T) {
 
 // A pfctl that fails is the request's error, so that Core sends the whole again.
 func TestAFailedPfctlFailsThePinholesRequest(t *testing.T) {
-	start := link.PinholeChange{Interfaces: []string{"vtnet0"}, Open: holes("10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2")}
+	start := link.PinholeChange{Interfaces: []string{"vtnet0"}, ExemptTo: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16")}, Open: holes("10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2")}
 	for name, c := range map[string]struct {
 		op     string
 		change link.PinholeChange
@@ -492,8 +540,8 @@ func TestAFailedPfctlFailsThePinholesRequest(t *testing.T) {
 		"a replace's tagging":    {link.PinholesReplace, start, "userrules/pfb_zta -f"},
 		"a replace's tables":     {link.PinholesReplace, start, "-vsT"},
 		"turning it off":         {link.PinholesReplace, link.PinholeChange{}, "userrules/pfb_zta/b1"},
-		"a replace's exemptions": {link.PinholesReplace, start, "pfb_zta_exempt_to kill"},
-		"a replace's Enforce":    {link.PinholesReplace, link.PinholeChange{Interfaces: start.Interfaces, Enforce: true}, "userrules/pfb_zta_enforce"},
+		"a replace's exemptions": {link.PinholesReplace, link.PinholeChange{Interfaces: start.Interfaces}, "pfb_zta_exempt_to kill"},
+		"a replace's Enforce":    {link.PinholesReplace, link.PinholeChange{Interfaces: start.Interfaces, Enforce: link.Everyone()}, "userrules/pfb_zta_enforce"},
 		"leaving Enforce":        {link.PinholesReplace, start, "userrules/pfb_zta_enforce"},
 		"a listing":              {link.PinholesList, link.PinholeChange{}, "show"},
 	} {

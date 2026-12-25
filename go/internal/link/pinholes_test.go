@@ -52,7 +52,8 @@ func TestAPinholesRequestCarriesItsChangeAndGetsItsAnswer(t *testing.T) {
 		many = append(many, Pinhole{Client: netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), Destination: netip.MustParseAddr("198.51.100.7"), Seconds: i + 1})
 	}
 	for op, change := range map[string]PinholeChange{
-		PinholesReplace: {Interfaces: []string{"vtnet1", "igb0.20"}, Monitor: true, Open: many, Internal: []string{"vtnet1", "vtnet2"},
+		PinholesReplace: {Interfaces: []string{"vtnet1", "igb0.20"}, Monitor: networks("10.0.0.0/8"), Enforce: networks("192.0.2.0/24", "::/0"), Open: many, Internal: []string{"vtnet1", "vtnet2"},
+			Exempt:   []PinholeExemption{{From: networks("10.1.0.0/16"), To: networks("198.51.100.0/24")}},
 			ExemptTo: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}, ExemptFrom: []netip.Prefix{netip.MustParsePrefix("2001:db8::7/128")}},
 		PinholesPatch: {Open: many[:2], Close: []Pinhole{hole("2001:db8::1", "2001:db8:1::1", 0)}},
 		PinholesList:  {},
@@ -97,6 +98,13 @@ func TestAPinholesRequestThatIsNoneIsRefused(t *testing.T) {
 		"an internal one that is rule text": {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Internal: []string{"x) #"}}},
 		"a network with host bits":          {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, ExemptTo: networks("203.0.113.1/24")}},
 		"a mapped network":                  {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, ExemptFrom: networks("::ffff:203.0.113.0/120")}},
+		"monitoring without an interface":   {PinholesReplace, PinholeChange{Monitor: networks("0.0.0.0/0")}},
+		"a patch that enforces":             {PinholesPatch, PinholeChange{Enforce: networks("0.0.0.0/0")}},
+		"clients with host bits":            {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Enforce: networks("203.0.113.1/24")}},
+		"mapped clients":                    {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Monitor: networks("::ffff:203.0.113.0/120")}},
+		"an exemption for nobody":           {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Exempt: []PinholeExemption{{To: networks("203.0.113.0/24")}}}},
+		"an exemption of nothing":           {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Exempt: []PinholeExemption{{From: networks("203.0.113.0/24")}}}},
+		"an exemption with host bits":       {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Exempt: []PinholeExemption{{From: networks("203.0.113.0/24"), To: networks("203.0.113.1/24")}}}},
 		"no network":                        {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, ExemptTo: []netip.Prefix{{}}}},
 		"an interface that is rule text":    {PinholesReplace, PinholeChange{Interfaces: []string{`x" } accept #`}}},
 		"an interface without a name":       {PinholesReplace, PinholeChange{Interfaces: []string{""}}},

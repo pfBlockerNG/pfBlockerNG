@@ -113,7 +113,7 @@ func enforcing(t *testing.T) *anchorPf {
 	old := pf
 	pf = tables
 	t.Cleanup(func() { pf = old })
-	carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true})
+	carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: link.Everyone()})
 	return anchors
 }
 
@@ -152,7 +152,7 @@ func TestEnforceIsSuspendedOnceCoreCannotKeepRunning(t *testing.T) {
 	}
 
 	pf.enforcing.suspended = false // a new Outpost
-	carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true})
+	carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: link.Everyone()})
 	runSupervisor(t, &supervisor{core: filepath.Join(dir, "core.sh"), pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
 	waitFor(t, func() bool { return len(p.noticesFiled()) == 5 })
 	if last := p.noticesFiled()[3:]; anchors.rejects() || !strings.Contains(last[0], "Enforce") || !strings.Contains(last[1], "Enforce") || !strings.Contains(last[1], "DNS may not answer") {
@@ -211,7 +211,7 @@ func TestTheSuspensionOfEnforceIsTriedAgain(t *testing.T) {
 	}
 	runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
 	waitFor(t, func() bool { return len(p.noticesFiled()) == before+1 })
-	if carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true}); anchors.rejects() {
+	if carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: link.Everyone()}); anchors.rejects() {
 		t.Error("the replace of a Core that stays up ended the suspension that the crash file holds")
 	}
 }

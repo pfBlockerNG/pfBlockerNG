@@ -42,6 +42,9 @@ func Unsupported(c Config, aliases, schedules bool) []FieldError {
 		}
 	}
 	for i, p := range c.Policies {
+		if p.ZTAExempt != "" && !aliases {
+			v.refuse(fmt.Sprintf("policies[%d].ztaExempt", i), withoutAliases.With())
+		}
 		if p.Schedule != "" && !schedules {
 			v.refuse(fmt.Sprintf("policies[%d].schedule", i), withoutSchedules.With())
 		}
@@ -66,11 +69,14 @@ func Dangling(before, after Config, p Platform) []FieldError {
 			}
 		}
 	}
-	had = map[reference]bool{}
+	had, exempt := map[reference]bool{}, map[reference]bool{}
 	for _, policy := range before.Policies {
-		had[reference{policy.ID, policy.Schedule}] = true
+		had[reference{policy.ID, policy.Schedule}], exempt[reference{policy.ID, policy.ZTAExempt}] = true, true
 	}
 	for i, policy := range after.Policies {
+		if _, there := p.Aliases[policy.ZTAExempt]; policy.ZTAExempt != "" && p.Aliases != nil && !there && !exempt[reference{policy.ID, policy.ZTAExempt}] {
+			v.refuse(fmt.Sprintf("policies[%d].ztaExempt", i), missingAlias.With(policy.ZTAExempt))
+		}
 		if _, there := p.Schedules[policy.Schedule]; policy.Schedule != "" && p.Schedules != nil && !there && !had[reference{policy.ID, policy.Schedule}] {
 			v.refuse(fmt.Sprintf("policies[%d].schedule", i), missingSchedule.With(policy.Schedule))
 		}
@@ -137,6 +143,9 @@ func Validate(c Config) []FieldError {
 			v.refuse(at+".id", baselineID.With())
 		}
 		policies.add(at+".name", p.Name)
+		if strings.HasPrefix(p.ZTAExempt, "pfB_") {
+			v.refuse(at+".ztaExempt", reservedAlias.With())
+		}
 		if len(p.Groups) == 0 {
 			v.refuse(at+".userGroups", userGroupsRequired.With())
 		}

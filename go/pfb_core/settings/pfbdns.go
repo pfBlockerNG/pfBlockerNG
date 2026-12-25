@@ -1,5 +1,8 @@
 package settings
 
+// ztaModes are the modes of pfB-ZTA (#5744).
+var ztaModes = []string{"off", "tag", "monitor", "enforce"}
+
 // pfbDNSProjection is settings/pfbdns: pfB-DNS's own settings (DNS > General) as config.xml holds them, which Core derives what
 // pfB-DNS serves from (#4303, #4298). It is read-only: the DNS page saves them and tells Core. Lists of interfaces are the stored
 // text (tokens split at spaces and commas) and ports the stored text, which Core checks itself. customServers holds one server row per
@@ -26,7 +29,7 @@ func pfbDNSProjection() Projection {
 		{Name: "mode", Type: TypeEnum, Default: "unbound", Enum: []string{"unbound", "standalone"}},
 		{Name: "servers", Type: TypeEnum, Default: "system", Enum: []string{"system", "custom"}},
 		text("customServers", ""),
-		{Name: "ztaMode", Type: TypeEnum, Default: "off", Enum: []string{"off", "tag", "monitor", "enforce"}},
+		{Name: "ztaMode", Type: TypeEnum, Default: "off", Enum: ztaModes},
 		text("ztaInterfaces", ""), text("ztaExempt", ""),
 		{Name: "transport", Type: TypeEnum, Default: "normal", Enum: []string{"normal", "auto", "doq", "doh", "dot"}},
 		{Name: "cacheMaxTime", Type: TypeInt, Default: int64(3600), Min: new(int64(0)), Max: new(int64(604800))},

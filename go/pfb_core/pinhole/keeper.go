@@ -63,8 +63,8 @@ type Keeper struct {
 // Protection is whose clients pfB-ZTA protects, and what of theirs it never denies. Interfaces are named as the firewall names them.
 type Protection struct {
 	Interfaces []string // whose clients are protected; none: off
-	Monitor    bool     // log what is denied
-	Enforce    bool     // reject and log it
+	// the clients of whom what is denied is logged, and those of whom it is rejected and logged; of the others it is tagged only
+	Monitor, Enforce []netip.Prefix
 	// Unprotected are the interfaces whose clients are known not to be: their replies wait for nothing and open nothing
 	Unprotected []string
 	Internal    []string // the interfaces whose networks are never denied
@@ -72,7 +72,8 @@ type Protection struct {
 	InternalAddresses []string
 	ExemptTo          []netip.Prefix // destinations never denied
 	ExemptFrom        []netip.Prefix // clients never denied
-	Unsettled         bool           // ExemptFrom is not known yet: the firewall keeps what it has until it is
+	Exempt            []link.PinholeExemption
+	Unsettled         bool // what depends on the client is not known yet: the firewall keeps what it has until it is
 }
 
 // waiting is a reply that waits until the firewall holds pairs; nil: its client's device is not looked up yet.
@@ -313,7 +314,7 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 	case r.op == link.PinholesReplace:
 		if k.table != nil {
 			r.change = link.PinholeChange{Interfaces: k.now.Interfaces, Monitor: k.now.Monitor, Enforce: k.now.Enforce, Internal: k.now.Internal,
-				ExemptTo: k.now.ExemptTo, ExemptFrom: k.now.ExemptFrom}
+				ExemptTo: k.now.ExemptTo, ExemptFrom: k.now.ExemptFrom, Exempt: k.now.Exempt}
 			for p := range k.table.Pinholes() {
 				r.open(key{p.Client, p.Destination}, p.Expires, now)
 			}
