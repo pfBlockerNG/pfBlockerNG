@@ -88,14 +88,14 @@ final class HelpTextHouseStyleTest extends TestCase
 	#[TestWith(['ip', 0])]
 	public function testThePreProcessScriptHelpWarnsOnlyAboutDnsblGroups(string $listPrefix, int $warnings): void
 	{
-		[$visible, $block] = explode('<div class="infoblock">', pfb_category_script_pre_settings($listPrefix, [])['help']) + [1 => ''];
-		$this->assertSame($warnings, substr_count($visible, 'must not remove lines with IP addresses or Adblock rules'));
-		$this->assertStringContainsString('<code>transform(text, family)</code> returns the lines to keep', $block);
+		$help = pfb_category_script_help($listPrefix);
+		$this->assertSame($warnings, substr_count($help['warning'], 'must not remove lines with IP addresses or Adblock rules'), 'shown without opening the Guidelines');
+		$this->assertStringContainsString('<code>transform(text, family)</code> returns the lines to keep', $help['guide']);
 	}
 
 	public function testThePostProcessScriptHelpSaysWhatAStarlarkScriptReturns(): void
 	{
-		$this->assertStringContainsString('returns its rows', self::helpWith('pfblockerng_category_edit.php', 'Script that runs after a feed is parsed'));
+		$this->assertStringContainsString('returns its rows', pfb_category_script_help('ip')['guide']);
 	}
 
 	public function testTheDnsHelpSaysWhatReplyLoggingNeedsAndNamesNoResolverThatStandaloneModeDoesNotUse(): void

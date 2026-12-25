@@ -36,7 +36,7 @@ func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
 	script(t, filepath.Join(scripts, "fail.sh"), "exit 1")
-	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["preScript"] = "fail.sh"
+	setPreScript(fx, "fail.sh")
 	fx.reply(t)
 	loop := fx.loop()
 	loop.ScriptDirs = []string{scripts}
@@ -58,7 +58,7 @@ func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
 		name, want string
 		open       []string
 	}{
-		{"ip_pre_gone.sh", "retry-cap-reached", []string{"feed/ipv4:A_v4 script script_failed 0", "group/ipv4:Abuse script list_script_refused 0"}},
+		{"ip_pre_gone.sh", "retry-cap-reached", []string{"feed/ipv4:A_v4 script list_script_refused 0", "feed/ipv4:A_v4 script script_failed 0"}},
 		{"ip_pre_fails.sh", "", []string{"feed/ipv4:A_v4 script script_failed 0"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -66,7 +66,7 @@ func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
 			scripts := filepath.Join(fx.root, "scripts")
 			mkdirs(t, scripts)
 			script(t, filepath.Join(scripts, "ip_pre_fails.sh"), "exit 1")
-			groupOf(fx, "feeds/ipv4")["preScript"] = c.name
+			setPreScript(fx, c.name)
 			fx.reply(t)
 			loop := fx.loop()
 			loop.ScriptDirs = []string{scripts}

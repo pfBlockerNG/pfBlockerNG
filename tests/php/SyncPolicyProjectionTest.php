@@ -212,21 +212,37 @@ final class SyncPolicyProjectionTest extends TestCase
 	/** Issue #5136: a script pfBlockerNG ships is on every install, so it projects; a file of one firewall does not. */
 	public function testOnlyTheScriptsWeShipProjectAndOnlyFromAScriptFieldOfTheirType(): void
 	{
-		$group = static fn(array $leaves): array => ['config' => [0 => ['aliasname' => 'G'] + $leaves]];
+		$group = static fn(array $leaves): array => ['config' => [0 => ['aliasname' => 'G', 'srcint' => 'ip_pre_pfB_X.star', 'row' => [0 => ['header' => 'F'] + $leaves]]]];
 
 		$out = pfb_sync_policy_projection([
-			'pfblockernglistsv4' => $group(['srcint' => 'ip_pre_pfB_X.star', 'script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star', 'script_post' => 'ip_post_mine.sh']),
+			'pfblockernglistsv4' => $group(['script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star', 'script_post' => 'ip_post_mine.sh']),
 			'pfblockernglistsv6' => $group(['script_pre' => 'ip_pre_mine.star', 'script_post' => 'ip_post_pfB_X.star']),
 			'pfblockerngdnsbl'   => $group(['script_pre' => 'ip_pre_pfB_X.star', 'script_post' => '../dnsbl_post_pfB_X.star']),
 		]);
 
 		$this->assertSame([
-			'installedpackages/pfblockernglistsv4/config/0/aliasname'   => 'G',
-			'installedpackages/pfblockernglistsv4/config/0/script_pre'  => 'ip_pre_pfB_ProjectHoneyPot.star',
-			'installedpackages/pfblockernglistsv6/config/0/aliasname'   => 'G',
-			'installedpackages/pfblockernglistsv6/config/0/script_post' => 'ip_post_pfB_X.star',
-			'installedpackages/pfblockerngdnsbl/config/0/aliasname'     => 'G',
+			'installedpackages/pfblockernglistsv4/config/0/aliasname'         => 'G',
+			'installedpackages/pfblockernglistsv4/config/0/row/0/header'      => 'F',
+			'installedpackages/pfblockernglistsv4/config/0/row/0/script_pre'  => 'ip_pre_pfB_ProjectHoneyPot.star',
+			'installedpackages/pfblockernglistsv6/config/0/aliasname'         => 'G',
+			'installedpackages/pfblockernglistsv6/config/0/row/0/header'      => 'F',
+			'installedpackages/pfblockernglistsv6/config/0/row/0/script_post' => 'ip_post_pfB_X.star',
+			'installedpackages/pfblockerngdnsbl/config/0/aliasname'           => 'G',
+			'installedpackages/pfblockerngdnsbl/config/0/row/0/header'        => 'F',
 		], $out);
+	}
+
+	/** Issue #5976: a script that an earlier release stored on the group projects as its feeds', the same as after the upgrade moved it. */
+	public function testAScriptOfTheGroupProjectsAsItsFeeds(): void
+	{
+		$old = ['aliasname' => 'G', 'script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star', 'script_post' => '', 'row' => [0 => ['header' => 'F'], 1 => ['header' => 'H', 'script_pre' => '']]];
+
+		$this->assertSame([
+			'installedpackages/pfblockernglistsv4/config/0/aliasname'        => 'G',
+			'installedpackages/pfblockernglistsv4/config/0/row/0/header'     => 'F',
+			'installedpackages/pfblockernglistsv4/config/0/row/0/script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star',
+			'installedpackages/pfblockernglistsv4/config/0/row/1/header'     => 'H',
+		], pfb_sync_policy_projection(['pfblockernglistsv4' => ['config' => [0 => $old]]]));
 	}
 
 	// The legacy `infolists` tag is deleted by the category editor and is row-local, subtree included.

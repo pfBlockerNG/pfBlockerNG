@@ -1134,6 +1134,8 @@ const PFB_FEED_LOCAL_DIRS = [
 ];
 // issue #4454: Core keeps the list scripts; these are the folders 4.0 kept the admin's in, which pfb_list_scripts_import() empties
 // into Core, the first winning a name both hold.
+// issue #5976: the columns of a feed row that name its list scripts
+const PFB_FEED_SCRIPT_CELLS = ['script_pre', 'script_post'];
 const PFB_LIST_SCRIPT_IMPORT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 // Issue #4365: the AWS region shell pre-scripts 3.3 and 4.0 shipped, replaced by ip_pre_pfB_AWS_<region>.star (issue #5137). Frozen:
 // issue #5173, only these names are ours; any other ip_pre_AWS_* name is the administrator's.
@@ -6566,13 +6568,16 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
 /**
  * The faults of one native feed of a $gtype group (issue #3937): a word header that is not reserved, its type's tokens, url and
  * credentials free of control characters and < > ", a url (without the _API_KEY_ placeholder) unless the feed is disabled, a url
- * and credentials that read back as they are once stored, and a use of a credential set that Core accepts (issue #4983).
+ * and credentials that read back as they are once stored, a use of a credential set that Core accepts (issue #4983), and list
+ * scripts that are file names or none (issue #5976).
  *
  * @return list<array{field: string, message: string}>
  */
 function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $stored = FALSE): array {
 	$text = static fn(mixed $v): ?string => is_string($v) && preg_match('/[\p{C}<>"]/u', $v) === 0 ? NULL : 'holds a control character, < > or "';
 	$string = static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string';
+	$script = static fn(mixed $v): ?string => $v === '' || (is_string($v) && pfb_core_script_name_valid($v)) ? NULL
+		: 'not a file name: not "." or "..", no leading "-", no "/" or control character';
 	$fields = [
 		// a header as stored goes to Core as it is (issue #3977: Core strips what is not a word character); Core writes a word
 		'header'      => static fn(mixed $v): ?string => is_string($v) && $v !== '' && ($stored || preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1)
@@ -6586,6 +6591,8 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 		'basicPassword' => $string,
 		'headers'     => static fn(mixed $v): ?string => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $h): bool => !is_array($h)
 			|| count($h) !== 2 || !is_string($h['name'] ?? NULL) || !is_string($h['value'] ?? NULL)) === [] ? NULL : 'not a list of name and value',
+		'preScript'   => $script,
+		'postScript'  => $script,
 	];
 	if ($gtype === 'dnsbl') {
 		$fields['action'] = static fn(mixed $v): ?string => in_array($v, ['deny', 'permit'], TRUE) ? NULL : 'not a valid value';
@@ -6613,13 +6620,18 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 }
 
 /**
- * One stored group's feeds as Core's native feeds, keyed by row index (issue #3937): each token as the download path reads it, and
- * a row that breaks a rule of pfb_core_feed_faults() or repeats a header before it left out.
+ * One stored group's feeds as Core's native feeds, keyed by row index (issue #3937): each token as the download path reads it, a
+ * script its file name or none, and a row that breaks a rule of pfb_core_feed_faults() or repeats a header before it left out.
  *
  * @param array<mixed> $stored
  * @return array<int, array<string, mixed>>
  */
 function pfb_core_feed_rows_native(array $stored, string $gtype): array {
+	$script = static function (string $path): string {
+		$name = basename($path);
+		return pfb_core_script_name_valid($name) ? $name : '';
+	};
+	$stored = pfb_feed_group_scripts($stored);
 	$feeds = $headers = [];
 	foreach (is_array($stored['row'] ?? NULL) ? $stored['row'] : [] as $r => $row) {
 		if (!is_array($row)) {
@@ -6637,6 +6649,7 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 			$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
 			$feed['headers'][] = ['name' => $part('name'), 'value' => $part('value')];
 		}
+		$feed += ['preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post'))];
 		if ($gtype === 'dnsbl') {
 			$feed['action'] = ($row['action'] ?? NULL) === 'Permit' ? 'permit' : 'deny';
 		}
@@ -6671,7 +6684,7 @@ function pfb_core_list_class(string $action, array $stored): string {
 
 /**
  * One stored group as Core's native group (issue #3937), its `feeds` keyed by row index (pfb_core_feed_rows_native()): each token as
- * the download path reads it (an invalid action is Disabled, an unknown frequency Never, a script its file name or none, a custom
+ * the download path reads it (an invalid action is Disabled, an unknown frequency Never, a custom
  * list as valid UTF-8). NULL when its Source Interface names an interface with no IPv4 address or none that exists: such a group
  * has no address to bind, and the default route is not one (issue #3946).
  *
@@ -6681,10 +6694,6 @@ function pfb_core_list_class(string $action, array $stored): string {
  */
 function pfb_core_feed_group_native(array $stored, string $gtype, callable $interfaces): ?array {
 	$text = static fn(string $key): string => is_scalar($stored[$key] ?? NULL) ? (string) $stored[$key] : '';
-	$script = static function (string $path): string {
-		$name = basename($path);
-		return pfb_core_script_name_valid($name) ? $name : '';
-	};
 	$srcint = $text('srcint');
 	$bindAddress = match ($srcint) { '' => '', 'lo0' => '127.0.0.1', default => $interfaces()[$srcint] ?? '' };
 	if ($srcint !== '' && $bindAddress === '') {
@@ -6695,8 +6704,6 @@ function pfb_core_feed_group_native(array $stored, string $gtype, callable $inte
 		'action'          => pfb_group_action_valid($stored['action'] ?? NULL, $gtype) ? $stored['action'] : 'Disabled',
 		'updateFrequency' => in_array($stored['cron'] ?? NULL, PFB_CORE_FEED_CRON, TRUE) ? $stored['cron'] : 'Never',
 		'bindAddress'     => $bindAddress,
-		'preScript'       => $script($text('script_pre')),
-		'postScript'      => $script($text('script_post')),
 		'customList'      => mb_scrub((string) base64_decode($text('custom')), 'UTF-8'),
 	];
 	if ($gtype === 'ipv4') {
@@ -6768,16 +6775,12 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
 	if ($faults !== [] || !is_array($value)) {
 		return $faults;
 	}
-	$script = static fn(mixed $v): ?string => $v === '' || (is_string($v) && pfb_core_script_name_valid($v)) ? NULL
-		: 'not a file name: not "." or "..", no leading "-", no "/" or control character';
 	$fields = [
 		'name'            => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
 		'action'          => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
 		'updateFrequency' => static fn(mixed $v): ?string => in_array($v, PFB_CORE_FEED_CRON, TRUE) ? NULL : 'not a valid value',
 		'bindAddress'     => static fn(mixed $v): ?string => is_string($v) && ($v === '' || $v === '127.0.0.1' || in_array($v, $interfaces(), TRUE))
 			? NULL : 'no interface holds this IPv4 address',
-		'preScript'       => $script,
-		'postScript'      => $script,
 		'customList'      => static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string',
 	];
 	if ($gtype === 'ipv4') {
@@ -6854,8 +6857,6 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 			'127.0.0.1' => 'lo0',
 			default     => (string) array_search($wanted['bindAddress'], $interfaces(), TRUE),
 		}],
-		'preScript'       => ['script_pre', $wanted['preScript']],
-		'postScript'      => ['script_post', $wanted['postScript']],
 		'customList'      => ['custom', base64_encode($wanted['customList'])],
 	];
 	if (array_key_exists('suppressionCidr', $wanted)) {
@@ -6870,18 +6871,21 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 		}
 	}
 
+	// What a row that stores no script has: none, or the one an earlier release stored on its group (pfb_feed_group_scripts())
+	$scripts = ['preScript' => $stored['script_pre'] ?? '', 'postScript' => $stored['script_post'] ?? ''];
 	$rows = is_array($stored['row'] ?? NULL) ? $stored['row'] : [];
 	$was = $current['feeds'] ?? [];
-	$merged = pfb_core_merge_keyed($rows, $was, $wanted['feeds'], 'header', 'header', static function (?int $r, array $feed) use ($rows, $was): array {
+	$merged = pfb_core_merge_keyed($rows, $was, $wanted['feeds'], 'header', 'header', static function (?int $r, array $feed) use ($rows, $was, $scripts): array {
 		$row = $r === NULL ? [] : $rows[$r];
 		// A new row stores no key for a credential field left at its default
-		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []] : $was[$r];
+		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], ...$scripts] : $was[$r];
 		$url = pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']);
 		// The order the Groups editor stores a row in; the stored url depends on the format too (an ASN source is escaped)
 		$cells = ['format' => ['format', $feed['format']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]], 'url' => ['url', $url],
 			'credentials' => ['url', $url], 'header' => ['header', $feed['header']], 'credential' => ['credential', $feed['credential']],
 			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
-			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]]];
+			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]],
+			'preScript' => ['script_pre', $feed['preScript']], 'postScript' => ['script_post', $feed['postScript']]];
 		if (array_key_exists('action', $feed)) {
 			$cells['action'] = ['action', ucfirst($feed['action'])];
 		}
@@ -13826,16 +13830,45 @@ function pfb_list_script_save(callable $call, string $name, string $content, boo
 }
 
 /**
- * Issue #4454: the pre- and post-scripts a list of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
- * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them. Also the pre-script
- * $selected in the form, if its name is a built-in's, when Core did not answer (issue #5136) or lacks it (issue #5692): a feed added
- * from the Feeds page needs it, and Core fails a list whose built-in script is missing, where one without a script takes the raw file.
+ * Issue #5976: a stored group with each list script that an earlier release stored on it moved to every feed that stores none of its
+ * own; a feed's '' is its own.
  */
-function pfb_list_script_options(string $prefix, ?array $scripts, array $row, mixed $selected = ''): array
+function pfb_feed_group_scripts(array $group): array
 {
-	$names = [...array_keys($scripts ?? []), (string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')];
-	if (is_string($selected) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $selected) === 1) {
-		$names[] = $selected;
+	foreach (PFB_FEED_SCRIPT_CELLS as $key) {
+		$script = $group[$key] ?? '';
+		if (!is_string($script) || $script === '') {
+			continue;
+		}
+		foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $r => $row) {
+			if (is_array($row)) {
+				$group['row'][$r] = $row + [$key => $script];
+			}
+		}
+		unset($group[$key]);
+	}
+	return $group;
+}
+
+/**
+ * Issue #4454: the pre- and post-scripts a feed of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
+ * ($scripts; NULL: it did not answer) and the ones that the feeds of the stored $group already name, so saving it keeps them. Also each
+ * pre-script $selected in the form, if its name is a built-in's, when Core did not answer (issue #5136) or lacks it (issue #5692): a feed
+ * added from the Feeds page needs it, and Core fails a list whose built-in script is missing, where one without a script takes the raw file.
+ */
+function pfb_list_script_options(string $prefix, ?array $scripts, array $group, array $selected = []): array
+{
+	$names = array_keys($scripts ?? []);
+	$group = pfb_feed_group_scripts($group);
+	foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
+		foreach (PFB_FEED_SCRIPT_CELLS as $key) {
+			$names[] = is_array($row) && is_string($row[$key] ?? NULL) ? $row[$key] : '';
+		}
+	}
+	foreach ($selected as $name) {
+		if (is_string($name) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $name) === 1) {
+			$names[] = $name;
+		}
 	}
 	$options = ['pre' => [], 'post' => []];
 	foreach ($names as $name) {
@@ -13846,6 +13879,23 @@ function pfb_list_script_options(string $prefix, ?array $scripts, array $row, mi
 		}
 	}
 	return $options;
+}
+
+/**
+ * Issue #5976: why the posted feed rows cannot have the scripts they name: one is not among $options (pfb_list_script_options()).
+ *
+ * @return list<string>
+ */
+function pfb_feed_script_errors(array $post, array $options): array
+{
+	$errors = [];
+	foreach ($post as $key => $name) {
+		if (preg_match('/^script_(pre|post)-(\d+)$/D', (string) $key, $m) === 1 && $name !== '' && !isset($options[$m[1]][$name])) {
+			$errors[] = sprintf(gettext('Feed [ %1$s ]: the script [ %2$s ] is not available. Choose another one, or none.'),
+				htmlspecialchars((string) ($post["header-{$m[2]}"] ?? '')), htmlspecialchars((string) $name));
+		}
+	}
+	return $errors;
 }
 
 /**
@@ -13893,20 +13943,17 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 	}
 }
 
-// Issue #4365: a list whose pre-script is one of the retired shipped names (ip_pre_AWS_EU.sh) is pointed at the .star script that
+// Issue #4365: a feed, or a group of an earlier release, whose pre-script is one of the retired shipped names (ip_pre_AWS_EU.sh) is pointed at the .star script that
 // replaced it (ip_pre_pfB_AWS_EU.star). NULL: no change.
 function pfb_list_scripts_star_migrate(array $sections): ?array {
-	$changed = FALSE;
-	foreach ($sections as $section => $rows) {
-		foreach (is_array($rows) ? $rows : [] as $id => $row) {
-			$script = is_array($row) && is_string($row['script_pre'] ?? NULL) ? $row['script_pre'] : '';
-			if (preg_match('/^ip_pre_AWS_(.+)\.sh$/D', $script, $m) === 1 && in_array($m[1], PFB_LIST_SCRIPTS_RETIRED_AWS, TRUE)) {
-				$sections[$section][$id]['script_pre'] = "ip_pre_pfB_AWS_{$m[1]}.star";
-				$changed = TRUE;
-			}
+	$migrated = $sections;
+	array_walk_recursive($migrated, static function (mixed &$value, int|string $key): void {
+		if ($key === 'script_pre' && is_string($value) && preg_match('/^ip_pre_AWS_(.+)\.sh$/D', $value, $m) === 1
+		    && in_array($m[1], PFB_LIST_SCRIPTS_RETIRED_AWS, TRUE)) {
+			$value = "ip_pre_pfB_AWS_{$m[1]}.star";
 		}
-	}
-	return $changed ? $sections : NULL;
+	});
+	return $migrated === $sections ? NULL : $migrated;
 }
 
 // Issue #5173: at an install or upgrade, the retired shipped scripts are package files like any other, edited or not: this removes
@@ -19996,10 +20043,10 @@ function pfb_sync_legacy_digests(array $scopes, ?array $sections = NULL): array 
 /**
  * pfb_sync_path_is_local — TRUE when the section-relative key path $rel of a deny-list synced
  * section is receiver-local under the pfb_sync_local_paths() schema $local (issue #3450). The
- * projection and the receive merge (issue #3451) share this deny-list rule. A group's script that pfBlockerNG
+ * projection and the receive merge (issue #3451) share this deny-list rule. A feed's script that pfBlockerNG
  * ships ($value, the leaf at $rel) is on every install, so it is policy (issue #5136).
  *
- * @param array{row:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>} $local
+ * @param array{row:list<string>,feed:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>} $local
  * @param list<string> $rel
  */
 function pfb_sync_path_is_local(array $local, string $section, array $rel, mixed $value = NULL): bool {
@@ -20012,8 +20059,11 @@ function pfb_sync_path_is_local(array $local, string $section, array $rel, mixed
 		return TRUE;
 	}
 	if (count($rel) >= 3 && $rel[0] === 'config' && in_array($rel[2], $local['row'], TRUE)) {
+		return TRUE;
+	}
+	if (count($rel) >= 5 && $rel[0] === 'config' && $rel[2] === 'row' && in_array($rel[4], $local['feed'], TRUE)) {
 		$type = $section === 'pfblockerngdnsbl' ? 'dnsbl' : 'ip';
-		return !(is_string($value) && preg_match('/^script_(pre|post)$/D', $rel[2], $when) === 1
+		return !(is_string($value) && preg_match('/^script_(pre|post)$/D', $rel[4], $when) === 1
 		    && preg_match("/^{$type}_{$when[1]}_pfB_\w+\.star\$/D", $value) === 1);
 	}
 	foreach ($local['section'][$section] ?? array() as $pattern) {
@@ -20048,6 +20098,19 @@ function pfb_sync_settings_sections(): array {
 }
 
 /**
+ * Issue #5976: $sections (bare section name => stored subtree) with the scripts of each list group on its feeds (pfb_feed_group_scripts()):
+ * the other node may run a version, or hold a group, that has them on the group.
+ */
+function pfb_sync_feed_scripts(array $sections): array {
+	foreach (array('pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl') as $section) {
+		if (is_array($sections[$section]['config'] ?? NULL)) {
+			$sections[$section]['config'] = array_map(static fn(mixed $group): mixed => is_array($group) ? pfb_feed_group_scripts($group) : $group, $sections[$section]['config']);
+		}
+	}
+	return $sections;
+}
+
+/**
  * pfb_sync_policy_projection — the ordered policy leaves of a node's synced sections
  * (issue #3450; docs/specs/xmlrpc-per-field-sync.md, "Policy projection").
  *
@@ -20070,6 +20133,7 @@ function pfb_sync_policy_projection(array $sections): array {
 
 	$registry = pfb_cfg_registry();
 	$local    = pfb_sync_local_paths();
+	$sections = pfb_sync_feed_scripts($sections);
 
 	$settings = pfb_sync_settings_sections();
 
@@ -20206,7 +20270,7 @@ function pfb_sync_policy_digest(array $projection): string {
  * section) is kept as is and an incoming value for it is ignored. Rows of the
  * aliasname/xml identity lists take the sender's order and keys, matched rows keep the
  * receiver's local leaves, new rows get the editor's local defaults, absent rows drop with
- * their locals. When the receiver's policy already equals the incoming one the result is
+ * their locals. The feed rows of a group do the same by their header (issue #5976). When the receiver's policy already equals the incoming one the result is
  * identical (===) to $current, and merging twice equals merging once. An incoming script that pfBlockerNG ships
  * (issue #5136) fills an empty selection only; one that is kept out is reported in $ignored.
  *
@@ -20242,17 +20306,19 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 	$registry = pfb_cfg_registry();
 	$local    = pfb_sync_local_paths();
+	$incoming = pfb_sync_feed_scripts($incoming);
+	$current  = pfb_sync_feed_scripts($current);
 
 	// Bare settings section name => [registry alias, path of the shared map]; the map is always config/0.
 	$settings = pfb_sync_settings_sections();
 
 	// Identity lists: section => [list key, identity field, local defaults of a new row]
 	// (pfblockerng_category_edit.php writes agateway_* for IPv4/IPv6 groups only).
-	$ip_row = array('srcint' => '', 'script_pre' => '', 'script_post' => '', 'agateway_in' => 'default', 'agateway_out' => 'default');
+	$ip_row = array('srcint' => '', 'agateway_in' => 'default', 'agateway_out' => 'default');
 	$lists  = array(
 		'pfblockernglistsv4'   => array('config', 'aliasname', $ip_row),
 		'pfblockernglistsv6'   => array('config', 'aliasname', $ip_row),
-		'pfblockerngdnsbl'     => array('config', 'aliasname', array_slice($ip_row, 0, 3)),
+		'pfblockerngdnsbl'     => array('config', 'aliasname', array_slice($ip_row, 0, 1)),
 		'pfblockerngblacklist' => array('item', 'xml', array('username' => '', 'password' => '')),
 	);
 	$flat = array('pfblockerngsafesearch' => TRUE, 'pfblockerngglobal' => TRUE);
@@ -20402,11 +20468,21 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 		$in  = is_array($iv) ? $iv : array();
 		$cur = is_array($cv) ? $cv : array();
+		// A feed's own scripts follow it by its header, wherever the sender has it now
+		if (isset($lists[$s]) && count($p) === 3 && $p[2] === 'row') {
+			$by  = array_column(array_filter($cur, static fn(mixed $row): bool => is_array($row) && is_string($row['header'] ?? NULL)), NULL, 'header');
+			$cur = array();
+			foreach ($in as $k => $row) {
+				if (!$is_local($s, array_merge($p, array((string) $k)))) {
+					$cur[$k] = $by[is_array($row) && is_string($row['header'] ?? NULL) ? $row['header'] : ''] ?? array();
+				}
+			}
+		}
 		$out = array();
 		foreach ($cur as $k => $value) {
 			$q = array_merge($p, array((string) $k));
 			if ($is_local($s, $q)) {
-				$fills   = isset($in[$k]) && !$is_local($s, $q, $in[$k]);	// a script we ship, for a group without one
+				$fills   = isset($in[$k]) && !$is_local($s, $q, $in[$k]);	// a script we ship, for a feed without one
 				$out[$k] = $fills && $value === '' ? $in[$k] : $value;
 				if ($fills && $out[$k] !== $in[$k]) {
 					$collect($s, $q, $in[$k]);

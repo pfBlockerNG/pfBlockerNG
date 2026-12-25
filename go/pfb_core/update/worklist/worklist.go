@@ -746,7 +746,7 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.Feed {
 	name := text(row, "header") + suffix(kind)
 	f := feedstage.Feed{ID: kind + ":" + name, Kind: kind, Name: name, Group: text(group, "name"), State: text(row, "state"), Format: text(row, "format"),
-		Source: text(row, "url"), PreScript: text(group, "preScript"), PostScript: text(group, "postScript"),
+		Source: text(row, "url"), PreScript: text(row, "preScript"), PostScript: text(row, "postScript"),
 		SuppressionCIDR: number(group, "suppressionCidr"), Permit: kind == "dnsbl" && text(row, "action") == "permit"}
 	if set := text(row, "credential"); set != "" {
 		request, missing := Rendered(row, credentialSets)
@@ -760,14 +760,13 @@ func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.F
 	return f
 }
 
-// customFeedFor is a group's custom list, the feed "<group>_custom<suffix>" today's pass runs.
+// customFeedFor is a group's custom list, the feed "<group>_custom<suffix>" today's pass runs, without a script (issue #5976).
 func customFeedFor(kind string, group map[string]any, custom string) feedstage.Feed {
 	name := text(group, "name")
 	whois, _ := group["whoisConvert"].(bool)
 	return feedstage.Feed{ID: "custom:" + kind + ":" + name, Kind: kind, Name: name + "_custom" + suffix(kind), Group: name,
 		State: "enabled", Format: "auto", Custom: true, CustomText: custom, WhoisConvert: whois,
-		Resolved:  whois && text(group, "listClass") == "deny",
-		PreScript: text(group, "preScript"), PostScript: text(group, "postScript"), SuppressionCIDR: number(group, "suppressionCidr")}
+		Resolved: whois && text(group, "listClass") == "deny", SuppressionCIDR: number(group, "suppressionCidr")}
 }
 
 // Rendered is the request of a feed row that names a credential set, the set's values in place, and the fields without a usable value:

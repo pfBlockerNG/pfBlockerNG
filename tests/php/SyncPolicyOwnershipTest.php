@@ -128,6 +128,7 @@ final class SyncPolicyOwnershipTest extends TestCase
 	{
 		$this->assertSame([
 			'row'         => ['srcint', 'script_pre', 'script_post', 'agateway_in', 'agateway_out', 'infolists'],
+			'feed'        => ['script_pre', 'script_post'],
 			'section'     => ['pfblockerngblacklist' => ['item/*/username', 'item/*/password']],
 			'policy_only' => ['pfblockerngglobal' => ['feed_']],
 		], pfb_sync_local_paths());

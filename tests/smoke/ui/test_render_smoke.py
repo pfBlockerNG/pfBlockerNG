@@ -252,15 +252,13 @@ PAGE_TABLE: tuple[Page, ...] = (
             "schedule_minute",
         ),
     ),
-    # issue #1926: the DNSBL-only pre-script warning (script_pre help text) must render
-    # on the dnsbl view. Markers assert presence only, so the IP view's tuple simply
-    # omits it; the DNSBL-only conditioning is pinned server-side by
-    # DnsblListScriptWiringTest's help-note test.
+    # The guide must say what no script touches (#5976). The DNSBL pre-script warning (#1926) shows only when
+    # a DNSBL script exists, and none ships: HelpTextHouseStyleTest pins it.
     Page(
         "category_edit_dnsbl",
         "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl",
         (
-            "The script must not remove lines with IP addresses or Adblock rules",
+            "No script runs on the <strong>Custom List</strong>",
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
@@ -2219,7 +2217,7 @@ def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-process Script",))
     assert result.ok, f"group editor render oracle failed: {result.detail}"
-    assert scrape_form_fields(resp.text).get("script_pre") == script
+    assert scrape_form_fields(resp.text).get("script_pre-0") == script
 
 
 # Dual-marked ui_e2e because setup writes one config row; the module-level

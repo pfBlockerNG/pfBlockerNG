@@ -114,7 +114,7 @@ def test_the_ip_list_editor_offers_a_starlark_post_script(
     """A Starlark IP post-script made on Edit List Scripts is a choice of the IP list editor's post-script picker."""
     page = browser_page
     _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
-    expect(page.locator(f"select[name='script_post'] option[value='{probe_list_script}']")).to_have_count(
+    expect(page.locator(f"select[name='script_post-0'] option[value='{probe_list_script}']")).to_have_count(
         1, timeout=JS_TIMEOUT_MS
     )
 
@@ -177,6 +177,17 @@ def test_a_hook_is_deleted_from_the_keyboard(browser_page: Page, webui: WebUI) -
         _delete_row_if_present(page, webui, HOOKS_PAGE, f"tr[data-pfb-hook='{hook}']")
 
 
+def test_an_added_feed_row_starts_without_a_script(browser_page: Page, webui: WebUI, screenshot_dir: Path) -> None:
+    """pfSense's Add copies the last feed row; the new one must not take over its script (#5976)."""
+    page = browser_page
+    _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
+    page.select_option("select[name='script_pre-0']", "ip_pre_pfB_AWS_EU.star")
+    page.click("#addrow")
+    expect(page.locator("select[name='script_pre-1']")).to_have_value("", timeout=JS_TIMEOUT_MS)
+    expect(page.locator("select[name='script_pre-0']")).to_have_value("ip_pre_pfB_AWS_EU.star")
+    page.screenshot(path=str(screenshot_dir / "category_edit_feed_scripts.png"), full_page=True)
+
+
 def test_built_in_list_scripts_are_offered_to_lists_but_not_edited(browser_page: Page, webui: WebUI) -> None:
     """The AWS region pre-scripts ship as Core's built-ins (issue #4454).
 
@@ -184,7 +195,7 @@ def test_built_in_list_scripts_are_offered_to_lists_but_not_edited(browser_page:
     """
     page = browser_page
     _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
-    expect(page.locator("select[name='script_pre'] option[value='ip_pre_pfB_AWS_EU.star']")).to_have_count(
+    expect(page.locator("select[name='script_pre-0'] option[value='ip_pre_pfB_AWS_EU.star']")).to_have_count(
         1, timeout=JS_TIMEOUT_MS
     )
 

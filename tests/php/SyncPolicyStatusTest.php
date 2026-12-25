@@ -88,8 +88,8 @@ final class SyncPolicyStatusTest extends TestCase
 			]]],
 			'pfblockerngdnsblsettings' => ['config' => [0 => ['dnsbl_interface' => 'lan', 'top1m_token' => 'RECV-top1m']]],
 			'pfblockernglistsv4'       => ['config' => [0 => [
-				'aliasname' => 'Alpha', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'row' => [0 => self::feedRow()],
-				'srcint' => 'RECV-srcint', 'script_pre' => 'RECV-pre', 'agateway_in' => 'RECV-gw',
+				'aliasname' => 'Alpha', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'row' => [0 => self::feedRow() + ['script_pre' => 'RECV-pre']],
+				'srcint' => 'RECV-srcint', 'agateway_in' => 'RECV-gw',
 			]]],
 			'pfblockerngblacklist'     => ['item' => [0 => [
 				'title' => 'Title', 'xml' => 'shallalist', 'feed' => 'f', 'size' => '1', 'selected' => 'on',
@@ -112,7 +112,7 @@ final class SyncPolicyStatusTest extends TestCase
 			'installedpackages/pfblockerngblacklist/item/0/username'                => 'RECV-user',
 			'installedpackages/pfblockerngblacklist/item/0/password'                => 'RECV-pass',
 			'installedpackages/pfblockernglistsv4/config/0/srcint'                  => 'RECV-srcint',
-			'installedpackages/pfblockernglistsv4/config/0/script_pre'              => 'RECV-pre',
+			'installedpackages/pfblockernglistsv4/config/0/row/0/script_pre'        => 'RECV-pre',
 			'installedpackages/pfblockernglistsv4/config/0/agateway_in'             => 'RECV-gw',
 			'installedpackages/pfblockerngglobal/alertrefresh'                      => 'RECV-alert',
 		];
@@ -130,7 +130,7 @@ final class SyncPolicyStatusTest extends TestCase
 			'pfblockerngblacklist/item/0/username',
 			'pfblockerngblacklist/item/0/password',
 			'pfblockernglistsv4/config/0/srcint',
-			'pfblockernglistsv4/config/0/script_pre',
+			'pfblockernglistsv4/config/0/row/0/script_pre',
 			'pfblockernglistsv4/config/0/agateway_in',
 			'pfblockerng/hooks/row/0/script',
 			'pfblockerngglobal/widget-pfblockerng',

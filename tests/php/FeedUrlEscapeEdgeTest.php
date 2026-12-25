@@ -71,7 +71,7 @@ final class FeedUrlEscapeEdgeTest extends TestCase
 
 	public function testCoreRefusesALiteralAmpEntityNamingIt(): void
 	{
-		$feed = ['header' => 'Lit', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l?a=1&amp;b=2', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
+		$feed = ['header' => 'Lit', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l?a=1&amp;b=2', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''];
 
 		$faults = pfb_core_feed_faults($feed, 'ipv4', 'feeds[0]');
 
@@ -80,8 +80,8 @@ final class FeedUrlEscapeEdgeTest extends TestCase
 
 	public function testCoreStillTakesAPlainUrlAndAnAsnWithAmpText(): void
 	{
-		$this->assertSame([], pfb_core_feed_faults(['header' => 'Ok', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l?a=1&b=2', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []], 'ipv4', 'f'));
-		$this->assertSame([], pfb_core_feed_faults(['header' => 'Asn', 'state' => 'enabled', 'format' => 'asn', 'url' => 'AS64500 a&amp;b', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []], 'ipv4', 'f'));
+		$this->assertSame([], pfb_core_feed_faults(['header' => 'Ok', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l?a=1&b=2', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''], 'ipv4', 'f'));
+		$this->assertSame([], pfb_core_feed_faults(['header' => 'Asn', 'state' => 'enabled', 'format' => 'asn', 'url' => 'AS64500 a&amp;b', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''], 'ipv4', 'f'));
 	}
 
 	public function testEachPostedRowIsDecodedByItsOwnFormat(): void

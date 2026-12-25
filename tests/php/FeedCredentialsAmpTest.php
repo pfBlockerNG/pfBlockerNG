@@ -18,7 +18,7 @@ final class FeedCredentialsAmpTest extends TestCase
 
 	public function testCoreRefusesALiteralAmpEntityInCredentialsNamingIt(): void
 	{
-		$feed = ['header' => 'Cred', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l', 'credentials' => 'u:p&amp;w', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
+		$feed = ['header' => 'Cred', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l', 'credentials' => 'u:p&amp;w', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''];
 
 		$faults = pfb_core_feed_faults($feed, 'ipv4', 'feeds[0]');
 
@@ -27,7 +27,7 @@ final class FeedCredentialsAmpTest extends TestCase
 
 	public function testCoreNamesBothFieldsWhenUrlAndCredentialsHoldALiteralAmpEntity(): void
 	{
-		$feed = ['header' => 'Both', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l?a=1&amp;b=2', 'credentials' => 'u:p&amp;w', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
+		$feed = ['header' => 'Both', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l?a=1&amp;b=2', 'credentials' => 'u:p&amp;w', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''];
 
 		$faults = pfb_core_feed_faults($feed, 'ipv4', 'f');
 

@@ -118,8 +118,6 @@ final class CategoryEditFreshRowPconfigTest extends TestCase
 		$this->assertSame('0', $pconfig['schedule_minute']);
 		$this->assertSame('sort', $pconfig['sort']);
 		$this->assertSame('', $pconfig['srcint']);
-		$this->assertSame('', $pconfig['script_pre']);
-		$this->assertSame('', $pconfig['script_post']);
 		$this->assertSame('enabled', $pconfig['aliaslog']);
 		$this->assertSame('enabled', $pconfig['stateremoval']);
 		$this->assertSame('', $pconfig['autoaddrnot_in']);
@@ -170,8 +168,6 @@ final class CategoryEditFreshRowPconfigTest extends TestCase
 		$this->assertSame('0', $pconfig['schedule_minute']);
 		$this->assertSame('sort', $pconfig['sort']);
 		$this->assertSame('', $pconfig['srcint']);
-		$this->assertSame('', $pconfig['script_pre']);
-		$this->assertSame('', $pconfig['script_post']);
 
 		// dnsbl-branch-only fields.
 		$this->assertSame('default', $pconfig['order']);
@@ -226,8 +222,6 @@ final class CategoryEditFreshRowPconfigTest extends TestCase
 			'schedule_minute'     => '15',
 			'sort'                 => 'no-sort',
 			'srcint'               => 'igb0',
-			'script_pre'           => 'ip_pre_x.sh',
-			'script_post'          => 'ip_post_x.sh',
 			'aliaslog'             => 'disabled',
 			'stateremoval'         => 'disabled',
 			'autoaddrnot_in'       => 'on',
@@ -302,8 +296,6 @@ final class CategoryEditFreshRowPconfigTest extends TestCase
 			'schedule_minute' => '30',
 			'sort'         => 'sort',
 			'srcint'       => 'wan',
-			'script_pre'   => 'dnsbl_pre_x.py',
-			'script_post'  => 'dnsbl_post_x.py',
 			'logging'      => 'disabled',
 			'order'        => 'reverse',
 			'filter_top1m' => 'on',

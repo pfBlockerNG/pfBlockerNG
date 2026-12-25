@@ -691,33 +691,31 @@ function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR): bool
 	return pfb_core_binary($coreDir) !== NULL;
 }
 
-/** The info block the category editor's pre- and post-script fields share: what each language does and how a script is named. */
-function pfb_category_script_help(string $stage, string $intro, string $starlark, string $other): string
+/**
+ * The category editor's help on the list scripts of a feed (issue #5976): `guide`, two entries of its Guidelines list, and `warning`, shown
+ * without opening them, '' for none.
+ *
+ * @return array{guide: string, warning: string}
+ */
+function pfb_category_script_help(string $listPrefix): array
 {
-	return '<div class="infoblock">'
-		. "<p>{$intro} Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too.</p>"
-		. '<ul>'
+	$languages = static fn(string $stage, string $starlark, string $other): string => '<ul>'
 		. "<li><strong>Starlark</strong> (<code>.star</code>): its <code>transform(text, family)</code> {$starlark}.</li>"
 		. "<li><strong>Shell</strong> (<code>.sh</code>) and <strong>Python</strong> (<code>.py</code>), deprecated: the script {$other}.</li>"
 		. '</ul>'
-		. "<p>Script names start with <code>ip_{$stage}_</code> for IP lists and with <code>dnsbl_{$stage}_</code> for DNSBL groups.</p>"
-		. '</div>';
-}
-
-/** Render the category editor pre-script help and select size for the current feed type. */
-function pfb_category_script_pre_settings(string $listPrefix, array $options): array
-{
-	$help = 'Script that changes a downloaded feed before it is parsed. Default: <strong>None</strong>.';
-	if ($listPrefix === 'dnsbl') {
-		$help .= '<p><span class="text-danger"><strong>Warning:</strong></span> The script must not remove lines with IP addresses or Adblock rules: '
-			. '<strong>DNSBL IP</strong> is built from the addresses in domain feeds, and silently shrinks without them.</p>';
-	}
-	$help .= pfb_category_script_help('pre', 'The script gets the feed as UTF-8 text without control characters or trailing spaces.',
-		'returns the lines to keep', 'changes the file it is given');
+		. "Its name starts with <code>ip_{$stage}_</code> for IP lists and with <code>dnsbl_{$stage}_</code> for DNSBL groups.";
 
 	return [
-		'help' => $help,
-		'size' => count($options) ?: '1',
+		'guide' => '<dt>Pre-process Script:</dt>
+		<dd>Script that changes the downloaded feed before it is parsed. Default: none. It gets the feed as UTF-8 text without control characters or trailing spaces.'
+			. $languages('pre', 'returns the lines to keep', 'changes the file it is given') . '</dd>
+	<dt>Post-process Script:</dt>
+		<dd>Script that runs after the feed is parsed, for example to report on it. Default: none. It cannot add or remove entries: it gets a copy of the downloaded feed, which is discarded afterwards.'
+			. $languages('post', 'gets the text of that copy and returns its rows', 'runs on that copy') . '</dd>
+	<dt>Scripts:</dt>
+		<dd>Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too. No script runs on the <strong>Custom List</strong>.</dd>',
+		'warning' => $listPrefix === 'dnsbl' ? '<p><span class="text-danger"><strong>Warning:</strong></span> A pre-process script must not remove lines with IP addresses or Adblock rules: '
+			. '<strong>DNSBL IP</strong> is built from the addresses in domain feeds, and silently shrinks without them.</p>' : '',
 	];
 }
 
@@ -816,11 +814,6 @@ function pfb_category_editor_render(bool $enabled, string $sort): array
 		'asset' => pfb_editor_asset('cm-regex.min.js', $enabled),
 		'mount' => pfb_editor_mount_lists_for_sort(['custom'], $sort, $enabled),
 	];
-}
-
-function pfb_category_script_pre_render(string $listPrefix, array $options): array
-{
-	return pfb_category_script_pre_settings($listPrefix, $options);
 }
 
 function pfb_category_edit_js_asset_render(string $path = '/usr/local/www/pfblockerng/pfBlockerNG.js'): string
@@ -2880,18 +2873,20 @@ function pfb_cfg_registry(): array
  * entry says 'sync' => 'policy'. Every other synced section is policy except what is listed:
  *
  *   'row'         leaf keys that are local in every group row `config/<N>/<key>`.
+ *   'feed'        leaf keys that are local in every feed row `config/<N>/row/<M>/<key>`.
  *   'section'     section-relative key paths that are local; '*' matches exactly one path
  *                 segment (any list index). A matching path's whole subtree is local.
  *   'policy_only' section => key prefixes. In that section only top-level keys starting with
  *                 a listed prefix are policy ('feed_' covers 'feed_alt_'); every other key
  *                 is local.
  *
- * @return array{row:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>}
+ * @return array{row:list<string>,feed:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>}
  */
 function pfb_sync_local_paths(): array
 {
 	return [
 		'row'         => ['srcint', 'script_pre', 'script_post', 'agateway_in', 'agateway_out', 'infolists'],
+		'feed'        => PFB_FEED_SCRIPT_CELLS,
 		'section'     => ['pfblockerngblacklist' => ['item/*/username', 'item/*/password']],
 		'policy_only' => ['pfblockerngglobal' => ['feed_']],
 	];
@@ -4498,6 +4493,18 @@ function pfb_migration_registry(): array
 			'message'  => 'pfBlockerNG: moved feed keys to credential sets (issue #4983)',
 			'since'    => '4.1.0',
 		],
+		// issue #5976: a list script is chosen for each feed, not for its group.
+		[
+			'id'       => 'issue5976-scripts-per-feed',
+			'sections' => [
+				'installedpackages/pfblockernglistsv4/config',
+				'installedpackages/pfblockernglistsv6/config',
+				'installedpackages/pfblockerngdnsbl/config',
+			],
+			'apply'    => 'pfb_feed_scripts_migrate',
+			'message'  => 'pfBlockerNG: moved the list scripts of each group to its feeds (issue #5976)',
+			'since'    => '4.1.0',
+		],
 		[
 			'id'      => 'issue4607-decision-cache-max-range',
 			'section' => $dnsbl,
@@ -4506,6 +4513,46 @@ function pfb_migration_registry(): array
 			'since'   => '4.0.0',
 		],
 	];
+}
+
+/**
+ * Issue #5976: the scripts of each group move to its feeds (pfb_feed_group_scripts()). No script runs on a Custom List any more: a notice
+ * names each one that loses one. A firewall that sends whole groups to others keeps the scripts on the groups, as a peer of an earlier
+ * version reads them only there; this version reads both.
+ *
+ * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL groups, by config path
+ * @param ?callable(string): void $log (default: the installer's update_status())
+ * @return ?array<string, mixed> NULL when nothing changed
+ */
+function pfb_feed_scripts_migrate(array $sections, ?callable $log = NULL): ?array
+{
+	$migrated = $sections;
+	$custom = [];
+	foreach (PFB_CREDENTIALS_GROUPS as $kind => $section) {
+		$path = "installedpackages/{$section}/config";
+		foreach (is_array($sections[$path] ?? NULL) ? $sections[$path] : [] as $g => $group) {
+			if (!is_array($group) || ($moved = pfb_feed_group_scripts($group)) === $group) {
+				continue;
+			}
+			$migrated[$path][$g] = $moved;
+			if (($group['custom'] ?? '') !== '') {
+				$custom[] = "{$kind} | " . ($group['aliasname'] ?? '');
+			}
+		}
+	}
+	if ($migrated === $sections) {
+		return NULL;
+	}
+	if ($custom !== []) {
+		file_notice('pfBlockerNG List Script', 'pfBlockerNG: list scripts now run for each feed, and no longer for a Custom List. These groups have a Custom List that a script'
+			. ' changed or read until now: ' . implode(', ', $custom) . '. Check their Custom List entries.', 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
+	}
+	if (in_array(config_get_path(PFB_SECTIONS['sync'] . '/varsynconchanges'), ['auto', 'manual'], TRUE) && in_array(pfb_sync_stored_scope(), ['all', 'lists'], TRUE)) {
+		($log ?? 'update_status')("\npfBlockerNG: this firewall sends its groups by HA sync, so the list script of a group stays stored on it until the group is saved."
+			. ' Its feeds use it as before (issue #5976)');
+		return NULL;
+	}
+	return $migrated;
 }
 
 /**

@@ -63,11 +63,13 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 		return f
 	}
 	file := "file://" + filepath.Join(fx.src, "A.txt")
-	group := func(name, script string, feeds ...any) map[string]any {
-		return map[string]any{"name": name, "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "preScript": script, "feeds": feeds}
+	group := func(name string, feeds ...any) map[string]any {
+		return map[string]any{"name": name, "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "feeds": feeds}
 	}
-	fx.settings["feeds/ipv4"] = map[string]any{"groups": []any{group("Abuse", "ip_pre_loud.sh", feed("A", file, "")),
-		group("Remote", "", feed("Big", base+"/big/PATHsecret01/list", ""))}}
+	loud := feed("A", file, "")
+	loud["preScript"] = "ip_pre_loud.sh"
+	fx.settings["feeds/ipv4"] = map[string]any{"groups": []any{group("Abuse", loud),
+		group("Remote", feed("Big", base+"/big/PATHsecret01/list", ""))}}
 	fx.settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "updateFrequency": "01hour", "feeds": []any{
 		feed("D", "file://"+filepath.Join(fx.src, "D.txt"), ""), feed("Echo_list1", base+"/echo?key=QUERYsecret04&list=Echo_list1", "FEEDuser02:FEEDsecret03"),
 		feed("Pct", base+"/echo", "PCTuser13:PCT%secret14"), feed("Caret", base+"/echo", "CARETuser16:CARET^secret17 x"),

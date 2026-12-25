@@ -309,6 +309,15 @@ final class CategoryEditPostGuardTest extends TestCase
 		$this->assertSame('', $_POST['aliasname'], 'the guard must blank the array value to an empty string');
 	}
 
+	/** issue #5976: each feed row posts its scripts. */
+	public function testTheScriptColumnsOfAFeedRowAreKnownFields(): void
+	{
+		$_POST = ['aliasname' => 'validname', 'script_pre-0' => 'dnsbl_pre_a.sh', 'script_post-12' => '', 'script_other-0' => 'x'];
+
+		$this->assertSame(['Invalid field submitted: script_other-0'], pfb_category_oracle_aliasname_region('dnsbl'));
+		$this->assertSame('dnsbl_pre_a.sh', $_POST['script_pre-0'] ?? NULL);
+	}
+
 	public function testAliasnameArrayValueDoesNotThrowForIpv4(): void
 	{
 		// gtype=ipv4 additionally exercises the strlen() 24-char limit check (line ~525).

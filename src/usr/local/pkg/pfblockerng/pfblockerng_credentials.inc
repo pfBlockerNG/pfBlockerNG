@@ -53,7 +53,8 @@ function pfb_credential_set_fields(string $id, array $values): array {
 }
 
 /**
- * A catalog feed, or an alternate of one, as a group's new row: disabled, with its use of its credential set.
+ * A catalog feed, or an alternate of one, as a group's new row: disabled, with its use of its credential set, and the built-in
+ * pre-script that reads it when it is no plain text (issue #5136).
  *
  * @param array<string, mixed> $feed
  * @return array<string, mixed>
@@ -62,7 +63,8 @@ function pfb_catalog_feed_row(array $feed): array {
 	$headers = $feed['headers'] ?? [];
 	return ['state' => 'Disabled', 'url' => $feed['url'] ?? '', 'header' => $feed['header'] ?? ''] + pfb_feed_credential_cells([
 		'credential' => $feed['credential'] ?? '', 'basic_user' => $feed['basic'][0] ?? '', 'basic_password' => $feed['basic'][1] ?? '',
-		'headers' => implode(' | ', array_map(static fn(string $name, string $value): string => "{$name}: {$value}", array_keys($headers), $headers))]);
+		'headers' => implode(' | ', array_map(static fn(string $name, string $value): string => "{$name}: {$value}", array_keys($headers), $headers))])
+		+ (($feed['script'] ?? '') === '' ? [] : ['script_pre' => $feed['script']]);
 }
 
 /**
@@ -162,7 +164,7 @@ function pfb_feed_credentials_convert(array $sections): array {
 			} else {
 				$new[$set] = ($new[$set] ?? []) + array_diff_key($values, $has);
 				$held[$set] = $values + $has;
-				$sections[$path][$g]['row'][$r] = array_diff_key(pfb_catalog_feed_row($feed), ['state' => '', 'header' => '']) + $row;
+				$sections[$path][$g]['row'][$r] = array_diff_key(pfb_catalog_feed_row($feed), ['state' => '', 'header' => '', 'script_pre' => '']) + $row;
 				$changed[$path] = $sections[$path];
 				$moved[] = [$name, $set];
 			}

@@ -320,7 +320,7 @@ func corpusInput(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) (Input
 			}
 		}
 		group := map[string]any{"name": g.Name, "action": g.Action, "updateFrequency": g.Frequency, "bindAddress": "",
-			"preScript": "", "postScript": "", "customList": "", "feeds": feeds}
+			"customList": "", "feeds": feeds}
 		if g.Kind != "dnsbl" {
 			group["whoisConvert"], group["listClass"] = false, "deny"
 		}

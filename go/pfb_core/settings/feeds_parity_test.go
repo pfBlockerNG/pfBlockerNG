@@ -84,7 +84,7 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 				if _, err := st.Initialize(t.Context(), nil); err != nil {
 					t.Fatal(err)
 				}
-				group := jsonOf(t, map[string]string{"name": "G", field: n.Name})
+				group := jsonOf(t, map[string]any{"name": "G", "feeds": []any{map[string]string{"header": "F", "state": "disabled", field: n.Name}}})
 				_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{id: {"groups": json.RawMessage("[" + group + "]")}})
 				if accepted := err == nil; accepted != n.Valid {
 					t.Errorf("Core's verdict on %s %q in %s: accepted %v (%v), PHP's %v", field, n.Name, id, accepted, err, n.Valid)

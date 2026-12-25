@@ -37,15 +37,13 @@ fails without one while **Require Converter Scripts** is on:
 "script": "ip_pre_pfB_ProjectHoneyPot.star"
 ```
 
-- Adding the feed, or its whole group, from the Feeds page selects the script as the group's **Pre-process Script**. A script that the
-  group already has stays, and the feed's info text on that page names the one it needs. When alias names of the Feeds page
-  join two catalog groups whose feeds name different scripts, adding the group selects none.
-- A group has one Pre-process Script, so its feeds name at most one. It runs on every feed of the group, at every Update. So a feed
-  that needs one stands in a group of its own, as Project HoneyPot's and AWS's do: other feeds beside it would be parsed again each time
-  and no longer be judged by Require Converter Scripts. An administrator may still mix them, so a script that can tell its own
+- Adding the feed, or its whole group, from the Feeds page selects the script as that feed's **Pre-process Script**. A feed
+  that is already in a list keeps its own selection, and its info text on that page names the script it needs.
+- Each feed has its own Pre-process Script (#5976), so feeds with and without one can share a group. An install upgraded from
+  scripts per group has the group's script on each of its feeds, so a script that can tell its own
   provider's document passes other text on, unchanged but for the final line end. Project HoneyPot's refuses whatever else opens with a
   tag. A script reads at most 128 MiB: a larger list beside it fails.
-- pfBlockerNG's sync with the scope **Policy and lists** sends a shipped script, and the receiver selects it in a group that has
+- pfBlockerNG's sync with the scope **Policy and lists** sends a shipped script, and the receiver selects it for a feed that has
   none. An administrator's own script is a file of one firewall and is never sent.
 - A script comes with the catalog, in the feeds bundle (above). A new one is named `<type>_pre_pfB_<Name>.star`.
 
