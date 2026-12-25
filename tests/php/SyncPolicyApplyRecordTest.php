@@ -19,7 +19,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_sync_receive_record')]
 #[CoversFunction('pfb_sync_receive_accepted_clear')]
 #[CoversFunction('pfblockerng_plugin_xmlrpc_recv_done')]
-#[CoversFunction('pfblockerng_maintenance')]
 final class SyncPolicyApplyRecordTest extends TestCase
 {
 	private const REASON_FAILED = 'apply failed; pending changes kept';
@@ -175,21 +174,6 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		];
 	}
 
-	/** One quarter-hour maintenance run (issue #4599) against a Core that admits every Update; $start is called with the trigger of each `StartUpdate`, which the maintenance never asks for. */
-	private function tick(callable $start): void
-	{
-		pfblockerng_maintenance(
-			ps_lines: [],
-			core_settings: static fn (): ?string => NULL,
-			core_call: static function (string $method, array $params = []) use ($start): array {
-				if ($method === 'StartUpdate') {
-					$start($params['trigger']);
-				}
-				return ['status' => 200, 'body' => ['running' => FALSE], 'error' => NULL];
-			}
-		);
-	}
-
 	// ---- (a) the receive opens the record -----------------------------------------------
 
 	public function testChangedReceiveOpensAWaitingApplyRecord(): void
@@ -330,23 +314,6 @@ final class SyncPolicyApplyRecordTest extends TestCase
 
 		pfb_sync_apply_record('waiting', '', $this->dir, TRUE);
 		$this->assertGreaterThan($opened, $this->apply()['opened'] ?? 0, 'opening again restarts it');
-	}
-
-	// ---- (e) a local apply never creates or changes a record ----------------------------
-
-	public function testMaintenanceWithNoOpenRecordLeavesTheApplyRecordNull(): void
-	{
-		$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
-		$this->tick(static function (): void {});
-		$this->assertNull($this->apply(), 'a local change that waits for an apply');
-	}
-
-	public function testAnAppliedRecordIsNotReopenedByALaterLocalDeferral(): void
-	{
-		$time = $this->seedRecord('applied');
-		$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
-		$this->tick(static function (): void {});
-		$this->assertSame(['time' => $time, 'outcome' => 'applied'], $this->apply(), 'a deferred local apply');
 	}
 
 	// ---- (g) the receive helpers keep the apply record ----------------------------------

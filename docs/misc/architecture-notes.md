@@ -2655,8 +2655,9 @@ Because ADR-40/ADR-10 make apply cheap, a due Update applies a detected change *
 starts it (nothing forced), the ADR-42 detector gates reparse, and ADR-40 (the v2 apply's mirror compare and
 `pfb_apply_alias_delta_files()`) / ADR-10 (pfB-DNS's zero-downtime swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone, and so is the
 optional quiet-hours window that could hold a change back (`pfb_quiet_hours`, the Automatic Apply Window; removed with issue #5991):
-a detected change is applied by the Update that finds it, and a saved one by the next Update, at the latest at Core's next quarter
-hour with scheduled work on (an HA receive's notice applies it at once).
+a detected change is applied by the Update that finds it, and a saved one by **Run Now** or by the
+apply Update Core starts at the next quarter hour with nothing else due and scheduled work on (an HA receive's notice starts it at once,
+or when it ends, if an Update runs).
 
 ### Operator surface — the Update page & the knobs
 

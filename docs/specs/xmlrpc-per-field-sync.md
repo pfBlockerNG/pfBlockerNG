@@ -392,7 +392,7 @@ The receiver's own `syncscope` is not consulted.
   path, and starts the direct `pfblockerng.php tick` verb in the background. (Issue #4599, 2026-12-11: the receive now tells
   Core of the pending change, `SettingsChanged` with `pendingApply`; Core applies it at once inside the apply window, else
   when the window opens. Outside the window, the receive's apply record says `waiting: outside the apply window` at
-  once. The tick is retired. Issue #5991, 2026-12-25: the apply window is removed, so Core always applies the change at once,
+  once. The tick is retired. Issue #5991, 2026-12-25: the apply window is removed, so Core applies the change at once, or when it ends, if an Update runs,
   and the apply record's `waiting` lasts only until that apply ends.)
 - The change takes effect right after the receive instead of at the next quarter hour. A failed apply
   keeps the pending marker, as it does today. The receive record states only that the

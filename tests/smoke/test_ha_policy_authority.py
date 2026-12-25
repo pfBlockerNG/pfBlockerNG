@@ -991,7 +991,7 @@ def test_unreachable_peer_is_reported_truthfully(
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.timeout(2100)  # a receive, the failed apply, then the recovery pass and its reload
+@pytest.mark.timeout(2100)  # a receive and the failed apply
 def test_a_failed_apply_keeps_the_change_pending(ha_pair: HaPair, baseline: Baseline, undo: ExitStack) -> None:
     """B holds A's policy (digests equal) while its apply fails, and keeps the pending mark.
 

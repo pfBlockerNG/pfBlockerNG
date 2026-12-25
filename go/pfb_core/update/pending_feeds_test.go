@@ -42,13 +42,14 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 		fail     func(t *testing.T, fx *loopFixture)
 		mend     func(t *testing.T, fx *loopFixture)
 		deferred bool
+		unbuilt  bool
 	}{
 		{"the apply defers", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "75") },
-			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, true},
+			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, true, false},
 		{"the apply refuses its request", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "2") },
-			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false},
+			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false, false},
 		{"the apply fails", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "1") },
-			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false},
+			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false, false},
 		{"the build fails", func(t *testing.T, fx *loopFixture) {
 			prev := boundary
 			t.Cleanup(func() { boundary = prev })
@@ -62,7 +63,7 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
 				t.Fatal(err)
 			}
-		}, false},
+		}, false, true},
 		{"the settle fails", func(t *testing.T, fx *loopFixture) {
 			prev := boundary
 			t.Cleanup(func() { boundary = prev })
@@ -76,11 +77,12 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
 				t.Fatal(err)
 			}
-		}, false},
+		}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
 			leavePending(t, fx)
+			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.6\n")
 			tc.fail(t, fx)
 			_, err := fx.run(t, Request{Trigger: "apply"})
 			if err == nil || errors.Is(err, ErrDeferred) != tc.deferred {
@@ -89,11 +91,15 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if pending := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
 				t.Fatalf("after %s: pending %q, want A", tc.name, pending)
 			}
+			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); slices.Contains(got, "93.184.216.6") == tc.unbuilt {
+				t.Fatalf("after %s: %q, want A's second change built: %t", tc.name, got, !tc.unbuilt)
+			}
 			tc.mend(t, fx)
+			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.7\n") // so that an earlier build does not hide a missing one
 			if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
 				t.Fatal(err)
 			}
-			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(got, "93.184.216.5") {
+			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(got, "93.184.216.7") {
 				t.Errorf("after the next apply Update: %q, want A's change built", got)
 			}
 			if pending := readUpdaterState(fx.state).PendingFeeds; len(pending) != 0 {

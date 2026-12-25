@@ -332,7 +332,7 @@ func corpusInput(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) (Input
 
 // logical is what Build decided, in the corpus's words: the feeds checked in order, their outcomes, the change each run
 // feed is handed (its force, else its verdict), the fail markers standing afterwards, the feeds stopped, the decision and
-// the feeds a pending decision leaves to the apply.
+// the feeds left pending.
 func logical(c corpusCase, plan Plan, dirs map[string]string) corpusExpect {
 	got := corpusExpect{Checked: []string{}, Outcomes: map[string]string{}, Changes: map[string]string{}, Fail: []string{},
 		Stopped: []string{}, Apply: string(plan.Decision), Pending: append([]string{}, plan.PendingFeeds...)}

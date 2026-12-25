@@ -16,7 +16,7 @@ supersedes that ticket's earlier sub-hourly examples.
 > gives none. The vocabulary, cadences and slots of this specification are unchanged.
 >
 > **Amendment 2026-12-25 (issue #5991).** The Automatic Apply Window described below is removed, with its General page controls
-> and `gen/pfb_quiet_hours`: a change is applied by the next Update, whatever the time of day.
+> and `gen/pfb_quiet_hours`: no time of day holds a change back.
 
 ## Goal
 
@@ -222,7 +222,7 @@ The window restricts automatic applies, not scheduled feed checks or Extras refr
 
 General schedule components are always required and strictly validated, even when scheduled feed
 updates are Off. Missing checkboxes mean Off; literal `on` means On. Array-valued or other checkbox
-tokens reject the whole save. Apply-window endpoints are required only while its checkbox is On.
+tokens reject the whole save.
 Missing, array-valued, malformed, or out-of-set schedule input produces visible errors; interactive
 saves never silently coerce it.
 
@@ -318,7 +318,7 @@ migrated installation. Fresh groups inherit the Default Schedule (`schedule_over
     a likely package bug, and directs operators to manual updates as a temporary workaround.
 14. Focused live smoke proves fresh-install seed persistence, one genuine legacy migration,
     inherited and overridden hourly/daily/weekly dispatch, shared-slot Extras ordering,
-    once-only downtime catch-up, cache regeneration, and pending apply-window behavior on selected
+    once-only downtime catch-up, and cache regeneration on selected
     CE and Plus legs.
 15. Cache lifecycle tests cover valid, missing, malformed, configuration-stale, temporary-write
     failure, validation failure, rename failure, first-consumer regeneration after reboot or

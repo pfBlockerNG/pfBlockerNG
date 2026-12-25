@@ -52,7 +52,7 @@ final class GeneralScheduleUiTest extends TestCase
 		] as $needle) {
 			$this->assertStringContainsString($needle, $source, "General page missing {$needle}");
 		}
-		foreach (["'pfb_interval'", "'pfb_min'", "'pfb_hour'", "'pfb_dailystart'", 'pfb_quiet_hours'] as $needle) {
+		foreach (["'pfb_interval'", "'pfb_min'", "'pfb_hour'", "'pfb_dailystart'"] as $needle) {
 			$this->assertStringNotContainsString($needle, $source, "retired General control remains: {$needle}");
 		}
 	}
