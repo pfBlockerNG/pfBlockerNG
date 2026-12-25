@@ -67,6 +67,7 @@ final class IpUrlRangeTest extends TestCase
 			'then a range with the same start' => ["http://name.example/?r={$wide},64.0.0.0-64.0.0.1", [], 1],
 			'password, after a decoded host' => ["http://1.1 , http://u:{$wide}/192.0.2.0-192.0.2.255", ['1.0.0.1'], 1],
 			'query, after a decoded host'    => ["http://0x08080404 http://name.example/?r={$wide}/192.0.2.0-192.0.2.255", ['8.8.4.4'], 1],
+			'password, after an escaped and a decoded host' => ["http://u@0x08080404,a@b%20c , http://u:{$wide}/192.0.2.0-192.0.2.255", ['8.8.4.4'], 1],
 			'password, a NUL at the row end' => ["http://u:{$r}\0", [], 1],
 
 			// Outside a URL, or a range that a URL does not hold alone: as before.
@@ -140,6 +141,20 @@ final class IpUrlRangeTest extends TestCase
 		foreach (['auto', 'regex'] as $pftype) {
 			$result = pfb_ip_parse_line('http://name.example/?r=10.0.0.0-10.0.0.255', ['suppression' => 'on', 'resolved' => TRUE] + self::config($pftype));
 			$this->assertSame([[], 0, TRUE], [$result['entries'], $result['parse_fail_delta'], $result['suppressed']], $pftype);
+		}
+	}
+
+	public function testASearchForTheUrlThatFailsLoadsNoRange(): void
+	{
+		$before = 'http://name.example/?' . str_repeat('&amp;', 20000) . 'r=';
+		$line = $before . self::R;
+		$limit = ini_set('pcre.backtrack_limit', '3000');
+		$jit = ini_set('pcre.jit', '0');
+		try {
+			$this->assertTrue(pfb_ip_range_in_url($line, strlen($before), strlen(self::R), explode('-', self::R), pfb_ip_regex_config()));
+		} finally {
+			ini_set('pcre.backtrack_limit', (string) $limit);
+			ini_set('pcre.jit', (string) $jit);
 		}
 	}
 

@@ -339,8 +339,8 @@ def test_ip_feed_reads_a_number_after_an_address_in_a_url_as_part_of_the_url(dep
 def test_ip_feed_loads_no_range_from_the_path_or_query_of_a_url(deployed_vm: SmokeVM) -> None:
     """issue #5997: a range inside a URL loads nothing; a whole host, a named range and a range in a column load.
 
-    Given an IPv4 feed with a range in the query and in the path of a URL, a range as the whole host, one after a name that
-    is a URL, and one in the column after a URL,
+    Given an IPv4 feed with a range in the query and in the path of a URL, a range as the whole host, one after a name
+    that is a URL, and one in the column after a URL,
     When an Update loads it,
     Then the table holds the last three ranges and nothing of the first two.
     """
