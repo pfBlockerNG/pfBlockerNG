@@ -391,33 +391,30 @@ SH;
 	}
 
 	/**
-	 * Scenario:
-	 *   Given pfb_interval='Disabled' with pending_apply=TRUE outside the window.
+	 * Scenario (issue #5991):
+	 *   Given a pending manual apply, and a stored apply window that does not hold now.
 	 *   When  pfblockerng_tick() runs.
-	 *   Then  the whole ledger entry remains pending and unchanged for retry.
+	 *   Then  the apply is dispatched and its pending mark is gone.
 	 */
-	public function testDisabledIntervalRetainsPendingManualApplyOutsideQuietHours(): void
+	public function testAStoredApplyWindowHoldsNoPendingApplyBack(): void
 	{
 		$this->seedTickPrereqs('Disabled', $this->outsideWindowNow());
 		pfb_global();
 		$now = time();
-		$expected = [
-			'last_run'      => $now - 1800,
-			'next_due'      => $now + 1800,
-			'jitter'        => 11,
-			'pending_apply' => TRUE,
-		];
-		pfb_due_ledger_write_entry('cron', $expected, $GLOBALS['pfb']['dbdir']);
+		pfb_due_ledger_write_entry('cron', ['last_run' => $now - 1800, 'next_due' => $now + 1800, 'jitter' => 11,
+			'pending_apply' => TRUE], $GLOBALS['pfb']['dbdir']);
 		$this->seedFutureLedgerEntry('dcc', $now);
 		$this->seedFutureLedgerEntry('bl',  $now);
+		$applies = 0;
 
-		pfblockerng_tick();
+		pfblockerng_tick([], NULL, NULL, 5.0, NULL, NULL, 5.0, NULL, NULL, static function () use (&$applies): bool {
+			$applies++;
+			return TRUE;
+		});
 
-		$this->assertSame($expected,
-			pfb_due_ledger_read_entry('cron', $GLOBALS['pfb']['dbdir']),
-			'closed quiet-hours window must retain disabled pending apply and every cadence field unchanged');
+		$this->assertSame(1, $applies);
+		$this->assertFalse(pfb_due_ledger_is_pending('cron', $GLOBALS['pfb']['dbdir']));
 	}
-
 
 	public function testDisabledManualChildRequeueSurvivesDispatch(): void
 	{

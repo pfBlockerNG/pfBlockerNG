@@ -74,7 +74,7 @@ final class CronDeferralExitCodeTest extends TestCase
 		$this->holdDispatcherLock();
 		$deferredBy = NULL;
 
-		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, FALSE, $deferredBy);
+		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, $deferredBy);
 
 		$this->assertStringContainsString('dispatcher lock unavailable', $this->mainLog(),
 			'before-state: the run must actually have taken the dispatcher-deferral path');
@@ -87,7 +87,7 @@ final class CronDeferralExitCodeTest extends TestCase
 		$this->holdFeedPassLock();
 		$deferredBy = NULL;
 
-		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, FALSE, $deferredBy);
+		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, $deferredBy);
 
 		$this->assertStringContainsString('feed lock unavailable', $this->mainLog(),
 			'before-state: the run must actually have taken the feed-pass deferral path');
@@ -100,7 +100,7 @@ final class CronDeferralExitCodeTest extends TestCase
 		$this->holdFeedPassLock();
 		$deferredBy = NULL;
 
-		$result = pfblockerng_sync_cron(TRUE, 'both', FALSE, FALSE, $deferredBy);
+		$result = pfblockerng_sync_cron(TRUE, 'both', FALSE, $deferredBy);
 
 		$this->assertStringContainsString('feed lock unavailable', $this->mainLog(),
 			'before-state: the run must actually have taken the feed-pass deferral path');
@@ -113,7 +113,7 @@ final class CronDeferralExitCodeTest extends TestCase
 		$this->holdDispatcherLock();
 		$deferredBy = NULL;
 
-		$result = pfblockerng_sync_cron(TRUE, 'both', FALSE, FALSE, $deferredBy);
+		$result = pfblockerng_sync_cron(TRUE, 'both', FALSE, $deferredBy);
 
 		$this->assertStringContainsString('dispatcher lock unavailable', $this->mainLog(),
 			'before-state: the run must actually have taken the dispatcher-deferral path');
@@ -126,7 +126,7 @@ final class CronDeferralExitCodeTest extends TestCase
 		$GLOBALS['pfb']['schedule_state_dir'] = "{$this->dbdir}/missing/child";
 		$deferredBy = NULL;
 
-		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, FALSE, $deferredBy);
+		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, $deferredBy);
 
 		$this->assertFalse($result, 'dispatcher open error must remain a real failure');
 		$this->assertNull($deferredBy, 'dispatcher open error must map to CLI rc=1, not lock-deferral rc=75');
@@ -139,7 +139,7 @@ final class CronDeferralExitCodeTest extends TestCase
 			$GLOBALS['pfb']['schedule_state_dir'] = 'pfbcrondispatcherror://state';
 			$deferredBy = NULL;
 
-			$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, FALSE, $deferredBy);
+			$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, $deferredBy);
 
 			$this->assertFalse($result, 'dispatcher flock error must remain a real failure');
 			$this->assertNull($deferredBy, 'dispatcher flock error must map to CLI rc=1, not lock-deferral rc=75');
@@ -156,7 +156,7 @@ final class CronDeferralExitCodeTest extends TestCase
 			$GLOBALS['pfb']['dbdir'] = 'pfbcronfeederror://state';
 			$deferredBy = NULL;
 
-			$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, FALSE, $deferredBy);
+			$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, $deferredBy);
 
 			$this->assertFalse($result, 'feed-pass flock error must remain a real failure');
 			$this->assertNull($deferredBy, 'feed-pass flock error must map to CLI rc=1, not lock-deferral rc=75');
@@ -170,7 +170,7 @@ final class CronDeferralExitCodeTest extends TestCase
 		file_put_contents("{$this->dbdir}/pfb_schedule_state.json", 'not json at all');
 		$deferredBy = NULL;
 
-		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, FALSE, $deferredBy);
+		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, $deferredBy);
 
 		$log = $this->mainLog();
 		$this->assertStringContainsString('runtime unavailable', $log,

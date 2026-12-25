@@ -989,7 +989,7 @@ final class DueLedgerTest extends TestCase
 	/**
 	 * A REAL prior entry (genuine last_run/next_due, not the next_due=0 placeholder
 	 * covered by testMarkRanAnchoredPendingPlaceholderAnchorsFromNow above) that was
-	 * deferred by set_pending (quiet-hours window) still anchors normally on ITS
+	 * deferred by set_pending still anchors normally on ITS
 	 * next_due — set_pending must not collapse a real schedule into the "nothing to
 	 * anchor to" placeholder case.
 	 *
@@ -1010,7 +1010,7 @@ final class DueLedgerTest extends TestCase
 			'jitter'   => 0,
 		], $this->dir);
 
-		// Deferred by quiet-hours: pending_apply set, next_due left untouched.
+		// Deferred: pending_apply set, next_due left untouched.
 		pfb_due_ledger_set_pending('cron', $this->dir);
 
 		$pending = pfb_due_ledger_read_entry('cron', $this->dir);

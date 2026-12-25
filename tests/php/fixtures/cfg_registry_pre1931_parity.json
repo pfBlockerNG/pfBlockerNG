@@ -234,12 +234,6 @@
         "read_adapter": null,
         "write_adapter": null
     },
-    "pfb_quiet_hours": {
-        "section": "installedpackages/pfblockerng/config/0",
-        "default": "",
-        "read_adapter": null,
-        "write_adapter": null
-    },
     "pfb_syntax_highlight": {
         "section": "installedpackages/pfblockerng/config/0",
         "default": "on",

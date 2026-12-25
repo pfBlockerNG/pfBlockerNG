@@ -108,16 +108,6 @@ final class SyncCronPflexOrderTest extends TestCase
 		);
 	}
 
-	public function testScheduledApplyHonorsApplyWindowAndPersistsPending(): void
-	{
-		$this->assertStringContainsString('pfb_quiet_hours_in_window', self::$functionBody);
-		$this->assertStringContainsString("pfb_due_ledger_set_pending('cron'", self::$functionBody);
-		$this->assertLessThan(
-			strpos(self::$functionBody, "sync_package_pfblockerng('cron')"),
-			strpos(self::$functionBody, 'pfb_quiet_hours_in_window')
-		);
-	}
-
 	public function testChangedSourcePersistsApplyMarkerBeforeCompletingOccurrence(): void
 	{
 		$check = strpos(self::$functionBody, '$check = static function');

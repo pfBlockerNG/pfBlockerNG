@@ -52,7 +52,6 @@ final class TickScheduleRuntimeTest extends TestCase
 			'pfb_schedule_weekday' => $slot->format('N'),
 			'pfb_schedule_hour' => $slot->format('G'),
 			'pfb_schedule_minute' => (string) $minute,
-			'pfb_quiet_hours' => '',
 		];
 		foreach ($general as $key => $value) {
 			config_set_path('installedpackages/pfblockerng/config/0/' . $key, $value);
@@ -341,69 +340,20 @@ final class TickScheduleRuntimeTest extends TestCase
 		$this->assertLessThanOrEqual($after, $cache['cron']['next_due']);
 	}
 
-	public function testScheduledCronIgnoresQuietWindow(): void
+	public function testAPendingApplyAndADueFeedPassBothRunInOneTick(): void
 	{
-		PfbConfig::writeSystem('gen/pfb_quiet_hours', '00:00-00:01');
-		$this->tick();
-		$messages = array_column($GLOBALS['pfb_test_logger_calls'] ?? [], 'message');
-		$this->assertContains('Tick: running scheduled feed pass.', $messages);
-		$this->assertSame(1, $this->feedRuns);
-	}
-
-	public function testPendingApplyDoesNotSuppressLaterChecksOutsideWindow(): void
-	{
-		$start = ((int) date('G') + 12) % 24;
-		PfbConfig::writeSystem('gen/pfb_quiet_hours', sprintf('%02d:00-%02d:01', $start, $start));
-		$model = pfb_schedule_runtime_config();
-		$this->assertIsArray($model);
-		$this->assertTrue(pfb_schedule_cache_refresh(
-			$model,
-			['schema' => 1, 'items' => []],
-			time(),
-			new DateTimeZone(date_default_timezone_get()),
-			$this->dir
-		));
-		$cache = pfb_due_ledger_read_cache($this->dir, $model['config_hash']);
-		$this->assertIsArray($cache);
-		$cache['cron'] = [
-				'last_run' => time() - 3600,
-				'next_due' => time() - 1,
-				'jitter' => 0,
-				'pending_apply' => TRUE,
-		];
-		$state = ['schema' => 1, 'items' => []];
-		foreach ($model['entries'] as $id => $entry) {
-			if (str_starts_with($id, 'extra:') && $entry['enabled']) {
-				$cache[$id] = ['last_run' => time(), 'next_due' => time() + 86400, 'jitter' => 0];
-				$state['items'][$id] = [
-					'last_completed_occurrence' => time(),
-					'completion_outcome' => 'success',
-				];
-			}
-		}
-		$this->assertTrue(pfb_schedule_state_write($state, $this->stateDir));
-		unset($cache['_meta']);
-		$this->assertTrue(pfb_due_ledger_write_cache($cache, $model['config_hash'], $this->dir));
-		$manualRuns = 0;
-		$feedSawPending = FALSE;
+		$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
+		$order = [];
 
 		pfblockerng_tick(
 			[], NULL, NULL, 5.0, NULL, NULL, 5.0,
 			static fn (string $_job, string $_argument = ''): bool => TRUE,
-			function (bool $pendingChange) use (&$feedSawPending): void {
-				$this->feedRuns++;
-				$feedSawPending = $pendingChange;
-			},
-			static function () use (&$manualRuns): bool {
-				$manualRuns++;
-				return TRUE;
-			}
+			static function () use (&$order): void { $order[] = 'feed'; },
+			static function () use (&$order): bool { $order[] = 'apply'; return TRUE; }
 		);
 
-		$this->assertSame(1, $this->feedRuns, 'A pending apply must not suppress later scheduled source checks.');
-		$this->assertTrue($feedSawPending, 'The feed funnel must retain pending apply intent outside the window.');
-		$this->assertSame(0, $manualRuns, 'Automatic apply must remain deferred outside its window.');
-		$this->assertTrue(pfb_due_ledger_read_entry('cron', $this->dir)['pending_apply'] ?? FALSE);
+		$this->assertSame(['apply', 'feed'], $order);
+		$this->assertFalse(pfb_due_ledger_is_pending('cron', $this->dir));
 	}
 
 	public function testBusyFeedPassLeavesScheduleCacheAndStateUntouched(): void

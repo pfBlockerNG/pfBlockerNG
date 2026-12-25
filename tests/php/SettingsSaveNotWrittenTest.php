@@ -146,8 +146,7 @@ final class SettingsSaveNotWrittenTest extends TestCase
 		$scope = $this->evaluate($this->region('general', '// Validate input fields and save', '$runtime_model = ') . '} } } }', $post, [
 			'options_log_types' => ['20000' => ''], 'options_skipfeed' => ['0' => '', '4' => ''], 'log_suffixes' => $suffixes,
 			'metrics_export_pkg' => FALSE, 'metrics_export_stored_on' => FALSE,
-			'pconfig' => ['skipfeed' => '0', 'pfb_feed_internal_filter' => 'on', 'pfb_feed_internal_allowlist' => '10.0.0.0/8',
-				'pfb_quiet_hours_enabled' => '', 'pfb_quiet_hours_start' => '00:00', 'pfb_quiet_hours_end' => '06:00'],
+			'pconfig' => ['skipfeed' => '0', 'pfb_feed_internal_filter' => 'on', 'pfb_feed_internal_allowlist' => '10.0.0.0/8'],
 		], FALSE);
 		$this->assertSame(['General: ' . self::NOT_SAVED], $scope['input_errors']);
 		return $scope['pconfig'];
@@ -160,16 +159,13 @@ final class SettingsSaveNotWrittenTest extends TestCase
 		$this->assertSame('4', $shown['skipfeed'], 'what was typed');
 		$this->assertSame('', $shown['pfb_feed_internal_filter'], 'the box that was unticked');
 		$this->assertSame('10.0.0.0/8', $shown['pfb_feed_internal_allowlist'], 'a later save must not store an empty list');
-		$this->assertSame(['00:00', '06:00'], [$shown['pfb_quiet_hours_start'], $shown['pfb_quiet_hours_end']]);
 	}
 
 	public function testAFailedGeneralSaveShowsTheTypedTextOfFieldsThatAreNotGreyedOut(): void
 	{
-		$shown = $this->wholeGeneralSave(['pfb_feed_internal_filter' => 'on', 'pfb_feed_internal_allowlist' => '192.168.0.0/16',
-			'pfb_quiet_hours_enabled' => 'on', 'pfb_quiet_hours_start' => '01:00', 'pfb_quiet_hours_end' => '02:00']);
+		$shown = $this->wholeGeneralSave(['pfb_feed_internal_filter' => 'on', 'pfb_feed_internal_allowlist' => '192.168.0.0/16']);
 
 		$this->assertSame('192.168.0.0/16', $shown['pfb_feed_internal_allowlist']);
-		$this->assertSame(['on', '01:00', '02:00'], [$shown['pfb_quiet_hours_enabled'], $shown['pfb_quiet_hours_start'], $shown['pfb_quiet_hours_end']]);
 
 		$this->assertSame('', $this->wholeGeneralSave(['pfb_feed_internal_filter' => 'on', 'pfb_feed_internal_allowlist' => ''])['pfb_feed_internal_allowlist'],
 			'a list that was emptied is shown empty');

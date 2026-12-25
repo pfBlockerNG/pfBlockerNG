@@ -92,7 +92,6 @@ final class Issue1840SuppUpdateNullPostinstallTest extends TestCase
 		config_set_path("{$gen}/pfb_dailystart", '0');
 		config_set_path("{$gen}/skipfeed",       '0');
 		config_set_path("{$gen}/pfb_interval",   '24');
-		config_set_path("{$gen}/pfb_quiet_hours", '');
 		config_set_path("{$gen}/pfb_reuse",      '');
 		// The bug's own trigger: pfBlockerNG enabled.
 		config_set_path("{$gen}/enable_cb",      'on');

@@ -1823,12 +1823,12 @@ $form->add($section);
 print ($form);
 
 if ($gtype == 'dnsbl') {
-	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. If an <strong>Automatic Apply Window</strong> is set on <strong>General</strong>, changes wait for that window. '
+	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. '
 			. 'To apply them now, open <a href="/pfblockerng/pfblockerng_update.php">Update</a>, set <strong>Run Scope</strong> to <strong>DNSBL</strong> or <strong>Both</strong>, then use <strong>Run Now</strong>.</p>
 			<p>DNSBL Category feeds are processed first, followed by the DNSBL groups. Set <strong>Group Order</strong> to <strong>Primary</strong> to process a group first.</p>');
 }
 else {
-	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. If an <strong>Automatic Apply Window</strong> is set on <strong>General</strong>, changes wait for that window. '
+	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. '
 			. 'To apply them now, open <a href="/pfblockerng/pfblockerng_update.php">Update</a>, set <strong>Run Scope</strong> to <strong>IP</strong> or <strong>Both</strong>, then use <strong>Run Now</strong>.</p>');
 }
 

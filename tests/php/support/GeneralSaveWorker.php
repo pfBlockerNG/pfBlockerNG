@@ -85,7 +85,7 @@ $log_suffixes = ['log', 'errlog', 'extraslog', 'ip_blocklog', 'ip_permitlog', 'i
 $metrics_export_pkg = FALSE;
 $metrics_export_stored_on = FALSE;
 $schedule_values = ['pfb_scheduled_feed_updates' => '', 'pfb_schedule_weekday' => '', 'pfb_schedule_hour' => '',
-	'pfb_schedule_minute' => '', 'pfb_quiet_hours' => ''];
+	'pfb_schedule_minute' => ''];
 $_POST = ['save' => 'Save'];
 preg_match_all("~\\\$_POST\\['([a-z0-9_]+)'\\]~", $code, $posted);
 foreach (array_unique($posted[1]) as $key) {

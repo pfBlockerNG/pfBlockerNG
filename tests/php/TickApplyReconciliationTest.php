@@ -136,7 +136,6 @@ final class TickApplyReconciliationTest extends TestCase
 		config_set_path("{$gen}/pfb_dailystart", '0');
 		config_set_path("{$gen}/skipfeed",       '0');
 		config_set_path("{$gen}/pfb_interval",    'Disabled');
-		config_set_path("{$gen}/pfb_quiet_hours", '');
 
 		config_set_path("{$ip}/suppression",     '');
 		config_set_path("{$ip}/database_cc",     '');

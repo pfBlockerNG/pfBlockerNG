@@ -267,7 +267,7 @@ if (isset($argv[1]) && in_array($argv[1], array('update', 'updateip', 'updatedns
 	switch($argv[1]) {
 		case 'cron':		// Sync 'cron'
 			logger(LOG_NOTICE, localize_text('Starting cron process.'), LOG_PREFIX_PKG_PFBLOCKERNG);
-			$pfb_completed = pfblockerng_sync_cron(FALSE, 'both', FALSE, FALSE, $pfb_deferred_by);
+			$pfb_completed = pfblockerng_sync_cron(FALSE, 'both', FALSE, $pfb_deferred_by);
 			pfb_cli_feed_pass_exit($pfb_completed, $pfb_deferred_by);
 		case 'updateip':	// Sync IP-only reload [DEPRECATED — use pfb_trigger scope=ip force=true trigger=force]
 		case 'updatednsbl':	// Sync DNSBL-only reload [DEPRECATED — use pfb_trigger scope=dnsbl force=true trigger=force]
@@ -326,7 +326,6 @@ if (isset($argv[1]) && in_array($argv[1], array('update', 'updateip', 'updatedns
 			$pfb_completed = pfblockerng_sync_cron(
 				TRUE,
 				$pfb_fcscope,
-				FALSE,
 				$pfb_fchashes,
 				$pfb_deferred_by
 			);

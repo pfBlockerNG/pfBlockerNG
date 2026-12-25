@@ -377,7 +377,6 @@ final class LockFileModeTest extends TestCase
 		$GLOBALS['config'] = [];
 		$gen = 'installedpackages/pfblockerng/config/0';
 		config_set_path("{$gen}/pfb_interval", 'Disabled');
-		config_set_path("{$gen}/pfb_quiet_hours", '');
 		foreach (['pfb_min', 'pfb_hour', 'pfb_dailystart', 'skipfeed'] as $key) {
 			config_set_path("{$gen}/{$key}", '0');
 		}
