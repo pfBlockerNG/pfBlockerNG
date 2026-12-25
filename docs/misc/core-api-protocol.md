@@ -1518,8 +1518,8 @@ download, without a request. Only a feed that `forceDownload` downloads while it
 
 An `apply` parses a feed or a Blacklist category again, without asking its source, when a setting that its parse reads is not the one its list was made with: a
 list script, a CIDR limit, the format or another one. An edited script counts as another one, and for a Starlark script so does a
-change of any `.star` file in the script folders, as it can `load` each of them. A feed that was never downloaded is downloaded, and a changed URL waits for the next scheduled check. An `apply` also runs a feed whose list
-script cannot run, so that `list_script_refused` is reported. A `manual` Update without a force follows such a change too, and so for a feed on `hold`.
+change of any `.star` file in the script folders, as it can `load` each of them. A feed that was never downloaded is downloaded, and a changed URL waits for the next scheduled check. An `apply` also reports a feed whose list
+script cannot run (`list_script_refused`), and does not parse it for that alone. A `manual` Update without a force follows such a change too, and so for a feed on `hold`.
 
 A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` and `all` alone. Without its saved download,
 `forceParse` leaves its list as it is. When its download fails, the feed keeps its list and nothing retries it. A feed that has no list
@@ -1700,7 +1700,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
 | `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
-| `list_script_refused` | script | a list script of the feed does not exist or does not fit; a post-script is skipped, and for a pre-script the feed's list is not updated (`script_failed`, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
+| `list_script_refused` | script | a list script of the feed does not exist or does not fit; a post-script is skipped, and for a pre-script the feed's list is not updated (`script_failed` when the Update runs the feed, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |

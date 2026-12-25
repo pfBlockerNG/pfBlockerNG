@@ -886,18 +886,18 @@ func (s *Stage) scriptInput(path string) string {
 }
 
 // SettingsChanged reports whether a parse of f's saved download would not make the lists f has: a setting that the parse reads, or a list
-// script, is not the one they were made with, or the script was edited since (issue #5909). It is also true while a list script of f
-// cannot run, which a run reports. The caller made sure that both the lists and the download are there.
+// script, is not the one they were made with, or the script was edited since (issue #5909). The caller made sure that
+// both the lists and the download are there.
 func (s *Stage) SettingsChanged(f Feed) bool {
 	if !slices.Contains(formats, f.Format) {
 		f.Format = "auto"
 	}
 	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
 	post, _ := s.listScript(f.PostScript, f.Kind, "post")
-	return len(s.RefusedListScripts(f)) > 0 || s.settingsChanged(f, pre, post)
+	return s.settingsChanged(f, pre, post)
 }
 
-// settingsChanged is SettingsChanged for the list scripts found, without a report of those that are not. Lists without a record are left
+// settingsChanged is SettingsChanged for the list scripts found. Lists without a record are left
 // alone: nothing says what they were made with.
 func (s *Stage) settingsChanged(f Feed, pre, post string) bool {
 	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}

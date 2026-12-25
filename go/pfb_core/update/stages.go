@@ -552,6 +552,9 @@ func (u *updater) changeDetection() error {
 	if err := u.pendingAfter(slices.Compact(held)); err != nil {
 		return err
 	}
+	for _, f := range plan.Refused {
+		u.noteRefusedScripts(f)
+	}
 	for _, item := range plan.Items {
 		if item.Stopped != "" {
 			issue := apply.Issue{Resource: u.issueResource(item.Feed), Stage: "download", Code: item.Stopped, Message: stoppedMessage(item)}

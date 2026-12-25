@@ -270,7 +270,8 @@ script counts with its name and its content, and a Starlark script with every `.
 each of them: the digest of those files is made once for the IP feeds and once for the DNSBL feeds of an Update. So the
 first `apply` after the upgrade parses each feed with a list script once. A list without a record file is left alone. A feed on Hold that
 has its list and no list script is compared too, in every Update that comes to it, and is parsed again when they differ; it stays held when
-its pre-script cannot run. A feed whose folder cannot be recovered is reported, as nothing of it can be compared
+its pre-script cannot run. A feed whose folder cannot be recovered is reported, as nothing of it can be compared, and is not left
+pending for it: the next `apply` compares it. A feed of which only a list script cannot run is reported and not parsed
 (`go/pfb_core/update/feedstage/feedstage.go` `SettingsChanged`, `go/pfb_core/update/worklist/worklist.go` `Build`).*
 
 ### 4. Locks

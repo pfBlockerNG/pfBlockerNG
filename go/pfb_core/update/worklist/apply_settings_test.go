@@ -110,19 +110,66 @@ func writeExecutable(t *testing.T, path, content string) {
 	}
 }
 
-// Scenario: a pre-script that does not exist is selected, as an HA receive can do
-// WHEN an apply runs THEN the feed fails and keeps its list, so that the failure is listed; one on Hold stays on Hold, and is handed to
-// the stage all the same, whose caller lists the script.
-func TestAnApplyReportsAPreScriptThatDoesNotExist(t *testing.T) {
+// Scenario Outline: a list script that does not exist is selected, as an HA receive can do
+// GIVEN a feed whose list was made as its settings say, but for that script
+// WHEN applies run THEN none parses the feed or asks its source, and its list stays; WHEN a setting changed too THEN the next one parses it.
+func TestAnApplyParsesNoFeedForARefusedScriptAlone(t *testing.T) {
 	t.Parallel()
-	for kept, want := range map[string]string{"scheduled": "failed", "Never": "failed", "Hold": "held"} {
-		f, requests := madeFixture(t, scheduledOrKept[kept])
-		made := f.reload(t)
-		f.script("preScript", "ip_pre_gone.star")
-		if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 1 || results[0].Disposition != want || requests() != 0 {
-			t.Errorf("%s: expected the feed %s without a request, actual %+v after %d", kept, want, results, requests())
+	for name, tc := range map[string]struct{ slot, script, other string }{
+		"a pre-script":                      {"preScript", "ip_pre_gone.star", ""},
+		"a post-script":                     {"postScript", "ip_post_gone.sh", ""},
+		"a post-script beside a pre-script": {"postScript", "ip_post_gone.sh", "ip_pre_a.star"},
+	} {
+		for kept, keep := range scheduledOrKept {
+			t.Run(kept+", "+name, func(t *testing.T) {
+				t.Parallel()
+				f, requests := madeFixture(t, keep)
+				f.row()["preScript"] = tc.other
+				made := f.reload(t)
+				f.script(tc.slot, tc.script)
+				for range 2 {
+					f.nextUpdate()
+					if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 0 || requests() != 0 {
+						t.Errorf("expected nothing parsed or asked, actual %+v after %d requests", results, requests())
+					}
+				}
+				f.wantList(t, name, made)
+				if tc.slot == "preScript" { // without it there is no parse, whatever changed
+					return
+				}
+				f.group["suppressionCidr"] = int64(16)
+				for _, want := range []int{1, 0} {
+					if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != want || requests() != 0 {
+						t.Errorf("a changed setting: expected %d parses, actual %+v after %d requests", want, results, requests())
+					}
+				}
+			})
 		}
-		f.wantList(t, kept, made)
+	}
+}
+
+// Scenario: the record of an earlier version for a list that a script made is empty
+// WHEN an apply runs THEN the feed is parsed once from its saved download, also when the normalized copy of that is gone;
+// WHEN the next one runs THEN it is not.
+func TestAnApplyParsesAListWithAnEmptyRecordOnce(t *testing.T) {
+	t.Parallel()
+	for kept, keep := range scheduledOrKept {
+		for _, normalized := range []bool{true, false} {
+			f, requests := madeFixture(t, keep)
+			f.script("preScript", "ip_pre_a.star")
+			f.reload(t)
+			writeFile(t, f.path(".parsed.src.xxhash128"), "")
+			if !normalized {
+				if err := os.Remove(f.path(".norm")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, want := range []int{1, 0} {
+				if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != want || want == 1 && results[0].Disposition != "reparsed" || requests() != 0 {
+					t.Errorf("%s, normalized copy %v: expected %d parses, actual %+v after %d requests", kept, normalized, want, results, requests())
+				}
+			}
+		}
 	}
 }
 
@@ -184,11 +231,29 @@ func TestAnApplyFollowsAChangedSettingOfTheCategories(t *testing.T) {
 	}
 }
 
-// WHEN the feed folder cannot be recovered, so that no list can be compared, THEN an apply reports its feeds and builds them later.
+// Scenario Outline: the feed folder cannot be recovered, so that nothing can be compared
+// WHEN an apply runs THEN it reports the feed and leaves nothing pending;
+// WHEN the folder is repaired and an apply runs THEN a feed whose setting changed is parsed from its saved download, an unchanged one is
+// not run, and neither asks the source.
 func TestAnApplyReportsAFolderItCannotCompare(t *testing.T) {
-	f, _ := madeFixture(t, scheduledOrKept["scheduled"])
-	writeFile(t, filepath.Join(f.dir, ".pfbrun-A_v4"), "") // a run folder that is no directory
-	if item := onlyItem(t, build(t, f.input(Input{Trigger: "apply"}))); item.Stopped != "feed_folder_unrecoverable" {
-		t.Errorf("expected feed_folder_unrecoverable, actual %+v", item)
+	for _, changed := range []bool{true, false} {
+		f, requests := madeFixture(t, scheduledOrKept["scheduled"])
+		f.reload(t)
+		if changed {
+			f.group["suppressionCidr"] = int64(16)
+		}
+		broken := filepath.Join(f.dir, ".pfbrun-A_v4")
+		writeFile(t, broken, "") // a run folder that is no directory
+		plan := build(t, f.input(Input{Trigger: "apply"}))
+		if item := onlyItem(t, plan); item.Stopped != "feed_folder_unrecoverable" || len(plan.PendingFeeds) != 0 {
+			t.Errorf("expected feed_folder_unrecoverable and nothing pending, actual %+v, pending %q", item, plan.PendingFeeds)
+		}
+		if err := os.Remove(broken); err != nil {
+			t.Fatal(err)
+		}
+		_, results := f.update(t, Input{Trigger: "apply", PendingFeeds: plan.PendingFeeds})
+		if len(results) == 1 != changed || changed && results[0].Disposition != "reparsed" || requests() != 0 {
+			t.Errorf("after the repair, changed %v: actual %+v after %d requests", changed, results, requests())
+		}
 	}
 }

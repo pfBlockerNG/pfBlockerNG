@@ -106,6 +106,8 @@ type Item struct {
 type Plan struct {
 	Items    []Item
 	Decision Decision
+	// Refused are the feeds an apply does not run, of which a list script cannot run: the caller reports that (RefusedListScripts).
+	Refused []feedstage.Feed
 	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A plan
 	// that builds hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
 	// a held feed with its list is held, and counts as built, as does a feed its check found unchanged or past the retry
@@ -181,6 +183,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		return Plan{}, err
 	}
 	reparse := map[string]bool{} // the feeds an apply parses again from their saved download
+	var refused []feedstage.Feed
 	if in.Trigger == "apply" {
 		kept := cands[:0]
 		for _, c := range cands {
@@ -189,11 +192,13 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 			}
 			switch {
 			case b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)):
-			case c.stop == "feed_folder_unrecoverable": // nothing can be compared: reported
-				b.pending[c.feed.ID] = c.marker == ""
+			case c.stop == "feed_folder_unrecoverable": // nothing can be compared: reported, and a later apply compares
 			case c.stop == "" && fetched(c) && c.stage.SettingsChanged(c.feed):
 				reparse[c.feed.ID] = true
 			default:
+				if c.stop == "" && len(c.stage.RefusedListScripts(c.feed)) > 0 {
+					refused = append(refused, c.feed)
+				}
 				continue
 			}
 			kept = append(kept, c)
@@ -208,9 +213,11 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		// the pending feeds, which settle adds, the custom lists, as a pass runs them, and the categories of a new download, as
 		// the walk runs them (a stopped one carries the marker, which keeps it), or never published, and the feeds to parse again, for
 		// which the stage asks no source: no probe, no outcome, no Extras
-		plan = Plan{Decision: Now}
+		plan = Plan{Decision: Now, Refused: refused}
 		for _, c := range cands {
 			switch {
+			case c.stop == "feed_folder_unrecoverable":
+				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{}))
 			case reparse[c.feed.ID] && keepsList(c): // the stage follows the change, or holds one whose pre-script cannot run
 				plan.Items = append(plan.Items, b.hold(c, "none"))
 			case reparse[c.feed.ID]:
