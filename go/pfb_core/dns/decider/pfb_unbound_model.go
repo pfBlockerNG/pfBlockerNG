@@ -681,13 +681,18 @@ func whitelistLookupDomain(name string, whiteDB map[string]whiteEntry) (bool, bo
 // lockedDomain reports whether a temporary lock covers name: the closest entry that reaches name is a lock (issue #1508).
 // lockDB holds the temporary locks (true), which reach the names below them, and unlocks (false), which reach only
 // themselves and their www.
-func lockedDomain(name string, lockDB map[string]bool) bool {
+func lockedDomain(name string, lockDB map[string]bool) bool { return lockOf(name, lockDB) != "" }
+
+// lockOf is the domain of the temporary lock that covers name, "" for none.
+func lockOf(name string, lockDB map[string]bool) string {
 	for q := range iterDomainSuffixes(name) {
-		if lock, ok := lockDB[q]; ok && (lock || q == name || name == "www."+q) {
-			return lock
+		if lock, ok := lockDB[q]; ok && lock {
+			return q
+		} else if ok && (q == name || name == "www."+q) {
+			return ""
 		}
 	}
-	return false
+	return ""
 }
 
 func whitelistCheckDomain(name string, whiteDB map[string]whiteEntry) bool {

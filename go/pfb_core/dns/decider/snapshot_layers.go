@@ -57,6 +57,9 @@ func (l Layer) fault(err error) error {
 	return fmt.Errorf("the Group Policy %s: %w", l.ID, err)
 }
 
+// PolicyDeny is the feed and the group of what a policy's own Deny blocks.
+const PolicyDeny = "DNSBL_Policy"
+
 // denied is the domain of a Deny rule, "" when it is none that a query can have.
 func denied(rule string) string {
 	domain, _ := normaliseVerdict(rule, strings.HasPrefix(rule, "."))
@@ -90,12 +93,12 @@ func (l Layer) addRules(s *snapshot, regexCap bool) {
 		if domain == "" {
 			continue
 		}
-		s.feedGroupIndexDB[index] = feedGroup{"DNSBL_Policy", "DNSBL_Policy"}
+		s.feedGroupIndexDB[index] = feedGroup{PolicyDeny, PolicyDeny}
 		db := s.dataDB
 		if subtree {
 			db = s.zoneDB
 		}
-		db[domain] = &blockEntry{log: s.builtinLogFlag, index: index, band: PRIO_USER_BLOCK, groupOwner: "DNSBL_Policy", groupOrigin: "builtin",
+		db[domain] = &blockEntry{log: s.builtinLogFlag, index: index, band: PRIO_USER_BLOCK, groupOwner: PolicyDeny, groupOrigin: "builtin",
 			hasGroupOwner: true, hasGroupOrigin: true}
 		s.importantRules = true // else a feed's narrower entry would answer, and be named, first
 	}

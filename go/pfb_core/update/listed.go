@@ -148,10 +148,11 @@ func setHolding(store *resources.Store, id, family string, addrs []netip.Addr, h
 
 // The kinds of a list.
 const (
-	KindFeed   = "feed"
-	KindGeoIP  = "geoip"
-	KindCustom = "custom"
-	KindDNSBL  = "dnsbl" // DNSBLIP: the addresses that the DNSBL feeds list
+	KindFeed     = "feed"
+	KindGeoIP    = "geoip"
+	KindCustom   = "custom"
+	KindResolved = "resolved" // a Custom List with Enable Domain/AS: the addresses of its domains and AS numbers
+	KindDNSBL    = "dnsbl"    // DNSBLIP: the addresses that the DNSBL feeds list
 )
 
 // ListKind is the kind of the list name, by the settings.
@@ -161,6 +162,8 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 		for _, g := range configuredGroups(settings, family) {
 			for _, l := range g.lists {
 				switch {
+				case l.resolved:
+					kinds[l.name] = KindResolved
 				case l.custom:
 					kinds[l.name] = KindCustom
 				case l.country:

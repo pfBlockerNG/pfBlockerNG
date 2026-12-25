@@ -425,8 +425,8 @@ func TestATraceOpensAndCachesNothing(t *testing.T) {
 	}
 }
 
-// Scenario (#4300): a trace that is asked to says what a client would get for a name that DNSBL blocks, and leaves its steps and its answer as
-// they are; it asks upstream only for a name that is blocked before it is resolved, and never with NoUpstream.
+// Scenario (#4300): a trace has the addresses that a client would get for a name if DNSBL did not hide them, which changes no step and not the answer; it
+// asks nothing with NoUpstream.
 func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 	r := newTraceRig(t, func(r *traceRig) {
 		r.set.SafeSearch = append(r.set.SafeSearch, dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"})
@@ -436,24 +436,26 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 		q    TraceQuery
 		want *Withheld
 	}{
-		{TraceQuery{Name: "ads.example"}, &Withheld{}},
-		{TraceQuery{Name: "ads.example", Withheld: true}, &Withheld{true, real}},
-		{TraceQuery{Name: "ads.example", Withheld: true, NoUpstream: true}, &Withheld{}},
-		{TraceQuery{Name: "doh.example", Withheld: true}, &Withheld{true, real}},
+		{TraceQuery{Name: "ads.example"}, &Withheld{true, real}},
+		{TraceQuery{Name: "ads.example", NoUpstream: true}, &Withheld{}},
+		{TraceQuery{Name: "doh.example"}, &Withheld{true, real}},
 		{TraceQuery{Name: "shop.example"}, &Withheld{true, real}}, // blocked by its CNAME target, so already resolved
-		{TraceQuery{Name: "free.example", Withheld: true}, nil},
-		{TraceQuery{Name: "search.example", Withheld: true}, nil},
-		{TraceQuery{Name: "v4.example", Type: 28, Withheld: true}, nil},
+		{TraceQuery{Name: "free.example"}, nil},
+		{TraceQuery{Name: "search.example"}, nil},
+		{TraceQuery{Name: "search.example", Type: 28}, &Withheld{Known: true}}, // the redirect has no IPv6
+		{TraceQuery{Name: "v4.example", Type: 28}, &Withheld{Known: true}},
 	} {
 		got := r.trace(c.q)
 		if !reflect.DeepEqual(got.Withheld, c.want) {
 			t.Errorf("%+v: %+v, want %+v", c.q, got.Withheld, c.want)
 		}
-		plain := c.q
-		plain.Withheld = false
-		if a, b := steps(got), steps(r.trace(plain)); a != b {
-			t.Errorf("%s: the steps are\n%s, without the addresses\n%s", c.q.Name, a, b)
+		if res := steps(got); c.q.Name == "ads.example" && !strings.Contains(res, "resolution skipped not_needed") {
+			t.Errorf("the steps are %s", res)
 		}
+	}
+	layers := detailsOf[[]decider.LayerTrace](t, r.trace(TraceQuery{Name: "doh.example"}), SegmentLayers)
+	if last := layers[len(layers)-1]; last.Feature != "safeSearchDoh" {
+		t.Errorf("the layer that hides doh.example: %+v", last)
 	}
 }
 

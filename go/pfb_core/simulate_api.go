@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -26,14 +25,14 @@ const (
 
 // simulatedInput is the traffic as Core understood it.
 type simulatedInput struct {
-	Kind            string `json:"kind"` // domain or address
-	Target          string `json:"target"`
-	Client          string `json:"client,omitempty"`
-	Time            int64  `json:"time"`
-	Qtype           string `json:"qtype"`
-	Transport       string `json:"transport"`
-	Listener        string `json:"listener,omitempty"`
-	ResolveUpstream bool   `json:"resolveUpstream"`
+	Kind            string     `json:"kind"` // domain or address
+	Target          string     `json:"target"`
+	Client          netip.Addr `json:"client,omitzero"`
+	Time            int64      `json:"time"`
+	Qtype           string     `json:"qtype"`
+	Transport       string     `json:"transport"`
+	Listener        netip.Addr `json:"listener,omitzero"`
+	ResolveUpstream bool       `json:"resolveUpstream"`
 }
 
 // simulatedAddress is what the lists say of an address, and what comes of it for a connection to it.
@@ -107,20 +106,15 @@ func (l *lister) simulator() method {
 		if !dns.IsTransport(p.Transport) {
 			return nil, newError(codeInvalidArgument, "not a transport", fieldError{Field: "transport", Message: "must be UDP, TCP, DoT, DoH or DoQ"})
 		}
-		out := simulation{Input: simulatedInput{Kind: "domain", Target: name, Time: at.Unix(), Qtype: dnswire.TypeStr(qtype), Transport: p.Transport, ResolveUpstream: p.ResolveUpstream}}
-		if client.IsValid() {
-			out.Input.Client = client.String()
-		}
-		if listener.IsValid() {
-			out.Input.Listener = listener.String()
-		}
+		out := simulation{Input: simulatedInput{Kind: "domain", Target: name, Client: client, Time: at.Unix(), Qtype: dnswire.TypeStr(qtype),
+			Transport: p.Transport, Listener: listener, ResolveUpstream: p.ResolveUpstream}}
 
 		var trace *dns.Trace
 		addrs, known := []netip.Addr{address}, true
 		if address.IsValid() {
 			out.Input.Kind, out.Input.Target = "address", address.String()
 		} else {
-			t, err := l.traced(ctx, traces, at, dns.TraceQuery{Name: name, Type: qtype, Client: client, Transport: p.Transport, Listener: listener, NoUpstream: !p.ResolveUpstream, Withheld: true})
+			t, err := l.traced(ctx, traces, at, dns.TraceQuery{Name: name, Type: qtype, Client: client, Transport: p.Transport, Listener: listener, NoUpstream: !p.ResolveUpstream})
 			if err != nil {
 				return nil, err
 			}
@@ -137,36 +131,56 @@ func (l *lister) simulator() method {
 			return nil, err
 		}
 		ip, judged := ipSegment(listed, known)
-		if trace != nil && trace.Withheld != nil && len(addrs) > 0 {
-			ip.Params = map[string]string{"withheld": "true"} // the client is not given these addresses
-		}
 		out.Segments = append(out.Segments, ip, dns.Segment{ID: segmentFirewall, Status: dns.Unknown, Code: "platform"})
-		ingest, err := l.settings.GetClear("ingest")
+		ingest, _ := l.settings.GetClear("ingest") // nil, and so off, before there are settings
 		suppression, _ := ingest["suppression"].(bool)
-		out.Diagnosis, out.Solutions = diagnose(trace, out.Input, ip, judged, err == nil && suppression)
+		out.Diagnosis, out.Solutions = diagnose(trace, out.Input, ip, judged, suppression)
 		return out, nil
 	}}
 }
 
-// simulatedTarget is the domain or the address that s, a URL, a domain or an address, leads to.
+// simulatedTarget is the domain or the address that s, a URL (its scheme can be left out), a domain or an address, leads to.
 func simulatedTarget(s string) (name string, address netip.Addr, err error) {
-	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
-		return "", a.Unmap(), nil
+	refused := newError(codeInvalidArgument, "no target", fieldError{Field: "target", Message: "must be a URL, a domain name, or an IPv4 or IPv6 address"})
+	if _, err := netip.ParsePrefix(s); err == nil {
+		return "", address, refused // a network, and no address with a path
 	}
-	if !strings.Contains(s, "://") {
-		s = "//" + s
+	host := s
+	if scheme, rest, found := strings.Cut(s, "://"); found && !strings.ContainsAny(scheme, "/?#") {
+		host = rest
 	}
-	u, err := url.Parse(s)
-	if err == nil {
-		if a, notAddress := netip.ParseAddr(u.Hostname()); notAddress == nil && a.Zone() == "" && (u.Path == "" || u.Scheme != "") {
-			return "", a.Unmap(), nil
-		} else if notAddress != nil {
-			if name, err = plainDomain("target", u.Hostname()); err == nil {
-				return name, address, nil
-			}
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	host = host[strings.LastIndex(host, "@")+1:]
+	if a, err := plainAddress("target", host); err == nil {
+		return "", a, nil
+	}
+	port := ""
+	if inside, after, found := strings.Cut(host, "]"); found && strings.HasPrefix(inside, "[") {
+		if address, err = plainAddress("target", inside[1:]); err != nil || after != "" && after[0] != ':' {
+			return "", netip.Addr{}, refused
 		}
+		host, port = "", strings.TrimPrefix(after, ":")
+	} else {
+		host, port, _ = strings.Cut(host, ":")
 	}
-	return "", address, newError(codeInvalidArgument, "no target", fieldError{Field: "target", Message: "must be a URL, a domain name, or an IPv4 or IPv6 address"})
+	if strings.Trim(port, "0123456789") != "" {
+		return "", netip.Addr{}, refused
+	}
+	if address.IsValid() {
+		return "", address, nil
+	}
+	bare := strings.TrimSuffix(host, ".")
+	if a, err := plainAddress("target", bare); err == nil {
+		return "", a, nil
+	}
+	name, err = plainDomain("target", host)
+	last := strings.ToLower(bare[strings.LastIndex(bare, ".")+1:])
+	if err != nil || strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x") { // no domain ends in a number: an address mistyped
+		return "", address, refused
+	}
+	return name, address, nil
 }
 
 // traced is q's trace, when it is its turn.
@@ -190,13 +204,13 @@ func answered(t dns.Trace) (dns.Segment, dns.Answer) {
 	return last, a
 }
 
-// targetsOf is the addresses that the client connects to, or would if DNSBL did not block the name, and whether Core knows them.
+// targetsOf is the addresses that the client connects to, or would if DNSBL did not hide them, and whether Core knows them.
 func targetsOf(t dns.Trace) (addrs []netip.Addr, known bool) {
 	if t.Withheld != nil {
 		return t.Withheld.Addresses, t.Withheld.Known
 	}
 	last, a := answered(t)
-	return a.Addresses, len(a.Addresses) > 0 || last.Status != dns.Unknown
+	return a.Addresses, len(a.Addresses) > 0 || last.Status == dns.Pass
 }
 
 // ipSegment is what the sets do with a connection that goes out to each of listed. known is whether these are the target's addresses.
@@ -217,7 +231,7 @@ func ipSegment(listed []listedAddress, known bool) (dns.Segment, []simulatedAddr
 	has := func(status dns.StepStatus) int {
 		return slices.IndexFunc(judged, func(a simulatedAddress) bool { return a.Status == status })
 	}
-	i := 0
+	var i int
 	switch blocked, unknown := has(dns.Blocked), has(dns.Unknown); {
 	case blocked >= 0 && slices.ContainsFunc(judged, func(a simulatedAddress) bool { return a.Status != dns.Blocked }):
 		s.Status, s.Code = dns.Alert, "some_blocked"
@@ -238,22 +252,19 @@ func blocks(s listedSet) bool {
 
 // judge is what the sets that say something of a do with a connection to it.
 func judge(a listedAddress) (dns.StepStatus, string) {
-	var held, blocked, permitted, others bool
+	var blocked, permitted, others bool
 	unknown := slices.Contains(a.Unknown, "sets")
 	for _, s := range a.Sets {
 		switch {
 		case s.State == update.SetUnknown:
 			unknown = true
-		case s.State != update.SetHeld:
-			held = true
+		case s.State != update.SetHeld: // an unlock or Suppression keeps it out
 		case blocks(s):
 			blocked = true
 		case s.Action == "permit" && slices.Contains(s.Direction, "egress"):
 			permitted = true
 		case s.Action == "alias_only":
 			others = true
-		default:
-			held = true
 		}
 	}
 	switch {
@@ -265,7 +276,7 @@ func judge(a listedAddress) (dns.StepStatus, string) {
 		return dns.Unknown, "unknown"
 	case others: // which the administrator's own rules may use
 		return dns.Unknown, "firewall_decides"
-	case held || permitted:
+	case len(a.Sets) > 0:
 		return dns.Pass, "listed"
 	}
 	return dns.Pass, "no_match"
@@ -297,12 +308,11 @@ func diagnose(trace *dns.Trace, in simulatedInput, ip dns.Segment, judged []simu
 			}
 			solutions = append(solutions, s)
 		}
-	case ip.Status == dns.Unknown:
-		code := ip.Code
-		if code == "not_resolved" {
-			code = "unknown"
+		if i := slices.IndexFunc(judged, func(a simulatedAddress) bool { return a.Status == dns.Unknown }); i >= 0 {
+			found = append(found, finding{Layer: "ip", Code: judged[i].Code}) // beside those that are blocked
 		}
-		found = append(found, finding{Layer: "ip", Code: code})
+	case ip.Status == dns.Unknown:
+		found = append(found, finding{Layer: "ip", Code: ip.Code})
 	}
 	if len(found) == 0 {
 		found = []finding{{Code: "none"}}
@@ -325,8 +335,8 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 		f.Code, f.Params = "resolution_failed", map[string]string{"rcode": a.Rcode}
 		return f, nil
 	case last.Status == dns.Blocked && a.Action == "": // the Resolver ACL
-		return f, change("allow_client", map[string]string{"client": in.Client})
-	case last.Status != dns.Blocked && t.Withheld == nil:
+		return f, change("allow_client", map[string]string{"client": in.Client.String()})
+	case t.Withheld == nil:
 		if f.Code == "nxdomain" || f.Code == "nodata" {
 			f.Code, f.Params = "no_record", map[string]string{"rcode": a.Rcode}
 			return f, nil
@@ -336,6 +346,9 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 
 	f.Code, f.Params = "blocked", map[string]string{"policy": a.Policy, "rule": a.Rule}
 	by, name := decidedBy(t)
+	turnOff := func(feature string) *solution {
+		return change("turn_off", map[string]string{"policy": a.Policy, "feature": feature})
+	}
 	if name != t.Name {
 		f.Code, f.Params["name"] = "cname_blocked", name
 	}
@@ -343,12 +356,13 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	switch {
 	case a.Action == "noaaaa":
 		f.Code = "no_aaaa"
-		s = change("turn_off", map[string]string{"policy": a.Policy, "feature": "noAaaa"})
-	case a.Action == "safesearch": // the one list of SafeSearch that says a name does not exist
-		s = change("turn_off", map[string]string{"policy": a.Policy, "feature": "safeSearchDoh"})
-	case by.Temporary == "lock":
-		return f, change("end_lock", map[string]string{"domain": name})
-	case by.Match != nil && by.Match.Group == "DNSBL_Policy": // the settings refuse a Permit beside the same Deny
+		s = turnOff("noAaaa")
+	case a.Action == "safesearch":
+		f.Code = "safesearch"
+		s = turnOff(by.Feature)
+	case by.Lock != "":
+		return f, change("end_lock", map[string]string{"domain": by.Lock})
+	case by.Match != nil && by.Match.Group == decider.PolicyDeny && by.Match.Entry == t.Name: // the settings refuse a Permit beside the same Deny
 		s = change("remove_deny", map[string]string{"policy": a.Policy, "entry": by.Match.Entry})
 	default: // allowing the name asked covers its CNAME targets
 		s = change("allow_domain", map[string]string{"policy": a.Policy, "domain": t.Name})
@@ -357,21 +371,22 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	return f, s
 }
 
-// decidedBy is what the list that blocks says, and the name it says it of: t's own, or a CNAME target.
-func decidedBy(t dns.Trace) (decider.NameTrace, string) {
+// decidedBy is the layer that hides the addresses, with what it says of a name, and that name: t's own, or a CNAME target.
+func decidedBy(t dns.Trace) (decider.LayerTrace, string) {
+	var layer decider.LayerTrace
 	for _, s := range t.Segments {
 		switch d := s.Details.(type) {
 		case []decider.LayerTrace:
-			if n := len(d); s.Status == dns.Blocked && n > 0 {
-				return d[n-1].NameTrace, t.Name
+			if n := len(d); n > 0 {
+				layer = d[n-1]
 			}
 		case []decider.AliasTrace:
 			if i := slices.IndexFunc(d, func(a decider.AliasTrace) bool { return a.Blocked }); s.Status == dns.Blocked && i >= 0 {
-				return d[i].NameTrace, d[i].Name
+				return decider.LayerTrace{NameTrace: d[i].NameTrace}, d[i].Name
 			}
 		}
 	}
-	return decider.NameTrace{}, t.Name
+	return layer, t.Name
 }
 
 // policyGuardrails is where a change has no effect for t's client: a policy that does not apply to it, and one that comes after policy.
@@ -415,6 +430,9 @@ func ipSolutions(judged []simulatedAddress, suppression bool) (out []solution) {
 				add("end_crowdsec_decision", map[string]string{"address": a.Address, "table": s.Table, "entry": s.Entry})
 				continue
 			}
+			if len(s.Feeds) == 0 && slices.Contains(a.Unknown, "feeds") {
+				continue // the change depends on the list
+			}
 			permit, suppress := len(s.Feeds) == 0 && s.Reputation == nil, s.Reputation != nil
 			for _, f := range s.Feeds {
 				switch f.Kind {
@@ -427,7 +445,7 @@ func ipSolutions(judged []simulatedAddress, suppression bool) (out []solution) {
 				}
 			}
 			switch {
-			case permit || suppress && !(suppression && s.Class == "deny"):
+			case permit || suppress && !(suppression && s.Class == "deny"): // an inverted Deny rule has a native set, which is not suppressed
 				add("permit_address", map[string]string{"address": a.Address}, guardrail{Code: "rule_order"})
 			case suppress:
 				add("suppress_address", map[string]string{"address": a.Address})
