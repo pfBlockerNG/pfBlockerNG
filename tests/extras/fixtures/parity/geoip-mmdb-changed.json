@@ -48,7 +48,7 @@
 					"share/GeoLite2-Country_20261118": null,
 					"share/GeoLite2-Country.tar.gz.raw": null,
 					"db/geoip.update": "",
-					"db/geoip.unconverted": null
+					"share/.geoip.unconverted": null
 				},
 				"requests": [
 					{

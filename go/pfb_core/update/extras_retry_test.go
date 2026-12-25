@@ -61,7 +61,7 @@ func maxMindAnswers(t *testing.T, fx *loopFixture, database, csv bool) {
 			touch(t, filepath.Join(fx.db, "geoip.update"), "")
 		}
 		if csv {
-			touch(t, filepath.Join(fx.db, "geoip.unconverted"), "")
+			touch(t, filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted), "")
 		}
 		rows := []feedfetch.ExtrasRow{{Kind: "geoip", Download: "GeoLite2-Country.tar.gz", Result: feedfetch.Result{OK: database}},
 			{Kind: "geoip", Download: feedfetch.GeoIPCSV, Result: feedfetch.Result{OK: csv}}}
@@ -154,7 +154,7 @@ func TestNewCSVsOfAForcedDownloadAreConvertedThoughTheDatabaseDownloadFails(t *t
 	if got := europeSet(t, fx); got != "93.184.219.0/24" {
 		t.Errorf("the set = %q, want the new data", got)
 	}
-	if exists(filepath.Join(fx.db, "geoip.unconverted")) {
+	if exists(filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted)) {
 		t.Error("the converted CSVs still wait for a conversion")
 	}
 }
@@ -162,7 +162,7 @@ func TestNewCSVsOfAForcedDownloadAreConvertedThoughTheDatabaseDownloadFails(t *t
 // Scenario: GIVEN CSVs that an Update downloaded and, stopped, did not convert WHEN the next daily run comes THEN it converts them.
 func TestCSVsAStoppedUpdateLeftAreConvertedAtTheNextDailyRun(t *testing.T) {
 	fx := conversionBox(t)
-	touch(t, filepath.Join(fx.db, "geoip.unconverted"), "")
+	touch(t, filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted), "")
 	maxMindAnswers(t, fx, false, false)
 	must(t, fx, daily(), 2000, false)
 	if got := europeSet(t, fx); got != "93.184.219.0/24" {
@@ -174,13 +174,13 @@ func TestCSVsAStoppedUpdateLeftAreConvertedAtTheNextDailyRun(t *testing.T) {
 // THEN the country data still counts as new, for the next Update.
 func TestARetriedConversionStaysNewUntilItsSetsAreBuilt(t *testing.T) {
 	fx := conversionBox(t)
-	touch(t, filepath.Join(fx.db, "geoip.unconverted"), "")
+	touch(t, filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted), "")
 	maxMindAnswers(t, fx, false, false)
 	rename := geoRename
 	t.Cleanup(func() { geoRename = rename })
 	geoRename = func(string, string) error { return errors.New("no room") }
 	must(t, fx, daily(), 2000, false)
-	if !exists(filepath.Join(fx.db, "geoip.update")) || exists(filepath.Join(fx.db, "geoip.unconverted")) {
+	if !exists(filepath.Join(fx.db, "geoip.update")) || exists(filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted)) {
 		t.Error("want the converted data marked as new, and nothing left to convert")
 	}
 }
@@ -212,6 +212,67 @@ func TestALocaleWhoseConversionFailedWaitsForTheDailyRun(t *testing.T) {
 			x.Stage(context.Background(), tc.due)
 			if n != tc.want {
 				t.Errorf("%d conversions, want %d", n, tc.want)
+			}
+		})
+	}
+}
+
+// Scenario Outline: GIVEN country CSVs left unconverted
+// WHEN an Extra runs and the verb converts nothing, as a download of MaxMind failed
+// THEN the CSVs are converted by a due extra:dcc, and by one that is not due only if it downloaded them for a forced download or while
+// the country lists are missing: a database that is missing and keeps failing converts nothing at each Update.
+func TestOnlyADueForcedOrNeededRunConvertsWhatWasLeft(t *testing.T) {
+	t.Parallel()
+	csv := func(ok bool) feedfetch.ExtrasRow {
+		return feedfetch.ExtrasRow{Kind: "geoip", Download: feedfetch.GeoIPCSV, Result: feedfetch.Result{OK: ok}}
+	}
+	for _, tc := range []struct {
+		name       string
+		due        []string
+		missing    string // a file of the share
+		redownload string
+		noAccess   bool // neither a MaxMind key nor a CSV
+		csv        bool // the CSV download succeeded
+		want       bool
+	}{
+		{name: "extra:dcc due", due: []string{"extra:dcc"}, want: true},
+		{name: "extra:bl alone due", due: []string{"extra:bl"}},
+		{name: "extra:dcc due, with nothing to convert", due: []string{"extra:dcc"}, noAccess: true},
+		{name: "the database missing, the CSVs downloaded", missing: "GeoLite2-Country.mmdb", csv: true},
+		{name: "the country lists missing, the CSVs downloaded", missing: "cc/.geoip_isos", csv: true, want: true},
+		{name: "the country lists missing, no CSVs downloaded", missing: "cc/.geoip_isos"},
+		{name: "a forced download with the CSVs", redownload: "ip", csv: true, want: true},
+		{name: "a forced download without them", redownload: "ip"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			x := extrasBox(t)
+			var log strings.Builder
+			x.Log, x.Redownload = &log, tc.redownload
+			touchFile(t, filepath.Join(x.GeoIPShare, feedfetch.GeoIPUnconverted))
+			if tc.missing != "" {
+				if err := os.Remove(filepath.Join(x.GeoIPShare, tc.missing)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.noAccess {
+				x.Settings.MaxMindAccount, x.Settings.MaxMindKey = "", ""
+				if err := os.Remove(filepath.Join(x.GeoIPShare, "GeoLite2-Country-Blocks-IPv4.csv")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ran, converted := false, false
+			x.RunVerb = func(context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+				ran = true
+				return 1, feedfetch.ExtrasResult{Rows: []feedfetch.ExtrasRow{{Kind: "geoip"}, csv(tc.csv)}}
+			}
+			x.Convert = func(context.Context) bool { converted = true; return true }
+			x.Stage(context.Background(), tc.due)
+			if !ran || converted != tc.want {
+				t.Errorf("a verb ran: %t, converted: %t, want %t", ran, converted, tc.want)
+			}
+			if said := strings.Contains(log.String(), "not converted yet"); said != tc.want {
+				t.Errorf("the log says why: %t, want %t: %q", said, tc.want, log.String())
 			}
 		})
 	}

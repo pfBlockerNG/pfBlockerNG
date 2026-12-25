@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -354,6 +355,9 @@ func mergeIntoDir(target, archive string, extract func(dir string) error) bool {
 				return errLiveEntry
 			}
 			names = append(names, e.Name())
+		}
+		if slices.ContainsFunc(names, func(name string) bool { return strings.HasSuffix(name, ".csv") }) {
+			touch(filepath.Join(target, GeoIPUnconverted)) // the archive is accepted: a run killed from here on leaves its CSVs marked
 		}
 		return nil
 	}) {

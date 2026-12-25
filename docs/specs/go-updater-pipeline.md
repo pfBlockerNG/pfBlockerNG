@@ -123,9 +123,9 @@ The order is today's order (Appendix A), so the parity corpus compares stage by 
    on-demand fetches (`apply.inc:2428,2553,3761`). `extra:dcc` is `success` when every MaxMind download it made succeeded, due or
    not and whatever became of TOP1M, ASN and the country conversion; a due one that succeeded without asking MaxMind is
    `retry-cap-reached` (#5863). Without MaxMind access and without a GeoLite2 CSV there is no country conversion to run or fail.
-   New CSVs are converted though the database download failed. CSVs that no conversion read to its end (the marker
-   `geoip.unconverted` in the database folder) are converted by the next due `extra:dcc`, whether or not it downloads anything,
-   once per run (issue #5899).
+   CSVs that the country lists were not made from (the marker `.geoip.unconverted` beside them) are converted by the next due
+   `extra:dcc`, whether or not its downloads succeed, once per run. An `extra:dcc` that is not due converts new CSVs whose database
+   download failed only for a forced download or while the country lists are missing (issue #5899).
 6. **Change detection** per feed of the work list, IPv4, IPv6, DNSBL, groups in config order (`cron.inc:352`).
 7. **Apply-window check** (`cron.inc:443-463`): outside the window the Update ends without building or applying and reports
    pending work, which the Outpost apply records in its pending marker on the next apply request.
@@ -681,7 +681,7 @@ says why (owner, 2026-11-27). The TOP1M trigger and the Extras verbs `dc`, `dcc`
 `bls`, `uc`, `gc` and `ugc` are removed: the Extras run as stage 5 of the Update that needs them. A MaxMind locale change
 only saves the setting: the Core Updater records the locale it converted the country lists with and converts them again
 at the next scheduled or manual Update when the configured one differs (an `apply` Update runs no Extras stage), from the
-local CSVs and only while they are there.*
+local CSVs and only while they are there. A locale whose conversion failed waits for the daily run (issue #5899).*
 
 *Amendment 2026-12-17 (issues #4706, #4798 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
 one applies them. A General save starts an `apply` Update only when it changes a setting the apply reads (the master enable,

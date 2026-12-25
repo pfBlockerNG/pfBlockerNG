@@ -23,9 +23,10 @@ import (
 // GeoIPCSV is the Download of the country CSVs' row, which the IP tab can skip.
 const GeoIPCSV = "GeoLite2-Country-CSV.zip"
 
-// GeoIPUnconverted is the marker, in the database folder, of country CSVs that no conversion has read to its end: a CSV download leaves it
-// before it publishes, and the Update that converts them removes it (issue #5899).
-const GeoIPUnconverted = "geoip.unconverted"
+// GeoIPUnconverted is the marker, beside the country CSVs, of CSVs that the country lists were not made from: a CSV download leaves it
+// just before it publishes, an Update whose conversion fails leaves it too, and one whose conversion succeeds removes it (issue #5899).
+// In the CSVs' folder it is lost only with them, also when the database folder is on a RAM disk.
+const GeoIPUnconverted = ".geoip.unconverted"
 
 // extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras().
 const extrasTimeout = 600 * time.Second
@@ -302,9 +303,6 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		}
 	}
 	if x.Kind == "geoip" {
-		if x.Download == GeoIPCSV { // before the CSVs: a run killed in between leaves them marked; a refused archive costs one conversion
-			touch(filepath.Join(cfg.DBDir, GeoIPUnconverted))
-		}
 		return f.publishGeoIP(ctx, mime, raw, x.Dir, target)
 	}
 	return f.publishASN(ctx, cfg, mime, raw, target)

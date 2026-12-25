@@ -43,7 +43,7 @@
 				"files": {
 					"share/GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id\n1.0.0.0/24,2077456\n",
 					"db/geoip.update": null,
-					"db/geoip.unconverted": null
+					"share/.geoip.unconverted": null
 				},
 				"requests": [
 					{

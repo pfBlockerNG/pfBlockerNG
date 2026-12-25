@@ -43,7 +43,7 @@
 					"share/GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code\n2077456,en,OC\n",
 					"share/GeoLite2-Country-CSV.zip.raw": null,
 					"db/geoip.update": "",
-					"db/geoip.unconverted": ""
+					"share/.geoip.unconverted": ""
 				},
 				"requests": [
 					{
