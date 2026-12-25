@@ -17,7 +17,8 @@
 	"seed": {
 		"share/GeoLite2-Country.mmdb": {
 			"b64": "AE9MRC1DT1VOVFJZLU1NREIAq83vTWF4TWluZC5jb20="
-		}
+		},
+		"share/GeoLite2-Country.tar.gz": "an archive of pfBlockerNG 4.0"
 	},
 	"routes": {
 		"origin": {
@@ -46,6 +47,7 @@
 					},
 					"share/COPYRIGHT.txt": "Database and Contents Copyright (c) 2026 MaxMind, Inc.\n",
 					"share/GeoLite2-Country_20261118": null,
+					"share/GeoLite2-Country.tar.gz": null,
 					"share/GeoLite2-Country.tar.gz.raw": null,
 					"db/geoip.update": "",
 					"share/.geoip.unconverted": null

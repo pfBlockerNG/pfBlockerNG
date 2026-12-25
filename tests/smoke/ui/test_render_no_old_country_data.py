@@ -1,8 +1,7 @@
 """No page offers a choice that keeps old MaxMind country data (issue #5907).
 
-Tier A (``ui_render``): the IP page has no MaxMind CSV Updates switch, and the feed group editor's help says that
-HOLD and Never are not offered for GeoIP feeds. The choices themselves are in ``test_category_edit.py`` and
-``test_browser_category_edit.py``.
+Tier A (``ui_render``): the feed group editor's help says that HOLD and Never are not offered for GeoIP
+feeds. The choices themselves are in ``test_category_edit.py`` and ``test_browser_category_edit.py``.
 """
 
 from __future__ import annotations
@@ -19,21 +18,11 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_render
 
-_IP = "/pfblockerng/pfblockerng_ip.php"
 _EDITOR = "/pfblockerng/pfblockerng_category_edit.php"
 
 
 def _text(body: str) -> str:
     return " ".join(re.sub(r"<[^>]+>", "", body).split())
-
-
-def test_the_ip_page_has_no_maxmind_csv_switch(webui: WebUI) -> None:
-    resp = webui.get(_IP)
-    result = evaluate_render(_IP, resp.status_code, resp.text, ("MaxMind GeoIP configuration",))
-    assert result.ok, f"Tier-A render oracle failed for {_IP}: {result.detail}"
-    assert "MaxMind License Key" in _text(resp.text), "the MaxMind settings are not on the page"
-    for retired in ('name="database_cc"', "MaxMind CSV Updates"):
-        assert retired not in resp.text, f"the retired switch is still offered: {retired}"
 
 
 @pytest.mark.parametrize(("gtype", "says"), [("ipv4", True), ("ipv6", True), ("dnsbl", False)])

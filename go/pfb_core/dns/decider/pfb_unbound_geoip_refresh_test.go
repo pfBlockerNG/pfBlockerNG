@@ -3,6 +3,7 @@ package decider
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,8 +46,14 @@ func TestReplyRowsFollowANewGeoIPDatabase(t *testing.T) {
 	code("US", "after the interval")
 
 	replaceDatabase(t, path, "README")
+	drainPyError()
 	now = now.Add(SILENCE_LOG_INTERVAL)
 	code("US", "after a file that is no database")
+	now = now.Add(SILENCE_LOG_INTERVAL)
+	code("US", "an interval later")
+	if got := strings.Count(drainPyError(), "Failed to open MaxMind DB"); got != 1 {
+		t.Errorf("a file that is no database was reported %d times, want once", got)
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}

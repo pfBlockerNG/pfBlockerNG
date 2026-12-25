@@ -16,6 +16,7 @@
 	},
 	"seed": {
 		"share/GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id\n1.0.0.0/24,2077456\n",
+		"share/GeoLite2-Country-CSV.zip": "an archive of pfBlockerNG 4.0",
 		"share/GeoLite2-Country-CSV.zip.orig": "the archive pfBlockerNG 4.0 kept"
 	},
 	"routes": {
@@ -43,6 +44,7 @@
 					"share/GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id\n1.0.0.0/24,2077456\n8.8.8.0/24,6252001\n",
 					"share/GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code\n2077456,en,OC\n",
 					"share/GeoLite2-Country-CSV.zip.raw": null,
+					"share/GeoLite2-Country-CSV.zip": null,
 					"share/GeoLite2-Country-CSV.zip.orig": null,
 					"db/geoip.update": "",
 					"share/.geoip.unconverted": ""
