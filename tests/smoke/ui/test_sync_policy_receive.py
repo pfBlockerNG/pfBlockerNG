@@ -437,7 +437,7 @@ _DRIFT_WORDING = {
 _APPLY_WORDING = {
     "applied": "applied: the update pass completed",
     "failed": "failed",
-    "waiting": "waiting for the quiet-hours window",
+    "waiting": "waiting for its apply",
 }
 
 

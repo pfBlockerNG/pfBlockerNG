@@ -268,7 +268,7 @@ def test_log_settings_grouped_layout(
     expect(page.locator(".form-group.pfb-logrow")).to_have_count(n_rows, timeout=JS_TIMEOUT_MS)
 
 
-def test_quarter_hour_scheduling_controls_and_apply_window(
+def test_quarter_hour_scheduling_controls(
     browser_page: Page,
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
@@ -292,14 +292,9 @@ def test_quarter_hour_scheduling_controls_and_apply_window(
         "45",
     ]
 
-    for retired in ("pfb_interval", "pfb_min", "pfb_hour", "pfb_dailystart"):
+    for retired in ("pfb_interval", "pfb_min", "pfb_hour", "pfb_dailystart", "pfb_quiet_hours_enabled"):
         expect(page.locator(f'[name="{retired}"]')).to_have_count(0, timeout=JS_TIMEOUT_MS)
 
-    window_toggle = page.locator('input[name="pfb_quiet_hours_enabled"]')
-    start = page.locator('input[name="pfb_quiet_hours_start"]')
-    end = page.locator('input[name="pfb_quiet_hours_end"]')
-    expect(start).to_have_attribute("type", "time", timeout=JS_TIMEOUT_MS)
-    expect(end).to_have_attribute("step", "900", timeout=JS_TIMEOUT_MS)
     sections = page.locator(".panel-title").all_text_contents()
     assert sections.index("General Settings") < sections.index("Scheduling") < sections.index("Log Settings")
 
@@ -311,19 +306,10 @@ def test_quarter_hour_scheduling_controls_and_apply_window(
             "pfb_schedule_weekday",
             "pfb_schedule_hour",
             "pfb_schedule_minute",
-            "pfb_quiet_hours",
         )
     }
     original = {name: helpers.config_get_state(smoke_vm, path) for name, path in paths.items()}
     try:
-        helpers.config_set(smoke_vm, paths["pfb_quiet_hours"], "")
-        _open(page, webui, GENERAL_PAGE)
-        expect(start).to_be_disabled(timeout=JS_TIMEOUT_MS)
-        expect(end).to_be_disabled(timeout=JS_TIMEOUT_MS)
-        window_toggle.check()
-        expect(start).to_be_enabled(timeout=JS_TIMEOUT_MS)
-        expect(end).to_be_enabled(timeout=JS_TIMEOUT_MS)
-
         saved = {
             "pfb_scheduled_feed_updates": "on",
             "pfb_schedule_weekday": "4",
@@ -353,15 +339,12 @@ def test_quarter_hour_scheduling_controls_and_apply_window(
         # banner is also an alert-warning and may be set.
         expect(page.locator(".alert-warning:has-text('schedule-cache generation failed')")).to_have_count(0)
 
-        # Master Off suppresses scheduled work only; schedule and enabled window remain editable.
-        window_toggle.check()
+        # Master Off suppresses scheduled work only; the schedule remains editable.
         master = page.locator('input[name="pfb_scheduled_feed_updates"]')
         master.uncheck()
         expect(weekday).to_be_enabled(timeout=JS_TIMEOUT_MS)
         expect(hour).to_be_enabled(timeout=JS_TIMEOUT_MS)
         expect(minute).to_be_enabled(timeout=JS_TIMEOUT_MS)
-        expect(start).to_be_enabled(timeout=JS_TIMEOUT_MS)
-        expect(end).to_be_enabled(timeout=JS_TIMEOUT_MS)
     finally:
         for name, state in original.items():
             helpers.config_restore_state(smoke_vm, paths[name], state)

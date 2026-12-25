@@ -20967,7 +20967,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 		$applied = 'no apply record';
 	} else {
 		$applied = match ($apply['outcome'] ?? NULL) {
-			'waiting' => 'waiting for the quiet-hours window (opened ' . $when($apply['opened'] ?? $apply['time'] ?? NULL) . ')',
+			'waiting' => 'waiting for its apply (opened ' . $when($apply['opened'] ?? $apply['time'] ?? NULL) . ')',
 			'failed'  => 'failed' . $why($apply['reason'] ?? NULL) . ' (' . $when($apply['time'] ?? NULL) . ')',
 			'applied' => 'applied: the update pass completed (' . $when($apply['time'] ?? NULL) . ')',
 			default   => 'unknown apply state',

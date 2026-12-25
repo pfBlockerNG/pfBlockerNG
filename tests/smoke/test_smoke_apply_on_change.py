@@ -1,22 +1,12 @@
-"""ADR-43 Phase 5 — Apply-on-change + quiet-hours window smoke tests.
+"""Apply-on-change smoke test: Core applies a pending change at once, on a LIVE pfSense CE VM (ADR-04 harness).
 
-These tests exercise the quiet-hours window and the pending-apply deferral on a
-LIVE pfSense CE VM (ADR-04 harness). They are AUTHORED in Phase 5 but DISPATCHED
-in Phase 7 as part of the full smoke fan-out.
-
-Dispatch (when ready):
+Dispatch:
     gh workflow run smoke.yml -f pytest_marker="apply_on_change"
 
-Tests:
-    test_apply_no_window_dispatches_immediately — no window → Core starts the apply without deferral
-    test_apply_inside_window_dispatches         — inside window → Core starts the apply
-    test_apply_outside_window_defers            — outside window → pending kept, Core starts nothing
-    test_apply_pending_cleared_by_window_open   — pending → Core starts the apply once the window opens
-
 Core decides when to apply (issue #4599): told of a pending change (SettingsChanged with ``pendingApply``, what an
-HA receive sends), it starts an `apply` Update inside the apply window and otherwise leaves the change to its
-quarter-hour scheduler. Core's scheduled work is off in smoke (``.pfb_cron_disable``), which does not gate that
-notice, so each test drives the notice itself and waits for the Update to end before it reads the ledger.
+HA receive sends), it starts an `apply` Update, whatever the time of day (issue #5991). Core's scheduled work is off in
+smoke (``.pfb_cron_disable``), which does not gate that notice, so the test drives the notice itself and waits for the
+Update to end before it reads the ledger.
 """
 
 import json
@@ -103,31 +93,8 @@ def _write_ledger_entry(vm: SmokeVM, job_key: str, last_run: int, next_due: int,
         raise RuntimeError(f"_write_ledger_entry failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
-def _set_quiet_hours(vm: SmokeVM, window: str) -> None:
-    """Set pfb_quiet_hours in config.xml via pfSsh.php.
-
-    pfSsh.php is a no-session CLI caller, so this uses the config gateway's
-    system-context entry point (``PfbConfig::writeSystem``) rather than the
-    page-authorized ``PfbConfig::write()`` a UI save would use (issue #2071).
-    """
-    snippet = (
-        f"require_once('{_PFB_EXTRA}');"
-        f"PfbConfig::writeSystem('gen/pfb_quiet_hours', {json.dumps(window)});"
-        "write_config('ADR-43 smoke: set quiet-hours');"
-        "echo 'OK';"
-    )
-    result = h.php_eval(vm, snippet)
-    if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(f"_set_quiet_hours({window!r}) failed: rc={result.returncode} {result.stderr!r}")
-
-
-def _clear_quiet_hours(vm: SmokeVM) -> None:
-    """Clear pfb_quiet_hours (reset to default '')."""
-    _set_quiet_hours(vm, "")
-
-
 def _seed_pending_apply(vm: SmokeVM) -> None:
-    """Seed the legacy manual-apply marker consumed by the Apply Window."""
+    """Mark the ledger's manual apply as pending, as a change that still waits for an apply does."""
     _write_ledger_entry(vm, "cron", last_run=0, next_due=0)
     result = h.php_eval(
         vm,
@@ -188,13 +155,11 @@ def _assert_apply_ran(vm: SmokeVM, view: dict) -> None:
 
 @pytest.mark.smoke
 @pytest.mark.apply_on_change
-def test_apply_no_window_dispatches_immediately(deployed_vm: SmokeVM) -> None:
-    """No Apply Window → Core applies a pending change at once.
+def test_pending_change_is_applied_at_once(deployed_vm: SmokeVM) -> None:
+    """Core applies a pending change as soon as it is told of it.
 
     Scenario:
-      Background: pfb_quiet_hours = '' (apply immediately).
-        Given pfb_quiet_hours is '' (default).
-        And a manual apply is pending.
+      Given a manual apply is pending.
       When Core is told of the pending change.
       Then pending_apply is cleared by the apply.
       And  Core ran an `apply` Update whose log holds the Core Updater's first line (issue #2506:
@@ -202,130 +167,9 @@ def test_apply_no_window_dispatches_immediately(deployed_vm: SmokeVM) -> None:
     """
     vm = deployed_vm
 
-    _clear_quiet_hours(vm)
     _seed_pending_apply(vm)
     assert _is_pending(vm), "before the notice: pending_apply must be set"
     view = _notify_and_await_apply(vm)
 
-    assert not _is_pending(vm), (
-        f"after the apply Update (no window): pending_apply must NOT be set; ledger={_read_ledger(vm)}"
-    )
+    assert not _is_pending(vm), f"after the apply Update: pending_apply must NOT be set; ledger={_read_ledger(vm)}"
     _assert_apply_ran(vm, view)
-
-
-@pytest.mark.smoke
-@pytest.mark.apply_on_change
-def test_apply_inside_window_dispatches(deployed_vm: SmokeVM) -> None:
-    """Window that covers now → Core applies the pending change.
-
-    Scenario:
-      Background: pfb_quiet_hours set to a window that includes the current time.
-        Given pfb_quiet_hours = "00:00-23:59" (covers every minute of the day).
-        And a manual apply is pending.
-      When Core is told of the pending change.
-      Then pending_apply is cleared by the apply.
-      And  Core ran an `apply` Update whose log holds the Core Updater's first line (issue #2506:
-          proof the pending apply actually dispatched, not merely that the flag vanished).
-    """
-    vm = deployed_vm
-
-    _set_quiet_hours(vm, "00:00-23:59")  # always-open window covers any real clock
-    _seed_pending_apply(vm)
-    assert _is_pending(vm), "before the notice: pending_apply must be set"
-    view = _notify_and_await_apply(vm)
-
-    assert not _is_pending(vm), (
-        f"after the apply Update (inside window): pending_apply must NOT be set; ledger={_read_ledger(vm)}"
-    )
-    _assert_apply_ran(vm, view)
-
-    _clear_quiet_hours(vm)
-
-
-@pytest.mark.smoke
-@pytest.mark.apply_on_change
-def test_apply_outside_window_defers(deployed_vm: SmokeVM) -> None:
-    """Window that excludes now → Core defers (pending kept, no apply started).
-
-    Scenario:
-      Background: pfb_quiet_hours set to a window that EXCLUDES the current time.
-        Given pfb_quiet_hours = "00:00-00:01" (1-minute window, almost certainly past).
-        And a manual apply is pending.
-        And the actual clock is NOT in "00:00-00:01" (asserted).
-      When Core is told of the pending change (its reply is the evidence it was told).
-      Then pending_apply IS set (deferred).
-      And Core's last Update is unchanged (no `apply` was started).
-
-    Note: This test must be run outside 00:00-00:01 local time. It asserts the
-    clock is not in the window before proceeding; if the VM clock is in that
-    1-minute window the test is skipped (not failed) to avoid false positives.
-
-    Core starts any apply before it replies to the notice, so its last Update read after the reply is the record.
-    """
-    vm = deployed_vm
-
-    # Skip only if the GUEST clock is actually inside the 1-minute exclusion window — the
-    # quiet-hours window is evaluated against the VM's local time, not the host's, so probe
-    # the VM (single-clock; a host datetime.now() would race the host/guest skew).
-    vm_hm = vm.ssh("date +%H:%M").stdout.strip()
-    if vm_hm in ("00:00", "00:01"):
-        pytest.skip(f"VM clock {vm_hm} is inside the 1-minute exclusion window; re-run after 00:01")
-
-    _set_quiet_hours(vm, "00:00-00:01")  # 1-min window in the dead of night
-    result = vm.ssh("rm", "-f", LEDGER_PATH)
-    assert result.returncode == 0, f"precondition: ledger wipe failed rc={result.returncode} {result.stderr!r}"
-    _seed_pending_apply(vm)
-    assert _is_pending(vm), "before the notice: pending_apply must be set"
-    update_before = h.core_update_view(vm)["update"]
-
-    _tell_core_pending(vm)
-
-    assert _is_pending(vm), (
-        f"after the notice (outside window): pending_apply must be TRUE;\n"
-        f"  ledger={_cron_ledger(vm)}\n"
-        f"  (if this failed, verify the VM clock is outside 00:00-00:01 local time)"
-    )
-    update_after = h.core_update_view(vm)["update"]
-    assert update_after == update_before, (
-        f"after the notice (outside window): Core started an Update: before={update_before} after={update_after}"
-    )
-
-    _clear_quiet_hours(vm)
-
-
-@pytest.mark.smoke
-@pytest.mark.apply_on_change
-def test_apply_pending_cleared_by_window_open(deployed_vm: SmokeVM) -> None:
-    """Pending job is applied when window opens (pending cleared, apply dispatched).
-
-    Scenario:
-      Background: a change was deferred outside the window (pending_apply=TRUE).
-        Given the ledger has pending_apply=TRUE for 'cron'.
-        And pfb_quiet_hours = '00:00-23:59' (always-open window).
-        And the cron job is still due (next_due = 0).
-      When Core is told of the pending change.
-      Then pending_apply is NOT set (cleared by the apply Core started).
-      And  Core ran an `apply` Update whose log holds the Core Updater's first line (issue #2506:
-          proof the pending apply actually dispatched, not merely that the flag vanished).
-
-    Red→green: before Phase 5, is_pending/set_pending didn't exist — a
-    "pending" entry written manually would be silently ignored.
-    """
-    vm = deployed_vm
-
-    # Arrange: force due + mark pending via the product's own setter (simulates a prior
-    # deferral). pfb_due_ledger_set_pending() adds pending_apply=TRUE to the entry.
-    _seed_pending_apply(vm)
-
-    assert _is_pending(vm), f"precondition: pending_apply must be TRUE before the notice; ledger={_read_ledger(vm)}"
-
-    _set_quiet_hours(vm, "00:00-23:59")
-    view = _notify_and_await_apply(vm)
-
-    assert not _is_pending(vm), (
-        f"after the apply Update (pending + window open): pending_apply must be FALSE (cleared by the apply); "
-        f"ledger={_read_ledger(vm)}"
-    )
-    _assert_apply_ran(vm, view)
-
-    _clear_quiet_hours(vm)

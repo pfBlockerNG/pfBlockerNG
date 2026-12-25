@@ -628,9 +628,6 @@ Feeds is a catalogue, split into **IPv4 / IPv6 / DNSBL** sub-tabs.
 - **Scheduled Feed Updates** is the master switch. If it is off, groups do
   not run on their own. Manual **Run Now** still works, so the box can look
   fine while lists go stale
-- **Automatic Apply Window** (optional) delays a *standalone* pending apply
-  until that start–end window. Times are in 15-minute steps. A **due feed
-  update still runs** and can apply pending changes even outside the window
 
 Each group can also set:
 
@@ -763,15 +760,8 @@ applied as add/remove on the live table.
 Saving General / IP / DNSBL / Feeds often only *queues* the change. They
 apply when you **Run Now**, or when a **scheduled feed pass** runs.
 
-**Automatic Apply Window** only delays a standalone pending apply. If a
-feed update is due, it still runs and can clear the banner outside the
-window — that is not a bug.
-
 - [ ] Change a setting, save, see the yellow banner
 - [ ] Run Now applies it and the banner goes away
-- [ ] Optional: with no feed due, set the window to a time still in the
-      future, change something, save, and confirm the banner stays until
-      you Run Now or a feed pass runs
 
 ---
 
@@ -801,7 +791,7 @@ window — that is not a bug.
       changed and the update log names the hook
 - [ ] **Update → Edit Hooks** — the script editor
 - [ ] **General → Scheduling** — master **Scheduled Feed Updates**, default
-      time, optional apply window
+      time
 - [ ] **General → Block Private-Address** — stop feeds that resolve to
       private/internal IPs; exceptions list is for an internal mirror
 - [ ] **General → Advanced Text Editor** — line numbers and highlighting on

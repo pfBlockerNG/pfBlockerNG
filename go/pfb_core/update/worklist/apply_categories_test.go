@@ -7,8 +7,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
-// Issue #5500: a Blacklist download held back outside the apply window is built by the apply Update, as a scheduled Update
-// inside the window builds it.
+// Issue #5500: a Blacklist download that no Update has built yet is built by the apply Update, as a scheduled Update builds it.
 
 // Scenario: an apply builds the categories of a provider downloaded anew
 //

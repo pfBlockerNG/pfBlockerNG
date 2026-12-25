@@ -349,8 +349,7 @@ final class MaintenanceLogTest extends TestCase
 	/**
 	 * Seed the minimum config keys pfb_global() reads (avoids undefined-array-key
 	 * warnings against a near-empty test config), the tick cadence knob under
-	 * test ($rawInterval), an always-apply quiet-hours window, and a scheduled
-	 * line-cap ('log') so a real tick call exercises pfb_log_mgmt().
+	 * test ($rawInterval), and a scheduled line-cap ('log') so a real tick call exercises pfb_log_mgmt().
 	 */
 	private function seedTickPrereqs(string $rawInterval): void
 	{

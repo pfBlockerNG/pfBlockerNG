@@ -202,7 +202,7 @@ def test_maintenance_asks_core_for_no_update(deployed_vm: SmokeVM) -> None:
     Scenario:
         Background: scheduled feed updates are ON and the module's smoketick feed group is enabled (the tick asked for a
             retry here).
-            Given a change waits for an apply inside the apply window and the feed's `.fail` marker exists.
+            Given a change waits for an apply and the feed's `.fail` marker exists.
             When the quarter-hour maintenance verb runs.
             Then it exits 0, Core's last Update is the one before it, and the pending change and the marker stay.
     """

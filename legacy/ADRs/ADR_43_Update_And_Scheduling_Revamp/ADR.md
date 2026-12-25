@@ -415,3 +415,13 @@ owner's principle that the Outpost only reports the result of an apply and Core 
   install already retires. Upgrades still remove the legacy crontab entries (`PFB_LEGACY_CRON_NEEDLES`).
 - The `.pfb_cron_disable` sentinel remains Core's scheduled-work switch (`scheduledWorkDisabled`). Only the
   `cron-tick` verb's own check of it is gone.
+
+### 2026-12-25 — the quiet-hours apply window is removed (issue #5991)
+
+The `pfb_quiet_hours` window in §2 and in the amendments above remains as the historical decision. The owner removed it: with
+a check every quarter hour and Updates that run only when something is due, a change is best made when its effect can be
+watched, and nothing should hold a saved change back.
+
+- An Update that finds work always builds and applies it, whatever the time of day.
+- Upgrades remove a stored `pfb_quiet_hours`. The General page no longer shows the controls.
+- A received HA policy's `waiting` apply record lasts only until its apply ends.

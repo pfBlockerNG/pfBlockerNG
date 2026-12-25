@@ -14,6 +14,9 @@ supersedes that ticket's earlier sub-hourly examples.
 > "schedule-cache generation failed" warning of the General and feed-group pages. A save validates its schedule fields on the page
 > and Core reads the saved settings through the settings adapter; the Update page shows Core's schedule, and says so when Core
 > gives none. The vocabulary, cadences and slots of this specification are unchanged.
+>
+> **Amendment 2026-12-25 (issue #5991).** The Automatic Apply Window described below is removed, with its General page controls
+> and `gen/pfb_quiet_hours`: a change is applied by the next Update, whatever the time of day.
 
 ## Goal
 
