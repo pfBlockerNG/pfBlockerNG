@@ -414,10 +414,9 @@ if ($_POST && isset($_POST['save'])) {
 	// issue #1106: reject an array-valued field ('aliasname[]=x') before any string
 	// sink below TypeErrors on it. Every field is scalar in normal use; no field is exempt.
 	// Runs before the #1723 sanitize prologue below (which itself string-casts every
-	// target field) and before the select-options coercion below (several of the
-	// #1723 target fields -- aliasports_in/out, aliasaddr_in/out, srcint --
-	// are ALSO select_options entries, so the sanitize prologue must run
-	// before that coercion too, not just before the free-text-specific checks).
+	// target field) and before the select-options coercion below (srcint, a
+	// #1723 target field, is ALSO a select_options entry, so the sanitize prologue
+	// must run before that coercion too, not just before the free-text-specific checks).
 	foreach ($_POST as $pfb_post_key => $pfb_post_value) {
 		if (!is_scalar($pfb_post_value)) {
 			$input_errors[] = gettext('Invalid value submitted for field:') . ' ' . htmlspecialchars((string) $pfb_post_key);
@@ -503,10 +502,6 @@ if ($_POST && isset($_POST['save'])) {
 					'sort'			=> 'sort',
 					'aliaslog'		=> 'enabled',
 					'stateremoval'		=> 'enabled',
-					'aliasports_in'		=> '',
-					'aliasports_out'	=> '',
-					'aliasaddr_in'		=> '',
-					'aliasaddr_out'		=> '',
 					'autoproto_in'		=> 'any',
 					'autoproto_out'		=> 'any',
 					'agateway_in'		=> 'default',
@@ -526,7 +521,7 @@ if ($_POST && isset($_POST['save'])) {
 		elseif (is_array($_POST[$s_option])) {
 			$_POST[$s_option] = $s_default;
 		}
-		elseif (isset(${"options_$s_option"}) && !array_key_exists($_POST[$s_option], ${"options_$s_option"})) {	// the aliases have no options: pfb_adv_alias_field_errors() refuses what the rules cannot use (issue #5979)
+		elseif (is_array(${"options_$s_option"}) && !array_key_exists($_POST[$s_option], ${"options_$s_option"})) {
 			$_POST[$s_option] = $s_default;
 		}
 	}

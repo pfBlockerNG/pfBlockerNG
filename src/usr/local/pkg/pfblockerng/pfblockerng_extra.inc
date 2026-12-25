@@ -4869,7 +4869,7 @@ function pfb_adv_alias_field_errors(array $post): array
 
 	$errors = [];
 	foreach ($adv_alias_fields as $field => $meta) {
-		if (empty($post[$field])) {
+		if (($post[$field] ?? '') === '') {
 			continue;
 		}
 		// A crafted request can submit the field as an array (aliasaddr_in[]=...);

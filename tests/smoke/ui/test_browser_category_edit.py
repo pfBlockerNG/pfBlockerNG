@@ -449,16 +449,7 @@ def test_addrow_clones_a_source_row_and_renumbers(
 
 
 # --------------------------------------------------------------------------- #
-# Alias-type normalization (#802, sibling of #676/#636): a wrong-type alias
-# submitted to a port/address field is silently normalized away, not rejected.
-#
-# The save round-trip's "Validate Select field options" whitelist sanitiser
-# (pfblockerng_category_edit.php ~479-513) resets any field whose submitted
-# value is not a key in its type-specific options dropdown to '' BEFORE
-# ``pfb_adv_alias_field_errors()`` (~620) ever runs -- so a wrong-type alias
-# name never reaches validation as an error, it is dropped. This is the same
-# normalize-before-validate contract already pinned for the sibling IP-settings
-# page by ``tests/php/IpSettingsAdvAliasValidationTest.php``.
+# An alias of the wrong type in a port/address field is refused (#802, #5979).
 #
 # Implementation note: driving the save through a Playwright browser would
 # require navigating away from the page on submit (the response page replaces

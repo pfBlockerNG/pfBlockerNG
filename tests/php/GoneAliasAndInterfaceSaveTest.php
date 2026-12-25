@@ -77,6 +77,7 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 					"{$name}an alias"               => [$page, $field, $right, NULL],
 					"{$name}none"                   => [$page, $field, '', NULL],
 					"{$name}one that is gone"       => [$page, $field, 'Gone', 'Must use an existing Alias'],
+					"{$name}0, which PHP calls empty" => [$page, $field, '0', 'Must use an existing Alias'],
 					"{$name}one of another type"    => [$page, $field, $wrong, $type],
 					"{$name}one that pfB_ made"     => [$page, $field, "pfB_{$right}", 'Must not use a pfB_ alias'],
 				];
@@ -95,13 +96,11 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		$this->assertSame($posted, $_POST[$field], 'the form shows what was posted');
 	}
 
-	/** A crafted array is not a text for the form that shows it again. */
-	public function testAnArrayIsNoAlias(): void
+	/** A crafted array is not a text for the form that shows it again. The other two pages make each alias a text first. */
+	public function testAnArrayIsNoAliasOnAGeoipPage(): void
 	{
-		foreach (array_keys(self::PAGES) as $page) {
-			$this->assertSame([], self::save($page, ['aliasaddr_in' => ['Nets']]), $page);
-			$this->assertSame('', $_POST['aliasaddr_in'], $page);
-		}
+		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', ['aliasaddr_in' => ['Nets']]));
+		$this->assertSame('', $_POST['aliasaddr_in']);
 	}
 
 	/** @return array<string, array{string, array<string, string>, array<string, string>}> the stored interface, the options, and what a save makes of each posted one */

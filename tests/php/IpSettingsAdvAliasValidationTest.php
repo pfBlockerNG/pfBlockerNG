@@ -150,28 +150,6 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		$this->assertSame('GoodNet', $result['post']['aliasaddr_out']);
 	}
 
-	public function testWrongTypeAliasIsRefused(): void
-	{
-		$this->seedAliases(['GoodPort' => 'port', 'GoodNet' => 'network']);
-
-		$result = $this->runSavePath(['aliasports_in' => 'GoodNet']);
-
-		$this->assertCount(1, $result['errors']);
-		$this->assertStringContainsString('Must use a Port-type alias', $result['errors'][0]);
-		$this->assertSame('GoodNet', $result['post']['aliasports_in']);
-	}
-
-	public function testNonExistentAliasIsRefused(): void
-	{
-		$this->seedAliases(['GoodPort' => 'port', 'GoodNet' => 'network']);
-
-		$result = $this->runSavePath(['aliasports_in' => 'NoSuchAlias']);
-
-		$this->assertCount(1, $result['errors']);
-		$this->assertStringContainsString('Must use an existing Alias', $result['errors'][0]);
-		$this->assertSame('NoSuchAlias', $result['post']['aliasports_in']);
-	}
-
 	public function testEmptyFieldsProduceNoErrors(): void
 	{
 		$this->seedAliases(['GoodPort' => 'port', 'GoodNet' => 'network']);

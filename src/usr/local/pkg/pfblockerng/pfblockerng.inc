@@ -1328,8 +1328,8 @@ function pfb_port_alias_types(): array {
 	return ['port', 'url_ports', 'urltable_ports'];
 }
 
-// Alias-name maps for the Adv. In/Outbound autocomplete + save-time option validation on the
-// IP/DNSBL/Feed pages. NAME-KEYED so a save-time array_key_exists($posted, $options) works.
+// Alias-name maps for the Adv. In/Outbound autocomplete on the IP/DNSBL/Feed pages.
+// pfb_adv_alias_field_errors() checks the posted name.
 // Ports: pfb_port_alias_types(). Addresses: pfb_exclude_alias_types() (host/network/url/
 // urltable, so a single-IP Host alias autocompletes/saves too). pfB_-managed aliases are
 // skipped from both — forbidden by field help and not valid user rule sources.

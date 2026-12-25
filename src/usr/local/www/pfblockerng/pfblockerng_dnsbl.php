@@ -2097,10 +2097,6 @@ if ($_POST) {
 						'top1m_count'		=> '1000',
 						'action'		=> 'Disabled',
 						'aliaslog'		=> 'enabled',
-						'aliasports_in'		=> '',
-						'aliasports_out'	=> '',
-						'aliasaddr_in'		=> '',
-						'aliasaddr_out'		=> '',
 						'autoproto_in'		=> 'any',
 						'autoproto_out'		=> 'any',
 						'agateway_in'		=> 'default',
@@ -2112,7 +2108,7 @@ if ($_POST) {
 			if (is_array($_POST[$s_option] ?? NULL)) {
 				$_POST[$s_option] = $s_default;
 			}
-			elseif (isset(${"options_$s_option"}) && !array_key_exists($_POST[$s_option] ?? '', ${"options_$s_option"})) {	// the aliases have no options: pfb_adv_alias_field_errors() refuses what the rules cannot use (issue #5979)
+			elseif (!array_key_exists($_POST[$s_option] ?? '', ${"options_$s_option"})) {
 				$_POST[$s_option] = $s_default;
 			}
 		}
