@@ -1329,6 +1329,17 @@ line, in **priority order** — the alias is derived by stripping the directory 
 from the first `.` onward, and an alias absent from the list is treated as removed (its
 masterfile rows and deny file are not carried forward).
 
+**Directions.** Each Deny list blocks `both` (Deny Both), `in` (Deny Inbound), `out` (Deny Outbound), or
+`alias:<alias>` (Alias Deny). One list covers another when the scopes are equal, or when it is `both` and the
+other is `in` or `out`. A row leaves a list only when one earlier list that covers it keeps the row. The member
+list is `<snapshot path> <scope>`; a line with no scope, or a missing file, is `both`. Each list is pruned
+against its own scope's set, which holds the kept rows of the lists that cover that scope. dMax and pMax hand
+a `/24` to each list an earlier getter of a lower kind does not cover (feeds, then resolved Custom Lists, then
+typed ones). With De-Duplication on and more than one scope, a row a later list also holds counts for the first
+only. The closing report names a repeat when one scope reaches two lists. The family load keeps an entry for a
+short table only when one of the two scopes covers the other. A rule narrowed in the advanced settings still
+stands in for the others.
+
 **Invocation matrix** (`pfb_ip_recompute_matrix()`), gated on the feed-changed trigger
 (`$pfb['repcheck'] && !$pfb['save'] && $pfb['enable'] == 'on'` — a quiet pass, e.g. a
 DNSBL-only tick, invokes no recompute at all). `$pfb['repcheck']` also flips TRUE on a pure
@@ -1359,7 +1370,7 @@ live masterfile minus this pass's family-suffixed rows (a sibling family's rows 
 untouched), then every owned alias's surviving rows are appended — never patched in place.
 
 **Full containment only (issue #3606).** Stage A prunes a later feed's row only when one
-earlier row of the same family, at least as wide (prefix <= the row's own), contains it.
+earlier row of a list that covers it, at least as wide (prefix <= the row's own), contains it.
 `grepcidr` 2.0 judges an input row by its address alone and scans only the address families
 its patterns name, so `pfb_cidr_dedup()` groups the snapshot's rows by family and prefix and
 runs `grepcidr -vf` once per group against just the qualifying patterns (the cumulative file

@@ -14130,9 +14130,36 @@ function pfb_ip_recompute_snapshot_path(string $snapdir, string $header): string
 	return "{$snapdir}/{$header}.snap";
 }
 
+// What a Deny list blocks: both (Deny Both), in (Deny Inbound), out (Deny Outbound), or
+// alias:<alias> (Alias Deny, and any other Deny action).
+function pfb_ip_recompute_scope(string $action, string $alias): string {
+	if ($action === 'Deny_Both') {
+		return 'both';
+	}
+	if ($action === 'Deny_Inbound') {
+		return 'in';
+	}
+	if ($action === 'Deny_Outbound') {
+		return 'out';
+	}
+	return 'alias:' . $alias;
+}
+
+// True when $earlier stands in for $later: the same scope, or both standing in for in or out.
+function pfb_ip_dedup_scope_covers(string $earlier, string $later): bool {
+	return $earlier === $later || ($earlier === 'both' && ($later === 'in' || $later === 'out'));
+}
+
+// One member-list line. A header with no scope is the bare snapshot path, so a member list an
+// earlier version wrote still compares; otherwise "<path> <scope>". The order check and the write
+// both use this line.
+function pfb_ip_recompute_memberlist_line(string $path, string $scope = ''): string {
+	return $scope === '' ? $path : $path . ' ' . $scope;
+}
+
 // Single source of the memberlist serialization -- the invocation loop's write site and
 // pfb_ip_recompute_order_changed() both route through this so their formats can never
-// drift (issue #1173).
+// drift (issue #1173). $paths are already lines from pfb_ip_recompute_memberlist_line().
 function pfb_ip_recompute_memberlist_content(array $paths): string {
 	return $paths ? implode("\n", $paths) . "\n" : '';
 }
@@ -14152,12 +14179,18 @@ function pfb_ip_recompute_memberlist_write(string $memberlist_path, array $paths
  * (pfb_ip_recompute_family_headers()'s config order), so a reorder-only save still needs a
  * recompute. Baseline is the memberlist the invocation loop wrote on its last attempt
  * (write-time, not read-time -- same failure semantics as feed-change repcheck); a missing
- * or unreadable baseline is a fail-safe TRUE.
+ * or unreadable baseline is a fail-safe TRUE. $scopes is header => scope; a header with no
+ * scope compares as the bare snapshot path.
+ *
+ * @param array<string, string> $scopes
  */
-function pfb_ip_recompute_order_changed(array $family_headers, string $snapdir, string $memberlist_path): bool {
+function pfb_ip_recompute_order_changed(array $family_headers, string $snapdir, string $memberlist_path, array $scopes = array()): bool {
 	$paths = array();
 	foreach ($family_headers as $header) {
-		$paths[] = pfb_ip_recompute_snapshot_path($snapdir, $header);
+		$paths[] = pfb_ip_recompute_memberlist_line(
+			pfb_ip_recompute_snapshot_path($snapdir, $header),
+			(string) ($scopes[$header] ?? '')
+		);
 	}
 	$expected = pfb_ip_recompute_memberlist_content($paths);
 	$stored   = @file_get_contents($memberlist_path);
@@ -15681,9 +15714,11 @@ function pfb_ip_dedup_held_set(?array $read, ?array $prev, ?array $last): array 
  * Hand out the aliases to load in an order that loads every De-Duplication family whole, and keep each row in a table
  * while one table of its family cannot be loaded.
  *
- * De-Duplication keeps a row that several Deny aliases of one family share only in the first of them (configuration
- * order, the order of $families). The members of a family are handed out in that order, in the places the family's
- * aliases take in $load, so an earlier table drops its entries before a later one needs the room. The caller loads
+ * De-Duplication keeps a row that several Deny aliases of one family share only in the first of them whose scope
+ * covers the other's (the same scope, or both covering in or out), in configuration order, the order of $families.
+ * A table with no scope on either side keeps the row as before. The members of a family are handed out in that
+ * order, in the places the family's aliases take in $load, so an earlier table drops its entries before a later
+ * one needs the room. The caller loads
  * each alias from its alias file before it asks for the next one.
  *
  * What a table held before its load is its stashed previous set, or what pf shows for it when it is already short of
@@ -15711,10 +15746,11 @@ function pfb_ip_dedup_held_set(?array $read, ?array $prev, ?array $last): array 
  * @param callable|null               $write     The alias file write, as pfb_write_canonical_alias() takes it (tests).
  * @param array<string, list<string>> $last_sets Alias => the set its alias file held before this pass, for a table that
  *                                               was empty when the pass began.
+ * @param array<string, string>       $scopes    Alias => scope (both, in, out, alias:<alias>). Absent => no scope.
  * @return \Generator<int, string, mixed, void>
  */
 function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $dbdir, array $load, array $families, array $prev_sets,
-	?callable $write = NULL, array $last_sets = array()): \Generator {
+	?callable $write = NULL, array $last_sets = array(), array $scopes = array()): \Generator {
 	$load    = array_values(array_unique($load));
 	$rank    = array_flip(array_keys($families));
 	$members = array_values(array_filter($load, static fn (string $alias): bool => isset($families[$alias])));
@@ -15803,10 +15839,21 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 					unset($saved[$alias]);
 				}
 				$cover = array();
+				$cover_names = array();
 				foreach ($missing as $short_alias => $entries) {
-					if ($short_alias !== $alias) {
-						$cover = array_merge($cover, $entries);
+					if ($short_alias === $alias) {
+						continue;
 					}
+					// No scope for either table: keep the entry, as before. Otherwise only when one covers the other.
+					$scope_here  = $scopes[$alias] ?? '';
+					$scope_short = $scopes[$short_alias] ?? '';
+					if (($scope_here !== '' || $scope_short !== '')
+					    && !pfb_ip_dedup_scope_covers($scope_here, $scope_short)
+					    && !pfb_ip_dedup_scope_covers($scope_short, $scope_here)) {
+						continue;
+					}
+					$cover = array_merge($cover, $entries);
+					$cover_names[] = $short_alias;
 				}
 				// An empty read of a short table falls through to the set it held, then to its last alias file.
 				$was = $is_short
@@ -15818,7 +15865,7 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 				if ($keep === array()) {
 					continue;
 				}
-				$names = implode(', ', array_keys(array_diff_key($missing, array($alias => TRUE))));
+				$names = implode(', ', $cover_names);
 				if (!pfb_write_canonical_alias($file, pfb_canonical_alias_set(implode("\n", array_merge($want, $keep))), $write)) {
 					// The table already loaded its alias file: add the kept entries to the table alone. No apply entry is
 					// opened, as its retry would replace the table from that file and drop them again.

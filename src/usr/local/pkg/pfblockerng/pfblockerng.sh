@@ -160,6 +160,9 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# the rows of the later kinds stay in their list: Suppression never takes a typed row out of a typed one.
 	# De-Duplication never drops a row of a list named here.
 	pfbcustomlists=/var/db/pfblockerng/pfb_recompute_custom.lists
+	# Member lists of the two families. reputation_pmax and closingprocess read each list's scope from them.
+	# A missing file, or a line with no scope, is both. pfb_recompute uses its own member-list argument.
+	pfbmemberlists="/var/db/pfblockerng/pfb_recompute_v4.members /var/db/pfblockerng/pfb_recompute_v6.members"
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
 	pfbsnap=/var/db/pfblockerng/snapshot/
 	geoiplog=/var/log/pfblockerng/geoip.log
@@ -969,6 +972,75 @@ pfb_cidr_dedup() {
 	return "${cdd_rc}"
 }
 
+# True when the member lists name more than one scope. A line with no second field is both.
+# A missing file is read with getline and is not an error.
+pfb_scopes_differ() {
+	# shellcheck disable=SC2016
+	awk -v files="$*" '
+		BEGIN {
+			n = split(files, a, " ")
+			for (i = 1; i <= n; i++) {
+				if (a[i] == "") continue
+				while ((getline line < a[i]) > 0) {
+					split(line, f, " ")
+					sc = (f[2] == "") ? "both" : f[2]
+					if (!(sc in seen)) { seen[sc] = 1; ns++ }
+				}
+				close(a[i])
+			}
+			exit (ns > 1 ? 0 : 1)
+		}'
+}
+
+# covers(), load_scopes(), scope(), load_kinds()/kind(), and share24().
+# Callers fill nm/kd/sc[1..n]. share24 writes dec[] (keep, drop, get) and stand[] (who a drop gives its rows to).
+# One getter array: an earlier kind is a getter whose kind is lower.
+# shellcheck disable=SC2016
+pfb_scope_awk='
+function covers(e, l) { return e == l || (e == "both" && (l == "in" || l == "out")) }
+function scope(h) { return (h in scope_of && scope_of[h] != "") ? scope_of[h] : "both" }
+function kind(h) { return (h in kind_of) ? kind_of[h] : 0 }
+function load_scopes(files,    n, i, line, b, f) {
+	n = split(files, _ls, " ")
+	for (i = 1; i <= n; i++) {
+		if (_ls[i] == "") continue
+		while ((getline line < _ls[i]) > 0) {
+			split(line, f, " ")
+			b = f[1]
+			sub(/.*\//, "", b)
+			sub(/\..*/, "", b)
+			if (b != "") scope_of[b] = (f[2] == "") ? "both" : f[2]
+		}
+		close(_ls[i])
+	}
+}
+function load_kinds(file,    line, f) {
+	if (file == "") return
+	while ((getline line < file) > 0) {
+		split(line, f, " ")
+		if (f[1] != "") kind_of[f[1]] = (f[2] == "resolved") ? 1 : 2
+	}
+	close(file)
+}
+function share24(n,    i, k, g, ng, earlier, first, p) {
+	ng = 0
+	for (k = 0; k <= 2; k++) {
+		for (i = 1; i <= n; i++) {
+			if (kd[i] != k) continue
+			earlier = 0
+			first = ""
+			for (g = 1; g <= ng; g++) {
+				split(getter[g], p, SUBSEP)
+				if (p[3] + 0 < k && covers(p[2], sc[i])) earlier = 1
+				if (first == "" && covers(p[2], sc[i])) first = p[1]
+			}
+			if (earlier) { dec[i] = "keep"; continue }
+			if (first == "") { dec[i] = "get"; getter[++ng] = nm[i] SUBSEP sc[i] SUBSEP k }
+			else { dec[i] = "drop"; stand[i] = first }
+		}
+	}
+}
+'
 
 # issue #1084: single-pass batch recompute -- cross-feed v4/v6-Deny dedup +
 # v4 dMax/pMax reputation, replacing duplicate()/reputation_dmax()'s masterfile
@@ -1014,13 +1086,16 @@ pfb_cidr_dedup() {
 #
 # Pipeline (sequential, temp files, no pipes; LC_ALL=C inline per ADR-26):
 #   A cumulative dedup -- for each snapshot in priority order: plain copy
-#     when dedup=off OR the cumulative pattern set is still empty; else
-#     `pfb_cidr_dedup cumulative snapshot` (full containment only, issue
-#     #3606; the #713 rc gate: rc>=2 aborts the WHOLE pass, prior
-#     artifacts untouched). Ownership is decided by loop order (memberlist
-#     priority). A Custom List (${pfbcustomlists}) keeps its whole snapshot;
-#     its de-duplicated rows go to "${pfbsnap}<alias>.counted" (swapped in
-#     with the deny files), which the pMAX/dMAX counts read for it (#5292).
+#     when dedup=off OR that scope's pattern set is still empty; else
+#     `pfb_cidr_dedup` against the set of its own scope (full containment
+#     only, issue #3606; the #713 rc gate: rc>=2 aborts the WHOLE pass,
+#     prior artifacts untouched). The set of scope S holds the kept rows of
+#     lists that cover S (the same scope, or both covering in or out). A row
+#     leaves a list only when one earlier list that covers it keeps the row.
+#     Ownership follows loop order (memberlist priority). A Custom List (${pfbcustomlists})
+#     keeps its whole snapshot; its de-duplicated rows go to
+#     "${pfbsnap}<alias>.counted" (swapped in with the deny files), which the
+#     pMAX/dMAX counts read for it (#5292).
 #   B reputation decision (v4 + dmax/pmax only) -- a hashmap awk counts rows
 #     per /24 prefix straight over the owned files (placeholder excluded);
 #     offender prefixes are classified into an actionmap (dMax: today's
@@ -1033,12 +1108,11 @@ pfb_cidr_dedup() {
 #     sibling -- no class-wide sort of any kind. Actionmap non-empty:
 #     the hosts and /24-/32 rows of an offender /24 are diverted out of each
 #     owned file into one tagged side set (a wider row stays in the keep file), ONE small sort makes it prefix-contiguous, and a windowed
-#     awk drops block-mode offenders' member rows and emits ONE collapsed
-#     "x.y.z.0/24" row owned by the HIGHEST-PRIORITY alias among that
-#     window's members (a documented delta from today's incidental glob-
-#     order attribution) -- of the feeds if one is there, else of the resolved
-#     Custom Lists, else of the typed ones (${pfbcustomlists}); the rows of the
-#     later kinds stay in their list; match-mode offenders pass their rows through and
+#     awk drops block-mode offenders' member rows and emits a collapsed
+#     "x.y.z.0/24" for each list that gets that /24 (highest priority of the
+#     earliest kind that no earlier getter covers; a covered later kind keeps
+#     its rows) -- of the feeds if one is there, else of the resolved
+#     Custom Lists, else of the typed ones (${pfbcustomlists}); match-mode offenders pass their rows through and
 #     additionally emit pfB_Match_Rep_<alias>.txt (ccblack=match) / the single
 #     pfB_Match_Exempt_v4.txt file (ccwhite=match, cc-list hits only -- mirrors today's
 #     asymmetric gate). Survivors/collapsed rows are reinjected into their
@@ -1103,16 +1177,18 @@ pfb_recompute() {
 		return 1
 	fi
 
-	rec_cumulative="${rec_scratch}/cumulative"
 	rec_priority="${rec_scratch}/priority"
 	rec_matchexemptfile="${matchexemptfile:-pfB_Match_Exempt_v4.txt}"
-	true > "${rec_cumulative}"
 	true > "${rec_priority}"
+	# Scopes this family names, each wrapped in blanks. A line with no second field is both.
+	rec_scopes=" $(awk '{ split($0, f, " "); print (f[2] == "" ? "both" : f[2]) }' "${rec_memberlist}" | LC_ALL=C sort -u | tr '\n' ' ')"
 
 	# Stage A: cumulative containment-aware dedup (or plain copy when
 	# dedup=off), in memberlist/priority order. Ownership = loop order.
 	rec_prio=0
-	while IFS= read -r rec_snap; do
+	while IFS=' ' read -r rec_snap rec_scope; do
+		rec_scope="${rec_scope:-both}"
+		rec_cumulative="${rec_scratch}/cumulative.${rec_scope}"
 		[ -z "${rec_snap}" ] && continue
 		rec_alias="${rec_snap##*/}"; rec_alias="${rec_alias%%.*}"
 		if [ ! -f "${rec_snap}" ]; then
@@ -1175,11 +1251,19 @@ pfb_recompute() {
 			# issue #1929: a total-range row (0.0.0.0/0, ::/0) as a -vf pattern
 			# MATCHES everything -- the same silent wipe -- so keep it out of the
 			# cumulative stream; it still ships in this alias's own deny file.
-			if ! LC_ALL=C awk -v allnetflag="${rec_scratch}/allnet" '
+			# Own set, and for both also in and out when this family names them.
+			rec_targets="${rec_cumulative}"
+			if [ "${rec_scope}" = both ]; then
+				case "${rec_scopes}" in *" in "*) rec_targets="${rec_targets} ${rec_scratch}/cumulative.in" ;; esac
+				case "${rec_scopes}" in *" out "*) rec_targets="${rec_targets} ${rec_scratch}/cumulative.out" ;; esac
+			fi
+			if ! LC_ALL=C awk -v allnetflag="${rec_scratch}/allnet" -v targets="${rec_targets}" '
+				BEGIN { nt = split(targets, tf, " ") }
 				{ sub(/\r$/, "") }
 				!NF { next }
 				$1 == "0.0.0.0/0" || $1 == "::/0" { print > allnetflag; next }
-				{ print }' "${rec_ownedfile}" >> "${rec_cumulative}"; then
+				{ for (i = 1; i <= nt; i++) print >> tf[i] }
+			' "${rec_ownedfile}"; then
 				log="recompute [ ${rec_family} ]: could not extend cumulative dedup stream for [ ${rec_alias} ]; aborting pass, cleaning up partial artifacts"
 				echo "${log}" | tee -a "${errorlog}"
 				pfb_recompute_clean_new
@@ -1372,8 +1456,15 @@ pfb_recompute_rep_actionmap() {
 
 	rec_offenders="${rec_scratch}/offenders"
 	true > "${rec_offenders}"
+	# once: De-Duplication on and more than one scope. A row whose first holder is another file is skipped.
+	rec_once=0
+	if [ "${rec_dedup}" = 'on' ] && pfb_scopes_differ "${rec_memberlist}"; then
+		rec_once=1
+	fi
 	if [ "$#" -gt 0 ]; then
-		awk -v max="${rec_max}" -v ph="${ip_placeholder3}" '
+		awk -v max="${rec_max}" -v ph="${ip_placeholder3}" -v once="${rec_once}" '
+			FNR == 1 { once && gen++ }
+			once && ($1 in seen) && seen[$1] < gen { next }
 			{
 				n = split($1, o, ".")
 				if (n < 3) next
@@ -1381,6 +1472,7 @@ pfb_recompute_rep_actionmap() {
 				if (pfx == ph) next
 				cnt[pfx]++
 			}
+			once && !($1 in seen) { seen[$1] = gen }
 			END { for (p in cnt) if (cnt[p] > max) print p }
 		' "$@" > "${rec_offenders}"
 		rec_rc=$?
@@ -1513,24 +1605,21 @@ pfb_recompute_rep_subset() {
 		pfb_recompute_clean_rep_new
 	fi
 
-	# Window pass over the diverted subset: block-mode offenders collapse to
-	# one /24 owned by the highest-priority member alias (a feed first); match modes emit
-	# their files and pass the rows through.
+	# Window pass over the diverted subset: block-mode /24s go where share24() says,
+	# in priority order. Match modes emit their files and pass the rows through.
 	rec_new_stream="${rec_scratch}/new_stream"
 	true > "${rec_new_stream}"
 	awk -v actionfile="${rec_actionmap}" -v priofile="${rec_priority}" \
 			-v newstream="${rec_new_stream}" -v matchgendir="${pfbmatchgen}" \
 			-v mexcidr="${rec_matchexemptcidr}" -v mexmem="${rec_matchexemptmembers}" \
-			-v customfile="${pfbcustomlists}" '
+			-v lists="${rec_memberlist}" -v customfile="${pfbcustomlists:-}" "${pfb_scope_awk}"'
 			BEGIN {
+				load_scopes(lists)
+				load_kinds(customfile)
 				while ((getline line < actionfile) > 0) {
 					split(line, f, " "); act[f[1]] = f[2]
 				}
 				close(actionfile)
-				while ((getline line < customfile) > 0) {
-					split(line, f, " "); own[f[1]] = (f[2] == "resolved") ? 1 : 2
-				}
-				close(customfile)
 				while ((getline line < priofile) > 0) {
 					split(line, f, " "); prio[f[1]] = f[2]
 				}
@@ -1538,29 +1627,30 @@ pfb_recompute_rep_subset() {
 				curpfx = ""
 				wincount = 0
 			}
-			# 0 a feed, 1 a resolved Custom List, 2 a typed one: the lowest kind in the window gets
-			# the /24 (${pfbcustomlists}).
-			function kind(a) { return (a in own) ? own[a] : 0 }
-			function owner(k,   a, best, bestprio) {
-				best = ""; bestprio = 2000000000
-				for (a in winaliases) {
-					if (kind(a) != k) continue
-					if ((a in prio) && prio[a] + 0 < bestprio) { bestprio = prio[a] + 0; best = a }
-				}
-				if (best == "") { for (a in winaliases) { if (kind(a) == k) { best = a; break } } }
-				return best
-			}
-			function flush(   a, best, i, k, curact, mfile) {
+			function flush(   a, i, curact, mfile, n, j, tn, tk, ts, tp) {
 				if (curpfx == "") return
 				curact = act[curpfx]
 				if (curact == "block") {
-					k = 2
-					for (a in winaliases) if (kind(a) < k) k = kind(a)
-					best = owner(k)
-					for (i = 1; i <= wincount; i++) {
-						if (kind(winalias[i]) > k) print winrows[i] >> newstream
+					n = 0
+					for (a in winaliases) {
+						n++
+						nm[n] = a
+						kd[n] = kind(a)
+						sc[n] = scope(a)
+						pr[n] = (a in prio) ? prio[a] + 0 : 2000000000
 					}
-					print curpfx ".0/24 " best >> newstream
+					for (i = 2; i <= n; i++) {
+						tn = nm[i]; tk = kd[i]; ts = sc[i]; tp = pr[i]; j = i - 1
+						while (j >= 1 && pr[j] > tp) {
+							nm[j + 1] = nm[j]; kd[j + 1] = kd[j]; sc[j + 1] = sc[j]; pr[j + 1] = pr[j]
+							j--
+						}
+						nm[j + 1] = tn; kd[j + 1] = tk; sc[j + 1] = ts; pr[j + 1] = tp
+					}
+					share24(n)
+					for (i = 1; i <= n; i++) decision[nm[i]] = dec[i]
+					for (i = 1; i <= wincount; i++) if (decision[winalias[i]] == "keep") print winrows[i] >> newstream
+					for (i = 1; i <= n; i++) if (dec[i] == "get") print curpfx ".0/24 " nm[i] >> newstream
 				} else {
 					for (i = 1; i <= wincount; i++) print winrows[i] >> newstream
 					if (curact == "matchdup") {
@@ -2463,28 +2553,28 @@ EOF
 }
 
 
-# Of the deny files on stdin, those of the kind that gets a /24 they share: the feeds, else the resolved Custom
-# Lists, else the typed ones (${pfbcustomlists}).
+# "<1|0> <file>" for each list that gives its rows up, in the order given. 1 gets the /24.
 pfb_pmax_owner_files() {
-	awk -v customfile="${pfbcustomlists}" '
-		BEGIN {
-			while ((getline line < customfile) > 0) {
-				split(line, f, " "); own[f[1]] = (f[2] == "resolved") ? 1 : 2
-			}
-			low = 2
-		}
+	awk -v customfile="${pfbcustomlists:-}" -v lists="${pfbmemberlists:-}" "${pfb_scope_awk}"'
+		BEGIN { load_scopes(lists); load_kinds(customfile) }
 		{
 			h = $0; sub(/.*\//, "", h); sub(/\..*/, "", h)
-			file[NR] = $0; kind[NR] = (h in own) ? own[h] : 0
-			if (kind[NR] < low) low = kind[NR]
+			file[NR] = $0
+			nm[NR] = h
+			kd[NR] = kind(h)
+			sc[NR] = scope(h)
 		}
-		END { for (i = 1; i <= NR; i++) if (kind[i] == low) print file[i] }'
+		END {
+			if (NR < 1) exit
+			share24(NR)
+			for (i = 1; i <= NR; i++) if (dec[i] == "get" || dec[i] == "drop") print (dec[i] == "get" ? 1 : 0) " " file[i]
+		}'
 }
 
 
 # reputation_pmax() with a result copy (.res) for every list in "$@"; ${data} holds the /24 prefixes over the
-# limit. One line per group, "<prefix> <owner> <list> ...": the owner gets the /24, and it and every other listed
-# list lose their rows of it (pfb_pmax_owner_files()'s rule). pmax.applied holds the groups of the last pass that
+# limit. "<prefix> <getter> <list> ...": the getter gets the /24, and it and every listed list lose their rows.
+# pmax.applied holds the groups of the last pass that
 # finished, closed by an 'end' line. When it is there and no group changed, every list keeps its file, with its
 # /24s and its Suppression (the recompute drops the record when a list it names serves its result again).
 # Otherwise every list is rebuilt from its result. The record loses its 'end' line before the first list changes
@@ -2497,23 +2587,43 @@ pfb_pmax_groups() {
 		pfbname="${pfbfile##*/}"; echo "${pfbsnap}${pfbname%.txt}.res"
 	done > "${pg}/res"
 	printf '%s\n' "${data}" > "${pg}/over"
-	# Each line names the lists of the lowest kind (feeds, then resolved, then typed Custom Lists) with a host or
-	# /24-/32 row in the prefix, in glob order.
-	if ! awk -v customfile="${pfbcustomlists}" -v resfile="${pg}/res" '
+	# One line per list that gets the /24; several lines may have the same prefix. Glob order, then sorted with the record.
+	if ! awk -v customfile="${pfbcustomlists:-}" -v resfile="${pg}/res" -v lists="${pfbmemberlists:-}" "${pfb_scope_awk}"'
 		BEGIN {
-			while ((getline line < customfile) > 0) { split(line, f, " "); own[f[1]] = (f[2] == "resolved") ? 1 : 2 }
+			load_scopes(lists)
+			load_kinds(customfile)
 			while ((getline line < ARGV[1]) > 0) if (line != "") over[line]
+			close(ARGV[1])
 			while ((getline file < resfile) > 0) {
-				h = file; sub(/.*\//, "", h); sub(/\..*/, "", h); k = (h in own) ? own[h] : 0
+				if (file == "") continue
+				h = file; sub(/.*\//, "", h); sub(/\..*/, "", h)
 				while ((rc = (getline line < file)) > 0) {
-					n = split(line, r, "/"); if (n > 1 && r[2] + 0 < 24) continue
-					p = r[1]; if (!sub(/\.[0-9]+$/, "", p) || !(p in over) || (p, h) in seen) continue
-					seen[p, h]; if (!(p in low) || k < low[p]) { low[p] = k; m[p] = "" }; if (k == low[p]) m[p] = m[p] " " h
+					n = split(line, r, "/")
+					if (n > 1 && r[2] + 0 < 24) continue
+					p = r[1]
+					if (!sub(/\.[0-9]+$/, "", p) || !(p in over) || (p, h) in seen) continue
+					seen[p, h]
+					seq[p]++
+					at[p, seq[p]] = h
 				}
 				if (rc < 0) exit 1
 				close(file)
 			}
-			for (p in m) print p m[p]
+			for (p in seq) {
+				n = seq[p]
+				for (i = 1; i <= n; i++) {
+					nm[i] = at[p, i]
+					kd[i] = kind(nm[i])
+					sc[i] = scope(nm[i])
+				}
+				share24(n)
+				for (i = 1; i <= n; i++) if (dec[i] == "get") {
+					lineout = p " " nm[i]
+					for (j = 1; j <= n; j++) if (dec[j] == "drop" && stand[j] == nm[i]) lineout = lineout " " nm[j]
+					print lineout
+				}
+			}
+			exit
 		}' "${pg}/over" > "${pg}/G.raw" || ! LC_ALL=C sort "${pg}/G.raw" > "${pg}/G" ||
 		! { [ ! -f "${pga}" ] || [ "$(tail -n 1 "${pga}")" != 'end' ] || grep -v '^end$' "${pga}" | LC_ALL=C sort; } > "${pg}/O" ||
 		! LC_ALL=C comm -3 "${pg}/O" "${pg}/G" > "${pg}/changed"; then
@@ -2580,6 +2690,12 @@ reputation_pmax(){
 	# Every list has a copy of its recompute result (.res) while the follow-up is on. pmax.applied keeps the
 	# groups; a missing or unfinished record, or any changed group, rebuilds every list (pfb_pmax_groups()).
 	pfbres=1
+	# once: De-Duplication on and more than one scope. A row counts for its first file only.
+	pfb_once=0
+	if [ "${dedup}" = 'on' ] && pfb_scopes_differ "${pfbmemberlists:-}"; then
+		pfb_once=1
+	fi
+	pfb_src=''
 	for pfbfile do
 		case "${pfbfile##*/}" in pfB*.txt|*_v6.txt) continue ;; esac
 		# A Custom List's rows that an earlier list covers count once (pfb_recompute()'s .counted); every other
@@ -2591,12 +2707,32 @@ reputation_pmax(){
 		if [ -f "${pfbcounted}.counted" ]; then pfbcounted="${pfbcounted}.counted"
 		elif [ -f "${pfbcounted}.res" ]; then pfbcounted="${pfbcounted}.res"
 		else pfbcounted="${pfbfile}"; fi
-		if ! cut -d '.' -f 1-3 "${pfbcounted}" >> "${tempfile}"; then
+		if [ "${pfb_once}" -eq 1 ]; then
+			pfb_src="${pfb_src} ${pfbcounted}"
+		elif ! cut -d '.' -f 1-3 "${pfbcounted}" >> "${tempfile}"; then
 			log='reputation_pmax: deny-folder source scan failed; aborting, keeping existing lists.'
 			echo "${log}" | tee -a "${errorlog}"
 			return
 		fi
 	done
+	if [ "${pfb_once}" -eq 1 ] && { ! awk -v once="${pfb_once}" -v files="${pfb_src}" '
+		BEGIN {
+			n = split(files, a, " ")
+			for (i = 1; i <= n; i++) if (a[i] != "") {
+				once && gen++
+				while ((rc = (getline row < a[i])) > 0) {
+					if (once && (row in seen) && seen[row] < gen) continue
+					print row
+					if (once && !(row in seen)) seen[row] = gen
+				}
+				if (rc < 0) exit 1
+				close(a[i])
+			}
+		}' > "${tempfile2}" || ! cut -d '.' -f 1-3 "${tempfile2}" > "${tempfile}"; }; then
+		log='reputation_pmax: deny-folder source scan failed; aborting, keeping existing lists.'
+		echo "${log}" | tee -a "${errorlog}"
+		return
+	fi
 	if ! data="$(awk -v max="${max}" -v placeholder="${ip_placeholder3}" '{a[$0]++}END{for(i in a){if(a[i] > max && i != placeholder){print i}}}' "${tempfile}")"; then
 		log='reputation_pmax: deny-folder source scan failed; aborting, keeping existing lists.'
 		echo "${log}" | tee -a "${errorlog}"
@@ -2636,7 +2772,7 @@ reputation_pmax(){
 		while IFS= read -r ip; do
 			pfb_is_octet_prefix "${ip}" || continue
 			count="$((count + 1))"
-			runonce=0; ii="$(pfb_anchor_octet_pattern "${ip}.")"
+			ii="$(pfb_anchor_octet_pattern "${ip}.")"
 			if ! true > "${tempfile2}"; then
 				log="reputation_pmax: cannot create [ ${tempfile2} ]; aborting, keeping existing lists."
 				echo "${log}" | tee -a "${errorlog}"
@@ -2664,8 +2800,8 @@ reputation_pmax(){
 			done | pfb_pmax_owner_files)"
 
 			# Iterate the matched blocklist files via a here-doc (no IFS re-split)
-			# so the inner body's ${runonce}/file accumulation stays in THIS shell.
-			while IFS= read -r blfile; do
+			# so the inner body's file accumulation stays in THIS shell.
+			while IFS=' ' read -r blget blfile; do
 				[ -z "${blfile}" ] && continue
 				header="${blfile##*/}"; header="${header%%.*}"
 				grep "${ii}" "${blfile}" | pfb_slash24_members > "${tempfile}"
@@ -2676,11 +2812,10 @@ reputation_pmax(){
 				# can't truncate this blocklist via an unconditional mv.
 				awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile}" "${blfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${blfile}"
 
-				if [ "${runonce}" -eq 0 ]; then
+				if [ "${blget}" -eq 1 ]; then
 					echo "${ip}.0/24" >> "${blfile}"
 					echo "${header}" "${ip}." >> "${dedupfile}"
 					echo "${header}" "${ip}.0/24" >> "${addfile}"
-					runonce=1
 				else
 					echo "${header}" "${ip}." >> "${dedupfile}"
 				fi
@@ -3121,15 +3256,18 @@ closingprocess() {
 		fi
 		if awk 1 "$@" > "${tempfile}" && LC_ALL=C sort -o "${tempfile}" "${tempfile}"; then
 			s2="$(grep -cv "^${ip_placeholder2}$" "${tempfile}")"
-			if [ -s "${customset}" ]; then
+			# A repeat is two lists of one scope. One scope counts the same as a row.
+			if [ -s "${customset}" ] || pfb_scopes_differ "${pfbmemberlists:-}"; then
 				# The sorted concatenation names the candidates in order; the deny files
 				# that are not Custom Lists then count them, with no second sort.
-				s4="$(LC_ALL=C awk '
+				s4="$(LC_ALL=C awk -v lists="${pfbmemberlists:-}" "${pfb_scope_awk}"'
+					BEGIN { load_scopes(lists) }
 					FILENAME == ARGV[1] { c[$1]; next }
 					FILENAME == ARGV[2] { k = $0 ""; if (FNR > 1 && k == p && !(k in w)) { w[k] = 0; d[++n] = k }; p = k; next }
 					n == 0 { exit }
-					{ b = FILENAME; sub(/.*\//, "", b); sub(/\.txt$/, "", b); if (!(b in c) && ($0 in w)) w[$0]++ }
-					END { for (i = 1; i <= n; i++) if (w[d[i]] > 1) print d[i] }' "${customset}" "${tempfile}" "$@" | tail -30 | grep -v "^${ip_placeholder2}$")"
+					{ b = FILENAME; sub(/.*\//, "", b); sub(/\.txt$/, "", b); if (!(b in c) && ($0 in w)) { s = scope(b); if (++cnt[$0, s] == 2) show[$0] = 1 } }
+					END { for (i = 1; i <= n; i++) if (show[d[i]]) print d[i] }
+				' "${customset}" "${tempfile}" "$@" | tail -30 | grep -v "^${ip_placeholder2}$")"
 			else
 				s4="$(LC_ALL=C uniq -d "${tempfile}" | tail -30 | grep -v "^${ip_placeholder2}$")"
 			fi
@@ -3140,14 +3278,16 @@ closingprocess() {
 			echo "${log}" | tee -a "${errorlog}"
 		fi
 		s1="$(grep -cv "^${ip_placeholder2}$" "${mastercat}")"
-		if [ -s "${customset}" ]; then
+		if [ -s "${customset}" ] || pfb_scopes_differ "${pfbmemberlists:-}"; then
 			# The same count over the masterfile rows, with the sorted mastercat as candidates.
-			s3="$(LC_ALL=C awk '
+			s3="$(LC_ALL=C awk -v lists="${pfbmemberlists:-}" "${pfb_scope_awk}"'
+				BEGIN { load_scopes(lists) }
 				FILENAME == ARGV[1] { c[$1]; next }
 				FILENAME == ARGV[2] { k = $0 ""; if (FNR > 1 && k == p && !(k in w)) { w[k] = 0; d[++n] = k }; p = k; next }
 				n == 0 { exit }
-				!($1 in c) && ($2 in w) { w[$2]++ }
-				END { for (i = 1; i <= n; i++) if (w[d[i]] > 1) print d[i] }' "${customset}" "${mastercat}" "${masterfile}" | tail -30)"
+				!($1 in c) && ($2 in w) { s = scope($1); if (++cnt[$2, s] == 2) show[$2] = 1 }
+				END { for (i = 1; i <= n; i++) if (show[d[i]]) print d[i] }
+			' "${customset}" "${mastercat}" "${masterfile}" | tail -30)"
 		else
 			s3="$(LC_ALL=C uniq -d "${mastercat}" | tail -30)"
 		fi
