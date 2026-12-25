@@ -145,6 +145,20 @@ func TestNewCSVsAreConvertedThoughTheDatabaseDownloadFails(t *testing.T) {
 	wantOpen(t, fx, "after the daily run", "extra/geoip/GeoLite2-Country.tar.gz download extra_failed 2000")
 }
 
+// Scenario: GIVEN a manual Update that downloads all data of the IP side again, while no daily run is due
+// WHEN the database download fails and the CSVs arrive THEN that Update converts them and puts them in use.
+func TestNewCSVsOfAForcedDownloadAreConvertedThoughTheDatabaseDownloadFails(t *testing.T) {
+	fx := conversionBox(t)
+	maxMindAnswers(t, fx, false, true)
+	must(t, fx, Request{Trigger: "manual", Scope: "ip", Force: "download", Reach: "all"}, 2000, false)
+	if got := europeSet(t, fx); got != "93.184.219.0/24" {
+		t.Errorf("the set = %q, want the new data", got)
+	}
+	if exists(filepath.Join(fx.db, "geoip.unconverted")) {
+		t.Error("the converted CSVs still wait for a conversion")
+	}
+}
+
 // Scenario: GIVEN CSVs that an Update downloaded and, stopped, did not convert WHEN the next daily run comes THEN it converts them.
 func TestCSVsAStoppedUpdateLeftAreConvertedAtTheNextDailyRun(t *testing.T) {
 	fx := conversionBox(t)

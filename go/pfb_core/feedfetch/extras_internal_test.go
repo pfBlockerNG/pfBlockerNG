@@ -378,3 +378,24 @@ func servedOnce(t *testing.T, host, path string, body []byte) (*Fetcher, string)
 	}
 	return f, "http://" + host + ":" + srv.URL[strings.LastIndex(srv.URL, ":")+1:] + path
 }
+
+// Issue #5899: an Update killed while it publishes new country CSVs leaves the marker that has the next daily run convert them.
+func TestNewCountryCSVsAreMarkedBeforeTheyArePublished(t *testing.T) {
+	arm := geoipArms()[1]
+	f, url := servedOnce(t, "maxmind.example", "/csv.zip", arm.archive(t, arm.genuine...))
+	db, share := t.TempDir(), t.TempDir()
+	renames := 0
+	origRename := rename
+	rename = func(from, to string) error {
+		renames++
+		if _, err := os.Stat(filepath.Join(db, GeoIPUnconverted)); err != nil {
+			t.Errorf("no marker when %s is published: %v", filepath.Base(to), err)
+		}
+		return origRename(from, to)
+	}
+	t.Cleanup(func() { rename = origRename })
+	res := f.DownloadExtras(context.Background(), ExtrasConfig{DBDir: db}, []Extra{{Kind: "geoip", URL: url, Dir: share, Download: GeoIPCSV}})
+	if !res.OK || renames == 0 {
+		t.Fatalf("the download = %+v with %d renames, want it published", res, renames)
+	}
+}
