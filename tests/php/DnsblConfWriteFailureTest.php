@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  * not. A failed write leaves the previous configuration as it was, and no file when there was none: the rc script
  * starts the web server whenever the file exists, whatever is in it.
  */
+#[CoversFunction('pfb_dnsbl_conf_write')]
 #[CoversFunction('pfb_create_dnsbl')]
 final class DnsblConfWriteFailureTest extends TestCase
 {
@@ -183,6 +184,20 @@ final class DnsblConfWriteFailureTest extends TestCase
 		// THEN both logs say so
 		$this->assertReportedAsNotSaved();
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_conf']);
+	}
+
+	public function testAConfigurationThatCannotBeRenamedIntoPlaceIsAFailure(): void
+	{
+		// GIVEN a directory with a file in it where the configuration goes: writing beside it works, the rename does not
+		mkdir($GLOBALS['pfb']['dnsbl_conf']);
+		touch("{$GLOBALS['pfb']['dnsbl_conf']}/file");
+
+		// WHEN the configuration is written
+		$written = pfb_dnsbl_conf_write(pfb_create_lighttpd());
+
+		// THEN it is a failure and no temporary file stays
+		$this->assertFalse($written);
+		$this->assertSame(['lighty.conf'], $this->files());
 	}
 
 	public function testAFailedWriteAloneNeitherSavesConfigXmlNorRestartsTheWebServerAndTheNextUpdateTriesAgain(): void
