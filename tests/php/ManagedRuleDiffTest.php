@@ -3,7 +3,10 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
  * pfb_diff_managed_rules() — pure diff helper that classifies pfBlockerNG-owned
@@ -14,8 +17,11 @@ use PHPUnit\Framework\TestCase;
  * pre-change code raises a fatal (undefined function) — definitively red. Green after.
  */
 #[CoversFunction('pfb_diff_managed_rules')]
+#[CoversFunction('pfb_rules_differ')]
 final class ManagedRuleDiffTest extends TestCase
 {
+	private const APPLY = 'src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc';
+
 	/** Minimal pfB rule with a given descr and optional extra field. */
 	private static function rule(string $descr, array $extra = []): array
 	{
@@ -120,5 +126,62 @@ final class ManagedRuleDiffTest extends TestCase
 		$this->assertSame([], $result['removed']);
 		$this->assertTrue($result['reordered'],
 			'adding only a user rule leaves the pfB set unchanged → reordered TRUE');
+	}
+
+	/** @return array<string, array{array<string, mixed>, array<string, mixed>, bool}> the stored rule, the generated one, and whether that is a change */
+	public static function ruleChanges(): array
+	{
+		$nested = static fn (string $port): array => ['destination' => ['address' => 'pfB_Test_v4', 'port' => $port]];
+		return [
+			'gateways that are equal numbers' => [['gateway' => '1e1'], ['gateway' => '10e0'], TRUE],
+			'a zero in front'                 => [['gateway' => '1'], ['gateway' => '01'], TRUE],
+			'equal numbers one level down'    => [$nested('1e1'), $nested('10e0'), TRUE],
+			'other gateways'                  => [['gateway' => 'WAN_DHCP'], ['gateway' => 'WAN2_DHCP'], TRUE],
+			'a gateway more'                  => [[], ['gateway' => 'WAN_DHCP'], TRUE],
+			'a gateway less'                  => [['gateway' => 'WAN_DHCP'], [], TRUE],
+			'one empty field for another'     => [['log' => ''], ['quick' => ''], TRUE],
+			'a text for a nested field'       => [['source' => 'any'], ['source' => ['any' => '']], TRUE],
+			'the same'                        => [['gateway' => '1e1'], ['gateway' => '1e1'], FALSE],
+			'a tracker as a number'           => [['tracker' => '1770012345'], ['tracker' => 1770012345], FALSE],
+			'the keys in another order'       => [['log' => '', 'gateway' => 'WAN_DHCP'], ['gateway' => 'WAN_DHCP', 'log' => ''], FALSE],
+		];
+	}
+
+	/** Issue #5959: PHP's != takes two numeric strings of equal value for the same. */
+	#[DataProvider('ruleChanges')]
+	public function testARuleIsModifiedByTheTextOfItsFields(array $stored, array $generated, bool $changed): void
+	{
+		$result = pfb_diff_managed_rules([self::rule('pfB_Test_v4', $stored)], [self::rule('pfB_Test_v4', $generated)]);
+
+		$this->assertSame($changed ? ['pfB_Test_v4'] : [], $result['modified']);
+	}
+
+	/** The two decisions of the Update that follow from the rules, as they stand in its source. */
+	#[DataProvider('ruleChanges')]
+	public function testTheUpdateWritesAndReloadsAChangedRule(array $stored, array $generated, bool $changed): void
+	{
+		$write  = strstr(pfb_test_page_source(self::APPLY), "config_set_path('filter/rule', \$new_rules);", TRUE);
+		$write  = substr($write, strrpos($write, 'if ('));
+		$reload = pfb_test_page_region(self::APPLY, 'if ($pfb_reload || ', "if (!\$pfb['save'])");
+		$decide = static function (string $condition) use ($stored, $generated): bool {
+			$pfb = ['autorules' => TRUE, 'enable' => PfbToggle::On, 'remove' => FALSE];
+			$pfb_reload = FALSE;
+			$orig_rules_nocreated = [self::rule('My rule'), self::rule('pfB_Test_v4', $stored)];
+			$new_rules_nocreated  = [self::rule('My rule'), self::rule('pfB_Test_v4', $generated)];
+			return eval("{$condition} return TRUE; } return FALSE;");
+		};
+
+		$this->assertSame($changed, $decide($write), 'the rules are written to config.xml');
+		$this->assertSame($changed, $decide($reload), 'the filter is reloaded');
+	}
+
+	public function testRulesInAnotherOrderDiffer(): void
+	{
+		$rules = [self::rule('My rule'), self::rule('pfB_Test_v4')];
+
+		$this->assertTrue(pfb_rules_differ($rules, array_reverse($rules)));
+		$this->assertTrue(pfb_rules_differ($rules, [$rules[0]]));
+		$this->assertTrue(pfb_rules_differ([], $rules));
+		$this->assertFalse(pfb_rules_differ($rules, $rules));
 	}
 }
