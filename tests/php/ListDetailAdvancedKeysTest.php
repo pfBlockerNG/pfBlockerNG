@@ -36,7 +36,7 @@ use PHPUnit\Framework\TestCase;
  * form the writers in pfb_determine_list_detail() use), a `$GLOBALS['pfbarr']` read,
  * or a read in another file is not seen. None of those reads exists today.
  *
- * The shapes above leave every key empty, so they cannot see the argument order.
+ * The shapes above name two aliases at most, so they cannot pin the argument order.
  * A list whose twelve keys all carry their own value pins that order: the helper
  * must return them in pfb_firewall_rule() parameter order (read from its signature;
  * $adest_in takes aaddr_in and $asrc_out takes aaddr_out), and the rules built must
@@ -91,7 +91,7 @@ final class ListDetailAdvancedKeysTest extends TestCase
 	}
 
 	/**
-	 * The list shapes that left advanced keys unset: [config row or NULL, confconfig, key].
+	 * The list shapes that leave, or once left, advanced keys unset: [config row or NULL, confconfig, key].
 	 *
 	 * @return array<string, array{?array<string, string>, string, string}>
 	 */
