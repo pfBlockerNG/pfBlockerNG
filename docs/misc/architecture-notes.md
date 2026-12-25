@@ -1331,8 +1331,9 @@ masterfile rows and deny file are not carried forward).
 
 **Invocation matrix** (`pfb_ip_recompute_matrix()`), gated on the feed-changed trigger
 (`$pfb['repcheck'] && !$pfb['save'] && $pfb['enable'] == 'on'` — a quiet pass, e.g. a
-DNSBL-only tick, invokes no recompute at all). `$pfb['repcheck']` also flips TRUE on a pure
-IPv4/IPv6 Deny-list priority reorder (issue #1173, `pfb_ip_recompute_order_changed()`:
+DNSBL-only tick, invokes no recompute unless a family's settings record differs).
+`$pfb['repcheck']` also flips TRUE on a pure IPv4/IPv6 Deny-list priority reorder
+(issue #1173, `pfb_ip_recompute_order_changed()`:
 the would-be memberlist compared against the one the last recompute pass wrote), scoped to
 `pfb_cross_list_scope()` and, for v6, to dedup-on — so a reorder-only save is picked up by
 the next real pass instead of waiting for an unrelated feed change:
@@ -1341,7 +1342,15 @@ the next real pass instead of waiting for an unrelated feed change:
 | --- | --- | --- |
 | on | any | full: v4 + v6, cumulative dedup, masterfile/mastercat rebuilt |
 | off | on | v4-only passthrough (overlaps retained, no masterfile — parity with today's dedup-off double-counting) |
-| off | off | not invoked — parse output stands |
+| off | off | not invoked — parse output stands, unless that family's settings record differs |
+
+Each finished recompute writes `snapshot/recompute_<family>.state`: the words `dedup` and, for
+IPv4, `dmax`, then `end`. The next Update runs one pass under the settings that are on now for
+each family whose record differs, with no feed change, and a pass that stops is repeated because
+the record keeps the previous words until every list is published. A missing record, or one that
+does not end in `end`, counts as `dedup`, so the first Update with De-Duplication off gives those
+rows back. De-Duplication off does not add a family whose record already matches; pMax still
+follows only `pmax.held` / `pmax.applied`.
 
 Both `drep` and `prep` on is a tie-break: recompute applies dMax, then the caller execs the
 legacy `reputation_pmax()` over the emitted deny files unmodified (`legacy_pmax_followup`).
@@ -1376,9 +1385,9 @@ a deliberate delta from the old `duplicate()` accretion, where ownership fell ou
 feed's per-run dispatch call happened to run (and therefore land in the masterfile) first.
 
 **v6 joins dedup**, unlike the old incremental path (which only `duplicate()`'d v4):
-`recompute` is invoked for v6 iff `enable_dup` is on (the "full" row above) — never on
-`enable_dup` off, since v6 has no reputation to trigger it standalone. v6 never runs
-reputation (v4-only): when invoked it always takes the direct dedup-only path.
+`recompute` is invoked for v6 when `enable_dup` is on (the "full" row above) and when its
+settings record differs. v6 has no reputation to trigger it on its own. v6 never runs
+reputation (v4-only): when invoked it always takes the direct path.
 
 **Upgrade seeding fallback.** A header with no snapshot yet (a pre-#1084 install, or a header
 never recomputed on this box) seeds one from the live deny `.txt`
