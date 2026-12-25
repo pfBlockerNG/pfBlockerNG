@@ -8219,15 +8219,14 @@ def _resolve_numeric_allow(
             allow_band = max(allow_band, whitelist_lookup_band(n, white_db, cfg["python_tld_seg"]))
 
     if cfg["userAllowRegexDB"] or cfg["allowRegexDB"]:
-        allow_band = max(
-            allow_band,
-            _scan_allow_regex_band(
-                q_name,
-                allow_regex_db,
-                user_allow_regex_db,
-                cfg.get("regex_warn_ms", REGEX_WARN_MS_DEFAULT),
-            ),
-        )
+        warn_ms = cfg.get("regex_warn_ms", REGEX_WARN_MS_DEFAULT)
+        for n in names:
+            allow_band = max(
+                allow_band,
+                _scan_allow_regex_band(n, allow_regex_db, user_allow_regex_db, warn_ms),
+            )
+            if allow_band >= block_band:
+                break
 
     return allow_band >= block_band
 
