@@ -37,7 +37,7 @@ const PFB_SIMULATOR_PROTOCOLS = ['tcp' => 'TCP', 'udp' => 'UDP', 'icmp' => 'ICMP
  * What the form asks for: SimulateTraffic's parameters, what the firewall needs besides, and what is wrong with the values.
  *
  * @param array<string, mixed> $form the posted fields
- * @param callable(string): (string|false) $behind the interface that a client's address is behind, 'lo0' for the firewall's own
+ * @param callable(string): (string|false) $behind the interface that a client's address is behind, 'self' for the firewall's own
  * @param array<string, string> $interfaces those the form offers, by pfSense's key
  * @return array{array<string, string|int>, array{proto: string, port: int, interface: string, from: string}, list<string>} the interface is the
  *   system's name, 'self' for the firewall itself, or '' when it is not known
@@ -53,7 +53,7 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 	if (!in_array($params['qtype'], PFB_SIMULATOR_QTYPES, TRUE)) {
 		$errors[] = gettext('Query Type: choose one of the list.');
 	}
-	$client = (string) preg_replace('/^::ffff:(?=[0-9.]+$)/i', '', $field('client'));
+	$client = (string) preg_replace('/^::ffff:(?=[0-9]+[.])/i', '', $field('client'));
 	if ($client !== '' && !is_ipaddr($client)) {
 		$errors[] = gettext('Client: enter an IPv4 or IPv6 address.');
 	} elseif ($client !== '') {
@@ -82,13 +82,12 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 	$interface = $field('interface');
 	if ($interface === '') {
 		$interface = isset($params['client']) ? (string) $behind($client) : '';
+		$interface = $interface === 'lo0' ? '' : $interface; // a blackhole route
 	} elseif (isset($interfaces[$interface])) {
 		$interface = (string) get_real_interface($interface);
 	} else {
 		$errors[] = gettext('Interface: choose one of the list.');
 	}
-	// The route to an address of the firewall itself is the loopback
-	$interface = $interface === 'lo0' ? 'self' : $interface;
 	$from = match ($interface) {
 		'' => '',
 		'self' => gettext('from this firewall'),
@@ -128,7 +127,8 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 		$steps[] = pfb_simulator_step($segment);
 	}
 	$firewall = pfb_simulator_firewall($lists, $params['client'] ?? '', $traffic, $call, $rules);
-	[$status, $verdict] = pfb_simulator_verdict($answer['diagnosis'], array_column($firewall, 'status'), $params['qtype']);
+	[$status, $verdict] = pfb_simulator_verdict($answer['diagnosis'], array_column($firewall, 'status'), $params['qtype'],
+	    (array_column($answer['segments'], 'details', 'id')['answer']['rcode'] ?? '') !== 'NXDOMAIN');
 
 	$input = $answer['input'];
 	$asked = [gettext('Target') . ": {$input['target']}",
@@ -527,11 +527,12 @@ function pfb_simulator_rules(array $lines): array {
  *
  * @param list<array{layer: string, code: string}> $diagnosis Core's
  * @param list<string> $firewall the status of each of the firewall's steps
+ * @param bool $exists whether the client gets an answer for the name; without one it has no address of the other type either
  * @return array{string, string} the status and the sentence
  */
-function pfb_simulator_verdict(array $diagnosis, array $firewall, string $qtype): array {
+function pfb_simulator_verdict(array $diagnosis, array $firewall, string $qtype, bool $exists): array {
 	$dns = array_column(array_filter($diagnosis, static fn (array $f): bool => $f['layer'] === 'dns'), 'code');
-	if ($dns !== [] && array_diff($dns, $qtype === 'AAAA' ? ['no_record', 'no_aaaa', 'safesearch'] : ['no_record']) === []) {
+	if ($exists && $dns !== [] && array_diff($dns, $qtype === 'AAAA' ? ['no_record', 'no_aaaa', 'safesearch'] : ['no_record']) === []) {
 		return ['alert', $qtype === 'AAAA' ? gettext('DNS gives the client no IPv6 address of the target. Simulate again with Query Type A for IPv4.')
 		    : gettext('DNS gives the client no IPv4 address of the target. Simulate again with Query Type AAAA for IPv6.')];
 	}

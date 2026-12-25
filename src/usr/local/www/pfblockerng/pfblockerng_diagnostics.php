@@ -46,7 +46,7 @@ $pfb_sim_result = array();
 $pfb_sim_interfaces = get_configured_interface_with_descr();
 if (isset($_POST['simulate'])) {
 	[$pfb_sim_params, $pfb_sim_traffic, $input_errors] = pfb_simulator_input($_POST,
-	    static fn (string $client): string|false => where_is_ipaddr_configured($client) ? 'lo0' : guess_interface_from_ip($client), $pfb_sim_interfaces);
+	    static fn (string $client): string|false => where_is_ipaddr_configured($client) ? 'self' : guess_interface_from_ip($client), $pfb_sim_interfaces);
 	if (!$input_errors) {
 		$pfb_sim_result = pfb_simulate($pfb_sim_params, $pfb_sim_traffic, 'pfb_core_call', static function (): array {
 			exec('/sbin/pfctl -vvsr 2>/dev/null', $rules);

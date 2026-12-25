@@ -160,6 +160,7 @@ final class PfbSimulatorTest extends TestCase
 		[$params, , $errors] = pfb_simulator_input(['sim_proto' => 'icmp', 'sim_port' => '70000', 'sim_client' => '::FFFF:192.0.2.8'] + self::FORM,
 		    static fn (): bool => FALSE, ['lan' => 'LAN']);
 		$this->assertSame([[], '192.0.2.8'], [$errors, $params['client']]);
+		$this->assertSame('::ffff:1234', pfb_simulator_input(['sim_client' => '::ffff:1234'] + self::FORM, static fn (): bool => FALSE, ['lan' => 'LAN'])[0]['client']);
 	}
 
 	// ---- what is asked ---------------------------------------------------------------------------
@@ -192,7 +193,7 @@ final class PfbSimulatorTest extends TestCase
 		return ['IPv4' => ['192.0.2.8', '198.51.100.7', 1, 8], 'IPv6' => ['2001:db8::8', '2001:db8:1::7', 58, 128]];
 	}
 
-	/** Without an interface in the form it is the one the client is behind, and the result names it; the firewall's own address (lo0) has none. */
+	/** Without an interface in the form it is the one the client is behind, and the result names it; the firewall's own address has none. */
 	#[DataProvider('origins')]
 	public function testAutomaticFindsWhereTheConnectionComesFrom(string $behind, array $want, string $said): void
 	{
@@ -207,7 +208,7 @@ final class PfbSimulatorTest extends TestCase
 		return [
 			'an interface of the form' => [get_real_interface('lan'), ['In' => get_real_interface('lan')], 'in on LAN'],
 			'another one' => ['igb9', ['In' => 'igb9'], 'in on igb9'],
-			'the firewall' => ['lo0', ['FromFirewall' => TRUE], 'from this firewall'],
+			'the firewall' => ['self', ['FromFirewall' => TRUE], 'from this firewall'],
 		];
 	}
 
@@ -220,9 +221,9 @@ final class PfbSimulatorTest extends TestCase
 
 	/** What cannot be asked says why, and is unknown, never passed. */
 	#[DataProvider('unasked')]
-	public function testAFirewallThatWasNotAskedIsUnknown(array $form, array $lists, string $title, string $status, string $text): void
+	public function testAFirewallThatWasNotAskedIsUnknown(array $form, array $lists, string $title, string $status, string $text, string $behind = 'igb9'): void
 	{
-		$sim = $this->simulate(self::answer([$lists]), [], $form);
+		$sim = $this->simulate(self::answer([$lists]), [], $form, $behind);
 		$this->assertCount(1, $this->asked);
 		$step = $this->step($sim, $title);
 		$this->assertSame($status, $step['status']);
@@ -234,6 +235,7 @@ final class PfbSimulatorTest extends TestCase
 	{
 		$one = self::lists(['198.51.100.7' => ['pass', 'no_match']]);
 		return [
+			'a client that is routed to the loopback' => [['sim_interface' => ''], $one, 'Firewall', 'unknown', 'interface of the client was not found', 'lo0'],
 			'no client' => [['sim_client' => ''], $one, 'Firewall', 'unknown', 'client'],
 			'another family' => [['sim_client' => '2001:db8::8'], $one, 'Firewall: 198.51.100.7', 'unknown', 'IPv4'],
 			'no address known' => [[], self::lists([], 'unknown', 'not_resolved'), 'Firewall', 'unknown', 'not known'],
@@ -301,9 +303,10 @@ final class PfbSimulatorTest extends TestCase
 
 	/** An address type that is missing says nothing of the other: the client can still connect over that. */
 	#[DataProvider('missingTypes')]
-	public function testAMissingTypeIsNotAMissingTarget(string $qtype, string $code, string $status, string $verdict): void
+	public function testAMissingTypeIsNotAMissingTarget(string $qtype, string $code, string $status, string $verdict, string $rcode = 'NOERROR'): void
 	{
-		$core = self::answer([self::lists([], 'skipped', 'no_address')], [['layer' => 'dns', 'code' => $code, 'params' => ['policy' => '', 'rule' => 'x', 'rcode' => 'NOERROR']]]);
+		$core = self::answer([['id' => 'answer', 'status' => 'pass', 'code' => 'nodata', 'details' => ['rcode' => $rcode]], self::lists([], 'skipped', 'no_address')],
+		    [['layer' => 'dns', 'code' => $code, 'params' => ['policy' => '', 'rule' => 'x']]]);
 		$sim = $this->simulate($core, [], ['sim_qtype' => $qtype]);
 		$this->assertSame([$status, $verdict], [$sim['status'], $sim['verdict']]);
 	}
@@ -318,6 +321,8 @@ final class PfbSimulatorTest extends TestCase
 			'no A record' => ['A', 'no_record', 'alert', 'DNS gives the client no IPv4 address of the target. Simulate again with Query Type AAAA for IPv6.'],
 			'SafeSearch hides the name' => ['A', 'safesearch', 'blocked', 'The client does not reach the target: DNS gives it no address.'],
 			'a block' => ['AAAA', 'blocked', 'blocked', 'The client does not reach the target: DNS gives it no address.'],
+			'a name that does not exist' => ['A', 'no_record', 'blocked', 'The client does not reach the target: DNS gives it no address.', 'NXDOMAIN'],
+			'a blocked DoH server, which does not exist for the client' => ['AAAA', 'safesearch', 'blocked', 'The client does not reach the target: DNS gives it no address.', 'NXDOMAIN'],
 		];
 	}
 
