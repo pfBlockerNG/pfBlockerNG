@@ -24,6 +24,7 @@ pytestmark = pytest.mark.ui_e2e
 
 PAGE = "/pfblockerng/pfblockerng_diagnostics.php"
 SECTION = "installedpackages/pfblockerngcredentials"
+SYNC_SCOPE = "installedpackages/pfblockerngsync/config/0/syncscope"
 BYPASS = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_gp_bypass_list"
 CLIENT = "192.168.213.77"
 SECRET = f"smoke{uuid.uuid4().hex}"
@@ -31,7 +32,7 @@ SECRET = f"smoke{uuid.uuid4().hex}"
 
 @pytest.fixture
 def seeded(smoke_vm: helpers.SmokeVM) -> None:
-    """A credential set with SECRET, and CLIENT on the Group Policy bypass list, in config.xml and in Core.
+    """A credential set with SECRET, CLIENT on the Group Policy bypass list and a Sync setting, in config.xml and Core.
 
     The suite puts the settings back (``_ui_pfb_isolation``).
     """
@@ -41,6 +42,7 @@ def seeded(smoke_vm: helpers.SmokeVM) -> None:
         smoke_vm,
         f"config_set_path({helpers._php_str(f'{SECTION}/config')}, json_decode({helpers._php_str(sets)}, TRUE));\n"
         f"config_set_path({helpers._php_str(BYPASS)}, {helpers._php_str(client)});\n"
+        f"config_set_path({helpers._php_str(SYNC_SCOPE)}, 'lists');\n"
         "write_config('pfBlockerNG smoke: sanitized export');\necho 'OK';",
     )
     assert result.returncode == 0 and "OK" in result.stdout, result.stderr
@@ -67,7 +69,7 @@ def test_the_export_downloads_without_secrets(webui: WebUI, seeded: None, stand_
     assert root.get("stand-ins") == ("on" if stand_ins else "off")
     assert [e.text for e in root.iterfind("pfblockerngcredentials/config/id")] == ["smokeset"]
     assert root.findtext("pfblockerngcredentials/config/item/value") == "REDACTED"
-    assert root.find("pfblockerngsync") is None
+    assert root.find("pfblockerngsync") is None, "the Sync section stays out"
     core = json.loads(root.findtext("core") or "null")
     assert core is not None, f"Core's settings are missing: {root.find('core').attrib}"  # type: ignore[union-attr]
     assert isinstance(core["projections"]["maintenance"]["enabled"], bool)

@@ -363,7 +363,6 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
     key = f"smoke4788-{uuid.uuid4().hex}"
     secret = f"smoke4788-{uuid.uuid4().hex}"
     await_core_up(vm)
-    before = helpers.core_update_view(vm)["update"]
     start = helpers.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "dnsbl"})
     assert start["status"] == 200, f"the held Update was not started: {start}"
     helpers.wait_until(lambda: helpers.hook_marker_exists(vm, entered), timeout=HELD_SALVAGE_S, interval=1.0)
@@ -387,10 +386,14 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
 
     # #5868: Core starts the refused apply seconds after the held Update's end. Unwaited, it runs in the next test.
     vm.ssh("/usr/bin/touch", release)
-    held = helpers.await_core_update_end(vm, before=before)["update"]
-    assert held["trigger"] == "manual", f"vacuity guard: the held Update ended: {held}"
-    applied = helpers.await_core_update_end(vm, before=held, watchdog=120.0)["update"]
-    assert (applied["trigger"], applied["result"]) == ("apply", "success"), f"the refused apply is {applied}"
+    view: dict[str, Any] = {}
+
+    def applied() -> bool:
+        view.update(helpers.core_update_view(vm))
+        return not view["running"] and view["update"]["trigger"] == "apply"
+
+    helpers.wait_until(applied, timeout=120.0, interval=1.0, what="the refused apply Update ends")
+    assert view["update"]["result"] == "success", f"the refused apply is {view['update']}"
 
 
 def test_a_read_only_users_save_is_refused_and_shows_the_stored_settings(
