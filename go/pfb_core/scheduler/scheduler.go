@@ -145,15 +145,7 @@ func (s *Scheduler) Tick() error {
 			if !pending && (s.cfg.ApplyOwed == nil || !s.cfg.ApplyOwed()) {
 				return s.Recover() // a retained completion is recorded on every quarter hour, as admit does when it starts one
 			}
-			err := s.Start("apply", "", "")
-			if errors.Is(err, update.ErrRunning) {
-				s.cfg.Logf("scheduler: the apply Update was skipped: %v", err)
-				return nil
-			}
-			if err != nil {
-				s.cfg.Logf("scheduler: the apply Update was not started: %v", err)
-			}
-			return err
+			return s.startApply()
 		}
 	}
 	scheduled := update.Request{Trigger: "scheduled"}
@@ -170,6 +162,11 @@ func (s *Scheduler) ApplyDue() error {
 	if s.cfg.NoticeApply == nil || !s.cfg.NoticeApply() {
 		return nil
 	}
+	return s.startApply()
+}
+
+// startApply starts the apply Update; an Update that runs is logged and no error.
+func (s *Scheduler) startApply() error {
 	err := s.Start("apply", "", "")
 	if errors.Is(err, update.ErrRunning) {
 		s.cfg.Logf("scheduler: the apply Update was skipped: %v", err)
@@ -193,7 +190,10 @@ func (s *Scheduler) RetryApply(refresh func()) {
 		return
 	}
 	refresh()
-	_ = s.ApplyDue() // logged there; an apply not started waits for the quarter hour
+	notice, owed := s.cfg.NoticeApply, s.cfg.ApplyOwed // the quarter hour's test too: it can have asked for held-back work
+	if notice != nil && notice() || owed != nil && owed() {
+		_ = s.startApply() // logged there; an apply not started waits for the quarter hour
+	}
 }
 
 // evaluate plans what is due and asks for an Update of asked's trigger and package operation with it (always: force),

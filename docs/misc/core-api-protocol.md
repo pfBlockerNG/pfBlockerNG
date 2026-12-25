@@ -1251,7 +1251,7 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   `GetUpdate`.
 - **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
   [`SettingsChanged`](#settingschanged) with `pendingApply` or the quarter hour), Core then reads the settings again and starts
-  one `apply` Update if a change still waits for it, or a failed apply is owed, inside the apply window. It starts 3 seconds after the
+  one `apply` Update if a change still waits for it, a failed apply is owed or, with scheduled work on, held-back work waits, inside the apply window. It starts 3 seconds after the
   end, so that a client that polls `GetUpdate` still reads the ended Update's result. A change the running Update applied starts
   none, and neither does a change no `apply` was asked for: it waits for the next Update. The quarter hour asks instead when that
   start fails, when Core restarted meanwhile or the Update that ran was an earlier Core's, and for an `apply` asked for

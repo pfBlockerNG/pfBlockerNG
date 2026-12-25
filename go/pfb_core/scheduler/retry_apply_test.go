@@ -17,20 +17,22 @@ func TestRetryApplyStartsOnlyARefusedApplyThatIsStillDue(t *testing.T) {
 		name    string
 		refused func(*Scheduler) // what is asked for while an Update runs
 		due     bool             // an apply is due once the settings are read again
+		held    bool             // so is one for held-back work, which only the quarter hour's test (ApplyOwed) reports
 		want    int              // the applies asked for once it ended
 	}{
 		{name: "a refused save", refused: ask("apply"), due: true, want: 1},
 		{name: "a refused notice", refused: func(s *Scheduler) { _ = s.ApplyDue() }, due: true, want: 1},
 		{name: "a refused quarter hour", refused: func(s *Scheduler) { _ = s.Tick() }, due: true, want: 1},
+		{name: "a refused quarter hour, for held-back work", refused: func(s *Scheduler) { _ = s.Tick() }, held: true, want: 1},
 		{name: "the Update that ran applied it, or the window is closed", refused: ask("apply")},
 		{name: "a refused manual Update", refused: ask("manual"), due: true},
 		{name: "nothing refused", refused: func(*Scheduler) {}, due: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, allEntries(), quiet)
-			due := true
+			due, owed := true, true
 			cfg := f.config()
-			cfg.ApplyOwed = func() bool { return true }
+			cfg.ApplyOwed = func() bool { return owed }
 			cfg.NoticeApply = func() bool { return due }
 			f.s = New(cfg)
 			f.s.Bind(f.start)
@@ -39,7 +41,7 @@ func TestRetryApplyStartsOnlyARefusedApplyThatIsStillDue(t *testing.T) {
 			f.setStartErr(nil)
 			before := len(f.requests())
 
-			refresh := func() { due = tc.due }
+			refresh := func() { due, owed = tc.due, tc.due || tc.held }
 			f.s.RetryApply(refresh)
 			f.s.RetryApply(refresh) // the end of the next Update: the apply was started, it is not asked for again
 
