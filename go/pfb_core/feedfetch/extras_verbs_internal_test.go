@@ -146,8 +146,7 @@ func TestTheTOP1MRowTakesItsProvidersURL(t *testing.T) {
 
 // Each verb's exit code (pfblockerng.php:374-386 for dc and dcc, :380-449 for the others). A scheduled dc or dcc that
 // changed something exits 2, or 3 when it also failed; a change is a changed TOP1M list or a geoip.update marker. The
-// country conversion runs after a download without a MaxMind failure, unless the IP tab skips the CSV and no MaxMind
-// credential is set, and its failure fails the verb. bu, al and asn exit 0 whatever their download did: PHP's switch
+// country conversion runs after a download without a MaxMind failure, and its failure fails the verb. bu, al and asn exit 0 whatever their download did: PHP's switch
 // falls off its end without an exit.
 func TestTheExtrasVerbsExitCodes(t *testing.T) {
 	for _, tc := range []struct {

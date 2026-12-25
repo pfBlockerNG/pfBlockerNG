@@ -114,7 +114,7 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 	var keep []bool
 	switch v.Name {
 	case "dc":
-		keep = []bool{true, true}
+		return table[:2]
 	case "dcc":
 		keep = []bool{maxmind, maxmind, s.Top1M, s.ASNToken != "", s.ASNToken != ""}
 	case "bu":
