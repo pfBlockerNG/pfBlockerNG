@@ -4886,9 +4886,9 @@ _UPDATE_LINK = '<a href="/pfblockerng/pfblockerng_update.php">'
 
 
 def _pending_banners(page_html: str) -> list[str]:
-    """The markup of each ``alert-warning`` box naming the Automatic Apply Window control."""
+    """The markup of each ``alert-warning`` box that says saved changes wait."""
     boxes = re.findall(r'<div[^>]*class="[^"]*\balert-warning\b[^"]*"[^>]*>.*?</div>', page_html, re.DOTALL)
-    return [box for box in boxes if "<strong>Automatic Apply Window</strong>" in box]
+    return [box for box in boxes if "Saved changes are applied automatically" in box]
 
 
 def test_pending_changes_banner_tracks_the_marker(

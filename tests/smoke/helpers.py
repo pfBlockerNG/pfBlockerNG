@@ -3661,9 +3661,8 @@ _BASELINE_DEL_SECTIONS = (
 # Behaviour toggles a case writes into CFG_GLOBAL (config/0). Derived from every config/0
 # write-site in this module + the apply/tick tests: the IP master switch (enable_cb), the
 # ADR-38 syslog toggle (log_syslog), scheduled-feed controls, the managed-objects keep flag
-# (pfb_keep), the ADR-11 aggregate selector (pfb_agg_types) and
-# the ADR-43 PfbConfig knob (pfb_quiet_hours). The retired pfb_tick_interval cleanup stays
-# inert for stale config.xml values and is deliberately not read by production.
+# (pfb_keep) and the ADR-11 aggregate selector (pfb_agg_types). The retired pfb_tick_interval
+# cleanup stays inert for stale config.xml values and is deliberately not read by production.
 _BASELINE_GLOBAL_KEYS = (
     "enable_cb",
     "log_syslog",
@@ -3675,7 +3674,6 @@ _BASELINE_GLOBAL_KEYS = (
     "pfb_schedule_minute",
     "skipfeed",
     "pfb_agg_types",
-    "pfb_quiet_hours",
     # Retired scheduler knob: stale raw XML is cleaned between smoke cases, never read.
     "pfb_tick_interval",
     # ADR-40 apply-path mode: test_smoke_adr40 writes 'delta'/'auto'/'replace' via

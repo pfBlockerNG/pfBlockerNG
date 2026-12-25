@@ -58,9 +58,8 @@ test_feed_pass_lock.py::test_cron_verb_skips_while_feed_pass_lock_held 4.30
 test_ha_auto_vip.py 138.12
 test_ha_auto_vip.py::test_secondary_creates_its_vip_at_the_address_the_primary_chose 98.67
 test_ha_auto_vip.py::test_secondary_with_the_address_in_use_creates_no_vip_and_reports_it 39.45
-test_ha_policy_authority.py 507.47
-test_ha_policy_authority.py::test_apply_window_defers_and_failure_keeps_pending[reload-failure] 9.54
-test_ha_policy_authority.py::test_apply_window_defers_and_failure_keeps_pending[window] 12.10
+test_ha_policy_authority.py 495.37
+test_ha_policy_authority.py::test_a_failed_apply_keeps_the_change_pending 9.54
 test_ha_policy_authority.py::test_carp_demotion_leaves_b_silent 17.95
 test_ha_policy_authority.py::test_copied_pfb_rules_report_only_real_differences[different] 21.27
 test_ha_policy_authority.py::test_copied_pfb_rules_report_only_real_differences[equal] 10.20
@@ -194,11 +193,8 @@ test_smoke_alias_rename.py::test_alias_rename_followup_leaves_unrelated_alias_un
 test_smoke_alias_rename.py::test_alias_rename_followup_rewrites_addr_and_port_keys 1.72
 test_smoke_alias_rename.py::test_alias_rename_same_name_is_noop 7.89
 test_smoke_alias_rename.py::test_hook_shim_file_exists_on_deployed_build 1.45
-test_smoke_apply_on_change.py 15.45
-test_smoke_apply_on_change.py::test_apply_inside_window_dispatches 1.68
-test_smoke_apply_on_change.py::test_apply_no_window_dispatches_immediately 5.80
-test_smoke_apply_on_change.py::test_apply_outside_window_defers 1.99
-test_smoke_apply_on_change.py::test_apply_pending_cleared_by_window_open 5.98
+test_smoke_apply_on_change.py 5.80
+test_smoke_apply_on_change.py::test_pending_change_is_applied_at_once 5.80
 test_smoke_archive_limits.py 23.12
 test_smoke_archive_limits.py::test_command_ignoring_term_is_reported_as_timed_out 5.00
 test_smoke_archive_limits.py::test_overlapping_zip_is_refused_although_the_appliance_unzip_passes_it 3.20

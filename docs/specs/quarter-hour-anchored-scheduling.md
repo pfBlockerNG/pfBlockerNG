@@ -8,6 +8,9 @@ supersede earlier global-weekday and jitter assumptions. The resolution in
 [Decide whether to expose 15- and 30-minute per-feed schedules](https://github.com/pfBlockerNG/pfBlockerNG/issues/2094)
 supersedes that ticket's earlier sub-hourly examples.
 
+> **Amendment 2026-12-25 (issue #5991).** The Automatic Apply Window described below is removed, with its General page controls
+> and `gen/pfb_quiet_hours`: a change is applied by the next tick, whatever the time of day.
+
 ## Goal
 
 Replace the legacy global feed interval and scattered schedule phase controls with one visible
