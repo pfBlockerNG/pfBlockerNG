@@ -670,6 +670,36 @@ def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
             assert logged & set(want), f"{rtype}: expected a dnsbl.log row of type {want}, got types {logged!r}\n{lan}"
 
 
+def test_dnsbl_listed_in_addr_arpa_name_is_blocked_for_every_type_but_ptr(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer, mock_feeds: _MockFeedServer
+) -> None:
+    """Issue #5999: only a reverse lookup (PTR) of a listed in-addr.arpa name skips DNSBL.
+
+    Given a feed that lists two names under 8.8.8.in-addr.arpa, for which the upstream has a PTR and a TXT record,
+    When a LAN client asks for A and TXT, then for PTR,
+    Then A is the VIP and TXT the module's NODATA, neither reaches the upstream, and the PTR answer is the upstream's.
+    """
+    names = [f"{h.unique_domain('arpa').split('.', 1)[0]}.8.8.8.in-addr.arpa" for _ in range(2)]
+    feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_arpa.txt", "".join(f"{name}\n" for name in names))
+    spec = h.DnsblCase(aliasname="smokearpa", feed_url=feed_url, header="smokearpa", mode=h.DnsblMode.VIP)
+    try:
+        stub_dns.register_rdata(names[0], "PTR", "reverse.pfbsmoke.com.")
+        stub_dns.register_rdata(names[1], "TXT", '"upstream"')
+        with h.CaseContext(deployed_vm, spec):
+            h.unblock_egress()
+            for name in names:
+                a = h.dns_probe_client(client_vm, name, "A")
+                assert h.is_vip(a), f"{name} A expected VIP {h.DEFAULT_DNSBL_VIP4}, got {a}"
+                txt = _raw_dig(client_vm, name, "TXT")
+                assert "pfb.invalid." in txt, f"{name} TXT expected the module's pfb.invalid. SOA\n{txt}"
+                asked = [q for q in stub_dns.received(name) if q["type"] in ("A", "TXT")]
+                assert asked == [], f"{name}: a blocked query reached the upstream: {asked!r}"
+            ptr = _raw_dig(client_vm, names[0], "PTR")
+            assert "NOERROR" in ptr and "reverse.pfbsmoke.com." in ptr, f"expected the upstream's PTR record\n{ptr}"
+    finally:
+        stub_dns.clear_cname()
+
+
 @pytest.mark.timeout(120)
 def test_dnsbl_exact_entry_lets_ds_and_dnskey_through(
     deployed_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer, mock_feeds: _MockFeedServer
