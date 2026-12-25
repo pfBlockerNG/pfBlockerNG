@@ -20,7 +20,7 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 {
 	public function testQuietUpdateRestoresFromSnapshotsWhenEverySettingIsOff(): void
 	{
-		$m = pfb_ip_recompute_matrix(false, false, false, false, true, false);
+		$m = pfb_ip_recompute_matrix(FALSE, FALSE, FALSE, FALSE, TRUE, FALSE);
 		$this->assertTrue($m['invoke_v4'], 'a pending pMax record runs one IPv4 recompute');
 		$this->assertFalse($m['invoke_v6'], 'De-Duplication is off, so IPv6 is not part of this pass');
 		$this->assertSame('off', $m['dedup'], 'the pass reads each snapshot, not the de-duplicated .res');
@@ -32,7 +32,7 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 
 	public function testDrepStillOnRecomputesInDmaxMode(): void
 	{
-		$m = pfb_ip_recompute_matrix(false, false, true, false, true, false);
+		$m = pfb_ip_recompute_matrix(FALSE, FALSE, TRUE, FALSE, TRUE, FALSE);
 		$this->assertTrue($m['invoke_v4']);
 		$this->assertFalse($m['invoke_v6']);
 		$this->assertSame('off', $m['dedup']);
@@ -43,7 +43,7 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 
 	public function testDedupStillOnRecomputesBothFamilies(): void
 	{
-		$m = pfb_ip_recompute_matrix(false, false, false, false, true, true);
+		$m = pfb_ip_recompute_matrix(FALSE, FALSE, FALSE, FALSE, TRUE, TRUE);
 		$this->assertTrue($m['invoke_v4']);
 		$this->assertTrue($m['invoke_v6']);
 		$this->assertSame('on', $m['dedup']);
@@ -54,7 +54,7 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 
 	public function testPrepStillOnDoesNotUndoTheCollapse(): void
 	{
-		$m = pfb_ip_recompute_matrix(false, false, false, true, true, false);
+		$m = pfb_ip_recompute_matrix(FALSE, FALSE, FALSE, TRUE, TRUE, FALSE);
 		$this->assertFalse($m['invoke_v4'], 'pRep is still on, so a quiet Update leaves the /24s');
 		$this->assertFalse($m['invoke_v6']);
 		$this->assertFalse($m['restore_collapsed']);
@@ -62,7 +62,7 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 
 	public function testNoRecordDoesNotRunAnExtraPass(): void
 	{
-		$m = pfb_ip_recompute_matrix(false, false, false, false, false, false);
+		$m = pfb_ip_recompute_matrix(FALSE, FALSE, FALSE, FALSE, FALSE, FALSE);
 		$this->assertFalse($m['invoke_v4']);
 		$this->assertFalse($m['invoke_v6']);
 		$this->assertFalse($m['restore_collapsed'], 'the Update after the record is gone runs nothing extra');
@@ -70,7 +70,7 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 
 	public function testAFeedChangeThatAlreadyRecomputesIsNotTheExtraPass(): void
 	{
-		$m = pfb_ip_recompute_matrix(false, true, true, false, true, false);
+		$m = pfb_ip_recompute_matrix(FALSE, TRUE, TRUE, FALSE, TRUE, FALSE);
 		$this->assertTrue($m['invoke_v4']);
 		$this->assertSame('dmax', $m['repmode']);
 		$this->assertFalse($m['legacy_pmax_followup']);
@@ -86,18 +86,18 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 	public static function changedSettingsProvider(): array
 	{
 		return [
-			'all off, both families'              => [false, false, false, false, true, true, [true, true, 'off', 'off', false, true]],
-			'all off, IPv6 alone'                 => [false, false, false, false, false, true, [false, true, 'off', 'off', false, true]],
-			'all off, IPv4 alone'                 => [false, false, false, false, true, false, [true, false, 'off', 'off', false, true]],
-			'pRep on, both families'              => [false, false, true, false, true, true, [true, true, 'off', 'pmax', false, true]],
-			'pRep on, IPv6 alone'                 => [false, false, true, false, false, true, [false, true, 'off', 'off', false, true]],
-			'dRep and pRep on, IPv4 alone'        => [false, true, true, false, true, false, [true, false, 'off', 'dmax', true, true]],
-			'De-Duplication on, dMax turned off'  => [true, false, false, false, true, false, [true, true, 'on', 'off', false, true]],
-			'De-Duplication on again, with pRep'  => [true, false, true, false, true, true, [true, true, 'on', 'pmax', false, true]],
-			'pRep on and a changed feed'          => [false, false, true, true, true, true, [true, true, 'off', 'pmax', false, true]],
-			'pRep on, a changed feed, IPv4 alone' => [false, false, true, true, true, false, [true, false, 'off', 'pmax', false, true]],
-			'De-Duplication on, a changed feed'   => [true, false, false, true, true, true, [true, true, 'on', 'off', false, true]],
-			'nothing changed'                     => [false, false, true, false, false, false, [false, false, 'off', 'off', false, false]],
+			'all off, both families'              => [FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, [TRUE, TRUE, 'off', 'off', FALSE, TRUE]],
+			'all off, IPv6 alone'                 => [FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, [FALSE, TRUE, 'off', 'off', FALSE, TRUE]],
+			'all off, IPv4 alone'                 => [FALSE, FALSE, FALSE, FALSE, TRUE, FALSE, [TRUE, FALSE, 'off', 'off', FALSE, TRUE]],
+			'pRep on, both families'              => [FALSE, FALSE, TRUE, FALSE, TRUE, TRUE, [TRUE, TRUE, 'off', 'pmax', FALSE, TRUE]],
+			'pRep on, IPv6 alone'                 => [FALSE, FALSE, TRUE, FALSE, FALSE, TRUE, [FALSE, TRUE, 'off', 'off', FALSE, TRUE]],
+			'dRep and pRep on, IPv4 alone'        => [FALSE, TRUE, TRUE, FALSE, TRUE, FALSE, [TRUE, FALSE, 'off', 'dmax', TRUE, TRUE]],
+			'De-Duplication on, dMax turned off'  => [TRUE, FALSE, FALSE, FALSE, TRUE, FALSE, [TRUE, TRUE, 'on', 'off', FALSE, TRUE]],
+			'De-Duplication on again, with pRep'  => [TRUE, FALSE, TRUE, FALSE, TRUE, TRUE, [TRUE, TRUE, 'on', 'pmax', FALSE, TRUE]],
+			'pRep on and a changed feed'          => [FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, [TRUE, TRUE, 'off', 'pmax', FALSE, TRUE]],
+			'pRep on, a changed feed, IPv4 alone' => [FALSE, FALSE, TRUE, TRUE, TRUE, FALSE, [TRUE, FALSE, 'off', 'pmax', FALSE, TRUE]],
+			'De-Duplication on, a changed feed'   => [TRUE, FALSE, FALSE, TRUE, TRUE, TRUE, [TRUE, TRUE, 'on', 'off', FALSE, TRUE]],
+			'nothing changed'                     => [FALSE, FALSE, TRUE, FALSE, FALSE, FALSE, [FALSE, FALSE, 'off', 'off', FALSE, FALSE]],
 		];
 	}
 
@@ -105,8 +105,16 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 	public function testAFamilyWhoseSettingsChangedRunsUnderTheSettingsOfNow(bool $dup, bool $drep, bool $prep, bool $feed, bool $v4,
 	    bool $v6, array $want): void
 	{
-		$m = pfb_ip_recompute_matrix($dup && $feed, $feed, $drep, $prep, false, $dup, $v4, $v6);
+		$m = pfb_ip_recompute_matrix($dup && $feed, $feed, $drep, $prep, FALSE, $dup, $v4, $v6);
 		$this->assertSame($want, [$m['invoke_v4'], $m['invoke_v6'], $m['dedup'], $m['repmode'], $m['legacy_pmax_followup'], $m['restore_collapsed']]);
+	}
+
+	/** issue #6007: pRep and De-Duplication turned off together, dRep still on: the /24 record of pMax does not hide IPv6. */
+	public function testThePendingPmaxRecordLeavesIpv6ItsPass(): void
+	{
+		$m = pfb_ip_recompute_matrix(FALSE, FALSE, TRUE, FALSE, TRUE, FALSE, TRUE, TRUE);
+		$this->assertSame([TRUE, TRUE, 'off', 'dmax', FALSE, TRUE], [$m['invoke_v4'], $m['invoke_v6'], $m['dedup'], $m['repmode'],
+			$m['legacy_pmax_followup'], $m['restore_collapsed']]);
 	}
 
 	public function testTheUpdateWiresThePendingRecordIntoThatPass(): void
