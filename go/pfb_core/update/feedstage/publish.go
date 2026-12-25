@@ -40,6 +40,9 @@ var retired = slices.Concat(feedfetch.ValidatorSuffixes(), probeFiles)
 // the body comes first.
 var probeFiles = []string{".probe", ".probe.etag", ".probe.lastmod", ".probe.size", ProbeSource}
 
+// CopySource is the suffix of the record stage 6 keeps of the source that the published copy's validators are of (issue #5692).
+const CopySource = ".orig.src"
+
 // ProbeSource is the suffix of the record stage 6 writes beside a kept probe body: the source the body was fetched from.
 const ProbeSource = ".probe.src"
 
@@ -511,9 +514,9 @@ func Recover(dir string) error {
 			}
 			continue
 		}
-		// What a KILL inside stage 6's change probe, the one writer in the feed folder besides a commit, can leave behind a
-		// feed stem: the probe body and the validators, each under its name with ".part".
-		for _, suffix := range retired {
+		// What a KILL inside stage 6, the one writer in the feed folder besides a commit, can leave behind a feed stem: the
+		// probe body, the validators and the records of their source, each under its name with ".part".
+		for _, suffix := range append([]string{CopySource}, retired...) {
 			if stem, ok := strings.CutSuffix(name, suffix+".part"); ok && validFeedWord(stem) {
 				errs = append(errs, removeIfExists(filepath.Join(dir, name)))
 			}

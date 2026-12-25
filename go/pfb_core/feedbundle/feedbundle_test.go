@@ -72,6 +72,9 @@ func TestTheShippedBundleIsARelease(t *testing.T) {
 	if b.Version < "v2026-12-23" || len(b.Catalog) == 0 || len(b.Scripts) == 0 || len(b.TextsFor("en")) == 0 {
 		t.Errorf("version %q, %d bytes of catalog, %d scripts, texts %q", b.Version, len(b.Catalog), len(b.Scripts), b.TextsFor("en"))
 	}
+	if b.Names().Feeds["ipv4"]["spamhaus_drop"].URL == "" { // lists name their feeds by ID (#5692)
+		t.Error("the shipped catalog has no feed spamhaus_drop")
+	}
 }
 
 // Nothing of a file is taken when any byte of it is not what the key's owner signed.

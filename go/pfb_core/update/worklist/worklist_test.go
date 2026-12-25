@@ -331,7 +331,7 @@ func TestAMovedFeedIsAskedForWithoutTheFormerValidators(t *testing.T) {
 		{"another address, by its ETag", "/new", "ETag", nil, feedstage.VerdictChanged},
 		{"another address after an Update without a check", "/new", "ETag", func(t *testing.T, f *fixture) { build(t, f.input(manual)) }, feedstage.VerdictChanged},
 		{"another address, first checked by an earlier release", "/new", "ETag", func(t *testing.T, f *fixture) {
-			if err := os.Remove(f.path(sourceRecord)); err != nil {
+			if err := os.Remove(f.path(feedstage.CopySource)); err != nil {
 				t.Fatal(err)
 			}
 		}, feedstage.VerdictChanged},

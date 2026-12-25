@@ -134,6 +134,21 @@ final class GroupsPageSaveTest extends TestCase
 		$this->assertSame([['script_pre' => "ip_pre_a'b.sh"], []], array_map($scripts, $bravo['row']), 'a name is stored as it is');
 	}
 
+	/** issue #5692: the page sorts the rows, so the catalog feed that a stored row has says nothing about the feed posted at its number. */
+	public function testAGroupSaveStoresTheCatalogCellsOfEachPostedFeed(): void
+	{
+		$stored = ['url' => 'https://example.invalid/', 'state' => 'Enabled', 'format' => 'auto'];
+		$linked = ['catalog_feed' => 'one', 'catalog_source' => 'on', 'catalog_script' => 'on'];
+		$row = static fn (int $n, string $name, array $cells): array => ["state-{$n}" => 'Enabled', "header-{$n}" => $name, "url-{$n}" => 'https://example.invalid/', "format-{$n}" => 'auto',
+			"catalog_feed-{$n}" => $cells['catalog_feed'] ?? '', "catalog_source-{$n}" => $cells['catalog_source'] ?? '', "catalog_script-{$n}" => $cells['catalog_script'] ?? ''];
+		$result = $this->worker('edit', 'plain', ['type' => 'ipv4', 'bravo' => ['row' => [['header' => 'Linked'] + $linked + $stored, ['header' => 'Custom'] + $stored]],
+			'post' => $row(0, 'Custom', []) + $row(1, 'Linked', $linked)]);
+
+		$rows = self::group($result['disk'], 'Bravo', 'pfblockernglistsv4')['row'];
+		$this->assertSame([[], $linked], array_map(static fn (array $feed): array => array_intersect_key($feed, $linked), $rows));
+		$this->assertSame(['Custom', 'Linked'], array_column($rows, 'header'));
+	}
+
 	/** @return array<string, array{string}> the worker's scenario: pfSense's write_config() answers FALSE (refused) or -1 (not written) */
 	public static function refusedWrites(): array
 	{

@@ -135,7 +135,7 @@ function pfb_wizard_group_rows(array $info): array {
 		if (isset($row['register']) || isset($row['credential']) || (isset($row['status']) && $row['status'] == 'discontinued')) {
 			continue;
 		}
-		$rows[] = array('format' => 'auto', 'state' => 'Enabled', 'url' => $row['url'], 'header' => $row['header']);
+		$rows[] = array('format' => 'auto', 'state' => 'Enabled') + pfb_catalog_feed_row($row);
 	}
 	return $rows;
 }

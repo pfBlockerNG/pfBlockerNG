@@ -215,11 +215,10 @@ function pfb_feeds_render_aliasname_inputs($section, $type, $feeds_list, $pconfi
 }
 
 // Returns the matched-feed icon markup for the ($alternate = FALSE) primary-URL
-// comparison (issue #1330); the caller assigns it to $icon only when non-empty, same
-// as this function's former direct `global $icon` mutation. Empty string means "no
-// match, leave $icon as the caller already has it" -- never a request to clear it.
+// comparison (issue #1330); the caller appends it to $icon, so that each list with the
+// feed has its icon. Empty string means "no match".
 function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url, $feed_url, $row_state,
-	    $feed_header, $a_key, $alternate=FALSE, $alt_header='', $alt_info='', $alt_register='') {
+	    $feed_header, $a_key, $alternate=FALSE, $alt_header='', $alt_info='', $alt_register='', $link_id='') {
 
 	global $ex_feeds, $alt_feeds;
 	$x_icon = '';
@@ -272,6 +271,16 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 				. "<i title=\"http/https protocol mismatch\" class=\"fa-solid fa-key\"></i>"
 				. "</span>";
 		}
+
+		// issue #5692: the feed can take its source from the catalog
+		if ($link_id !== '') {
+			$x_icon .= "&emsp;"
+				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
+				. "&rowid={$rowid}&act=link&atype=" . urlencode($link_id) . "\""
+				. " title=\"The feed in [ {$row_alias_html} ] keeps the address it was added with. Click to take the address and credentials from the feeds catalog from now on.\">"
+				. "<i class=\"fa-solid fa-link\"></i>"
+				. "</a>";
+		}
 	}
 
 	if (!empty($x_icon)) {
@@ -296,6 +305,15 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 	}
 
 	return $x_icon;
+}
+
+// The address to look for a stored $row by, as the catalog's $feed: a feed linked to the catalog is found by its ID alone (issue #5692), and
+// a source that the catalog has since moved is still this feed (issue #5136)
+function pfb_feeds_row_url(array $row, array $feed): string {
+	if (($row['catalog_feed'] ?? '') !== '' && isset($feed['id'])) {
+		return $row['catalog_feed'] === $feed['id'] ? $feed['url'] : '';
+	}
+	return in_array($row['url'], $feed['past_urls'] ?? [], TRUE) ? $feed['url'] : (string) $row['url'];
 }
 
 // The link that adds the catalog's feed $header to its group
@@ -367,20 +385,16 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 					}
 
 					// Determine all Aliases that reference the Feed URL
-					// issue #5136: a source that the catalog has since moved is still this feed
-					$row_url = in_array($row['url'], $feed['past_urls'] ?? [], TRUE) ? $feed['url'] : $row['url'];
-					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], $row_url, $feed['url'],
-							$row['state'], $feed['header'], 0, FALSE, '', '', '');
-					if (!empty($row_icon)) {
-						$icon = $row_icon;
-					}
+					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], pfb_feeds_row_url($row, $feed), $feed['url'],
+							$row['state'], $feed['header'], 0, link_id: pfb_catalog_row_offer($row, $feed) ? $feed['id'] : '');
+					$icon .= $row_icon;
 
 					// Determine all Aliases that reference the 'Alternate' Feed URLs
 					if (isset($feed['alternate'])) {
 						foreach ($feed['alternate'] as $a_key => $alt) {
-							url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], $row['url'],
+							url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], pfb_feeds_row_url($row, $alt),
 								$alt['url'], $row['state'], $feed['header'], $a_key, TRUE, $alt['header'],
-								isset($alt['info']) ? $alt['info'] : '', $alt['register'] ?? '');
+								isset($alt['info']) ? $alt['info'] : '', $alt['register'] ?? '', pfb_catalog_row_offer($row, $alt) ? $alt['id'] : '');
 						}
 					}
 				}
@@ -481,10 +495,10 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 								// Collect all 'Alternative' Feed Header names. (POST/save)
 								$alt_selected .= "{$header_html},";
 
-								if (in_array($feed['header'], $feed_alt_selected) && empty($icon)) {
+								if (in_array($feed['header'], $feed_alt_selected) && $icon === '') {
 									$icon = pfb_feeds_add_icon($ftype, $feed['header']);
 								}
-								elseif (empty($icon)) {
+								elseif ($icon === '') {
 									$pfb_found = FALSE;
 									foreach ($alt_feeds[$ftype][$aliasname][$feed['header']] as $a_header) {
 										if (!empty($a_header['icon']) ||
@@ -508,7 +522,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 									. "{$header_html}\" value=\"\" />");
 							}
 							else {
-								if (empty($icon)) {
+								if ($icon === '') {
 									$icon = pfb_feeds_add_icon($ftype, $feed['header']);
 								}
 
@@ -703,7 +717,7 @@ $section->addInput(new Form_Select(
 	. '<li><strong>Notify</strong>: download it, and use it once you accept it here.</li>'
 	. '<li><strong>Automatic</strong>: use it as soon as it is downloaded and verified.</li>'
 	. '<li><strong>Off</strong>: never check, and use the list that came with the package. A feed added from a newer list may need a script that this one does not have: it then keeps its last download.</li>'
-	. '</ul><p>A new list never changes which feeds your aliases and groups use. The check does not send the ID of this firewall.</p></div>')
+	. '</ul><p>A new list never adds a feed to your aliases and groups, or removes one. A feed that takes its source or script from the catalog follows the new list. The check does not send the ID of this firewall.</p></div>')
 ->setWidth(3);
 
 $btn_save = new Form_Button(
@@ -768,6 +782,8 @@ print ($section);
 						<dd><?=gettext('Add Item');?></dd>
 					<dt><span class="text-danger"><i class="fa-solid fa-key"></i></span></dt>
 						<dd><?=gettext('Feed URL - http/https protocol mismatch');?></dd>
+					<dt><i class="fa-solid fa-link"></i></dt>
+						<dd><?=gettext('Take the address of this feed from the feeds catalog from now on');?></dd>
 					<dt><i class="fa-solid fa-angle-right"></i></dt>
 						<dd><?=gettext('Alternate Feed URL options');?></dd>
 					<dt><span class="text-danger"><i class="fa-solid fa-bug"></i></span></dt>
@@ -812,6 +828,8 @@ print ($section);
 											'action'	=>	$list['action'],
 											'state'		=>	$row['state'],
 											'url'		=>	$row['url'],
+											'format'	=>	$row['format'] ?? '',
+											'catalog_feed'	=>	$row['catalog_feed'] ?? '',
 											'header'	=>	$row['header'],
 											'rowid'		=>	$rowid
 											);

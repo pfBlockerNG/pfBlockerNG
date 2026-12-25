@@ -13,7 +13,7 @@ func TestAFeedTakesWhatItAsksForFromTheCatalog(t *testing.T) {
 	catalog := feedbundle.Catalog{Feeds: map[string]map[string]feedbundle.Source{
 		"ipv4": {
 			"plain":  {URL: "https://new.example/list"},
-			"keyed":  {URL: "https://new.example/{key}", Credential: "acme", BasicUser: "user", Headers: map[string]string{"X-B": "{b}", "X-A": "a"}, Script: "ip_pre_pfB_New.star"},
+			"keyed":  {URL: "https://new.example/{key}", Credential: "acme", BasicUser: "user", BasicPassword: "pass", Headers: map[string]string{"X-B": "{b}", "X-A": "a"}, Script: "ip_pre_pfB_New.star"},
 			"to_ask": {URL: "https://new.example/?key=_API_KEY_", Script: "ip_pre_pfB_New.star"},
 		},
 		"ipv6": {"six": {URL: "https://six.example/"}},
@@ -29,7 +29,7 @@ func TestAFeedTakesWhatItAsksForFromTheCatalog(t *testing.T) {
 		"a source of its own": {saved + `,"catalogFeed":"plain"`,
 			`{"url":"https://old.example/list","preScript":"ip_pre_mine.star"}`},
 		"the source is replaced as a whole": {`"url":"https://old.example/list","credentials":"me:secret","catalogFeed":"keyed","catalogSource":true`,
-			`{"url":"https://new.example/{key}","preScript":"","credential":"acme","basicUser":"user","headers":[{"name":"X-A","value":"a"},{"name":"X-B","value":"{b}"}]}`},
+			`{"url":"https://new.example/{key}","preScript":"","credential":"acme","basicUser":"user","basicPassword":"pass","headers":[{"name":"X-A","value":"a"},{"name":"X-B","value":"{b}"}]}`},
 		"a credential set the catalog no longer uses": {`"url":"https://old.example/{key}","credential":"acme","basicUser":"user","basicPassword":"pw","headers":[{"name":"X","value":"{key}"}],"catalogFeed":"plain","catalogSource":true`,
 			`{"url":"https://new.example/list","preScript":""}`},
 		"an ID that the catalog does not have": {saved + `,"catalogFeed":"gone","catalogSource":true,"catalogScript":true`,
@@ -84,5 +84,20 @@ func TestAFeedTakesWhatItAsksForFromTheCatalog(t *testing.T) {
 				t.Errorf("the store now holds %s, want what was saved, %s", again, before)
 			}
 		})
+	}
+}
+
+// WHEN a save names a feed of the catalog by something that is no ID THEN it is refused, whatever backend keeps the settings (#5692).
+func TestACatalogFeedIsNamedByAnID(t *testing.T) {
+	st := open(t, t.TempDir())
+	if _, err := st.Initialize(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	for id, valid := range map[string]bool{"spamhaus_drop": true, "": true, "Spamhaus DROP": false, "a\n": false} {
+		feed, _ := json.Marshal([]any{map[string]any{"name": "G", "feeds": []any{map[string]any{"header": "F", "url": "https://a.example/", "catalogFeed": id}}}})
+		_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": feed}})
+		if (err == nil) != valid {
+			t.Errorf("catalogFeed %q: %v", id, err)
+		}
 	}
 }

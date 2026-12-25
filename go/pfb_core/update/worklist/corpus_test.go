@@ -316,7 +316,7 @@ func corpusInput(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) (Input
 		for _, row := range feeds { // the validators are of the source the feed has
 			feed := candidate{feed: feedFor(g.Kind, group, row.(map[string]any), nil), stage: stages[g.Kind], dir: dirs[g.Kind]}
 			if source, ok := probeIdentity(feed); ok {
-				writeFile(t, feed.path(sourceRecord), source)
+				writeFile(t, feed.path(feedstage.CopySource), source)
 			}
 		}
 		p := settings["feeds/"+g.Kind]

@@ -185,9 +185,9 @@ type transfer struct {
 func (f *Fetcher) Ingest(ctx context.Context, feed Feed, req Request) Result {
 	res := f.ingest(ctx, feed, req)
 	if !res.OK {
-		os.Remove(feed.path(".orig.etag"))
-		os.Remove(feed.path(".orig.lastmod"))
-		os.Remove(feed.path(".orig.size"))
+		for _, suffix := range ValidatorSuffixes() {
+			os.Remove(feed.path(suffix))
+		}
 	}
 	return res
 }

@@ -194,15 +194,16 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 		$region = pfb_test_page_region(self::PAGE, '// issue #4454: the scripts Core keeps', "\$options_format\t\t\t= ''");
 		$region = str_replace('pfb_list_scripts_core()', 'NULL', $region, $calls);
 		$this->assertSame(1, $calls, 'before-state: the page asks Core here, and only here');
-		$vars = ['list_prefix' => 'ip', 'conf_type' => self::IPV4, 'rowid' => 0];
+		$vars = ['list_prefix' => 'ip', 'gtype' => 'ipv4', 'conf_type' => self::IPV4, 'rowid' => 0];
 		$want = ['ip_pre_pfB_Other.star' => 'ip_pre_pfB_Other.star'];
 
 		$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => $form['rowdata']])['pfb_script_options']['pre']);
+		$prior = $_POST;
 		$_POST['script_pre-0'] = 'ip_pre_pfB_Other.star';
 		try {
 			$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => []])['pfb_script_options']['pre']);
 		} finally {
-			unset($_POST['script_pre-0']);
+			$_POST = $prior;
 		}
 	}
 

@@ -2223,7 +2223,7 @@ def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-process Script",))
     assert result.ok, f"group editor render oracle failed: {result.detail}"
-    assert scrape_form_fields(resp.text).get("script_pre-0") == script
+    assert scrape_form_fields(resp.text).get("script_pre-0") == f"catalog:{script}"
 
 
 # Dual-marked ui_e2e because setup writes one config row; the module-level
