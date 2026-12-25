@@ -69,7 +69,12 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     expect(page.locator("#ztaExempt")).to_have_value("")
     expect(page.locator("#ztaShared")).not_to_be_checked()
     page.locator("#ztaShared").check()  # that alone is something to clear
-    page.once("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+
+    def agree(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.accept()
+
+    page.once("dialog", agree)
     page.locator("#bypassAll").click()
     assert len(asked) == 2, asked
     page.locator("#bypassAll").click()
