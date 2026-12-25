@@ -4879,7 +4879,7 @@ def _cname_targets(rep: reply_info) -> list[str]:
 def _reaches_blocked_name(response: Any, snap: Snapshot) -> bool:
     """Whether the answer belongs to, or has a CNAME to, a name that is blocked when asked for directly."""
     question = response.qinfo.qname_str.rstrip(".").lower()
-    if question.endswith(".in-addr.arpa"):
+    if question.endswith(".in-addr.arpa") and response.qinfo.qtype == 12:
         return False  # operate() never blocks a reverse lookup
     names = _cname_targets(response.rep)
     # operate() lets the DS (43) and DNSKEY (48) of a name resolve when only an exact entry lists it.
@@ -9044,10 +9044,11 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         # Create list of Domain/CNAMES to be evaluated
         validate = []
 
-        # Skip 'in-addr.arpa' domains, and the DS (43) and DNSKEY (48) of a name only exact-match
-        # entries list: the names below it are not listed, and validating them needs both (issue #4606).
+        # Skip a PTR (12) under in-addr.arpa (issue #5999), and the DS (43) and DNSKEY (48) of a
+        # name only exact-match entries list: the names below it are not listed, and validating
+        # them needs both (issue #4606).
         if (
-            not q_name_original.endswith(".in-addr.arpa")
+            not (q_name_original.endswith(".in-addr.arpa") and q_type == 12)
             and not bypass_dnsbl
             and not (q_type in (43, 48) and _only_exact_entry_blocks(q_name_original, get_tld(qstate), snap))
         ):
