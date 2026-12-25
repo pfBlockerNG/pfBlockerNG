@@ -291,8 +291,8 @@ def test_6048_permit_rule_never_loads_without_its_limits(download_loop_vm: Smoke
 
     **When** an Update runs while both aliases hold an entry, then while one is empty or gone,
 
-    **Then** pf first holds the rule with both limits; afterwards it never holds it without them,
-    and pfSense files a notice that names the alias it cannot resolve.
+    **Then** pf holds the rule with both limits, also when the host alias is empty (an empty table
+    matches nothing); in every other case pfSense skips the rule and files a notice that names the alias.
     """
     vm = download_loop_vm
     both = {_LIMIT_PORTS: "8443", _LIMIT_HOSTS: "192.0.2.10"}
@@ -319,18 +319,21 @@ def test_6048_permit_rule_never_loads_without_its_limits(download_loop_vm: Smoke
         rules = loaded_rules()
         assert rules and not unlimited(rules), f"expected the rule with both limits, got: {rules!r}"
 
-        for state, addresses in {
-            "empty host alias": both | {_LIMIT_HOSTS: ""},
-            "empty port alias": both | {_LIMIT_PORTS: ""},
-            "no port alias": {_LIMIT_HOSTS: both[_LIMIT_HOSTS]},
-            "no host alias": {_LIMIT_PORTS: both[_LIMIT_PORTS]},
-        }.items():
-            _set_limit_aliases(vm, addresses)
-            rules = loaded_rules()
-            assert not unlimited(rules), f"{state}: expected no rule without its limits, got: {rules!r}"
+        _set_limit_aliases(vm, both | {_LIMIT_HOSTS: ""})
+        rules = loaded_rules()
+        assert rules and not unlimited(rules), f"empty host alias: expected the rule with both limits, got: {rules!r}"
 
-        notices = h.php_eval(vm, "require_once('notices.inc'); echo json_encode(get_notices() ?: []);").stdout
-        assert _LIMIT_HOSTS in notices, f"expected a notice that names {_LIMIT_HOSTS}, got: {notices!r}"
+        for state, unresolved, addresses in (
+            ("empty port alias", _LIMIT_PORTS, both | {_LIMIT_PORTS: ""}),
+            ("no port alias", _LIMIT_PORTS, {_LIMIT_HOSTS: both[_LIMIT_HOSTS]}),
+            ("no host alias", _LIMIT_HOSTS, {_LIMIT_PORTS: both[_LIMIT_PORTS]}),
+        ):
+            _set_limit_aliases(vm, addresses)
+            h.php_eval(vm, "require_once('notices.inc'); close_notice('all');")
+            rules = loaded_rules()
+            assert not rules, f"{state}: expected pfSense to skip the rule, got: {rules!r}"
+            notices = h.php_eval(vm, "require_once('notices.inc'); echo json_encode(get_notices() ?: []);").stdout
+            assert unresolved in notices, f"{state}: expected a notice that names {unresolved}, got: {notices!r}"
     finally:
         _set_limit_aliases(vm, {})
 

@@ -4761,8 +4761,8 @@ function pfb_alias_rename_followup(string $old_name, string $new_name): bool
 	// Single-config sections store the same four keys on config/0: the DNSBL
 	// settings tab (pfblockerng_dnsbl.php) and every GeoIP continent tab
 	// (pfblockerng.php). pfSense's alias rename skips installedpackages/* here
-	// too, so the built DNSBL/GeoIP rule stops matching the stale name and
-	// silently drops its In/Out restriction (#708). The continent section names
+	// too, so the built DNSBL/GeoIP rule would keep the stale name and pfSense
+	// would skip the rule (#708). The continent section names
 	// are 'pfblockerng' + the continent name lowercased with spaces removed
 	// (the $conf_type the GeoIP page derives from $pfb['continents']).
 	$cfg0_sections = [

@@ -11942,7 +11942,7 @@ function pfb_determine_list_detail($list='', $header='', $confconfig='', $key=''
 			$pfbarr['anot' . $dir]		= $toggle_enabled('autonot' . $dir) ? 'on' : '';
 			$pfbarr['aaddrnot' . $dir]	= $toggle_enabled('autoaddrnot' . $dir) ? 'on' : '';
 			$pfbarr['agateway' . $dir]	= $conf_value('agateway' . $dir);
-			// issue #6048: by name, whatever the alias holds. pfSense skips a rule whose alias it cannot resolve, and files a notice
+			// issue #6048: by name, whatever the alias holds. pfSense skips a rule when an alias is gone or its port alias is empty; an empty address alias matches nothing
 			$pfbarr['aports' . $dir]	= $toggle_enabled('autoports' . $dir) ? $conf_value('aliasports' . $dir) : '';
 			$pfbarr['aaddr' . $dir]		= $toggle_enabled('autoaddr' . $dir) ? $conf_value('aliasaddr' . $dir) : '';
 		}
