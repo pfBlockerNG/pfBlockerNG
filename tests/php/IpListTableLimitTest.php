@@ -257,7 +257,7 @@ final class IpListTableLimitTest extends TestCase
 	public function testTheCeilingForAggregation(): void
 	{
 		$this->iprange("cat \"\$1\"\n");
-		foreach ([[5, 20], [3000000, 8000000]] as [$limit, $ceiling]) {
+		foreach ([[5, 20], [3000000, 8000000], [9000000, 9000000]] as [$limit, $ceiling]) {
 			$checked = 0;
 			$rows = str_repeat("198.51.100.1\n", $ceiling);
 			$this->assertFalse(pfb_ip_list_over_limit($rows, $checked, $limit, FALSE, TRUE), "{$ceiling} rows, limit {$limit}");
@@ -284,6 +284,17 @@ final class IpListTableLimitTest extends TestCase
 		$rows .= "198.51.100.1\n";
 		$this->assertTrue(pfb_ip_list_over_limit($rows, $checked, 2000000, TRUE, TRUE));
 		$this->assertLessThan(0.5 * $size, memory_get_peak_usage() - $before);
+	}
+
+	/** The rows are on disk only while iprange runs. When they cannot be read back whole, no part of them passes as a list. */
+	public function testRowsThatCannotBeReadBackAreNoList(): void
+	{
+		$this->iprange("printf '198.51.100.1\\n' > \"\$1\"\nexit 1\n");
+		$checked = 0;
+		$rows = self::hosts(6);
+		$this->assertTrue(pfb_ip_list_over_limit($rows, $checked, 5, TRUE, TRUE));
+		$this->assertSame('', $rows);
+		$this->assertSame([], glob("{$this->dir}/pfb_lim_*"));
 	}
 
 	/** Without iprange nothing joins the rows later either: more than the limit is too many as soon as it is seen. */
@@ -500,6 +511,11 @@ final class IpListTableLimitTest extends TestCase
 
 		$this->assertSame("45.33.32.1\n45.33.32.2\n", $this->table('v4'), $log);
 		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
+
+		file_put_contents("{$this->dir}/resolved", "45.33.32.7\n");
+		$this->suppress('v4', '');
+		$log = $this->pass('cron');
+		$this->assertSame("45.33.32.7\n", $this->table('v4'), "a refused list is resolved again, not read from its last resolution\n{$log}");
 	}
 
 	/** Advanced Invert keeps no copy from before Suppression: such a list stays as it is until a download fits. */
