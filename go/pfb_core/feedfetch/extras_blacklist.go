@@ -224,6 +224,11 @@ const stageBackup = ".pfbstagebak2_"
 // (a run killed after the link landed leaves it to be dropped beside the link); a missing target leaves no previous
 // generation to tell apart, so none is removed. A folder an interrupted publication left aside is put back first.
 func replaceDir(target string, extract func(dir string) error) bool {
+	return swapDir(target, true, extract)
+}
+
+// swapDir is replaceDir; without keep it leaves no earlier generation at all.
+func swapDir(target string, keep bool, extract func(dir string) error) bool {
 	parent, base := filepath.Dir(target), filepath.Base(target)
 	if !recoverDirs(parent) {
 		return false
@@ -276,7 +281,9 @@ func replaceDir(target string, extract func(dir string) error) bool {
 		}
 		previous = filepath.Base(previous)
 	}
-	if previous == "" {
+	if !keep {
+		previous = ""
+	} else if previous == "" {
 		return true
 	}
 	entries, _ := os.ReadDir(parent)

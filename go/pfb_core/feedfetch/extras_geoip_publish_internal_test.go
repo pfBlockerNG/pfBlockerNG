@@ -93,8 +93,8 @@ func TestAnArchiveIsPublishedByOneLinkRename(t *testing.T) {
 	assertEntry(t, share, "GeoLite2-Country.mmdb", "v2")
 	assertEntry(t, share, "LICENSE.txt", "l2")
 	assertShare(t, share, "GeoLite2-Country.mmdb", "LICENSE.txt")
-	if gens := generations(t, share, archive); len(gens) != 2 {
-		t.Errorf("generations %v, want the current and the previous", gens)
+	if gens := generations(t, share, archive); len(gens) != 1 {
+		t.Errorf("generations %v, want the current one alone: the older data is removed (#5907)", gens)
 	}
 }
 

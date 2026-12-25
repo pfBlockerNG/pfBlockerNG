@@ -303,7 +303,12 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		}
 	}
 	if x.Kind == "geoip" {
-		return f.publishGeoIP(ctx, mime, raw, x.Dir, target)
+		r := f.publishGeoIP(ctx, mime, raw, x.Dir, target)
+		if r.OK {
+			os.Remove(base) // an older archive, which pfBlockerNG 4.0 kept beside its files (#5907)
+			os.Remove(base + ".orig")
+		}
+		return r
 	}
 	return f.publishASN(ctx, cfg, mime, raw, target)
 }
