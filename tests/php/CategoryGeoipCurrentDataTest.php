@@ -14,6 +14,18 @@ final class CategoryGeoipCurrentDataTest extends TestCase
 	private const FEED = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://lists.example/a', 'header' => 'A'];
 	private const PLACEHOLDER = ['format' => 'Auto', 'state' => 'Disabled', 'url' => '', 'header' => ''];
 
+	private array $post = [];
+
+	protected function setUp(): void
+	{
+		$this->post = $_POST;
+	}
+
+	protected function tearDown(): void
+	{
+		$_POST = $this->post;	// which the editor's validation reads
+	}
+
 	/** @return array<string, array{0: array<string, mixed>, 1: bool}> */
 	public static function feedGroups(): array
 	{
@@ -107,6 +119,7 @@ final class CategoryGeoipCurrentDataTest extends TestCase
 		return [
 			'GeoIP feeds alone, stored as Never' => ['ipv4', ['row' => [self::GEOIP], 'cron' => 'Never'], 'EveryDay', ['01hour', 'EveryDay']],
 			'GeoIP feeds alone, stored hourly'   => ['ipv4', ['row' => [self::GEOIP], 'cron' => '01hour'], '01hour', ['01hour', 'EveryDay']],
+			'GeoIP feeds alone, no frequency'    => ['ipv4', ['row' => [self::GEOIP]], 'EveryDay', ['01hour', 'EveryDay']],
 			'another feed too'                   => ['ipv4', ['row' => [self::GEOIP, self::FEED], 'cron' => 'Never'], 'Never', ['Never', '01hour', 'EveryDay']],
 			'a group stored without a frequency'  => ['ipv4', ['row' => [self::FEED]], NULL, ['Never', '01hour', 'EveryDay']],
 			'a DNSBL group'                      => ['dnsbl', ['row' => [self::GEOIP], 'cron' => 'Never'], 'Never', ['Never', '01hour', 'EveryDay']],
