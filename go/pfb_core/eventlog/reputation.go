@@ -56,8 +56,8 @@ func (x *index) readReputation(path string) error {
 
 // reputationOf is what holds addr for a rule of list when that is a /24 of Reputation, else the zero Current: the feed that lists addr
 // itself, with its entry, or reputationFeed and the /24. A rule on a combined list has no feeds of its own: those of the first alias that
-// was made from the list index.find finds count, and read is what they had there. That of a continent has none either, but Reputation
-// never acts on it: only an older group of that name counts (#6049). Suppression can leave addr in a Custom List alone: it is no
+// was made from the list index.find finds count, and read is what they had there. A continent's rule has none either, but
+// Reputation never acts on a continent: only an older group of that name counts (#6049). Suppression can leave addr in a Custom List alone: it is no
 // /24 of Reputation that holds it then, but an entry that list has itself.
 func (x *index) reputationOf(action firewall.Action, list string, addr netip.Addr) (now Current, read *table) {
 	if len(x.reputation) == 0 {
