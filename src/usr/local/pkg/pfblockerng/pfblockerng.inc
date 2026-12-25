@@ -29873,7 +29873,8 @@ function pfb_daemon_filterlog() {
 													if (!ctype_print($asn_element_ex[1])) {
 														$asn_element_ex[1] = mb_convert_encoding($asn_element_ex[1], 'UTF-8',
 															mb_detect_encoding($asn_element_ex[1], 'UTF-8, ASCII, ISO-8859-1'));
-														$asn_element_ex[1] = pfb_idn_to_ascii($asn_element_ex[1]);
+														// issue #6000: IDN maps a full-width "|" or ":" to the sign that splits a field.
+														$asn_element_ex[1] = strtr((string) pfb_idn_to_ascii($asn_element_ex[1]), '|:', '  ');
 													}
 													$asn_final .= "{$asn_element_ex[0]}:{$asn_element_ex[1]}|";
 												}

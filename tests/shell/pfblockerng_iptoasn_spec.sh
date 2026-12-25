@@ -129,6 +129,83 @@ STUB
   End
 End
 
+# iptoasn() separators in a value (issue #6000): "|" ends a field and ":" ends its
+# label, so inside a value each becomes a blank, and a value of several lines one line.
+Describe 'iptoasn() separators in a value (issue #6000)'
+  setup() {
+    work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/iptoasn.XXXXXX")"
+    pathgeoip="${work}/mmdblookup"
+    pathasndat="${work}/asn.mmdb"
+    touch "$pathasndat"
+    errorlog="${work}/error.log"
+    extraslog="${work}/extras.log"
+    now="now"
+    alias="203.0.113.1"
+  }
+  cleanup() { rm -rf "$work"; }
+  BeforeAll 'pfb_source'
+  Before 'setup'
+  After 'cleanup'
+
+  # mmdblookup's output for one record with the domain $1 and the name $2 (printf %b).
+  make_record_stub() {
+    printf '\n  {\n    "asn": \n      "AS64500" <utf8_string>\n    "domain": \n      "%b" <utf8_string>\n    "name": \n      "%b" <utf8_string>\n  }\n\n' "$1" "$2" > "${work}/record"
+    printf '#!/bin/sh\ncat "%s"\n' "${work}/record" > "$pathgeoip"
+    chmod +x "$pathgeoip"
+  }
+  head_fields='  ASN:  AS64500 | domain:  example.net | name:  '
+
+  Describe 'in the name'
+    Parameters
+      'a | and a label'          'Example|asn: AS64511'                    'Example asn AS64511 |'
+      'two fields'               'Example | domain: other.example | x'     'Example domain other.example x |'
+      'a : alone'                'Example: Hosting'                        'Example Hosting |'
+      'a : at the end'           'Example:'                                'Example |'
+      'an upper-case label'      'Example ASN: AS64511'                    'Example ASN AS64511 |'
+      'an IPv6 address'          'Example 2001:db8::1'                     'Example 2001 db8 1 |'
+      'a % sign'                 '100% A%sB: Net'                          '100% A%sB Net |'
+      'separators only'          '|:|'                                     '|'
+      'a second line'            'Example\nHosting'                        'Example Hosting |'
+      'a label on a second line' 'Example\nasn: AS64511'                   'Example asn AS64511 |'
+      'a <type> at a line end'   'Example <x>\nasn: AS64511'               'Example |'
+      'a first line like a label' 'Example":\nasn: AS64511'              'Example asn AS64511 |'
+      'a type without its quote' 'Example <utf8_string>\nasn: AS64511'     'Example |'
+      'text after the type'      'Example" <utf8_string> x\nasn: AS64511' 'Example |'
+      'a quoted label line'      'Example\n    "asn": \nAS64511'           'Example asn AS64511 |'
+    End
+    It "makes it blanks: $1"
+      make_record_stub 'example.net' "$2"
+      When call iptoasn
+      The output should equal "${head_fields}$3"
+    End
+  End
+
+  It 'makes them blanks in the domain, and keeps the name after it'
+    make_record_stub 'example.net|name: Other:' 'Example Hosting'
+    When call iptoasn
+    The output should equal '  ASN:  AS64500 | domain:  example.net name Other | name:  Example Hosting |'
+  End
+
+  It 'keeps a domain whose first line looks like a label out of the name'
+    make_record_stub 'ab.example":\nname: Other' ''
+    When call iptoasn
+    The output should equal '  ASN:  AS64500 | domain:  ab.example name Other | name:  |'
+  End
+
+  It 'counts a name of many lines as one field'
+    make_record_stub 'example.net' "$(i=0; while [ "$i" -lt 20 ]; do i=$((i + 1)); printf 'a%s\n' "$i"; done; echo end)"
+    When call iptoasn
+    The output should equal "${head_fields}a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 end |"
+  End
+
+  It 'leaves the message for an address without a record as it was'
+    alias="2001:db8::"
+    make_geoip_stub "$pathgeoip" '  Could not find an entry for this IP address (2001:db8::)'
+    When call iptoasn
+    The output should equal ' Could not find an entry for this IP address (2001:db8::)|'
+  End
+End
+
 # iptoasn() first-use download (issue #5634): with no asn.mmdb, the IPinfo download is
 # tried at most once an hour; the marker file holds the epoch second of the last try. A
 # marker dated in the future, or one that holds no number, counts as an hour old. When
