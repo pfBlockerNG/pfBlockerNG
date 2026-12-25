@@ -37,7 +37,7 @@ type simulatorRig struct {
 var simulatedHosts = map[string]string{
 	"free.example": "203.0.113.200", "blocked.example": "203.0.113.200", "both.example": "192.0.2.9", "listed.example": "192.0.2.9",
 	"partly.example": "192.0.2.9 203.0.113.200", "alias.example": "tracker.example", "tracker.example": "192.0.2.9", "kids.example": "203.0.113.200",
-	"typed.example": "203.0.113.200", "land.example": "198.51.100.77", "bing.example": "203.0.113.200", "www.typed.example": "203.0.113.200", "sub.blocked.example": "203.0.113.200", "v4.example": "203.0.113.200",
+	"typed.example": "203.0.113.200", "land.example": "198.51.100.77", "bing.example": "203.0.113.200", "www.typed.example": "203.0.113.200", "sub.blocked.example": "203.0.113.200", "v4.example": "203.0.113.200", "two.example": "192.0.2.9 192.0.2.5",
 }
 
 func newSimulatorRig(t *testing.T) *simulatorRig {
@@ -234,6 +234,7 @@ func TestSimulateTrafficNamesTheLayersThatBlockAndTheirSolutions(t *testing.T) {
 			" !ip_block_stays; " + suppress + " !dns_block_stays"},
 		{plain("alias.example"), "dns cname_blocked name=tracker.example policy=" + base + " rule=tracker.example; ip blocked > dns allow_domain domain=alias.example policy=" + base +
 			" !ip_block_stays; " + suppress + " !dns_block_stays"},
+		{plain("two.example"), "ip some_blocked; ip firewall_decides > " + suppress},
 		{plain("land.example"), "ip blocked > ip permit_address address=198.51.100.77 !rule_order"},
 		{plain("gone.example"), "dns no_record rcode=NXDOMAIN > "},
 		{`{"target": "free.example", "qtype": "AAAA"}`, "dns no_record rcode=NOERROR > "},
@@ -488,6 +489,64 @@ func TestSimulateTrafficJudgesTheSetsOfAnAddress(t *testing.T) {
 	}
 }
 
+// Scenario (#4300): a set that is not loaded yet leaves the verdict open only where it could change it, and one that is made for connections that come
+// in never does.
+func TestSimulateTrafficWeighsASetThatIsNotLoaded(t *testing.T) {
+	for _, c := range []struct{ action, direction, free, blocked string }{
+		{"deny", "ingress", "pass listed", "blocked blocked"},
+		{"permit", "ingress", "pass listed", "blocked blocked"},
+		{"match", "egress", "pass listed", "blocked blocked"},
+		{"deny", "egress", "unknown unknown", "blocked blocked"},
+		{"alias_only", "", "unknown unknown", "blocked blocked"},
+		{"permit", "egress", "unknown unknown", "unknown firewall_decides"},
+	} {
+		r := newListedRig(t)
+		if _, err := r.store.Publish("ip-set/New/ipv4", []string{"203.0.113.77"}, map[string]any{"action": c.action, "listClass": "deny", "direction": strings.Fields(c.direction)}); err != nil {
+			t.Fatal(err)
+		}
+		for addr, want := range map[string]string{"203.0.113.200": c.free, "192.0.2.9": c.blocked} {
+			if s := simulate(r.lister, t, `{"target": "`+addr+`"}`).segment("ip_lists"); string(s.Status)+" "+s.Code != want {
+				t.Errorf("%s with a %s %s set not loaded: %s %s, want %s", addr, c.action, c.direction, s.Status, s.Code, want)
+			}
+		}
+	}
+}
+
+// Scenario (#4300): what opens an address depends on why its set holds it, and is named once for all the sets and only for what is blocked: Suppression
+// for the /24 that Reputation blocks as a whole, a Permit where the set is no list that Suppression opens.
+func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
+	r := newListedRig(t)
+	short := func(addr string) string { return simulate(r.lister, t, `{"target": "`+addr+`"}`).short() }
+	out := map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"egress"}}
+	r.set("ip-set/Twice/ipv4", out, "192.0.2.9", "203.0.113.70")
+	r.set("ip-set/In/ipv4", map[string]any{"action": "permit", "listClass": "permit", "direction": []string{"ingress"}}, "192.0.2.9", "203.0.113.90")
+	r.set("ip-set/Inverted/ipv4", map[string]any{"action": "deny", "listClass": "native", "direction": []string{"egress"}}, "203.0.113.80")
+	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"A1_v4":["198.51.100.7"]}}}`)
+	r.lists(map[string]string{"deny/A1_v4": "192.0.2.0/25 198.51.100.0/24", "deny/Land_v4": "", "deny/S1_v4": "192.0.2.9", "native/N1_v4": "203.0.113.80"},
+		`{"pfB_Abuse_v4":["deny/A1_v4","deny/Land_v4"],"pfB_Twice_v4":["deny/S1_v4"],"pfB_Inverted_v4":["native/N1_v4"]}`)
+	for addr, want := range map[string]string{
+		"192.0.2.9":    "ip blocked > ip suppress_address address=192.0.2.9", // two Deny sets, and a Permit for what comes in
+		"198.51.100.8": "ip blocked > ip suppress_address address=198.51.100.8",
+		"203.0.113.70": "ip blocked > ip permit_address address=203.0.113.70 !rule_order", // in no list that is published now
+		"203.0.113.80": "ip blocked > ip permit_address address=203.0.113.80 !rule_order",
+		"203.0.113.90": "none > ",
+	} {
+		if got := short(addr); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", addr, got, want)
+		}
+	}
+	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"Abuse_custom_v4":["198.51.100.7"]}}}`)
+	r.lists(map[string]string{"deny/A1_v4": "", "deny/Abuse_custom_v4": "198.51.100.0/24"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	for addr, want := range map[string]string{ // the administrator typed 198.51.100.7, and Reputation made it the /24
+		"198.51.100.8": "ip blocked > ip suppress_address address=198.51.100.8",
+		"198.51.100.7": "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7",
+	} {
+		if got := short(addr); got != want {
+			t.Errorf("%s, of a Custom List with Reputation:\n got %s\nwant %s", addr, got, want)
+		}
+	}
+}
+
 // Scenario (#4300): a client that the Resolver ACL keeps out is told so, and that the ACL is what to change.
 func TestSimulateTrafficDiagnosesTheResolverACL(t *testing.T) {
 	ends := func(s dns.Segment, a dns.Answer) dns.Trace {
@@ -529,6 +588,7 @@ func TestSimulateTrafficRefusesWhatItCannotSimulate(t *testing.T) {
 		`{"target": "999.1.1.1"}`:                      "target",
 		`{"target": "http://127.1/"}`:                  "target",
 		`{"target": "0x7f.0.0.0x1"}`:                   "target",
+		`{"target": "192。0。2。9"}`:                      "target",
 		`{"target": "http://[fe80::1%25em0]/"}`:        "target",
 		`{"target": "http://[2001:db8::1"}`:            "target",
 		`{"target": "http://[2001:db8::1]x/"}`:         "target",

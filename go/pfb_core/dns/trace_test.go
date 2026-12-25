@@ -429,7 +429,8 @@ func TestATraceOpensAndCachesNothing(t *testing.T) {
 // asks nothing with NoUpstream.
 func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 	r := newTraceRig(t, func(r *traceRig) {
-		r.set.SafeSearch = append(r.set.SafeSearch, dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"})
+		r.set.SafeSearch = append(r.set.SafeSearch, dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"},
+			dnsbl.SafeSearch{Host: "lost.example", A: "cname", AAAA: "gone.example", List: "youtube"})
 	})
 	real := []netip.Addr{netip.MustParseAddr("203.0.113.9")}
 	for _, c := range []struct {
@@ -442,6 +443,7 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 		{TraceQuery{Name: "shop.example"}, &Withheld{true, real}}, // blocked by its CNAME target, so already resolved
 		{TraceQuery{Name: "free.example"}, nil},
 		{TraceQuery{Name: "search.example"}, nil},
+		{TraceQuery{Name: "lost.example"}, nil},                                // sent to a name that does not exist
 		{TraceQuery{Name: "search.example", Type: 28}, &Withheld{Known: true}}, // the redirect has no IPv6
 		{TraceQuery{Name: "v4.example", Type: 28}, &Withheld{Known: true}},
 	} {
@@ -452,6 +454,12 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 		if res := steps(got); c.q.Name == "ads.example" && !strings.Contains(res, "resolution skipped not_needed") {
 			t.Errorf("the steps are %s", res)
 		}
+	}
+	for len(r.up.queries) > 0 {
+		<-r.up.queries
+	}
+	if r.trace(TraceQuery{Name: "shop.example"}); len(r.up.queries) != 1 {
+		t.Errorf("a name blocked by its CNAME target was asked %d times", len(r.up.queries))
 	}
 	layers := detailsOf[[]decider.LayerTrace](t, r.trace(TraceQuery{Name: "doh.example"}), SegmentLayers)
 	if last := layers[len(layers)-1]; last.Feature != "safeSearchDoh" {

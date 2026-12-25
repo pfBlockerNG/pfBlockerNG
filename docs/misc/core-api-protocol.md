@@ -2135,7 +2135,7 @@ Input that is no traffic is `invalid_argument`, naming the field. An address ski
 |---|---|---|
 | `blocked` | `blocked` | a set that pfBlockerNG's own rules block for connections that go out holds it, or CrowdSec's. Whether those rules are in place, such as an interface chosen for them, is for the firewall's step |
 | `firewall_decides` | `unknown` | such a set and a Permit set hold it, so the order of the rules decides; or no such set does, but one for the administrator's own rules (`alias_only`), a combined set that the administrator chose included |
-| `unknown` | `unknown` | Core cannot tell what a set holds, and no other blocks the address |
+| `unknown` | `unknown` | Core cannot tell what a set holds that could block the address, and no other does. A set for connections that come in, or a Match set, does not count |
 | `listed` | `pass` | sets say something of it, and none blocks a connection that goes out: a set for connections that come in, a Permit or Match set, an unlock, Suppression |
 | `no_match` | `pass` | no set says anything of it |
 
@@ -2162,7 +2162,7 @@ after that Update. What Core cannot tell has no solution.
 | `dns` | `allow_client` (`client`) | let the client ask, in the Resolver ACL |
 | `ip` | `suppress_address` (`address`) | add it to Suppression |
 | `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the group's Custom List, which Suppression does not open. For one with Enable Domain/AS it is `suppress_address` |
-| `ip` | `permit_address` (`address`) | add it to a Permit group, where Suppression does not help: a GeoIP list, a set that is not suppressed, or Suppression is off |
+| `ip` | `permit_address` (`address`) | add it to a Permit group, where Suppression does not help, or not for sure: a GeoIP list, a set that is not suppressed, or Suppression is off |
 | `ip` | `end_crowdsec_decision` (`table`, `entry`, `address`) | delete CrowdSec's decision |
 
 | Guardrail | Meaning |

@@ -176,7 +176,7 @@ func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 		return "", a, nil
 	}
 	name, err = plainDomain("target", host)
-	last := strings.ToLower(bare[strings.LastIndex(bare, ".")+1:])
+	last := name[strings.LastIndex(name, ".")+1:]
 	if err != nil || strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x") { // no domain ends in a number: an address mistyped
 		return "", address, refused
 	}
@@ -255,13 +255,15 @@ func judge(a listedAddress) (dns.StepStatus, string) {
 	var blocked, permitted, others bool
 	unknown := slices.Contains(a.Unknown, "sets")
 	for _, s := range a.Sets {
+		permits := s.Action == "permit" && slices.Contains(s.Direction, "egress")
 		switch {
 		case s.State == update.SetUnknown:
-			unknown = true
+			unknown = unknown || blocks(s) || permits || s.Action == "alias_only"
+			permitted = permitted || permits // it may be
 		case s.State != update.SetHeld: // an unlock or Suppression keeps it out
 		case blocks(s):
 			blocked = true
-		case s.Action == "permit" && slices.Contains(s.Direction, "egress"):
+		case permits:
 			permitted = true
 		case s.Action == "alias_only":
 			others = true
@@ -433,12 +435,18 @@ func ipSolutions(judged []simulatedAddress, suppression bool) (out []solution) {
 			if len(s.Feeds) == 0 && slices.Contains(a.Unknown, "feeds") {
 				continue // the change depends on the list
 			}
-			permit, suppress := len(s.Feeds) == 0 && s.Reputation == nil, s.Reputation != nil
+			permit, suppress := len(s.Feeds) == 0, false
 			for _, f := range s.Feeds {
 				switch f.Kind {
 				case update.KindCustom:
+					if rep := s.Reputation; rep != nil && rep.Network == f.Entry { // nobody typed the /24, which Suppression opens
+						if suppress = true; rep.Feed != f.Feed {
+							continue
+						}
+						f.Entry = rep.Entry
+					}
 					add("remove_custom_entry", map[string]string{"address": a.Address, "table": s.Table, "feed": f.Feed, "entry": f.Entry})
-				case update.KindGeoIP: // Suppression does not open a continent's set
+				case update.KindGeoIP: // a country's networks: Suppression opens those of a group's own row, and none of a continent's set
 					permit = true
 				default:
 					suppress = true
