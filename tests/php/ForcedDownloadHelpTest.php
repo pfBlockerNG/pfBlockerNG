@@ -18,7 +18,7 @@ final class ForcedDownloadHelpTest extends TestCase
 	public function testTheHoldHelpNamesTheForcedDownloadOfAllFeeds(): void
 	{
 		$this->assertSame(1, preg_match('~<dt><strong>HOLD</strong></dt><dd>(.*?)</dd>~', self::page('pfblockerng_category_edit.php'), $help), 'the HOLD help was not found');
-		$this->assertSame('Download List only once. To download it again, set Force download to All feeds or All downloadable data on Update.', strip_tags($help[1]));
+		$this->assertSame('Download List only once. It is downloaded again if its saved download is lost, or if you set Force download to All feeds or All downloadable data on Update.', strip_tags($help[1]));
 	}
 
 	public function testTheNeverHelpNamesTheForcedDownloadOfAllFeeds(): void

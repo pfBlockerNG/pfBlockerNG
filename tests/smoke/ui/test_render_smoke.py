@@ -251,6 +251,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4",
         (
             "Suppression CIDR Limit",  # issue #3413: the per-list IPv4 override of the IP tab's global limit
+            "It is downloaded again if its saved download is lost",  # the HOLD help (issue #6055)
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
@@ -265,6 +266,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl",
         (
             "No script runs on the <strong>Custom List</strong>",
+            "It is downloaded again if its saved download is lost",  # the HOLD help (issue #6055)
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
