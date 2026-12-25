@@ -497,23 +497,26 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 	})
 }
 
+// europe has fx block Germany, of the continent Europe, whose country list holds 93.184.218.0/24.
+func europe(t *testing.T, fx *loopFixture) {
+	t.Helper()
+	groups := []any{}
+	for _, name := range continents {
+		groups = append(groups, map[string]any{"name": name, "action": "Disabled"})
+	}
+	groups[slices.Index(continents, "pfB_Europe")] = map[string]any{"name": "pfB_Europe", "action": "Deny_Inbound", "listClass": "deny",
+		"countriesV4": []any{map[string]any{"code": "DE"}}}
+	fx.settings["feeds/geoip"] = map[string]any{"groups": groups}
+	mkdirs(t, filepath.Join(fx.geoip, "cc"))
+	touch(t, filepath.Join(fx.geoip, "cc", "DE_v4.txt"), "93.184.218.0/24\n")
+}
+
 // GIVEN a part of a build that fails
 // THEN it is open; an Update in which the part works again closes it.
 func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 	top1m := func(fx *loopFixture) {
 		policy := fx.settings["policy/dnsbl"]
 		policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(2), []any{map[string]any{"tld": "com"}}
-	}
-	europe := func(t *testing.T, fx *loopFixture) {
-		groups := []any{}
-		for _, name := range continents {
-			groups = append(groups, map[string]any{"name": name, "action": "Disabled"})
-		}
-		groups[slices.Index(continents, "pfB_Europe")] = map[string]any{"name": "pfB_Europe", "action": "Deny_Inbound", "listClass": "deny",
-			"countriesV4": []any{map[string]any{"code": "DE"}}}
-		fx.settings["feeds/geoip"] = map[string]any{"groups": groups}
-		mkdirs(t, filepath.Join(fx.geoip, "cc"))
-		touch(t, filepath.Join(fx.geoip, "cc", "DE_v4.txt"), "93.184.218.0/24\n")
 	}
 	for _, tc := range []struct {
 		name        string

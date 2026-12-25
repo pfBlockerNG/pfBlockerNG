@@ -1625,7 +1625,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `compressed_mime_not_allowed` | download | the compressed body holds no list, but a file of another type |
 | `continent_set_failed` | parse | a GeoIP continent set was not built |
 | `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
-| `country_conversion_failed` | parse | the country lists were not made from the GeoIP download |
+| `country_conversion_failed` | parse | the country lists were not made from the GeoIP download; the next daily run tries again, from the files that are there |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
 | `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |

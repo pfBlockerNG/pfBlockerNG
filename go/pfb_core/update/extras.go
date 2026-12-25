@@ -23,7 +23,9 @@ import (
 // data only a successful MaxMind download is reported, as the check of the country data it is (#5863): the scheduler did not
 // capture its id. The country conversion runs only when its source changed: after a new MaxMind download (the geoip.update
 // marker the download leaves) or when the country folder lacks its data. It is left out
-// when there is neither MaxMind access nor a CSV to convert.
+// when there is neither MaxMind access nor a CSV to convert. CSVs left unconverted (feedfetch.GeoIPUnconverted: a conversion that failed,
+// was stopped, or was skipped as the database download failed) are converted by the next due extra:dcc, whatever its downloads did, and by
+// no other Update but one that downloads them again (issue #5899).
 //
 // The stage never removes geoip.update: the continent sets and the geoip-format feeds read it later in the Update, as
 // today (apply.inc:3844; removed at the end of the pass, :4282). The caller clears it with ClearGeoIPUpdate once those
@@ -73,7 +75,17 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	convert := func(ctx context.Context) bool {
 		ok := x.Convert(ctx)
 		out.Converted = &ok
-		return ok
+		if !ok {
+			os.WriteFile(x.unconverted(), []byte(x.Locale), 0o644)
+			return false
+		}
+		out.GeoIPChanged, out.Changed = true, true
+		// The new lists count as new until their consumers have succeeded, as a download's do. Without that marker the next daily run
+		// converts them again.
+		if os.WriteFile(x.geoIPUpdate(), nil, 0o644) == nil {
+			os.Remove(x.unconverted())
+		}
+		return true
 	}
 	marker := x.geoIPUpdate()
 	for _, id := range []string{"extra:dcc", "extra:bl"} {
@@ -97,7 +109,6 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		}
 		v := feedfetch.ExtrasVerb{Name: strings.TrimPrefix(id, "extra:"), Args: []string{"scheduled"}, GeoIPShare: x.GeoIPShare,
 			DBDir: x.DBDir, Settings: settings, Force: again && x.Redownload != "ip", Log: x.Log, Errors: x.Errors, ASNTable: x.ASNTable}
-		converted := false
 		if id == "extra:bl" {
 			if !x.Enabled || len(providers) == 0 {
 				if isDue {
@@ -111,13 +122,15 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 				if !exists(marker) && !x.countriesMissing() || x.nothingToConvert() {
 					return true
 				}
-				converted = x.Convert != nil && convert(ctx)
-				return converted
+				return x.Convert != nil && convert(ctx)
 			}
 		}
 		code, res := x.RunVerb(ctx, v)
 		out.Rows = append(out.Rows, res.Rows...)
-		out.GeoIPChanged = out.GeoIPChanged || converted
+		if id == "extra:dcc" && out.Converted == nil && x.Convert != nil && exists(x.unconverted()) && !x.nothingToConvert() &&
+			(isDue || slices.ContainsFunc(res.Rows, func(r feedfetch.ExtrasRow) bool { return r.Download == feedfetch.GeoIPCSV && r.OK })) {
+			convert(ctx)
+		}
 		out.Changed = out.Changed || id == "extra:dcc" && (code == 2 || code == 3)
 		switch {
 		case downloaded("geoip", res.Rows), again && downloaded("blacklist", res.Rows):
@@ -136,7 +149,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		if x.Log != nil {
 			fmt.Fprintf(x.Log, "\n  MaxMind locale changed (%q to %q): converting the country lists again\n", recorded, x.Locale)
 		}
-		out.GeoIPChanged = convert(ctx) || out.GeoIPChanged
+		convert(ctx)
 	}
 	return out
 }
@@ -169,7 +182,7 @@ func downloaded(kind string, rows []feedfetch.ExtrasRow) bool {
 // file of the configured locale, the English one for the continent names, and both Blocks files: without them it fails,
 // and the next MaxMind download brings them),
 // and the locale the lists record (.geoip_locale, written by the conversion; none for lists built before it was recorded) is
-// not the configured one.
+// not the configured one. A locale whose conversion failed waits for the daily run (issue #5899).
 func (x Extras) localeChanged() (recorded string, changed bool) {
 	if x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "" || x.countriesMissing() {
 		return "", false
@@ -182,7 +195,8 @@ func (x Extras) localeChanged() (recorded string, changed bool) {
 	}
 	b, _ := os.ReadFile(filepath.Join(x.CCDir, ".geoip_locale"))
 	recorded = strings.TrimSpace(string(b))
-	return recorded, recorded != x.Locale
+	failed, err := os.ReadFile(x.unconverted())
+	return recorded, recorded != x.Locale && (err != nil || string(failed) != x.Locale)
 }
 
 // ClearGeoIPUpdate removes geoip.update, the marker of a MaxMind download not yet consumed: the caller's, once the
@@ -195,6 +209,9 @@ func (x Extras) ClearGeoIPUpdate() error {
 }
 
 func (x Extras) geoIPUpdate() string { return filepath.Join(x.DBDir, "geoip.update") }
+
+// unconverted is feedfetch.GeoIPUnconverted; after a conversion that failed it holds the locale of that conversion.
+func (x Extras) unconverted() string { return filepath.Join(x.DBDir, feedfetch.GeoIPUnconverted) }
 
 // countriesMissing: the country folder lacks the ISO list or the Top Spammers list the conversion publishes.
 func (x Extras) countriesMissing() bool {
