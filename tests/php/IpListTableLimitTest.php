@@ -220,13 +220,113 @@ final class IpListTableLimitTest extends TestCase
 	public function testAnAggregationThatFailsCountsTheRows(): void
 	{
 		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
-		foreach (["echo 198.51.100.0/28\nexit 1\n", "exit 0\n"] as $body) {
+		foreach (["echo 198.51.100.0/28\nexit 1\n", "exit 0\n", "printf '198.51.100.0/28\n198.51.1'\n"] as $body) {
 			$this->iprange($body);
 			$this->download('Feed', self::hosts(self::LIMIT + 1));
 			$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), $body);
 			$this->download('Feed', str_repeat(self::hosts(self::LIMIT), 3));
 			$this->assertSame([], $this->open(), "{$body}: repeated rows count once");
 		}
+	}
+
+	public function testARefusedFirstDownloadBesideOtherListsWaitsForItsSchedule(): void
+	{
+		$this->download('Good', self::GOOD);
+		$this->configure([['Good', self::GOOD], ['Feed', self::hosts(self::LIMIT + 1)]]);
+		$log = $this->pass();
+		$this->assertStringContainsString('[ Feed_v4 ] More than ' . self::LIMIT . ' networks', $log, 'given: the new list is refused');
+		$this->assertSame(self::GOOD, $this->text("{$GLOBALS['pfb']['aliasdir']}/pfB_Probe_v4.txt"), 'given: the other list stays');
+
+		$log = $this->pass('cron');
+		$this->assertStringNotContainsString('More than ', $log, 'a pass in which it is not due does not read it again');
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
+
+		$this->limit(self::LIMIT + 1);
+		$log = $this->pass('cron');
+		$this->assertStringContainsString('198.51.100.9', $this->text($this->member('Feed')), "a raised limit lets the kept download load\n{$log}");
+		$this->assertSame([], $this->open());
+	}
+
+	public function testARefusedListDoesNotHoldBackASuppressionChange(): void
+	{
+		$ip = 'installedpackages/pfblockerngipsettings/config/0';
+		config_set_path("{$ip}/suppression", 'on');
+		config_set_path("{$ip}/v4suppression", base64_encode("45.33.32.77/32\n"));
+		$this->download('Feed', "45.33.32.1\n");
+		$rows = '';
+		for ($i = 1; $i <= self::LIMIT + 1; $i++) {
+			$rows .= "45.33.32.{$i}\n";
+		}
+		$this->download('Feed', $rows);
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: the list was refused');
+		$this->assertStringContainsString('45.33.32.77', $this->text(pfb_supp_applied_path()), 'given: the entry is applied');
+
+		config_set_path("{$ip}/v4suppression", '');
+		$this->pass('cron');
+
+		$this->assertSame("45.33.32.1\n", $this->text($this->member('Feed')), 'the last good list stays');
+		$this->assertStringNotContainsString('45.33.32.77', $this->text(pfb_supp_applied_path()), 'and the change counts as applied, so later passes do not build the lists again');
+	}
+
+	public function testTheEntryNamesTheLimitTheListWasReadWith(): void
+	{
+		$this->download('Feed', self::hosts(self::LIMIT + 1));
+		$this->limit(100);
+
+		$this->pass('cron');
+
+		$this->assertSame(['pfB_Probe_v4' => '[ pfB_Probe_v4 - Feed_v4 ] more than ' . self::LIMIT . ' networks, the Firewall Maximum Table Entries'], $this->open());
+	}
+
+	public function testAHoldFeedKeepsItsListAndIsNotDownloadedAgain(): void
+	{
+		$this->configure([['Feed', self::hosts(self::LIMIT + 1)]]);
+		config_set_path('installedpackages/pfblockernglistsv4/config/0/row/0/state', 'Hold');
+		$log = $this->pass();
+
+		$this->assertStringContainsString('(Hold: no retry)', $log);
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
+	}
+
+	public function testADisabledRowDoesNotKeepTheEntryOpen(): void
+	{
+		$this->configure([['A', self::hosts(20)], ['B', self::GOOD]]);
+		$this->pass();
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: A is refused');
+
+		config_set_path('installedpackages/pfblockernglistsv4/config/0/row/0/state', 'Disabled');
+		$this->pass();
+
+		$this->assertSame([], $this->open());
+	}
+
+	public function testAnIpv6ListIsNeverAggregated(): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
+		$this->iprange("echo 0.0.38.6\n");
+		$rows = '';
+		for ($i = 1; $i <= self::LIMIT + 1; $i++) {
+			$rows .= '2606:4700:' . dechex($i) . "::/48\n";
+		}
+		$this->download('Feed', $rows, 'v6');
+
+		$this->assertArrayHasKey('pfB_Probe_v6', $this->open());
+		$this->assertSame("::{$GLOBALS['pfb']['ip_ph']}\n", $this->text($this->member('Feed', 'v6')), 'a first IPv6 download leaves the IPv6 placeholder');
+	}
+
+	public function testAListNearALargeLimitTakesLittleMemory(): void
+	{
+		$rows = '';
+		for ($i = 0; $i < 1150000; $i++) {
+			$rows .= long2ip(0x2d000000 + $i * 4) . "/30\n";
+		}
+		$checked = 0;
+		memory_reset_peak_usage();
+		$before = memory_get_peak_usage();
+		$this->assertFalse(pfb_ip_list_over_limit($rows, $checked, 1150000, TRUE, FALSE));
+		$rows .= "45.255.255.1\n45.255.255.1\n";
+		$this->assertTrue(pfb_ip_list_over_limit($rows, $checked, 1150000, TRUE, FALSE), 'the count is exact');
+		$this->assertLessThan(100 * 1048576, memory_get_peak_usage() - $before);
 	}
 
 	public function testAListOfRepeatedRowsStaysSmallInMemory(): void

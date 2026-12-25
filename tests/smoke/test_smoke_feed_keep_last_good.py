@@ -103,8 +103,8 @@ def test_failed_feed_keeps_last_good_list_past_threshold(deployed_vm: SmokeVM) -
 def test_ip_list_over_the_table_limit_keeps_the_last_good_list(deployed_vm: SmokeVM) -> None:
     """issue #6016: a list with more networks than Firewall Maximum Table Entries is refused until it fits.
 
-    Given a feed whose list is in its pf table, and Firewall Maximum Table Entries set to 100 (no filter reload follows, so
-    pf itself still takes more),
+    Given a feed whose list is in its pf table, and Firewall Maximum Table Entries set to 100 (no filter reload follows,
+    so pf itself still takes more),
     When the feed grows to 150 addresses and an Update downloads it,
     Then the table keeps the earlier list and the sync status names the alias,
     And once the limit is back, the next Update loads the same download and the entry closes.
