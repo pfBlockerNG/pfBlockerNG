@@ -19,6 +19,7 @@ import (
 
 // fixture is one IPv4 group "G4" with one feed "A" in a temporary feed folder, published once from baseline.
 type fixture struct {
+	down  *atomic.Bool // the source answers 404 (keptFixture)
 	dir   string
 	stage *feedstage.Stage
 	group map[string]any

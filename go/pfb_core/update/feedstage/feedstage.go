@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -419,6 +421,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			}) != nil) {
 				return failedFeed(f.ID, "whois", "whois_failed")
 			}
+			if s.recordSource(feed, f) != nil {
+				return failedFeed(f.ID, "whois", "whois_failed")
+			}
 			sourceChanged, whoisPartial, whoisNoPrefixes = true, whois.Failed, whois.NoPrefixesOnly
 			answered = !whois.Failed
 		default:
@@ -491,6 +496,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				return failedFeed(f.ID, "fetch", "probe_record_remove_failed")
 			}
 			sourceChanged, clearFail, answered = ingested.Status != httpStatusNotModified, true, !probeKept
+			if s.recordSource(feed, f) != nil {
+				return failedFeed(f.ID, "fetch", "run_folder_failed")
+			}
 			if probeKept {
 				// The ingest consumed the live probe body, which a failure later in the run must not leave to be staged again.
 				retire = slices.Clone(probeFiles)
@@ -885,6 +893,50 @@ func (s *Stage) scriptInput(path string) string {
 	return filepath.Base(path) + " " + content
 }
 
+// SourceIdentity names the source f is downloaded or resolved from, by a digest: the transfer request's URL, user and rsync flag, or the
+// names. The password is no part of it, nor any value of a credential set: what the same URL gave the same user is that source's content
+// whatever the password. A feed with a credential set is named by its template and its set. A custom list has none, nor a feed whose
+// source is refused.
+func (s *Stage) SourceIdentity(f Feed) (string, bool) {
+	request, reason := s.Request(f)
+	var parts []string
+	switch {
+	case f.Custom:
+		return "", false
+	case f.Format == "whois" || f.Format == "asn":
+		parts = []string{f.Format, s.listSource(f)}
+	case f.Request != nil && f.Source != "":
+		parts = []string{fmt.Sprintf("%q", f.Template), f.Credential}
+	case reason != "":
+		return "", false
+	default:
+		parts = []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:]), true
+}
+
+// recordSource writes the CopySource of the run's download.
+func (s *Stage) recordSource(run feedfetch.Feed, f Feed) error {
+	source, ok := s.SourceIdentity(f)
+	if !ok {
+		return nil // a custom list
+	}
+	return newFile(feedPath(run, CopySource), func(w io.Writer) error { _, err := io.WriteString(w, source); return err })
+}
+
+// ofAnotherSource reports whether the saved download of f came from another source than f has now. Without a record of it, it counts as
+// this source's.
+func (s *Stage) ofAnotherSource(f Feed) bool {
+	record := feedPath(feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}, CopySource)
+	if !regularExists(record) {
+		return false
+	}
+	recorded, err := os.ReadFile(record)
+	source, _ := s.SourceIdentity(f)
+	return err == nil && string(recorded) != source
+}
+
 // SettingsChanged reports whether a parse of f's saved download would not make the lists f has: a setting that the parse reads, or a list
 // script, is not the one they were made with, or the script was edited since (issue #5909). The caller made sure that
 // both the lists and the download are there.
@@ -898,10 +950,11 @@ func (s *Stage) SettingsChanged(f Feed) bool {
 }
 
 // settingsChanged is SettingsChanged for the list scripts found. Lists without a record are left
-// alone: nothing says what they were made with.
+// alone: nothing says what they were made with. So are those of a download of another source, which waits for the feed's next check, and
+// DNSBL lists while no ICANN TLDs are loaded, as a parse would leave the Adblock hostnames out.
 func (s *Stage) settingsChanged(f Feed, pre, post string) bool {
 	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}
-	if !regularExists(feedPath(live, parsedSource+"."+digest.XXH128)) {
+	if !regularExists(feedPath(live, parsedSource+"."+digest.XXH128)) || s.ofAnotherSource(f) || f.Kind == "dnsbl" && s.Config.ICANN.Len() == 0 {
 		return false
 	}
 	recorded, norm := recordedSource(live), feedPath(live, ".norm")

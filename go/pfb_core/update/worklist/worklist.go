@@ -11,8 +11,6 @@ package worklist
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -196,6 +193,9 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		for _, c := range cands {
 			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) {
 				b.pending[c.feed.ID] = true
+			}
+			if source, ok := probeIdentity(c); ok && c.stop == "" && fetched(c) {
+				_ = dropStaleValidators(c, source) // a download of before the record gets one; without it the next apply tries again
 			}
 			switch {
 			case b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)):
@@ -564,6 +564,13 @@ func (b *builder) check(c candidate) verdict {
 	probe := c.stage.Fetcher.Probe(b.ctx, feedfetch.Feed{Dir: c.dir, Name: f.Name}, request)
 	switch probe.Decision {
 	case feedfetch.Unchanged:
+		// The source has the bytes of the saved download, which is its own from now on.
+		if source, ok := probeIdentity(c); ok {
+			if recorded, err := readRecord(c.path(feedstage.CopySource)); (err != nil || recorded != source) &&
+				writeWhole(c.path(feedstage.CopySource), source) != nil {
+				return verdict{stop: "probe_source_write_failed"}
+			}
+		}
 		return verdict{verdict: feedstage.VerdictUnchanged, outcome: OutcomeSuccess, probed: true}
 	case feedfetch.Changed:
 		if source, ok := probeIdentity(c); ok && regularExists(c.path(".probe")) &&
@@ -811,25 +818,8 @@ func suffix(kind string) string { return map[string]string{"ipv4": "_v4", "ipv6"
 
 func (c candidate) path(suffix string) string { return filepath.Join(c.dir, c.feed.Name+suffix) }
 
-// probeIdentity names the source that a kept probe body and the published copy's validators are of: the transfer request's URL, user and rsync flag, by a digest.
-// The password is no part of it, nor any value of a credential set: a body fetched from the same URL as the same user is that
-// source's content whatever the password. A feed with a credential set is named by its template and its set. A feed that
-// transfers nothing has none.
-func probeIdentity(c candidate) (string, bool) {
-	if c.feed.Custom || c.feed.Format == "whois" || c.feed.Format == "asn" {
-		return "", false
-	}
-	request, reason := c.stage.Request(c.feed)
-	if reason != "" {
-		return "", false
-	}
-	parts := []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
-	if c.feed.Request != nil {
-		parts = []string{fmt.Sprintf("%q", c.feed.Template), c.feed.Credential}
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return hex.EncodeToString(sum[:]), true
-}
+// probeIdentity names the source a kept probe body stands for.
+func probeIdentity(c candidate) (string, bool) { return c.stage.SourceIdentity(c.feed) }
 
 // dropStaleProbe removes a kept probe body, its validators and its record unless the record names source: the next
 // ingest publishes a kept body without fetching (feedfetch), so a body fetched for another source must never reach it.
@@ -847,19 +837,22 @@ func dropStaleProbe(c candidate, source string) error {
 	return errors.Join(errs...)
 }
 
-// dropStaleValidators removes the published copy's validators when they are of another source than source, or of an unknown one, and
-// records source ("": no record): docs/misc/feeds-catalog.md, "A feed's ID".
+// dropStaleValidators removes the validators of the saved download when it came from another source than source: the next check then
+// asks the new address for its list, where one older than the copy would be "not modified" (issue #5692). Without a record nobody knows
+// whose they are: they go too, and from then on the download counts as source's, so that a later change of the source is seen (issue
+// #5909).
 func dropStaleValidators(c candidate, source string) error {
-	if source == "" {
-		return removeIfExists(c.path(feedstage.CopySource))
-	}
-	if recorded, err := readRecord(c.path(feedstage.CopySource)); err == nil && recorded == source {
+	recorded, err := readRecord(c.path(feedstage.CopySource))
+	if source == "" || err == nil && recorded == source {
 		return nil
 	}
 	for _, suffix := range feedfetch.ValidatorSuffixes() {
 		if err := removeIfExists(c.path(suffix)); err != nil {
 			return err
 		}
+	}
+	if err == nil || !present(c.path(".orig")) {
+		return nil
 	}
 	return writeWhole(c.path(feedstage.CopySource), source)
 }

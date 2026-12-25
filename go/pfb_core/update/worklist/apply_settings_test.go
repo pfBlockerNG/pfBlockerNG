@@ -1,10 +1,14 @@
 package worklist
 
 import (
+	"context"
+	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
@@ -19,7 +23,8 @@ const saved = "1.2.3.4\n5.0.0.0/8\n"
 // madeFixture is a fixture whose list a Reload made from saved, with the list scripts a and b at hand; script selects the pre-script.
 func madeFixture(t *testing.T, keep func(f *fixture)) (f *fixture, requests func() int32) {
 	t.Helper()
-	f, hits, _ := keptFixture(t, keep)
+	f, hits, down := keptFixture(t, keep)
+	f.down = down
 	f.stage.Config = feedstage.Config{Suppression: true}
 	dir := t.TempDir()
 	f.stage.Paths.ScriptDirs = []string{dir}
@@ -44,7 +49,7 @@ func (f *fixture) reload(t *testing.T) string {
 
 // Scenario Outline: a changed parse setting takes effect at the next apply, and at the next manual Update of a feed that is not downloaded again
 // GIVEN a feed with its list and its saved download, whose source has another list by now
-// WHEN a setting its list was made with changes, its URL too, and that Update runs
+// WHEN a setting its list was made with changes, and that Update runs
 // THEN the list is what a Reload makes with the new setting, and the source is not asked;
 // WHEN the Update runs again THEN the feed is not parsed again.
 func TestAnApplyFollowsAChangedParseSetting(t *testing.T) {
@@ -77,7 +82,6 @@ func TestAnApplyFollowsAChangedParseSetting(t *testing.T) {
 					before := f.reload(t)
 
 					c.change(f)
-					f.setURL(f.row()["url"].(string) + "/moved")
 					plan, results := f.update(t, in)
 					if len(results) != 1 || results[0].Disposition != "reparsed" || requests() != 0 || len(plan.PendingFeeds) != 0 {
 						t.Errorf("expected the feed parsed again without a request and not pending, actual %+v after %d, pending %q",
@@ -177,24 +181,126 @@ func TestAnApplyParsesAListWithAnEmptyRecordOnce(t *testing.T) {
 func TestAnApplyParsesAFeedWhoseCredentialIsMissing(t *testing.T) {
 	t.Parallel()
 	f, _ := madeFixture(t, scheduledOrKept["scheduled"])
+	f.withSet(Input{}, "") // the feed's source, before it is downloaded
 	f.reload(t)
 	f.group["suppressionCidr"] = int64(16)
-	item := onlyItem(t, build(t, f.withSet(Input{Trigger: "apply"}, "")))
+	in := f.input(Input{Trigger: "apply"})
+	in.Settings["credentials"] = credentialSets("")
+	item := onlyItem(t, build(t, in))
 	if r := f.stage.Run(t.Context(), item.Feed, item.Change); item.Stopped != "" || r.Disposition != "reparsed" {
 		t.Errorf("expected the feed parsed again, actual stopped %q, %+v", item.Stopped, r)
 	}
 }
 
-// WHEN the format of a feed becomes one that is resolved THEN an apply looks nothing up: the next check does.
-func TestAnApplyResolvesNoFeedWhoseFormatChanged(t *testing.T) {
+// Scenario Outline: the saved download came from another source than the feed has now (issue #5909)
+// GIVEN a feed that was downloaded, and whose source changed since, together with a setting its list was made with
+// WHEN an apply runs THEN it leaves the feed alone, whatever a check that failed since has written, and an owed apply can be paid;
+// WHEN the source is the former one again and an apply runs THEN the feed is parsed again.
+func TestAnApplyLeavesTheDownloadOfAnotherSourceAlone(t *testing.T) {
+	t.Parallel()
+	for what, move := range map[string]func(f *fixture){
+		"another URL": func(f *fixture) { f.setURL(f.row()["url"].(string) + "/moved") },
+		"another URL, whose extension makes another parser read it, alone": func(f *fixture) {
+			f.setURL(f.row()["url"].(string) + ".txt")
+			f.group["suppressionCidr"] = int64(0)
+		},
+		"another user":     func(f *fixture) { f.row()["credentials"] = "u:p" },
+		"names to resolve": func(f *fixture) { f.row()["format"] = "whois"; f.setURL("feed.example") },
+		"no source":        func(f *fixture) { f.setURL("") },
+	} {
+		for kept, keep := range scheduledOrKept {
+			t.Run(kept+", "+what, func(t *testing.T) {
+				t.Parallel()
+				f, requests := madeFixture(t, keep)
+				f.stage.Fetcher.Lookup = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+					t.Errorf("%s was looked up", host)
+					return nil, errors.New("no lookup")
+				}
+				if _, results := f.update(t, Input{Trigger: "manual", Scope: "ip", Force: "download", AllFeeds: true}); len(results) != 1 || results[0].Disposition == "failed" {
+					t.Fatalf("the download: %+v", results)
+				}
+				before, url, format := f.reload(t), f.row()["url"], f.row()["format"]
+
+				f.group["suppressionCidr"] = int64(16)
+				move(f)
+				f.down.Store(true)
+				build(t, f.input(named())) // a check that the new source does not answer
+				f.down.Store(false)
+				asked := requests()
+				for range 2 {
+					f.nextUpdate()
+					plan, results := f.update(t, Input{Trigger: "apply"})
+					if len(results) != 0 || requests() != asked || len(plan.PendingFeeds) != 0 {
+						t.Errorf("expected the feed left alone, actual %+v after %d requests, pending %q", results, requests()-asked, plan.PendingFeeds)
+					}
+				}
+				f.wantList(t, "after the applies", before)
+				if plan := build(t, f.input(Input{Trigger: "retry", ApplyOwed: true})); plan.Differs {
+					t.Error("the feed keeps the apply owed")
+				}
+
+				f.row()["url"], f.row()["format"], f.row()["credentials"] = url, format, ""
+				f.group["suppressionCidr"] = int64(16)
+				if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 1 || results[0].Disposition != "reparsed" {
+					t.Errorf("the former source: expected the feed parsed again, actual %+v", results)
+				}
+			})
+		}
+	}
+}
+
+// Scenario: nothing says where a download came from, as it was made before Core recorded that
+// WHEN a setting changes and an apply runs THEN it is taken for a download of the feed's source, and the feed is parsed again;
+// WHEN the source and a setting change after an apply has run THEN the feed is left alone.
+func TestADownloadOfUnknownOriginIsOfTheSourceTheFeedHas(t *testing.T) {
+	t.Parallel()
+	for kept, keep := range scheduledOrKept {
+		for _, changed := range []bool{true, false} {
+			f, requests := madeFixture(t, keep)
+			f.reload(t)
+			if err := os.Remove(f.path(".orig.src")); err != nil {
+				t.Fatal(err)
+			}
+			if changed {
+				f.group["suppressionCidr"] = int64(16)
+			}
+			if _, results := f.update(t, Input{Trigger: "apply"}); len(results) == 1 != changed || requests() != 0 {
+				t.Errorf("%s, a changed setting %v: actual %+v after %d requests", kept, changed, results, requests())
+			}
+			f.group["suppressionCidr"] = int64(20)
+			f.setURL(f.row()["url"].(string) + "/moved")
+			if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 0 || requests() != 0 {
+				t.Errorf("%s, another source: expected the feed left alone, actual %+v after %d requests", kept, results, requests())
+			}
+		}
+	}
+}
+
+// WHEN another source has the same bytes, as a check finds, THEN the saved download is that source's from then on.
+func TestACheckThatFindsTheSameBytesMovesTheDownload(t *testing.T) {
 	t.Parallel()
 	f, requests := madeFixture(t, scheduledOrKept["scheduled"])
+	f.update(t, Input{Trigger: "manual", Scope: "ip", Force: "download"})
+	f.setURL(f.row()["url"].(string) + "/moved")
+	if item := onlyItem(t, build(t, f.input(named()))); item.Change.Verdict != feedstage.VerdictUnchanged {
+		t.Fatalf("the check: %+v", item)
+	}
+	asked := requests()
+	f.stage.Config.FloorV4, f.stage.Config.Suppression = 16, true
+	if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 1 || results[0].Disposition != "reparsed" || requests() != asked {
+		t.Errorf("expected the feed parsed again, actual %+v after %d requests", results, requests()-asked)
+	}
+}
+
+// WHEN the format of a feed changes and its URL stays THEN an apply parses its saved download again, with no request.
+func TestAnApplyFollowsAChangedFormat(t *testing.T) {
+	t.Parallel()
+	f, requests := madeFixture(t, scheduledOrKept["scheduled"])
+	f.setURL(f.row()["url"].(string) + ".txt") // read as auto unless the format says otherwise
 	f.reload(t)
-	f.row()["format"] = "whois"
-	f.setURL("feed.example") // the fixture has no lookup: a run that asks fails
-	if _, results := f.update(t, Input{Trigger: "apply"}); len(results) > 1 || requests() != 0 ||
-		len(results) == 1 && results[0].Disposition != "reparsed" {
-		t.Errorf("expected no lookup, actual %+v after %d requests", results, requests())
+	f.row()["format"] = "regex"
+	if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 1 || results[0].Disposition != "reparsed" || requests() != 0 {
+		t.Errorf("expected the feed parsed again without a request, actual %+v after %d requests", results, requests())
 	}
 }
 
@@ -205,6 +311,10 @@ func TestAnApplyFollowsAChangedSettingOfTheCategories(t *testing.T) {
 	c := newCategoryFixture(t)
 	c.publish(t)
 	stage := c.in.Stages["dnsbl"]
+	var err error
+	if stage.Config.ICANN, err = feedparse.LoadICANNTLDs("../../../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl"); err != nil {
+		t.Fatal(err)
+	}
 	for _, item := range build(t, Input{Trigger: "manual", Scope: "dnsbl", Force: "parse", BlacklistDir: c.in.BlacklistDir,
 		Stages: c.in.Stages, Settings: c.in.Settings}).Items {
 		if r := stage.Run(t.Context(), item.Feed, item.Change); r.Disposition == "failed" {
