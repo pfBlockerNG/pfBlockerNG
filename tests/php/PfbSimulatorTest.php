@@ -65,9 +65,9 @@ final class PfbSimulatorTest extends TestCase
 	}
 
 	/** Simulates $form with Core answering $core, and the Outpost the next of $firewall for each address. */
-	private function simulate(array $core, array $firewall = [], array $form = []): array
+	private function simulate(array $core, array $firewall = [], array $form = [], string $behind = 'igb9'): array
 	{
-		[$params, $traffic, $errors] = pfb_simulator_input($form + self::FORM, static fn (string $client): string => 'igb9', ['lan' => 'LAN']);
+		[$params, $traffic, $errors] = pfb_simulator_input($form + self::FORM, static fn (string $client): string => $behind, ['lan' => 'LAN']);
 		$this->assertSame([], $errors, 'fixture: the form is right');
 		$this->asked = [];
 		return pfb_simulate($params, $traffic, function (string $method, array $params) use ($core, &$firewall): array {
@@ -92,7 +92,7 @@ final class PfbSimulatorTest extends TestCase
 	{
 		[$params, $traffic, $errors] = pfb_simulator_input(['sim_target' => ' ads.example '], static fn (): bool => FALSE, ['lan' => 'LAN']);
 		$this->assertSame([[], ['target' => 'ads.example', 'qtype' => 'A']], [$errors, $params]);
-		$this->assertSame(['proto' => 'tcp', 'port' => 443, 'interface' => ''], $traffic);
+		$this->assertSame(['proto' => 'tcp', 'port' => 443, 'interface' => '', 'from' => ''], $traffic);
 	}
 
 	/** Each value of the form reaches Core and the firewall as they name it; the time is in the firewall's zone. */
@@ -103,7 +103,7 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertSame([], $errors);
 		$at = (new DateTimeImmutable('2026-12-18 09:30:00'))->getTimestamp();
 		$this->assertSame(['target' => 'a.example', 'qtype' => 'AAAA', 'client' => '2001:db8::8', 'time' => $at], $params);
-		$this->assertSame(['proto' => 'udp', 'port' => 853, 'interface' => get_real_interface('lan')], $traffic);
+		$this->assertSame(['proto' => 'udp', 'port' => 853, 'interface' => get_real_interface('lan'), 'from' => 'in on LAN'], $traffic);
 	}
 
 	/** Without a port in the form, that of the URL counts, else that of its scheme. */
@@ -120,6 +120,7 @@ final class PfbSimulatorTest extends TestCase
 			'http' => ['http://a.example/x', '', 80],
 			'HTTPS' => ['HTTPS://a.example/x', '', 443],
 			'a port in the URL' => ['http://a.example:8080/x', '', 8080],
+			'another scheme' => ['ftp://a.example:21/x', '', 21],
 			'without a scheme' => ['a.example:8443/x', '', 8443],
 			'an IPv6 URL' => ['https://[2001:db8::1]:8443/', '', 8443],
 			'an IPv6 address has none' => ['2001:db8::1', '', 443],
@@ -147,8 +148,18 @@ final class PfbSimulatorTest extends TestCase
 			'a type' => [['sim_qtype' => 'MX'], 'Query Type'],
 			'a protocol' => [['sim_proto' => 'gre'], 'Protocol'],
 			'a port' => [['sim_port' => '70000'], 'Port'],
+			'a service' => [['sim_port' => 'https'], 'Port'],
 			'an interface' => [['sim_interface' => 'opt9'], 'Interface'],
+			'the firewall, which Automatic finds' => [['sim_interface' => 'self'], 'Interface'],
 		];
+	}
+
+	/** A ping has no port, so what the form holds there does not matter; and an IPv4 address in its IPv6 form is that address. */
+	public function testWhatDoesNotMatterIsNoMistake(): void
+	{
+		[$params, , $errors] = pfb_simulator_input(['sim_proto' => 'icmp', 'sim_port' => '70000', 'sim_client' => '::FFFF:192.0.2.8'] + self::FORM,
+		    static fn (): bool => FALSE, ['lan' => 'LAN']);
+		$this->assertSame([[], '192.0.2.8'], [$errors, $params['client']]);
 	}
 
 	// ---- what is asked ---------------------------------------------------------------------------
@@ -181,15 +192,30 @@ final class PfbSimulatorTest extends TestCase
 		return ['IPv4' => ['192.0.2.8', '198.51.100.7', 1, 8], 'IPv6' => ['2001:db8::8', '2001:db8:1::7', 58, 128]];
 	}
 
-	/** Without an interface in the form it is the one the client is behind; the firewall itself has none. */
-	public function testTheInterfaceIsTheClientsUnlessItIsTheFirewall(): void
+	/** Without an interface in the form it is the one the client is behind, and the result names it; the firewall's own address (lo0) has none. */
+	#[DataProvider('origins')]
+	public function testAutomaticFindsWhereTheConnectionComesFrom(string $behind, array $want, string $said): void
 	{
 		$core = self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]);
-		$this->simulate($core, [self::firewall(1)], ['sim_interface' => '']);
-		$this->assertSame('igb9', $this->asked[1][1]['In']);
-		$this->simulate($core, [self::firewall(1)], ['sim_interface' => 'self']);
-		$this->assertTrue($this->asked[1][1]['FromFirewall']);
-		$this->assertArrayNotHasKey('In', $this->asked[1][1]);
+		$sim = $this->simulate($core, [self::firewall(1)], ['sim_interface' => ''], $behind);
+		$this->assertSame($want, array_intersect_key($this->asked[1][1], ['In' => 1, 'FromFirewall' => 1]));
+		$this->assertContains("Connection: TCP 443, {$said}", $sim['input']);
+	}
+
+	public static function origins(): array
+	{
+		return [
+			'an interface of the form' => [get_real_interface('lan'), ['In' => get_real_interface('lan')], 'in on LAN'],
+			'another one' => ['igb9', ['In' => 'igb9'], 'in on igb9'],
+			'the firewall' => ['lo0', ['FromFirewall' => TRUE], 'from this firewall'],
+		];
+	}
+
+	/** Each protocol has its number. */
+	public function testUdpIsAskedAsUdp(): void
+	{
+		$this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1)], ['sim_proto' => 'udp', 'sim_port' => '53']);
+		$this->assertSame([17, ['First' => 53, 'Last' => 53]], [$this->asked[1][1]['Proto'], $this->asked[1][1]['Dst']['Port']]);
 	}
 
 	/** What cannot be asked says why, and is unknown, never passed. */
@@ -224,7 +250,7 @@ final class PfbSimulatorTest extends TestCase
 		}
 		$sim = $this->simulate(self::answer([self::lists($addresses)]), array_fill(0, 8, self::firewall(1)));
 		$this->assertCount(9, $this->asked);
-		$this->assertSame('unknown', $this->step($sim, 'Firewall: 2 more addresses')['status']);
+		$this->assertSame('unknown', $this->step($sim, 'Firewall: more addresses (2)')['status']);
 		$this->assertSame('unknown', $sim['status']);
 	}
 
@@ -256,6 +282,8 @@ final class PfbSimulatorTest extends TestCase
 			'the target' => [['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'no target',
 				'fieldErrors' => [['field' => 'target', 'message' => 'must be a URL, a domain name, or an IPv4 or IPv6 address']]]], 'error' => NULL],
 				'Target must be a URL, a domain name, or an IPv4 or IPv6 address'],
+			'the client' => [['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'no client',
+				'fieldErrors' => [['field' => 'client', 'message' => 'must be an address']]]], 'error' => NULL], 'Client must be an address'],
 			'another error' => [['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'busy']], 'error' => NULL], 'unavailable: busy'],
 		];
 	}
@@ -269,6 +297,28 @@ final class PfbSimulatorTest extends TestCase
 		$sim = $this->simulate(self::answer([$lists], $diagnosis), $firewall === NULL ? [] : [self::firewall($firewall)], $firewall === NULL ? ['sim_client' => ''] : []);
 		$this->assertSame($status, $sim['status'], $sim['verdict']);
 		$this->assertStringContainsString($text, $sim['verdict']);
+	}
+
+	/** An address type that is missing says nothing of the other: the client can still connect over that. */
+	#[DataProvider('missingTypes')]
+	public function testAMissingTypeIsNotAMissingTarget(string $qtype, string $code, string $status, string $verdict): void
+	{
+		$core = self::answer([self::lists([], 'skipped', 'no_address')], [['layer' => 'dns', 'code' => $code, 'params' => ['policy' => '', 'rule' => 'x', 'rcode' => 'NOERROR']]]);
+		$sim = $this->simulate($core, [], ['sim_qtype' => $qtype]);
+		$this->assertSame([$status, $verdict], [$sim['status'], $sim['verdict']]);
+	}
+
+	public static function missingTypes(): array
+	{
+		$v6 = 'DNS gives the client no IPv6 address of the target. Simulate again with Query Type A for IPv4.';
+		return [
+			'no AAAA record' => ['AAAA', 'no_record', 'alert', $v6],
+			'No AAAA' => ['AAAA', 'no_aaaa', 'alert', $v6],
+			'SafeSearch hides the IPv6' => ['AAAA', 'safesearch', 'alert', $v6],
+			'no A record' => ['A', 'no_record', 'alert', 'DNS gives the client no IPv4 address of the target. Simulate again with Query Type AAAA for IPv6.'],
+			'SafeSearch hides the name' => ['A', 'safesearch', 'blocked', 'The client does not reach the target: DNS gives it no address.'],
+			'a block' => ['AAAA', 'blocked', 'blocked', 'The client does not reach the target: DNS gives it no address.'],
+		];
 	}
 
 	public static function verdicts(): array
@@ -312,6 +362,7 @@ final class PfbSimulatorTest extends TestCase
 				[['layer' => 'dns', 'code' => 'allow_domain', 'params' => $params, 'guardrails' => [['code' => $code, 'policies' => ['p.kids']]]]]), [self::firewall(1)]),
 		};
 		$this->assertStringNotContainsString("({$code})", pfb_simulator_report($sim));
+		$this->assertNotContains('', [...$sim['findings'], ...array_column($sim['steps'], 'text'), ...array_column($sim['solutions'], 'text')]);
 	}
 
 	/** The codes of the contract's tables; a table that is not found fails the test. */
@@ -365,21 +416,72 @@ final class PfbSimulatorTest extends TestCase
 
 	public static function firewallReasons(): iterable
 	{
-		$go = __DIR__ . '/../../go';
-		preg_match_all('/^\tWhy\w+\s*= "(\w+)"/m', (string) file_get_contents("{$go}/fwsim/model.go"), $own);
-		if (count($own[1]) < 11) {
-			throw new RuntimeException('model.go has no reasons');
+		// A code that ends in `_` or `%d` goes on with a name or a number
+		$find = static function (string $file, string $row): array {
+			preg_match_all($row, (string) file_get_contents(__DIR__ . "/../../go/{$file}"), $found);
+			return $found[1];
+		};
+		$own = $find('fwsim/model.go', '/^\tWhy\w+\s*= "(\w+)"/m');
+		$pf = [];
+		foreach (['convert', 'env', 'host_freebsd', 'simulate'] as $file) {
+			array_push($pf, ...$find("internal/pfread/{$file}.go", '/(?:\bWhy|\bUnknown)\w*\b[^"\n]*"([a-z_]+)(?:%d)?"/'), ...$find("internal/pfread/{$file}.go", '/return nil, "([a-z_]+)"/'));
 		}
-		foreach ([...$own[1], 'tag', 'proxy', 'anchor', 'anchor_table', 'route_socket', 'route_interface', 'ipsec', 'ipsec_no_sa', 'ipsec_maybe', 'ipsec_unread'] as $why) {
-			yield $why => [$why];
+		$pf = array_unique($pf);
+		if (count($own) < 11 || count($pf) < 20) {
+			throw new RuntimeException('the Go sources have no reasons: ' . implode(', ', $pf));
 		}
+		foreach (array_unique([...$own, ...$pf, 'proxy']) as $why) {
+			yield $why => [str_ends_with($why, '_') ? "{$why}7" : $why];
+		}
+	}
+
+	/** What a pass takes for granted stands beside it. */
+	#[DataProvider('assumptions')]
+	public function testWhatAPassTakesForGrantedIsSaid(string $code, string $words): void
+	{
+		$sim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1, ['Assumes' => [$code]])]);
+		$step = $this->step($sim, 'Firewall: 198.51.100.7');
+		$this->assertSame(['pass', "The firewall rules let the connection pass, provided that {$words}."], [$step['status'], $step['text']]);
+		$this->assertStringEndsWith("; provided that {$words}", $step['details'][0]);
+	}
+
+	public static function assumptions(): array
+	{
+		return [
+			['pf_limit', 'a limit of the rule, such as the number of connections, is not reached'],
+			['once', 'the rule, which works one time only, has not been used yet'],
+			['endpoint_independent', 'the client\'s port has no older UDP translation'],
+			['source_address', 'the connection leaves from the usual address of the interface'],
+		];
+	}
+
+	/** Baseline is last, so nothing follows it. An alert and a lock name what they are about. */
+	public function testALayerSaysWhatItSaw(): void
+	{
+		$sim = $this->simulate(self::answer([['id' => 'layers', 'status' => 'alert', 'code' => 'idn_alert', 'details' => [['policy' => 'p.one'],
+			['policy' => 'p.two', 'temporary' => 'lock', 'lock' => 'example', 'match' => ['entry' => 'a.example', 'group' => 'G', 'feed' => 'F']],
+			['policy' => '', 'alert' => ['entry' => 'ex\u{e4}mple.com (example.com)', 'group' => 'IDN', 'feed' => 'IDN_feed']]]], self::lists([], 'unknown', 'not_resolved')]));
+		$this->assertSame(['p.one: nothing matched; the next policy follows',
+			'p.two: did not decide; the next policy follows; list entry a.example (G, F); temporarily locked: example',
+			'Baseline: looks like another name: ex\u{e4}mple.com (example.com) (IDN, IDN_feed)'], $this->step($sim, 'DNSBL and Group Policies')['details']);
+		$last = $this->simulate(self::answer([['id' => 'layers', 'status' => 'pass', 'code' => 'no_match', 'details' => [['policy' => '']]], self::lists([], 'unknown', 'not_resolved')]));
+		$this->assertSame(['Baseline: nothing matched'], $this->step($last, 'DNSBL and Group Policies')['details']);
+	}
+
+	/** An address whose sets are not known says why. */
+	public function testAnAddressThatIsNotKnownSaysWhy(): void
+	{
+		$lists = self::lists(['198.51.100.7' => ['unknown', 'unknown']], 'unknown', 'unknown');
+		$lists['details'][0]['unknown'] = ['sets', 'asn'];
+		$this->assertSame(['198.51.100.7 (NL): not known, as the lists cannot all be read, or no Update has made them yet'],
+		    $this->step($this->simulate(self::answer([$lists]), [self::firewall(1)]), 'IP lists')['details']);
 	}
 
 	/** A policy's own domains have one name for both the group and the feed: it is said once. */
 	public function testAGroupThatIsItsOwnFeedIsNamedOnce(): void
 	{
 		$own = ['policy' => 'p.kids', 'action' => 'block', 'match' => ['entry' => 'ads.example', 'group' => 'DNSBL_Policy', 'feed' => 'DNSBL_Policy']];
-		$this->assertStringEndsWith('list entry ads.example (DNSBL_Policy)', pfb_simulator_layer($own));
+		$this->assertStringEndsWith('list entry ads.example (DNSBL_Policy)', pfb_simulator_layer($own, TRUE));
 	}
 
 	/** A code of a newer Core is shown as it is, so that nothing is hidden. */
@@ -450,6 +552,17 @@ final class PfbSimulatorTest extends TestCase
 			'Out: passed by filter/90'], $this->step($sim, 'Firewall: 198.51.100.7')['details']);
 	}
 
+	/** An address that the firewall picks from several is not one of its own. */
+	public function testAnAddressPickedFromSeveralIsNamedByThem(): void
+	{
+		$passed = self::firewall(1, ['Kind' => 1, 'Action' => 0, 'Rule' => 'rdr/1']);
+		$passed['Steps'][0]['After']['Dst'] = ['Addr' => '', 'Among' => ['203.0.113.0/30', '192.0.2.77/32'], 'Port' => ['First' => 443, 'Last' => 443]];
+		$passed['Steps'][] = ['Rule' => 'nat/2', 'After' => ['Src' => ['Addr' => '', 'Among' => NULL, 'Port' => ['First' => 1024, 'Last' => 65535]]] + self::firewall(1)['After']] + $passed['Steps'][0];
+		$sim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [$passed]);
+		$this->assertSame(['In on igb1: translated by rdr/1, to 192.0.2.8 → one of 203.0.113.0/30, 192.0.2.77/32:443',
+			'In on igb1: translated by nat/2, to an address of the firewall → 198.51.100.7:443'], $this->step($sim, 'Firewall: 198.51.100.7')['details']);
+	}
+
 	/** The step says which rule blocks, by its description. */
 	public function testTheRuleThatBlocksIsNamed(): void
 	{
@@ -461,7 +574,7 @@ final class PfbSimulatorTest extends TestCase
 	public function testTheRulesAreNamedByTheirDescription(): void
 	{
 		$this->assertSame([2 => 'Default deny rule IPv4', 7 => 'pfB_Test_v4', 8 => 'pfB_New_v4', 9 => 'x on y'], pfb_simulator_rules([
-			'@2(0) scrub on em0 inet all label "a scrub rule" fragment reassemble',
+			'@3(0) scrub on em0 inet all label "a scrub rule" fragment reassemble',
 			'@2(0) block drop in log inet all label "Default deny rule IPv4" label "id:1000000103" ridentifier 1000000103',
 			'  [ Evaluations: 1         Packets: 1         Bytes: 1           States: 0     ]',
 			'@7(0) block drop in log quick on vtnet0 inet from <pfB_Test_v4:1> to any label "USER_RULE: pfB_Test_v4" label "id:1770000001" ridentifier 1770000001',
@@ -490,6 +603,7 @@ final class PfbSimulatorTest extends TestCase
 			'a policy' => ['dns', 'allow_domain', ['policy' => 'p.a&b', 'domain' => 'ads.example'], '/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.a%26b'],
 			'Baseline' => ['dns', 'allow_domain', ['policy' => 'group-policy.dnsbl.baseline', 'domain' => 'ads.example'], '/pfblockerng/pfblockerng_dnsbl.php'],
 			'the SafeSearch of Baseline' => ['dns', 'turn_off', ['policy' => 'group-policy.dnsbl.baseline', 'feature' => 'safeSearch'], '/pfblockerng/pfblockerng_safesearch.php'],
+			'the DoH block of Baseline' => ['dns', 'turn_off', ['policy' => 'group-policy.dnsbl.baseline', 'feature' => 'safeSearchDoh'], '/pfblockerng/pfblockerng_dnsbl.php'],
 			'the SafeSearch of a policy' => ['dns', 'turn_off', ['policy' => 'p.kids', 'feature' => 'safeSearch'], '/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.kids'],
 			'a lock' => ['dns', 'end_lock', ['domain' => 'ads.example'], '/pfblockerng/pfblockerng_alerts.php'],
 			'the Resolver ACL' => ['dns', 'allow_client', ['client' => '192.0.2.8'], '/services_unbound_acls.php'],
@@ -508,7 +622,7 @@ final class PfbSimulatorTest extends TestCase
 		$x = '<img src=x onerror=1>';
 		$lists = self::lists(['198.51.100.7' => ['blocked', 'blocked']], 'blocked', 'blocked');
 		$lists['details'][0]['sets'] = [['table' => $x, 'class' => 'deny', 'action' => 'deny', 'direction' => ['egress'], 'state' => 'held', 'entry' => $x, 'feeds' => [['feed' => $x, 'kind' => 'feed', 'entry' => $x]]]];
-		$core = self::answer([['id' => 'clients', 'status' => 'pass', 'code' => 'policies', 'details' => ['user' => $x, 'groups' => [$x], 'policies' => [$x]]],
+		$core = self::answer([['id' => $x, 'status' => 'pass', 'code' => 'x'], ['id' => 'clients', 'status' => 'pass', 'code' => 'policies', 'details' => ['user' => $x, 'groups' => [$x], 'policies' => [$x]]],
 			['id' => 'layers', 'status' => 'blocked', 'code' => $x, 'params' => ['policy' => $x, 'rule' => $x], 'details' => [['policy' => $x, 'action' => 'block', 'rule' => $x, 'match' => ['entry' => $x, 'feed' => $x, 'group' => $x]]]],
 			$lists], [['layer' => 'dns', 'code' => 'blocked', 'params' => ['policy' => $x, 'rule' => $x]]],
 			[['layer' => 'dns', 'code' => 'allow_domain', 'params' => ['policy' => $x, 'domain' => $x], 'guardrails' => [['code' => 'later_permit_no_effect', 'policies' => [$x]]]]]);
@@ -534,6 +648,47 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertStringContainsString($sim['verdict'], $report);
 		$this->assertStringContainsString('Target: ads.example', $report);
 		$this->assertStringContainsString('Client: 192.0.2.8', $report);
+	}
+
+	/** The whole report of a block, and all of it is on the page too. */
+	public function testTheWholeReport(): void
+	{
+		$sim = $this->simulate(self::answer([['id' => 'access', 'status' => 'pass', 'code' => 'allowed'],
+			['id' => 'layers', 'status' => 'blocked', 'code' => 'block', 'params' => ['policy' => '', 'rule' => 'ads.example'], 'details' => [
+				['policy' => '', 'action' => 'block', 'match' => ['entry' => 'ads.example', 'group' => 'DNSBL_Ads', 'feed' => 'Ads_feed']]]],
+			self::lists(['198.51.100.7' => ['pass', 'no_match']])],
+			[['layer' => 'dns', 'code' => 'blocked', 'params' => ['policy' => '', 'rule' => 'ads.example']]],
+			[['layer' => 'dns', 'code' => 'allow_domain', 'params' => ['policy' => '', 'domain' => 'ads.example'], 'guardrails' => [['code' => 'ip_block_stays']]]]), [self::firewall(3)]);
+		$at = date('Y-m-d H:i T', 1797595200);
+		$report = <<<REPORT
+			pfBlockerNG traffic simulation
+			Target: ads.example
+			Client: 192.0.2.8
+			Time: {$at}
+			Query Type: A
+			Connection: TCP 443, in on LAN
+
+			The client does not reach the target: DNS gives it no address.
+			- Baseline blocks the domain: ads.example
+
+			1. Resolver Access Lists [Passed]: The client may ask pfB-DNS.
+			2. DNSBL and Group Policies [Blocked]: Baseline blocks the name: ads.example
+			   - Baseline: blocked; list entry ads.example (DNSBL_Ads, Ads_feed)
+			3. IP lists [Passed]: No list holds the address.
+			   - 198.51.100.7 (NL): no list holds it
+			4. Firewall: 198.51.100.7 [Blocked]: Rejected by "Block <b>the</b> list".
+			   - In on igb1: blocked by "Block <b>the</b> list"
+
+			What to change:
+			- Permit ads.example in Baseline. It applies with the next Update.
+			  ! An IP list still blocks its address.
+
+			REPORT;
+		$this->assertSame($report, pfb_simulator_report($sim));
+		$page = html_entity_decode(strip_tags(preg_replace('~<textarea.*</textarea>~s', '', pfb_simulator_html($sim))), ENT_QUOTES);
+		foreach ([$sim['verdict'], ...$sim['input'], ...$sim['findings'], ...array_merge(...array_column($sim['steps'], 'details')), ...$sim['solutions'][0]['guardrails']] as $line) {
+			$this->assertStringContainsString($line, $page);
+		}
 	}
 
 	/** Without a client the page says whose answer it is. */

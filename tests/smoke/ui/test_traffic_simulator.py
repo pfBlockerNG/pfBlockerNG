@@ -6,6 +6,7 @@ the LAN client (civm) that denies one more domain. The page must say, from the l
 * that Kids' client does not get the denied domain, by which policy and where to change it, while the client beside it
   reaches it; civm's own DNS query is answered as the page says;
 * that the feed blocks its domain for both, and that the IP list's firewall rule stops the blocked address;
+* that a name has no IPv6 address, and that a connection of the firewall itself comes in on no interface;
 * without a client, the answer of Baseline alone, and no answer about the firewall;
 * what is wrong with a value that it cannot use.
 
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from .. import helpers
-from ..conftest import CLIENT_LAN_IP, SmokeVM, _StubDnsServer
+from ..conftest import CLIENT_LAN_IP, PFSENSE_LAN_IP, SmokeVM, _StubDnsServer
 from .render_oracle import input_errors_block
 from .test_browser_feeds import JS_TIMEOUT_MS, _open, _shot
 
@@ -137,9 +138,18 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
         assert no_address in report and f"blocks the domain: {names.listed}" in report
     report = _report(_simulate(webui, BLOCKED_IP, OTHER_CLIENT, port="8443"))
     assert "The client does not reach the target: the firewall stops the connection." in report
-    assert "Connection: TCP 8443" in report and IP_ALIAS in report
-    assert f"Firewall: {BLOCKED_IP} [Blocked]" in report
+    assert "Connection: TCP 8443, in on LAN" in report
+    assert f'Firewall: {BLOCKED_IP} [Blocked]: Rejected by "{IP_ALIAS}".' in report
     assert reached in _report(_simulate(webui, FREE_IP, OTHER_CLIENT))
+
+    # An IPv4-only name has no IPv6 address, which is no block
+    report = _report(_simulate(webui, names.denied, OTHER_CLIENT, qtype="AAAA"))
+    assert "DNS gives the client no IPv6 address of the target. Simulate again with Query Type A for IPv4." in report
+
+    # The firewall's own address: the connection starts there, and comes in on no interface
+    report = _report(_simulate(webui, FREE_IP, PFSENSE_LAN_IP))
+    assert "Connection: TCP 443, from this firewall" in report and reached in report
+    assert "In on" not in report
 
     # Without a client: Baseline, which does not deny the domain, and no firewall
     report = _report(_simulate(webui, names.denied))

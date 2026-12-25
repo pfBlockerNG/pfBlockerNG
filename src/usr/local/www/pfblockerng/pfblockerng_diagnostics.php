@@ -42,11 +42,11 @@ if (isset($_POST['export'])) {
 }
 
 // issue #4301: the traffic simulator
-$pfb_sim = $pfb_sim_result = array();
+$pfb_sim_result = array();
 $pfb_sim_interfaces = get_configured_interface_with_descr();
 if (isset($_POST['simulate'])) {
-	$pfb_sim = $_POST;
-	[$pfb_sim_params, $pfb_sim_traffic, $input_errors] = pfb_simulator_input($_POST, 'guess_interface_from_ip', $pfb_sim_interfaces);
+	[$pfb_sim_params, $pfb_sim_traffic, $input_errors] = pfb_simulator_input($_POST,
+	    static fn (string $client): string|false => where_is_ipaddr_configured($client) ? 'lo0' : guess_interface_from_ip($client), $pfb_sim_interfaces);
 	if (!$input_errors) {
 		$pfb_sim_result = pfb_simulate($pfb_sim_params, $pfb_sim_traffic, 'pfb_core_call', static function (): array {
 			exec('/sbin/pfctl -vvsr 2>/dev/null', $rules);
@@ -58,7 +58,7 @@ if (isset($_POST['simulate'])) {
 		}
 	}
 }
-$pfb_sim_value = static fn (string $name, string $default = ''): string => is_string($pfb_sim["sim_{$name}"] ?? NULL) ? $pfb_sim["sim_{$name}"] : $default;
+$pfb_sim_value = static fn (string $name, string $default = ''): string => is_string($_POST["sim_{$name}"] ?? NULL) ? $_POST["sim_{$name}"] : $default;
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Diagnostics'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
@@ -108,9 +108,9 @@ $section->addInput(new Form_Select('sim_proto', 'Protocol', $pfb_sim_value('prot
 $section->addInput(new Form_Input('sim_port', 'Port', 'number', $pfb_sim_value('port'), ['aria-label' => 'Port', 'min' => 1, 'max' => 65535]))
 	->setHelp('Default: the port of the URL, or 443.');
 $section->addInput(new Form_Select('sim_interface', 'Interface', $pfb_sim_value('interface'),
-	['' => 'Automatic'] + $pfb_sim_interfaces + ['self' => 'This firewall']))
+	['' => 'Automatic'] + $pfb_sim_interfaces))
 	->setAttribute('aria-label', 'Interface')
-	->setHelp('Where the connection comes in. Default: <strong>Automatic</strong>, the interface that the client is behind.');
+	->setHelp('Where the connection comes in. Default: <strong>Automatic</strong>, the interface that the client is behind, or none for an address of the firewall itself.');
 $form->add($section);
 $form->addGlobal(new Form_Button('simulate', 'Simulate', NULL, 'fa-solid fa-play'))->addClass('btn-primary');
 print($form);
