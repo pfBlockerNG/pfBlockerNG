@@ -124,7 +124,9 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	r.h.gateway.Stop()
 	r.h.tell(func(w *wants) { w.exempt = true })
 	r.settled()
-	exempt("and after", "192.0.2.77/32", "198.51.100.0/24")
+	if want := []netip.Prefix{netip.MustParsePrefix("192.0.2.77/32")}; !slices.Equal(r.h.bypass.List, want) {
+		t.Fatalf("once pfB-DNS has stopped, %v is bypassed; want %v", r.h.bypass.List, want)
+	}
 	bypass(false, "1")
 	at(18*time.Hour - 1500*time.Millisecond)
 	r.h.tell(func(w *wants) { w.exempt = true }) // the worker looks now, and by itself at the full minute: the bypass is over then

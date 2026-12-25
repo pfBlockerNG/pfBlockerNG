@@ -52,6 +52,8 @@ PATHS = json.dumps(
         ZTA,
         MODE,
         EXEMPT,
+        h.CFG_DNSBL_SETTINGS,
+        h.CFG_DNSBL_LISTS,
         "aliases/alias",
         h.dns_config_path("pfb_dns"),
         f"{h.CFG_GLOBAL}/enable_cb",
