@@ -864,7 +864,7 @@ if (!function_exists('notify_all_remote')) {
 }
 
 if (!function_exists('update_status')) {
-	// no-op: pfblockerng_install.inc progress-text only, never asserted on.
+	// pfblockerng_install.inc progress text: record each call, print nothing.
 	function update_status($status) {
 		$GLOBALS['pfb_test_status_updates'][] = $status;
 	}
