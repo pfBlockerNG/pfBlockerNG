@@ -64,7 +64,8 @@ type Input struct {
 	Stages map[string]*feedstage.Stage
 	// ExtrasChanged: an Extra of this Update changed its data (today's $dcc_changed).
 	ExtrasChanged bool
-	// ApplyOwed: an earlier apply failed and is owed until one of both scopes succeeds (issue #4598); a scheduled Update with
+	// ApplyOwed: an earlier apply failed, or did not end well after it began to parse feeds again (issue #5909), and is owed until one of
+	// both scopes succeeds (issue #4598); a scheduled Update with
 	// nothing changed runs the pass, which applies it.
 	ApplyOwed bool
 	// GeoIPChanged: this Update's GeoIP conversion changed the country lists (the Extras stage, sub-slice 9f; today's
@@ -97,6 +98,9 @@ type Item struct {
 	// Stopped is why the feed is not run this Update (its folder could not be recovered, or a kept probe or a fail marker
 	// could not be handled): no change and no outcome, so the occurrence stays pending.
 	Stopped string
+	// Reparse: an apply runs the feed only because a changed setting makes another list of its saved download (issue #5909). The
+	// caller leaves it out of the pending feeds, which are downloaded, and records an apply owed instead.
+	Reparse bool
 	// Marker is a Blacklist category's provider update marker, when it exists: the caller removes it once every category
 	// of the provider ran without failing or stopping, as today's pass consumes it.
 	Marker string
@@ -218,10 +222,13 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 			switch {
 			case c.stop == "feed_folder_unrecoverable":
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{}))
-			case reparse[c.feed.ID] && keepsList(c): // the stage follows the change, or holds one whose pre-script cannot run
-				plan.Items = append(plan.Items, b.hold(c, "none"))
 			case reparse[c.feed.ID]:
-				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Force: "parse"}))
+				item := b.prepare(c, feedstage.Change{Force: "parse"})
+				if keepsList(c) { // the stage follows the change, or holds one whose pre-script cannot run
+					item = b.hold(c, "none")
+				}
+				item.Reparse = item.Stopped == ""
+				plan.Items = append(plan.Items, item)
 			case c.feed.Custom:
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Force: "none"}))
 			case c.marker != "":

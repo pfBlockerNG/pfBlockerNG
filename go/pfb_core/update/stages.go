@@ -43,8 +43,8 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
-// apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
-// not be launched (issue #4598: Core owns apply retries), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
+// apply's DNSBLIP sets beside the others), whether an apply is owed since one failed or began to parse feeds again (issue #5909)
+// and a firewall reload since one could not be launched (issue #4598: Core owns apply retries), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -87,7 +87,7 @@ func readUpdaterState(dir string) updaterState {
 }
 
 // ApplyOwed reports whether the Updater's state in dir records an apply that failed (a firewall reload it did not launch
-// included) and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
+// included), or that began to parse feeds again after a changed setting (issue #5909), and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
 func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
 }
@@ -538,10 +538,14 @@ func (u *updater) changeDetection() error {
 		u.token, u.fileToken = nil, ""
 	}
 	// Until the settle succeeds, the earlier pending feeds and every feed this Update runs stay pending: an apply that
-	// defers or fails, or a stage that fails, leaves them to the next Update.
+	// defers or fails, or a stage that fails, leaves them to the next Update. A feed that an apply only parses again is not one of
+	// them, as a pending feed is downloaded: its changed setting is found again until its new list is there, and an apply is owed from
+	// here on, so that one loads that list whatever ends this Update (issue #5909).
 	held := slices.Concat(u.pending, plan.PendingFeeds)
 	for _, item := range plan.Items {
-		if item.Stopped == "" && !slices.Contains(held, item.Feed.ID) {
+		if item.Reparse {
+			u.state.ApplyOwed = true
+		} else if item.Stopped == "" && !slices.Contains(held, item.Feed.ID) {
 			held = append(held, item.Feed.ID)
 		}
 	}

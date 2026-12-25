@@ -271,7 +271,12 @@ each of them: the digest of those files is made once for the IP feeds and once f
 first `apply` after the upgrade parses each feed with a list script once. A list without a record file is left alone. A feed on Hold that
 has its list and no list script is compared too, in every Update that comes to it, and is parsed again when they differ; it stays held when
 its pre-script cannot run. A feed whose folder cannot be recovered is reported, as nothing of it can be compared, and is not left
-pending for it: the next `apply` compares it. A feed of which only a list script cannot run is reported and not parsed
+pending for it: the next `apply` compares it. A feed of which only a list script cannot run is reported and not parsed. That does not
+hold for a pre-script that the list was made with and whose file is then deleted: the list no longer matches, so each `apply` runs the
+feed, which fails (`script_failed`) and keeps its list, without a request and without being left pending, until the script is back or no longer
+selected. The feeds that an `apply` parses again are not left pending while it runs either, as a pending feed is downloaded. The
+apply is recorded as owed (`applyOwed` in `updater.json`) before the first parse instead: when it fails, defers, is refused or is killed, the
+scheduler asks for another one, which builds and loads the sets from the lists that are there and parses only what still differs
 (`go/pfb_core/update/feedstage/feedstage.go` `SettingsChanged`, `go/pfb_core/update/worklist/worklist.go` `Build`).*
 
 ### 4. Locks
