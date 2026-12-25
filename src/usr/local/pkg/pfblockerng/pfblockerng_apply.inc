@@ -778,7 +778,7 @@ function pfb_apply_dot_block(string $mode): void {
 
 	if ($dot_changed) {
 		pfb_logger("\n" . localize_text("DoT/DoQ block rule changes found") . "\n", 1);
-		pfb_log_rule_changes($dot_old_rules, config_get_path('filter/rule', []));	// every rule: a DoT/DoQ rule can move only
+		pfb_log_rule_changes($dot_old_rules, config_get_path('filter/rule', []));	// all rules, not the DoT/DoQ rules alone: that is how a moved one shows
 		write_config('pfBlockerNG: saving DoT/DoQ block rule changes');
 		// The block rule changed — force a pf reload so it loads.
 		$pfb['filter_configure'] = TRUE;
