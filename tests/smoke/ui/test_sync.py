@@ -63,7 +63,7 @@ from .. import helpers
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
 from .test_sync_dnsblip_warning import GUARD_CONFIG, WARNING_MARKER
 from .test_toggle_registry_default_render import _select_selected_values
-from .webui import WebUI, extract_csrf_token, looks_like_login_page
+from .webui import WebUI, extract_csrf_token, looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -468,6 +468,60 @@ def test_sync_target_row_add_persists(webui: WebUI, smoke_vm: helpers.SmokeVM) -
         # Reverse: omit the row keys -> the undefined-row prune deletes row/0.
         _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": "policy"})
         assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "", "row/0 not pruned after omission"
+    finally:
+        _seed_sync(vm)
+
+
+def test_sync_ipv6_target_is_stored_bare_and_reached(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, webgui_protocol: str
+) -> None:
+    """Issue #6001: an IPv6 address is a valid target, stored without brackets, and the sync connects to it.
+
+    Given no target, When ``[::1]`` is saved, Then config.xml and the page hold ``::1``;
+    When ``[::1]:443`` or a malformed address is saved, Then the page refuses it and the stored target stays;
+    When the sync dials the stored target with a wrong password, Then the web server at that address refuses the login.
+    """
+    vm = smoke_vm
+    _seed_sync(vm)
+    port = helpers.config_get(vm, "system/webgui/port") or ("443" if webgui_protocol == "https" else "80")
+    row = {
+        "varsynconchanges": "manual",
+        "varsynctimeout": "150",
+        "syncscope": "policy",
+        "varsyncprotocol-0": webgui_protocol,
+        "varsyncipaddress-0": "[::1]",
+        "varsyncport-0": port,
+        "varsyncusername-0": "admin",
+        "varsyncpassword-0": "not-the-password",
+    }
+    try:
+        assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "", "row/0 already present"
+
+        body = _post_sync(webui, row)
+        assert "The Target IP Address is invalid." not in body, "the page refused an IPv6 target"
+        assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "::1", "IPv6 target not stored bare"
+        assert scrape_form_fields(webui.get(SYNC_PAGE).text)["varsyncipaddress-0"] == "::1"
+
+        # The last three pass pfSense's own is_ipaddrv6(), which no hermetic test can show.
+        for refused in ("[::1]:443", "[::1 ]", "2001:db8::+1", "fe80::1 %em0"):
+            body = _post_sync(webui, {**row, "varsyncipaddress-0": refused, "varsynctimeout": "300"})
+            assert "The Target IP Address is invalid." in body, f"{refused!r} was not refused"
+            assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "::1", f"{refused!r} changed the target"
+            assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", f"{refused!r}: a refused Save changed the timeout"
+
+        dialled = helpers.php_eval(
+            vm,
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+            f"$r = config_get_path({helpers._php_str(f'{CFG_SYNC}/row/0')});\n"
+            "$e = NULL;\n"
+            "$ok = pfblockerng_do_xmlrpc_sync($r['varsyncipaddress'], $r['varsyncport'], $r['varsyncprotocol'], "
+            "$r['varsyncusername'], $r['varsyncpassword'], 60, $e);\n"
+            "echo 'DIALLED=' . var_export($ok, TRUE) . '/' . $e . '=';",
+            timeout=180,
+        )
+        assert "DIALLED=false/authentication failed=" in dialled.stdout, (
+            f"the sync did not reach the web server at ::1: {dialled.stdout!r} {dialled.stderr!r}"
+        )
     finally:
         _seed_sync(vm)
 
