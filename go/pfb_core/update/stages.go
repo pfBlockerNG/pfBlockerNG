@@ -538,9 +538,9 @@ func (u *updater) changeDetection() error {
 		u.token, u.fileToken = nil, ""
 	}
 	// Until the settle succeeds, the earlier pending feeds and every feed this Update runs stay pending: an apply that
-	// defers or fails, or a stage that fails, leaves them to the next Update. A feed that an apply only parses again is not one of
-	// them, as a pending feed is downloaded: its changed setting is found again until its new list is there, and an apply is owed from
-	// here on, so that one loads that list whatever ends this Update (issue #5909).
+	// defers or fails, or a stage that fails, leaves them to the next Update. For a feed that an apply only parses again
+	// (worklist.Item.Reparse) an apply is owed from here on instead.
+	u.state.ApplyOwed = u.state.ApplyOwed || plan.Differs
 	held := slices.Concat(u.pending, plan.PendingFeeds)
 	for _, item := range plan.Items {
 		if item.Reparse {

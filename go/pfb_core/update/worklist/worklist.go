@@ -61,9 +61,8 @@ type Input struct {
 	Stages map[string]*feedstage.Stage
 	// ExtrasChanged: an Extra of this Update changed its data (today's $dcc_changed).
 	ExtrasChanged bool
-	// ApplyOwed: an earlier apply failed, or did not end well after it began to parse feeds again (issue #5909), and is owed until one of
-	// both scopes succeeds (issue #4598); a scheduled Update with
-	// nothing changed runs the pass, which applies it.
+	// ApplyOwed: an apply is owed (issue #4598, issue #5909), until one of both scopes succeeds, but in an Update whose plan Differs; a
+	// scheduled Update with nothing changed runs the pass, which applies it.
 	ApplyOwed bool
 	// GeoIPChanged: this Update's GeoIP conversion changed the country lists (the Extras stage, sub-slice 9f; today's
 	// geoip.update).
@@ -109,8 +108,9 @@ type Plan struct {
 	Decision Decision
 	// Refused are the feeds an apply does not run, of which a list script cannot run: the caller reports that (RefusedListScripts).
 	Refused []feedstage.Feed
-	// Differs: an apply is owed, and as this Update, which is no apply, begins, a feed's list was made with other settings than its
-	// own. This Update may leave that feed out, so the caller leaves the apply owed (issue #5909).
+	// Differs: this Update, which is no apply, leaves an apply owed (issue #5909), as a feed's list was made with other settings than
+	// its own when the Update began: any such feed while an apply is owed already, else, in a manual Update of both scopes, which
+	// settles every saved change, one that the Update does not run.
 	Differs bool
 	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A plan
 	// that builds hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
@@ -246,10 +246,17 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		// pfb_force_clear_validators()).
 		plan = b.walk(cands, true, nil)
 	}
-	plan.Differs = in.ApplyOwed && in.Trigger != "apply" && slices.ContainsFunc(cands, func(c candidate) bool {
-		return (c.stop == "" || c.stop == "credential_missing") && !c.feed.Custom && fetched(c) && c.stage.SettingsChanged(c.feed)
+	plan = b.settle(plan, cands)
+	runs := map[string]bool{}
+	for _, item := range plan.Items {
+		runs[item.Feed.ID] = true
+	}
+	settles := in.Trigger == "manual" && scope == "both"
+	plan.Differs = in.Trigger != "apply" && (in.ApplyOwed || settles) && slices.ContainsFunc(cands, func(c candidate) bool {
+		return (in.ApplyOwed || !runs[c.feed.ID]) && (c.stop == "" || c.stop == "credential_missing") && !c.feed.Custom && fetched(c) &&
+			c.stage.SettingsChanged(c.feed)
 	})
-	return b.settle(plan, cands), nil
+	return plan, nil
 }
 
 // buildable reports whether a pending feed of cands can be built now: one stopped already makes no Update due.
