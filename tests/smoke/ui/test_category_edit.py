@@ -824,6 +824,32 @@ def test_ipv4_alias_permit_any_guard_rejects_and_valid_persists(
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"cron": "EveryDay", "state-0": "Hold"}, "State cannot be 'HOLD' for a GeoIP feed."),
+        ({"cron": "Never", "state-0": "Enabled"}, "Update Frequency cannot be 'Never' for a group"),
+    ],
+    ids=["hold", "never"],
+)
+def test_ipv4_geoip_choices_that_keep_old_data_are_rejected(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    overrides: dict[str, str],
+    reason: str,
+) -> None:
+    """A GeoIP feed on HOLD, and Never for a group of GeoIP feeds alone, abort the save (issue #5907)."""
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_IPV4)
+    base = f"{CFG_IPV4}/{rowid}"
+    try:
+        feed = {"format-0": "geoip", "url-0": "NL Netherlands", "header-0": "smokegeoip"}
+        _post_form(webui, _ipv4_payload(rowid, "smokegeoip", **feed, **overrides), expect_rejection=reason)
+        assert helpers.config_get(vm, f"{base}/aliasname") == "", "the rejected save created the group"
+    finally:
+        _del_rowid(vm, CFG_IPV4, rowid)
+
+
 def test_ipv4_group_named_dnsblip_is_rejected_leaves_config_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,

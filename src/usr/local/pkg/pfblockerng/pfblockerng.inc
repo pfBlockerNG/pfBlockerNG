@@ -1534,6 +1534,35 @@ function pfb_general_schedule_validate(array $post): array
 	return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
 }
 
+/**
+ * Has $group (stored, or posted in that shape) only GeoIP feeds, at least one (issue #5907)? They follow the country data whatever the group's
+ * Update Frequency, so `Never`, which would seem to keep old data, is not offered. An empty row is no feed; a Custom List of domains and AS
+ * numbers follows the frequency as a feed does.
+ */
+function pfb_group_geoip_only(array $group): bool {
+	$geoip = FALSE;
+	foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
+		if (!is_array($row) || empty($row['url'])) {
+			continue;
+		}
+		if (!is_string($row['format'] ?? NULL) || strtolower($row['format']) !== 'geoip') {
+			return FALSE;
+		}
+		$geoip = TRUE;
+	}
+	return $geoip && ($group['whois_convert'] ?? '') !== 'on';
+}
+
+/** The Update Frequency that $group, stored with $cron, shows (issue #5907): Once a day where `Never` is not offered. */
+function pfb_group_frequency_shown(array $group, string $cron): string {
+	return $cron === 'Never' && pfb_group_geoip_only($group) ? 'EveryDay' : $cron;
+}
+
+/** $options, the Update Frequencies, without `Never` where $group is not offered it (issue #5907). */
+function pfb_group_frequency_options(array $group, array $options): array {
+	return pfb_group_geoip_only($group) ? array_diff_key($options, ['Never' => '']) : $options;
+}
+
 /** Validate and canonicalize a feed-group schedule override before config save. */
 function pfb_category_schedule_validate(
 	array $post,

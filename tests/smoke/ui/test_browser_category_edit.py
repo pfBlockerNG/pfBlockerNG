@@ -175,6 +175,44 @@ def test_schedule_override_toggle_and_weekly_cadence_controls(
     expect(minute).to_be_disabled(timeout=JS_TIMEOUT_MS)
 
 
+def test_geoip_feeds_are_not_offered_hold_or_never(
+    browser_page: Page,
+    webui: WebUI,
+    screenshot_dir: Path,
+) -> None:
+    """A GeoIP feed has no HOLD, and a group in which every feed is a GeoIP feed no Never (issue #5907)."""
+    page = browser_page
+    _open(page, webui, ADVANCED_IP_EDITOR)
+    cadence = page.locator("#cron")
+    never = cadence.locator("option[value='Never']")
+    hold = page.locator("#state-0 option[value='Hold']")
+
+    # BEFORE: a feed of another format has both choices
+    page.locator("#state-0").select_option("Hold")
+    cadence.select_option("Never")
+    expect(hold).to_be_enabled(timeout=JS_TIMEOUT_MS)
+    expect(never).to_be_enabled(timeout=JS_TIMEOUT_MS)
+
+    # A GeoIP feed alone: neither is offered, and what was chosen moves to ON and Once a day
+    page.locator("#url-0").fill("NL Netherlands")
+    page.locator("#format-0").select_option("geoip")
+    expect(hold).to_be_disabled(timeout=JS_TIMEOUT_MS)
+    expect(never).to_be_disabled(timeout=JS_TIMEOUT_MS)
+    expect(page.locator("#state-0")).to_have_value("Enabled", timeout=JS_TIMEOUT_MS)
+    expect(cadence).to_have_value("EveryDay", timeout=JS_TIMEOUT_MS)
+    _shot(page, screenshot_dir, "geoip_choices_geoip_alone")
+
+    # A feed of another format beside it brings Never back; the GeoIP feed still has no HOLD
+    page.locator("#addrow").click()
+    expect(page.locator("#state-1")).to_be_attached(timeout=JS_TIMEOUT_MS)
+    page.locator("#url-1").fill("https://lists.example/a")
+    page.locator("#format-1").select_option("auto")
+    expect(never).to_be_enabled(timeout=JS_TIMEOUT_MS)
+    expect(page.locator("#state-1 option[value='Hold']")).to_be_enabled(timeout=JS_TIMEOUT_MS)
+    expect(hold).to_be_disabled(timeout=JS_TIMEOUT_MS)
+    _shot(page, screenshot_dir, "geoip_choices_mixed")
+
+
 def test_enable_change_out_toggle_disables_then_enables_targets(
     browser_page: Page,
     webui: WebUI,

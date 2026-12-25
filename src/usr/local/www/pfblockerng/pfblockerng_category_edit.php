@@ -550,6 +550,17 @@ if ($_POST && isset($_POST['save'])) {
 		}
 	}
 
+	// issue #5907: a group of GeoIP feeds alone follows the country data
+	$pfb_posted_rows = array();
+	foreach ($_POST as $key => $value) {
+		if (str_starts_with((string) $key, 'url-')) {
+			$pfb_posted_rows[] = array('url' => $value, 'format' => $_POST['format-' . substr((string) $key, 4)] ?? '');
+		}
+	}
+	if (($_POST['cron'] ?? '') === 'Never' && pfb_group_geoip_only(array('row' => $pfb_posted_rows, 'whois_convert' => $_POST['whois_convert'] ?? ''))) {
+		$input_errors[] = "Settings: Update Frequency cannot be 'Never' for a group that has only GeoIP feeds. MaxMind requires current data.";
+	}
+
 	if (empty($_POST['aliasname'])) {
 		$input_errors[] = 'Info: Name field must be defined.';
 	}
@@ -642,6 +653,10 @@ if ($_POST && isset($_POST['save'])) {
 				if ($pfb_refusal !== NULL) {
 					$input_errors[] = "{$type} Source Definitions, Line {$line}: {$pfb_refusal}";
 				}
+			}
+
+			if ($value == 'Hold' && $_POST["format-{$key_1}"] == 'geoip') {	// issue #5907
+				$input_errors[] = "{$type} Source Definitions, Line {$line}: State cannot be 'HOLD' for a GeoIP feed. MaxMind requires current data.";
 			}
 
 			if ($value != 'Disabled' && $_POST["format-{$key_1}"] == 'geoip') {
@@ -1273,6 +1288,10 @@ foreach ($rowdata[$rowid] as $tags) {
 		if ($chg_state) {
 			$row['state'] = 'Enabled';
 		}
+		// issue #5907: a GeoIP feed stored on Hold runs as ON; pfb_geoip_choices() leaves HOLD out for it
+		if ($row['state'] == 'Hold' && strtolower((string) ($row['format'] ?? '')) === 'geoip') {
+			$row['state'] = 'Enabled';
+		}
 
 		$group->add(new Form_Select(
 			'state-' . $r_id,
@@ -1450,7 +1469,8 @@ $infotxt .= '	<dt>State:</dt>
 			<dl class="dl-horizontal">
 				<dt><strong>ON</strong></dt><dd>Enable List</dd>
 				<dt><strong>OFF</strong></dt><dd>Disable List</dd>
-				<dt><strong>HOLD</strong></dt><dd>Download List only once. To download it again, set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</dd>
+				<dt><strong>HOLD</strong></dt><dd>Download List only once. To download it again, set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.'
+				. ($gtype == 'dnsbl' ? '' : ' Not offered for a <strong>GeoIP</strong> feed: MaxMind requires current data.') . '</dd>
 				<dt><strong>FLEX</strong></dt><dd>After a TLS failure, retry this feed with certificate verification disabled and a widened cipher list (Not Recommended). Only for feeds whose server has a broken certificate chain — the feed\'s contents are then unauthenticated.</dd>
 			</dl>
 		</dd>
@@ -1609,11 +1629,13 @@ $section->addInput(new Form_Select(
 $section->addInput(new Form_Select(
 	'cron',
 	'Update Frequency',
-	$pconfig['cron'],
+	pfb_group_frequency_shown(['whois_convert' => $pconfig['whois_convert'] ?? ''] + $rowdata[$rowid], $pconfig['cron']),
 	$options_cron
 ))->setHelp('Default: <strong>Never</strong><br />'
 		. 'Choose how often feeds are checked. Uses <strong>Default Schedule</strong> on <strong>General</strong> unless <strong>Override Default Schedule</strong> is enabled. <strong>Never</strong> skips scheduled checks.'
-		. '<div class="infoblock"><p>With <strong>Never</strong>, a feed that has its list is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</p></div>')
+		. '<div class="infoblock"><p>With <strong>Never</strong>, a feed that has its list is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</p>'
+		. ($gtype == 'dnsbl' ? '' : '<p>GeoIP feeds are always remade when new country data arrives, whatever you choose here: MaxMind requires current data. '
+			. 'A group that has only GeoIP feeds is not offered <strong>Never</strong>.</p>') . '</div>')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Checkbox(
@@ -1951,6 +1973,27 @@ events.push(function() {
 	$('#schedule_override, #cron').on('change', syncScheduleControls);
 	syncScheduleControls();
 });
+
+<?php if ($gtype == 'ipv4' || $gtype == 'ipv6') { ?>
+// Issue #5907: HOLD and Never are offered as the feeds on the page allow
+events.push(function() {
+	function syncGeoipChoices() {
+		var rows = $('#sourcedefinitions .repeatable').map(function() {
+			return {format: $(this).find('[id^=format-]')[0], state: $(this).find('[id^=state-]')[0], url: $(this).find('[id^=url-]')[0]};
+		}).get();
+		pfb_geoip_choices(rows, $('#cron')[0], $('#whois_convert').is(':checked'));
+	}
+	$('#sourcedefinitions').on('change', '[id^=format-], [id^=url-]', syncGeoipChoices);
+	$('#whois_convert').on('change', syncGeoipChoices);
+	// Once pfSense's own handlers have added or removed the row; captured, as a removed row's click does not bubble to here
+	document.addEventListener('click', function(e) {
+		if (e.target.closest('#addrow, [id^=deleterow]')) {
+			setTimeout(syncGeoipChoices);
+		}
+	}, true);
+	syncGeoipChoices();
+});
+<?php } ?>
 
 <?php if ($pfb_show_credentials) { ?>
 // Issue #4983: the authentication and header columns show only beside a selected credential set, without one they are empty; each kind of
