@@ -49,15 +49,12 @@ func TestAKilledApplyOfAChangedSettingIsFollowedByTheNext(t *testing.T) {
 		defer sb.mu.Unlock()
 		return slices.Clone(sb.auth)
 	}
-	var old, want string
-	t.Run("uninterrupted", func(t *testing.T) {
-		sb := begin(t)
-		old = sb.published(t)
-		if err := sb.run(t, c, apply); err != nil {
-			t.Fatalf("the apply: %v\n%s", err, logText(t, sb.log))
-		}
-		want = sb.published(t)
-	})
+	whole := begin(t)
+	old := whole.published(t)
+	if err := whole.run(t, c, apply); err != nil {
+		t.Fatalf("the uninterrupted apply: %v\n%s", err, logText(t, whole.log))
+	}
+	want := whole.published(t)
 	if want == "" || want == old {
 		t.Fatalf("the uninterrupted apply published no other list: %s", want)
 	}

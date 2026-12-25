@@ -66,8 +66,10 @@ func TestAManualUpdateThatLeavesOutAChangedFeedLeavesAnApplyOwed(t *testing.T) {
 		name, frequency, state, force, set string
 		owed                               bool
 	}{
+		{"no force, scheduled", "01hour", "enabled", "none", newSet, false},
 		{"no force, Never", "Never", "enabled", "none", newSet, false},
 		{"no force, Hold", "01hour", "hold", "none", newSet, false},
+		{"forced download, scheduled", "01hour", "enabled", "download", newSet, false},
 		{"forced download, Never", "Never", "enabled", "download", oldSet, true},
 		{"forced download, Hold", "01hour", "hold", "download", newSet, false},
 		{"forced both, Never", "Never", "enabled", "both", newSet, false},

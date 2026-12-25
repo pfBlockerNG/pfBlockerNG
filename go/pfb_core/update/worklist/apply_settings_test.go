@@ -192,6 +192,81 @@ func TestAnApplyParsesAFeedWhoseCredentialIsMissing(t *testing.T) {
 	}
 }
 
+// Scenario Outline: no request can be made for a feed whose setting changed, as its credential set has no value
+// WHEN another Update than an apply is planned THEN it leaves an apply owed: one that is owed already, or, when it is manual, of both scopes
+// and does not run the feed, a new one; one that names the feed as stopped owes none.
+func TestAnUpdateLeavesAnApplyOwedForAFeedWithoutItsCredential(t *testing.T) {
+	t.Parallel()
+	download := Input{Trigger: "manual", Scope: "both", Force: "download"}
+	ip, owed, retry := download, download, Input{Trigger: "retry", ApplyOwed: true}
+	ip.Scope, owed.ApplyOwed = "ip", true
+	for name, tc := range map[string]struct {
+		kept string
+		in   Input
+		want bool
+	}{
+		"Never, a retry with a debt":                 {"Never", retry, true},
+		"scheduled, a retry with a debt":             {"scheduled", retry, true},
+		"Never, a forced download":                   {"Never", download, true},
+		"Never, a forced download of the IP scope":   {"Never", ip, false},
+		"scheduled, a forced download":               {"scheduled", download, false},
+		"scheduled, a forced download with the debt": {"scheduled", owed, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _ := madeFixture(t, scheduledOrKept[tc.kept])
+			f.withSet(Input{}, "") // the feed's source, before it is downloaded
+			f.reload(t)
+			for _, limit := range []int64{0, 16} {
+				f.group["suppressionCidr"] = limit
+				in := f.input(tc.in)
+				in.Settings["credentials"] = credentialSets("")
+				if plan := build(t, in); plan.Differs != (tc.want && limit != 0) {
+					t.Errorf("limit %d: Differs %v, want %v", limit, plan.Differs, tc.want && limit != 0)
+				}
+			}
+		})
+	}
+}
+
+// Scenario Outline: the pre-script that made a feed's list is deleted
+// WHEN applies run THEN each one runs the feed, which keeps its list, makes no request and is not left pending: it fails, or on Hold is held;
+// WHEN the script is back THEN the feed is left alone.
+func TestAnApplyKeepsTheListOfADeletedPreScript(t *testing.T) {
+	t.Parallel()
+	for kept, keep := range scheduledOrKept {
+		t.Run(kept, func(t *testing.T) {
+			t.Parallel()
+			f, requests := madeFixture(t, keep)
+			f.script("preScript", "ip_pre_a.star")
+			made := f.reload(t)
+			script := filepath.Join(f.stage.Paths.ScriptDirs[0], "ip_pre_a.star")
+			if err := os.Rename(script, script+".gone"); err != nil {
+				t.Fatal(err)
+			}
+			reason := map[bool]string{true: "hold", false: "script_failed"}[kept == "Hold"]
+			for range 2 {
+				f.nextUpdate()
+				plan, results := f.update(t, Input{Trigger: "apply"})
+				if item := onlyItem(t, plan); !item.Reparse || len(plan.PendingFeeds) != 0 {
+					t.Errorf("expected the feed parsed again alone and not pending, actual %+v, pending %q", item, plan.PendingFeeds)
+				}
+				if len(results) != 1 || results[0].Reason != reason || requests() != 0 {
+					t.Errorf("expected %s without a request, actual %+v after %d", reason, results, requests())
+				}
+				f.wantList(t, "without the script", made)
+			}
+			if err := os.Rename(script+".gone", script); err != nil {
+				t.Fatal(err)
+			}
+			f.nextUpdate()
+			if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 0 {
+				t.Errorf("with the script back: expected the feed left alone, actual %+v", results)
+			}
+		})
+	}
+}
+
 // Scenario Outline: the saved download came from another source than the feed has now (issue #5909)
 // GIVEN a feed that was downloaded, and whose source changed since, together with a setting its list was made with
 // WHEN an apply runs THEN it leaves the feed alone, whatever a check that failed since has written, and an owed apply can be paid;
@@ -346,24 +421,26 @@ func TestAnApplyFollowsAChangedSettingOfTheCategories(t *testing.T) {
 // WHEN the folder is repaired and an apply runs THEN a feed whose setting changed is parsed from its saved download, an unchanged one is
 // not run, and neither asks the source.
 func TestAnApplyReportsAFolderItCannotCompare(t *testing.T) {
-	for _, changed := range []bool{true, false} {
-		f, requests := madeFixture(t, scheduledOrKept["scheduled"])
-		f.reload(t)
-		if changed {
-			f.group["suppressionCidr"] = int64(16)
-		}
-		broken := filepath.Join(f.dir, ".pfbrun-A_v4")
-		writeFile(t, broken, "") // a run folder that is no directory
-		plan := build(t, f.input(Input{Trigger: "apply"}))
-		if item := onlyItem(t, plan); item.Stopped != "feed_folder_unrecoverable" || len(plan.PendingFeeds) != 0 {
-			t.Errorf("expected feed_folder_unrecoverable and nothing pending, actual %+v, pending %q", item, plan.PendingFeeds)
-		}
-		if err := os.Remove(broken); err != nil {
-			t.Fatal(err)
-		}
-		_, results := f.update(t, Input{Trigger: "apply", PendingFeeds: plan.PendingFeeds})
-		if len(results) == 1 != changed || changed && results[0].Disposition != "reparsed" || requests() != 0 {
-			t.Errorf("after the repair, changed %v: actual %+v after %d requests", changed, results, requests())
-		}
+	for name, changed := range map[string]bool{"a changed setting": true, "no change": false} {
+		t.Run(name, func(t *testing.T) {
+			f, requests := madeFixture(t, scheduledOrKept["scheduled"])
+			f.reload(t)
+			if changed {
+				f.group["suppressionCidr"] = int64(16)
+			}
+			broken := filepath.Join(f.dir, ".pfbrun-A_v4")
+			writeFile(t, broken, "") // a run folder that is no directory
+			plan := build(t, f.input(Input{Trigger: "apply"}))
+			if item := onlyItem(t, plan); item.Stopped != "feed_folder_unrecoverable" || len(plan.PendingFeeds) != 0 {
+				t.Errorf("expected feed_folder_unrecoverable and nothing pending, actual %+v, pending %q", item, plan.PendingFeeds)
+			}
+			if err := os.Remove(broken); err != nil {
+				t.Fatal(err)
+			}
+			_, results := f.update(t, Input{Trigger: "apply", PendingFeeds: plan.PendingFeeds})
+			if len(results) == 1 != changed || changed && results[0].Disposition != "reparsed" || requests() != 0 {
+				t.Errorf("after the repair: actual %+v after %d requests", results, requests())
+			}
+		})
 	}
 }
