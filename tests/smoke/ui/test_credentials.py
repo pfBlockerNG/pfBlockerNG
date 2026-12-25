@@ -53,10 +53,14 @@ def _sets(vm: helpers.SmokeVM) -> dict[str, dict[str, str]]:
     return {s["id"]: {i["name"]: i["value"] for i in s["item"]} for s in stored if isinstance(s, dict)}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _fake_dns(smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer) -> None:
-    """Core resolves the host of a feed saved in any state but Disabled: the fake upstream answers, not public DNS."""
+@pytest.fixture
+def fake_dns(smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer) -> _StubDnsServer:
+    """Core resolves the host of a feed saved in any state but Disabled: the fake upstream answers, not public DNS.
+
+    For each test: ``_ui_pfb_isolation`` puts the session's DNS servers back after a test that changed the config.
+    """
     helpers.use_system_dns_upstream(smoke_vm)
+    return stub_dns
 
 
 @pytest.fixture
@@ -129,6 +133,7 @@ def test_a_set_is_stored_kept_cleared_and_deleted_and_its_values_never_shown(
     assert _sets(vm) == {}
 
 
+@pytest.mark.usefixtures("fake_dns")
 def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
     webui: WebUI, credentials: helpers.SmokeVM
 ) -> None:
@@ -264,7 +269,7 @@ def _added_row(webui: WebUI, ftype: str, header: str) -> tuple[str, dict[str, st
 
 
 def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
-    webui: WebUI, credentials: helpers.SmokeVM, phishtank_alternate: None, stub_dns: _StubDnsServer
+    webui: WebUI, credentials: helpers.SmokeVM, phishtank_alternate: None, fake_dns: _StubDnsServer
 ) -> None:
     vm = credentials
     _, basic = _added_row(webui, "ipv4", "BBC_C2")
@@ -296,9 +301,9 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     rowid = _free_rowid(vm, CFG_IPV4)
     try:
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
-        stub_dns.reset_queries()
+        fake_dns.reset_queries()
         _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **row))
-        assert stub_dns.received("api.qfeeds.com"), f"the save's lookup missed the fake DNS: {stub_dns.queries()}"
+        assert fake_dns.received("api.qfeeds.com"), f"the save's lookup missed the fake DNS: {fake_dns.queries()}"
         stored = _read_json(vm, f"{CFG_IPV4}/{rowid}/row")
         assert isinstance(stored, list) and stored[0]["credential"] == "qfeeds" and marker not in stored[0]["url"]
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
