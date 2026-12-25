@@ -1,0 +1,244 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #5692 -- a feed of a list names its feed in the feeds catalog by ID (catalog_feed) and takes its source (catalog_source) and its
+ * pre-process script (catalog_script) from there: what adding a feed stores, what a row has now, what the Groups page's save makes of the
+ * two selections it posts, and which stored feeds an upgrade links.
+ */
+#[CoversFunction('pfb_catalog_feeds')]
+#[CoversFunction('pfb_catalog_feed_row')]
+#[CoversFunction('pfb_catalog_row_now')]
+#[CoversFunction('pfb_catalog_row_link')]
+#[CoversFunction('pfb_catalog_row_offer')]
+#[CoversFunction('pfb_catalog_feed_post')]
+#[CoversFunction('pfb_catalog_feeds_link')]
+#[CoversFunction('pfb_credential_set_uses')]
+final class FeedCatalogLinksTest extends TestCase
+{
+	private const V4 = 'installedpackages/pfblockernglistsv4/config';
+	private const V6 = 'installedpackages/pfblockernglistsv6/config';
+	private const SCRIPT = 'ip_pre_pfB_Page.star';
+
+	private array $priorConfig;
+	private array $priorPfb;
+	private string $dir;
+
+	protected function setUp(): void
+	{
+		$this->priorConfig = $GLOBALS['config'] ?? [];
+		$this->priorPfb = $GLOBALS['pfb'];
+		$this->dir = sys_get_temp_dir() . '/pfb_links_' . bin2hex(random_bytes(8));
+		$this->assertTrue(mkdir($this->dir, 0700));
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb']['feeds'] = "{$this->dir}/feeds.bundle";
+		$plain = static fn(string $id, string $header, string $url, array $more = []): array => ['id' => $id, 'header' => $header, 'url' => $url] + $more;
+		$group = static fn(array ...$feeds): array => ['description' => ['i18n' => 'd'], 'feeds' => $feeds];
+		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle([
+			'credentials' => ['paid' => ['label' => ['i18n' => 'd'], 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => ['i18n' => 'd'], 'secret' => TRUE]]]],
+			'ipv4' => ['G' => $group(
+				$plain('open', 'Open', 'https://open.example/new', ['past_urls' => ['https://open.example/old']]),
+				$plain('page', 'Page', 'https://page.example/', ['script' => self::SCRIPT]),
+				$plain('keyed', 'Keyed', 'https://keyed.example/{token}', ['credential' => 'paid', 'headers' => ['X-B' => 'b'],
+					'alternate' => [$plain('alt', 'Alt', 'https://alt.example/')]]),
+				$plain('day', 'Day', 'https://twice.example/'), $plain('year', 'Year', 'https://twice.example/'),
+				$plain('ask', 'Ask', 'https://ask.example/?k=_API_KEY_', ['status' => 'discontinued']))],
+			'ipv6' => ['G6' => $group($plain('open6', 'Open', 'https://open.example/new'))],
+			'dnsbl' => []], ['en' => ['d' => 'D']]));
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['config'] = $this->priorConfig;
+		$GLOBALS['pfb'] = $this->priorPfb;
+		rmdir_recursive($this->dir);
+	}
+
+	/** @return array<string, mixed> a stored feed */
+	private static function row(string $url, array $more = []): array
+	{
+		return ['format' => 'auto', 'state' => 'Enabled', 'url' => $url, 'header' => 'Mine'] + $more;
+	}
+
+	public function testTheCatalogsFeedsAreFoundByTheirIdAlternatesAndDiscontinuedOnesIncluded(): void
+	{
+		$this->assertSame(['open', 'page', 'keyed', 'alt', 'day', 'year', 'ask'], array_keys(pfb_catalog_feeds('ipv4')));
+		$this->assertSame('https://alt.example/', pfb_catalog_feeds('ipv4')['alt']['url']);
+		$this->assertSame([], pfb_catalog_feeds('dnsbl'));
+	}
+
+	/** Core may still use a catalog from before feeds had IDs. */
+	public function testACatalogWithoutIdsLinksNothing(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['texts' => [],
+			'catalog' => ['ipv4' => ['G' => ['feeds' => [['header' => 'A', 'url' => 'https://a.example/']]]]]]];
+		try {
+			$this->assertSame([], pfb_catalog_feeds('ipv4'));
+			$this->assertNull(pfb_catalog_feeds_link([self::V4 => [['row' => [self::row('https://a.example/')]]]]));
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+	}
+
+	/** Adding a feed links it, script included when it has none now; a catalog without IDs, an older one that Core keeps, links nothing. */
+	public function testAnAddedFeedIsLinked(): void
+	{
+		$this->assertSame(['state' => 'Disabled', 'url' => 'https://page.example/', 'header' => 'Page', 'script_pre' => self::SCRIPT,
+			'catalog_feed' => 'page', 'catalog_source' => 'on', 'catalog_script' => 'on'], pfb_catalog_feed_row(pfb_catalog_feeds('ipv4')['page']));
+		$this->assertSame(['state' => 'Disabled', 'url' => 'https://open.example/new', 'header' => 'Open',
+			'catalog_feed' => 'open', 'catalog_source' => 'on', 'catalog_script' => 'on'], pfb_catalog_feed_row(pfb_catalog_feeds('ipv4')['open']));
+		$this->assertSame(['state' => 'Disabled', 'url' => 'https://a.example/', 'header' => 'A'], pfb_catalog_feed_row(['url' => 'https://a.example/', 'header' => 'A']));
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> a stored row, and what an Update runs of it, which are Core's own rules */
+	public static function rowsNow(): array
+	{
+		$old = 'https://old.example/';
+		$on = ['catalog_source' => 'on'];
+		return [
+			'its source'                     => [self::row($old, ['catalog_feed' => 'open'] + $on), ['url' => 'https://open.example/new']],
+			'a source of its own'            => [self::row($old, ['catalog_feed' => 'open']), []],
+			'the source as a whole'          => [self::row('https://me:pw@old.example/', ['catalog_feed' => 'keyed'] + $on),
+				['url' => 'https://keyed.example/{token}', 'credential' => 'paid', 'headers' => ['item' => [['name' => 'X-B', 'value' => 'b']]]]],
+			'a set it no longer uses'        => [self::row($old, ['credential' => 'paid', 'basic_user' => 'u', 'catalog_feed' => 'open'] + $on),
+				['url' => 'https://open.example/new', 'credential' => NULL, 'basic_user' => NULL]],
+			'its script'                     => [self::row($old, ['script_pre' => 'ip_pre_a.star', 'catalog_feed' => 'page', 'catalog_script' => 'on']), ['script_pre' => self::SCRIPT]],
+			'a feed without a script'        => [self::row($old, ['script_pre' => 'ip_pre_a.star', 'catalog_feed' => 'open', 'catalog_script' => 'on']), ['script_pre' => NULL]],
+			'an ID the catalog lacks'        => [self::row($old, ['script_pre' => 'ip_pre_a.star', 'catalog_feed' => 'gone', 'catalog_script' => 'on'] + $on), []],
+			'a format that is no download'   => [['format' => 'asn'] + self::row('AS1', ['catalog_feed' => 'open'] + $on), []],
+			'a source the user fills in'     => [self::row($old, ['catalog_feed' => 'ask'] + $on), []],
+			'not linked'                     => [self::row($old, $on), []],
+		];
+	}
+
+	/** @param array<string, mixed> $changes the cells that differ, NULL for one that is gone */
+	#[DataProvider('rowsNow')]
+	public function testARowHasWhatTheCatalogSaysNow(array $row, array $changes): void
+	{
+		$want = array_filter($changes + $row, static fn(mixed $v): bool => $v !== NULL);
+		$this->assertEquals($want, pfb_catalog_row_now($row, pfb_catalog_feeds('ipv4')));
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> the posted columns of row 3, the ones the save then has */
+	public static function posts(): array
+	{
+		$own = ['format-3' => 'auto', 'url-3' => 'https://mine.example/', 'credential-3' => 'mine', 'auth-3' => 'basic', 'basic_user-3' => 'u', 'basic_password-3' => 'p',
+			'bearer-3' => '', 'headers-3' => ''];
+		$linked = static fn(string $id, string $source, string $script): array => ['catalog_feed-3' => $id, 'catalog_source-3' => $source, 'catalog_script-3' => $script];
+		$keyed = ['url-3' => 'https://keyed.example/{token}', 'credential-3' => 'paid', 'auth-3' => 'none', 'basic_user-3' => '', 'basic_password-3' => '', 'bearer-3' => '', 'headers-3' => 'X-B: b'];
+		return [
+			"the catalog's source, whatever the form had" => [['catalog_source-3' => 'keyed', 'script_pre-3' => ''] + $own, $keyed + ['script_pre-3' => ''] + $linked('keyed', 'on', '')],
+			'its own source keeps the ID'                 => [['catalog_source-3' => 'own:keyed'] + $own, $linked('keyed', '', '')],
+			"the catalog's script"                        => [['catalog_source-3' => 'own:page', 'script_pre-3' => 'catalog:ip_pre_pfB_Old.star'] + $own, ['script_pre-3' => self::SCRIPT] + $linked('page', '', 'on')],
+			'the script of an ID the catalog lacks'       => [['catalog_source-3' => 'gone', 'script_pre-3' => 'catalog:ip_pre_pfB_Old.star'] + $own, ['script_pre-3' => 'ip_pre_pfB_Old.star'] + $linked('gone', 'on', 'on')],
+			'another format ends the source'              => [['catalog_source-3' => 'keyed', 'format-3' => 'asn', 'url-3' => 'AS1'] + $own, $linked('keyed', '', '')],
+			'a source the user fills in'                  => [['catalog_source-3' => 'ask'] + $own, $linked('ask', '', '')],
+			'a feed that is not of the catalog'           => [$own, $linked('', '', '')],
+			"the catalog's script without a catalog feed" => [['script_pre-3' => 'catalog:ip_pre_pfB_Old.star'] + $own, ['script_pre-3' => 'ip_pre_pfB_Old.star'] + $linked('', '', '')],
+			'no ID'                                       => [['catalog_source-3' => 'No ID'] + $own, $linked('', '', '')],
+			'a list'                                      => [['catalog_source-3' => ['x']] + $own, $linked('', '', '')],
+			'cells the form does not have'                => [['catalog_feed-3' => 'open', 'catalog_script-3' => 'on'] + $own, $linked('', '', '')],
+		];
+	}
+
+	#[DataProvider('posts')]
+	public function testAPostedRowIsStoredWithItsChoices(array $post, array $changes): void
+	{
+		$this->assertEquals($changes + $post + ['other' => 'x'], pfb_catalog_feed_post($post + ['other' => 'x'], pfb_catalog_feeds('ipv4')));
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: ?array<string, mixed>}> a stored feed, and the cells an upgrade adds (NULL: none) */
+	public static function upgrades(): array
+	{
+		$link = static fn(string $id, string $script): array => ['catalog_feed' => $id, 'catalog_source' => 'on'] + ($script === '' ? [] : ['catalog_script' => $script]);
+		return [
+			'the same source'                    => [self::row('https://open.example/new'), $link('open', 'on')],
+			'a disabled one'                     => [['state' => 'Disabled'] + self::row('https://open.example/new'), $link('open', 'on')],
+			'an alternate'                       => [self::row('https://alt.example/'), $link('alt', 'on')],
+			'the same source and script'         => [self::row('https://page.example/', ['script_pre' => self::SCRIPT]), $link('page', 'on')],
+			'another script'                     => [self::row('https://page.example/', ['script_pre' => 'ip_pre_a.star']), $link('page', '')],
+			'no script where the catalog has one' => [self::row('https://page.example/', ['script_pre' => '']), $link('page', '')],
+			'a script where the catalog has none' => [self::row('https://open.example/new', ['script_pre' => 'ip_pre_a.star']), $link('open', '')],
+			'the same set'                       => [self::row('https://keyed.example/{token}', ['credential' => 'paid', 'basic_user' => '', 'headers' => ['item' => [['name' => 'X-B', 'value' => 'b']]]]), $link('keyed', 'on')],
+			'another set'                        => [self::row('https://keyed.example/{token}', ['credential' => 'mine', 'headers' => ['item' => [['name' => 'X-B', 'value' => 'b']]]]), NULL],
+			'other headers'                      => [self::row('https://keyed.example/{token}', ['credential' => 'paid']), NULL],
+			'two feeds with that address, by name' => [['header' => 'Year'] + self::row('https://twice.example/'), $link('year', 'on')],
+			'two feeds with that address, another name' => [self::row('https://twice.example/'), NULL],
+			'a former address'                   => [self::row('https://open.example/old'), NULL],
+			'http instead of https'              => [self::row('http://open.example/new'), NULL],
+			'a login in the source'              => [self::row('https://me:pw@open.example/new'), NULL],
+			'an address the user fills in'       => [self::row('https://ask.example/?k=_API_KEY_'), NULL],
+			'another format'                     => [['format' => 'rsync'] + self::row('https://open.example/new'), NULL],
+			'a feed that is linked'              => [self::row('https://open.example/new', ['catalog_feed' => 'day']), NULL],
+		];
+	}
+
+	#[DataProvider('upgrades')]
+	public function testTheUpgradeLinksAFeedWithExactlyTheCatalogsSource(array $row, ?array $cells): void
+	{
+		$sections = [self::V4 => ['', ['aliasname' => 'None', 'row' => ''], ['aliasname' => 'G', 'row' => ['', $row]]], self::V6 => ''];
+		$got = pfb_catalog_feeds_link($sections);
+		if ($cells === NULL) {
+			$this->assertNull($got);
+			return;
+		}
+		$this->assertSame([self::V4], array_keys($got), 'only the section that changed');
+		$linked = $got[self::V4][2]['row'][1];
+		$this->assertSame($row + $cells, $linked);
+		$this->assertEquals($row, array_diff_key(pfb_catalog_row_now($linked, pfb_catalog_feeds('ipv4')), $cells) + $row, 'it runs what it ran');
+		$this->assertNull(pfb_catalog_feeds_link($got), 'a second run changes nothing');
+	}
+
+	/** A type has its own IDs. */
+	public function testAnIpv6FeedIsLinkedToTheIpv6Catalog(): void
+	{
+		$got = pfb_catalog_feeds_link([self::V4 => [], self::V6 => [['row' => [self::row('https://open.example/new')]]]]);
+		$this->assertSame('open6', $got[self::V6][0]['row'][0]['catalog_feed']);
+	}
+
+	/** A firewall upgraded before this one sent the choice of the catalog's script, which the former version here stored beside the script of its own that it ran. */
+	public function testTheUpgradeKeepsAScriptOfItsOwnThatASyncPutTheCatalogsChoiceBeside(): void
+	{
+		$row = static fn(string $script, string $choice): array => self::row('https://page.example/', ['script_pre' => $script, 'catalog_feed' => 'page', 'catalog_source' => 'on', 'catalog_script' => $choice]);
+		$got = pfb_catalog_feeds_link([self::V4 => [['row' => [$row('ip_pre_mine.star', 'on'), $row(self::SCRIPT, 'on'), $row('', 'on'), $row('ip_pre_pfB_Old.star', 'on')]]]]);
+		$this->assertSame(['', 'on', 'on', 'on'], array_column($got[self::V4][0]['row'], 'catalog_script'));
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: string, 2: bool}> a stored feed, a catalog feed's ID, whether the page offers to link them */
+	public static function offers(): array
+	{
+		return [
+			'a former address'        => [self::row('https://open.example/old'), 'open', TRUE],
+			'the present address'     => [self::row('https://twice.example/'), 'day', TRUE],
+			'another address'         => [self::row('https://x.example/'), 'open', FALSE],
+			'linked'                  => [self::row('https://open.example/old', ['catalog_feed' => 'day']), 'open', FALSE],
+			'an address to fill in'   => [self::row('https://ask.example/?k=_API_KEY_'), 'ask', FALSE],
+			'another format'          => [['format' => 'rsync'] + self::row('https://open.example/old'), 'open', FALSE],
+		];
+	}
+
+	#[DataProvider('offers')]
+	public function testALinkIsOfferedForAFormerAddress(array $row, string $id, bool $offered): void
+	{
+		$this->assertSame($offered, pfb_catalog_row_offer($row, pfb_catalog_feeds('ipv4')[$id]));
+	}
+
+	/** Accepting the offer takes the catalog's source as a whole, and its script unless the feed has another one. */
+	public function testAcceptingTheOfferTakesTheSource(): void
+	{
+		$this->assertEquals(self::row('https://open.example/new', ['catalog_feed' => 'open', 'catalog_source' => 'on', 'catalog_script' => 'on']),
+			pfb_catalog_row_link(self::row('https://open.example/old', ['credential' => 'mine']), pfb_catalog_feeds('ipv4')['open']));
+	}
+
+	/** A set that a feed uses only through the catalog is in use, so the Credentials page does not delete it. */
+	public function testASetThatTheCatalogGivesAFeedIsInUse(): void
+	{
+		config_set_path(self::V4, [['aliasname' => 'G', 'row' => [self::row('https://old.example/', ['catalog_feed' => 'keyed', 'catalog_source' => 'on']), self::row('https://o.example/')]]]);
+		$this->assertSame(['paid' => ['IPv4: G / Mine']], pfb_credential_set_uses());
+	}
+}

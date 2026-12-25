@@ -29,6 +29,8 @@ const PFB_CREDENTIALS_TEXT = '/^[\x20-\x7e]*$/D';
 // The columns of a Groups page's feed row that hold its use of a credential set. `auth` (none, basic or bearer) and `bearer` are only
 // posted: a bearer token is stored as the Authorization header it is
 const PFB_FEED_CREDENTIAL_CELLS = ['credential', 'auth', 'basic_user', 'basic_password', 'bearer', 'headers'];
+// Issue #5692: the cells of a feed's row that name its feed in the feeds catalog, and say whether its source and its pre-process script are the catalog's
+const PFB_FEED_CATALOG_CELLS = ['catalog_feed', 'catalog_source', 'catalog_script'];
 
 /**
  * The credential sets the feeds catalog declares, by ID: each provider's label, registration page and fields. docs/misc/feeds-catalog.md
@@ -54,7 +56,7 @@ function pfb_credential_set_fields(string $id, array $values): array {
 
 /**
  * A catalog feed, or an alternate of one, as a group's new row: disabled, with its use of its credential set, and the built-in
- * pre-script that reads it when it is no plain text (issue #5136).
+ * pre-script that reads it when it is no plain text (issue #5136). Its source and script are the catalog's from then on (issue #5692).
  *
  * @param array<string, mixed> $feed
  * @return array<string, mixed>
@@ -64,7 +66,152 @@ function pfb_catalog_feed_row(array $feed): array {
 	return ['state' => 'Disabled', 'url' => $feed['url'] ?? '', 'header' => $feed['header'] ?? ''] + pfb_feed_credential_cells([
 		'credential' => $feed['credential'] ?? '', 'basic_user' => $feed['basic'][0] ?? '', 'basic_password' => $feed['basic'][1] ?? '',
 		'headers' => implode(' | ', array_map(static fn(string $name, string $value): string => "{$name}: {$value}", array_keys($headers), $headers))])
-		+ (($feed['script'] ?? '') === '' ? [] : ['script_pre' => $feed['script']]);
+		+ (($feed['script'] ?? '') === '' ? [] : ['script_pre' => $feed['script']])
+		+ (($feed['id'] ?? '') === '' ? [] : ['catalog_feed' => $feed['id'], 'catalog_source' => 'on', 'catalog_script' => 'on']);
+}
+
+/** @return array<string, array<string, mixed>> the feeds and alternates of the catalog in use for $gtype (`ipv4`, `ipv6` or `dnsbl`), by ID */
+function pfb_catalog_feeds(string $gtype): array {
+	$feeds = [];
+	foreach (pfb_feeds_catalog()[$gtype] ?? [] as $group) {
+		foreach ($group['feeds'] ?? [] as $feed) {
+			array_push($feeds, $feed, ...$feed['alternate'] ?? []);
+		}
+	}
+	return array_column(array_filter($feeds, static fn(array $feed): bool => ($feed['id'] ?? '') !== ''), NULL, 'id');
+}
+
+/** The cells of a row that are its source: the address and the use of a credential set, without the empty ones. */
+function pfb_feed_source_cells(array $row): array {
+	return array_filter(array_intersect_key($row, array_flip(['url', ...PFB_FEED_CREDENTIAL_CELLS])), static fn(mixed $v): bool => $v !== '');
+}
+
+/** Whether a row can take the source of the catalog's $feed, by Core's rules: its format is a download, and the user need not fill in the address. */
+function pfb_catalog_source_usable(array $row, array $feed): bool {
+	return is_string($row['format'] ?? '') && !in_array(strtolower($row['format'] ?? ''), PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)
+		&& !str_contains($feed['url'], '_API_KEY_');
+}
+
+/**
+ * A stored feed's $row as an Update runs it (Core's settings.Store.UseCatalog): with the source and the script that the catalog has now, where
+ * it takes them from there. A row whose ID is not among $feeds (pfb_catalog_feeds()) has its own.
+ */
+function pfb_catalog_row_now(array $row, array $feeds): array {
+	$id = $row['catalog_feed'] ?? '';
+	$feed = is_string($id) ? $feeds[$id] ?? NULL : NULL;
+	if ($feed === NULL) {
+		return $row;
+	}
+	$now = pfb_catalog_feed_row($feed);
+	if (($row['catalog_source'] ?? '') === 'on' && pfb_catalog_source_usable($row, $feed)) {
+		$row = array_diff_key($row, array_flip(PFB_FEED_CREDENTIAL_CELLS), ['url' => '']) + pfb_feed_source_cells($now);
+	}
+	if (($row['catalog_script'] ?? '') === 'on') {
+		$row = array_diff_key($row, ['script_pre' => '']) + array_intersect_key($now, ['script_pre' => '']);
+	}
+	return $row;
+}
+
+/** A feed's $row linked to the catalog's $feed: its source is the catalog's from now on, and so is its script when it is the same one now. */
+function pfb_catalog_row_link(array $row, array $feed): array {
+	$link = ['catalog_feed' => $feed['id'], 'catalog_source' => 'on'] + (($row['script_pre'] ?? '') === ($feed['script'] ?? '') ? ['catalog_script' => 'on'] : []);
+	return pfb_catalog_row_now($link + $row, [$feed['id'] => $feed]);
+}
+
+/** Whether to offer the user the link of a stored feed's $row to the catalog's $feed: it has the feed's address, or a former one, and no link yet. */
+function pfb_catalog_row_offer(array $row, array $feed): bool {
+	return ($feed['id'] ?? '') !== '' && ($row['catalog_feed'] ?? '') === '' && pfb_catalog_source_usable($row, $feed)
+		&& in_array($row['url'] ?? '', [$feed['url'], ...$feed['past_urls'] ?? []], TRUE);
+}
+
+/**
+ * A posted Groups page form with the three catalog cells of each feed row. The row posts its catalog feed in one selection, `<ID>` for the
+ * catalog's source or `own:<ID>` for its own, and the catalog's script as `catalog:<the script it had>`. A row with the catalog's source
+ * has the one of $feeds (pfb_catalog_feeds()), whatever its other columns say.
+ *
+ * @param array<mixed> $post
+ * @param array<string, array<string, mixed>> $feeds
+ * @return array<mixed>
+ */
+function pfb_catalog_feed_post(array $post, array $feeds): array {
+	foreach (preg_grep('/^url-\d+$/D', array_map('strval', array_keys($post))) as $key) {
+		$n = substr($key, 4);
+		$link = $post["catalog_source-{$n}"] ?? '';
+		$linked = is_string($link) && preg_match('/^(own:)?([a-z0-9_]{1,64})$/D', $link, $m) === 1;
+		$script = $post["script_pre-{$n}"] ?? '';
+		$script = is_string($script) && preg_match('/^catalog:(.*)$/D', $script, $s) === 1 ? $s[1] : NULL;
+		$row = ['format' => $post["format-{$n}"] ?? '', 'catalog_feed' => $linked ? $m[2] : ''];
+		$feed = $feeds[$row['catalog_feed']] ?? NULL;
+		$row['catalog_source'] = $linked && $m[1] === '' && ($feed === NULL || pfb_catalog_source_usable($row, $feed)) ? 'on' : '';
+		$row['catalog_script'] = $linked && $script !== NULL ? 'on' : '';
+		if ($script !== NULL) {
+			$row['script_pre'] = $script;
+		}
+		if ($feed !== NULL) {
+			$row = pfb_catalog_row_now($row, $feeds);
+			if ($row['catalog_source'] === 'on') {
+				$row = pfb_feed_source_columns($row) + $row;
+			}
+			if ($script !== NULL) {
+				$row += ['script_pre' => ''];
+			}
+		}
+		foreach ($row as $column => $value) {
+			$post["{$column}-{$n}"] = $value;
+		}
+	}
+	return $post;
+}
+
+/** The source of a stored $row as the columns that the Groups page posts for it. */
+function pfb_feed_source_columns(array $row): array {
+	[$auth, $bearer, $headers] = pfb_feed_authentication($row);
+	return ['url' => $row['url'], 'credential' => $row['credential'] ?? '', 'auth' => $auth, 'basic_user' => $row['basic_user'] ?? '',
+		'basic_password' => $row['basic_password'] ?? '', 'bearer' => $bearer, 'headers' => $headers];
+}
+
+/**
+ * The upgrade's links (issue #5692): each stored feed with exactly the source of one catalog feed takes it from the catalog from now on, so
+ * it downloads what it did. Two catalog feeds with one source are told apart by the name. A firewall that runs this version already may
+ * have sent the choice of the catalog's script, which the former version here kept beside a script of its own: that script stays.
+ *
+ * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL groups, by config path
+ * @return ?array<string, array<mixed>> the sections that changed, NULL for none
+ */
+function pfb_catalog_feeds_link(array $sections): ?array {
+	$changed = [];
+	foreach (PFB_CREDENTIALS_GROUPS as $kind => $section) {
+		$path = "installedpackages/{$section}/config";
+		$feeds = pfb_catalog_feeds(strtolower($kind));
+		foreach (is_array($sections[$path] ?? NULL) ? $sections[$path] : [] as $g => $group) {
+			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $r => $row) {
+				if (!is_array($row)) {
+					continue;
+				}
+				$new = $row;
+				if (($row['catalog_feed'] ?? '') !== '') {
+					$script = $row['script_pre'] ?? '';
+					if (($row['catalog_script'] ?? '') === 'on' && $script !== '' && preg_match('/^(?:ip|dnsbl)_pre_pfB_\w+\.star$/D', $script) !== 1) {
+						$new['catalog_script'] = '';
+					}
+				} else {
+					$same = array_filter($feeds, static fn(array $feed): bool => ($row['url'] ?? '') === $feed['url'] && pfb_catalog_source_usable($row, $feed)
+						&& pfb_feed_source_cells($row) == pfb_feed_source_cells(pfb_catalog_feed_row($feed)));
+					if (count($same) > 1) {
+						$same = array_filter($same, static fn(array $feed): bool => $feed['header'] === ($row['header'] ?? ''));
+					}
+					if (count($same) === 1) {
+						$new = $row + array_intersect_key(pfb_catalog_row_link($row, reset($same)), array_flip(PFB_FEED_CATALOG_CELLS));
+					}
+				}
+				if ($new !== $row) {
+					$sections[$path][$g]['row'][$r] = $new;
+					$changed[$path] = $sections[$path];
+				}
+			}
+		}
+	}
+	return $changed === [] ? NULL : $changed;
 }
 
 /**
@@ -164,7 +311,7 @@ function pfb_feed_credentials_convert(array $sections): array {
 			} else {
 				$new[$set] = ($new[$set] ?? []) + array_diff_key($values, $has);
 				$held[$set] = $values + $has;
-				$sections[$path][$g]['row'][$r] = array_diff_key(pfb_catalog_feed_row($feed), ['state' => '', 'header' => '', 'script_pre' => '']) + $row;
+				$sections[$path][$g]['row'][$r] = pfb_feed_source_cells(pfb_catalog_feed_row($feed)) + $row;
 				$changed[$path] = $sections[$path];
 				$moved[] = [$name, $set];
 			}
@@ -256,9 +403,10 @@ function pfb_credential_sets(): array {
 function pfb_credential_set_uses(): array {
 	$uses = [];
 	foreach (PFB_CREDENTIALS_GROUPS as $kind => $section) {
+		$feeds = pfb_catalog_feeds(strtolower($kind));
 		foreach (PfbConfig::readSection("installedpackages/{$section}/config") as $group) {
 			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
-				$set = is_array($row) ? $row['credential'] ?? '' : '';
+				$set = is_array($row) ? pfb_catalog_row_now($row, $feeds)['credential'] ?? '' : '';
 				if (is_string($set) && $set !== '') {
 					$uses[$set][] = "{$kind}: " . ($group['aliasname'] ?? '') . ' / ' . ($row['header'] ?? '');
 				}
