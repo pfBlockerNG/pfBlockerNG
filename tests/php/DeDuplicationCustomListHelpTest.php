@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #5292 -- De-Duplication keeps every row of a Custom List, so the setting's help on the IP page says that
- * Custom List entries are not de-duplicated. The rendered page is read by
+ * Custom List entries are not de-duplicated. It also says which earlier list takes an address (issue #6006). The rendered page is read by
  * tests/smoke/ui/test_render_ip_dedup_custom_list_help.py (Tier A).
  */
 final class DeDuplicationCustomListHelpTest extends TestCase
@@ -24,7 +24,15 @@ final class DeDuplicationCustomListHelpTest extends TestCase
 	public function testTheDeDuplicationHelpSaysCustomListEntriesAreNotDeDuplicated(): void
 	{
 		$help = self::help();
-		$this->assertStringContainsString('so the same host is listed only once', $help, 'the De-Duplication help was read');
+		$this->assertStringContainsString('Remove duplicate addresses across Deny lists', $help, 'the De-Duplication help was read');
 		$this->assertStringContainsString('Custom List entries are not de-duplicated.', $help);
+	}
+
+	public function testTheHelpSaysWhichEarlierListTakesAnAddress(): void
+	{
+		$help = self::help();
+		$this->assertStringContainsString('an address leaves a list when an earlier one keeps it and blocks at least the same directions.', $help);
+		$this->assertStringContainsString('The order is the GeoIP continents, the groups as on the IPv4 and IPv6 pages, then DNSBLIP.', $help);
+		$this->assertStringContainsString('An Alias Deny group is only de-duplicated within itself.', $help);
 	}
 }

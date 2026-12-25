@@ -2130,6 +2130,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// One process can run several passes: each pass takes its own inventory and builds its own rule templates.
 	$pfb['existing'] = $pfb['actual'] = array_fill_keys(array('match', 'permit', 'deny', 'native', 'dnsbl'), array());
 	$pfb['custom_deny'] = array();	// Deny Custom List headers, for the pMAX/dMAX passes and the closing report's duplication listings (pfblockerng.sh, pfbcustomlists)
+	$pfb['deny_scope']  = array();	// Deny header => what it blocks (both, in, out, alias:<alias>)
+	$pfb['alias_scope'] = array();	// Deny alias => the same scope, for the family load
 	foreach (array('permit_inbound', 'permit_outbound', 'deny_inbound', 'deny_outbound', 'match_inbound',
 	    'match_outbound', 'permit_self', 'deny_self', 'match_self') as $pfb_template) { $pfb[$pfb_template] = array(); }
 
@@ -2162,6 +2164,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								}
 								elseif (strpos($continent_config['action'], 'Deny') !== FALSE) {
 									$pfb['existing']['deny'][]	= "{$pfb_alias}{$vtype}";
+									$pfb_scope = pfb_ip_recompute_scope($continent_config['action'], "{$pfb_alias}{$vtype}");
+									$pfb['deny_scope']["{$pfb_alias}{$vtype}"]  = $pfb_scope;
+									$pfb['alias_scope']["{$pfb_alias}{$vtype}"] = $pfb_scope;
 								}
 								elseif ($continent_config['action'] == 'Alias_Native') {
 									$pfb['existing']['native'][]	= "{$pfb_alias}{$vtype}";
@@ -2270,6 +2275,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								}
 								elseif (strpos($list['action'], 'Deny') !== FALSE) {
 									$pfb['existing']['deny'][]	= "{$header}";
+									$pfb_alias_name = "pfB_{$list['aliasname']}{$vtype}";
+									$pfb_scope = pfb_ip_recompute_scope($list['action'], $pfb_alias_name);
+									$pfb['deny_scope'][$header]           = $pfb_scope;
+									$pfb['alias_scope'][$pfb_alias_name]  = $pfb_scope;
 									if (isset($row['custom'])) {
 										$pfb['custom_deny'][]	= $header . (pfb_ip_custom_list_resolved($list, TRUE, TRUE) ? ' resolved' : '');
 									}
@@ -5666,7 +5675,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			if (pfb_ip_recompute_order_changed(
 			    pfb_ip_recompute_family_headers($pfb['existing']['deny'] ?? [], $pfb_rec_family),
 			    $pfb['snapdir'],
-			    "{$pfb['dbdir']}/pfb_recompute_{$pfb_rec_family}.members")) {
+			    "{$pfb['dbdir']}/pfb_recompute_{$pfb_rec_family}.members",
+			    $pfb['deny_scope'] ?? array())) {
 				pfb_ip_recompute_request($pfb, TRUE);
 				break;
 			}
@@ -5713,7 +5723,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 		$pfb_rec_paths = array();
 		foreach (pfb_ip_recompute_family_headers($pfb['existing']['deny'] ?? [], $pfb_rec_family) as $pfb_rec_header) {
-			$pfb_rec_paths[] = pfb_ip_recompute_seed_snapshot($pfb_rec_header, $pfb['snapdir'], $pfb['denydir']);
+			$pfb_rec_paths[] = pfb_ip_recompute_memberlist_line(
+				pfb_ip_recompute_seed_snapshot($pfb_rec_header, $pfb['snapdir'], $pfb['denydir']),
+				(string) ($pfb['deny_scope'][$pfb_rec_header] ?? '')
+			);
 		}
 		$pfb_rec_memberlist = "{$pfb['dbdir']}/pfb_recompute_{$pfb_rec_family}.members";
 		$pfb_rec_countsfile = "{$pfb['dbdir']}/pfb_recompute_{$pfb_rec_family}.counts";
@@ -6426,7 +6439,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			}
 			// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not pf's table order.
 			foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $pfb_presync, $pfb_dedup_families,
-			    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets) as $pfb_table) {
+			    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets, scopes: $pfb['alias_scope'] ?? array()) as $pfb_table) {
 				pfb_pfctl_table_op($pfb_table, 'replace', '-f ' . escapeshellarg("{$pfb['aliasdir']}/{$pfb_table}.txt"));
 			}
 		}
@@ -6481,7 +6494,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not this list's order.
 				$pfb_ip_open = pfb_ip_apply_open($pfb['dbdir']);
 				foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $final_alias, $pfb_dedup_families,
-				    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets) as $final) {
+				    $pfb_alias_prev_sets, last_sets: $pfb_alias_last_sets, scopes: $pfb['alias_scope'] ?? array()) as $final) {
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
 						// ADR-40: compute delta from the stashed previous canonical set.
 						// Four cases always get force_rpl = TRUE here:

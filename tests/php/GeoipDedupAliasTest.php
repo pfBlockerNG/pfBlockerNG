@@ -31,7 +31,7 @@ final class GeoipDedupAliasTest extends TestCase
 	}
 
 	/** One Deny continent whose country file is $body. */
-	private function continent(string $name, string $iso, string $body, string $vtype = '_v4'): void
+	private function continent(string $name, string $iso, string $body, string $vtype = '_v4', string $action = 'Deny_Both'): void
 	{
 		$key = 'pfblockerng' . strtolower(str_replace(' ', '', $name));
 		$GLOBALS['pfb']['ccdir']     = "{$this->dir}/cc";
@@ -40,7 +40,7 @@ final class GeoipDedupAliasTest extends TestCase
 		$family = $vtype === '_v6' ? '6' : '4';
 		file_put_contents("{$this->dir}/cc/{$iso}_v{$family}.txt", $body);
 		config_set_path("installedpackages/{$key}/config/0", [
-			'action' => 'Alias_Deny', 'countries4' => $family === '4' ? $iso : '', 'countries6' => $family === '6' ? $iso : '',
+			'action' => $action, 'countries4' => $family === '4' ? $iso : '', 'countries6' => $family === '6' ? $iso : '',
 			'aliaslog' => 'enabled', 'stateremoval' => 'enabled', 'autoproto_in' => '', 'agateway_in' => 'default', 'aaddr_in' => '',
 			'aports_in' => '', 'autoproto_out' => '', 'agateway_out' => 'default', 'aaddr_out' => '', 'aports_out' => '',
 		]);
@@ -410,7 +410,7 @@ SH);
 	public function testADenyContinentKeepsTheAddressesReputationLeftInItsFile(): void
 	{
 		$this->reputationOn();
-		$this->continent('Africa', 'ZZ', "192.0.2.3\n198.51.100.9\n");
+		$this->continent('Africa', 'ZZ', "192.0.2.3\n198.51.100.9\n", action: 'Alias_Deny');
 		$this->arm();
 		$this->pass('', self::group('Spam', 'Alias_Deny', "192.0.2.1\n192.0.2.2"));
 
@@ -434,7 +434,7 @@ SH);
 	{
 		$url = "{$this->dir}/{$name}.src";
 		file_put_contents($url, $body);
-		$group            = self::group($name, 'Alias_Deny');
+		$group            = self::group($name, 'Deny_Both');
 		$group['custom']  = '';
 		$group['row']     = [['format' => 'auto', 'state' => 'Enabled', 'url' => $url, 'header' => $name]];
 

@@ -116,8 +116,8 @@ final class GeoipAliasTableLoadTest extends TestCase
 		// With De-Duplication on, the family load adds to a continent's alias file what its table held and a refused
 		// table of its family lacks. Once that table loads, the continent's alias file goes back to its own data.
 		$this->deDuplicationOn();
-		$this->africa('192.0.2.7');
-		$group = self::group('Watch', 'Alias_Deny', '192.0.2.7');
+		$this->africa('192.0.2.7', 'Deny_Both');
+		$group = self::group('Watch', 'Deny_Both', '192.0.2.7');
 		$this->updatePass(TRUE, $group);
 		// The group's table is gone and refuses its load; the continent's table holds its old data.
 		$this->pfPerTable(self::CONTINENT);
