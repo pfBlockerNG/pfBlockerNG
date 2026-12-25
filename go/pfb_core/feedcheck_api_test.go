@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
@@ -132,4 +136,38 @@ func TestCheckFeedURLAdmitsAFileInABlacklistProvidersFolder(t *testing.T) {
 	if got := checkFeed(t, h, "file://"+list, false); !got.Allowed {
 		t.Errorf("CheckFeedURL refused a list in the provider's folder: %q", got.Reason)
 	}
+}
+
+// The page waits 5 s for the answer (PFB_CORE_PAGE_TIMEOUT) and then blames the service: with a DNS server that never
+// answers, Core refuses the host as not resolved before that (issue #5901).
+func TestCheckFeedURLAnswersBeforeThePageGivesUpWhenDNSDoesNotAnswer(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"format":1,"revision":1,"projections":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := settings.Open(dir, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = system })
+	synctest.Test(t, func(t *testing.T) {
+		net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		check := feedCheckMethods(st, &update.Loop{DBDir: dir, GeoIPDir: dir})["CheckFeedURL"]
+		asked := time.Now()
+		got, err := check.call(t.Context(), []byte(`{"url":"https://feeds.example.com/list.txt"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(got)
+		if want := `{"allowed":false,"reason":"feed host did not resolve"}`; string(body) != want {
+			t.Errorf("CheckFeedURL = %s, want %s", body, want)
+		}
+		if took := time.Since(asked); took >= 5*time.Second {
+			t.Errorf("CheckFeedURL answered after %s, want before the page's 5 s", took)
+		}
+	})
 }

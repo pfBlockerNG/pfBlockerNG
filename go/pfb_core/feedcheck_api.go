@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
+
+// feedCheckWait bounds the check, a name's lookup above all: the page waits 5 s (PFB_CORE_PAGE_TIMEOUT) and then blames the
+// service, so a DNS server that does not answer is refused as "feed host did not resolve" before that (issue #5901).
+const feedCheckWait = 4 * time.Second
 
 // feedCheckMethods serves CheckFeedURL (issue #4510): whether a feed's download would accept its URL, by the download's own
 // gate over the settings' feed-host policy, so the feed edit page resolves no feed host itself.
@@ -30,6 +35,8 @@ func feedCheckMethods(st *settings.Store, loop *update.Loop) map[string]method {
 			if err != nil {
 				return nil, settingsError(err, "")
 			}
+			ctx, cancel := context.WithTimeout(ctx, feedCheckWait)
+			defer cancel()
 			reason := loop.FeedPolicy(ingest, schedule).Check(ctx, p.URL, p.Rsync)
 			return struct {
 				Allowed bool   `json:"allowed"`

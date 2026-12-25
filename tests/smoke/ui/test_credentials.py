@@ -29,6 +29,7 @@ from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _del_rowid, _free_rowid
 from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
+    from ..conftest import _StubDnsServer
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
@@ -50,6 +51,12 @@ def _sets(vm: helpers.SmokeVM) -> dict[str, dict[str, str]]:
     stored = _read_json(vm, f"{SECTION}/config")
     assert isinstance(stored, list), stored
     return {s["id"]: {i["name"]: i["value"] for i in s["item"]} for s in stored if isinstance(s, dict)}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fake_dns(smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer) -> None:
+    """Core resolves the host of a feed saved in any state but Disabled: the fake upstream answers, not public DNS."""
+    helpers.use_system_dns_upstream(smoke_vm)
 
 
 @pytest.fixture
@@ -257,7 +264,7 @@ def _added_row(webui: WebUI, ftype: str, header: str) -> tuple[str, dict[str, st
 
 
 def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
-    webui: WebUI, credentials: helpers.SmokeVM, phishtank_alternate: None
+    webui: WebUI, credentials: helpers.SmokeVM, phishtank_alternate: None, stub_dns: _StubDnsServer
 ) -> None:
     vm = credentials
     _, basic = _added_row(webui, "ipv4", "BBC_C2")
@@ -290,6 +297,7 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     try:
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
         _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **row))
+        assert stub_dns.received("api.qfeeds.com"), f"the save's lookup missed the fake DNS: {stub_dns.queries()}"
         stored = _read_json(vm, f"{CFG_IPV4}/{rowid}/row")
         assert isinstance(stored, list) and stored[0]["credential"] == "qfeeds" and marker not in stored[0]["url"]
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
