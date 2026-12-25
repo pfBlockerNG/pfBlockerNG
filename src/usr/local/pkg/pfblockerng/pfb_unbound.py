@@ -4879,13 +4879,19 @@ def _cname_targets(rep: reply_info) -> list[str]:
 def _reaches_blocked_name(response: Any, snap: Snapshot) -> bool:
     """Whether the answer belongs to, or has a CNAME to, a name that is blocked when asked for directly."""
     question = response.qinfo.qname_str.rstrip(".").lower()
-    if question.endswith(".in-addr.arpa") and response.qinfo.qtype == 12:
-        return False  # operate() never blocks a reverse lookup
     names = _cname_targets(response.rep)
-    # operate() lets the DS (43) and DNSKEY (48) of a name resolve when only an exact entry lists it.
-    tld = get_tld_from_name(question) or question
-    if not (response.qinfo.qtype in (43, 48) and _only_exact_entry_blocks(question, tld, snap)):
-        names.append(question)
+    # Unbound serves every type from a cached CNAME, so the types operate() lets through are exempt only
+    # when the answer holds none: PTR (12) under in-addr.arpa, and DS (43) / DNSKEY (48) of a name only
+    # an exact entry lists.
+    if not names and (
+        (question.endswith(".in-addr.arpa") and response.qinfo.qtype == 12)
+        or (
+            response.qinfo.qtype in (43, 48)
+            and _only_exact_entry_blocks(question, get_tld_from_name(question) or question, snap)
+        )
+    ):
+        return False
+    names.append(question)
     for name in names:
         dnsbl = _dnsbl_memo(name, snap.gen)
         if dnsbl is UNSET:
