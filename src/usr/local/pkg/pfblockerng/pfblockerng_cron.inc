@@ -260,7 +260,6 @@ function pfblockerng_sync_cron(
 	// issue #2491: typed because the RETURN VALUE now depends on its truthiness.
 	bool $force_all = FALSE,
 	$scope = 'both',
-	bool $pending_change = FALSE,
 	bool $clear_hashes = FALSE,
 	?string &$deferred_by = NULL
 ): bool {
@@ -489,23 +488,9 @@ function pfblockerng_sync_cron(
 		}
 	}
 
-	$sync_ok = TRUE;
-	$apply_now = !$scheduled_runtime || pfb_quiet_hours_in_window(
-		time(), (string) PfbConfig::read('gen/pfb_quiet_hours')
-	);
 	if ($pfb['update_cron']) {
-		if ($apply_now) {
-			$sync_ok = sync_package_pfblockerng('cron');
-		} else {
-			pfb_mark_pending_changes();
-			pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
-			pfb_logger("\n Updates detected; automatic apply deferred until the configured window.\n", 1);
-		}
+		$sync_ok = sync_package_pfblockerng('cron');
 		$pfb['update_cron'] = FALSE;
-	} elseif ($pending_change && !$apply_now) {
-		pfb_mark_pending_changes();
-		pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
-		pfb_logger("\n Pending content change retained until the configured apply window.\n", 1);
 	} else {
 		$sync_ok = sync_package_pfblockerng('noupdates');
 		$log = "\n  No Updates required.\n CRON  PROCESS  ENDED\n UPDATE PROCESS ENDED\n";

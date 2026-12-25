@@ -42,7 +42,7 @@ final class TickExtrasOrderingTest extends TestCase
 			'pfb_schedule_weekday' => $slot->format('N'),
 			'pfb_schedule_hour' => $slot->format('G'),
 			'pfb_schedule_minute' => (string) $minute,
-			'pfb_quiet_hours' => '00:00-00:01',
+			'pfb_quiet_hours' => sprintf('%1$02d:00-%1$02d:01', ((int) date('G') + 12) % 24),	// a stored window that does not hold now changes nothing (issue #5991)
 		]);
 		config_set_path('installedpackages/pfblockerngipsettings/config/0', [
 			'suppression' => '', 'database_cc' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled',
@@ -81,7 +81,7 @@ final class TickExtrasOrderingTest extends TestCase
 		$this->remove($this->dir);
 	}
 
-	public function testDueExtrasRunDccThenBlThenFeedAndIgnoreApplyWindow(): void
+	public function testDueExtrasRunDccThenBlThenFeed(): void
 	{
 		$order = [];
 		pfblockerng_tick([], NULL, NULL, 5.0, NULL, NULL, 5.0, static function (string $job, string $argument = '') use (&$order): bool {
@@ -109,7 +109,6 @@ final class TickExtrasOrderingTest extends TestCase
 
 	public function testDccChangeWithoutDueFeedsRunsOneApplyConsumer(): void
 	{
-		PfbConfig::writeSystem('gen/pfb_quiet_hours', '');
 		PfbConfig::writeSectionRawSystem('installedpackages/pfblockernglistsv4/config', []);
 		$GLOBALS['g']['pfblockerng_install'] = TRUE;
 		$order = [];
@@ -156,7 +155,6 @@ final class TickExtrasOrderingTest extends TestCase
 
 	public function testPendingManualApplyDoesNotSuppressSameSlotExtras(): void
 	{
-		PfbConfig::writeSystem('gen/pfb_quiet_hours', '');
 		$this->assertTrue(pfb_due_ledger_write_entry('cron', [
 			'last_run' => time() - 60, 'next_due' => time() - 1, 'jitter' => 0, 'pending_apply' => TRUE,
 		], $this->dir));
@@ -172,7 +170,6 @@ final class TickExtrasOrderingTest extends TestCase
 
 	public function testFailedInterruptedGeoipRecoveryBlocksManualAndFeedConsumers(): void
 	{
-		PfbConfig::writeSystem('gen/pfb_quiet_hours', '');
 		$this->assertTrue(pfb_due_ledger_write_entry('cron', [
 			'last_run' => time() - 60, 'next_due' => time() - 1, 'jitter' => 0, 'pending_apply' => TRUE,
 		], $this->dir));

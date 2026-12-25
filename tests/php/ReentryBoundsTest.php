@@ -395,7 +395,7 @@ final class ReentryBoundsTest extends TestCase
 	public function testScheduleExtraRunRoutesEveryExtraJobThroughTheBoundedSeam(): void
 	{
 		$scope = $this->scope(php_strip_whitespace(self::EXTRA),
-			'function pfb_schedule_extra_run(', 'function pfb_quiet_hours_in_window(');
+			'function pfb_schedule_extra_run(', 'function pfb_due_ledger_set_pending(');
 
 		$this->assertSame(1, substr_count($scope, 'pfb_reentry_exec('), $scope);
 		$this->assertStringNotContainsString('pfblockerng.php', $scope,

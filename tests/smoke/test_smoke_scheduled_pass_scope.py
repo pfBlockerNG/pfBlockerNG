@@ -83,7 +83,6 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc');
 if (function_exists('pfb_global')) { pfb_global(); }
 $g = config_get_path('installedpackages/pfblockerng/config/0', array());
 $g['pfb_scheduled_feed_updates'] = 'on';
-$g['pfb_quiet_hours'] = '';
 $g['pfb_reuse'] = '';
 config_set_path('installedpackages/pfblockerng/config/0', $g);
 write_config('pfBlockerNG smoke: scheduled pass scope');

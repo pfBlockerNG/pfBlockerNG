@@ -509,7 +509,7 @@ def test_tick_skips_non_due_feed(deployed_vm: SmokeVM, stub_dns: _StubDnsServer)
     # The default feed schedule anchors EveryDay at 00:00 local (pfblockerng.inc defaults), so
     # a midnight crossing between the reservation-complete below and the tick's plan would make
     # the group genuinely due again — a real dispatch and a false failure for this oracle.
-    # Mirror test_apply_outside_window_defers' clock-guard idiom: probe the GUEST clock, skip
+    # Clock guard: probe the GUEST clock, skip
     # in the tiny window rather than fail.
     vm_hm = vm.ssh("date +%H:%M").stdout.strip()
     if vm_hm in ("23:58", "23:59", "00:00", "00:01"):

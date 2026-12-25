@@ -157,7 +157,7 @@ final class SyncPolicyControlCharacterTest extends TestCase
 		return [
 			'line break in a TLD Allow list' => ['pfblockerngdnsblsettings/config/0/tld_allow_gtld', "com\nSENTVALUE", 'DNSBL settings (pfblockerngdnsblsettings), tld_allow_gtld: control character \x0A'],
 			'tab in an IP setting'      => ['pfblockerngipsettings/config/0/autorule_suffix', "SENTVALUE\t", 'IP settings (pfblockerngipsettings), autorule_suffix: control character \x09'],
-			'NUL in a General setting'  => ['pfblockerng/config/0/pfb_quiet_hours', "\0SENTVALUE", 'General settings (pfblockerng), pfb_quiet_hours: control character \x00'],
+			'NUL in a General setting'  => ['pfblockerng/config/0/pfb_schedule_minute', "\0SENTVALUE", 'General settings (pfblockerng), pfb_schedule_minute: control character \x00'],
 			'group description'         => ['pfblockernglistsv4/config/0/description', "SENTVALUE\tx", 'IPv4 group "PRI1" (pfblockernglistsv4), description: control character \x09'],
 			'feed URL of a group row'   => ['pfblockerngdnsbl/config/0/row/1/url', "https://feeds.example/SENTVALUE\t", 'DNSBL group "ADs_Basic" (pfblockerngdnsbl), row 2, url: control character \x09'],
 			'feed header'               => ['pfblockernglistsv6/config/0/row/0/header', "Hdr\x7FSENTVALUE", 'IPv6 group "PRI6" (pfblockernglistsv6), row 1, header: control character \x7F'],

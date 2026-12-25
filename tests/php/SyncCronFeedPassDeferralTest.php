@@ -86,7 +86,7 @@ final class SyncCronFeedPassDeferralTest extends TestCase
 		$beforeState = file_get_contents("{$stateDir}/pfb_schedule_state.json");
 
 		$deferredBy = NULL;
-		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, FALSE, $deferredBy);
+		$result = pfblockerng_sync_cron(FALSE, 'both', FALSE, $deferredBy);
 		$this->assertTrue($result, 'scheduled deferral must retain the established TRUE internal return');
 		$this->assertSame($expectedReason, $deferredBy);
 
@@ -94,31 +94,5 @@ final class SyncCronFeedPassDeferralTest extends TestCase
 			"lost {$lock} must not mutate the runtime cache");
 		$this->assertSame($beforeState, file_get_contents("{$stateDir}/pfb_schedule_state.json"),
 			"lost {$lock} must leave the durable occurrence reserved for the next tick");
-	}
-
-	public function testPendingTop1mChangeDoesNotApplyOutsideWindowOnNoUpdatePass(): void
-	{
-		$GLOBALS['pfb']['schedule_state_dir'] = $this->dbdir;
-		$GLOBALS['pfb']['continents'] = [];
-		$GLOBALS['config'] = [];
-		$start = ((int) date('G') + 12) % 24;
-		config_set_path('installedpackages/pfblockerng/config/0', [
-			'pfb_scheduled_feed_updates' => 'on',
-			'pfb_schedule_weekday' => '7',
-			'pfb_schedule_hour' => '0',
-			'pfb_schedule_minute' => '0',
-			'pfb_quiet_hours' => sprintf('%02d:00-%02d:01', $start, $start),
-		]);
-		config_set_path('installedpackages/pfblockernglistsv4/config', []);
-		config_set_path('installedpackages/pfblockernglistsv6/config', []);
-		config_set_path('installedpackages/pfblockerngdnsbl/config', []);
-		config_set_path('installedpackages/pfblockerngblacklist', [
-			'blacklist_selected' => '', 'blacklist_freq' => 'Never', 'item' => [],
-		]);
-		$this->assertTrue(pfb_schedule_state_write(['schema' => 1, 'items' => []], $this->dbdir));
-
-		$this->assertTrue(pfblockerng_sync_cron(FALSE, 'both', TRUE));
-		$this->assertTrue(pfb_due_ledger_is_pending('cron', $this->dbdir),
-			'A TOP1M change must stay pending when the no-update feed tail runs outside the apply window.');
 	}
 }

@@ -8,6 +8,9 @@ supersede earlier global-weekday and jitter assumptions. The resolution in
 [Decide whether to expose 15- and 30-minute per-feed schedules](https://github.com/pfBlockerNG/pfBlockerNG/issues/2094)
 supersedes that ticket's earlier sub-hourly examples.
 
+> **Amendment 2026-12-25 (issue #5991).** The Automatic Apply Window described below is removed, with its General page controls
+> and `gen/pfb_quiet_hours`: a change is applied by the next tick, whatever the time of day.
+
 ## Goal
 
 Replace the legacy global feed interval and scattered schedule phase controls with one visible
@@ -67,7 +70,7 @@ and defaults On. Its help text is:
 > Extras refreshes, or pending applies.
 
 Turning scheduled feed updates Off suppresses future scheduled feed checks only. The Default
-Schedule and apply-window controls remain editable so an administrator can stage settings before
+Schedule controls remain editable so an administrator can stage settings before
 reenabling scheduled updates.
 
 **Default Schedule** is one control group backed by these registered fields:
@@ -201,7 +204,7 @@ so feeds consume the newest successful data. An Extras refresh failure keeps and
 last-known-good data, never clears or partially replaces good data, and never blocks the feed pass.
 It retries at its next scheduled occurrence, not the next fixed tick.
 
-### Automatic Apply Window
+### Automatic Apply Window (removed by issue #5991)
 
 Expose registered `gen/pfb_quiet_hours` after Default Schedule as **Automatic Apply Window**:
 
@@ -226,7 +229,7 @@ The window restricts automatic applies, not scheduled feed checks or Extras refr
 
 General schedule components are always required and strictly validated, even when scheduled feed
 updates are Off. Missing checkboxes mean Off; literal `on` means On. Array-valued or other checkbox
-tokens reject the whole save. Apply-window endpoints are required only while its checkbox is On.
+tokens reject the whole save.
 Missing, array-valued, malformed, or out-of-set schedule input produces visible errors; interactive
 saves never silently coerce it.
 
@@ -308,7 +311,7 @@ migrated installation. Fresh groups inherit the Default Schedule (`schedule_over
     preservation, unchanged override values while Off, delta-aware authorization, disposable
     candidate validation without active-cache replacement, and saved configuration plus a visible
     warning on candidate failure.
-11. Automatic Apply Window tests prove empty, inclusive start, exclusive end, midnight wrap, equal-
+11. (Removed by issue #5991.) Automatic Apply Window tests prove empty, inclusive start, exclusive end, midnight wrap, equal-
     endpoint rejection, canonical storage, forgotten endpoints when unchecked, and pending apply at
     the first eligible tick.
 12. `PfbConfig` registry, adapter, inventory, grandfathering, and registered-path sniff tests cover
@@ -322,7 +325,7 @@ migrated installation. Fresh groups inherit the Default Schedule (`schedule_over
     a likely package bug, and directs operators to manual updates as a temporary workaround.
 14. Focused live smoke proves fresh-install seed persistence, one genuine legacy migration,
     inherited and overridden hourly/daily/weekly dispatch, shared-slot Extras ordering,
-    once-only downtime catch-up, cache regeneration, and pending apply-window behavior on selected
+    once-only downtime catch-up, and cache regeneration on selected
     CE and Plus legs.
 15. Cache lifecycle tests cover valid, missing, malformed, configuration-stale, temporary-write
     failure, validation failure, rename failure, first-consumer regeneration after reboot or

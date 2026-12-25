@@ -1293,18 +1293,6 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'ADR-40 companion; delta mode is new in 4.0, grandfathered installs run \'replace\' where batch is inert',
 		],
 
-		// ADR-43: optional apply-on-change maintenance window ("HH:MM-HH:MM", local time).
-		// When set: detected changes outside the window are deferred (pending); the first tick
-		// inside the window applies them. Empty string (default) = apply immediately (no deferral).
-		// Wrapping windows (e.g. "23:00-03:00") span midnight. Malformed = fail-safe (apply now).
-		'gen/pfb_quiet_hours' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'policy',
-			'no_grandfather' => 'ADR-43 opt-in apply-on-change window; new 4.0 field, \'\' = no window',
-		],
-
 		// issue #1669 slice C / #1888: client-side editor (syntax highlighting, line numbers,
 		// linting, undo/redo) for list/script fields
 		// (CodeMirror 6), gating asset emission on pfblockerng_dnsbl.php. NEW feature --
@@ -3983,7 +3971,24 @@ function pfb_migration_registry(): array
 			'message' => 'pfBlockerNG: reset an out-of-range DNSBL decision cache maximum to the default (issue #4607)',
 			'since'   => '4.0.0',
 		],
+		[
+			'id'      => 'issue5991-apply-window-retire',
+			'section' => PFB_SECTIONS['gen'],
+			'apply'   => 'pfb_apply_window_migrate',
+			'message' => 'pfBlockerNG: removed the retired apply-window setting (issue #5991)',
+			'since'   => '4.0.0',
+		],
 	];
+}
+
+/** Retire the apply-window setting (issue #5991); the other General settings stay. */
+function pfb_apply_window_migrate(array $cfg): ?array
+{
+	if (!array_key_exists('pfb_quiet_hours', $cfg)) {
+		return NULL;
+	}
+	unset($cfg['pfb_quiet_hours']);
+	return $cfg;
 }
 
 /**
@@ -7333,52 +7338,11 @@ function pfb_schedule_extra_run(string $job, string $argument = '', bool &$chang
 }
 
 // ---------------------------------------------------------------------------
-// ADR-43 — apply-on-change maintenance window + pending helpers
+// ADR-43 — pending-apply helpers
 // ---------------------------------------------------------------------------
 
 /**
- * pfb_quiet_hours_in_window — is $now inside the configured apply-on-change window?
- *
- * When set, detected changes are only applied INSIDE the window; outside they are
- * deferred (pending) until the next tick inside the window. Format: "HH:MM-HH:MM"
- * in local time (e.g. "02:00-06:00"). Wrapping midnight is supported ("23:00-03:00").
- *
- * Empty string ⇒ TRUE (apply immediately, no deferral — the default).
- * Malformed string ⇒ TRUE (fail-safe: apply immediately rather than defer forever).
- * Zero-width window (start == end) ⇒ TRUE (no meaningful deferral, apply immediately).
- *
- * @param int    $now    Current epoch timestamp (injectable for tests).
- * @param string $window "HH:MM-HH:MM" (local time) or '' (no window, apply immediately).
- * @return bool          TRUE = apply now; FALSE = outside window, defer.
- */
-function pfb_quiet_hours_in_window(int $now, string $window): bool
-{
-	if ($window === '') {
-		return TRUE;
-	}
-	if (!preg_match('/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/', $window, $m)) {
-		return TRUE;	// malformed → fail-safe: apply immediately
-	}
-	// Validate hour ≤ 23 and minute ≤ 59 for both endpoints; the regex allows h=25/m=99.
-	// Out-of-range → fail-safe: apply immediately (defers forever otherwise).
-	if ((int)$m[1] > 23 || (int)$m[2] > 59 || (int)$m[3] > 23 || (int)$m[4] > 59) {
-		return TRUE;	// out-of-range → fail-safe: apply immediately
-	}
-	$start = (int)$m[1] * 60 + (int)$m[2];
-	$end   = (int)$m[3] * 60 + (int)$m[4];
-	$cur   = (int)date('G', $now) * 60 + (int)date('i', $now);
-
-	if ($start === $end) {
-		return TRUE;	// zero-width window = no deferral
-	}
-	if ($start < $end) {
-		return $cur >= $start && $cur < $end;	// normal window e.g. 02:00–06:00
-	}
-	return $cur >= $start || $cur < $end;		// wraps midnight e.g. 23:00–03:00
-}
-
-/**
- * pfb_due_ledger_set_pending — mark a job as pending-apply (deferred by quiet-hours window).
+ * pfb_due_ledger_set_pending — mark a job as pending-apply.
  *
  * Reads and updates the existing entry while holding the ledger sidecar lock.
  * If no entry exists, creates a "due-now" placeholder with pending_apply=TRUE.
@@ -7440,9 +7404,6 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir): bool
  * Apply-on-change (ADR-40 IP / ADR-10 DNSBL): a due job dispatches pfb_trigger, which
  * calls sync_package_pfblockerng() — ADR-40 gates alias apply on pfb_alias_set_different()
  * and ADR-10 uses zero-downtime swap for DNSBL; no apply happens when nothing changed.
- *
- * Optional apply window (pfb_quiet_hours): manual pending_apply dispatch stays deferred
- * outside the window; scheduled feed checks remain driven by the runtime cache.
  *
  * Calendar Extras use the General schedule directly: dcc is daily, and bl is daily or weekly;
  * neither job has independent jitter.
@@ -7555,11 +7516,6 @@ function pfblockerng_tick(
 		? pfb_schedule_extra_plan($runtime_model, $runtime_state, $now, $timezone, $runtime_cache)
 		: ['due' => [], 'occurrences' => []];
 
-	// --- Apply-on-change window (ADR-43) ---
-	// Empty window = apply immediately (default). Non-empty = defer outside window.
-	$window = (string) PfbConfig::read('gen/pfb_quiet_hours');
-	$in_win = pfb_quiet_hours_in_window($now, $window);
-
 	// --- Dispatch manual pending apply and scheduled runtime work ---
 
 	// The legacy ledger is consulted only for pending manual apply. Scheduled
@@ -7605,8 +7561,7 @@ function pfblockerng_tick(
 		}
 	}
 	// issue #2607: an absent manifest means the Python resolver is matching nothing
-	// (ADR-65), so it dispatches like a *.fail marker -- same scheduled-updates gate,
-	// but no apply window, which defers changes and must not extend an outage.
+	// (ADR-65), so it dispatches like a *.fail marker, behind the same scheduled-updates gate.
 	$manifest_path = (string) ($pfb['unbound_py_sources'] ?? '');
 	// Only a pass that can publish a manifest may be dispatched for a missing one: DNSBL off
 	// takes the disable branch and publishes nothing, and an empty path is a broken setting,
@@ -7632,16 +7587,10 @@ function pfblockerng_tick(
 		}
 	}
 	$extras_due = $runtime_ready && $extra_plan['due'] !== [];
-	$manual_due = $cron_pending && $in_win;
-
-	if ($cron_pending && !$in_win) {
-			logger(LOG_INFO, localize_text('Tick: feed cron deferred (outside apply window).'), LOG_PREFIX_PKG_PFBLOCKERNG);
-			pfb_sync_apply_record('waiting', 'outside the apply window', $dbdir);
-	}
 
 	// Active schedule cache and durable markers have one owner: the scheduled process.
 	// Hold both locks through Extras, feed checks, apply work, and final cache publication.
-	if ($manual_due || $scheduled_due || $extras_due || $runtime_pending || $manifest_due
+	if ($cron_pending || $scheduled_due || $extras_due || $runtime_pending || $manifest_due
 		|| ($runtime_ready && !$cache_ready)) {
 		$dispatch_owner = !isset($GLOBALS['pfb_schedule_dispatch_lock'])
 			|| !is_resource($GLOBALS['pfb_schedule_dispatch_lock']);
@@ -7779,7 +7728,7 @@ function pfblockerng_tick(
 					pfb_due_ledger_set_pending('cron', $dbdir);
 					break;
 				}
-				if ($manual_due) {
+				if ($cron_pending) {
 					logger(LOG_NOTICE, localize_text('Tick: dispatching pending manual apply.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 					unset($cron_entry['pending_apply']);
 					if (!pfb_due_ledger_write_entry('cron', $cron_entry, $dbdir)) {
@@ -7809,10 +7758,6 @@ function pfblockerng_tick(
 					}
 				}
 				$feed_due = $feed_due || $fail_due || $manifest_due;
-				if ($dcc_changed && !$in_win) {
-					pfb_mark_pending_changes();
-					pfb_due_ledger_set_pending('cron', $dbdir);
-				}
 				if ($feed_due) {
 					if ($manifest_due) {
 						logger(LOG_NOTICE, localize_text('Tick: DNSBL manifest absent - this pass rebuilds it.'),
@@ -7820,13 +7765,12 @@ function pfblockerng_tick(
 					}
 					logger(LOG_NOTICE, localize_text('Tick: running scheduled feed pass.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 					try {
-						$pending_change = $dcc_changed || ($cron_pending && !$manual_due);
-						($feed_runner ?? static fn (bool $pending_change): bool => pfblockerng_sync_cron(FALSE, 'both', $pending_change))($pending_change);
+						($feed_runner ?? static fn (): bool => pfblockerng_sync_cron())();
 					} catch (Throwable $error) {
 						logger(LOG_WARNING, localize_text("Scheduled feed pass failed: {$error->getMessage()}"), LOG_PREFIX_PKG_PFBLOCKERNG);
 					}
 				}
-				if ($dcc_changed && $in_win && !$feed_due && !$manual_due) {
+				if ($dcc_changed && !$feed_due && !$cron_pending) {
 					$apply = $manual_runner ?? static fn (): bool => sync_package_pfblockerng([
 						'scope' => 'both', 'force' => FALSE, 'trigger' => 'cron',
 					]);

@@ -31,7 +31,6 @@ final class TickApplyReconcileCadenceTest extends TestCase
 		$GLOBALS['config'] = [];
 		$gen = 'installedpackages/pfblockerng/config/0';
 		config_set_path("{$gen}/pfb_interval", 'Disabled');
-		config_set_path("{$gen}/pfb_quiet_hours", '');
 		$now = time();
 		foreach (['cron', 'dcc', 'bl', 'ss_refresh'] as $job) {
 			pfb_due_ledger_write_entry($job, [

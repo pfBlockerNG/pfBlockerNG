@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #2607 — a DNSBL manifest that is GONE must get an update pass from the very
- * next tick, whatever else is or is not due, and whatever the apply window says.
+ * next tick, whatever else is or is not due.
  *
  * The manifest is Python's sole DNSBL source (ADR-65). A real `pkg delete` tears it
  * down, and the reinstall's resync is a config-save pass, whose feed section — and
@@ -15,10 +15,7 @@ use PHPUnit\Framework\TestCase;
  * happens to fall due: minutes on an hourly schedule, a day on a daily one.
  *
  * This is a failure condition, not a change waiting for a convenient moment, so it
- * dispatches on the same footing as a *.fail marker — outside the quiet-hours window
- * too (owner ruling, 2026-08-21: a box mid-upgrade has bigger concerns than deferring
- * a feed download). Quiet hours defer things the operator chose to defer; they must
- * not extend an outage.
+ * dispatches on the same footing as a *.fail marker.
  */
 final class DnsblManifestTickRecoveryTest extends TestCase
 {
@@ -68,18 +65,11 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 		$slot = $now->modify('+1 day');
 		$minute = intdiv((int) $slot->format('i'), 15) * 15;
 
-		// An apply window that does NOT contain now, so a queued manual apply would be
-		// deferred out of this tick entirely.
-		$closed_from = $now->modify('+2 hours');
-		$closed_to = $now->modify('+3 hours');
-		$quiet_hours = $closed_from->format('H:i') . '-' . $closed_to->format('H:i');
-
 		$general = [
 			'pfb_scheduled_feed_updates' => 'on',
 			'pfb_schedule_weekday' => $slot->format('N'),
 			'pfb_schedule_hour' => $slot->format('G'),
 			'pfb_schedule_minute' => (string) $minute,
-			'pfb_quiet_hours' => $quiet_hours,
 			'skipfeed' => '0',
 		];
 		foreach ($general as $key => $value) {
@@ -208,26 +198,17 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 		);
 	}
 
-	/** The window really is shut, so a dispatch cannot be the window letting work through. */
-	public function testTheApplyWindowIsClosedForTheseTests(): void
-	{
-		$this->assertFalse(
-			pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')),
-			'fixture precondition: now must sit outside the configured apply window'
-		);
-	}
-
 	/**
-	 * Scenario: nothing is due and the window is shut.
+	 * Scenario: nothing is due.
 	 *   Given a published manifest, the tick dispatches nothing;
 	 *   When the manifest is gone (the teardown of a real `pkg delete`),
 	 *   Then the very next tick runs an update pass anyway.
 	 */
-	public function testMissingManifestDispatchesAnUpdatePassOutsideTheApplyWindow(): void
+	public function testMissingManifestDispatchesAnUpdatePassWithNothingDue(): void
 	{
 		$this->tick();
 		$this->assertSame(0, $this->feedRuns,
-			'before-state: with the manifest published and nothing due, a shut window dispatches nothing');
+			'before-state: with the manifest published and nothing due, the tick dispatches nothing');
 
 		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
 		$this->tick();
@@ -244,7 +225,7 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 		$this->assertContains(
 			'Tick: DNSBL manifest absent - this pass rebuilds it.',
 			$messages,
-			'an out-of-window pass needs its reason on the record, or the operator sees only '
+			'a pass that nothing was due for needs its reason on the record, or the operator sees only '
 			. 'an update that ran when they asked for none to'
 		);
 	}

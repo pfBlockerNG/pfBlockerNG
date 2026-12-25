@@ -141,7 +141,7 @@ final class TickFeedPassDeferralTest extends TestCase
 	}
 
 	/** Mirrors TickEntrypointTest::seedTickPrereqs() -- the minimum pfb_global() needs. */
-	private function seedTickPrereqs(string $rawInterval, string $quietHours = ''): void
+	private function seedTickPrereqs(string $rawInterval): void
 	{
 		$gen   = 'installedpackages/pfblockerng/config/0';
 		$ip    = 'installedpackages/pfblockerngipsettings/config/0';
@@ -182,8 +182,7 @@ final class TickFeedPassDeferralTest extends TestCase
 			$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		}
 
-		config_set_path("{$gen}/pfb_interval",    $rawInterval);
-		config_set_path("{$gen}/pfb_quiet_hours", $quietHours);
+		config_set_path("{$gen}/pfb_interval", $rawInterval);
 
 		config_set_path("{$gen}/log_max_log", '3');
 	}
@@ -298,24 +297,10 @@ SH;
 	}
 
 	/**
-	 * A "HH:MM-HH:MM" window guaranteed to exclude the CURRENT wall-clock minute
-	 * (needed because pfblockerng_tick() calls time() internally -- $now is not
-	 * injectable): starts 2 minutes from now, ends 4 minutes from now, so "now"
-	 * is always strictly before the window regardless of hour/day wrap.
-	 */
-	private function outsideWindowNow(): string
-	{
-		$cur   = ((int) date('G') * 60) + (int) date('i');
-		$start = ($cur + 2) % 1440;
-		$end   = ($cur + 4) % 1440;
-		return sprintf('%02d:%02d-%02d:%02d', intdiv($start, 60), $start % 60, intdiv($end, 60), $end % 60);
-	}
-
-	/**
 	 * Scenario:
 	 *   Given pfb_interval='Disabled' and a future cron ledger entry whose manual
 	 *         GUI apply was deferred with pending_apply=TRUE.
-	 *   And   the apply window is open and the feed-pass lock is free.
+	 *   And   the feed-pass lock is free.
 	 *   When  pfblockerng_tick() runs.
 	 *   Then  the pending manual apply dispatches once, clears only pending_apply,
 	 *         preserves cadence fields, and suppresses same-tick log maintenance.
@@ -362,7 +347,7 @@ SH;
 
 	/**
 	 * Scenario:
-	 *   Given pfb_interval='Disabled' with pending_apply=TRUE inside the window.
+	 *   Given pfb_interval='Disabled' with pending_apply=TRUE.
 	 *   And   another feed pass holds the lock.
 	 *   When  pfblockerng_tick() runs.
 	 *   Then  the whole ledger entry remains pending and unchanged for retry.
@@ -391,33 +376,31 @@ SH;
 	}
 
 	/**
-	 * Scenario:
-	 *   Given pfb_interval='Disabled' with pending_apply=TRUE outside the window.
+	 * Scenario (issue #5991):
+	 *   Given a pending manual apply, and a stored apply window that does not hold now.
 	 *   When  pfblockerng_tick() runs.
-	 *   Then  the whole ledger entry remains pending and unchanged for retry.
+	 *   Then  the apply is dispatched and its pending mark is gone.
 	 */
-	public function testDisabledIntervalRetainsPendingManualApplyOutsideQuietHours(): void
+	public function testAStoredApplyWindowHoldsNoPendingApplyBack(): void
 	{
-		$this->seedTickPrereqs('Disabled', $this->outsideWindowNow());
+		$this->seedTickPrereqs('Disabled');
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_quiet_hours', sprintf('%1$02d:00-%1$02d:01', ((int) date('G') + 12) % 24));
 		pfb_global();
 		$now = time();
-		$expected = [
-			'last_run'      => $now - 1800,
-			'next_due'      => $now + 1800,
-			'jitter'        => 11,
-			'pending_apply' => TRUE,
-		];
-		pfb_due_ledger_write_entry('cron', $expected, $GLOBALS['pfb']['dbdir']);
+		pfb_due_ledger_write_entry('cron', ['last_run' => $now - 1800, 'next_due' => $now + 1800, 'jitter' => 11,
+			'pending_apply' => TRUE], $GLOBALS['pfb']['dbdir']);
 		$this->seedFutureLedgerEntry('dcc', $now);
 		$this->seedFutureLedgerEntry('bl',  $now);
+		$applies = 0;
 
-		pfblockerng_tick();
+		pfblockerng_tick([], NULL, NULL, 5.0, NULL, NULL, 5.0, NULL, NULL, static function () use (&$applies): bool {
+			$applies++;
+			return TRUE;
+		});
 
-		$this->assertSame($expected,
-			pfb_due_ledger_read_entry('cron', $GLOBALS['pfb']['dbdir']),
-			'closed quiet-hours window must retain disabled pending apply and every cadence field unchanged');
+		$this->assertSame(1, $applies);
+		$this->assertFalse(pfb_due_ledger_is_pending('cron', $GLOBALS['pfb']['dbdir']));
 	}
-
 
 	public function testDisabledManualChildRequeueSurvivesDispatch(): void
 	{

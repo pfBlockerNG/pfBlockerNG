@@ -22,17 +22,16 @@ stays on both nodes, so the only update pass B ever runs is the receive-triggere
           A's HA sync target is cleared B's next send and a later local edit reach A; an unreachable target of two
           does not stop the other
 
-  Scenario: B is unreachable (R13, X6) / B defers or fails its apply (X3) / the feed header contract (X4)
+  Scenario: B is unreachable (R13, X6) / B fails its apply (X3) / the feed header contract (X4)
     Then  A's record carries the client's transport error (manual) or only "handed" (automatic, with core's own
-          failure line); B holds A's policy while its apply waits or failed with the pending mark kept; headers
+          failure line); B holds A's policy while its apply failed with the pending mark kept; headers
           reach B as the producer normalised them and B's findings list exactly what cannot take effect
 
 Deviations from a naive reading, each from source (see the tests' docstrings): core's XMLRPC server swallows a call
 from the host it syncs to (``xmlrpc.php`` ``loop_detected``), so a deliberate role flip also clears A's HA sync
 target (spec amendment 2026-10-18): the tests assert what the package records and leaves untouched while core
 drops the call, never core's guard itself; the legacy ``all``/``lists`` scopes call
-``merge_installedpackages_section``, which has no package hook, so A shows no receive record for them;
-``gen/pfb_quiet_hours`` is a policy leaf, so the window travels from A.
+``merge_installedpackages_section``, which has no package hook, so A shows no receive record for them.
 """
 
 # ruff: noqa: E501 -- embedded PHP is one statement per line (pfSsh buffers by line).
@@ -69,7 +68,6 @@ from .ha_policy import (
     B_VIP_UNIQID,
     DNSBL,
     FINDINGS_FILE,
-    GEN,
     IP,
     LISTS_V4,
     SETTLE_TIMEOUT,
@@ -95,7 +93,6 @@ from .ha_policy import (
     ip_group,
     node_state,
     node_time,
-    pf_table,
     php_json,
     policy_payload,
     read_json_file,
@@ -153,17 +150,6 @@ SCOPES = ("policy", "all", "lists")
 # --------------------------------------------------------------------------- #
 # Pure oracles (pinned off-box in tests/test_issue3455_ha_authority.py)
 # --------------------------------------------------------------------------- #
-
-
-def quiet_window(clock: str) -> str:
-    """A Sync-page-valid ``HH:MM-HH:MM`` apply window that starts about three hours after ``clock`` (``HH:MM``).
-
-    Starts on a quarter hour and is one hour long, so the current time is never inside it, midnight included.
-    """
-    hour, minute = (int(part) for part in clock.split(":"))
-    start = ((hour * 60 + minute + 180) // 15 * 15) % 1440
-    end = (start + 60) % 1440
-    return f"{start // 60:02d}:{start % 60:02d}-{end // 60:02d}:{end % 60:02d}"
 
 
 def rule_labels(rules: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -339,35 +325,6 @@ def wait_tick_gone(vm: SmokeVM) -> None:
         raise RuntimeError(f"{exc}; a tick process is still running") from exc
 
 
-def wait_deferred(vm: SmokeVM, *, since: int) -> dict[str, Any]:
-    """Block until the tick that the receive spawned wrote ``waiting: outside the apply window`` (its own record)."""
-    seen: dict[str, Any] = {}
-
-    def deferred() -> bool:
-        seen.clear()
-        seen.update(receive_state(vm))
-        apply = seen.get("apply") or {}
-        return (
-            apply.get("opened", 0) >= since
-            and apply.get("outcome") == "waiting"
-            and apply.get("reason") == "outside the apply window"
-        )
-
-    try:
-        h.wait_until(deferred, timeout=SETTLE_TIMEOUT, interval=3.0)
-    except RuntimeError as exc:
-        raise RuntimeError(f"{exc}; last receive record: {seen}") from exc
-    return seen
-
-
-def enforcement(vm: SmokeVM, alias: str, address: str) -> dict[str, bool]:
-    """One probe of the running firewall: is the feed address in the group's table, is a loaded rule using the table."""
-    table = f"pfB_{alias}_v4"
-    rules = vm.ssh(h.PFCTL, "-sr")
-    assert rules.returncode == 0, f"pfctl -sr: rc={rules.returncode} stderr={rules.stderr!r}"
-    return {"member": h.member_present(pf_table(vm, alias), address), "rule": table in rules.stdout}
-
-
 def log_length(vm: SmokeVM, path: str = SYSTEM_LOG) -> int:
     result = vm.ssh(f"/usr/bin/wc -l < {path}")
     assert result.returncode == 0, f"wc -l {path}: rc={result.returncode} stderr={result.stderr!r}"
@@ -530,8 +487,8 @@ def test_malformed_and_unauthenticated_requests_change_nothing(
         payload[packages][section] = value
         return payload
 
-    def quiet_leaf(leaf: Any) -> dict[str, Any]:
-        return replaced("pfblockerng", {"config": [{"pfb_quiet_hours": leaf}]})
+    def policy_leaf(leaf: Any) -> dict[str, Any]:
+        return replaced("pfblockerng", {"config": [{"pfb_schedule_minute": leaf}]})
 
     refusals: list[tuple[str, dict[str, Any], str]] = [
         ("gate leaf 'all'", gated("all"), "syncscope is not policy"),
@@ -549,10 +506,10 @@ def test_malformed_and_unauthenticated_requests_change_nothing(
         ),
         (
             "non-empty array at a scalar key",
-            quiet_leaf({"x": "y"}),
+            policy_leaf({"x": "y"}),
             "pfb_sync_policy_merge: invalid incoming value at pfblockerng/*/0/*",
         ),
-        ("non-string leaf", quiet_leaf(5), "pfb_sync_policy_merge: invalid incoming value at pfblockerng/*/0/*"),
+        ("non-string leaf", policy_leaf(5), "pfb_sync_policy_merge: invalid incoming value at pfblockerng/*/0/*"),
     ]
     before = node_state(b)
     banners = apply_banners(b)
@@ -1049,65 +1006,46 @@ def test_unreachable_peer_is_reported_truthfully(
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("mode", ["window", "reload-failure"])
-@pytest.mark.timeout(2100)  # a receive, the deferred or failed apply, then the recovery pass and its reload
-def test_apply_window_defers_and_failure_keeps_pending(
-    ha_pair: HaPair, baseline: Baseline, undo: ExitStack, mode: str
-) -> None:
-    """B holds A's policy (digests equal) while its apply waits (``window``) or fails (``reload-failure``).
+@pytest.mark.timeout(2100)  # a receive and the failed apply
+def test_a_failed_apply_keeps_the_change_pending(ha_pair: HaPair, baseline: Baseline, undo: ExitStack) -> None:
+    """B holds A's policy (digests equal) while its apply fails, and keeps the pending mark.
 
-    ``window``: A's ``gen/pfb_quiet_hours`` (a policy leaf, so it travels) excludes the current time, B's tick
-    writes ``waiting: outside the apply window``, one enforcement probe of the new group finds nothing enforced, and
-    the control (window opened, one tick) lets the apply finish and the same probe sees it enforced.
-    ``reload-failure``: B's package reload script is not executable (restored by the test), so the apply fails with
-    the pending mark kept. The runtime is not asserted there: core's own filter-reload event may enforce the group
-    anyway, so the failed record only says the package could not confirm its reload.
+    B's package reload script is not executable (restored by the test), so the apply fails with the pending mark kept.
+    The runtime is not asserted: core's own filter-reload event may enforce the group anyway, so the failed record only
+    says the package could not confirm its reload.
 
-    Red when: B does not store A's policy, the apply record is not the expected one, the pending mark is lost, or (window)
-    the group is enforced before the apply could have run.
+    Red when: B does not store A's policy, the apply record is not the expected one, or the pending mark is lost.
     """
-    a, b = ha_pair.primary, ha_pair.secondary
+    b = ha_pair.secondary
     alias, address = f"pfbha_x3{token()}", "198.51.100.41"
     configure_sender(ha_pair, "manual", timeout=SYNC_TIMEOUT)
-    window = ""
-    if mode == "window":
-        window = quiet_window(str(php_json(b, emit("date('H:i')"))))
-        inside = php_json(b, emit(f"pfb_quiet_hours_in_window(time(), {h._php_str(window)})"))
-        assert inside is False, f"premise: the window {window!r} contains the current time on B"
-        set_leaves(a, {f"{GEN}/pfb_quiet_hours": window}, "pfBlockerNG smoke: HA apply window")
-    else:
-        original = b.ssh("/usr/bin/stat", "-f", "%Lp", RELOAD_SCRIPT).stdout.strip()
-        assert re.fullmatch(r"[0-7]{3,4}", original), f"could not read the mode of {RELOAD_SCRIPT} on B: {original!r}"
+    original = b.ssh("/usr/bin/stat", "-f", "%Lp", RELOAD_SCRIPT).stdout.strip()
+    assert re.fullmatch(r"[0-7]{3,4}", original), f"could not read the mode of {RELOAD_SCRIPT} on B: {original!r}"
 
-        def restore_script() -> None:
-            restored = b.ssh("/bin/chmod", original, RELOAD_SCRIPT)
-            assert restored.returncode == 0, f"chmod {original} {RELOAD_SCRIPT} on B failed: {restored.stderr!r}"
+    def restore_script() -> None:
+        restored = b.ssh("/bin/chmod", original, RELOAD_SCRIPT)
+        assert restored.returncode == 0, f"chmod {original} {RELOAD_SCRIPT} on B failed: {restored.stderr!r}"
 
-        def drop_pending_mark() -> None:
-            # The failed apply keeps its pending mark on purpose; the baseline reset settles first, so it must go here.
-            dropped = b.ssh("rm", "-f", baseline.marker)
-            assert dropped.returncode == 0, f"could not remove B's pending mark: {dropped.stderr!r}"
+    def drop_pending_mark() -> None:
+        # The failed apply keeps its pending mark on purpose; the baseline reset settles first, so it must go here.
+        dropped = b.ssh("rm", "-f", baseline.marker)
+        assert dropped.returncode == 0, f"could not remove B's pending mark: {dropped.stderr!r}"
 
-        undo.callback(drop_pending_mark)
-        undo.callback(restore_script)
-        locked = b.ssh("/bin/chmod", "a-x", RELOAD_SCRIPT)
-        assert locked.returncode == 0, f"chmod of {RELOAD_SCRIPT} on B failed: {locked.stderr!r}"
-    add_deny_group(ha_pair, baseline, alias, address, on=a, tag="A")
+    undo.callback(drop_pending_mark)
+    undo.callback(restore_script)
+    locked = b.ssh("/bin/chmod", "a-x", RELOAD_SCRIPT)
+    assert locked.returncode == 0, f"chmod of {RELOAD_SCRIPT} on B failed: {locked.stderr!r}"
+    add_deny_group(ha_pair, baseline, alias, address, on=ha_pair.primary, tag="A")
     banners = apply_banners(b)
     mark = log_length(b)
 
     sync = sync_once(ha_pair, "manual", wait=False)
 
     last = assert_receive(sync, "changed")
-    digest = node_state(a).digest
-    if mode == "window":
-        state = wait_deferred(b, since=sync.t0_b)
-        wait_tick_gone(b)
-        expected = ("waiting", "outside the apply window")
-    else:
-        state = wait_apply(b, since=sync.t0_b)
-        wait_tick_gone(b)
-        expected = ("failed", "firewall reload not confirmed; pending changes kept")
+    digest = node_state(ha_pair.primary).digest
+    state = wait_apply(b, since=sync.t0_b)
+    wait_tick_gone(b)
+    expected = ("failed", "firewall reload not confirmed; pending changes kept")
     apply = state["apply"]
     show("B's receive record", state)
     show(
@@ -1119,34 +1057,11 @@ def test_apply_window_defers_and_failure_keeps_pending(
         f"B's apply record: expected {expected!r}, got {apply!r}"
     )
     assert last["accepted_digest"] == digest == node_state(b).digest, "B's stored policy is not A's"
-    if mode == "window":
-        assert read_leaves(b, [f"{GEN}/pfb_quiet_hours"])[f"{GEN}/pfb_quiet_hours"] == window, (
-            "B did not store A's apply window"
-        )
-        assert apply_banners(b) == banners, "an update pass ran on B although the apply window is closed"
-    else:
-        assert apply_banners(b) == banners + 1, (
-            "the apply pass did not run on B (the failure must come from its reload)"
-        )
+    assert apply_banners(b) == banners + 1, "the apply pass did not run on B (the failure must come from its reload)"
     assert in_flight(b) == ["pending"], f"the pending mark must be kept and the tick gone: {in_flight(b)!r}"
-    probe = enforcement(b, alias, address)
-    show("B's enforcement probe", probe)
-    if mode == "window":
-        assert probe == {"member": False, "rule": False}, (
-            f"B enforces A's group although its apply has not completed: {probe!r}"
-        )
-        set_leaves(b, {f"{GEN}/pfb_quiet_hours": ""}, "pfBlockerNG smoke: HA open the apply window")
-        h.reload(b, "tick", wait_unbound=False)  # the first tick inside the window applies what was kept
-        settle(b)
-        wait_filter_idle(b)
-        control = enforcement(b, alias, address)
-        show("B's enforcement probe after the control", control)
-        assert control == {"member": True, "rule": True}, (
-            f"non-vacuity: the probe does not see the group once it is applied: {control!r}"
-        )
-    # reload-failure asserts nothing about the runtime: core queues its own filter reload for every config merge and
-    # write (check_reload_status "Reloading filter" in B's system log above), so the group may already be enforced
-    # while the package could not confirm its own reload. The failed record and the kept mark are what that row pins.
+    # Nothing is asserted about the runtime: core queues its own filter reload for every config merge and write
+    # (check_reload_status "Reloading filter" in B's system log above), so the group may already be enforced while the
+    # package could not confirm its own reload. The failed record and the kept mark are what this test pins.
 
 
 # --------------------------------------------------------------------------- #

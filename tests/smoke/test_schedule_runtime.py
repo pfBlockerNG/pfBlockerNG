@@ -184,7 +184,6 @@ try {
         'pfb_schedule_weekday' => $anchor->format('N'),
         'pfb_schedule_hour' => $anchor->format('G'),
         'pfb_schedule_minute' => (string) $minute,
-        'pfb_quiet_hours' => '',
     ));
     config_set_path($paths[1], array(array(
         'action' => 'Deny_Inbound', 'cron' => '01hour', 'schedule_override' => '',
@@ -255,22 +254,11 @@ try {
     pfblockerng_tick(array(), NULL, NULL, 5.0, NULL, NULL, 5.0, $extra, $feed);
     $out['second_order'] = $order;
 
-    $outside_start = date('H:i', time() + 7200);
-    $outside_end = date('H:i', time() + 10800);
-    $general = config_get_path($paths[0], array());
-    $general['pfb_quiet_hours'] = $outside_start . '-' . $outside_end;
-    config_set_path($paths[0], $general);
-    write_config('pfBlockerNG smoke #2308: closed apply window');
     pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
     $manual_runs = 0;
     $manual = static function () use (&$manual_runs): bool { ++$manual_runs; return TRUE; };
     pfblockerng_tick(array(), NULL, NULL, 5.0, NULL, NULL, 5.0, $extra, $feed, $manual);
-    $out['manual_outside'] = $manual_runs;
-    $general['pfb_quiet_hours'] = '';
-    config_set_path($paths[0], $general);
-    write_config('pfBlockerNG smoke #2308: open apply window');
-    pfblockerng_tick(array(), NULL, NULL, 5.0, NULL, NULL, 5.0, $extra, $feed, $manual);
-    $out['manual_inside'] = $manual_runs;
+    $out['manual_runs'] = $manual_runs;
 } finally {
     foreach ($before as $path => $value) {
         if ($value === NULL) { config_del_path($path); } else { config_set_path($path, $value); }
@@ -309,5 +297,4 @@ echo '<<<SCHEDULE_RUNTIME>>>' . json_encode($out) . '<<<END>>>';
     ]
     assert data["next_due_future"] is True
     assert data["second_order"] == []
-    assert data["manual_outside"] == 0
-    assert data["manual_inside"] == 1
+    assert data["manual_runs"] == 1

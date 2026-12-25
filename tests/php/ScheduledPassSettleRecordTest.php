@@ -157,7 +157,7 @@ final class ScheduledPassSettleRecordTest extends TestCase
 
 	public function testALimitedPassWhoseReloadIsNotConfirmedLeavesAReceivedPolicyRecordAsItIs(): void
 	{
-		pfb_sync_apply_record('waiting', 'outside the apply window', $this->dir, TRUE);
+		pfb_sync_apply_record('waiting', '', $this->dir, TRUE);
 
 		$this->passTail(TRUE, TRUE);
 

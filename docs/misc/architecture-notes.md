@@ -2534,17 +2534,15 @@ Legacy cadence knobs (`pfb_interval`, per-feed `freq`/`updatefreq`; `dcc` daily;
 are read at the ADR-28/29 boundary and reinterpreted as ledger next-due intervals — **no `config.xml`
 migration**.
 
-### Apply-on-change + quiet-hours window
+### Apply-on-change
 
 Because ADR-40/ADR-10 make apply cheap, a due job applies a detected change **immediately** — the
 tick dispatches the reload (`force=false`), the ADR-42 detector gates reparse, and ADR-40
 (`pfb_alias_set_different` / `pfb_apply_alias_delta`) / ADR-10 (`pfb_reload_unbound` zero-downtime
-swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone; the only
-batching control is an **optional quiet-hours window** (`pfb_quiet_hours`, default empty = apply
-immediately). When set and the current time is **outside** the window, a detected change is recorded
-**pending** in the ledger and **deferred**; the first tick **inside** the window applies it. The
-window boundary check (`pfb_quiet_hours_in_window()`) is clock-injectable and handles
-midnight-wrapping ranges.
+swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone, and so is
+the optional quiet-hours window that could hold a change back (`pfb_quiet_hours`, the Automatic Apply
+Window; removed with issue #5991): a detected change is applied by the pass that finds it, and a saved
+one by the next tick.
 
 ### Operator surface — the Update page & the knobs
 
@@ -2559,19 +2557,13 @@ so every re-fetched feed re-ingests regardless of content. A read-only **Schedul
 from the ledger (last-run / next-due per job); a tidied update-log pane. No raw verb strings in
 the UI.
 
-One registered `PfbConfig` knob remains (ADR-29), with a safe default and **no GUI control** — set
-via config/CLI for advanced tuning:
-
-- **`pfb_quiet_hours`** (default `''` = apply immediately) — maintenance window that defers apply.
-
 ### Tests & DoD
 
 Off-appliance (PHPUnit): `TriggerRequestTest` (verb→request oracle), `TriggerAdaptersTest`
 (deprecation + force-vs-detector), `DueLedgerTest` (due/jitter/catch-up/round-trip/corrupt),
-`TickCronTest` (single-tick generator + due computation), `QuietHoursApplyTest` (apply-now / defer /
-boundary), `CfgGatewayTest` (knob round-trips). Live-VM (ADR-04 / ADR-14, dispatch-only):
+`TickCronTest` (single-tick generator + due computation), `CfgGatewayTest` (knob round-trips). Live-VM (ADR-04 / ADR-14, dispatch-only):
 `tests/smoke/test_smoke_tick.py` (tick fires a due feed, wiped-ledger jitter, `-m reboot`
-persistence), `test_smoke_apply_on_change.py` (apply without Force; quiet-hours defer),
+persistence), `test_smoke_apply_on_change.py` (apply without Force),
 `test_trigger_api.py` (new API + deprecation log + HA), and the Update-page Tier A/B in
 `tests/smoke/ui/`. Per CLAUDE.md "ADR acceptance", ADR-43 moves to Accepted on the green CE+Plus
 live-VM fan-out of those cases.

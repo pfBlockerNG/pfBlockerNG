@@ -29,18 +29,18 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "b76c88b7d69c132519d8d2c7de3d47a04379dca3820a4220d7774190f3e60a0c",
-    "pfblockerng_Antarctica.php": "17c0aebbac20eb17f943412e15756c952e8d830e68a64f81476eb5cc7962679d",
-    "pfblockerng_Asia.php": "6891c56568f6463a114f658bff9dafd059a5039048e8396e099de94fddbeb6f4",
-    "pfblockerng_Europe.php": "549b42da68c407d93b242842f8f9fd68479be02d6d8397a5a9758548b3a1317b",
-    "pfblockerng_North_America.php": "5b47e28cb3784216fd3faaa7543c5063bd518651a2b7d9dbf66e24b7e434945b",
-    "pfblockerng_Oceania.php": "a3319cb24d2570562e70ab15a8bafbdf35128babebb2573c85d9a3a16c18ec81",
-    "pfblockerng_South_America.php": "3ce45a23a24e24a99f568a9a4756883bbeb7563c96d9c5362a466424d92d63b1",
-    "pfblockerng_Proxy_and_Satellite.php": "6f35a5c14b3b7d6af69296583fef5f05d41e10658ccbb1ff0a6720e5b8dcdeb1",
-    "pfblockerng_Top_Spammers.php": "b5f27de32553b2a97fabac1cfef9fac4c5196188ab08d2f77f691866f8c9a805"
+    "pfblockerng_Africa.php": "6b1ef40ad28ec2fa660f88a58a5925c0f31835a05831e2cf7cacef4860b9e14a",
+    "pfblockerng_Antarctica.php": "92c0a06819eebe852c2283d993303c08d1a8628a3acdd2905456a8718473a811",
+    "pfblockerng_Asia.php": "6e58458d6bf982c6f6fdce9ea12b11bdb148ea381e7799204d47a047c5c926e4",
+    "pfblockerng_Europe.php": "7d321f77557fb002ef84de989e66ed4ddd2bc87c0e8acd4f820e8e2838753ce2",
+    "pfblockerng_North_America.php": "81dc510ae1d9294eaf69c072373bc5396f634cbcce01658d737410162f4ab71f",
+    "pfblockerng_Oceania.php": "3d57a007c89447359861511060a90878076f55a02362cd0f55fea3694ab11035",
+    "pfblockerng_South_America.php": "8c2473af58ed6a6e44368e4ff53b50c803d662b1738026192756339c0de3ad02",
+    "pfblockerng_Proxy_and_Satellite.php": "a2994890662c4bf459231713740f36dfa084abf5617408e061067cd930a6b6f8",
+    "pfblockerng_Top_Spammers.php": "4197ad4f50b019b9d3b43ac6c716ec4f29fee7d54287dd9fc6c7a6430254b6d8"
   },
-  "reputation_empty": "65cb120f9f8ff051933a2665779d97bf4ec2e1f10c9acee78046014289352127",
-  "reputation_populated": "ecb8627ebce63542e892c4b4773158f02caf774e40edd5b87b5ea0c16b388f13",
+  "reputation_empty": "f2636bf8994ac50e7726cef274827dff750c639456f8feb3c7cf535324445151",
+  "reputation_populated": "da72c8d4c01e6c62d91add40cfea43e6a6cc1d031e9c0e1bf1255bf3a9d6cf6e",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
   "continent_behavior_amended": "issue #2103: generated pages route anchor layout and MaxMind documentation rendering through behavior-tested helpers",
@@ -55,5 +55,6 @@
   "continent_crumb_amended": "issue #5217: the generated continent page passes its continent name HTML-encoded as the last breadcrumb label; continent_pages are refreshed, country_files and the Reputation hashes are unchanged",
   "continent_alias_refusal_amended": "issue #5381: a save of a generated continent page refuses an Advanced alias name that is no usable alias instead of clearing the field; continent_pages are refreshed, country_files and the Reputation hashes are unchanged",
   "continent_save_description_amended": "issue #5709: the save of a generated continent page describes itself with the English page name; continent_pages are refreshed, country_files and the Reputation hashes are unchanged",
-  "reputation_et_owner_amended": "issue #5403: the help text of the ET IQRisk Header/Label Name says that this feed writes the category files and the Match list; reputation_empty/reputation_populated are refreshed, country_files and continent_pages are unchanged"
+  "reputation_et_owner_amended": "issue #5403: the help text of the ET IQRisk Header/Label Name says that this feed writes the category files and the Match list; reputation_empty/reputation_populated are refreshed, country_files and continent_pages are unchanged",
+  "apply_window_amended": "issue #5991: the apply note of each generated continent page and the Reputation page no longer names the Automatic Apply Window; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
 }

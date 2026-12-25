@@ -38,7 +38,6 @@ from .ha_policy import (
     BLACKLIST_XML,
     CONFIG,
     DNSBL,
-    GEN,
     IP,
     LISTS_V4,
     LISTS_V6,
@@ -254,15 +253,13 @@ def test_policy_change_reaches_b_and_b_keeps_its_local_values(
 @pytest.mark.parametrize("transport", TRANSPORTS)
 @pytest.mark.timeout(900)  # a send, B's apply pass with its detached firewall reload, and bounded settle polls
 def test_one_receive_applies_once_and_enforces(ha_pair: HaPair, baseline: Baseline, transport: Transport) -> None:
-    """One receive on B runs one apply pass, with no window and no tick of ours, and B enforces afterwards."""
+    """One receive on B runs one apply pass, with no tick of ours, and B enforces afterwards."""
     b = ha_pair.secondary
     alias, address = f"pfbha_r3{token()}", "198.51.100.41"
     configure_sender(ha_pair, transport)
     add_deny_group(ha_pair, baseline, alias, address)
     before = pf_table(b, alias)
     assert before == [], f"before the sync B must not enforce {alias}: pfB_{alias}_v4 holds {before}"
-    quiet = read_leaves(b, [f"{GEN}/pfb_quiet_hours"])[f"{GEN}/pfb_quiet_hours"]
-    assert quiet in (None, ""), f"B has an apply window configured, so the apply may legitimately wait: {quiet!r}"
     inhibited = b.ssh(f"test -f {h.PFB_CRON_DISABLE_PATH}")
     assert inhibited.returncode == 0, "scheduled ticks are not inhibited on B: its apply pass could be a cron tick"
 

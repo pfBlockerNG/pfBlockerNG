@@ -126,7 +126,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$ip    = 'installedpackages/pfblockerngipsettings/config/0';
 		$dnsbl = self::DNSBL;
 		foreach (['pfb_min' => '0', 'pfb_hour' => '0', 'pfb_dailystart' => '0', 'skipfeed' => '0', 'pfb_interval' => '24',
-			'pfb_quiet_hours' => '', 'pfb_reuse' => '', 'enable_cb' => $o['enable'] ? 'on' : ''] as $key => $value) {
+			'pfb_reuse' => '', 'enable_cb' => $o['enable'] ? 'on' : ''] as $key => $value) {
 			config_set_path("{$gen}/{$key}", $value);
 		}
 		foreach (['suppression' => '', 'database_cc' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '',

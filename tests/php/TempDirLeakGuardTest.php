@@ -29,7 +29,6 @@ final class TempDirLeakGuardTest extends TestCase
 		'DnsblipMarkerFolderTest.php',
 		'TickCronInstallTest.php',
 		'TickCronTest.php',
-		'QuietHoursApplyTest.php',
 		'PfbSyncStatusLedgerTest.php',
 		'IpRecomputeSnapshotTest.php',
 		'CountryNetworksCountGuardTest.php',

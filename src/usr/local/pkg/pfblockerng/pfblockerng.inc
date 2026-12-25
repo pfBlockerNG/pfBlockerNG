@@ -1048,7 +1048,7 @@ function pfb_valid_vtype($vtype) {
 	return ($vtype === '_v4' || $vtype === '_v6');
 }
 
-/** Validate the General-page quarter-hour schedule and optional apply window. */
+/** Validate the General-page quarter-hour schedule. */
 function pfb_general_schedule_validate(array $post): array
 {
 	$errors = [];
@@ -1075,28 +1075,6 @@ function pfb_general_schedule_validate(array $post): array
 	$scalar_set('pfb_schedule_weekday', ['1', '2', '3', '4', '5', '6', '7'], 'Schedule weekday');
 	$scalar_set('pfb_schedule_hour', array_map('strval', range(0, 23)), 'Schedule hour');
 	$scalar_set('pfb_schedule_minute', ['0', '15', '30', '45'], 'Schedule minute');
-
-	$window_enabled = $post['pfb_quiet_hours_enabled'] ?? '';
-	if (is_array($window_enabled) || !in_array($window_enabled, ['', 'on'], TRUE)) {
-		$errors[] = 'Automatic Apply Window is invalid.';
-		$window_enabled = '';
-	}
-	if ($window_enabled === 'on') {
-		$start = $post['pfb_quiet_hours_start'] ?? NULL;
-		$end = $post['pfb_quiet_hours_end'] ?? NULL;
-		$time_valid = static function (mixed $value): bool {
-			return is_string($value) && preg_match('/^(?:[01][0-9]|2[0-3]):(?:00|15|30|45)$/D', $value) === 1;
-		};
-		if (!$time_valid($start) || !$time_valid($end)) {
-			$errors[] = 'Automatic Apply Window endpoints must be quarter-hour times.';
-		} elseif ($start === $end) {
-			$errors[] = 'Automatic Apply Window endpoints must differ.';
-		} else {
-			$values['pfb_quiet_hours'] = $start . '-' . $end;
-		}
-	} else {
-		$values['pfb_quiet_hours'] = '';
-	}
 
 	return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
 }
@@ -11811,8 +11789,7 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
 	if (!pfb_pending_changes()) {
 		return;
 	}
-	$msg = gettext('Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. '
-		. 'If an <strong>Automatic Apply Window</strong> is set on <strong>General</strong>, changes wait for that window.');
+	$msg = gettext('Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled.');
 	if ($on_update_page) {
 		$msg .= ' ' . gettext('To apply them now, use <strong>Run Now</strong> below.');
 	} else {
@@ -33539,7 +33516,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 		$applied = 'no apply record';
 	} else {
 		$applied = match ($apply['outcome'] ?? NULL) {
-			'waiting' => 'waiting for the quiet-hours window (opened ' . $when($apply['opened'] ?? $apply['time'] ?? NULL) . ')',
+			'waiting' => 'waiting for its apply (opened ' . $when($apply['opened'] ?? $apply['time'] ?? NULL) . ')',
 			'failed'  => 'failed' . $why($apply['reason'] ?? NULL) . ' (' . $when($apply['time'] ?? NULL) . ')',
 			'applied' => 'applied: the update pass completed (' . $when($apply['time'] ?? NULL) . ')',
 			default   => 'unknown apply state',
@@ -33708,8 +33685,7 @@ function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, stri
  * reason). Only a changed receive opens one ($open); every other caller moves an OPEN record
  * (waiting|failed), so a purely local apply never creates or changes it. The record keeps the time it
  * was opened ('opened'; a record without one falls back to its last move). With $moved_by set, a record
- * opened after that time stays as it is (a pass settles only what it could have applied); a later
- * move of an older record, such as the tick's waiting re-stamp, does not hide it from the pass.
+ * opened after that time stays as it is (a pass settles only what it could have applied).
  */
 function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?int $moved_by = NULL, array $io = []): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {
