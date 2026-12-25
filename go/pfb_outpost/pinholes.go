@@ -243,12 +243,17 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 		return cmp.Or(refused, err)
 	}
 	starts := refused == nil
-	if len(c.Enforce) > 0 && !starts { // Enforce that is on follows whose it is, so that a client taken off it is not rejected any longer
+	if len(c.Enforce) > 0 && !starts { // from Enforce that is on, clients are taken off, so that they are not rejected any longer; none is put on it
 		out, err := p.run(ctx, "-a", enforceAnchor, "-sr")
 		if err != nil {
 			return refused
 		}
-		starts = strings.Contains(string(out), enforceTable)
+		if starts = strings.Contains(string(out), enforceTable); starts {
+			if out, err = p.run(ctx, "-a", enforceAnchor, "-t", enforceTable, "-T", "show"); err != nil {
+				return refused
+			}
+			c.Enforce = within(c.Enforce, strings.Fields(string(out)))
+		}
 	}
 	if len(c.Enforce) > 0 && starts { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address. It is wherever the tagging is
 		if err := p.enforce(ctx, fmt.Sprintf("table <%[3]s> { %[4]s }\nblock return in log quick from <%[3]s> flags S/SA tagged \"%[1]s\" ridentifier %[2]s\n"+
@@ -257,6 +262,28 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 		}
 	}
 	return cmp.Or(refused, p.killOthers(ctx, others, used))
+}
+
+// within is what of networks is also in shown, what pfctl shows of a table: networks, and single addresses without their length.
+func within(networks []netip.Prefix, shown []string) (both []netip.Prefix) {
+	for _, s := range shown {
+		in, err := netip.ParsePrefix(s)
+		if a, bad := netip.ParseAddr(s); bad == nil {
+			in, err = netip.PrefixFrom(a, a.BitLen()), nil
+		}
+		if err != nil {
+			continue
+		}
+		for _, n := range networks {
+			if n.Overlaps(in) { // one holds the other
+				if in.Bits() > n.Bits() {
+					n = in
+				}
+				both = append(both, n)
+			}
+		}
+	}
+	return both
 }
 
 // killOthers removes the tables others of ztaAnchor that are not among used, once no rule names them.

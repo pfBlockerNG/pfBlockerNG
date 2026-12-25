@@ -5844,7 +5844,7 @@ function pfb_zta_strongest_mode(string $mode, array $policies): string {
 /**
  * What the Zero Trust section says of pfB-ZTA's rules (issue #5744), HTML: what Core's DNS $status (pfb_dns_core_status()) reports, and that
  * the Outpost suspended Enforce because Core cannot run in safe mode either. '' while neither $mode, that of DNS > General, nor an enabled
- * policy of $policies turns it on, and Core has it off.
+ * policy of $policies turns it on, unless Core has rules on, or the firewall refuses to take them out.
  *
  * @param ?array<string, mixed> $status
  * @param list<array<string, mixed>> $policies
@@ -5854,7 +5854,7 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 	$state = $zta['state'] ?? NULL;
 	$stored = pfb_zta_strongest_mode($mode, $policies);
 	$used = $state === 'on' && isset(pfb_zta_modes()[$zta['mode'] ?? '']) ? $zta['mode'] : $stored;
-	if ($used === 'off') {
+	if ($used === 'off' && !in_array($state, ['on', 'refused'], TRUE)) {
 		return '';
 	}
 	$safe = pfb_core_safe_mode();
@@ -5864,7 +5864,7 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 	}
 	$modes = array_keys(pfb_zta_modes());
 	$says = [match ($state) {
-		'on' => ['tag' => gettext('Active: tags new connections.'), 'monitor' => gettext('Active: logs the connections that count as denied.'),
+		'on' => ['off' => gettext('Active for no client at the moment.'), 'tag' => gettext('Active: tags new connections.'), 'monitor' => gettext('Active: logs the connections that count as denied.'),
 			'enforce' => gettext('Active: rejects and logs the connections that count as denied.')][$used],
 		'pending' => gettext('The rules are being set up.'),
 		'refused' => sprintf(gettext('The firewall refuses the rules: %s'), htmlspecialchars((string) ($zta['error'] ?? ''), ENT_QUOTES)),
@@ -5872,14 +5872,14 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 		default => gettext('The pfBlockerNG Core service does not answer.') . ($used !== 'enforce' ? ''
 		    : ' ' . gettext('Enforce blocks nothing while the service is stopped, and keeps blocking while it restarts after a crash.')),
 	}];
-	if ($state === 'on' && $safe !== NULL && $used !== 'tag') {
+	if ($state === 'on' && $safe !== NULL && in_array($used, ['monitor', 'enforce'], TRUE)) {
 		$says[] = gettext('While safe mode is on, it logs nothing.');
 	}
 	if ($state === 'on' && array_search($used, $modes, TRUE) > array_search($mode, $modes, TRUE)) {
 		$says[] = gettext('Only clients of a Group Policy have this mode.');
 	}
 	if ($state === 'on' ? $used !== $stored : $state === 'off' && $stored !== $mode) {
-		$says[] = gettext('A change of a Group Policy applies with the next Update.');
+		$says[] = gettext('A Group Policy applies with the next Update, and only within its Schedule.');
 	}
 	return implode(' ', $says);
 }

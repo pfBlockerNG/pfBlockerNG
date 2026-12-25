@@ -93,13 +93,15 @@ final class ZtaStatusTest extends TestCase
 	{
 		$policies = static fn(string $mode): array => [['enabled' => TRUE, 'ztaMode' => $mode]];
 		$on = static fn(string $mode): array => ['zta' => ['state' => 'on', 'mode' => $mode]];
-		[$only, $update] = ['Only clients of a Group Policy have this mode.', 'A change of a Group Policy applies with the next Update.'];
+		[$only, $update] = ['Only clients of a Group Policy have this mode.', 'A Group Policy applies with the next Update, and only within its Schedule.'];
 		foreach ([
 			'the mode of the page'       => ['enforce', $on('enforce'), [], 'Active: rejects', FALSE, FALSE],
 			'that of a policy'           => ['tag', $on('enforce'), $policies('enforce'), 'Active: rejects', TRUE, FALSE],
 			'a policy that waits'        => ['tag', $on('tag'), $policies('enforce'), 'Active: tags', FALSE, TRUE],
 			'one alone that waits'       => ['off', ['zta' => ['state' => 'off']], $policies('monitor'), 'Not active', FALSE, TRUE],
 			'one turned off that waits'  => ['off', $on('enforce'), $policies('off'), 'Active: rejects', TRUE, TRUE],
+			'one outside its Schedule'   => ['off', $on('off'), $policies('enforce'), 'Active for no client at the moment.', FALSE, TRUE],
+			'no policy is left, and the firewall refuses' => ['off', ['zta' => ['state' => 'refused', 'error' => 'busy']], [], 'refuses the rules: busy', FALSE, FALSE],
 			'Core is silent'             => ['off', NULL, $policies('enforce'), 'Enforce blocks nothing while', FALSE, FALSE],
 		] as $case => [$mode, $status, $all, $want, $isOnly, $waits]) {
 			$got = pfb_zta_status($mode, $status, $all);

@@ -135,32 +135,30 @@ func (k *Keeper) Protect(p Protection) {
 	k.wake()
 }
 
-// State is what became of the rules, and why the firewall refuses them while it does.
-func (k *Keeper) State() (state, refused string) {
+// State is what became of the rules, the mode of those that are on, and why the firewall refuses them while it does.
+func (k *Keeper) State() (state, mode, refused string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	switch {
 	case k.fails > 0 && !(k.now.Unsettled && k.next == link.PinholesReplace): // that one waits
-		return StateRefused, k.why
+		return StateRefused, "", k.why
 	case !k.set:
-		return StatePending, ""
+		return StatePending, "", ""
 	case k.table == nil:
-		return StateOff, ""
+		return StateOff, "", ""
 	}
-	return StateOn, ""
+	return StateOn, k.now.mode(), ""
 }
 
-// Mode is the strongest mode that a client has: enforce, monitor or tag; "" while nothing is protected.
-func (k *Keeper) Mode() string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+// mode is the strongest mode that a client has: enforce, monitor or tag, or off when every client is exempt.
+func (p Protection) mode() string {
 	switch {
-	case len(k.now.Interfaces) == 0:
-		return ""
-	case len(k.now.Enforce) > 0:
+	case len(p.Enforce) > 0:
 		return "enforce"
-	case len(k.now.Monitor) > 0:
+	case len(p.Monitor) > 0:
 		return "monitor"
+	case !slices.ContainsFunc(link.Everyone(), func(all netip.Prefix) bool { return !slices.Contains(p.ExemptFrom, all) }):
+		return "off"
 	}
 	return "tag"
 }

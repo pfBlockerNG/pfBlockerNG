@@ -539,7 +539,7 @@ func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
 	next("list")
 	next("replace 192.0.2.10 " + phoneAddr.String())
 	waitFor(t, func() bool { // the Keeper knows what the replace opened, so no patch has it again
-		state, _ := h.pinholes.State()
+		state, _, _ := h.pinholes.State()
 		return state == pinhole.StateOn
 	})
 	event := blocked("198.51.100.1")

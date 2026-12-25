@@ -449,7 +449,7 @@ func TestEnforceIsPartOfEveryReplaceAndItsStateIsKnown(t *testing.T) {
 			k.settle()
 			var enforces bool
 			k.o.set(func(o *outpost) { enforces = o.enforce })
-			if got, _ := k.State(); got != state || enforces != enforce {
+			if got, _, _ := k.State(); got != state || enforces != enforce {
 				t.Errorf("%s: the state is %q, enforcing %v; want %q, %v", when, got, enforces, state, enforce)
 			}
 		}
@@ -501,7 +501,7 @@ func TestTheUserIsToldThatTheFirewallRefusesTheRules(t *testing.T) {
 		fails(errors.New("busy"))
 		k.Protect(lan, true)
 		time.Sleep(5 * time.Second)
-		if state, why := k.State(); state != StateRefused || why != "busy" {
+		if state, _, why := k.State(); state != StateRefused || why != "busy" {
 			t.Errorf("the state is %q, %q; want refused, busy", state, why)
 		}
 		fails(nil)
@@ -542,12 +542,12 @@ func TestTheUserIsToldThatTheFirewallRefusesTheRules(t *testing.T) {
 		k.o.set(func(o *outpost) { o.only = link.PinholesList })
 		k.Keeper.Protect(Protection{Interfaces: lan, Unsettled: true})
 		time.Sleep(time.Hour)
-		if state, why := k.State(); state != StateRefused || why != "syntax error" {
+		if state, _, why := k.State(); state != StateRefused || why != "syntax error" {
 			t.Errorf("the pinholes cannot be read, and the state is %q, %q; want refused, syntax error", state, why)
 		}
 		k.o.set(func(o *outpost) { o.err = nil })
 		time.Sleep(time.Hour)
-		if state, why := k.State(); state != StatePending || why != "" {
+		if state, _, why := k.State(); state != StatePending || why != "" {
 			t.Errorf("nothing is asked for until it is known who is exempt, and the state is %q, %q; want pending", state, why)
 		}
 	})
@@ -1110,14 +1110,20 @@ func TestAClientOnAnUnprotectedInterfaceWaitsForNothing(t *testing.T) {
 	})
 }
 
-// Scenario (#5744): the status names the strongest mode that a client has, and none while nothing is protected.
+// Scenario (#5744): the status names the strongest mode that a client has, off when each is exempt, and none until the firewall has the rules.
 func TestTheStrongestModeIsNamed(t *testing.T) {
-	k := NewKeeper(t.Context(), func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error) { return nil, nil }, nil, func(string, ...any) {}, func(string) {})
-	some := link.Everyone()
-	for want, p := range map[string]Protection{"": {}, "tag": {Interfaces: []string{"em1"}}, "monitor": {Interfaces: []string{"em1"}, Monitor: some},
-		"enforce": {Interfaces: []string{"em1"}, Monitor: some, Enforce: some}} {
-		if k.Protect(p); k.Mode() != want {
-			t.Errorf("the mode is %q; want %q", k.Mode(), want)
-		}
+	some := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}
+	for want, p := range map[string]Protection{"tag": {ExemptFrom: some}, "monitor": {Monitor: some}, "enforce": {Monitor: some, Enforce: some}, "off": {ExemptFrom: link.Everyone()}} {
+		keeping(t, func(k *kept) {
+			p.Interfaces = lan
+			k.Keeper.Protect(p)
+			if state, mode, _ := k.State(); state != StatePending || mode != "" {
+				t.Errorf("on its way, the state is %q and the mode %q; want pending, and none", state, mode)
+			}
+			k.settle()
+			if state, mode, _ := k.State(); state != StateOn || mode != want {
+				t.Errorf("the state is %q and the mode %q; want on, and %q", state, mode, want)
+			}
+		})
 	}
 }

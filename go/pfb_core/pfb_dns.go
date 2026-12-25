@@ -785,11 +785,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			Mode  string `json:"mode,omitempty"`
 			Error string `json:"error,omitempty"`
 		}
-		state, refused := h.pinholes.State()
-		mode := ""
-		if state == pinhole.StateOn {
-			mode = h.pinholes.Mode()
-		}
+		state, mode, refused := h.pinholes.State()
 		return struct {
 			Instance string `json:"instance"`
 			dns.Status

@@ -118,6 +118,9 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 			delete(f.sets[anchor], args[1])
 			return nil, nil
 		}
+		if networks, ok := f.sets[anchor][args[1]]; ok && args[3] == "show" { // it prints a single address without its length
+			return []byte("   " + strings.NewReplacer("/32", "", "/128", "", " ", "\n   ").Replace(networks) + "\n"), nil
+		}
 		table := f.tables[anchor][args[1]]
 		if table == nil && args[3] != "add" {
 			return nil, errors.New("exit status 255: pfctl: Table does not exist.")
@@ -358,6 +361,10 @@ func TestAPartThatPfRefusesHoldsUpNoOther(t *testing.T) {
 	left.Enforce = []netip.Prefix{netip.MustParsePrefix("10.0.0.1/32")}
 	if _, err := p.pinholes(t.Context(), link.PinholesReplace, left); err == nil || len(f.rules[enforceAnchor]) == 0 || f.sets[enforceAnchor][enforceTable] != "10.0.0.1/32" {
 		t.Errorf("clients taken off Enforce while two clients' anchors are refused = %v, Enforce has %q; want an error, and only 10.0.0.1", err, f.sets[enforceAnchor])
+	}
+	left.Enforce = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/30"), netip.MustParsePrefix("2001:db8::/64")} // the others' pinholes may be missing
+	if _, err := p.pinholes(t.Context(), link.PinholesReplace, left); err == nil || f.sets[enforceAnchor][enforceTable] != "10.0.0.1/32" {
+		t.Errorf("clients put on Enforce while two clients' anchors are refused = %v, Enforce has %q; want an error, and still only 10.0.0.1", err, f.sets[enforceAnchor])
 	}
 	exempts := func() bool { return strings.Contains(strings.Join(f.rules[ztaAnchor], "\n"), "(vtnet9:network)") }
 	if !exempts() {
