@@ -10,8 +10,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
-// feedCheckWait bounds the lookup of a feed's host: the page waits 5 s (PFB_CORE_PAGE_TIMEOUT) and then blames the
-// service, so a DNS server that does not answer is refused as "feed host did not resolve" before that (issue #5901).
+// feedCheckWait bounds all lookups of a check together, two for most feeds: the page waits 5 s (PFB_CORE_PAGE_TIMEOUT) and
+// then blames the service, so a host whose DNS does not answer is refused as "feed host did not resolve" before that
+// (issue #5901).
 const feedCheckWait = 4 * time.Second
 
 // feedCheckMethods serves CheckFeedURL (issue #4510): whether a feed's download would accept its URL, by the download's own
@@ -38,10 +39,10 @@ func feedCheckMethods(st *settings.Store, loop *update.Loop) map[string]method {
 				return nil, settingsError(err, "")
 			}
 			policy := loop.FeedPolicy(ingest, schedule)
-			policy.Resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
-				ctx, cancel := context.WithTimeout(ctx, feedCheckWait)
-				defer cancel()
-				return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			lookups, cancel := context.WithTimeout(ctx, feedCheckWait)
+			defer cancel()
+			policy.Resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
+				return net.DefaultResolver.LookupNetIP(lookups, "ip", host)
 			}
 			reason := policy.Check(ctx, p.URL, p.Rsync)
 			return struct {

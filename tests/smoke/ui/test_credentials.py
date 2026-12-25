@@ -55,7 +55,7 @@ def _sets(vm: helpers.SmokeVM) -> dict[str, dict[str, str]]:
 
 @pytest.fixture
 def fake_dns(smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer) -> _StubDnsServer:
-    """Core resolves the host of a feed saved in any state but Disabled: the fake upstream answers, not public DNS.
+    """Core resolves the host of an auto feed in any state but Disabled: the fake upstream answers, not public DNS.
 
     For each test: ``_ui_pfb_isolation`` puts the session's DNS servers back after a test that changed the config.
     """
@@ -133,9 +133,8 @@ def test_a_set_is_stored_kept_cleared_and_deleted_and_its_values_never_shown(
     assert _sets(vm) == {}
 
 
-@pytest.mark.usefixtures("fake_dns")
 def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
-    webui: WebUI, credentials: helpers.SmokeVM
+    webui: WebUI, credentials: helpers.SmokeVM, fake_dns: _StubDnsServer
 ) -> None:
     vm = credentials
     _save(
@@ -145,10 +144,11 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
     )
     rowid = _free_rowid(vm, CFG_IPV4)
     path = f"{CFG_IPV4}/{rowid}/row"
+    host = helpers.unique_domain("pfbpaid")
     paid = {
         "format": "auto",
         "state": "Disabled",
-        "url": f"https://{helpers.unique_domain('pfbpaid')}/list?key={{token}}",
+        "url": f"https://{host}/list?key={{token}}",
         "header": "SmokePaid",
         "credential": "smokeset",
         "basic_user": "user",
@@ -180,6 +180,7 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
         assert _read_json(vm, path) == [free, stored], "the set goes with its feed, not with its row"
 
         post(paid | {"state": "Enabled"}, refused="has no value for user")
+        assert fake_dns.received(host), f"the save's lookup missed the fake DNS: {fake_dns.queries()}"
         assert _read_json(vm, path) == [free, stored], "a refused save stores nothing"
 
         response = webui.post(PAGE, {"id": "smokeset"}, submit=("delete", "1"), timeout=120.0)
