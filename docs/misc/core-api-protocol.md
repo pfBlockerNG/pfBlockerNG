@@ -867,13 +867,14 @@ output. The sign-in does not protect the connection nor prove which server answe
 `bindAddress` and `bindAddressV6` are the source addresses of the group's HTTP, FTP and rsync downloads (rsync's `--address`,
 issues #5329 and #5902): a connection leaves from the one of the family of the address it goes to. A feed host, or the host of a redirect, is
 reached at its first address of a family that the group has a source address for; the feed-host filter, when on, still judges all of
-its addresses first. A host without such an address fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a
+its addresses first. With the filter on, no other address is tried when that one does not answer. With it off, HTTP and FTP go on to
+the next address that the group has a source address for, and rsync to the next one of the same family. A host without an address of such a family fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a
 proxy it is the proxy's address that counts, not the feed host's. With `0.0.0.0` or `::`, which bind nothing, in either field every such
 feed fails (`bind_address_unspecified`) instead of leaving by the default route. A feed that the firewall itself serves over HTTP
 ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
 
-On pfSense they are the interface's primary IPv4 address and its preferred IPv6 address, never a link-local one; `0.0.0.0` and `::`
-count as none. A group whose stored Source Interface is missing or has neither address does not project. Hiding a
+On pfSense they are the interface's primary IPv4 address and its preferred IPv6 address, never a link-local one; `0.0.0.0`, `::`
+and an address with a zone count as none. A group whose stored Source Interface is missing or has neither address does not project. Hiding a
 group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
 earlier group holds (a row of a hidden group included). A new group cannot take the name of a stored group that does not
 project; a new feed cannot take the header of any stored row of its type that does not project. Edit these entries on

@@ -386,7 +386,7 @@ func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 			return nil, reason
 		}
 	}
-	if src.kind != kindSelfHosted && (req.BindAddr.Unmap().IsUnspecified() || req.BindAddrV6.IsUnspecified()) {
+	if src.kind != kindSelfHosted && (req.BindAddr.Unmap().IsUnspecified() || req.BindAddrV6.Unmap().IsUnspecified()) {
 		return nil, "bind_address_unspecified" // it binds nothing: the feed would leave by the default route
 	}
 	if src.kind != kindRsync {

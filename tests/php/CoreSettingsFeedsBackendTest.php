@@ -225,15 +225,16 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		return array_map(static fn(array $g): array => [$g['bindAddress'] ?? NULL, $g['bindAddressV6'] ?? NULL], array_column($read['settings'][$projection]['groups'], NULL, 'name'));
 	}
 
-	public function testAnInterfacesAddressesAreReadFromPfSenseAndAnUnspecifiedOneIsNone(): void
+	public function testAnInterfacesAddressesAreReadFromPfSenseAndAnUnspecifiedOrZonedOneIsNone(): void
 	{
 		$doubles = ['pfb_test_realif_list', 'pfb_test_find_interface_ip', 'pfb_test_find_interface_ipv6'];
 		$prior = array_intersect_key($GLOBALS, array_flip($doubles));
-		$GLOBALS['pfb_test_realif_list'] = ['em0' => 'wan', 'em1' => 'lan', 'em2' => 'opt1', 'em3' => 'opt2'];
-		$GLOBALS['pfb_test_find_interface_ip'] = ['em0' => '192.0.2.1', 'em1' => '0.0.0.0'];
-		$GLOBALS['pfb_test_find_interface_ipv6'] = ['em0' => '2001:db8::1', 'em1' => '2001:db8::2', 'em2' => '::'];
+		$GLOBALS['pfb_test_realif_list'] = ['em0' => 'wan', 'em1' => 'lan', 'em2' => 'opt1', 'em3' => 'opt2', 'em4' => 'opt3'];
+		$GLOBALS['pfb_test_find_interface_ip'] = ['em0' => '192.0.2.1', 'em1' => '0.0.0.0', 'em4' => '192.0.2.4'];
+		$GLOBALS['pfb_test_find_interface_ipv6'] = ['em0' => '2001:db8::1', 'em1' => '2001:db8::2', 'em2' => '::', 'em4' => 'fe80::1%em4'];
 		try {
-			$this->assertSame(['em0' => ['192.0.2.1', '2001:db8::1'], 'em1' => ['', '2001:db8::2'], 'em2' => ['', ''], 'em3' => ['', '']], pfb_core_interface_addresses());
+			$this->assertSame(['em0' => ['192.0.2.1', '2001:db8::1'], 'em1' => ['', '2001:db8::2'], 'em2' => ['', ''], 'em3' => ['', ''], 'em4' => ['192.0.2.4', '']],
+				pfb_core_interface_addresses());
 		} finally {
 			foreach ($doubles as $double) {
 				unset($GLOBALS[$double]);

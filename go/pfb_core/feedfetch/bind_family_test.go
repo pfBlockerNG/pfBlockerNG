@@ -261,10 +261,30 @@ func TestThroughAProxyTheProxysFamilyCounts(t *testing.T) {
 
 func TestAnUnspecifiedIPv6BindAddressIsRefused(t *testing.T) {
 	port, sources := webServer(t)
+	for _, unspecified := range []string{"::", "::ffff:0.0.0.0"} {
+		f, feed := quickFetcher(t)
+		res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "http://feed.example:" + port + "/list", Timeout: 30 * time.Second,
+			BindAddr: netip.MustParseAddr("127.0.0.1"), BindAddrV6: netip.MustParseAddr(unspecified)})
+		if res.OK || res.Reason != "bind_address_unspecified" || len(sources()) != 0 {
+			t.Errorf("%s: %+v from %q, want bind_address_unspecified and no connection", unspecified, res, sources())
+		}
+	}
+}
+
+// With the feed-host filter off, an address that does not answer is followed by the next one, of the other family too.
+func TestWithTheFilterOffTheNextAddressIsTriedFromItsOwnFamily(t *testing.T) {
+	needLoopbacks(t)
+	url, hits := countingServer(t, func(w http.ResponseWriter, r *http.Request) { // on 127.0.0.1 alone
+		if host, _, _ := net.SplitHostPort(r.RemoteAddr); host != "127.0.0.2" {
+			t.Errorf("the request came from %s, want 127.0.0.2", host)
+		}
+		io.WriteString(w, "web\n")
+	})
 	f, feed := quickFetcher(t)
-	res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "http://feed.example:" + port + "/list", Timeout: 30 * time.Second,
-		BindAddr: netip.MustParseAddr("127.0.0.1"), BindAddrV6: netip.IPv6Unspecified()})
-	if res.OK || res.Reason != "bind_address_unspecified" || len(sources()) != 0 {
-		t.Fatalf("%+v from %q, want bind_address_unspecified and no connection", res, sources())
+	f.NoFilter, f.Resolve = true, answer(dual6)
+	res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "http://feed.example:" + port(t, url) + "/list", Timeout: 30 * time.Second,
+		BindAddr: netip.MustParseAddr("127.0.0.2"), BindAddrV6: netip.MustParseAddr("::1")})
+	if !res.OK || published(t, feed) != "web\n" || hits.Load() != 1 {
+		t.Fatalf("%+v, published %q after %d requests, want the list over IPv4", res, published(t, feed), hits.Load())
 	}
 }
