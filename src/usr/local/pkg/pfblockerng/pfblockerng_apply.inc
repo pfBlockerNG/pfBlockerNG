@@ -102,7 +102,7 @@ function pfb_ip_regex_config(): array {
 	];
 }
 
-function pfb_ip_regex_matches(string $family, string $line, array $config): array {
+function pfb_ip_regex_matches(string $family, string $line, array $config, ?string $row = NULL): array {
 	if ($family === 'v4') {
 		if (substr_count($line, '.') < 3) {
 			return [];
@@ -116,7 +116,21 @@ function pfb_ip_regex_matches(string $family, string $line, array $config): arra
 	} else {
 		return [];
 	}
-	return preg_match_all($pattern, $line, $matches) ? $matches[0] : [];
+	$found = preg_match_all($pattern, $line, $matches) ? $matches[0] : [];
+	// A '/N' is a prefix length only when that same match also stands outside every URL of the row.
+	// A URL is 'http:' or 'https:' (also without '//'), or any scheme '://', up to the next separator (issue #5504).
+	if ($row !== NULL && str_contains(implode("\n", $found), '/')) {
+		$bare = preg_replace('/(?<![a-z0-9+.\-])(?:https?+:|[a-z][a-z0-9+.\-]*+:\/\/)[^\s,;|"\'<>]*+/i', ' ', $row);
+		if ($bare !== NULL) {
+			$outside = array_flip(preg_match_all($pattern, $bare, $matches) ? $matches[0] : []);
+			foreach ($found as $i => $match) {
+				if (str_contains($match, '/') && !isset($outside[$match])) {
+					$found[$i] = explode('/', $match, 2)[0];
+				}
+			}
+		}
+	}
+	return $found;
 }
 
 // #3121: $ip_data is appended in place, never returned -- a by-value copy handed back
@@ -1145,7 +1159,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			}
 		}
 
-		$ipv4_matches = pfb_ip_regex_matches('v4', $raw_line, $config);
+		$ipv4_matches = pfb_ip_regex_matches('v4', $raw_line, $config, $result['line']);
 		if (!empty($ipv4_matches)) {
 			$pfb_footer = pfb_ip_is_cloudflare_footer($raw_line);
 			foreach (array_unique($ipv4_matches) as $match) {
@@ -1260,7 +1274,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			}
 		}
 
-		$ipv6_matches = pfb_ip_regex_matches('v6', $raw_line, $config);
+		$ipv6_matches = pfb_ip_regex_matches('v6', $raw_line, $config, $result['line']);
 		if (!empty($pfb_range) || !empty($ipv6_matches)) {
 			$pfb_footer = pfb_ip_is_cloudflare_footer($raw_line);
 			foreach (array_unique($ipv6_matches) as $match) {
