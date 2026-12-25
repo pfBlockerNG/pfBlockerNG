@@ -4502,7 +4502,7 @@ function pfb_migration_registry(): array
 				'installedpackages/pfblockerngdnsbl/config',
 			],
 			'apply'    => 'pfb_feed_scripts_migrate',
-			'message'  => 'pfBlockerNG: moved the list scripts of each group to its feeds; a firewall that receives them by HA sync needs this version too (issue #5976)',
+			'message'  => 'pfBlockerNG: moved the list scripts of each group to its feeds (issue #5976)',
 			'since'    => '4.1.0',
 		],
 		[
@@ -4544,6 +4544,10 @@ function pfb_feed_scripts_migrate(array $sections): ?array
 	if ($custom !== []) {
 		file_notice('pfBlockerNG List Script', 'pfBlockerNG: list scripts now run for each feed, and no longer for a Custom List. These groups have a Custom List that a script'
 			. ' changed or read until now: ' . implode(', ', $custom) . '. Check their Custom List entries.', 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
+	}
+	if (in_array(config_get_path(PFB_SECTIONS['sync'] . '/varsynconchanges'), ['auto', 'manual'], TRUE)) {
+		update_status("\npfBlockerNG: list scripts moved from each group to its feeds. This firewall sends its groups by HA sync, and a firewall with an"
+			. ' earlier version runs no script on them: install this version on them too (issue #5976)');
 	}
 	return $migrated;
 }

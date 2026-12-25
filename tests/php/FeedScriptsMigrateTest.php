@@ -6,6 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * Issue #5976 -- a list script is chosen for each feed, not for its group. A group stored by an earlier release has one of each on the
  * group: the upgrade gives it to every feed of the group, so each runs what it ran before. A Custom List runs no script any more, and
@@ -70,6 +72,27 @@ final class FeedScriptsMigrateTest extends TestCase
 	{
 		$this->assertSame($want, pfb_feed_group_scripts($stored));
 		$this->assertSame($want, pfb_feed_group_scripts($want), 'a second run changes nothing');
+	}
+
+	/** A group that arrives with its scripts on it (an older sender, a restored backup) opens with them on each feed: a save would lose them. */
+	public function testTheGroupPageOpensAnOldGroupWithItsScriptsOnTheFeeds(): void
+	{
+		$region = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_category_edit.php', '// Add empty row placeholder if no rows defined',
+			"// Issue #4983: the columns of a feed's credential set");
+		$page = pfb_test_page_eval($region, ['rowid' => 0, 'input_errors' => [], 'rowdata' => [
+			['script_pre' => 'ip_pre_a.sh', 'sort' => 'no', 'row' => [['header' => 'A', 'state' => 'Enabled'], ['header' => 'B', 'state' => 'Enabled', 'script_pre' => '']]]]]);
+
+		$this->assertSame(['ip_pre_a.sh', ''], array_column($page['rowdata'][0]['row'], 'script_pre'));
+	}
+
+	/** A receiver of whole groups that has an older version reads a script on the group alone: the upgrade log of the sender says so. */
+	public function testAFirewallThatSendsWholeGroupsIsToldToUpgradeTheReceivers(): void
+	{
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'syncscope' => 'lists']);
+		config_set_path(self::V4, [['aliasname' => 'Pot', 'script_pre' => 'ip_pre_a.sh', 'row' => [['header' => 'P']]]]);
+		$GLOBALS['pfb_test_update_status'] = [];
+		$this->assertTrue(self::upgrade());
+		$this->assertStringContainsString('install this version on them too', implode('', $GLOBALS['pfb_test_update_status']));
 	}
 
 	public function testTheUpgradeMovesTheScriptsAndNamesEachCustomListThatLosesOne(): void

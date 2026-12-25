@@ -28,7 +28,7 @@ final class CategoryScheduleUiTest extends TestCase
 			. ' $options_action = []; $options_suppression_cidr = []; $line = 1; $pfb_logging_default = "default";'
 			. ' $pfb_schedule_stored = []; $pfb_schedule_general_input = ['
 			. "'pfb_schedule_weekday' => '4', 'pfb_schedule_hour' => '6', 'pfb_schedule_minute' => '30'];"
-			. ' $pfb_schedule_active_rows = TRUE;'
+			. ' $pfb_schedule_active_rows = TRUE; $pfb_script_options = ["pre" => [], "post" => []];'
 			. $match[1]
 			. ' if (!$input_errors) { $write_count++; }'
 			. " return ['errors' => \$input_errors, 'writes' => \$write_count]; }"

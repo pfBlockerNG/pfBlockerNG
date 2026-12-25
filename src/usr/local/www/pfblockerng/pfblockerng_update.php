@@ -286,7 +286,7 @@ $group->setHelp('What to download again. Default: <strong>None</strong>.'
 	. '<li>TOP1M and DNSBL Category, with <strong>DNSBL</strong> or <strong>Both</strong></li></ul>'
 	. 'Data that is missing is downloaded whatever the <strong>Run Scope</strong>. MaxMind limits the downloads of an account per day, and each run counts.</dd>'
 	. '</dl><p>A download that fails keeps the data it would replace. Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again '
-	. 'only if its group has a <strong>Pre-process Script</strong> or a <strong>Post-process Script</strong>.</p></div>');
+	. 'only if it has a <strong>Pre-process Script</strong> or a <strong>Post-process Script</strong>.</p></div>');
 $section->add($group);
 
 $group = new Form_Group(NULL);

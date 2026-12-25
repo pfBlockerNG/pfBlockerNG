@@ -827,4 +827,4 @@ keeps its scripts, and a renamed one is a new feed without any. A group's own tw
 
 Both the projection and the merge first give the scripts of a group that still has them to its feeds, so what an older
 sender sends still lands on the feeds. An older receiver keeps a shipped script's name on the feed row but runs only its
-group's scripts, until it is upgraded.
+group's scripts, until it is upgraded. The same holds for the scopes that send whole groups; the upgrade log of such a sender says so.

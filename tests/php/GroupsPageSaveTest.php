@@ -121,9 +121,11 @@ final class GroupsPageSaveTest extends TestCase
 	/** issue #5976: each feed stores the scripts chosen for it, and none for None; one that an earlier release stored on the group goes. */
 	public function testAGroupSaveStoresEachFeedsScripts(): void
 	{
+		// The feed at row 1 is stored with a script, and None is chosen for it
+		$stored = ['header' => 'Feed1', 'url' => 'https://example.invalid/', 'state' => 'Enabled', 'format' => 'auto', 'script_pre' => 'ip_pre_was.sh', 'script_post' => 'ip_post_was.sh'];
 		$row = static fn (int $n, string $pre): array => ["state-{$n}" => 'Enabled', "header-{$n}" => "Feed{$n}", "url-{$n}" => 'https://example.invalid/', "format-{$n}" => 'auto',
 			"script_pre-{$n}" => $pre, "script_post-{$n}" => ''];
-		$result = $this->worker('edit', 'plain', ['type' => 'ipv4', 'bravo' => ['script_pre' => 'ip_pre_old.sh', 'script_post' => 'ip_post_old.sh'],
+		$result = $this->worker('edit', 'plain', ['type' => 'ipv4', 'bravo' => ['script_pre' => 'ip_pre_old.sh', 'script_post' => 'ip_post_old.sh', 'row' => [['header' => 'Feed0'] + $stored, $stored]],
 			'post' => $row(0, "ip_pre_a'b.sh") + $row(1, '')]);
 
 		$bravo = self::group($result['disk'], 'Bravo', 'pfblockernglistsv4');

@@ -1166,6 +1166,8 @@ if (empty($rowdata[$rowid]['row'])) {
 							'header'	=> '' ) );
 }
 
+$rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);	// issue #5976
+
 // issue #1496: $input_errors is now unconditionally an array -- isset() would
 // always be TRUE and permanently disable the sort/rebuild below; empty()
 // preserves the original "no errors were recorded" semantics.
@@ -1176,8 +1178,6 @@ if (empty($input_errors) && (empty($rowdata[$rowid]['sort']) || $rowdata[$rowid]
 		(($a['state'] == 'Disabled') <=> ($b['state'] == 'Disabled')) ?: strnatcasecmp($a['header'] ?? '', $b['header'] ?? ''));
 	$rowdata[$rowid]['row'] = $final;
 }
-
-$rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);	// issue #5976
 
 $numrows	= (count($rowdata[$rowid]['row']) -1) ?: 0;
 
