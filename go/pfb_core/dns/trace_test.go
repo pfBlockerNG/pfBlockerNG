@@ -122,6 +122,9 @@ func (r *traceRig) unbound(wire []byte) [][]byte {
 		}
 	}
 	out, err := m.Pack()
+	if name == "garbled.example" {
+		out = out[:len(out)-2] // the address is cut short
+	}
 	if err != nil {
 		r.t.Error(err)
 	}
@@ -430,7 +433,8 @@ func TestATraceOpensAndCachesNothing(t *testing.T) {
 func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 	r := newTraceRig(t, func(r *traceRig) {
 		r.set.SafeSearch = append(r.set.SafeSearch, dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"},
-			dnsbl.SafeSearch{Host: "lost.example", A: "cname", AAAA: "gone.example", List: "youtube"})
+			dnsbl.SafeSearch{Host: "lost.example", A: "cname", AAAA: "gone.example", List: "youtube"}, dnsbl.SafeSearch{Host: "down.example", A: "cname", AAAA: "broken.example", List: "youtube"})
+		r.set.Feeds[0].Rows = append(r.set.Feeds[0].Rows, "broken.example", "garbled.example")
 	})
 	real := []netip.Addr{netip.MustParseAddr("203.0.113.9")}
 	for _, c := range []struct {
@@ -443,7 +447,11 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 		{TraceQuery{Name: "shop.example"}, &Withheld{true, real}}, // blocked by its CNAME target, so already resolved
 		{TraceQuery{Name: "free.example"}, nil},
 		{TraceQuery{Name: "search.example"}, nil},
-		{TraceQuery{Name: "lost.example"}, nil},                                // sent to a name that does not exist
+		{TraceQuery{Name: "lost.example"}, &Withheld{true, real}},              // sent to a name that does not exist
+		{TraceQuery{Name: "down.example"}, nil},                                // sent to a name that fails
+		{TraceQuery{Name: "broken.example"}, &Withheld{}},                      // its lookup fails
+		{TraceQuery{Name: "garbled.example"}, &Withheld{}},                     // its answer does not read
+		{TraceQuery{Name: "ads.example", Type: 16}, &Withheld{Known: true}},    // a TXT record has no address
 		{TraceQuery{Name: "search.example", Type: 28}, &Withheld{Known: true}}, // the redirect has no IPv6
 		{TraceQuery{Name: "v4.example", Type: 28}, &Withheld{Known: true}},
 	} {
@@ -459,7 +467,11 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 		<-r.up.queries
 	}
 	if r.trace(TraceQuery{Name: "shop.example"}); len(r.up.queries) != 1 {
-		t.Errorf("a name blocked by its CNAME target was asked %d times", len(r.up.queries))
+		t.Errorf("a name blocked by its CNAME target was asked %d times, want 1", len(r.up.queries))
+	}
+	<-r.up.queries
+	if r.trace(TraceQuery{Name: "ads.example", Type: 16}); len(r.up.queries) != 0 {
+		t.Errorf("a blocked name was asked %d times for a type that has no address, want 0", len(r.up.queries))
 	}
 	layers := detailsOf[[]decider.LayerTrace](t, r.trace(TraceQuery{Name: "doh.example"}), SegmentLayers)
 	if last := layers[len(layers)-1]; last.Feature != "safeSearchDoh" {

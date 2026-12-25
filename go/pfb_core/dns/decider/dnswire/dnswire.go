@@ -111,7 +111,7 @@ func TypeStr(rtype uint16) string {
 	return fmt.Sprintf("TYPE%d", rtype)
 }
 
-// TypeOf is the type that TypeStr writes as name, whatever its case; 0 for none.
+// TypeOf is the type of name, one that TypeStr knows or TYPE<number>, whatever its case; 0 for none.
 func TypeOf(name string) uint16 {
 	name = strings.ToUpper(name)
 	for rtype, known := range _TYPE_NAMES {

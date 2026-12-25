@@ -60,7 +60,7 @@ type NameTrace struct {
 	Blocked   bool   `json:"blocked,omitempty"`
 	Permit    string `json:"permit,omitempty"`    // the rule that allows it
 	Temporary string `json:"temporary,omitempty"` // "unlock" or "lock": without the administrator's, the layer would say otherwise
-	Lock      string `json:"lock,omitempty"`      // the domain that is locked, for Temporary "lock": the name itself, one above it, or an alias's first name
+	Lock      string `json:"lock,omitempty"`      // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
 	Alert     *Match `json:"alert,omitempty"`     // an IDN alert, which blocks nothing: Entry is the name with what it looks like
 }
 
@@ -206,7 +206,10 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 	case d.inWhitelist && !was.inWhitelist:
 		t.Temporary = "unlock"
 	case d.inWhitelist != was.inWhitelist || (d.permit == "") != (was.permit == ""):
-		if t.Temporary, t.Lock = "lock", lockOf(n.name, l.snap.lockDB); t.Lock == "" {
+		t.Temporary = "lock"
+	}
+	if t.Blocked || t.Temporary == "lock" {
+		if t.Lock = lockOf(n.name, l.snap.lockDB); t.Lock == "" && alias {
 			t.Lock = lockOf(q.name, l.snap.lockDB)
 		}
 	}

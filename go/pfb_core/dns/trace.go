@@ -244,10 +244,12 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	defer router.Close()
 	res := Resolution{}
 	asked := false
-	last := Answer{} // of the last exchange
+	last, reads := Answer{}, false // of the last exchange, and whether its reply could be read
 	exchange := func(w []byte) []byte {
 		reply, hop := router.Exchange(ctx, w, func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) })
 		last = answerOf(reply)
+		_, err := dnswire.Parse(reply)
+		reads = err == nil
 		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, last.Rcode, last.Records})
 		return reply
 	}
@@ -286,11 +288,13 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 			answer.Policy = policyID(d.Policy)
 		}
 	}
-	if d := tr.Decided.Action; d == "block" || d == "noaaaa" || d == "safesearch" && !asked && len(answer.Addresses) == 0 {
-		if !asked && !t.q.NoUpstream {
+	safe := tr.Decided.Action == "safesearch" && len(answer.Addresses) == 0 && (answer.Rcode == "NOERROR" || answer.Rcode == "NXDOMAIN")
+	if d := tr.Decided.Action; d == "block" || d == "noaaaa" || safe {
+		hasAddress := t.qtype == dnsmessage.TypeA || t.qtype == dnsmessage.TypeAAAA
+		if (!asked || safe) && hasAddress && !t.q.NoUpstream { // of safe the name redirected to was asked, not the name itself
 			exchange(t.wire) // t.resolution has written what the answer took
 		}
-		if t.Withheld = (&Withheld{Known: resolved(res)}); t.Withheld.Known {
+		if t.Withheld = (&Withheld{Known: !hasAddress || resolved(res) && reads}); hasAddress && t.Withheld.Known {
 			t.Withheld.Addresses = last.Addresses
 		}
 	}
@@ -535,7 +539,7 @@ func answerOf(reply []byte) (a Answer) {
 			r.Data = plainName(target)
 		case dnsmessage.TypeA, dnsmessage.TypeAAAA:
 			if addr, ok := netip.AddrFromSlice(rr.Rdata); ok {
-				r.Data, a.Addresses = addr.String(), append(a.Addresses, addr)
+				r.Data, a.Addresses = addr.String(), append(a.Addresses, addr.Unmap()) // an IPv4-mapped one is reached over IPv4
 			}
 		}
 		a.Records = append(a.Records, r)

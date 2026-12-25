@@ -149,7 +149,7 @@ func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 	if scheme, rest, found := strings.Cut(s, "://"); found && !strings.ContainsAny(scheme, "/?#") {
 		host, isURL = rest, true
 	}
-	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+	if i := strings.IndexAny(host, `/?#\`); i >= 0 { // a browser reads a backslash as a slash
 		host, path = host[:i], host[i:]
 	}
 	if _, err := netip.ParseAddr(host); err == nil && !isURL && prefixLength.MatchString(path) {
@@ -364,6 +364,10 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	if name != t.Name {
 		f.Code, f.Params["name"] = "cname_blocked", name
 	}
+	domain := t.Name
+	if !strings.Contains(domain, ".") { // the settings take a single label with a leading dot alone
+		domain = "." + domain
+	}
 	var s *solution
 	switch {
 	case a.Action == "noaaaa":
@@ -372,12 +376,14 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	case a.Action == "safesearch":
 		f.Code = "safesearch"
 		s = turnOff(by.Feature)
-	case by.Lock != "":
+	case by.Temporary == "lock":
 		return f, change("end_lock", map[string]string{"domain": by.Lock})
-	case by.Match != nil && by.Match.Group == decider.PolicyDeny && by.Match.Entry == t.Name: // the settings refuse a Permit beside the same Deny
+	case by.Match != nil && by.Match.Group == decider.PolicyDeny && by.Match.Entry == domain: // the settings refuse a Permit beside the same Deny
 		s = change("remove_deny", map[string]string{"policy": a.Policy, "entry": by.Match.Entry})
 	default: // allowing the name asked covers its CNAME targets
-		s = change("allow_domain", map[string]string{"policy": a.Policy, "domain": t.Name})
+		if s = change("allow_domain", map[string]string{"policy": a.Policy, "domain": domain}); by.Lock != "" {
+			s.Guardrails = append(s.Guardrails, guardrail{Code: "lock_stays"})
+		}
 	}
 	s.Guardrails = append(s.Guardrails, policyGuardrails(t, a.Policy)...)
 	return f, s
@@ -442,10 +448,10 @@ func ipSolutions(judged []simulatedAddress, suppression bool) (out []solution) {
 				add("end_crowdsec_decision", map[string]string{"address": a.Address, "table": s.Table, "entry": s.Entry})
 				continue
 			}
-			if len(s.Feeds) == 0 && slices.Contains(a.Unknown, "feeds") {
-				continue // the change depends on the list
+			if len(s.Feeds) == 0 || slices.Contains(a.Unknown, "feeds") {
+				continue // the change depends on the lists. In none: they are newer than the set, and dropped it
 			}
-			permit, suppress := len(s.Feeds) == 0, false
+			permit, suppress := false, false
 			for _, f := range s.Feeds {
 				switch f.Kind {
 				case update.KindCustom:

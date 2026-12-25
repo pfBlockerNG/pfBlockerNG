@@ -32,7 +32,7 @@ const crowdSecClass = "crowdsec"
 // reasonNotLoaded is why Core cannot tell what those hold: the bouncer that fills them has read no decisions.
 const reasonNotLoaded = "not_loaded"
 
-// lister answers LookupListed (#4300): what the lists that are in force say of addresses and domains. It changes nothing.
+// lister answers LookupListed and SimulateTraffic (#4300): what the lists that are in force say of addresses and domains. It changes nothing.
 type lister struct {
 	store    *resources.Store // nil without --resource-dir
 	settings *settings.Store

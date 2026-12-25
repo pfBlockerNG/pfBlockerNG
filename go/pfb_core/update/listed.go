@@ -155,7 +155,7 @@ const (
 	KindDNSBL    = "dnsbl"    // DNSBLIP: the addresses that the DNSBL feeds list
 )
 
-// ListKind is the kind of the list name, by the settings.
+// ListKind is the kind of the list name, by the settings, and by its name for one that the last Update published and they have no more.
 func ListKind(settings map[string]map[string]any) func(name string) string {
 	kinds := map[string]string{"DNSBLIP_v4": KindDNSBL, "DNSBLIP_v6": KindDNSBL}
 	for _, family := range []string{"ipv4", "ipv6"} {
@@ -168,11 +168,18 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 					kinds[l.name] = KindCustom
 				case l.country:
 					kinds[l.name] = KindGeoIP
+				default:
+					kinds[l.name] = KindFeed
 				}
 			}
 		}
 	}
-	return func(name string) string { return cmp.Or(kinds[name], KindFeed) }
+	return func(name string) string {
+		if kinds[name] == "" && (strings.HasSuffix(name, "_custom_v4") || strings.HasSuffix(name, "_custom_v6")) {
+			return KindCustom
+		}
+		return cmp.Or(kinds[name], KindFeed)
+	}
 }
 
 // SuppressedList is a list that has an address which Suppression keeps out of the set of Table.
