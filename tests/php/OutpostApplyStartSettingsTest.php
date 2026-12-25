@@ -84,7 +84,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 	{
 		$steps = [
 			['config' => [self::LISTS => array_map(self::group(...), $built)], 'apply' => self::applyOf($built, '1')],
-			['config' => $config, 'files' => $files, 'savedMeanwhile' => $saved, 'pendingToken' => 'saved-meanwhile', 'apply' => self::applyOf(['Abuse'], '2', $more)],
+			['config' => $config, 'files' => $files, 'savedMeanwhile' => $saved, 'pendingToken' => 'before-the-update', 'apply' => self::applyOf(['Abuse'], '2', $more)],
 		];
 		$records = $this->records($steps);
 		$this->assertSame(0, $records[0]['exit'], 'before-state: ' . $records[0]['log']);
@@ -118,7 +118,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 	#[DataProvider('changesOfTheGroup')]
 	public function testAGroupChangedMeanwhileIsAppliedAsItWasAtTheStart(array $saved): void
 	{
-		$r = $this->applyAfterASave($saved);
+		$r = $this->applyAfterASave($saved, more: ['scope' => 'both', 'pendingToken' => 'before-the-update']);	// settles what waited at the start
 
 		$this->assertSame(['ip-set/Abuse/ipv4' => '2'], $r['resultLines'][0]['applied']);
 		$this->assertSame(self::NEW, $r['kernel']['pfB_Abuse_v4'] ?? NULL);

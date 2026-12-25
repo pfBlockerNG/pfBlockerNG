@@ -6602,6 +6602,7 @@ const PFB_UPDATE_SETTINGS_KEYS = [
 /**
  * The settings of config.xml, as loaded, that the Outpost apply uses: one string of base64 characters. A group keeps whether it
  * has a custom list and which rows have a URL, not what they are; one that is off keeps its place alone.
+ * The raw stored values, which PfbConfig does not give: the apply reads them through PfbConfig once they are back in place.
  */
 function pfb_update_settings_export(): string
 {
@@ -6619,10 +6620,11 @@ function pfb_update_settings_export(): string
 		$path = "installedpackages/{$type}/config";
 		$groups = config_get_path($path);
 		foreach (is_array($groups) ? $groups : [] as $i => $group) {
-			if (($group['action'] ?? '') === 'Disabled') {
+			if (!is_array($group) || ($group['action'] ?? '') === 'Disabled') {
 				$groups[$i] = ['action' => 'Disabled'];
 				continue;
 			}
+			unset($groups[$i]['description']);	// free text of any length, which the apply does not use
 			if (!empty($group['custom'])) {
 				$groups[$i]['custom'] = 'set';
 			}

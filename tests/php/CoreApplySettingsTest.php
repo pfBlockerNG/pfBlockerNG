@@ -48,7 +48,7 @@ final class CoreApplySettingsTest extends TestCase
 		config_set_path(self::IP . '/maxmind_key', 'SECRET-key');
 		config_set_path(self::IP . '/asn_token', 'SECRET-token');
 		config_set_path(self::IP . '/pass_order', 'order_2');
-		config_set_path(self::LISTS, [['aliasname' => 'G', 'action' => 'Deny_Both', 'custom' => 'SECRET-text', 'row' => [
+		config_set_path(self::LISTS, [['aliasname' => 'G', 'description' => 'free text', 'action' => 'Deny_Both', 'custom' => 'SECRET-text', 'row' => [
 			['url' => 'https://SECRET@example.org/', 'state' => 'Enabled', 'header' => 'Feed', 'credentials' => 'SECRET-user'],
 			['url' => '', 'state' => 'Enabled', 'header' => 'Empty']]]]);
 		$before = $GLOBALS['config'];
@@ -61,6 +61,13 @@ final class CoreApplySettingsTest extends TestCase
 			['url' => 'set', 'state' => 'Enabled', 'header' => 'Feed'], ['url' => '', 'state' => 'Enabled', 'header' => 'Empty']]]],
 			$settings[self::LISTS]);
 		$this->assertSame($before, $GLOBALS['config'], 'the configuration is left alone');
+	}
+
+	public function testAListEntryThatIsNoGroupIsAGroupThatIsOff(): void
+	{
+		config_set_path(self::LISTS, ['']);
+
+		$this->assertSame([['action' => 'Disabled']], pfb_update_settings_import(pfb_update_settings_export())[self::LISTS]);
 	}
 
 	/** @return array<string, array{string, int}> the function, and the least reads it holds */
@@ -107,8 +114,8 @@ final class CoreApplySettingsTest extends TestCase
 	}
 
 	/**
-	 * The most groups the 2,048 ids of a request allow, beside as many that are off, leave half of the request's 1 MiB: the ids
-	 * and 4,096 DNSBL groups take less than that.
+	 * The most groups the 2,048 ids of a request allow, of five feeds each, beside as many that are off, leave half of the
+	 * request's 1 MiB to the rest of it.
 	 */
 	public function testTheMostGroupsARequestTakesLeaveItRoom(): void
 	{

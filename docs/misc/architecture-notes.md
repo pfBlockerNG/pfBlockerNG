@@ -2395,11 +2395,12 @@ secret and no list text), and the apply's request hands it back (`settings`). It
 Core, which is not root, cannot send settings of its own. The apply decides by it: groups, actions, directions,
 rule options, the DNS redirect and the DoT/DoQ block. A read runs in `pfb_update_settings_with()`, which puts those values in place
 of config.xml's in memory and takes them out again before anything is written, so a write starts from the latest config.xml and
-changes only pfBlockerNG's own aliases and rules. A change saved meanwhile stays stored and pending, for the next Update. A new
+keeps every setting the user saved. A change saved meanwhile stays stored and pending, for the next Update. A new
 setting that the apply reads belongs in the export. These follow config.xml as it is now:
 
-- what takes effect without an Update: whether pfB-DNS runs, the Resolver integration and the SPOA switch. So the DNS redirect and
-  DoT/DoQ rules need the switches on at the start and now: none is left for a pfB-DNS turned off meanwhile;
+- what takes effect without an Update: whether pfB-DNS runs, its listeners (the IPv6 target of the DNS redirect), the Resolver
+  integration and the SPOA switch. The DNS redirect and DoT/DoQ rules need the pfBlockerNG, pfB-DNS and DNSBL switches on at the
+  start and now, so an Update that writes them (any scope but `ip`) leaves none for a switch turned off meanwhile;
 - the addresses Kill States spares (Suppression and the Permit groups' custom lists: the export holds no list text), the
   placeholder address of an empty table, the names of the DNSBL statistics rows, and the XMLRPC sync.
 

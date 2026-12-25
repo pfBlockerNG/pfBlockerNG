@@ -55,7 +55,7 @@ declare(strict_types=1);
  * folder. A step's `files` entry of NULL removes that file, or that folder with what it holds.
  *
  * A step with `savedMeanwhile` (config path => value) runs its apply as Core's Updater does (issue #5990): Core reads the
- * settings, the user then saves these values, and the request hands back what the read answered in platform.applySettings.
+ * settings, the user then saves these values (which marks a pending change), and the request hands back what the read answered in platform.applySettings.
  * The record's `savedNow` is what those paths hold after the apply. A load or a write of config.xml that would drop these values
  * or store others over them throws.
  */
@@ -696,6 +696,7 @@ foreach ($sc['steps'] as $step) {
 			$step['apply']['request']['settings'] = $read['platform']['applySettings'];
 		}
 		corpus_config($step['savedMeanwhile']);
+		pfb_mark_pending_changes();
 		$stored = static fn (): array => array_map(static fn (string $path): mixed => config_get_path($path), array_keys($step['savedMeanwhile']));
 		$saved = $stored();
 		$kept = static function (string $what) use ($stored, $saved): void {
