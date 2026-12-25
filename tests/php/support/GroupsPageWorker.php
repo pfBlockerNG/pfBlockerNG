@@ -177,7 +177,7 @@ if ($type === 'geoip') {
 	}
 	$before = $GLOBALS['config'];
 } else {
-	$groups = [$group('Alpha'), $group($case['bravoName'] ?? 'Bravo')];
+	$groups = [$group('Alpha'), $group($case['bravoName'] ?? 'Bravo', $case['bravo'] ?? [])];
 	if ($scenario === 'first_deleted_before') {
 		array_shift($groups);
 	}

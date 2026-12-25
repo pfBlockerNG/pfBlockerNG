@@ -231,8 +231,9 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		return [
 			'action'                             => [[], 'action', 'Permit_Outbound', 'action', 'Permit_Outbound'],
 			'updateFrequency'                    => [[], 'updateFrequency', 'Weekly', 'cron', 'Weekly'],
-			'preScript'                          => [[], 'preScript', 'pfb_pre.sh', 'script_pre', 'pfb_pre.sh'],
-			'postScript'                         => [[], 'postScript', 'pfb_post.sh', 'script_post', 'pfb_post.sh'],
+			'feed preScript'                     => [[], 'feeds.0.preScript', 'pfb_pre.sh', 'row/0/script_pre', 'pfb_pre.sh'],
+			'feed postScript: to none'           => [$feedA(['script_post' => 'pfb_post.sh']), 'feeds.0.postScript', '', 'row/0/script_post', ''],
+			'feed preScript: none in a group an earlier release gave one' => [['script_pre' => 'pfb_pre.sh'], 'feeds.0.preScript', '', 'row/0/script_pre', ''],
 			'customList'                         => [[], 'customList', "192.0.2.0/24\nAS13335", 'custom', base64_encode("192.0.2.0/24\nAS13335")],
 			'suppressionCidr: Disabled to 24'    => [[], 'suppressionCidr', 24, 'suppression_cidr', '24'],
 			'suppressionCidr: 16 to Disabled'    => [['suppression_cidr' => '16'], 'suppressionCidr', 0, 'suppression_cidr', 'Disabled'],
@@ -334,7 +335,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::V4 => [self::v4Group()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'C', 'state' => 'hold', 'format' => 'regex', 'url' => 'https://example.org/c.html', 'credentials' => 'u:p', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
+		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'C', 'state' => 'hold', 'format' => 'regex', 'url' => 'https://example.org/c.html', 'credentials' => 'u:p', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''];
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);
@@ -352,7 +353,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::DNSBL => [self::dnsblGroup()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/dnsbl']['groups'][0]['feeds'][] = ['header' => 'More', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.com/more', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'action' => 'deny'];
+		$settings['feeds/dnsbl']['groups'][0]['feeds'][] = ['header' => 'More', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.com/more', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'action' => 'deny'];
 
 		$reply = $this->write($settings, $read['revision']);
 
@@ -381,11 +382,10 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	/** @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: array<string, mixed>}> */
 	public static function newGroups(): array
 	{
-		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
-		$row = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/f.txt', 'header' => 'F'];
-		$group = ['name' => 'New', 'action' => 'Deny_Both', 'updateFrequency' => '01hour', 'bindAddress' => '10.0.0.1', 'preScript' => '',
-			'postScript' => 'pfb_post.sh', 'customList' => 'x'];
-		$stored = ['aliasname' => 'New', 'action' => 'Deny_Both', 'cron' => '01hour', 'srcint' => 'em1', 'script_pre' => '', 'script_post' => 'pfb_post.sh',
+		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => 'pfb_post.sh'];
+		$row = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/f.txt', 'header' => 'F', 'script_post' => 'pfb_post.sh'];
+		$group = ['name' => 'New', 'action' => 'Deny_Both', 'updateFrequency' => '01hour', 'bindAddress' => '10.0.0.1', 'customList' => 'x'];
+		$stored = ['aliasname' => 'New', 'action' => 'Deny_Both', 'cron' => '01hour', 'srcint' => 'em1',
 			'custom' => base64_encode('x')];
 		return [
 			'IPv4'  => ['feeds/ipv4', self::V4, $group + ['suppressionCidr' => 0, 'whoisConvert' => TRUE, 'listClass' => 'deny', 'feeds' => [$feed]],
@@ -513,8 +513,8 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 			'a DNSBL action on an IP group'     => [$set('action', 'unbound'), "{$prefix}.action"],
 			'an update frequency not a token'   => [$set('updateFrequency', 'Daily'), "{$prefix}.updateFrequency"],
 			'a bindAddress not a string'        => [$set('bindAddress', 5), "{$prefix}.bindAddress"],
-			'a script with a slash'             => [$set('preScript', 'a/b.sh'), "{$prefix}.preScript"],
-			'a script with a control character' => [$set('postScript', "b\x01.sh"), "{$prefix}.postScript"],
+			'a script with a slash'             => [$feedSet('preScript', 'a/b.sh'), "{$prefix}.feeds[0].preScript"],
+			'a script with a control character' => [$feedSet('postScript', "b\x01.sh"), "{$prefix}.feeds[0].postScript"],
 			'a customList not a string'         => [$set('customList', ['x']), "{$prefix}.customList"],
 			'a suppressionCidr over 32'         => [$set('suppressionCidr', 33), "{$prefix}.suppressionCidr"],
 			'a suppressionCidr as a string'     => [$set('suppressionCidr', '8'), "{$prefix}.suppressionCidr"],
@@ -660,7 +660,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::V4 => self::unresolvedGroups()]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$new = ['name' => 'Unbound', 'action' => 'Deny_Both', 'updateFrequency' => 'Never', 'bindAddress' => '', 'preScript' => '', 'postScript' => '',
+		$new = ['name' => 'Unbound', 'action' => 'Deny_Both', 'updateFrequency' => 'Never', 'bindAddress' => '',
 			'customList' => '', 'suppressionCidr' => 0, 'whoisConvert' => FALSE, 'listClass' => 'deny', 'feeds' => []];
 		$at = count($settings['feeds/ipv4']['groups']);
 		$settings['feeds/ipv4']['groups'][] = $new;
@@ -703,7 +703,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$read = $this->read();
 		$settings = $read['settings'];
 		$at = count($settings['feeds/ipv4']['groups'][$group]['feeds']);
-		$settings['feeds/ipv4']['groups'][$group]['feeds'][] = ['header' => $header, 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
+		$settings['feeds/ipv4']['groups'][$group]['feeds'][] = ['header' => $header, 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''];
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);
@@ -717,6 +717,22 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$message = array_column($reply['error']['fieldErrors'] ?? [], 'message', 'field')["feeds/ipv4.groups[{$group}].feeds[{$at}].header"] ?? '';
 		$this->assertStringContainsString('does not project', $message, 'the header is refused because a stored row holds it');
 		$this->assertNothingWritten($before, 'a header a stored row holds');
+	}
+
+	/** issue #5976: an earlier release stored the scripts on the group. Each feed that stores none of its own reads them, and a feed Core adds keeps its own choice. */
+	public function testAGroupsStoredScriptIsItsFeedsAndANewFeedKeepsNone(): void
+	{
+		$this->arrange([self::V4 => [array_replace_recursive(self::v4Group(), ['script_pre' => 'pre.sh', 'row' => [2 => ['script_pre' => 'own.sh']]])]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+		$feeds = &$settings['feeds/ipv4']['groups'][0]['feeds'];
+		$this->assertSame(['pre.sh', 'own.sh'], array_column($feeds, 'preScript'));
+		$feeds[] = array_replace($feeds[0], ['header' => 'C', 'url' => 'https://example.org/c.txt', 'preScript' => '']);
+		unset($feeds);
+
+		$this->assertWritten($this->write($settings, $read['revision']));
+
+		$this->assertSame($settings, $this->read()['settings']);
 	}
 
 	/** @return array<string, array{0: string, 1: string}> a script name as stored, and what the read gives (a path reads as its file name) */
@@ -741,11 +757,11 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	#[DataProvider('storedScriptNames')]
 	public function testAScriptNameThatIsNotAPlainFileNameReadsAsNone(string $stored, string $read): void
 	{
-		$this->arrange([self::V4 => [array_replace(self::v4Group(), ['script_pre' => $stored, 'script_post' => $stored])]]);
+		$this->arrange([self::V4 => [array_replace_recursive(self::v4Group(), ['row' => [['script_pre' => $stored, 'script_post' => $stored]]])]]);
 
-		$group = $this->read()['settings']['feeds/ipv4']['groups'][0];
+		$feed = $this->read()['settings']['feeds/ipv4']['groups'][0]['feeds'][0];
 
-		$this->assertSame([$read, $read], [$group['preScript'], $group['postScript']]);
+		$this->assertSame([$read, $read], [$feed['preScript'], $feed['postScript']]);
 	}
 
 	/** @return array<string, array{0: string, 1: bool}> a script name Core writes, and whether the adapter accepts it */
@@ -773,7 +789,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$read = $this->read();
 		foreach (['preScript', 'postScript'] as $field) {
 			$settings = $read['settings'];
-			$settings['feeds/ipv4']['groups'][0][$field] = $name;
+			$settings['feeds/ipv4']['groups'][0]['feeds'][0][$field] = $name;
 
 			$refusal = pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings], static fn(): array => self::INTERFACES);
 
@@ -781,7 +797,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 				$this->assertNull($refusal, "{$field} " . json_encode($name) . ' is accepted');
 			} else {
 				$this->assertSame('invalid_argument', $refusal['error']['code'] ?? NULL, "{$field} " . json_encode($name));
-				$this->assertContains("feeds/ipv4.groups[0].{$field}", array_column($refusal['error']['fieldErrors'] ?? [], 'field'));
+				$this->assertContains("feeds/ipv4.groups[0].feeds[0].{$field}", array_column($refusal['error']['fieldErrors'] ?? [], 'field'));
 			}
 		}
 	}

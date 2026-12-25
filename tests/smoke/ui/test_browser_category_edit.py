@@ -573,8 +573,6 @@ def _ipv4_payload(rowid: int, aliasname: str, **overrides: str) -> dict[str, str
         "agateway_out": "default",
         "suppression_cidr": "Disabled",
         "srcint": "",
-        "script_pre": "",
-        "script_post": "",
         "custom": "",
         "format-0": "auto",
         "state-0": "Disabled",

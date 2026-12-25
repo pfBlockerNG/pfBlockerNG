@@ -2,8 +2,8 @@
 
 * The package resync's import (``pfb_list_scripts_import()``) moves a script 4.0 kept in the package folder into Core:
   the file is gone, and Core lists and reads it under its bare name.
-* A list whose saved ``script_pre`` names that script by its bare name, as 4.0 saved it, still runs it in an Update:
-  the feed row the script drops is not in the pf table.
+* A list whose saved ``script_pre`` names that script by its bare name, on the group as 4.0 saved it, still runs it in
+  an Update: the feed row the script drops is not in the pf table.
 * Core's built-ins (of the shipped feeds bundle) are listed as built-in, so one is found without any folder flag.
 """
 

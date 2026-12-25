@@ -99,20 +99,24 @@ func checkCredentialReferences(before, after map[string]map[string]any) []FieldE
 	return errs
 }
 
-// checkScriptReferences refuses a list script that does not exist, in a group that is on and has something to run it on. The settings
+// checkScriptReferences refuses a list script that does not exist, for a feed that is on, in a group that is on. The settings
 // in force are no excuse: which scripts there were then is not known.
 func checkScriptReferences(values map[string]map[string]any, hasScript func(name, kind, slot string) bool) []FieldError {
 	var errs []FieldError
 	for _, kind := range feedKinds {
 		for i, g := range items(values["feeds/"+kind], "groups") {
-			runs := g["customList"] != "" || slices.ContainsFunc(items(g, "feeds"), func(f map[string]any) bool { return f["state"] != "disabled" })
-			if g["action"] == "Disabled" || !runs {
+			if g["action"] == "Disabled" {
 				continue
 			}
-			for _, slot := range []string{"pre", "post"} {
-				// "0" is no name either, as an Update reads it
-				if name := g[slot+"Script"].(string); name != "" && name != "0" && !hasScript(name, kind, slot) {
-					errs = append(errs, at(fmt.Sprintf("feeds/%s.groups[%d].%sScript", kind, i, slot), unknownListScript.With(name)))
+			for j, feed := range items(g, "feeds") {
+				if feed["state"] == "disabled" {
+					continue
+				}
+				for _, slot := range []string{"pre", "post"} {
+					// "0" is no name either, as an Update reads it
+					if name := feed[slot+"Script"].(string); name != "" && name != "0" && !hasScript(name, kind, slot) {
+						errs = append(errs, at(fmt.Sprintf("feeds/%s.groups[%d].feeds[%d].%sScript", kind, i, j, slot), unknownListScript.With(name)))
+					}
 				}
 			}
 		}

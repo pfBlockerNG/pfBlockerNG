@@ -166,7 +166,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 	// issue #1496: reads at 275-284/319-321 when a stale-atype add/addgroup
 	// (bookmarked link after a catalog change) finds no matching feed/alias below.
 	$a_aliasname	= $a_description = $a_cron = '';
-	$a_feed		= $a_scripts = array();
+	$a_feed		= array();
 
 	$rowdata	= PfbConfig::readSection("installedpackages/{$conf_type}/config");
 
@@ -227,9 +227,6 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 						$a_description	= $data['description'];
 						$a_cron		= $data['cron'];
 
-						if (isset($feed['script'])) {
-							$a_scripts[$feed['script']] = TRUE;
-						}
 						$all_group[] = pfb_catalog_feed_row($feed);
 					}
 				}
@@ -258,9 +255,8 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 		if (!is_array($rowdata[$rowid]['row'] ?? NULL)) {
 			$rowdata[$rowid]['row'] = array();
 		}
+		$rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);	// before the new feed, which has its own or none
 		$rowdata[$rowid]['row'][] = pfb_catalog_feed_row($a_feed);
-		// issue #5136: a feed that is no plain text names the built-in pre-script that reads it; the group's own choice stays
-		$rowdata[$rowid]['script_pre'] = ($rowdata[$rowid]['script_pre'] ?? '') ?: ($a_feed['script'] ?? '');
 	}
 	elseif ($action == 'addgroup') {
 		$rowid = count($rowdata);
@@ -299,8 +295,6 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 			$rowdata[$rowid]['description']	= $a_description;
 			$rowdata[$rowid]['cron']	= $a_cron;
 			$rowdata[$rowid]['row']		= $all_group;
-			// issue #5136: a group that alias names made of two may name two scripts: neither reads the other's feeds, so the user chooses
-			$rowdata[$rowid]['script_pre']	= count($a_scripts) === 1 ? array_key_first($a_scripts) : '';
 		}
 	}
 }
@@ -330,15 +324,12 @@ include_once('head.inc');
 
 // Collect pre/post processing scripts
 $list_prefix = ($gtype == 'ipv4' || $gtype == 'ipv6') ? 'ip' : 'dnsbl';
-// issue #4454: the scripts Core keeps, its built-ins and the admin's, and the list's own
+// issue #4454: the scripts Core keeps, its built-ins and the admin's, and the ones the group's feeds have; issue #5136: posted, or selected above
 $pfb_script_row = PfbConfig::readSection("installedpackages/{$conf_type}/config")[$rowid] ?? [];
-['pre' => $options_script_pre, 'post' => $options_script_post] = pfb_list_script_options($list_prefix, pfb_list_scripts_core(),
-    is_array($pfb_script_row) ? $pfb_script_row : [], $_POST['script_pre'] ?? $rowdata[$rowid]['script_pre'] ?? '');	// issue #5136: posted, or selected above
-$options_script_pre		= array_merge(array('' => 'None'), $options_script_pre);
-$script_pre_settings = pfb_category_script_pre_render($list_prefix, $options_script_pre);
-
-$options_script_post		= array_merge(array('' => 'None'), $options_script_post);
-$options_script_post_cnt	= count($options_script_post) ?: '1';
+$pfb_script_rows = is_array($rowdata[$rowid]['row'] ?? NULL) ? $rowdata[$rowid]['row'] : [];
+$pfb_script_options = pfb_list_script_options($list_prefix, pfb_list_scripts_core(), is_array($pfb_script_row) ? $pfb_script_row : [],
+    array_merge(array_column($pfb_script_rows, 'script_pre'),
+	array_filter($_POST, static fn(int|string $key): bool => str_starts_with((string) $key, 'script_pre-'), ARRAY_FILTER_USE_KEY)));
 
 $options_format			= '';
 if ($gtype == 'ipv4' || $gtype == 'ipv6') {
@@ -423,8 +414,8 @@ if ($_POST && isset($_POST['save'])) {
 	// sink below TypeErrors on it. Every field is scalar in normal use; no field is exempt.
 	// Runs before the #1723 sanitize prologue below (which itself string-casts every
 	// target field) and before the select-options coercion below (several of the
-	// #1723 target fields -- aliasports_in/out, aliasaddr_in/out, srcint, script_pre/
-	// post -- are ALSO select_options entries, so the sanitize prologue must run
+	// #1723 target fields -- aliasports_in/out, aliasaddr_in/out, srcint --
+	// are ALSO select_options entries, so the sanitize prologue must run
 	// before that coercion too, not just before the free-text-specific checks).
 	foreach ($_POST as $pfb_post_key => $pfb_post_value) {
 		if (!is_scalar($pfb_post_value)) {
@@ -436,7 +427,7 @@ if ($_POST && isset($_POST['save'])) {
 	// Rowhelper field names become config path segments in the persist loop.
 	// Keep only the columns this tab renders, on a canonical numeric row.
 	$pfb_row_columns = ($gtype == 'dnsbl') ? 'format|state|url|header|action' : 'format|state|url|header';
-	$pfb_row_columns .= '|' . implode('|', PFB_FEED_CREDENTIAL_CELLS);
+	$pfb_row_columns .= '|' . implode('|', array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS));
 	foreach (array_keys($_POST) as $pfb_post_key) {
 		if (str_contains((string) $pfb_post_key, '-') &&
 		    !preg_match('/^(?:' . $pfb_row_columns . ')-(?:0|[1-9]\d*)$/D', (string) $pfb_post_key)) {
@@ -448,7 +439,7 @@ if ($_POST && isset($_POST['save'])) {
 	// issue #1723: sanitize at ingestion -- first step, before any evaluation
 	// (trims stray whitespace that would otherwise false-trip the \W reject
 	// below; strips control chars).
-	foreach (array('aliasname', 'description', 'srcint', 'script_pre', 'script_post',
+	foreach (array('aliasname', 'description', 'srcint',
 			'aliasports_in', 'aliasports_out', 'aliasaddr_in', 'aliasaddr_out') as $pfb_text_field) {
 		$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 	}
@@ -522,10 +513,10 @@ if ($_POST && isset($_POST['save'])) {
 					'order'			=> 'default',
 					'logging'		=> $pfb_logging_default,
 					'suppression_cidr'	=> 'Disabled',
-					'srcint'		=> '',
-					'script_pre'		=> '',
-					'script_post'		=> ''
+					'srcint'		=> ''
 					);
+
+	$input_errors = array_merge($input_errors, pfb_feed_script_errors($_POST, $pfb_script_options));	// issue #5976
 
 	foreach ($select_options as $s_option => $s_default) {
 		if (!isset($_POST[$s_option])) {
@@ -848,8 +839,9 @@ if ($_POST && isset($_POST['save'])) {
 
 		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
 		config_set_path("installedpackages/{$conf_type}/config/{$rowid}/srcint", $_POST['srcint'] ?: '');
-		config_set_path("installedpackages/{$conf_type}/config/{$rowid}/script_pre", $_POST['script_pre'] ?: '');
-		config_set_path("installedpackages/{$conf_type}/config/{$rowid}/script_post", $_POST['script_post'] ?: '');
+		foreach (PFB_FEED_SCRIPT_CELLS as $pfb_cell) {	// issue #5976: an earlier release stored them here; the form has them on each feed
+			config_del_path("installedpackages/{$conf_type}/config/{$rowid}/{$pfb_cell}");
+		}
 
 		if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 			config_set_path("installedpackages/{$conf_type}/config/{$rowid}/aliaslog", $_POST['aliaslog'] ?: 'enabled');
@@ -893,7 +885,7 @@ if ($_POST && isset($_POST['save'])) {
 
 				// Collect all rowhelper keys
 				$rowhelper_exist[$k_field[1]] = '';
-				if (in_array($k_field[0], PFB_FEED_CREDENTIAL_CELLS, TRUE)) {
+				if (in_array($k_field[0], array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS), TRUE)) {
 					continue;	// stored with its row below
 				}
 
@@ -917,11 +909,16 @@ if ($_POST && isset($_POST['save'])) {
 			}
 		}
 
-		// A row's index names another feed once the page sorted the rows: each row's use of a credential set is the posted one, or none
+		// A row's index names another feed once the page sorted the rows: each row's scripts and use of a credential set are the posted ones, or none
 		$pfb_rows_now = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []);
 		foreach ($pfb_rows_now as $r_key => $row) {
-			config_set_path("installedpackages/{$conf_type}/config/{$rowid}/row/{$r_key}", array_diff_key($row, array_flip(PFB_FEED_CREDENTIAL_CELLS))
-				+ pfb_feed_credential_cells(pfb_feed_posted_row($_POST, (string) $r_key)));
+			$row = array_diff_key($row, array_flip(array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS)));
+			foreach (PFB_FEED_SCRIPT_CELLS as $pfb_cell) {
+				if (($_POST["{$pfb_cell}-{$r_key}"] ?? '') !== '') {
+					$row[$pfb_cell] = $_POST["{$pfb_cell}-{$r_key}"];
+				}
+			}
+			config_set_path("installedpackages/{$conf_type}/config/{$rowid}/row/{$r_key}", $row + pfb_feed_credential_cells(pfb_feed_posted_row($_POST, (string) $r_key)));
 		}
 		$pfb_http_feeds = pfb_feed_credentials_over_http(config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []));
 
@@ -1002,8 +999,6 @@ else {
 	$pconfig['schedule_minute'] = $pfb_schedule_seed['values']['schedule_minute'] ?? $pfb_schedule_general['pfb_schedule_minute'];
 
 	$pconfig['srcint']			= $rowdata[$rowid]['srcint'] ?? '';
-	$pconfig['script_pre']			= $rowdata[$rowid]['script_pre'] ?? '';
-	$pconfig['script_post']			= $rowdata[$rowid]['script_post'] ?? '';
 
 	if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 		$pconfig['aliaslog']		= $rowdata[$rowid]['aliaslog'] ?? 'enabled';
@@ -1171,6 +1166,8 @@ if (empty($rowdata[$rowid]['row'])) {
 							'header'	=> '' ) );
 }
 
+$rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);	// issue #5976
+
 // issue #1496: $input_errors is now unconditionally an array -- isset() would
 // always be TRUE and permanently disable the sort/rebuild below; empty()
 // preserves the original "no errors were recorded" semantics.
@@ -1204,6 +1201,8 @@ if ($pfb_credential_links) {
 	print_info_box(sprintf(gettext('This group has a feed whose credentials are not on this firewall: %s. Save the group, enter them, then enable the feed.'),
 		implode(', ', $pfb_credential_links)), 'warning', FALSE);
 }
+
+$pfb_show_scripts = $pfb_script_options !== ['pre' => [], 'post' => []];
 
 $rowcounter	= 0;
 $failed		= '';	// Failed download help text
@@ -1351,6 +1350,19 @@ foreach ($rowdata[$rowid] as $tags) {
 			}
 		}
 
+		if ($pfb_show_scripts) {
+			foreach (array('pre' => gettext('Pre-process Script'), 'post' => gettext('Post-process Script')) as $pfb_when => $pfb_label) {
+				$group->add(new Form_Select(
+					"script_{$pfb_when}-{$r_id}",
+					'',
+					is_string($row["script_{$pfb_when}"] ?? NULL) ? $row["script_{$pfb_when}"] : '',
+					array('' => $pfb_when === 'pre' ? gettext('No pre-process script') : gettext('No post-process script')) + $pfb_script_options[$pfb_when]
+				))->setHelp(($numrows == $r_id) ? $pfb_label : NULL)
+				  ->setAttribute('aria-label', $pfb_label)
+				  ->setWidth(3);
+			}
+		}
+
 		$rowcounter++;
 		$section->add($group);
 	}
@@ -1463,12 +1475,14 @@ if ($gtype == 'dnsbl') {
 			</dd>';
 }
 
-$infotxt .= '	</dl>';
+$pfb_script_help = pfb_category_script_help($list_prefix);
+$infotxt .= $pfb_script_help['guide'] . '	</dl>';
 
 // Guideline infoblock
 $section->addInput(new Form_StaticText(
 		'',
 		"{$failed}"
+		. ($pfb_show_scripts ? $pfb_script_help['warning'] : '')
 		. 'Guidelines:<div class="infoblock alert-info clearfix">'
 		. $infotxt . '</div>'
 ));
@@ -1755,25 +1769,6 @@ $section->addInput(new Form_Select(
 ))->setHelp('Download every feed in this group through this interface. Default: normal routing.')
   ->setAttribute('style', 'width: auto');
 
-$section->addInput(new Form_Select(
-	'script_pre',
-	'Pre-process Script',
-	$pconfig['script_pre'],
-	$options_script_pre
-))->sethelp($script_pre_settings['help'])
-  ->setAttribute('style', 'width: auto')
-  ->setAttribute('size', $script_pre_settings['size']);
-
-$section->addInput(new Form_Select(
-	'script_post',
-	'Post-process Script',
-	$pconfig['script_post'],
-	$options_script_post
-))->sethelp('Script that runs after a feed is parsed, for example to report on it. It cannot add or remove entries. Default: <strong>None</strong>.'
-	. pfb_category_script_help('post', 'The script gets a copy of the downloaded feed, which is discarded afterwards.', 'gets the text of that copy and returns its rows', 'runs on that copy'))
-  ->setAttribute('style', 'width: auto')
-  ->setAttribute('size', $options_script_post_cnt);
-
 $form->add($section);
 
 if ($gtype == 'ipv4' || $gtype == 'ipv6') {
@@ -1916,6 +1911,15 @@ events.push(function() {
 	$('#sourcedefinitions').on('change', '[id^=credential-], [id^=auth-]', syncCredentials);
 	$('#addrow').click(function() {	// after pfSense's add_row, which cloned the last row's selection
 		$('#sourcedefinitions .repeatable').last().find('[id^=credential-]').val('').each(syncCredentials);
+	});
+});
+<?php } ?>
+
+<?php if ($pfb_show_scripts) { ?>
+// Issue #5976: a row added with Add has no script; pfSense's add_row cloned the last row's
+events.push(function() {
+	$('#addrow').click(function() {
+		$('#sourcedefinitions .repeatable').last().find('[id^=script_]').val('');
 	});
 });
 <?php } ?>

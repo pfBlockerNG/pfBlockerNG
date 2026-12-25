@@ -262,13 +262,13 @@ final class PackageResyncUpdateStartTest extends TestCase
 	#[\PHPUnit\Framework\Attributes\DataProvider('coresAtBoot')]
 	public function testTheResyncOfABootStartsNoUpdateAndMarksNothingPending(array $core): void
 	{
-		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'row' => [['script_pre' => 'ip_pre_AWS_EU.sh']]]]);
 		$this->whileRunning(function () use ($core): void {
 			$this->assertSame([], $this->runResyncCommand(NULL, [$core]));
 		});
 		$this->assertStringContainsString('Sync terminated during boot process.', (string) @file_get_contents("{$this->dbdir}/pfb.log"));
 		$this->assertFileDoesNotExist($this->marker);
-		$this->assertSame('ip_pre_AWS_EU.sh', config_get_path('installedpackages/pfblockernglistsv4/config/0/script_pre'),
+		$this->assertSame('ip_pre_AWS_EU.sh', config_get_path('installedpackages/pfblockernglistsv4/config/0/row/0/script_pre'),
 			'issue #5173: only an install moves a list off a retired shipped script');
 	}
 
@@ -294,10 +294,10 @@ final class PackageResyncUpdateStartTest extends TestCase
 	/** An install or upgrade has just restarted Core: its resync does wait for the Update. */
 	public function testTheResyncOfAnInstallWaitsForTheCoreItHasJustRestarted(): void
 	{
-		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'row' => [['script_pre' => 'ip_pre_AWS_EU.sh']]]]);
 
 		$this->assertSame(['StartUpdate', 'StartUpdate', 'StartUpdate'], $this->runResyncCommand('install', [self::DOWN, self::DOWN, self::OK]));
-		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path('installedpackages/pfblockernglistsv4/config/0/script_pre'),
+		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path('installedpackages/pfblockernglistsv4/config/0/row/0/script_pre'),
 			'issue #5173: the list moves without an answer from Core');
 	}
 

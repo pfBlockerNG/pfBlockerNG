@@ -63,6 +63,15 @@ func groupOf(fx *loopFixture, projection string) map[string]any {
 	return fx.settings[projection]["groups"].([]any)[0].(map[string]any)
 }
 
+// setPreScript gives the first IPv4 group's feeds, or those of the headers alone, the pre-script name.
+func setPreScript(fx *loopFixture, name string, headers ...string) {
+	for _, row := range rows(groupOf(fx, "feeds/ipv4")["feeds"]) {
+		if len(headers) == 0 || slices.Contains(headers, str(row, "header")) {
+			row["preScript"] = name
+		}
+	}
+}
+
 const (
 	openA = "feed/ipv4:A_v4 download feed_fetch_failed 1000"
 	openD = "feed/dnsbl:D download feed_fetch_failed 1000"
@@ -247,7 +256,7 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
 	fx.scriptDirs = []string{scripts}
-	groupOf(fx, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+	setPreScript(fx, "ip_pre_x.sh")
 	fx.reply(t)
 	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
 	must(t, fx, manual(), 500, false)
@@ -323,7 +332,7 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 			scripts := filepath.Join(fx.root, "scripts")
 			mkdirs(t, scripts)
 			fx.scriptDirs = []string{scripts}
-			groupOf(fx, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+			setPreScript(fx, "ip_pre_x.sh")
 			fx.reply(t)
 			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
 			must(t, fx, manual(), 500, false)
@@ -370,7 +379,7 @@ func TestAReloadClosesTheFailureOfADownloadLikeTheCopy(t *testing.T) {
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
 	fx.scriptDirs = []string{scripts}
-	groupOf(fx, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+	setPreScript(fx, "ip_pre_x.sh")
 	fx.reply(t)
 	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
 	must(t, fx, manual(), 500, false)
@@ -389,7 +398,7 @@ func TestAFailureOnTheCopyKeepsItsTimeWhenANewDownloadFailsToo(t *testing.T) {
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
 	fx.scriptDirs = []string{scripts}
-	groupOf(fx, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+	setPreScript(fx, "ip_pre_x.sh")
 	fx.reply(t)
 	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
 	must(t, fx, manual(), 500, false)
@@ -677,17 +686,17 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 			"policy/dnsbl": {"enabled": true, "top1m": true},
 			"schedule": {"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1", "title": "UT1", "selected": true,
 				"categories": "ads"}}},
-			"feeds/ipv4": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny", "preScript": "pre.sh",
-				"feeds": []any{map[string]any{"header": "A", "state": "enabled", "format": "auto", "url": "https://lists.example/a"}}}}},
+			"feeds/ipv4": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny",
+				"feeds": []any{map[string]any{"header": "A", "preScript": "pre.sh", "state": "enabled", "format": "auto", "url": "https://lists.example/a"}}}}},
 			// a feed that holds the name of the selected category, which is not run then, but still asked for
-			"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "postScript": "post.sh",
-				"feeds": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "https://lists.example/d"}}}}},
+			"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound",
+				"feeds": []any{map[string]any{"header": "UT1_ads", "postScript": "post.sh", "state": "enabled", "url": "https://lists.example/d"}}}}},
 			"policy/clients": {"policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true}}},
 		}
 	}
-	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "group/ipv4:Abuse", "extra/top1m", "extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country.tar.gz",
+	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "scripts/ipv4:A_v4", "extra/top1m", "extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country.tar.gz",
 		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/blacklist:ut1:ads", "dnsbl/top1m", "policy/p1",
-		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "group/dnsbl:Ads"}
+		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "scripts/dnsbl:UT1_ads"}
 	for name, tc := range map[string]struct {
 		off  func(s map[string]map[string]any)
 		gone []string
@@ -701,12 +710,17 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[8:10]},
 		"category":      {func(s map[string]map[string]any) { rows(s["schedule"]["categoryProviders"])[0]["categories"] = "games" }, all[9:10]},
 		"policy":        {func(s map[string]map[string]any) { rows(s["policy/clients"]["policies"])[0]["enabled"] = false }, all[11:12]},
-		"scripts":       {func(s map[string]map[string]any) { rows(s["feeds/ipv4"]["groups"])[0]["preScript"] = "" }, all[2:3]},
-		"group":         {func(s map[string]map[string]any) { s["feeds/ipv4"]["groups"] = []any{} }, all[:3]},
+		"scripts": {func(s map[string]map[string]any) {
+			rows(rows(s["feeds/ipv4"]["groups"])[0]["feeds"])[0]["preScript"] = ""
+		}, all[2:3]},
+		"group": {func(s map[string]map[string]any) { s["feeds/ipv4"]["groups"] = []any{} }, all[:3]},
 	} {
 		s := settings()
 		tc.off(s)
 		configured := (&updater{snap: s}).configured()
+		if configured("group/ipv4:Abuse") {
+			t.Errorf("%s: a failure an earlier version filed for a group's scripts stays open", name)
+		}
 		for _, work := range all {
 			if got, want := configured(work), !slices.Contains(tc.gone, work); got != want {
 				t.Errorf("%s: %s configured %t, want %t", name, work, got, want)
@@ -728,23 +742,28 @@ func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
 	}
 }
 
-// GIVEN a group whose stored pre-script does not exist
-// THEN each feed fails at its script, and the failure that names the script is the group's, whichever feed of it ran. The group's
-// closes once any feed of the group runs without the script, and a feed's once that feed does.
-func TestARefusedListScriptIsItsGroups(t *testing.T) {
+// GIVEN two feeds of a group that name a pre-script which does not exist
+// THEN each fails at its script, and has a failure of its own that names the script. A run of the other feed closes neither (#5976):
+// each closes once its own feed runs without the script.
+func TestARefusedListScriptIsItsFeeds(t *testing.T) {
 	fx := newLoopFixture(t)
-	groupOf(fx, "feeds/ipv4")["preScript"] = "gone.star"
+	setPreScript(fx, "gone.star")
 	fx.reply(t)
 	must(t, fx, manual(), 1000, false)
-	wantOpen(t, fx, "with the script", "feed/ipv4:A_v4 script script_failed 1000", "feed/ipv4:B_v4 script script_failed 1000",
-		"group/ipv4:Abuse script list_script_refused 1000")
-	if got, _ := ReadFailures(fx.state); len(got) != 3 || fmt.Sprint(got[2].Params) != "map[script:gone.star slot:pre]" {
-		t.Errorf("failures %+v, want the slot and the script in params", got)
+	of := func(feed string) []string {
+		return []string{feed + " script list_script_refused 1000", feed + " script script_failed 1000"}
 	}
-	groupOf(fx, "feeds/ipv4")["preScript"] = ""
+	wantOpen(t, fx, "with the script", append(of("feed/ipv4:A_v4"), of("feed/ipv4:B_v4")...)...)
+	got, _ := ReadFailures(fx.state)
+	if len(got) != 4 || got[2].Code != "list_script_refused" || fmt.Sprintf("%v %s %s", got[2].Params, got[2].Feed, got[2].Group) != "map[script:gone.star slot:pre] B Abuse" {
+		t.Errorf("failures %+v, want the slot, the script, the feed and its group", got)
+	}
+	setPreScript(fx, "", "B")
 	fx.reply(t)
 	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, 2000, false)
-	wantOpen(t, fx, "one feed without it", "feed/ipv4:A_v4 script script_failed 1000")
+	wantOpen(t, fx, "B without it", of("feed/ipv4:A_v4")...)
+	setPreScript(fx, "")
+	fx.reply(t)
 	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, 3000, false)
 	wantOpen(t, fx, "both without it")
 }

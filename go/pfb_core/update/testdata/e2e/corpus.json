@@ -196,8 +196,6 @@
            }
           ],
           "name": "E2EOneAds",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay"
          }
         ]
@@ -293,8 +291,6 @@
           ],
           "listClass": "deny",
           "name": "E2EOneDeny",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -318,8 +314,6 @@
           ],
           "listClass": "deny",
           "name": "E2EOneSix",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -557,8 +551,6 @@
            }
           ],
           "name": "E2EOneAds",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay"
          }
         ]
@@ -654,8 +646,6 @@
           ],
           "listClass": "deny",
           "name": "E2EOneDeny",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -679,8 +669,6 @@
           ],
           "listClass": "deny",
           "name": "E2EOneSix",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -920,8 +908,6 @@
            }
           ],
           "name": "E2EOneAds",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay"
          }
         ]
@@ -1017,8 +1003,6 @@
           ],
           "listClass": "deny",
           "name": "E2EOneDeny",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -1042,8 +1026,6 @@
           ],
           "listClass": "deny",
           "name": "E2EOneSix",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -1374,8 +1356,6 @@
           ],
           "listClass": "deny",
           "name": "E2EFail",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -1652,8 +1632,6 @@
            }
           ],
           "name": "E2EScopeAds",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay"
          }
         ]
@@ -1742,8 +1720,6 @@
           ],
           "listClass": "deny",
           "name": "E2EScope",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -1968,8 +1944,6 @@
            }
           ],
           "name": "E2EScopeAds",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay"
          }
         ]
@@ -2058,8 +2032,6 @@
           ],
           "listClass": "deny",
           "name": "E2EScope",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -2350,8 +2322,6 @@
            }
           ],
           "name": "E2EParseAds",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay"
          }
         ]
@@ -2440,8 +2410,6 @@
           ],
           "listClass": "deny",
           "name": "E2EParse",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -2667,8 +2635,6 @@
            }
           ],
           "name": "E2EParseAds",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay"
          }
         ]
@@ -2757,8 +2723,6 @@
           ],
           "listClass": "deny",
           "name": "E2EParse",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -3078,8 +3042,6 @@
           ],
           "listClass": "deny",
           "name": "E2EApply",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -3340,8 +3302,6 @@
           ],
           "listClass": "deny",
           "name": "E2EApply",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -3590,8 +3550,6 @@
            }
           ],
           "name": "E2EIpAds",
-          "postScript": "",
-          "preScript": "",
           "updateFrequency": "EveryDay"
          }
         ]
@@ -3980,8 +3938,6 @@
           ],
           "listClass": "permit",
           "name": "E2EPermit",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
@@ -4001,8 +3957,6 @@
           ],
           "listClass": "deny",
           "name": "E2EEmpty",
-          "postScript": "",
-          "preScript": "",
           "suppressionCidr": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false

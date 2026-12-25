@@ -61,7 +61,8 @@ final class ListScriptStarMigrateTest extends TestCase
 				['aliasname' => 'custom', 'script_pre' => 'ip_pre_custom.sh'],
 				['aliasname' => 'none', 'script_pre' => ''],
 			],
-			self::V6 => [['aliasname' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.py']],	// no shipped .py was replaced: kept
+			self::V6 => [['aliasname' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.py'],	// no shipped .py was replaced: kept
+				['aliasname' => 'feeds', 'row' => [['script_pre' => ''], ['script_pre' => 'ip_pre_AWS_EU.sh'], ['script_pre' => 'ip_pre_custom.sh']]]],
 			self::DNSBL => [['aliasname' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']],	// no DNSBL script was ever shipped: kept
 		];
 
@@ -80,6 +81,7 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertSame('ip_pre_AWS_US.py', $migrated[self::V6][0]['script_pre']);
 		$this->assertSame('dnsbl_pre_AWS_EU.sh', $migrated[self::DNSBL][0]['script_pre']);
 		$this->assertSame('EU', $migrated[self::V4][11]['aliasname'], 'the rest of the row is untouched');
+		$this->assertSame(['', 'ip_pre_pfB_AWS_EU.star', 'ip_pre_custom.sh'], array_column($migrated[self::V6][1]['row'], 'script_pre'), 'issue #5976: a feed\'s own');
 
 		// A second run finds nothing left to move.
 		$this->assertNull(pfb_list_scripts_star_migrate($migrated));

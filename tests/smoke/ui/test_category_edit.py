@@ -178,8 +178,6 @@ def _dnsbl_payload(rowid: int, aliasname: str, **overrides: str) -> dict[str, st
         "logging": "disabled_log",
         "filter_top1m": "",
         "srcint": "",
-        "script_pre": "",
-        "script_post": "",
         "custom": "",
         # Single placeholder source row: Disabled -> source validation skipped.
         "format-0": "auto",
@@ -780,8 +778,6 @@ def _ipv4_payload(rowid: int, aliasname: str, **overrides: str) -> dict[str, str
         "agateway_out": "default",
         "suppression_cidr": "Disabled",
         "srcint": "",
-        "script_pre": "",
-        "script_post": "",
         "custom": "",
         "format-0": "auto",
         "state-0": "Disabled",
@@ -1331,6 +1327,32 @@ def test_ipv4_invert_toggles_persist_with_alias_native(
 # --------------------------------------------------------------------------- #
 
 
+def test_ipv4_list_scripts_are_saved_per_feed(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Each feed keeps its own script choice, the group none; a script that does not exist is refused (#5976)."""
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_IPV4)
+    base = f"{CFG_IPV4}/{rowid}"
+    script = "ip_pre_pfB_AWS_EU.star"
+    second = {"format-1": "auto", "state-1": "Disabled", "url-1": "", "header-1": "", "script_post-1": ""}
+    leaves = (f"{base}/row/0/script_pre", f"{base}/row/1/script_pre", f"{base}/script_pre")
+    try:
+        assert [helpers.config_get(vm, leaf) for leaf in leaves] == ["", "", ""], f"rowid {rowid} not free"
+        _post_form(
+            webui, _ipv4_payload(rowid, "smokeip4script", **second, **{"script_pre-0": "", "script_pre-1": script})
+        )
+        assert [helpers.config_get(vm, leaf) for leaf in leaves] == ["", script, ""]
+
+        page = webui.get(CATEGORY_PAGE, params={"type": "ipv4", "rowid": str(rowid)}).text
+        fields = scrape_form_fields(page)
+        assert (fields["script_pre-0"], fields["script_pre-1"]) == ("", script)
+
+        gone = _ipv4_payload(rowid, "smokeip4script", **second, **{"script_pre-1": "ip_pre_smoke_gone.star"})
+        _post_form(webui, gone, expect_rejection="is not available")
+        assert helpers.config_get(vm, leaves[1]) == script, "a refused save changed the feed's script"
+    finally:
+        _del_rowid(vm, CFG_IPV4, rowid)
+
+
 def _ipv6_payload(rowid: int, aliasname: str, **overrides: str) -> dict[str, str]:
     """A complete IPv6 alias save payload (one Disabled placeholder row).
 
@@ -1358,8 +1380,6 @@ def _ipv6_payload(rowid: int, aliasname: str, **overrides: str) -> dict[str, str
         "agateway_out": "default",
         "suppression_cidr": "Disabled",
         "srcint": "",
-        "script_pre": "",
-        "script_post": "",
         "custom": "",
         "format-0": "auto",
         "state-0": "Disabled",

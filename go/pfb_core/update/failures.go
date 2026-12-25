@@ -289,7 +289,7 @@ func (u *updater) configured() func(work string) bool {
 	feeds := map[string]bool{}
 	for _, f := range u.enabledFeeds() {
 		feeds["feed/"+f.ID], feeds["reload/"+f.ID] = true, true
-		feeds[scriptWork(f)] = feeds[scriptWork(f)] || f.PreScript != "" || f.PostScript != ""
+		feeds[scriptWork(f)] = f.PreScript != "" || f.PostScript != ""
 	}
 	x := Extras{Settings: extrasSettings(u.snap)}
 	policies := map[string]bool{}
@@ -306,7 +306,7 @@ func (u *updater) configured() func(work string) bool {
 				func(p feedfetch.BlacklistProvider) bool {
 					return p.ID == provider && p.Selected && slices.Contains(strings.Split(p.Categories, ","), category)
 				})
-		case "group":
+		case "scripts", "group": // an earlier version's group/<kind>:<group> is no work any more, so it closes
 			return feeds[work]
 		case "policy":
 			return policies[rest]
@@ -330,8 +330,8 @@ func (u *updater) configured() func(work string) bool {
 	}
 }
 
-// scriptWork is the work, and the resource, of the list scripts of f's group.
-func scriptWork(f feedstage.Feed) string { return "group/" + f.Kind + ":" + f.Group }
+// scriptWork is the work of f's list scripts.
+func scriptWork(f feedstage.Feed) string { return "scripts/" + f.ID }
 
 // leaveOpen puts what this Update did in the state: the failures of its work replace the earlier ones of that work, and of the
 // others those stay whose work the settings still ask for.

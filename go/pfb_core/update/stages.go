@@ -768,15 +768,21 @@ func failedTransfer(r feedstage.Result) bool {
 	return r.Disposition == "failed" && r.Stage == "fetch" && r.Reason != "cancelled"
 }
 
-// noteRefusedScripts files a list_script_refused issue for each stored list script of f's group that cannot run, once
+// noteRefusedScripts records a failure of f for each of its list scripts that cannot run, and files a list_script_refused issue once
 // per Update for each kind, group, slot and script: the apply raises a notice and a notification from it (owner decision).
 func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 	u.did(scriptWork(f))
 	for _, slot := range u.stages[f.Kind].RefusedListScripts(f) {
-		name, outcome := f.PreScript, "the group's lists are not updated and their last ones stay"
+		name, outcome := f.PreScript, "the lists of the feeds that use it are not updated and their last ones stay"
 		if slot == "post" {
 			name, outcome = f.PostScript, "it was skipped"
 		}
+		message := fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s",
+			f.Group, slot, name, outcome)
+		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused", Message: message}
+		failure := feedFailure(f, issue)
+		failure.Params = map[string]any{"slot": slot, "script": name}
+		u.did(scriptWork(f), failure)
 		key := refusedScript{kind: f.Kind, group: f.Group, slot: slot, name: name}
 		if u.refusedScripts[key] {
 			continue
@@ -785,12 +791,7 @@ func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 			u.refusedScripts = map[refusedScript]bool{}
 		}
 		u.refusedScripts[key] = true
-		message := fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s",
-			f.Group, slot, name, outcome)
-		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused", Message: message}
 		u.issues = append(u.issues, issue)
-		u.did(scriptWork(f), Failure{Resource: scriptWork(f), Stage: issue.Stage, Code: issue.Code, Message: issue.Message, Group: f.Group,
-			Params: map[string]any{"slot": slot, "script": name}})
 	}
 }
 

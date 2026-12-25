@@ -11,10 +11,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
-// Owner decision: an Update that refuses a group's stored list script tells the user once, with a notice and a notification
+// Owner decision: an Update that refuses a feed's list script tells the user once, with a notice and a notification
 // that name the group and the script; the apply files them from this issue. WHEN several feeds of one group, of each kind,
 // name refused scripts THEN the Update's request holds one list_script_refused issue per kind, group, slot and script, with
-// the group and script in its message; WHEN a group's script is accepted THEN it raises none. A feed the Update does not run
+// the group and script in its message; WHEN a feed's script is accepted THEN it raises none. A feed the Update does not run
 // (Stopped) is still named: its script would not run either.
 func TestARefusedListScriptRaisesOneIssuePerGroupAndScriptPerUpdate(t *testing.T) {
 	dir := t.TempDir()
@@ -39,11 +39,11 @@ func TestARefusedListScriptRaisesOneIssuePerGroupAndScriptPerUpdate(t *testing.T
 	}
 	want := []apply.Issue{
 		{Resource: "feed/ipv4:A_v4", Stage: "script", Code: "list_script_refused",
-			Message: "[ G ] pre-script 'pfblockerng.sh' is not a list script of this group type and slot, or its file no longer exists; the group's lists are not updated and their last ones stay"},
+			Message: "[ G ] pre-script 'pfblockerng.sh' is not a list script of this group type and slot, or its file no longer exists; the lists of the feeds that use it are not updated and their last ones stay"},
 		{Resource: "feed/dnsbl:D", Stage: "script", Code: "list_script_refused",
 			Message: "[ DNSBL_G ] post-script 'ip_post_x.sh' is not a list script of this group type and slot, or its file no longer exists; it was skipped"},
 		{Resource: "feed/ipv4:F_v4", Stage: "script", Code: "list_script_refused",
-			Message: "[ I ] pre-script 'ip_pre_pfB_Gone.star' is not a list script of this group type and slot, or its file no longer exists; the group's lists are not updated and their last ones stay"},
+			Message: "[ I ] pre-script 'ip_pre_pfB_Gone.star' is not a list script of this group type and slot, or its file no longer exists; the lists of the feeds that use it are not updated and their last ones stay"},
 	}
 	if !reflect.DeepEqual(u.issues, want) {
 		t.Fatalf("issues\n got  %+v\n want %+v", u.issues, want)

@@ -67,13 +67,26 @@ func TestAScriptNameIsAPlainFileName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			text := fmt.Sprintf(`{"feeds/ipv4": {"groups": [{"name": "G", %q: %s}]}}`, field, quoted)
+			text := fmt.Sprintf(`{"feeds/ipv4": {"groups": [{"name": "G", "feeds": [{"header": "F", "state": "disabled", %q: %s}]}]}}`, field, quoted)
 			err = st.Validate(changes(t, text))
 			switch {
 			case ok && err != nil:
 				t.Errorf("Validate(%s) = %v, want %s %q accepted", text, err, field, name)
-			case !ok && (err == nil || !strings.Contains(err.Error(), "feeds/ipv4.groups[0]."+field)):
+			case !ok && (err == nil || !strings.Contains(err.Error(), "feeds/ipv4.groups[0].feeds[0]."+field)):
 				t.Errorf("Validate(%s) = %v, want %s %q refused by name", text, err, field, name)
+			}
+		}
+	}
+}
+
+// Issue #5976: a script is a feed's, so a group that names one is refused, whichever kind it is.
+func TestAGroupHasNoScript(t *testing.T) {
+	st := open(t, t.TempDir())
+	for _, kind := range []string{"ipv4", "ipv6", "dnsbl"} {
+		for _, field := range []string{"preScript", "postScript"} {
+			err := st.Validate(changes(t, fmt.Sprintf(`{"feeds/%s": {"groups": [{"name": "G", %q: ""}]}}`, kind, field)))
+			if want := "feeds/" + kind + ".groups[0]." + field; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %v, want it refused", want, err)
 			}
 		}
 	}

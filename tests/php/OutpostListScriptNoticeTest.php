@@ -38,7 +38,7 @@ final class OutpostListScriptNoticeTest extends TestCase
 	{
 		return ['resource' => "feed/ipv4:{$group}_v4", 'stage' => 'script', 'code' => 'list_script_refused',
 			'message' => "[ {$group} ] {$slot}-script '{$name}' is not a list script of this group type and slot, or its file no longer exists; "
-				. ($slot === 'pre' ? "the group's lists are not updated and their last ones stay" : 'it was skipped')];
+				. ($slot === 'pre' ? "the lists of the feeds that use it are not updated and their last ones stay" : 'it was skipped')];
 	}
 
 	/**

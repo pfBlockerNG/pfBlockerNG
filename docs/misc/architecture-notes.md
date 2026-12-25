@@ -2206,7 +2206,7 @@ own validation, and a ZIP workbook, whose list is the addresses of its shared st
 addressless workbook (issue #2682).
 
 **The parse has a verdict of its own, whatever the flag says** (issue #5126): a feed with content lines of which none is
-an entry fails at `parse` with `no_usable_entry` (`feedparse.Reading`). It is judged on what the group's list script
+an entry fails at `parse` with `no_usable_entry` (`feedparse.Reading`). It is judged on what the feed's list script
 leaves, so a script may turn a web page into a list. Comments, blank lines and a script that returns nothing are no
 content, and an entry that Suppression or DNSBL IP leaves out still counts as read, as does an address of the other
 family where a line opens with it. Like any failed parse it publishes nothing of the run: the last list and download

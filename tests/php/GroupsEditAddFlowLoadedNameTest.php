@@ -25,7 +25,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * Scenario A4: add of a feed whose alias is not stored -> a new group at the next row, no name
  * Scenario A5: add of a feed whose alias is stored at row 1 -> that row, and its stored name
  *
- * issue #5136 -- the same flows select the pre-script that a catalog feed names, in a group that has none.
+ * issue #5136, #5976 -- the same flows select the pre-script that a catalog feed names, for that feed alone.
  */
 final class GroupsEditAddFlowLoadedNameTest extends TestCase
 {
@@ -156,56 +156,66 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 		$this->assertSame('ADs', $form['loaded'], 'the group is loaded: the save checks that row 1 still holds it');
 	}
 
-	/** @return array<string, array{string, string, list<array<string, mixed>>, string}> the flow, what it adds, the stored groups, the form's pre-script */
+	/** @return array<string, array{string, string, list<array<string, mixed>>, list<string>}> the flow, what it adds, the stored groups, the pre-script of each feed in the form */
 	public static function addFlowsAndTheirPreScript(): array
 	{
-		$mixed = static fn (array $stored): array => [['aliasname' => 'Mixed', 'row' => []] + $stored];
+		$old = ['aliasname' => 'Mixed', 'row' => [['header' => 'Old']]];
+		$own = ['aliasname' => 'Mixed', 'row' => [['header' => 'Old', 'script_pre' => 'ip_pre_mine.sh']]];
 		return [
-			'the whole group' => ['addgroup', 'Mixed', [], 'ip_pre_document.star'],
-			'the feed into a new group' => ['add', 'Document', [], 'ip_pre_document.star'],
-			'the feed into a group that never had one' => ['add', 'Document', $mixed([]), 'ip_pre_document.star'],
-			'the feed into a group saved without one' => ['add', 'Document', $mixed(['script_pre' => '']), 'ip_pre_document.star'],
-			'the feed into a group with its own' => ['add', 'Document', $mixed(['script_pre' => 'ip_pre_mine.sh']), 'ip_pre_mine.sh'],
-			'a feed without one' => ['add', 'Plain', $mixed([]), ''],
-			'a feed without one into a group with its own' => ['add', 'Plain', $mixed(['script_pre' => 'ip_pre_mine.sh']), 'ip_pre_mine.sh'],
+			'the whole group' => ['addgroup', 'Mixed', [], ['', 'ip_pre_document.star', 'ip_pre_document.star']],
+			'the feed into a new group' => ['add', 'Document', [], ['ip_pre_document.star']],
+			'the feed into a stored group' => ['add', 'Document', [$old], ['', 'ip_pre_document.star']],
+			'the feed beside one with its own' => ['add', 'Document', [$own], ['ip_pre_mine.sh', 'ip_pre_document.star']],
+			'the feed into a group that an earlier release gave one' => ['add', 'Document', [$old + ['script_pre' => 'ip_pre_mine.sh']], ['ip_pre_mine.sh', 'ip_pre_document.star']],
+			'a feed without one' => ['add', 'Plain', [$old], ['', '']],
+			'a feed without one into a group that an earlier release gave one' => ['add', 'Plain', [$old + ['script_pre' => 'ip_pre_mine.sh']], ['ip_pre_mine.sh', '']],
 		];
 	}
 
-	/** Alias names of the Feeds page can put two catalog groups into one: its feeds may then name two scripts, and neither reads the other's. */
-	public function testAGroupWhoseFeedsNameTwoScriptsSelectsNone(): void
+	/** @return list<string> */
+	private static function preScripts(array $form): array
+	{
+		$group = $form['rowdata'][$form['rowid']];
+		return array_map(static fn (array $row): string => $row['script_pre'] ?? $group['script_pre'] ?? '', array_values($group['row']));
+	}
+
+	/** Alias names of the Feeds page can put two catalog groups into one: each of its feeds keeps the script that reads it. */
+	public function testAGroupWhoseFeedsNameTwoScriptsSelectsEach(): void
 	{
 		$form = $this->addFlow('ipv4', self::IPV4, [], 'addgroup', 'Both', ['feed_mixed' => 'Both', 'feed_other' => 'Both']);
 
-		$this->assertCount(4, $form['rowdata'][0]['row'] ?? [], 'before-state: the group has the feeds of both');
-		$this->assertSame('', $form['rowdata'][0]['script_pre'] ?? NULL);
+		$this->assertSame(['', 'ip_pre_document.star', 'ip_pre_document.star', 'ip_pre_pfB_Other.star'], self::preScripts($form));
 	}
 
 	/** WHEN Core does not list its scripts THEN the page still offers the one its add flow selected, and takes it back from the form. */
 	public function testTheSelectedScriptIsOnOfferWhileCoreDoesNotAnswer(): void
 	{
 		$form = $this->addFlow('ipv4', self::IPV4, [], 'add', 'Other');
-		$region = pfb_test_page_region(self::PAGE, '// issue #4454: the scripts Core keeps', "\$options_script_pre\t\t= array_merge");
+		$region = pfb_test_page_region(self::PAGE, '// issue #4454: the scripts Core keeps', "\$options_format\t\t\t= ''");
 		$region = str_replace('pfb_list_scripts_core()', 'NULL', $region, $calls);
 		$this->assertSame(1, $calls, 'before-state: the page asks Core here, and only here');
 		$vars = ['list_prefix' => 'ip', 'conf_type' => self::IPV4, 'rowid' => 0];
 		$want = ['ip_pre_pfB_Other.star' => 'ip_pre_pfB_Other.star'];
 
-		$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => $form['rowdata']])['options_script_pre']);
-		$_POST['script_pre'] = 'ip_pre_pfB_Other.star';
+		$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => $form['rowdata']])['pfb_script_options']['pre']);
+		$_POST['script_pre-0'] = 'ip_pre_pfB_Other.star';
 		try {
-			$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => []])['options_script_pre']);
+			$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => []])['pfb_script_options']['pre']);
 		} finally {
-			unset($_POST['script_pre']);
+			unset($_POST['script_pre-0']);
 		}
 	}
 
-	/** @param list<array<string, mixed>> $stored */
+	/**
+	 * @param list<array<string, mixed>> $stored
+	 * @param list<string> $want
+	 */
 	#[DataProvider('addFlowsAndTheirPreScript')]
-	public function testAFeedThatNamesItsPreScriptSelectsItInAGroupThatHasNone(string $action, string $atype, array $stored, string $want): void
+	public function testAFeedThatNamesItsPreScriptSelectsItForItself(string $action, string $atype, array $stored, array $want): void
 	{
 		$form = $this->addFlow('ipv4', self::IPV4, $stored, $action, $atype);
 
 		$this->assertSame('Mixed', $form['rowdata'][$form['rowid']]['aliasname'] ?? NULL, 'before-state: the form edits the catalog\'s group');
-		$this->assertSame($want, $form['rowdata'][$form['rowid']]['script_pre'] ?? '');
+		$this->assertSame($want, self::preScripts($form));
 	}
 }

@@ -237,11 +237,14 @@ trait SyncPolicyFixtureTrait
 			$put(TRUE, "{$base}/aliasname", "POLICY<{$tag}.aliasname>");
 			$put(TRUE, "{$base}/action", "POLICY<{$tag}.action>");
 			$put(TRUE, "{$base}/cron", "POLICY<{$tag}.cron>");
-			foreach (['srcint', 'script_pre', 'script_post', 'agateway_in', 'agateway_out'] as $leaf) {
+			foreach (['srcint', 'agateway_in', 'agateway_out'] as $leaf) {
 				$put(FALSE, "{$base}/{$leaf}", "LOCAL<{$tag}.{$leaf}>");
 			}
 			foreach (['format', 'state', 'url', 'header'] as $leaf) {
 				$put(TRUE, "{$base}/row/0/{$leaf}", "POLICY<{$tag}.row0.{$leaf}>");
+			}
+			foreach (['script_pre', 'script_post'] as $leaf) {
+				$put(FALSE, "{$base}/row/0/{$leaf}", "LOCAL<{$tag}.row0.{$leaf}>");
 			}
 			$put(TRUE, "{$base}/row/1/url", "POLICY<{$tag}.row1.url>");
 		};

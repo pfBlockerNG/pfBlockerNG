@@ -109,7 +109,7 @@
 //	                    groups), and a value a load would clean or convert passes only where they hold it too
 //	--list-scripts PATH
 //	                    with --check-settings: the names of the administrator's list scripts, a JSON list of strings (#4549). A
-//	                    group that is on and has something to run a pre-script or post-script on is then at fault when that script
+//	                    feed that is on, in a group that is on, is then at fault when its pre-script or post-script
 //	                    is neither one of them nor one of the feeds bundle in Core's share. Without it no script is checked
 //	--move-earlier      make the moves of --db-from, --dns-stats-from, --log-from and --geoip-from once and exit (#4229): the
 //	                    Outpost runs it as root before Core first runs as its own user, which cannot rename out of root's
@@ -185,7 +185,7 @@
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
 // With --check-settings: 0 when Core would load the document, it refuses none of its feeds' credentials (and, with --list-scripts, none of
-// its groups' list scripts) and, with --current-settings, what it adds or changes passes a save's rules; 1 when not; 2 for a usage
+// their list scripts) and, with --current-settings, what it adds or changes passes a save's rules; 1 when not; 2 for a usage
 // error, input that is not a settings document (nothing on stdout), --current-settings Core would not load, --list-scripts
 // or a feeds bundle it cannot use, or a report it cannot write.
 // With --move-earlier: 0 once the moves ran (one that fails is logged and stays), 1 when a Core holds the state directory, 2

@@ -138,7 +138,7 @@ def test_a_new_blacklist_item_may_bring_empty_credentials(hp: ModuleType) -> Non
     ("path", "value"),
     [
         (f"{ROW}/agateway_in", "WAN_DHCP"),  # a new row carrying a value other than the default: the sender's leaked
-        (f"{ROW}/script_pre", "/tmp/PFBHA-A-script_pre.sh"),
+        (f"{ROW}/row/0/script_pre", "/tmp/PFBHA-A-script_pre.sh"),
         (f"{ROW}/infolists", ""),  # not an editor default of the merge
         ("installedpackages/pfblockernglistsv4/config/4/srcint", ""),  # a default, but under a row that is not new
         ("installedpackages/pfblockerngipsettings/config/0/maxmind_key", ""),  # a settings leaf is never a row default
@@ -225,7 +225,7 @@ def test_the_hook_row_is_disabled_so_it_can_never_run(hp: ModuleType) -> None:
 def test_group_local_values_differ_per_node_and_cover_every_row_local_leaf(hp: ModuleType) -> None:
     a, b = hp.group_local_values("A", "WAN_DHCP"), hp.group_local_values("B", "default")
 
-    assert set(a) == set(b) == set(hp.ROW_LOCAL_LEAVES)
+    assert set(a) == set(b) == {*hp.ROW_LOCAL_LEAVES, *hp.FEED_LOCAL_LEAVES}
     assert [leaf for leaf in a if a[leaf] == b[leaf]] == []
 
 
@@ -282,14 +282,24 @@ def test_the_baseline_names_every_sync_local_key_it_does_not_seed_and_why(
 
 
 def test_ip_group_has_the_category_editor_shape(hp: ModuleType) -> None:
-    group = hp.ip_group("pfbha_x", "/var/db/pfblockerng/pfbha_x.txt", action="Deny_Both", local={"srcint": "lan"})
+    group = hp.ip_group(
+        "pfbha_x", "/var/db/pfblockerng/pfbha_x.txt", action="Deny_Both", local={"srcint": "lan", "script_pre": "a.sh"}
+    )
 
     assert group == {
         "aliasname": "pfbha_x",
         "action": "Deny_Both",
         "cron": "EveryDay",
         "srcint": "lan",
-        "row": [{"header": "pfbha_x", "url": "/var/db/pfblockerng/pfbha_x.txt", "state": "Enabled", "format": "auto"}],
+        "row": [
+            {
+                "header": "pfbha_x",
+                "url": "/var/db/pfblockerng/pfbha_x.txt",
+                "state": "Enabled",
+                "format": "auto",
+                "script_pre": "a.sh",
+            }
+        ],
     }
 
 
@@ -813,11 +823,14 @@ def test_in_flight_is_empty_when_nothing_is_pending_and_nothing_runs(
 
 def test_local_by_identity_keys_each_rows_local_leaves_by_alias_or_xml_whatever_its_position(hp: ModuleType) -> None:
     groups = {
-        "config": [{"aliasname": "k2", "srcint": "wan", "action": "Deny_Both"}, {"aliasname": "k1", "srcint": "lan"}]
+        "config": [
+            {"aliasname": "k2", "srcint": "wan", "action": "Deny_Both"},
+            {"aliasname": "k1", "srcint": "lan", "row": [{"header": "f", "script_pre": "a.sh"}]},
+        ]
     }
     items = {"item": [{"xml": "bl_b", "username": "u", "password": "p", "feed": "f"}, {"xml": "bl_a", "username": ""}]}
 
-    assert hp.local_by_identity(groups) == {"k2": {"srcint": "wan"}, "k1": {"srcint": "lan"}}
+    assert hp.local_by_identity(groups) == {"k2": {"srcint": "wan"}, "k1": {"srcint": "lan", "f/script_pre": "a.sh"}}
     assert hp.local_by_identity(items) == {"bl_b": {"username": "u", "password": "p"}, "bl_a": {"username": ""}}
     assert hp.identities(groups) == ["k2", "k1"] and hp.identities(items) == ["bl_b", "bl_a"]
 

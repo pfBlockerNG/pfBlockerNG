@@ -217,6 +217,8 @@ func feeds(kind string) Projection {
 		{Name: "format", Type: TypeEnum, Default: "auto", Enum: formats},
 		{Name: "url", Type: TypeString, Default: "", Pattern: printable},
 		{Name: "credentials", Type: TypeString, Default: "", Pattern: `^[^\p{C}<>"/?#]*$`, Secret: true}, // / ? # end a userinfo
+		{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
+		{Name: "postScript", Type: TypeString, Default: "", Pattern: script},
 	}
 	feed = append(feed, credentialFields()...)
 	if !ip {
@@ -228,8 +230,6 @@ func feeds(kind string) Projection {
 		{Name: "updateFrequency", Type: TypeEnum, Default: "Never",
 			Enum: []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"}},
 		{Name: "bindAddress", Type: TypeString, Default: ""},
-		{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
-		{Name: "postScript", Type: TypeString, Default: "", Pattern: script},
 		{Name: "customList", Type: TypeString, Default: ""},
 	}
 	if kind == "ipv4" {

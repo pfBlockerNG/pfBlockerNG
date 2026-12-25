@@ -36,7 +36,7 @@ func newFixture(t *testing.T, url string) *fixture {
 		dir:   dir,
 		stage: &feedstage.Stage{Paths: feedstage.Paths{FeedDir: dir}, Fetcher: fetcher},
 		group: map[string]any{"name": "G4", "action": "Deny_Inbound", "updateFrequency": "01hour", "bindAddress": "",
-			"preScript": "", "postScript": "", "customList": "", "whoisConvert": false, "suppressionCidr": int64(0),
+			"customList": "", "whoisConvert": false, "suppressionCidr": int64(0),
 			"listClass": "deny", "feeds": []any{map[string]any{"header": "A", "state": "enabled", "format": "auto", "url": url,
 				"credentials": ""}}},
 	}
@@ -276,16 +276,33 @@ func TestCustomListRunsOnManualAndApply(t *testing.T) {
 // A feed is resolved from its projection rows as the stage reads it.
 func TestFeedResolvedFromTheSettings(t *testing.T) {
 	f := newFixture(t, "https://feed.example/list")
-	f.group["bindAddress"], f.group["preScript"], f.group["postScript"] = "192.0.2.7", "pre.sh", "post.sh"
-	f.group["suppressionCidr"] = int64(20)
+	f.group["bindAddress"], f.group["suppressionCidr"] = "192.0.2.7", int64(20)
 	row := f.group["feeds"].([]any)[0].(map[string]any)
 	row["state"], row["format"], row["credentials"] = "flex", "regex", "user:p%40ss"
+	row["preScript"], row["postScript"] = "pre.sh", "post.sh"
 	got := onlyItem(t, build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: "parse"}))).Feed
 	want := feedstage.Feed{ID: "ipv4:A_v4", Kind: "ipv4", Name: "A_v4", Group: "G4", State: "flex", Format: "regex",
 		Source: "https://feed.example/list", Username: "user", Password: "p@ss", BindAddress: netip.MustParseAddr("192.0.2.7"),
 		PreScript: "pre.sh", PostScript: "post.sh", SuppressionCIDR: 20}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("feed\n got  %+v\n want %+v", got, want)
+	}
+}
+
+// Issue #5976: each feed of a group has its own scripts, and the group's custom list has none.
+func TestEachFeedHasItsOwnScripts(t *testing.T) {
+	f := newFixture(t, "https://feed.example/list")
+	feed := func(header, pre, post string) map[string]any {
+		return map[string]any{"header": header, "state": "enabled", "format": "auto", "url": "https://feed.example/" + header, "preScript": pre, "postScript": post}
+	}
+	f.group["feeds"], f.group["customList"] = []any{feed("A", "ip_pre_a.star", ""), feed("B", "ip_pre_b.star", "ip_post_b.star"), feed("C", "", "")}, "198.51.100.7\n"
+	got := map[string][2]string{}
+	for _, feed := range Enabled(f.input(Input{}), "ip") {
+		got[feed.Name] = [2]string{feed.PreScript, feed.PostScript}
+	}
+	want := map[string][2]string{"A_v4": {"ip_pre_a.star", ""}, "B_v4": {"ip_pre_b.star", "ip_post_b.star"}, "C_v4": {}, "G4_custom_v4": {}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("scripts %v, want %v", got, want)
 	}
 }
 

@@ -78,7 +78,7 @@ final class SyncPolicyMergeTest extends TestCase
 			],
 			'pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl' => [
 				'keys' => $generic,
-				'head' => ['srcint'], 'tail' => ['script_pre', 'script_post', 'agateway_in', 'agateway_out'],
+				'head' => ['srcint'], 'tail' => ['agateway_in', 'agateway_out'],
 				'fixed' => ['aliasname' => 'GRP'],
 			],
 			'pfblockerngglobal' => [
@@ -489,13 +489,13 @@ final class SyncPolicyMergeTest extends TestCase
 	/** @return array<string,string> */
 	private static function glocals(string $alias): array
 	{
-		return self::locals($alias, ['srcint', 'script_pre', 'script_post', 'agateway_in', 'agateway_out']);
+		return self::locals($alias, ['srcint', 'agateway_in', 'agateway_out']);
 	}
 
 	/** @return array<string,string> the editor's defaults for a row created by sync */
 	private static function gdefaults(string $section): array
 	{
-		return ['srcint' => '', 'script_pre' => '', 'script_post' => '']
+		return ['srcint' => '']
 			+ ($section === 'pfblockerngdnsbl' ? [] : ['agateway_in' => 'default', 'agateway_out' => 'default']);
 	}
 
@@ -522,38 +522,73 @@ final class SyncPolicyMergeTest extends TestCase
 		$this->assertStringNotContainsString('SENDER-', serialize($out));
 	}
 
-	/** @return array<string, array{0: ?string, 1: string, 2: string, 3: bool, 4?: string}> the receiver's script (NULL: no such group), the sender's, the one after the merge, whether the sender's is reported ignored, the field (script_pre) */
+	/** @return array<string, array{0: ?string, 1: string, 2: ?string, 3: bool, 4?: string}> the receiver's script (NULL: no such feed), the sender's, the one after the merge, whether the sender's is reported ignored, the field (script_pre) */
 	public static function scripts(): array
 	{
 		$shipped = 'ip_pre_pfB_ProjectHoneyPot.star';
 		return [
-			'a new group takes the shipped script'               => [NULL, $shipped, $shipped, FALSE],
-			'a group without a script takes it'                  => ['', $shipped, $shipped, FALSE],
-			'a group that has it keeps it'                       => [$shipped, $shipped, $shipped, FALSE],
+			'a new feed takes the shipped script'                => [NULL, $shipped, $shipped, FALSE],
+			'a feed without a script takes it'                   => ['', $shipped, $shipped, FALSE],
+			'a feed that has it keeps it'                        => [$shipped, $shipped, $shipped, FALSE],
 			'the administrator\'s own script stays'              => ['ip_pre_mine.star', $shipped, 'ip_pre_mine.star', TRUE],
 			'another shipped script stays'                       => ['ip_pre_pfB_AWS_EU.star', $shipped, 'ip_pre_pfB_AWS_EU.star', TRUE],
-			'a new group does not take a script we do not ship'  => [NULL, 'ip_pre_mine.star', '', TRUE],
-			'nor a path that ends in the name of one'            => [NULL, "../{$shipped}", '', TRUE],
-			'nor one of the other type'                          => [NULL, 'dnsbl_pre_pfB_X.star', '', TRUE],
-			'nor a path behind the reserved start of a name'     => [NULL, 'ip_pre_pfB_/../x.star', '', TRUE],
-			'nor a pre-script as the post-script'                => [NULL, $shipped, '', TRUE, 'script_post'],
+			'a new feed does not take a script we do not ship'   => [NULL, 'ip_pre_mine.star', NULL, TRUE],
+			'nor a path that ends in the name of one'            => [NULL, "../{$shipped}", NULL, TRUE],
+			'nor one of the other type'                          => [NULL, 'dnsbl_pre_pfB_X.star', NULL, TRUE],
+			'nor a path behind the reserved start of a name'     => [NULL, 'ip_pre_pfB_/../x.star', NULL, TRUE],
+			'nor a pre-script as the post-script'                => [NULL, $shipped, NULL, TRUE, 'script_post'],
 		];
 	}
 
-	/** Issue #5136: a script pfBlockerNG ships is on every install, so it fills an empty selection; nothing else of the row's scripts syncs. */
+	/** Issue #5136: a script pfBlockerNG ships is on every install, so it fills an empty selection; nothing else of a feed's scripts syncs. */
 	#[DataProvider('scripts')]
-	public function testAShippedScriptFillsAnEmptySelectionAndNothingElseDoes(?string $current, string $incoming, string $expected, bool $ignored,
+	public function testAShippedScriptFillsAnEmptySelectionAndNothingElseDoes(?string $current, string $incoming, ?string $expected, bool $ignored,
 		string $field = 'script_pre'): void
 	{
-		$row = ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound'];
-		$cur = ['pfblockernglistsv4' => self::gsec($current === NULL ? [] : [0 => $row + [$field => $current]])];
-		$inc = ['pfblockernglistsv4' => self::gsec([0 => $row + [$field => $incoming]])];
+		$group = static fn (array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound', 'row' => $rows]])];
+		$row = ['header' => 'Pot', 'url' => 'https://pot.example/'];
+		$cur = $group($current === NULL ? [] : [0 => $row + [$field => $current]]);
+		$inc = $group([0 => $row + [$field => $incoming]]);
 
 		$out = pfb_sync_policy_merge($inc, $cur, $skipped);
 
-		$this->assertSame($expected, $out['pfblockernglistsv4']['config'][0][$field]);
-		$this->assertSame($ignored ? ["installedpackages/pfblockernglistsv4/config/0/{$field}"] : [], $skipped);
+		$this->assertSame($expected, $out['pfblockernglistsv4']['config'][0]['row'][0][$field] ?? NULL);
+		$this->assertSame($ignored ? ["installedpackages/pfblockernglistsv4/config/0/row/0/{$field}"] : [], $skipped);
 		$this->assertSame($out, pfb_sync_policy_merge($inc, $out), 'a second merge changes nothing');
+	}
+
+	/** Issue #5976: a feed's own script follows it by its header when the sender moves, adds and removes feeds. */
+	#[DataProvider('groupSections')]
+	public function testAFeedKeepsItsOwnScriptWhereverTheSenderPutsIt(string $section): void
+	{
+		$mine = static fn (string $name): array => ['script_pre' => "ip_pre_{$name}.sh"];
+		$cur = [$section => self::gsec([0 => self::grow('G', '', self::glocals('G'), [0 => self::feed('G', 0) + $mine('zero'), 1 => self::feed('G', 1) + $mine('one')])])];
+		$inc = [$section => self::gsec([0 => self::grow('G', '', [], [0 => self::feed('G', 2), 1 => self::feed('G', 0, '-v2')])])];
+
+		$this->assertSame([$section => self::gsec([0 => self::grow('G', '', self::glocals('G'), [0 => self::feed('G', 2), 1 => self::feed('G', 0, '-v2') + $mine('zero')])])],
+			$this->merge($inc, $cur));
+	}
+
+	/** The store keeps rows that share a header (issue #5823): each has its own script, by its place among them. */
+	public function testRowsThatShareAHeaderKeepEachTheirOwnScript(): void
+	{
+		$row = static fn (string $url, string $script): array => ['header' => 'X', 'url' => $url] + ($script === '' ? [] : ['script_pre' => $script]);
+		$group = static fn (array $locals, array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => self::grow('G', '', $locals, $rows)])];
+		$mine = [$row('a', 'ip_pre_one.sh'), $row('b', ''), $row('c', 'ip_pre_three.sh')];
+
+		$this->assertSame($group([], $mine), $this->merge($group([], [$row('a', ''), $row('b', ''), $row('c', '')]), $group([], $mine)));
+	}
+
+	/** Issue #5976: a sender, or a receiver, that still has the script on the group gives it to each feed. */
+	public function testAScriptOfTheGroupIsMergedAsItsFeeds(): void
+	{
+		$shipped = 'ip_pre_pfB_ProjectHoneyPot.star';
+		$rows = [0 => self::feed('G', 0), 1 => self::feed('G', 1)];
+		$group = static fn (array $locals, array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => self::grow('G', '', $locals, $rows)])];
+		$with = static fn (string $script): array => array_map(static fn (array $row): array => $row + ['script_pre' => $script], $rows);
+
+		$this->assertSame($group([], $with($shipped)), $this->merge($group(['script_pre' => $shipped], $rows), $group([], $rows)), 'the sender\'s');
+		$this->assertSame($group([], $with('ip_pre_mine.sh')), $this->merge($group([], $rows), $group(['script_pre' => 'ip_pre_mine.sh'], $rows)), 'the receiver\'s');
 	}
 
 	#[DataProvider('groupSections')]

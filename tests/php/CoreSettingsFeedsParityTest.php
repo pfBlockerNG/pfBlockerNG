@@ -111,14 +111,14 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		return $names;
 	}
 
-	/** A hostile script name gets the fixture's verdict from the adapter, in every projection, as preScript and as postScript. */
+	/** A hostile script name gets the fixture's verdict from the adapter, in every projection, as a feed's preScript and postScript. */
 	#[DataProvider('scriptNames')]
 	public function testTheAdapterGivesTheFixturesVerdictOnAScriptName(string $name, bool $valid): void
 	{
 		$this->assertSame($valid, pfb_core_script_name_valid($name), json_encode($name));
 		foreach (self::PROJECTIONS as $projection) {
 			foreach (['preScript', 'postScript'] as $field) {
-				$this->assertAdapterVerdict($valid, $projection, self::filled(['name' => 'G', $field => $name], $projection), "{$field} " . json_encode($name));
+				$this->assertAdapterVerdict($valid, $projection, self::filled(['name' => 'G', 'feeds' => [['header' => 'F', 'state' => 'disabled', $field => $name]]], $projection), "{$field} " . json_encode($name));
 			}
 		}
 	}
@@ -222,15 +222,15 @@ final class CoreSettingsFeedsParityTest extends TestCase
 
 	/**
 	 * A fixture `input` with every field it leaves out at its native default: action Disabled, updateFrequency Never, bindAddress,
-	 * preScript, postScript and customList '', suppressionCidr 0 (IPv4), whoisConvert false (IP); a feed enabled, auto, url and
-	 * credentials '', action deny (DNSBL); listClass none (IP).
+	 * and customList '', suppressionCidr 0 (IPv4), whoisConvert false (IP); a feed enabled, auto, url, credentials,
+	 * preScript and postScript '', action deny (DNSBL); listClass none (IP).
 	 *
 	 * @param array<string, mixed> $input
 	 * @return array<string, mixed>
 	 */
 	private static function filled(array $input, string $projection): array
 	{
-		$group = ['action' => 'Disabled', 'updateFrequency' => 'Never', 'bindAddress' => '', 'preScript' => '', 'postScript' => '', 'customList' => ''];
+		$group = ['action' => 'Disabled', 'updateFrequency' => 'Never', 'bindAddress' => '', 'customList' => ''];
 		if ($projection === 'feeds/ipv4') {
 			$group['suppressionCidr'] = 0;
 		}
@@ -238,7 +238,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 			$group['whoisConvert'] = FALSE;
 			$group['listClass'] = 'none';
 		}
-		$feed = ['state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []] + ($projection === 'feeds/dnsbl' ? ['action' => 'deny'] : []);
+		$feed = ['state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''] + ($projection === 'feeds/dnsbl' ? ['action' => 'deny'] : []);
 		$group = array_merge($group, $input);
 		$group['feeds'] = array_map(static fn(array $posted): array => array_merge($feed, $posted), $input['feeds'] ?? []);
 		return $group;

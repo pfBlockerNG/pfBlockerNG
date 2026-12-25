@@ -587,9 +587,9 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
     feed on `hold` that has its list makes no request and reports nothing, but is refused all the same. Both are at the feed's `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
     group were on, is accepted. A field that the `feeds.bundle` of Core's share renamed has its value by its old and its new name, as in an Update.
   - With `--list-scripts`, which names a file (an absolute path) with the names of the administrator's list scripts as a JSON list of strings
-    (`["ip_pre_mine.star"]`), a `preScript` or `postScript` (`unknown_list_script`) that is not the name of a script of the group's
+    (`["ip_pre_mine.star"]`), a feed's `preScript` or `postScript` (`unknown_list_script`) that is not the name of a script of the group's
     type and slot, or is neither in that list nor in the `feeds.bundle` of Core's share, whose scripts need no naming. A newer
-    `feeds.bundle` in a state directory is not looked at, so the list also names the scripts that only that one has. Only a group that is not `Disabled` and has a custom list or a feed that is not `disabled`
+    `feeds.bundle` in a state directory is not looked at, so the list also names the scripts that only that one has. Only a feed that is not `disabled`, in a group that is not `Disabled`,
     is checked. The list is what there will be with the candidate, so the settings in force excuse nothing here. Without the
     flag no script is checked.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
@@ -810,7 +810,6 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `action` | enum: IP `Disabled` `Deny_*` `Permit_*` `Match_*` (`Inbound`/`Outbound`/`Both`) `Alias_Deny` `Alias_Permit` `Alias_Match` `Alias_Native`; DNSBL `Disabled` `unbound`; `Disabled` |
 | `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` |
 | `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, or `""` for the default route; `""` |
-| `preScript`, `postScript` | string, a file name in Core's script directory or `""`; not `.` or `..`, no leading `-`, `/` or control character; `""` |
 | `customList` | UTF-8 string (invalid stored bytes scrubbed on read without rewriting storage), `""` |
 | `suppressionCidr` (IPv4) | int 0 to 32 (0: off), `0`; the group's own Suppression CIDR Limit, over `suppressionCidrV4` for each feed but a `geoip` one, which neither limit cuts (issue #5861) |
 | `whoisConvert` (IP) | bool, `false` |
@@ -828,6 +827,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `credential` | string `[A-Za-z0-9_-]{0,64}`: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the formats `geoip`, `asn`, `whois` and `rsync`; `""` |
 | `basicUser`, `basicPassword` | string: the set's fields sent as Basic credentials, `""` |
 | `headers` | list keyed by `name` of `{name, value}`: the request headers; `[]` |
+| `preScript`, `postScript` | string, a file name in Core's script directory or `""`; not `.` or `..`, no leading `-`, `/` or control character; `""` |
 | `action` (DNSBL) | enum `deny` `permit`, `deny` |
 
 The adapter answers only groups and feeds that pass these rules; one that does not (a duplicate or reserved header, an
@@ -1541,7 +1541,7 @@ nothing is. It survives a restart of Core. Each failure is:
 
 | Field | Value |
 |---|---|
-| `resource` | what failed: `feed/<feed id>`, `group/<kind>:<group>` (its list scripts), an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `policy/<policy id>` (a Group Policy), `dnsbl` (the DNSBL bypass list, which becomes a Group Policy), `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), `geo-catalog`, `ip-holes` (the temporary IP unlocks), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
+| `resource` | what failed: `feed/<feed id>`, an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `policy/<policy id>` (a Group Policy), `dnsbl` (the DNSBL bypass list, which becomes a Group Policy), `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), `geo-catalog`, `ip-holes` (the temporary IP unlocks), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
 | `stage` | `download`, `script`, `parse`, `dedup` or `apply` |
 | `code` | one of the codes below; a client decides and translates on it |
 | `params` | an object of what varies in the text of the `code`, as with the [codes of the settings checks](#codes-of-the-settings-checks): only with a code whose meaning below names its params |
@@ -1550,11 +1550,11 @@ nothing is. It survives a restart of Core. Each failure is:
 | `feed`, `group`, `provider` | the names a text needs, each only when there is one: the feed's header (none for a group's custom list), its group (none for a Blacklist category, which `provider` names), and the Blacklist provider's id or the TOP1M provider |
 
 `resource`, `stage` and `code` together identify a failure, and it is open while any entry has those three. Two entries can share them:
-keeping lists and putting them back fail separately, and so do a group's pre- and post-script, and a feed's new download and the
+keeping lists and putting them back fail separately, and so do a feed's pre- and post-script, and a feed's new download and the
 copy that Core has.
 
 A failure closes when an Update does the failed work again without it, or when what it names left the settings or was switched off
-there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Extra), which the next Update sees:
+there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M or an Extra), which the next Update sees:
 
 - **A feed** closes once its source answers and its list is built, or, for a failure on the copy that Core has, once
   that copy is parsed again without one. A failed download also closes when the source answers with a list that its
@@ -1577,8 +1577,8 @@ there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Ex
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 
-Any other setting that changes inside such work closes nothing by itself: a list script taken away from a feed or from one of a
-group's two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,
+Any other setting that changes inside such work closes nothing by itself: a list script taken away from one of a feed's
+two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,
 and one that follows it on the same resource keeps its `since`.
 
 An Update closes nothing of work that it did not reach. One that the apply defers closes what it did before. The failures are saved
@@ -1655,7 +1655,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
 | `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
-| `list_script_refused` | script | a list script of the group does not exist or does not fit; a post-script is skipped, and for a pre-script the group's lists are not updated (`script_failed`, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
+| `list_script_refused` | script | a list script of the feed does not exist or does not fit; a post-script is skipped, and for a pre-script the feed's list is not updated (`script_failed`, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
@@ -1686,7 +1686,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `run_folder_unrecoverable` | parse | an interrupted run of the feed could not be finished |
 | `safesearch_row_refused` | parse | a row of the SafeSearch data has the wrong shape and was left out |
 | `script_directory_invalid` | download | Core was started with a script folder it cannot use |
-| `script_failed` | script | the pre-script of the group failed, does not exist or does not fit (`list_script_refused`); the last list stays |
+| `script_failed` | script | the pre-script of the feed failed, does not exist or does not fit (`list_script_refused`); the last list stays |
 | `semantic_invalid` | download | the TOP1M download holds no list of domains |
 | `set_id_taken` | apply | another group, or a set Core builds itself, has the name of this set, which is not published |
 | `set_not_applied` | apply | the firewall did not take the set whole; what it holds of the set is not known. For `geo-catalog`: the catalog was not put in place |
@@ -2963,18 +2963,19 @@ is answered `not_found`, as for any method Core does not have.
 
 ## List scripts
 
-Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454). The built-ins come from [the feeds
+Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454); each feed of a group has its
+own two (issue #5976), and none runs on a group's custom list. The built-ins come from [the feeds
 bundle](#the-feeds-bundle) and are searched first: Core writes them to `builtin_scripts` in `--state-dir` when it starts and when it changes to another bundle. The admin's
 sit in `list_scripts` there, which only the list-script methods change. No flag names a folder of them. A name is one file name, stripped of leading and trailing white
 space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then the rest of the name (possibly empty, as 4.0's `ip_pre_*.sh` match allowed), then `.star`, `.sh` or `.py`, with no control or
 format character; anything else is `invalid_argument` (`name`). A feed stores the bare name, so a saved reference survives
 the move. A name with `pfB_` after the group prefix (`ip_pre_pfB_AWS_EU.star`), in any letter case, is reserved for the built-ins
 (issue #5137): `SaveListScript` refuses it, so a script shipped later never takes the name of one of the admin's.
-That holds for the import below too: a 4.0 script with such a name stays where it is, and a list that names it
-as its pre-script fails and keeps its last list (a post-script is skipped), until the admin renames the script and selects it in the list again.
+That holds for the import below too: a 4.0 script with such a name stays where it is, and a feed that names it
+as its pre-script fails and keeps its last list (a post-script is skipped), until the admin renames the script and selects it for the feed again.
 
 On pfSense, the Edit List Scripts page calls these methods, and the IP and DNSBL list pages offer the names
-`ListListScripts` gives and the scripts the list already names, so saving a list keeps them while Core does not answer or
+`ListListScripts` gives and the scripts the list's feeds already name, so saving a list keeps them while Core does not answer or
 does not have them yet. They also offer the built-in pre-script that a feed added from the Feeds page needs, even when Core lacks it
 (issue #5692). The page's Create and the import below pass `create`, so neither replaces a script saved since
 Core was asked for its list. The package resync, and the quarter-hour maintenance for a Core that answered late, send the

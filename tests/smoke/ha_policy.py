@@ -65,13 +65,13 @@ FILTER_RELOAD_TIMEOUT = 120.0
 # How long a first pass may stay deferred while core's own package restart (rc.start_packages) holds the locks.
 CORE_RESTART_TIMEOUT = 300.0
 
-# The package's own pinned row-local leaves (pfb_sync_local_paths()['row']; 'infolists' is a retired tag).
-ROW_LOCAL_LEAVES = ("srcint", "script_pre", "script_post", "agateway_in", "agateway_out")
+# The package's own pinned row-local leaves (pfb_sync_local_paths()['row'], without its retired tags).
+ROW_LOCAL_LEAVES = ("srcint", "agateway_in", "agateway_out")
+# Those of each feed row ('feed', #5976): its list scripts, which a group had before.
+FEED_LOCAL_LEAVES = ("script_pre", "script_post")
 # What the receive merge gives a row it has never seen (pfb_sync_policy_merge(): the editor's local defaults).
 NEW_ROW_DEFAULTS = {
     "srcint": "",
-    "script_pre": "",
-    "script_post": "",
     "agateway_in": "default",
     "agateway_out": "default",
 }
@@ -162,9 +162,11 @@ def unexpected_additions(added: Mapping[str, Any], new_rows: Iterable[str]) -> d
 def ip_group(
     alias: str, feed: str, *, action: str = "Deny_Inbound", local: Mapping[str, str] | None = None
 ) -> dict[str, Any]:
-    """One IP list group as the category editor stores it (policy leaves, ``local`` row-local leaves, one feed row)."""
-    row = {"header": alias, "url": feed, "state": "Enabled", "format": "auto"}
-    return {"aliasname": alias, "action": action, "cron": "EveryDay", **(local or {}), "row": [row]}
+    """One IP list group as the category editor stores it (policy leaves, one feed row, ``local`` leaves of either)."""
+    own = dict(local or {})
+    scripts = {leaf: own.pop(leaf) for leaf in FEED_LOCAL_LEAVES if leaf in own}
+    row = {"header": alias, "url": feed, "state": "Enabled", "format": "auto", **scripts}
+    return {"aliasname": alias, "action": action, "cron": "EveryDay", **own, "row": [row]}
 
 
 def blacklist_item(xml: str, *, username: str = "", password: str = "") -> dict[str, str]:
@@ -181,7 +183,10 @@ def blacklist_item(xml: str, *, username: str = "", password: str = "") -> dict[
 
 
 def group_local_values(tag: str, gateway: str) -> dict[str, str]:
-    """A node's own row-local leaves for one group: ``tag`` names the node, ``gateway`` is a real gateway or default."""
+    """A node's own local leaves for one group and its feed row.
+
+    ``tag`` names the node, ``gateway`` is a real gateway or default.
+    """
     return {
         # The editor stores a realif (get_configured_interface_list_by_realif()); Core drops a group whose Source Interface
         # resolves to no IPv4 address. vtnet2 is the image's LAN (192.168.1.1); lo0 binds 127.0.0.1.
@@ -985,11 +990,15 @@ def identities(section: Mapping[str, Any] | None) -> list[str]:
 
 
 def local_by_identity(section: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
-    """Each row's receiver-local leaves keyed by its identity: where a row sits in the list says nothing about them."""
+    """Each row's receiver-local leaves, its feeds' included, keyed by its identity: a row's position says nothing."""
     keep = (*ROW_LOCAL_LEAVES, *BLACKLIST_CREDENTIAL_LEAVES)
-    return {
-        str(row.get("aliasname") or row.get("xml")): {k: row[k] for k in keep if k in row} for row in _rows(section)
-    }
+    own: dict[str, dict[str, Any]] = {}
+    for row in _rows(section):
+        leaves = {k: row[k] for k in keep if k in row}
+        for feed in _rows({"config": row.get("row") or []}):
+            leaves.update({f"{feed.get('header')}/{k}": feed[k] for k in FEED_LOCAL_LEAVES if k in feed})
+        own[str(row.get("aliasname") or row.get("xml"))] = leaves
+    return own
 
 
 def findings(vm: SmokeVM) -> list[str]:
