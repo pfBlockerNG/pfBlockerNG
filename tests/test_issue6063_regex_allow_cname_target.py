@@ -18,8 +18,15 @@ example
 """
 
 
-def _build(allow: str, provenance: str, *, block: str = FEED_BLOCK, block_provenance: str = "feed") -> P.BuildResult:
-    rows = {"block": ([block], block_provenance), "allow": ([allow], provenance)}
+def _build(
+    allow: str,
+    provenance: str,
+    *,
+    block: str = FEED_BLOCK,
+    block_provenance: str = "feed",
+    more: dict[str, tuple[list[str], str]] | None = None,
+) -> P.BuildResult:
+    rows = {"block": ([block], block_provenance), "allow": ([allow], provenance), **(more or {})}
     manifest = {
         "feeds": [
             {"raw": name, "feed": name, "group": name, "log_flag": "1", "provenance": prov}
@@ -86,3 +93,14 @@ def test_the_order_of_rules_holds_for_a_regex_allow_through_a_cname(
 ) -> None:
     result = _build(r"@@/^(orig)\.example$/", allow_provenance, block=block, block_provenance=block_provenance)
     assert _ask(result, TARGET, ORIG) == want
+
+
+def test_a_weaker_allow_of_the_target_does_not_hide_the_stronger_one_of_the_asked_name() -> None:
+    result = _build(
+        r"@@/^(orig)\.example$/",
+        "user",
+        block_provenance="user",
+        more={"weaker": ([r"@@/^(cdn)\.tracker\.example$/"], "feed")},
+    )
+    assert _ask(result, TARGET, ORIG) == "resolve"
+    assert _ask(result, TARGET) == "block"
