@@ -93,6 +93,7 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 			'pRep on, IPv6 alone'                 => [FALSE, FALSE, TRUE, FALSE, FALSE, TRUE, [FALSE, TRUE, 'off', 'off', FALSE, TRUE]],
 			'dRep and pRep on, IPv4 alone'        => [FALSE, TRUE, TRUE, FALSE, TRUE, FALSE, [TRUE, FALSE, 'off', 'dmax', TRUE, TRUE]],
 			'De-Duplication on, dMax turned off'  => [TRUE, FALSE, FALSE, FALSE, TRUE, FALSE, [TRUE, TRUE, 'on', 'off', FALSE, TRUE]],
+			'De-Duplication on, IPv6 alone'       => [TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, [TRUE, TRUE, 'on', 'off', FALSE, TRUE]],
 			'De-Duplication on again, with pRep'  => [TRUE, FALSE, TRUE, FALSE, TRUE, TRUE, [TRUE, TRUE, 'on', 'pmax', FALSE, TRUE]],
 			'pRep on and a changed feed'          => [FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, [TRUE, TRUE, 'off', 'pmax', FALSE, TRUE]],
 			'pRep on, a changed feed, IPv4 alone' => [FALSE, FALSE, TRUE, TRUE, TRUE, FALSE, [TRUE, FALSE, 'off', 'pmax', FALSE, TRUE]],
@@ -107,6 +108,43 @@ final class IpRecomputeCollapsedRestoreTest extends TestCase
 	{
 		$m = pfb_ip_recompute_matrix($dup && $feed, $feed, $drep, $prep, FALSE, $dup, $v4, $v6);
 		$this->assertSame($want, [$m['invoke_v4'], $m['invoke_v6'], $m['dedup'], $m['repmode'], $m['legacy_pmax_followup'], $m['restore_collapsed']]);
+	}
+
+	/** @return array<string, array{string, bool, bool, ?string, bool}> the family, De-Duplication and dRep now, the record, changed */
+	public static function recordProvider(): array
+	{
+		return [
+			'as recorded, all off'                       => ['v4', FALSE, FALSE, "end\n", FALSE],
+			'as recorded, both on'                       => ['v4', TRUE, TRUE, "dedup dmax end\n", FALSE],
+			'De-Duplication turned off'                  => ['v4', FALSE, TRUE, "dedup dmax end\n", TRUE],
+			'De-Duplication turned on'                   => ['v4', TRUE, FALSE, "end\n", TRUE],
+			'dMax turned off'                            => ['v4', TRUE, FALSE, "dedup dmax end\n", TRUE],
+			'dMax turned on'                             => ['v4', TRUE, TRUE, "dedup end\n", TRUE],
+			'IPv6 has no dMax'                           => ['v6', TRUE, TRUE, "dedup end\n", FALSE],
+			'IPv6, De-Duplication turned off'            => ['v6', FALSE, TRUE, "dedup end\n", TRUE],
+			'no record, De-Duplication off'              => ['v4', FALSE, FALSE, NULL, TRUE],
+			'no record: dMax may have been turned off'   => ['v4', TRUE, FALSE, NULL, TRUE],
+			'a record that was cut off'                  => ['v4', TRUE, FALSE, 'dedup', TRUE],
+			'an empty record'                            => ['v6', TRUE, FALSE, '', TRUE],
+		];
+	}
+
+	#[DataProvider('recordProvider')]
+	public function testTheRecordOfTheLastRecomputeSaysWhetherTheSettingsChanged(string $family, bool $dup, bool $drep, ?string $record, bool $want): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_state_' . bin2hex(random_bytes(4));
+		mkdir($dir);
+		try {
+			if ($record !== NULL) {
+				file_put_contents("{$dir}/recompute_{$family}.state", $record);
+			}
+			$this->assertFalse(pfb_ip_recompute_settings_changed($family, $dup, $drep, $dir, "{$dir}/members"), 'no recompute ever ran: nothing to undo');
+			touch("{$dir}/members");
+			$this->assertSame($want, pfb_ip_recompute_settings_changed($family, $dup, $drep, $dir, "{$dir}/members"));
+		} finally {
+			array_map('unlink', glob("{$dir}/*") ?: []);
+			rmdir($dir);
+		}
 	}
 
 	/** issue #6007: pRep and De-Duplication turned off together, dRep still on: the /24 record of pMax does not hide IPv6. */

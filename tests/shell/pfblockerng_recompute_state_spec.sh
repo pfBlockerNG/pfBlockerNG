@@ -98,22 +98,22 @@ Describe 'the record after the settings change'
 		The output should equal "$(printf '1\ndedup dmax end\n0\ndmax end')"
 	End
 
-	It 'a first pass that stops names its settings'
+	It 'a first pass that stops names its settings, and what an earlier version may have used'
 		rs_first() { rs_break B_v4; rs_pass on off; unset -f mv; rs_state; }
 		When call rs_first
-		The output should equal 'dedup end'
+		The output should equal 'dedup dmax end'
 	End
 
-	It 'a pass without De-Duplication that stops counts lists of an earlier version, with no record, as de-duplicated'
+	It 'a pass without De-Duplication that stops counts lists of an earlier version, with no record, as built with both'
 		rs_upgrade() { rs_pass on off; rm -f "${pfbsnap}"*.state; rs_break B_v4; rs_pass off off; unset -f mv; rs_state; }
 		When call rs_upgrade
-		The output should equal 'dedup end'
+		The output should equal 'dedup dmax end'
 	End
 
-	It 'a record with no end, as a full disk leaves it, counts as De-Duplication too'
+	It 'a record with no end, as a full disk leaves it, counts as both too'
 		rs_short() { rs_pass on off; true > "${pfbsnap}recompute_v4.state"; rs_break B_v4; rs_pass off off; unset -f mv; rs_state; }
 		When call rs_short
-		The output should equal 'dedup end'
+		The output should equal 'dedup dmax end'
 	End
 
 	It 'a pass that cannot write it changes no list, and says so'
