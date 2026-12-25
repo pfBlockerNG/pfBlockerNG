@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `d950a9d11`  core: look up the lists of many addresses and domains in one call (#4300)  (#5973) — two quota notices, no review; Leveret triaged, Codex out of quota
 - `be8326c64`  update: a forced download of all feeds, apart from the forced parse (#5857)  (#5941) — reviewed before the last fixes; Leveret triaged
 - `a36e46180`  core: refuse missing credentials and list scripts in --check-settings (#4549)  (#5918) — reviewed before the last fix; Leveret triaged
 - `5af388b27`  core: check for a new feeds catalog once a day (#5692)  (#5957) — two quota notices, no review; Leveret triaged, Codex out of quota
