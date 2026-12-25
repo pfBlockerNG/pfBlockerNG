@@ -38,15 +38,17 @@ MIRROR = "https://mirror.example.com/honeypot.txt"
 
 @pytest.fixture
 def stored_group(smoke_vm: helpers.SmokeVM) -> Iterator[int]:
-    """A disabled group with a custom feed and one that has a former address of the catalog's feed."""
+    """A disabled group: a custom feed, one with a former address of a catalog feed, and one the catalog lacks."""
     rowid = _free_rowid_ipv4(smoke_vm)
     row = "'format' => 'auto', 'state' => 'Disabled'"
     group = "'aliasname' => 'smokelink', 'action' => 'Disabled', 'cron' => 'Never', 'sort' => 'sort'"
     former = f"'url' => {helpers._php_str(FORMER)}, 'script_pre' => {helpers._php_str(SCRIPT)}"
+    unknown = "'url' => 'https://example.com/b.txt', 'catalog_feed' => 'smoke_unknown', 'catalog_source' => 'on'"
     seed = (
         f"config_set_path({helpers._php_str(f'{_CFG_IPV4}/{rowid}')}, [{group}, 'row' => ["
         f"['header' => 'SmokeCustom', 'url' => 'https://example.com/a.txt', {row}], "
-        f"['header' => 'SmokeLinked', {former}, {row}]]]);\n"
+        f"['header' => 'SmokeLinked', {former}, {row}], "
+        f"['header' => 'SmokeUnknown', {unknown}, {row}]]]);\n"
         "write_config('pfBlockerNG smoke: a group with a former catalog address');\necho 'OK';"
     )
     result = helpers.php_eval(smoke_vm, seed)
@@ -85,6 +87,10 @@ def test_a_stored_feed_is_linked_from_the_feeds_page_and_keeps_its_place_in_the_
     expect(script).to_have_value(f"catalog:{SCRIPT}")
     expect(page.locator("#catalog_source-0")).to_have_count(0)
     expect(page.locator("#url-0")).to_be_editable()
+    # A feed that this catalog lacks shows the source it was saved with, as locked as any other of the catalog.
+    expect(page.locator("#catalog_source-2")).to_have_value("smoke_unknown")
+    expect(page.locator("#url-2")).to_have_value("https://example.com/b.txt")
+    expect(page.locator("#url-2")).not_to_be_editable()
     _shot(page, screenshot_dir, "category_edit_catalog_source")
     assert _stored(smoke_vm, stored_group) == before, "the offer alone stored something"
 
@@ -123,12 +129,12 @@ def test_a_stored_feed_is_linked_from_the_feeds_page_and_keeps_its_place_in_the_
     assert _stored(smoke_vm, stored_group) == linked
     expect(script).to_have_value("")
 
-    # A row added with Add is a copy of the linked one, without its place in the catalog.
+    # A row added with Add is a copy of the last one, without its place in the catalog.
     page.locator("#addrow").click()
-    expect(page.locator("#url-2")).to_be_editable()
-    expect(page.locator("#catalog_source-2")).to_have_count(0)
-    expect(page.locator("#script_pre-2 option[value^='catalog:']")).to_have_count(0)
-    expect(page.locator("#script_pre-2")).to_have_value("")
+    expect(page.locator("#url-3")).to_be_editable()
+    expect(page.locator("#catalog_source-3")).to_have_count(0)
+    expect(page.locator("#script_pre-3 option[value^='catalog:']")).to_have_count(0)
+    expect(page.locator("#script_pre-3")).to_have_value("")
 
 
 def test_the_credentials_of_a_catalog_feed_are_locked_with_its_source(

@@ -215,9 +215,8 @@ function pfb_feeds_render_aliasname_inputs($section, $type, $feeds_list, $pconfi
 }
 
 // Returns the matched-feed icon markup for the ($alternate = FALSE) primary-URL
-// comparison (issue #1330); the caller assigns it to $icon only when non-empty, same
-// as this function's former direct `global $icon` mutation. Empty string means "no
-// match, leave $icon as the caller already has it" -- never a request to clear it.
+// comparison (issue #1330); the caller appends it to $icon, so that each list with the
+// feed has its icon. Empty string means "no match".
 function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url, $feed_url, $row_state,
 	    $feed_header, $a_key, $alternate=FALSE, $alt_header='', $alt_info='', $alt_register='', $link_id='') {
 
@@ -278,7 +277,7 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 			$x_icon .= "&emsp;"
 				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
 				. "&rowid={$rowid}&act=link&atype=" . urlencode($link_id) . "\""
-				. " title=\"The feed in [ {$row_alias_html} ] keeps the address it was added with. Click to take the address from the feeds catalog from now on.\">"
+				. " title=\"The feed in [ {$row_alias_html} ] keeps the address it was added with. Click to take the address and credentials from the feeds catalog from now on.\">"
 				. "<i class=\"fa-solid fa-link\"></i>"
 				. "</a>";
 		}
@@ -388,9 +387,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 					// Determine all Aliases that reference the Feed URL
 					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], pfb_feeds_row_url($row, $feed), $feed['url'],
 							$row['state'], $feed['header'], 0, link_id: pfb_catalog_row_offer($row, $feed) ? $feed['id'] : '');
-					if (!empty($row_icon)) {
-						$icon = $row_icon;
-					}
+					$icon .= $row_icon;
 
 					// Determine all Aliases that reference the 'Alternate' Feed URLs
 					if (isset($feed['alternate'])) {
@@ -498,10 +495,10 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 								// Collect all 'Alternative' Feed Header names. (POST/save)
 								$alt_selected .= "{$header_html},";
 
-								if (in_array($feed['header'], $feed_alt_selected) && empty($icon)) {
+								if (in_array($feed['header'], $feed_alt_selected) && $icon === '') {
 									$icon = pfb_feeds_add_icon($ftype, $feed['header']);
 								}
-								elseif (empty($icon)) {
+								elseif ($icon === '') {
 									$pfb_found = FALSE;
 									foreach ($alt_feeds[$ftype][$aliasname][$feed['header']] as $a_header) {
 										if (!empty($a_header['icon']) ||
@@ -525,7 +522,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 									. "{$header_html}\" value=\"\" />");
 							}
 							else {
-								if (empty($icon)) {
+								if ($icon === '') {
 									$icon = pfb_feeds_add_icon($ftype, $feed['header']);
 								}
 

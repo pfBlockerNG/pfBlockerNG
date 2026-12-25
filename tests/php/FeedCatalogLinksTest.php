@@ -249,6 +249,14 @@ final class FeedCatalogLinksTest extends TestCase
 		$this->assertSame(['paid' => ['IPv4: G / Mine']], pfb_credential_set_uses());
 	}
 
+	/** The set of a feed's own source is in use beside the catalog's: Core takes it where its catalog lacks the feed. */
+	public function testTheStoredSetOfACatalogFeedIsInUseToo(): void
+	{
+		$row = static fn(string $set): array => self::row('https://old.example/', ['catalog_feed' => 'keyed', 'catalog_source' => 'on', 'credential' => $set]);
+		config_set_path(self::V4, [['aliasname' => 'G', 'row' => [$row('former'), $row('paid')]]]);
+		$this->assertSame(['former' => ['IPv4: G / Mine'], 'paid' => ['IPv4: G / Mine', 'IPv4: G / Mine']], pfb_credential_set_uses());
+	}
+
 	/** The Groups editor opened by the Feeds page's offer of the catalog feed $id for the group at row 0. */
 	private static function openLink(array $rows, string $id): array
 	{
@@ -298,6 +306,7 @@ final class FeedCatalogLinksTest extends TestCase
 		$this->assertSame($rows[0], $page['rowdata'][0]['row'][0]);
 		$this->assertEquals(['catalog_feed' => 'open', 'catalog_source' => 'on', 'catalog_script' => 'on', 'url' => 'https://open.example/new'] + $rows[1], self::rendered($page)[1]);
 		$this->assertStringContainsString('[ Mine ]', $page['savemsg']);
+		$this->assertStringContainsString('address and credentials', $page['savemsg'], 'the feed can lose its own');
 		$loaded = pfb_test_page_eval(pfb_test_page_region(self::EDITOR, "if (\$action == 'addgroup' || \$action == 'add'", "\$pconfig\t\t\t\t= array();"), $page);
 		$this->assertSame($page['rowdata'], $loaded['rowdata'], 'the page shows this, not what is stored');
 		$this->assertSame($rows, config_get_path(self::V4 . '/0/row'));
@@ -366,11 +375,12 @@ final class FeedCatalogLinksTest extends TestCase
 		$this->assertSame(($source === NULL ? [] : ['catalog_source-0' => $source]) + ['script_pre-0' => $script, 'script_post-0' => ''], $selected);
 	}
 
-	/** The Feeds page's cell of $url in a catalog of one feed, for a group that has $row. */
-	private function feedsPageIcon(array $row, array $feed): string
+	/** The Feeds page's cell of $feed in a catalog of that feed alone, for groups that have $rows. */
+	private function feedsPageIcon(array $row, array $feed, array ...$more): string
 	{
 		pfb_test_load_feeds_predefined_type_functions();
-		$GLOBALS['ex_feeds'] = ['ipv4' => [$row + ['aliasname' => 'G', 'action' => 'Deny_Both', 'state' => 'Enabled', 'header' => 'Mine', 'format' => 'auto', 'rowid' => 7]]];
+		$GLOBALS['ex_feeds'] = ['ipv4' => array_map(static fn(array $row): array => $row
+			+ ['aliasname' => 'G', 'action' => 'Deny_Both', 'state' => 'Enabled', 'header' => 'Mine', 'format' => 'auto', 'rowid' => 7], [$row, ...$more])];
 		$GLOBALS['alt_feeds'] = $GLOBALS['fconfig'] = $GLOBALS['feed_alt_selected'] = $GLOBALS['aliasname_found'] = [];
 		$GLOBALS['alt_selected'] = '';
 		$GLOBALS['feed_info_row'] = 0;
@@ -401,6 +411,17 @@ final class FeedCatalogLinksTest extends TestCase
 		$this->assertSame(!$found, str_contains($html, 'act=add&atype=Open'));
 		$this->assertSame($found, $GLOBALS['ex_feeds']['ipv4'][0]['found'] ?? FALSE, 'any other is a custom feed');
 		$this->assertSame($offered, str_contains($html, 'type=ipv4&rowid=7&act=link&atype=open"'));
+	}
+
+	/** Two lists with the feed each keep their own icon, so that a later one does not hide the offer for an earlier one. */
+	public function testTheFeedsPageShowsEachListOfAFeed(): void
+	{
+		$linked = ['url' => 'https://open.example/new', 'catalog_feed' => 'open', 'aliasname' => 'H', 'rowid' => 8];
+		$html = $this->feedsPageIcon(['url' => 'https://open.example/old'], pfb_catalog_feeds('ipv4')['open'], $linked);
+
+		$this->assertStringContainsString('type=ipv4&rowid=7&act=link&atype=open"', $html);
+		$this->assertStringContainsString('Feed exists in [ G ]', $html);
+		$this->assertStringContainsString('Feed exists in [ H ]', $html);
 	}
 
 	/** The page gives that search what it needs of each stored feed. */

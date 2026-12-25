@@ -198,11 +198,12 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 		$want = ['ip_pre_pfB_Other.star' => 'ip_pre_pfB_Other.star'];
 
 		$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => $form['rowdata']])['pfb_script_options']['pre']);
+		$prior = $_POST;
 		$_POST['script_pre-0'] = 'ip_pre_pfB_Other.star';
 		try {
 			$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => []])['pfb_script_options']['pre']);
 		} finally {
-			unset($_POST['script_pre-0']);
+			$_POST = $prior;
 		}
 	}
 

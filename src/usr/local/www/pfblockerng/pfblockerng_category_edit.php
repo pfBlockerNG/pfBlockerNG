@@ -313,7 +313,7 @@ if ($action == 'link' && !isset($_POST['save'])) {
 		$rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);
 		$pfb_link_key = array_key_first($pfb_link_rows);
 		$rowdata[$rowid]['row'][$pfb_link_key] = pfb_catalog_row_link($rowdata[$rowid]['row'][$pfb_link_key], $pfb_link_feed);
-		$savemsg = sprintf(gettext('[ %s ] now takes its source from the feeds catalog. Save the group to keep this.'), htmlspecialchars((string) ($rowdata[$rowid]['row'][$pfb_link_key]['header'] ?? '')));
+		$savemsg = sprintf(gettext('[ %s ] now takes its address and credentials from the feeds catalog. Save the group to keep this.'), htmlspecialchars((string) ($rowdata[$rowid]['row'][$pfb_link_key]['header'] ?? '')));
 		if (($pfb_link_rows[$pfb_link_key]['script_pre'] ?? '') === '' && ($pfb_link_feed['script'] ?? '') !== ''
 		    && ($rowdata[$rowid]['row'][$pfb_link_key]['catalog_script'] ?? '') === 'on') {
 			$savemsg .= ' ' . sprintf(gettext('It also runs the pre-process script of the catalog: %s.'), htmlspecialchars($pfb_link_feed['script']));
@@ -1496,11 +1496,11 @@ else {
 $infotxt .= '<dt>Feeds catalog:</dt>
 		<dd>Shown for a feed of the feeds catalog, such as one added from <a href="/pfblockerng/pfblockerng_feeds.php"><strong>Feeds</strong></a>.
 			<dl class="dl-horizontal">
-				<dt>Use the catalog\'s source:</dt><dd>The address and the way the credentials are sent come from the catalog. If the feed moves, the next download uses the new address. The address you see is the one it has now.</dd>
-				<dt>Use my own source:</dt><dd>Enter them yourself, for example for a mirror. You can go back to the catalog\'s source at any time. A feed with the format GeoIP, Whois, ASN or RSync always has its own.</dd>
+				<dt>Use the catalog\'s source:</dt><dd>The address and the way the credentials are sent come from the catalog. If the feed moves, the next download uses the new address. The address you see is the one it has now. The state <strong>FLEX</strong> applies to a new address too.</dd>
+				<dt>Use my own source:</dt><dd>Enter them yourself, for example for a mirror. You can go back to the catalog\'s source at any time. A feed whose format is not Auto or Regex always has its own.</dd>
 				<dt>Catalog default:</dt><dd>As the Pre-process Script, runs the script that the catalog names for the feed, now and after a change.</dd>
 			</dl>
-			The name, state, format, schedule and action of the feed are always yours.
+			Everything else about the feed is always yours.
 		</dd>
 	<dt>Credentials:</dt>
 		<dd>The login, key or token a feed sends, kept in a set under <a href="' . PFB_CREDENTIALS_PAGE . '"><strong>Feeds &gt; Credentials</strong></a>. These columns show once a set exists.
@@ -1997,10 +1997,9 @@ events.push(function() {
 		if (without.includes(row.find('[id^=format-]').val())) {
 			select.val(select.find('option[value^="own:"]').val());
 		}
-		var source = select.data('source');	// none: this catalog cannot give it, so the row has its own
-		var on = source !== undefined && !select.val().startsWith('own:');
+		var on = !select.val().startsWith('own:');
 		if (on) {
-			$.each(source, function(column, value) {
+			$.each(select.data('source') || {}, function(column, value) {
 				row.find('[id^=' + column + '-]').val(value);
 			});
 			row.find('[id^=credential-]').change();

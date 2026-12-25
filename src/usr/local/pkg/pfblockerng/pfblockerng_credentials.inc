@@ -391,8 +391,9 @@ function pfb_credential_set_uses(): array {
 		$feeds = pfb_catalog_feeds(strtolower($kind));
 		foreach (PfbConfig::readSection("installedpackages/{$section}/config") as $group) {
 			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
-				$set = is_array($row) ? pfb_catalog_row_now($row, $feeds)['credential'] ?? '' : '';
-				if (is_string($set) && $set !== '') {
+				// the stored one too: Core falls back to it where its catalog lacks the feed (issue #5692)
+				$sets = is_array($row) ? [$row['credential'] ?? '', pfb_catalog_row_now($row, $feeds)['credential'] ?? ''] : [];
+				foreach (array_unique(array_filter($sets, static fn(mixed $set): bool => is_string($set) && $set !== '')) as $set) {
 					$uses[$set][] = "{$kind}: " . ($group['aliasname'] ?? '') . ' / ' . ($row['header'] ?? '');
 				}
 			}
