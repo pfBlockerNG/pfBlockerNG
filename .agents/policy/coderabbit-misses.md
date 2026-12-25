@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `604bb7d91`  update: have the apply use the settings of the Update's start (#5990)  (#6040) — not requested (owner); Leveret triaged, Codex out of quota
 - `3ad6761c9`  www: lists by feed ID on the Groups and Feeds pages, and their upgrade (#5692)  (#6044) — two quota notices, no review; Leveret triaged
 - `4cbb641fe`  core: say why a client does not reach a target, and what to change  (#5989) — two quota notices, no review
 - `f3eceae22`  update (4.0): remove the Automatic Apply Window (#5991)  (#6014) — not requested (owner); Leveret triaged, Codex out of quota
