@@ -142,15 +142,15 @@ func (l *lister) simulator() method {
 // simulatedTarget is the domain or the address that s, a URL (its scheme can be left out), a domain or an address, leads to.
 func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 	refused := newError(codeInvalidArgument, "no target", fieldError{Field: "target", Message: "must be a URL, a domain name, or an IPv4 or IPv6 address"})
-	if _, err := netip.ParsePrefix(s); err == nil {
-		return "", address, refused // a network, and no address with a path
-	}
-	host := s
+	host, path, isURL := s, "", false
 	if scheme, rest, found := strings.Cut(s, "://"); found && !strings.ContainsAny(scheme, "/?#") {
-		host = rest
+		host, isURL = rest, true
 	}
 	if i := strings.IndexAny(host, "/?#"); i >= 0 {
-		host = host[:i]
+		host, path = host[:i], host[i:]
+	}
+	if _, err := netip.ParseAddr(host); err == nil && !isURL && len(path) > 1 && strings.Trim(path[1:], "0123456789") == "" {
+		return "", address, refused // a network, and no address with a path
 	}
 	host = host[strings.LastIndex(host, "@")+1:]
 	if a, err := plainAddress("target", host); err == nil {
@@ -163,9 +163,12 @@ func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 		}
 		host, port = "", strings.TrimPrefix(after, ":")
 	} else {
-		host, port, _ = strings.Cut(host, ":")
+		var colon bool
+		if host, port, colon = strings.Cut(host, ":"); colon && port == "" && !isURL { // "http:/a.example"
+			return "", netip.Addr{}, refused
+		}
 	}
-	if strings.Trim(port, "0123456789") != "" {
+	if strings.Trim(port, "0123456789") != "" || strings.ContainsAny(host, `<>[]%\`) {
 		return "", netip.Addr{}, refused
 	}
 	if address.IsValid() {
@@ -258,7 +261,7 @@ func judge(a listedAddress) (dns.StepStatus, string) {
 		permits := s.Action == "permit" && slices.Contains(s.Direction, "egress")
 		switch {
 		case s.State == update.SetUnknown:
-			unknown = unknown || blocks(s) || permits || s.Action == "alias_only"
+			unknown = unknown || blocks(s) || permits || s.Action == "alias_only" || s.Action == ""
 			permitted = permitted || permits // it may be
 		case s.State != update.SetHeld: // an unlock or Suppression keeps it out
 		case blocks(s):
@@ -293,6 +296,10 @@ func diagnose(trace *dns.Trace, in simulatedInput, ip dns.Segment, judged []simu
 		f, change := diagnoseDNS(*trace, in)
 		if f.Code != "" {
 			found = append(found, f)
+		}
+		if w := trace.Withheld; w != nil && w.Known && len(w.Addresses) == 0 && (in.Qtype == "A" || in.Qtype == "AAAA") { // no change brings an address
+			change = nil
+			found = append(found, finding{Layer: "dns", Code: "no_record"})
 		}
 		if dnsBlocks = change != nil; dnsBlocks {
 			if ipBlocks {
@@ -439,7 +446,7 @@ func ipSolutions(judged []simulatedAddress, suppression bool) (out []solution) {
 			for _, f := range s.Feeds {
 				switch f.Kind {
 				case update.KindCustom:
-					if rep := s.Reputation; rep != nil && rep.Network == f.Entry { // nobody typed the /24, which Suppression opens
+					if rep := s.Reputation; rep != nil { // nobody typed the /24, or what Suppression left of it, and it opens those
 						if suppress = true; rep.Feed != f.Feed {
 							continue
 						}

@@ -37,7 +37,7 @@ type simulatorRig struct {
 var simulatedHosts = map[string]string{
 	"free.example": "203.0.113.200", "blocked.example": "203.0.113.200", "both.example": "192.0.2.9", "listed.example": "192.0.2.9",
 	"partly.example": "192.0.2.9 203.0.113.200", "alias.example": "tracker.example", "tracker.example": "192.0.2.9", "kids.example": "203.0.113.200",
-	"typed.example": "203.0.113.200", "land.example": "198.51.100.77", "bing.example": "203.0.113.200", "www.typed.example": "203.0.113.200", "sub.blocked.example": "203.0.113.200", "v4.example": "203.0.113.200", "two.example": "192.0.2.9 192.0.2.5",
+	"typed.example": "203.0.113.200", "land.example": "198.51.100.77", "bing.example": "203.0.113.200 3fff::1", "dual.example": "203.0.113.200 3fff::1", "doh.example": "203.0.113.200", "www.typed.example": "203.0.113.200", "sub.blocked.example": "203.0.113.200", "v4.example": "203.0.113.200", "two.example": "192.0.2.9 192.0.2.5",
 }
 
 func newSimulatorRig(t *testing.T) *simulatorRig {
@@ -56,7 +56,7 @@ func newSimulatorRig(t *testing.T) *simulatorRig {
 	r.document(loadedAliases(consoles), loadedSchedules(workRanges))
 	r.changed()
 	r.lists.dns = r.h
-	if err := r.save(`{"dns": {"noAaaa": true, "noAaaaList": [{"domain": "v4.example"}]}}`); err != nil {
+	if err := r.save(`{"dns": {"noAaaa": true, "noAaaaList": [{"domain": "v4.example"}, {"domain": "dual.example"}]}}`); err != nil {
 		t.Fatal(err)
 	}
 	r.build(nil, nil, "typed.example")
@@ -75,7 +75,7 @@ func (r *simulatorRig) build(base, kids []string, deny ...string) {
 	set := blockingSet("kids.example")
 	set.Whitelist = kids
 	r.layers = []decider.Layer{{ID: "p.kids", DNS: dnsValues, Policy: policy, Set: set, Deny: deny}}
-	r.set = blockingSet("blocked.example", "both.example", "tracker.example", "kids.example")
+	r.set = blockingSet("blocked.example", "both.example", "tracker.example", "kids.example", "vanished.example")
 	r.set.Whitelist, r.set.SafeSearch = base, []dnsbl.SafeSearch{{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"}, {Host: "bing.example", A: "203.0.113.210", List: "safesearch"}}
 }
 
@@ -128,7 +128,10 @@ func (r *simulatorRig) unbound(c net.PacketConn) {
 				if a, err := netip.ParseAddr(host); err != nil {
 					head.Type, next = dnsmessage.TypeCNAME, host
 					m.Answers = append(m.Answers, dnsmessage.Resource{Header: head, Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(host + ".")}})
-				} else if q.Type == dnsmessage.TypeA {
+				} else if q.Type == dnsmessage.TypeAAAA && a.Is6() {
+					head.Type = dnsmessage.TypeAAAA
+					m.Answers = append(m.Answers, dnsmessage.Resource{Header: head, Body: &dnsmessage.AAAAResource{AAAA: a.As16()}})
+				} else if q.Type == dnsmessage.TypeA && a.Is4() {
 					head.Type = dnsmessage.TypeA
 					m.Answers = append(m.Answers, dnsmessage.Resource{Header: head, Body: &dnsmessage.AResource{A: a.As4()}})
 				}
@@ -240,7 +243,10 @@ func TestSimulateTrafficNamesTheLayersThatBlockAndTheirSolutions(t *testing.T) {
 		{`{"target": "free.example", "qtype": "AAAA"}`, "dns no_record rcode=NOERROR > "},
 		{plain("broken.example"), "dns resolution_failed rcode=SERVFAIL; ip not_resolved > "},
 		{plain("doh.example"), "dns safesearch policy=" + base + " rule=doh.example > dns turn_off feature=safeSearchDoh policy=" + base},
-		{`{"target": "v4.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=v4.example > dns turn_off feature=noAaaa policy=" + base},
+		{`{"target": "dual.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=dual.example > dns turn_off feature=noAaaa policy=" + base},
+		{`{"target": "v4.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=v4.example; dns no_record > "}, // it has no IPv6 to turn anything off for
+		{plain("vanished.example"), "dns blocked policy=" + base + " rule=vanished.example; dns no_record > "},
+		{`{"target": "blocked.example", "qtype": "TXT"}`, "dns blocked policy=" + base + " rule=blocked.example > dns allow_domain domain=blocked.example policy=" + base},
 		{plain("bing.example"), "none > "}, // redirected, and reached
 		{`{"target": "bing.example", "qtype": "AAAA"}`, "dns safesearch policy=" + base + " rule=bing.example > dns turn_off feature=safeSearch policy=" + base},
 		{plain("kids.example"), "dns blocked policy=" + base + " rule=kids.example > dns allow_domain domain=kids.example policy=" + base},
@@ -498,6 +504,7 @@ func TestSimulateTrafficWeighsASetThatIsNotLoaded(t *testing.T) {
 		{"match", "egress", "pass listed", "blocked blocked"},
 		{"deny", "egress", "unknown unknown", "blocked blocked"},
 		{"alias_only", "", "unknown unknown", "blocked blocked"},
+		{"", "", "unknown unknown", "blocked blocked"}, // nor is it known what it is for
 		{"permit", "egress", "unknown unknown", "unknown firewall_decides"},
 	} {
 		r := newListedRig(t)
@@ -545,6 +552,15 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 			t.Errorf("%s, of a Custom List with Reputation:\n got %s\nwant %s", addr, got, want)
 		}
 	}
+	r.lists(map[string]string{"deny/Abuse_custom_v4": "198.51.100.0/29 198.51.100.9 198.51.100.10/31 198.51.100.12/30 198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	for addr, want := range map[string]string{ // once Suppression opened 198.51.100.8, the /24 is in pieces that nobody typed either
+		"198.51.100.200": "ip blocked > ip suppress_address address=198.51.100.200",
+		"198.51.100.7":   "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7",
+	} {
+		if got := short(addr); got != want {
+			t.Errorf("%s, of a /24 in pieces:\n got %s\nwant %s", addr, got, want)
+		}
+	}
 }
 
 // Scenario (#4300): a client that the Resolver ACL keeps out is told so, and that the ACL is what to change.
@@ -559,10 +575,10 @@ func TestSimulateTrafficDiagnosesTheResolverACL(t *testing.T) {
 		trace dns.Trace
 		want  string
 	}{
-		{ends(dns.Segment{Status: dns.Blocked, Code: "refused"}, dns.Answer{Rcode: "REFUSED"}), "dns refused > dns allow_client client=192.0.2.1"},
-		{ends(dns.Segment{Status: dns.Blocked, Code: "no_reply"}, dns.Answer{}), "dns no_reply > dns allow_client client=192.0.2.1"},
+		{ends(dns.Segment{Status: dns.Blocked, Code: "refused"}, dns.Answer{Rcode: "REFUSED"}), "dns refused; ip not_resolved > dns allow_client client=192.0.2.1"},
+		{ends(dns.Segment{Status: dns.Blocked, Code: "no_reply"}, dns.Answer{}), "dns no_reply; ip not_resolved > dns allow_client client=192.0.2.1"},
 	} {
-		found, solutions := diagnose(&c.trace, in, dns.Segment{ID: segmentIPLists, Status: dns.Skipped, Code: "no_address"}, nil, true)
+		found, solutions := diagnose(&c.trace, in, dns.Segment{ID: segmentIPLists, Status: dns.Unknown, Code: "not_resolved"}, nil, true)
 		var reply simulatedReply
 		asJSON(t, map[string]any{"diagnosis": found, "solutions": solutions}, &reply)
 		if got := reply.short(); got != c.want {
@@ -589,6 +605,12 @@ func TestSimulateTrafficRefusesWhatItCannotSimulate(t *testing.T) {
 		`{"target": "http://127.1/"}`:                  "target",
 		`{"target": "0x7f.0.0.0x1"}`:                   "target",
 		`{"target": "192。0。2。9"}`:                      "target",
+		`{"target": "192.0.2.9/33"}`:                   "target",
+		`{"target": "http:/example.com"}`:              "target",
+		`{"target": "https:"}`:                         "target",
+		`{"target": "<script>"}`:                       "target",
+		`{"target": "a]b.example"}`:                    "target",
+		`{"target": "a.example%2f"}`:                   "target",
 		`{"target": "http://[fe80::1%25em0]/"}`:        "target",
 		`{"target": "http://[2001:db8::1"}`:            "target",
 		`{"target": "http://[2001:db8::1]x/"}`:         "target",
