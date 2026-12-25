@@ -167,6 +167,9 @@ Describe 'iptoasn() separators in a value (issue #6000)'
       'a second line'            'Example\nHosting'                        'Example Hosting |'
       'a label on a second line' 'Example\nasn: AS64511'                   'Example asn AS64511 |'
       'a <type> at a line end'   'Example <x>\nasn: AS64511'               'Example |'
+      'a first line like a label' 'Example":\nasn: AS64511'              'Example asn AS64511 |'
+      'a type without its quote' 'Example <utf8_string>\nasn: AS64511'     'Example |'
+      'text after the type'      'Example" <utf8_string> x\nasn: AS64511' 'Example |'
       'a quoted label line'      'Example\n    "asn": \nAS64511'           'Example asn AS64511 |'
     End
     It "makes it blanks: $1"
@@ -180,6 +183,12 @@ Describe 'iptoasn() separators in a value (issue #6000)'
     make_record_stub 'example.net|name: Other:' 'Example Hosting'
     When call iptoasn
     The output should equal '  ASN:  AS64500 | domain:  example.net name Other | name:  Example Hosting |'
+  End
+
+  It 'keeps a domain whose first line looks like a label out of the name'
+    make_record_stub 'ab.example":\nname: Other' ''
+    When call iptoasn
+    The output should equal '  ASN:  AS64500 | domain:  ab.example name Other | name:  |'
   End
 
   It 'counts a name of many lines as one field'
