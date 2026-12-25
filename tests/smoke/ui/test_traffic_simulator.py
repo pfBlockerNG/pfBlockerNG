@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from .. import helpers
-from ..conftest import CLIENT_LAN_IP, SmokeVM
+from ..conftest import CLIENT_LAN_IP, SmokeVM, _StubDnsServer
 from .render_oracle import input_errors_block
 from .test_browser_feeds import JS_TIMEOUT_MS, _open, _shot
 
@@ -45,19 +45,21 @@ class Names(NamedTuple):
 
 
 @pytest.fixture
-def names(deployed_vm: SmokeVM) -> Iterator[Names]:
+def names(deployed_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[Names]:
     """The lists and the policy, applied. The suite puts the settings back (``_ui_pfb_isolation``)."""
     vm = deployed_vm
     names = Names(helpers.unique_domain("sim4301denied"), helpers.unique_domain("sim4301listed"))
+    # Not a host override: pfB-DNS answers the firewall's own names before any policy
+    stub_dns.set_records(names.denied, a=(FREE_IP,))
     helpers.unblock_egress()
     try:
+        helpers.use_system_dns_upstream(vm)
         helpers.inject(
             vm,
             helpers.DnsblCase(
                 aliasname="smoke4301",
                 feed_url=helpers.write_local_feed(vm, "smoke4301_dnsbl.txt", f"{names.listed}\n"),
                 header="smoke4301dns",
-                control_local_data={names.denied: {"A": FREE_IP}},
             ),
         )
         feed = helpers.write_local_feed(vm, "smoke4301_ip.txt", f"{BLOCKED_IP}\n")

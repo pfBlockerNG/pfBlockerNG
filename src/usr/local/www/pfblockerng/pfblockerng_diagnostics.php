@@ -95,18 +95,21 @@ $section->addInput(new Form_StaticText(
 	. '<li>The answer is about a new connection. One that is already open can pass whatever the rules say.</li>'
 	. '<li>The query type decides which addresses are tried: simulate again with <strong>AAAA</strong> for IPv6.</li></ul></div>'
 ));
-$section->addInput(new Form_Input('sim_target', 'Target', 'text', $pfb_sim_value('target'), ['placeholder' => 'https://www.example.com/']))
+$section->addInput(new Form_Input('sim_target', 'Target', 'text', $pfb_sim_value('target'), ['aria-label' => 'Target', 'placeholder' => 'https://www.example.com/']))
 	->setHelp('A URL, a domain or an IP address.');
-$section->addInput(new Form_Input('sim_client', 'Client', 'text', $pfb_sim_value('client'), ['placeholder' => 'IPv4 or IPv6 address']))
+$section->addInput(new Form_Input('sim_client', 'Client', 'text', $pfb_sim_value('client'), ['aria-label' => 'Client', 'placeholder' => 'IPv4 or IPv6 address']))
 	->setHelp('The address of the device. Without it, the DNS answer is that of Baseline alone, and the firewall rules are not simulated.');
-$section->addInput(new Form_Input('sim_time', 'Time', 'datetime-local', $pfb_sim_value('time')))
+$section->addInput(new Form_Input('sim_time', 'Time', 'datetime-local', $pfb_sim_value('time'), ['aria-label' => 'Time']))
 	->setHelp('When the Schedules of the Group Policies are read at. Default: now.');
-$section->addInput(new Form_Select('sim_qtype', 'Query Type', $pfb_sim_value('qtype', 'A'), array_combine(PFB_SIMULATOR_QTYPES, PFB_SIMULATOR_QTYPES)));
-$section->addInput(new Form_Select('sim_proto', 'Protocol', $pfb_sim_value('proto', 'tcp'), PFB_SIMULATOR_PROTOCOLS));
-$section->addInput(new Form_Input('sim_port', 'Port', 'number', $pfb_sim_value('port'), ['min' => 1, 'max' => 65535]))
+$section->addInput(new Form_Select('sim_qtype', 'Query Type', $pfb_sim_value('qtype', 'A'), array_combine(PFB_SIMULATOR_QTYPES, PFB_SIMULATOR_QTYPES)))
+	->setAttribute('aria-label', 'Query Type');
+$section->addInput(new Form_Select('sim_proto', 'Protocol', $pfb_sim_value('proto', 'tcp'), PFB_SIMULATOR_PROTOCOLS))
+	->setAttribute('aria-label', 'Protocol');
+$section->addInput(new Form_Input('sim_port', 'Port', 'number', $pfb_sim_value('port'), ['aria-label' => 'Port', 'min' => 1, 'max' => 65535]))
 	->setHelp('Default: the port of the URL, or 443.');
 $section->addInput(new Form_Select('sim_interface', 'Interface', $pfb_sim_value('interface'),
 	['' => 'Automatic'] + $pfb_sim_interfaces + ['self' => 'This firewall']))
+	->setAttribute('aria-label', 'Interface')
 	->setHelp('Where the connection comes in. Default: <strong>Automatic</strong>, the interface that the client is behind.');
 $form->add($section);
 $form->addGlobal(new Form_Button('simulate', 'Simulate', NULL, 'fa-solid fa-play'))->addClass('btn-primary');
