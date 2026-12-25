@@ -224,7 +224,8 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
 
 
 def test_what_is_exempt_is_never_denied(net: Net) -> None:
-    # Given the LAN is protected and nobody looked anything up
+    # Given the administrator's rules in pf, the LAN protected, and no lookup of anybody
+    h.apply_filter_sync(net.box)
     h.config_set(net.box, ZTA, "lan")
     h.await_pfb_dns_settings(net.box)
     h.wait_until(lambda: ":network" in net.pf(), timeout=20, interval=1, what="no internal networks in pf")
