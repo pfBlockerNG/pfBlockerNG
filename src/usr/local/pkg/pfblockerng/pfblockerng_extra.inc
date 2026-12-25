@@ -4839,7 +4839,8 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
  * fields of a category-edit POST (issue #356, #636).
  *
  * Each non-empty field must name an EXISTING firewall alias whose type the field
- * accepts (port fields -> a port alias; address fields -> an address-bearing alias).
+ * accepts (port fields -> a port alias; address fields -> an address-bearing alias),
+ * and not one that pfBlockerNG makes (pfB_).
  *
  * Existence AND type are resolved from pfb_alias_type(), which reads the
  * 'aliases/alias' configuration directly — the same source the page builds its
@@ -4877,6 +4878,8 @@ function pfb_adv_alias_field_errors(array $post): array
 		$alias_type = is_string($post[$field]) ? (pfb_alias_type($post[$field]) ?? '') : '';
 		if ($alias_type === '') {
 			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must use an existing Alias";
+		} elseif (str_starts_with($post[$field], PFB_MANAGED_FILTER_PFX)) {
+			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must not use a pfB_ alias";
 		} elseif (!pfb_alias_field_type_ok($field, $alias_type)) {
 			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must use a {$meta['type_label']} alias";
 		}

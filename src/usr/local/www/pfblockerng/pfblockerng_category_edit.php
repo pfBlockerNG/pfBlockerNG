@@ -369,8 +369,6 @@ $options_stateremoval		= [	'enabled' => 'Enabled', 'disabled' => 'Disabled' ];
 // Collect all pfSense 'Port' + address-bearing Aliases
 // foreign section: aliases/alias is a pfSense core section, not in registry
 $pfb_ac_lists			= pfb_alias_autocomplete_lists(config_get_path('aliases/alias', []));
-$options_aliasports_in		= $options_aliasports_out	= $pfb_ac_lists['ports'];
-$options_aliasaddr_in		= $options_aliasaddr_out	= $pfb_ac_lists['networks'];
 $ports_list			= implode(',', array_keys($pfb_ac_lists['ports']));
 $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 
@@ -393,6 +391,9 @@ foreach ($interfaces_list as $key => $value) {
 	$src_interfaces		= array_merge(array($key => convert_friendly_interface_to_friendly_descr($interfaces_list[$key])), $src_interfaces);
 }
 $options_srcint			= array_merge(array('' => 'Default'), $src_interfaces);
+// The stored interface stays an option when it is gone, so that a save does not replace it with 'Default' (issue #5979)
+$pfb_srcint			= $pfb_script_row['srcint'] ?? '';
+$options_srcint[$pfb_srcint]	??= sprintf(gettext('%s (not available)'), $pfb_srcint);
 
 
 // Validate input fields
@@ -525,7 +526,7 @@ if ($_POST && isset($_POST['save'])) {
 		elseif (is_array($_POST[$s_option])) {
 			$_POST[$s_option] = $s_default;
 		}
-		elseif (is_array(${"options_$s_option"}) && !array_key_exists($_POST[$s_option], ${"options_$s_option"})) {
+		elseif (isset(${"options_$s_option"}) && !array_key_exists($_POST[$s_option], ${"options_$s_option"})) {	// the aliases have no options: pfb_adv_alias_field_errors() refuses what the rules cannot use (issue #5979)
 			$_POST[$s_option] = $s_default;
 		}
 	}

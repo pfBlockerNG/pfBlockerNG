@@ -15,29 +15,17 @@ use PHPUnit\Framework\TestCase;
  * both extracted from executable boundaries in the shipped template source so
  * the real page code runs — not a copy:
  *
- *   1. Select-option normalization: each field whose submitted value is not a key
- *      in its dropdown options is reset to '' (its default). The options are built
- *      from the configuration — port aliases for the port fields, network aliases
- *      for the address fields — so this step silently drops any non-existent or
- *      wrong-type value BEFORE validation.
+ *   1. Select-option normalization: an array posted for one of them becomes ''.
  *   2. Advanced alias validation: pfb_adv_alias_field_errors() (#636) checks each
- *      surviving value against the configuration via pfb_alias_type().
+ *      value against the configuration via pfb_alias_type().
  *
- * The #676 bug is in step 2: it used is_alias(), which reads the in-memory
- * $aliastable cache — never populated on this page — so every alias that SURVIVED
- * normalization (i.e. every valid, existing, correct-type alias the user picked
- * from the dropdown) was then rejected with "Must use an existing Alias". The fix
- * resolves existence from the configuration instead — today via pfb_alias_type(),
- * which (unlike pfSense's alias_get_type()) also refuses reserved system table
- * names — so surviving aliases are accepted. Reserved names never even reach
- * validation here: step 1's dropdown normalization drops them first.
- *
- * Because normalization runs first, a non-existent or wrong-type value never
- * reaches validation as an error — it is reset to '' and saved empty. These tests
- * therefore assert the REAL page behaviour: a valid alias is accepted (the
- * regression, red->green against the old is_alias() check), while an invalid one
- * is silently normalized away. The generated per-continent pages need a MaxMind
- * GeoIP update to exist on disk, so this PHP-layer execution of the real blocks is
+ * The #676 bug was in step 2: it used is_alias(), which reads the in-memory
+ * $aliastable cache — never populated on this page — so every existing alias was
+ * rejected with "Must use an existing Alias". pfb_alias_type() resolves existence
+ * from the configuration and, unlike pfSense's alias_get_type(), refuses reserved
+ * system table names. Until #5979, step 1 cleared a name that the rules cannot use
+ * before step 2 saw it; now the save is refused. The generated per-continent pages
+ * need a MaxMind GeoIP update to exist on disk, so this PHP-layer execution of the real blocks is
  * the CI-runnable evidence for the page.
  */
 final class IpSettingsAdvAliasValidationTest extends TestCase
@@ -55,7 +43,7 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		);
 		self::assertNotSame('', $src, 'could not read pfblockerng_geoip.inc');
 
-		// Slice 1: build $options_aliasports_* / $options_aliasaddr_* from config.
+		// Slice 1: the alias lists, built from config.
 		$ok = preg_match(
 			'/(\$pfb_ac_lists\s*=\s*pfb_alias_autocomplete_lists\(config_get_path\(\x27aliases\/alias\x27, \[\]\)\);'
 			. '.*?)(?=\$ports_list\s*=)/s',
@@ -63,7 +51,6 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 			$m
 		);
 		self::assertSame(1, $ok, 'could not locate the alias-options block in pfblockerng_geoip.inc');
-		self::assertStringContainsString('$options_aliasaddr_out', $m[1]);
 		self::$optionsBlock = $m[1];
 
 		// Slice 2: the select-option normalization foreach(es) + the Advanced In/Out
@@ -163,43 +150,26 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		$this->assertSame('GoodNet', $result['post']['aliasaddr_out']);
 	}
 
-	// -----------------------------------------------------------------------
-	// Real page behaviour: an invalid value never reaches validation as an error
-	// — normalization silently resets it to '' first. (These pin the surrounding
-	// normalization CodeRabbit flagged, so the accept cases above are not read in
-	// isolation.)
-	// -----------------------------------------------------------------------
-
-	public function testWrongTypeAliasIsSilentlyNormalizedToEmpty(): void
+	public function testWrongTypeAliasIsRefused(): void
 	{
-		// Given a NETWORK alias supplied to a PORT field (a wrong-type pick)
 		$this->seedAliases(['GoodPort' => 'port', 'GoodNet' => 'network']);
 
-		// When processed
 		$result = $this->runSavePath(['aliasports_in' => 'GoodNet']);
 
-		// Then normalization drops it to '' (not a port-dropdown option) and no
-		// error is raised — the page saves it empty rather than surfacing a type
-		// error. Asserting an error here would test behaviour the page cannot show.
-		$this->assertSame('', $result['post']['aliasports_in']);
-		$this->assertSame([], $result['errors']);
+		$this->assertCount(1, $result['errors']);
+		$this->assertStringContainsString('Must use a Port-type alias', $result['errors'][0]);
+		$this->assertSame('GoodNet', $result['post']['aliasports_in']);
 	}
 
-	public function testNonExistentAliasIsSilentlyNormalizedToEmpty(): void
+	public function testNonExistentAliasIsRefused(): void
 	{
-		// Given: while it exists, the same name survives and is accepted (proves it
-		// is normalization — not validation — that clears the non-existent case).
 		$this->seedAliases(['GoodPort' => 'port', 'GoodNet' => 'network']);
-		$survived = $this->runSavePath(['aliasports_in' => 'GoodPort']);
-		$this->assertSame('GoodPort', $survived['post']['aliasports_in'],
-			'pre-condition: an existing correct-type alias survives normalization');
 
-		// When a name that is NOT a configured alias is supplied
 		$result = $this->runSavePath(['aliasports_in' => 'NoSuchAlias']);
 
-		// Then it is reset to '' and produces no error.
-		$this->assertSame('', $result['post']['aliasports_in']);
-		$this->assertSame([], $result['errors']);
+		$this->assertCount(1, $result['errors']);
+		$this->assertStringContainsString('Must use an existing Alias', $result['errors'][0]);
+		$this->assertSame('NoSuchAlias', $result['post']['aliasports_in']);
 	}
 
 	public function testEmptyFieldsProduceNoErrors(): void
@@ -216,26 +186,14 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		$this->assertSame([], $result['errors']);
 	}
 
-	// -----------------------------------------------------------------------
-	// Latent fatal: with NO network alias configured, $options_aliasaddr_in/_out
-	// are never built (only the port fields init to array()), so normalizing a
-	// submitted address field ran array_key_exists($v, null) → PHP 8 TypeError on
-	// save. The is_array() guard (mirroring pfblockerng_category_edit.php) resolves
-	// it so the value is silently normalized to '' like any other unknown option.
-	// -----------------------------------------------------------------------
-
+	/** With no network alias configured, the check of a posted address field ran into a TypeError once. */
 	public function testAddressFieldWithNoNetworkAliasDoesNotFatal(): void
 	{
-		// Given a configuration with only a PORT alias — so $options_aliasaddr_in
-		// stays unset (there is no network alias to populate it)
 		$this->seedAliases(['GoodPort' => 'port']);
 
-		// When an address field is submitted with a value
-		// Then normalization must not fatal on array_key_exists($v, null); the value
-		// is reset to '' (not a key of the empty/absent options) with no error.
 		$result = $this->runSavePath(['aliasaddr_in' => 'AnyValue']);
 
-		$this->assertSame('', $result['post']['aliasaddr_in']);
-		$this->assertSame([], $result['errors']);
+		$this->assertCount(1, $result['errors']);
+		$this->assertStringContainsString('Must use an existing Alias', $result['errors'][0]);
 	}
 }
