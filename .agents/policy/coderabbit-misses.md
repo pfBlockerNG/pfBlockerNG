@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `5be8577a7`  ip (4.0): keep the aliases that limit a rule when they are empty or gone (#6048)  (#6057) — not requested (owner); Leveret triaged, Codex out of quota
 - `b9fda1958`  diagnostics: show why a client does not reach a target, and what to change (#4301)  (#6051) — two quota notices, no review
 - `b26ac441f`  ip: keep the aliases that limit a rule when they are empty or gone (#6048)  (#6050) — not requested (owner); Leveret triaged, Codex out of quota
 - `604bb7d91`  update: have the apply use the settings of the Update's start (#5990)  (#6040) — not requested (owner); Leveret triaged, Codex out of quota
