@@ -1113,6 +1113,64 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertStringNotContainsString('Assembling DNSBL database', $this->log(), 'nothing waits any more');
 	}
 
+	/** issue #6019: no list is built when a waiting feed goes out, and the resolver must load it all the same. */
+	public function testTheNextUpdateLoadsAFeedThatWentOutInAnUpdateThatEnded(): void
+	{
+		$this->seedDnsbl();
+		$this->saveFeedAndList(3, 1);
+		$this->settle();
+		$this->ramForNames(50);
+		$this->saveFeedAndList(100, 1);
+		$this->update();
+		$this->assertSame(['f' => 3, 'c' => 1], $this->publishedOfEach(), 'given: the feed waits');
+		$this->ramForNames(1000);
+		$grep = $GLOBALS['pfb']['grep'];
+		$this->update($this->atGrep('/usr/local/bin'));	// the mount check, between the publication and the reload
+		$GLOBALS['pfb']['grep'] = $grep;
+		$this->assertSame(['f' => 100, 'c' => 1], $this->publishedOfEach(), 'given: the ended Update had published');
+
+		$this->update();
+
+		$this->assertStringContainsString(self::RELOADED, $this->log(), 'the resolver still holds the last list');
+		$this->update();
+		$this->assertStringNotContainsString(self::RELOADED, $this->log(), 'it is loaded once');
+	}
+
+	/** issue #6019: a feed that waits is no update of the other groups, so their time on the dashboard stays. */
+	public function testAFeedThatWaitsLeavesTheTimeOfTheGroupsAlone(): void
+	{
+		$this->seedDnsbl();
+		$this->ramForNames(50);
+		$this->saveFeedAndList(100, 2);
+		$this->update();
+		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
+		$db->exec("UPDATE dnsbl SET timestamp = '2020-01-01 00:00:00'");
+		$db->close();
+
+		$this->update();
+
+		$this->assertStringContainsString('Assembling DNSBL database', $this->log(), 'given: it is tried again');
+		$times = array_column($GLOBALS['pfb']['dnsbl_info_stats'], 'timestamp', 'groupname');
+		$this->assertSame(['2020-01-01 00:00:00', '2020-01-01 00:00:00'], [$times['DNSBL_Feeds'], $times['DNSBL_Own']]);
+	}
+
+	/** issue #6019: a full disk keeps no record of what was told; the Updates that only try again log it. */
+	public function testAFeedThatWaitsRepeatsNoNoticeWhenItsRecordCannotBeWritten(): void
+	{
+		$this->seedDnsbl();
+		$this->ramForNames(50);
+		mkdir("{$this->dir}/pfb_dnsbl_held");
+		$this->saveFeedAndList(100, 2);
+
+		for ($i = 0; $i < 3; $i++) {
+			$this->update();
+			$this->assertStringContainsString('were held back: Big', $this->log());
+		}
+
+		$this->assertCount(1, array_filter($GLOBALS['pfb_test_file_notices'], static fn (array $n): bool => str_contains($n['notice'], 'held back')));
+		rmdir("{$this->dir}/pfb_dnsbl_held");
+	}
+
 	/** issue #6019: a feed that never had a list in use counts nothing, and the dashboard says so. */
 	public function testAFeedThatWaitsWithoutALastListCountsNothing(): void
 	{

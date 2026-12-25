@@ -105,6 +105,7 @@ final class DnsblHeldFeedsTest extends TestCase
 	{
 		$feeds = [];
 		foreach ($lists as $header => $list) {
+			$header = (string) $header;
 			$ndjson = '';
 			foreach (is_int($list) ? self::names($list, $header) : $list as $line) {
 				$ndjson .= pfb_dnsbl_ndjson_emit_row(is_int($list) ? PfbDnsblRowKind::Domain : PfbDnsblRowKind::Abp, $line);
@@ -287,6 +288,60 @@ final class DnsblHeldFeedsTest extends TestCase
 		$this->assertSame($left, scandir($this->tmp));
 		$this->assertCount(1, $this->notices());
 		$this->assertCount(1, $this->ledger());
+	}
+
+	/** The same for a feed that has no list to keep: it is left out in the same way each time. */
+	public function testALeftOutFeedThatStaysTooLargeChangesNothingMore(): void
+	{
+		$this->ramFor(100);
+		$lists = ['new' => 1000, 'small' => 6];
+		$this->publish($lists);
+		$manifest = file_get_contents($GLOBALS['pfb']['unbound_py_sources']);
+		$left = scandir($this->tmp);
+
+		for ($i = 0; $i < 2; $i++) {
+			$this->assertIsArray($this->publish($lists));
+		}
+
+		$this->assertSame($manifest, file_get_contents($GLOBALS['pfb']['unbound_py_sources']));
+		$this->assertSame($left, scandir($this->tmp));
+		$this->assertCount(1, $this->notices());
+	}
+
+	/** A header of digits is an integer as an array key: such an allow feed is charged as one, and such a feed can wait. */
+	public function testAFeedNamedWithDigitsIsTreatedAsAnyOther(): void
+	{
+		$rules = array_map(static fn (string $n): string => "||{$n}^", self::names(500, 'r'));
+		$this->ramFor(100);
+
+		$this->assertIsArray($this->publish(['123' => $rules, '456' => 1000, 'small' => 5], ['123' => ['mode' => 'permit']]));
+
+		$this->assertSame([123 => 500, 'small' => 5], $this->published());
+		$this->assertStringContainsString('456', $this->notices()[0]);
+	}
+
+	/** A big list is charged from a sample: both lists of a feed use the same one, so a small change is not lost in it. */
+	public function testASmallChangeOfABigListIsReadTheRightWay(): void
+	{
+		$names = array_map(static fn (string $n): string => "{$n}\n", self::names(60060, 'bigfeed'));
+		$row = [['feed' => 'big', 'provenance' => 'feed']];
+		mkdir("{$this->tmp}/last");
+		mkdir("{$this->tmp}/stage");
+		$last = "{$this->tmp}/last/big.raw";
+		$staged = "{$this->tmp}/stage/big.raw";
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], json_encode(['feeds' => [['feed' => 'big', 'raw' => 'last/big.raw']]]));
+		$hold = static fn (): ?array => pfb_unbound_py_feeds_to_hold($row, ['big' => ['bytes' => filesize($staged), 'hash' => hash_file('xxh128', $staged)]],
+			dirname($staged), static fn (array $held): bool => $held !== []);
+
+		foreach (['grown' => [60000, 60060, ['big' => $last]], 'smaller' => [60060, 60000, NULL]] as $case => [$had, $has, $want]) {
+			file_put_contents($last, array_slice($names, 0, $had));
+			file_put_contents($staged, array_slice($names, 0, $has));
+			$this->assertGreaterThan(4 * 262144, filesize($staged), 'fixture: a sample is taken');
+			clearstatcache();
+			for ($i = 0; $i < 12; $i++) {
+				$this->assertSame($want, $hold(), $case);
+			}
+		}
 	}
 
 	public function testAHeldFeedGoesOutOnceItFits(): void
