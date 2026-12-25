@@ -1538,24 +1538,32 @@ function pfb_filter_reload_exec(): int {
 	return ($retval === 0) ? 0 : -1;
 }
 
+// While an aggregated list is read it may hold four times the limit; the whole list is judged at the end.
+const PFB_IP_AGGREGATE_READ_FACTOR = 4;
+
 /**
  * TRUE when the rows of an IP list collected so far, one per line, are more networks than $limit, pfSense's Firewall Maximum
  * Table Entries (issue #6016); $ip_data is empty then. Repeated rows count once; with $aggregate the rows count as CIDR
- * Aggregation leaves them. $checked is the length at the last look: the shortest row, '1::' and its line end, is 4 bytes, so
- * a normal list costs one comparison per row, and the buffer never grows past about twice the limit.
+ * Aggregation leaves them. While such a list is read the bound is four times the limit; at the end it is the limit.
+ * $checked is the length at the last look: the shortest row, '1::' and its line end, is 4 bytes, so a normal list costs one
+ * comparison per row, and the buffer never grows past about twice the bound.
  */
 function pfb_ip_list_over_limit(string &$ip_data, int &$checked, int $limit, bool $last, bool $aggregate): bool {
-	if ($limit < 1 || (!$last && strlen($ip_data) - $checked < $limit * 4)) {
+	if ($limit < 1) {
 		return FALSE;
 	}
-	if (substr_count($ip_data, "\n") > $limit) {
+	$bound = ($aggregate && !$last) ? PFB_IP_AGGREGATE_READ_FACTOR * $limit : $limit;
+	if (!$last && strlen($ip_data) - $checked < $bound * 4) {
+		return FALSE;
+	}
+	if (substr_count($ip_data, "\n") > $bound) {
 		$rows = $aggregate ? pfb_ip_aggregated_rows($ip_data) : '';
 		if ($rows === '') {
 			// A part of the rows at a time, so the table of the rows seen stays small with a large limit too. The random seed
 			// spreads any list evenly over the parts.
-			$parts = intdiv($limit, 500000) + 1;
+			$parts = intdiv($bound, 500000) + 1;
 			$seed  = ['seed' => random_int(0, 0x7fffffff)];
-			for ($part = 0, $count = 0; $part < $parts && $count <= $limit; $part++, $count += count($seen)) {
+			for ($part = 0, $count = 0; $part < $parts && $count <= $bound; $part++, $count += count($seen)) {
 				$seen = [];
 				for ($start = 0; ($end = strpos($ip_data, "\n", $start)) !== FALSE; $start = $end + 1) {
 					$row = substr($ip_data, $start, $end - $start);
@@ -1566,7 +1574,7 @@ function pfb_ip_list_over_limit(string &$ip_data, int &$checked, int $limit, boo
 				}
 			}
 		}
-		if (substr_count($rows, "\n") > $limit) {
+		if (substr_count($rows, "\n") > $bound) {
 			$ip_data = '';
 			return TRUE;
 		}
@@ -5479,15 +5487,40 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								@fclose($fhandle);
 								pfb_log_feed_notices_summary($ip_notice_budget);
 							}
-							// issue #6016: the last good list stays in service, also when it is built again for a Suppression change. A row
+							// issue #6016: the last good list stays in service. When Suppression took entries out of it, the snapshot from
+							// before Suppression is put back, because this refused download cannot bring those entries back. A row
 							// with none, in an alias without entries, gets an empty list, as one without IPs does below.
 							if ($ip_over) {
 								unlink_if_exists("{$file_dwn}.pre");	// a pre-script's copy
 								pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold',
 									"More than {$ip_limit} networks, the Firewall Maximum Table Entries of pfSense");
 								@file_put_contents("{$file_dwn}.limit", (string) $ip_limit);
-								if (!file_exists("{$pfbfolder}/{$header}.txt") && !@filesize("{$pfb['aliasdir']}/{$alias}.txt")) {
-									@file_put_contents("{$pfbfolder}/{$header}.txt", $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}\n" : '', LOCK_EX);
+								$pfb_kept = "{$pfbfolder}/{$header}.txt";
+								$pfb_kept_exists = file_exists($pfb_kept);
+								if (!$pfb_kept_exists && !@filesize("{$pfb['aliasdir']}/{$alias}.txt")) {
+									@file_put_contents($pfb_kept, $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}\n" : '', LOCK_EX);
+								}
+								// The refused download cannot bring back what Suppression took out of the kept list. The snapshot is that list from before Suppression.
+								if ($pfb_kept_exists && !empty($pfb['supp_restore_headers'][$header])) {
+									$pfb_snap = pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header);
+									if ($pfbadv && is_file($pfb_snap)) {
+										pfb_ip_unapplied_mark($alias);
+										// pfb_list_stage() unlinks its third path, so that path is a copy and the snapshot stays.
+										$pfb_before = @file_get_contents($pfb_snap);
+										if ($pfb_before !== FALSE && pfb_list_stage($pfb_kept, $pfb_before, "{$pfbfolder}/{$header}.txt.copy")) {
+											$pfb_alias_lists[] = "{$alias}";
+											$pfb['repcheck'] = TRUE;
+											if (pfb_supp_update_active($pfbadv, $pfb['supp'] === PfbToggle::On)) {
+												$pfb['supp_update'] = TRUE;
+											}
+										} else {
+											$pfb['supp_apply_failed'] = TRUE;
+										}
+										unset($pfb_before);
+									} else {
+										// The record still advances: holding it would rebuild every Deny list on each pass.
+										pfb_logger("\n[ {$header} ] The removed Suppression entries wait for a download that fits.\n", 1);
+									}
 								}
 								continue;
 							}
