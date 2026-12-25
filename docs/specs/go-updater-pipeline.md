@@ -235,6 +235,23 @@ cannot run, which an `apply` Update leaves out. A feed whose source changed stil
 for its next check. An Update of one scope settles nothing and works as before (`go/pfb_core/update/worklist/worklist.go` `pass` and `walk`,
 `go/pfb_core/update/stages.go` `changeDetection`).*
 
+*Amendment 2026-12-24 (issues #5857 and #5906): `StartUpdate` takes `forceParse` and `forceDownload` (`none`, `scheduled` or `feeds`) in
+place of `force`. The request the worker reads keeps `force`, whose `none`, `parse`, `download` and `both` this document names, and gains
+`reach`: `feeds` when the forced download takes all feeds. A feed set to `Never` or on Hold that has its list is downloaded or
+resolved again only by such a download, which replaces what the amendments for issues #5718 and #5831 say of the feeds of a `Never`
+group. No other Update does it: not for a `.fail` marker, a pending mark, a changed source, or a saved download that a reboot took
+(issue #5002), without which the list stays as it is. It changes no setting. When the download fails and the feed has its list, the
+feed keeps the list and leaves no `.fail` marker, so nothing retries it. A feed without a list is downloaded once, also by a forced
+download of one scope. A forced parse with a forced download of the scheduled feeds parses a feed that the download leaves out as a
+Reload does. A forced download without a forced parse does not parse a feed again whose body is unchanged.*
+
+*The same holds for a Custom List with Enable Domain/AS of a `Never` group: it is resolved again only by a forced download of all feeds,
+or when its text changed or it was typed before. The stage records the digest of the text beside the stored answer
+(`<name>.orig.names`), published in the same commit and kept with the lists across a reboot; an answer stored without the record is
+resolved once more. A Reload still resolves nothing that has an answer (issue #5831), and a forced download still takes a changed list
+(issue #5718). A `geoip` feed of a `Never` group asks no source, so it runs as one of any group does when it is pending or its country
+data changed (`go/pfb_core/update/worklist/worklist.go` `walk`, `go/pfb_core/update/feedstage/feedstage.go` `Run` and `KeepsList`).*
+
 ### 4. Locks
 
 | Lock today | Where | After |

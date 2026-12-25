@@ -212,7 +212,7 @@ Semantics operators rely on:
   DNSBL remains enabled, that reason is kept until the module converges. Optional
   accounting unavailability during module initialization does not prevent DNS answers.
 - If the retry reason cannot be persisted, the apply fails, retains pending changes
-  and emits an operator notice to repair the marker or storage and run **Force Parse**.
+  and emits an operator notice to repair the marker or storage and run an Update with **Force parse**.
   That storage-failure path does not claim automatic recovery.
 - A pass is hung or was killed when `last_start > last_end`. A pass deferred by a
   MaxMind failure records its end, so a deferral does not read as unfinished.

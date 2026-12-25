@@ -136,6 +136,10 @@ func TestAnUpdateThatDoesNotTryAFeedLeavesItsFailureOpen(t *testing.T) {
 			Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, false},
 		{"a manual Update that uses the lists it has", func(t *testing.T, fx *loopFixture) { lose(t, markers(fx)...) }, manual(), false},
 		{"a Reload", func(t *testing.T, fx *loopFixture) {}, Request{Trigger: "manual", Scope: "both", Force: "parse"}, false},
+		{"set to Never, one without its saved download", func(t *testing.T, fx *loopFixture) {
+			groupOf(fx, "feeds/ipv4")["updateFrequency"], groupOf(fx, "feeds/dnsbl")["updateFrequency"] = "Never", "Never"
+			lose(t, filepath.Join(fx.db, "original", "A_v4.orig"))
+		}, manual(), false},
 		{"nothing is due", func(t *testing.T, fx *loopFixture) { lose(t, markers(fx)...) }, Request{Trigger: "scheduled"}, false},
 		{"past the retry cap", func(t *testing.T, fx *loopFixture) { fx.settings["ingest"]["skipFeedLimit"] = 1 },
 			Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "dnsbl:D"}}, false},
@@ -198,11 +202,14 @@ func TestAFeedThatLeavesTheSettingsClosesItsFailure(t *testing.T) {
 
 // A feed on hold that has its list is not downloaded again: no later Update could close its failure.
 func TestAHeldFeedClosesItsFailure(t *testing.T) {
-	fx := failingFeeds(t)
-	groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)["state"] = "hold"
-	fx.reply(t)
-	must(t, fx, manual(), 2000, false)
-	wantOpen(t, fx, "on hold", openD)
+	for _, frequency := range []string{"01hour", "Never"} {
+		fx := failingFeeds(t)
+		group := groupOf(fx, "feeds/ipv4")
+		group["updateFrequency"], group["feeds"].([]any)[0].(map[string]any)["state"] = frequency, "hold"
+		fx.reply(t)
+		must(t, fx, manual(), 2000, false)
+		wantOpen(t, fx, "on hold, "+frequency, openD)
+	}
 }
 
 // GIVEN an open failure of a check, outside the apply window, which no build follows
@@ -300,7 +307,8 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 
 // GIVEN a feed whose pre-script fails (issue #5337): on the copy Core has, or on a new download, which Core does not keep
 // WHEN a Reload parses the copy again and the script works
-// THEN the failure on the copy closes, and the one on the new download stays until the source is asked again.
+// THEN the failure on the copy closes, and the one on the new download stays until the source is asked again. An Update that leaves the feed
+// as it is before that closes neither.
 func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -329,6 +337,24 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 			wantOpen(t, fx, "after the script failed", "feed/ipv4:A_v4 script script_failed 1000")
 
 			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
+			// set to Never and without its saved download, the feed is left as it is: nothing settles its failure (issue #5857)
+			group, baseline := groupOf(fx, "feeds/ipv4"), filepath.Join(fx.db, "original", "A_v4.orig")
+			frequency := group["updateFrequency"]
+			group["updateFrequency"] = "Never"
+			fx.reply(t)
+			if err := os.Rename(baseline, baseline+".away"); err != nil {
+				t.Fatal(err)
+			}
+			for _, force := range []string{"none", "parse", "both"} {
+				must(t, fx, Request{Trigger: "manual", Scope: "both", Force: force}, 1500, false)
+				wantOpen(t, fx, "set to Never, force "+force, "feed/ipv4:A_v4 script script_failed 1000")
+			}
+			if err := os.Rename(baseline+".away", baseline); err != nil {
+				t.Fatal(err)
+			}
+			group["updateFrequency"] = frequency
+			fx.reply(t)
+
 			must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "parse"}, 2000, false)
 			wantOpen(t, fx, "after the Reload", tc.after...)
 			must(t, fx, onlyA, 3000, false)
@@ -874,11 +900,14 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 		"past the retry cap":      {worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, nil, "none", 0},
 		"stopped for its set": {worklist.Item{Feed: ip, Stopped: "credential_missing", Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{},
 			&apply.Issue{Stage: "download", Code: "credential_missing"}, "1", 0},
-		"a custom list":             {worklist.Item{Feed: custom, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
-		"a whois list":              {worklist.Item{Feed: whois, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
-		"an ASN list":               {worklist.Item{Feed: asn, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
-		"a category, not parsed":    {worklist.Item{Feed: category, Change: changed}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
-		"a custom list, not parsed": {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
+		"a custom list":                     {worklist.Item{Feed: custom, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
+		"a whois list":                      {worklist.Item{Feed: whois, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
+		"an ASN list":                       {worklist.Item{Feed: asn, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
+		"a list set to Never, parsed again": {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{Kept: true}, issue, "none", 1},
+		"a whois list set to Never":         {worklist.Item{Feed: whois, Change: unchanged}, feedstage.Result{Kept: true}, nil, "none", 0},
+		"a custom list set to Never":        {worklist.Item{Feed: custom, Change: unchanged}, feedstage.Result{Kept: true}, nil, "none", 0},
+		"a category, not parsed":            {worklist.Item{Feed: category, Change: changed}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
+		"a custom list, not parsed":         {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
 	} {
 		u := &updater{}
 		u.didFeed(tc.item, tc.r, tc.issue)

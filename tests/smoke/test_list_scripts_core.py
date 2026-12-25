@@ -84,7 +84,7 @@ def test_an_upgraded_script_reference_runs_from_core(scripts_vm: SmokeVM) -> Non
         assert read["status"] == 200 and read["body"]["content"] == body, f"ReadListScript {name}: {read}"
 
         before = h.core_update_view(vm)["update"]
-        reply = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip", "force": "download"})
+        reply = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip", "forceDownload": "scheduled"})
         assert reply["status"] == 200, f"StartUpdate was not admitted: {reply}"
         view = h.await_core_update_end(vm, before=before, watchdog=UPDATE_WATCHDOG)
         assert view["update"]["result"] == "success", f"the Update did not succeed: {view['update']}"

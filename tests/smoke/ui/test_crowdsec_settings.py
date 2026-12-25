@@ -363,7 +363,7 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
     key = f"smoke4788-{uuid.uuid4().hex}"
     secret = f"smoke4788-{uuid.uuid4().hex}"
     await_core_up(vm)
-    start = helpers.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "dnsbl", "force": "none"})
+    start = helpers.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "dnsbl"})
     assert start["status"] == 200, f"the held Update was not started: {start}"
     helpers.wait_until(lambda: helpers.hook_marker_exists(vm, entered), timeout=HELD_SALVAGE_S, interval=1.0)
 

@@ -31,8 +31,8 @@ pytestmark = pytest.mark.ui_e2e
 # Generous salvage caps, never assertions: an expiry is a stuck run (stuck/environment), not a verdict.
 HELD_SALVAGE_S = 90.0
 FINISH_SALVAGE_S = 300.0
-# What the page says in its status box once Core admitted a manual Update of scope dnsbl and force none.
-RUNNING_LINE = "Running: scope=dnsbl force=none"
+# What the page says in its status box once Core admitted a manual Update of scope dnsbl with nothing forced.
+RUNNING_LINE = "Running: scope=dnsbl parse=no download=none"
 
 
 def _poll(webui: WebUI, after: str | None = None) -> dict[str, Any]:
@@ -108,11 +108,11 @@ def held_update(smoke_vm: helpers.SmokeVM, webui: WebUI, package_enabled: None) 
         smoke_vm.ssh("/bin/rm", "-f", entered, release, f"{helpers.HOOK_SCRIPT_DIR}/{script}")
 
 
-def _run_now(webui: WebUI, scope: str = "dnsbl", force: str = "none") -> str:
-    """Submit Run Now for ``scope`` and ``force``; the page's answer."""
+def _run_now(webui: WebUI, scope: str = "dnsbl", download: str = "none") -> str:
+    """Submit Run Now for ``scope`` and the forced ``download``; the page's answer."""
     resp = webui.post(
         UPDATE_PAGE,
-        overrides={"pfb_scope": scope, "pfb_force_mode": force},
+        overrides={"pfb_scope": scope, "pfb_force_download": download},
         submit=("run", "Run Now"),
         timeout=SAVE_TIMEOUT,
     )
@@ -126,9 +126,9 @@ def test_run_now_is_followed_to_its_end_and_a_second_run_is_refused(
 
     Scenario:
       Given no Update is running and a pre-update hook holds the next one,
-      When Run Now is submitted for scope dnsbl, force none,
+      When Run Now is submitted for scope dnsbl with nothing forced,
       Then the page says it started that Update,
-      And once the hook is entered the first poll shows running:true for a manual dnsbl Update with force none;
+      And once the hook is entered the first poll shows running:true for a manual dnsbl Update with nothing forced;
 
       When a plain page load and a second Run Now arrive while it runs,
       Then the page load says an update is running and wires the poller, and the second Run Now is told
@@ -153,11 +153,10 @@ def test_run_now_is_followed_to_its_end_and_a_second_run_is_refused(
     first = _poll(webui)
     assert first["running"] is True, f"the held Update must be running: {first!r}"
     assert first["done"] is False
-    assert (first["update"]["trigger"], first["update"]["scope"], first["update"]["force"]) == (
-        "manual",
-        "dnsbl",
-        "none",
-    ), f"Core's Update is not the one Run Now asked for: {first['update']!r}"
+    asked = {key: first["update"][key] for key in ("trigger", "scope", "forceParse", "forceDownload")}
+    assert asked == {"trigger": "manual", "scope": "dnsbl", "forceParse": False, "forceDownload": "none"}, (
+        f"Core's Update is not the one Run Now asked for: {first['update']!r}"
+    )
     started_at = first["update"]["startedAt"]
 
     page = webui.get(UPDATE_PAGE).text

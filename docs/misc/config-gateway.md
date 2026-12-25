@@ -437,7 +437,7 @@ Authorization = property of **write**, not call site (generalises
     rendered, and a stale stored key is ignored); a `geoip` row ignores the global limits and the
     list's own. The synthesized DNSBLIP list has no row of its own, so it takes the
     global limits. The shared parser applies them only while IP-tab Suppression is on, and a changed
-    limit takes effect on the next IP reparse (Run Now with Force: Parse, scope IP or Both).
+    limit takes effect on the next IP reparse (Run Now with Force parse, scope IP or Both).
 - **Gateway decider** (Go, `decider/pfb_unbound_idn.go`): **`IdnMode` enum** keeps internal cases
   `All = 'on'`, `Confusable = 'confusable'`, `Off = 'off'`. It is Core's `idnMode` setting as it is:
   Core's schema admits only those three values. The Toggle enum is a PHP-only adapter: Core holds each toggle as a bool.

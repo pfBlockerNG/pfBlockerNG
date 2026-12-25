@@ -579,7 +579,7 @@ function pfBlockerNG_get_header($mode='') {
 			// would otherwise be misclassified as the dedup-sanity sentinel entry.
 			$pfb_ip_other	= array_filter($pfb_ip_open, fn ($entry) => $entry['stage'] !== 'dedup');
 			$pfb_msg	= empty($pfb_ip_other)
-				? 'pfBlockerNG deDuplication is out of sync. Use \'Run Now\' on \'Update\' with \'Force\' set to \'Parse\' to correct.'
+				? 'pfBlockerNG deDuplication is out of sync. Use \'Run Now\' on \'Update\' with \'Force parse\' enabled to correct.'
 				: sprintf('pfBlockerNG has %d open issue(s). See the Failed Downloads list below.', count($pfb_ip_open));
 		}
 	} else {
@@ -639,7 +639,7 @@ function pfBlockerNG_get_header($mode='') {
 				if (!empty($pfb['dnsbl_core_down'])) {
 					$stats[$key][$type] = "<span title=\"The pfBlockerNG service did not give the DNSBL statistics: check pfb_core in Status &gt; Services.\">Unknown</span>";
 				} elseif (isset($pfb['dnsbl_missing'])) {
-					$stats[$key][$type] = "<span title=\"*** The DNSBL statistics database is missing; use 'Run Now' on 'Update' with 'Run Scope' set to 'DNSBL' and 'Force' set to 'Parse' to recover! ***\">Unknown</span>";
+					$stats[$key][$type] = "<span title=\"*** The DNSBL statistics database is missing; use 'Run Now' on 'Update' with 'Run Scope' set to 'DNSBL' and 'Force parse' enabled to recover! ***\">Unknown</span>";
 				} else {
 					$stats[$key][$type] = htmlspecialchars($pfb_table['stats']['DNSBL'] ?? '');
 				}

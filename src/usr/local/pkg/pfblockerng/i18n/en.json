@@ -157,7 +157,7 @@
 	"ip.suppression_cidr.ipv6.help": "Reduces an IPv6 range broader than this limit to a single address, for the DNSBL IPs alias (pfB_DNSBLIP_v6) and every IPv6 list. Applies only when **Suppression** is enabled. Not applied to GeoIP feeds.",
 	"ip.suppression_cidr.ipv6.label": "IPv6",
 	"ip.suppression_cidr.label": "Suppression CIDR Limit",
-	"ip.suppression_list.help.apply": "After manually adding addresses, open **Update**, set **Run Scope** to **IP** and **Force** to **Parse**, then use **Run Now**.",
+	"ip.suppression_list.help.apply": "After manually adding addresses, open **Update**, set **Run Scope** to **IP**, enable **Force parse**, then use **Run Now**.",
 	"ip.suppression_list.ipv4.error.mask": "IPv4 Suppression: Invalid mask [ {entry} ]. Mask must be between /8 and /32.",
 	"ip.suppression_list.ipv4.error.subnet": "IPv4 Suppression: Invalid IPv4 subnet address defined [ {entry} ]",
 	"ip.suppression_list.ipv4.help.alerts": "Enable **Suppression** and use the **+** icon on **Reports** > **Alerts** to add IPv4 addresses automatically to **IPv4 Suppression**; the next Update removes them from the Deny alias table.",

@@ -18,7 +18,8 @@ func TestProbeSourceRecordGoesWithItsBody(t *testing.T) {
 		t.Error("Recover left the source record's temporary")
 	}
 
-	for _, force := range []string{"none", "download"} {
+	// The forced download fetches the source itself, which has not changed.
+	for force, want := range map[string]string{"none": "changed", "download": "unchanged"} {
 		stage, feed, source := localStage(t)
 		live := filepath.Join(stage.Paths.FeedDir, feed.Name)
 		writeFile(t, source, "198.51.100.1\n")
@@ -28,8 +29,8 @@ func TestProbeSourceRecordGoesWithItsBody(t *testing.T) {
 		writeFile(t, live+".probe", "198.51.100.2\n")
 		writeFile(t, live+".probe.src", "0123")
 		r := stage.Run(t.Context(), feed, Change{Verdict: VerdictChanged, Force: force})
-		if r.Disposition != "changed" {
-			t.Fatalf("force %s: run = %+v, want changed", force, r)
+		if r.Disposition != want {
+			t.Fatalf("force %s: run = %+v, want %s", force, r, want)
 		}
 		if regularExists(live+".probe") || regularExists(live+".probe.src") {
 			t.Errorf("force %s: the body stands %v, its record stands %v; want both gone", force, regularExists(live+".probe"),

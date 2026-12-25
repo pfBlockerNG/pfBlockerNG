@@ -7,6 +7,14 @@ import (
 	"testing"
 )
 
+// WHEN a commit publishes the answer of a Custom List THEN the record of what it was resolved from comes after every list: with an old list a
+// new record would keep the text from being resolved (#5857).
+func TestTheRecordOfACustomListIsPublishedLast(t *testing.T) {
+	if last := published[len(published)-1]; last != ResolvedSource {
+		t.Errorf("the last file published is %q, want %q", last, ResolvedSource)
+	}
+}
+
 // Scenario: a COMMIT is cut short, names a file twice, or removes what it may not.
 // Given a run folder whose COMMIT names a file twice, removes a file it also renames, ends without its last line feed,
 // removes a published list (only a file the run is seeded with may be removed), or names a bare suffix without the feed's

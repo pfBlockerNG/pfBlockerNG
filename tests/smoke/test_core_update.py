@@ -77,13 +77,16 @@ def test_start_update_runs_a_manual_update_and_it_ends_with_its_log(core_vm: Smo
     await_idle(vm)
     before = h.core_update_view(vm)["update"]
 
-    reply = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "both", "force": "none"})
+    reply = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "both"})
     assert reply["status"] == 200 and not reply["body"], f"StartUpdate was not admitted: {reply}"
 
     view = h.await_core_update_end(vm, before=before, watchdog=UPDATE_WATCHDOG)
     update = view["update"]
     assert view["running"] is False, f"GetUpdate must say the Update is over: {view}"
-    assert (update["trigger"], update["scope"], update["force"]) == ("manual", "both", "none"), f"the request: {update}"
+    asked = {key: update[key] for key in ("trigger", "scope", "forceParse", "forceDownload")}
+    assert asked == {"trigger": "manual", "scope": "both", "forceParse": False, "forceDownload": "none"}, (
+        f"the request: {update}"
+    )
     assert update["result"] == "success", f"the manual Update did not succeed: {update}"
     assert update["finishedAt"] >= update["startedAt"] > 0, f"the Update's times: {update}"
     assert isinstance(view["next"], str), f"the cursor is a string (it exceeds 2^53): {view['next']!r}"
@@ -118,12 +121,12 @@ def test_a_second_start_update_while_one_runs_gets_conflict(core_vm: SmokeVM) ->
     h.set_update_hooks(vm, [hook])
     try:
         before = h.core_update_view(vm)["update"]
-        first = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "both", "force": "none"})
+        first = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "both"})
         assert first["status"] == 200, f"the first StartUpdate must be admitted: {first}"
         assert h.wait_until(lambda: h.hook_marker_exists(vm, entered), timeout=UPDATE_WATCHDOG), (
             "the pre hook never ran: the first Update does not hold the gate"
         )
-        second = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip", "force": "none"})
+        second = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip"})
         assert second["status"] == 409, f"a second Update while one runs must be refused with 409: {second}"
         assert second["body"]["error"]["code"] == "conflict", f"the second refusal's code: {second}"
         vm.ssh("/usr/bin/touch", release)
@@ -156,14 +159,14 @@ def test_a_manual_update_leaves_the_schedules_last_run_alone(core_vm: SmokeVM) -
         )
         before = h.core_update_view(vm)["update"]
 
-        for force in ("none", "download"):
-            reply = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip", "force": force})
-            assert reply["status"] == 200, f"StartUpdate (force={force}) was not admitted: {reply}"
+        for download in ("none", "scheduled"):
+            reply = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip", "forceDownload": download})
+            assert reply["status"] == 200, f"StartUpdate (forceDownload={download}) was not admitted: {reply}"
             view = h.await_core_update_end(vm, before=before, watchdog=UPDATE_WATCHDOG)
             before = view["update"]
             after = schedule_feeds(vm)
             assert after is not None and after["lastRun"] == feeds["lastRun"], (
-                f"a manual Update (force={force}) moved the schedule's lastRun: before={feeds} after={after}"
+                f"a manual Update (forceDownload={download}) moved the schedule's lastRun: before={feeds} after={after}"
             )
 
 

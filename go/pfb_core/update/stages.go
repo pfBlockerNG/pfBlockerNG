@@ -529,7 +529,7 @@ func (u *updater) changeDetection() error {
 	}
 	waiting := PendingApply(u.stateDir, u.settings)
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
-		Force: cmp.Or(u.req.Force, "none"),
+		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
 		ExtrasChanged: u.extrasOut.Changed, PendingApply: waiting,
@@ -542,8 +542,8 @@ func (u *updater) changeDetection() error {
 		return err
 	}
 	u.plan = plan
-	// A Reload keeps the answer that a Domain/AS list has, and no record says which names that list was last resolved from: a change that waits may
-	// be that list's, so it is left to the apply Update it asks for (issue #5831).
+	// A Reload resolves no Domain/AS list that has an answer: a change that waits may be a new text of one, so it is left to the apply Update
+	// it asks for (issue #5831).
 	if u.req.Force == "parse" && waiting &&
 		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {
 		u.token, u.fileToken = nil, ""

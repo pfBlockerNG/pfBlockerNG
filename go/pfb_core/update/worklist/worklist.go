@@ -53,6 +53,7 @@ type Input struct {
 	// a manual one's scope (ip, dnsbl, both) and force (none, parse, download, both). The other triggers' scope and force
 	// are not read: Core never sends them, and today's program reads them as both and none.
 	Trigger, Scope, Force string
+	AllFeeds              bool     // a forced download (force download or both) takes the feeds that keep their list too (keepsList)
 	Feeds                 []string // the feed ids a scheduled or retry Update names
 	// PendingFeeds are the feeds earlier Updates left to the apply (Plan.PendingFeeds), which the Core Updater's state
 	// carries (sub-slice 9i).
@@ -249,12 +250,14 @@ func refusedListSource(c candidate) bool {
 		feedstage.ListsPublished(c.dir, c.feed)
 }
 
+func keepsList(c candidate) bool { return feedstage.KeepsList(c.dir, c.feed) }
+
 // stillPending are the feeds of the settings, in walk order, pending, in extra or waiting for a value of their credential set, and
 // not done, without those that can never be built.
 func (b *builder) stillPending(cands []candidate, done map[string]bool, extra []string) []string {
 	never, waits := map[string]bool{}, map[string]bool{}
 	for _, c := range cands {
-		never[c.feed.ID], waits[c.feed.ID] = b.never(c), c.walked && c.stop == "credential_missing"
+		never[c.feed.ID], waits[c.feed.ID] = b.never(c), c.walked && c.stop == "credential_missing" && !keepsList(c)
 	}
 	var out []string
 	for _, id := range b.configured {
@@ -296,10 +299,10 @@ func (b *builder) settle(plan Plan, cands []candidate) Plan {
 
 // build is the item of a pending feed, and whether it leaves pending: a feed the plan runs anyway is handed to the stage
 // as changed, unless its force already downloads it, a Reload parses it from the baseline, or the walk checked it, whose
-// verdict stands (past the retry cap or failed, it stays pending); a held feed with its list is held, as the walk holds
-// it.
+// verdict stands (past the retry cap or failed, it stays pending); a feed that keeps its list (keepsList) is held, as the walk
+// holds one on Hold.
 func (b *builder) build(c candidate, item Item, planned bool) (Item, bool) {
-	held := c.stop == "" && c.feed.State == "hold" && feedstage.ListsPublished(c.dir, c.feed)
+	held := c.stop == "" && keepsList(c)
 	switch {
 	case !planned && held:
 		item = b.hold(c, "none")
@@ -330,7 +333,7 @@ func (b *builder) build(c candidate, item Item, planned bool) (Item, bool) {
 }
 
 // hold is the walk's rule for a held feed with its list: not checked and not built. The stage removes a fail marker only
-// after a download, which a held feed never makes, so the walk consumes it for every held feed, as today's does: else the
+// after a download, which a held feed makes only when all feeds are forced, so the walk consumes it for every held feed, as today's does: else the
 // marker would make every later scheduled Update due.
 func (b *builder) hold(c candidate, force string) Item {
 	return b.consumeFail(c, b.prepare(c, feedstage.Change{Verdict: feedstage.VerdictUnchanged, Force: force}))
@@ -384,14 +387,14 @@ func unpublished(c candidate) bool {
 }
 
 // pass is a pass without a check (the former PHP sync_package_pfblockerng() called directly): every feed of the scope, a feed
-// with a fail marker or without its lists downloaded, any other reused, or every one parsed again for force parse, which takes the
-// text of a typed Custom List from the settings in an Update of both scopes.
+// with a fail marker or without its lists downloaded, any other reused, or every one parsed again
+// for force parse, which takes the text of a typed Custom List from the settings in an Update of both scopes.
 func (b *builder) pass(cands []candidate, force string) Plan {
 	plan := Plan{Decision: Now}
 	for _, c := range cands {
 		switch {
-		case force != "parse" && c.stop == "" && c.feed.State == "hold" && feedstage.ListsPublished(c.dir, c.feed):
-			plan.Items = append(plan.Items, b.hold(c, force)) // held, as the walk holds it; a Reload is never held
+		case force != "parse" && c.stop == "" && keepsList(c):
+			plan.Items = append(plan.Items, b.hold(c, force)) // as the walk holds it; a Reload holds none
 			continue
 		case refusedListSource(c) && (force != "parse" || !regularExists(c.path(".orig"))):
 			// A Reload parses a saved baseline again without resolving the source.
@@ -415,15 +418,15 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 	return plan
 }
 
-// walk is the former PHP pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and every feed with a fail marker; a Force
-// Check (forceAll) runs those of the scope with the force, unchecked, and every Custom List, of a group updated Never too (issue
-// #5718). The feeds of such a group stay out, but for one without its lists or its saved download in an Update of both scopes, which settles the change that
-// added it (issue #5831).
+// walk is the former PHP pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and those with a fail marker. A forced
+// download (forceAll) runs, unchecked, the feeds of the scope and every Custom List (issue #5718), but of a group updated Never only a feed
+// that lacks its list or its saved download, or that force both parses again, unless AllFeeds takes all (issue #5857).
 func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool) Plan {
 	force := "none"
 	if forceAll {
 		force = b.in.Force
 	}
+	all := forceAll && b.in.AllFeeds
 	var plan Plan
 	found := b.buildable(cands) // today's $pfb['update_cron']: a check found a change, or feeds are left to build
 	var changed []string        // the feeds today's check marks for an update ({header}.update)
@@ -439,10 +442,11 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Verdict: feedstage.VerdictChanged, Force: force}))
 			}
 			continue
-		case !c.walked && !(forceAll && (c.feed.Custom || b.in.Scope == "both" && !fetched(c))):
+		case !c.walked && !all && !(forceAll && (c.feed.Custom || force == "both" || !fetched(c))):
 			continue
-		case c.stop == "" && c.feed.State == "hold" && feedstage.ListsPublished(c.dir, c.feed):
-			// A named feed is a success; a held feed that cannot be prepared is reported, named or not.
+		case !all && c.stop == "" && keepsList(c):
+			// The stage holds it, or for force both parses it again. A named feed is a success; a held feed that cannot be prepared is
+			// reported, named or not.
 			item := b.hold(c, force)
 			if item.Stopped == "" && pending[id] {
 				item.Outcome = OutcomeSuccess
@@ -454,7 +458,7 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 		case !selected && (c.stop != "" || !present(c.path(".fail"))):
 			continue
 		}
-		item := b.prepare(c, feedstage.Change{Force: force})
+		item := b.prepare(c, feedstage.Change{Force: force, AllFeeds: all})
 		if item.Stopped == "" && !forceAll {
 			v := b.check(c)
 			found = found || v.found
@@ -633,11 +637,15 @@ func (b *builder) feeds(scope string) []listed {
 			walked := text(group, "updateFrequency") != "Never"
 			for _, row := range list(group, "feeds") {
 				if text(row, "state") != "disabled" && text(row, "url") != "" {
-					out = append(out, listed{Feed: feedFor(kind, group, row, b.in.Settings["credentials"]), walked: walked})
+					f := feedFor(kind, group, row, b.in.Settings["credentials"])
+					f.Never = !walked && f.Format != "geoip" // which asks no source
+					out = append(out, listed{Feed: f, walked: walked})
 				}
 			}
 			if custom := text(group, "customList"); custom != "" {
-				out = append(out, listed{Feed: customFeedFor(kind, group, custom)})
+				f := customFeedFor(kind, group, custom)
+				f.Never = !walked
+				out = append(out, listed{Feed: f})
 			}
 		}
 	}
@@ -720,7 +728,7 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 		case err != nil:
 			c.stop = "feed_folder_unrecoverable"
 		case f.Missing != nil && b.in.Force == "parse" && regularExists(c.path(".orig")),
-			f.Missing != nil && b.in.Force != "parse" && f.State == "hold" && feedstage.ListsPublished(c.dir, f.Feed):
+			f.Missing != nil && !b.in.AllFeeds && keepsList(c):
 			// makes no request
 		case f.Missing != nil:
 			// Its fail marker goes: it would start a retry each quarter hour, and no retry can download the feed.

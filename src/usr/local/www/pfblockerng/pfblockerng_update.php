@@ -77,23 +77,23 @@ if ($_POST) {
 	$pconfig = $_POST;
 }
 
-// Wizard handler (updated to the explicit API: scope=both, force=parse).
+// Wizard handler: both scopes, forced parse.
 $pfb_wizard = FALSE;
 if (isset($_GET) && isset($_GET['wizard']) && $_GET['wizard'] == 'reload') {
 	$pconfig['run']            = '';
 	$pconfig['pfb_scope']      = 'both';
-	$pconfig['pfb_force_mode'] = 'parse';	// reparse cached lists, no re-download
+	$pconfig['pfb_force_parse'] = 'on';	// reparse cached lists, no re-download
 	$pfb_wizard                = TRUE;
 }
 
-// Validate user-supplied scope and force mode; default to 'both' / 'none' for unexpected input.
+// Validate user-supplied scope and forced parts; default to 'both', no parse and 'none' for unexpected input.
 $pfb_allowed_scopes = array('ip', 'dnsbl', 'both');
 if (isset($pconfig['pfb_scope']) && !in_array($pconfig['pfb_scope'], $pfb_allowed_scopes, TRUE)) {
 	$pconfig['pfb_scope'] = 'both';
 }
-if (isset($pconfig['pfb_force_mode']) && !in_array($pconfig['pfb_force_mode'], array('none', 'parse', 'download', 'both'), TRUE)) {
-	$pconfig['pfb_force_mode'] = 'none';
-}
+$pfb_force_parse	= ($pconfig['pfb_force_parse'] ?? '') === 'on';
+$pfb_force_download	= is_string($pconfig['pfb_force_download'] ?? NULL) ? $pconfig['pfb_force_download'] : '';
+$pfb_force_download	= (PfbForceDownload::tryFrom($pfb_force_download) ?? PfbForceDownload::None)->value;
 
 // Define default Alerts Tab href link (Top row)
 $get_req = pfb_alerts_default_page();
@@ -262,21 +262,28 @@ $group->add(new Form_Checkbox(
 $group->setHelp('Which lists to update.');
 $section->add($group);
 
-// Force mode — mutually-exclusive radios. None = a plain detector-respecting run.
-$pfb_force_mode = $pconfig['pfb_force_mode'] ?? 'none';
-$group = new Form_Group('Force');
-$group->add(new Form_Checkbox('pfb_force_mode', NULL, 'None',     $pfb_force_mode === 'none',     'none'))
-	->displayAsRadio('pfb_force_none')->setAttribute('title', 'Normal run — reload only what changed.')->setWidth(2);
-$group->add(new Form_Checkbox('pfb_force_mode', NULL, 'Parse',    $pfb_force_mode === 'parse',    'parse'))
-	->displayAsRadio('pfb_force_parse')->setAttribute('title', 'Reload all lists regardless of changes (no re-download).')->setWidth(2);
-$group->add(new Form_Checkbox('pfb_force_mode', NULL, 'Download', $pfb_force_mode === 'download', 'download'))
-	->displayAsRadio('pfb_force_download')->setAttribute('title', 'Re-fetch all list files (reload only if changes are detected).')->setWidth(2);
-$group->add(new Form_Checkbox('pfb_force_mode', NULL, 'Both',     $pfb_force_mode === 'both',     'both'))
-	->displayAsRadio('pfb_force_both')->setAttribute('title', 'Re-fetch all list files and reload all lists regardless of changes.')->setWidth(2);
-$group->setHelp('<strong>None:</strong> reload only what changed (normal run).<br />'
-	. '<strong>Parse:</strong> reload all lists regardless of changes (no re-download).<br />'
-	. '<strong>Download:</strong> re-fetch all list files (reload only if changes are detected).<br />'
-	. '<strong>Both:</strong> re-fetch all list files and reload all lists regardless of changes.');
+$section->addInput(new Form_Checkbox(
+	'pfb_force_parse',
+	'Force parse',
+	'Enable',
+	$pfb_force_parse,
+	'on'
+))->setHelp('Process all lists again, also when nothing changed. Default: <strong>Disabled</strong>.');
+
+$group = new Form_Group('Force download');
+foreach (PfbForceDownload::cases() as $pfb_choice) {
+	$group->add(new Form_Checkbox('pfb_force_download', NULL, $pfb_choice->label(), $pfb_force_download === $pfb_choice->value, $pfb_choice->value))
+		->displayAsRadio("pfb_force_download_{$pfb_choice->value}")->setWidth(3);
+}
+$group->setHelp('What to download again. Default: <strong>None</strong>.'
+	. '<div class="infoblock"><dl>'
+	. '<dt>None</dt><dd>Nothing. The update downloads what it would by itself.</dd>'
+	. '<dt>Scheduled feeds</dt><dd>Every enabled feed. One that has its list is left out when it is on <strong>HOLD</strong>, '
+	. 'or when the <strong>Update Frequency</strong> of its group is <strong>Never</strong>.</dd>'
+	. '<dt>All feeds</dt><dd>Every enabled feed, those on <strong>HOLD</strong> and in groups set to <strong>Never</strong> included. The settings do not change.</dd>'
+	. '</dl><p>A feed whose download fails keeps the list it has. Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again '
+	. 'only if its group has a <strong>Pre-process Script</strong> or a <strong>Post-process Script</strong>.</p>'
+	. '<p>None of these is downloaded again:</p><ul><li>MaxMind</li><li>ASN</li><li>TOP1M</li><li>DNSBL Category</li></ul></div>');
 $section->add($group);
 
 $group = new Form_Group(NULL);
@@ -372,12 +379,12 @@ if (isset($pconfig['log_view']) && $pconfig['log_view'] !== 'View') {
 	$pfb_poll_status = gettext("Log Viewing in progress.    ** Press 'END VIEW' to Exit ** ");
 }
 
-// Run Now handler (and the Wizard reload): ask Core for a manual Update of the scope with the force mode.
+// Run Now handler (and the Wizard reload): ask Core for a manual Update of the scope with the forced parts.
 // An Update that already runs is reported, and the poller views it.
 if ($pfb['enable'] === PfbToggle::On && isset($pconfig['run']) &&
     isset($pconfig['pfb_scope']) && !empty($pconfig['pfb_scope'])) {
 	$pfb_poll = TRUE;
-	pfbupdate_status(pfb_update_start($pconfig['pfb_scope'], $pconfig['pfb_force_mode'] ?? 'none', 'pfb_core_call'));
+	pfbupdate_status(pfb_update_start($pconfig['pfb_scope'], $pfb_force_parse, $pfb_force_download, 'pfb_core_call'));
 
 	if ($pfb_wizard) {
 

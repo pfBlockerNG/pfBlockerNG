@@ -87,6 +87,9 @@ type Feed struct {
 	// instead of creating it (pfb_download_failure()). The caller computes it from today's failure count: the skipfeed
 	// setting against $pfb['failed'][$header], as pfb_download_failure() does (worklist.Build).
 	SkipFeedPassed bool
+	// Never: a feed of a group updated Never but for a geoip feed, which asks no source. As one on Hold, it is
+	// downloaded or resolved again only with Change.AllFeeds once it has its list (KeepsList, issue #5857).
+	Never bool
 }
 
 // Result is what a run did. Disposition is changed (the source changed and the feed was parsed), reparsed (parsed again from
@@ -118,6 +121,8 @@ type Result struct {
 	NotPlainText string `json:"notPlainText,omitempty"`
 	// SameCopy is whether a transfer whose script or parse failed brought the bytes of the copy Core has.
 	SameCopy bool `json:"sameCopy,omitempty"`
+	// Kept: a feed of a group updated Never kept what it has (KeepsList): its source was not asked. Held, it was not parsed either.
+	Kept bool `json:"kept,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -152,6 +157,8 @@ type Change struct {
 	Verdict Verdict
 	Reason  string // a failed verdict's reason, feedfetch's; reported only when it names no path or credential
 	Force   string // none, parse (from the baseline), download, or both (download and drop the digests too)
+	// AllFeeds: a forced download also of a feed on Hold or of a group updated Never that has its list (issue #5857).
+	AllFeeds bool
 }
 
 // step is a test seam: called at the named boundaries of a run. Production never sets it.
@@ -207,6 +214,15 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		return failedFeed(f.ID, "fetch", "baseline_unavailable")
 	}
 	hasOrig := baseline != nil
+	// Only AllFeeds fetches a feed again that is on Hold or of a group updated Never and has its list (issue #5857): forced both, it is
+	// parsed alone. Without its saved download there is nothing to parse again either. The lists may be back after a reboot only since
+	// the work list was decided (issue #5002), so the stage decides this again.
+	keeps := KeepsList(dir, f)
+	kept := !change.AllFeeds && keeps
+	defer func() { result.Kept = kept && f.Never && f.State != "hold" }()
+	if kept && change.Force == "both" {
+		change.Force = "parse"
+	}
 	force := change.Force
 	if force == "parse" && !hasOrig {
 		force = "download"
@@ -214,17 +230,26 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// A script that does not resolve is no script for Hold (apply.inc:2641), nor, for a post-script, for reuse (apply.inc:4071).
 	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
 	post, _ := s.listScript(f.PostScript, f.Kind, "post")
-	// A Reload (force parse) is never held, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
-	if f.State == "hold" && change.Force != "parse" {
+	if kept && !hasOrig {
+		result.Disposition = "held"
+		return result
+	}
+	// A Reload (force parse) parses the saved download, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
+	if f.State == "hold" && change.Force != "parse" && !change.AllFeeds {
 		// Hold is download once: held while its published list stands, unless a script asks for the download to be parsed
 		// again; a list that is gone is parsed again from the download, and a feed never downloaded downloads once.
 		switch {
-		case parsedArtifactsExist(live, f.Kind) && (!hasOrig || pre == "" && post == ""):
+		case kept && pre == "" && post == "":
 			result.Disposition, result.Reason = "held", "hold"
 			return result
 		case hasOrig:
 			force = "parse"
 		}
+	}
+
+	reuse := f.Never && kept && change.Force != "parse"
+	if reuse {
+		force, change.Verdict = "none", VerdictUnchanged
 	}
 
 	runDir, err := openRun(dir, f.Name)
@@ -309,7 +334,11 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
+		case reuse: // the source is not asked, a whois or asn feed's neither: the reuse rule below decides
 		case f.Custom && !f.WhoisConvert:
+			if removeIfExists(feedPath(feed, ResolvedSource)) != nil { // the text replaces the answer the record is of
+				return failedFeed(f.ID, "fetch", "custom_source_unavailable")
+			}
 			same, err := sameFileContents(origPath, f.CustomText)
 			if err != nil {
 				return failedFeed(f.ID, "fetch", "custom_source_unavailable")
@@ -374,6 +403,13 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			if ctx.Err() != nil || whois.Reason != "" || !whois.Found {
 				return failedFeed(f.ID, "whois", "whois_failed")
 			}
+			record := feedPath(feed, ResolvedSource)
+			if f.Custom && (removeIfExists(record) != nil || newFile(record, func(w io.Writer) error {
+				_, err := io.WriteString(w, digest.Bytes([]byte(f.CustomText)))
+				return err
+			}) != nil) {
+				return failedFeed(f.ID, "whois", "whois_failed")
+			}
 			sourceChanged, whoisPartial, whoisNoPrefixes = true, whois.Failed, whois.NoPrefixesOnly
 		default:
 			if force == "none" && change.Verdict == "" {
@@ -422,7 +458,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				switch {
 				case cancelled:
 					reason = "cancelled"
-				case f.SkipFeedPassed:
+				case f.SkipFeedPassed || keeps: // a forced download that nothing retries (issue #5857)
 					clearFail = true
 				default:
 					file, err := create(feedPath(feed, ".fail"))
@@ -471,6 +507,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	disposition := "reparsed"
 	if sourceChanged {
 		disposition = "changed"
+	}
+	if change.Force == "download" && !f.Custom {
+		force = "none" // the download was forced, not the parse: a file that turns out unchanged is not processed again (issue #5906)
 	}
 	result = s.parseAndPublish(ctx, f, feed, pre, post, force, disposition, whoisPartial, whoisNoPrefixes, result)
 	listOutcome = result.Disposition
@@ -549,6 +588,20 @@ func (s *Stage) Request(f Feed) (feedfetch.Request, string) {
 // ListsPublished reports whether the feed folder dir holds every list a run of f publishes, each a regular file.
 func ListsPublished(dir string, f Feed) bool {
 	return parsedArtifactsExist(feedfetch.Feed{Dir: dir, Name: f.Name}, f.Kind)
+}
+
+// KeepsList reports whether only a forced download of all feeds fetches f again (issue #5857): a feed on Hold, or of a group updated
+// Never, that has its list. A Custom List keeps what its text was resolved to: one with another text, or typed
+// before, is resolved again, and a typed one has nothing to keep.
+func KeepsList(dir string, f Feed) bool {
+	if !f.Never && f.State != "hold" || !ListsPublished(dir, f) {
+		return false
+	}
+	if !f.Custom {
+		return true
+	}
+	record, _ := os.ReadFile(filepath.Join(dir, f.Name+ResolvedSource))
+	return f.WhoisConvert && string(record) == digest.Bytes([]byte(f.CustomText))
 }
 
 func (s *Stage) request(f Feed) (feedfetch.Request, string) {

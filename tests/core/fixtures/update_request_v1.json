@@ -1,6 +1,6 @@
 {
   "description": "Version 1 Update requests as Core writes them to an Update program run without the loop (go/pfb_core/update Request, with version 1 added), which only the Go test binary does since #3977: the Outpost serves version 2 alone. go/pfb_core/update request_fixture_test.go checks that Core writes exactly these requests and that members lists every member a request may hold.",
-  "members": ["version", "trigger", "scope", "force", "feeds", "extras", "lifecycle", "pkgOp"],
+  "members": ["version", "trigger", "scope", "force", "reach", "feeds", "extras", "lifecycle", "pkgOp"],
   "requests": [
     {"version": 1, "trigger": "manual", "scope": "both", "force": "none"},
     {"version": 1, "trigger": "scheduled", "scope": "both", "force": "none", "feeds": ["ipv4:feed_v4", "dnsbl:ads"], "extras": ["extra:dcc", "extra:bl"]},
@@ -9,6 +9,7 @@
     {"version": 1, "trigger": "manual", "scope": "both", "force": "none", "lifecycle": "install", "pkgOp": "upgrade"},
     {"version": 1, "trigger": "manual", "scope": "both", "force": "none", "lifecycle": "install", "pkgOp": "reinstall"},
     {"version": 1, "trigger": "manual", "scope": "both", "force": "none", "pkgOp": "delete"},
-    {"version": 1, "trigger": "apply", "scope": "both", "force": "none", "lifecycle": "install", "pkgOp": "upgrade"}
+    {"version": 1, "trigger": "apply", "scope": "both", "force": "none", "lifecycle": "install", "pkgOp": "upgrade"},
+    {"version": 1, "trigger": "manual", "scope": "both", "force": "download", "reach": "feeds"}
   ]
 }

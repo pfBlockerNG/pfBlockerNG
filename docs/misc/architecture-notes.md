@@ -1305,7 +1305,7 @@ Update or a retry does so only inside the apply window, and one outside it that 
 the database; one asked for by hand does so at any time. A DNSBL Update, or a scheduled one that finds nothing due, does not
 build the IP lists. A new version of the database recomputes nothing by itself: dMax uses it from the next Update that
 recomputes the lists, and Max for each feed from that feed's next change, or for all of them from the next change of a setting
-or Force Reload. While dMax or Max needs the database and there is none, `country_database_missing` is open; it closes once the IP
+or an Update with **Force parse**. While dMax or Max needs the database and there is none, `country_database_missing` is open; it closes once the IP
 lists were built with one.
 
 **Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with the
@@ -2351,13 +2351,14 @@ due-ledger, and apply-on-change.
 
 ### The Update request
 
-Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, scope, force}` request (core-api-protocol.md).
+Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, scope, forceParse, forceDownload}` request (core-api-protocol.md).
 
 - **`trigger`** ∈ `manual` | `apply` | `retry` | `scheduled` — who asked. Core maps it to the ADR-12 hook env
   `PFB_TRIGGER` (`hookTrigger()` in `go/pfb_core/update/stages.go`): a `manual` Update is `update` (`force-reload` with
-  force `parse`), an `apply` Update is `update`, any other is `cron`.
+  a forced parse alone, `cron` with a forced download), an `apply` Update is `update`, any other is `cron`.
 - **`scope`** ∈ `ip` | `dnsbl` | `both` — which side reloads.
-- **`force`** ∈ `none` | `download` | `parse` | `both` — what Core re-does whatever ADR-42's detector says.
+- **`forceParse`** (`true` | `false`) and **`forceDownload`** ∈ `none` | `scheduled` | `feeds` — what Core re-does whatever ADR-42's
+  detector says (issue #5906).
 
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
 `pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade, which a removal skips so it creates nothing,
@@ -2460,12 +2461,12 @@ Not yet: pruning DNSBL statistics rows of removed groups, and `--resource-dir` i
 
 | Verb | Core Update | `PFB_TRIGGER` | Deprecation logged |
 | --- | --- | --- | --- |
-| `cron` | `manual`, `both`, force `none` | `update` | yes |
-| `update` (GUI Update) | `manual`, `both`, force `none` | `update` | yes |
-| `updateip` | `manual`, `ip`, force `parse` | `force-reload` | yes |
-| `updatednsbl` | `manual`, `dnsbl`, force `parse` | `force-reload` | yes |
-| `pfb_trigger` | `manual`, its scope, force `parse` with `force=true` else `none` | `force-reload` / `update` | no |
-| `forcecheck` | `manual`, its scope, force `download` (`both` with `hashes=true`) | `update` | no |
+| `cron` | `manual`, `both`, nothing forced | `update` | yes |
+| `update` (GUI Update) | `manual`, `both`, nothing forced | `update` | yes |
+| `updateip` | `manual`, `ip`, `forceParse` | `force-reload` | yes |
+| `updatednsbl` | `manual`, `dnsbl`, `forceParse` | `force-reload` | yes |
+| `pfb_trigger` | `manual`, its scope, `forceParse` with `force=true` | `force-reload` / `update` | no |
+| `forcecheck` | `manual`, its scope, `forceDownload` `scheduled` (`feeds` with `download=feeds`), `forceParse` with `hashes=true` | `cron` | no |
 
 Deprecation line: `DEPRECATED: pfblockerng verb '<verb>' — use explicit request (<hint>); removal scheduled`, on the
 CLI's stderr and in the main log. **Removal timeline:** the verbs keep working through the current major series;
@@ -2645,7 +2646,7 @@ migration**.
 ### Apply-on-change + quiet-hours window
 
 Because ADR-40/ADR-10 make apply cheap, a due Update applies a detected change **immediately** — Core
-starts it (`force=none`), the ADR-42 detector gates reparse, and ADR-40 (the v2 apply's mirror compare and
+starts it (nothing forced), the ADR-42 detector gates reparse, and ADR-40 (the v2 apply's mirror compare and
 `pfb_apply_alias_delta_files()`) / ADR-10 (pfB-DNS's zero-downtime swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone; the only
 batching control is an **optional quiet-hours window** (`pfb_quiet_hours`, default empty = apply
 immediately). When set and the current time is **outside** the window, a detected change is recorded
@@ -2657,14 +2658,13 @@ midnight-wrapping ranges.
 ### Operator surface — the Update page & the knobs
 
 The **Update page** (`www/pfblockerng/pfblockerng_update.php`) starts and views the one Update through Core (issue #3941): an explicit
-**Run Scope** selector (`pfb_scope`: ip/dnsbl/both) + a **Force** radio group (`pfb_force_mode`:
-none/parse/download/both) feeding one **Run now**, which is `StartUpdate {trigger: manual, scope, force}`
-(`pfb_update_start()`). An Update already running is Core's `conflict`: the page says "An Update is running." and views it. The
-Outpost's `core_update` verb runs the request: **None** — plain detector-respecting pass. **Parse** — reparse cached lists without
-re-downloading. **Download** — clear `.etag`/`.lastmod` sidecars for in-scope feeds, then run the per-feed detector
-on-demand (bypassing the hour-gate) so every feed is re-fetched; feeds
-whose body is unchanged are still skipped. **Both** — also clears `.xxhash128`/`.md5` hash sidecars
-so every re-fetched feed re-ingests regardless of content. The log is polled, not streamed: the client calls
+**Run Scope** selector (`pfb_scope`: ip/dnsbl/both), a **Force parse** checkbox (`pfb_force_parse`) and a **Force download** radio group
+(`pfb_force_download`: none/scheduled/feeds) feeding one **Run now**, which is `StartUpdate {trigger: manual, scope, forceParse,
+forceDownload}` (`pfb_update_start()`, issue #5906). An Update already running is Core's `conflict`: the page says "An Update is running."
+and views it. With nothing forced, the Update is a plain detector-respecting one. **Force parse** parses every list again, a cached one
+without downloading it. **Force download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
+that has its list and is on Hold or in a group whose Update Frequency is Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download. A
+downloaded feed whose body is unchanged is not parsed again unless **Force parse** is on as well. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque
 `next` string, and `update.startedAt` changing starts a clean log. A read-only **Schedule** view is Core's `GetSchedule`
 (last-run / next-due per job; "The pfBlockerNG service is not answering" in a row when no reply came, Core's own message when it answered with an
