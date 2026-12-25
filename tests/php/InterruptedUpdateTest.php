@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/UpdatePassTrait.php';
@@ -224,13 +225,45 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertContains('198.51.100.7', $this->table(), $this->log());
 	}
 
-	/** The list script records its calls in "{dir}/script.log" and does $work, a shell command. */
+	/** The list script records its calls in "{dir}/script.log" and, for a recompute, its settings; and does $work, a shell command. */
 	private function recordScriptCalls(string $work = ''): void
 	{
 		$d = escapeshellarg($this->dir);
-		file_put_contents("{$this->dir}/bin/script.sh", "#!/bin/sh\nd={$d}\n[ -f \"\$d/kill_at\" ] && { case \"\$* \" in *\"\$(cat \"\$d/kill_at\")\"*) kill -9 \"\$(cat \"\$d/pid\")\"; exit 1 ;; esac; }\necho \"\$* \" >> \"\$d/script.log\"\n{$work}\nexit 0\n");
+		file_put_contents("{$this->dir}/bin/script.sh", "#!/bin/sh\nd={$d}\n[ -f \"\$d/kill_at\" ] && { case \"\$* \" in *\"\$(cat \"\$d/kill_at\")\"*) kill -9 \"\$(cat \"\$d/pid\")\"; exit 1 ;; esac; }\necho \"\$* \" >> \"\$d/script.log\"\n[ \"\$1\" = recompute ] && { w=end; [ \"\$6\" = dmax ] && w='dmax end'; [ \"\$5\" = on ] && w=\"dedup \$w\"; echo \"\$w\" > \"\$d/snap/recompute_\$2.state\"; }\n{$work}\nexit 0\n");
 		chmod("{$this->dir}/bin/script.sh", 0755);
 		$GLOBALS['pfb']['script'] = "{$this->dir}/bin/script.sh";
+	}
+
+	/**
+	 * issue #6007: De-Duplication is turned off, and the Update that gives the lists their rows back ends after the lists are
+	 * built. No list and no setting differs any more, so only the waiting aliases can tell the next Update.
+	 */
+	#[TestWith(['-T show'], 'before the alias file is written')]
+	#[TestWith(['-T replace'], 'before the table is loaded')]
+	public function testTheNextUpdateLoadsTheRowsAnEndedUpdateGaveBack(string $step): void
+	{
+		$this->recordScriptCalls('[ "$1" = recompute ] || exit 0; while read -r s _; do grep -vx "$([ "$5" = on ] && echo 192.0.2.7)" "$s" '
+			. '> "$d/deny/$(basename "$s" .snap).txt"; done < "$3"');
+		$rows = array_map(static fn (int $i): string => "192.0.2.{$i}", range(1, 20));
+		$this->saveCustomList(implode("\n", $rows) . "\n");
+		$this->settle();
+		PfbConfig::writeSystem('ip/enable_dup', PfbToggle::On);
+		touch("{$GLOBALS['pfb']['denydir']}/Probe_custom_v4.update");
+		$this->settle();
+		$this->assertCount(19, $this->table(), 'given: De-Duplication took a row out');
+
+		PfbConfig::writeSystem('ip/enable_dup', PfbToggle::Off);
+		unlink("{$this->dir}/script.log");
+		$this->update($this->atCall($step));
+		$this->assertStringContainsString('recompute v4 ', (string) file_get_contents("{$this->dir}/script.log"), 'given: the lists were built');
+		$this->assertNotContains('192.0.2.7', $this->table(), 'given: the table was not loaded');
+
+		$this->update();
+
+		$this->assertContains('192.0.2.7', $this->table(), $this->log());
+		$this->update();
+		$this->assertStringContainsString('No changes to Aliases', $this->log(), 'a later Update has nothing left to load');
+		$this->assertSame([], pfb_ip_unapplied());
 	}
 
 	/** @return array<string,array{string,string}> */
@@ -484,7 +517,7 @@ final class InterruptedUpdateTest extends TestCase
 		$this->recordScriptCalls('case "$1" in _*) sed -i \'s,^198.51.100.7$,198.51.100.0/24,\' "$d/deny/$2.txt" ;; '
 			. 'recompute) while read -r s _; do cp "$s" "$d/deny/$(basename "$s" .snap).txt"; done < "$3" ;; esac');
 		config_set_path($path, 'on');
-		$reload = static fn () => config_set_path('installedpackages/pfblockerng/config/0/pfb_reuse', 'on');
+		$reload = static fn () => PfbConfig::writeSystem('gen/pfb_reuse', 'on');
 		$end = $this->atCall("{$step} Feed_v4");
 		$this->update(static function () use ($reload, $end): void {
 			$reload();
@@ -1204,7 +1237,7 @@ final class InterruptedUpdateTest extends TestCase
 	{
 		$this->seedDnsbl();
 		PfbConfig::writeSystem('dnsbl/action', 'Deny_Outbound');
-		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/aliaslog', 'enabled');
+		PfbConfig::writeSystem('dnsbl/aliaslog', 'enabled');
 		$warnings = [];
 		set_error_handler(static function (int $no, string $message) use (&$warnings): bool {
 			$warnings[] = $message;

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/UpdatePassTrait.php';
@@ -398,6 +399,158 @@ SH);
 		    'an emptied IPv6 continent publishes the placeholder');
 		$this->assertSame(['::127.1.7.7'], $this->setOf("{$this->dir}/loaded.pfB_Africa_v6"),
 		    'and its table is loaded from that placeholder');
+	}
+
+	/** @return array<string, array{string, string, string}> */
+	public static function familyProvider(): array
+	{
+		return ['IPv4' => ['_v4', '192.0.2.7', '192.0.2.8'], 'IPv6' => ['_v6', '2001:db8::7', '2001:db8::8']];
+	}
+
+	/** Update with De-Duplication on, then the settings of the next Update; no country file and no group changes. */
+	private function trimAfrica(string $vtype, string $shared, string $own): void
+	{
+		$this->pair("{$shared}\n", "{$shared}\n{$own}\n", $vtype);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertHolds("pfB_Africa{$vtype}", [$own]);
+		$this->hold("pfB_Top{$vtype}", "pfB_Africa{$vtype}", 'pfB_Watch_v4');
+	}
+
+	private function assertAQuietPassRecomputesNothing(string $vtype): void
+	{
+		@unlink("{$this->dir}/loaded.pfB_Africa{$vtype}");
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertStringNotContainsString('===[ Recompute Stats', $this->log(), 'nothing changed since, so no list is built again');
+		$this->assertFileDoesNotExist("{$this->dir}/loaded.pfB_Africa{$vtype}", 'and no table is loaded again');
+	}
+
+	/** issue #6007: no feed changes, so only the setting itself can start the pass that gives the rows back. */
+	#[DataProvider('familyProvider')]
+	public function testTurningDeDuplicationOffGivesTheRowsBackAndTurningItOnTakesThemAgain(string $vtype, string $shared, string $own): void
+	{
+		$this->trimAfrica($vtype, $shared, $own);
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertHolds("pfB_Africa{$vtype}", [$shared, $own]);
+		$this->assertAQuietPassRecomputesNothing($vtype);
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::On);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertHolds("pfB_Africa{$vtype}", [$own]);
+		$this->assertAQuietPassRecomputesNothing($vtype);
+	}
+
+	/** issue #6007: with pMax on, the IPv4 pass goes on under it; IPv6 has no Reputation, and gets its rows back too. */
+	#[DataProvider('familyProvider')]
+	public function testTurningDeDuplicationOffWithPmaxOnGivesTheRowsBack(string $vtype, string $shared, string $own): void
+	{
+		PfbConfig::write('rep/enable_pdup', PfbToggle::On);
+		config_set_path('installedpackages/pfblockerngreputation/config/0/p24_pmax_var', '50');
+		$this->trimAfrica($vtype, $shared, $own);
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertHolds("pfB_Africa{$vtype}", [$shared, $own]);
+		$this->assertAQuietPassRecomputesNothing($vtype);
+	}
+
+	/** issue #6007: an earlier version left no record of its settings; its De-Duplication was turned off before the upgrade. */
+	#[DataProvider('familyProvider')]
+	public function testTheFirstUpdateAfterAnUpgradeGivesTheRowsBack(string $vtype, string $shared, string $own): void
+	{
+		$this->trimAfrica($vtype, $shared, $own);
+		array_map('unlink', glob("{$this->dir}/snapshot/recompute_*.state") ?: []);
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertHolds("pfB_Africa{$vtype}", [$shared, $own]);
+		$this->assertAQuietPassRecomputesNothing($vtype);
+	}
+
+	/** issue #6007: Reputation starts the IPv4 pass itself here, as a list changed. IPv6 had its rows back already. */
+	public function testAnUpdateWithAChangedListGivesTheContinentItsRowsBackToo(): void
+	{
+		PfbConfig::write('rep/enable_pdup', PfbToggle::On);
+		config_set_path('installedpackages/pfblockerngreputation/config/0/p24_pmax_var', '50');
+		$this->trimAfrica('_v4', '192.0.2.7', '192.0.2.8');
+		file_put_contents("{$this->dir}/snapshot/recompute_v6.state", "end\n");
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
+		touch("{$this->dir}/deny/Watch_custom_v4.update");
+		$this->pass('', self::group('Watch', 'Alias_Deny', "192.0.2.1\n192.0.2.3"));
+		$this->assertSame(['192.0.2.1', '192.0.2.3'], $this->setOf("{$this->dir}/deny/Watch_custom_v4.txt"), 'the changed list was built');
+		$this->assertHolds('pfB_Africa_v4', ['192.0.2.7', '192.0.2.8']);
+	}
+
+	/** issue #6007: each family reads its own record; here the IPv4 lists were built without De-Duplication already. */
+	public function testIpv6GetsItsRowsBackWhenOnlyItsOwnRecordNamesDeDuplication(): void
+	{
+		$this->trimAfrica('_v6', '2001:db8::7', '2001:db8::8');
+		file_put_contents("{$this->dir}/snapshot/recompute_v4.state", "end\n");
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertHolds('pfB_Africa_v6', ['2001:db8::7', '2001:db8::8']);
+	}
+
+	/** issue #6007: a Save and a disabled package build no list, so the next Update gives the rows back. */
+	#[DataProvider('familyProvider')]
+	public function testASaveAndADisabledPackageLeaveTheRowsToTheNextUpdate(string $vtype, string $shared, string $own): void
+	{
+		$this->trimAfrica($vtype, $shared, $own);
+
+		PfbConfig::write('ip/enable_dup', PfbToggle::Off);
+		$GLOBALS['pfb']['save'] = TRUE;
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertSame([$own], $this->setOf("{$this->dir}/deny/pfB_Africa{$vtype}.txt"));
+
+		$GLOBALS['pfb']['save'] = FALSE;
+		PfbConfig::write('gen/enable_cb', PfbToggle::Off);
+		PfbConfig::write('gen/pfb_keep', PfbToggle::On);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertStringNotContainsString('===[ Recompute Stats', $this->log(), 'a disabled package builds no list');
+
+		PfbConfig::write('gen/enable_cb', PfbToggle::On);
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertHolds("pfB_Africa{$vtype}", [$shared, $own]);
+	}
+
+	/** issue #6007: an install that never had De-Duplication or Reputation on builds no list again. */
+	public function testAnInstallWithTheSettingsAlwaysOffRecomputesNothing(): void
+	{
+		$this->continent('Top Spammers', 'TS', "192.0.2.7\n");
+		$this->continent('Africa', 'ZZ', "192.0.2.7\n192.0.2.8\n");
+		$this->arm();
+		$this->pass('', self::group('Watch', 'Alias_Deny', '192.0.2.1'));
+		$this->assertStringNotContainsString('===[ Recompute Stats', $this->log());
+		$this->hold('pfB_Top_v4', 'pfB_Africa_v4', 'pfB_Watch_v4');
+		$this->assertAQuietPassRecomputesNothing('_v4');
+	}
+
+	/** issue #6007: dMax leaves its /24 behind in the same way. The list below is as a dMax pass left it. */
+	public function testTurningDmaxOffGivesAListItsRowsBack(): void
+	{
+		PfbConfig::write('rep/enable_dedup', PfbToggle::On);
+		config_set_path('installedpackages/pfblockerngreputation/config/0/p24_dmax_var', '50');
+		$this->arm();
+		$group = self::group('Spam', 'Alias_Deny', "192.0.2.1\n192.0.2.2");
+		$this->pass('', $group);
+		file_put_contents("{$this->dir}/deny/Spam_custom_v4.txt", "192.0.2.0/24\n");
+		file_put_contents("{$this->dir}/aliastables/pfB_Spam_v4.txt", "192.0.2.0/24\n");
+		$this->hold('pfB_Spam_v4');
+		$this->pass('', $group);
+		$this->assertSame(['192.0.2.0/24'], $this->setOf("{$this->dir}/deny/Spam_custom_v4.txt"), 'dMax still on: a quiet Update leaves the /24');
+
+		PfbConfig::write('rep/enable_dedup', PfbToggle::Off);
+		$this->pass('', $group);
+		$this->assertSame(['192.0.2.1', '192.0.2.2'], $this->setOf("{$this->dir}/deny/Spam_custom_v4.txt"));
+		$this->assertSame(['192.0.2.1', '192.0.2.2'], $this->setOf("{$this->dir}/loaded.pfB_Spam_v4"));
+
+		@unlink("{$this->dir}/loaded.pfB_Spam_v4");
+		$this->pass('', $group);
+		$this->assertStringNotContainsString('===[ Recompute Stats', $this->log());
+		$this->assertFileDoesNotExist("{$this->dir}/loaded.pfB_Spam_v4");
 	}
 
 	/** pRep on, De-Duplication off. Two hosts in one /24 are enough for pMax 1 to collapse the Deny list. */

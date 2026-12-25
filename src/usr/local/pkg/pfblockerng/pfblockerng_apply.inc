@@ -1992,7 +1992,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
 	$pfb_geoip_alias_lists	= array();		// GeoIP aliases of the "Changes found" branch, loaded this pass (issue #5211).
 	$pfb_dedup_families	= array();		// Alias => family of every Deny alias De-Duplication covers, in configuration order (pfb_ip_dedup_family_walk()).
-	$pfb_geoip_origs	= array();		// GeoIP alias of a De-Duplication family => its saved Continent data (issue #5211).
+	$pfb_geoip_origs	= array();		// Non-inverted Deny continent => its saved Continent data (issue #5211, #5680).
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
 	$pfb_ip_unwritten	= array();		// IP aliases whose alias file could not be written: they wait for the next pass.
@@ -4869,9 +4869,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// Define firewall rule settings
 							pfb_firewall_rule($continent_config['action'], $cc_alias, $vtype, $continent_config['aliaslog'],
 							    ...pfb_list_rule_args($pfbarr));
-							if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $continent_config)) {
-								$pfb_dedup_families[$cc_alias] = $vtype;
+							// Every non-inverted Deny continent, so a restore with De-Duplication off can republish it.
+							// $pfb_dedup_families stays the De-Duplication set.
+							if (pfb_ip_dedup_family_member(TRUE, $continent_config)) {
 								$pfb_geoip_origs[$cc_alias] = "{$pfborig}/{$cc_alias}.orig";
+								if ($pfb['dup'] === PfbToggle::On) {
+									$pfb_dedup_families[$cc_alias] = $vtype;
+								}
 							}
 						}
 						else {
@@ -5687,21 +5691,33 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// enable_dup drives a full v4+v6 pass; dedup-off + reputation alone is v4-only; both
 	// off skips recompute (parse output stands) -- see pfb_ip_recompute_matrix().
 	// issue #5775: one quiet pass still runs when pmax.applied or pmax.held remains and pRep is off.
+	// issue #6007: one quiet pass also runs for a family whose De-Duplication or dMax record differs.
 	$pfb_rec_trigger = $pfb['repcheck'] && !$pfb['save'] && $pfb['enable'] === PfbToggle::On;
 	$pfb_pmax_record = !$pfb['save'] && $pfb['enable'] === PfbToggle::On
 		&& (is_file("{$pfb['snapdir']}/pmax.applied") || is_file("{$pfb['snapdir']}/pmax.held"));
+	$pfb_changed_v4  = !$pfb['save'] && $pfb['enable'] === PfbToggle::On && pfb_ip_recompute_settings_changed(
+		'v4', $pfb['dup'] === PfbToggle::On, $pfb['drep'] === PfbToggle::On, $pfb['snapdir'], "{$pfb['dbdir']}/pfb_recompute_v4.members");
+	$pfb_changed_v6  = !$pfb['save'] && $pfb['enable'] === PfbToggle::On && pfb_ip_recompute_settings_changed(
+		'v6', $pfb['dup'] === PfbToggle::On, $pfb['drep'] === PfbToggle::On, $pfb['snapdir'], "{$pfb['dbdir']}/pfb_recompute_v6.members");
 	$pfb_rec_matrix  = pfb_ip_recompute_matrix(
 		$pfb['dup'] === PfbToggle::On && $pfb_rec_trigger,
 		$pfb_rec_trigger,
 		$pfb['drep'] === PfbToggle::On,
 		$pfb['prep'] === PfbToggle::On,
 		$pfb_pmax_record,
-		$pfb['dup'] === PfbToggle::On
+		$pfb['dup'] === PfbToggle::On,
+		$pfb_changed_v4,
+		$pfb_changed_v6
 	);
 	if (!empty($pfb_rec_matrix['restore_collapsed'])) {
 		$pfb['repcheck'] = TRUE;
 		if ($pfb['supp'] === PfbToggle::On) {
 			$pfb['supp_update'] = TRUE;
+		}
+		// Name every alias before the recompute closes its record. An Update that ends after that
+		// leaves the tables for the next one; a finished Update clears these names.
+		foreach ($pfb_alias_lists_all as $pfb_rec_alias) {
+			pfb_ip_unapplied_mark($pfb_rec_alias);
 		}
 	}
 
@@ -5757,9 +5773,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// issue #5680: recompute removes rows from a continent file after its alias file was published.
 	// A changed set is published again and loaded this pass; an equal set is left alone.
-	if ($pfb_recompute_ran_v4 || $pfb_recompute_ran_v6) {
+	// De-Duplication off republishes only while giving rows back (issue #6007).
+	if (($pfb['dup'] === PfbToggle::On || !empty($pfb_rec_matrix['restore_collapsed']))
+	    && ($pfb_recompute_ran_v4 || $pfb_recompute_ran_v6)) {
 		foreach (array_keys($pfb_geoip_origs) as $pfb_cc) {
-			$pfb_cc_family = $pfb_dedup_families[$pfb_cc] ?? '';
+			$pfb_cc_family = $pfb_dedup_families[$pfb_cc] ?? substr($pfb_cc, -3);
 			if (($pfb_cc_family === '_v4' && !$pfb_recompute_ran_v4)
 			    || ($pfb_cc_family === '_v6' && !$pfb_recompute_ran_v6)) {
 				continue;

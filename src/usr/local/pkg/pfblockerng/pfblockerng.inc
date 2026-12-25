@@ -14032,6 +14032,11 @@ function pfb_ip_preprocess_args(bool $dup_on, bool $agg_on, bool $rep_on): strin
  * then the caller runs the legacy pMax exec afterward over the emitted deny files (today's
  * pMax semantics, unmodified).
  *
+ * A family whose last recompute recorded other De-Duplication or dMax settings gets one pass
+ * under the settings that are on now, the same shape as the pMax-record pass, with pRep left
+ * as it is. De-Duplication off does not add a family that did not change. Defaults keep every
+ * previous result.
+ *
  * @param bool $dedup_on    Dedup pass due: $pfb['dup'] === PfbToggle::On ANDed by the caller with the
  *                          feed-changed trigger (repcheck && !save && enable) -- a quiet pass
  *                          (no IP-Deny snapshot written, no removal) invokes nothing, so the
@@ -14042,10 +14047,12 @@ function pfb_ip_preprocess_args(bool $dup_on, bool $agg_on, bool $rep_on): strin
  * @param bool $prep_on     $pfb['prep'] === PfbToggle::On.
  * @param bool $pmax_record pmax.applied or pmax.held is still on disk (issue #5775).
  * @param bool $dup_toggle  De-Duplication is on, not ANDed with the change trigger.
+ * @param bool $changed_v4  IPv4's recorded De-Duplication or dMax differs from the settings on now (issue #6007).
+ * @param bool $changed_v6  IPv6's recorded De-Duplication differs. v6 has no dMax.
  * @return array{invoke_v4:bool,invoke_v6:bool,dedup:string,repmode:string,legacy_pmax_followup:bool,restore_collapsed:bool}
  */
 function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_on, bool $prep_on,
-    bool $pmax_record = FALSE, bool $dup_toggle = FALSE): array {
+    bool $pmax_record = FALSE, bool $dup_toggle = FALSE, bool $changed_v4 = FALSE, bool $changed_v6 = FALSE): array {
 	$repmode = 'off';
 	$legacy_pmax_followup = FALSE;
 	if ($rep_trigger && $drep_on) {
@@ -14067,12 +14074,38 @@ function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_o
 		if ($dup_toggle || $drep_on) {
 			$result = pfb_ip_recompute_matrix($dup_toggle, TRUE, $drep_on, FALSE);
 			$result['restore_collapsed'] = TRUE;
-			return $result;
+		} else {
+			$result['invoke_v4'] = TRUE;
+			$result['restore_collapsed'] = TRUE;
 		}
+	}
+	// issue #6007: one pass under the settings on now. A changed family gets its collapsed rows back.
+	if (($changed_v4 && !$result['invoke_v4']) || ($dup_toggle && $changed_v6 && !$result['invoke_v6'])) {
+		$result = pfb_ip_recompute_matrix($dup_toggle, TRUE, $drep_on, $prep_on);
 		$result['invoke_v4'] = TRUE;
+	}
+	if ($changed_v4 || $changed_v6) {
+		$result['invoke_v6'] = $result['invoke_v6'] || $changed_v6;
 		$result['restore_collapsed'] = TRUE;
 	}
 	return $result;
+}
+
+/**
+ * TRUE when this family's last recompute ran under other De-Duplication or dMax settings.
+ * FALSE when $memberlist_path is absent. A missing record, or one whose last word is not
+ * `end`, returns TRUE whatever is on now. v6 has no dMax.
+ */
+function pfb_ip_recompute_settings_changed(string $family, bool $dup_on, bool $drep_on, string $snapdir, string $memberlist_path): bool {
+	if (!is_file($memberlist_path)) {
+		return FALSE;
+	}
+	$words = explode(' ', trim((string) @file_get_contents("{$snapdir}/recompute_{$family}.state")));
+	if (end($words) !== 'end') {
+		return TRUE;
+	}
+	return in_array('dedup', $words, TRUE) !== $dup_on
+		|| ($family === 'v4' && in_array('dmax', $words, TRUE) !== $drep_on);
 }
 
 /**
