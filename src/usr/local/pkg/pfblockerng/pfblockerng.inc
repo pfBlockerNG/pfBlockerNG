@@ -19193,9 +19193,8 @@ function pfb_rules_differ(mixed $old, mixed $new): bool {
 /**
  * Diff two filter-rule arrays, restricted to pfBlockerNG-owned rules (pfb_is_managed_obj()
  * on the rule 'descr'). Returns the descr lists of pfB rules created / modified / removed
- * between $old_rules and $new_rules, plus a 'reordered' flag = TRUE when no pfB rule was
- * added, modified, or removed (the caller only diffs when the full arrays already differ, so
- * an empty pfB diff means the change was a reorder and/or user-rule edit). User rules are
+ * between $old_rules and $new_rules, plus a 'reordered' flag = TRUE when the arrays differ and
+ * no pfB rule was added, modified, or removed (a reorder and/or user-rule edit). User rules are
  * never reported — ADR-41 reorders them but pfB does not own them.
  *
  * @param array $old_rules Rules before the change (created-tag stripped).
@@ -19203,32 +19202,34 @@ function pfb_rules_differ(mixed $old, mixed $new): bool {
  * @return array{created: list<string>, modified: list<string>, removed: list<string>, reordered: bool}
  */
 function pfb_diff_managed_rules(array $old_rules, array $new_rules): array {
-	// Build descr => rule maps for pfB-owned rules only (last wins on duplicate descr).
-	$old_map = [];
-	foreach ($old_rules as $r) {
-		$descr = (string) ($r['descr'] ?? '');
-		if (pfb_is_managed_obj($descr)) {
-			$old_map[$descr] = $r;
+	// descr => the texts of its rules, in an order of their own. The rules of an alias share one descr (issue #6037).
+	$texts = static function (array $rules): array {
+		$map = [];
+		foreach ($rules as $rule) {
+			$descr = (string) ($rule['descr'] ?? '');
+			if (pfb_is_managed_obj($descr)) {
+				array_walk_recursive($rule, static function (mixed &$value): void { $value = (string) $value; });
+				$map[$descr][] = serialize(pfb_sync_copied_sorted($rule));
+			}
 		}
-	}
-	$new_map = [];
-	foreach ($new_rules as $r) {
-		$descr = (string) ($r['descr'] ?? '');
-		if (pfb_is_managed_obj($descr)) {
-			$new_map[$descr] = $r;
+		foreach ($map as &$same_descr) {
+			sort($same_descr, SORT_STRING);
 		}
-	}
+		return $map;
+	};
+	$old_map = $texts($old_rules);
+	$new_map = $texts($new_rules);
 
 	$created  = array_values(array_diff(array_keys($new_map), array_keys($old_map)));
 	$removed  = array_values(array_diff(array_keys($old_map), array_keys($new_map)));
 	$modified = [];
 	foreach (array_intersect(array_keys($old_map), array_keys($new_map)) as $descr) {
-		if (pfb_rules_differ($old_map[$descr], $new_map[$descr])) {
+		if ($old_map[$descr] !== $new_map[$descr]) {
 			$modified[] = $descr;
 		}
 	}
 
-	$reordered = empty($created) && empty($modified) && empty($removed);
+	$reordered = empty($created) && empty($modified) && empty($removed) && pfb_rules_differ($old_rules, $new_rules);
 	return ['created' => $created, 'modified' => $modified, 'removed' => $removed, 'reordered' => $reordered];
 }
 
