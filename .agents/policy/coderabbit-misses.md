@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `77d881731`  dns: end a denied client's open connections and judge DoH requests before their bodies  (#5059) — not requested; Leveret triaged, Codex out of quota
 - `00c5254bf`  core: record every successful source check, whatever started the Update  (#6047) — reviewed before the rebase over #6041
 - `4e05693a1`  eventlog: leave the Reputation /24 of another alias out of a continent's row (#6049)  (#6059) — not requested (owner); Leveret triaged
 - `c3c953062`  core: name the DNS redirect and DoT/DoQ rules that change in the Update log, and their reload (#6053)  (#6056) — not requested (owner); Leveret triaged
