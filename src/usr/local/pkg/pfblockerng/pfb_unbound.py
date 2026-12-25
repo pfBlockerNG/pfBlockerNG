@@ -8655,9 +8655,11 @@ def dnsbl_query_answer(domain: str, qtype: Any) -> dict[str, Any]:
 
     The SAME live matcher operate() uses (its :6692-6755 per-name evaluation), with
     NONE of its side effects except the decisionDB LRU memo (the ONE allowed write --
-    mirrors operate()'s own memoize call). Never calls operate()/get_details_dnsbl, so
-    no counter/log/cache sink is reachable from here. ``qtype`` is accepted but
-    ignored: evaluate_domain has no qtype axis.
+    mirrors operate()'s own memoize call). A verdict that carries an IDN alert is
+    not memoized, so the next DNS query still logs its one Homoglyph_Alert row.
+    Never calls operate()/get_details_dnsbl, so no counter/log/cache sink is
+    reachable from here. ``qtype`` is accepted but ignored: evaluate_domain has
+    no qtype axis.
     """
     snap = _snapshot
     # Parity with operate(): get_q_name_qstate rstrips "." before lowering (:2206);
@@ -8666,7 +8668,10 @@ def dnsbl_query_answer(domain: str, qtype: Any) -> dict[str, Any]:
     tld = get_tld_from_name(q_name)
     cfg = _evaluate_cfg(snap)
     dnsbl = evaluate_domain(q_name, q_name, tld, False, cfg, snap.containers())
-    _decision_for(q_name, snap.gen).dnsbl = dnsbl
+    # issue #6005: an IDN alert is logged once, on the first real query. Memoizing
+    # it here would make that query a cache hit and drop the Homoglyph_Alert row.
+    if dnsbl.idn_alert is None:
+        _decision_for(q_name, snap.gen).dnsbl = dnsbl
 
     if not (dnsbl.is_found and not dnsbl.in_whitelist):
         return {
