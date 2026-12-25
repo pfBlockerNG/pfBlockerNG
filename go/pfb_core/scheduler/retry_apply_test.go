@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
@@ -104,5 +105,23 @@ func TestARefusalThatWasAnsweredStartsNoApplyLater(t *testing.T) {
 				t.Fatalf("%d Updates asked for, want none: %+v", len(got), got)
 			}
 		})
+	}
+}
+
+// Only a refusal because an Update runs is answered. Any other failed start gives the gate back at once, which calls RetryApply:
+// answering it too would ask again without end while the fault lasts.
+func TestRetryApplyDoesNotAnswerAFailedStart(t *testing.T) {
+	for _, err := range []error{update.ErrRecoveryRequired, errors.New("the Update log cannot be opened")} {
+		due := true
+		f := refusedApply(t, &due)
+		f.setStartErr(err)
+		f.s.RetryApply(func() {}) // the start fails
+		before := len(f.requests())
+
+		f.s.RetryApply(func() {})
+
+		if got := f.requests()[before:]; len(got) != 0 {
+			t.Errorf("after a start that failed with %q, %d Updates asked for, want none", err, len(got))
+		}
 	}
 }

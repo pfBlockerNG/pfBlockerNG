@@ -1246,7 +1246,7 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
 
 - **One Update at a time.** Every trigger goes through one gate: the scheduler's own `scheduled`, and `manual`, `apply` and
   `retry` from `StartUpdate`. The gate is a nonblocking lock held for the whole run: a second Update is refused, never
-  queued. A `scheduled` trigger that finds it taken is skipped (its occurrences stay unreserved, so the next quarter hour
+  queued (only a refused `apply` is asked for again, see below). A `scheduled` trigger that finds it taken is skipped (its occurrences stay unreserved, so the next quarter hour
   plans them again); a `StartUpdate` gets `conflict` ("an Update is running") and can read the running Update with
   `GetUpdate`.
 - **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
