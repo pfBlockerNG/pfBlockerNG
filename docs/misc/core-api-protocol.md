@@ -1749,12 +1749,11 @@ Takes no parameters; the reply is computed from the settings and the scheduler's
 updates are off or no feed is or will be due. `extras` holds the Extras that are enabled and will be due. A time is Unix seconds,
 `lastRun` 0 when never run. `lastSuccessfulCheck` is always an object: the time of the last successful check of every item (a feed
 id or an Extra) that has had one, `{}` when none has; its feeds are the metrics export's
-`pfblockerng_feed_last_success_timestamp_seconds`. A feed's is that of its last scheduled check
-that succeeded, or of the last Update, of any trigger, that downloaded it or was told that its file is unchanged, also when the apply of that
-Update deferred, and for a group set to `Never` too (issue #5886). Outside a scheduled check, an Update that asks the feed's source for
-nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, and so does a download that failed or a domain or AS
-list of which only a part was resolved. That of `extra:bl` is the last scheduled run that
-succeeded, or the last Update that downloaded the archives of all selected providers. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
+`pfblockerng_feed_last_success_timestamp_seconds`. A feed's is that of the last Update, of any trigger, that downloaded it or was told that its file is unchanged, also when the apply of that
+Update deferred, and for a group set to `Never` too (issue #5886). An Update that asks the feed's source for
+nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, but for the schedule of a feed on `hold` that has its list. So does a
+download that failed or a domain or AS
+list of which only a part was resolved. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
 last Update, of any trigger, that asked MaxMind and in which every MaxMind download succeeded, an unchanged file included. TOP1M
 and the ASN data, which the same Extra downloads, do not count, whether they succeed or fail. A daily run that succeeds without asking
 MaxMind, as with no account or key saved, leaves that time as it is and is completed for the schedule. An item's `lastRun` is
@@ -2563,8 +2562,9 @@ The worker receives this request on stdin and reports progress and results as fo
   program writes each outcome as it finishes. Complete lines are preserved for recovery; if the final unterminated line is invalid,
   that line is dropped and the Update fails while earlier complete lines remain settleable. Any malformed complete line or more than
   1 MiB in all fails validation without a usable result. `retry-cap-reached` completes the item's reserved occurrence without a
-  successful check: a feed past its retry cap, or without its credential set or its pre-script, and a due `extra:dcc` that succeeded
-  without asking MaxMind. `checked` names the items whose source the Update asked and got all of, whatever its trigger: it sets the time of
+  successful check: a feed past its retry cap, or without its credential set or its pre-script, a feed whose check found that it needs a download, which its
+  source then did not give in full, a due `extra:dcc` that succeeded without asking MaxMind, and a due `extra:bl` that succeeded without
+  the archive of a selected provider. `checked` names the items whose source the Update asked and got all of, whatever its trigger: it sets the time of
   their last successful check and completes no occurrence, so one that is due stays due (issue #5886). The
   result file remains after the run and is replaced by the next admission.
 - **Exit status:** 0 is success. A non-zero exit fails the Update, and a valid result it wrote still counts. **75** means the

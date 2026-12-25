@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,13 +50,51 @@ func TestAnUpdateReportsTheFeedsWhoseSourceAnswered(t *testing.T) {
 	run("a forced download that fails for B", forced("download"), "dnsbl:D", "ipv4:A_v4")
 }
 
+// WHEN a scheduled check finds a feed changed on its server, and the feed is built from the answer of that check
+// THEN the feed is reported as checked, and its server was asked once.
+func TestAChangeFoundByItsCheckIsReportedAsChecked(t *testing.T) {
+	c := e2eCaseNamed(t, "both_first_run_then_unchanged_then_changed")
+	const first, changed = 0, 2
+	c.Steps[changed].Request = Request{Trigger: "scheduled", Feeds: []string{"ipv4:E2E1A_v4"}}
+	c.Expect[changed].Snapshot = bytes.Replace(c.Expect[changed].Snapshot, []byte(`"scheduledWorkDisabled": true`), []byte(`"scheduledWorkDisabled": false`), 1)
+	sb := newE2ESandbox(t, c, "127.0.0.2")
+	if err := sb.run(t, c, first); err != nil {
+		t.Fatalf("the first Update: %v\n%s", err, logText(t, sb.log))
+	}
+	before := len(sb.auth)
+	sb.prepare(t, c, changed)
+	res, err := runCmd(t, &Command{Path: sb.self, Loop: sb.loop}, c.Steps[changed].Request, sb.log)
+	if err != nil {
+		t.Fatalf("the scheduled Update: %v\n%s", err, logText(t, sb.log))
+	}
+	if n := len(sb.auth) - before; !slices.Equal(res.Checked, []string{"ipv4:E2E1A_v4"}) || n != 1 {
+		t.Errorf("expected ipv4:E2E1A_v4 checked with one request, actual %q with %d", res.Checked, n)
+	}
+}
+
 // WHEN the apply of an Update defers THEN the worker's receipt keeps what the Update checked, and nothing else it reported.
 func TestADeferredReceiptKeepsTheChecksAlone(t *testing.T) {
 	code := deferredStatus
 	finished := int64(2)
-	kept := workerState{FinishedAt: &finished, ExitCode: &code, Result: Result{Checked: []string{"extra:dcc"}}}
-	if res, err := kept.outcome(); err != ErrDeferred || !slices.Equal(res.Checked, []string{"extra:dcc"}) || res.Outcomes != nil {
+	kept := workerState{FinishedAt: &finished, ExitCode: &code, Result: Result{Checked: []string{"extra:dcc"},
+		Outcomes: map[string]string{"ipv4:A_v4": "success"}, Attempted: []string{"extra:bl"}, GeoIPReady: new(true)}}
+	if res, err := kept.outcome(); err != ErrDeferred || !slices.Equal(res.Checked, []string{"extra:dcc"}) ||
+		res.Outcomes != nil || res.Attempted != nil || res.GeoIPReady != nil {
 		t.Errorf("expected the check of extra:dcc and ErrDeferred, actual %+v, %v", res, err)
+	}
+}
+
+// WHEN a worker that reported a check alone died before publishing completion THEN recovery records the check.
+func TestASalvagedCheckIsRecorded(t *testing.T) {
+	log := independentLog(t)
+	touch(t, log.Name()+".status", validWorkerJSON(t))
+	touch(t, log.Name()+".result", `{"version":1,"outcomes":{},"checked":["extra:dcc"]}`+"\n")
+	var recorded []Result
+	if err := Recover(log.Name(), func(_ int64, _ map[string]int64, res Result, _ error) error {
+		recorded = append(recorded, res)
+		return nil
+	}); err != nil || len(recorded) != 1 || !slices.Equal(recorded[0].Checked, []string{"extra:dcc"}) {
+		t.Errorf("expected the check recorded once, actual %+v, %v", recorded, err)
 	}
 }
 

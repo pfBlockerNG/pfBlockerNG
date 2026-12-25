@@ -9,24 +9,35 @@ import (
 
 // Scenario: a download that an earlier check kept is no check of its own (issue #5886)
 //
-//	Given a scheduled check outside the apply window that found the feed changed and kept the new file
-//	When the apply builds the feed from it THEN its source is not asked and has not answered this Update;
+//	Given a scheduled check that found the feed changed and kept the new file, whose Update then ended before it built the feed
+//	When an apply builds the feed from it THEN its source is not asked and has not answered this Update;
 //	When a forced download asks the source THEN it has.
 func TestAKeptProbeBodyIsNoAnswerOfItsSource(t *testing.T) {
 	f, hits, _ := keptFixture(t, func(*fixture) {})
-	in := f.input(named())
-	in.InWindow = false
-	plan := build(t, in)
-	if plan.Decision != Pending || !present(f.path(".probe")) {
-		t.Fatalf("before: expected the change left to the apply and its file kept, actual %+v", plan)
+	if plan := build(t, f.input(named())); plan.Decision != Now || !present(f.path(".probe")) {
+		t.Fatalf("before: expected the change found and its file kept, actual %+v", plan)
 	}
 	asked := hits.Load()
-	if _, results := f.update(t, Input{Trigger: "apply", PendingFeeds: plan.PendingFeeds}); len(results) != 1 ||
+	if _, results := f.update(t, Input{Trigger: "apply", PendingFeeds: []string{"ipv4:A_v4"}}); len(results) != 1 ||
 		results[0].Disposition != "changed" || results[0].Answered || hits.Load() != asked {
 		t.Errorf("the apply: expected the feed built without a request and no answer, actual %+v after %d", results, hits.Load()-asked)
 	}
 	if _, results := f.update(t, Input{Trigger: "manual", Scope: "ip", Force: "download"}); len(results) != 1 || !results[0].Answered {
 		t.Errorf("a forced download: expected an answer, actual %+v", results)
+	}
+}
+
+// WHEN a scheduled check finds that the source changed, and the feed is built from the file it kept
+// THEN the source answered the check, and is not asked a second time (issue #5886).
+func TestAChangedProbeIsAnAnswerOfItsSource(t *testing.T) {
+	f, hits, _ := keptFixture(t, func(*fixture) {})
+	before := hits.Load()
+	plan, results := f.update(t, named())
+	if len(plan.Items) != 1 || !plan.Items[0].Probed || plan.Items[0].Outcome != OutcomeSuccess {
+		t.Errorf("the check: actual %+v", plan.Items)
+	}
+	if len(results) != 1 || !results[0].SourceChanged || hits.Load() != before+1 {
+		t.Errorf("the feed: actual %+v after %d requests, expected one", results, hits.Load()-before)
 	}
 }
 

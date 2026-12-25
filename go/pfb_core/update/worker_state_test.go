@@ -46,6 +46,7 @@ func TestWorkerStateRejectsMalformedPrivateRecords(t *testing.T) {
 		{"NUL program", strings.Replace(valid, "/bin/true", `/bin/true\u0000`, 1)},
 		{"bad outcome", strings.Replace(valid, `"outcomes":null`, `"outcomes":{"ipv4:a_v4":"invented"}`, 1)},
 		{"result before completion", strings.Replace(valid, `"outcomes":null`, `"outcomes":{"ipv4:a_v4":"success"}`, 1)},
+		{"check before completion", strings.Replace(valid, `"outcomes":null`, `"outcomes":null,"checked":["ipv4:a_v4"]`, 1)},
 		{"oversized whitespace", valid + strings.Repeat(" ", 4<<20)},
 		{"invalid UTF8", strings.Replace(valid, "/bin/true", "/bin/"+string([]byte{0xff}), 1)},
 	} {

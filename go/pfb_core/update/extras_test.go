@@ -55,7 +55,9 @@ func stand(x *Extras, exits map[string]int) *[]verbCall {
 				v.Convert(ctx)
 			}
 		} else {
-			res.Rows = []feedfetch.ExtrasRow{{Kind: "blacklist", Result: feedfetch.Result{OK: res.OK}}}
+			for _, id := range strings.Split(v.Args[1], ",") {
+				res.Rows = append(res.Rows, feedfetch.ExtrasRow{Kind: "blacklist", Provider: id, Result: feedfetch.Result{OK: res.OK}})
+			}
 		}
 		return code, res
 	}

@@ -59,8 +59,8 @@ type Extras struct {
 // ExtrasOutcome is what stage 5 did.
 type ExtrasOutcome struct {
 	// The outcomes, in run order. Succeeded: an extra:dcc, due or not, whose MaxMind downloads all succeeded, whatever else
-	// failed, a due extra:bl that succeeded, and one, due or not, that downloaded the archives of all selected providers. Unchecked: a due
-	// extra:dcc that succeeded without asking MaxMind. Attempted: the other due ones, which failed or had nothing to run.
+	// failed, and an extra:bl, due or not, that downloaded the archives of all selected providers. Unchecked: a due extra:dcc that succeeded
+	// without asking MaxMind, and a due extra:bl without a provider's archive (its feed names no file). Attempted: the other due ones, which failed or had nothing to run.
 	Succeeded, Unchecked, Attempted []string
 	// GeoIPChanged: the country conversion published new country lists (worklist.Input.GeoIPChanged, GeoSets.GeoIPChanged).
 	GeoIPChanged bool
@@ -139,16 +139,18 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			convert(ctx)
 		}
 		out.Changed = out.Changed || id == "extra:dcc" && (code == 2 || code == 3)
+		checked := downloaded("geoip", "", res.Rows)
+		if id == "extra:bl" {
+			checked = !slices.ContainsFunc(x.selected(), func(p string) bool { return !downloaded("blacklist", p, res.Rows) })
+		}
 		switch {
-		case downloaded("geoip", res.Rows), len(providers) == len(x.selected()) && downloaded("blacklist", res.Rows):
+		case checked:
 			out.Succeeded = append(out.Succeeded, id)
 		case !isDue:
 		case code != 0 && code != 2:
 			out.Attempted = append(out.Attempted, id)
-		case id == "extra:dcc":
-			out.Unchecked = append(out.Unchecked, id)
 		default:
-			out.Succeeded = append(out.Succeeded, id)
+			out.Unchecked = append(out.Unchecked, id)
 		}
 	}
 	// #3977: a changed MaxMind locale converts the country lists again from the local CSVs, with no download.
@@ -171,11 +173,11 @@ func (x Extras) redownloaded() (s feedfetch.ExtrasSettings, ok bool) {
 	return s, s.MaxMindAccount != "" && s.MaxMindKey != "" || s.ASNToken != "" || s.Top1M
 }
 
-// downloaded: rows has downloads of kind, and each one succeeded.
-func downloaded(kind string, rows []feedfetch.ExtrasRow) bool {
+// downloaded: rows has downloads of kind and provider, and each one succeeded.
+func downloaded(kind, provider string, rows []feedfetch.ExtrasRow) bool {
 	ran := false
 	for _, r := range rows {
-		if r.Kind == kind {
+		if r.Kind == kind && r.Provider == provider {
 			if !r.OK {
 				return false
 			}

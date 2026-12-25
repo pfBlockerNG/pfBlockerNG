@@ -713,11 +713,13 @@ func (u *updater) runFeeds(kinds ...string) error {
 			item.Outcome = worklist.OutcomeRetryCapReach // as for a missing credential set: else the feed is due again each quarter hour
 		}
 		line := Result{Outcomes: map[string]string{}}
-		if item.Outcome != "" {
-			line.Outcomes[item.Feed.ID] = item.Outcome
-		}
 		if checkedSource(item, r) {
 			line.Checked = []string{item.Feed.ID}
+		} else if item.Checked && item.Outcome == worklist.OutcomeSuccess {
+			item.Outcome = worklist.OutcomeRetryCapReach // the check completes the occurrence, but without an answer it has no time
+		}
+		if item.Outcome != "" {
+			line.Outcomes[item.Feed.ID] = item.Outcome
 		}
 		if item.Outcome != "" || line.Checked != nil {
 			if err := u.outcome(line); err != nil {
@@ -734,8 +736,7 @@ func checkedSource(item worklist.Item, r feedstage.Result) bool {
 	if item.Feed.Custom || strings.HasPrefix(item.Feed.ID, "blacklist:") {
 		return false
 	}
-	probed := item.Checked && item.Feed.Format != "whois" && item.Feed.Format != "asn" // which are resolved in their run alone
-	return r.Answered || probed && (r.SourceChanged || item.Change.Verdict == feedstage.VerdictUnchanged && item.Outcome == worklist.OutcomeSuccess)
+	return r.Answered || item.Probed && (r.SourceChanged || item.Change.Verdict == feedstage.VerdictUnchanged)
 }
 
 // refusedAccess names the credential set to check when the server answered a feed that uses one with 401 or 403.

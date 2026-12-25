@@ -350,7 +350,7 @@ func (s workerState) outcome() (Result, error) {
 		return s.Result, errors.New("the worker was interrupted before publishing completion")
 	}
 	if s.ExitCode != nil && *s.ExitCode == deferredStatus {
-		return s.Result, ErrDeferred // what runWorker left of it
+		return Result{Checked: s.Result.Checked}, ErrDeferred
 	}
 	if s.Signal != 0 {
 		dump := ""
