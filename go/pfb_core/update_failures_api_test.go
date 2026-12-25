@@ -39,22 +39,26 @@ func TestGetUpdateFailuresNeedsTheUpdates(t *testing.T) {
 }
 
 // Scenario Outline: GetUpdateFailures lists MaxMind data that is a week old (issue #5907)
-// GIVEN a country database of 2024 in the GeoIP share, and a schedule state that names no check of it, or one of 2024 too
+// GIVEN a country database of 2024 in the GeoIP share, a schedule state that names no check of it, or one of 2024 too, and a
+// download that MaxMind refused
 // WHEN the failures are asked for THEN country_data_old is among them while pfBlockerNG is on and has MaxMind access, with the time
-// of the check, or else of the file.
+// of the check, or else of the file. Its reason is the refusal, also with Scheduled Feed Updates off, which does not stop the daily
+// check, unless scheduled work is disabled, which does.
 func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 	const filed = int64(1_710_000_000)
 	access := map[string]any{"maxmindAccount": "123456", "maxmindKey": "abcdef"}
 	for name, tc := range map[string]struct {
 		extras, ingest map[string]any
 		state          string
+		feeds          bool   // Scheduled Feed Updates
 		since          string // "": not listed
 	}{
-		"no check recorded":  {access, nil, "", `1710000000,"reason":""`},
-		"a check of 2024":    {access, nil, `{"schema":1,"items":{"extra:dcc":{"last_successful_check":1720000000}}}`, `1720000000,"reason":""`},
-		"scheduled work off": {access, map[string]any{"scheduledWorkDisabled": true}, "", `1710000000,"reason":"updates_off"`},
-		"no MaxMind access":  {map[string]any{"maxmindAccount": "123456"}, nil, "", ""},
-		"pfBlockerNG is off": {access, map[string]any{"packageDisabled": true}, "", ""},
+		"no check recorded":          {access, nil, "", true, `1710000000,"reason":"http_status"`},
+		"a check of 2024":            {access, nil, `{"schema":1,"items":{"extra:dcc":{"last_successful_check":1720000000}}}`, true, `1720000000,"reason":"http_status"`},
+		"scheduled work off":         {access, map[string]any{"scheduledWorkDisabled": true}, "", true, `1710000000,"reason":"updates_off"`},
+		"Scheduled Feed Updates off": {access, nil, "", false, `1710000000,"reason":"http_status"`},
+		"no MaxMind access":          {map[string]any{"maxmindAccount": "123456"}, nil, "", true, ""},
+		"pfBlockerNG is off":         {access, map[string]any{"packageDisabled": true}, "", true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			holdQuarters(t)
@@ -69,13 +73,17 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 			if err := errors.Join(os.WriteFile(database, nil, 0o600), os.Chtimes(database, time.Unix(filed, 0), time.Unix(filed, 0))); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(state, "updater.json"), []byte(`{"pendingFeeds":[],"openWork":[{"work":"extra/geoip/GeoLite2-Country-CSV.zip",`+
+				`"resource":"extra/geoip/GeoLite2-Country-CSV.zip","stage":"download","code":"http_status","params":{"status":401},"message":"refused","since":1700000000}]}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			if tc.state != "" {
 				if err := os.WriteFile(filepath.Join(state, "schedule_state.json"), []byte(tc.state), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			file := filepath.Join(dir, "settings.json")
-			settings := map[string]any{"schedule": map[string]any{"scheduledUpdates": true}, "extras": tc.extras, "ingest": tc.ingest}
+			settings := map[string]any{"schedule": map[string]any{"scheduledUpdates": tc.feeds}, "extras": tc.extras, "ingest": tc.ingest}
 			if tc.ingest == nil {
 				delete(settings, "ingest")
 			}
@@ -98,7 +106,7 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 					listed = fmt.Sprintf(`%d,"reason":%q`, f.Since, f.Params.Reason)
 				}
 			}
-			if listed != tc.since || tc.since == "" && len(answer.Failures) != 0 {
+			if listed != tc.since {
 				t.Errorf("GetUpdateFailures = %s, want %q", got.body, tc.since)
 			}
 		})

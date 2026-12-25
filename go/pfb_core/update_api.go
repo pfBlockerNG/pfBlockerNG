@@ -339,7 +339,7 @@ func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Schedul
 				checked = data.ModTime().Unix()
 			}
 		}
-		if f, old := update.CountryDataOld(answer["failures"], checked, !view.Scheduled || ingest["scheduledWorkDisabled"] == true, now()); old {
+		if f, old := update.CountryDataOld(answer["failures"], checked, ingest["scheduledWorkDisabled"] == true, now()); old {
 			answer["failures"] = append(answer["failures"], f)
 			update.SortFailures(answer["failures"])
 		}

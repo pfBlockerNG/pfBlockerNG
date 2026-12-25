@@ -20,7 +20,7 @@ import (
 // to the parity corpus in tests/extras/fixtures/parity. A failed or refused Extra keeps what it published before. The
 // asn, blacklist, geoip and top1m types are translated; any other kind is refused before it is fetched.
 
-// GeoIPCSV is the Download of the country CSVs' row, which the IP tab can skip.
+// GeoIPCSV is the Download of the country CSVs' row.
 const GeoIPCSV = "GeoLite2-Country-CSV.zip"
 
 // GeoIPUnconverted is the marker, beside the country CSVs, of CSVs that the country lists were not made from: a CSV download leaves it

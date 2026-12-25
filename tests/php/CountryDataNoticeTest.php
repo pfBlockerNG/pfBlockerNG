@@ -61,7 +61,6 @@ final class CountryDataNoticeTest extends TestCase
 			'a refused key'          => [['reason' => 'http_status', 'status' => 401], 'MaxMind refused the Account ID or the License Key'],
 			'a server error'         => [['reason' => 'http_status', 'status' => 503], 'No download from MaxMind has succeeded since'],
 			'no reason known'        => [[], 'No download from MaxMind has succeeded since'],
-			'scheduled updates off'  => [['reason' => 'updates_off'], 'Scheduled Feed Updates'],
 			'the conversion fails'   => [['reason' => 'country_conversion_failed'], 'could not be made into country lists'],
 		];
 	}

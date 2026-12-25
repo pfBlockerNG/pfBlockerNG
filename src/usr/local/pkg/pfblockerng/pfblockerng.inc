@@ -18910,7 +18910,8 @@ function pfb_feeds_catalog_notice(callable $call): void {
 
 /**
  * The notice while Core lists the MaxMind country data as old (issue #5907): one for each date and reason, whether or not it was
- * dismissed, closed once the data is current.
+ * dismissed, closed once the data is current. The reason updates_off has no text: the file that sets it stops the maintenance that
+ * calls this too.
  */
 function pfb_country_data_notice(callable $call): void {
 	global $pfb;
@@ -18924,7 +18925,6 @@ function pfb_country_data_notice(callable $call): void {
 		if (($failure['code'] ?? '') === 'country_data_old') {
 			$reason = $failure['params']['reason'] ?? '';
 			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data was last updated on %s. MaxMind requires current data.'), date('Y-m-d', (int) ($failure['since'] ?? 0))) . ' ' . match (TRUE) {
-				$reason === 'updates_off' => gettext('Turn on Scheduled Feed Updates in Firewall > pfBlockerNG > General.'),
 				$reason === 'http_status' && in_array($failure['params']['status'] ?? 0, [401, 403], TRUE) => gettext('MaxMind refused the Account ID or the License Key: correct them in Firewall > pfBlockerNG > IP.'),
 				$reason === 'country_conversion_failed' => gettext('The downloaded data could not be made into country lists: see Firewall > pfBlockerNG > Logs.'),
 				default => gettext('No download from MaxMind has succeeded since: see Firewall > pfBlockerNG > Logs.'),
