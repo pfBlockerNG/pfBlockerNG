@@ -303,6 +303,17 @@ final class FeedCatalogLinksTest extends TestCase
 		$this->assertSame($rows, config_get_path(self::V4 . '/0/row'));
 	}
 
+	/** A feed that had no script and now runs the catalog's says so before the user saves it. */
+	#[TestWith(['moved', 'https://moved.example/old', '', TRUE])]
+	#[TestWith(['moved', 'https://moved.example/old', self::SCRIPT, FALSE])]
+	#[TestWith(['moved', 'https://moved.example/old', 'ip_pre_a.star', FALSE])]
+	#[TestWith(['open', 'https://open.example/old', '', FALSE])]
+	public function testTheOfferNamesAScriptThatItAdds(string $id, string $url, string $script, bool $named): void
+	{
+		$page = self::openLink([self::row($url, ['script_pre' => $script])], $id);
+		$this->assertSame($named, str_contains($page['savemsg'], self::SCRIPT));
+	}
+
 	#[TestWith(['open', 'https://other.example/'])]
 	#[TestWith(['gone', 'https://open.example/old'])]
 	public function testAnOfferThatNoLongerFitsSaysSoAndChangesNothing(string $id, string $url): void

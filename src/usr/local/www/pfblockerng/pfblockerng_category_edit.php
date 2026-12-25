@@ -314,6 +314,10 @@ if ($action == 'link' && !isset($_POST['save'])) {
 		$pfb_link_key = array_key_first($pfb_link_rows);
 		$rowdata[$rowid]['row'][$pfb_link_key] = pfb_catalog_row_link($rowdata[$rowid]['row'][$pfb_link_key], $pfb_link_feed);
 		$savemsg = sprintf(gettext('[ %s ] now takes its source from the feeds catalog. Save the group to keep this.'), htmlspecialchars((string) ($rowdata[$rowid]['row'][$pfb_link_key]['header'] ?? '')));
+		if (($pfb_link_rows[$pfb_link_key]['script_pre'] ?? '') === '' && ($pfb_link_feed['script'] ?? '') !== ''
+		    && ($rowdata[$rowid]['row'][$pfb_link_key]['catalog_script'] ?? '') === 'on') {
+			$savemsg .= ' ' . sprintf(gettext('It also runs the pre-process script of the catalog: %s.'), htmlspecialchars($pfb_link_feed['script']));
+		}
 	}
 }
 

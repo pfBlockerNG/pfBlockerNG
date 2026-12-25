@@ -76,13 +76,15 @@ A feed of a list can hold that ID (issue #5692), in these cells of its row:
 
 How a row gets the cells (`pfblockerng_credentials.inc`):
 
-- **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all three.
+- **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all three, but no
+  `catalog_source` for a feed whose address holds `_API_KEY_`, which the user fills in.
 - **Upgraded** (`pfb_catalog_feeds_link()`): a row with exactly the source of one catalog feed is linked to it, so the upgrade changes no
   download. Where two feeds share an address, the name decides. The script is the catalog's only if the row had that one already.
   The step reads the catalog of the package, which is the one an installation has at hand: if Core uses a newer one that has moved the feed
   since, the list follows it at the next check.
 - **Offered:** the Feeds page has a link icon at a feed that a list has by its address, or by one of its `past_urls`, without the ID. It opens the
-  group with the feed linked (`act=link`), and the user's Save stores it. A feed without a script takes the catalog's too, because its new address may need one.
+  group with the feed linked (`act=link`), and the user's Save stores it. A feed without a script takes the catalog's too
+  if its address changes, because the new one may need it.
 
 On the Groups page a feed with an ID has a selection of its own. **Use the catalog's source** shows the source and locks it; **Use my own source**
 replaces the source as a whole. The row keeps the ID either way, so one click goes back. The pages show such a row through `pfb_catalog_row_now()`, by the same rules
