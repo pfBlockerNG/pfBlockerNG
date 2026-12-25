@@ -2254,13 +2254,13 @@ iptoasn() {
 	# issue #6000: "|" and ":" in a value become blanks, and its lines join into one.
 	asn="$(${pathgeoip} -f "${pathasndat}" -i "${ip}" 2>&1 \
 		| LC_ALL=C awk '
-			open == 0 && /^[[:space:]]*"[^"]*":[[:space:]]*$/ { print; key = 1; next }
 			open == 0 && key && /^[[:space:]]*"/ { open = 1; key = 0 }
+			open == 0 && /^[[:space:]]*"[^"]*":[[:space:]]*$/ { print; key = 1; next }
 			open == 0 { key = 0; print; next }
 			{
 				gsub(/[|:]/, " ")
-				val = n++ ? val " " $0 : $0
-				if ($0 ~ /" <utf8_string>$/) { print val; open = 0; n = 0 }
+				printf "%s%s", $0, ($0 ~ /" <utf8_string>$/ ? "\n" : " ")
+				if ($0 ~ /" <utf8_string>$/) open = 0
 			}
 		' \
 		| tr -d '"{},' | grep -v '^[[:space:]]*$' | cut -d '<' -f1 | tr -s ' ' \
