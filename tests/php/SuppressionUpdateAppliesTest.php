@@ -1261,7 +1261,7 @@ final class SuppressionUpdateAppliesTest extends TestCase
 			d={$d}
 			echo "\$*" >> "\$d/script.log"
 			if [ "\$1" = recompute ]; then
-				while IFS= read -r snap || [ -n "\$snap" ]; do
+				while read -r snap _ || [ -n "\$snap" ]; do
 					[ -f "\$snap" ] || continue
 					cp "\$snap" "\$d/deny/\$(basename "\$snap" .snap).txt"
 				done < "\$3"

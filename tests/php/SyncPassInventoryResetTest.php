@@ -189,7 +189,7 @@ final class SyncPassInventoryResetTest extends TestCase
 		$this->configureGroup('v4', 'Deny_Both', 'RuleDeny', 'RuleDenyFeed', "{$this->root}/deny", '203.0.113.1', FALSE);
 		$this->configureGroup('v4', 'Permit_Both', 'RulePermit', 'RulePermitFeed', "{$this->root}/permit", '198.51.100.1', FALSE);
 		$this->configureGroup('v4', 'Match_Both', 'RuleMatch', 'RuleMatchFeed', "{$this->root}/match", '192.0.2.1', FALSE);
-		config_set_path('installedpackages/pfblockerngipsettings/config/0/fw_self_outbound', 'on');
+		PfbConfig::write('ip/fw_self_outbound', 'on');
 		// Neither the inbound nor the outbound interface is configured: the pass builds its rule
 		// templates but has nowhere to apply them. The templates read base_rule, which a pass sets
 		// only for a configured interface, so seed it to keep the warning output about real gaps.
@@ -231,6 +231,58 @@ final class SyncPassInventoryResetTest extends TestCase
 		sync_package_pfblockerng();
 		$this->assertSame($configured, $GLOBALS['pfb']['existing']['deny'], 'pass 2 must list each configured Deny feed once');
 		$this->assertSame($configured, $this->sorted($GLOBALS['pfb']['actual']['deny']), 'pass 2 must list each Deny feed file once');
+	}
+
+	/**
+	 * Given a Deny group of every action in both families, one with an inverted address, a Permit group, a continent and
+	 *       DNSBLIP
+	 * When  a pass takes its inventory
+	 * Then  it names what each Deny list and its alias block, an Alias Deny list by its group, and no other list; and a
+	 *       second pass follows a changed action.
+	 */
+	public function testAPassNamesWhatEachDenyListBlocks(): void
+	{
+		$deny = "{$this->root}/deny";
+		$this->configureGroup('v4', 'Deny_Both', 'GroupA', 'FeedA', $deny, '203.0.113.1');
+		$this->configureGroup('v4', 'Deny_Inbound', 'GroupB', 'FeedB', $deny, '203.0.113.2');
+		$this->configureGroup('v4', 'Deny_Outbound', 'GroupC', 'FeedC', $deny, '203.0.113.3');
+		$this->configureGroup('v4', 'Alias_Deny', 'GroupD', 'FeedD', $deny, '203.0.113.4');
+		$this->configureGroup('v4', 'Permit_Both', 'GroupE', 'FeedE', "{$this->root}/permit", '203.0.113.5');
+		$this->configureGroup('v4', 'Deny_Both', 'GroupF', 'FeedF', "{$this->root}/native", '203.0.113.6');
+		config_set_path('installedpackages/pfblockernglistsv4/config/5/autoaddrnot_in', 'on');
+		$this->configureGroup('v6', 'Deny_Outbound', 'GroupA', 'FeedA', $deny, '2001:db8::1');
+		config_set_path('installedpackages/pfblockerngeurope/config/0', [
+			'action' => 'Deny_Inbound', 'countries4' => 'DE', 'countries6' => 'DE', 'aliaslog' => 'disabled', 'stateremoval' => '',
+		] + array_fill_keys(['autoproto_in', 'autoproto_out', 'autonot_in', 'autonot_out', 'autoaddrnot_in', 'autoaddrnot_out',
+			'agateway_in', 'agateway_out', 'autoports_in', 'autoports_out', 'autoaddr_in', 'autoaddr_out'], ''));
+		$dnsbl = 'installedpackages/pfblockerngdnsblsettings/config/0';
+		config_set_path("{$dnsbl}/pfb_dnsbl", 'on');
+		config_set_path("{$dnsbl}/action", 'Alias_Deny');
+		config_set_path("{$dnsbl}/aliaslog", 'disabled');
+		$GLOBALS['pfb']['base_rule'] = $GLOBALS['pfb']['base_rule_reg'];
+
+		sync_package_pfblockerng();
+
+		$this->assertSame([
+			'pfB_Europe_v4' => 'in', 'pfB_Europe_v6' => 'in',
+			'FeedA_v4' => 'both', 'FeedB_v4' => 'in', 'FeedC_v4' => 'out', 'FeedD_v4' => 'alias:pfB_GroupD_v4',
+			'DNSBLIP_v4' => 'alias:pfB_DNSBLIP_v4',
+			'FeedA_v6' => 'out', 'DNSBLIP_v6' => 'alias:pfB_DNSBLIP_v6',
+		], $GLOBALS['pfb']['deny_scope'] ?? NULL);
+		$this->assertSame([
+			'pfB_Europe_v4' => 'in', 'pfB_Europe_v6' => 'in',
+			'pfB_GroupA_v4' => 'both', 'pfB_GroupB_v4' => 'in', 'pfB_GroupC_v4' => 'out', 'pfB_GroupD_v4' => 'alias:pfB_GroupD_v4',
+			'pfB_DNSBLIP_v4' => 'alias:pfB_DNSBLIP_v4',
+			'pfB_GroupA_v6' => 'out', 'pfB_DNSBLIP_v6' => 'alias:pfB_DNSBLIP_v6',
+		], $GLOBALS['pfb']['alias_scope'] ?? NULL);
+		$this->assertSame(array_keys($GLOBALS['pfb']['deny_scope']), $GLOBALS['pfb']['existing']['deny']);
+
+		config_set_path('installedpackages/pfblockernglistsv4/config/1/action', 'Deny_Outbound');
+		config_set_path('installedpackages/pfblockernglistsv4/config/2/action', 'Disabled');
+		sync_package_pfblockerng();
+		$this->assertSame('out', $GLOBALS['pfb']['deny_scope']['FeedB_v4']);
+		$this->assertArrayNotHasKey('FeedC_v4', $GLOBALS['pfb']['deny_scope'], 'a pass takes its own inventory');
+		$this->assertArrayNotHasKey('pfB_GroupC_v4', $GLOBALS['pfb']['alias_scope']);
 	}
 
 	/**
@@ -302,12 +354,12 @@ final class SyncPassInventoryResetTest extends TestCase
 	/**
 	 * Given De-Duplication on and two scheduled feed passes that each leave the save latch clear
 	 * When  the second pass runs in the same process
-	 * Then  the recompute memberlist names each feed snapshot once, per family.
+	 * Then  the recompute memberlist names each feed snapshot once, per family, with what its group blocks.
 	 */
 	public function testSecondScheduledPassKeepsTheRecomputeMemberlistNamingEachSnapshotOnce(): void
 	{
 		$this->configureDenyFeeds();
-		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_dup', 'on');
+		PfbConfig::write('ip/enable_dup', 'on');
 		// A scheduled pass with no feed due: the feeds on disk are kept, the latch stays clear.
 		$GLOBALS['pfb']['save']                   = FALSE;
 		$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
@@ -315,8 +367,8 @@ final class SyncPassInventoryResetTest extends TestCase
 		$GLOBALS['pfb']['script']                 = '/bin/true';
 		$snapdir = "{$this->root}/snapshot";
 		$expected = [
-			'v4' => "{$snapdir}/FeedA_v4.snap\n{$snapdir}/FeedB_v4.snap\n",
-			'v6' => "{$snapdir}/FeedC_v6.snap\n{$snapdir}/FeedD_v6.snap\n",
+			'v4' => "{$snapdir}/FeedA_v4.snap alias:pfB_GroupA_v4\n{$snapdir}/FeedB_v4.snap alias:pfB_GroupB_v4\n",
+			'v6' => "{$snapdir}/FeedC_v6.snap alias:pfB_GroupC_v6\n{$snapdir}/FeedD_v6.snap alias:pfB_GroupD_v6\n",
 		];
 
 		sync_package_pfblockerng('cron');
@@ -435,8 +487,8 @@ final class SyncPassInventoryResetTest extends TestCase
 	#[\PHPUnit\Framework\Attributes\DataProvider('nulRows')]
 	public function testAFeedRowWithANulByteDoesNotEndThePass(string $row): void
 	{
-		config_set_path('installedpackages/pfblockerng/config/0/pfb_reuse', 'on');
-		config_set_path('installedpackages/pfblockerngipsettings/config/0/suppression', 'on');
+		PfbConfig::write('gen/pfb_reuse', 'on');
+		PfbConfig::write('ip/suppression', 'on');
 		$GLOBALS['pfb']['normalize_tmo'] = 'false';	// every step of the normalizer fails
 		$GLOBALS['pfb']['save']          = FALSE;
 		foreach (['FeedA' => '9.9.9.1', 'FeedB' => $row, 'FeedC' => '9.9.9.3'] as $header => $entry) {
@@ -497,8 +549,8 @@ final class SyncPassInventoryResetTest extends TestCase
 	{
 		$this->configureDenyFeeds();
 		file_put_contents("{$this->root}/native/Kept_v4.txt", "192.0.2.3\n");
-		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', '');
-		config_set_path('installedpackages/pfblockerng/config/0/pfb_keep', 'on');
+		PfbConfig::write('gen/enable_cb', '');
+		PfbConfig::write('gen/pfb_keep', 'on');
 
 		sync_package_pfblockerng();
 		sync_package_pfblockerng();
