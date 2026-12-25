@@ -12,7 +12,7 @@ const countryDataAge = 7 * 24 * time.Hour
 
 // CountryDataOld is the failure of country data that was not updated for countryDataAge, and whether there is one. open are the
 // failures Updates left, checked is the last successful check (0: there is no data), and off whether scheduled work is disabled, which
-// alone stops the daily check. Country lists that no conversion makes are as old as the first one that failed; a failed
+// stops the daily check. Country lists that no conversion makes are as old as the first one that failed; a failed
 // download is named before it.
 func CountryDataOld(open []Failure, checked int64, off bool, now time.Time) (Failure, bool) {
 	var params map[string]any

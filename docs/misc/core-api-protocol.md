@@ -252,7 +252,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the feeds and the Extras were last checked or run and are next due, and each item's last successful check |
-| `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
+| `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download, and country data that is old ([GetUpdateFailures](#getupdatefailures)) |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
@@ -1591,8 +1591,8 @@ has one-second precision and may not distinguish two Update admissions made in t
 
 ### GetUpdateFailures
 
-Takes no parameters; read-only (issue #5121). `{"failures": [...]}` is what Updates left failed, sorted by `resource`, `[]` when
-nothing is. It survives a restart of Core. Each failure is:
+Takes no parameters; read-only (issue #5121). `{"failures": [...]}` is what Updates left failed, and country data that is old
+(`country_data_old`), sorted by `resource`, `[]` when there is none. It survives a restart of Core. Each failure is:
 
 | Field | Value |
 |---|---|
@@ -1633,7 +1633,7 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 - **Old country data** (`country_data_old`, resource `extra/geoip`, issue #5907) is no failure an Update found: Core adds it to the
   answer while pfBlockerNG is on, has the MaxMind Account ID and License Key, and the last successful check of the country data is
-  seven days old or more. Without a recorded check, the time of the country database's file counts. Nothing is deleted.
+  seven days old or more. Without a recorded check, the file time of the country database or of the country CSVs counts, whichever is older. Nothing is deleted.
 
 Any other setting that changes inside such work closes nothing by itself: a list script taken away from one of a feed's
 two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,

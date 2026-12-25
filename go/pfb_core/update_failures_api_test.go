@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -40,9 +41,10 @@ func TestGetUpdateFailuresNeedsTheUpdates(t *testing.T) {
 
 // Scenario Outline: GetUpdateFailures lists MaxMind data that is a week old (issue #5907)
 // GIVEN a country database of 2024 in the GeoIP share, a schedule state that names no check of it, or one of 2024 too, and a
-// download that MaxMind refused
+// download that MaxMind refused, and a feed that is gone
 // WHEN the failures are asked for THEN country_data_old is among them while pfBlockerNG is on and has MaxMind access, with the time
-// of the check, or else of the file. Its reason is the refusal, also with Scheduled Feed Updates off, which does not stop the daily
+// of the check, or else of the older of the database and the country CSVs, which one that does not download leaves old. The other
+// failures stay, in their order. Its reason is the refusal, also with Scheduled Feed Updates off, which does not stop the daily
 // check, unless scheduled work is disabled, which does.
 func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 	const filed = int64(1_710_000_000)
@@ -50,15 +52,18 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 	for name, tc := range map[string]struct {
 		extras, ingest map[string]any
 		state          string
+		csv            int64  // the time of the country CSVs; 0: there are none
 		feeds          bool   // Scheduled Feed Updates
 		since          string // "": not listed
 	}{
-		"no check recorded":          {access, nil, "", true, `1710000000,"reason":"http_status"`},
-		"a check of 2024":            {access, nil, `{"schema":1,"items":{"extra:dcc":{"last_successful_check":1720000000}}}`, true, `1720000000,"reason":"http_status"`},
-		"scheduled work off":         {access, map[string]any{"scheduledWorkDisabled": true}, "", true, `1710000000,"reason":"updates_off"`},
-		"Scheduled Feed Updates off": {access, nil, "", false, `1710000000,"reason":"http_status"`},
-		"no MaxMind access":          {map[string]any{"maxmindAccount": "123456"}, nil, "", true, ""},
-		"pfBlockerNG is off":         {access, map[string]any{"packageDisabled": true}, "", true, ""},
+		"no check recorded":          {access, nil, "", 0, true, `1710000000,"reason":"http_status"`},
+		"older country CSVs":         {access, nil, "", filed - 1000, true, `1709999000,"reason":"http_status"`},
+		"newer country CSVs":         {access, nil, "", filed + 1000, true, `1710000000,"reason":"http_status"`},
+		"a check of 2024":            {access, nil, `{"schema":1,"items":{"extra:dcc":{"last_successful_check":1720000000}}}`, filed, true, `1720000000,"reason":"http_status"`},
+		"scheduled work off":         {access, map[string]any{"scheduledWorkDisabled": true}, "", 0, true, `1710000000,"reason":"updates_off"`},
+		"Scheduled Feed Updates off": {access, nil, "", 0, false, `1710000000,"reason":"http_status"`},
+		"no MaxMind access":          {map[string]any{"maxmindAccount": "123456"}, nil, "", 0, true, ""},
+		"pfBlockerNG is off":         {access, map[string]any{"packageDisabled": true}, "", 0, true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			holdQuarters(t)
@@ -73,8 +78,15 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 			if err := errors.Join(os.WriteFile(database, nil, 0o600), os.Chtimes(database, time.Unix(filed, 0), time.Unix(filed, 0))); err != nil {
 				t.Fatal(err)
 			}
+			if tc.csv != 0 {
+				csv := filepath.Join(share, "GeoLite2-Country-Blocks-IPv4.csv")
+				if err := errors.Join(os.WriteFile(csv, nil, 0o600), os.Chtimes(csv, time.Unix(tc.csv, 0), time.Unix(tc.csv, 0))); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := os.WriteFile(filepath.Join(state, "updater.json"), []byte(`{"pendingFeeds":[],"openWork":[{"work":"extra/geoip/GeoLite2-Country-CSV.zip",`+
-				`"resource":"extra/geoip/GeoLite2-Country-CSV.zip","stage":"download","code":"http_status","params":{"status":401},"message":"refused","since":1700000000}]}`), 0o600); err != nil {
+				`"resource":"extra/geoip/GeoLite2-Country-CSV.zip","stage":"download","code":"http_status","params":{"status":401},"message":"refused","since":1700000000},`+
+				`{"work":"feed/ipv4:A_v4","resource":"feed/ipv4:A_v4","stage":"download","code":"http_status","params":{"status":404},"message":"gone","since":1700000000}]}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if tc.state != "" {
@@ -100,11 +112,19 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 			if err := json.Unmarshal(got.body, &answer); err != nil || got.status != http.StatusOK {
 				t.Fatalf("GetUpdateFailures = %d %s", got.status, got.body)
 			}
-			listed := ""
+			listed, resources := "", []string{}
 			for _, f := range answer.Failures {
+				resources = append(resources, f.Resource)
 				if f.Code == "country_data_old" && f.Resource == "extra/geoip" {
 					listed = fmt.Sprintf(`%d,"reason":%q`, f.Since, f.Params.Reason)
 				}
+			}
+			want := []string{"extra/geoip", "extra/geoip/GeoLite2-Country-CSV.zip", "feed/ipv4:A_v4"}
+			if tc.since == "" {
+				want = want[1:]
+			}
+			if !slices.Equal(resources, want) {
+				t.Errorf("resources %q, want %q", resources, want)
 			}
 			if listed != tc.since {
 				t.Errorf("GetUpdateFailures = %s, want %q", got.body, tc.since)

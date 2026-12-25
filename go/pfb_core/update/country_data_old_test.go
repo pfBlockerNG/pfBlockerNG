@@ -42,8 +42,12 @@ func TestCountryDataOld(t *testing.T) {
 			if old != (tc.since != 0) {
 				t.Fatalf("listed %t, want %t", old, tc.since != 0)
 			}
+			want := "the MaxMind country data was not updated since " + time.Unix(tc.since, 0).UTC().Format(time.DateOnly)
+			if tc.off {
+				want += ": scheduled work is disabled (scheduledWorkDisabled), so nothing checks for new data"
+			}
 			if old && (f.Resource != "extra/geoip" || f.Stage != "download" || f.Code != "country_data_old" || f.Since != tc.since ||
-				f.Message == "" || !reflect.DeepEqual(f.Params, tc.params)) {
+				f.Message != want || !reflect.DeepEqual(f.Params, tc.params)) {
 				t.Errorf("failure = %+v, want since %d and params %v", f, tc.since, tc.params)
 			}
 		})
