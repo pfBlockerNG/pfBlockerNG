@@ -622,7 +622,8 @@ function pfb_policy_summary(array $policy): array {
 	}
 	foreach (pfb_policy_features() as $feature => $settings) {
 		if ($policy[$feature] !== 'fallthrough') {
-			$parts[] = PFB_POLICY_LABELS[$feature] . ': ' . $settings[$policy[$feature]];
+			$parts[] = PFB_POLICY_LABELS[$feature] . ': ' . $settings[$policy[$feature]]
+				. ($feature === 'ztaMode' && $policy[$feature] !== 'off' && PfbConfig::read('dns/pfb_zta_interfaces') === '' ? ' ' . gettext('(no protected interface is selected)') : '');
 		}
 	}
 	if ($policy['ztaExempt'] !== '') { // the policy applies without it too, so pfb_policy_missing() does not name it

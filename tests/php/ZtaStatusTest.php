@@ -37,7 +37,7 @@ final class ZtaStatusTest extends TestCase
 	{
 		$on = ['zta' => ['state' => 'on']];
 		foreach ([
-			'off'             => ['off', $on, ''],
+			'off'             => ['off', ['zta' => ['state' => 'off']], ''],
 			'enforce'         => ['enforce', $on, 'Active: rejects'],
 			'monitor'         => ['monitor', $on, 'Active: logs'],
 			'tag'             => ['tag', $on, 'Active: tags'],
@@ -49,7 +49,7 @@ final class ZtaStatusTest extends TestCase
 			'an older Core'   => ['enforce', ['instance' => 'x'], 'does not answer'],
 			'a broken answer' => ['enforce', ['zta' => 'on'], 'does not answer'],
 		] as $case => [$mode, $status, $want]) {
-			$got = pfb_zta_status($mode, $status);
+			$got = pfb_zta_status($mode, $status === $on ? ['zta' => ['state' => 'on', 'mode' => $mode]] : $status);
 			$this->assertStringNotContainsString('safe mode is on', $got, $case);
 			$this->assertSame($mode === 'enforce' && str_contains($got, 'does not answer'), str_contains($got, 'Enforce blocks nothing'), $case);
 			$want === '' ? $this->assertSame('', $got, $case) : $this->assertStringContainsString($want, $got, $case);
@@ -58,18 +58,18 @@ final class ZtaStatusTest extends TestCase
 
 	public function testEnforceIsSuspendedOnceCoreCannotRunInSafeModeEither(): void
 	{
-		$on = ['zta' => ['state' => 'on']];
+		$on = static fn(string $mode): array => ['zta' => ['state' => 'on', 'mode' => $mode]];
 		file_put_contents($GLOBALS['pfb']['core_crash_file'], '{"exits":[1],"last":"x","safe":1800000000}');
-		$this->assertStringContainsString('Active: rejects', pfb_zta_status('enforce', $on), 'safe mode alone suspends nothing');
+		$this->assertStringContainsString('Active: rejects', pfb_zta_status('enforce', $on('enforce')), 'safe mode alone suspends nothing');
 		foreach (['enforce' => 1, 'monitor' => 1, 'tag' => 0] as $mode => $says) {
-			$this->assertSame($says, substr_count(pfb_zta_status($mode, $on), 'While safe mode is on, it logs nothing.'), $mode);
+			$this->assertSame($says, substr_count(pfb_zta_status($mode, $on($mode)), 'While safe mode is on, it logs nothing.'), $mode);
 		}
 
 		file_put_contents($GLOBALS['pfb']['core_crash_file'], '{"exits":[1],"last":"x","safe":1800000000,"suspended":1800000900}');
-		foreach ([$on, NULL] as $status) {
+		foreach ([$on('enforce'), NULL] as $status) {
 			$this->assertStringContainsString('Suspended since ' . date('Y-m-d H:i:s', 1800000900), pfb_zta_status('enforce', $status));
 		}
-		$this->assertStringContainsString('Active: logs', pfb_zta_status('monitor', $on), 'only Enforce is suspended');
+		$this->assertStringContainsString('Active: logs', pfb_zta_status('monitor', $on('monitor')), 'only Enforce is suspended');
 	}
 
 	/** The section also reports what a Group Policy sets for its clients, and which of the two it is. */
@@ -86,11 +86,29 @@ final class ZtaStatusTest extends TestCase
 		] as $case => [$mode, $all, $want]) {
 			$this->assertSame($want, pfb_zta_strongest_mode($mode, $all), $case);
 		}
-		$on = pfb_zta_status('enforce', ['zta' => ['state' => 'on']], TRUE);
-		$this->assertStringContainsString('Active: rejects', $on);
-		$this->assertStringContainsString('Only a Group Policy sets <strong>Enforce</strong>', $on);
-		$this->assertStringContainsString('the next Update', pfb_zta_status('enforce', ['zta' => ['state' => 'off']], TRUE));
-		$this->assertStringNotContainsString('Group Policy', pfb_zta_status('enforce', ['zta' => ['state' => 'on']]) . pfb_zta_status('enforce', ['zta' => ['state' => 'off']]));
+	}
+
+	/** What Core serves decides what the section says is active: a policy that is stored may wait for its Update, or for its Schedule. */
+	public function testTheStatusNamesTheModeThatCoreServes(): void
+	{
+		$policies = static fn(string $mode): array => [['enabled' => TRUE, 'ztaMode' => $mode]];
+		$on = static fn(string $mode): array => ['zta' => ['state' => 'on', 'mode' => $mode]];
+		[$only, $update] = ['Only clients of a Group Policy have this mode.', 'A change of a Group Policy applies with the next Update.'];
+		foreach ([
+			'the mode of the page'       => ['enforce', $on('enforce'), [], 'Active: rejects', FALSE, FALSE],
+			'that of a policy'           => ['tag', $on('enforce'), $policies('enforce'), 'Active: rejects', TRUE, FALSE],
+			'a policy that waits'        => ['tag', $on('tag'), $policies('enforce'), 'Active: tags', FALSE, TRUE],
+			'one alone that waits'       => ['off', ['zta' => ['state' => 'off']], $policies('monitor'), 'Not active', FALSE, TRUE],
+			'one turned off that waits'  => ['off', $on('enforce'), $policies('off'), 'Active: rejects', TRUE, TRUE],
+			'Core is silent'             => ['off', NULL, $policies('enforce'), 'Enforce blocks nothing while', FALSE, FALSE],
+		] as $case => [$mode, $status, $all, $want, $isOnly, $waits]) {
+			$got = pfb_zta_status($mode, $status, $all);
+			$this->assertStringContainsString($want, $got, $case);
+			$this->assertSame([$isOnly, $waits], [str_contains($got, $only), str_contains($got, $update)], "{$case}: {$got}");
+		}
+		foreach ([NULL, ['zta' => ['state' => 'off']], ['zta' => ['state' => 'pending']]] as $status) {
+			$this->assertSame('', pfb_zta_status('off', $status, $policies('off')), 'nothing is on, nor is to be');
+		}
 	}
 
 	public function testANoticeOfItsOwnSaysThatTheFirewallRefusesTheRules(): void

@@ -141,12 +141,8 @@ func (f *dnsFacts) ddrDoH443(s pfbSettings, doh bool) []string {
 }
 
 // protection is what pfB-ZTA protects by s (#5744), all but what depends on the client (pfbDNS.protect), and warnings that name what of s is not
-// there: an interface without a device cannot be protected. aliases are the platform's. The mode off warns of nothing: only a Group Policy that
-// sets another has pfB-ZTA protect anything then.
+// there: an interface without a device cannot be protected. aliases are the platform's. With the mode off they count too: a Group Policy can set another.
 func (f *dnsFacts) protection(s pfbSettings, aliases map[string][]netip.Prefix) (p pinhole.Protection, warnings []string) {
-	if s.text("ztaMode") == "off" {
-		defer func() { warnings = nil }()
-	}
 	var without []string
 	for _, token := range splitTokens(s.text("ztaInterfaces")) {
 		if device := f.Interfaces[token].Device; device != "" {

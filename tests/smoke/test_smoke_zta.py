@@ -234,9 +234,8 @@ class Net:
         return h.php_eval(
             self.box,
             "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
-            "$general = (string) PfbConfig::read('dns/pfb_zta_mode');"
-            "$used = pfb_zta_strongest_mode($general, pfb_core_policy_clients_settings()['policies']);"
-            "echo pfb_zta_status($used, pfb_dns_core_status(), $used !== $general);",
+            "echo pfb_zta_status((string) PfbConfig::read('dns/pfb_zta_mode'), pfb_dns_core_status(),"
+            " pfb_core_policy_clients_settings()['policies']);",
         ).stdout
 
     def portal(self) -> str:
@@ -598,7 +597,8 @@ def test_a_group_policy_sets_the_mode_of_its_clients(net: Net) -> None:
         assert net.rejects(SECOND, net.one), f"a client of the policy is not rejected:\n{net.pf()}"
         assert net.reaches(SECOND, net.two), f"what the policy exempts is denied:\n{net.pf()}"
         assert net.reaches(CLIENT_LAN_IP, net.one), f"a client without a policy is rejected:\n{net.pf()}"
-        assert "Only a Group Policy sets <strong>Enforce</strong>" in net.status(), net.status()
+        said = net.status()
+        assert "Active: rejects" in said and "Only clients of a Group Policy" in said, said
         assert net.asks(SECOND) == "rc=0", net.pf()
         h.apply_filter_sync(net.box)
         assert net.reaches(SECOND, net.two), f"the reload lost the exemption:\n{net.pf()}"

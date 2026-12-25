@@ -781,16 +781,13 @@ $section->addInput(new Form_Select(
 		. '<li>' . gettext('A device changed its MAC address since its last DNS lookup. To avoid that, turn off <strong>rotating MAC addresses</strong> for this network on the device.') . '</li>'
 		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on or the firewall restarted.') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it has started after a boot, connections have neither tag, and <strong>Enforce</strong> blocks nothing. If <strong>pfB-DNS</strong> cannot start, every connection counts as denied that is not exempt.') . '</p>'
+		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it has started after a boot, connections have neither tag, and <strong>Enforce</strong> blocks nothing. If <strong>pfB-DNS</strong> cannot start, every connection counts as denied that is not exempt. If the pfBlockerNG Core service was restarted too, no Group Policy applies until <strong>pfB-DNS</strong> starts.') . '</p>'
 		. '<p>' . gettext('<strong>Enforce</strong> keeps blocking while the pfBlockerNG Core service restarts after a crash. It is suspended, and blocks nothing, while the service is stopped, also for a restart by hand, or cannot run in safe mode. Connections that are already open stay open.') . '</p></div>');
 // The stored Mode, not a refused save's: the rules follow what is stored. Group Policies apply while DNSBL is on
-$pfb_zta_stored = (string) PfbConfig::read('dns/pfb_zta_mode');
-$pfb_zta_used = pfb_zta_strongest_mode($pfb_zta_stored, PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? pfb_core_policy_clients_settings()['policies'] : []);
-if ($pfb_zta_used !== 'off') {
-	$section->addInput(new Form_StaticText(
-		gettext('Status'),
-		'<span id="pfb_zta_status">' . pfb_zta_status($pfb_zta_used, pfb_dns_core_status(), $pfb_zta_used !== $pfb_zta_stored) . '</span>'
-	));
+$pfb_zta_status = pfb_zta_status((string) PfbConfig::read('dns/pfb_zta_mode'), pfb_dns_core_status(),
+    PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? pfb_core_policy_clients_settings()['policies'] : []);
+if ($pfb_zta_status !== '') {
+	$section->addInput(new Form_StaticText(gettext('Status'), "<span id=\"pfb_zta_status\">{$pfb_zta_status}</span>"));
 }
 $section->addInput(new Form_Select(
 	'pfb_zta_interfaces',

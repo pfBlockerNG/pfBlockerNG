@@ -480,6 +480,8 @@ final class GroupPolicyPagesTest extends TestCase
 		config_set_path('aliases/alias', [['name' => 'Cameras', 'type' => 'network', 'address' => '203.0.113.0/24']]);
 		$this->group('Kids');
 		$this->assertSame([], $this->policy('Evening', ['dnsblGroups' => [], 'ztaMode' => 'tag', 'ztaExempt' => 'Cameras']));
+		$this->assertContains('Zero Trust Mode: Tag only (no protected interface is selected)', pfb_policy_summary(self::stored()['policies'][0]));
+		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_zta_interfaces', 'lan');
 		$this->assertSame(['Zero Trust Mode: Tag only', 'Zero Trust Exempt Destinations: Cameras'], pfb_policy_summary(self::stored()['policies'][0]));
 
 		config_set_path('aliases/alias', []);

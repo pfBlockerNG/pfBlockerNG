@@ -331,7 +331,7 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
     vm = policies_vm
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
     base = {"name": "Evening", "userGroups[]": [stored(vm)["userGroups"][0]["id"]]}
-    _post(webui, POLICY, base | {"ztaExempt": "no_such_alias"}, 'alias "no_such_alias" does not exist')
+    _post(webui, POLICY, base | {"ztaExempt": "no_such_alias"}, "no_such_alias", "does not exist")
     page = _post(webui, POLICY, base | {"ztaMode": "enforce", "ztaExempt": "smoke1621"})
     row = row_containing(page, "<td>Evening")
     assert "Zero Trust Mode: Enforce" in row and "Zero Trust Exempt Destinations: smoke1621" in row, row
@@ -347,7 +347,7 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
         for on in ("on", ""):
             helpers.config_set(vm, mode, "off")
             helpers.config_set(vm, dnsbl, on)
-            shown = "pfb_zta_status" in webui.get("/pfblockerng/pfblockerng_dns_general.php").text
+            shown = 'id="pfb_zta_status"' in webui.get("/pfblockerng/pfblockerng_dns_general.php").text
             assert shown == (on == "on"), f"DNSBL {on!r}: a status is shown: {shown}"
     finally:
         for path, value in before.items():

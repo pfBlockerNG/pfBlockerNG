@@ -144,10 +144,10 @@ func (g *Generation) Resolve(addr netip.Addr, mac string, now time.Time) Client 
 // full is addr as a network of its own, without its zone; the zero Prefix for no address.
 func full(addr netip.Addr) netip.Prefix { return netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()) }
 
-// ZTA is what each policy that can apply says of Zero Trust, in their order, without those that say nothing.
+// ZTA is what each policy that can apply says of Zero Trust, in their order.
 func (g *Generation) ZTA() (all []ZTA) {
 	for i := range g.policies {
-		if p := &g.policies[i]; p.never == "" && (p.zta.Mode != "" || len(p.zta.ExemptTo) > 0) {
+		if p := &g.policies[i]; p.never == "" {
 			all = append(all, p.zta)
 		}
 	}

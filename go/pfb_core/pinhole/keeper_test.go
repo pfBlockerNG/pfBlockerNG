@@ -1109,3 +1109,15 @@ func TestAClientOnAnUnprotectedInterfaceWaitsForNothing(t *testing.T) {
 		k.wantOpen("one that may be", pairB1)
 	})
 }
+
+// Scenario (#5744): the status names the strongest mode that a client has, and none while nothing is protected.
+func TestTheStrongestModeIsNamed(t *testing.T) {
+	k := NewKeeper(t.Context(), func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error) { return nil, nil }, nil, func(string, ...any) {}, func(string) {})
+	some := link.Everyone()
+	for want, p := range map[string]Protection{"": {}, "tag": {Interfaces: []string{"em1"}}, "monitor": {Interfaces: []string{"em1"}, Monitor: some},
+		"enforce": {Interfaces: []string{"em1"}, Monitor: some, Enforce: some}} {
+		if k.Protect(p); k.Mode() != want {
+			t.Errorf("the mode is %q; want %q", k.Mode(), want)
+		}
+	}
+}

@@ -354,6 +354,11 @@ func TestAPartThatPfRefusesHoldsUpNoOther(t *testing.T) {
 	if want := []string{"10.0.0.1 192.0.2.1", "10.0.0.2 192.0.2.1", "10.0.0.3 192.0.2.1"}; err == nil || strings.Count(err.Error(), "the fake pfctl fails") != 1 || !slices.Equal(f.open(t), want) || len(f.rules[enforceAnchor]) == 0 {
 		t.Errorf("two clients' anchors are refused = %v, open are %q, Enforce has %q; want the first error, %q, and the rules as they were", err, f.open(t), f.rules[enforceAnchor], want)
 	}
+	left := on // 10.0.0.1 alone is to be rejected from now on
+	left.Enforce = []netip.Prefix{netip.MustParsePrefix("10.0.0.1/32")}
+	if _, err := p.pinholes(t.Context(), link.PinholesReplace, left); err == nil || len(f.rules[enforceAnchor]) == 0 || f.sets[enforceAnchor][enforceTable] != "10.0.0.1/32" {
+		t.Errorf("clients taken off Enforce while two clients' anchors are refused = %v, Enforce has %q; want an error, and only 10.0.0.1", err, f.sets[enforceAnchor])
+	}
 	exempts := func() bool { return strings.Contains(strings.Join(f.rules[ztaAnchor], "\n"), "(vtnet9:network)") }
 	if !exempts() {
 		t.Errorf("a new exemption waits for the anchors of two clients:\n%s", strings.Join(f.rules[ztaAnchor], "\n"))

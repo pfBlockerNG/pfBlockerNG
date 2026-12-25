@@ -390,7 +390,7 @@ loaded, else its lease CSV, read from every file Kea itself loads so that Kea's 
 
 *Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on, or a Group Policy for its clients. While `dns/pfb_zta_mode` or the `ztaMode` of a policy is `tag`, `monitor` or `enforce`, `dns/pfb_zta_interfaces` names an interface
 and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client's device that address, or it is exempt. `monitor` also logs the denied ones,
-and `enforce` rejects and logs them. A save takes effect at once, without an Update or a filter reload.*
+and `enforce` rejects and logs them. A save of DNS > General takes effect at once, without an Update or a filter reload; a Group Policy with the next Update.*
 
 - *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each device got in a reply: the A and AAAA records of the answer and the
   address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`, which answer a blocked
@@ -419,11 +419,12 @@ and `enforce` rejects and logs them. A save takes effect at once, without an Upd
 - *Group Policies. `pfbDNS.perClient()` works out the mode of each client: that of its first policy that sets one (`ztaMode`), else `dns/pfb_zta_mode`; Bypass all is `off` at
   its place in the order. The firewall gets networks, not policies: those of the clients that are off (`exemptFrom`), of Monitor and of Enforce (`clientpolicy.Generation.Covered()`), and for each
   policy with exempt destinations (`ztaExempt`) its clients with them (`exempt`). The interfaces are the same for all policies. A policy counts from the Update that brings it, and only
-  while DNSBL is on. When an exempt alias does not exist, the policy exempts nothing and the notice about Group Policies names it.*
+  while DNSBL is on. When an exempt alias does not exist, the policy exempts nothing and the notice about Group Policies names it.
+  A new address of a device whose User has a MAC address has the mode of DNS > General until Core reads the neighbour table, a minute at most. Clients that are off get pinholes too, so that they have them when that ends.*
 - *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; pf
   follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, to the members of a policy's `ztaExempt` from its clients, and from the clients that a Group Policy with the mode off or Bypass all, a temporary
   bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
-  change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While a policy exempts its clients and some User has a MAC address, Core reads the neighbour table each minute: an exempt device may never ask pfB-DNS, and one that took its address is never denied. With DNSBL off, no policy and no bypass applies, so no client is exempt. While pfB-DNS does not serve, the policies it served last stay in force, and a temporary bypass that begins or ends then counts within a minute. After a restart of Core whose pfB-DNS cannot start, no policy exempts anybody. A Core that starts
+  change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While a policy exempts its clients and some User has a MAC address, Core reads the neighbour table each minute: an exempt device may never ask pfB-DNS, and one that took its address is never denied. With DNSBL off, no policy and no bypass applies, so no client is exempt. While pfB-DNS does not serve, the policies it served last stay in force, and a temporary bypass that begins or ends then counts within a minute. After a restart of Core whose pfB-DNS cannot start, no policy applies: each client has the mode of DNS > General. A Core that starts
   leaves the firewall as it is until pfB-DNS serves, or fails to start: before that it does not know who is bypassed.*
 - *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot
   start, no reply opens an address, and a new connection is tagged as denied. Nothing is tagged without one: pfBlockerNG or pfB-DNS is off, or
@@ -441,7 +442,7 @@ and `enforce` rejects and logs them. A save takes effect at once, without an Upd
   pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass all` are exempt, so they are not logged.*
 - *Enforce. The anchor `userrules/pfb_zta_enforce`, which pf evaluates after `userrules/pfb_zta`, rejects what is still tagged `pfb_zta_denied` from the clients in its table `pfb_zta_enforce`, before
   any rule of the administrator. It logs what Monitor logs, with a tracker of its own (`link.ZTAEnforceRule`), and Core writes the events to
-  `ip_block.log`. It rejects, and does not drop, so that the client stops at once and the firewall learns its MAC address. A `replace` loads the anchor last, and not at all while pf refuses the pinholes of a client, and one that turns Enforce off empties it before
+  `ip_block.log`. It rejects, and does not drop, so that the client stops at once and the firewall learns its MAC address. A `replace` loads the anchor last; while pf refuses the pinholes of a client, only when Enforce is on already, and one that turns Enforce off empties it before
   anything that can fail. Connections that are open keep their states. A Core that crashes, and safe mode, change nothing in pf: Enforce goes on, though the DNS-only Core of safe mode
   logs nothing and learns no new address from a denied connection. While pfB-DNS cannot start, Enforce rejects every new connection that is not exempt. It is suspended only when no Core opens pinholes for long.
   The stop in Core's rc script empties the anchor once Core and the Outpost are gone, also when the Outpost died first. The Outpost empties it when the DNS-only Core of safe mode spends a

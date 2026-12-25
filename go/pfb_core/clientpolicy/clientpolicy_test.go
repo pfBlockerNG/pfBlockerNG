@@ -347,7 +347,7 @@ func TestWhatThePoliciesSayOfZeroTrust(t *testing.T) {
 		{ID: "p.gone", Name: "Gone", Enabled: true, Groups: group, ZTAMode: "tag", ZTAExempt: "Gone"},
 		{ID: "p.never", Name: "Never", Enabled: true, Groups: group, Schedule: "Gone", ZTAMode: "off"},
 	}}, Platform{Aliases: map[string][]netip.Prefix{"Cameras": cameras}, Schedules: map[string][]PlatformRange{"Work": {{Hour: "9:00-17:00"}}}})
-	if want := []ZTA{{Policy: "p.work", Mode: "enforce", ExemptTo: cameras, Timed: true}, {Policy: "p.gone", Mode: "tag"}}; !reflect.DeepEqual(g.ZTA(), want) {
+	if want := []ZTA{{Policy: "p.work", Mode: "enforce", ExemptTo: cameras, Timed: true}, {Policy: "p.dns"}, {Policy: "p.gone", Mode: "tag"}}; !reflect.DeepEqual(g.ZTA(), want) {
 		t.Errorf("the policies say %+v; want %+v", g.ZTA(), want)
 	}
 	if want := []Problem{{Policy: "p.gone", Kind: MissingExempt, Name: "Gone"}, {Policy: "p.never", Kind: MissingSchedule, Name: "Gone"}}; !reflect.DeepEqual(problems, want) {

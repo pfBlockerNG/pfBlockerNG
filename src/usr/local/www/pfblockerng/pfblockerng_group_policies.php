@@ -291,7 +291,8 @@ $section->addInput($feature('ztaMode'))
 		. '<li><strong>Off</strong>: Zero Trust does not apply to these clients.</li>'
 		. '<li><strong>Tag only</strong>, <strong>Monitor</strong> and <strong>Enforce</strong>: as on that page.</li>'
 		. '</ul>'
-		. '<p>Works only on the <strong>Protected interfaces</strong> of that page, and while <strong>DNSBL</strong> is enabled. To protect only the clients of a policy, select their interfaces there, leave its <strong>Mode</strong> on <strong>Disabled</strong>, and set the mode here.</p></div>');
+		. '<p>Works only on the <strong>Protected interfaces</strong> of that page, and while <strong>DNSBL</strong> is enabled. To protect only the clients of a policy, select their interfaces there, leave its <strong>Mode</strong> on <strong>Disabled</strong>, and set the mode here.</p>'
+		. '<p>A User Group with only IPv4 addresses does not cover the IPv6 connections of its devices. Add their IPv6 network to the group, or a User with the MAC address of the device. A new address of such a device can have the <strong>Mode</strong> of <strong>DNS General</strong> for up to a minute.</p></div>');
 $alias = $value('ztaExempt');
 $aliases = pfb_policy_alias_names();
 $alias_options = array('' => gettext('None')) + array_combine($aliases, $aliases);
@@ -311,9 +312,8 @@ events.push(function() {
 	const decides = $('.decides');
 	const bypass = $('#bypassAll');
 	const features = decides.find('select').filter((i, field) => $(field).find('option[value="fallthrough"]').length > 0);
-	const exempt = $('#ztaExempt');
 	const filled = function() {
-		return exempt.val() !== '' || decides.find('textarea, select[multiple]').toArray().some((field) => $(field).val().length > 0)
+		return decides.find('textarea, select[multiple], #ztaExempt').toArray().some((field) => $(field).val().length > 0)
 			|| features.toArray().some((field) => $(field).val() !== 'fallthrough');
 	};
 	bypass.on('change', function() {
@@ -322,10 +322,9 @@ events.push(function() {
 				bypass.prop('checked', false);
 				return;
 			}
-			decides.find('textarea').val('');
+			decides.find('textarea, #ztaExempt').val('');
 			decides.find('select[multiple]').val([]);
 			features.val('fallthrough');
-			exempt.val('');
 		}
 		decides.toggle(!bypass.is(':checked'));
 	});

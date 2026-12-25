@@ -382,52 +382,55 @@ func (h *pfbDNS) protect() {
 // nothing when no policy can set a mode but off, and h.mode is off.
 func (h *pfbDNS) perClient(p *pinhole.Protection, g *clientpolicy.Generation, now time.Time) (again bool) {
 	const off = "off"
-	all, modes, on := g.ZTA(), map[string]string{clientpolicy.Baseline: h.mode}, h.mode != off
-	for _, z := range all {
-		modes[z.Policy] = z.Mode
+	modes, on := map[string]string{clientpolicy.Baseline: h.mode}, h.mode != off
+	var all []clientpolicy.ZTA // of the policies that say something
+	for _, z := range g.ZTA() {
+		if slices.Contains(h.bypass.Policies, z.Policy) {
+			z.Mode = off
+		} else if z.Mode == "" && len(z.ExemptTo) == 0 {
+			continue
+		}
+		all, modes[z.Policy] = append(all, z), z.Mode
 		on, again = on || z.Mode != "" && z.Mode != off, again || z.Timed // a Schedule changes with the minute, and a clock that is set is seen within one
 	}
 	if !on {
 		*p = pinhole.Protection{}
 		return false
 	}
-	for _, id := range h.bypass.Policies {
-		modes[id] = off
-	}
-	p.ExemptFrom = networks(h.bypass.List)
-	covered := func(is func(policies []string) bool) []netip.Prefix {
-		return networks(g.Covered(is, h.neighbours.macs(), now))
-	}
-	if len(modes) == 1 && len(all) == 0 { // no policy says anything
-		covered = func(is func(policies []string) bool) []netip.Prefix {
-			if is([]string{clientpolicy.Baseline}) {
-				return link.Everyone()
-			}
-			return nil
+	if len(all) == 0 { // h.mode is everyone's
+		p.ExemptFrom = networks(h.bypass.List)
+		switch h.mode {
+		case "monitor":
+			p.Monitor = link.Everyone()
+		case "enforce":
+			p.Enforce = link.Everyone()
 		}
-	} else if g.NeedsMAC() { // an exempt device may never ask, and one that took its address is never denied
+		return false
+	}
+	if g.NeedsMAC() { // an exempt device may never ask, and one that took its address is never denied
 		h.neighbours.fresh(h.ctx)
 		again = true
 	}
+	known := h.neighbours.macs()
+	covered := func(is func(policies []string) bool) []netip.Prefix { return networks(g.Covered(is, known, now)) }
 	of := func(mode string) []netip.Prefix {
 		return covered(func(policies []string) bool {
 			i := slices.IndexFunc(policies, func(id string) bool { return modes[id] != "" }) // Baseline has one
 			return modes[policies[i]] == mode
 		})
 	}
-	p.ExemptFrom = networks(slices.Concat(p.ExemptFrom, of(off)))
+	p.ExemptFrom = networks(slices.Concat(h.bypass.List, of(off)))
 	p.Monitor, p.Enforce = of("monitor"), of("enforce")
 	for _, z := range all {
 		to := networks(z.ExemptTo)
-		from := covered(func(policies []string) bool {
-			for _, id := range policies {
-				if id == z.Policy || slices.Contains(h.bypass.Policies, id) { // after Bypass all no policy applies
-					return id == z.Policy
-				}
-			}
-			return false
+		if len(to) == 0 {
+			continue
+		}
+		from := covered(func(policies []string) bool { // after Bypass all no policy applies
+			i := slices.IndexFunc(policies, func(id string) bool { return id == z.Policy || slices.Contains(h.bypass.Policies, id) })
+			return i >= 0 && policies[i] == z.Policy
 		})
-		if len(from) > 0 && len(to) > 0 {
+		if len(from) > 0 {
 			p.Exempt = append(p.Exempt, link.PinholeExemption{From: from, To: to})
 		}
 	}
@@ -779,15 +782,20 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}
 		type zta struct {
 			State string `json:"state"`
+			Mode  string `json:"mode,omitempty"`
 			Error string `json:"error,omitempty"`
 		}
 		state, refused := h.pinholes.State()
+		mode := ""
+		if state == pinhole.StateOn {
+			mode = h.pinholes.Mode()
+		}
 		return struct {
 			Instance string `json:"instance"`
 			dns.Status
 			Snapshot any `json:"snapshot"`
 			ZTA      zta `json:"zta"`
-		}{h.instance, st, snapshotState(loading, st), zta{state, refused}}, nil
+		}{h.instance, st, snapshotState(loading, st), zta{state, mode, refused}}, nil
 	}}
 	methods["DNSBLDisable"] = h.dnsblControl("disable")
 	methods["DNSBLEnable"] = h.dnsblControl("enable")

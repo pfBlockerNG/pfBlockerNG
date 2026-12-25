@@ -212,15 +212,11 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	devices := "{ " + strings.Join(c.Interfaces, " ") + " }"
 	on := "match in on " + devices
 	broadcast := "(" + strings.Join(c.Interfaces, ":broadcast) (") + ":broadcast)"
-	tables, exempt, monitor, enforce := "", "", "", ""
+	tables, exempt, monitor := "", "", ""
 	var used []string // the tables of ztaAnchor
 	table := func(name string, networks []netip.Prefix) string {
 		tables, used = tables+fmt.Sprintf("table <%s> { %s }\n", name, spaced(networks)), append(used, name)
 		return "<" + name + ">"
-	}
-	if len(c.Enforce) > 0 { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address. It is wherever the tagging is
-		enforce = fmt.Sprintf("table <%[3]s> { %[4]s }\nblock return in log quick from <%[3]s> flags S/SA tagged \"%[1]s\" ridentifier %[2]s\n"+
-			"block return in quick from <%[3]s> tagged \"%[1]s\" ridentifier %[2]s\n", ztaDenied, link.ZTAEnforceRule, enforceTable, spaced(c.Enforce))
 	}
 	if len(c.Monitor) > 0 { // only what opens a TCP connection: a late packet of one that is over is denied too
 		monitor = fmt.Sprintf("match in log on %s from %s flags S/SA tagged \"%s\" ridentifier %s\n", devices, table(zta+"_monitor", c.Monitor), ztaDenied, link.ZTAMonitorRule)
@@ -246,8 +242,17 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 %[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor, exempt), "-q", "-a", ztaAnchor); err != nil {
 		return cmp.Or(refused, err)
 	}
-	if len(c.Enforce) > 0 && refused == nil {
-		if err := p.enforce(ctx, enforce); err != nil {
+	starts := refused == nil
+	if len(c.Enforce) > 0 && !starts { // Enforce that is on follows whose it is, so that a client taken off it is not rejected any longer
+		out, err := p.run(ctx, "-a", enforceAnchor, "-sr")
+		if err != nil {
+			return refused
+		}
+		starts = strings.Contains(string(out), enforceTable)
+	}
+	if len(c.Enforce) > 0 && starts { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address. It is wherever the tagging is
+		if err := p.enforce(ctx, fmt.Sprintf("table <%[3]s> { %[4]s }\nblock return in log quick from <%[3]s> flags S/SA tagged \"%[1]s\" ridentifier %[2]s\n"+
+			"block return in quick from <%[3]s> tagged \"%[1]s\" ridentifier %[2]s\n", ztaDenied, link.ZTAEnforceRule, enforceTable, spaced(c.Enforce))); err != nil {
 			return err
 		}
 	}

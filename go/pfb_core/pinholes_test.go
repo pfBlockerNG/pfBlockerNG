@@ -43,7 +43,7 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 		warned                string
 	}{
 		"none":                       {"monitor", "", "Cameras", "", "", "", "", ""},
-		"off, a policy can say else": {"off", "opt1,opt9", "Gone", "em2.20", "em1 em3", "em1 em4", "", ""},
+		"off, a policy can say else": {"off", "opt1,opt9", "Gone", "em2.20", "em1 em3", "em1 em4", "", "opt9"},
 		"enforced":                   {"enforce", "lan", "", "em1", "em1 em3", "em2.20 em4", "", ""},
 		"two":                        {"monitor", "opt1, lan", "", "em1 em2.20", "em1 em3", "em4", "", ""},
 		"two tokens of one device":   {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "192.0.2.0/24 203.0.113.0/24", ""},
@@ -232,6 +232,25 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("Enforce on DNS > General", "0.0.0.0/0 ::/0", "")
+	exempt := func(when, want string) {
+		t.Helper()
+		var last string
+		defer func() {
+			if t.Failed() {
+				t.Logf("%s: the firewall exempts %q", when, last)
+			}
+		}()
+		waitFor(t, func() bool {
+			last = text(r.replaced.Load().ExemptFrom)
+			return last == want
+		})
+	}
+	serve(all, policy("all", "some", `"bypassAll":true,"schedule":"Work"`))
+	exempt("Bypass all within its Schedule", "198.51.100.0/28")
+	at(17*time.Hour - 200*time.Millisecond)
+	r.h.tell(func(w *wants) { w.exempt = true })
+	exempt("and once that ends, which nothing tells of", "")
+	at(12 * time.Hour)
 	serve(nil, policy("one", "one", `"ztaMode":"off","ztaExempt":"Printers"`))
 	waitFor(t, func() bool {
 		c := r.replaced.Load()
@@ -242,6 +261,11 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 	waitFor(t, func() bool {
 		return strings.Contains(strings.Join(r.notices.since(0), " "), `"Printers"`) && len(r.replaced.Load().Exempt) == 0
 	})
+	if err := r.save(`{"policy/dnsbl":{"enabled":false}}`); err != nil {
+		t.Fatal(err)
+	}
+	exempt("no policy applies with DNSBL off", "")
+	is("so the mode is that of DNS > General", "0.0.0.0/0 ::/0", "")
 }
 
 // replaces is a clientsPlatform that tells every replace.

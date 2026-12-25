@@ -150,6 +150,21 @@ func (k *Keeper) State() (state, refused string) {
 	return StateOn, ""
 }
 
+// Mode is the strongest mode that a client has: enforce, monitor or tag; "" while nothing is protected.
+func (k *Keeper) Mode() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	switch {
+	case len(k.now.Interfaces) == 0:
+		return ""
+	case len(k.now.Enforce) > 0:
+		return "enforce"
+	case len(k.now.Monitor) > 0:
+		return "monitor"
+	}
+	return "tag"
+}
+
 // Reply opens the addresses in reply's answer to client, for all addresses of its device, and does not wait for it unless
 // maxOpening others are being opened. The reply is to be sent once the channel it returns is closed, replyWait later at the latest; nil: at once.
 func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
