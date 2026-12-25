@@ -11,10 +11,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 /**
  * pfb_diff_managed_rules() — pure diff helper that classifies pfBlockerNG-owned
  * filter rules as created / modified / removed between two rule arrays, and sets
- * 'reordered' = TRUE when no pfB rule changed content (only order or user rules differ).
- *
- * Test fail-before/pass-after applies: the function is new, so calling it on the
- * pre-change code raises a fatal (undefined function) — definitively red. Green after.
+ * 'reordered' = TRUE when the rules differ and no pfB rule changed content (only order or user rules differ).
  */
 #[CoversFunction('pfb_diff_managed_rules')]
 #[CoversFunction('pfb_rules_differ')]
@@ -28,14 +25,14 @@ final class ManagedRuleDiffTest extends TestCase
 		return array_merge(['descr' => $descr, 'type' => 'block', 'interface' => 'wan'], $extra);
 	}
 
-	public function testEmptyInputsReturnsEmptyDiffAndReordered(): void
+	public function testEmptyInputsReturnsEmptyDiff(): void
 	{
 		$result = pfb_diff_managed_rules([], []);
 
 		$this->assertSame([], $result['created'],  'created must be empty for empty inputs');
 		$this->assertSame([], $result['modified'], 'modified must be empty for empty inputs');
 		$this->assertSame([], $result['removed'],  'removed must be empty for empty inputs');
-		$this->assertTrue($result['reordered'],    'reordered must be TRUE when nothing changed');
+		$this->assertFalse($result['reordered'],   'nothing changed, so nothing is in another order');
 	}
 
 	public function testCreatedDetectedWhenPfbRuleAddedToNew(): void
@@ -128,6 +125,62 @@ final class ManagedRuleDiffTest extends TestCase
 			'adding only a user rule leaves the pfB set unchanged → reordered TRUE');
 	}
 
+	/** @return array<string, array{list<array<string, mixed>>, list<array<string, mixed>>, bool, bool}> the old rules, the new ones, whether one is modified, and whether the order changed */
+	public static function rulesOfOneAlias(): array
+	{
+		$out  = self::rule('pfB_Test_v4', ['interface' => 'lan', 'tracker' => '1770000001']);
+		$wan  = self::rule('pfB_Test_v4', ['gateway' => 'WAN1', 'tracker' => '1770000002']);
+		$wan2 = ['gateway' => 'WAN2'] + $wan;
+		$opt  = self::rule('pfB_Test_v4', ['interface' => 'opt1', 'tracker' => '1770000003']);
+		$other = self::rule('pfB_Other_v4', ['tracker' => '1770000004']);
+		return [
+			'the first one changes'      => [[$wan, $out], [$wan2, $out], TRUE, FALSE],
+			'beside another alias'       => [[$other, $wan, $out], [$other, $wan2, $out], TRUE, FALSE],
+			'the last one changes'       => [[$out, $wan], [$out, $wan2], TRUE, FALSE],
+			'one more interface'         => [[$wan, $out], [$opt, $wan, $out], TRUE, FALSE],
+			'one interface less'         => [[$opt, $wan, $out], [$wan, $out], TRUE, FALSE],
+			'one twice, another gone'    => [[$opt, $wan, $wan], [$opt, $opt, $wan], TRUE, FALSE],
+			'another order'              => [[$wan, $out], [$out, $wan], FALSE, TRUE],
+			'no change'                  => [[$wan, $out], [$wan, $out], FALSE, FALSE],
+			'a tracker that is a number' => [[$wan, $out], [['tracker' => 1770000002] + $wan, $out], FALSE, FALSE],
+		];
+	}
+
+	/** Issue #6037: the rules of an alias share one description, for both directions and for each interface. */
+	#[DataProvider('rulesOfOneAlias')]
+	public function testEachRuleOfAnAliasCounts(array $old, array $new, bool $modified, bool $reordered): void
+	{
+		$this->assertSame(
+			['created' => [], 'modified' => $modified ? ['pfB_Test_v4'] : [], 'removed' => [], 'reordered' => $reordered],
+			pfb_diff_managed_rules($old, $new)
+		);
+	}
+
+	/** What the Update logs before it reloads the filter, as its source stands. */
+	#[DataProvider('rulesOfOneAlias')]
+	public function testTheUpdateLogsWhatChanged(array $old, array $new, bool $modified, bool $reordered): void
+	{
+		$prior = $GLOBALS['pfb'] ?? [];
+		$file  = (string) tempnam(sys_get_temp_dir(), 'pfb_rule_log_');
+		$GLOBALS['pfb'] = ['log' => $file, 'run_stdout_override' => FALSE] + $prior;
+		try {
+			pfb_test_page_eval(
+				pfb_test_page_region(self::APPLY, '$log = "\n===[  Aliastables / Rules  ]', 'if (!empty($pfb_alias_lists)) {'),
+				['orig_rules_nocreated' => $old, 'new_rules_nocreated' => $new]
+			);
+			$logged = (string) file_get_contents($file);
+		} finally {
+			$GLOBALS['pfb'] = $prior;
+			unlink($file);
+		}
+
+		$changed = $modified || $reordered;
+		$this->assertStringContainsStringIgnoringCase('applying Filter Reload', $logged);
+		$this->assertSame($changed, str_contains($logged, 'Firewall rule changes found'), $logged);
+		$this->assertSame($modified, str_contains($logged, 'Modified: pfB_Test_v4'), $logged);
+		$this->assertSame($reordered, str_contains($logged, 'Rule order changed'), $logged);
+	}
+
 	/** @return array<string, array{array<string, mixed>, array<string, mixed>, bool}> the stored rule, the generated one, and whether that is a change */
 	public static function ruleChanges(): array
 	{
@@ -143,6 +196,7 @@ final class ManagedRuleDiffTest extends TestCase
 			'a text for a nested field'       => [['source' => 'any'], ['source' => ['any' => '']], TRUE],
 			'the same'                        => [['gateway' => '1e1'], ['gateway' => '1e1'], FALSE],
 			'a tracker as a number'           => [['tracker' => '1770012345'], ['tracker' => 1770012345], FALSE],
+			'nested keys in another order'    => [$nested('80'), ['destination' => ['port' => '80', 'address' => 'pfB_Test_v4']], FALSE],
 			'the keys in another order'       => [['log' => '', 'gateway' => 'WAN_DHCP'], ['gateway' => 'WAN_DHCP', 'log' => ''], FALSE],
 		];
 	}
