@@ -37,10 +37,29 @@ func (s *server) answerPinholes(j link.Job, ctrl *net.UnixConn, files []*os.File
 		if op == link.PinholesList {
 			return s.listPinholes(ctx)
 		}
+		c.ExemptTo = append(c.ExemptTo, networksOf(c.Internal)...)
 		return nil, s.runScript(ctx, pinholeScript(op, c, s.logGroup))
 	}); err != nil {
 		s.logf("cannot answer the pinholes request: %v", err)
 	}
+}
+
+// networksOf are the networks that the addresses of interfaces are in, now. nftables has no match for them, as pf's (interface:network) is;
+// Core asks again when an address changes.
+func networksOf(interfaces []string) (networks []netip.Prefix) {
+	for _, name := range interfaces {
+		i, err := net.InterfaceByName(name)
+		if err != nil {
+			continue // not there (yet): it has no network
+		}
+		addresses, _ := i.Addrs()
+		for _, a := range addresses {
+			if p, err := netip.ParsePrefix(a.String()); err == nil {
+				networks = append(networks, p.Masked())
+			}
+		}
+	}
+	return networks
 }
 
 // pinholeScript is the nft script of a replace or a patch, one transaction. Monitor logs to the NFLOG group logGroup; "": nothing.
@@ -81,9 +100,6 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 					exempt += fmt.Sprintf("\n\t\t%s %s @%s %s", f.family, e.side, f.name, allowed)
 				}
 			}
-		}
-		if len(c.Internal) > 0 {
-			exempt += fmt.Sprintf("\n\t\toifname { \"%s\" } %s", strings.Join(c.Internal, `", "`), allowed)
 		}
 		// The chain comes before the filter chains, which act on the mark. It sees forwarded packets only: what goes to this
 		// host itself, DNS to pfB-DNS included, is never marked.

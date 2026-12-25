@@ -527,8 +527,10 @@ func (g *Gateway) SetPinholes(p Pinholes) {
 	g.holes = p
 }
 
-// Bypass is who pfB-DNS permits every domain now (#5744); false when nothing serves, which tells nothing of it.
+// Bypass is who pfB-DNS bypasses now (#5744); false when nothing serves, which tells nothing of it.
 func (g *Gateway) Bypass() (decider.Bypass, bool) {
+	g.overlay.Lock()
+	defer g.overlay.Unlock()
 	if d := g.decider(); d != nil {
 		return d.Bypass(), true
 	}

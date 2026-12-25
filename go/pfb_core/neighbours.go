@@ -139,20 +139,21 @@ func (n *neighbours) took(began time.Time, table map[netip.Addr]link.Neighbour, 
 	if err != nil && !n.failed {
 		n.logf("pfB-DNS: the clients' MAC addresses cannot be read, those known stay: %v", err)
 	}
+	changed := false
 	if n.at, n.failed = began, err != nil; err == nil {
-		changed := false
 		for addr, is := range table {
 			changed = changed || n.table[addr].Neighbour != is
 			n.table[addr] = holder{is, began}
 		}
-		if changed && n.changed != nil {
-			n.changed()
-		}
 	}
+	known := len(n.table)
 	full := err == nil && len(n.table) > neighboursMost
 	maps.DeleteFunc(n.table, func(_ netip.Addr, h holder) bool {
 		return began.Sub(h.at) >= neighboursKept || full && h.at.Before(began)
 	})
+	if (changed || len(n.table) != known) && n.changed != nil {
+		n.changed()
+	}
 	maps.DeleteFunc(n.absent, func(_ netip.Addr, at time.Time) bool { return began.Sub(at) >= neighboursFor })
 }
 

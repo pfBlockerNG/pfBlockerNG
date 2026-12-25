@@ -53,10 +53,12 @@ type Protection struct {
 	Monitor    bool     // log what is denied
 	// Unprotected are the interfaces whose clients are known not to be: their replies wait for nothing and open nothing
 	Unprotected []string
-	Internal    []string       // the interfaces whose networks are never denied
-	ExemptTo    []netip.Prefix // destinations never denied
-	ExemptFrom  []netip.Prefix // clients never denied
-	Unsettled   bool           // ExemptFrom is not known yet: the firewall keeps what it has until it is
+	Internal    []string // the interfaces whose networks are never denied
+	// InternalAddresses are those of Internal: an Outpost may look up their networks when it gets a replace only, so a change of them is one
+	InternalAddresses []string
+	ExemptTo          []netip.Prefix // destinations never denied
+	ExemptFrom        []netip.Prefix // clients never denied
+	Unsettled         bool           // ExemptFrom is not known yet: the firewall keeps what it has until it is
 }
 
 // waiting is a reply that waits until the firewall holds pairs; nil: its client's device is not looked up yet.

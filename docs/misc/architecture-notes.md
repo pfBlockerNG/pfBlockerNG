@@ -416,8 +416,8 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
 - *Which clients. A client of pfB-DNS gets pinholes and waits for them unless the neighbour table has it on an interface that is not protected. A client without
   an entry there gets them, as a router can stand between them. So does one on a bridge or a member of one: pf sees its connections on
   the member, and the neighbour table has it on the bridge.*
-- *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; the firewall
-  follows the networks itself), to the members of the alias `dns/pfb_zta_exempt`, and from the clients that a Group Policy with Bypass all, a temporary
+- *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; pf
+  follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, and from the clients that a Group Policy with Bypass all, a temporary
   bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
   change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While pfB-DNS does not serve, the clients it bypassed last stay exempt. A Core that starts
   leaves the firewall as it is until pfB-DNS serves, or fails to start: before that it does not know who is bypassed.*
@@ -430,7 +430,7 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
   always `pfb_zta_allowed`. A packet has one tag, and pfSense's own rules need theirs: a Captive Portal blocks a client without its tag, and NAT
   reflection passes what has its. pfSense's ruleset has the anchor `userrules/*` after those rules and right before the administrator's, so nothing
   of ours is in the ruleset. pf sees a destination there after its translation, so a port forward, 1:1 NAT or NAT
-  reflection to an internal network is exempt with it. The exempt networks are in tables of `userrules/pfb_zta` itself, gone with the rules that name them.
+  reflection to an internal network is exempt with it. The exempt networks are in tables of `userrules/pfb_zta` itself.
   The package's removal flushes the anchor (`pfb_zta_teardown()`), as pfSense would go on evaluating it.*
 - *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied`, only the packet that opens a connection for TCP. It
   is pfB-ZTA's own rule in its own anchor, so Core switches it with a `replace`. The Outpost knows it by its tracker (`link.ZTAMonitorRule`), as

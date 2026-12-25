@@ -120,8 +120,8 @@ One of the two is set on each packet of a new connection from a protected interf
 platform or the administrator acts on the mark, for example `meta mark & 0x80000000 != 0 drop`. A rule that sets the whole mark after
 this chain removes the bits.
 
-A `replace` also names what is exempt. A connection that leaves through one of its `internal` interfaces is allowed (`oifname`, so an interface
-may appear later). The networks `exemptTo` and `exemptFrom` are in the sets `exempt_to_v4`, `exempt_to_v6`, `exempt_from_v4` and
+A `replace` also names what is exempt. The Outpost looks up the networks of the `internal` interfaces when it carries out the `replace`, and
+Core sends another one when the platform document has other addresses for them. They and the networks `exemptTo` and `exemptFrom` are in the sets `exempt_to_v4`, `exempt_to_v6`, `exempt_from_v4` and
 `exempt_from_v6`, each of which is there only with something in it.
 
 With `monitor` in the request, the chain also sends the first packet of each connection it marks as denied to the NFLOG group of `--log-group`,

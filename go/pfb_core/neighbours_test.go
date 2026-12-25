@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -23,6 +24,7 @@ var (
 type tableRig struct {
 	mu    sync.Mutex
 	table map[netip.Addr]string
+	guest map[netip.Addr]string // on another interface
 	err   error
 	reads atomic.Int32
 	logs  atomic.Int32
@@ -35,7 +37,9 @@ func newTableRig() *tableRig {
 		r.reads.Add(1)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return on("igb1", r.table), r.err
+		all := on("igb1", r.table)
+		maps.Copy(all, on("igb2", r.guest))
+		return all, r.err
 	}, func(string, ...any) { r.logs.Add(1) })
 	return r
 }
@@ -150,6 +154,44 @@ func TestADevicesAddresses(t *testing.T) {
 		time.Sleep(neighboursFor)
 		want("two devices hold it", phoneAddr, "", phoneAddr)
 		want("no entry", netip.MustParseAddr("192.0.2.99"), "", netip.MustParseAddr("192.0.2.99"))
+	})
+}
+
+// Scenario (#5744): a host on another interface that takes a device's MAC address gets none of its addresses, nor it of the host's.
+func TestTheSameMACAddressOnAnotherInterfaceSharesNoAddress(t *testing.T) {
+	r := newTableRig()
+	r.table, r.guest = map[netip.Addr]string{phoneAddr: phoneMAC}, map[netip.Addr]string{otherAddr: phoneMAC}
+	for a, iface := range map[netip.Addr]string{phoneAddr.WithZone(""): "igb1", otherAddr: "igb2"} {
+		if got := r.look(t.Context(), a)(); got.MAC != phoneMAC || got.Interface != iface || !slices.Equal(got.Addresses, []netip.Addr{a}) {
+			t.Errorf("%s is %+v; want it alone, on %s", a, got, iface)
+		}
+	}
+}
+
+// Scenario (#5744): whatever changes who holds which address is told, an address that is forgotten too; a read that finds the same is not.
+func TestAChangeOfTheNeighboursIsTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		told := 0
+		r.changed = func() { told++ }
+		look := func(why string, want int) {
+			t.Helper()
+			told = 0
+			time.Sleep(neighboursFor)
+			r.mac(t.Context(), otherAddr)
+			if told != want {
+				t.Errorf("%s: told %d times; want %d", why, told, want)
+			}
+		}
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC, otherAddr: otherMAC}, nil)
+		look("new addresses", 1)
+		look("the same", 0)
+		r.set(map[netip.Addr]string{phoneAddr: otherMAC, otherAddr: otherMAC}, nil)
+		look("another device", 1)
+		r.set(map[netip.Addr]string{otherAddr: otherMAC}, nil)
+		look("one is silent", 0)
+		time.Sleep(neighboursKept)
+		look("and forgotten", 1)
 	})
 }
 

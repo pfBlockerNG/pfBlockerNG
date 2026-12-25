@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
-const ztaFacts = `{"interfaces":{"lan":{"state":"up","device":"em1","internal":true},"opt1":{"state":"down","device":"em2.20"},"opt2":{"state":"up","device":"em1","internal":true},
+const ztaFacts = `{"interfaces":{"lan":{"state":"up","device":"em1","internal":true,"addresses":["192.0.2.1"]},"opt1":{"state":"down","device":"em2.20"},"opt2":{"state":"up","device":"em1","internal":true},
 	"wan":{"state":"up","device":"em4"},"opt3":{"state":"up","device":"em3","internal":true,"bridged":true},"tun":{"state":"up"}}}`
 
 // Scenario (#5744): the protected interfaces are the setting's tokens as the devices the firewall knows them by, in one order. One the
@@ -55,6 +56,9 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 			to = append(to, p.String())
 		}
 		warning := strings.Join(warnings, "; ")
+		if len(got.InternalAddresses) > 0 != (c.want != "") { // a change of them is a change of what is protected
+			t.Errorf("%s: the internal interfaces have the addresses %v", name, got.InternalAddresses)
+		}
 		if strings.Join(got.Interfaces, " ") != c.want || strings.Join(got.Internal, " ") != c.internal || strings.Join(got.Unprotected, " ") != c.other || strings.Join(to, " ") != c.to ||
 			got.Monitor != (c.mode == "monitor" && c.want != "") || (warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
 			t.Errorf("%s: %q protects %+v with the warning %q; want %+v", name, c.stored, got, warning, c)
@@ -65,7 +69,15 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 // Scenario (#5744): the clients that pfB-DNS permits every domain are exempt: those of a Group Policy that bypasses all, while its Schedule has
 // it apply and at each address that a User's MAC address has, and one that an administrator bypasses, until that ends.
 func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
-	r := newClientsRigOf(t, loadedAliases(consoles), loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "0:00-24:00"}}}),
+	// a clock that starts at a full minute: the look that a Schedule has once a minute comes after this test gave up waiting
+	started, day := time.Now(), time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	var ahead atomic.Int64
+	oldNow := clockNow
+	t.Cleanup(func() { clockNow = oldNow })
+	clockNow = func() time.Time { return day.Add(time.Duration(ahead.Load()) + time.Since(started)) }
+	at := func(d time.Duration) { ahead.Store(int64(d - time.Since(started))) }
+	at(12 * time.Hour)
+	r := newClientsRigOf(t, loadedAliases(consoles), loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "9:00-17:00"}}}),
 		map[string]any{"ztaMode": "tag", "ztaInterfaces": "lan"})
 	exempt := func(when string, want ...string) {
 		t.Helper()
@@ -91,14 +103,19 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	exempt("the policies", "198.51.100.0/24", "203.0.113.8/30")
 	r.h.neighbours.mac(t.Context(), otherAddr)
 	exempt("the Kid's phone has an address", "192.0.2.8/32", "198.51.100.0/24", "203.0.113.8/30")
-	r.document(loadedAliases(consoles), loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "0:00-0:00"}}}))
-	r.changed()
+	at(17*time.Hour - 200*time.Millisecond)
+	r.h.tell(func(w *wants) { w.exempt = true }) // the worker sees the new time, and then the end of the Schedule by itself
 	exempt("outside the Schedule", "198.51.100.0/24")
 	r.h.gateway.SetSettings(controlled(r.h.dnsSettings()))
-	if applied, live, text, err := r.h.gateway.Control("addbypass", "192.0.2.77", "2"); !applied || !live || err != nil {
-		t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
+	bypass := func(seconds ...string) {
+		t.Helper()
+		if applied, live, text, err := r.h.gateway.Control(append([]string{"addbypass", "192.0.2.77"}, seconds...)...); !applied || !live || err != nil {
+			t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
+		}
 	}
-	exempt("a temporary bypass", "192.0.2.77/32", "198.51.100.0/24")
+	bypass()
+	exempt("a bypass", "192.0.2.77/32", "198.51.100.0/24")
+	bypass("1")
 	exempt("and its end", "198.51.100.0/24")
 }
 
@@ -113,6 +130,29 @@ func (p replaces) Pinholes(_ context.Context, op string, c link.PinholeChange) (
 		p.asked <- c
 	}
 	return nil, nil
+}
+
+// Scenario (#5744): Given a Core that has read no platform document yet, When a neighbour turns up, Then the firewall is asked
+// for nothing: it keeps what the Core before set up.
+func TestNothingIsTurnedOffBeforeTheFirstConfiguration(t *testing.T) {
+	asked := make(chan string, 8)
+	logger := log.New(io.Discard, "", 0)
+	h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), devicePlatform{pinholePlatform{fileDNS{dir: t.TempDir(), logger: logger}, asked}},
+		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, nil, nil, nil, nil, nil, logger)
+	t.Cleanup(h.stop)
+	for range 2 {
+		h.tell(func(w *wants) { w.exempt = true })
+		waitFor(t, func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return !h.want.exempt
+		})
+	}
+	select {
+	case got := <-asked:
+		t.Errorf("Core asked the firewall for %q", got)
+	case <-time.After(100 * time.Millisecond):
+	}
 }
 
 // noListeners is a Binder that cannot bind.
@@ -316,20 +356,13 @@ func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
 	h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}, Monitor: true})
 	next := func(want string) {
 		t.Helper()
-		for {
-			select {
-			case got := <-asked:
-				if got == "replace" { // without a configuration, pfB-DNS protects nothing at its start
-					h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}, Monitor: true})
-					continue
-				}
-				if got != want {
-					t.Fatalf("Core asked the firewall for %q; want %q", got, want)
-				}
-				return
-			case <-time.After(10 * time.Second):
-				t.Fatalf("Core did not ask the firewall for %q", want)
+		select {
+		case got := <-asked:
+			if got != want {
+				t.Fatalf("Core asked the firewall for %q; want %q", got, want)
 			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("Core did not ask the firewall for %q", want)
 		}
 	}
 	next("list")

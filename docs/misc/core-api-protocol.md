@@ -183,8 +183,7 @@ When it protects none, Core sends one `replace` without interfaces, which turns 
 arguments are the operation, `replace`, `patch` or `list`, and the length of the change; descriptor 0 holds the change as JSON,
 `{"interfaces", "monitor", "internal", "exemptTo", "exemptFrom", "open": [{"client", "destination", "seconds"}], "close": [...]}`
 (`go/internal/link/pinholes.go`). `monitor`, which counts in a `replace` only, has the firewall log each new connection it tags as denied.
-Only a `replace` takes what is never tagged as denied: connections to the networks of the interfaces `internal` (nftables: whatever is
-routed out of them, so also a network behind a router there), to the networks
+Only a `replace` takes what is never tagged as denied: connections to the networks of the interfaces `internal`, to the networks
 `exemptTo`, and from the networks `exemptFrom`. Any change of these is another `replace`. The Outpost
 answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
 since a DNS reply waits for them. [Architecture notes](architecture-notes.md) say what each Outpost does with them. Each interface of

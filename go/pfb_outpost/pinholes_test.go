@@ -23,7 +23,7 @@ type anchorPf struct {
 	mu     sync.Mutex
 	rules  map[string][]string                       // anchor -> rules
 	tables map[string]map[string]map[netip.Addr]bool // anchor -> table -> addresses
-	sets   map[string]map[string]string              // anchor -> table without persist, gone with the rules that name it -> networks
+	sets   map[string]map[string]string              // anchor -> table without persist -> networks
 	loads  []string                                  // the anchors loaded
 	fail   func(args []string) bool
 }
@@ -86,7 +86,10 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 			return nil, err
 		}
 		f.loads = append(f.loads, anchor)
-		f.rules[anchor], f.sets[anchor] = nil, map[string]string{}
+		f.rules[anchor] = nil
+		if f.sets[anchor] == nil {
+			f.sets[anchor] = map[string]string{}
+		}
 		if f.tables[anchor] == nil {
 			f.tables[anchor] = map[string]map[netip.Addr]bool{}
 		}
@@ -109,6 +112,10 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 		}
 		return nil, nil
 	case len(args) >= 4 && args[0] == "-t" && args[2] == "-T":
+		if args[3] == "kill" && (anchor == "userrules/pfb_zta" || f.tables[anchor][args[1]] == nil) { // of none, it is no error
+			delete(f.sets[anchor], args[1])
+			return nil, nil
+		}
 		table := f.tables[anchor][args[1]]
 		if table == nil && args[3] != "add" {
 			return nil, errors.New("exit status 255: pfctl: Table does not exist.")
@@ -325,6 +332,12 @@ func TestWhatIsExemptIsTaggedAsAllowed(t *testing.T) {
 	if text := strings.Join(f.rules["userrules/pfb_zta"], "\n"); strings.Contains(text, "exempt") || strings.Contains(text, ":network") || len(f.sets["userrules/pfb_zta"]) != 0 {
 		t.Errorf("with nothing exempt the rules are:\n%s\nand the tables %q", text, f.sets)
 	}
+	change.ExemptFrom = networks("192.168.1.9/32")
+	carryOut(t, p, f, link.PinholesReplace, change)
+	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{})
+	if len(f.sets["userrules/pfb_zta"]) != 0 {
+		t.Errorf("turned off, the tables are %q", f.sets)
+	}
 }
 
 // Whatever client addresses there are, no two share a table, and its name fits pf's 31 characters.
@@ -356,18 +369,19 @@ func TestAFailedPfctlFailsThePinholesRequest(t *testing.T) {
 		change link.PinholeChange
 		args   string // the pfctl run that has all of them fails
 	}{
-		"adding to a table":     {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "add"},
-		"deleting from a table": {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1")}, "delete"},
-		"reading a table":       {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1")}, "show"},
-		"removing a table":      {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2")}, "kill"},
-		"reading the tagging":   {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "userrules/pfb_zta -sr"},
-		"reading the rules":     {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "userrules/pfb_zta/b1 -sr"},
-		"loading a rule":        {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.2 192.0.2.3")}, "userrules/pfb_zta/b2 -f"},
-		"a replace's client":    {link.PinholesReplace, start, "userrules/pfb_zta/b1"},
-		"a replace's tagging":   {link.PinholesReplace, start, "userrules/pfb_zta -f"},
-		"a replace's tables":    {link.PinholesReplace, start, "-vsT"},
-		"turning it off":        {link.PinholesReplace, link.PinholeChange{}, "userrules/pfb_zta/b1"},
-		"a listing":             {link.PinholesList, link.PinholeChange{}, "show"},
+		"adding to a table":      {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "add"},
+		"deleting from a table":  {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1")}, "delete"},
+		"reading a table":        {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1")}, "show"},
+		"removing a table":       {link.PinholesPatch, link.PinholeChange{Close: holes("10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2")}, "kill"},
+		"reading the tagging":    {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "userrules/pfb_zta -sr"},
+		"reading the rules":      {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.1 192.0.2.3")}, "userrules/pfb_zta/b1 -sr"},
+		"loading a rule":         {link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.2 192.0.2.3")}, "userrules/pfb_zta/b2 -f"},
+		"a replace's client":     {link.PinholesReplace, start, "userrules/pfb_zta/b1"},
+		"a replace's tagging":    {link.PinholesReplace, start, "userrules/pfb_zta -f"},
+		"a replace's tables":     {link.PinholesReplace, start, "-vsT"},
+		"turning it off":         {link.PinholesReplace, link.PinholeChange{}, "userrules/pfb_zta/b1"},
+		"a replace's exemptions": {link.PinholesReplace, start, "pfb_zta_exempt_to kill"},
+		"a listing":              {link.PinholesList, link.PinholeChange{}, "show"},
 	} {
 		p, f := newAnchorTables(t)
 		if _, err := p.pinholes(context.Background(), link.PinholesReplace, start); err != nil {

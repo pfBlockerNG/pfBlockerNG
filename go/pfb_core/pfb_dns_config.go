@@ -167,14 +167,15 @@ func (f *dnsFacts) protection(s pfbSettings, aliases map[string][]netip.Prefix) 
 		}
 		if i.Internal {
 			p.Internal = append(p.Internal, i.Device)
+			p.InternalAddresses = append(p.InternalAddresses, i.Addresses...)
 		}
 		if !i.Bridged && !slices.Contains(p.Interfaces, i.Device) {
 			p.Unprotected = append(p.Unprotected, i.Device)
 		}
 	}
-	for _, devices := range []*[]string{&p.Interfaces, &p.Internal, &p.Unprotected} {
-		slices.Sort(*devices)
-		*devices = slices.Compact(*devices)
+	for _, names := range []*[]string{&p.Interfaces, &p.Internal, &p.InternalAddresses, &p.Unprotected} {
+		slices.Sort(*names)
+		*names = slices.Compact(*names)
 	}
 	if alias := s.text("ztaExempt"); alias != "" {
 		members, found := aliases[alias]
