@@ -717,6 +717,27 @@ final class MetricsWriteTest extends TestCase
 		$this->assertTrue($s['source_up']['schedule_state']);
 	}
 
+	/** Issue #5886: a manual Update stamps a feed of a group updated Never too, whose age no schedule refreshes; Core's own export leaves it out as well. */
+	public function testCollectLeavesOutTheFeedsOfGroupsUpdatedNever(): void
+	{
+		$group = static fn (string $name, string $cron): array => ['aliasname' => $name, 'action' => 'Deny_Both', 'cron' => $cron,
+			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feed.example/list', 'header' => $name]]];
+		foreach (['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'] as $section) {
+			$groups = [$group('Often', '01hour'), $group('Seldom', 'Never')];
+			if ($section === 'pfblockerngdnsbl') {
+				$groups = array_map(static fn (array $g): array => ['action' => 'unbound'] + $g, $groups);
+			}
+			config_set_path("installedpackages/{$section}/config", $groups);
+		}
+		$often = ['ipv4:Often_v4' => 1, 'ipv6:Often_v6' => 2, 'dnsbl:Often' => 3, 'extra:dcc' => 4, 'ipv4:Renamed_v4' => 5];
+
+		$s = pfb_metrics_collect($this->core(static fn (): array => self::coreAnswers(['scheduled' => TRUE, 'feeds' => NULL, 'extras' => [],
+			'lastSuccessfulCheck' => $often + ['ipv4:Seldom_v4' => 6, 'ipv6:Seldom_v6' => 7, 'dnsbl:Seldom' => 8]])));
+
+		$this->assertSame($often, $s['feed_success']);
+		$this->assertTrue($s['source_up']['schedule_state']);
+	}
+
 	/** A time the renderer would print as a malformed sample (a string, a float) never reaches it. */
 	public function testCollectDropsALastSuccessfulCheckThatIsNoIntegerTime(): void
 	{
