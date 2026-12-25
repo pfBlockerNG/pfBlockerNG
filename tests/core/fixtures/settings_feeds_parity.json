@@ -73,7 +73,7 @@
 					{"format": "auto", "state": "Enabled", "url": "https://example.org/Bad", "header": "Bad", "catalog_feed": "No ID", "catalog_source": "yes", "catalog_script": ["on"]}
 				]},
 			"valid": true,
-			"native": {"name": "Catalog", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "bindAddress": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "deny",
+			"native": {"name": "Catalog", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "bindAddress": "", "bindAddressV6": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "deny",
 				"feeds": [
 					{"header": "Both", "state": "enabled", "format": "auto", "url": "https://example.org/Both", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "ip_pre_pfB_x.star", "postScript": "", "catalogFeed": "feed_1", "catalogSource": true, "catalogScript": true},
 					{"header": "Own", "state": "enabled", "format": "auto", "url": "https://example.org/Own", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "feed_2", "catalogSource": false, "catalogScript": false},
