@@ -389,7 +389,7 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
 *Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on. While `dns/pfb_zta_mode` is `tag` or `monitor`, `dns/pfb_zta_interfaces` names an interface
-and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client's device that address. `monitor` also logs the denied ones.
+and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client's device that address, or it is exempt. `monitor` also logs the denied ones.
 Nothing is blocked. A save takes effect at once, without an Update or a filter reload.*
 
 - *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each device got in a reply: the A and AAAA records of the answer and the
@@ -403,8 +403,8 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
   the list again when that is what failed. Core closes each pinhole by its own timer; the firewall holds each 5 minutes longer, so that a repeated lookup asks for nothing.
   pf keeps no time for a table's addresses: a Core that starts gives the pinholes it finds there the longest time there is, 24 hours and 10 minutes. While Core is down, its pinholes in pf stay open.*
 - *Devices. A pinhole is a pair of a client address and a destination, and a lookup opens it for every address of the client's device of the
-  destination's family: the addresses with its MAC address in the neighbour table (`neighbours.device()`), those of the last 24 hours (with more
-  than 16,384 addresses known, only those with an entry), 64 at most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. The table keeps the destinations of each device beside its addresses, also,
+  destination's family: the addresses with its MAC address in the neighbour table (`neighbours.device()`) on the same interface, those of the last 24 hours (with more
+  than 16,384 addresses known, only those with an entry), 64 at most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. A link-local address that the table has on two interfaces belongs to no known device: a lookup over it covers nothing else. The table keeps the destinations of each device beside its addresses, also,
   for a device with a MAC address, destinations of a family that it has no address of yet. An address that moves to another device loses its pinholes once Core sees that in the neighbour table: at a lookup or a logged denied connection of one of the two. What it sees is up to 5 seconds old. The look at the neighbour table
   runs beside the reply, within the same 250 ms. Core
   learns a new address at the device's next lookup, or when Monitor logs a denied connection of it (`Keeper.Denied()`): pfSense 2.9 and 26.10 know the
@@ -413,8 +413,14 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
 - *Limits. All devices together have 65,536 pairs at most. At the limit, the device that has the most makes room, with its destination that is closest to
   its expiry. A device with many addresses has as many pairs of each destination, so the clients behind a repeater reach the limit sooner.
   1,024 replies at most have their pinholes opened at once: one more waits for its turn, in every state, before its own 250 ms begin.*
-- *Which clients. Every client of pfB-DNS gets pinholes and waits for them, also one on an interface that is not protected: Core knows a client's
-  address, not the interface its connections will come in on (a router can stand between them).*
+- *Which clients. A client of pfB-DNS gets pinholes and waits for them unless the neighbour table has it on an interface that is not protected. A client without
+  an entry there gets them, as a router can stand between them. So does one on a bridge or a member of one: pf sees its connections on
+  the member, and the neighbour table has it on the bridge.*
+- *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; pf
+  follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, and from the clients that a Group Policy with Bypass all, a temporary
+  bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
+  change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While a policy exempts its clients and some User has a MAC address, Core reads the neighbour table each minute: an exempt device may never ask pfB-DNS, and one that took its address is never denied. With DNSBL off, no policy and no bypass applies, so no client is exempt. While pfB-DNS does not serve, the policies it served last stay in force, and a temporary bypass that begins or ends then counts within a minute. After a restart of Core whose pfB-DNS cannot start, no policy exempts anybody. A Core that starts
+  leaves the firewall as it is until pfB-DNS serves, or fails to start: before that it does not know who is bypassed.*
 - *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot
   start, no reply opens an address, and a new connection is tagged as denied. Nothing is tagged without one: pfBlockerNG or pfB-DNS is off, or
   pfB-DNS needs a DNS Resolver that is disabled. After a boot nothing is tagged until Core has read the platform document.*
@@ -423,12 +429,12 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
   destination, on the protected interfaces only. A filter reload keeps an anchor's rules and tables. What goes to the firewall itself, broadcast, multicast and IPv6 link-local are
   always `pfb_zta_allowed`. A packet has one tag, and pfSense's own rules need theirs: a Captive Portal blocks a client without its tag, and NAT
   reflection passes what has its. pfSense's ruleset has the anchor `userrules/*` after those rules and right before the administrator's, so nothing
-  of ours is in the ruleset. pf sees a destination there after its translation: a connection to an address that a port forward, 1:1 NAT or NAT
-  reflection translates is tagged `pfb_zta_denied`, unless a quick rule of pfSense passed it before.
+  of ours is in the ruleset. pf sees a destination there after its translation, so a port forward, 1:1 NAT or NAT
+  reflection to an internal network is exempt with it. The exempt networks are in tables of `userrules/pfb_zta` itself.
   The package's removal flushes the anchor (`pfb_zta_teardown()`), as pfSense would go on evaluating it.*
 - *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied`, only the packet that opens a connection for TCP. It
   is pfB-ZTA's own rule in its own anchor, so Core switches it with a `replace`. The Outpost knows it by its tracker (`link.ZTAMonitorRule`), as
-  pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass all` are logged like all others.*
+  pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass all` are exempt, so they are not logged.*
 - *nftables (`go/pfb_nft_outpost/pinholes.go`): packet marks in place of the tags ([nft-outpost.md](nft-outpost.md#pinholes)).*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is

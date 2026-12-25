@@ -21,6 +21,7 @@
     "ddrDoH443Interfaces": "",
     "ztaMode": "off",
     "ztaInterfaces": "",
+    "ztaExempt": "",
     "vipOnly": false,
     "mode": "unbound",
     "servers": "system",
@@ -224,14 +225,16 @@
     },
     {
       "id": "zta-monitor",
-      "description": "pfB-ZTA's Monitor mode (#5744).",
+      "description": "pfB-ZTA's Monitor mode, with an alias of exempt destinations (#5744).",
       "config": {
         "pfb_zta_mode": "monitor",
-        "pfb_zta_interfaces": "lan"
+        "pfb_zta_interfaces": "lan",
+        "pfb_zta_exempt": "Cameras"
       },
       "pfbdns": {
         "ztaMode": "monitor",
-        "ztaInterfaces": "lan"
+        "ztaInterfaces": "lan",
+        "ztaExempt": "Cameras"
       }
     },
     {

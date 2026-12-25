@@ -133,6 +133,7 @@ type pfbUnbound struct {
 	held *Held
 	// policiesOf is Options.PoliciesOf.
 	policiesOf func(clients []byte, client netip.Addr) []string
+	published  func() // Options.Published
 	trace      *Trace // what a trace's module writes down (Frontend.Trace); nil in one that answers clients
 
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
@@ -239,7 +240,7 @@ func initModule(opts Options) (*pfbUnbound, error) {
 // initModuleWith is initModule with the settings and their tables read by settings.
 func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
 	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, statsDir: opts.StatsDir,
-		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly, held: &Held{}, policiesOf: opts.PoliciesOf}
+		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly, held: &Held{}, policiesOf: opts.PoliciesOf, published: opts.Published}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
 		if err != nil {
@@ -786,12 +787,20 @@ func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) boo
 	m.held.putOn(next, &settings)
 
 	m.snapshot.Store(next)
+	m.tell()
 	m.publishMu.Unlock()
 	m.decisionDB.clear()
 	// #714 FIX #2: a swap installs brand-new regex DBs, so the warn suppression keyed on a rule name must not outlive it.
 	m.regexRuntime.reset()
 	m.openDnsblStatsDbIfWanted(&settings)
 	return true
+}
+
+// tell says that a snapshot was published.
+func (m *pfbUnbound) tell() {
+	if m.published != nil {
+		m.published()
+	}
 }
 
 // ssAnswerHasCnameTo is whether the resolved answer carries a CNAME pointing at target. It identifies the post-restart

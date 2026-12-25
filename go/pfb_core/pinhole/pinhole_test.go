@@ -429,7 +429,7 @@ func checkTable(t *testing.T, table *Table) {
 			t.Fatalf("%v is out of place with %d open", d.Device, len(d.open))
 		}
 		if d.MAC != "" {
-			if macs++; table.macs[d.MAC] != d {
+			if macs++; table.macs[d.identity()] != d {
 				t.Fatalf("%v is not found by its MAC address", d.Device)
 			}
 		} else if len(d.Addresses) != 1 {
@@ -576,4 +576,14 @@ func TestADeviceAtTheLimitGetsAnotherAddress(t *testing.T) {
 	// An address of the other family takes nothing from it but the room of its own.
 	_, closed = change(t, table, Device{MAC: phone, Addresses: []netip.Addr{clientA, clientB, phoneV6}}, nil, t0)
 	want(t, "closed by an address of the other family", closed)
+}
+
+// A host on one network can take the MAC address of a device on another: it is a device of its own all the same.
+func TestTheSameMACAddressOnAnotherInterfaceIsAnotherDevice(t *testing.T) {
+	table := New()
+	reply := addresses(answers(t, address(dest1, 60)))
+	table.openFor(Device{MAC: "02:00:00:00:00:01", Interface: "igb1", Addresses: []netip.Addr{clientA}}, reply, t0)
+	table.openFor(Device{MAC: "02:00:00:00:00:01", Interface: "igb2", Addresses: []netip.Addr{clientB}}, addresses(answers(t, address(dest2, 60))), t0)
+	checkTable(t, table)
+	want(t, "each has its own", slices.Collect(table.Pinholes()), "10.0.2.3>192.0.2.1 until 11m0s", "10.0.2.4>192.0.2.2 until 11m0s")
 }

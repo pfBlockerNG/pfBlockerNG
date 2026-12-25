@@ -29,6 +29,20 @@ func (f settingsFrontend) SetSettings(dns, _ map[string]any) error {
 	return nil
 }
 
+func (settingsFrontend) Bypass() decider.Bypass { return decider.Bypass{Policies: []string{"its own"}} }
+
+// Scenario (#5744): Given a decider that has the DNSBL Control state and answers nobody yet, When who is bypassed is asked for, Then it is
+// asked: a look at the state itself would end what its timers are to end.
+func TestADeciderThatDoesNotAnswerYetTellsWhomItBypasses(t *testing.T) {
+	r := newApplyRig(t)
+	r.g.settings = func() (map[string]any, map[string]any) { return map[string]any{"name": "new"}, map[string]any{} }
+	var given []string
+	r.g.hold(settingsFrontend{given: &given})
+	if b, serves := r.g.Bypass(); !serves || !slices.Equal(b.Policies, []string{"its own"}) {
+		t.Errorf("Bypass() = %+v, %t; want the decider's", b, serves)
+	}
+}
+
 // Scenario (#4584): settings the decider has already are not given to it again, since taking them empties its decision cache
 // (every Update tells them); what counts is what it was last given, not what its boot began with, and settings it refused do not count.
 // Given a boot that began with the settings "old", and others saved before it served,

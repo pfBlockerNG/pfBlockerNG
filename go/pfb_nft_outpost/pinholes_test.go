@@ -60,6 +60,30 @@ func TestAPinholesRequestHasAQueueOfItsOwn(t *testing.T) {
 	}
 }
 
+// The sets of what is exempt are there only with something in them, each with the addresses of its own family.
+func TestWhatIsExemptHasASetOfItsFamily(t *testing.T) {
+	script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: true,
+		ExemptTo: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16"), netip.MustParsePrefix("10.8.1.0/24")}, ExemptFrom: []netip.Prefix{netip.MustParsePrefix("2001:db8::9/128")}}, "7")
+	if strings.LastIndex(script, "@exempt_") > strings.Index(script, " log ") {
+		t.Errorf("what is exempt is logged as denied:\n%s", script)
+	}
+	for part, want := range map[string]bool{
+		"set exempt_to_v4 { type ipv4_addr; flags interval; auto-merge; elements = { 10.8.0.0/16, 10.8.1.0/24 }; }": true,
+		"ip daddr @exempt_to_v4 ": true, "ip6 saddr @exempt_from_v6 ": true, "exempt_to_v6": false, "exempt_from_v4": false,
+	} {
+		if strings.Contains(script, part) != want {
+			t.Errorf("%q in the script: want %v:\n%s", part, want, script)
+		}
+	}
+}
+
+// An interface's networks are those of its own addresses: nothing behind a router there, and none for an interface that is not there.
+func TestTheNetworksOfAnInterface(t *testing.T) {
+	if got := networksOf([]string{"not-there", "lo"}); !slices.Contains(got, netip.MustParsePrefix("127.0.0.0/8")) || slices.ContainsFunc(got, func(p netip.Prefix) bool { return !p.Addr().IsLoopback() }) {
+		t.Errorf("the networks of lo are %v; want 127.0.0.0/8 and maybe ::1/128", got)
+	}
+}
+
 // Monitor logs to the group whose packets the Outpost reads. Without one there is nothing to log to, and the tagging stays.
 func TestMonitorLogsToTheGroupThatIsRead(t *testing.T) {
 	for _, c := range []struct {

@@ -2,6 +2,7 @@ package decider
 
 import (
 	"maps"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -146,6 +147,15 @@ func (h *Held) Control(dns, policy map[string]any, command ...string) (bool, str
 func (h *Held) SetSettings(dns, policy map[string]any) error {
 	_, err := h.unserved(dns, policy)
 	return err
+}
+
+// Bypassed is the bypass list that a decider which takes h with those settings serves: a timed bypass that ran out is not in it.
+func (h *Held) Bypassed(dns, policy map[string]any) ([]netip.Prefix, error) {
+	f, err := h.unserved(dns, policy)
+	if err != nil {
+		return nil, err
+	}
+	return f.Bypass().List, nil
 }
 
 // unserved is a decider over h with those settings and no lists, which answers no query: it opens nothing and starts no timer.

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -670,7 +671,7 @@ func TestLookupListedReadsTheNeighboursOnce(t *testing.T) {
 	r.update()
 	waitFor(t, func() bool { return r.h.clients.Load().policies.NeedsMAC() })
 	reads := 0
-	r.h.neighbours.read = func(context.Context) (map[netip.Addr]string, error) { reads++; return nil, nil }
+	r.h.neighbours.read = func(context.Context) (map[netip.Addr]link.Neighbour, error) { reads++; return nil, nil }
 	l := &lister{settings: r.store, dns: r.h, crowdSec: &crowdSecHost{settings: r.store}, now: time.Now, turn: make(chan struct{}, 1)}
 	methods := map[string]method{}
 	l.wrap(methods)

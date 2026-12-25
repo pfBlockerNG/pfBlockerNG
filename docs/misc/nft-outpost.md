@@ -94,7 +94,7 @@ Refused for now, each in the form Core reads its answer in:
   [listeners](core-api-protocol.md#listeners) beside this Outpost, and the one for HAProxy ([the SPOA socket](core-api-protocol.md#the-spoa-socket)) when it is given
   `--spoa-socket` and the settings have SPOA on.
 
-A `neighbours` request is answered with the kernel's ARP and NDP table as it is then: which MAC address holds each client address, for
+A `neighbours` request is answered with the kernel's ARP and NDP table as it is then: which MAC address holds each client address and on which interface, for
 the Users known by one ([PlatformChanged](core-api-protocol.md#platformchanged)). It needs `AF_NETLINK` sockets in the unit's sandbox, no
 capability, and the network namespace the clients are on.
 
@@ -113,12 +113,16 @@ broadcast or multicast.
 
 | Packet mark bit | Meaning |
 | --------------- | ------- |
-| `0x40000000` | Allowed: pfB-DNS gave the device this address. |
-| `0x80000000` | Denied: it did not. |
+| `0x40000000` | Allowed: pfB-DNS gave the device this address, or the connection is exempt. |
+| `0x80000000` | Denied: neither. |
 
 One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. The table blocks nothing: a rule of the
 platform or the administrator acts on the mark, for example `meta mark & 0x80000000 != 0 drop`. A rule that sets the whole mark after
 this chain removes the bits.
+
+A `replace` also names what is exempt. The Outpost looks up the networks of the `internal` interfaces when it carries out the `replace`, and
+Core sends another one when the platform document has other addresses for them. They and the networks `exemptTo` and `exemptFrom` are in the sets `exempt_to_v4`, `exempt_to_v6`, `exempt_from_v4` and
+`exempt_from_v6`, each of which is there only with something in it.
 
 With `monitor` in the request, the chain also sends the first packet of each connection it marks as denied to the NFLOG group of `--log-group`,
 and Core gets it as a [firewall event](#firewall-events). A connection that another rule drops from its first packet on is logged at
@@ -127,7 +131,7 @@ Without `--log-group` it logs nothing. The Outpost writes the log rule when it c
 
 | Operation | What it does |
 | --------- | ------------ |
-| `replace` | Makes the table again with the interfaces and pinholes of the request, in one transaction. Without an interface it deletes the table. |
+| `replace` | Makes the table again with the interfaces, exemptions and pinholes of the request, in one transaction. Without an interface it deletes the table. |
 | `patch` | Closes and opens the pinholes of the request, in one transaction. It fails without the table: Core then sends a `replace`. |
 | `list` | Answers every open pinhole with the seconds it has left; none without the table. |
 

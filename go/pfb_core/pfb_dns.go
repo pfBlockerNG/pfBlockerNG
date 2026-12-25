@@ -25,6 +25,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
@@ -45,8 +46,8 @@ const snapshotFile = "dnsbl.snapshot"
 type dnsPlatform interface {
 	Platform(ctx context.Context) (json.RawMessage, error)
 	Notice(ctx context.Context, text string) error
-	// Neighbours is which MAC address holds each client address now (#1621)
-	Neighbours(ctx context.Context) (map[netip.Addr]string, error)
+	// Neighbours is which MAC address holds each client address now, and on which interface (#1621)
+	Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error)
 	// Pinholes carries out op on the firewall's pinholes (#5744)
 	Pinholes(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error)
 }
@@ -78,7 +79,7 @@ type pfbDNS struct {
 
 	kick chan struct{} // the worker (serve) has something to do
 	mu   sync.Mutex
-	want struct{ config, leases, settings, unlocks, reload bool } // what the worker is to do
+	want wants // what the worker is to do
 	// an Update ended, and the snapshot it left has not gone to a serving decider, nor need one (#4850): set by reload, ended by the worker
 	loading bool
 	// the unlocks and snapshot the serving decider was given: set only once a boot serves (booted), and by each change told to it since
@@ -98,6 +99,11 @@ type pfbDNS struct {
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	pinholes *pinhole.Keeper                // pfB-ZTA's, in the firewall (#5744)
 	endHoles context.CancelFunc             // stops pinholes, once no reply can need one
+	protects *pinhole.Protection            // what the settings and the platform have pinholes protect, without ExemptFrom; nil before the first configuration; the worker's alone
+	exempts  *time.Timer                    // looks again who is exempt, when that may have changed; the worker's alone
+	bypass   decider.Bypass                 // whom pfB-DNS bypassed when it last served; the worker's alone
+	noDNSBL  bool                           // the configuration to serve has no DNSBL, so nobody is bypassed; the worker's alone
+	settled  bool                           // bypass is known in this run, or pfB-DNS could not start; the worker's alone
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 
 	clientState
@@ -176,7 +182,8 @@ func (h *pfbDNS) source() decider.Options {
 	h.booting.snapshot = snapshot
 	h.mu.Unlock()
 	h.setMemoryLimit()
-	opts := decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf, PoliciesOf: h.policiesOf}
+	opts := decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf, PoliciesOf: h.policiesOf,
+		Published: func() { h.tell(func(w *wants) { w.exempt = true }) }}
 	if h.rows != nil {
 		opts.Rows, opts.RowsOnly = h.rows, true
 	} else if h.events != nil {
@@ -193,7 +200,7 @@ func (h *pfbDNS) booted(opts decider.Options) {
 	h.tell(func(w *wants) { w.settings, w.unlocks, w.reload = true, true, true })
 }
 
-type wants = struct{ config, leases, settings, unlocks, reload bool }
+type wants = struct{ config, leases, settings, unlocks, reload, exempt bool }
 
 // tell has the worker do what set asks; it never waits.
 func (h *pfbDNS) tell(set func(*wants)) {
@@ -244,6 +251,9 @@ func (h *pfbDNS) serve() {
 		if want.reload {
 			clients = cmp.Or(h.compileClients(), clients) // the snapshot brought the Group Policies
 		}
+		if want.exempt || want.reload {
+			h.protect()
+		}
 		if clients != nil { // told once, as the snapshot may have switched off a policy that configure still found served (#5197)
 			h.reportClients(clients)
 		}
@@ -293,15 +303,14 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	facts := &dnsFacts{h.doc.Facts()}
 	in := h.inputs()
 	cfg, warnings := dnsConfigOf(in, facts)
-	// none without a configuration to serve: no reply would ever open an address
-	var protected []string
+	h.protects = &pinhole.Protection{} // none without a configuration to serve: no reply would ever open an address
 	if cfg != nil {
-		var warning string
-		if protected, warning = facts.protected(in.pfbdns); warning != "" {
-			warnings = append(warnings, warning)
-		}
+		h.noDNSBL = cfg.NoModule
+		var missing []string
+		*h.protects, missing = facts.protection(in.pfbdns, h.held.Load().aliases.Aliases)
+		warnings = append(warnings, missing...)
 	}
-	h.pinholes.Protect(protected, pfbSettings(in.pfbdns).text("ztaMode") == "monitor")
+	h.protect()
 	if text := strings.Join(warnings, "\n"); text != h.warned {
 		for _, w := range warnings {
 			h.log.Printf("DNS proxy: %s", w)
@@ -321,6 +330,56 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	}
 	h.gateway.ApplyGeneration(cfg, generation)
 	return clients
+}
+
+// protect has the pinholes protect h.protects, with the clients exempt that a Group Policy with Bypass all, a temporary bypass or the
+// bypass list applies to now (#5744): they are not held to pfB-DNS's answers either. While pfB-DNS does not serve, what it bypassed last
+// stays in force, with the bypass list as it is by then.
+// Until it first serves in this run, or cannot start, the firewall keeps what the run before told it.
+func (h *pfbDNS) protect() {
+	if h.exempts != nil {
+		h.exempts.Stop()
+	}
+	if h.protects == nil {
+		return
+	}
+	p := *h.protects
+	if len(p.Interfaces) > 0 {
+		now := clockNow()
+		minute := now.Truncate(time.Minute).Add(time.Minute).Sub(now)
+		var again time.Duration // until the next look; 0: at a change only
+		var compiled *clientpolicy.Generation
+		if b, serves := h.gateway.Bypass(); serves {
+			h.bypass, h.settled = b, true
+			compiled = h.compiled(b.Clients)
+		} else if h.settled = h.settled || h.gateway.Failed(); !h.settled {
+			again = time.Second // booted tells of a start, and nothing of a failed one
+		} else { // nothing tells of a bypass that begins or ends
+			h.bypass.List, again = b.List, minute
+		}
+		if h.noDNSBL {
+			h.bypass = decider.Bypass{}
+		}
+		p.ExemptFrom, p.Unsettled = networks(h.bypass.List), !h.settled
+		if len(h.bypass.Policies) > 0 {
+			if compiled == nil {
+				compiled = h.compile(h.bypass.Clients, true).policies // compileClients leaves them as they are until pfB-DNS serves
+			}
+			if compiled.NeedsMAC() { // one of them may be exempt by it: an exempt device may never ask, and one that took its address is never denied
+				h.neighbours.fresh(h.ctx)
+				again = minute
+			}
+			covered, timed := compiled.Covered(h.bypass.Policies, h.neighbours.macs(), now)
+			p.ExemptFrom = networks(slices.Concat(h.bypass.List, covered))
+			if timed { // a Schedule changes with the minute, and a clock that is set is seen within one
+				again = minute
+			}
+		}
+		if again > 0 {
+			h.exempts = time.AfterFunc(again, func() { h.tell(func(w *wants) { w.exempt = true }) })
+		}
+	}
+	h.pinholes.Protect(p)
 }
 
 // serveLeases has the gateway serve the local records with the document's leases that have not expired, a failed family's kept
@@ -762,6 +821,7 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	h.own, _ = binder.(*ownListeners)
 	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
 	h.neighbours = newNeighbours(platform.Neighbours, logger.Printf)
+	h.neighbours.changed = func() { h.tell(func(w *wants) { w.exempt = true }) } // a User's MAC address may have a new address
 	holes, end := context.WithCancel(context.WithoutCancel(ctx))
 	h.endHoles, h.pinholes = end, pinhole.NewKeeper(holes, platform.Pinholes,
 		func(client netip.Addr) func() pinhole.Device { return h.neighbours.look(holes, client) }, logger.Printf)
@@ -787,6 +847,9 @@ func (h *pfbDNS) stop() {
 	}
 	if h.expiry != nil {
 		h.expiry.Stop()
+	}
+	if h.exempts != nil {
+		h.exempts.Stop()
 	}
 	h.gateway.Stop()
 	h.endHoles()
@@ -831,7 +894,7 @@ func (outpostDNS) Platform(ctx context.Context) (json.RawMessage, error) {
 	return process.Platform(ctx)
 }
 
-func (outpostDNS) Neighbours(ctx context.Context) (map[netip.Addr]string, error) {
+func (outpostDNS) Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error) {
 	return process.Neighbours(ctx)
 }
 
@@ -857,7 +920,7 @@ func (f fileDNS) Notice(_ context.Context, text string) error {
 	return nil
 }
 
-func (fileDNS) Neighbours(ctx context.Context) (map[netip.Addr]string, error) {
+func (fileDNS) Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error) {
 	return process.Neighbours(ctx)
 }
 

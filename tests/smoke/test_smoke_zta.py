@@ -8,6 +8,8 @@
 * a lookup over IPv4 permits the client's connection over IPv6;
 * DNS, the firewall itself, IPv6 neighbour discovery, broadcast and multicast are never denied;
 * Monitor logs the connections that are tagged as denied, and no others, for the reports;
+* a network of an interface without a gateway, the alias of exempt destinations and a bypassed client are
+  never denied, and are again once that ends;
 * the pinholes outlive a filter reload and a restart of Core;
 * a client that a Captive Portal lets through still gets through it: our tag does not take the place of pfSense's;
 * turned off, or with the package removed, nothing is tagged and nothing is left in pf.
@@ -40,12 +42,19 @@ THIRD = "192.168.1.12"  # a further address of the LAN client's own interface
 SIX, OTHER_SIX = "2001:db8:5744::1", "2001:db8:5744::2"  # no host has them: what counts is what the firewall says
 ZTA = h.dns_config_path("pfb_zta_interfaces")
 MODE = h.dns_config_path("pfb_zta_mode")
+EXEMPT = h.dns_config_path("pfb_zta_exempt")
+ALIAS = "smoke5744"
+INSIDE, INSIDE_FIREWALL = "10.57.44.2", "10.57.44.1"  # a second network of the LAN interface; no host has the first
 SAVED = "/var/tmp/smoke5744.json"
 DOMAIN = h.unique_domain("zta")
 PATHS = json.dumps(
     [
         ZTA,
         MODE,
+        EXEMPT,
+        h.CFG_DNSBL_SETTINGS,
+        h.CFG_DNSBL_LISTS,
+        "aliases/alias",
         h.dns_config_path("pfb_dns"),
         f"{h.CFG_GLOBAL}/enable_cb",
         "filter/rule",
@@ -62,6 +71,9 @@ $denied = ['ipprotocol' => 'inet46', 'tagged' => 'pfb_zta_denied', 'log' => '', 
 $port = ['destination' => ['any' => '', 'port' => '%(port)d'], 'ipprotocol' => 'inet', 'protocol' => 'tcp'] + $block;
 array_unshift($rules, $denied, $port);
 config_set_path('filter/rule', $rules);
+$aliases = config_get_path('aliases/alias', []);
+$aliases[] = ['name' => '%(alias)s', 'type' => 'host', 'address' => '%(two)s', 'descr' => '', 'detail' => ''];
+config_set_path('aliases/alias', $aliases);
 config_set_path('unbound/hosts', [['host' => 'one', 'domain' => '%(domain)s', 'ip' => '%(one)s'],
     ['host' => 'two', 'domain' => '%(domain)s', 'ip' => '%(two)s'],
     ['host' => 'six', 'domain' => '%(domain)s', 'ip' => '%(six)s']]);
@@ -127,11 +139,12 @@ class Net:
     def reaches(self, src: str, dst: str, port: int | None = None) -> bool:
         return self.on_client(self.curl(src, dst, port or self.port)).endswith("rc=0")
 
-    def denied6(self, src: str, dst: str) -> bool:
-        """Whether the administrator's rule on the tag logs a new connection over IPv6."""
+    def denied(self, src: str, dst: str) -> bool:
+        """Whether the administrator's rule on the tag logs a new connection, also to an address that no host has."""
         count = f"grep -c ',{src},{dst},' /var/log/filter.log"
+        to = f"[{dst}]" if ":" in dst else dst
         before = self.box.ssh(count).stdout
-        self.on_client(f"curl -gs -o /dev/null --connect-timeout 3 --interface {src} 'http://[{dst}]:{self.port}/'")
+        self.on_client(f"curl -gs -o /dev/null --connect-timeout 3 --interface {src} 'http://{to}:{self.port}/'")
         time.sleep(2)  # the log is written a moment later
         return self.box.ssh(count).stdout != before
 
@@ -174,6 +187,7 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         "enable": f"{h.CFG_GLOBAL}/enable_cb",
         "pfb_dns": h.dns_config_path("pfb_dns"),
         "mode": MODE,
+        "alias": ALIAS,
     }
     h.deploy(smoke_vm)
     n = Net(smoke_vm, client_vm, two, port, blocked_port)
@@ -206,6 +220,67 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
             h.tell_core_the_settings_changed(smoke_vm)
             h.apply_filter_sync(smoke_vm)
         assert "OK" in done.stdout, done.stdout + done.stderr
+
+
+def test_what_is_exempt_is_never_denied(net: Net) -> None:
+    # Given the administrator's rules in pf, the LAN protected, and no lookup of anybody
+    h.apply_filter_sync(net.box)
+    h.config_set(net.box, ZTA, "lan")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: ":network" in net.pf(), timeout=20, interval=1, what="no internal networks in pf")
+    assert not net.reaches(CLIENT_LAN_IP, net.two), f"a connection without a lookup is not denied:\n{net.pf()}"
+
+    # When the LAN interface gets another network: pf follows, with no reload and no Core
+    net.on_client(f"ip route replace {INSIDE}/32 via {FIREWALL} dev $dev")
+    lan = h.php_eval(net.box, "echo get_real_interface('lan');").stdout.split()[-1]
+    try:
+        assert net.denied(CLIENT_LAN_IP, INSIDE), f"an address of no network of the firewall is not denied:\n{net.pf()}"
+        net.box.ssh(f"/sbin/ifconfig {lan} inet {INSIDE_FIREWALL}/24 alias")
+        assert not net.denied(CLIENT_LAN_IP, INSIDE), f"an internal network is denied:\n{net.pf()}"
+    finally:
+        net.box.ssh(f"/sbin/ifconfig {lan} inet {INSIDE_FIREWALL} -alias")
+        gone = net.denied(CLIENT_LAN_IP, INSIDE)
+        net.on_client(f"ip route del {INSIDE}/32")
+    assert gone, f"a network that the interface has no more is still exempt:\n{net.pf()}"
+
+    # When an alias is exempt: its address is reached, by every client, and no other is; a filter reload keeps that
+    h.config_set(net.box, EXEMPT, ALIAS)
+    h.apply_filter_sync(net.box)
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: "pfb_zta_exempt_to" in net.pf(), timeout=20, interval=1, what="no exempt alias in pf")
+    for src in (CLIENT_LAN_IP, SECOND):
+        assert net.reaches(src, net.two), f"{src} does not reach the exempt alias:\n{net.pf()}"
+        assert not net.reaches(src, net.one), f"{src} reaches what is not in the alias:\n{net.pf()}"
+    assert not net.reaches(CLIENT_LAN_IP, net.two, net.blocked_port), "the exemption overrides the administrator's rule"
+    h.apply_filter_sync(net.box)
+    assert net.reaches(CLIENT_LAN_IP, net.two), f"the reload lost the exemption:\n{net.pf()}"
+    h.config_set(net.box, EXEMPT, "")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: "pfb_zta_exempt_to" not in net.pf(), timeout=20, interval=1, what="the alias stays in pf")
+    for src in (CLIENT_LAN_IP, SECOND):
+        assert not net.reaches(src, net.two), f"the alias is still exempt for {src}:\n{net.pf()}"
+
+    # When a client gets a temporary bypass: it is not held to the answers of pfB-DNS either, until the bypass ends
+    feed = h.write_local_feed(net.box, "smoke5744.txt", f"{h.unique_domain('listed')}\n")
+    h.inject(net.box, h.DnsblCase(aliasname=ALIAS, feed_url=feed, header=ALIAS, control=True))
+    try:
+        h.reload(net.box, "update")
+        h.dnsbl_control_cli(net.box, "addbypass", SECOND)
+        h.wait_until(lambda: "pfb_zta_exempt_from" in net.pf(), timeout=20, interval=1, what="no bypassed client in pf")
+        assert net.reaches(SECOND, net.two), f"the bypassed client is denied:\n{net.pf()}"
+        assert not net.reaches(CLIENT_LAN_IP, net.two), f"another client is bypassed too:\n{net.pf()}"
+        h.dnsbl_control_cli(net.box, "removebypass", SECOND)
+        h.wait_until(
+            lambda: "pfb_zta_exempt_from" not in net.pf(), timeout=20, interval=1, what="the bypass stays in pf"
+        )
+        assert not net.reaches(SECOND, net.two), f"the client is still bypassed:\n{net.pf()}"
+    finally:
+        h.clear_dnsbl_settings(net.box)
+        h.reload(net.box, "update")
+
+    h.config_set(net.box, ZTA, "")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1, what="pfB-ZTA stays in pf")
 
 
 def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
@@ -277,11 +352,11 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     # When it asks over IPv4 for a name with an IPv6 address: its own IPv6 address can connect to that one
     lan_v6 = [h.pin_client_route6(net.client, dst, lan6) for dst in (SIX, OTHER_SIX)][0]
     try:
-        assert net.denied6(lan_v6, SIX), f"IPv6 without a lookup is not denied:\n{net.pf()}"
+        assert net.denied(lan_v6, SIX), f"IPv6 without a lookup is not denied:\n{net.pf()}"
         said = net.on_client(f"dig +short +tries=1 +time=5 -b {CLIENT_LAN_IP} @{FIREWALL} AAAA six.{DOMAIN}")
         assert said == SIX, said
-        assert not net.denied6(lan_v6, SIX), f"the client's IPv6 address has no pinhole:\n{net.pf()}"
-        assert net.denied6(lan_v6, OTHER_SIX), f"another IPv6 address is open:\n{net.pf()}"
+        assert not net.denied(lan_v6, SIX), f"the client's IPv6 address has no pinhole:\n{net.pf()}"
+        assert net.denied(lan_v6, OTHER_SIX), f"another IPv6 address is open:\n{net.pf()}"
     finally:
         for dst in (SIX, OTHER_SIX):
             h.unpin_client_route6(net.client, dst)

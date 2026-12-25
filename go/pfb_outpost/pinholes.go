@@ -122,7 +122,7 @@ func (p *pfTables) loadBucket(ctx context.Context, bucket string, clients map[ne
 	return p.withFile(ctx, tables.String()+rules.String(), "-q", "-a", bucket)
 }
 
-func spaced(addresses []netip.Addr) string {
+func spaced[T fmt.Stringer](addresses []T) string {
 	text := make([]string, len(addresses))
 	for i, a := range addresses {
 		text[i] = a.String()
@@ -130,9 +130,9 @@ func spaced(addresses []netip.Addr) string {
 	return strings.Join(text, " ")
 }
 
-// killTable removes a client's table, which pf keeps once its rule is gone.
-func (p *pfTables) killTable(ctx context.Context, bucket string, client netip.Addr) error {
-	_, err := p.run(ctx, "-q", "-a", bucket, "-t", clientTable(client), "-T", "kill")
+// killTable removes a table, which pf keeps once no rule names it. One that is not there is no error.
+func (p *pfTables) killTable(ctx context.Context, anchor, table string) error {
+	_, err := p.run(ctx, "-q", "-a", anchor, "-t", table, "-T", "kill")
 	return err
 }
 
@@ -147,6 +147,9 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 		if err := p.withFile(ctx, "", "-q", "-a", ztaAnchor); err != nil {
 			return err
 		}
+		if err := p.killExemptions(ctx, c); err != nil {
+			return err
+		}
 	}
 	want := byClient(c.Open)
 	for n := range ztaBuckets {
@@ -159,7 +162,7 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 		}
 		for _, client := range held[bucket] {
 			if _, wanted := want[bucket][client]; !wanted {
-				if err := p.killTable(ctx, bucket, client); err != nil {
+				if err := p.killTable(ctx, bucket, clientTable(client)); err != nil {
 					return err
 				}
 			}
@@ -176,12 +179,46 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	if c.Monitor { // only what opens a TCP connection: a late packet of one that is over is denied too
 		monitor = fmt.Sprintf("match in log on %s flags S/SA tagged \"%s\" ridentifier %s\n", devices, ztaDenied, link.ZTAMonitorRule)
 	}
-	return p.withFile(ctx, fmt.Sprintf(`%[1]s tag "%[2]s"
+	exempt := ""
+	for _, e := range exemptions(c) {
+		if len(e.networks) > 0 {
+			exempt += fmt.Sprintf("table <%[1]s> { %[2]s }\n%[3]s %[4]s <%[1]s> tag \"%[5]s\"\n", e.table, spaced(e.networks), on, e.side, ztaAllowed)
+		}
+	}
+	if len(c.Internal) > 0 { // pf follows the interfaces' networks itself
+		exempt += fmt.Sprintf("%s to { (%s:network) } tag \"%s\"\n", on, strings.Join(c.Internal, ":network) ("), ztaAllowed)
+	}
+	if err := p.withFile(ctx, fmt.Sprintf(`%[1]s tag "%[2]s"
 %[1]s to (self) tag "%[3]s"
 %[1]s inet to { 255.255.255.255 224.0.0.0/4 %[4]s } tag "%[3]s"
 %[1]s inet6 to { fe80::/10 ff00::/8 } tag "%[3]s"
-anchor "*" in on %[5]s
-%[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor), "-q", "-a", ztaAnchor)
+%[7]sanchor "*" in on %[5]s
+%[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor, exempt), "-q", "-a", ztaAnchor); err != nil {
+		return err
+	}
+	return p.killExemptions(ctx, c)
+}
+
+// exemption is a table of what is never denied. No client's table has its name: see tableClient.
+type exemption struct {
+	table, side string
+	networks    []netip.Prefix
+}
+
+func exemptions(c link.PinholeChange) []exemption {
+	return []exemption{{zta + "_exempt_to", "to", c.ExemptTo}, {zta + "_exempt_from", "from", c.ExemptFrom}}
+}
+
+// killExemptions removes the tables that c does not need, once no rule names them.
+func (p *pfTables) killExemptions(ctx context.Context, c link.PinholeChange) error {
+	for _, e := range exemptions(c) {
+		if len(e.networks) == 0 {
+			if err := p.killTable(ctx, ztaAnchor, e.table); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // patchPinholes closes c.Close, then opens c.Open.
@@ -241,7 +278,7 @@ func (p *pfTables) patchBucket(ctx context.Context, bucket string, closing, open
 		}
 	}
 	for _, client := range gone {
-		if err := p.killTable(ctx, bucket, client); err != nil {
+		if err := p.killTable(ctx, bucket, clientTable(client)); err != nil {
 			return err
 		}
 	}

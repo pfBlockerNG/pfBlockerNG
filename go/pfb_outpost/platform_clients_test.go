@@ -80,8 +80,8 @@ func TestFilterReloadedHasTheFactsReadAgain(t *testing.T) {
 // Scenario (#1621): Core's neighbours request is answered with the kernel's table as read now; a table that cannot be read and a
 // request that carries data are refused.
 func TestTheNeighboursRequestReadsTheTable(t *testing.T) {
-	defer func(f func() (map[netip.Addr]string, error)) { readNeighbours = f }(readNeighbours)
-	ask := func() (map[netip.Addr]string, error) {
+	defer func(f func() (map[netip.Addr]link.Neighbour, error)) { readNeighbours = f }(readNeighbours)
+	ask := func() (map[netip.Addr]link.Neighbour, error) {
 		mine, theirs, err := link.Pair()
 		if err != nil {
 			t.Fatal(err)
@@ -97,12 +97,12 @@ func TestTheNeighboursRequestReadsTheTable(t *testing.T) {
 		defer cancel()
 		return link.AskNeighbours(ctx, c.(*net.UnixConn))
 	}
-	want := map[netip.Addr]string{netip.MustParseAddr("192.0.2.7"): "02:00:00:00:00:01"}
-	readNeighbours = func() (map[netip.Addr]string, error) { return want, nil }
+	want := map[netip.Addr]link.Neighbour{netip.MustParseAddr("192.0.2.7"): {MAC: "02:00:00:00:00:01", Interface: "igb1"}}
+	readNeighbours = func() (map[netip.Addr]link.Neighbour, error) { return want, nil }
 	if got, err := ask(); err != nil || !maps.Equal(got, want) {
 		t.Errorf("the neighbours = %v, %v; want %v", got, err, want)
 	}
-	readNeighbours = func() (map[netip.Addr]string, error) { return nil, errors.New("no table") }
+	readNeighbours = func() (map[netip.Addr]link.Neighbour, error) { return nil, errors.New("no table") }
 	if got, err := ask(); err == nil || !strings.Contains(err.Error(), "no table") {
 		t.Errorf("a table that cannot be read = %v, %v; want the reason", got, err)
 	}

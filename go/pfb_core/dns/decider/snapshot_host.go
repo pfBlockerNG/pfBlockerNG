@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -303,6 +305,37 @@ type DNSBLStatus struct {
 
 // ErrNoModule is a decider booted without the DNSBL module: it has no DNSBL to report or control.
 var ErrNoModule = errors.New("pfB-DNS serves without the DNSBL module")
+
+// Bypass is who the live generation permits every domain (#5744): the clients that one of Policies applies to, by the Group Policies in
+// Clients (Policies.Clients), and those in List.
+type Bypass struct {
+	Clients  []byte
+	Policies []string
+	List     []netip.Prefix
+}
+
+// Bypass is the live generation's; the zero value for a decider without the module.
+func (f *Frontend) Bypass() (b Bypass) {
+	if f.module == nil {
+		return b
+	}
+	s := f.module.snapshot.Load()
+	b.Clients = s.clients
+	for id, l := range s.layers {
+		if l == nil {
+			b.Policies = append(b.Policies, id)
+		}
+	}
+	if s.settings.gpListDB {
+		b.List = slices.Clone(s.gpNetDB)
+		for ip := range s.gpListDB {
+			if a, err := netip.ParseAddr(ip); err == nil {
+				b.List = append(b.List, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+			}
+		}
+	}
+	return b
+}
 
 // DNSBL is what the live generation holds; nil for a decider without the module.
 func (f *Frontend) DNSBL() *DNSBLStatus {

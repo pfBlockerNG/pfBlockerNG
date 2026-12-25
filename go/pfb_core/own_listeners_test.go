@@ -58,7 +58,7 @@ func storeOwnPlatform(t *testing.T, state string, port int, upstream string) {
 	_, backend, _ := net.SplitHostPort(upstream)
 	doc := platform.Document{Version: platform.Version}
 	doc.DNS.SetFacts(dnslisten.Facts{
-		Interfaces:    map[string]dnslisten.Interface{"lo0": {State: "up", Addresses: []string{"127.0.0.1"}}},
+		Interfaces:    map[string]dnslisten.Interface{"lo0": {State: "up", Addresses: []string{"127.0.0.1"}}, "lan": {State: "up", Device: "em1"}},
 		Resolver:      dnslisten.Resolver{Enabled: true, Port: strconv.Itoa(port), BackendPort: backend, Loopback: "127.0.0.1"},
 		HostOverrides: []dnslisten.HostOverride{{Host: "router", Domain: "example", Addresses: []string{overrideA.String()}}},
 	}, nil)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gaissmai/bart"
+	"go4.org/netipx"
 )
 
 // Generation is one compiled Config on one Platform. Its answers depend only on the client and the time, and it is safe for
@@ -120,25 +121,72 @@ func (g *Generation) join(p netip.Prefix, group int) {
 // Resolve is the client at addr at now. mac is its MAC address as net.HardwareAddr prints it, "" when it is not known. The
 // client's User is the one with the most specific identifier: the MAC address, then the address, then the smallest network.
 func (g *Generation) Resolve(addr netip.Addr, mac string, now time.Time) Client {
-	return g.resolve(addr, mac, now, nil)
+	return g.resolve(full(addr), mac, now, nil)
+}
+
+// full is addr as a network of its own, without its zone; the zero Prefix for no address.
+func full(addr netip.Addr) netip.Prefix { return netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()) }
+
+// Covered are the networks whose clients one of policies applies to at now, none within another, and whether that depends on the time. known
+// is the MAC address of each address that has one: a User's MAC address stands for the addresses it has there.
+func (g *Generation) Covered(policies []string, known map[netip.Addr]string, now time.Time) (covered []netip.Prefix, timed bool) {
+	can := false
+	for i := range g.policies {
+		if p := &g.policies[i]; p.never == "" && slices.Contains(policies, p.id) {
+			can, timed = true, timed || p.schedule != nil
+		}
+	}
+	if !can {
+		return nil, false
+	}
+	var edges bart.Table[string] // where the answer may differ from the network around it, with the MAC address
+	edges.Insert(netip.PrefixFrom(netip.IPv4Unspecified(), 0), "")
+	edges.Insert(netip.PrefixFrom(netip.IPv6Unspecified(), 0), "")
+	for p := range g.nets.All() {
+		edges.Insert(p, "")
+	}
+	for a, mac := range known {
+		if _, ofUser := g.macs[mac]; ofUser && !a.IsLinkLocalUnicast() { // no router forwards those
+			edges.Insert(full(a), mac)
+		}
+	}
+	var in, out [129][]netip.Prefix // by length: those of one length do not overlap
+	for p, mac := range edges.All() {
+		to := &out
+		if slices.ContainsFunc(g.resolve(p, mac, now, nil).Policies, func(id string) bool { return slices.Contains(policies, id) }) {
+			to = &in
+		}
+		to[p.Bits()] = append(to[p.Bits()], p)
+	}
+	var set netipx.IPSetBuilder
+	for bits := range in { // each network before those in it, and all of a kind at once: the builder sorts all it has at each turn
+		for _, p := range in[bits] {
+			set.AddPrefix(p)
+		}
+		for _, p := range out[bits] {
+			set.RemovePrefix(p)
+		}
+	}
+	all, _ := set.IPSet() // it fails for a prefix that is not valid only, and the table holds none
+	return all.Prefixes(), timed
 }
 
 // Explain is Resolve with why the other policies do not apply (issue #4299).
 func (g *Generation) Explain(addr netip.Addr, mac string, now time.Time) Explanation {
 	e := Explanation{MACUnknown: mac == "" && g.NeedsMAC()}
-	e.Client = g.resolve(addr, mac, now, &e.Skipped)
+	e.Client = g.resolve(full(addr), mac, now, &e.Skipped)
 	return e
 }
 
-// resolve is Resolve; skipped, unless it is nil, gets each policy that does not apply.
-func (g *Generation) resolve(addr netip.Addr, mac string, now time.Time, skipped *[]Skipped) Client {
+// resolve is Resolve for the clients in a network that no smaller one is in; skipped, unless it is nil, gets each policy that does not apply.
+func (g *Generation) resolve(at netip.Prefix, mac string, now time.Time, skipped *[]Skipped) Client {
 	user := -1
 	if i, found := g.macs[mac]; found {
 		user = i
 	}
 	var in []int
-	if addr = addr.Unmap(); addr.IsValid() {
-		for _, h := range g.nets.Supernets(netip.PrefixFrom(addr, addr.BitLen())) { // the smallest first; PrefixFrom drops a zone
+	if at.IsValid() {
+		for _, h := range g.nets.Supernets(at) { // the smallest first
 			if user < 0 {
 				user = h.user
 			}

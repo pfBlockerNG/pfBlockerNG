@@ -19,7 +19,7 @@ func TestCoreAsksTheOutpostAtItsSocketForTheNeighbours(t *testing.T) {
 	path := filepath.Join(scratchDir(t), "jobs.sock")
 	process.SetSocket(path)
 	defer process.SetSocket("")
-	want := map[netip.Addr]string{phoneAddr: phoneMAC}
+	want := map[netip.Addr]link.Neighbour{phoneAddr: {MAC: phoneMAC, Interface: "igb1"}}
 	outpost := linktest.Listen(t, path, func(j link.Job, ctrl *net.UnixConn, _ []*os.File) link.Outcome {
 		if j.Name != link.Neighbours {
 			t.Errorf("Core asked for %q", j.Name)

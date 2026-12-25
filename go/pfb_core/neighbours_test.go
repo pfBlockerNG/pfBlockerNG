@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 var (
@@ -21,6 +24,7 @@ var (
 type tableRig struct {
 	mu    sync.Mutex
 	table map[netip.Addr]string
+	guest map[netip.Addr]string // on another interface
 	err   error
 	reads atomic.Int32
 	logs  atomic.Int32
@@ -29,13 +33,24 @@ type tableRig struct {
 
 func newTableRig() *tableRig {
 	r := &tableRig{table: map[netip.Addr]string{}}
-	r.neighbours = newNeighbours(func(context.Context) (map[netip.Addr]string, error) {
+	r.neighbours = newNeighbours(func(context.Context) (map[netip.Addr]link.Neighbour, error) {
 		r.reads.Add(1)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return r.table, r.err
+		all := on("igb1", r.table)
+		maps.Copy(all, on("igb2", r.guest))
+		return all, r.err
 	}, func(string, ...any) { r.logs.Add(1) })
 	return r
+}
+
+// on is table with each of its devices on the interface iface.
+func on(iface string, table map[netip.Addr]string) map[netip.Addr]link.Neighbour {
+	all := map[netip.Addr]link.Neighbour{}
+	for a, mac := range table {
+		all[a] = link.Neighbour{MAC: mac, Interface: iface}
+	}
+	return all
 }
 
 func (r *tableRig) set(table map[netip.Addr]string, err error) {
@@ -142,6 +157,57 @@ func TestADevicesAddresses(t *testing.T) {
 	})
 }
 
+// Scenario (#5744): a host on another interface that takes a device's MAC address gets none of its addresses, nor it of the host's.
+func TestTheSameMACAddressOnAnotherInterfaceSharesNoAddress(t *testing.T) {
+	r := newTableRig()
+	r.table, r.guest = map[netip.Addr]string{phoneAddr: phoneMAC}, map[netip.Addr]string{otherAddr: phoneMAC}
+	for a, iface := range map[netip.Addr]string{phoneAddr.WithZone(""): "igb1", otherAddr: "igb2"} {
+		if got := r.look(t.Context(), a)(); got.MAC != phoneMAC || got.Interface != iface || !slices.Equal(got.Addresses, []netip.Addr{a}) {
+			t.Errorf("%s is %+v; want it alone, on %s", a, got, iface)
+		}
+	}
+}
+
+// Scenario (#5744): whatever changes who holds which address is told, an address that is forgotten too; a read that finds the same is not.
+func TestAChangeOfTheNeighboursIsTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		told := 0
+		r.changed = func() { told++ }
+		look := func(why string, want int) {
+			t.Helper()
+			told = 0
+			time.Sleep(neighboursFor)
+			r.mac(t.Context(), otherAddr)
+			if told != want {
+				t.Errorf("%s: told %d times; want %d", why, told, want)
+			}
+		}
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC, otherAddr: otherMAC}, nil)
+		look("new addresses", 1)
+		look("the same", 0)
+		r.set(map[netip.Addr]string{phoneAddr: otherMAC, otherAddr: otherMAC}, nil)
+		look("another device", 1)
+		r.set(map[netip.Addr]string{otherAddr: otherMAC}, nil)
+		look("one is silent", 0)
+		time.Sleep(neighboursKept)
+		look("and forgotten", 1)
+
+		// a look on its own reads the table too, unless that was just done
+		reads := r.reads.Load()
+		r.fresh(t.Context())
+		if got := r.reads.Load(); got != reads {
+			t.Errorf("a look right after a read read the table again")
+		}
+		time.Sleep(neighboursFor)
+		told = 0
+		r.set(map[netip.Addr]string{otherAddr: phoneMAC}, nil)
+		if r.fresh(t.Context()); told != 1 || r.macs()[otherAddr] != phoneMAC {
+			t.Errorf("a look on its own told %d times of %v", told, r.macs())
+		}
+	})
+}
+
 // Scenario (#5744): a host that changes its address all the time does not fill Core's memory. What the firewall has now stays known.
 func TestTheNeighboursKeptAreBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -154,7 +220,7 @@ func TestTheNeighboursKeptAreBounded(t *testing.T) {
 			r.set(table, nil)
 			time.Sleep(neighboursFor)
 			r.mac(t.Context(), phoneAddr)
-			if n := len(r.neighbours.table); n > 16384 || r.neighbours.table[phoneAddr].mac != phoneMAC || i == 5 && n != 6001 {
+			if n := len(r.neighbours.table); n > 16384 || r.neighbours.table[phoneAddr].MAC != phoneMAC || i == 5 && n != 6001 {
 				t.Fatalf("after %d reads, %d addresses are kept", i+1, n)
 			}
 		}
@@ -178,7 +244,7 @@ func TestQueriesAtOnceShareARead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newTableRig()
 		read := r.read
-		r.read = func(ctx context.Context) (map[netip.Addr]string, error) {
+		r.read = func(ctx context.Context) (map[netip.Addr]link.Neighbour, error) {
 			time.Sleep(time.Millisecond)
 			return read(ctx)
 		}
@@ -210,7 +276,7 @@ func TestATableThatCannotBeReadHoldsNoQueryBack(t *testing.T) {
 		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
 		r.want(t, "a good read", phoneAddr, phoneMAC, 1)
 		read := r.read
-		r.read = func(ctx context.Context) (map[netip.Addr]string, error) {
+		r.read = func(ctx context.Context) (map[netip.Addr]link.Neighbour, error) {
 			r.reads.Add(1)
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -251,7 +317,7 @@ func TestAQueryGivenUpIsNoFailedRead(t *testing.T) {
 		r.set(map[netip.Addr]string{otherAddr: otherMAC}, nil)
 		read := r.read
 		ctx, cancel := context.WithCancel(t.Context())
-		r.read = func(readCtx context.Context) (map[netip.Addr]string, error) {
+		r.read = func(readCtx context.Context) (map[netip.Addr]link.Neighbour, error) {
 			r.reads.Add(1)
 			cancel()
 			<-readCtx.Done()

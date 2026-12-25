@@ -222,7 +222,7 @@ func Platform(ctx context.Context) (json.RawMessage, error) {
 }
 
 // Neighbours asks the Outpost for the platform's neighbour table (link.AskNeighbours, #1621).
-func Neighbours(ctx context.Context) (map[netip.Addr]string, error) {
+func Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error) {
 	c, err := conn()
 	if err != nil {
 		return nil, err

@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // Scenario (#1621): on Linux an unprivileged process reads the kernel's table, both address families. The entries are in a network
@@ -33,9 +35,9 @@ exec "$0" -test.run '^TestTheKernelsNeighbourTable$' -test.v`
 		return
 	}
 	got, err := Read()
-	maps.DeleteFunc(got, func(a netip.Addr, _ string) bool { return a.IsMulticast() }) // the interface's own groups
-	want := map[netip.Addr]string{netip.MustParseAddr("192.0.2.7"): "02:00:00:00:00:01", netip.MustParseAddr("192.0.2.8"): "02:00:00:00:00:02",
-		netip.MustParseAddr("2001:db8::7"): "02:00:00:00:00:01"}
+	maps.DeleteFunc(got, func(a netip.Addr, _ link.Neighbour) bool { return a.IsMulticast() }) // the interface's own groups
+	one, two := link.Neighbour{MAC: "02:00:00:00:00:01", Interface: "pfbtest"}, link.Neighbour{MAC: "02:00:00:00:00:02", Interface: "pfbtest"}
+	want := map[netip.Addr]link.Neighbour{netip.MustParseAddr("192.0.2.7"): one, netip.MustParseAddr("192.0.2.8"): two, netip.MustParseAddr("2001:db8::7"): one}
 	if err != nil || !maps.Equal(got, want) {
 		t.Errorf("Read = %v, %v, want %v", got, err, want)
 	}

@@ -301,7 +301,11 @@ Authorization = property of **write**, not call site (generalises
     configuration.
   - **`dns/pfb_zta_interfaces`** (issue #5744, plain string): the interface tokens whose clients pfB-ZTA protects, comma-joined; default `''` =
     none, sync `local` (per node: only the node that answered a client knows its pinholes). New key, no grandfather. Written by DNS > General, which
-    refuses a mode other than `off` without one (`pfb_validate_zta_post()`). Read by Core's configuration (`dnsFacts.protected()`).
+    refuses a mode other than `off` without one (`pfb_validate_zta_post()`). Read by Core's configuration (`dnsFacts.protection()`).
+  - **`dns/pfb_zta_exempt`** (issue #5744, plain string): the Host or Network alias whose addresses are never tagged as denied; default `''` =
+    none, sync `local`, as the interfaces it goes with. New key, no grandfather. Written by DNS > General, which takes an alias it offers, or the
+    stored one when that is gone (`pfb_validate_zta_post()`). Read by Core's configuration (`dnsFacts.protection()`), with the members from
+    the platform document; an alias that is gone exempts nothing.
   - **`dns/pfb_dns_ddr_doh_443_interfaces`** (issue #3694, plain string): the interface tokens (and Resolver VIP ids the operator chose)
     DDR advertises DoH on port 443 for, comma-joined; default `''` = nothing advertised, sync `local` (per node, beside the DoH interface list
     it is drawn from). New key, no grandfather. Written by the page's save (each entry must be an option of the posted DoH list,

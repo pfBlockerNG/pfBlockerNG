@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
@@ -30,6 +31,15 @@ type clientsPlatform struct {
 	fileDNS
 	macs map[netip.Addr]string
 	read *atomic.Pointer[func()] // when set, runs in Core's worker once it has read the document
+	// the last replace of the pinholes
+	replaced *atomic.Pointer[link.PinholeChange]
+}
+
+func (p clientsPlatform) Pinholes(_ context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	if op == link.PinholesReplace {
+		p.replaced.Store(&c)
+	}
+	return nil, nil
 }
 
 func (p clientsPlatform) Platform(ctx context.Context) (json.RawMessage, error) {
@@ -42,8 +52,8 @@ func (p clientsPlatform) Platform(ctx context.Context) (json.RawMessage, error) 
 	return raw, err
 }
 
-func (p clientsPlatform) Neighbours(context.Context) (map[netip.Addr]string, error) {
-	return p.macs, nil
+func (p clientsPlatform) Neighbours(context.Context) (map[netip.Addr]link.Neighbour, error) {
+	return on("em1", p.macs), nil
 }
 
 // noticed keeps each text the store told its notifier: the faults that stood then, a line each.
@@ -107,6 +117,7 @@ type clientsRig struct {
 	// compiling, when set, runs as each compile of the policies begins, before it reports
 	compiling atomic.Pointer[func()]
 	read      atomic.Pointer[func()] // clientsPlatform's
+	replaced  atomic.Pointer[link.PinholeChange]
 }
 
 var (
@@ -134,8 +145,14 @@ func loadedSchedules(m map[string][]platform.ScheduleRange) platform.Schedules {
 
 func newClientsRig(t *testing.T, a platform.Aliases, s platform.Schedules) *clientsRig {
 	t.Helper()
+	return newClientsRigOf(t, a, s, nil)
+}
+
+// newClientsRigOf is newClientsRig with pfB-DNS's own settings own.
+func newClientsRigOf(t *testing.T, a platform.Aliases, s platform.Schedules, own map[string]any) *clientsRig {
+	t.Helper()
 	r := &clientsRig{t: t, state: scratchDir(t)}
-	storeOwnSettings(t, r.state, 1, nil)
+	storeOwnSettings(t, r.state, 1, own)
 	r.port = freeDNSPort(t)
 	storeOwnPlatform(t, r.state, r.port, "127.0.0.1:53")
 	r.document(a, s)
@@ -145,7 +162,7 @@ func newClientsRig(t *testing.T, a platform.Aliases, s platform.Schedules) *clie
 		t.Fatal(err)
 	}
 	logger := log.New(&r.log, "", 0)
-	p := clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, &r.read}
+	p := clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, &r.read, &r.replaced}
 	r.zone.Store(time.UTC)
 	t.Cleanup(func() {
 		if t.Failed() {

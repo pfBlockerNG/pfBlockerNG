@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/base64"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 )
 
 // dnsFacts is the platform's data pfB-DNS is configured from: the platform document's facts (#4448).
@@ -138,25 +140,63 @@ func (f *dnsFacts) ddrDoH443(s pfbSettings, doh bool) []string {
 	return out
 }
 
-// protected are the devices of the interfaces whose clients pfB-ZTA protects (#5744), in one order, and a warning that names those
-// without a device, which cannot be protected.
-func (f *dnsFacts) protected(s pfbSettings) (devices []string, warning string) {
+// protection is what pfB-ZTA protects by s (#5744), all but the clients that a Group Policy or a bypass exempts, and warnings that name what
+// of s is not there: an interface without a device cannot be protected. aliases are the platform's.
+func (f *dnsFacts) protection(s pfbSettings, aliases map[string][]netip.Prefix) (p pinhole.Protection, warnings []string) {
 	if s.text("ztaMode") == "off" {
-		return nil, ""
+		return p, nil
 	}
 	var without []string
 	for _, token := range splitTokens(s.text("ztaInterfaces")) {
 		if device := f.Interfaces[token].Device; device != "" {
-			devices = append(devices, device)
+			p.Interfaces = append(p.Interfaces, device)
 		} else {
 			without = append(without, token)
 		}
 	}
 	if len(without) > 0 {
-		warning = "pfB-ZTA does not protect the clients on " + strings.Join(without, ", ") + ": no such interface"
+		warnings = append(warnings, "pfB-ZTA does not protect the clients on "+strings.Join(without, ", ")+": no such interface")
 	}
-	slices.Sort(devices)
-	return slices.Compact(devices), warning
+	if len(p.Interfaces) == 0 {
+		return p, warnings
+	}
+	p.Monitor = s.text("ztaMode") == "monitor"
+	for _, i := range f.Interfaces {
+		if i.Device == "" {
+			continue
+		}
+		if i.Internal {
+			p.Internal = append(p.Internal, i.Device)
+			p.InternalAddresses = append(p.InternalAddresses, i.Addresses...)
+		}
+		if !i.Bridged && !slices.Contains(p.Interfaces, i.Device) {
+			p.Unprotected = append(p.Unprotected, i.Device)
+		}
+	}
+	for _, names := range []*[]string{&p.Interfaces, &p.Internal, &p.InternalAddresses, &p.Unprotected} {
+		slices.Sort(*names)
+		*names = slices.Compact(*names)
+	}
+	if alias := s.text("ztaExempt"); alias != "" {
+		members, found := aliases[alias]
+		if !found {
+			warnings = append(warnings, fmt.Sprintf("pfB-ZTA exempts no destination: there is no Host or Network alias %q", alias))
+		}
+		p.ExemptTo = networks(members)
+	}
+	return p, warnings
+}
+
+// networks are all, each once and in one order, as the firewall takes them.
+func networks(all []netip.Prefix) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(all))
+	for _, p := range all {
+		if p.IsValid() && !p.Addr().Is4In6() { // pfB-DNS takes an IPv4-mapped one for no client either
+			out = append(out, p.Masked())
+		}
+	}
+	slices.SortFunc(out, netip.Prefix.Compare)
+	return slices.Compact(out)
 }
 
 // nameAnswers is what the DNS Name is answered with by the address a query reached (#3694): a Resolver VIP answers with itself

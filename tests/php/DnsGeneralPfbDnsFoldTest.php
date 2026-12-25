@@ -435,6 +435,24 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		}
 	}
 
+	/** Issue #5744: the alias of exempt destinations is one of the firewall's Host and Network aliases, the stored one, or none. */
+	public function testTheZtaAliasOfExemptDestinationsIsStoredWhenItIsOnOffer(): void
+	{
+		$aliases = [['name' => 'Cameras', 'type' => 'host'], ['name' => 'Site2', 'type' => 'network'], ['name' => 'Web', 'type' => 'port'], ['name' => 'pfB_Top', 'type' => 'network']];
+		$key = 'dns/pfb_zta_exempt';
+		foreach (['a host alias' => ['', 'Cameras'], 'a network alias' => ['Cameras', 'Site2'], 'none' => ['Cameras', ''], 'the stored one, gone now' => ['Gone', 'Gone']] as $case => [$stored, $posted]) {
+			$result = $this->runSave(['stored' => [$key => $stored], 'config' => ['aliases/alias' => $aliases], 'post' => ['pfb_zta_exempt' => $posted]]);
+			$this->assertSame([], $result['inputErrors'], $case);
+			$this->assertSame($posted, self::at($result['disk'], self::path($key)) ?? '', $case);
+		}
+		foreach (['an unknown alias' => 'Gone', 'a port alias' => 'Web', 'an alias of pfBlockerNG' => 'pfB_Top'] as $case => $posted) {
+			$result = $this->runSave(['config' => ['aliases/alias' => $aliases], 'post' => ['pfb_zta_exempt' => $posted]]);
+			$this->assertCount(1, $result['inputErrors'], $case);
+			$this->assertStringContainsString('Zero Trust: select an alias from the list', $result['inputErrors'][0], $case);
+			$this->assertNothingSaved($result);
+		}
+	}
+
 	public function testAZtaModeWithoutInterfacesAndValuesThePageDoesNotOfferAreRefused(): void
 	{
 		foreach ([

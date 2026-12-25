@@ -181,11 +181,14 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
 While pfB-ZTA protects an interface (`ztaMode` and `ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link.
 When it protects none, Core sends one `replace` without interfaces, which turns it off, also after a start. The
 arguments are the operation, `replace`, `patch` or `list`, and the length of the change; descriptor 0 holds the change as JSON,
-`{"interfaces", "monitor", "open": [{"client", "destination", "seconds"}], "close": [...]}` (`go/internal/link/pinholes.go`). `monitor`, which
-counts in a `replace` only, has the firewall log each new connection it tags as denied. The Outpost
+`{"interfaces", "monitor", "internal", "exemptTo", "exemptFrom", "open": [{"client", "destination", "seconds"}], "close": [...]}`
+(`go/internal/link/pinholes.go`). `monitor`, which counts in a `replace` only, has the firewall log each new connection it tags as denied.
+Only a `replace` takes what is never tagged as denied: connections to the networks of the interfaces `internal`, to the networks
+`exemptTo`, and from the networks `exemptFrom`. Any change of these is another `replace`. The Outpost
 answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
 since a DNS reply waits for them. [Architecture notes](architecture-notes.md) say what each Outpost does with them. Each interface of
-the platform document has its `device`, the name the firewall's rules know it by, for this.
+the platform document has for this its `device`, the name the firewall's rules know it by, `internal`, whether it has no gateway, and
+`bridged`, whether it is a bridge or a member of one.
 
 ### Starlark hooks
 
@@ -1436,6 +1439,7 @@ Core checks itself (a port that is no port leaves its transport out, with a warn
 | `ddrDoH443Interfaces` | string, `""` | `dns/pfb_dns_ddr_doh_443_interfaces` |
 | `ztaMode` | enum `off`, `tag`, `monitor`; `off` | `dns/pfb_zta_mode`: whether pfB-ZTA tags connections, and logs the denied ones too (#5744); anything else is `off` |
 | `ztaInterfaces` | string, `""` | `dns/pfb_zta_interfaces`: the interfaces whose clients pfB-ZTA protects (#5744) |
+| `ztaExempt` | string, `""` | `dns/pfb_zta_exempt`: the alias of the destinations that are never denied (#5744) |
 | `vipOnly` | bool, `false` | the VIP-only listener policy (`pfb_dns_listen_vip_only()`) |
 | `mode` | enum `unbound`, `standalone`; `unbound` | `dns/pfb_dns_mode`; anything else is `unbound` |
 | `servers` | enum `system`, `custom`; `system` | `dns/pfb_dns_servers`; anything else is `system` |
@@ -1820,7 +1824,7 @@ pfSense causes when a change of an alias, a Schedule or the time zone is applied
 and Core reads the document and the time zone again.
 
 A client's MAC address is not in the document, as it must be known at the first query. Core asks the Outpost for the kernel's ARP and NDP
-table (the `neighbours` request on the job link, data-free, `go/internal/link`) when a query needs it while a User has a MAC
+table (the `neighbours` request on the job link, data-free, `go/internal/link`), which has the MAC address and the interface of each address, when a query needs it while a User has a MAC
 address, and while pfB-ZTA is on also for a reply with an address and for a denied connection. The nftables Outpost answers the request too ([nft-outpost.md](nft-outpost.md)). Core never reads the table
 itself: while the Outpost is down, the addresses it knows stay. An answer holds for
 5 seconds, and reading it holds a query back 250 ms at most. An address the kernel has no entry for any more stays its last device's for

@@ -37,10 +37,29 @@ func (s *server) answerPinholes(j link.Job, ctrl *net.UnixConn, files []*os.File
 		if op == link.PinholesList {
 			return s.listPinholes(ctx)
 		}
+		c.ExemptTo = append(c.ExemptTo, networksOf(c.Internal)...)
 		return nil, s.runScript(ctx, pinholeScript(op, c, s.logGroup))
 	}); err != nil {
 		s.logf("cannot answer the pinholes request: %v", err)
 	}
+}
+
+// networksOf are the networks that the addresses of interfaces are in, now. nftables has no match for them, as pf's (interface:network) is;
+// Core asks again when an address changes.
+func networksOf(interfaces []string) (networks []netip.Prefix) {
+	for _, name := range interfaces {
+		i, err := net.InterfaceByName(name)
+		if err != nil {
+			continue // not there (yet): it has no network
+		}
+		addresses, _ := i.Addrs()
+		for _, a := range addresses {
+			if p, err := netip.ParsePrefix(a.String()); err == nil {
+				networks = append(networks, p.Masked())
+			}
+		}
+	}
+	return networks
 }
 
 // pinholeScript is the nft script of a replace or a patch, one transaction. Monitor logs to the NFLOG group logGroup; "": nothing.
@@ -60,22 +79,44 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 		tcp flags & (syn | ack) != syn return
 		meta mark & 0x%08x != 0 log group %s prefix "pfB match %s destination %s"`, markDenied, logGroup, link.ZTAList, link.ZTAMonitorRule)
 		}
+		allowed := fmt.Sprintf("meta mark set meta mark & 0x3fffffff | 0x%08x", markAllowed)
+		sets, exempt := "", ""
+		for _, e := range []struct {
+			name, side string
+			networks   []netip.Prefix
+		}{{"exempt_to", "daddr", c.ExemptTo}, {"exempt_from", "saddr", c.ExemptFrom}} {
+			for _, f := range []struct {
+				family, kind, name string
+				is4                bool
+			}{{"ip", "ipv4_addr", e.name + "_v4", true}, {"ip6", "ipv6_addr", e.name + "_v6", false}} {
+				var members []string
+				for _, n := range e.networks {
+					if n.Addr().Is4() == f.is4 {
+						members = append(members, n.String())
+					}
+				}
+				if len(members) > 0 {
+					sets += fmt.Sprintf("\n\tset %s { type %s; flags interval; auto-merge; elements = { %s }; }", f.name, f.kind, strings.Join(members, ", "))
+					exempt += fmt.Sprintf("\n\t\t%s %s @%s %s", f.family, e.side, f.name, allowed)
+				}
+			}
+		}
 		// The chain comes before the filter chains, which act on the mark. It sees forwarded packets only: what goes to this
 		// host itself, DNS to pfB-DNS included, is never marked.
 		fmt.Fprintf(&b, `table %s {
 	set open_v4 { type ipv4_addr . ipv4_addr; flags timeout; }
-	set open_v6 { type ipv6_addr . ipv6_addr; flags timeout; }
+	set open_v6 { type ipv6_addr . ipv6_addr; flags timeout; }%s
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 		iifname != { "%s" } return
 		ct state != new return
 		fib daddr type { broadcast, multicast } return
 		meta mark set meta mark & 0x3fffffff | 0x%08x
-		ip saddr . ip daddr @open_v4 meta mark set meta mark & 0x3fffffff | 0x%08x
-		ip6 saddr . ip6 daddr @open_v6 meta mark set meta mark & 0x3fffffff | 0x%08x%s
+		ip saddr . ip daddr @open_v4 %s
+		ip6 saddr . ip6 daddr @open_v6 %s%s%s
 	}
 }
-`, zta, strings.Join(c.Interfaces, `", "`), markDenied, markAllowed, markAllowed, monitor)
+`, zta, sets, strings.Join(c.Interfaces, `", "`), markDenied, allowed, allowed, exempt, monitor)
 	}
 	// An element that is not there cannot be deleted, and one that is there keeps its time when it is added: so each one that
 	// closes or opens is added, then deleted.

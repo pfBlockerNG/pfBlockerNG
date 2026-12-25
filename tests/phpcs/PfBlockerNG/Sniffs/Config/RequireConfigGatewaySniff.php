@@ -303,9 +303,10 @@ class RequireConfigGatewaySniff implements Sniff
 		// issue #3583: pfB-DNS's DDR toggle and its DoH on port 443 toggle
 		'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_ddr',
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_ddr_doh_443_interfaces',
-		// issue #5744: pfB-ZTA's mode, and the interfaces whose clients it protects
+		// issue #5744: pfB-ZTA's mode, the interfaces whose clients it protects, and the alias of exempt destinations
 		'installedpackages/pfblockerngdns/config/0/pfb_zta_mode',
 		'installedpackages/pfblockerngdns/config/0/pfb_zta_interfaces',
+		'installedpackages/pfblockerngdns/config/0/pfb_zta_exempt',
 		'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot_port6',
 		'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doh_port6',
 		'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doq_port6',

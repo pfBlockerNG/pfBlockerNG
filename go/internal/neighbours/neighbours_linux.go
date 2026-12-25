@@ -26,7 +26,7 @@ var table = func() ([]neighbour, error) {
 			if m.Header.Type != unix.RTM_NEWNEIGH || len(m.Data) < unix.SizeofNdMsg {
 				continue
 			}
-			var n neighbour
+			n := neighbour{iface: int(int32(binary.NativeEndian.Uint32(m.Data[4:])))} // ndm_ifindex
 			for b := m.Data[unix.SizeofNdMsg:]; len(b) >= unix.SizeofRtAttr; {
 				size := int(binary.NativeEndian.Uint16(b))
 				if size < unix.SizeofRtAttr || size > len(b) {

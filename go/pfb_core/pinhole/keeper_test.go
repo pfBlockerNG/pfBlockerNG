@@ -27,6 +27,7 @@ type outpost struct {
 	ops        []string
 	delay      time.Duration // what each request takes
 	err        error
+	replaced   link.PinholeChange // the last replace
 }
 
 func (o *outpost) ask(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
@@ -52,6 +53,7 @@ func (o *outpost) ask(ctx context.Context, op string, c link.PinholeChange) ([]l
 		}
 		return all, nil
 	case link.PinholesReplace:
+		o.replaced = c
 		o.interfaces, o.monitor, o.open = c.Interfaces, c.Monitor, map[key]time.Time{}
 	case link.PinholesPatch:
 		if len(o.interfaces) == 0 {
@@ -102,6 +104,7 @@ type kept struct {
 	mu   sync.Mutex
 	// the neighbour table: the MAC address of each address
 	macs map[netip.Addr]string
+	on   map[string]string       // the interface of each MAC address
 	wait func(client netip.Addr) // what a look at it waits for; nil: nothing
 }
 
@@ -126,6 +129,11 @@ func (k *kept) start() {
 	})
 }
 
+// Protect is the Keeper's, with nothing exempt.
+func (k *kept) Protect(interfaces []string, monitor bool) {
+	k.Keeper.Protect(Protection{Interfaces: slices.Clone(interfaces), Monitor: monitor})
+}
+
 func (k *kept) look(client netip.Addr) func() Device {
 	if k.wait != nil {
 		k.wait(client)
@@ -135,7 +143,7 @@ func (k *kept) look(client netip.Addr) func() Device {
 			k.order.Unlock()
 			k.t.Error("a device is told out of order: an older look can undo a newer one")
 		}
-		d := Device{MAC: k.macs[client], Addresses: []netip.Addr{client}}
+		d := Device{MAC: k.macs[client], Interface: k.on[k.macs[client]], Addresses: []netip.Addr{client}}
 		for a, mac := range k.macs {
 			if mac == d.MAC && a != client {
 				d.Addresses = append(d.Addresses, a)
@@ -904,5 +912,73 @@ func TestConcurrentRepliesReachTheFirewall(t *testing.T) {
 		k.wantOpen("after all replies", want...)
 		time.Sleep(12 * time.Minute)
 		k.wantOpen("after their time")
+	})
+}
+
+// What is exempt reaches the firewall with every replace, and a change of it alone does too, with the pinholes kept.
+func TestWhatIsExemptIsPartOfEveryReplace(t *testing.T) {
+	keeping(t, func(k *kept) {
+		p := Protection{Interfaces: lan, Internal: []string{"igb1"}, ExemptTo: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")},
+			ExemptFrom: []netip.Prefix{netip.MustParsePrefix("10.0.2.9/32")}}
+		is := func(when string) {
+			t.Helper()
+			if c := k.o.replaced; !slices.Equal(c.Internal, p.Internal) || !slices.Equal(c.ExemptTo, p.ExemptTo) || !slices.Equal(c.ExemptFrom, p.ExemptFrom) {
+				t.Errorf("%s: the firewall exempts %+v; want %+v", when, c, p)
+			}
+		}
+		k.Keeper.Protect(p)
+		k.reply(clientA, 60, dest1)
+		k.o.asked()
+		is("on")
+		k.Keeper.Protect(p)
+		k.wantAsked("the same again", "")
+		for when, change := range map[string]func(){"another client": func() { p.ExemptFrom = nil }, "another destination": func() { p.ExemptTo = p.ExemptTo[:0:0] },
+			"another internal interface": func() { p.Internal = []string{"igb2"} }} {
+			change()
+			k.Keeper.Protect(p)
+			k.wantAsked(when, "replace")
+			is(when)
+			k.wantOpen(when, pairA1)
+		}
+		k.Keeper.Protect(Protection{})
+		k.wantAsked("off", "replace")
+		if c := k.o.replaced; len(c.Interfaces)+len(c.Internal)+len(c.ExemptTo)+len(c.ExemptFrom) > 0 {
+			t.Errorf("off, the firewall is asked for %+v", c)
+		}
+	})
+}
+
+// While it is not known who is exempt, the firewall keeps what it has, and what replies open meanwhile comes with the first replace.
+func TestNoReplaceBeforeItIsKnownWhoIsExempt(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.Keeper.Protect(Protection{Interfaces: lan, Unsettled: true})
+		k.wantAsked("unsettled", "list")
+		k.reply(clientA, 60, dest1)
+		k.wantAsked("a reply while it is unsettled", "")
+		k.Keeper.Protect(Protection{Interfaces: lan})
+		k.wantAsked("settled", "replace")
+		k.wantOpen("settled", pairA1)
+		k.Keeper.Protect(Protection{Interfaces: lan, Unsettled: true})
+		k.Keeper.Protect(Protection{})
+		k.wantAsked("off", "replace")
+	})
+}
+
+// A client that is known on an interface that is not protected gets no pinhole, and its reply waits for no firewall; one on an interface that
+// Core knows nothing of does.
+func TestAClientOnAnUnprotectedInterfaceWaitsForNothing(t *testing.T) {
+	keeping(t, func(k *kept) {
+		k.macs = map[netip.Addr]string{clientA: phone, clientB: laptop}
+		k.on = map[string]string{phone: "igb9", laptop: "ovpns1"}
+		k.Keeper.Protect(Protection{Interfaces: lan, Unprotected: []string{"igb8", "igb9"}})
+		k.settle()
+		k.o.asked()
+		k.o.set(func(o *outpost) { o.delay = 100 * time.Millisecond })
+		if held := k.reply(clientA, 60, dest1); held != 0 {
+			t.Errorf("the reply was held back %v", held)
+		}
+		k.wantAsked("a client that is not protected", "")
+		k.reply(clientB, 60, dest1)
+		k.wantOpen("one that may be", pairB1)
 	})
 }
