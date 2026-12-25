@@ -1159,10 +1159,11 @@ func emptyFile(f *os.File) bool {
 	return err != nil || fi.Size() == 0
 }
 
-// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded,
-// an owed firewall reload by any apply that launched one. It reports whether the state changed.
+// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded, but
+// for that of an Update that may have left out a feed with changed settings (worklist.Plan.Differs), an owed firewall
+// reload by any apply that launched one. It reports whether the state changed.
 func (u *updater) owe(res apply.Result) bool {
-	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
+	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both" && !u.plan.Differs
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
 	if paid {
 		u.state.ApplyOwed = false

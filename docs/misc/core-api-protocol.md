@@ -2827,7 +2827,9 @@ scheduled Update with feeds or Extras due but nothing changed runs its pass for 
 `apply` that parses feeds again after a changed setting (issue #5909) records the debt before it parses the first: whatever then ends
 it, a crash, a deferral and a refused request included, a later apply loads their new lists. In an
 apply an unchanged table whose `ip/<alias>/apply` ledger entry is open is replaced from its mirror. The debt is paid by an
-apply of both scopes that succeeded; an owed reload, by any apply that launched one. A failed apply that
+apply of both scopes that succeeded, but not by that of a scheduled, retry or manual Update at whose start the list of a feed was made
+with other settings than the feed has now: such an Update may leave that feed out, so the `apply` Update is still asked for
+(issue #5909). An owed reload is paid by any apply that launched one. A failed apply that
 wrote no result line, or one Core cannot read whole, owes the firewall reload too: it may have needed one it did not launch.
 
 Besides the pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is

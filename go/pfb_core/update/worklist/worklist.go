@@ -112,6 +112,9 @@ type Plan struct {
 	Decision Decision
 	// Refused are the feeds an apply does not run, of which a list script cannot run: the caller reports that (RefusedListScripts).
 	Refused []feedstage.Feed
+	// Differs: an apply is owed, and as this Update, which is no apply, begins, a feed's list was made with other settings than its
+	// own. This Update may leave that feed out, so the caller leaves the apply owed (issue #5909).
+	Differs bool
 	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A plan
 	// that builds hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
 	// a held feed with its list is held, and counts as built, as does a feed its check found unchanged or past the retry
@@ -243,6 +246,9 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		// pfb_force_clear_validators()).
 		plan = b.walk(cands, true, nil)
 	}
+	plan.Differs = in.ApplyOwed && in.Trigger != "apply" && slices.ContainsFunc(cands, func(c candidate) bool {
+		return (c.stop == "" || c.stop == "credential_missing") && !c.feed.Custom && fetched(c) && c.stage.SettingsChanged(c.feed)
+	})
 	return b.settle(plan, cands), nil
 }
 

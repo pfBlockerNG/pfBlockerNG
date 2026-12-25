@@ -276,7 +276,9 @@ hold for a pre-script that the list was made with and whose file is then deleted
 feed, which fails (`script_failed`) and keeps its list, without a request and without being left pending, until the script is back or no longer
 selected. The feeds that an `apply` parses again are not left pending while it runs either, as a pending feed is downloaded. The
 apply is recorded as owed (`applyOwed` in `updater.json`) before the first parse instead: when it fails, defers, is refused or is killed, the
-scheduler asks for another one, which builds and loads the sets from the lists that are there and parses only what still differs
+scheduler asks for another one, which builds and loads the sets from the lists that are there and parses only what still differs. A
+scheduled, retry or manual Update that succeeds before it leaves the apply owed when a list differed from its feed's settings as that Update began, as it
+may have left that feed out (`Plan.Differs`)
 (`go/pfb_core/update/feedstage/feedstage.go` `SettingsChanged`, `go/pfb_core/update/worklist/worklist.go` `Build`).*
 
 ### 4. Locks
