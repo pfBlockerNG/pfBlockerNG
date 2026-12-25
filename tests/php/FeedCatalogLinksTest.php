@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
+require_once __DIR__ . '/FeedsPredefinedTypeLoader.php';
 
 /**
  * Issue #5692 -- a feed of a list names its feed in the feeds catalog by ID (catalog_feed) and takes its source (catalog_source) and its
  * pre-process script (catalog_script) from there: what adding a feed stores, what a row has now, what the Groups page's save makes of the
- * two selections it posts, and which stored feeds an upgrade links.
+ * two selections it posts, which stored feeds an upgrade links, and what the Groups editor, the Feeds page and the setup wizard do with it.
  */
 #[CoversFunction('pfb_catalog_feeds')]
 #[CoversFunction('pfb_catalog_feed_row')]
@@ -24,6 +28,7 @@ final class FeedCatalogLinksTest extends TestCase
 	private const V4 = 'installedpackages/pfblockernglistsv4/config';
 	private const V6 = 'installedpackages/pfblockernglistsv6/config';
 	private const SCRIPT = 'ip_pre_pfB_Page.star';
+	private const EDITOR = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
 
 	private array $priorConfig;
 	private array $priorPfb;
@@ -240,5 +245,148 @@ final class FeedCatalogLinksTest extends TestCase
 	{
 		config_set_path(self::V4, [['aliasname' => 'G', 'row' => [self::row('https://old.example/', ['catalog_feed' => 'keyed', 'catalog_source' => 'on']), self::row('https://o.example/')]]]);
 		$this->assertSame(['paid' => ['IPv4: G / Mine']], pfb_credential_set_uses());
+	}
+
+	/** The Groups editor opened by the Feeds page's offer of the catalog feed $id for the group at row 0. */
+	private static function openLink(array $rows, string $id): array
+	{
+		config_set_path(self::V4, [['aliasname' => 'G', 'row' => $rows]]);
+		return pfb_test_page_eval(pfb_test_page_region(self::EDITOR, "if (\$action == 'link' && ", '// Catalog links prepopulate $rowdata'),
+			['action' => 'link', 'conf_type' => 'pfblockernglistsv4', 'gtype' => 'ipv4', 'rowid' => 0, 'atype' => $id, 'rowdata' => [], 'input_errors' => []]);
+	}
+
+	/** The offer fills the feed in and stores nothing: the user's Save does. */
+	public function testTheOfferLinksTheFeedWithAFormerAddressInTheFormAlone(): void
+	{
+		$rows = [['header' => 'Other', 'url' => 'https://other.example/', 'format' => 'auto', 'state' => 'Enabled'],
+			['header' => 'Mine', 'url' => 'https://open.example/old', 'format' => 'auto', 'state' => 'Hold']];
+		$page = self::openLink($rows, 'open');
+
+		$this->assertSame([], $page['input_errors']);
+		$this->assertSame($rows[0], $page['rowdata'][0]['row'][0]);
+		$this->assertEquals(['catalog_feed' => 'open', 'catalog_source' => 'on', 'catalog_script' => 'on', 'url' => 'https://open.example/new'] + $rows[1], $page['rowdata'][0]['row'][1]);
+		$this->assertStringContainsString('[ Mine ]', $page['savemsg']);
+		$this->assertSame($rows, config_get_path(self::V4 . '/0/row'));
+	}
+
+	#[TestWith(['open', 'https://other.example/'])]
+	#[TestWith(['gone', 'https://open.example/old'])]
+	public function testAnOfferThatNoLongerFitsSaysSoAndChangesNothing(string $id, string $url): void
+	{
+		$rows = [['header' => 'Mine', 'url' => $url, 'format' => 'auto', 'state' => 'Enabled']];
+		$page = self::openLink($rows, $id);
+
+		$this->assertCount(1, $page['input_errors']);
+		$this->assertStringContainsString("[ {$id} ]", $page['input_errors'][0]);
+		$this->assertSame($rows, $page['rowdata'][0]['row']);
+		$this->assertArrayNotHasKey('savemsg', $page);
+	}
+
+	/** @return array<string, array{0: array<string, string>, 1: ?string, 2: string}> a stored row, its source selection as it posts (NULL: none), its script selection */
+	public static function editorRows(): array
+	{
+		return [
+			'of no catalog feed' => [['script_pre' => self::SCRIPT], NULL, self::SCRIPT],
+			'source and script of the catalog' => [['catalog_feed' => 'page', 'catalog_source' => 'on', 'catalog_script' => 'on', 'script_pre' => self::SCRIPT], 'page', 'catalog:' . self::SCRIPT],
+			'its own source and script' => [['catalog_feed' => 'page', 'script_pre' => ''], 'own:page', ''],
+			'the same script, chosen' => [['catalog_feed' => 'page', 'catalog_source' => 'on', 'script_pre' => self::SCRIPT], 'page', self::SCRIPT],
+			'no script in the catalog' => [['catalog_feed' => 'open', 'catalog_source' => 'on', 'catalog_script' => 'on'], 'open', 'catalog:'],
+			'a feed this catalog lacks' => [['catalog_feed' => 'gone', 'catalog_source' => 'on', 'catalog_script' => 'on', 'script_pre' => self::SCRIPT], 'gone', 'catalog:' . self::SCRIPT],
+		];
+	}
+
+	/** Each selection of the editor shows what the row stores, by the value that its save reads back. */
+	#[DataProvider('editorRows')]
+	public function testTheEditorSelectsWhatTheRowStores(array $row, ?string $source, string $script): void
+	{
+		$group = new class {
+			public array $inputs = [];
+			public function add(object $input): object
+			{
+				return $this->inputs[] = $input;
+			}
+		};
+		$scope = ['row' => $row, 'r_id' => 0, 'numrows' => 0, 'group' => $group, 'pfb_catalog_feeds' => pfb_catalog_feeds('ipv4'), 'pfb_show_scripts' => TRUE,
+			'pfb_script_options' => ['pre' => [self::SCRIPT => self::SCRIPT], 'post' => []]];
+		$scope = pfb_test_page_eval(pfb_test_page_region(self::EDITOR, '$pfb_catalog_id = is_string(', "\n\t\tif (\$pfb_show_credentials) {"), $scope);
+		pfb_test_page_eval(pfb_test_page_region(self::EDITOR, 'if ($pfb_show_scripts) {' . "\n\t\t\tforeach", '$rowcounter++;'), $scope);
+
+		$selected = [];
+		foreach ($group->inputs as $input) {
+			$this->assertSame(1, preg_match('/name="([^"]+)"/', (string) $input, $name));
+			$this->assertSame(1, preg_match_all('/<option value="([^"]*)" selected>/', (string) $input, $value), "one selection of {$name[1]}");
+			$selected[$name[1]] = $value[1][0];
+		}
+		$this->assertSame(($source === NULL ? [] : ['catalog_source-0' => $source]) + ['script_pre-0' => $script, 'script_post-0' => ''], $selected);
+	}
+
+	/** The Feeds page's cell of $url in a catalog of one feed, for a group that has $row. */
+	private function feedsPageIcon(array $row, array $feed): string
+	{
+		pfb_test_load_feeds_predefined_type_functions();
+		$GLOBALS['ex_feeds'] = ['ipv4' => [$row + ['aliasname' => 'G', 'action' => 'Deny_Both', 'state' => 'Enabled', 'header' => 'Mine', 'format' => 'auto', 'rowid' => 7]]];
+		$GLOBALS['alt_feeds'] = $GLOBALS['fconfig'] = $GLOBALS['feed_alt_selected'] = $GLOBALS['aliasname_found'] = [];
+		$GLOBALS['alt_selected'] = '';
+		$GLOBALS['feed_info_row'] = 0;
+		ob_start();
+		pfb_feeds_render_predefined_type('ipv4', ['G' => ['action' => 'block', 'info' => 'i', 'feeds' => [$feed + ['feed' => 'F', 'website' => 'https://w.example/', 'register' => '']]]]);
+		return (string) ob_get_clean();
+	}
+
+	/** @return array<string, array{0: array<string, string>, 1: bool, 2: bool}> a stored row, whether it is the feed, whether the page offers the link */
+	public static function feedsPageRows(): array
+	{
+		return [
+			'the address, no link' => [['url' => 'https://open.example/new'], TRUE, TRUE],
+			'a former address, no link' => [['url' => 'https://open.example/old'], TRUE, TRUE],
+			'linked' => [['url' => 'https://open.example/new', 'catalog_feed' => 'open', 'catalog_source' => 'on'], TRUE, FALSE],
+			'linked, with an address of its own' => [['url' => 'https://mirror.example/', 'catalog_feed' => 'open'], TRUE, FALSE],
+			'linked to another feed with the address' => [['url' => 'https://open.example/new', 'catalog_feed' => 'day'], FALSE, FALSE],
+			'another address' => [['url' => 'https://mirror.example/'], FALSE, FALSE],
+		];
+	}
+
+	#[DataProvider('feedsPageRows')]
+	public function testTheFeedsPageFindsAFeedByItsIdAndOffersTheLinkToOneWithout(array $row, bool $found, bool $offered): void
+	{
+		$html = $this->feedsPageIcon($row, pfb_catalog_feeds('ipv4')['open']);
+
+		$this->assertSame($found, str_contains($html, 'Feed exists in [ G ]'));
+		$this->assertSame(!$found, str_contains($html, 'act=add&atype=Open'));
+		$this->assertSame($found, $GLOBALS['ex_feeds']['ipv4'][0]['found'] ?? FALSE, 'any other is a custom feed');
+		$this->assertSame($offered, str_contains($html, 'type=ipv4&rowid=7&act=link&atype=open"'));
+	}
+
+	/** An alternate has a row and an ID of its own. */
+	public function testTheFeedsPageOffersTheLinkToAnAlternate(): void
+	{
+		$feed = ['credential' => ''] + pfb_catalog_feeds('ipv4')['keyed'];
+		$this->feedsPageIcon(['url' => 'https://alt.example/'], $feed);
+
+		$this->assertStringContainsString('act=link&atype=alt"', $GLOBALS['alt_feeds']['ipv4']['G']['Keyed'][0]['icon']);
+	}
+
+	/** The upgrade links after the steps that move credentials and scripts to the feeds, and runs on the three kinds of lists. */
+	public function testTheUpgradeRunsTheLinksLastOfTheFeedSteps(): void
+	{
+		$ids = array_column(pfb_migration_registry(), 'id');
+		$entry = array_column(pfb_migration_registry(), NULL, 'id')['issue5692-feeds-by-catalog-id'];
+		$this->assertSame(array_search('issue5976-scripts-per-feed', $ids, TRUE) + 1, array_search('issue5692-feeds-by-catalog-id', $ids, TRUE));
+		config_set_path(self::V6, [['row' => [['header' => 'x', 'url' => 'https://open.example/new', 'format' => 'auto', 'state' => 'Enabled']]]]);
+
+		$result = ($entry['apply'])(array_map(static fn(string $path): mixed => config_get_path($path, []), array_combine($entry['sections'], $entry['sections'])));
+
+		$this->assertSame([self::V6], array_keys($result));
+		$this->assertSame('open6', $result[self::V6][0]['row'][0]['catalog_feed']);
+	}
+
+	public function testTheWizardsFeedsAreOfTheCatalog(): void
+	{
+		if (!function_exists('pfb_wizard_group_rows')) {
+			eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', 'function pfb_wizard_group_rows(', '// issue #3539: the DNSBL settings section'));
+		}
+		$feeds = pfb_catalog_feeds('ipv4');
+		$this->assertEquals([['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://page.example/', 'header' => 'Page', 'script_pre' => self::SCRIPT,
+			'catalog_feed' => 'page', 'catalog_source' => 'on', 'catalog_script' => 'on']], pfb_wizard_group_rows(['feeds' => [$feeds['page'], $feeds['keyed'], $feeds['ask']]]));
 	}
 }

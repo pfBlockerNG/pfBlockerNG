@@ -4510,6 +4510,18 @@ function pfb_migration_registry(): array
 			'message'  => 'pfBlockerNG: moved the list scripts of each group to its feeds (issue #5976)',
 			'since'    => '4.1.0',
 		],
+		// issue #5692: a feed with exactly the source of a catalog feed takes it from the catalog. After the two steps above, which change sources and scripts.
+		[
+			'id'       => 'issue5692-feeds-by-catalog-id',
+			'sections' => [
+				'installedpackages/pfblockernglistsv4/config',
+				'installedpackages/pfblockernglistsv6/config',
+				'installedpackages/pfblockerngdnsbl/config',
+			],
+			'apply'    => 'pfb_catalog_feeds_link',
+			'message'  => 'pfBlockerNG: linked the feeds that have the feeds catalog\'s source to it (issue #5692)',
+			'since'    => '4.1.0',
+		],
 		[
 			'id'      => 'issue4607-decision-cache-max-range',
 			'section' => $dnsbl,

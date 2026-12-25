@@ -219,7 +219,7 @@ function pfb_feeds_render_aliasname_inputs($section, $type, $feeds_list, $pconfi
 // as this function's former direct `global $icon` mutation. Empty string means "no
 // match, leave $icon as the caller already has it" -- never a request to clear it.
 function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url, $feed_url, $row_state,
-	    $feed_header, $a_key, $alternate=FALSE, $alt_header='', $alt_info='', $alt_register='') {
+	    $feed_header, $a_key, $alternate=FALSE, $alt_header='', $alt_info='', $alt_register='', $link_id='') {
 
 	global $ex_feeds, $alt_feeds;
 	$x_icon = '';
@@ -272,6 +272,16 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 				. "<i title=\"http/https protocol mismatch\" class=\"fa-solid fa-key\"></i>"
 				. "</span>";
 		}
+
+		// issue #5692: the feed can take its source from the catalog
+		if ($link_id !== '') {
+			$x_icon .= "&emsp;"
+				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
+				. "&rowid={$rowid}&act=link&atype=" . urlencode($link_id) . "\""
+				. " title=\"The feed in [ {$row_alias_html} ] keeps the address it was added with. Click to take the address from the feeds catalog from now on.\">"
+				. "<i class=\"fa-solid fa-link\"></i>"
+				. "</a>";
+		}
 	}
 
 	if (!empty($x_icon)) {
@@ -296,6 +306,15 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 	}
 
 	return $x_icon;
+}
+
+// The address to look for a stored $row by, as the catalog's $feed: a feed linked to the catalog is found by its ID alone (issue #5692), and
+// a source that the catalog has since moved is still this feed (issue #5136)
+function pfb_feeds_row_url(array $row, array $feed): string {
+	if (($row['catalog_feed'] ?? '') !== '' && isset($feed['id'])) {
+		return $row['catalog_feed'] === $feed['id'] ? $feed['url'] : '';
+	}
+	return in_array($row['url'], $feed['past_urls'] ?? [], TRUE) ? $feed['url'] : (string) $row['url'];
 }
 
 // The link that adds the catalog's feed $header to its group
@@ -367,10 +386,8 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 					}
 
 					// Determine all Aliases that reference the Feed URL
-					// issue #5136: a source that the catalog has since moved is still this feed
-					$row_url = in_array($row['url'], $feed['past_urls'] ?? [], TRUE) ? $feed['url'] : $row['url'];
-					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], $row_url, $feed['url'],
-							$row['state'], $feed['header'], 0, FALSE, '', '', '');
+					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], pfb_feeds_row_url($row, $feed), $feed['url'],
+							$row['state'], $feed['header'], 0, FALSE, '', '', '', pfb_catalog_row_offer($row, $feed) ? $feed['id'] : '');
 					if (!empty($row_icon)) {
 						$icon = $row_icon;
 					}
@@ -378,9 +395,9 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 					// Determine all Aliases that reference the 'Alternate' Feed URLs
 					if (isset($feed['alternate'])) {
 						foreach ($feed['alternate'] as $a_key => $alt) {
-							url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], $row['url'],
+							url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], pfb_feeds_row_url($row, $alt),
 								$alt['url'], $row['state'], $feed['header'], $a_key, TRUE, $alt['header'],
-								isset($alt['info']) ? $alt['info'] : '', $alt['register'] ?? '');
+								isset($alt['info']) ? $alt['info'] : '', $alt['register'] ?? '', pfb_catalog_row_offer($row, $alt) ? $alt['id'] : '');
 						}
 					}
 				}
@@ -812,6 +829,8 @@ print ($section);
 											'action'	=>	$list['action'],
 											'state'		=>	$row['state'],
 											'url'		=>	$row['url'],
+											'format'	=>	$row['format'] ?? '',
+											'catalog_feed'	=>	$row['catalog_feed'] ?? '',
 											'header'	=>	$row['header'],
 											'rowid'		=>	$rowid
 											);

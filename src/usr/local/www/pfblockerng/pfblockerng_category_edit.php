@@ -68,6 +68,8 @@ if (isset($_GET)) {
 			$action = 'add';
 		} elseif ($_GET['act'] == 'addgroup') {
 			$action = 'addgroup';
+		} elseif ($_GET['act'] == 'link') {
+			$action = 'link';	// issue #5692: the Feeds page's offer, which the user saves here
 		}
 	}
 	if (isset($_GET['atype']) && !empty($_GET['atype']) && is_string($_GET['atype'])) {
@@ -299,6 +301,22 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 	}
 }
 
+// issue #5692: the feed of this group that has the address, or a former one, of the catalog feed $atype takes its source from the catalog
+if ($action == 'link' && !isset($_POST['save'])) {
+	$rowdata = PfbConfig::readSection("installedpackages/{$conf_type}/config");
+	$pfb_link_feed = pfb_catalog_feeds($gtype)[$atype] ?? NULL;
+	$pfb_link_rows = $pfb_link_feed === NULL || !is_array($rowdata[$rowid]['row'] ?? NULL) ? array()
+		: array_filter($rowdata[$rowid]['row'], static fn(mixed $row): bool => is_array($row) && pfb_catalog_row_offer($row, $pfb_link_feed));
+	if ($pfb_link_rows === array()) {
+		$input_errors[] = sprintf(gettext('No feed of this group can be linked to [ %s ] of the feeds catalog. Open the Feeds page again.'), htmlspecialchars($atype));
+	} else {
+		$rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);
+		$pfb_link_key = array_key_first($pfb_link_rows);
+		$rowdata[$rowid]['row'][$pfb_link_key] = pfb_catalog_row_link($rowdata[$rowid]['row'][$pfb_link_key], $pfb_link_feed);
+		$savemsg = sprintf(gettext('[ %s ] now takes its source from the feeds catalog. Save the group to keep this.'), htmlspecialchars((string) ($rowdata[$rowid]['row'][$pfb_link_key]['header'] ?? '')));
+	}
+}
+
 // Catalog links prepopulate $rowdata; only persisted rows are existing groups.
 // issue #3288: a fresh row (never persisted) always gets 'default', regardless
 // of legacy state. $pfb_row_is_fresh feeds the render block below, which
@@ -326,6 +344,8 @@ include_once('head.inc');
 $list_prefix = ($gtype == 'ipv4' || $gtype == 'ipv6') ? 'ip' : 'dnsbl';
 // issue #4454: the scripts Core keeps, its built-ins and the admin's, and the ones the group's feeds have; issue #5136: posted, or selected above
 $pfb_script_row = PfbConfig::readSection("installedpackages/{$conf_type}/config")[$rowid] ?? [];
+$pfb_catalog_feeds = pfb_catalog_feeds($gtype);
+$_POST = pfb_catalog_feed_post($_POST, $pfb_catalog_feeds);	// issue #5692: before anything reads the posted source and scripts
 $pfb_script_rows = is_array($rowdata[$rowid]['row'] ?? NULL) ? $rowdata[$rowid]['row'] : [];
 $pfb_script_options = pfb_list_script_options($list_prefix, pfb_list_scripts_core(), is_array($pfb_script_row) ? $pfb_script_row : [],
     array_merge(array_column($pfb_script_rows, 'script_pre'),
@@ -427,7 +447,7 @@ if ($_POST && isset($_POST['save'])) {
 	// Rowhelper field names become config path segments in the persist loop.
 	// Keep only the columns this tab renders, on a canonical numeric row.
 	$pfb_row_columns = ($gtype == 'dnsbl') ? 'format|state|url|header|action' : 'format|state|url|header';
-	$pfb_row_columns .= '|' . implode('|', array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS));
+	$pfb_row_columns .= '|' . implode('|', array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS, PFB_FEED_CATALOG_CELLS));
 	foreach (array_keys($_POST) as $pfb_post_key) {
 		if (str_contains((string) $pfb_post_key, '-') &&
 		    !preg_match('/^(?:' . $pfb_row_columns . ')-(?:0|[1-9]\d*)$/D', (string) $pfb_post_key)) {
@@ -885,7 +905,7 @@ if ($_POST && isset($_POST['save'])) {
 
 				// Collect all rowhelper keys
 				$rowhelper_exist[$k_field[1]] = '';
-				if (in_array($k_field[0], array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS), TRUE)) {
+				if (in_array($k_field[0], array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS, PFB_FEED_CATALOG_CELLS), TRUE)) {
 					continue;	// stored with its row below
 				}
 
@@ -909,11 +929,11 @@ if ($_POST && isset($_POST['save'])) {
 			}
 		}
 
-		// A row's index names another feed once the page sorted the rows: each row's scripts and use of a credential set are the posted ones, or none
+		// A row's index names another feed once the page sorted the rows: each row's scripts, catalog feed and use of a credential set are the posted ones, or none
 		$pfb_rows_now = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []);
 		foreach ($pfb_rows_now as $r_key => $row) {
-			$row = array_diff_key($row, array_flip(array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS)));
-			foreach (PFB_FEED_SCRIPT_CELLS as $pfb_cell) {
+			$row = array_diff_key($row, array_flip(array_merge(PFB_FEED_CREDENTIAL_CELLS, PFB_FEED_SCRIPT_CELLS, PFB_FEED_CATALOG_CELLS)));
+			foreach (array_merge(PFB_FEED_SCRIPT_CELLS, PFB_FEED_CATALOG_CELLS) as $pfb_cell) {
 				if (($_POST["{$pfb_cell}-{$r_key}"] ?? '') !== '') {
 					$row[$pfb_cell] = $_POST["{$pfb_cell}-{$r_key}"];
 				}
@@ -964,7 +984,7 @@ if ($_POST && isset($_POST['save'])) {
 }
 else {
 
-	if ($action == 'addgroup' || $action == 'add') {
+	if ($action == 'addgroup' || $action == 'add' || $action == 'link') {
 		;
 	} else {
 		$rowdata = PfbConfig::readSection("installedpackages/{$conf_type}/config");
@@ -1180,6 +1200,9 @@ if (empty($input_errors) && (empty($rowdata[$rowid]['sort']) || $rowdata[$rowid]
 	$rowdata[$rowid]['row'] = $final;
 }
 
+// issue #5692: a feed that takes its source or script from the catalog shows what it is now
+$rowdata[$rowid]['row'] = array_map(static fn(mixed $row): mixed => is_array($row) ? pfb_catalog_row_now($row, $pfb_catalog_feeds) : $row, $rowdata[$rowid]['row']);
+
 $numrows	= (count($rowdata[$rowid]['row']) -1) ?: 0;
 
 // Issue #4983: the columns of a feed's credential set, shown once this firewall has a set or a feed names one
@@ -1197,13 +1220,19 @@ foreach ($rowdata[$rowid]['row'] as $row) {
 			. htmlspecialchars(pfb_catalog_credentials()[$pfb_credential_id]['label'] ?? $pfb_credential_id) . '</a>';
 	}
 }
+// issue #5692: the set of the catalog's source, for a feed that has its own now and may take that one again
+foreach ($rowdata[$rowid]['row'] as $row) {
+	$pfb_credential_id = is_array($row) && is_string($row['catalog_feed'] ?? NULL) ? $pfb_catalog_feeds[$row['catalog_feed']]['credential'] ?? '' : '';
+	$pfb_credential_options += array($pfb_credential_id => sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id));
+}
 $pfb_show_credentials = count($pfb_credential_options) > 1;
 if ($pfb_credential_links) {
 	print_info_box(sprintf(gettext('This group has a feed whose credentials are not on this firewall: %s. Save the group, enter them, then enable the feed.'),
 		implode(', ', $pfb_credential_links)), 'warning', FALSE);
 }
 
-$pfb_show_scripts = $pfb_script_options !== ['pre' => [], 'post' => []];
+$pfb_show_catalog = array_filter(array_column($rowdata[$rowid]['row'], 'catalog_feed')) !== [];
+$pfb_show_scripts = $pfb_script_options !== ['pre' => [], 'post' => []] || $pfb_show_catalog;
 
 $rowcounter	= 0;
 $failed		= '';	// Failed download help text
@@ -1323,6 +1352,24 @@ foreach ($rowdata[$rowid] as $tags) {
 		))->removeClass('btn-primary')
 		  ->addClass('btn-warning btn-xs')->setWidth(1);
 
+		// issue #5692: a feed of the catalog has the catalog's source, or its own, and keeps its place in the catalog either way
+		$pfb_catalog_id = is_string($row['catalog_feed'] ?? NULL) ? $row['catalog_feed'] : '';
+		if ($pfb_catalog_id !== '') {
+			$pfb_catalog_feed = $pfb_catalog_feeds[$pfb_catalog_id] ?? NULL;
+			$pfb_catalog_select = new Form_Select(
+				'catalog_source-' . $r_id,
+				'',
+				(($row['catalog_source'] ?? '') === 'on' ? '' : 'own:') . $pfb_catalog_id,
+				array($pfb_catalog_id => gettext('Use the catalog\'s source'), "own:{$pfb_catalog_id}" => gettext('Use my own source'))
+			);
+			if ($pfb_catalog_feed !== NULL && pfb_catalog_source_usable(array(), $pfb_catalog_feed)) {
+				$pfb_catalog_select->setAttribute('data-source', json_encode(pfb_feed_source_columns(pfb_catalog_feed_row($pfb_catalog_feed))));
+			}
+			$group->add($pfb_catalog_select)->setHelp(($numrows == $r_id) ? 'Feeds catalog' : NULL)
+			  ->setAttribute('aria-label', gettext('Source of the feed'))
+			  ->setWidth(3);
+		}
+
 		if ($pfb_show_credentials) {
 			[$pfb_auth, $pfb_bearer, $pfb_headers] = pfb_feed_authentication($row);
 			$group->add(pfb_name_select(
@@ -1353,11 +1400,19 @@ foreach ($rowdata[$rowid] as $tags) {
 
 		if ($pfb_show_scripts) {
 			foreach (array('pre' => gettext('Pre-process Script'), 'post' => gettext('Post-process Script')) as $pfb_when => $pfb_label) {
+				$pfb_script = is_string($row["script_{$pfb_when}"] ?? NULL) ? $row["script_{$pfb_when}"] : '';
+				$pfb_script_choices = array('' => $pfb_when === 'pre' ? gettext('No pre-process script') : gettext('No post-process script'));
+				if ($pfb_when === 'pre' && $pfb_catalog_id !== '') {
+					$pfb_catalog_script = isset($pfb_catalog_feeds[$pfb_catalog_id]) ? $pfb_catalog_feeds[$pfb_catalog_id]['script'] ?? '' : $pfb_script;
+					$pfb_script_choices = array("catalog:{$pfb_catalog_script}" => sprintf(gettext('Catalog default (%s)'), $pfb_catalog_script === '' ? gettext('none') : $pfb_catalog_script))
+						+ $pfb_script_choices;
+					$pfb_script = ($row['catalog_script'] ?? '') === 'on' ? "catalog:{$pfb_catalog_script}" : $pfb_script;
+				}
 				$group->add(new Form_Select(
 					"script_{$pfb_when}-{$r_id}",
 					'',
-					is_string($row["script_{$pfb_when}"] ?? NULL) ? $row["script_{$pfb_when}"] : '',
-					array('' => $pfb_when === 'pre' ? gettext('No pre-process script') : gettext('No post-process script')) + $pfb_script_options[$pfb_when]
+					$pfb_script,
+					$pfb_script_choices + $pfb_script_options[$pfb_when]
 				))->setHelp(($numrows == $r_id) ? $pfb_label : NULL)
 				  ->setAttribute('aria-label', $pfb_label)
 				  ->setWidth(3);
@@ -1438,7 +1493,16 @@ else {
 		</dd>';
 }
 
-$infotxt .= '<dt>Credentials:</dt>
+$infotxt .= '<dt>Feeds catalog:</dt>
+		<dd>Shown for a feed of the feeds catalog, such as one added from <a href="/pfblockerng/pfblockerng_feeds.php"><strong>Feeds</strong></a>.
+			<dl class="dl-horizontal">
+				<dt>Use the catalog\'s source:</dt><dd>The address and the way the credentials are sent come from the catalog. If the feed moves, the next download uses the new address. The address you see is the one it has now.</dd>
+				<dt>Use my own source:</dt><dd>Enter them yourself, for example for a mirror. You can go back to the catalog\'s source at any time.</dd>
+				<dt>Catalog default:</dt><dd>As the Pre-process Script, runs the script that the catalog names for the feed, now and after a change.</dd>
+			</dl>
+			The name, state, format, schedule and action of the feed are always yours.
+		</dd>
+	<dt>Credentials:</dt>
 		<dd>The login, key or token a feed sends, kept in a set under <a href="' . PFB_CREDENTIALS_PAGE . '"><strong>Feeds &gt; Credentials</strong></a>. These columns show once a set exists.
 			<dl class="dl-horizontal">
 				<dt>Source:</dt><dd>Write <code>{field}</code> after the host where the value of that field goes, for example <code>https://example.com/list?key={token}</code>.
@@ -1912,6 +1976,39 @@ events.push(function() {
 	$('#sourcedefinitions').on('change', '[id^=credential-], [id^=auth-]', syncCredentials);
 	$('#addrow').click(function() {	// after pfSense's add_row, which cloned the last row's selection
 		$('#sourcedefinitions .repeatable').last().find('[id^=credential-]').val('').each(syncCredentials);
+	});
+});
+<?php } ?>
+
+<?php if ($pfb_show_catalog) { ?>
+// Issue #5692: a feed with the catalog's source shows it, and no other can be entered beside it. A row added with Add is not of the catalog.
+events.push(function() {
+	function lockSource(row, on) {
+		row.find('[id^=url-], [id^=basic_], [id^=bearer-], [id^=headers-]').prop('readonly', on);
+		row.find('[id^=credential-], [id^=auth-]').prop('disabled', on);
+	}
+	function syncSource() {
+		var row = $(this).closest('.form-group');
+		var source = $(this).data('source');	// none: this catalog cannot give it, so the row has its own
+		var on = source !== undefined && !$(this).val().startsWith('own:');
+		if (on) {
+			$.each(source, function(column, value) {
+				row.find('[id^=' + column + '-]').val(value);
+			});
+			row.find('[id^=credential-]').change();
+		}
+		lockSource(row, on);
+	}
+	$('#sourcedefinitions [id^=catalog_source-]').each(syncSource);
+	$('#sourcedefinitions').on('change', '[id^=catalog_source-]', syncSource);
+	$('form').on('submit', function() {	// a disabled selection is not posted, and Core reads what is stored when the catalog no longer has the feed
+		$('#sourcedefinitions').find('[id^=credential-], [id^=auth-]').prop('disabled', false);
+	});
+	$('#addrow').click(function() {
+		var row = $('#sourcedefinitions .repeatable').last();
+		row.find('[id^=catalog_source-]').parent().remove();
+		row.find('option[value^="catalog:"]').remove();
+		lockSource(row, false);
 	});
 });
 <?php } ?>
