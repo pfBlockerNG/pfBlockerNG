@@ -2151,8 +2151,8 @@ firewall's own rules, the route and the server.
 | `ip` | `blocked`, `some_blocked`, `firewall_decides`, `unknown`, `not_resolved`. Beside `some_blocked` there is a second finding when an address is not known |
 
 **Solutions.** Each names its `layer`, the kind of change, what to change, and its `guardrails`. Those of one layer do nothing for the other. An address in several lists can need several, each named once, but a
-Permit rule that comes first is enough. A change to a policy or a list counts from the next Update on: until then a simulation says the same. The end of a lock, the Resolver ACL and the DNSBL's own No AAAA count at once. It can uncover a block behind it, so simulate again
-after that Update. What Core cannot tell has no solution, such as an address whose lists cannot all be read, or that no list has any more while its set still does: the last Update is not in force yet.
+Permit rule that comes first is enough. A change to a policy or a list counts from the next Update on: until then a simulation says the same. It can uncover a block behind it, so simulate again
+after that Update. The end of a lock, the Resolver ACL and the DNSBL's own No AAAA count at once. What Core cannot tell has no solution, such as an address whose lists cannot all be read, or that no list has any more while its set still does: the last Update is not in force yet.
 
 | Layer | Code | Change |
 |---|---|---|

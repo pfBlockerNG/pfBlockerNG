@@ -117,7 +117,7 @@ func (r *traceRig) unbound(wire []byte) [][]byte {
 				Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(r.cnames[name] + ".")}})
 			name = r.cnames[name]
 		}
-		if q.Type == dnsmessage.TypeA && r.cnames[name] == "" {
+		if (q.Type == dnsmessage.TypeA || q.Type == dnsmessage.TypeALL) && r.cnames[name] == "" {
 			m.Answers = append(m.Answers, dnsmessage.Resource{Header: head(name, dnsmessage.TypeA), Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 9}}})
 		}
 	}
@@ -434,7 +434,7 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 	r := newTraceRig(t, func(r *traceRig) {
 		r.set.SafeSearch = append(r.set.SafeSearch, dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"},
 			dnsbl.SafeSearch{Host: "lost.example", A: "cname", AAAA: "gone.example", List: "youtube"}, dnsbl.SafeSearch{Host: "down.example", A: "cname", AAAA: "broken.example", List: "youtube"})
-		r.set.Feeds[0].Rows = append(r.set.Feeds[0].Rows, "broken.example", "garbled.example")
+		r.set.Feeds[0].Rows = append(r.set.Feeds[0].Rows, "broken.example", "garbled.example", "both.example")
 	})
 	real := []netip.Addr{netip.MustParseAddr("203.0.113.9")}
 	for _, c := range []struct {
@@ -447,10 +447,11 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 		{TraceQuery{Name: "shop.example"}, &Withheld{true, real}}, // blocked by its CNAME target, so already resolved
 		{TraceQuery{Name: "free.example"}, nil},
 		{TraceQuery{Name: "search.example"}, nil},
-		{TraceQuery{Name: "lost.example"}, &Withheld{true, real}},              // sent to a name that does not exist
-		{TraceQuery{Name: "down.example"}, nil},                                // sent to a name that fails
-		{TraceQuery{Name: "broken.example"}, &Withheld{}},                      // its lookup fails
-		{TraceQuery{Name: "garbled.example"}, &Withheld{}},                     // its answer does not read
+		{TraceQuery{Name: "lost.example"}, &Withheld{true, real}}, // sent to a name that does not exist
+		{TraceQuery{Name: "down.example"}, nil},                   // sent to a name that fails
+		{TraceQuery{Name: "broken.example"}, &Withheld{}},         // its lookup fails
+		{TraceQuery{Name: "garbled.example"}, &Withheld{}},        // its answer does not read
+		{TraceQuery{Name: "both.example", Type: 255}, &Withheld{true, real}},
 		{TraceQuery{Name: "ads.example", Type: 16}, &Withheld{Known: true}},    // a TXT record has no address
 		{TraceQuery{Name: "search.example", Type: 28}, &Withheld{Known: true}}, // the redirect has no IPv6
 		{TraceQuery{Name: "v4.example", Type: 28}, &Withheld{Known: true}},

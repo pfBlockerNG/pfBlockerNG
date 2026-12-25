@@ -290,7 +290,7 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	}
 	safe := tr.Decided.Action == "safesearch" && len(answer.Addresses) == 0 && (answer.Rcode == "NOERROR" || answer.Rcode == "NXDOMAIN")
 	if d := tr.Decided.Action; d == "block" || d == "noaaaa" || safe {
-		hasAddress := t.qtype == dnsmessage.TypeA || t.qtype == dnsmessage.TypeAAAA
+		hasAddress := t.qtype == dnsmessage.TypeA || t.qtype == dnsmessage.TypeAAAA || t.qtype == dnsmessage.TypeALL
 		if (!asked || safe) && hasAddress && !t.q.NoUpstream { // of safe the name redirected to was asked, not the name itself
 			exchange(t.wire) // t.resolution has written what the answer took
 		}

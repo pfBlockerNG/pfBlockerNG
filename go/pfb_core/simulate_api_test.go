@@ -350,6 +350,16 @@ func TestSimulateTrafficNamesTheLockToEnd(t *testing.T) {
 		}
 		r.h.gateway.SetUnlocks(nil)
 	}
+	r.build(nil, []string{"kids.example"})
+	r.layers[0].Set.Feeds = nil // p.kids permits what Baseline alone lists
+	r.publish()
+	if got := r.simulate(kidAsks("kids.example")).short(); got != "none > " {
+		t.Errorf("permitted before Baseline: %s, want none", got)
+	}
+	r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "kids.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
+	if got := r.simulate(kidAsks("kids.example")).short(); !strings.HasSuffix(got, "> dns end_lock domain=kids.example") {
+		t.Errorf("a lock on what p.kids permits and Baseline blocks: %s, want end_lock", got)
+	}
 	r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "both.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
 	want := "> dns allow_domain domain=both.example policy=" + clientpolicy.Baseline + " !lock_stays" // nothing allows it: the lock alone does not block
 	if got := r.simulate(`{"target": "both.example"}`).short(); !strings.Contains(got, want) {
@@ -411,7 +421,7 @@ func TestSimulateTrafficsSegments(t *testing.T) {
 	}
 	for target, want := range map[string]string{"bücher.example/path": "xn--bcher-kva.example", "free.example:443/": "free.example", "free.example/login?next=https://other.example/": "free.example",
 		"https://free.example/sale-50%-off": "free.example", "https://user:p@ss@free.example?x=/@y": "free.example", "free.example#a@b": "free.example", "http://free.example:/": "free.example",
-		`http://free.example\\@other.example/`: "free.example"} {
+		`http://free.example\\@other.example/`: "free.example", `free.example\\https://other.example/`: "free.example"} {
 		if got := r.simulate(fmt.Sprintf(`{"target": %q}`, target)).Input; got.Target != want || got.Kind != "domain" {
 			t.Errorf("%s: %+v, want %s", target, got, want)
 		}
@@ -524,14 +534,16 @@ func TestSimulateTrafficJudgesTheSetsOfAnAddress(t *testing.T) {
 	if got := r.lookup(`{"addresses": ["203.0.113.60"]}`).Addresses[0].Sets[0].Feeds[0].Kind; got != "resolved" {
 		t.Errorf("the kind of a resolved Custom List is %s, want resolved", got)
 	}
-	r.backend.mu.Lock()
-	abuse["whoisConvert"], abuse["customList"] = false, ""
-	r.backend.mu.Unlock()
-	if _, err := r.settings.Reload(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := at("203.0.113.60"); !strings.HasPrefix(got, "blocked blocked: ip blocked > ip remove_custom_entry address=203.0.113.60 ") {
-		t.Errorf("a Custom List emptied since the last Update: %s, want remove_custom_entry still", got)
+	for resolved, want := range map[bool]string{false: "remove_custom_entry", true: "suppress_address"} {
+		r.backend.mu.Lock()
+		abuse["whoisConvert"], abuse["customList"] = resolved, ""
+		r.backend.mu.Unlock()
+		if _, err := r.settings.Reload(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := at("203.0.113.60"); !strings.HasPrefix(got, "blocked blocked: ip blocked > ip "+want+" address=203.0.113.60") {
+			t.Errorf("a Custom List emptied since the last Update, with Enable Domain/AS %t: %s, want %s still", resolved, got, want)
+		}
 	}
 	r.backend.mu.Lock()
 	r.backend.values["ingest"]["suppression"] = false

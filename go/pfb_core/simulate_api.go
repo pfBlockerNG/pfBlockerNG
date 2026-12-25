@@ -146,7 +146,7 @@ var prefixLength = regexp.MustCompile(`^/[0-9]{1,3}$`)
 func simulatedTarget(s string) (name string, address netip.Addr, err error) {
 	refused := newError(codeInvalidArgument, "no target", fieldError{Field: "target", Message: "must be a URL, a domain name, or an IPv4 or IPv6 address"})
 	host, path, isURL := s, "", false
-	if scheme, rest, found := strings.Cut(s, "://"); found && !strings.ContainsAny(scheme, "/?#") {
+	if scheme, rest, found := strings.Cut(s, "://"); found && !strings.ContainsAny(scheme, `/?#\`) {
 		host, isURL = rest, true
 	}
 	if i := strings.IndexAny(host, `/?#\`); i >= 0 { // a browser reads a backslash as a slash
@@ -357,7 +357,7 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	}
 
 	f.Code, f.Params = "blocked", map[string]string{"policy": a.Policy, "rule": a.Rule}
-	by, name := decidedBy(t)
+	by, name, lock := decidedBy(t)
 	turnOff := func(feature string) *solution {
 		return change("turn_off", map[string]string{"policy": a.Policy, "feature": feature})
 	}
@@ -376,8 +376,8 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	case a.Action == "safesearch":
 		f.Code = "safesearch"
 		s = turnOff(by.Feature)
-	case by.Temporary == "lock":
-		return f, change("end_lock", map[string]string{"domain": by.Lock})
+	case lock != "":
+		return f, change("end_lock", map[string]string{"domain": lock})
 	case by.Match != nil && by.Match.Group == decider.PolicyDeny && by.Match.Entry == domain: // the settings refuse a Permit beside the same Deny
 		s = change("remove_deny", map[string]string{"policy": a.Policy, "entry": by.Match.Entry})
 	default: // allowing the name asked covers its CNAME targets
@@ -389,22 +389,31 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	return f, s
 }
 
-// decidedBy is the layer that hides the addresses, with what it says of a name, and that name: t's own, or a CNAME target.
-func decidedBy(t dns.Trace) (decider.LayerTrace, string) {
-	var layer decider.LayerTrace
+// decidedBy is the layer that hides the addresses, with what it says of a name, and that name: t's own, or a CNAME target. lock is the domain
+// whose temporary lock takes away what would allow the name there or in a layer before, "" for none.
+func decidedBy(t dns.Trace) (layer decider.LayerTrace, name, lock string) {
+	note := func(n decider.NameTrace) {
+		if lock == "" && n.Temporary == "lock" {
+			lock = n.Lock
+		}
+	}
+	name = t.Name
 	for _, s := range t.Segments {
 		switch d := s.Details.(type) {
 		case []decider.LayerTrace:
-			if n := len(d); n > 0 {
-				layer = d[n-1]
+			for _, l := range d {
+				layer = l
+				note(l.NameTrace)
 			}
 		case []decider.AliasTrace:
-			if i := slices.IndexFunc(d, func(a decider.AliasTrace) bool { return a.Blocked }); s.Status == dns.Blocked && i >= 0 {
-				return decider.LayerTrace{NameTrace: d[i].NameTrace}, d[i].Name
+			for _, a := range d {
+				if note(a.NameTrace); a.Blocked && s.Status == dns.Blocked {
+					return decider.LayerTrace{NameTrace: a.NameTrace}, a.Name, lock
+				}
 			}
 		}
 	}
-	return layer, t.Name
+	return layer, name, lock
 }
 
 // policyGuardrails is where a change has no effect for t's client: a policy that does not apply to it, and one that comes after policy.
