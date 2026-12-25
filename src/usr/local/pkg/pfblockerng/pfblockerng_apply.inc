@@ -5482,7 +5482,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// issue #6016: the last good list stays in service, also when it is built again for a Suppression change. A row
 							// with none, in an alias without entries, gets an empty list, as one without IPs does below.
 							if ($ip_over) {
-								pfb_list_script_cleanup_staged($pfb_parse_path, $pfb_staged_path, known_path: "{$file_dwn}.pre");
+								unlink_if_exists("{$file_dwn}.pre");	// a pre-script's copy
 								pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold',
 									"More than {$ip_limit} networks, the Firewall Maximum Table Entries of pfSense");
 								@file_put_contents("{$file_dwn}.limit", (string) $ip_limit);
