@@ -168,6 +168,12 @@ final class DnsblBlockPageRowTest extends TestCase
 		$this->assertSame(['T,1', 'G,2', 'x,y.example', 'F &quot;3&quot;'], $this->cells($this->request()));
 	}
 
+	public function testEveryCellIsEncodedForThePage(): void
+	{
+		$this->log('DNSBL-python,2026-07-08 14:30:15,' . self::HOST . ',' . self::CLIENT . ",Python,<t>,<g>,<e>,<f>,+,A\n");
+		$this->assertSame(['&lt;t&gt;', '&lt;g&gt;', '&lt;e&gt;', '&lt;f&gt;'], $this->cells($this->request()));
+	}
+
 	/** @return array<string, array{string, string}> host asked for, row that names it outside its domain column */
 	public static function namesOutsideTheDomainColumn(): array
 	{
@@ -238,6 +244,12 @@ final class DnsblBlockPageRowTest extends TestCase
 		$this->assertSame('Mine', $this->cells($this->request(['HTTP_HOST' => $host]))[1]);
 	}
 
+	public function testARowThatHoldsTheNameInCapitalsIsTheSameName(): void
+	{
+		$this->log(self::row(self::CLIENT, 'Mine', 'Ads.EXAMPLE.com'));
+		$this->assertSame('Mine', $this->cells($this->request())[1]);
+	}
+
 	public function testARowOfAnEarlierDayIsNotShown(): void
 	{
 		$this->log(self::row(self::CLIENT, 'Yesterday', self::HOST, '2026-07-07 14:30:15'));
@@ -254,7 +266,8 @@ final class DnsblBlockPageRowTest extends TestCase
 	public function testRowsThatAreNotCompleteAreSkipped(): void
 	{
 		$short = 'DNSBL-python,2026-07-08 14:30:15,' . self::HOST . ',' . self::CLIENT . ",Python\n";
-		$this->log(self::row(self::CLIENT, 'Mine'), $short, "\n", self::HOST . "\n");
+		$noFeed = 'DNSBL-python,2026-07-08 14:30:15,' . self::HOST . ',' . self::CLIENT . ",Python,T,G,E\n";
+		$this->log(self::row(self::CLIENT, 'Mine'), $short, $noFeed, "\n", self::HOST . "\n");
 		$this->assertSame('Mine', $this->cells($this->request())[1]);
 	}
 
@@ -292,6 +305,12 @@ final class DnsblBlockPageRowTest extends TestCase
 		$second = $this->request();
 		$this->assertStringContainsString('<td>Feed_Mine</td>', $second['out']);
 		$this->assertStringNotContainsString('http-equiv="refresh"', $second['out']);
+	}
+
+	public function testACommentedSettingDoesNotCount(): void
+	{
+		file_put_contents("{$this->dir}/pfb_unbound.ini", "[MAIN]\n; python_nolog = on\npython_nolog = off\n");
+		$this->assertNoDetails($this->request());
 	}
 
 	public function testWithoutALogThePageAppears(): void

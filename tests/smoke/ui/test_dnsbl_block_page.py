@@ -172,8 +172,8 @@ def test_dnsbl_block_page_shows_real_correlation_detail(
 
         _referer, client, ptype, group, evald, feed = cells
         for label, value in (("Type", ptype), ("Group", group), ("Evaluated Domain", evald), ("Feed", feed)):
-            assert value != "-", (
-                f"{label} cell fell back to the '-' placeholder -- dnsbl.log correlation missed for "
+            assert value not in ("-", "Unknown"), (
+                f"{label} cell fell back to its placeholder -- dnsbl.log correlation missed for "
                 f"{domain!r}; full cells: {cells}"
             )
         assert evald == domain, f"Evaluated Domain cell expected {domain!r}, got {evald!r} (cells: {cells})"
