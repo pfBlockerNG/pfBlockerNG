@@ -265,8 +265,11 @@ if ($pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && $pfb[
 
 	unlink_if_exists($pfb['dnsbl_cert']);
 	update_status("Creating DNSBL Certificate...");
-	pfb_create_dnsbl_cert();
-	update_status(" done.\n");
+	if (pfb_create_dnsbl_cert()) {
+		update_status(" done.\n");
+	} else {
+		update_status(" failed.\n");
+	}
 
 	update_status("Starting DNSBL Service...");
 	start_service('pfb_dnsbl');
