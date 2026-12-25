@@ -30,7 +30,7 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		$this->priorPost   = $_POST;
 		$GLOBALS['config'] = ['aliases' => ['alias' => [
 			['name' => 'Ports', 'type' => 'port'], ['name' => 'Nets', 'type' => 'network'],
-			['name' => 'pfB_Ports', 'type' => 'port'], ['name' => 'pfB_Nets', 'type' => 'urltable'],
+			['name' => 'pfB_Ports', 'type' => 'port'], ['name' => 'my_pfB_Ports', 'type' => 'port'], ['name' => 'pfB_Nets', 'type' => 'urltable'],
 		]]];
 	}
 
@@ -62,7 +62,7 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		}
 		$aliases = pfb_test_page_region($page, '$pfb_ac_lists', '$options_autoproto_in');
 		return pfb_test_page_eval($aliases . $select . pfb_test_page_region($page, 'foreach ($select_options as $s_option => $s_default) {', self::PAGES[$page])
-			. pfb_test_page_region($page, 'foreach (pfb_adv_alias_field_errors($_POST) as', "\n\n"), $vars)['input_errors'];
+			. pfb_test_page_region($page, 'foreach (pfb_adv_alias_field_errors($_POST', "\n\n"), $vars)['input_errors'];
 	}
 
 	/** @return array<string, array{string, string, string, ?string}> the page, the field, what is posted, and what the save says, NULL when it is taken */
@@ -94,6 +94,20 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		$this->assertCount($error === NULL ? 0 : 1, $errors, implode("\n", $errors));
 		$this->assertStringContainsString((string) $error, $errors[0] ?? '');
 		$this->assertSame($posted, $_POST[$field], 'the form shows what was posted');
+	}
+
+	/** With List Action 'Disabled' the DNSBL page hides the alias fields, and no rule uses them. */
+	public function testTheDnsblPageKeepsAnAliasThatItHides(): void
+	{
+		$dnsbl = 'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
+
+		$this->assertSame([], self::save($dnsbl, ['action' => 'Disabled', 'aliasports_in' => 'Gone'], ['action' => ['Disabled' => 'Disabled']]));
+		$this->assertSame('Gone', $_POST['aliasports_in']);
+	}
+
+	public function testOnlyThePrefixMakesAPfbAlias(): void
+	{
+		$this->assertSame([], self::save(self::GROUP, ['aliasports_in' => 'my_pfB_Ports']));
 	}
 
 	/** A crafted array is not a text for the form that shows it again. The other two pages make each alias a text first. */

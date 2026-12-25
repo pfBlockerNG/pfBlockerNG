@@ -2149,7 +2149,8 @@ if ($_POST) {
 			}
 		}
 
-		foreach (pfb_adv_alias_field_errors($_POST) as $pfb_alias_error) {
+		// With List Action 'Disabled' the page hides these fields and no rule uses them
+		foreach (pfb_adv_alias_field_errors($_POST['action'] == 'Disabled' ? [] : $_POST) as $pfb_alias_error) {
 			$input_errors[] = $pfb_alias_error;
 		}
 

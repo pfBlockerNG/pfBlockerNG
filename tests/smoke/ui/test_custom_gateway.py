@@ -109,11 +109,20 @@ def test_a_save_with_an_alias_that_is_gone_is_refused(
         ),
     )
     for page, path in pages.items():
-        response = webui.post(page, {"aliaslog": "disabled"}, timeout=120.0)
+        response = webui.post(page, {"aliaslog": "disabled", "action": "Deny_Both"}, timeout=120.0)
         errors = input_errors_block(response.text) or ""
         assert "Port Inbound Alias error - Must use an existing Alias" in errors, page
         assert scrape_form_fields(response.text)["aliasports_in"] == "smoke_gone", page
         assert {key: helpers.config_get(smoke_vm, f"{path}/{key}") for key in stored} == stored, page
+    # With List Action 'Disabled' the DNSBL page hides these fields: it saves, and keeps the alias.
+    response = webui.post(
+        "/pfblockerng/pfblockerng_dnsbl.php", {"aliaslog": "disabled", "action": "Disabled"}, timeout=120.0
+    )
+    assert input_errors_block(response.text) is None
+    assert [helpers.config_get(smoke_vm, f"{DNSBL}/{key}") for key in ("aliaslog", "aliasports_in")] == [
+        "disabled",
+        "smoke_gone",
+    ]
 
 
 def test_a_save_keeps_a_curl_interface_that_is_gone(

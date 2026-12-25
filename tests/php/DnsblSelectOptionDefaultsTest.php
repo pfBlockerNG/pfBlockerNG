@@ -81,7 +81,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 		});
 		try {
 			$scope = pfb_test_page_eval(
-				pfb_test_page_region(self::PAGE, '// Validate Select field options', 'foreach (pfb_adv_alias_field_errors($_POST)') . "\n" . $tail,
+				pfb_test_page_region(self::PAGE, '// Validate Select field options', 'foreach (pfb_adv_alias_field_errors($_POST') . "\n" . $tail,
 				$vars
 			);
 		} finally {
