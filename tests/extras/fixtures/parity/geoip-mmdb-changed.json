@@ -47,7 +47,8 @@
 					"share/COPYRIGHT.txt": "Database and Contents Copyright (c) 2026 MaxMind, Inc.\n",
 					"share/GeoLite2-Country_20261118": null,
 					"share/GeoLite2-Country.tar.gz.raw": null,
-					"db/geoip.update": ""
+					"db/geoip.update": "",
+					"share/.geoip.unconverted": null
 				},
 				"requests": [
 					{

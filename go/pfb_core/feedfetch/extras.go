@@ -23,6 +23,11 @@ import (
 // GeoIPCSV is the Download of the country CSVs' row, which the IP tab can skip.
 const GeoIPCSV = "GeoLite2-Country-CSV.zip"
 
+// GeoIPUnconverted is the marker, beside the country CSVs, of CSVs that the country lists were not made from: a CSV download leaves it
+// just before it publishes, an Update whose conversion fails leaves it too, and one whose conversion succeeds removes it (issue #5899).
+// In the CSVs' folder it is lost only with them, also when the database folder is on a RAM disk.
+const GeoIPUnconverted = ".geoip.unconverted"
+
 // extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras().
 const extrasTimeout = 600 * time.Second
 

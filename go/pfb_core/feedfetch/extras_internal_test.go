@@ -378,3 +378,46 @@ func servedOnce(t *testing.T, host, path string, body []byte) (*Fetcher, string)
 	}
 	return f, "http://" + host + ":" + srv.URL[strings.LastIndex(srv.URL, ":")+1:] + path
 }
+
+// Issue #5899: an Update killed while it publishes new country CSVs leaves the marker, beside them, that has the next daily run convert them.
+func TestNewCountryCSVsAreMarkedBeforeTheyArePublished(t *testing.T) {
+	arm := geoipArms()[1]
+	f, url := servedOnce(t, "maxmind.example", "/csv.zip", arm.archive(t, arm.genuine...))
+	db, share := t.TempDir(), t.TempDir()
+	renames := 0
+	origRename := rename
+	rename = func(from, to string) error {
+		renames++
+		if _, err := os.Stat(filepath.Join(share, GeoIPUnconverted)); err != nil {
+			t.Errorf("no marker when %s is published: %v", filepath.Base(to), err)
+		}
+		return origRename(from, to)
+	}
+	t.Cleanup(func() { rename = origRename })
+	res := f.DownloadExtras(context.Background(), ExtrasConfig{DBDir: db}, []Extra{{Kind: "geoip", URL: url, Dir: share, Download: GeoIPCSV}})
+	if !res.OK || renames == 0 {
+		t.Fatalf("the download = %+v with %d renames, want it published", res, renames)
+	}
+}
+
+// Issue #5899: a CSV archive that is refused publishes nothing, so it leaves nothing to convert.
+func TestARefusedCSVArchiveMarksNothing(t *testing.T) {
+	arm := geoipArms()[1]
+	for name, tc := range map[string]struct {
+		extra []zipMember
+		live  string // a folder of the share at a member's name
+	}{"a member MaxMind does not ship": {extra: []zipMember{{"asn.csv", []byte("x\n")}}}, "a member that may not replace its live entry": {live: "LICENSE.txt"}} {
+		t.Run(name, func(t *testing.T) {
+			share := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(share, tc.live), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if res := arm.publish(t, share, append(slices.Clone(arm.genuine), tc.extra...)...); res.OK {
+				t.Fatal("the archive was published")
+			}
+			if _, err := os.Stat(filepath.Join(share, GeoIPUnconverted)); !os.IsNotExist(err) {
+				t.Errorf("the marker is there (%v)", err)
+			}
+		})
+	}
+}

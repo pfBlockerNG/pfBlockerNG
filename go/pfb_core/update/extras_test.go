@@ -276,7 +276,7 @@ func TestADCCChangeIsReported(t *testing.T) {
 // Feature: the conversions run when their source changed
 //
 //	Scenario Outline: the country conversion runs after a new MaxMind download (geoip.update) or when the country
-//	  folder lacks its data; it reports GeoIPChanged only when it published. The stage never removes the marker: the
+//	  folder lacks its data; it reports GeoIPChanged only when it published, and then leaves the marker. The stage never removes it: the
 //	  geoip-format feeds read it later in the Update, as today (apply.inc:3844, removed at :4282)
 func TestTheCountryConversionRunsWhenItsSourceChanged(t *testing.T) {
 	t.Parallel()
@@ -290,7 +290,7 @@ func TestTheCountryConversionRunsWhenItsSourceChanged(t *testing.T) {
 		{name: "unchanged source", convertOK: true},
 		{name: "a new download", marker: true, convertOK: true, wantConvert: true, wantChange: true, wantMarker: true},
 		{name: "a new download that fails to convert", marker: true, wantConvert: true, wantMarker: true},
-		{name: "the country folder lacks its data", ccMissing: true, convertOK: true, wantConvert: true, wantChange: true},
+		{name: "the country folder lacks its data", ccMissing: true, convertOK: true, wantConvert: true, wantChange: true, wantMarker: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := extrasBox(t)
