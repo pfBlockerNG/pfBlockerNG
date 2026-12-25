@@ -4546,8 +4546,8 @@ function pfb_feed_scripts_migrate(array $sections): ?array
 			. ' changed or read until now: ' . implode(', ', $custom) . '. Check their Custom List entries.', 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
 	}
 	if (in_array(config_get_path(PFB_SECTIONS['sync'] . '/varsynconchanges'), ['auto', 'manual'], TRUE)) {
-		update_status("\npfBlockerNG: list scripts moved from each group to its feeds. This firewall sends its groups by HA sync, and a firewall with an"
-			. ' earlier version runs no script on them: install this version on them too (issue #5976)');
+		update_status("\npfBlockerNG: list scripts moved from each group to its feeds. This firewall sends its groups by HA sync, and one that receives them"
+			. ' with an earlier version does not run the scripts of these feeds: install this version on it too (issue #5976)');
 	}
 	return $migrated;
 }

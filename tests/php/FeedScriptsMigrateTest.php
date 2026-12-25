@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/PageStatementLoader.php';
@@ -86,13 +87,15 @@ final class FeedScriptsMigrateTest extends TestCase
 	}
 
 	/** A receiver of whole groups that has an older version reads a script on the group alone: the upgrade log of the sender says so. */
-	public function testAFirewallThatSendsWholeGroupsIsToldToUpgradeTheReceivers(): void
+	#[TestWith(['manual', 1])]
+	#[TestWith(['disabled', 0])]
+	public function testAFirewallThatSendsItsGroupsIsToldToUpgradeTheReceivers(string $sync, int $lines): void
 	{
-		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'syncscope' => 'lists']);
+		config_set_path(self::SYNC, ['varsynconchanges' => $sync, 'syncscope' => 'lists']);
 		config_set_path(self::V4, [['aliasname' => 'Pot', 'script_pre' => 'ip_pre_a.sh', 'row' => [['header' => 'P']]]]);
 		$GLOBALS['pfb_test_update_status'] = [];
 		$this->assertTrue(self::upgrade());
-		$this->assertStringContainsString('install this version on them too', implode('', $GLOBALS['pfb_test_update_status']));
+		$this->assertCount($lines, preg_grep('/does not run the scripts of these feeds: install this version on it too/', $GLOBALS['pfb_test_update_status']));
 	}
 
 	public function testTheUpgradeMovesTheScriptsAndNamesEachCustomListThatLosesOne(): void
