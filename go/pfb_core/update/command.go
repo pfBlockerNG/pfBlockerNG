@@ -40,7 +40,7 @@ func scratch(dir, pattern string) (*os.File, func(), error) {
 }
 
 // readResult is what the program wrote to f: nothing, or result lines, each exactly one JSON object of protocol version 1. The
-// lines add up: every line's outcomes (the first for an id stands), and the attempted ids and GeoIP readiness of the last line
+// lines add up: every line's outcomes (the first for an id stands) and checks, and the attempted ids and GeoIP readiness of the last line
 // that has them. A bad unterminated last line (one the program's death cut short) leaves the lines before it, with the error;
 // any other error returns a zero Result.
 func readResult(f *os.File) (Result, error) {
@@ -73,6 +73,7 @@ func readResult(f *os.File) (Result, error) {
 				}
 			}
 		}
+		res.Checked = append(res.Checked, r.Checked...)
 		if r.Attempted != nil {
 			res.Attempted = r.Attempted
 		}

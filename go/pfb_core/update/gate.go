@@ -25,7 +25,7 @@ var (
 	// ErrRecoveryRequired means a finished worker receipt is not yet in the schedule. The caller records it and retries once.
 	ErrRecoveryRequired = errors.New("an Update result is waiting to be recorded")
 	// ErrDeferred is what a RunFunc returns when the Update chose not to run now (Command.Run: the program's exit status 75): it
-	// is not a failure, and it reported nothing. The gate ends such an Update with the result "skipped".
+	// is not a failure, and of what it reported only Checked counts. The gate ends such an Update with the result "skipped".
 	ErrDeferred = errors.New("the Update was deferred")
 )
 
@@ -47,6 +47,9 @@ type Result struct {
 	Outcomes   map[string]string `json:"outcomes"` // id -> "success" | "retry-cap-reached"
 	Attempted  []string          `json:"attempted"`
 	GeoIPReady *bool             `json:"geoipReady"` // nil: not reported
+	// Checked are the items whose source the Update asked and got all of, whatever its trigger: a successful check, which completes no
+	// occurrence and counts for a deferred Update too (issue #5886).
+	Checked []string `json:"checked,omitempty"`
 }
 
 // RunFunc runs one Update, writing its progress to log (a regular file, opened for append, truncated at Start).

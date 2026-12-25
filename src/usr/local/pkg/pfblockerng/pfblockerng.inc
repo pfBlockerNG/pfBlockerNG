@@ -12541,6 +12541,14 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 		if (!is_array($success)) {
 			return NULL;
 		}
+		// As in Core's own export, a feed of a group updated Never has no series: no schedule refreshes its time (issue #5886)
+		foreach (['feeds/ipv4' => '_v4', 'feeds/ipv6' => '_v6', 'feeds/dnsbl' => ''] as $projection => $suffix) {
+			$never = array_filter(pfb_core_feed_groups($projection, 'pfb_core_interface_addresses'),
+				static fn (array $group): bool => $group['updateFrequency'] === 'Never');
+			foreach (pfb_core_feed_headers($never) as $header) {
+				unset($success[substr($projection, 6) . ":{$header}{$suffix}"]);
+			}
+		}
 		return array_filter($success, static fn ($time): bool => is_int($time));
 	});
 

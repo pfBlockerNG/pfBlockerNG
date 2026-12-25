@@ -35,7 +35,7 @@
 //	                    launches an independent worker per Update; the worker runs PATH with request on stdin, stdout/stderr in
 //	                    update.log and its result on fd 3. Without it those methods answer unavailable. Stopping Core ends
 //	                    scheduling and observation, not an admitted worker; a restarted Core observes or reconciles its receipt.
-//	                    Exit status 75 means the worker deferred the Update: its result is skipped and nothing is recorded.
+//	                    Exit status 75 means the worker deferred the Update: its result is skipped and only the source checks are recorded.
 //	                    Needs --update-loop (#3977): the Outpost serves no version 1 request
 //	--update-loop       run each Update through the Core Updater loop (issue #4038), which runs the --update-cmd program
 //	                    once as the Outpost apply (version 2). The

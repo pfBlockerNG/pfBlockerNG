@@ -90,6 +90,9 @@ type Item struct {
 	Change feedstage.Change
 	// Checked: stage 6 checked the feed (the former PHP pfb_update_check()), with a probe unless its markers or format decided.
 	Checked bool
+	// Probed: that check ran a probe of the feed's source, which did not fail. An unchanged verdict is an answer of the source; a changed
+	// one need not be: the probe asks no self-hosted source, and takes a driver that failed and a file it cannot read as changed.
+	Probed  bool
 	Outcome string // OutcomeSuccess, OutcomeRetryCapReach or "": what stage 17 reports for the feed
 	// Stopped is why the feed is not run this Update (its folder could not be recovered, or a kept probe or a fail marker
 	// could not be handled): no change and no outcome, so the occurrence stays pending.
@@ -440,7 +443,7 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 		if item.Stopped == "" && !forceAll {
 			v := b.check(c)
 			item.Change.Verdict, item.Change.Reason, item.Outcome, item.Stopped = v.verdict, v.reason, v.outcome, v.stop
-			item.Checked = v.stop == ""
+			item.Checked, item.Probed = v.stop == "", v.probed
 			if v.stop != "" {
 				item.Change = feedstage.Change{}
 			}
@@ -478,6 +481,7 @@ type verdict struct {
 	reason  string
 	outcome string
 	stop    string
+	probed  bool // Item.Probed
 }
 
 // changed is a change found: today's "Update found".
@@ -527,13 +531,15 @@ func (b *builder) check(c candidate) verdict {
 	probe := c.stage.Fetcher.Probe(b.ctx, feedfetch.Feed{Dir: c.dir, Name: f.Name}, request)
 	switch probe.Decision {
 	case feedfetch.Unchanged:
-		return verdict{verdict: feedstage.VerdictUnchanged, outcome: OutcomeSuccess}
+		return verdict{verdict: feedstage.VerdictUnchanged, outcome: OutcomeSuccess, probed: true}
 	case feedfetch.Changed:
 		if source, ok := probeIdentity(c); ok && regularExists(c.path(".probe")) &&
 			writeWhole(c.path(feedstage.ProbeSource), source) != nil {
 			return verdict{stop: "probe_source_write_failed"}
 		}
-		return changed(OutcomeSuccess)
+		v := changed(OutcomeSuccess)
+		v.probed = true
+		return v
 	}
 	// No outcome keeps the occurrence pending, so the retry names the feed again; the stage owns the fail marker.
 	return verdict{verdict: feedstage.VerdictFailed, reason: cmp.Or(probe.Reason, "feed_probe_failed")}

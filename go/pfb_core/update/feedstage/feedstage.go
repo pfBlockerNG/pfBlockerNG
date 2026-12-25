@@ -123,6 +123,9 @@ type Result struct {
 	SameCopy bool `json:"sameCopy,omitempty"`
 	// Kept: a feed of a group updated Never kept what it has (KeepsList): its source was not asked. Held, it was not parsed either.
 	Kept bool `json:"kept,omitempty"`
+	// Answered: this run asked the feed's source, which answered in full, with a new file or that nothing changed. A download that an
+	// earlier change probe kept asks nothing.
+	Answered bool `json:"answered,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -268,9 +271,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// issue #4473: the no_prefixes line of a whois that resolved, written once Run returns. Registered before the commit,
 	// so it runs after it and states what the publish made of the list.
 	noPrefixLine := ""
-	sourceChanged := false
+	sourceChanged, answered := false, false
 	// Registered before the commit too: a failure of the parse or the publish also says that the source answered.
-	defer func() { result.SourceChanged = sourceChanged }()
+	defer func() { result.SourceChanged, result.Answered = sourceChanged, answered }()
 	listOutcome := "" // the parse's disposition, before a partial whois makes the run whois_partial
 	defer func() {
 		if noPrefixLine != "" {
@@ -411,6 +414,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				return failedFeed(f.ID, "whois", "whois_failed")
 			}
 			sourceChanged, whoisPartial, whoisNoPrefixes = true, whois.Failed, whois.NoPrefixesOnly
+			answered = !whois.Failed
 		default:
 			if force == "none" && change.Verdict == "" {
 				return failedFeed(f.ID, "settings", "verdict_invalid")
@@ -480,7 +484,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				retire, retireReason, retireStage = slices.Clone(probeFiles), "probe_record_remove_failed", "fetch"
 				return failedFeed(f.ID, "fetch", "probe_record_remove_failed")
 			}
-			sourceChanged, clearFail = ingested.Status != httpStatusNotModified, true
+			sourceChanged, clearFail, answered = ingested.Status != httpStatusNotModified, true, !probeKept
 			if probeKept {
 				// The ingest consumed the live probe body, which a failure later in the run must not leave to be staged again.
 				retire = slices.Clone(probeFiles)

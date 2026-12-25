@@ -250,7 +250,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
-| `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
+| `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the feeds and the Extras were last checked or run and are next due, and each item's last successful check |
 | `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
@@ -1523,7 +1523,8 @@ and asks no source, so it is still built when that data changes.
 
 An Extra that `all` downloads and that fails keeps its data and is listed among the failures; nothing retries it before its next
 scheduled run, unless its MaxMind, TOP1M or Blacklist data is missing: any Update but an `apply` asks for that again. What
-succeeds counts as a check (`lastSuccessfulCheck`): the MaxMind downloads for `extra:dcc`, the archives for `extra:bl`. A
+succeeds counts as a check (`lastSuccessfulCheck`): the MaxMind downloads for `extra:dcc`, the archives for `extra:bl`, and each feed that
+`forceDownload` downloads, but no Custom List, no Blacklist category and no domain or AS list of which only a part was resolved. A
 scheduled run that is due stays due. An unchanged TOP1M list is not published again; MaxMind and ASN data is converted and a
 Blacklist archive unpacked after each download, as after a scheduled one. While data of `extra:dcc` is missing, all its sources
 in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whether it changed.
@@ -1748,7 +1749,12 @@ Takes no parameters; the reply is computed from the settings and the scheduler's
 updates are off or no feed is or will be due. `extras` holds the Extras that are enabled and will be due. A time is Unix seconds,
 `lastRun` 0 when never run. `lastSuccessfulCheck` is always an object: the time of the last successful check of every item (a feed
 id or an Extra) that has had one, `{}` when none has; its feeds are the metrics export's
-`pfblockerng_feed_last_success_timestamp_seconds`. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
+`pfblockerng_feed_last_success_timestamp_seconds`, but for those that the export leaves out, such as the feeds of a group set to `Never`. The time is the one at which the Update ended,
+or, for an Update that was interrupted, at which Core recorded it. A feed's is that of the last Update, of any trigger, that downloaded it or was told that its file is unchanged (a `geoip` or `asn` feed: that read the country or ASN data on this machine), also when the apply of that
+Update deferred, and for a group set to `Never` too (issue #5886). An Update that asks the feed's source for
+nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, but for the schedule of a feed on `hold` that has its list. So does a
+download that failed or a domain or AS
+list of which only a part was resolved. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
 last Update, of any trigger, that asked MaxMind and in which every MaxMind download succeeded, an unchanged file included. TOP1M
 and the ASN data, which the same Extra downloads, do not count, whether they succeed or fail. A daily run that succeeds without asking
 MaxMind, as with no account or key saved, leaves that time as it is and is completed for the schedule. An item's `lastRun` is
@@ -2553,16 +2559,18 @@ The worker receives this request on stdin and reports progress and results as fo
   Admission succeeds before replacement, and descriptors opened before replacement remain attached to the old inode; they
   cannot write into the new transcript.
 - **fd 3:** the worker's durable `update.log.result` file: result lines, each one JSON object `{"version": 1, "outcomes": {id:
-  "success"|"retry-cap-reached"}, "attempted": [ids], "geoipReady": bool}` and a newline, every field but `version` optional. The
+  "success"|"retry-cap-reached"}, "attempted": [ids], "geoipReady": bool, "checked": [ids]}` and a newline, every field but `version` optional. The
   program writes each outcome as it finishes. Complete lines are preserved for recovery; if the final unterminated line is invalid,
   that line is dropped and the Update fails while earlier complete lines remain settleable. Any malformed complete line or more than
   1 MiB in all fails validation without a usable result. `retry-cap-reached` completes the item's reserved occurrence without a
-  successful check: a feed past its retry cap, or without its credential set or its pre-script, and a due `extra:dcc` that succeeded
-  without asking MaxMind. The
+  successful check: a feed past its retry cap, or without its credential set or its pre-script, a feed whose check found that it needs a download, which its
+  source then did not give in full, a due `extra:dcc` that succeeded without asking MaxMind, and a due `extra:bl` that succeeded without
+  the archive of a selected provider. `checked` names the items whose source the Update asked and got all of, whatever its trigger: it sets the time of
+  their last successful check and completes no occurrence, so one that is due stays due (issue #5886). The
   result file remains after the run and is replaced by the next admission.
 - **Exit status:** 0 is success. A non-zero exit fails the Update, and a valid result it wrote still counts. **75** means the
   program deferred the Update (a lock held, the schedule switched off): the Update ends with the result `skipped`, not
-  `failed`, whatever the program wrote on fd 3 is not recorded (no outcome, no attempt, no GeoIP readiness), and the
+  `failed`, of what the program wrote on fd 3 only `checked` is recorded (no outcome, no attempt, no GeoIP readiness), and the
   reserved occurrences stay pending for the next quarter hour. A skipped Update replaces the previous transcript like any other, and its
   own transcript holds what the program printed before it deferred.
 - **Worker lifetime and bounds:** Core admits one Update under the private `update.log.lock` flock, then the independent worker

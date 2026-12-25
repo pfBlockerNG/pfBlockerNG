@@ -167,7 +167,7 @@ Prometheus text format (`\\`, `\"`, `\n`).
 | `pfblockerng_dnsbl_blocked_queries_total` | counter | `group`, `origin`, `qtype`, known `transport`, `listener_ip`, `listener_interface`; opt-in `client_ip` | Historical group aggregate plus separately owned custom/built-in counters in `pfb_py_dnsbl.sqlite` |
 | `pfblockerng_dnsbl_group_entries` | gauge | `group` | `dnsbl.entries`; rows marked `disabled` are omitted |
 | `pfblockerng_dnsbl_resolver_queries_total` | counter | `qtype`, known `transport`, `listener_ip`, `listener_interface`; opt-in `client_ip` | Resolver aggregate (`totalqueries + queries`) and query breakdowns in `pfb_py_resolver.sqlite` |
-| `pfblockerng_feed_last_success_timestamp_seconds` | gauge | `feed` | `lastSuccessfulCheck` per item in Core's `GetSchedule` (issue #3941); `feed` is the schedule item ID (for example `ipv4:Alias_v4`, `dnsbl:Group`) |
+| `pfblockerng_feed_last_success_timestamp_seconds` | gauge | `feed` | `lastSuccessfulCheck` per item in Core's `GetSchedule` (issue #3941), without the feeds of a group set to `Never` (issue #5886); `feed` is the schedule item ID (for example `ipv4:Alias_v4`, `dnsbl:Group`) |
 | `pfblockerng_feed_failing` | gauge (1) | `facility`, `feed`, `stage` | open entries in `pfb_sync_status.json` (PHP) and the decider's ledger, `dnsbl.ledger` of Core's `GetDNSStatus` (issue #4459); present only while a failure is open |
 | `pfblockerng_update_last_start_timestamp_seconds` | gauge | none | `pfb_pass_status.json` `last_start` |
 | `pfblockerng_update_last_end_timestamp_seconds` | gauge | none | `pfb_pass_status.json` `last_end` |
@@ -237,8 +237,8 @@ a label or a HELP text changes in both, with the fixture. Core's sources are in
   loaded the sets; after one that failed, the kernel can still hold the sets before it.
 - `pfblockerng_ip_rule_packets_total` has no CrowdSec table; `fw_bouncer_dropped_packets` counts those. It has every other set the
   Outpost counts, also one with 0 packets. pfSense has only the aliases that its rules name.
-- `pfblockerng_feed_last_success_timestamp_seconds` leaves out feeds that are disabled, renamed or removed, and the Extras
-  (`extra:dcc`, `extra:bl`).
+- `pfblockerng_feed_last_success_timestamp_seconds` leaves out feeds that are disabled, renamed or removed,
+  every feed while scheduled updates are off, and the Extras (`extra:dcc`, `extra:bl`).
 - `pfblockerng_info` carries the package's version, as pfSense's does. A Core built without one answers what Go recorded, else `v??`.
 - The order of the series may differ.
 - `pfblockerng_feed_failing` also has `stage="fetch"`, a resource the apply could not read. It has no `dnsbl` entry of pfSense's own apply.

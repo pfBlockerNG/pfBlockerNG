@@ -63,7 +63,13 @@ func newCapBox(t *testing.T) capBox {
 // the issues of both.
 func (b capBox) update(t *testing.T, feeds map[string]string) []apply.Issue {
 	t.Helper()
-	u := &updater{stages: map[string]*feedstage.Stage{"dnsbl": b.stage}, changed: map[string]bool{}, markers: map[string]bool{}}
+	result, err := os.Create(filepath.Join(t.TempDir(), "result"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer result.Close()
+	u := &updater{stages: map[string]*feedstage.Stage{"dnsbl": b.stage}, changed: map[string]bool{}, markers: map[string]bool{},
+		result: result}
 	var rows []map[string]any
 	for _, name := range slices.Sorted(maps.Keys(feeds)) {
 		source := filepath.Join(b.src, name+".txt")

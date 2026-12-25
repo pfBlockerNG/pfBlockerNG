@@ -65,6 +65,9 @@ func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
 			if got := res.Outcomes["extra:dcc"]; got != tc.outcome {
 				t.Errorf("extra:dcc outcome = %q, want %q", got, tc.outcome)
 			}
+			if got := slices.Contains(res.Checked, "extra:dcc"); got != (tc.outcome == "success") { // what a deferred Update keeps (issue #5886)
+				t.Errorf("extra:dcc checked = %v beside the outcome %q", got, tc.outcome)
+			}
 			var attempted []string
 			if tc.attempted {
 				attempted = []string{"extra:dcc"}
