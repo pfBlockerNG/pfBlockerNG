@@ -462,7 +462,7 @@ func TestASavedFeedReachesCoreAndItsCredentialsNeverAppearInARead(t *testing.T) 
 			}
 		}
 		if !strings.Contains(groups["settings/feeds/ipv4"], `"credential":"","credentials":{"present":true},"format":"auto","header":"DROP","headers":[],"postScript":"","preScript":"","state":"enabled","url":"https://www.spamhaus.org/drop/drop.txt"`) ||
-			!strings.Contains(groups["settings/feeds/dnsbl"], `"action":"permit","basicPassword":"","basicUser":"","credential":"","credentials":{"present":false},"format":"auto","header":"Hosts"`) {
+			!strings.Contains(groups["settings/feeds/dnsbl"], `"action":"permit","basicPassword":"","basicUser":"","catalogFeed":"","catalogScript":false,"catalogSource":false,"credential":"","credentials":{"present":false},"format":"auto","header":"Hosts"`) {
 			t.Errorf("revision %d, groups %v: want the saved IPv4 and DNSBL feeds", snap.Revision, groups)
 		}
 	}

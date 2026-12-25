@@ -2315,7 +2315,8 @@ sidecar file next to `.orig`. **Fail-safe:** an unreadable/unknown tag is treate
 re-ingest". A **`200`** is hashed (xxh128 of the fetched bytes) against the persisted source hash
 and re-ingested **iff** the hash differs — so a spurious `200` (server ignored the validator) does
 **not** force a needless rebuild. Validators are persisted as `{base}.etag` / `{base}.lastmod`
-sidecars. **No path ever concludes "unchanged" on changed content; any ambiguity
+sidecars. They belong to one source: `{base}.src` holds a digest that names it, and a feed that has another source, or no such record, is
+asked for without them (issue #5692). **No path ever concludes "unchanged" on changed content; any ambiguity
 re-ingests.**
 
 **`xxh128sum` provenance (shell side):** confirmed present on the box, but on FreeBSD it is

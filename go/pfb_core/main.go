@@ -1009,9 +1009,9 @@ func checkSettingsDocument(doc io.Reader, currentPath, scriptsPath string, stdou
 		fmt.Fprintf(stderr, "pfb-core: the settings document cannot be read: %v\n", err)
 		return 2
 	}
-	share, _ := coreShare() // without its bundle no field has a former name
-	former := feedbundle.RenamedFields(share, share)
-	errs, faults, values := settings.CheckReferences(settings.Production(), projections, current, former, hasScript)
+	share, _ := coreShare() // without its bundle the settings name nothing in the catalog
+	catalog := feedbundle.InstalledCatalog(share, share)
+	errs, faults, values := settings.CheckReferences(settings.Production(), projections, current, catalog, hasScript)
 	report := struct {
 		FieldErrors []fieldError         `json:"fieldErrors"`
 		Faults      []string             `json:"faults"`

@@ -227,7 +227,7 @@ function pfb_feed_credentials_sections(): array {
 
 /**
  * The stored credential sets as Core uses them: each set's values by field, '' for one that is missing. A field the catalog renamed
- * (`was`) is there by each of its names, as in Core (settings.Store.RenameCredentials). The values are secrets: a
+ * (`was`) is there by each of its names, as in Core (settings.Store.UseCatalog). The values are secrets: a
  * page shows only whether one is there.
  *
  * @return array<string, array<string, string>>

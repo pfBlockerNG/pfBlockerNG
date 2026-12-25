@@ -41,9 +41,9 @@ type Bundle struct {
 	Scripts map[string]string            `json:"scripts"` // by file name
 	Texts   map[string]map[string]string `json:"texts"`   // by locale, then by the key the catalog names
 
-	date    string
-	number  int
-	renamed map[string]map[string][]string
+	date   string
+	number int
+	names  Catalog
 }
 
 // after is whether b is newer than other, or other is nil. The commit has no order.
@@ -51,12 +51,26 @@ func (b *Bundle) after(other *Bundle) bool {
 	return other == nil || cmp.Or(cmp.Compare(b.date, other.date), cmp.Compare(b.number, other.number)) > 0
 }
 
-// Renamed is the former names of each field that the catalog renamed, by credential set and field.
-func (b *Bundle) Renamed() map[string]map[string][]string {
+// Catalog is what the settings of a firewall name in the catalog.
+type Catalog struct {
+	Renamed map[string]map[string][]string // the former names of each renamed field, by credential set and field
+	Feeds   map[string]map[string]Source   // by kind (ipv4, ipv6 or dnsbl) and feed ID
+}
+
+// Source is where the catalog has a feed from, how it is asked for, and the list script that reads it.
+type Source struct {
+	URL                                  string // {field} stands for a value of the credential set
+	Credential, BasicUser, BasicPassword string // the set, and its fields sent as Basic credentials
+	Headers                              map[string]string
+	Script                               string
+}
+
+// Names is the Catalog of the bundle.
+func (b *Bundle) Names() Catalog {
 	if b == nil {
-		return nil
+		return Catalog{}
 	}
-	return b.renamed
+	return b.names
 }
 
 // Open is the bundle in file: a line with the base64 Ed25519 signature of all that follows it, then a JSON object. A bundle
@@ -92,14 +106,27 @@ func Open(file []byte) (*Bundle, error) {
 	if err := b.check(c); err != nil {
 		return nil, err
 	}
-	b.renamed = map[string]map[string][]string{}
+	b.names.Renamed = map[string]map[string][]string{}
 	for id, set := range c.Credentials {
 		for name, field := range set.Fields {
 			if len(field.Was) > 0 {
-				if b.renamed[id] == nil {
-					b.renamed[id] = map[string][]string{}
+				if b.names.Renamed[id] == nil {
+					b.names.Renamed[id] = map[string][]string{}
 				}
-				b.renamed[id][name] = field.Was
+				b.names.Renamed[id][name] = field.Was
+			}
+		}
+	}
+	b.names.Feeds = map[string]map[string]Source{}
+	for kind, groups := range c.kinds() {
+		b.names.Feeds[kind] = map[string]Source{}
+		for _, g := range groups {
+			for _, f := range g.Feeds {
+				for _, each := range append([]feed{f}, f.Alternate...) {
+					if each.ID != "" {
+						b.names.Feeds[kind][each.ID] = each.source()
+					}
+				}
 			}
 		}
 	}
@@ -157,6 +184,11 @@ type catalog struct {
 	DNSBL map[string]group `json:"dnsbl"`
 }
 
+// kinds is the groups of the catalog by their kind.
+func (c catalog) kinds() map[string]map[string]group {
+	return map[string]map[string]group{"ipv4": c.IPv4, "ipv6": c.IPv6, "dnsbl": c.DNSBL}
+}
+
 type group struct {
 	Description label   `json:"description"`
 	Info        []label `json:"info"`
@@ -164,18 +196,25 @@ type group struct {
 }
 
 type feed struct {
-	Header     string  `json:"header"`
-	URL        string  `json:"url"`
-	Info       []label `json:"info"`
-	Website    string  `json:"website"`
-	Contact    string  `json:"contact"`
-	Delist     string  `json:"delist"`
-	Donate     string  `json:"donate"`
-	Register   string  `json:"register"`
-	Status     string  `json:"status"`
-	Script     string  `json:"script"`
-	Credential string  `json:"credential"`
-	Alternate  []feed  `json:"alternate"`
+	ID         string            `json:"id"` // "": of a release before feeds had one
+	Header     string            `json:"header"`
+	URL        string            `json:"url"`
+	Basic      [2]string         `json:"basic"` // the credential fields of the user and the password
+	Headers    map[string]string `json:"headers"`
+	Info       []label           `json:"info"`
+	Website    string            `json:"website"`
+	Contact    string            `json:"contact"`
+	Delist     string            `json:"delist"`
+	Donate     string            `json:"donate"`
+	Register   string            `json:"register"`
+	Status     string            `json:"status"`
+	Script     string            `json:"script"`
+	Credential string            `json:"credential"`
+	Alternate  []feed            `json:"alternate"`
+}
+
+func (f feed) source() Source {
+	return Source{URL: f.URL, Credential: f.Credential, BasicUser: f.Basic[0], BasicPassword: f.Basic[1], Headers: f.Headers, Script: f.Script}
 }
 
 type label struct {
@@ -208,7 +247,7 @@ func (b *Bundle) check(c catalog) error {
 			keys = append(keys, field.Label)
 		}
 	}
-	for section, groups := range map[string]map[string]group{"ipv4": c.IPv4, "ipv6": c.IPv6, "dnsbl": c.DNSBL} {
+	for section, groups := range c.kinds() {
 		if len(groups) == 0 {
 			return fmt.Errorf("%s: no group", section)
 		}

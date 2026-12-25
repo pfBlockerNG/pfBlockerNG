@@ -826,3 +826,12 @@ keeps its scripts, and a renamed one is a new feed, without the receiver's own c
 Both the projection and the merge first give the scripts of a group that still has them to its feeds, so what an older
 sender sends still lands on the feeds. An older receiver keeps a shipped script's name on the feed row but runs only its
 group's scripts, until it is upgraded. The same holds for the scopes that send whole groups; the upgrade log of such a sender says so.
+
+## Amendment 2026-12-25 — a feed's place in the feeds catalog (#5692)
+
+A feed row's `catalog_feed`, `catalog_source` and `catalog_script` are policy. `catalog_script` chooses the script of the feeds
+catalog, so it follows the rule of the scripts that pfBlockerNG ships: the merge keeps the receiver's own value, and lists the incoming `on` under the ignored
+paths, where the receiver has another script for that feed and does not take the catalog's. An older receiver
+stores all three, does not use them, and takes the source and script that the row also has. A sender that ends the choice of the
+catalog's script ends it on the receiver, which then runs the script its row has. An older sender knows none of the three, so its
+sync removes them from the receiver's rows, which go back to their own source and script.

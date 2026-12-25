@@ -557,6 +557,45 @@ final class SyncPolicyMergeTest extends TestCase
 		$this->assertSame($out, pfb_sync_policy_merge($inc, $out), 'a second merge changes nothing');
 	}
 
+	/** @return array<string, array{0: ?array<string, string>, 1: array<string, string>, 2: array<string, string>, 3: bool}> the receiver's cells (NULL: no such feed), the sender's, the ones after the merge, whether the sender's choice of the catalog's script is reported ignored */
+	public static function catalogScripts(): array
+	{
+		$shipped = 'ip_pre_pfB_ProjectHoneyPot.star';
+		$on = ['script_pre' => $shipped, 'catalog_script' => 'on'];
+		$none = ['script_pre' => '', 'catalog_script' => ''];
+		$mine = ['script_pre' => 'ip_pre_mine.star', 'catalog_script' => ''];
+		return [
+			'a new feed takes it'                                    => [NULL, $on, $on, FALSE],
+			'a feed without a script takes it'                       => [$none, $on, $on, FALSE],
+			'a feed with the same script takes it'                   => [['script_pre' => $shipped], $on, $on, FALSE],
+			'a feed that has it keeps it'                            => [$on, $on, $on, FALSE],
+			'the administrator\'s own script stays'                  => [$mine, $on, $mine, TRUE],
+			'and stays on a feed that never had the choice'          => [['script_pre' => 'ip_pre_mine.star'], $on, ['script_pre' => 'ip_pre_mine.star'], TRUE],
+			'the catalog\'s stays when only the saved name differs'  => [['script_pre' => 'ip_pre_pfB_Old.star', 'catalog_script' => 'on'], $on, ['script_pre' => 'ip_pre_pfB_Old.star', 'catalog_script' => 'on'], FALSE],
+			'a sender that has a script of its own ends it'          => [$on, ['script_pre' => 'ip_pre_its.star', 'catalog_script' => ''], ['script_pre' => $shipped, 'catalog_script' => ''], FALSE],
+		];
+	}
+
+	/** Issue #5692: the catalog's script, like one we ship, is chosen only where the receiver has no other script; the ID and the source are the sender's. */
+	#[DataProvider('catalogScripts')]
+	public function testTheCatalogsScriptIsChosenOnlyWhereTheReceiverHasNoOtherScript(?array $current, array $incoming, array $expected, bool $ignored): void
+	{
+		$group = static fn (array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound', 'row' => $rows]])];
+		$row = ['header' => 'Pot', 'url' => 'https://pot.example/'];
+		$catalog = ['catalog_feed' => 'pot', 'catalog_source' => 'on'];
+		$inc = $group([0 => $row + $catalog + $incoming]);
+
+		$out = pfb_sync_policy_merge($inc, $group($current === NULL ? [] : [0 => $row + $current]), $skipped);
+
+		$merged = $out['pfblockernglistsv4']['config'][0]['row'][0];
+		ksort($merged);
+		$want = $row + $catalog + $expected;
+		ksort($want);
+		$this->assertSame($want, $merged);
+		$this->assertSame($ignored, in_array('installedpackages/pfblockernglistsv4/config/0/row/0/catalog_script', $skipped, TRUE));
+		$this->assertSame($out, pfb_sync_policy_merge($inc, $out), 'a second merge changes nothing');
+	}
+
 	/** Issue #5976: a feed's own script follows it by its header when the sender moves, adds and removes feeds. */
 	#[DataProvider('groupSections')]
 	public function testAFeedKeepsItsOwnScriptWhereverTheSenderPutsIt(string $section): void

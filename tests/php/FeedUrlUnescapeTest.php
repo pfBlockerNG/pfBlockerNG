@@ -84,7 +84,7 @@ final class FeedUrlUnescapeTest extends TestCase
 
 	public function testCoreStillTakesCredentialsWithAPlainAmpersand(): void
 	{
-		$feed = ['header' => 'Cred', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l', 'credentials' => 'u:p&w&amp', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''];
+		$feed = ['header' => 'Cred', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l', 'credentials' => 'u:p&w&amp', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 
 		$this->assertSame([], pfb_core_feed_faults($feed, 'ipv4', 'f'), 'only the whole entity &amp; is refused');
 	}

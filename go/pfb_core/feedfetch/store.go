@@ -110,6 +110,9 @@ func writeValidatorsAt(base, etag string, lastMod time.Time) {
 	}
 }
 
+// ValidatorSuffixes are what a feed's published copy is asked for again with: the ETag, the Last-Modified time and an FTP file's size.
+func ValidatorSuffixes() []string { return []string{".orig.etag", ".orig.lastmod", ".orig.size"} }
+
 // DigestSuffixes are the digest sidecars of a feed's published copy: xxh128, and the legacy MD5 a digest read falls back to.
 func DigestSuffixes() []string { return []string{".orig.xxhash128", ".orig.md5"} }
 

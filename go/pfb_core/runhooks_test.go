@@ -136,13 +136,13 @@ func TestRunHooksGivesARenamedFieldByItsNewName(t *testing.T) {
 	if err := errors.Join(os.Mkdir(hookDir, 0o755), os.Mkdir(stateDir, 0o755)); err != nil {
 		t.Fatal(err)
 	}
-	real := feedbundle.RenamedFields
-	t.Cleanup(func() { feedbundle.RenamedFields = real })
-	feedbundle.RenamedFields = func(_, state string) map[string]map[string][]string {
+	real := feedbundle.InstalledCatalog
+	t.Cleanup(func() { feedbundle.InstalledCatalog = real })
+	feedbundle.InstalledCatalog = func(_, state string) feedbundle.Catalog {
 		if state != stateDir {
 			t.Errorf("state %q", state)
 		}
-		return map[string]map[string][]string{"tg": {"token": {"api_key"}}}
+		return feedbundle.Catalog{Renamed: map[string]map[string][]string{"tg": {"token": {"api_key"}}}}
 	}
 	body := "def hook(ctx):\n    print(\"length %d\" % len(ctx[\"secrets\"][\"tg\"][\"token\"]))\n"
 	doc := `{"format": 1, "revision": 1, "projections": {

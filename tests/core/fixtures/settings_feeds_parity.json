@@ -56,9 +56,28 @@
 			"valid": true,
 			"native": {"name": "Spamhaus", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "bindAddress": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "deny",
 				"feeds": [
-					{"header": "DROP", "state": "enabled", "format": "auto", "url": "https://www.spamhaus.org/drop/drop.txt", "credentials": "user:s3cret", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "pfb_pre_x.sh", "postScript": ""},
-					{"header": "Own", "state": "flex", "format": "auto", "url": "file:///var/db/pfblockerng/own.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "pfb_pre_x.sh", "postScript": ""},
-					{"header": "Held", "state": "hold", "format": "regex", "url": "https://example.com/x.html", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_post_z.sh"}
+					{"header": "DROP", "state": "enabled", "format": "auto", "url": "https://www.spamhaus.org/drop/drop.txt", "credentials": "user:s3cret", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "pfb_pre_x.sh", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
+					{"header": "Own", "state": "flex", "format": "auto", "url": "file:///var/db/pfblockerng/own.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "pfb_pre_x.sh", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
+					{"header": "Held", "state": "hold", "format": "regex", "url": "https://example.com/x.html", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_post_z.sh", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
+				]}
+		},
+		{
+			"id": "ipv4-stored-catalog-feeds",
+			"description": "a feed of the feeds catalog by its ID, with its source and script or its own (issue #5692); an ID that is none is left out and any token but on is off, and the feed keeps its own",
+			"projection": "feeds/ipv4",
+			"source": "stored",
+			"stored": {"aliasname": "Catalog", "action": "Deny_Inbound", "cron": "EveryDay", "srcint": "", "custom": "", "suppression_cidr": "Disabled", "whois_convert": "",
+				"row": [
+					{"format": "auto", "state": "Enabled", "url": "https://example.org/Both", "header": "Both", "script_pre": "ip_pre_pfB_x.star", "catalog_feed": "feed_1", "catalog_source": "on", "catalog_script": "on"},
+					{"format": "auto", "state": "Enabled", "url": "https://example.org/Own", "header": "Own", "catalog_feed": "feed_2", "catalog_source": "", "catalog_script": ""},
+					{"format": "auto", "state": "Enabled", "url": "https://example.org/Bad", "header": "Bad", "catalog_feed": "No ID", "catalog_source": "yes", "catalog_script": ["on"]}
+				]},
+			"valid": true,
+			"native": {"name": "Catalog", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "bindAddress": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "deny",
+				"feeds": [
+					{"header": "Both", "state": "enabled", "format": "auto", "url": "https://example.org/Both", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "ip_pre_pfB_x.star", "postScript": "", "catalogFeed": "feed_1", "catalogSource": true, "catalogScript": true},
+					{"header": "Own", "state": "enabled", "format": "auto", "url": "https://example.org/Own", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "feed_2", "catalogSource": false, "catalogScript": false},
+					{"header": "Bad", "state": "enabled", "format": "auto", "url": "https://example.org/Bad", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},
 		{
@@ -73,7 +92,7 @@
 			"valid": true,
 			"native": {"name": "Mixed", "action": "Permit_Outbound", "updateFrequency": "Never", "bindAddress": "", "customList": "example.com\nAS13335", "suppressionCidr": 16, "whoisConvert": true, "listClass": "permit",
 				"feeds": [
-					{"header": "A", "state": "enabled", "format": "auto", "url": "https://example.org/a.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": ""}
+					{"header": "A", "state": "enabled", "format": "auto", "url": "https://example.org/a.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},
 		{
@@ -91,8 +110,8 @@
 			"valid": true,
 			"native": {"name": "Geo", "action": "Alias_Native", "updateFrequency": "Weekly", "bindAddress": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "native",
 				"feeds": [
-					{"header": "US", "state": "enabled", "format": "geoip", "url": "US United States", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": ""},
-					{"header": "CF", "state": "enabled", "format": "asn", "url": "AS13335 & Cloudflare", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": ""}
+					{"header": "US", "state": "enabled", "format": "geoip", "url": "US United States", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
+					{"header": "CF", "state": "enabled", "format": "asn", "url": "AS13335 & Cloudflare", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},
 		{
@@ -110,7 +129,7 @@
 			"valid": true,
 			"native": {"name": "Dups", "action": "Deny_Both", "updateFrequency": "01hour", "bindAddress": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "deny",
 				"feeds": [
-					{"header": "One", "state": "enabled", "format": "auto", "url": "https://example.org/1.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": ""}
+					{"header": "One", "state": "enabled", "format": "auto", "url": "https://example.org/1.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},
 		{
@@ -143,7 +162,7 @@
 			"valid": true,
 			"native": {"name": "Six", "action": "Match_Both", "updateFrequency": "12hours", "bindAddress": "", "customList": "", "whoisConvert": false, "listClass": "match",
 				"feeds": [
-					{"header": "SixFeed", "state": "enabled", "format": "rsync", "url": "rsync://example.org/feeds/six.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": ""}
+					{"header": "SixFeed", "state": "enabled", "format": "rsync", "url": "rsync://example.org/feeds/six.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},
 		{
@@ -159,8 +178,8 @@
 			"valid": true,
 			"native": {"name": "Ads", "action": "unbound", "updateFrequency": "EveryDay", "bindAddress": "", "customList": "",
 				"feeds": [
-					{"header": "Hosts", "state": "enabled", "format": "auto", "url": "https://example.com/hosts", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_dnsbl_post_y.py", "action": "permit"},
-					{"header": "More", "state": "enabled", "format": "auto", "url": "https://example.com/more", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_dnsbl_post_y.py", "action": "deny"}
+					{"header": "Hosts", "state": "enabled", "format": "auto", "url": "https://example.com/hosts", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_dnsbl_post_y.py", "catalogFeed": "", "catalogSource": false, "catalogScript": false, "action": "permit"},
+					{"header": "More", "state": "enabled", "format": "auto", "url": "https://example.com/more", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_dnsbl_post_y.py", "catalogFeed": "", "catalogSource": false, "catalogScript": false, "action": "deny"}
 				]}
 		},
 		{

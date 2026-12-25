@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
@@ -72,28 +73,28 @@ type Store struct {
 	schema       Schema
 	initialized  bool
 	revision     uint64
-	values       map[string]map[string]any      // projection → field → value; replaced whole, never changed in place
-	pendingToken json.RawMessage                // Stored.PendingToken of the last read
-	pendingApply bool                           // Stored.PendingApply of the last read
-	fileToken    string                         // Stored.FileToken of the last read
-	lifecycle    [2]string                      // Stored.Lifecycle and Stored.PkgOp of the last read
-	renamed      Renamed                        // what the last read sanitised (nil: nothing); every write names it until a read finds none
-	notifier     Notifier                       // nil: no one is told
-	nmu          sync.Mutex                     // held across a call of the notifier, so that the last one told is the latest
-	faults       []string                       // what the last load left out
-	reported     []string                       // what the host finds wrong (Report)
-	refuse       Refusal                        // nil: the host refuses nothing
-	notified     *[]string                      // the faults the notifier last took (at start: none)
-	watch        []func()                       // who is told a revision moved
-	fieldNames   map[string]map[string][]string // the former names of the credential fields, by set and field
+	values       map[string]map[string]any // projection → field → value; replaced whole, never changed in place
+	pendingToken json.RawMessage           // Stored.PendingToken of the last read
+	pendingApply bool                      // Stored.PendingApply of the last read
+	fileToken    string                    // Stored.FileToken of the last read
+	lifecycle    [2]string                 // Stored.Lifecycle and Stored.PkgOp of the last read
+	renamed      Renamed                   // what the last read sanitised (nil: nothing); every write names it until a read finds none
+	notifier     Notifier                  // nil: no one is told
+	nmu          sync.Mutex                // held across a call of the notifier, so that the last one told is the latest
+	faults       []string                  // what the last load left out
+	reported     []string                  // what the host finds wrong (Report)
+	refuse       Refusal                   // nil: the host refuses nothing
+	notified     *[]string                 // the faults the notifier last took (at start: none)
+	watch        []func()                  // who is told a revision moved
+	catalog      feedbundle.Catalog        // what GetClear takes from the feeds catalog
 }
 
-// RenameCredentials has GetClear("credentials") give the value of a renamed field by each of its names, as a stored set and a stored
-// feed may use any of them (#5692): former is the former names, by set and field. What the store holds stays as stored.
-func (s *Store) RenameCredentials(former map[string]map[string][]string) {
+// UseCatalog has GetClear answer the settings as an Update runs them with the feeds catalog c (#5692): fromCatalog. What the store holds
+// stays as stored.
+func (s *Store) UseCatalog(c feedbundle.Catalog) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.fieldNames = former
+	s.catalog = c
 }
 
 // byEachName adds to the sets of the credentials projection the names they lack. The value under a new name is the one in force.
@@ -593,9 +594,7 @@ func (s *Store) GetClear(id string) (map[string]any, error) {
 		return nil, &ConflictError{Message: "the settings are not initialized yet"}
 	}
 	values := cloneValues(s.values[id])
-	if sets, _ := values["sets"].([]any); id == "credentials" {
-		byEachName(sets, s.fieldNames)
-	}
+	fromCatalog(id, values, s.catalog)
 	return values, nil
 }
 

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 )
 
 type credentialsBackend struct{ sets string }
@@ -26,7 +28,7 @@ func TestARenamedCredentialFieldIsReadByEachName(t *testing.T) {
 		t.Fatal(err)
 	}
 	fields := map[string][]string{"token": {"api_key", "key"}, "absent": {"gone"}}
-	st.RenameCredentials(map[string]map[string][]string{"acme": fields, "new": fields})
+	st.UseCatalog(feedbundle.Catalog{Renamed: map[string]map[string][]string{"acme": fields, "new": fields}})
 	got, err := st.GetClear("credentials")
 	if err != nil {
 		t.Fatal(err)

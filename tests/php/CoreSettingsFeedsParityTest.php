@@ -223,7 +223,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 	/**
 	 * A fixture `input` with every field it leaves out at its native default: action Disabled, updateFrequency Never, bindAddress,
 	 * and customList '', suppressionCidr 0 (IPv4), whoisConvert false (IP); a feed enabled, auto, url, credentials,
-	 * preScript and postScript '', action deny (DNSBL); listClass none (IP).
+	 * preScript, postScript and catalogFeed '', catalogSource and catalogScript FALSE, action deny (DNSBL); listClass none (IP).
 	 *
 	 * @param array<string, mixed> $input
 	 * @return array<string, mixed>
@@ -238,7 +238,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 			$group['whoisConvert'] = FALSE;
 			$group['listClass'] = 'none';
 		}
-		$feed = ['state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''] + ($projection === 'feeds/dnsbl' ? ['action' => 'deny'] : []);
+		$feed = ['state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE] + ($projection === 'feeds/dnsbl' ? ['action' => 'deny'] : []);
 		$group = array_merge($group, $input);
 		$group['feeds'] = array_map(static fn(array $posted): array => array_merge($feed, $posted), $input['feeds'] ?? []);
 		return $group;

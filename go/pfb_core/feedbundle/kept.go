@@ -35,10 +35,10 @@ func Installed(share, stateDir string, logf func(string, ...any)) *Bundle {
 	return Newest(logf, filepath.Join(share, fileName), filepath.Join(stateDir, fileName))
 }
 
-// RenamedFields is Renamed of the installed bundle, for a process that reads credential sets beside Core: an Update, and the hooks
-// outside one. Core logs a bundle that cannot be used, so this does not. A variable for the tests alone.
-var RenamedFields = func(share, stateDir string) map[string]map[string][]string {
-	return Installed(share, stateDir, func(string, ...any) {}).Renamed()
+// InstalledCatalog is the Catalog of the installed bundle, for a process that reads the settings beside Core: an Update, the hooks
+// outside one, and a check of settings. Core logs a bundle that cannot be used, so this does not. A variable for the tests alone.
+var InstalledCatalog = func(share, stateDir string) Catalog {
+	return Installed(share, stateDir, func(string, ...any) {}).Names()
 }
 
 // Kept is the feeds bundle Core uses, with the newer one it downloaded that waits for the administrator. How it follows the

@@ -48,7 +48,28 @@ fails without one while **Require Converter Scripts** is on:
 - A script comes with the catalog, in the feeds bundle (above). A new one is named `<type>_pre_pfB_<Name>.star`.
 
 When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as
-present and does not offer it again. The group keeps the URL it has, until an administrator changes it.
+present and does not offer it again. A row that does not take its source from the catalog (below) keeps the URL it has, until an administrator changes it.
+
+## A feed's ID
+
+Every feed and alternate of the catalog has an `id`, unique within its type (IPv4, IPv6 or DNSBL) and permanent: never change one or give it to another feed.
+A feed of a list can hold that ID (issue #5692), in these cells of its row:
+
+| Cell | Meaning |
+|---|---|
+| `catalog_feed` | The ID |
+| `catalog_source` | `on`: Core takes the address and the way the credentials are sent from the catalog whenever it checks or downloads the feed |
+| `catalog_script` | `on`: Core takes the Pre-process Script from the catalog whenever it builds the list |
+
+- So a feed that moves needs only a new `url` in the catalog, and nobody edits a list. No part of pfBlockerNG writes a new address into the configuration by itself.
+- The row keeps its own `url`, credential cells and `script_pre` beside them. Core uses those when the catalog in use has no feed with that
+  ID, and so does an older version of pfBlockerNG, which ignores the three cells.
+- Everything else of the row, such as its name, state, format and action, is the user's. The catalog only fills it in when the feed is added.
+- Core records the source that a feed has (`<header>.orig.src`) and sends no `If-None-Match` or `If-Modified-Since` of one source to
+  another. So the next check of a feed that moved, on its schedule, downloads the whole list, and so does a forced download. An Update that does not check the
+  feed uses the list it has, as for any other feed. The first check after an upgrade from a version without the record downloads the whole list too.
+- A feed that no longer exists stays in the catalog with the status `discontinued`, and a script that lists may name stays in the
+  bundle.
 
 ## Credential sets
 
@@ -85,7 +106,7 @@ fields go:
 Field IDs are permanent: never reuse one for something else. So are the groups `PRI1` (IPv4) and `ADs_Basic` (DNSBL), which the setup wizard adds.
 
 - **Rename:** give the new field the old ID, `"was": ["api_key"]`. Stored sets and feeds keep working by either name, without a
-  configuration write: Core reads them so (`settings.Store.RenameCredentials`), and the pages (`pfb_credential_sets()`).
+  configuration write: Core reads them so (`settings.Store.UseCatalog`), and the pages (`pfb_credential_sets()`).
   A catalog without the rename, such as the package's after **Off**, knows neither: a set saved, or a feed added, by the new name then needs its
   value entered again.
 - **Split:** add the new fields without `was`. They start empty, and the feeds wait for their values.

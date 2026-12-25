@@ -313,6 +313,12 @@ func corpusInput(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) (Input
 		if g.Kind == "ipv4" {
 			group["suppressionCidr"] = int64(0)
 		}
+		for _, row := range feeds { // the validators are of the source the feed has
+			feed := candidate{feed: feedFor(g.Kind, group, row.(map[string]any), nil), stage: stages[g.Kind], dir: dirs[g.Kind]}
+			if source, ok := probeIdentity(feed); ok {
+				writeFile(t, feed.path(sourceRecord), source)
+			}
+		}
 		p := settings["feeds/"+g.Kind]
 		p["groups"] = append(p["groups"].([]any), group)
 	}

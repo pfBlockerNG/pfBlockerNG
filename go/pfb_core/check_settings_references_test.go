@@ -106,14 +106,14 @@ func TestCheckSettingsAcceptsAMissingCredentialThatWasInForce(t *testing.T) {
 
 // #4549, #5692: a field that the feeds catalog renamed has its value by each name, as the Update reads it.
 func TestCheckSettingsFindsARenamedCredentialField(t *testing.T) {
-	savedShare, savedFields := coreShare, feedbundle.RenamedFields
-	defer func() { coreShare, feedbundle.RenamedFields = savedShare, savedFields }()
+	savedShare, savedCatalog := coreShare, feedbundle.InstalledCatalog
+	defer func() { coreShare, feedbundle.InstalledCatalog = savedShare, savedCatalog }()
 	coreShare = func() (string, error) { return "/core/share", nil }
-	feedbundle.RenamedFields = func(share, state string) map[string]map[string][]string {
+	feedbundle.InstalledCatalog = func(share, state string) feedbundle.Catalog {
 		if share != "/core/share" || state != share {
 			t.Errorf("the renamed fields come from %q and %q, want Core's share alone", share, state)
 		}
-		return map[string]map[string][]string{"acme": {"token": {"key"}}}
+		return feedbundle.Catalog{Renamed: map[string]map[string][]string{"acme": {"token": {"key"}}}}
 	}
 	feed := func(field string) string {
 		return referring("Deny_Both", feedOf(`"url":"https://a.example/{`+field+`}","credential":"acme"`))
@@ -125,6 +125,39 @@ func TestCheckSettingsFindsARenamedCredentialField(t *testing.T) {
 		exit, stdout, stderr = checkAgainst(t, current, feed("no"))
 		wantVerdict(t, exit, stdout, stderr, where, "credential_fields_missing", map[string]any{"set": "acme", "fields": []any{"no"}})
 	}
+}
+
+// #5692: a feed that takes its source or script from the feeds catalog is checked with the catalog's, as an Update runs it.
+func TestCheckSettingsChecksWhatAFeedTakesFromTheCatalog(t *testing.T) {
+	savedShare, savedCatalog := coreShare, feedbundle.InstalledCatalog
+	defer func() { coreShare, feedbundle.InstalledCatalog = savedShare, savedCatalog }()
+	coreShare = func() (string, error) { return packageShare, nil }
+	feedbundle.InstalledCatalog = func(string, string) feedbundle.Catalog {
+		return feedbundle.Catalog{Feeds: map[string]map[string]feedbundle.Source{"ipv4": {
+			"moved": {URL: "https://b.example/{token}", Credential: "gone", Script: "ip_pre_pfB_AWS_EU.star"}}}}
+	}
+	scripts := filepath.Join(t.TempDir(), "scripts.json")
+	if err := os.WriteFile(scripts, []byte(`[]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--check-settings", "--list-scripts", scripts}
+	const saved = `"url":"https://a.example/l","preScript":"ip_pre_pfB_Former.star","catalogFeed":"moved",`
+	const feed = "feeds/ipv4.groups[0].feeds[0]"
+	exit, stdout, stderr := runCheckSettings(t, args, referring("Deny_Both", feedOf(saved+`"catalogSource":true,"catalogScript":true`)))
+	wantVerdict(t, exit, stdout, stderr, feed+".credential", "unknown_credential_set", map[string]any{"set": "gone"})
+	exit, stdout, stderr = runCheckSettings(t, args, referring("Deny_Both", feedOf(saved+`"catalogScript":true`)))
+	wantVerdict(t, exit, stdout, stderr, feed, "", nil)
+	exit, stdout, stderr = runCheckSettings(t, args, referring("Deny_Both", feedOf(saved+`"catalogSource":false`)))
+	wantVerdict(t, exit, stdout, stderr, feed+".preScript", "unknown_list_script", map[string]any{"script": "ip_pre_pfB_Former.star"})
+
+	// The settings in force are looked at the same way, so what a new catalog asks for refuses no other change
+	current := filepath.Join(t.TempDir(), "current.json")
+	doc := referring("Deny_Both", feedOf(saved+`"catalogSource":true,"catalogScript":true`))
+	if err := os.WriteFile(current, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exit, stdout, stderr = runCheckSettings(t, append(args, "--current-settings", current), doc)
+	wantVerdict(t, exit, stdout, stderr, feed, "", nil)
 }
 
 // #4549: a list script's name must be that of a script the administrator has, which the platform names, or of one Core ships,

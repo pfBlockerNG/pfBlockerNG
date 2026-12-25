@@ -589,6 +589,7 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
     headers name (`credential_fields_missing`): what makes an Update report `credential_missing` when the feed has to run. A
     feed on `hold` that has its list makes no request and reports nothing, but is refused all the same. Both are at the feed's `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
     group were on, is accepted. A field that the `feeds.bundle` of Core's share renamed has its value by its old and its new name, as in an Update.
+    A feed that takes its source or script from the catalog (`catalogSource`, `catalogScript`) is checked with what that `feeds.bundle` gives it, here and below.
   - With `--list-scripts`, which names a file (an absolute path) with the names of the administrator's list scripts as a JSON list of strings
     (`["ip_pre_mine.star"]`), a feed's `preScript` or `postScript` (`unknown_list_script`) that is not the name of a script of the group's
     type and slot, or is neither in that list nor in the `feeds.bundle` of Core's share, whose scripts need no naming. A newer
@@ -831,7 +832,17 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `basicUser`, `basicPassword` | string: the set's fields sent as Basic credentials, `""` |
 | `headers` | list keyed by `name` of `{name, value}`: the request headers; `[]` |
 | `preScript`, `postScript` | string, a file name in Core's script directory or `""`; not `.` or `..`, no leading `-`, `/` or control character; `""` |
+| `catalogFeed` | string `[a-z0-9_]{0,64}`: the ID of the feed in the [feeds catalog](#the-feeds-bundle) (issue #5692), `""` for none; `""` |
+| `catalogSource` | bool: take the source from the catalog's feed; `false` |
+| `catalogScript` | bool: take the pre-process script from the catalog's feed; `false` |
 | `action` (DNSBL) | enum `deny` `permit`, `deny` |
+
+With `catalogSource`, a check or download of the feed takes `url`, `credentials`, `credential`, `basicUser`, `basicPassword` and `headers` as a whole from the feed
+of the catalog in use that has the ID `catalogFeed`, and with `catalogScript` its `preScript` (`""` when that feed names none). Core
+looks them up in each Update and writes nothing, so a read of the settings answers what is stored: the feed's own values. Those stay
+required, and an Update uses them when the catalog has no feed with that ID, for a feed of the formats `geoip`, `asn`, `whois` and
+`rsync`, and for a catalog URL with `_API_KEY_`, which the user has to fill in (the last two cases keep the feed's own source only).
+An unknown ID is no error.
 
 The adapter answers only groups and feeds that pass these rules; one that does not (a duplicate or reserved header, an
 empty name or header, an IP name over 24 characters) is left out of the read and left alone by a write. A name or a
@@ -1677,7 +1688,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `probe_failed` | download | the archive is damaged |
 | `probe_record_remove_failed` | download | what an earlier check kept could not be removed |
 | `probe_source_write_failed` | download | what the check downloaded could not be recorded, so the feed is not run |
-| `probe_unavailable` | download | what an earlier check kept for another URL could not be removed, so the feed is not run |
+| `probe_unavailable` | download | what an earlier check kept for another URL could not be removed, or which URL the feed has now could not be recorded, so the feed is not run |
 | `proxy_unusable` | download | the proxy of the settings cannot be used for the download |
 | `publication_failed` | download | the download of an Extra could not be put in place |
 | `regex_cap_exceeded` | parse, apply | the feed's regex rules are more, or compile to more instructions, than one feed may have: the new list is refused, or served without them |

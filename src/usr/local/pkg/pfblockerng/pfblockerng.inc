@@ -3267,6 +3267,8 @@ const PFB_CORE_FEED_SECTIONS = ['feeds/ipv4' => 'pfblockernglistsv4', 'feeds/ipv
 // The Groups editor's update frequencies, and its feed states (native => stored)
 const PFB_CORE_FEED_CRON = ['Never', '01hour', '02hours', '03hours', '04hours', '06hours', '08hours', '12hours', 'EveryDay', 'Weekly'];
 const PFB_CORE_FEED_STATES = ['enabled' => 'Enabled', 'disabled' => 'Disabled', 'hold' => 'Hold', 'flex' => 'Flex'];
+// issue #5692: a feed's ID in the feeds catalog, or none
+const PFB_CATALOG_FEED_ID = '/^[a-z0-9_]{0,64}$/D';
 // Kept in $pfb like the other runtime paths, so a unit test points them at its own files. The socket's directory and the socket are
 // open to unbound's group (0750, 0660; issue #4250), which pfB-DNS runs in; without that user they are root's alone (0700, 0600).
 $pfb['core_socket'] = '/var/run/pfb_core/api.sock';
@@ -6560,6 +6562,7 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
 function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $stored = FALSE): array {
 	$text = static fn(mixed $v): ?string => is_string($v) && preg_match('/[\p{C}<>"]/u', $v) === 0 ? NULL : 'holds a control character, < > or "';
 	$string = static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string';
+	$bool = static fn(mixed $v): ?string => is_bool($v) ? NULL : 'not a bool';
 	$script = static fn(mixed $v): ?string => $v === '' || (is_string($v) && pfb_core_script_name_valid($v)) ? NULL
 		: 'not a file name: not "." or "..", no leading "-", no "/" or control character';
 	$fields = [
@@ -6577,6 +6580,10 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 			|| count($h) !== 2 || !is_string($h['name'] ?? NULL) || !is_string($h['value'] ?? NULL)) === [] ? NULL : 'not a list of name and value',
 		'preScript'   => $script,
 		'postScript'  => $script,
+		// issue #5692: the feed of the feeds catalog, by its ID, and whether its source and its pre-process script are the catalog's
+		'catalogFeed'   => static fn(mixed $v): ?string => is_string($v) && preg_match(PFB_CATALOG_FEED_ID, $v) === 1 ? NULL : 'not an ID of the feeds catalog',
+		'catalogSource' => $bool,
+		'catalogScript' => $bool,
 	];
 	if ($gtype === 'dnsbl') {
 		$fields['action'] = static fn(mixed $v): ?string => in_array($v, ['deny', 'permit'], TRUE) ? NULL : 'not a valid value';
@@ -6605,7 +6612,8 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 
 /**
  * One stored group's feeds as Core's native feeds, keyed by row index (issue #3937): each token as the download path reads it, a
- * script its file name or none, and a row that breaks a rule of pfb_core_feed_faults() or repeats a header before it left out.
+ * script its file name or none, a catalog ID that is none left out, and a row that breaks a rule of pfb_core_feed_faults() or repeats a
+ * header before it left out.
  *
  * @param array<mixed> $stored
  * @return array<int, array<string, mixed>>
@@ -6628,7 +6636,9 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 		$feed = ['header' => $cell('header'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled', 'format' => $format,
 			'url' => $url, 'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'),
 			'basicPassword' => $cell('basic_password'), 'headers' => [],
-			'preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post'))];
+			'preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post')),
+			'catalogFeed' => preg_match(PFB_CATALOG_FEED_ID, $cell('catalog_feed')) === 1 ? $cell('catalog_feed') : '',
+			'catalogSource' => $cell('catalog_source') === 'on', 'catalogScript' => $cell('catalog_script') === 'on'];
 		// An entry that is no header keeps its place, without a name: the row then does not project, as no request is sent without a header
 		foreach (is_array($row['headers']['item'] ?? NULL) ? $row['headers']['item'] : [] as $header) {
 			$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
@@ -6861,15 +6871,18 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 	$was = $current['feeds'] ?? [];
 	$merged = pfb_core_merge_keyed($rows, $was, $wanted['feeds'], 'header', 'header', static function (?int $r, array $feed) use ($rows, $was, $scripts): array {
 		$row = $r === NULL ? [] : $rows[$r];
-		// A new row stores no key for a credential field left at its default
-		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], ...$scripts] : $was[$r];
+		// A new row stores no key for a credential or catalog field left at its default
+		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'catalogFeed' => '',
+			'catalogSource' => FALSE, 'catalogScript' => FALSE, ...$scripts] : $was[$r];
 		$url = pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']);
 		// The order the Groups editor stores a row in; the stored url depends on the format too (an ASN source is escaped)
 		$cells = ['format' => ['format', $feed['format']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]], 'url' => ['url', $url],
 			'credentials' => ['url', $url], 'header' => ['header', $feed['header']], 'credential' => ['credential', $feed['credential']],
 			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
 			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]],
-			'preScript' => ['script_pre', $feed['preScript']], 'postScript' => ['script_post', $feed['postScript']]];
+			'preScript' => ['script_pre', $feed['preScript']], 'postScript' => ['script_post', $feed['postScript']],
+			'catalogFeed' => ['catalog_feed', $feed['catalogFeed']], 'catalogSource' => ['catalog_source', $feed['catalogSource'] ? 'on' : ''],
+			'catalogScript' => ['catalog_script', $feed['catalogScript'] ? 'on' : '']];
 		if (array_key_exists('action', $feed)) {
 			$cells['action'] = ['action', ucfirst($feed['action'])];
 		}
@@ -20255,7 +20268,7 @@ function pfb_sync_policy_digest(array $projection): string {
  * receiver's local leaves, new rows get the editor's local defaults, absent rows drop with
  * their locals. The feed rows of a group do the same by their header, once the scripts of a group are on its feeds (issue #5976).
  * When the receiver's policy already equals the incoming one the result is identical (===) to $current so read, and merging twice equals merging once. An incoming script that pfBlockerNG ships
- * (issue #5136) fills an empty selection only; one that is kept out is reported in $ignored.
+ * (issue #5136) fills an empty selection only, and so does the choice of the catalog's (issue #5692); one that is kept out is reported in $ignored.
  *
  * A payload without any pfblockerngdns section (a sender older than #3770, which never sent the pfB-DNS enable) leaves
  * the receiver's pfblockerngdns section as it is, the enable included; a section that is present applies as usual,
@@ -20483,6 +20496,16 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 			if (!array_key_exists($k, $cur) && !$is_local($s, $q, $value) && ($merged = $node($s, $q, $value, NULL)) !== NULL) {
 				$out[$k] = $merged;
 			}
+		}
+		// issue #5692: the catalog's script is a choice of script too, so a feed with another script here keeps its own
+		if ($feed($p) && ($in['catalog_script'] ?? '') === 'on' && ($cur['catalog_script'] ?? '') !== 'on'
+		    && !in_array($cur['script_pre'] ?? '', array('', $in['script_pre'] ?? ''), TRUE)) {
+			if (isset($cur['catalog_script'])) {
+				$out['catalog_script'] = $cur['catalog_script'];
+			} else {
+				unset($out['catalog_script']);
+			}
+			$collect($s, array_merge($p, array('catalog_script')), 'on');
 		}
 		return $out === array() && $iv === NULL ? NULL : $out;
 	};
