@@ -83,7 +83,7 @@ final class GatewayPickersTest extends TestCase
 	/** What the pages set before these statements. */
 	private static function scope(string $page): array
 	{
-		return ['rowdata' => [], 'rowid' => 3, 'conf_type' => $page === self::GROUP ? 'pfblockernglistsv4' : 'pfblockerngafrica'];
+		return ['rowid' => 3, 'conf_type' => $page === self::GROUP ? 'pfblockernglistsv4' : 'pfblockerngafrica'];
 	}
 
 	#[DataProvider('choices')]

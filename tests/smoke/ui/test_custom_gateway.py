@@ -1,8 +1,8 @@
-"""Live proof that the Custom Gateway pickers select the stored gateway alone (issues #5908, #5939).
+"""Live proof that the Custom Gateway pickers select only the stored gateway, also when it is gone (#5908, #5939).
 
-Markers ``ui_render`` and ``ui_e2e``: the test reads the pages, and stores settings for them first. The pages use
-pfSense's own form classes. pfSense's ``Form_Select``
-takes the names ``1e1`` and ``10e0`` as one value, and a browser submits the last selected option.
+Markers ``ui_render`` and ``ui_e2e``: the tests store settings, read the pages, and save them after the gateways are
+deleted. The pages use pfSense's own form classes. pfSense's ``Form_Select`` takes the names ``1e1`` and ``10e0`` as one
+value, and a browser submits the last selected option.
 """
 
 from __future__ import annotations
