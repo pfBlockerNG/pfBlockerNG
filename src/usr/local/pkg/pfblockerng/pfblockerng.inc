@@ -32239,6 +32239,10 @@ function pfblockerng_sync_on_changes() {
 							$sync_to_ip = $sync_to_ip_ascii;
 						}
 					}
+					// issue #6001: bracket an IPv6 target in the log and status. $sync_to_ip stays bare.
+					if (is_ipaddrv6((string) $sync_to_ip_display)) {
+						$sync_to_ip_display = "[{$sync_to_ip_display}]";
+					}
 
 					$validate = TRUE;
 					$error = '| ';
