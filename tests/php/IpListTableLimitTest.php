@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/UpdatePassTrait.php';
@@ -207,14 +208,62 @@ final class IpListTableLimitTest extends TestCase
 		$this->iprange("echo 198.51.100.0/28\n");
 		$log = $this->download('Feed', self::hosts(15));
 		$fits = $this->text($this->member('Feed'));
-		$this->assertStringStartsWith("198.51.100.0/28\n", $fits, "the list fits once it is aggregated\n{$log}");
-		$this->assertStringEndsWith("198.51.100.15\n", $fits, 'and it is read to its end');
+		$this->assertSame("198.51.100.0/28\n", $fits, "the list fits once it is aggregated\n{$log}");
 		$this->assertSame([], $this->open());
 
 		$this->iprange("cat \"\$1\"\n");
 		$this->download('Feed', self::hosts(16));
 		$this->assertSame($fits, $this->text($this->member('Feed')), 'one that does not fit is refused');
 		$this->assertArrayHasKey('pfB_Probe_v4', $this->open());
+	}
+
+	/** The even hosts of a network first, then the odd ones: the first half aggregates to nothing, the whole to one network. */
+	public function testAListThatAggregatesOnlyAsAWholeLoads(): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
+		$this->iprange("[ \"\$(sort -u \"\$1\" | grep -c .)\" = 16 ] && echo 198.51.100.0/28 || cat \"\$1\"\n");
+		$this->limit(5);
+		$this->download('Feed', "192.0.2.9\n");
+		$this->assertSame("192.0.2.9\n", $this->text("{$this->dir}/kernel/pfB_Probe_v4"), 'given: the earlier list is loaded');
+
+		$rows = '';
+		foreach ([0, 1] as $odd) {
+			for ($i = 0; $i < 16; $i += 2) {
+				$rows .= '198.51.100.' . ($i + $odd) . "\n";
+			}
+		}
+		$log = $this->download('Feed', $rows);
+
+		$this->assertSame("198.51.100.0/28\n", $this->text("{$this->dir}/kernel/pfB_Probe_v4"), $log);
+		$this->assertSame([], $this->open());
+	}
+
+	/** With CIDR Aggregation on a list is read up to four times the limit before it is refused. */
+	public function testAggregationHasACeilingToo(): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
+		$this->iprange("echo run >> {$this->dir}/iprange.log\ncat \"\$1\"\n");
+		$this->download('Feed', self::hosts(self::LIMIT));
+		$this->assertFileDoesNotExist("{$this->dir}/iprange.log", 'a list within the limit is not aggregated while it is read');
+
+		$log = $this->download('Feed', self::hosts(200) . "300.300.300.300\n");
+
+		$this->assertStringContainsString('More than ' . self::LIMIT . ' networks', $log);
+		$this->assertStringNotContainsString('Parse Errors', $log, 'the row that cannot be read stands after the ceiling');
+		$this->assertSame(1, substr_count($this->text("{$this->dir}/iprange.log"), 'run'));
+	}
+
+	public function testTheRowsHeldForAggregationStayWithinTheCeiling(): void
+	{
+		$this->iprange("printf '198.51.100.0/24\\n'\n");
+		$rows = '';
+		$checked = $longest = 0;
+		for ($i = 0; $i < 5000; $i++) {
+			$rows .= '198.51.100.' . ($i % 250) . "\n";
+			$this->assertFalse(pfb_ip_list_over_limit($rows, $checked, 10, FALSE, TRUE));
+			$longest = max($longest, substr_count($rows, "\n"));
+		}
+		$this->assertLessThanOrEqual(80, $longest, 'at most twice the ceiling of 40 rows');
 	}
 
 	public function testAnAggregationThatFailsCountsTheRows(): void
@@ -266,6 +315,78 @@ final class IpListTableLimitTest extends TestCase
 
 		$this->assertSame("45.33.32.1\n", $this->text($this->member('Feed')), 'the last good list stays');
 		$this->assertStringNotContainsString('45.33.32.77', $this->text(pfb_supp_applied_path()), 'and the change counts as applied, so later passes do not build the lists again');
+	}
+
+	/** @return array<string, array{string, list<string>, string}> family, the hosts of the good list, the suppressed one */
+	public static function families(): array
+	{
+		return [
+			'IPv4' => ['v4', ['45.33.32.1', '45.33.32.2', '45.33.32.3'], '/32'],
+			'IPv6' => ['v6', ['2606:4700::1', '2606:4700::2', '2606:4700::3'], '/128'],
+		];
+	}
+
+	/** @param list<string> $hosts */
+	#[DataProvider('families')]
+	public function testARemovedSuppressionEntryComesBackIntoTheKeptList(string $family, array $hosts, string $mask): void
+	{
+		$this->suppressDouble();
+		$this->suppress($family, "{$hosts[1]}{$mask}\n{$hosts[2]}{$mask}\n");
+		$this->download('Feed', implode("\n", $hosts) . "\n", $family);
+		$this->assertSame("{$hosts[0]}\n", $this->table($family), 'given: two hosts are suppressed');
+		$this->download('Feed', $this->tooMany($family), $family);
+		$this->assertArrayHasKey("pfB_Probe_{$family}", $this->open(), 'given: the next download is refused');
+
+		$this->suppress($family, "{$hosts[2]}{$mask}\n");
+		$log = $this->pass('cron');
+
+		$this->assertSame("{$hosts[0]}\n{$hosts[1]}\n", $this->table($family), "the host that is no longer suppressed is back, the other one is not\n{$log}");
+		$this->assertStringNotContainsString($hosts[1], $this->text(pfb_supp_applied_path()));
+		$this->assertArrayHasKey("pfB_Probe_{$family}", $this->open(), 'the download is still refused');
+
+		$log = $this->pass('cron');
+		$this->assertStringNotContainsString('More than ', $log, 'the change is applied once');
+	}
+
+	/** @param list<string> $hosts */
+	#[DataProvider('families')]
+	public function testSuppressionTurnedOffWhileTheDownloadIsRefused(string $family, array $hosts, string $mask): void
+	{
+		$this->suppressDouble();
+		$this->suppress($family, "{$hosts[1]}{$mask}\n");
+		$this->download('Feed', implode("\n", $hosts) . "\n", $family);
+		$this->assertSame("{$hosts[0]}\n{$hosts[2]}\n", $this->table($family), 'given: one host is suppressed');
+
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/suppression', '');
+		$log = $this->download('Feed', $this->tooMany($family), $family);
+
+		$this->assertStringContainsString('More than ' . self::LIMIT . ' networks', $log, 'given: the download of the same Update is refused');
+		$this->assertSame(implode("\n", $hosts) . "\n", $this->table($family), $log);
+	}
+
+	/** Advanced Invert keeps no copy from before Suppression: such a list stays as it is until a download fits. */
+	public function testAnInvertedListWaitsForADownloadThatFits(): void
+	{
+		$this->suppress('v4', "45.33.32.2/32\n");
+		$invert = function (string $body): string {
+			$this->configure([['Feed', $body]]);
+			config_set_path('installedpackages/pfblockernglistsv4/config/0/autoaddrnot_in', 'on');
+			touch("{$GLOBALS['pfb']['nativedir']}/Feed_v4.update");
+			return $this->pass();
+		};
+		$native = "{$GLOBALS['pfb']['nativedir']}/Feed_v4.txt";
+		$invert("45.33.32.1\n45.33.32.2\n");
+		file_put_contents($native, "45.33.32.1\n");	// as Suppress on the Alerts page leaves it
+		$invert($this->tooMany('v4'));
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: the next download is refused');
+
+		$this->suppress('v4', '');
+		$log = $this->pass('cron');
+		$this->assertSame("45.33.32.1\n", $this->text($native));
+		$this->assertStringContainsString('[ Feed_v4 ] The removed Suppression entries wait for a download that fits', $log);
+
+		$invert("45.33.32.1\n45.33.32.2\n");
+		$this->assertSame("45.33.32.1\n45.33.32.2\n", $this->text($native), 'a download that fits brings the host back');
 	}
 
 	public function testTheEntryNamesTheLimitTheListWasReadWith(): void
@@ -420,6 +541,38 @@ final class IpListTableLimitTest extends TestCase
 	private function limit(int $limit): void
 	{
 		config_set_path('system/maximumtableentries', (string) $limit);
+	}
+
+	/** The pf table, with a carved IPv6 host written as a host. */
+	private function table(string $family): string
+	{
+		return str_replace('/128', '', $this->text("{$this->dir}/kernel/pfB_Probe_{$family}"));
+	}
+
+	private function suppress(string $family, string $entries): void
+	{
+		$ip = 'installedpackages/pfblockerngipsettings/config/0';
+		config_set_path("{$ip}/suppression", 'on');
+		config_set_path("{$ip}/{$family}suppression", $entries === '' ? '' : base64_encode($entries));
+	}
+
+	private function tooMany(string $family): string
+	{
+		$rows = '';
+		for ($i = 1; $i <= self::LIMIT + 1; $i++) {
+			$rows .= $family === 'v4' ? "45.33.32.{$i}\n" : '2606:4700::' . dechex($i) . "\n";
+		}
+		return $rows;
+	}
+
+	/** A list script whose 'suppress' drops each suppressed host from the list. */
+	private function suppressDouble(): void
+	{
+		$GLOBALS['pfb']['script'] = "{$this->dir}/bin/script.sh";
+		file_put_contents($GLOBALS['pfb']['script'], "#!/bin/sh\n[ \"\$1\" = suppress ] && [ \"\$2\" != suppressheader ] || exit 0\n"
+			. "sed 's,/32\$,,' " . escapeshellarg($GLOBALS['pfb']['supptxt']) . " > \"\$3/work\"\n"
+			. "grep -vxFf \"\$3/work\" \"\$3/\$2.txt\" > \"\$3/work2\"; mv \"\$3/work2\" \"\$3/\$2.txt\"; rm \"\$3/work\"\n");
+		chmod($GLOBALS['pfb']['script'], 0755);
 	}
 
 	private function iprange(string $body): void
