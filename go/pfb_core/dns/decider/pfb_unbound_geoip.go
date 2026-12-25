@@ -5,6 +5,7 @@ package decider
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -32,15 +33,49 @@ func (m *pfbUnbound) maxmindFor(replyLogging bool) bool {
 	if open || !replyLogging || !isFile(m.maxmindDB) {
 		return open && replyLogging
 	}
-	reader, err := maxminddb.Open(m.maxmindDB)
-	if err != nil {
-		pyStderr("[pfBlockerNG]: Failed to open MaxMind DB: " + err.Error())
+	reader, file := m.readMaxmind()
+	if reader == nil {
 		return false
 	}
 	m.maxmindMu.Lock()
-	m.maxmind = reader
+	m.maxmind, m.maxmindFile = reader, file
 	m.maxmindMu.Unlock()
 	return true
+}
+
+// readMaxmind opens the database there is now; nil when it does not open, which is reported.
+func (m *pfbUnbound) readMaxmind() (*maxminddb.Reader, os.FileInfo) {
+	file, err := os.Stat(m.maxmindDB) // before the open: a file that replaces it meanwhile is then taken for a new one
+	if err == nil {
+		var reader *maxminddb.Reader
+		if reader, err = maxminddb.Open(m.maxmindDB); err == nil {
+			return reader, file
+		}
+	}
+	pyStderr("[pfBlockerNG]: Failed to open MaxMind DB: " + err.Error())
+	return nil, nil
+}
+
+// refreshMaxmind opens the database an Update published since the reader was opened (issue #5907: MaxMind requires current data). One that
+// does not open leaves the reader as it is.
+func (m *pfbUnbound) refreshMaxmind() {
+	m.maxmindMu.RLock()
+	open, was := m.maxmind != nil, m.maxmindFile
+	m.maxmindMu.RUnlock()
+	now, err := os.Stat(m.maxmindDB)
+	if !open || err != nil || os.SameFile(now, was) && now.ModTime().Equal(was.ModTime()) && now.Size() == was.Size() {
+		return
+	}
+	reader, file := m.readMaxmind()
+	if reader == nil {
+		return
+	}
+	m.maxmindMu.Lock()
+	if m.maxmind != nil { // else closed meanwhile
+		m.maxmind, m.maxmindFile, reader = reader, file, m.maxmind
+	}
+	m.maxmindMu.Unlock()
+	reader.Close()
 }
 
 // closeMaxmind is deinit's close of the reader. It waits for the lookups in flight, which are short, and a lookup that
@@ -59,6 +94,9 @@ func (m *pfbUnbound) closeMaxmind() {
 // reader refuses is such a failure). rAddr comes from the answer: a failure is written at most once per
 // SILENCE_LOG_INTERVAL, else each distinct answer would add a py_error.log row.
 func (m *pfbUnbound) geoIPCode(settings *pfbSettings, rAddr string) string {
+	if m.maxmindCheck.due(m.now()) {
+		m.refreshMaxmind()
+	}
 	code, failure := m.geoIPLookup(settings, rAddr)
 	if failure != "" && m.geoIPFloor.due(m.now()) {
 		pyStderr(failure) // after the reader is released: a write that waits does not hold Close off
