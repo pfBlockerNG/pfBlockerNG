@@ -29,9 +29,9 @@ type Keeper struct {
 	logf    func(string, ...any)
 	kick    chan struct{} // there is something to ask for
 	denied  chan netip.Addr
-	opening chan struct{} // holds a token for each reply that open works on
-	on      atomic.Bool   // table is not nil
-	done    chan struct{} // closed once run has returned
+	opening chan struct{}  // holds a token for each reply that open works on
+	on      atomic.Bool    // table is not nil
+	work    sync.WaitGroup // what may use the Outpost link: run, and what looks at the neighbours
 
 	order      sync.Mutex // taken before mu: devices are told and applied one at a time, and Reply does not wait for a big neighbour table
 	mu         sync.Mutex
@@ -58,9 +58,9 @@ type waiting struct {
 // the device, with that address first, and does not wait: called one at a time, none tells an older state than the one before.
 func NewKeeper(ctx context.Context, ask func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error), look func(netip.Addr) func() Device,
 	logf func(string, ...any)) *Keeper {
-	k := &Keeper{ask: ask, look: look, logf: logf, kick: make(chan struct{}, 1), denied: make(chan netip.Addr, 64), done: make(chan struct{}), opening: make(chan struct{}, maxOpening), changed: map[key]bool{}, held: map[key]time.Time{}}
-	go k.run(ctx)
-	go func() {
+	k := &Keeper{ask: ask, look: look, logf: logf, kick: make(chan struct{}, 1), denied: make(chan netip.Addr, 64), opening: make(chan struct{}, maxOpening), changed: map[key]bool{}, held: map[key]time.Time{}}
+	k.work.Go(func() { k.run(ctx) })
+	k.work.Go(func() {
 		for {
 			select {
 			case client := <-k.denied:
@@ -69,12 +69,13 @@ func NewKeeper(ctx context.Context, ask func(context.Context, string, link.Pinho
 				return
 			}
 		}
-	}()
+	})
 	return k
 }
 
-// Wait returns once the Keeper has stopped after its ctx ended: no request is in progress then, and none follows.
-func (k *Keeper) Wait() { <-k.done }
+// Wait returns once the Keeper has stopped after its ctx ended: no request and no look is in progress then, and none follows
+// without another Reply.
+func (k *Keeper) Wait() { k.work.Wait() }
 
 // Protect has the clients on interfaces (none: off) protected, and with monitor what pfB-ZTA would deny logged. It never waits.
 func (k *Keeper) Protect(interfaces []string, monitor bool) {
@@ -122,7 +123,7 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.failed || k.late {
-		go open(nil)
+		k.work.Go(func() { open(nil) })
 		return nil
 	}
 	w := &waiting{done: make(chan struct{})}
@@ -133,7 +134,7 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 		k.late = k.late || w.pairs != nil && slices.Contains(k.waiting, w)
 		k.end(func(other *waiting) bool { return other == w })
 	})
-	go open(w)
+	k.work.Go(func() { open(w) })
 	return w.done
 }
 
@@ -211,7 +212,6 @@ func (k *Keeper) wake() {
 
 // run asks for one operation after the other until ctx ends.
 func (k *Keeper) run(ctx context.Context) {
-	defer close(k.done)
 	var pause time.Duration
 	for ctx.Err() == nil {
 		r, sleep := k.take(time.Now())

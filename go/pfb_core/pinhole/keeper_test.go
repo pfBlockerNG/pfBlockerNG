@@ -225,6 +225,28 @@ func TestWaitIsOverAtOnceWhenTheKeeperIsIdle(t *testing.T) {
 	}
 }
 
+// A look at the neighbours uses the Outpost link too: Wait is not over before it has ended (#5933).
+func TestWaitIsOverOnceTheLooksInProgressHaveEnded(t *testing.T) {
+	for name, begin := range map[string]func(k *kept){
+		"a reply":             func(k *kept) { k.Reply(clientA, answers(t, address(dest1, 60))) },
+		"a denied connection": func(k *kept) { k.Denied(clientA) },
+	} {
+		keeping(t, func(k *kept) {
+			k.wait = func(netip.Addr) { time.Sleep(time.Second) }
+			k.Protect(lan, false)
+			k.settle()
+			began := time.Now()
+			begin(k)
+			k.settle()
+			k.stop()
+			k.Wait()
+			if took := time.Since(began); took != time.Second {
+				t.Errorf("%s: Wait was over after %v, want the 1s that the look took", name, took)
+			}
+		})
+	}
+}
+
 // Two queries at once for one name both wait for the one pinhole.
 func TestASecondReplyWaitsForAPinholeOnItsWay(t *testing.T) {
 	keeping(t, func(k *kept) {
