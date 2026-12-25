@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -249,5 +250,53 @@ func TestAPolicyWithoutOneOfItsDNSBLGroupsDoesNotApply(t *testing.T) {
 	}
 	if got := g.Resolve(netip.MustParseAddr("192.0.2.10"), "", noon).Policies; !slices.Equal(got, []string{"p.lan", Baseline}) {
 		t.Errorf("the policies that apply: %v", got)
+	}
+}
+
+// Scenario (#5744): the networks that a policy covers are its clients', less those of a more specific User whom it does not cover, and with
+// the addresses that a User's MAC address has now. A Schedule makes them depend on the time.
+func TestTheNetworksThatAPolicyCovers(t *testing.T) {
+	c := Config{
+		Users: []User{{Name: "Kid", Identifiers: []string{phone}}, {Name: "Guests", Identifiers: []string{"192.0.2.0/24"}}, {Name: "Guard", Identifiers: []string{"192.0.2.128/25"}},
+			{Name: "Host", Identifiers: []string{"192.0.2.0"}}},
+		Groups: []Group{{ID: "g.guests", Name: "Guests", Users: []string{"Guests"}}, {ID: "g.kid", Name: "Kid", Users: []string{"Kid"}},
+			{ID: "g.net", Name: "Net", Networks: []string{"198.51.100.0/24", "198.51.100.64/26", "2001:db8::/64"}}},
+		Policies: []Policy{{ID: "p.guests", Name: "Guests", Enabled: true, Groups: []string{"g.guests"}}, {ID: "p.kid", Name: "Kid", Enabled: true, Groups: []string{"g.kid"}, Schedule: "Work"},
+			{ID: "p.net", Name: "Net", Enabled: true, Groups: []string{"g.net"}}, {ID: "p.off", Name: "Off", Groups: []string{"g.net"}}},
+	}
+	g, problems := compile(t, c, Platform{Schedules: map[string][]PlatformRange{"Work": {{Hour: "9:00-17:00"}}}})
+	if len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	known := map[netip.Addr]string{netip.MustParseAddr("203.0.113.5"): phone, netip.MustParseAddr("192.0.2.9"): phone, netip.MustParseAddr("2001:db8:1::5"): phone,
+		netip.MustParseAddr("203.0.113.6"): laptop, netip.MustParseAddr("fe80::5"): phone}
+	for _, w := range []struct {
+		why      string
+		policies []string
+		now      time.Time
+		want     string
+		timed    bool
+	}{
+		{"none", nil, noon, "", false},
+		{"one that is off", []string{"p.off"}, noon, "", false},
+		{"groups by network, one in another", []string{"p.net"}, noon, "198.51.100.0/24 2001:db8::/64", false},
+		{"less a host, half of it and another User's address", []string{"p.guests"}, noon, "192.0.2.1/32 192.0.2.10/31 192.0.2.12/30 192.0.2.16/28 192.0.2.2/31 192.0.2.32/27 192.0.2.4/30 192.0.2.64/26 192.0.2.8/32", false},
+		{"a MAC address, in its Schedule", []string{"p.kid"}, noon, "192.0.2.9/32 2001:db8:1::5/128 203.0.113.5/32", true},
+		{"and outside it", []string{"p.kid"}, noon.Add(6 * time.Hour), "", true},
+	} {
+		covered, timed := g.Covered(w.policies, known, w.now)
+		got := []string{}
+		for _, p := range covered {
+			got = append(got, p.String())
+		}
+		slices.Sort(got)
+		if strings.Join(got, " ") != w.want || timed != w.timed {
+			t.Errorf("%s: %q, timed %v; want %q, %v", w.why, got, timed, w.want, w.timed)
+		}
+	}
+	all := Config{Groups: []Group{{ID: "g", Name: "All", Networks: []string{"0.0.0.0/0"}}}, Policies: []Policy{{ID: "p", Name: "All", Enabled: true, Groups: []string{"g"}}}}
+	g, _ = compile(t, all, Platform{})
+	if got, _ := g.Covered([]string{"p"}, nil, noon); len(got) != 1 || got[0].String() != "0.0.0.0/0" {
+		t.Errorf("every address = %v; want 0.0.0.0/0", got)
 	}
 }

@@ -5619,6 +5619,7 @@ function pfb_core_pfbdns_settings(): array {
 		'ddrDoH443Interfaces' => (string) PfbConfig::read('dns/pfb_dns_ddr_doh_443_interfaces'),
 		'ztaMode'             => isset(pfb_zta_modes()[$zta = (string) PfbConfig::read('dns/pfb_zta_mode')]) ? $zta : 'off',
 		'ztaInterfaces'       => (string) PfbConfig::read('dns/pfb_zta_interfaces'),
+		'ztaExempt'           => (string) PfbConfig::read('dns/pfb_zta_exempt'),
 		'vipOnly'             => pfb_dns_listen_vip_only(),
 		'mode'                => PfbConfig::read('dns/pfb_dns_mode') === 'standalone' ? 'standalone' : 'unbound',
 		'servers'             => PfbConfig::read('dns/pfb_dns_servers') === 'custom' ? 'custom' : 'system',
@@ -5846,13 +5847,15 @@ function pfb_zta_modes(): array {
 }
 
 /**
- * The DNS General page's pfB-ZTA settings (issue #5744): a Mode, and interfaces of $valid_interfaces, which every Mode but off needs.
+ * The DNS General page's pfB-ZTA settings (issue #5744): a Mode, interfaces of $valid_interfaces, which every Mode but off needs, and one of
+ * $valid_aliases or none.
  *
  * @param array<string, mixed> $post
  * @param list<string> $valid_interfaces
+ * @param list<string> $valid_aliases
  * @return list<string>
  */
-function pfb_validate_zta_post(array $post, array $valid_interfaces): array {
+function pfb_validate_zta_post(array $post, array $valid_interfaces, array $valid_aliases): array {
 	$errors = [];
 	$mode = $post['pfb_zta_mode'] ?? '';
 	if (!is_string($mode) || !isset(pfb_zta_modes()[$mode])) {
@@ -5863,6 +5866,9 @@ function pfb_validate_zta_post(array $post, array $valid_interfaces): array {
 		$errors[] = gettext('Zero Trust: select interfaces from the list.');
 	} elseif ($interfaces === [] && $mode !== 'off') {
 		$errors[] = gettext('Zero Trust: select at least one interface, or set the Mode to Disabled.');
+	}
+	if (!in_array($post['pfb_zta_exempt'] ?? '', ['', ...$valid_aliases], TRUE)) {
+		$errors[] = gettext('Zero Trust: select an alias from the list.');
 	}
 	return $errors;
 }
@@ -5906,7 +5912,10 @@ function pfb_core_dns_platform(): array {
 		$info = get_interface_info($interface);
 		$own = $addrs([get_interface_ip($interface), get_interface_ipv6($interface)]);
 		$interfaces[$interface] = ['state' => ($info && ($info['status'] != 'up' || !$info['enable'])) ? 'down' : 'up', 'addresses' => $own,
-			'device' => (string) get_real_interface($interface)];	// #5744: what pf's rules know it by
+			// #5744: what pf's rules know it by, whether its networks are internal ones, and whether it is a bridge or a member of one
+			'device' => $device = (string) get_real_interface($interface),
+			'internal' => !interface_has_gateway($interface) && !interface_has_gatewayv6($interface),
+			'bridged' => str_starts_with($device, 'bridge') || (string) link_interface_to_bridge($interface) !== ''];
 		$carriers[] = ['description' => (string) $description, 'addresses' => $own];
 	}
 	$vips = [];

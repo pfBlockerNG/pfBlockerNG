@@ -35,6 +35,10 @@ type Interface struct {
 	State     string   `json:"state"`
 	Addresses []string `json:"addresses"`
 	Device    string   `json:"device,omitempty"` // the name the firewall's rules know it by; "": it has none
+	// Internal: the interface has no gateway, so its networks are the administrator's own. Bridged: it is a bridge or a member of one, where
+	// a neighbour's interface does not tell which of them its packets come in on. (#5744)
+	Internal bool `json:"internal,omitempty"`
+	Bridged  bool `json:"bridged,omitempty"`
 }
 
 // Carrier is one configured interface: its description and own addresses.

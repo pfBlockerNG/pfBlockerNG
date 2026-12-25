@@ -25,15 +25,15 @@ var table = func() ([]neighbour, error) {
 			if !ok || len(r.Addrs) <= syscall.RTAX_GATEWAY {
 				continue
 			}
-			link, ok := r.Addrs[syscall.RTAX_GATEWAY].(*route.LinkAddr)
+			mac, ok := r.Addrs[syscall.RTAX_GATEWAY].(*route.LinkAddr)
 			if !ok {
 				continue
 			}
 			switch a := r.Addrs[syscall.RTAX_DST].(type) {
 			case *route.Inet4Addr:
-				out = append(out, neighbour{netip.AddrFrom4(a.IP), net.HardwareAddr(link.Addr)})
+				out = append(out, neighbour{netip.AddrFrom4(a.IP), net.HardwareAddr(mac.Addr), r.Index})
 			case *route.Inet6Addr:
-				out = append(out, neighbour{netip.AddrFrom16(a.IP), net.HardwareAddr(link.Addr)})
+				out = append(out, neighbour{netip.AddrFrom16(a.IP), net.HardwareAddr(mac.Addr), r.Index})
 			}
 		}
 	}

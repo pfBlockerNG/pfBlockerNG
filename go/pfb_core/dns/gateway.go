@@ -445,6 +445,7 @@ type overlay interface {
 	Control(command ...string) (applied bool, message string, err error)
 	Hold(h *decider.Held, dns, policy map[string]any) error
 	DNSBL() *decider.DNSBLStatus
+	Bypass() decider.Bypass
 }
 
 // decider is the serving decider that takes Core's changes; nil when the gateway does not serve or booted no module. The caller
@@ -524,6 +525,14 @@ func (g *Gateway) SetPinholes(p Pinholes) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.holes = p
+}
+
+// Bypass is who pfB-DNS permits every domain now (#5744); the zero value when nothing serves.
+func (g *Gateway) Bypass() decider.Bypass {
+	if d := g.decider(); d != nil {
+		return d.Bypass()
+	}
+	return decider.Bypass{}
 }
 
 // SetLocal serves t as the local records (#4298): the gateway serving now and every later one; nil serves none.

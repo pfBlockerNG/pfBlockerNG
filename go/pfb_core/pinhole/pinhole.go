@@ -23,12 +23,18 @@ const (
 	maxTotal     = 65536 // pinholes of all devices; one reply opens a quarter of it at most
 )
 
-// Device is a client as the platform's neighbour table tells it: its MAC address, "" when none is known, and its addresses, the
-// one that asks first. Without a MAC address it is that one address.
+// Device is a client as the platform's neighbour table tells it: its MAC address, "" when none is known, the interface it is on, and its
+// addresses, the one that asks first. Without a MAC address it is that one address. The same MAC address on another interface is another
+// device: a host on one network can take the MAC address of a device on another.
 type Device struct {
-	MAC       string
-	Addresses []netip.Addr
+	MAC, Interface string
+	Addresses      []netip.Addr
 }
+
+// identity is what tells one device with a MAC address from another.
+type identity struct{ mac, iface string }
+
+func (d Device) identity() identity { return identity{d.MAC, d.Interface} }
 
 // Pinhole lets Client connect to Destination until Expires.
 type Pinhole struct {
@@ -41,7 +47,7 @@ type key struct{ client, destination netip.Addr }
 // Table holds in memory which destinations each device has open. The pinholes are the pairs of them with the device's addresses of the
 // same family, as no connection has both. It is for one goroutine at a time.
 type Table struct {
-	macs map[string]*device     // the devices with a MAC address
+	macs map[identity]*device   // the devices with a MAC address
 	of   map[netip.Addr]*device // the device of each address
 	all  queue
 	most crowd // every device, the one with the most pinholes first
@@ -61,7 +67,7 @@ type device struct {
 
 // New is an empty Table.
 func New() *Table {
-	return &Table{macs: map[string]*device{}, of: map[netip.Addr]*device{}, all: queue{which: inAll}}
+	return &Table{macs: map[identity]*device{}, of: map[netip.Addr]*device{}, all: queue{which: inAll}}
 }
 
 // Open opens the addresses of reply's answer to the client it goes to, whose device is not known: see openFor. It is for tests.
@@ -163,9 +169,9 @@ func (t *Table) place(to Device) (d *device, changed bool, closed []key) {
 		}
 		return alone(), true, closed
 	}
-	own := t.macs[to.MAC]
+	own := t.macs[to.identity()]
 	if own == nil {
-		own = t.device(Device{MAC: to.MAC})
+		own = t.device(Device{MAC: to.MAC, Interface: to.Interface})
 	}
 	for _, a := range slices.Clone(own.Addresses) {
 		if !slices.Contains(to.Addresses, a) {
@@ -264,7 +270,7 @@ func (t *Table) close(e *entry) {
 func (t *Table) device(is Device) *device {
 	d := &device{Device: is, open: map[netip.Addr]*entry{}, queue: queue{which: inDevice}}
 	if d.MAC != "" {
-		t.macs[d.MAC] = d
+		t.macs[d.identity()] = d
 	}
 	heap.Push(&t.most, d)
 	return d
@@ -305,7 +311,7 @@ func (t *Table) remove(d *device) {
 	for _, a := range d.Addresses {
 		delete(t.of, a)
 	}
-	delete(t.macs, d.MAC)
+	delete(t.macs, d.identity())
 	heap.Remove(&t.most, d.at)
 }
 

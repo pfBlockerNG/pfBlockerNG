@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 )
 
 // Pinholes is Core's request to change, or to read, what the clients that pfB-ZTA protects may connect to (#5744): Args name the
@@ -17,7 +18,7 @@ import (
 const Pinholes = "pinholes"
 
 const (
-	// PinholesReplace makes Interfaces and Open all there is. No interface turns the tagging off and removes every pinhole.
+	// PinholesReplace makes the change all there is. No interface turns the tagging off and removes every pinhole.
 	PinholesReplace = "replace"
 	// PinholesPatch closes Close, then opens Open: one that is open already gets its new time. It fails when no replace came
 	// before it, or when the firewall has lost what that replace set up.
@@ -36,10 +37,14 @@ type Pinhole struct {
 
 // PinholeChange is what a replace or a patch changes.
 type PinholeChange struct {
-	Interfaces []string  `json:"interfaces,omitempty"` // whose clients are protected, by the names the platform's firewall uses
-	Monitor    bool      `json:"monitor,omitempty"`    // log each new connection that is tagged as denied, with ZTAMonitorRule
-	Open       []Pinhole `json:"open,omitempty"`
-	Close      []Pinhole `json:"close,omitempty"`
+	Interfaces []string `json:"interfaces,omitempty"` // whose clients are protected, by the names the platform's firewall uses
+	Monitor    bool     `json:"monitor,omitempty"`    // log each new connection that is tagged as denied, with ZTAMonitorRule
+	// what is never tagged as denied: a connection to the networks of the interfaces Internal, or to ExemptTo, and one from ExemptFrom
+	Internal   []string       `json:"internal,omitempty"`
+	ExemptTo   []netip.Prefix `json:"exemptTo,omitempty"`
+	ExemptFrom []netip.Prefix `json:"exemptFrom,omitempty"`
+	Open       []Pinhole      `json:"open,omitempty"`
+	Close      []Pinhole      `json:"close,omitempty"`
 }
 
 // The rule that logs, as the firewall events name it
@@ -105,22 +110,28 @@ func readPinholes(j Job, files []*os.File) (PinholeChange, error) {
 		return c, fmt.Errorf("the change does not read: %w", err)
 	}
 	var takes bool
+	exempts := len(c.Internal)+len(c.ExemptTo)+len(c.ExemptFrom) > 0
 	switch j.Args[0] {
 	case PinholesReplace:
-		takes = len(c.Close) == 0 && (len(c.Interfaces) > 0 || len(c.Open) == 0)
+		takes = len(c.Close) == 0 && (len(c.Interfaces) > 0 || len(c.Open) == 0 && !exempts)
 	case PinholesPatch:
-		takes = len(c.Interfaces) == 0
+		takes = len(c.Interfaces) == 0 && !exempts
 	case PinholesList:
-		takes = len(c.Interfaces)+len(c.Open)+len(c.Close) == 0
+		takes = len(c.Interfaces)+len(c.Open)+len(c.Close) == 0 && !exempts
 	default:
 		return c, fmt.Errorf("no pinholes operation is named %q", j.Args[0])
 	}
 	if !takes {
 		return c, fmt.Errorf("the %s operation does not take this change", j.Args[0])
 	}
-	for _, name := range c.Interfaces {
+	for _, name := range slices.Concat(c.Interfaces, c.Internal) {
 		if !interfaceName.MatchString(name) {
 			return c, fmt.Errorf("%q is no interface", name)
+		}
+	}
+	for _, p := range slices.Concat(c.ExemptTo, c.ExemptFrom) {
+		if !plain(p.Addr()) || p != p.Masked() {
+			return c, fmt.Errorf("%v is no network", p)
 		}
 	}
 	for i, p := range append(c.Open[:len(c.Open):len(c.Open)], c.Close...) {

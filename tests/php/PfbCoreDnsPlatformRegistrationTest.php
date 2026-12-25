@@ -16,7 +16,8 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb'] ?? NULL, $GLOBALS['pfb_test_interfaces'] ?? [], $GLOBALS['pfb_test_real_interface'] ?? []];
+		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb'] ?? NULL, $GLOBALS['pfb_test_interfaces'] ?? [], $GLOBALS['pfb_test_real_interface'] ?? [],
+			$GLOBALS['pfb_test_interfaces_with_gateway'] ?? [], $GLOBALS['pfb_test_interfaces_with_gatewayv6'] ?? []];
 		$GLOBALS['config'] = [
 			'dhcpbackend' => 'kea',
 			'dhcpd'       => ['lan' => ['staticmap' => [['hostname' => 'printer', 'domain' => '', 'ipaddr' => '192.168.1.20']]]],
@@ -26,7 +27,8 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		[$GLOBALS['config'], $GLOBALS['pfb'], $GLOBALS['pfb_test_interfaces'], $GLOBALS['pfb_test_real_interface']] = $this->saved;
+		[$GLOBALS['config'], $GLOBALS['pfb'], $GLOBALS['pfb_test_interfaces'], $GLOBALS['pfb_test_real_interface'],
+			$GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6']] = $this->saved;
 	}
 
 	public function testTheDhcpNamesFollowTheResolversRegistrationOptions(): void
@@ -55,5 +57,17 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 		$interfaces = pfb_core_dns_platform()['interfaces'];
 		$this->assertSame('vtnet1', $interfaces['lan']['device'] ?? NULL);
 		$this->assertArrayNotHasKey('device', $interfaces['lo0'], 'a token that is no configured interface has none');
+	}
+
+	public function testEachInterfaceTellsWhetherItIsInternalAndWhetherABridgeHasIt(): void
+	{
+		// #5744: the networks of an interface without a gateway are never denied, and a bridge's members share its clients
+		$GLOBALS['pfb_test_interfaces'] = ['wan' => 'WAN', 'wan6' => 'WAN6', 'lan' => 'LAN', 'opt1' => 'MEMBER', 'opt2' => 'BRIDGE'];
+		$GLOBALS['pfb_test_real_interface'] = ['wan' => 'vtnet0', 'wan6' => 'vtnet9', 'lan' => 'vtnet1', 'opt1' => 'vtnet2', 'opt2' => 'bridge0'];
+		$GLOBALS['pfb_test_interfaces_with_gateway'] = ['wan'];
+		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = ['wan6'];
+		config_set_path('bridges/bridged', [['members' => 'opt1,opt3', 'bridgeif' => 'bridge0']]);
+		$facts = array_map(static fn(array $i): array => [$i['internal'], $i['bridged']], array_filter(pfb_core_dns_platform()['interfaces'], static fn(array $i): bool => isset($i['device'])));
+		$this->assertSame(['wan' => [FALSE, FALSE], 'wan6' => [FALSE, FALSE], 'lan' => [TRUE, FALSE], 'opt1' => [TRUE, TRUE], 'opt2' => [TRUE, TRUE]], $facts);
 	}
 }

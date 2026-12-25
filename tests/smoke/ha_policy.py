@@ -294,6 +294,7 @@ UNSEEDED_LOCAL_KEYS = {
     ): "read only while DoH is on (pfb_dns_proxy_ddr_doh_443_addresses()), which this harness leaves off: a seeded value changes nothing",
     f"{DNS}/pfb_zta_mode": "turns pfB-ZTA on for this node's interfaces (#5744), which stay unseeded: DNS > General refuses a mode without one",
     f"{DNS}/pfb_zta_interfaces": "names the interfaces of this node whose clients pfB-ZTA protects (#5744): a seeded one would tag the guests' own connections",
+    f"{DNS}/pfb_zta_exempt": "names an alias of this node (#5744), which stays unseeded: it is read only while pfB-ZTA protects an interface",
     **{
         h.dns_config_path(
             f"pfb_dns_{leaf}"

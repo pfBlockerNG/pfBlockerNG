@@ -14,7 +14,7 @@ import (
 
 // Scenario (#1621): Core asks for the neighbour table and gets each address's MAC address, or the Outpost's refusal.
 func TestTheNeighboursRequest(t *testing.T) {
-	want := map[netip.Addr]string{netip.MustParseAddr("192.0.2.7"): "02:00:00:00:00:01", netip.MustParseAddr("fe80::1"): "02:00:00:00:00:02"}
+	want := map[netip.Addr]Neighbour{netip.MustParseAddr("192.0.2.7"): {MAC: "02:00:00:00:00:01", Interface: "igb1"}, netip.MustParseAddr("fe80::1"): {MAC: "02:00:00:00:00:02", Interface: "igb1"}}
 	for _, a := range []NeighboursAnswer{{Neighbours: want}, {Err: "refused: not here"}} {
 		mine, theirs, err := Pair()
 		if err != nil {
@@ -61,7 +61,7 @@ func TestANeighboursRequestWithDataIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		read := false
-		_ = AnswerNeighbours(j, mine, nil, func() (map[netip.Addr]string, error) { read = true; return nil, nil })
+		_ = AnswerNeighbours(j, mine, nil, func() (map[netip.Addr]Neighbour, error) { read = true; return nil, nil })
 		_ = mine.Close()
 		raw, _ := io.ReadAll(c)
 		_ = c.Close()

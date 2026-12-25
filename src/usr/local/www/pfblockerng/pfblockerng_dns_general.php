@@ -91,6 +91,9 @@ $options_zta_interfaces = array_diff_key(get_configured_interface_with_descr(), 
 foreach ($pconfig['pfb_zta_interfaces'] as $pfb_zta_interface) {
 	$options_zta_interfaces[$pfb_zta_interface] ??= "{$pfb_zta_interface} (not currently available)";
 }
+$pconfig['pfb_zta_exempt']		= (string) PfbConfig::read('dns/pfb_zta_exempt');
+$options_zta_exempt = ['' => gettext('None')] + array_combine(pfb_policy_alias_names(), pfb_policy_alias_names());
+$options_zta_exempt[$pconfig['pfb_zta_exempt']] ??= "{$pconfig['pfb_zta_exempt']} (not currently available)";
 
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 $pconfig['pfb_dns_listen_vip'] = PfbConfig::read('gen/pfb_dns_listen_vip');
@@ -117,7 +120,7 @@ if ($_POST && isset($_POST['save'])) {
 
 	// issue #4298: the forwarding settings (sanitized at ingestion, then validated); issue #4410: the custom servers are rows
 	$pfb_dns_rows = pfb_dns_custom_rows_post($_POST);
-	$pfb_dns_text_fields = ['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', 'pfb_zta_mode', ...array_keys(pfb_dns_limits())];
+	$pfb_dns_text_fields = ['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', 'pfb_zta_mode', 'pfb_zta_exempt', ...array_keys(pfb_dns_limits())];
 	foreach ($pfb_dns_text_fields as $pfb_text_field) {
 		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? NULL) ? $_POST[$pfb_text_field] : ''));
 	}
@@ -136,7 +139,8 @@ if ($_POST && isset($_POST['save'])) {
 		}
 		$pconfig[$field] = pfb_sanitize_text($value);
 	}
-	$input_errors = array_merge($input_errors, pfb_validate_zta_post($_POST, array_map('strval', array_keys($options_zta_interfaces))));
+	$input_errors = array_merge($input_errors, pfb_validate_zta_post($_POST, array_map('strval', array_keys($options_zta_interfaces)),
+		array_map('strval', array_keys($options_zta_exempt))));
 	$pconfig['pfb_py_reply'] = pfb_filter($_POST['pfb_py_reply'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
 	$pconfig['pfb_dns_listen_vip'] = pfb_filter($_POST['pfb_dns_listen_vip'] ?? '', PFB_FILTER_ON_OFF, 'gen') ?: '';
 	$pconfig['pfb_dns_listen_vip_only'] = pfb_filter($_POST['pfb_dns_listen_vip_only'] ?? '', PFB_FILTER_ON_OFF, 'gen') ?: '';
@@ -162,7 +166,8 @@ if ($_POST && isset($_POST['save'])) {
 			$pfb_dns_values = ['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
 			    'dns/pfb_dns_custom_servers' => pfb_dns_custom_rows_stored($pfb_dns_rows), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
 			    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']];
-			$pfb_dns_values += ['dns/pfb_zta_mode' => $_POST['pfb_zta_mode'], 'dns/pfb_zta_interfaces' => implode(',', $_POST['pfb_zta_interfaces'] ?? [])];
+			$pfb_dns_values += ['dns/pfb_zta_mode' => $_POST['pfb_zta_mode'], 'dns/pfb_zta_interfaces' => implode(',', $_POST['pfb_zta_interfaces'] ?? []),
+			    'dns/pfb_zta_exempt' => $_POST['pfb_zta_exempt']];
 			foreach (array_keys(pfb_dns_limits()) as $pfb_dns_field) {
 				$pfb_dns_values["dns/{$pfb_dns_field}"] = (string) (int) $_POST[$pfb_dns_field];
 			}
@@ -754,14 +759,20 @@ $section->addInput(new Form_Select(
 		. '</ul>'
 		. '<p>' . gettext('Your own firewall rules can match the tags. Enter one in <strong>Tagged</strong>, under the rule\'s <strong>Advanced Options</strong>:') . '</p>'
 		. '<ul>'
-		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this device this address, or it is an address of the firewall itself.') . '</li>'
+		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this device this address, or the connection is exempt.') . '</li>'
 		. '<li>' . gettext('<code>pfb_zta_denied</code>: all other addresses.') . '</li>'
+		. '</ul>'
+		. '<p>' . gettext('Exempt are connections:') . '</p>'
+		. '<ul>'
+		. '<li>' . gettext('To the firewall itself and to the networks of interfaces without a gateway, also through a port forward, 1:1 NAT or NAT reflection.') . '</li>'
+		. '<li>' . gettext('To the addresses in <strong>Exempt destinations</strong>.') . '</li>'
+		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, or that have a temporary bypass.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('These connections count as denied too:') . '</p>'
 		. '<ul>'
 		. '<li>' . gettext('A device connects from a new address, for example a temporary IPv6 address, before its next DNS lookup. With <strong>Monitor</strong>, usually only its first connections count as denied.') . '</li>'
 		. '<li>' . gettext('A device behind another router asks from one address and connects from another.') . '</li>'
-		. '<li>' . gettext('A port forward, 1:1 NAT or NAT reflection sends the connection to another device.') . '</li>'
+		. '<li>' . gettext('A device changed its MAC address since its last DNS lookup. To avoid that, turn off <strong>rotating MAC addresses</strong> for this network on the device.') . '</li>'
 		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it answers after a boot, connections have neither tag.') . '</p></div>');
@@ -775,6 +786,13 @@ $section->addInput(new Form_Select(
   ->setAttribute('size', count($options_zta_interfaces) ?: '1')
   ->setAttribute('aria-label', gettext('Protected interfaces'))
   ->setHelp(gettext('The interfaces your clients are on. At least one is required unless <strong>Mode</strong> is <strong>Disabled</strong>.'));
+$section->addInput(new Form_Select(
+	'pfb_zta_exempt',
+	gettext('Exempt destinations'),
+	$pconfig['pfb_zta_exempt'],
+	$options_zta_exempt
+))->setAttribute('aria-label', gettext('Exempt destinations'))
+  ->setHelp(gettext('A Host or Network alias. Connections to its addresses never count as denied. Use it for networks behind another router or a VPN, and for addresses that a device connects to without a DNS lookup.'));
 $form->add($section);
 
 // issue #5728

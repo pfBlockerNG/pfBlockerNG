@@ -3,6 +3,7 @@ package pinhole
 import (
 	"context"
 	"net/netip"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -33,18 +34,28 @@ type Keeper struct {
 	on      atomic.Bool    // table is not nil
 	work    sync.WaitGroup // what may use the Outpost link: run, and what looks at the neighbours
 
-	order      sync.Mutex // taken before mu: devices are told and applied one at a time, and Reply does not wait for a big neighbour table
-	mu         sync.Mutex
-	interfaces []string
-	monitor    bool
-	table      *Table            // nil: off
-	next       string            // the operation to come before any patch; "": none
-	changed    map[key]bool      // what a patch has to open or close
-	held       map[key]time.Time // what the firewall confirmed, and until when it holds it; nothing that a request on its way may close
-	waiting    []*waiting        // the replies that wait
-	failed     bool              // the last request failed: no reply waits for the next
-	late       bool              // a reply waited in vain, and no request succeeded since: no other waits
-	known      bool              // an interface was protected, or an off was carried out, in this run
+	order   sync.Mutex // taken before mu: devices are told and applied one at a time, and Reply does not wait for a big neighbour table
+	mu      sync.Mutex
+	now     Protection
+	table   *Table            // nil: off
+	next    string            // the operation to come before any patch; "": none
+	changed map[key]bool      // what a patch has to open or close
+	held    map[key]time.Time // what the firewall confirmed, and until when it holds it; nothing that a request on its way may close
+	waiting []*waiting        // the replies that wait
+	failed  bool              // the last request failed: no reply waits for the next
+	late    bool              // a reply waited in vain, and no request succeeded since: no other waits
+	known   bool              // an interface was protected, or an off was carried out, in this run
+}
+
+// Protection is whose clients pfB-ZTA protects, and what of theirs it never denies. Interfaces are named as the firewall names them.
+type Protection struct {
+	Interfaces []string // whose clients are protected; none: off
+	Monitor    bool     // log what is denied
+	// Unprotected are the interfaces whose clients are known not to be: their replies wait for nothing and open nothing
+	Unprotected []string
+	Internal    []string       // the interfaces whose networks are never denied
+	ExemptTo    []netip.Prefix // destinations never denied
+	ExemptFrom  []netip.Prefix // clients never denied
 }
 
 // waiting is a reply that waits until the firewall holds pairs; nil: its client's device is not looked up yet.
@@ -77,12 +88,12 @@ func NewKeeper(ctx context.Context, ask func(context.Context, string, link.Pinho
 // without another Reply.
 func (k *Keeper) Wait() { k.work.Wait() }
 
-// Protect has the clients on interfaces (none: off) protected, and with monitor what pfB-ZTA would deny logged. It never waits.
-func (k *Keeper) Protect(interfaces []string, monitor bool) {
+// Protect has the firewall protect what p says from now on. It keeps p, and never waits.
+func (k *Keeper) Protect(p Protection) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	switch {
-	case len(interfaces) == 0:
+	case len(p.Interfaces) == 0:
 		if k.known && k.table == nil {
 			return
 		}
@@ -92,15 +103,15 @@ func (k *Keeper) Protect(interfaces []string, monitor bool) {
 		k.release()
 	case k.table == nil:
 		k.table, k.next = New(), link.PinholesList
-	case !slices.Equal(k.interfaces, interfaces) || k.monitor != monitor:
+	case !reflect.DeepEqual(k.now, p):
 		if k.next == "" {
 			k.next = link.PinholesReplace
 		}
 	}
-	if len(interfaces) > 0 {
+	if len(p.Interfaces) > 0 {
 		k.known = true
 	}
-	k.interfaces, k.monitor = slices.Clone(interfaces), monitor
+	k.now = p
 	k.on.Store(k.table != nil)
 	k.wake()
 }
@@ -161,7 +172,7 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.table != nil && len(to.Addresses) > 0 {
+	if k.table != nil && len(to.Addresses) > 0 && !slices.Contains(k.now.Unprotected, to.Interface) {
 		now := time.Now()
 		touched, closed := k.table.openFor(to, found, now)
 		k.close(closed)
@@ -265,9 +276,9 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 	}
 	switch {
 	case r.op == link.PinholesReplace:
-		r.change.Interfaces = k.interfaces
 		if k.table != nil {
-			r.change.Monitor = k.monitor
+			r.change = link.PinholeChange{Interfaces: k.now.Interfaces, Monitor: k.now.Monitor, Internal: k.now.Internal,
+				ExemptTo: k.now.ExemptTo, ExemptFrom: k.now.ExemptFrom}
 			for p := range k.table.Pinholes() {
 				r.open(key{p.Client, p.Destination}, p.Expires, now)
 			}

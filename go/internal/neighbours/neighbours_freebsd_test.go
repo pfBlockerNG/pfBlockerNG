@@ -9,14 +9,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // Scenario (#1621): the table read from the kernel is the one arp(8) and ndp(8) print. tests/smoke/test_smoke_client_policies.py runs
 // it on pfSense, where the LAN client has an entry.
 func TestTheKernelsNeighbourTable(t *testing.T) {
-	printed := func() map[netip.Addr]string {
+	printed := func() map[netip.Addr]link.Neighbour {
 		var entries []neighbour
-		for _, c := range []struct{ command, line string }{{"arp", `\(([0-9.]+)\) at ([0-9a-f:]+) `}, {"ndp", `(?m)^([0-9a-f:]+(?:%\S+)?) +([0-9a-f:]+) `}} {
+		names := map[int]string{}
+		for _, c := range []struct{ command, line string }{{"arp", `\(([0-9.]+)\) at ([0-9a-f:]+) on (\S+) `}, {"ndp", `(?m)^([0-9a-f:]+(?:%\S+)?) +([0-9a-f:]+) +(\S+) `}} {
 			out, err := exec.Command(c.command, "-an").Output()
 			if err != nil {
 				t.Fatalf("%s -an: %v", c.command, err)
@@ -30,12 +33,17 @@ func TestTheKernelsNeighbourTable(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", m[0], err)
 				}
-				entries = append(entries, neighbour{netip.MustParseAddr(m[1]), mac})
+				on, err := net.InterfaceByName(m[3])
+				if err != nil {
+					t.Fatalf("%s: %v", m[0], err)
+				}
+				names[on.Index] = on.Name
+				entries = append(entries, neighbour{netip.MustParseAddr(m[1]), mac, on.Index})
 			}
 		}
-		return macs(entries)
+		return holders(entries, names)
 	}
-	var got, want map[netip.Addr]string
+	var got, want map[netip.Addr]link.Neighbour
 	for range 5 { // an entry may come or go between the two reads
 		var err error
 		if got, err = Read(); err != nil {

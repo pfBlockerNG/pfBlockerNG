@@ -122,7 +122,7 @@ func (p *pfTables) loadBucket(ctx context.Context, bucket string, clients map[ne
 	return p.withFile(ctx, tables.String()+rules.String(), "-q", "-a", bucket)
 }
 
-func spaced(addresses []netip.Addr) string {
+func spaced[T fmt.Stringer](addresses []T) string {
 	text := make([]string, len(addresses))
 	for i, a := range addresses {
 		text[i] = a.String()
@@ -176,12 +176,25 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	if c.Monitor { // only what opens a TCP connection: a late packet of one that is over is denied too
 		monitor = fmt.Sprintf("match in log on %s flags S/SA tagged \"%s\" ridentifier %s\n", devices, ztaDenied, link.ZTAMonitorRule)
 	}
+	// A table without persist is gone once no rule names it any more. No client's table has such a name: see tableClient.
+	exempt := ""
+	for _, e := range []struct {
+		table, side string
+		networks    []netip.Prefix
+	}{{zta + "_exempt_to", "to", c.ExemptTo}, {zta + "_exempt_from", "from", c.ExemptFrom}} {
+		if len(e.networks) > 0 {
+			exempt += fmt.Sprintf("table <%[1]s> { %[2]s }\n%[3]s %[4]s <%[1]s> tag \"%[5]s\"\n", e.table, spaced(e.networks), on, e.side, ztaAllowed)
+		}
+	}
+	if len(c.Internal) > 0 { // pf follows the interfaces' networks itself
+		exempt += fmt.Sprintf("%s to { (%s:network) } tag \"%s\"\n", on, strings.Join(c.Internal, ":network) ("), ztaAllowed)
+	}
 	return p.withFile(ctx, fmt.Sprintf(`%[1]s tag "%[2]s"
 %[1]s to (self) tag "%[3]s"
 %[1]s inet to { 255.255.255.255 224.0.0.0/4 %[4]s } tag "%[3]s"
 %[1]s inet6 to { fe80::/10 ff00::/8 } tag "%[3]s"
-anchor "*" in on %[5]s
-%[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor), "-q", "-a", ztaAnchor)
+%[7]sanchor "*" in on %[5]s
+%[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor, exempt), "-q", "-a", ztaAnchor)
 }
 
 // patchPinholes closes c.Close, then opens c.Open.

@@ -449,6 +449,7 @@ final class CfgGatewayTest extends TestCase
 			'idleTimeout' => ['dns/pfb_dns_idle_timeout', '30', '15'],
 			'pfB-ZTA mode'        => ['dns/pfb_zta_mode', 'off', 'monitor'],
 			'pfB-ZTA interfaces'  => ['dns/pfb_zta_interfaces', '', 'lan,opt1'],
+			'pfB-ZTA exempt'      => ['dns/pfb_zta_exempt', '', 'Cameras'],
 		];
 	}
 
@@ -1620,6 +1621,7 @@ final class CfgGatewayTest extends TestCase
 			'pfb_dns_ddr_doh_443_interfaces',
 			'pfb_zta_mode',	// issue #5744
 			'pfb_zta_interfaces',
+			'pfb_zta_exempt',
 			// issue #3538: pfB-DNS's own listener settings (DoT, the listener interface, the certificate)
 			'pfb_dns_interface',
 			'pfb_dns_dot',

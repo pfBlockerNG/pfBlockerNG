@@ -96,6 +96,7 @@ func (m *pfbUnbound) publishControl(e *controlEdit) {
 		next.gpListDB = e.gpListDB
 	}
 	m.snapshot.Store(&next)
+	m.tell()
 }
 
 // pyIntMaxStrDigits is sys.get_int_max_str_digits(): CPython 3.11's int() raises a ValueError for a string of more

@@ -25,6 +25,9 @@ type Options struct {
 	// PoliciesOf gives the IDs of the Group Policies that apply to a client now, in order, by the snapshot's Policies.Clients. It is
 	// asked once for each query of a snapshot that has policies. nil: none applies to anyone.
 	PoliciesOf func(clients []byte, client netip.Addr) []string
+	// Published is told each time that queries are decided by something new, a control command and its end included, so that Bypass may
+	// answer something else; it must not wait. nil: nobody is.
+	Published func()
 	// Logf is where the module says which snapshot it serves (Core's log); nil: nowhere.
 	Logf func(format string, args ...any)
 	// Rows also gets each row of dnsbl.log and dns_reply.log, its line and its columns, which it may keep; it must not wait, as a

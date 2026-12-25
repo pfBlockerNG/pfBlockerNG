@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -16,33 +17,95 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
-const ztaFacts = `{"interfaces":{"lan":{"state":"up","device":"em1"},"opt1":{"state":"down","device":"em2.20"},"opt2":{"state":"up","device":"em1"},"wan":{"state":"up"}}}`
+const ztaFacts = `{"interfaces":{"lan":{"state":"up","device":"em1","internal":true},"opt1":{"state":"down","device":"em2.20"},"opt2":{"state":"up","device":"em1","internal":true},
+	"wan":{"state":"up","device":"em4"},"opt3":{"state":"up","device":"em3","internal":true,"bridged":true},"tun":{"state":"up"}}}`
 
 // Scenario (#5744): the protected interfaces are the setting's tokens as the devices the firewall knows them by, in one order. One the
-// platform does not know, or gives no device, is left out with a warning; and nothing is protected while pfB-DNS serves nothing.
-func TestTheProtectedInterfacesAreDevices(t *testing.T) {
+// platform does not know, or gives no device, is left out with a warning; and nothing is protected while pfB-DNS serves nothing. The networks
+// of the interfaces without a gateway, and the members of the alias, are never denied. Clients on another interface are not protected, but on
+// one of a bridge that is not known.
+func TestWhatTheSettingsProtect(t *testing.T) {
 	f := factsOf(t, ztaFacts)
+	aliases := map[string][]netip.Prefix{"Cameras": {netip.MustParsePrefix("203.0.113.9/24"), netip.MustParsePrefix("::ffff:198.51.100.0/120"), netip.MustParsePrefix("203.0.113.0/24")}, "Empty": {}}
 	for name, c := range map[string]struct {
-		mode, stored string
-		want         []string
-		warned       string
+		mode, stored, alias   string
+		want, internal, other string
+		to                    string
+		warned                string
 	}{
-		"none":                      {"monitor", "", nil, ""},
-		"off":                       {"off", "opt1,opt9", nil, ""},
-		"two":                       {"monitor", "opt1, lan", []string{"em1", "em2.20"}, ""},
-		"two tokens of one device":  {"tag", "lan opt2", []string{"em1"}, ""},
-		"unknown and without a one": {"tag", "opt9,lan,wan", []string{"em1"}, "opt9, wan"},
+		"none":                      {"monitor", "", "Cameras", "", "", "", "", ""},
+		"off":                       {"off", "opt1,opt9", "Gone", "", "", "", "", ""},
+		"two":                       {"monitor", "opt1, lan", "", "em1 em2.20", "em1 em3", "em4", "", ""},
+		"two tokens of one device":  {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "198.51.100.0/24 203.0.113.0/24", ""},
+		"unknown and without a one": {"tag", "opt9,lan,tun", "Empty", "em1", "em1 em3", "em2.20 em4", "", "opt9, tun"},
+		"an alias that is gone":     {"tag", "lan", "Gone", "em1", "em1 em3", "em2.20 em4", "", "Gone"},
 	} {
-		got, warning := f.protected(pfbdnsValues(map[string]any{"ztaMode": c.mode, "ztaInterfaces": c.stored}))
-		if !slices.Equal(got, c.want) || (warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
-			t.Errorf("%s: %q protects %q with the warning %q; want %q, naming %q", name, c.stored, got, warning, c.want, c.warned)
+		got, warnings := f.protection(pfbdnsValues(map[string]any{"ztaMode": c.mode, "ztaInterfaces": c.stored, "ztaExempt": c.alias}), aliases)
+		var to []string
+		for _, p := range got.ExemptTo {
+			to = append(to, p.String())
+		}
+		warning := strings.Join(warnings, "; ")
+		if strings.Join(got.Interfaces, " ") != c.want || strings.Join(got.Internal, " ") != c.internal || strings.Join(got.Unprotected, " ") != c.other || strings.Join(to, " ") != c.to ||
+			got.Monitor != (c.mode == "monitor" && c.want != "") || (warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
+			t.Errorf("%s: %q protects %+v with the warning %q; want %+v", name, c.stored, got, warning, c)
 		}
 	}
+}
+
+// Scenario (#5744): the clients that pfB-DNS permits every domain are exempt: those of a Group Policy that bypasses all, while its Schedule has
+// it apply and at each address that a User's MAC address has, and one that an administrator bypasses, until that ends.
+func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
+	r := newClientsRigOf(t, loadedAliases(consoles), loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "0:00-24:00"}}}),
+		map[string]any{"ztaMode": "tag", "ztaInterfaces": "lan"})
+	exempt := func(when string, want ...string) {
+		t.Helper()
+		waitFor(t, func() bool {
+			c := r.replaced.Load()
+			if c == nil || len(c.Interfaces) == 0 {
+				return false
+			}
+			var got []string
+			for _, p := range c.ExemptFrom {
+				got = append(got, p.String())
+			}
+			return slices.Equal(got, want)
+		})
+		t.Log(when)
+	}
+	exempt("no policy")
+	if err := r.save(strings.ReplaceAll(clientPolicies, `"deny":[{"domain":"bad.example"}]`, `"bypassAll":true`)); err != nil {
+		t.Fatal(err)
+	}
+	r.layers = []decider.Layer{{ID: "p.kids", Bypass: true}, {ID: "p.lan", Bypass: true}}
+	r.update()
+	exempt("the policies", "198.51.100.0/24", "203.0.113.8/30")
+	r.h.neighbours.mac(t.Context(), otherAddr)
+	exempt("the Kid's phone has an address", "192.0.2.8/32", "198.51.100.0/24", "203.0.113.8/30")
+	r.document(loadedAliases(consoles), loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "0:00-0:00"}}}))
+	r.changed()
+	exempt("outside the Schedule", "198.51.100.0/24")
+	r.h.gateway.SetSettings(controlled(r.h.dnsSettings()))
+	if applied, live, text, err := r.h.gateway.Control("addbypass", "192.0.2.77", "2"); !applied || !live || err != nil {
+		t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
+	}
+	exempt("a temporary bypass", "192.0.2.77/32", "198.51.100.0/24")
+	exempt("and its end", "198.51.100.0/24")
+}
+
+// controlled is Core's projections with DNSBL Control on.
+func controlled(dnsValues, policy map[string]any) (map[string]any, map[string]any) {
+	dnsValues = maps.Clone(dnsValues)
+	dnsValues["control"] = true
+	return dnsValues, policy
 }
 
 // Scenario (#5744): Core sends its pinholes to the Outpost at its socket, on either driver.
@@ -97,7 +160,6 @@ func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			replaceFile(t, doc, strings.Replace(string(b), `"lo0":{`, `"lan":{"state":"up","addresses":[],"device":"em1"},"lo0":{`, 1), 0o600)
 			store, err := settings.Open(state, settings.Production())
 			if err != nil {
 				t.Fatal(err)
@@ -137,14 +199,14 @@ func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
 	t.Cleanup(h.stop)
 	cancel()
 	<-h.done
-	h.pinholes.Protect(nil, false)
+	h.pinholes.Protect(pinhole.Protection{})
 	select {
 	case <-asked:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Core asked the firewall for nothing while its gateway still ran")
 	}
 	h.stop()
-	h.pinholes.Protect([]string{"em1"}, false)
+	h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}})
 	select {
 	case got := <-asked:
 		t.Errorf("Core asked the firewall for %q after it stopped", got)
@@ -155,9 +217,9 @@ func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
 // devicePlatform is a pinholePlatform with two devices at two addresses each, whose requests tell what they open.
 type devicePlatform struct{ pinholePlatform }
 
-func (p devicePlatform) Neighbours(context.Context) (map[netip.Addr]string, error) {
-	return map[netip.Addr]string{phoneAddr: phoneMAC, otherAddr: phoneMAC,
-		netip.MustParseAddr("192.0.2.9"): otherMAC, netip.MustParseAddr("192.0.2.10"): otherMAC}, nil
+func (p devicePlatform) Neighbours(context.Context) (map[netip.Addr]link.Neighbour, error) {
+	return on("em1", map[netip.Addr]string{phoneAddr: phoneMAC, otherAddr: phoneMAC,
+		netip.MustParseAddr("192.0.2.9"): otherMAC, netip.MustParseAddr("192.0.2.10"): otherMAC}), nil
 }
 
 func (p devicePlatform) Pinholes(_ context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
@@ -182,14 +244,14 @@ func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
 	h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), devicePlatform{pinholePlatform{fileDNS{dir: t.TempDir(), logger: logger}, asked}},
 		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, nil, nil, nil, nil, nil, logger)
 	t.Cleanup(h.stop)
-	h.pinholes.Protect([]string{"em1"}, true)
+	h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}, Monitor: true})
 	next := func(want string) {
 		t.Helper()
 		for {
 			select {
 			case got := <-asked:
 				if got == "replace" { // without a configuration, pfB-DNS protects nothing at its start
-					h.pinholes.Protect([]string{"em1"}, true)
+					h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}, Monitor: true})
 					continue
 				}
 				if got != want {

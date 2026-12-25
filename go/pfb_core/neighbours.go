@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 )
@@ -25,8 +26,9 @@ const (
 // platform's own MAC address before it. A client that was silent for a while may ask without that, and the kernel has
 // dropped its entry meanwhile: the address stays its.
 type neighbours struct {
-	read    func(context.Context) (map[netip.Addr]string, error)
+	read    func(context.Context) (map[netip.Addr]link.Neighbour, error)
 	logf    func(string, ...any)
+	changed func()        // told after a read that found another device at an address, or a new address; nil: nobody
 	reading chan struct{} // holds a token while a read runs: one at a time
 
 	mu     sync.Mutex
@@ -38,11 +40,11 @@ type neighbours struct {
 
 // holder is the device that held an address, and the read that saw it last.
 type holder struct {
-	mac string
-	at  time.Time
+	link.Neighbour
+	at time.Time
 }
 
-func newNeighbours(read func(context.Context) (map[netip.Addr]string, error), logf func(string, ...any)) *neighbours {
+func newNeighbours(read func(context.Context) (map[netip.Addr]link.Neighbour, error), logf func(string, ...any)) *neighbours {
 	return &neighbours{read: read, logf: logf, reading: make(chan struct{}, 1), table: map[netip.Addr]holder{}, absent: map[netip.Addr]time.Time{}}
 }
 
@@ -95,12 +97,13 @@ func (n *neighbours) device(addr netip.Addr) pinhole.Device {
 	addr = addr.Unmap().WithZone("")
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	d := pinhole.Device{MAC: n.table[addr].mac, Addresses: []netip.Addr{addr}}
+	is := n.table[addr].Neighbour
+	d := pinhole.Device{MAC: is.MAC, Interface: is.Interface, Addresses: []netip.Addr{addr}}
 	if d.MAC == "" {
 		return d
 	}
 	for a, h := range n.table {
-		if h.mac == d.MAC && a != addr {
+		if h.Neighbour == is && a != addr {
 			d.Addresses = append(d.Addresses, a)
 		}
 	}
@@ -108,6 +111,17 @@ func (n *neighbours) device(addr netip.Addr) pinhole.Device {
 		return cmp.Or(n.table[b].at.Compare(n.table[a].at), a.Compare(b))
 	})
 	return d
+}
+
+// macs is the MAC address of each address known now.
+func (n *neighbours) macs() map[netip.Addr]string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	all := make(map[netip.Addr]string, len(n.table))
+	for a, h := range n.table {
+		all[a] = h.MAC
+	}
+	return all
 }
 
 // macFor is mac, and "" when no User of g has a MAC address: then no table is read.
@@ -119,15 +133,21 @@ func (n *neighbours) macFor(ctx context.Context, g *clientpolicy.Generation, add
 }
 
 // took records a read that began then.
-func (n *neighbours) took(began time.Time, table map[netip.Addr]string, err error) {
+func (n *neighbours) took(began time.Time, table map[netip.Addr]link.Neighbour, err error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if err != nil && !n.failed {
 		n.logf("pfB-DNS: the clients' MAC addresses cannot be read, those known stay: %v", err)
 	}
 	if n.at, n.failed = began, err != nil; err == nil {
-		for addr, mac := range table {
-			n.table[addr] = holder{mac, began}
+		changed := false
+		for addr, is := range table {
+			last, found := n.table[addr]
+			changed = changed || !found || last.Neighbour != is
+			n.table[addr] = holder{is, began}
+		}
+		if changed && n.changed != nil {
+			n.changed()
 		}
 	}
 	full := err == nil && len(n.table) > neighboursMost
@@ -150,9 +170,9 @@ func (n *neighbours) known(addr netip.Addr, came time.Time) (string, bool) {
 		if !held && !n.failed {
 			n.absent[addr] = n.at
 		}
-		return last.mac, true
+		return last.MAC, true
 	case held || n.failed:
-		return last.mac, recent(n.at)
+		return last.MAC, recent(n.at)
 	}
-	return last.mac, recent(n.absent[addr])
+	return last.MAC, recent(n.absent[addr])
 }

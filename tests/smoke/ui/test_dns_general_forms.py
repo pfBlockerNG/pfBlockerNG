@@ -17,6 +17,7 @@ import pytest
 
 from .. import helpers
 from .render_oracle import NO_INPUT_ERRORS
+from .test_category_edit import _mk_alias, _rm_alias
 from .test_dnsbl_follows_pfb_dns import PFB_DNS_SIBLINGS, _errors_text
 from .test_render_smoke import _read_config_paths, _write_config_paths
 
@@ -119,7 +120,9 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
     """
     vm = smoke_vm
     mode, interfaces = helpers.dns_config_path("pfb_zta_mode"), helpers.dns_config_path("pfb_zta_interfaces")
-    priors = _read_config_paths(vm, [mode, interfaces])
+    exempt = helpers.dns_config_path("pfb_zta_exempt")
+    priors = _read_config_paths(vm, [mode, interfaces, exempt])
+    _mk_alias(vm, "smoke5744", "network", "198.51.100.0/24")
     try:
         with _both_parts_seeded(vm):
             _write_config_paths(vm, {mode: "off", interfaces: ""})
@@ -144,7 +147,18 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
             kept = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "monitor"}, timeout=SAVE_TIMEOUT)
             assert _errors_text(kept.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(kept.text)}"
             assert _stored(vm, [interfaces]) == {interfaces: "lan,opt99"}
+
+            # the alias of exempt destinations is stored, shown again, and refused when the page does not offer it
+            offered = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_exempt": "smoke5744"}, timeout=SAVE_TIMEOUT)
+            assert _errors_text(offered.text) == NO_INPUT_ERRORS, _errors_text(offered.text)
+            assert _stored(vm, [exempt]) == {exempt: "smoke5744"}
+            section = webui.get(DNS_GENERAL_PAGE).text.split("Zero Trust (pfB-ZTA)", 1)[1]
+            assert re.search(r'<option value="smoke5744" selected', section), "the alias is not shown as selected"
+            unknown = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_exempt": "no_such_alias"}, timeout=SAVE_TIMEOUT)
+            assert "Zero Trust: select an alias from the list" in _errors_text(unknown.text), _errors_text(unknown.text)
+            assert _stored(vm, [exempt]) == {exempt: "smoke5744"}, "a refused save changed config.xml"
     finally:
+        _rm_alias(vm, "smoke5744")
         _write_config_paths(vm, priors)
 
 

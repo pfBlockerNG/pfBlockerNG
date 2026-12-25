@@ -17,6 +17,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 )
 
 // blockingPlatform is a platform whose reads last until their context ends and release closes, and whose notices until
@@ -191,7 +192,7 @@ func TestStopWaitsForThePinholesRequestInProgress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &heldPinholes{cancelled: make(chan struct{}), release: make(chan struct{})}
 		h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
-		h.pinholes.Protect([]string{"em1"}, false)
+		h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}})
 		synctest.Wait() // the request is in progress
 		stopped := make(chan struct{})
 		go func() { h.stop(); close(stopped) }()

@@ -60,6 +60,20 @@ func TestAPinholesRequestHasAQueueOfItsOwn(t *testing.T) {
 	}
 }
 
+// The sets of what is exempt are there only with something in them, each with the addresses of its own family.
+func TestWhatIsExemptHasASetOfItsFamily(t *testing.T) {
+	script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"},
+		ExemptTo: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16"), netip.MustParsePrefix("10.8.1.0/24")}, ExemptFrom: []netip.Prefix{netip.MustParsePrefix("2001:db8::9/128")}}, "")
+	for part, want := range map[string]bool{
+		"set exempt_to_v4 { type ipv4_addr; flags interval; auto-merge; elements = { 10.8.0.0/16, 10.8.1.0/24 }; }": true,
+		"ip daddr @exempt_to_v4 ": true, "ip6 saddr @exempt_from_v6 ": true, "exempt_to_v6": false, "exempt_from_v4": false, "oifname": false,
+	} {
+		if strings.Contains(script, part) != want {
+			t.Errorf("%q in the script: want %v:\n%s", part, want, script)
+		}
+	}
+}
+
 // Monitor logs to the group whose packets the Outpost reads. Without one there is nothing to log to, and the tagging stays.
 func TestMonitorLogsToTheGroupThatIsRead(t *testing.T) {
 	for _, c := range []struct {

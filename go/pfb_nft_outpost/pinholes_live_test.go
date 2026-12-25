@@ -168,6 +168,23 @@ table inet admin {
 		{"10.9.0.10", "198.18.0.7"}: "allowed", {"10.9.0.10", "198.18.0.8"}: "denied", {"10.9.0.11", "198.18.0.7"}: "denied",
 		{"2001:db8:9::10", "2001:db8:8::7"}: "allowed", {"2001:db8:9::10", "2001:db8:8::8"}: "denied", {"2001:db8:9::11", "2001:db8:8::7"}: "denied"})
 
+	// what is exempt is allowed without a pinhole: networks and clients of either family, overlapping ones too, and what is behind an
+	// internal interface; the next replace without it denies again
+	networks := func(all ...string) (parsed []netip.Prefix) {
+		for _, n := range all {
+			parsed = append(parsed, netip.MustParsePrefix(n))
+		}
+		return parsed
+	}
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, ExemptTo: networks("198.18.0.8/32", "198.18.0.8/31", "2001:db8:8::8/128"), ExemptFrom: networks("10.9.0.11/32", "2001:db8:9::11/128")})
+	wants("with exempt networks", map[[2]string]string{
+		{"10.9.0.10", "198.18.0.8"}: "allowed", {"10.9.0.10", "198.18.0.7"}: "denied", {"10.9.0.11", "198.18.0.7"}: "allowed",
+		{"2001:db8:9::10", "2001:db8:8::8"}: "allowed", {"2001:db8:9::10", "2001:db8:8::7"}: "denied", {"2001:db8:9::11", "2001:db8:8::7"}: "allowed"})
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Internal: []string{"not-there", "wan0"}})
+	wants("with an internal interface", map[[2]string]string{{"10.9.0.10", "198.18.0.7"}: "allowed", {"2001:db8:9::10", "2001:db8:8::7"}: "allowed"})
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0})
+	wants("with nothing exempt", map[[2]string]string{{"10.9.0.11", "198.18.0.8"}: "denied", {"2001:db8:9::11", "2001:db8:8::8"}: "denied"})
+
 	// Monitor has the kernel log what is denied, once for each connection, and marks as before
 	calls := make(chan eventsCall, 1000)
 	l := newNflog(7, takenBy(t, calls), t.Errorf)

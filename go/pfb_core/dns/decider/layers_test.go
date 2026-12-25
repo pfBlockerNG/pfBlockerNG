@@ -718,3 +718,36 @@ func TestTOP1MOffWhereItSparedEverything(t *testing.T) {
 		t.Errorf("without it: %s, want block", got)
 	}
 }
+
+// Scenario (#5744): whom pfB-DNS permits every domain is told: the policies that bypass all, and the bypass list with what a command holds. Core
+// is told of each change, the end of a timed bypass included.
+func TestTheBypassIsToldWithEachChange(t *testing.T) {
+	b := baseline("ads.example")
+	b.dns, b.policy = controlSettings("198.51.100.0/24", "198.51.100.7")
+	b.with(kid, layer("p.first", []string{"games.example"}, nil)).with(kid, Layer{ID: "p.bypass", Bypass: true})
+	b.write(t)
+	told := 0
+	f := openOK(t, Options{LogDir: testLogDir, StatsDir: t.TempDir(), Snapshot: b.path, DNS: b.dns, Policy: b.policy, Published: func() { told++ }})
+	timers := &ctlTimers{}
+	f.module.afterFunc = timers.afterFunc
+	is := func(when string, want ...string) {
+		t.Helper()
+		got := f.Bypass()
+		list := []string{}
+		for _, p := range got.List {
+			list = append(list, p.String())
+		}
+		slices.Sort(list)
+		if !slices.Equal(list, want) || !slices.Equal(got.Policies, []string{"p.bypass"}) || string(got.Clients) != "{}" || told == 0 {
+			t.Errorf("%s: %q by the policies %q of %s, told %d times; want %q by p.bypass", when, list, got.Policies, got.Clients, told, want)
+		}
+		told = 0
+	}
+	is("at the start", "198.51.100.0/24", "198.51.100.7/32")
+	if ok, text, err := f.Control("addbypass", parent, "60"); !ok || err != nil {
+		t.Fatalf("addbypass: %s %v", text, err)
+	}
+	is("a temporary bypass", "192.0.2.11/32", "198.51.100.0/24", "198.51.100.7/32")
+	timers.fire(t, 0)
+	is("its end", "198.51.100.0/24", "198.51.100.7/32")
+}
