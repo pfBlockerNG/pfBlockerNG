@@ -69,7 +69,8 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
-	retryApply := time.AfterFunc(retryApplyDelay, func() { // issue #5868
+	delay := retryApplyDelay                     // read once: an Update can end after the test that changed it
+	retryApply := time.AfterFunc(delay, func() { // issue #5868
 		if v, err := gate.View(0, 1); err == nil && v.Running {
 			return // armed as this Update started: its end arms the timer again, and answers the refusal
 		}
@@ -79,7 +80,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 			}
 		})
 	})
-	gate.Released = func() { retryApply.Reset(retryApplyDelay) } // one timer: a release as an Update starts must not cut the delay after its end
+	gate.Released = func() { retryApply.Reset(delay) } // one timer: a release as an Update starts must not cut the delay after its end
 	sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
 		return gate.Start(req, commit)
 	})
