@@ -26,9 +26,7 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 
 	<?php
-	// issue #1497: includer-provided (www/index.php always defines both before
-	// include()ing this template -- $ptype at $ptype['type'] = ...; $ts inside
-	// its dnsbl.log search loop, defaulted for the no-log-yet case).
+	// www/index.php always defines both before it includes this template.
 	/** @var array<string,string> $ptype */
 	/** @var string $ts */
 	?>
