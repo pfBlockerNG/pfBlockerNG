@@ -12,10 +12,11 @@ use PHPUnit\Framework\TestCase;
  * A range in the user name or password, at the start of a name host, or in a port that runs on into a path, a query,
  * an '@' or more host text loads nothing, and the row counts one parse failure. Everything else on the row loads as
  * before. A whole host, in brackets or not, loads; so does a range after a ':' that ends the row or stands before a
- * blank, a '#' or a column separator, as in a PeerGuardian row whose name is a URL. The ranges are documentation ranges.
+ * blank, a '#' or a column separator, as in a PeerGuardian row whose name is a URL. For the path, the query and the fragment
+ * see IpUrlRangeTest. The ranges are documentation ranges.
  */
 #[CoversFunction('pfb_ip_parse_line')]
-#[CoversFunction('pfb_ip_range_in_url_authority')]
+#[CoversFunction('pfb_ip_range_in_url')]
 final class IpUrlAuthorityRangeTest extends TestCase
 {
 	private const RANGE = ['192.0.2.0/24'];
@@ -84,9 +85,9 @@ final class IpUrlAuthorityRangeTest extends TestCase
 			'after a colon, then an address' => ["c2,http://u:{$r} 198.51.100.1", self::RANGE, 0, $both],
 			'after a colon, then a comment'  => ["Org http://x.example:{$r} #note", self::RANGE, 0],
 			'after a colon, then a hash'     => ["Org http://x.example:{$r}#n", self::RANGE, 0],
-			'path'                           => ["http://name.example/{$r}", self::RANGE, 0],
-			'query'                          => ["http://name.example/x?r={$r}", self::RANGE, 0],
-			'fragment'                       => ["http://name.example#{$r}", self::RANGE, 0],
+			'path'                           => ["http://name.example/{$r}", [], 1],
+			'query'                          => ["http://name.example/x?r={$r}", [], 1],
+			'fragment'                       => ["http://name.example#{$r}", [], 1],
 			'plain range'                    => [$r, self::RANGE, 0],
 			'address before the range'       => ["http://198.51.100.1@{$r}-x.example/", ['198.51.100.1'], 0],
 			'address in brackets before it'  => ["http://[198.51.100.1]@{$r}-x.example/", ['198.51.100.1'], 0],
@@ -100,8 +101,11 @@ final class IpUrlAuthorityRangeTest extends TestCase
 			'zero-padded host with 9'        => ['http://09.09.09.09/', [], 1],
 			'address host, plus and a label' => ['c2,http://93.184.216.34+x.1/', ['93.184.216.34'], 0],
 		];
-		// A byte that ends the authority before the range: the range is in a path, a query or another column.
-		foreach (['\\', '?', ' ', "\t", "\n", "\r", "\v", "\f", ';', '|', '"', "'", '(', ')', '<', '>'] as $byte) {
+		// A byte that ends the authority but not the URL (issue #5997), then the bytes that end the URL.
+		foreach (['\\', '?', '(', ')'] as $byte) {
+			$rows['name host, then ' . json_encode($byte)] = ["c2,http://name.example{$byte}{$r}", [], 1];
+		}
+		foreach ([' ', "\t", "\n", "\r", "\v", "\f", ';', '|', '"', "'", '<', '>'] as $byte) {
 			$rows['name host, then ' . json_encode($byte)] = ["c2,http://name.example{$byte}{$r}", self::RANGE, 0];
 		}
 		// A whole host followed by a byte that no host name holds.

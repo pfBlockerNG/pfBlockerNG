@@ -336,6 +336,32 @@ def test_ip_feed_reads_a_number_after_an_address_in_a_url_as_part_of_the_url(dep
             assert not _covered_by(members, neighbour), f"{neighbour} is in {spec.alias}: {members}"
 
 
+def test_ip_feed_loads_no_range_from_the_path_or_query_of_a_url(deployed_vm: SmokeVM) -> None:
+    """issue #5997: a range inside a URL loads nothing; a whole host, a named range and a range in a column load.
+
+    Given an IPv4 feed with a range in the query and in the path of a URL, a range as the whole host, one after a name
+    that is a URL, and one in the column after a URL,
+    When an Update loads it,
+    Then the table holds the last three ranges and nothing of the first two.
+    """
+    rows = (
+        "http://name.example/?r=203.0.113.0-203.0.113.127\n"
+        '<a href="http://name.example/203.0.113.128-203.0.113.255">x</a>\n'
+        "http://192.0.2.0-192.0.2.63/\n"
+        "Org http://name.example/list:192.0.2.128-192.0.2.191\n"
+        "http://name.example/list,198.51.100.0-198.51.100.255\n"
+    )
+    feed = h.write_local_feed(deployed_vm, "url_range_v4.txt", rows)
+    spec = h.IpCase(aliasname="smokeurlrange", feed_url=feed, header="smokeurlrange", family="v4")
+
+    with h.CaseContext(deployed_vm, spec):
+        members = h.pfctl_table_members(deployed_vm, spec.alias)
+        for address in ("192.0.2.7", "192.0.2.130", "198.51.100.7"):
+            assert _covered_by(members, address), f"{address} not in {spec.alias}: {members}"
+        for address in ("203.0.113.9", "203.0.113.201"):
+            assert not _covered_by(members, address), f"{address} is in {spec.alias}: {members}"
+
+
 def test_ipv6_http_feed_loads(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """IPv6 over HTTP: ``ip_ipv6.txt`` (single + /48) loads into the v6 alias table.
 
