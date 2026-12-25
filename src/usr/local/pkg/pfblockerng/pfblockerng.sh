@@ -1789,6 +1789,33 @@ pfb_recompute_unfinish_groups() {
 	return 1
 }
 
+# recompute_<family>.state: "dedup " and "dmax " for this pass, then end. hold (before the first
+# publish) is the union with the file. A file that is not "end" and does not end in " end" counts
+# as "dedup dmax end". A failed write is logged; the hold caller cleans up.
+pfb_recompute_record() {
+	rec_state_file="${pfbsnap}recompute_${rec_family}.state"
+	rec_state_now=''
+	case "${rec_dedup}" in on) rec_state_now='dedup ' ;; esac
+	case "${rec_do_rep}:${rec_repmode}" in 1:dmax) rec_state_now="${rec_state_now}dmax " ;; esac
+	rec_state_old=$(cat "${rec_state_file}" 2>/dev/null) || rec_state_old=''
+	rec_state_live="${rec_state_old}"
+	if [ "$1" = 'hold' ]; then
+		case "${rec_state_old}" in end|*' end') ;; *) rec_state_old='dedup dmax end' ;; esac
+		rec_state_both=" ${rec_state_now}${rec_state_old} "
+		rec_state_now=''
+		case "${rec_state_both}" in *' dedup '*) rec_state_now='dedup ' ;; esac
+		case "${rec_state_both}" in *' dmax '*) rec_state_now="${rec_state_now}dmax " ;; esac
+	fi
+	rec_state_line="${rec_state_now}end"
+	if [ "${rec_state_live}" = "${rec_state_line}" ]; then
+		return 0
+	fi
+	if ! printf '%s\n' "${rec_state_line}" > "${rec_state_file}"; then
+		echo "recompute: cannot record [ ${rec_state_file} ]; aborting, the next pass repeats." | tee -a "${errorlog}"
+		return 1
+	fi
+}
+
 # The shared recompute artifact tail: mastercat derivation + the rc-checked
 # per-file ".new" swap sequence, used by both the direct and offender-subset
 # paths.
@@ -1851,6 +1878,15 @@ pfb_recompute_finish() {
 			echo "recompute: cannot record [ ${pfbsnap}pmax.held ]; aborting, the next pass repeats." | tee -a "${errorlog}"
 			return 1
 		fi
+	fi
+	# issue #6007: name these settings before any list is published. The pass's own line is written
+	# only after every later step has finished, so a pass that stops is repeated.
+	if ! pfb_recompute_record hold; then
+		pfb_recompute_clean_new
+		while IFS=' ' read -r rec_alias _; do
+			rm -f "${pfbsnap}${rec_alias}.res.new"
+		done < "${rec_priority}"
+		return 1
 	fi
 	rec_kept=''
 	while IFS=' ' read -r rec_alias _; do
@@ -1963,6 +1999,7 @@ pfb_recompute_finish() {
 		fi
 	fi
 
+	pfb_recompute_record 'done' || return
 	echo "recompute [ ${rec_family} ]: ${rec_prio} feed(s) processed."
 }
 
