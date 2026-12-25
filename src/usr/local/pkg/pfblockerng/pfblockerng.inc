@@ -3563,6 +3563,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$daemonpid = escapeshellarg($pfb['core_daemon_pidfile']);
 	$childpid = escapeshellarg($pfb['core_outpost_pidfile']);
 	$corepid = escapeshellarg($pfb['core_pidfile']);
+	$pfctl = escapeshellarg($pfb['pfctl'] ?? '/sbin/pfctl');
 	$log = escapeshellarg($pfb['core_log']);
 	$logFolder = escapeshellarg(dirname($pfb['core_log']));
 	$socket = escapeshellarg($pfb['core_socket']);
@@ -3788,6 +3789,17 @@ EOF;
 		waited="\$((waited + 1))"
 	done
 	/bin/rm -f {$daemonpid} {$childpid} {$corepid}
+	# issue #5744: nothing opens a pinhole from here on, so pfB-ZTA's Enforce rejects nothing until a Core runs. pfctl can fail beside a
+	# filter reload
+	tries=1
+	until /usr/bin/timeout -s TERM -k 2 10 {$pfctl} -q -a userrules/pfb_zta_enforce -F rules 2>/dev/null; do
+		if [ "\${tries}" -ge 3 ]; then
+			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] pfB-ZTA: Enforce could not be suspended, so it may go on blocking new connections"
+			break
+		fi
+		/bin/sleep 1
+		tries="\$((tries + 1))"
+	done
 	# The Outpost asks for Unbound's return as it stops; again here, for an Outpost that died first: port 53 goes back to Unbound once
 	# pfB-DNS is off (issue #4672: until then it stays silent, with a notice when the service was stopped). Core's stop does not fail on it
 	# --foreground: timeout's default mode would wait for an Unbound this starts, then kill it
@@ -5818,7 +5830,38 @@ function pfb_validate_dns_limits_post(array $post): array {
 
 /** The Modes of pfB-ZTA (issue #5744), which Core's `pfbdns` projection knows by the same names. @return array<string, string> value => label */
 function pfb_zta_modes(): array {
-	return ['off' => gettext('Disabled'), 'tag' => gettext('Tag only'), 'monitor' => gettext('Monitor')];
+	return ['off' => gettext('Disabled'), 'tag' => gettext('Tag only'), 'monitor' => gettext('Monitor'), 'enforce' => gettext('Enforce')];
+}
+
+/**
+ * What the Zero Trust section says of pfB-ZTA's rules (issue #5744), HTML: '' while the stored $mode is off, else what Core's DNS $status
+ * (pfb_dns_core_status()) reports, and that the Outpost suspended Enforce because Core cannot run in safe mode either.
+ *
+ * @param ?array<string, mixed> $status
+ */
+function pfb_zta_status(string $mode, ?array $status): string {
+	$active = ['tag' => gettext('Active: tags new connections.'), 'monitor' => gettext('Active: logs the connections that count as denied.'),
+		'enforce' => gettext('Active: rejects and logs the connections that count as denied.')][$mode] ?? '';
+	if ($active === '') {
+		return '';
+	}
+	$safe = pfb_core_safe_mode();
+	if ($mode === 'enforce' && ($safe['suspended'] ?? 0) > 0) {
+		return sprintf(gettext('Suspended since %s, and blocks nothing: the pfBlockerNG Core service keeps stopping. Reset safe mode in <strong>General</strong> to start again.'),
+		    date('Y-m-d H:i:s', $safe['suspended']));
+	}
+	if ($safe !== NULL && $mode !== 'tag') {
+		$active .= ' ' . gettext('While safe mode is on, it logs nothing.');
+	}
+	$zta = is_array($status['zta'] ?? NULL) ? $status['zta'] : [];
+	return match ($zta['state'] ?? NULL) {
+		'on' => $active,
+		'pending' => gettext('The rules are being set up.'),
+		'refused' => sprintf(gettext('The firewall refuses the rules: %s'), htmlspecialchars((string) ($zta['error'] ?? ''), ENT_QUOTES)),
+		'off' => gettext('Not active. It needs <strong>pfB-DNS</strong> to be enabled and a protected interface that exists.'),
+		default => gettext('The pfBlockerNG Core service does not answer.') . ($mode !== 'enforce' ? ''
+		    : ' ' . gettext('Enforce blocks nothing while the service is stopped, and keeps blocking while it restarts after a crash.')),
+	};
 }
 
 /**
@@ -6163,17 +6206,20 @@ function pfb_core_dns_notice(string $text, string $id = 'pfBlockerNG pfB-DNS', s
 /** The Outpost's safe-mode notice (issue #4451): Core exited too often and runs for DNS only. */
 const PFB_CORE_SAFE_MODE_NOTICE = 'pfBlockerNG Core safe mode';
 
+/** Core's notice that the firewall refuses pfB-ZTA's rules (issue #5744). */
+const PFB_ZTA_NOTICE = 'pfBlockerNG Zero Trust';
+
 /**
- * Core's crash-loop safe mode (issue #4451), as the Outpost's crash file holds it: since when (Unix seconds) and Core's last exit;
- * NULL while Core runs with every part (no file, a file without safe mode, or one the Outpost would not read either).
+ * Core's crash-loop safe mode (issue #4451), as the Outpost's crash file holds it: since when (Unix seconds), Core's last exit, and
+ * since when pfB-ZTA's Enforce is suspended because Core cannot run in safe mode either (issue #5744), 0 while it is not; NULL while Core runs with every part (no file, a file without safe mode, or one the Outpost would not read either).
  *
- * @return ?array{since: int, last: string}
+ * @return ?array{since: int, last: string, suspended: int}
  */
 function pfb_core_safe_mode(): ?array {
 	global $pfb;
 	$crashes = json_decode((string) @file_get_contents($pfb['core_crash_file']), TRUE);
 	$since = is_array($crashes) ? ($crashes['safe'] ?? 0) : 0;
-	return is_int($since) && $since > 0 ? ['since' => $since, 'last' => (string) ($crashes['last'] ?? '')] : NULL;
+	return is_int($since) && $since > 0 ? ['since' => $since, 'last' => (string) ($crashes['last'] ?? ''), 'suspended' => (int) ($crashes['suspended'] ?? 0)] : NULL;
 }
 
 /**
@@ -7242,9 +7288,9 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	$op = $request['op'] ?? NULL;
 	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings'], 'notify' => ['version', 'op', 'faults'],
 		'dns' => ['version', 'op'], 'unbound' => ['version', 'op', 'action'], 'dns_notice' => ['version', 'op', 'text'],
-		'core_notice' => ['version', 'op', 'text'], 'listeners' => ['version', 'op']][$op] ?? NULL) : NULL;
+		'zta_notice' => ['version', 'op', 'text'], 'core_notice' => ['version', 'op', 'text'], 'listeners' => ['version', 'op']][$op] ?? NULL) : NULL;
 	if ($keys === NULL) {
-		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice", "core_notice" or "listeners"');
+		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice", "zta_notice", "core_notice" or "listeners"');
 	}
 	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
 	$optional = ['write' => ['renamed']][$op] ?? [];
@@ -7258,7 +7304,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return in_array($request['action'], ['stop', 'move', 'start'], TRUE) ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'action is "stop", "move" or "start"', [['field' => 'action', 'message' => 'not "stop", "move" or "start"']]);
 	}
-	if ($op === 'dns_notice' || $op === 'core_notice') {
+	if (in_array($op, ['dns_notice', 'zta_notice', 'core_notice'], TRUE)) {
 		return is_string($request['text']) ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'text is a string', [['field' => 'text', 'message' => 'not a string']]);
 	}
@@ -7395,6 +7441,10 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	}
 	if ($request['op'] === 'dns_notice') {
 		pfb_core_dns_notice($request['text']);
+		return ['version' => 1];
+	}
+	if ($request['op'] === 'zta_notice') {
+		pfb_core_dns_notice($request['text'], PFB_ZTA_NOTICE);
 		return ['version' => 1];
 	}
 	// issue #4451: the Outpost's safe-mode notice, filed when Core spent its crash budget
@@ -16408,7 +16458,7 @@ function pfb_ip_render_query(array $fields): array {
 
 /**
  * Does a feed's list or an alias table hold the address of this row? Not for a drop by the CrowdSec bouncer's rule (#4164), nor for what
- * pfB-ZTA's Monitor logged (#5744): such a row shows what was logged.
+ * pfB-ZTA's Monitor or Enforce logged (#5744): such a row shows what was logged.
  */
 function pfb_ip_row_of_a_list(array $fields): bool {
 	return $fields[13] !== PFB_ZTA_LIST && !in_array($fields[13], PFB_CROWDSEC_TABLES, TRUE);
@@ -19563,15 +19613,15 @@ function pfb_install_step_rerun(): bool {
 }
 
 /**
- * Package removal: take pfB-ZTA's rules and tables out of pf, the tagging first (issue #5744). pfSense's own ruleset evaluates its
- * anchor, so they would act until a reboot. Core and the Outpost, which stopped, leave them for the next Core.
+ * Package removal: take pfB-ZTA's rules and tables out of pf, the tagging first (issue #5744). pfSense's own ruleset evaluates
+ * them, so they would act until a reboot. Core and the Outpost, which stopped, leave them for the next Core.
  */
 function pfb_zta_teardown(): void {
 	global $pfb;
 
 	$pfctl = escapeshellarg($pfb['pfctl'] ?? '/sbin/pfctl');
 	exec("{$pfctl} -vsA 2>/dev/null", $anchors);
-	foreach (preg_grep('#^userrules/pfb_zta(/b[0-9]+)?$#', array_map('trim', $anchors)) as $anchor) {
+	foreach (preg_grep('#^userrules/pfb_zta(_enforce|/b[0-9]+)?$#', array_map('trim', $anchors)) as $anchor) {
 		foreach (['rules', 'Tables'] as $what) {
 			mwexec("{$pfctl} -q -a " . escapeshellarg($anchor) . " -F {$what}", TRUE);
 		}

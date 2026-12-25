@@ -8,6 +8,8 @@
 * a lookup over IPv4 permits the client's connection over IPv6;
 * DNS, the firewall itself, IPv6 neighbour discovery, broadcast and multicast are never denied;
 * Monitor logs the connections that are tagged as denied, and no others, for the reports;
+* Enforce rejects and logs them without a rule of the administrator, also in safe mode, until Core
+  cannot run or the service stops;
 * a network of an interface without a gateway, the alias of exempt destinations and a bypassed client are
   never denied, and are again once that ends;
 * the pinholes outlive a filter reload and a restart of Core;
@@ -150,16 +152,46 @@ class Net:
 
     def pf(self) -> str:
         return self.box.ssh(
-            "a=userrules/pfb_zta; /sbin/pfctl -a $a -sr; for b in $(jot 64 0); do /sbin/pfctl -a $a/b$b -sr; done;"
+            "a=userrules/pfb_zta; /sbin/pfctl -a ${a}_enforce -sr; /sbin/pfctl -a $a -sr;"
+            " for b in $(jot 64 0); do /sbin/pfctl -a $a/b$b -sr; done;"
             ' /sbin/pfctl -a "$a/*" -vsT'
         ).stdout
 
+    def logged(self, log: str, tracker: str) -> list[tuple[str, str]]:
+        """Client and destination of each connection that pfB-ZTA's rule logged for the reports."""
+        rows = csv.reader(self.box.ssh(f"cat /var/log/pfblockerng/core/{log}").stdout.splitlines())
+        return [(row[8], row[9]) for row in rows if row[1] == tracker and (row[14], row[16]) == ("pfb_zta", "pfB-ZTA")]
+
     def monitored(self) -> list[tuple[str, str]]:
-        """Client and destination of each connection that Monitor logged for the reports."""
-        rows = csv.reader(self.box.ssh("cat /var/log/pfblockerng/core/ip_match.log").stdout.splitlines())
-        return [
-            (row[8], row[9]) for row in rows if row[1] == "177400701" and (row[14], row[16]) == ("pfb_zta", "pfB-ZTA")
-        ]
+        return self.logged("ip_match.log", "177400701")
+
+    def kill_core_until(self, mark: str) -> None:
+        """Kill each Core as it comes up until the Outpost's crash file has mark."""
+        for _ in range(12):
+            pid = ""
+
+            def up() -> bool:
+                nonlocal pid
+                pid = h.pfb_core_pid(self.box)
+                return pid != "" or mark in self.crashes()
+
+            h.wait_until(up, timeout=60, interval=1, what=f"no Core, and no {mark} in the crash file")
+            if mark in self.crashes():
+                return
+            self.box.ssh(f"/bin/kill -KILL {pid}")
+            h.wait_until(lambda: h.pfb_core_pid(self.box) != pid, timeout=20, interval=1, what="Core lives on")
+        raise AssertionError(f"no {mark} in the crash file: {self.crashes()}")
+
+    def crashes(self) -> str:
+        return self.box.ssh("cat /var/run/pfb_core.crashes 2>/dev/null").stdout
+
+    def status(self) -> str:
+        """What DNS > General says of pfB-ZTA."""
+        return h.php_eval(
+            self.box,
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
+            "echo pfb_zta_status((string) PfbConfig::read('dns/pfb_zta_mode'), pfb_dns_core_status());",
+        ).stdout
 
     def portal(self) -> str:
         return self.box.ssh(
@@ -420,3 +452,92 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1)
     assert net.pf().strip() == ""
     assert net.reaches(CLIENT_LAN_IP, net.two), "a connection is denied with pfB-ZTA off"
+
+
+def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) -> None:
+    # Given no rule of the administrator on the tag, and no crash of Core counted
+    reset = "/usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc core_reset"
+    net.box.ssh(reset, timeout=120)
+    done = h.php_eval(
+        net.box,
+        "$rules = array_filter(config_get_path('filter/rule', []), fn($r) => $r['descr'] !== 'smoke5744 denied');"
+        "config_set_path('filter/rule', array_values($rules)); write_config('smoke 5744: enforce'); echo 'OK';",
+    )
+    assert "OK" in done.stdout, done.stdout + done.stderr
+    h.apply_filter_sync(net.box)
+    h.wait_core_api(net.box)
+    h.config_set(net.box, ZTA, "lan")
+    h.config_set(net.box, MODE, "tag")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1, what="no tagging in pf")
+    assert net.reaches(CLIENT_LAN_IP, net.two), f"something blocks without Enforce:\n{net.pf()}"
+
+    # When Enforce is on: a connection without a lookup is rejected, at once, and logged as blocked
+    def enforced() -> bool:
+        return "block return" in net.pf()
+
+    h.config_set(net.box, MODE, "enforce")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(enforced, timeout=20, interval=1, what="no Enforce rule in pf")
+    refused = net.on_client(net.curl(CLIENT_LAN_IP, net.two, net.port))
+    assert refused.endswith("rc=7"), f"not rejected (curl 7) but {refused}:\n{net.pf()}"
+    blocked = (CLIENT_LAN_IP, net.two)
+    h.wait_until(
+        lambda: blocked in net.logged("ip_block.log", "177400702"),
+        timeout=30,
+        interval=1,
+        what="the rejected connection is not in ip_block.log",
+    )
+    assert "Active: rejects" in net.status(), net.status()
+
+    # and one to an address of a reply is let through, by the administrator's other rules
+    def asks(name: str, address: str, port: int) -> str:
+        dig = f"dig +short +tries=1 +time=5 -b {CLIENT_LAN_IP} @{FIREWALL} {name}.{DOMAIN}; "
+        return net.on_client(dig + net.curl(CLIENT_LAN_IP, address, port)).split()[-1]
+
+    assert asks("one", net.one, net.port) == "rc=0", net.pf()
+    assert not net.reaches(CLIENT_LAN_IP, net.one, net.blocked_port), "Enforce overrides the administrator's rule"
+    h.apply_filter_sync(net.box)
+    assert not net.reaches(CLIENT_LAN_IP, net.two), f"the reload lost Enforce:\n{net.pf()}"
+    assert net.reaches(CLIENT_LAN_IP, net.one), f"the reload lost the pinhole:\n{net.pf()}"
+
+    try:
+        # When Core crashes until safe mode: Enforce goes on, and the DNS-only Core opens what it answers
+        net.kill_core_until('"safe"')
+        assert not net.reaches(CLIENT_LAN_IP, net.two), f"safe mode suspended Enforce:\n{net.pf()}"
+        h.wait_until(
+            lambda: asks("one", net.one, net.port) == "rc=0", timeout=60, interval=2, what="no pinhole in safe mode"
+        )
+        h.wait_until(lambda: "Active: rejects" in net.status(), timeout=60, interval=2, what="no Enforce in safe mode")
+
+        # When that one keeps crashing too: nothing is blocked, also not once a Core runs again, until the reset
+        net.kill_core_until('"suspended"')
+        h.wait_until(lambda: not enforced(), timeout=20, interval=1, what="Enforce is not suspended")
+        assert net.reaches(CLIENT_LAN_IP, net.two), f"a connection is blocked while Enforce is suspended:\n{net.pf()}"
+        assert "pfb_zta_denied" in net.pf(), f"the tagging went too:\n{net.pf()}"
+        assert "Suspended since" in net.status(), net.status()
+        h.wait_until(
+            lambda: asks("one", net.one, net.port) == "rc=0", timeout=90, interval=2, what="DNS does not come back"
+        )
+        assert not enforced(), f"the next Core ended the suspension:\n{net.pf()}"
+    finally:
+        net.box.ssh(reset, timeout=120)
+    h.wait_core_api(net.box)
+    h.wait_until(enforced, timeout=60, interval=1, what="the reset did not bring Enforce back")
+    assert not net.reaches(CLIENT_LAN_IP, net.two), f"the reset did not bring Enforce back:\n{net.pf()}"
+
+    # When the administrator stops the service: nothing is blocked until it starts again
+    net.box.ssh(f"{h.PFB_CORE_RC} stop")
+    assert not enforced(), f"Enforce outlives the service:\n{net.pf()}"
+    assert net.reaches(CLIENT_LAN_IP, net.two), f"a connection is blocked without the service:\n{net.pf()}"
+    assert "does not answer" in net.status(), net.status()
+    net.box.ssh(f"{h.PFB_CORE_RC} start")
+    h.wait_core_api(net.box)
+    h.wait_until(enforced, timeout=60, interval=1, what="the start did not bring Enforce back")
+    assert not net.reaches(CLIENT_LAN_IP, net.two), f"the start did not bring Enforce back:\n{net.pf()}"
+
+    # When it is turned off: pf holds no rule and no table of it
+    h.config_set(net.box, ZTA, "")
+    h.await_pfb_dns_settings(net.box)
+    h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1, what="pfB-ZTA stays in pf")
+    assert net.reaches(CLIENT_LAN_IP, net.two), "a connection is blocked with pfB-ZTA off"

@@ -130,7 +130,7 @@ func dnsAdapter(t *testing.T, reply string) *fakeAdapter {
 	f.script(`req="$(cat)"; printf '%s\n' "$req" > "$D/req"; echo run >> "$D/runs"
 case "$req" in
 *'"op":"dns"'*) printf '{"version":1,"dns":%s}' "$(cat "$D/facts")" ;;
-*'"op":"dns_notice"'*) printf '%s\n' "$req" >> "$D/notices"; echo '{"version":1}' ;;
+*'"op":"dns_notice"'* | *'"op":"zta_notice"'*) printf '%s\n' "$req" >> "$D/notices"; echo '{"version":1}' ;;
 *) case "$req" in *'"op":"write"'*) printf '%s\n' "$req" > "$D/wreq" ;; esac; cat "$D/reply" ;;
 esac`)
 	return f

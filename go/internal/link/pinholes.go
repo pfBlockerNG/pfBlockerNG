@@ -39,6 +39,7 @@ type Pinhole struct {
 type PinholeChange struct {
 	Interfaces []string `json:"interfaces,omitempty"` // whose clients are protected, by the names the platform's firewall uses
 	Monitor    bool     `json:"monitor,omitempty"`    // log each new connection that is tagged as denied, with ZTAMonitorRule
+	Enforce    bool     `json:"enforce,omitempty"`    // reject, and log, each new connection that is tagged as denied, with ZTAEnforceRule
 	// what is never tagged as denied: a connection to the networks of the interfaces Internal, or to ExemptTo, and one from ExemptFrom
 	Internal   []string       `json:"internal,omitempty"`
 	ExemptTo   []netip.Prefix `json:"exemptTo,omitempty"`
@@ -47,10 +48,11 @@ type PinholeChange struct {
 	Close      []Pinhole      `json:"close,omitempty"`
 }
 
-// The rule that logs, as the firewall events name it
+// The rules that log, as the firewall events name them
 const (
 	ZTAMonitorRule = "177400701" // beside the CrowdSec rules' trackers (PFB_CROWDSEC_TRACKERS)
-	ZTAList        = "pfb_zta"   // no list of addresses: what pfB-DNS gave each device
+	ZTAEnforceRule = "177400702"
+	ZTAList        = "pfb_zta" // no list of addresses: what pfB-DNS gave each device
 )
 
 // PinholesAnswer is the Outpost's answer to a pinholes request: a list's pinholes, or why the request was refused or failed.

@@ -23,10 +23,12 @@ type outpost struct {
 	mu         sync.Mutex
 	interfaces []string
 	monitor    bool
+	enforce    bool
 	open       map[key]time.Time // until when; a pf table would keep no time
 	ops        []string
 	delay      time.Duration // what each request takes
 	err        error
+	only       string             // the operation that err is for; "": each
 	replaced   link.PinholeChange // the last replace
 }
 
@@ -42,7 +44,7 @@ func (o *outpost) ask(ctx context.Context, op string, c link.PinholeChange) ([]l
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.err != nil {
+	if o.err != nil && (o.only == "" || o.only == op) {
 		return nil, o.err
 	}
 	switch op {
@@ -54,7 +56,7 @@ func (o *outpost) ask(ctx context.Context, op string, c link.PinholeChange) ([]l
 		return all, nil
 	case link.PinholesReplace:
 		o.replaced = c
-		o.interfaces, o.monitor, o.open = c.Interfaces, c.Monitor, map[key]time.Time{}
+		o.interfaces, o.monitor, o.enforce, o.open = c.Interfaces, c.Monitor, c.Enforce, map[key]time.Time{}
 	case link.PinholesPatch:
 		if len(o.interfaces) == 0 {
 			return nil, errors.New("not set up")
@@ -101,6 +103,7 @@ type kept struct {
 	o    *outpost
 	stop context.CancelFunc
 	logs []string
+	told []string // what the user was told; "": that it is over
 	mu   sync.Mutex
 	// the neighbour table: the MAC address of each address
 	macs map[netip.Addr]string
@@ -126,6 +129,10 @@ func (k *kept) start() {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		k.logs = append(k.logs, fmt.Sprintf(format, args...))
+	}, func(text string) {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.told = append(k.told, text)
 	})
 }
 
@@ -429,6 +436,118 @@ func TestMonitorIsPartOfEveryReplace(t *testing.T) {
 	})
 }
 
+// Enforce is asked for as Monitor is, and what became of the rules is known at any time.
+func TestEnforceIsPartOfEveryReplaceAndItsStateIsKnown(t *testing.T) {
+	keeping(t, func(k *kept) {
+		is := func(when, state string, enforce bool) {
+			t.Helper()
+			k.settle()
+			var enforces bool
+			k.o.set(func(o *outpost) { enforces = o.enforce })
+			if got, _ := k.State(); got != state || enforces != enforce {
+				t.Errorf("%s: the state is %q, enforcing %v; want %q, %v", when, got, enforces, state, enforce)
+			}
+		}
+		is("at the start, when an earlier Core's rules can still be there", StatePending, false)
+		k.Protect(nil, false)
+		is("off", StateOff, false)
+		k.o.set(func(o *outpost) { o.delay = time.Second })
+		k.Keeper.Protect(Protection{Interfaces: lan, Enforce: true})
+		is("the rules are on their way", StatePending, false)
+		time.Sleep(3 * time.Second)
+		is("the rules are there", StateOn, true)
+		k.Keeper.Protect(Protection{Interfaces: lan, Enforce: true, Unsettled: true})
+		is("it is not known who is exempt", StatePending, true)
+		k.Protect(lan, false)
+		time.Sleep(500 * time.Millisecond)
+		k.Protect(lan, true)
+		time.Sleep(time.Second)
+		is("the firewall has the rules of before the last change", StatePending, false)
+		time.Sleep(time.Second)
+		is("Monitor", StateOn, false)
+		k.Protect(nil, false)
+		is("it is being turned off", StatePending, false)
+		k.o.set(func(o *outpost) { o.err = errors.New("busy") })
+		time.Sleep(2 * time.Second)
+		is("turning it off is refused", StateRefused, false)
+		k.o.set(func(o *outpost) { o.err = nil })
+		time.Sleep(time.Minute)
+		is("off again", StateOff, false)
+	})
+}
+
+// The user is told of a firewall that keeps refusing the rules, once, and when that is over; not of a failure that passes at once. The first
+// success of a run says it too, also when that turns pfB-ZTA off, as an earlier Core may have told of a failure and crashed.
+func TestTheUserIsToldThatTheFirewallRefusesTheRules(t *testing.T) {
+	keeping(t, func(k *kept) {
+		told := func(when string, want ...string) {
+			t.Helper()
+			k.settle()
+			k.mu.Lock()
+			defer k.mu.Unlock()
+			if len(k.told) != len(want) || !slices.EqualFunc(k.told, want, func(got, want string) bool { return (got == "") == (want == "") && strings.Contains(got, want) }) {
+				t.Errorf("%s: the user was told %q; want %q", when, k.told, want)
+			}
+			k.told = nil
+		}
+		fails := func(err error) { k.o.set(func(o *outpost) { o.err = err }) }
+		k.Protect(lan, false)
+		told("the first success", "")
+		fails(errors.New("busy"))
+		k.Protect(lan, true)
+		time.Sleep(5 * time.Second)
+		if state, why := k.State(); state != StateRefused || why != "busy" {
+			t.Errorf("the state is %q, %q; want refused, busy", state, why)
+		}
+		fails(nil)
+		time.Sleep(time.Minute)
+		told("a failure that passed")
+		fails(errors.New("syntax error"))
+		k.Protect(lan, false)
+		time.Sleep(time.Hour)
+		told("it keeps failing", "syntax error")
+		fails(nil)
+		time.Sleep(time.Minute + time.Second)
+		told("it works again", "")
+		fails(errors.New("syntax error"))
+		k.Protect(lan, true)
+		time.Sleep(time.Hour)
+		told("it fails again", "syntax error")
+		k.Protect(nil, false)
+		time.Sleep(time.Minute)
+		told("it is turned off, which fails too")
+		fails(nil)
+		time.Sleep(time.Minute + time.Second)
+		told("it is off", "")
+		k.stop()
+		k.Wait()
+		k.start()
+		k.Protect(nil, false)
+		told("the next Core finds it off", "")
+		k.stop()
+		k.Wait()
+		k.start()
+		k.o.set(func(o *outpost) { o.err, o.only = errors.New("syntax error"), link.PinholesReplace })
+		k.Protect(lan, false)
+		time.Sleep(time.Hour)
+		told("the pinholes can be read, and the rules are refused", "syntax error")
+		k.stop()
+		k.Wait()
+		k.start()
+		k.o.set(func(o *outpost) { o.only = link.PinholesList })
+		k.Keeper.Protect(Protection{Interfaces: lan, Unsettled: true})
+		time.Sleep(time.Hour)
+		if state, why := k.State(); state != StateRefused || why != "syntax error" {
+			t.Errorf("the pinholes cannot be read, and the state is %q, %q; want refused, syntax error", state, why)
+		}
+		k.o.set(func(o *outpost) { o.err = nil })
+		time.Sleep(time.Hour)
+		if state, why := k.State(); state != StatePending || why != "" {
+			t.Errorf("nothing is asked for until it is known who is exempt, and the state is %q, %q; want pending", state, why)
+		}
+	})
+}
+
 // The next pinhole tells Core that the firewall lost them, and Core sends them all.
 func TestPinholesThatTheFirewallLostComeBack(t *testing.T) {
 	keeping(t, func(k *kept) {
@@ -623,8 +742,8 @@ func TestTurningOffAtTheStartIsTriedAgain(t *testing.T) {
 		time.Sleep(2 * time.Second)
 		k.wantAsked("off", "replace replace")
 		time.Sleep(time.Hour)
-		if len(k.logs) != 0 {
-			t.Errorf("logged %q, want nothing", k.logs)
+		if len(k.logs)+len(k.told) != 0 {
+			t.Errorf("logged %q and told %q, want nothing", k.logs, k.told)
 		}
 		k.o.set(func(o *outpost) { o.err = nil })
 		k.settle()

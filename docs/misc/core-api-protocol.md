@@ -181,8 +181,8 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
 While pfB-ZTA protects an interface (`ztaMode` and `ztaInterfaces` of the `pfbdns` projection, issue #5744), Core sends the `pinholes` job on the job link.
 When it protects none, Core sends one `replace` without interfaces, which turns it off, also after a start. The
 arguments are the operation, `replace`, `patch` or `list`, and the length of the change; descriptor 0 holds the change as JSON,
-`{"interfaces", "monitor", "internal", "exemptTo", "exemptFrom", "open": [{"client", "destination", "seconds"}], "close": [...]}`
-(`go/internal/link/pinholes.go`). `monitor`, which counts in a `replace` only, has the firewall log each new connection it tags as denied.
+`{"interfaces", "monitor", "enforce", "internal", "exemptTo", "exemptFrom", "open": [{"client", "destination", "seconds"}], "close": [...]}`
+(`go/internal/link/pinholes.go`). `monitor`, which counts in a `replace` only, has the firewall log each new connection it tags as denied; `enforce`, likewise, has it reject and log them.
 Only a `replace` takes what is never tagged as denied: connections to the networks of the interfaces `internal`, to the networks
 `exemptTo`, and from the networks `exemptFrom`. Any change of these is another `replace`. The Outpost
 answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
@@ -448,6 +448,7 @@ included, as it is. Core tells the user through its platform's notification driv
 | `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}, "firewall": {...}, "aliases": {...}, "schedules": {...}}`: the Outpost's own op, which its platform document is made from |
 | `{"version": 1, "op": "unbound", "action": "stop"}` (or `"move"`, `"start"`) | `{"version": 1}`, with `"held": true` for a `start` that kept Unbound off port 53 |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
+| `{"version": 1, "op": "zta_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "core_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "listeners"}` | `{"version": 1, "listeners": {"pfbdns", "pfbDns", "enabled", "spoa", "dns"}}` |
 
@@ -475,6 +476,7 @@ The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; 
   `dns` op's platform data.
 - `dns_notice` files pfB-DNS's own notice (`pfBlockerNG pfB-DNS`, the Unbound-mode forwarding fallback), or closes it when `text` is
   `""` (`pfb_core_dns_notice()`).
+- `zta_notice` does the same for the notice `pfBlockerNG Zero Trust` (issue #5744): the firewall refuses pfB-ZTA's rules.
 - `core_notice` is the Outpost's, not Core's (issue #4451): it files the crash-loop safe-mode notice (`pfBlockerNG Core safe mode`), or
   closes it when `text` is `""`.
 
@@ -1438,7 +1440,7 @@ Core checks itself (a port that is no port leaves its transport out, with a warn
 | `dnsName` | string, `""` | `dns/pfb_dns_name`, normalized; `""` when invalid |
 | `ddr` | bool, `false` | `dns_shared/pfb_dns_ddr` |
 | `ddrDoH443Interfaces` | string, `""` | `dns/pfb_dns_ddr_doh_443_interfaces` |
-| `ztaMode` | enum `off`, `tag`, `monitor`; `off` | `dns/pfb_zta_mode`: whether pfB-ZTA tags connections, and logs the denied ones too (#5744); anything else is `off` |
+| `ztaMode` | enum `off`, `tag`, `monitor`, `enforce`; `off` | `dns/pfb_zta_mode`: whether pfB-ZTA tags connections, and logs the denied ones too, or rejects and logs them (#5744); anything else is `off` |
 | `ztaInterfaces` | string, `""` | `dns/pfb_zta_interfaces`: the interfaces whose clients pfB-ZTA protects (#5744) |
 | `ztaExempt` | string, `""` | `dns/pfb_zta_exempt`: the alias of the destinations that are never denied (#5744) |
 | `vipOnly` | bool, `false` | the VIP-only listener policy (`pfb_dns_listen_vip_only()`) |
@@ -1852,6 +1854,7 @@ panel, the DNSBL counts and the decider's status ledger. No file and no socket o
 | `status` | The applied status while a server serves (also in the moment between a start's end and its `serving` outcome), `null` otherwise: `version` (1), `pid` (Core's), `ready`, `upstream` (omitted when not numeric), `no_module`, `reply_log`, `dns_name`, `listeners` (`kind`, `address`, `state` `listening` or `refused`, `reason`), `name_answers`, `ddr`, `advertisements`, `degraded` (`part`, `reason`), `cache` (`entries`, `max`, omitted when no router) ([dns-gateway-transports.md](dns-gateway-transports.md), "Applied status") |
 | `dnsbl` | What the decider loaded, `null` while nothing serves or pfB-DNS serves without the DNSBL module: `entries` (the loaded entry total), `regex` (the regex patterns loaded: Baseline's, block and allow, and those only the Group Policies block by, each pattern of a DNSBL group or of the policies' own lists once, however many policies have it), `rejects` (per feed and group, the entries the snapshot's build refused: `feed`, `group`, `shape`, `wire_cap`, and `suffix_drop` and `suffix_demote` when nonzero; only rows with a nonzero bucket) and `ledger` (the open status-ledger entries: `facility`, `item`, `stage`, `message`, `first_seen`, `last_seen`, Unix seconds) |
 | `snapshot` | Whether pfB-DNS serves the DNSBL snapshot file the latest Update left (#4850): `loading` (an Update ended and the file has not gone to the decider yet: queued, being loaded, or waiting for a start), `served`, `failed` (the latest load, at a start or after an Update, did not succeed: the generation served before stays, or no DNSBL after a start; the reason is in `dnsbl.ledger`, or only in the log when the file loads but the lists cannot be built from it, and the next load that succeeds ends it: each Update that ends tries the file again, also when it wrote no new one (#4944)) or `null` (pfB-DNS serves without the DNSBL module, or serves nothing and no load is waiting: it is off, or cannot start yet as no platform document was read, and its start then reads the file). It is `loading` from before `GetUpdate` reports that Update finished, so a caller that saw that and then reads `served` has its lists. After an Update that wrote no new file it is as before, with two exceptions: after `failed` it is `served` if the file now loads, and while pfB-DNS is starting it is `loading` until pfB-DNS serves, if there is a file. After a restart of Core it says what the start loaded. A build that fails or that the memory gate refuses writes no file either: the Update's log says so, and `served` is then the earlier file |
+| `zta` | pfB-ZTA's rules in the firewall (issue #5744). `state`: `off` (no interface is protected, or pfB-DNS has no configuration to serve, and the firewall has no rules), `pending` (a change is on its way, or Core does not know yet what to protect or who is exempt), `on` (the firewall has them) or `refused` (the latest request failed; it is tried again). `error`: why, with `refused` only. The Outpost's suspension of Enforce is not in it ([architecture-notes.md](architecture-notes.md)) |
 
 An apply that told Core (`SettingsChanged`) waits until the `instance` its answer named reports that generation or a newer one, a
 `stopped` or `failed` outcome for it or a newer one, or another `instance` answers.
@@ -2191,7 +2194,7 @@ An event (`go/internal/firewall`) names no file and no log format:
 | Field | Value |
 |---|---|
 | `time` | RFC 3339; the log's own time of the packet, or the time it was read if the log has none that can be read |
-| `rule` | `id`, the platform's lasting number or name of the rule; `list`, the address list it matches (`pfB_<name>_v4` or `_v6`, or the CrowdSec bouncer's `crowdsec_v4` or `crowdsec_v6`), or `pfb_zta` for the rule of pfB-ZTA's Monitor, which matches no list; `side`, the packet's address the list is matched against, `source` or `destination` |
+| `rule` | `id`, the platform's lasting number or name of the rule; `list`, the address list it matches (`pfB_<name>_v4` or `_v6`, or the CrowdSec bouncer's `crowdsec_v4` or `crowdsec_v6`), or `pfb_zta` for the rules of pfB-ZTA's Monitor and Enforce, which match no list; `side`, the packet's address the list is matched against, `source` or `destination` |
 | `action` | `block`, `permit` or `match` |
 | `interface` | the platform's device name, as `em0` |
 | `direction` | `in` or `out`, as the interface saw the packet |
@@ -2243,7 +2246,7 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   `{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"]}`. Each Update of scope `ip` or `both` writes it with the lists and the digest covers it, so a
   feed that moved to another group counts from the next Update on. A combined list has no entry there, so all lists are looked in for it,
   and so they are for a continent, whose networks are still named by the country.
-- **pfB-ZTA** (issue #5744): a connection its Monitor logged matched no list. Its row in `ip_match.log` has the list `pfb_zta`, the feed `pfB-ZTA` and
+- **pfB-ZTA** (issue #5744): a connection that its Monitor or Enforce logged matched no list. Its row, in `ip_match.log` or `ip_block.log`, has the list `pfb_zta`, the feed `pfB-ZTA` and
   `Unknown` as the entry.
 - **Reputation** (issue #5134): for a list that holds the address through a /24 that Reputation put there (Max, dMax or pMax), the row names the
   /24 in one more column, before the last one (`+` or `-`). The feed and entry are then those of the group that hold the address

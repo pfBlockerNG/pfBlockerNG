@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -32,6 +33,11 @@ type pfTables struct {
 	pfctl  string                                                    // checked before each request, with device
 	device string
 	tmpDir string // where the address files go; "" is os.TempDir()
+	// enforcing guards the rules of enforceAnchor: once suspended, no replace loads them
+	enforcing struct {
+		sync.Mutex
+		suspended bool
+	}
 }
 
 // pf is the Outpost's own: /sbin/pfctl, each run under a minute.

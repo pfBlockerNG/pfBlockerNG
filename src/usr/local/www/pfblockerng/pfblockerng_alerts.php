@@ -3211,6 +3211,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// A drop by the CrowdSec bouncer's rule (#4164): its decisions live on the CrowdSec engine and its rules come before every
 	// pfB rule, so pfBlockerNG's suppress, unlock and whitelist actions do not apply
 	$crowdsec = in_array($fields[13], PFB_CROWDSEC_TABLES, TRUE);
+	// Nor to a connection that pfB-ZTA logged (issue #5744), which no list holds either
+	$of_a_list = pfb_ip_row_of_a_list($fields);
 
 	// HTML-encode the resolved/DHCP hostnames before they are printed as cell text.
 	$hostname['src'] = pfb_hsc($hostname['src']);
@@ -3274,7 +3276,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$supp_ip = '<a class="fa-solid fa-shield-halved icon-pointer" target="_blank" rel="noopener noreferrer" href="'
 				. PFB_CROWDSEC_STATUS_PAGE . '?lookup=' . $h_host . '" title="Click for CrowdSec decision lookup for [ ' . $h_host . ' ]"></a>';
 	}
-	elseif ($rtype == 'Block' && !$pfb_geoip) {
+	elseif ($of_a_list && $rtype == 'Block' && !$pfb_geoip) {
 
 		$supp_key = ($vtype == 6) ? 'ipsuppression_v6' : 'ipsuppression';
 		$supp_match = NULL;
@@ -3342,7 +3344,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// issue #1508). An unlock covers every Deny table and its own (issue
 	// #4716): a host unlocked from another Native table alone still shows the
 	// Unlock icon here. A Custom List row has none (issue #4718).
-	if ($rtype == 'Block' && !$pfb_geoip && !$crowdsec && !$custom_list) {
+	if ($rtype == 'Block' && !$pfb_geoip && $of_a_list && !$custom_list) {
 		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
 			. "&emsp;&emsp;&#8226; It covers the feeds of this table and of every Deny table. GeoIP and Custom List entries keep blocking the IP.\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
@@ -3362,7 +3364,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// (Block, non-GeoIP) never reach this branch any more; the
 	// !$mask_suppression leg preserves today's behaviour unchanged for the
 	// rest (Match rows, GeoIP rows, Permit-alias rows).
-	if (!($rtype == 'Block' && !$pfb_geoip) && !$mask_suppression) {
+	if ($of_a_list && !($rtype == 'Block' && !$pfb_geoip) && !$mask_suppression) {
 		if ($clists['ipwhitelist' . $vtype]) {
 
 			$supp_ip_wl = pfb_whitelist_trash_icon($clists['ipwhitelist' . $vtype], $host, $vtype, $h_eval_ip);

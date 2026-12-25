@@ -137,6 +137,20 @@ final class AlertsCrowdsecRowTest extends TestCase
 		}
 	}
 
+	/** Issue #5744: no list holds what pfB-ZTA's Enforce rejected, so there is nothing to unlock, suppress or whitelist, and no CrowdSec decision. */
+	public function testAConnectionThatZtaRejectedOffersNoActionOnAList(): void
+	{
+		$fields = self::row('177400702', 4, '10.0.0.5', '192.0.2.10', 'out', 'pfb_zta');
+		$fields[16] = 'pfB-ZTA';
+		$html = $this->render($fields);
+
+		$this->assertStringContainsString('pfB-DNS did not give this device this address', $html);
+		$this->assertStringContainsString('pfblockerng_threats.php?host=192.0.2.10', $html, 'the Threat Source lookup stays');
+		foreach (['IPULCK|', 'IPLCK|', 'PFBIPSUP|', 'PFBIPWHITE|', 'DNSBLWT|', 'pfblockerng_crowdsec_status.php', '<s>', 'Not listed'] as $action) {
+			$this->assertStringNotContainsString($action, $html);
+		}
+	}
+
 	public function testAPfbRowForTheSameAddressKeepsItsActionsAndNoCrowdsecLookup(): void
 	{
 		$fields = self::row('1770000001', 4, '192.0.2.10', '10.0.0.5', 'in', 'pfB_Other_v4');

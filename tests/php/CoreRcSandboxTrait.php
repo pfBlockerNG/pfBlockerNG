@@ -204,6 +204,12 @@ trait CoreRcSandboxTrait
 			[ "$1" = -f ] || { ev bad-php; exit 2; }
 			echo "$*" >> "$S/php.args"
 			;;
+		pfctl)
+			# fails the first PFCTL_FAILS times; pfctl.events: what happened before it
+			echo "$*" >> "$S/pfctl.args"
+			cat "$S/events" > "$S/pfctl.events" 2>/dev/null
+			[ "$(wc -l < "$S/pfctl.args")" -gt "${PFCTL_FAILS:-0}" ]
+			;;
 		*)
 			ev "unexpected ${0##*/}"
 			exit 2

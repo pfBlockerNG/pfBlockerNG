@@ -110,6 +110,10 @@ func TestMonitorsLinesBecomeEvents(t *testing.T) {
 	if got, ok := r.event(t.Context(), line, readAt); !ok || !reflect.DeepEqual(got, want) || runs != 0 {
 		t.Errorf("got  %+v (%t), pfctl ran %d times\nwant %+v, and no run", got, ok, runs, want)
 	}
+	want.Rule.ID, want.Action = link.ZTAEnforceRule, firewall.Block
+	if got, ok := r.event(t.Context(), strings.NewReplacer("177400701", "177400702", "unkn(%u)", "block").Replace(line), readAt); !ok || !reflect.DeepEqual(got, want) || runs != 0 {
+		t.Errorf("Enforce: got  %+v (%t), pfctl ran %d times\nwant %+v, and no run", got, ok, runs, want)
+	}
 	if got, ok := r.event(t.Context(), strings.Replace(line, "unkn(%u)", "pass", 1), readAt); ok {
 		t.Errorf("a rule of the user's with the same tracker is an event: %+v", got)
 	}

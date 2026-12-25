@@ -50,7 +50,7 @@ final class PfbCoreServiceTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat', 'php', 'pw'],
+		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat', 'php', 'pw', 'pfctl'],
 			['log', 'core/bin'], [
 				'core_socket'         => 'run/pfb_core/api.sock',
 				'core_state'          => 'db/pfb_core',
@@ -68,6 +68,7 @@ final class PfbCoreServiceTest extends TestCase
 				'core_lockfile'       => 'run/pfb_core.lock',
 				'aliasarchive'        => 'run/aliastables.tar',
 				'php'                 => 'bin/php',
+				'pfctl'               => 'bin/pfctl',
 			]);
 		// what the script holds follows config.xml (pfB-DNS on adds the upgrade check): every case starts from none
 		$this->savedConfig = $GLOBALS['config'] ?? [];
@@ -730,6 +731,30 @@ final class PfbCoreServiceTest extends TestCase
 			$this->assertStringEndsWith($asked, $asks[0], $verb);
 			$this->assertSame($verb === 'stop' ? 1 : 0, count(preg_grep('/ stopped$/', $asks)), $verb);
 			@unlink("{$this->dir}/state/php.args");
+		}
+	}
+
+	/**
+	 * Scenario (issue #5744): once Core and the Outpost are gone, also an Outpost that died first, nothing opens a pinhole, so the stop
+	 * has pfB-ZTA's Enforce reject nothing. A pfctl that fails is asked again, and one that keeps failing is logged and fails no stop.
+	 */
+	public function testTheStopSuspendsEnforceOnceNothingRuns(): void
+	{
+		$flush = '-q -a userrules/pfb_zta_enforce -F rules';
+		foreach ([[TRUE, 0, 1], [FALSE, 0, 1], [TRUE, 2, 3], [TRUE, 9, 3]] as [$running, $fails, $runs]) {
+			$this->arrangeInstalled(running: $running, scenario: ['PFCTL_FAILS' => (string) $fails]);
+
+			[$status, $out] = $this->rc('stop');
+
+			$this->assertSame(0, $status, $out);
+			$this->assertSame([], $this->livePids());
+			$this->assertSame(array_fill(0, $runs, $flush), $this->lines('pfctl.args'), "{$fails} failures");
+			$this->assertSame($fails === 9 ? 1 : 0, count(preg_grep('/Enforce could not be suspended/', $this->lines('logger'))), "{$fails} failures");
+			if ($running) {
+				$this->assertNotSame([], preg_grep('/^TERM /', $this->lines('pfctl.events')));
+				$this->assertSame($this->lines('events'), $this->lines('pfctl.events'), 'it is flushed after the last signal');
+			}
+			array_map('unlink', glob("{$this->dir}/state/{pfctl.args,logger,events}", GLOB_BRACE) ?: []);
 		}
 	}
 

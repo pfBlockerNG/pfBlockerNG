@@ -140,6 +140,22 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
                 assert re.search(rf'<option value="{value}" selected', section), f"{value} is not shown as selected"
             assert 'value="wan"' not in section.split("Advanced Settings", 1)[0], "the WAN is offered for protection"
 
+            # Enforce is stored too, and the page says what became of its rules, here with pfB-DNS off. Turned off, it
+            # says nothing
+            enforced = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "enforce"}, timeout=SAVE_TIMEOUT)
+            assert _errors_text(enforced.text) == NO_INPUT_ERRORS, _errors_text(enforced.text)
+            assert _stored(vm, [mode, interfaces]) == {mode: "enforce", interfaces: "lan"}
+            helpers.wait_until(
+                lambda: 'id="pfb_zta_status">Not active' in webui.get(DNS_GENERAL_PAGE).text,
+                timeout=60,
+                interval=2,
+                what="the page does not say that Enforce is not active",
+            )
+            off = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "off"}, timeout=SAVE_TIMEOUT)
+            assert _errors_text(off.text) == NO_INPUT_ERRORS, _errors_text(off.text)
+            assert "pfb_zta_status" not in webui.get(DNS_GENERAL_PAGE).text, "a status with pfB-ZTA off"
+            _write_config_paths(vm, {mode: "monitor"})
+
             # an interface that is disabled now is still offered, so that another save does not end its protection
             _write_config_paths(vm, {interfaces: "lan,opt99"})
             section = webui.get(DNS_GENERAL_PAGE).text.split("Zero Trust (pfB-ZTA)", 1)[1]

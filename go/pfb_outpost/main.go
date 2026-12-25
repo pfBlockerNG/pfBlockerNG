@@ -241,17 +241,32 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 		_ = l.Close()
 	}
 	s.jobsMu.Unlock()
+	again := crashes{Safe: c.Suspended} // the DNS-only Core's own exits
+	suspended := c.Suspended != 0 && s.suspendEnforce(true)
+	if suspended {
+		text += enforceSuspended
+	}
 	s.logf("safe mode: %s", text)
 	s.notice(text)
-	var again crashes // the DNS-only Core's own exits
 	for {
 		why := s.once(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if again.Safe == 0 && again.exited(time.Now(), why) {
+		spent := again.Safe == 0 && again.exited(time.Now(), why)
+		if spent {
 			text = fmt.Sprintf("The pfBlockerNG service keeps stopping in safe mode too, so DNS may not answer while pfB-DNS is enabled. Last exit: %s. "+
 				"Reset safe mode in Firewall > pfBlockerNG > General, or turn pfB-DNS off in Firewall > pfBlockerNG > DNS.", why)
+		}
+		now := again.Safe != 0 && !suspended && s.suspendEnforce(false) // one that fails is tried again at the next exit
+		if now {
+			suspended, c.Suspended = true, again.Safe
+			text += enforceSuspended
+			if err := c.save(s.crashFile); err != nil {
+				s.logf("cannot keep the crash count in %s: %v", s.crashFile, err)
+			}
+		}
+		if spent || now {
 			s.logf("safe mode: %s", text)
 			s.notice(text)
 		}
@@ -261,6 +276,19 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 		case <-time.After(restartDelay):
 		}
 	}
+}
+
+const enforceSuspended = " Until then, the Enforce mode of Zero Trust is suspended and blocks nothing."
+
+// suspendEnforce has pfB-ZTA reject nothing until the Outpost starts again (#5744), and reports whether pf did it.
+func (s *supervisor) suspendEnforce(announced bool) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), stopGrace)
+	defer cancel()
+	err := pf.suspendEnforce(ctx, announced)
+	if err != nil {
+		s.logf("pfB-ZTA: Enforce could not be suspended: %v", err)
+	}
+	return err == nil
 }
 
 // notice files text as the safe-mode notice through the settings program.

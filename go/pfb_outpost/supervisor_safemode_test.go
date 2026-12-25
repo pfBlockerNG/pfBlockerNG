@@ -105,6 +105,115 @@ func TestADNSOnlyCoreThatKeepsExitingIsStartedAgainAndTheNoticeSaysSo(t *testing
 	}
 }
 
+// enforcing has the Outpost's pf reject what pfB-ZTA denies.
+func enforcing(t *testing.T) *anchorPf {
+	t.Helper()
+	tables, anchors := newAnchorTables(t)
+	old := pf
+	pf = tables
+	t.Cleanup(func() { pf = old })
+	carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true})
+	return anchors
+}
+
+func (f *anchorPf) rejects() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.rules[enforceAnchor]) > 0
+}
+
+// Scenario (#5744): pfB-ZTA goes on rejecting while Core crashes and in safe mode, as pfB-DNS still opens pinholes. Once Core keeps
+// exiting in safe mode too, nothing opens any: Enforce is suspended, the notice and the crash file say so, and it stays so for the
+// next Outpost, until the reset removes the file.
+func TestEnforceIsSuspendedOnceCoreCannotKeepRunning(t *testing.T) {
+	shortRestarts(t)
+	dir := t.TempDir()
+	anchors := enforcing(t)
+	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	crashFile := filepath.Join(dir, "crashes")
+	stop := runSupervisor(t, &supervisor{core: crashingCore(t, dir, 0), pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
+	waitFor(t, func() bool { return len(dnsOnlyStarts(dir)) == 1 && len(p.noticesFiled()) == 1 })
+	if c, err := loadCrashes(crashFile); err != nil || c.Suspended != 0 || !anchors.rejects() {
+		t.Errorf("in safe mode: the crash file says %+v (%v), rejecting %v; want it to go on", c, err, anchors.rejects())
+	}
+	stop()
+
+	if err := os.WriteFile(filepath.Join(dir, "core.sh"), []byte("#!/bin/sh\nexit 4\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	next := &supervisor{core: filepath.Join(dir, "core.sh"), pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)}
+	stop = runSupervisor(t, next)
+	waitFor(t, func() bool { return len(p.noticesFiled()) == 3 })
+	stop()
+	last := p.noticesFiled()[2]
+	if c, err := loadCrashes(crashFile); err != nil || c.Suspended == 0 || c.Safe == 0 || anchors.rejects() || !strings.Contains(last, "Enforce") {
+		t.Errorf("Core cannot keep running: the crash file says %+v (%v), rejecting %v, the notice %q; want it suspended", c, err, anchors.rejects(), last)
+	}
+
+	pf.enforcing.suspended = false // a new Outpost
+	carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true})
+	runSupervisor(t, &supervisor{core: filepath.Join(dir, "core.sh"), pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
+	waitFor(t, func() bool { return len(p.noticesFiled()) == 4 })
+	if last := p.noticesFiled()[3]; anchors.rejects() || !strings.Contains(last, "Enforce") {
+		t.Errorf("the next Outpost: rejecting %v, the notice %q; want it still suspended", anchors.rejects(), last)
+	}
+}
+
+// Scenario (#5744): pf refuses the suspension at first. It is asked again at each exit of Core, and nobody is told that Enforce is
+// suspended before it is.
+func TestTheSuspensionOfEnforceIsTriedAgain(t *testing.T) {
+	shortRestarts(t)
+	dir := t.TempDir()
+	anchors := enforcing(t)
+	refusals := 3
+	refuse := func(args []string) bool {
+		if slices.Contains(args, enforceAnchor) && refusals > 0 {
+			refusals--
+			return true
+		}
+		return false
+	}
+	anchors.fail = refuse
+	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	core := filepath.Join(dir, "core.sh")
+	if err := os.WriteFile(core, []byte("#!/bin/sh\nexit 4\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	crashFile := filepath.Join(dir, "crashes")
+	stop := runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
+	waitFor(t, func() bool { return len(p.noticesFiled()) == 3 })
+	filed := p.noticesFiled()
+	if anchors.rejects() || !strings.Contains(filed[1], "DNS may not answer") || strings.Contains(filed[1], "Enforce") || !strings.Contains(filed[2], "Enforce") {
+		t.Errorf("rejecting %v, notices %q; want it suspended, and only the last one to say so", anchors.rejects(), filed)
+	}
+	if c, err := loadCrashes(crashFile); err != nil || c.Suspended == 0 {
+		t.Errorf("the crash file says %+v (%v); want it suspended", c, err)
+	}
+	stop()
+
+	anchors = enforcing(t) // the next Outpost, which pf refuses once
+	refusals = 1
+	anchors.fail = refuse
+	stop = runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
+	waitFor(t, func() bool { return len(p.noticesFiled()) == 5 })
+	if filed := p.noticesFiled()[3:]; anchors.rejects() || strings.Contains(filed[0], "Enforce") || !strings.Contains(filed[1], "Enforce") {
+		t.Errorf("the next Outpost: rejecting %v, notices %q; want it suspended, and only the last one to say so", anchors.rejects(), filed)
+	}
+	stop()
+
+	anchors = enforcing(t) // another one, whose Core stays up: the page says that Enforce is suspended, from the crash file
+	refusals = 1
+	anchors.fail = refuse
+	if err := os.WriteFile(core, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
+	waitFor(t, func() bool { return len(p.noticesFiled()) == 6 })
+	if carryOut(t, pf, anchors, link.PinholesReplace, link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true}); anchors.rejects() {
+		t.Error("the replace of a Core that stays up ended the suspension that the crash file holds")
+	}
+}
+
 // Scenario: in safe mode Core still reads its settings, has its DNS sockets bound and opens the pinholes of its replies (#5744); every other job is refused and runs nothing,
 // and the SPOA socket is closed, so HAProxy is refused at once.
 func TestSafeModeServesOnlyTheJobsDNSNeeds(t *testing.T) {

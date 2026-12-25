@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -32,6 +33,8 @@ const (
 	ztaBuckets = 64
 	ztaAllowed = "pfb_zta_allowed"
 	ztaDenied  = "pfb_zta_denied"
+	// enforceAnchor holds the rules that reject, so that they can go alone. pf evaluates userrules/* in the order of the names: after ztaAnchor.
+	enforceAnchor = ztaAnchor + "_enforce"
 )
 
 // pinholesTurn queues the pinholes requests: one at a time, in arrival order. A DNS reply waits for its own, so it waits for no
@@ -136,47 +139,83 @@ func (p *pfTables) killTable(ctx context.Context, anchor, table string) error {
 	return err
 }
 
-// replacePinholes makes c all there is. The tagging comes last, so that no pinhole is missing once connections are tagged, and goes
-// first when it is turned off.
+// enforce makes rules all that rejects, or none while that is suspended.
+func (p *pfTables) enforce(ctx context.Context, rules string) error {
+	p.enforcing.Lock()
+	defer p.enforcing.Unlock()
+	if p.enforcing.suspended {
+		rules = ""
+	}
+	return p.withFile(ctx, rules, "-q", "-a", enforceAnchor)
+}
+
+// suspendEnforce has nothing rejected from now on, whatever a replace asks for: without Core no pinhole opens. The tagging stays. One
+// that pf refuses is none, so that a later replace does not suspend unseen, unless it was announced already.
+func (p *pfTables) suspendEnforce(ctx context.Context, announced bool) error {
+	p.enforcing.Lock()
+	defer p.enforcing.Unlock()
+	p.enforcing.suspended = p.enforcing.suspended || announced
+	if preflight(p.pfctl, p.device) == nil { // without pf nothing is rejected
+		if err := p.withFile(ctx, "", "-q", "-a", enforceAnchor); err != nil {
+			return err
+		}
+	}
+	p.enforcing.suspended = true
+	return nil
+}
+
+// replacePinholes makes c all there is. The tagging comes after the pinholes, so that none is missing once connections are tagged, and
+// Enforce after that. Turned off, the tagging goes first, and Enforce goes before anything that can fail. A client's anchor that pf
+// refuses holds up no other: Enforce can be on already, and what does not open is rejected.
 func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) error {
+	var off error
+	if len(c.Interfaces) == 0 {
+		off = p.withFile(ctx, "", "-q", "-a", ztaAnchor)
+	}
+	if !c.Enforce {
+		off = errors.Join(off, p.enforce(ctx, ""))
+	}
+	if off != nil {
+		return off
+	}
 	held, err := p.clientTables(ctx)
 	if err != nil {
 		return err
 	}
 	if len(c.Interfaces) == 0 {
-		if err := p.withFile(ctx, "", "-q", "-a", ztaAnchor); err != nil {
-			return err
-		}
 		if err := p.killExemptions(ctx, c); err != nil {
 			return err
 		}
 	}
 	want := byClient(c.Open)
+	var refused error // the first: one cause can refuse all
 	for n := range ztaBuckets {
 		bucket := fmt.Sprintf("%s/b%d", ztaAnchor, n)
 		if len(want[bucket])+len(held[bucket]) == 0 {
 			continue
 		}
 		if err := p.loadBucket(ctx, bucket, want[bucket]); err != nil {
-			return err
+			refused = cmp.Or(refused, err)
+			continue
 		}
 		for _, client := range held[bucket] {
 			if _, wanted := want[bucket][client]; !wanted {
-				if err := p.killTable(ctx, bucket, clientTable(client)); err != nil {
-					return err
-				}
+				refused = cmp.Or(refused, p.killTable(ctx, bucket, clientTable(client)))
 			}
 		}
 	}
-	if len(c.Interfaces) == 0 {
-		return nil
+	if refused != nil || len(c.Interfaces) == 0 {
+		return refused
 	}
 	// What goes to the firewall itself, and what no router forwards, is never denied.
 	devices := "{ " + strings.Join(c.Interfaces, " ") + " }"
 	on := "match in on " + devices
 	broadcast := "(" + strings.Join(c.Interfaces, ":broadcast) (") + ":broadcast)"
-	monitor := ""
-	if c.Monitor { // only what opens a TCP connection: a late packet of one that is over is denied too
+	monitor, enforce := "", ""
+	if c.Enforce { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address
+		enforce = fmt.Sprintf("block return in log quick on %[1]s flags S/SA tagged \"%[2]s\" ridentifier %[3]s\nblock return in quick on %[1]s tagged \"%[2]s\" ridentifier %[3]s\n",
+			devices, ztaDenied, link.ZTAEnforceRule)
+	} else if c.Monitor { // only what opens a TCP connection: a late packet of one that is over is denied too
 		monitor = fmt.Sprintf("match in log on %s flags S/SA tagged \"%s\" ridentifier %s\n", devices, ztaDenied, link.ZTAMonitorRule)
 	}
 	exempt := ""
@@ -195,6 +234,11 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 %[7]sanchor "*" in on %[5]s
 %[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor, exempt), "-q", "-a", ztaAnchor); err != nil {
 		return err
+	}
+	if c.Enforce {
+		if err := p.enforce(ctx, enforce); err != nil {
+			return err
+		}
 	}
 	return p.killExemptions(ctx, c)
 }

@@ -62,7 +62,7 @@ func networksOf(interfaces []string) (networks []netip.Prefix) {
 	return networks
 }
 
-// pinholeScript is the nft script of a replace or a patch, one transaction. Monitor logs to the NFLOG group logGroup; "": nothing.
+// pinholeScript is the nft script of a replace or a patch, one transaction. Monitor and Enforce log to the NFLOG group logGroup; "": nothing.
 func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 	var b strings.Builder
 	if op == link.PinholesReplace {
@@ -70,12 +70,18 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 		if len(c.Interfaces) == 0 {
 			return b.String()
 		}
-		monitor := ""
-		if c.Monitor && logGroup != "" {
-			// Each connection once: conntrack calls one that nobody answers new for as long as it lasts, but has confirmed it once its
-			// first packet was let through. For TCP only what opens it: a late packet of one that is over is denied too.
-			monitor = fmt.Sprintf(`
-		ct status confirmed return
+		last, enforce := "", ""
+		if c.Enforce {
+			// A chain of its own: the platform empties it to suspend Enforce when Core cannot keep running. For TCP only what opens a
+			// connection is logged: a late packet of one that is over is denied too.
+			if logGroup != "" {
+				log := fmt.Sprintf(`log group %s prefix "pfB block %s destination %s"`, logGroup, link.ZTAList, link.ZTAEnforceRule)
+				enforce = fmt.Sprintf("\n\t\ttcp flags & (syn | ack) == syn %s\n\t\tmeta l4proto != tcp %s", log, log)
+			}
+			enforce = fmt.Sprintf("\n\tchain enforce {%s\n\t\tmeta l4proto tcp reject with tcp reset\n\t\treject\n\t}", enforce)
+			last = fmt.Sprintf("\n\t\tmeta mark & 0x%08x != 0 jump enforce", markDenied)
+		} else if c.Monitor && logGroup != "" {
+			last = fmt.Sprintf(`
 		tcp flags & (syn | ack) != syn return
 		meta mark & 0x%08x != 0 log group %s prefix "pfB match %s destination %s"`, markDenied, logGroup, link.ZTAList, link.ZTAMonitorRule)
 		}
@@ -102,21 +108,23 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 			}
 		}
 		// The chain comes before the filter chains, which act on the mark. It sees forwarded packets only: what goes to this
-		// host itself, DNS to pfB-DNS included, is never marked.
+		// host itself, DNS to pfB-DNS included, is never marked. A connection that nobody answers stays new to conntrack, which has
+		// confirmed it once its first packet was let through: it stays allowed while it lasts, as one with a state in pf does.
 		fmt.Fprintf(&b, `table %s {
 	set open_v4 { type ipv4_addr . ipv4_addr; flags timeout; }
-	set open_v6 { type ipv6_addr . ipv6_addr; flags timeout; }%s
+	set open_v6 { type ipv6_addr . ipv6_addr; flags timeout; }%s%s
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 		iifname != { "%s" } return
 		ct state != new return
 		fib daddr type { broadcast, multicast } return
+		ct status confirmed %s return
 		meta mark set meta mark & 0x3fffffff | 0x%08x
 		ip saddr . ip daddr @open_v4 %s
 		ip6 saddr . ip6 daddr @open_v6 %s%s%s
 	}
 }
-`, zta, sets, strings.Join(c.Interfaces, `", "`), markDenied, allowed, allowed, exempt, monitor)
+`, zta, sets, enforce, strings.Join(c.Interfaces, `", "`), allowed, markDenied, allowed, allowed, exempt, last)
 	}
 	// An element that is not there cannot be deleted, and one that is there keeps its time when it is added: so each one that
 	// closes or opens is added, then deleted.

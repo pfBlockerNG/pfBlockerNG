@@ -45,7 +45,7 @@ const snapshotFile = "dnsbl.snapshot"
 // from (go/internal/platform, #4448), and pfB-DNS's notice. The Outpost stops and starts Unbound for Standalone (#4303).
 type dnsPlatform interface {
 	Platform(ctx context.Context) (json.RawMessage, error)
-	Notice(ctx context.Context, text string) error
+	Notice(ctx context.Context, which, text string) error // which: settings.NoticeDNS or NoticeZTA
 	// Neighbours is which MAC address holds each client address now, and on which interface (#1621)
 	Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error)
 	// Pinholes carries out op on the firewall's pinholes (#5744)
@@ -548,11 +548,11 @@ func snapshotState(loading bool, st dns.Status) any {
 // Outpost's KILL 4 s after TERM ends whatever runs past it.
 const noticeAtStop = 2 * time.Second
 
-// notice files the forwarder's notice through the platform (an empty text closes it), never holding up the query that caused it.
+// notice files the notice which, the forwarder's or pfB-ZTA's, through the platform (an empty text closes it), never holding up the query that caused it.
 // A dismissal outlives pfB-DNS's stop by noticeAtStop at most, the forwarder's own at the gateway's stop included, so that the
 // notice does not stay on the platform after pfB-DNS has stopped; a text is never filed once the stop has begun, so none lands
 // after the dismissal (#4441).
-func (h *pfbDNS) notice(text string) {
+func (h *pfbDNS) notice(which, text string) {
 	parent := h.ctx
 	if text == "" {
 		parent = context.WithoutCancel(parent)
@@ -561,7 +561,7 @@ func (h *pfbDNS) notice(text string) {
 		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
 		defer context.AfterFunc(h.ctx, func() { time.AfterFunc(noticeAtStop, cancel) })()
-		if err := h.platform.Notice(ctx, text); err != nil {
+		if err := h.platform.Notice(ctx, which, text); err != nil {
 			h.log.Printf("pfB-DNS: the notice could not be filed: %v", err)
 		}
 	})
@@ -725,11 +725,17 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		if err != nil {
 			return nil, err
 		}
+		type zta struct {
+			State string `json:"state"`
+			Error string `json:"error,omitempty"`
+		}
+		state, refused := h.pinholes.State()
 		return struct {
 			Instance string `json:"instance"`
 			dns.Status
 			Snapshot any `json:"snapshot"`
-		}{h.instance, st, snapshotState(loading, st)}, nil
+			ZTA      zta `json:"zta"`
+		}{h.instance, st, snapshotState(loading, st), zta{state, refused}}, nil
 	}}
 	methods["DNSBLDisable"] = h.dnsblControl("disable")
 	methods["DNSBLEnable"] = h.dnsblControl("enable")
@@ -819,12 +825,13 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	_, _ = rand.Read(instance) // crypto/rand never fails
 	h.instance = hex.EncodeToString(instance)
 	h.own, _ = binder.(*ownListeners)
-	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
+	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, func(text string) { h.notice(settings.NoticeDNS, text) }, logger.Printf)
 	h.neighbours = newNeighbours(platform.Neighbours, logger.Printf)
 	h.neighbours.changed = func() { h.tell(func(w *wants) { w.exempt = true }) } // a User's MAC address may have a new address
 	holes, end := context.WithCancel(context.WithoutCancel(ctx))
 	h.endHoles, h.pinholes = end, pinhole.NewKeeper(holes, platform.Pinholes,
-		func(client netip.Addr) func() pinhole.Device { return h.neighbours.look(holes, client) }, logger.Printf)
+		func(client netip.Addr) func() pinhole.Device { return h.neighbours.look(holes, client) }, logger.Printf,
+		func(text string) { h.notice(settings.NoticeZTA, text) })
 	h.gateway.SetPinholes(h.pinholes.Reply)
 	h.tell(func(w *wants) { w.config = true })
 	if st != nil {
@@ -913,7 +920,7 @@ func (f fileDNS) Platform(context.Context) (json.RawMessage, error) {
 	return os.ReadFile(filepath.Join(f.dir, "dns_platform.json"))
 }
 
-func (f fileDNS) Notice(_ context.Context, text string) error {
+func (f fileDNS) Notice(_ context.Context, _, text string) error {
 	if text != "" {
 		f.logger.Printf("notice: %s", text)
 	}

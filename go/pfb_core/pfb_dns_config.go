@@ -160,7 +160,7 @@ func (f *dnsFacts) protection(s pfbSettings, aliases map[string][]netip.Prefix) 
 	if len(p.Interfaces) == 0 {
 		return p, warnings
 	}
-	p.Monitor = s.text("ztaMode") == "monitor"
+	p.Monitor, p.Enforce = s.text("ztaMode") == "monitor", s.text("ztaMode") == "enforce"
 	for _, i := range f.Interfaces {
 		if i.Device == "" {
 			continue
