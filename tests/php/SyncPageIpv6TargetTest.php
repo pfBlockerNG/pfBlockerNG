@@ -112,6 +112,10 @@ final class SyncPageIpv6TargetTest extends TestCase
 			'an interface on a global one'  => ['2001:db8::1%em0'],
 			'no interface after the %'      => ['fe80::1%'],
 			'text after the interface'      => ['fe80::1%em0/x?y'],
+			'a character no interface has'  => ['fe80::1%em0?y'],
+			'a space after the interface'   => ['[fe80::1%em0 ]'],
+			'a space before the bracket'    => ['[2001:db8::1 ]'],
+			'a sign in a group'             => ['2001:db8::+1'],
 			'a URL'                         => ['https://[2001:db8::1]'],
 		];
 	}

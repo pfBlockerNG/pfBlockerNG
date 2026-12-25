@@ -478,7 +478,7 @@ def test_sync_ipv6_target_is_stored_bare_and_reached(
     """Issue #6001: an IPv6 address is a valid target, stored without brackets, and the sync connects to it.
 
     Given no target, When ``[::1]`` is saved, Then config.xml and the page hold ``::1``;
-    When ``[::1]:443`` is saved, Then the page refuses it and the stored target stays;
+    When ``[::1]:443`` or a malformed address is saved, Then the page refuses it and the stored target stays;
     When the sync dials the stored target with a wrong password, Then the web server at that address refuses the login.
     """
     vm = smoke_vm
@@ -502,10 +502,12 @@ def test_sync_ipv6_target_is_stored_bare_and_reached(
         assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "::1", "IPv6 target not stored bare"
         assert scrape_form_fields(webui.get(SYNC_PAGE).text)["varsyncipaddress-0"] == "::1"
 
-        body = _post_sync(webui, {**row, "varsyncipaddress-0": "[::1]:443", "varsynctimeout": "300"})
-        assert "The Target IP Address is invalid." in body, "an address with a port was not refused"
-        assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "::1", "a refused Save changed the target"
-        assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", "a refused Save changed the timeout"
+        # The last three pass pfSense's own is_ipaddrv6(), which no hermetic test can show.
+        for refused in ("[::1]:443", "[::1 ]", "2001:db8::+1", "fe80::1 %em0"):
+            body = _post_sync(webui, {**row, "varsyncipaddress-0": refused, "varsynctimeout": "300"})
+            assert "The Target IP Address is invalid." in body, f"{refused!r} was not refused"
+            assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "::1", f"{refused!r} changed the target"
+            assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", f"{refused!r}: a refused Save changed the timeout"
 
         dialled = helpers.php_eval(
             vm,
