@@ -5879,7 +5879,7 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 		$says[] = gettext('Only clients of a Group Policy have this mode.');
 	}
 	if ($state === 'on' ? $used !== $stored : $state === 'off' && $stored !== $mode) {
-		$says[] = gettext('A Group Policy applies with the next Update, and only within its Schedule.');
+		$says[] = gettext('A Group Policy applies with the next Update, within its Schedule, and to devices that are on the network.');
 	}
 	return implode(' ', $says);
 }
