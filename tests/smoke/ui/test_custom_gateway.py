@@ -1,4 +1,4 @@
-"""Live proof that the Custom Gateway pickers select the stored gateway alone (issue #5908).
+"""Live proof that the Custom Gateway pickers select the stored gateway alone (issues #5908, #5939).
 
 Markers ``ui_render`` and ``ui_e2e``: the test reads the pages, and stores settings for them first. The pages use
 pfSense's own form classes. pfSense's ``Form_Select``
@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .render_oracle import input_errors_block
 from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _free_rowid
 from .webui import selected_options
 
@@ -33,11 +34,16 @@ def _php(vm: helpers.SmokeVM, code: str) -> None:
 
 
 @pytest.fixture
-def pages(smoke_vm: helpers.SmokeVM) -> Iterator[list[str]]:
-    """The three pages, on settings that store the gateway groups ``1e1`` (inbound) and ``10e0`` (outbound)."""
+def pages(smoke_vm: helpers.SmokeVM) -> Iterator[dict[str, str]]:
+    """The three pages and their settings, which store the gateway groups ``1e1`` (inbound) and ``10e0`` (outbound)."""
     rowid = _free_rowid(smoke_vm, CFG_IPV4)
     group = f"{CFG_IPV4}/{rowid}"
     paths = (GATEWAY_GROUPS, DNSBL, AFRICA, group)
+    pages = {
+        f"{CATEGORY_PAGE}?type=ipv4&rowid={rowid}": group,
+        "/pfblockerng/pfblockerng_dnsbl.php": DNSBL,
+        "/pfblockerng/pfblockerng_Africa.php": f"{AFRICA}/config/0",
+    }
     before = {
         path: helpers._php_read_scalar(
             smoke_vm, "", f"base64_encode(json_encode(config_get_path({helpers._php_str(path)}), JSON_THROW_ON_ERROR))"
@@ -46,7 +52,7 @@ def pages(smoke_vm: helpers.SmokeVM) -> Iterator[list[str]]:
     }
     stored = "".join(
         f"config_set_path('{path}/agateway_in', '1e1');\nconfig_set_path('{path}/agateway_out', '10e0');\n"
-        for path in (DNSBL, f"{AFRICA}/config/0", group)
+        for path in pages.values()
     )
     try:
         _php(
@@ -55,11 +61,7 @@ def pages(smoke_vm: helpers.SmokeVM) -> Iterator[list[str]]:
             "[['name' => '1e1', 'item' => []], ['name' => '10e0', 'item' => []]]);\n"
             f"config_set_path('{group}', ['aliasname' => 'smoke5908', 'action' => 'Disabled', 'row' => []]);\n{stored}",
         )
-        yield [
-            f"{CATEGORY_PAGE}?type=ipv4&rowid={rowid}",
-            "/pfblockerng/pfblockerng_dnsbl.php",
-            "/pfblockerng/pfblockerng_Africa.php",
-        ]
+        yield pages
     finally:
         _php(
             smoke_vm,
@@ -71,10 +73,24 @@ def pages(smoke_vm: helpers.SmokeVM) -> Iterator[list[str]]:
         )
 
 
-def test_the_custom_gateway_pickers_select_the_stored_gateway_alone(webui: WebUI, pages: list[str]) -> None:
+def test_the_custom_gateway_pickers_select_the_stored_gateway_alone(webui: WebUI, pages: dict[str, str]) -> None:
     selected = {
         page: [selected_options(html, field) for field in ("agateway_in", "agateway_out")]
         for page in pages
         for html in [webui.get(page).text]
     }
     assert selected == {page: [["1e1"], ["10e0"]] for page in pages}
+
+
+def test_a_save_keeps_a_custom_gateway_that_is_gone(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, pages: dict[str, str]
+) -> None:
+    _php(smoke_vm, f"config_del_path('{GATEWAY_GROUPS}');")
+    for page, path in pages.items():
+        html = webui.get(page).text
+        assert [selected_options(html, field) for field in ("agateway_in", "agateway_out")] == [["1e1"], ["10e0"]], page
+        assert "1e1 (not configured)" in html, page
+        response = webui.post(page, {"aliaslog": "disabled"}, timeout=120.0)
+        assert input_errors_block(response.text) is None, page
+        stored = [helpers.config_get(smoke_vm, f"{path}/{key}") for key in ("aliaslog", "agateway_in", "agateway_out")]
+        assert stored == ["disabled", "1e1", "10e0"], page
