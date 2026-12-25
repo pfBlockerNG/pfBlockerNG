@@ -375,6 +375,13 @@ final class PfbSimulatorTest extends TestCase
 		}
 	}
 
+	/** A policy's own domains have one name for both the group and the feed: it is said once. */
+	public function testAGroupThatIsItsOwnFeedIsNamedOnce(): void
+	{
+		$own = ['policy' => 'p.kids', 'action' => 'block', 'match' => ['entry' => 'ads.example', 'group' => 'DNSBL_Policy', 'feed' => 'DNSBL_Policy']];
+		$this->assertStringEndsWith('list entry ads.example (DNSBL_Policy)', pfb_simulator_layer($own));
+	}
+
 	/** A code of a newer Core is shown as it is, so that nothing is hidden. */
 	public function testAnUnknownCodeIsShownAsItIs(): void
 	{

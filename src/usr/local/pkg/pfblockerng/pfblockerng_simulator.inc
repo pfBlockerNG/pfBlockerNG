@@ -288,7 +288,7 @@ function pfb_simulator_layer(array $layer): string {
 		$parts[] = (isset($layer['match']) || isset($layer['permit']) ? gettext('did not decide') : gettext('nothing matched')) . gettext('; the next policy follows');
 	}
 	if (isset($layer['match'])) {
-		$parts[] = sprintf(gettext('list entry %1$s (%2$s, %3$s)'), $layer['match']['entry'], $layer['match']['group'], $layer['match']['feed']);
+		$parts[] = sprintf(gettext('list entry %1$s (%2$s)'), $layer['match']['entry'], implode(', ', array_unique([$layer['match']['group'], $layer['match']['feed']])));
 	}
 	if (($layer['permit'] ?? '') !== '') {
 		$parts[] = sprintf(gettext('allowed by %s'), $layer['permit']);
@@ -615,7 +615,7 @@ function pfb_simulator_html(array $sim): string {
 	foreach ($sim['steps'] as $step) {
 		[$word, $class] = PFB_SIMULATOR_STATUS[$step['status']] ?? [$step['status'], 'default'];
 		$steps .= '<li class="pfb-sim-step"><strong>' . $h($step['title']) . "</strong> <span class=\"label label-{$class}\">" . $h($word) . '</span> ' . $h($step['text'])
-		    . ($step['details'] === [] ? '' : '<details><summary>' . gettext('Details') . '</summary>' . $list($step['details']) . '</details>') . "</li>\n";
+		    . ($step['details'] === [] ? '' : '<details><summary style="display: list-item; cursor: pointer;">' . gettext('Details') . '</summary>' . $list($step['details']) . '</details>') . "</li>\n";
 	}
 	foreach ($sim['solutions'] as $solution) {
 		$solutions .= '<li>' . $h($solution['text']) . ' <a href="' . $h($solution['url']) . '">' . $h($solution['page']) . '</a>'
@@ -623,7 +623,7 @@ function pfb_simulator_html(array $sim): string {
 	}
 	$class = ['pass' => 'success', 'blocked' => 'danger'][$sim['status']] ?? 'warning';
 	return '<div class="panel panel-default" id="pfb-sim-result"><div class="panel-heading"><h2 class="panel-title">' . gettext('Simulation Result') . "</h2></div>\n"
-	    . "<div class=\"panel-body\"><p>" . $h(implode(' · ', $sim['input'])) . "</p>\n"
+	    . "<div class=\"panel-body\" style=\"padding: 10px;\"><p>" . $h(implode(' · ', $sim['input'])) . "</p>\n"
 	    . "<div class=\"alert alert-{$class}\" id=\"pfb-sim-verdict\"><strong>" . $h($sim['verdict']) . '</strong>' . $list($sim['findings']) . "</div>\n"
 	    . ($solutions === '' ? '' : '<h3>' . gettext('What to change') . "</h3><ul id=\"pfb-sim-solutions\">{$solutions}</ul>\n")
 	    . '<h3>' . gettext('Steps') . "</h3><ol id=\"pfb-sim-steps\">{$steps}</ol>\n"
