@@ -102,7 +102,7 @@ final class TickEntrypointTest extends TestCase
 	 * the prior value afterwards so later suites see no side effect from this one.
 	 *
 	 * $pfb['runlog']/['extraslog'] get the SAME treatment (PR #790 review): a
-	 * dispatching case below (a due, in-window cron/dcc/bl job) triggers a REAL
+	 * dispatching case below (a due cron/dcc/bl job) triggers a REAL
 	 * exec("... >> {$pfb['runlog']|extraslog} 2>&1 &") -- the shell opens that
 	 * redirect target regardless of whether /usr/local/bin/php exists on this
 	 * box, so an un-repointed path would write stray content into the SHARED
