@@ -37,7 +37,10 @@ from test_integration_unbound import LogTail, _docker, _launch_unbound, _require
 
 OTHER_CLIENT = "127.0.0.7"
 WHITELISTED_ALIAS = "whitelisted.example."
+REVERSE_ZONE = "8.8.8.in-addr.arpa."
 A, AAAA, HTTPS = dnswire.TYPE_A, dnswire.TYPE_AAAA, 65
+PTR, DS, DNSKEY = 12, 43, 48
+LET_THROUGH = {DS: "ds-blocked.example.", DNSKEY: "dnskey-blocked.example.", PTR: f"9.{REVERSE_ZONE}"}  # listed too
 REAL = {A: "192.0.2.99", AAAA: "2001:db8::99"}
 SINKHOLE = {A: DNSBL_IPV4, AAAA: DNSBL_IPV6}
 
@@ -93,8 +96,8 @@ def _blocked(name: str, rtype: int) -> list[tuple[str, int, bytes]]:
     ids=["dnssec", "no-dnssec", "dns64", "recursion-serve-expired"],
 )
 def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[DnsblUnbound]:
-    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED listed, WHITELISTED_ALIAS whitelisted and
-    BYPASSED_CLIENT bypassed."""
+    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED and the LET_THROUGH names listed,
+    WHITELISTED_ALIAS whitelisted and BYPASSED_CLIENT bypassed."""
     _require_image()
     modules, clause, serve_expired = request.param
     shaped: Path = tmp_path_factory.mktemp("dnsbl-module")
@@ -102,6 +105,8 @@ def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
     with (shaped / "pfb_unbound.ini").open("a", encoding="utf-8") as ini:
         ini.write(GP_BYPASS_INI)
     (shaped / "pfb_py_ss.txt").write_text(SAFESEARCH_CSV, encoding="utf-8")
+    with (shaped / "pfb_py_raw" / "feed.txt").open("a", encoding="utf-8") as feed:
+        feed.writelines(f"{name.rstrip('.')}\n" for name in LET_THROUGH.values())
     sources = json.loads((shaped / "pfb_py_sources.json").read_text(encoding="utf-8"))
     sources["config"]["user_whitelist"] = [WHITELISTED_ALIAS.rstrip(".")]
     (shaped / "pfb_py_sources.json").write_text(json.dumps(sources), encoding="utf-8")
@@ -132,6 +137,9 @@ python:
     python-script: "pfb_unbound.py"
 {clause}-zone:
     name: "example."
+    {clause}-addr: 127.0.0.1@{authoritative.port}
+{clause}-zone:
+    name: "{REVERSE_ZONE}"
     {clause}-addr: 127.0.0.1@{authoritative.port}
 """,
             encoding="utf-8",
@@ -195,6 +203,23 @@ def test_a_bypassed_clients_answer_for_the_listed_name_itself_reaches_nobody_els
     dnsbl.upstream.zone[(BLOCKED, A)] = [real]
     asked = [dnsbl.ask(client, BLOCKED, A) for client in (BYPASSED_CLIENT, FILTERED_CLIENT)]
     assert asked == [_records(real), _blocked(BLOCKED, A)], f"in order: {asked!r}"
+
+
+@pytest.mark.parametrize("first", [DS, DNSKEY, PTR], ids=["DS", "DNSKEY", "PTR"])
+def test_the_cname_of_a_type_that_is_let_through_decides_no_other_query(dnsbl: DnsblUnbound, first: int) -> None:
+    """These types of a listed name resolve. Unbound uses a cached CNAME for every type of a name."""
+    name, target = LET_THROUGH[first], f"type{first}-target.example."
+    cname = f"{name} 300 IN CNAME {target}"
+    dnsbl.resolves_to(name, target, A)
+    dnsbl.upstream.zone[(name, first)] = [cname]
+    let_through = dnsbl.ask(FILTERED_CLIENT, name, first, cd=dnsbl.validates)
+    asked = [
+        dnsbl.ask(client, name, A, cd=dnsbl.validates)
+        for client in (FILTERED_CLIENT, BYPASSED_CLIENT, FILTERED_CLIENT, OTHER_CLIENT)
+    ]
+    assert let_through[:1] == _records(cname), f"the first query: {let_through!r}"
+    real, sinkhole = _records(*_chain(name, target, A)), _blocked(name, A)
+    assert asked == [sinkhole, real, sinkhole, sinkhole], f"in order: {asked!r}"
 
 
 def test_a_chain_that_reaches_no_listed_name_is_answered_from_the_cache(dnsbl: DnsblUnbound) -> None:

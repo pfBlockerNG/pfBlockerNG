@@ -95,10 +95,12 @@ def test_replies_that_reach_no_blocked_name_stay_cached() -> None:
         "whitelisted": _reply("allowed.com", address=True),
         "no-cname": _reply(address=True),
         "reverse-lookup": _reply(question="1.2.0.192.in-addr.arpa", qtype=12, address=True),
-        "delegated-reverse-lookup": _reply("1.2.0.192.in-addr.arpa", question="1.0.0.192.in-addr.arpa", qtype=12),
+        "delegated-reverse-lookup": _reply("1.1.0.192.in-addr.arpa", question="1.0.0.192.in-addr.arpa", qtype=12),
         # operate() lets these resolve: names below an exact-listed zone need them to validate.
         "ds": _reply(question="listed.com", qtype=43, address=True),
         "dnskey": _reply(question="listed.com", qtype=48, address=True),
+        "unlisted-ds-alias": _reply("fine.net", question="other.com", qtype=43),
+        "unlisted-dnskey-alias": _reply("fine.net", question="other.com", qtype=48),
     }
     assert [name for name, reply in replies.items() if _kept_out_of_the_cache(reply)] == []
 
@@ -138,11 +140,22 @@ def test_no_type_but_ptr_of_a_listed_in_addr_arpa_zone_is_cached(qtype: int) -> 
     assert _kept_out_of_the_cache(_reply(question="host.8.8.8.in-addr.arpa", qtype=qtype, address=True))
 
 
-def test_an_in_addr_arpa_alias_of_a_listed_name_is_blocked_and_not_cached_unless_ptr() -> None:
+def test_an_in_addr_arpa_alias_of_a_listed_name_is_blocked_and_not_cached() -> None:
     alias = "alias.8.8.8.in-addr.arpa"
     assert _kept_out_of_the_cache(_reply("listed.com", question=alias))
     assert _blocked_after_resolution(alias, "listed.com")
-    assert not _kept_out_of_the_cache(_reply("listed.com", question=alias, qtype=12)), "the reverse lookup"
+    # A reverse lookup is exempt only without a CNAME (issue #6065): this chain is judged like any other.
+    assert _kept_out_of_the_cache(_reply("listed.com", question=alias, qtype=12)), "the reverse lookup"
+
+
+@pytest.mark.parametrize(
+    ("question", "qtype"),
+    [("listed.com", 43), ("listed.com", 48), ("1.2.0.192.in-addr.arpa", 12)],
+    ids=["ds", "dnskey", "ptr"],
+)
+def test_the_cname_of_a_type_that_is_let_through_is_not_cached(question: str, qtype: int) -> None:
+    add_data("1.2.0.192.in-addr.arpa", log="1", index=0)
+    assert _kept_out_of_the_cache(_reply("fine.net", question=question, qtype=qtype))
 
 
 def test_a_listed_ipv6_reverse_name_is_blocked_and_not_cached() -> None:
