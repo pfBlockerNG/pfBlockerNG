@@ -126,6 +126,20 @@ final class IpUrlPrefixTest extends TestCase
 		}
 	}
 
+	/** A feed row holds up to 1 MiB; its URL is read whole, whatever fills it. */
+	#[DataProvider('fillers')]
+	public function testPrefixLengthInAUrlAsLongAsARowMayBe(string $filler): void
+	{
+		$line = 'http://name.example/?' . str_repeat($filler, intdiv(1048000, strlen($filler))) . 'ip=8.8.8.8/1';
+		$this->assertSame(['8.8.8.8'], pfb_ip_parse_line($line, self::config('_v4', 'regex'))['entries']);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function fillers(): array
+	{
+		return ['text' => ['a'], 'ampersands' => ['&'], 'parameters' => ['a&'], 'escaped ampersands' => ['&amp;'], 'in hex' => ['&#x26;']];
+	}
+
 	public function testTheSearchedTextIsTheRowWhenNoRowIsGiven(): void
 	{
 		$this->assertSame(['8.8.8.8'], pfb_ip_regex_matches('v4', 'http://name.example/?ip=8.8.8.8/1', pfb_ip_regex_config()));
