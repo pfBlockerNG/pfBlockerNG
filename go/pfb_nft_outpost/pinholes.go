@@ -260,16 +260,21 @@ func (s *server) listPinholes(ctx context.Context) ([]link.Pinhole, error) {
 					Expires int             `json:"expires"`
 				} `json:"elem"`
 			}
-			err = errors.Join(err, json.Unmarshal(element, &e))
+			if err == nil {
+				err = json.Unmarshal(element, &e)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("nft's list of the pinholes does not read: %w", err)
+			}
 			h := link.Pinhole{Seconds: max(e.Elem.Expires, 1)} // nft cuts a last part of a second to 0
 			if shared {
 				h.Shared, _, _ = strings.Cut(id, "_")
-				err = errors.Join(err, json.Unmarshal(e.Elem.Val, &h.Destination))
+				err = json.Unmarshal(e.Elem.Val, &h.Destination)
 			} else {
 				var pair struct {
 					Concat [2]netip.Addr `json:"concat"`
 				}
-				err = errors.Join(err, json.Unmarshal(e.Elem.Val, &pair))
+				err = json.Unmarshal(e.Elem.Val, &pair)
 				h.Client, h.Destination = pair.Concat[0], pair.Concat[1]
 			}
 			all = append(all, h)

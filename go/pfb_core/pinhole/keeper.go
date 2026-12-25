@@ -76,7 +76,6 @@ type Protection struct {
 	ExemptFrom        []netip.Prefix // clients never denied
 	Exempt            []link.PinholeExemption
 	Shared            []link.PinholeShare // clients to whom a lookup by any of them opens too
-	Bypassed          []netip.Prefix      // but not one from these addresses: no policy applies to them, so blocked names are answered
 	Unsettled         bool                // what depends on the client is not known yet: the firewall keeps what it has until it is
 }
 
@@ -232,20 +231,14 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 	if len(routed) > 0 || to.MAC == "" {
 		to.Addresses = routed
 	}
-	asks := []netip.Addr{client}
-	holds := func(n netip.Prefix) bool { return slices.ContainsFunc(asks, n.Contains) }
-	if client.IsLinkLocalUnicast() { // no network of clients has one; the device's others stand for it
-		asks = routed
-	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	bypassed := slices.ContainsFunc(k.now.Bypassed, func(n netip.Prefix) bool { return n.Contains(client) })
 	var all []Device
 	if len(to.Addresses) > 0 && !slices.Contains(k.now.Unprotected, to.Interface) {
 		all = append(all, to)
 	}
 	for _, s := range k.now.Shared { // also from an interface that is not protected: a downstream resolver can be on one
-		if len(found) > 0 && !bypassed && slices.ContainsFunc(s.From, holds) {
+		if len(found) > 0 && slices.Contains(to.Shares, s.ID) {
 			all = append(all, Device{Shared: s.ID})
 		}
 	}

@@ -584,6 +584,15 @@ func TestClientsThatShareHaveATableOfDestinations(t *testing.T) {
 	if _, err := p.pinholes(t.Context(), link.PinholesReplace, change); err == nil || !strings.Contains(strings.Join(f.rules[ztaAnchor], "\n"), "(vtnet9:network)") {
 		t.Errorf("what is shared is refused = %v; want an error, and the exemption all the same:\n%s", err, strings.Join(f.rules[ztaAnchor], "\n"))
 	}
+	if _, err := p.pinholes(t.Context(), link.PinholesPatch, link.PinholeChange{Open: shared("192.0.2.5")}); err == nil {
+		t.Error("a patch of what is shared that pf refuses is told as done")
+	}
+	change.Enforce = nil
+	_, _ = p.pinholes(t.Context(), link.PinholesReplace, change)
+	change.Enforce = link.Everyone()
+	if _, err := p.pinholes(t.Context(), link.PinholesReplace, change); err == nil || len(f.rules[enforceAnchor]) > 0 {
+		t.Errorf("Enforce starts although what is shared is refused (%v): %q", err, f.rules[enforceAnchor])
+	}
 	f.fail = nil
 	carryOut(t, p, f, link.PinholesReplace, change)
 	has("and the replace after it", "192.0.2.4")

@@ -105,8 +105,8 @@ logs. An Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
 
 ## Pinholes
 
-pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave the client's device that address. The Outpost keeps
-the pairs of client and address in a table of its own, `inet pfb_zta`, which the platform's reload of its own table leaves alone. It holds the
+pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave that address to the client's device, or to a client that
+shares with it. The Outpost keeps the pairs of client and address in a table of its own, `inet pfb_zta`, which the platform's reload of its own table leaves alone. It holds the
 sets `open_v4` and `open_v6`, whose elements have a timeout, and the chain `forward`, which runs before the platform's filter chains
 (priority `filter - 10`). The chain sees forwarded packets only, so a connection to this host itself is never marked; nor is
 broadcast or multicast.

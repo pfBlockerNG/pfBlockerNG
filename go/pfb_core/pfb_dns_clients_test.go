@@ -33,9 +33,21 @@ type clientsPlatform struct {
 	read *atomic.Pointer[func()] // when set, runs in Core's worker once it has read the document
 	// the last replace of the pinholes
 	replaced *atomic.Pointer[link.PinholeChange]
+	// for whom each destination was opened: "" for a device, or the ID of those who share
+	opened *sync.Map
 }
 
 func (p clientsPlatform) Pinholes(_ context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
+	for _, h := range c.Open { // told whole once the client's own is
+		if h.Shared != "" {
+			p.opened.Store(h.Destination.String()+" "+h.Shared, true)
+		}
+	}
+	for _, h := range c.Open {
+		if h.Shared == "" {
+			p.opened.Store(h.Destination.String(), true)
+		}
+	}
 	if op == link.PinholesReplace {
 		p.replaced.Store(&c)
 	}
@@ -118,6 +130,8 @@ type clientsRig struct {
 	compiling atomic.Pointer[func()]
 	read      atomic.Pointer[func()] // clientsPlatform's
 	replaced  atomic.Pointer[link.PinholeChange]
+	opened    sync.Map              // clientsPlatform's
+	macs      map[netip.Addr]string // the neighbour table
 }
 
 var (
@@ -151,7 +165,7 @@ func newClientsRig(t *testing.T, a platform.Aliases, s platform.Schedules) *clie
 // newClientsRigOf is newClientsRig with pfB-DNS's own settings own.
 func newClientsRigOf(t *testing.T, a platform.Aliases, s platform.Schedules, own map[string]any) *clientsRig {
 	t.Helper()
-	r := &clientsRig{t: t, state: scratchDir(t)}
+	r := &clientsRig{t: t, state: scratchDir(t), macs: map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}}
 	storeOwnSettings(t, r.state, 1, own)
 	r.port = freeDNSPort(t)
 	storeOwnPlatform(t, r.state, r.port, "127.0.0.1:53")
@@ -162,7 +176,7 @@ func newClientsRigOf(t *testing.T, a platform.Aliases, s platform.Schedules, own
 		t.Fatal(err)
 	}
 	logger := log.New(&r.log, "", 0)
-	p := clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, &r.read, &r.replaced}
+	p := clientsPlatform{fileDNS{dir: r.state, logger: logger}, r.macs, &r.read, &r.replaced, &r.opened}
 	r.zone.Store(time.UTC)
 	t.Cleanup(func() {
 		if t.Failed() {

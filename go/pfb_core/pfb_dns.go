@@ -421,7 +421,7 @@ func (h *pfbDNS) perClient(p *pinhole.Protection, g *clientpolicy.Generation, no
 		})
 	}
 	p.ExemptFrom = networks(slices.Concat(h.bypass.List, of(off)))
-	p.Monitor, p.Enforce, p.Bypassed = of("monitor"), of("enforce"), h.bypass.List
+	p.Monitor, p.Enforce = of("monitor"), of("enforce")
 	for _, z := range all {
 		to := networks(z.ExemptTo)
 		if len(to) == 0 && !z.Shared {
@@ -437,12 +437,64 @@ func (h *pfbDNS) perClient(p *pinhole.Protection, g *clientpolicy.Generation, no
 		if len(to) > 0 {
 			p.Exempt = append(p.Exempt, link.PinholeExemption{From: from, To: to})
 		}
-		if z.Shared { // the ID is the policy's in the next Core too, which takes over what is open
-			id := sha256.Sum256([]byte(z.Policy))
-			p.Shared = append(p.Shared, link.PinholeShare{ID: hex.EncodeToString(id[:4]), From: from})
+		if z.Shared {
+			p.Shared = append(p.Shared, link.PinholeShare{ID: shareID(z.Policy), From: from})
 		}
 	}
 	return again
+}
+
+// shareID is the ID of the link.PinholeShare of a policy: the same in the next Core, which takes over what is open.
+func shareID(policy string) string {
+	id := sha256.Sum256([]byte(policy))
+	return hex.EncodeToString(id[:4])
+}
+
+// look is what the pinholes are to know of client as it asks: its device, and whom its lookups count for too.
+func (h *pfbDNS) look(ctx context.Context, client netip.Addr) func() pinhole.Device {
+	device := h.neighbours.look(ctx, client)
+	shares := h.sharesOf(ctx, device())
+	return func() pinhole.Device {
+		d := device()
+		d.Shares = shares
+		return d
+	}
+}
+
+// sharesOf are the IDs of those who share with the address of d that asks, by the policies that decide its queries now: the Keeper hears of a bypass or
+// a new address later. A lookup under a bypass is for its device alone, as blocked names are answered too. For a link-local address the
+// routed ones of its device count as well, as it is in no network of clients.
+func (h *pfbDNS) sharesOf(ctx context.Context, d pinhole.Device) (shares []string) {
+	b, _ := h.gateway.Bypass()
+	if len(b.Clients) == 0 {
+		return nil
+	}
+	g, sharing := h.compiled(b.Clients), map[string]bool{}
+	for _, z := range g.ZTA() {
+		if z.Shared {
+			sharing[z.Policy] = true
+		}
+	}
+	if len(sharing) == 0 {
+		return nil
+	}
+	for i, a := range d.Addresses {
+		if i > 0 && !d.Addresses[0].IsLinkLocalUnicast() {
+			break
+		}
+		if slices.ContainsFunc(b.List, func(n netip.Prefix) bool { return n.Contains(a) }) {
+			return nil
+		}
+		for _, policy := range h.client(ctx, g, a, clockNow()).Policies {
+			if slices.Contains(b.Policies, policy) {
+				return nil
+			}
+			if sharing[policy] {
+				shares = append(shares, shareID(policy))
+			}
+		}
+	}
+	return shares
 }
 
 // serveLeases has the gateway serve the local records with the document's leases that have not expired, a failed family's kept
@@ -894,7 +946,7 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	h.neighbours.changed = func() { h.tell(func(w *wants) { w.exempt = true }) } // a User's MAC address may have a new address
 	holes, end := context.WithCancel(context.WithoutCancel(ctx))
 	h.endHoles, h.pinholes = end, pinhole.NewKeeper(holes, platform.Pinholes,
-		func(client netip.Addr) func() pinhole.Device { return h.neighbours.look(holes, client) }, logger.Printf,
+		func(client netip.Addr) func() pinhole.Device { return h.look(holes, client) }, logger.Printf,
 		func(text string) { h.notice(settings.NoticeZTA, text) })
 	h.gateway.SetPinholes(h.pinholes.Reply)
 	h.tell(func(w *wants) { w.config = true })

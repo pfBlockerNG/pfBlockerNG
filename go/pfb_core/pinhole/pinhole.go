@@ -22,7 +22,7 @@ const (
 	// maxAddresses bounds the addresses of one device: those of a phone with its temporary ones, or of the devices behind a Wi-Fi
 	// repeater that shows its own MAC address for all of them. One more is a device of its own.
 	maxAddresses = 64
-	maxTotal     = 65536 // pinholes of all devices; one reply opens a quarter of it at most
+	maxTotal     = 65536 // pinholes of all devices; one reply opens a quarter of it at most for its device, and one of each address for each share
 )
 
 // Device is a client as the platform's neighbour table tells it: its MAC address, "" when none is known, the interface it is on, and its
@@ -32,6 +32,7 @@ const (
 // With Shared it stands for all clients of the link.PinholeShare with that ID instead, and has no address.
 type Device struct {
 	Shared         string
+	Shares         []string // the IDs of the link.PinholeShares whose clients the lookup counts for too
 	MAC, Interface string
 	Addresses      []netip.Addr
 }

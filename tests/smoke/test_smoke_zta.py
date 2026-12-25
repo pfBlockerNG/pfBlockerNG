@@ -660,7 +660,7 @@ def test_a_group_policy_sets_the_mode_of_its_clients(net: Net) -> None:
         h.wait_until(lambda: h.pfb_core_pid(net.box) not in ("", pid), timeout=60, interval=1, what="no new Core")
         h.wait_core_api(net.box)
         h.await_pfb_dns_settings(net.box)
-        assert net.asks(SECOND) == "rc=0", net.pf()  # the new Core has replaced all by then
+        h.wait_until(lambda: "Active: rejects" in net.status(), timeout=60, interval=2, what="no Enforce after it")
         assert net.reaches(CLIENT_LAN_IP, net.one), f"the new Core lost what is shared:\n{net.pf()}"
 
         # When they no longer share: each has its own lookups again

@@ -113,6 +113,8 @@ type kept struct {
 	// the neighbour table: the MAC address of each address
 	macs map[netip.Addr]string
 	on   map[string]string       // the interface of each MAC address
+	// the IDs of those who share with each address
+	shares map[netip.Addr][]string
 	wait func(client netip.Addr) // what a look at it waits for; nil: nothing
 }
 
@@ -159,7 +161,7 @@ func (k *kept) look(client netip.Addr) func() Device {
 			k.order.Unlock()
 			k.t.Error("a device is told out of order: an older look can undo a newer one")
 		}
-		d := Device{MAC: k.macs[client], Interface: k.on[k.macs[client]], Addresses: []netip.Addr{client}}
+		d := Device{MAC: k.macs[client], Interface: k.on[k.macs[client]], Addresses: []netip.Addr{client}, Shares: k.shares[client]}
 		for a, mac := range k.macs {
 			if mac == d.MAC && a != client {
 				d.Addresses = append(d.Addresses, a)
@@ -1154,6 +1156,8 @@ func TestALookupOpensToAllWhoShare(t *testing.T) {
 		kids := link.PinholeShare{ID: "kids", From: []netip.Prefix{netip.MustParsePrefix("10.0.2.3/32"), netip.MustParsePrefix("10.7.0.0/16")}}
 		lab := link.PinholeShare{ID: "lab", From: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}
 		on := Protection{Interfaces: lan, Shared: []link.PinholeShare{kids}, Unprotected: []string{"igb9"}}
+		server, local, other := netip.MustParseAddr("10.7.0.53"), netip.MustParseAddr("fe80::1"), netip.MustParseAddr("2001:db8:1::3")
+		k.shares = map[netip.Addr][]string{clientA: {"kids", "lab"}, clientB: {"lab"}, server: {"kids"}, local: {"gone", "lab"}}
 		k.Keeper.Protect(on)
 		k.settle()
 		if !reflect.DeepEqual(k.o.replaced.Shared, on.Shared) {
@@ -1171,9 +1175,12 @@ func TestALookupOpensToAllWhoShare(t *testing.T) {
 		k.reply(clientA, 60, dest1)
 		k.wantAsked("a repeated lookup", "")
 
-		server := netip.MustParseAddr("10.7.0.53")
 		k.macs, k.on = map[netip.Addr]string{server: laptop}, map[string]string{laptop: "igb9"}
-		k.reply(server, 60, dest2)
+		k.o.set(func(o *outpost) { o.delay = 40 * time.Millisecond })
+		if held := k.reply(server, 60, dest2); held != 40*time.Millisecond {
+			t.Errorf("the reply that opens to others alone was held back %v; want the 40ms that the Outpost took", held)
+		}
+		k.o.set(func(o *outpost) { o.delay = 0 })
 		k.wantOpen("one that is not protected", pairA1, "kids>192.0.2.1", "10.0.2.4>192.0.2.2", "kids>192.0.2.2")
 
 		on.Shared = []link.PinholeShare{lab}
@@ -1182,19 +1189,11 @@ func TestALookupOpensToAllWhoShare(t *testing.T) {
 		k.reply(clientB, 60, dest1)
 		k.wantOpen("and look up", pairA1, pairB1, "10.0.2.4>192.0.2.2", "lab>192.0.2.1")
 
-		// a link-local address stands for the others of its device; any other counts for itself, as one of them can have a bypass
-		k.on, k.macs = nil, map[netip.Addr]string{clientA: laptop, netip.MustParseAddr("fe80::1"): laptop, netip.MustParseAddr("2001:db8:1::3"): laptop}
-		k.reply(netip.MustParseAddr("fe80::1"), 60, dest2)
+		k.on, k.macs = nil, map[netip.Addr]string{clientA: laptop, local: laptop, other: laptop}
+		k.reply(local, 60, dest2)
 		k.wantOpen("over a link-local address", pairA1, pairA2, pairB1, "10.0.2.4>192.0.2.2", "lab>192.0.2.1", "lab>192.0.2.2")
-		k.reply(netip.MustParseAddr("2001:db8:1::3"), 60, netip.MustParseAddr("192.0.2.3"))
+		k.reply(other, 60, netip.MustParseAddr("192.0.2.3"))
 		k.wantOpen("over an address that does not share", pairA1, pairA2, pairB1, "10.0.2.3>192.0.2.3", "10.0.2.4>192.0.2.2", "lab>192.0.2.1", "lab>192.0.2.2")
-
-		// what an address with a bypass looks up is for its device alone, also when the address stands for the others
-		on.Bypassed = []netip.Prefix{netip.MustParsePrefix("fe80::1/128"), netip.MustParsePrefix("10.0.2.4/32")}
-		k.Keeper.Protect(on)
-		k.reply(netip.MustParseAddr("fe80::1"), 60, netip.MustParseAddr("192.0.2.3"), netip.MustParseAddr("192.0.2.4"))
-		k.reply(clientB, 60, netip.MustParseAddr("192.0.2.4"))
-		k.wantOpen("bypassed", pairA1, pairA2, pairB1, "10.0.2.3>192.0.2.3", "10.0.2.3>192.0.2.4", "10.0.2.4>192.0.2.2", "10.0.2.4>192.0.2.4", "lab>192.0.2.1", "lab>192.0.2.2")
 
 		// the next Core takes over what is shared, once it knows who shares
 		k.stop()
@@ -1204,7 +1203,7 @@ func TestALookupOpensToAllWhoShare(t *testing.T) {
 		k.settle()
 		on.Shared = []link.PinholeShare{kids, lab}
 		k.Keeper.Protect(on)
-		k.wantOpen("after a restart", pairA1, pairA2, pairB1, "10.0.2.3>192.0.2.3", "10.0.2.3>192.0.2.4", "10.0.2.4>192.0.2.2", "10.0.2.4>192.0.2.4", "lab>192.0.2.1", "lab>192.0.2.2")
+		k.wantOpen("after a restart", pairA1, pairA2, pairB1, "10.0.2.3>192.0.2.3", "10.0.2.4>192.0.2.2", "lab>192.0.2.1", "lab>192.0.2.2")
 		time.Sleep(time.Second)
 		k.o.asked()
 		time.Sleep(10 * time.Minute)
