@@ -223,6 +223,7 @@ if ($_POST && isset($_POST['save'])) {
 				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.');
 			}
 		} elseif (!$input_errors) {
+			pfb_dns_config_write_failed($pfb_written);	// the state of pfB-ZTA below is by the stored Mode
 			$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
 		}
 	}
@@ -754,10 +755,11 @@ $section->addInput(new Form_Select(
 	$pconfig['pfb_zta_mode'],
 	pfb_zta_modes()
 ))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
-  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device, and blocks nothing. Default: <strong>Disabled</strong>.')
+  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Default: <strong>Disabled</strong>.')
 		. '<div class="infoblock"><ul>'
 		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
-		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>.') . '</li>'
+		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>. Blocks nothing.') . '</li>'
+		. '<li>' . gettext('<strong>Enforce</strong>: also rejects them. They are <strong>Block</strong> entries there. Before that, exempt what <strong>Monitor</strong> shows that your devices need.') . '</li>'
 		. '</ul>'
 		. '<p>' . gettext('Your own firewall rules can match the tags. Enter one in <strong>Tagged</strong>, under the rule\'s <strong>Advanced Options</strong>:') . '</p>'
 		. '<ul>'
@@ -772,12 +774,21 @@ $section->addInput(new Form_Select(
 		. '</ul>'
 		. '<p>' . gettext('These connections count as denied too:') . '</p>'
 		. '<ul>'
-		. '<li>' . gettext('A device connects from a new address, for example a temporary IPv6 address, before its next DNS lookup. With <strong>Monitor</strong>, usually only its first connections count as denied.') . '</li>'
+		. '<li>' . gettext('A device connects from a new address, for example a temporary IPv6 address, before its next DNS lookup. With <strong>Monitor</strong> or <strong>Enforce</strong>, usually only its first connections count as denied.') . '</li>'
 		. '<li>' . gettext('A device behind another router asks from one address and connects from another.') . '</li>'
 		. '<li>' . gettext('A device changed its MAC address since its last DNS lookup. To avoid that, turn off <strong>rotating MAC addresses</strong> for this network on the device.') . '</li>'
-		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on.') . '</li>'
+		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on or the firewall restarted.') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it answers after a boot, connections have neither tag.') . '</p></div>');
+		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it has started after a boot, connections have neither tag, and <strong>Enforce</strong> blocks nothing. If <strong>pfB-DNS</strong> cannot start, every connection counts as denied that is not exempt.') . '</p>'
+		. '<p>' . gettext('<strong>Enforce</strong> keeps blocking while the pfBlockerNG Core service restarts after a crash. It is suspended, and blocks nothing, while the service is stopped, also for a restart by hand, or cannot run in safe mode. Connections that are already open stay open.') . '</p></div>');
+// The stored Mode, not a refused save's: the rules follow what is stored
+$pfb_zta_stored = (string) PfbConfig::read('dns/pfb_zta_mode');
+if ($pfb_zta_stored !== 'off') {
+	$section->addInput(new Form_StaticText(
+		gettext('Status'),
+		'<span id="pfb_zta_status">' . pfb_zta_status($pfb_zta_stored, pfb_dns_core_status()) . '</span>'
+	));
+}
 $section->addInput(new Form_Select(
 	'pfb_zta_interfaces',
 	gettext('Protected interfaces'),

@@ -116,7 +116,7 @@ broadcast or multicast.
 | `0x40000000` | Allowed: pfB-DNS gave the device this address, or the connection is exempt. |
 | `0x80000000` | Denied: neither. |
 
-One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. The table blocks nothing: a rule of the
+One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. Without `enforce` the table blocks nothing: a rule of the
 platform or the administrator acts on the mark, for example `meta mark & 0x80000000 != 0 drop`. A rule that sets the whole mark after
 this chain removes the bits.
 
@@ -126,8 +126,18 @@ Core sends another one when the platform document has other addresses for them. 
 
 With `monitor` in the request, the chain also sends the first packet of each connection it marks as denied to the NFLOG group of `--log-group`,
 and Core gets it as a [firewall event](#firewall-events). A connection that another rule drops from its first packet on is logged at
-each attempt. One that nobody answers and that was let through before, because Monitor was off or its pinhole was still open, is not logged while it lasts.
-Without `--log-group` it logs nothing. The Outpost writes the log rule when it carries out a `replace`: after a change of `--log-group`, restart Core too.
+each attempt. A connection whose first packet was let through is marked as allowed while it lasts, also while nobody has answered it.
+
+With `enforce` in the request, the chain `enforce` of the same table rejects what the chain `forward` marks as denied, before the platform's
+filter chains, and logs what `monitor` logs. TCP gets a reset, everything else an ICMP error.
+The table sees only packets that conntrack calls `new`. The platform has to drop those that it calls `invalid` or `untracked` itself, as a client could send some to a
+denied address.
+
+Core and this Outpost leave the table as it is when they stop, so Enforce goes on rejecting. While no Core runs, no reply opens an address: the
+platform has to suspend Enforce when it stops the service, and when Core cannot keep running. `nft flush chain inet pfb_zta enforce` does that, and leaves the marks. The first
+`replace` of the next Core ends it.
+
+Without `--log-group` neither logs anything. The Outpost writes the log rule when it carries out a `replace`: after a change of `--log-group`, restart Core too.
 
 | Operation | What it does |
 | --------- | ------------ |
@@ -359,7 +369,7 @@ the log prefix says what the rule is.
 | Word | Value |
 | ---- | ----- |
 | `action` | `block`, `permit` or `match`: what the rule does |
-| `list` | the name of the set the rule matches, as `pfB_Abuse_v4`; `pfb_zta` for the rule of [pfB-ZTA's Monitor](#pinholes), which the Outpost writes itself |
+| `list` | the name of the set the rule matches, as `pfB_Abuse_v4`; `pfb_zta` for the rules of [pfB-ZTA's Monitor and Enforce](#pinholes), which the Outpost writes itself |
 | `side` | `source` or `destination`: the packet's address that the set is matched against |
 | `id` | the platform's lasting name of the rule, the same after each load of the ruleset |
 

@@ -296,6 +296,118 @@ func TestMonitorLogsWhatStaysDenied(t *testing.T) {
 	}
 }
 
+// Enforce rejects what stays tagged as denied, before any rule of the administrator, by rules in an anchor of their own after the
+// tagging's, on whatever interface the tagging is. They log only what opens a connection. Monitor does not log it too, and the next replace without Enforce takes them away.
+func TestEnforceRejectsWhatStaysDenied(t *testing.T) {
+	p, f := newAnchorTables(t)
+	on := link.PinholeChange{Interfaces: []string{"vtnet0", "igb0.20"}, Enforce: true, Open: holes("10.0.0.1 192.0.2.1")}
+	want := []string{`block return in log quick flags S/SA tagged "pfb_zta_denied" ridentifier 177400702`,
+		`block return in quick tagged "pfb_zta_denied" ridentifier 177400702`}
+	for name, next := range map[string]link.PinholeChange{"Monitor": {Interfaces: []string{"vtnet0"}, Monitor: true}, "off": {}} {
+		if got := carryOut(t, p, f, link.PinholesReplace, on); !slices.Equal(got, []string{"10.0.0.1 192.0.2.1"}) || !slices.Equal(f.rules[enforceAnchor], want) {
+			t.Errorf("open are %q, and Enforce has the rules %q; want %q", got, f.rules[enforceAnchor], want)
+		}
+		if last := f.loads[len(f.loads)-1]; last != enforceAnchor || !(enforceAnchor > ztaAnchor) {
+			t.Errorf("the last anchor loaded is %s; want %s, which pf also evaluates after %s: nothing is rejected before all is tagged", last, enforceAnchor, ztaAnchor)
+		}
+		if text := strings.Join(f.rules[ztaAnchor], "\n"); strings.Contains(text, " log ") {
+			t.Errorf("the tagging logs too:\n%s", text)
+		}
+		carryOut(t, p, f, link.PinholesReplace, next)
+		if len(f.rules[enforceAnchor]) != 0 {
+			t.Errorf("after Enforce, %s: the rules %q are left", name, f.rules[enforceAnchor])
+		}
+	}
+}
+
+// A pf that takes only a part: what turns Enforce off empties it first, whatever fails after that, and a client whose anchor is refused
+// holds up no other client's pinholes and no new exemption, nor does it take away the rules there are. Enforce does not start then.
+func TestAPartThatPfRefusesHoldsUpNoOther(t *testing.T) {
+	p, f := newAnchorTables(t)
+	on := link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true, Open: holes("10.0.0.1 192.0.2.1")}
+	for name, next := range map[string]link.PinholeChange{"Monitor": {Interfaces: []string{"vtnet0"}, Monitor: true}, "off": {}} {
+		carryOut(t, p, f, link.PinholesReplace, on)
+		f.fail = func(args []string) bool { return !slices.Contains(args, enforceAnchor) }
+		if _, err := p.pinholes(t.Context(), link.PinholesReplace, next); err == nil || len(f.rules[enforceAnchor]) != 0 {
+			t.Errorf("Enforce to %s while pf refuses all else = %v, and it still has %q; want an error, and Enforce gone", name, err, f.rules[enforceAnchor])
+		}
+		f.fail = nil
+	}
+
+	carryOut(t, p, f, link.PinholesReplace, on)
+	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Open: holes("10.0.0.5 192.0.2.1")}) // it closes after the refusals
+	on.Internal = []string{"vtnet9"}
+	on.Open = holes("10.0.0.1 192.0.2.1", "10.0.0.1 192.0.2.2", "10.0.0.2 192.0.2.1", "10.0.0.3 192.0.2.1", "10.0.0.4 192.0.2.1")
+	f.fail = func(args []string) bool {
+		return slices.Contains(args, bucketOf(netip.MustParseAddr("10.0.0.1"))) || slices.Contains(args, bucketOf(netip.MustParseAddr("10.0.0.4")))
+	}
+	_, err := p.pinholes(t.Context(), link.PinholesReplace, on)
+	if n := f.tableCount(); n != 3 {
+		t.Errorf("%d tables; want 3: the table of 10.0.0.5 goes with its rules", n)
+	}
+	if want := []string{"10.0.0.1 192.0.2.1", "10.0.0.2 192.0.2.1", "10.0.0.3 192.0.2.1"}; err == nil || strings.Count(err.Error(), "the fake pfctl fails") != 1 || !slices.Equal(f.open(t), want) || len(f.rules[enforceAnchor]) == 0 {
+		t.Errorf("two clients' anchors are refused = %v, open are %q, Enforce has %q; want the first error, %q, and the rules as they were", err, f.open(t), f.rules[enforceAnchor], want)
+	}
+	exempts := func() bool { return strings.Contains(strings.Join(f.rules[ztaAnchor], "\n"), "(vtnet9:network)") }
+	if !exempts() {
+		t.Errorf("a new exemption waits for the anchors of two clients:\n%s", strings.Join(f.rules[ztaAnchor], "\n"))
+	}
+	fail := f.fail
+	f.fail = nil
+	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{Interfaces: on.Interfaces, Monitor: true})
+	f.fail = fail
+	if _, err := p.pinholes(t.Context(), link.PinholesReplace, on); err == nil || !exempts() || len(f.rules[enforceAnchor]) != 0 {
+		t.Errorf("Monitor to Enforce while two clients' anchors are refused = %v, exempting %v, Enforce has %q; want an error, and only the exemption", err, exempts(), f.rules[enforceAnchor])
+	}
+}
+
+// Suspended, nothing is rejected, whatever Core asks for later: the tagging and the pinholes stay.
+func TestEnforceStaysSuspended(t *testing.T) {
+	p, f := newAnchorTables(t)
+	on := link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: true, Open: holes("10.0.0.1 192.0.2.1")}
+	carryOut(t, p, f, link.PinholesReplace, on)
+	for range 2 {
+		if err := p.suspendEnforce(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.rules[enforceAnchor]) != 0 || len(f.rules[ztaAnchor]) == 0 || len(f.open(t)) != 1 {
+			t.Errorf("suspended: Enforce has %q, the tagging %q, open are %q; want the first alone gone", f.rules[enforceAnchor], f.rules[ztaAnchor], f.open(t))
+		}
+		if carryOut(t, p, f, link.PinholesReplace, on); len(f.rules[enforceAnchor]) != 0 {
+			t.Errorf("a replace ended the suspension: Enforce has %q", f.rules[enforceAnchor])
+		}
+	}
+	p, f = newAnchorTables(t)
+	carryOut(t, p, f, link.PinholesReplace, on)
+	f.fail = func(args []string) bool { return slices.Contains(args, enforceAnchor) }
+	if err := p.suspendEnforce(t.Context(), false); err == nil {
+		t.Error("a pfctl that fails = nil; want an error")
+	}
+	f.fail = nil
+	if carryOut(t, p, f, link.PinholesReplace, on); len(f.rules[enforceAnchor]) == 0 {
+		t.Error("a suspension that pf refused, and that nobody was told of, came with a later replace")
+	}
+	f.fail = func(args []string) bool { return slices.Contains(args, enforceAnchor) }
+	if err := p.suspendEnforce(t.Context(), true); err == nil {
+		t.Error("a pfctl that fails = nil; want an error")
+	}
+	f.fail = nil
+	if carryOut(t, p, f, link.PinholesReplace, on); len(f.rules[enforceAnchor]) != 0 {
+		t.Errorf("an earlier Outpost told of the suspension, and a replace loads %q", f.rules[enforceAnchor])
+	}
+
+	p, f = newAnchorTables(t)
+	device := p.device
+	p.device += ".gone"
+	if err := p.suspendEnforce(t.Context(), false); err != nil {
+		t.Errorf("without pf = %v; want nil: nothing is rejected", err)
+	}
+	p.device = device
+	if carryOut(t, p, f, link.PinholesReplace, on); len(f.rules[enforceAnchor]) != 0 {
+		t.Errorf("suspended without pf, and once it is back a replace loads %q", f.rules[enforceAnchor])
+	}
+}
+
 // What is exempt is tagged as allowed by rules of the whole interface, before a pinhole's and Monitor's, and it goes with the
 // next replace that does not name it.
 func TestWhatIsExemptIsTaggedAsAllowed(t *testing.T) {
@@ -381,6 +493,8 @@ func TestAFailedPfctlFailsThePinholesRequest(t *testing.T) {
 		"a replace's tables":     {link.PinholesReplace, start, "-vsT"},
 		"turning it off":         {link.PinholesReplace, link.PinholeChange{}, "userrules/pfb_zta/b1"},
 		"a replace's exemptions": {link.PinholesReplace, start, "pfb_zta_exempt_to kill"},
+		"a replace's Enforce":    {link.PinholesReplace, link.PinholeChange{Interfaces: start.Interfaces, Enforce: true}, "userrules/pfb_zta_enforce"},
+		"leaving Enforce":        {link.PinholesReplace, start, "userrules/pfb_zta_enforce"},
 		"a listing":              {link.PinholesList, link.PinholeChange{}, "show"},
 	} {
 		p, f := newAnchorTables(t)

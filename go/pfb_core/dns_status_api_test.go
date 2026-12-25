@@ -33,6 +33,10 @@ type dnsStatus struct {
 			Facility, Item, Stage, Message string
 		} `json:"ledger"`
 	} `json:"dnsbl"`
+	ZTA struct {
+		State string `json:"state"`
+		Error string `json:"error"`
+	} `json:"zta"`
 }
 
 func (h *dnsHost) dnsStatus() dnsStatus {
@@ -230,4 +234,33 @@ func scratchDirWith(t *testing.T, from string) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// Scenario (#5744): GetDNSStatus says what became of pfB-ZTA's rules: refused, with why, while the firewall does not take them, as on this
+// host, which has no Outpost. The user is told once that lasts.
+func TestGetDNSStatusTellsWhatBecameOfTheZTARules(t *testing.T) {
+	h := startDNSCore(t, scratchDir(t), nil)
+	h.reconfigure()
+	if zta := h.dnsStatus().ZTA; zta.State != "pending" || zta.Error != "" {
+		t.Errorf("before an Outpost carried anything out it says %+v; want pending", zta)
+	}
+	facts := filepath.Join(h.adapter.dir, "facts")
+	b, err := os.ReadFile(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceFile(t, facts, strings.Replace(string(b), `"lo0":{`, `"lo0":{"device":"lo",`, 1), 0o600)
+	if got := h.post("PlatformChanged", `{}`); got.status != 200 {
+		t.Fatalf("PlatformChanged = %d %s", got.status, got.body)
+	}
+	h.adapter.reply(dnsReadReply(t, 2, nil, map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lo0"}))
+	h.reconfigure()
+	waitFor(t, func() bool { return h.dnsStatus().ZTA.State == "refused" })
+	if zta := h.dnsStatus().ZTA; zta.Error == "" {
+		t.Errorf("a firewall that takes no rules: it says %+v; want why", zta)
+	}
+	waitFor(t, func() bool {
+		b, _ := os.ReadFile(filepath.Join(h.adapter.dir, "notices"))
+		return strings.Contains(string(b), `"op":"zta_notice"`)
+	})
 }

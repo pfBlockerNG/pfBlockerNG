@@ -18,6 +18,8 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
 // blockingPlatform is a platform whose reads last until their context ends and release closes, and whose notices until
@@ -38,7 +40,7 @@ func (p *blockingPlatform) Platform(ctx context.Context) (json.RawMessage, error
 	return nil, ctx.Err()
 }
 
-func (p *blockingPlatform) Notice(context.Context, string) error {
+func (p *blockingPlatform) Notice(context.Context, string, string) error {
 	p.once.Do(func() { close(p.entered) })
 	<-p.releaseNotice
 	p.notices.Add(1)
@@ -67,7 +69,7 @@ func TestStopEndsTheWorkerBeforeItReturns(t *testing.T) {
 func TestStopWaitsForTheNoticesItFiled(t *testing.T) {
 	h, p := newStopRig(t)
 	<-p.entered
-	h.notice("pfB-DNS forwards to the system's servers")
+	h.notice(settings.NoticeDNS, "pfB-DNS forwards to the system's servers")
 	close(p.release) // the worker ends at the cancel; the notice is held past it: the order is the assertion
 	time.AfterFunc(100*time.Millisecond, func() { close(p.releaseNotice) })
 	h.stop()
@@ -93,7 +95,7 @@ func (p *filingPlatform) Platform(ctx context.Context) (json.RawMessage, error) 
 	return nil, ctx.Err()
 }
 
-func (p *filingPlatform) Notice(ctx context.Context, text string) error {
+func (p *filingPlatform) Notice(ctx context.Context, _, text string) error {
 	if ctx.Err() != nil {
 		p.mu.Lock()
 		p.late++
@@ -121,7 +123,7 @@ func stopAfterTERM(t *testing.T, p *filingPlatform, texts ...string) {
 	h := newPfbDNS(core, dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
 	term()
 	for _, text := range texts {
-		h.notice(text)
+		h.notice(settings.NoticeDNS, text)
 	}
 	h.stop()
 }
@@ -152,7 +154,7 @@ func TestAFallbackFiledAfterTERMCannotOutliveItsDismissal(t *testing.T) {
 func TestADismissalInFlightAtTheStopReachesThePlatform(t *testing.T) {
 	p := &filingPlatform{hold: make(chan struct{})}
 	h := newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
-	h.notice("")
+	h.notice(settings.NoticeDNS, "")
 	go func() { <-h.ctx.Done(); close(p.hold) }() // the platform answers only once the stop has begun
 	h.stop()
 	if len(p.filed) != 1 || p.filed[0] != "" {

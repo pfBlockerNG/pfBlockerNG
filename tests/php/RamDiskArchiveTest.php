@@ -28,7 +28,7 @@ final class RamDiskArchiveTest extends TestCase
 		timeout) echo "$*" >> "$S/timeout.args"; [ "$1" != --foreground ] || shift; shift 5; exec "$@" ;;
 		php|pfblockerng.sh) echo "${0##*/} $*" >> "$S/calls"; exit "$SAVE_RC" ;;
 		pgrep) exit 1 ;;
-		logger|pkill|rm|lockf|sleep) : ;;
+		logger|pkill|rm|lockf|sleep|pfctl) : ;;
 		*) exit 2 ;;
 		esac
 		SH;
@@ -62,6 +62,7 @@ final class RamDiskArchiveTest extends TestCase
 		'/bin/pkill',
 		'/bin/rm',
 		'/bin/sleep',
+		'/sbin/pfctl',
 	];
 
 	private string $repo;
@@ -110,7 +111,7 @@ final class RamDiskArchiveTest extends TestCase
 
 		$this->writeScript();
 		$this->writeExecutable("{$this->dir}/double.sh", str_replace('@STATE@', escapeshellarg("{$this->dir}/state"), self::DOUBLE) . "\n");
-		foreach (['read_xml_tag.sh', 'timeout', 'php', 'pfblockerng.sh', 'pgrep', 'pkill', 'rm', 'lockf', 'logger', 'sleep'] as $name) {
+		foreach (['read_xml_tag.sh', 'timeout', 'php', 'pfblockerng.sh', 'pgrep', 'pkill', 'rm', 'lockf', 'logger', 'sleep', 'pfctl'] as $name) {
 			$this->assertTrue(symlink("{$this->dir}/double.sh", "{$this->dir}/bin/{$name}"), "double link failed: {$name}");
 		}
 
@@ -254,10 +255,10 @@ final class RamDiskArchiveTest extends TestCase
 		return [proc_close($proc), $output];
 	}
 
-	/** @return list<string> lines of a state file the doubles appended to, without the stop's other php call, dns_unbound */
+	/** @return list<string> lines of a state file the doubles appended to, without the stop's other calls, dns_unbound and pfB-ZTA's flush */
 	private function stateLines(string $file): array
 	{
-		return array_values(preg_grep('/ dns_unbound$/', file("{$this->dir}/state/{$file}", FILE_IGNORE_NEW_LINES) ?: [], PREG_GREP_INVERT));
+		return array_values(preg_grep('/ dns_unbound$| userrules\/pfb_zta_enforce /', file("{$this->dir}/state/{$file}", FILE_IGNORE_NEW_LINES) ?: [], PREG_GREP_INVERT));
 	}
 
 	public static function extProvider(): array

@@ -51,7 +51,7 @@ type request struct {
 	Settings         map[string]map[string]any `json:"settings,omitempty"`
 	Renamed          Renamed                   `json:"renamed,omitempty"`
 	Faults           *[]string                 `json:"faults,omitempty"` // notify only: present, an empty list included
-	Text             *string                   `json:"text,omitempty"`   // dns_notice only: "" closes the notice
+	Text             *string                   `json:"text,omitempty"`   // dns_notice and zta_notice only: "" closes the notice
 }
 
 type replyError struct {
@@ -159,13 +159,19 @@ func (n *AdapterNotifier) Notify(ctx context.Context, faults []string) error {
 	return err
 }
 
-// AdapterDNS files pfB-DNS's own notice on pfSense (#4298, #4303) through the same adapter program again ({"op":"dns_notice","text":...},
+// AdapterDNS files pfB-DNS's notices on pfSense (#4298, #4303) through the same adapter program again ({"op":"dns_notice","text":...},
 // "" closes it).
 type AdapterDNS struct{ Path string }
 
-// Notice files text as pfB-DNS's notice, or closes it when text is "".
-func (a *AdapterDNS) Notice(ctx context.Context, text string) error {
-	_, err := (&AdapterBackend{Path: a.Path}).call(ctx, writeTimeout, request{Version: protocolVersion, Op: "dns_notice", Text: &text})
+// The notices of pfB-DNS: its own, and pfB-ZTA's (#5744)
+const (
+	NoticeDNS = "dns_notice"
+	NoticeZTA = "zta_notice"
+)
+
+// Notice files text as the notice which, or closes it when text is "".
+func (a *AdapterDNS) Notice(ctx context.Context, which, text string) error {
+	_, err := (&AdapterBackend{Path: a.Path}).call(ctx, writeTimeout, request{Version: protocolVersion, Op: which, Text: &text})
 	return err
 }
 

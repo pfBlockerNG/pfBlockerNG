@@ -44,6 +44,7 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 	}{
 		"none":                      {"monitor", "", "Cameras", "", "", "", "", ""},
 		"off":                       {"off", "opt1,opt9", "Gone", "", "", "", "", ""},
+		"enforced":                  {"enforce", "lan", "", "em1", "em1 em3", "em2.20 em4", "", ""},
 		"two":                       {"monitor", "opt1, lan", "", "em1 em2.20", "em1 em3", "em4", "", ""},
 		"two tokens of one device":  {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "192.0.2.0/24 203.0.113.0/24", ""},
 		"unknown and without a one": {"tag", "opt9,lan,tun", "Empty", "em1", "em1 em3", "em2.20 em4", "", "opt9, tun"},
@@ -59,7 +60,7 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 			t.Errorf("%s: the internal interfaces have the addresses %q", name, a)
 		}
 		if strings.Join(got.Interfaces, " ") != c.want || strings.Join(got.Internal, " ") != c.internal || strings.Join(got.Unprotected, " ") != c.other || strings.Join(to, " ") != c.to ||
-			got.Monitor != (c.mode == "monitor" && c.want != "") || (warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
+			got.Monitor != (c.mode == "monitor" && c.want != "") || got.Enforce != (c.mode == "enforce") || (warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
 			t.Errorf("%s: %q protects %+v with the warning %q; want %+v", name, c.stored, got, warning, c)
 		}
 	}
@@ -296,6 +297,9 @@ func (p pinholePlatform) Pinholes(_ context.Context, op string, c link.PinholeCh
 	if c.Monitor {
 		op += " monitor"
 	}
+	if c.Enforce {
+		op += " enforce"
+	}
 	p.asked <- op + " " + strings.Join(c.Interfaces, ",")
 	return nil, nil
 }
@@ -303,7 +307,7 @@ func (p pinholePlatform) Pinholes(_ context.Context, op string, c link.PinholeCh
 // Scenario (#5744): pfB-DNS serving with a protected interface has Core take over what the firewall holds and then set it up for the
 // interface's device; pfB-DNS turned off protects nothing.
 func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
-	for mode, replace := range map[string]string{"tag": "replace em1", "monitor": "replace monitor em1"} {
+	for mode, replace := range map[string]string{"tag": "replace em1", "monitor": "replace monitor em1", "enforce": "replace enforce em1"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := scratchDir(t)
 			state := filepath.Join(dir, "state")
@@ -413,6 +417,10 @@ func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
 	}
 	next("list")
 	next("replace 192.0.2.10 " + phoneAddr.String())
+	waitFor(t, func() bool { // the Keeper knows what the replace opened, so no patch has it again
+		state, _ := h.pinholes.State()
+		return state == pinhole.StateOn
+	})
 	event := blocked("198.51.100.1")
 	event.Source = otherAddr
 	h.denied([]firewall.Event{event})

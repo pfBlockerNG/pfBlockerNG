@@ -20,6 +20,8 @@ type crashes struct {
 	Exits []int64 `json:"exits"`          // the exits within the window, Unix seconds
 	Last  string  `json:"last,omitempty"` // how Core last exited
 	Safe  int64   `json:"safe,omitempty"` // when safe mode started, Unix seconds; 0: none
+	// Suspended is when Core spent another budget in safe mode, which suspends pfB-ZTA's Enforce (#5744), Unix seconds; 0: it did not
+	Suspended int64 `json:"suspended,omitempty"`
 }
 
 // exited records an exit at now, as why says Core exited, and reports whether safe mode is on.

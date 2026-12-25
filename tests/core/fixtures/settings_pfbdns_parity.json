@@ -238,6 +238,20 @@
       }
     },
     {
+      "id": "zta-enforce",
+      "description": "pfB-ZTA's Enforce mode, with an alias of exempt destinations (#5744).",
+      "config": {
+        "pfb_zta_mode": "enforce",
+        "pfb_zta_interfaces": "lan",
+        "pfb_zta_exempt": "Cameras"
+      },
+      "pfbdns": {
+        "ztaMode": "enforce",
+        "ztaInterfaces": "lan",
+        "ztaExempt": "Cameras"
+      }
+    },
+    {
       "id": "zta-unknown-mode",
       "description": "A stored pfB-ZTA Mode that is none reads as off (#5744).",
       "config": {

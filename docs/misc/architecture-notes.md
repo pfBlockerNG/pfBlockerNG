@@ -388,9 +388,9 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
-*Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on. While `dns/pfb_zta_mode` is `tag` or `monitor`, `dns/pfb_zta_interfaces` names an interface
-and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client's device that address, or it is exempt. `monitor` also logs the denied ones.
-Nothing is blocked. A save takes effect at once, without an Update or a filter reload.*
+*Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on. While `dns/pfb_zta_mode` is `tag`, `monitor` or `enforce`, `dns/pfb_zta_interfaces` names an interface
+and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client's device that address, or it is exempt. `monitor` also logs the denied ones,
+and `enforce` rejects and logs them. A save takes effect at once, without an Update or a filter reload.*
 
 - *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each device got in a reply: the A and AAAA records of the answer and the
   address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`, which answer a blocked
@@ -407,7 +407,7 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
   than 16,384 addresses known, only those with an entry), 64 at most, and one more is a device of its own. So a lookup over IPv4, or over a link-local address, covers a connection over IPv6. A link-local address that the table has on two interfaces belongs to no known device: a lookup over it covers nothing else. The table keeps the destinations of each device beside its addresses, also,
   for a device with a MAC address, destinations of a family that it has no address of yet. An address that moves to another device loses its pinholes once Core sees that in the neighbour table: at a lookup or a logged denied connection of one of the two. What it sees is up to 5 seconds old. The look at the neighbour table
   runs beside the reply, within the same 250 ms. Core
-  learns a new address at the device's next lookup, or when Monitor logs a denied connection of it (`Keeper.Denied()`): pfSense 2.9 and 26.10 know the
+  learns a new address at the device's next lookup, or when Monitor or Enforce logs a denied connection of it (`Keeper.Denied()`): pfSense 2.9 and 26.10 know the
   MAC address of a client whose connection they rejected, but not always after a silent drop. A client without a MAC address, for example behind another router, is a
   device of its own; a router or repeater that shows its own MAC address for its clients makes them one device.*
 - *Limits. All devices together have 65,536 pairs at most. At the limit, the device that has the most makes room, with its destination that is closest to
@@ -431,10 +431,19 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
   reflection passes what has its. pfSense's ruleset has the anchor `userrules/*` after those rules and right before the administrator's, so nothing
   of ours is in the ruleset. pf sees a destination there after its translation, so a port forward, 1:1 NAT or NAT
   reflection to an internal network is exempt with it. The exempt networks are in tables of `userrules/pfb_zta` itself.
-  The package's removal flushes the anchor (`pfb_zta_teardown()`), as pfSense would go on evaluating it.*
+  The package's removal flushes the anchors (`pfb_zta_teardown()`), as pfSense would go on evaluating them.*
 - *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied`, only the packet that opens a connection for TCP. It
   is pfB-ZTA's own rule in its own anchor, so Core switches it with a `replace`. The Outpost knows it by its tracker (`link.ZTAMonitorRule`), as
   pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass all` are exempt, so they are not logged.*
+- *Enforce. The anchor `userrules/pfb_zta_enforce`, which pf evaluates after `userrules/pfb_zta`, rejects what is still tagged `pfb_zta_denied`, before
+  any rule of the administrator. It logs what Monitor logs, with a tracker of its own (`link.ZTAEnforceRule`), and Core writes the events to
+  `ip_block.log`. It rejects, and does not drop, so that the client stops at once and the firewall learns its MAC address. A `replace` loads the anchor last, and not at all while pf refuses the pinholes of a client, and one that turns Enforce off empties it before
+  anything that can fail. Connections that are open keep their states. A Core that crashes, and safe mode, change nothing in pf: Enforce goes on, though the DNS-only Core of safe mode
+  logs nothing and learns no new address from a denied connection. While pfB-DNS cannot start, Enforce rejects every new connection that is not exempt. It is suspended only when no Core opens pinholes for long.
+  The stop in Core's rc script empties the anchor once Core and the Outpost are gone, also when the Outpost died first. The Outpost empties it when the DNS-only Core of safe mode spends a
+  crash budget too, and tries again at each further exit until pf takes it. The crash file remembers that (`suspended`), and the reset of safe mode ends it. The tagging stays, so the administrator's own rules on the tags do too. An Outpost that suspended Enforce, or that starts with `suspended` in the crash file, loads it for no `replace`; the first one after the reset does.*
+- *State. `Keeper.State()` says whether the firewall has the rules: `off`, `pending`, `on` or `refused`, with the error. `GetDNSStatus` carries it as `zta`, and DNS >
+  General shows it (`pfb_zta_status()`). After 4 failures in a row Core files the notice `pfBlockerNG Zero Trust` (the adapter's `zta_notice` op) and closes it once the rules are in.*
 - *nftables (`go/pfb_nft_outpost/pinholes.go`): packet marks in place of the tags ([nft-outpost.md](nft-outpost.md#pinholes)).*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is
@@ -537,7 +546,7 @@ refuses every job but the settings job, the DNS listeners and the platform docum
 tables stay as they are (a job Core requested before it is not stopped: a settings or apply job killed half done is worse). An
 Update worker that outlived Core stops with its process group once its link hangs up, as it does on any Outpost stop. The
 Outpost files the notice `pfBlockerNG Core safe mode` with Core's last exit (the adapter's `core_notice` op), and once more, saying that DNS may not
-answer, when the DNS-only Core spends the same budget; the General tab shows
+answer, when the DNS-only Core spends the same budget, which also suspends pfB-ZTA's Enforce (#5744); the General tab shows
 it with a reset button. A reset (that button, `php -f pfblockerng.inc core_reset`, or a package install) removes the crash file,
 closes the notice and restarts the service. The crash file is the pfSense driver's own: Core never reads it. Pinned by
 `supervisor_*_test.go`, `crashes_test.go`, `dns_only_test.go`, `CoreSafeModeTest` and `GeneralCoreSafeModeUiTest`.

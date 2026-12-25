@@ -19,7 +19,16 @@ const (
 	spare      = 5 * time.Minute
 	askWait    = 4 * time.Minute // bounds one request, past the Outposts' own bounds: one given up on would still run
 	maxOpening = 1024            // replies whose addresses are being opened at once
+	tellAfter  = 4               // failures in a row, some seconds, before the user is told: one beside a filter reload passes at once
 	retryMost  = time.Minute     // a failing Outpost is asked again after a second, then after twice as long each time, up to this
+)
+
+// What became of the rules that the firewall is to have, as State tells.
+const (
+	StateOff     = "off"     // none are wanted, and the firewall has none
+	StatePending = "pending" // on their way, or it is not known yet who is exempt
+	StateOn      = "on"
+	StateRefused = "refused" // tried again
 )
 
 // Keeper keeps the firewall's pinholes as its table has them. One request runs at a time and takes all that changed meanwhile. After
@@ -28,6 +37,7 @@ type Keeper struct {
 	ask     func(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error)
 	look    func(client netip.Addr) func() Device
 	logf    func(string, ...any)
+	tell    func(text string)
 	kick    chan struct{} // there is something to ask for
 	denied  chan netip.Addr
 	opening chan struct{}  // holds a token for each reply that open works on
@@ -42,7 +52,10 @@ type Keeper struct {
 	changed map[key]bool      // what a patch has to open or close
 	held    map[key]time.Time // what the firewall confirmed, and until when it holds it; nothing that a request on its way may close
 	waiting []*waiting        // the replies that wait
-	failed  bool              // the last request failed: no reply waits for the next
+	fails   int               // how many requests failed in a row, but patches; while any did, no reply waits
+	why     string            // why the last one did
+	told    bool              // the user was told something in this run
+	set     bool              // the firewall has the rules of now
 	late    bool              // a reply waited in vain, and no request succeeded since: no other waits
 	known   bool              // an interface was protected, or an off was carried out, in this run
 }
@@ -51,6 +64,7 @@ type Keeper struct {
 type Protection struct {
 	Interfaces []string // whose clients are protected; none: off
 	Monitor    bool     // log what is denied
+	Enforce    bool     // reject and log it
 	// Unprotected are the interfaces whose clients are known not to be: their replies wait for nothing and open nothing
 	Unprotected []string
 	Internal    []string // the interfaces whose networks are never denied
@@ -69,10 +83,10 @@ type waiting struct {
 
 // NewKeeper is a Keeper that asks the Outpost with ask, off until Protect, and works until ctx ends. What is open then stays open:
 // the next Core takes it over. look looks up the device that holds a client's address, and may wait for the platform. What it returns tells
-// the device, with that address first, and does not wait: called one at a time, none tells an older state than the one before.
+// the device, with that address first, and does not wait: called one at a time, none tells an older state than the one before. tell, which must not wait, tells the user that the firewall refuses the rules, and "" that it no longer does.
 func NewKeeper(ctx context.Context, ask func(context.Context, string, link.PinholeChange) ([]link.Pinhole, error), look func(netip.Addr) func() Device,
-	logf func(string, ...any)) *Keeper {
-	k := &Keeper{ask: ask, look: look, logf: logf, kick: make(chan struct{}, 1), denied: make(chan netip.Addr, 64), opening: make(chan struct{}, maxOpening), changed: map[key]bool{}, held: map[key]time.Time{}}
+	logf func(string, ...any), tell func(text string)) *Keeper {
+	k := &Keeper{ask: ask, look: look, logf: logf, tell: tell, kick: make(chan struct{}, 1), denied: make(chan netip.Addr, 64), opening: make(chan struct{}, maxOpening), changed: map[key]bool{}, held: map[key]time.Time{}}
 	k.work.Go(func() { k.run(ctx) })
 	k.work.Go(func() {
 		for {
@@ -114,9 +128,25 @@ func (k *Keeper) Protect(p Protection) {
 	if len(p.Interfaces) > 0 {
 		k.known = true
 	}
+	k.set = k.set && k.next == ""
 	k.now = p
 	k.on.Store(k.table != nil)
 	k.wake()
+}
+
+// State is what became of the rules, and why the firewall refuses them while it does.
+func (k *Keeper) State() (state, refused string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	switch {
+	case k.fails > 0 && !(k.now.Unsettled && k.next == link.PinholesReplace): // that one waits
+		return StateRefused, k.why
+	case !k.set:
+		return StatePending, ""
+	case k.table == nil:
+		return StateOff, ""
+	}
+	return StateOn, ""
 }
 
 // Reply opens the addresses in reply's answer to client, for all addresses of its device, and does not wait for it unless
@@ -136,7 +166,7 @@ func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.failed || k.late {
+	if k.fails > 0 || k.late {
 		k.work.Go(func() { open(nil) })
 		return nil
 	}
@@ -282,7 +312,7 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 		return nil, time.Hour
 	case r.op == link.PinholesReplace:
 		if k.table != nil {
-			r.change = link.PinholeChange{Interfaces: k.now.Interfaces, Monitor: k.now.Monitor, Internal: k.now.Internal,
+			r.change = link.PinholeChange{Interfaces: k.now.Interfaces, Monitor: k.now.Monitor, Enforce: k.now.Enforce, Internal: k.now.Internal,
 				ExemptTo: k.now.ExemptTo, ExemptFrom: k.now.ExemptFrom}
 			for p := range k.table.Pinholes() {
 				r.open(key{p.Client, p.Destination}, p.Expires, now)
@@ -328,9 +358,16 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 		return
 	}
 	k.known, k.late = true, false
-	if k.failed {
-		k.failed = false
-		k.logf("pfB-ZTA: the firewall has the pinholes again")
+	if r.op == link.PinholesReplace { // a list says nothing of the rules
+		if k.fails > 0 {
+			k.logf("pfB-ZTA: the firewall has the pinholes again")
+		}
+		// the first success says it too: an earlier Core may have told of a refusal and crashed
+		if k.fails >= tellAfter || !k.told {
+			k.told = true
+			k.tell("")
+		}
+		k.fails = 0
 	}
 	if r.table != k.table { // it was turned off or on meanwhile, and what comes next replaces all of it
 		return
@@ -347,7 +384,7 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 		}
 		k.next = link.PinholesReplace
 	case link.PinholesReplace:
-		k.held = r.until
+		k.held, k.set = r.until, k.next == ""
 	case link.PinholesPatch:
 		for p, until := range r.until {
 			k.held[p] = until
@@ -365,11 +402,16 @@ func (k *Keeper) refused(r *request, err error) {
 		k.next = link.PinholesReplace
 		return
 	}
-	if r.op != link.PinholesPatch && !k.failed {
-		k.failed = true
-		k.logf("pfB-ZTA: the firewall does not take the pinholes, which is tried again: %v", err)
-	}
-	if k.failed {
+	if k.set = false; r.op != link.PinholesPatch {
+		k.why = err.Error()
+		switch k.fails++; k.fails {
+		case 1:
+			k.logf("pfB-ZTA: the firewall does not take the pinholes, which is tried again: %v", err)
+		case tellAfter:
+			k.told = true
+			k.tell("The firewall refuses the rules of Zero Trust, so it does not work as set, and Enforce may block connections that it should allow. " +
+				"The pfBlockerNG service keeps trying. The error: " + k.why)
+		}
 		k.release()
 	}
 	switch {

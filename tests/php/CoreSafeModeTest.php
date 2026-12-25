@@ -80,7 +80,10 @@ final class CoreSafeModeTest extends TestCase
 		$this->assertNull(pfb_core_safe_mode(), 'exits within the budget: Core runs');
 
 		file_put_contents($file, '{"exits":[1,2,3,4,1800000000],"last":"signal: killed","safe":1800000000}');
-		$this->assertSame(['since' => 1800000000, 'last' => 'signal: killed'], pfb_core_safe_mode());
+		$this->assertSame(['since' => 1800000000, 'last' => 'signal: killed', 'suspended' => 0], pfb_core_safe_mode());
+
+		file_put_contents($file, '{"exits":[1],"last":"exit status 3","safe":1800000000,"suspended":1800000900}');
+		$this->assertSame(1800000900, pfb_core_safe_mode()['suspended'] ?? NULL, 'issue #5744: Core cannot run in safe mode either');
 
 		file_put_contents($file, '{not json');
 		$this->assertNull(pfb_core_safe_mode(), 'a file the Outpost does not read as safe mode either is none');

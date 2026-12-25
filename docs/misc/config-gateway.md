@@ -296,7 +296,7 @@ Authorization = property of **write**, not call site (generalises
     Off, sync `local`. New key, no grandfather: absent reads Off = pre-feature behaviour (the gateway does not touch
     `resolver.arpa.`). Written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`) and read by Core's configuration
     (`dnsConfigOf()`) for `DDR`, which needs a DNS Name.
-  - **`dns/pfb_zta_mode`** (issue #5744, plain string): `off`, `tag` (tag each new connection) or `monitor` (also log the denied ones); default
+  - **`dns/pfb_zta_mode`** (issue #5744, plain string): `off`, `tag` (tag each new connection), `monitor` (also log the denied ones) or `enforce` (reject and log them); default
     `off`, and anything else reads as `off` in Core. Sync `local`, as the interfaces below. New key, no grandfather. Written by DNS > General, read by Core's
     configuration.
   - **`dns/pfb_zta_interfaces`** (issue #5744, plain string): the interface tokens whose clients pfB-ZTA protects, comma-joined; default `''` =

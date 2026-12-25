@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -34,8 +35,8 @@ type ruleKey struct {
 	action  firewall.Action
 }
 
-// monitorRule is the rule that logs what pfB-ZTA would deny (pinholes.go): pfctl does not list an anchor's rules with pf's.
-var monitorRule = ruleKey{link.ZTAMonitorRule, firewall.Match}
+// ztaRules are the rules that log what pfB-ZTA denies, or would (pinholes.go): pfctl does not list an anchor's rules with pf's.
+var ztaRules = []ruleKey{{link.ZTAMonitorRule, firewall.Match}, {link.ZTAEnforceRule, firewall.Block}}
 
 // ruleTable knows which of pf's rules are pfBlockerNG's, by tracker and action. It reads the rules again for a tracker and action
 // it does not know, once each, and after a reload: lines of an anchor's rules carry trackers that pfctl does not list.
@@ -51,7 +52,7 @@ type ruleTable struct {
 func (r *ruleTable) reloaded() { r.stale.Store(true) }
 
 func (r *ruleTable) find(ctx context.Context, k ruleKey) (firewall.Rule, bool) {
-	if k == monitorRule {
+	if slices.Contains(ztaRules, k) {
 		return firewall.Rule{ID: k.tracker, List: link.ZTAList, Side: firewall.Destination}, true
 	}
 	rule, known := r.rules[k]

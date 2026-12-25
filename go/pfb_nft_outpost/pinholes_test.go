@@ -84,6 +84,24 @@ func TestTheNetworksOfAnInterface(t *testing.T) {
 	}
 }
 
+// Enforce rejects in a chain of its own, which the platform can empty to suspend it, and rejects without a group to log to as well.
+func TestEnforceRejectsInAChainOfItsOwn(t *testing.T) {
+	for _, group := range []string{"7", ""} {
+		script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Enforce: true}, group)
+		_, enforce, ok := strings.Cut(script, "chain enforce {")
+		enforce, forward, _ := strings.Cut(enforce, "}")
+		if !ok || !strings.Contains(enforce, "reject with tcp reset") || strings.Contains(forward, "reject") || strings.Contains(forward, " log ") || !strings.Contains(forward, "0x80000000 != 0 jump enforce") ||
+			strings.Contains(enforce, ` log group 7 prefix "pfB block pfb_zta destination 177400702"`) != (group != "") || strings.Contains(enforce, " log ") != (group != "") {
+			t.Errorf("with group %q:\n%s", group, script)
+		}
+	}
+	for _, monitor := range []bool{true, false} {
+		if script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: monitor}, "7"); strings.Contains(script, "enforce") || strings.Contains(script, "reject") {
+			t.Errorf("without Enforce:\n%s", script)
+		}
+	}
+}
+
 // Monitor logs to the group whose packets the Outpost reads. Without one there is nothing to log to, and the tagging stays.
 func TestMonitorLogsToTheGroupThatIsRead(t *testing.T) {
 	for _, c := range []struct {

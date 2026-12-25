@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,9 +231,90 @@ table inet admin {
 			t.Fatalf("Monitor logged %v; want both denied pings, the connection and the flow", seen)
 		}
 	}
-	stop()
 	if want := map[string]int{"icmp 10.9.0.10 198.18.0.8": 1, "tcp 10.9.0.10 198.18.0.8": 1, "udp 10.9.0.10 198.18.0.8": 1, "icmpv6 2001:db8:9::11 2001:db8:8::7": 1}; !maps.Equal(seen, want) {
 		t.Errorf("Monitor logged %v; want %v", seen, want)
+	}
+
+	// Enforce rejects what is denied before the platform's rules see it, and tells the client so at once; what is allowed goes on
+	counted := func(name string) (packets int) {
+		t.Helper()
+		out, err := exec.Command(nftPath, "list", "counter", "inet", "admin", name).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, _ := strings.Cut(string(out), "packets ")
+		packets, _ = strconv.Atoi(strings.Fields(after)[0])
+		return packets
+	}
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Enforce: true, Open: open})
+	wants("with Enforce", map[[2]string]string{{"10.9.0.10", "198.18.0.7"}: "allowed", {"2001:db8:9::10", "2001:db8:8::7"}: "allowed"})
+	nftRun(t, nftPath, platform)
+	for _, c := range []struct {
+		answer  string
+		command []string
+	}{{"refused", []string{"bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/11"}}, {"refused", []string{"bash", "-c", "exec 3<>/dev/tcp/2001:db8:8::8/11"}},
+		{"From ", []string{"ping", "-n", "-c", "1", "-W", "9", "-I", "10.9.0.11", "198.18.0.7"}}} {
+		if out, err := lan(c.command...); err == nil || !strings.Contains(string(out), c.answer) {
+			t.Errorf("with Enforce, %q = %v: %s; want the answer of a reject, %q", c.command, err, out, c.answer)
+		}
+	}
+	_, _ = lan("timeout", "1", "bash", "-c", "exec 3<>/dev/tcp/198.18.0.8/9") // its packet opens no connection: rejected, and not logged
+	if n := counted("denied"); n != 0 {
+		t.Errorf("the platform's rules saw %d denied packets; want none", n)
+	}
+	seen = map[string]int{}
+	for deadline := time.After(20 * time.Second); len(calls) > 0 || len(seen) < 3; {
+		select {
+		case c := <-calls:
+			for _, e := range c.Events {
+				if e.Rule != (firewall.Rule{ID: link.ZTAEnforceRule, List: link.ZTAList, Side: firewall.Destination}) || e.Action != firewall.Block || e.Interface != "lan0" {
+					t.Errorf("Enforce logged %+v", e)
+				}
+				seen[e.Protocol.Name+" "+e.Destination.String()]++
+			}
+		case <-deadline:
+			t.Fatalf("Enforce logged %v; want both connections and the ping", seen)
+		}
+	}
+	stop()
+	if want := map[string]int{"tcp 198.18.0.8": 1, "tcp 2001:db8:8::8": 1, "icmp 198.18.0.7": 1}; !maps.Equal(seen, want) {
+		t.Errorf("Enforce logged %v; want %v", seen, want)
+	}
+
+	// a flow that nobody answers goes on when its pinhole closes, as one with a state in pf does, and a new one does not
+	nftRun(t, nftPath, platform)
+	flow, closed := make(chan struct{}), filepath.Join(t.TempDir(), "closed")
+	go func() {
+		defer close(flow)
+		_, _ = lan("bash", "-c", "exec 3<>/dev/udp/198.18.0.7/515; echo x >&3; until [ -e "+closed+" ]; do sleep 0.1; done; for i in 1 2 3 4; do echo x >&3; done")
+	}()
+	for deadline := time.Now().Add(20 * time.Second); counted("allowed") == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first packet of the flow was not allowed")
+		}
+	}
+	must(link.PinholesPatch, link.PinholeChange{Close: open[:1]})
+	if err := os.WriteFile(closed, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	<-flow
+	going := counted("allowed")
+	if going < 2 {
+		t.Errorf("no packet of the flow was allowed after its pinhole closed")
+	}
+	_, _ = lan("bash", "-c", "exec 3<>/dev/udp/198.18.0.7/515; echo x >&3; echo x >&3")
+	if n := counted("allowed"); n != going || counted("denied") != 0 {
+		t.Errorf("a new flow after that: %d more allowed, %d denied reached the platform; want none", n-going, counted("denied"))
+	}
+
+	// the platform suspends Enforce with one command: what is denied stays marked, and the next replace has it reject again
+	nftRun(t, nftPath, "flush chain inet pfb_zta enforce\n")
+	wants("suspended", map[[2]string]string{{"10.9.0.10", "198.18.0.8"}: "denied", {"2001:db8:9::10", "2001:db8:8::7"}: "allowed"})
+	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Enforce: true})
+	nftRun(t, nftPath, platform)
+	_, _ = lan("ping", "-n", "-c", "1", "-W", "1", "-I", "10.9.0.10", "198.18.0.8")
+	if n := counted("denied"); n != 0 {
+		t.Errorf("after the next replace the platform's rules saw %d denied packets; want none", n)
 	}
 	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Open: open})
 

@@ -41,10 +41,10 @@ final class ZtaTeardownTest extends TestCase
 
 	public function testRemovalFlushesTheTaggingFirstThenEachAnchorOfTheClients(): void
 	{
-		$this->remove(['crowdsec', 'userrules', 'userrules/pfb_zta', 'userrules/pfb_zta/b1', 'userrules/pfb_zta/b20', 'userrules/pfb_ztax', 'openvpn/pfb_zta']);
+		$this->remove(['crowdsec', 'userrules', 'userrules/pfb_zta', 'userrules/pfb_zta/b1', 'userrules/pfb_zta/b20', 'userrules/pfb_zta_enforce', 'userrules/pfb_ztax', 'openvpn/pfb_zta']);
 
 		$want = [];
-		foreach (['userrules/pfb_zta', 'userrules/pfb_zta/b1', 'userrules/pfb_zta/b20'] as $anchor) {
+		foreach (['userrules/pfb_zta', 'userrules/pfb_zta/b1', 'userrules/pfb_zta/b20', 'userrules/pfb_zta_enforce'] as $anchor) {
 			$want[] = "'{$this->pfctl}' -q -a '{$anchor}' -F rules";
 			$want[] = "'{$this->pfctl}' -q -a '{$anchor}' -F Tables";
 		}
