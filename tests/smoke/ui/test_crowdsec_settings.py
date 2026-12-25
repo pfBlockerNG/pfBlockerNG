@@ -359,7 +359,7 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
 ) -> None:
     """#4788: a save that does not redirect (an Update runs, so its apply Update waits) renders what it stored."""
     vm = crowdsec
-    entered, _release = held_update
+    entered, release = held_update
     key = f"smoke4788-{uuid.uuid4().hex}"
     secret = f"smoke4788-{uuid.uuid4().hex}"
     await_core_up(vm)
@@ -383,6 +383,17 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
     assert key not in html and secret not in html, "the page renders the key or the secret"
     assert "A key is stored" in html and "No key is stored" not in html, "the page says no key is stored"
     assert "A secret is stored" in html and "No secret is stored" not in html, "the page says no secret is stored"
+
+    # #5868: Core starts the refused apply seconds after the held Update's end. Unwaited, it runs in the next test.
+    vm.ssh("/usr/bin/touch", release)
+    view: dict[str, Any] = {}
+
+    def applied() -> bool:
+        view.update(helpers.core_update_view(vm))
+        return not view["running"] and view["update"]["trigger"] == "apply"
+
+    helpers.wait_until(applied, timeout=120.0, interval=1.0, what="the refused apply Update ends")
+    assert view["update"]["result"] == "success", f"the refused apply is {view['update']}"
 
 
 def test_a_read_only_users_save_is_refused_and_shows_the_stored_settings(

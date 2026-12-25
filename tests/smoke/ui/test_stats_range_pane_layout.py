@@ -8,6 +8,7 @@ the Update page are the measured reference. Logs and settings are seeded and res
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -93,7 +94,10 @@ def _reference_rows(page: Page, webui: WebUI, screenshot_dir: Path) -> dict[str,
     page.goto(webui.url(UPDATE), wait_until="domcontentloaded", timeout=90_000)
     assert page.locator("#usernamefld").count() == 0
     rows = {
-        title: page.locator(".panel-body .form-group").filter(has=page.get_by_text(title, exact=True))
+        # By the label: a help text can name another row (#5942).
+        title: page.locator(".panel-body .form-group").filter(
+            has=page.locator("label", has_text=re.compile(rf"^\s*{title}\s*$"))
+        )
         for title in REFERENCE_ROWS
     }
     _expect()(rows["Run Scope"]).to_be_visible()

@@ -100,12 +100,13 @@ body:
     attributes:
       label: pfBlockerNG configuration (optional)
       description: >-
-        Optional, but helps a lot. Paste the relevant pfBlockerNG settings or feed
-        definitions.
-        ⚠️ Remove secrets first — your MaxMind **license key** and **account ID**, and any
+        Optional, but helps a lot. Attach the file of Firewall ▸ pfBlockerNG ▸ Diagnostics ▸
+        Sanitized Settings Export, which hides the settings for passwords, keys and tokens (look
+        through it first), or paste the relevant settings or feed definitions between two
+        lines of three backticks.
+        ⚠️ In what you paste, remove secrets first — your MaxMind **license key** and **account ID**, and any
         **API keys / tokens / credentials embedded in feed URLs** (e.g. `?token=…`,
         `?key=…`, or `https://user:pass@…`).
-      render: text
     validations:
       required: false
 

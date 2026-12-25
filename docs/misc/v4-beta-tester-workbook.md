@@ -233,9 +233,9 @@ it shows snapshot A, then install 3.2.x the way you normally would. Keep
 ## Where did my menus go?
 
 **Firewall → pfBlockerNG** is still the home. Across the top you should see
-the same tabs as v3, plus **Software** when it applies:
+the same tabs as v3, plus **Diagnostics**, and **Software** when it applies:
 
-**General · IP · DNSBL · Update · Reports · Feeds · Logs · Sync · Software**
+**General · IP · DNSBL · Update · Reports · Feeds · Logs · Diagnostics · Sync · Software**
 
 **Software** only appears if the package came from
 [pkg.pfblockerng.com](https://pkg.pfblockerng.com/) *and* your login can use

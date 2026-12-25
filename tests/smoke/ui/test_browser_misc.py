@@ -428,7 +428,8 @@ def test_update_runnow_does_not_scroll_the_page(
     page.evaluate("document.forms[0].addEventListener('submit', e => e.preventDefault(), true)")
     assert page.evaluate("window.pageYOffset") == 0, "the page should start at the top"
 
-    page.locator('button[name="run"], #run').first.click()
+    # The DOM's own click: Playwright's scrolls a button below the fold into view first, which moves the page itself.
+    page.locator('button[name="run"], #run').first.evaluate("button => button.click()")
     page.wait_for_function(
         "() => window.jQuery && window.jQuery(':animated').length === 0",
         timeout=JS_TIMEOUT_MS,

@@ -50,9 +50,9 @@ Today the bug-report template asks users to redact `config.xml` by hand — erro
   touched through a raw `config_*_path` (see `docs/misc/config-gateway.md`).
 - Engine code (`.inc`) returns/throws — no `die()`/`exit()`; the page may `exit` after
   streaming, as the log page does.
-- New shipped files require FreeBSD-ports wiring (`pkg-plist` + `do-install` in all three
-  ports on the `pfBlockerNG/FreeBSD-ports` fork), landed in lockstep with the package
-  change; `scripts/build-pkg-portable.py --dry-run` must pass.
+- New shipped files need no packaging change: the package is built from `packaging/nightly`,
+  which takes all of `src/` (the ports on the `pfBlockerNG/FreeBSD-ports` fork list none of the
+  files added since 4.0).
 - Front-end change ⇒ Tier A UI coverage; the download+content assertion is observable only
   in Tier B ⇒ Tier B required for it.
 - Cite symbols, not line numbers, in derived work — line drift in `pfblockerng.inc` is
@@ -62,17 +62,14 @@ Today the bug-report template asks users to redact `config.xml` by hand — erro
 
 ### Engine
 
-- New pure-function engine `pfblockerng_diagnostics.inc` (under
-  `src/usr/local/pkg/pfblockerng/`): keeps the logic out of the 14k-line core and is the
-  shared home the ADR-34 triangulator later joins.
-  - `pfb_diag_extract_pfb_xml(string $config_xml): string` — DOM/XPath selection of
-    `//installedpackages/*` nodes whose name starts with `pfblockerng`, operating on the
-    **stored XML text** (preserves the on-disk form; no config-array round-trip); applies
-    the wholesale drops; returns the nodes wrapped in a single
-    `<pfblockerng_sanitized_export>` root (valid standalone XML).
-  - `pfb_diag_redact(string $xml, …): string` — the redaction model below, stand-ins on or off.
-  - `pfb_diag_export_sanitized_config(bool $stand_ins = TRUE, string $path = '/conf/config.xml'): string`
-    — extract, append the Core part, then redact both.
+- New engine `pfblockerng_diagnostics.inc` (under `src/usr/local/pkg/pfblockerng/`), which
+  keeps the logic out of the package's main file: the class `PfbDiagExport`, one object an
+  export, made with the state of the checkbox and the feeds catalog.
+  - `export(string $file): string` selects the `installedpackages/pfblockerng*` nodes of the
+    **stored XML text** by DOM/XPath (no config-array round-trip), applies the wholesale drops,
+    adds the Core part, sanitizes both, and answers one document with the root
+    `<pfblockerng_sanitized_export>`.
+  - `classOf(array $path): ?string` answers the class of a setting; NULL for an unknown one.
 - **Core part**: read through `pfb_core_call('GetSettings')` and written as JSON text in one
   `<core>` element of the same document. Core already reads a field its schema marks `Secret`
   back only as set or unset. The export keeps that and applies the rules below to the Core
@@ -82,7 +79,10 @@ Today the bug-report template asks users to redact `config.xml` by hand — erro
 ### Redaction model: every setting has a class
 
 One table in the engine gives each known setting of both parts a class. **A setting that the
-table does not name is written as `REDACTED`**, so a new or forgotten field cannot leak.
+table does not name is written as `REDACTED`**, so a new or forgotten field cannot leak. In
+the Core part this is about text: a switch or a number keeps its value. The table goes by the
+name of a setting, and by its parent's name too where its own says too little (`name`, `id`,
+`value`).
 
 | Class | Holds | Stand-ins on (default) | Stand-ins off |
 |---|---|---|---|
@@ -90,7 +90,7 @@ table does not name is written as `REDACTED`**, so a new or forgotten field cann
 | secret | anything that signs in somewhere | `REDACTED` | `REDACTED` |
 | URL | feed sources and service addresses | see URLs | see URLs |
 | personal | names and addresses of users and devices | stand-in | kept |
-| MAC address | an identifier of a user | stand-in | stand-in |
+| a MAC address in any of these | an identifier of a user, or a note | stand-in | stand-in |
 | free text | descriptions, and the comments in lists | `REDACTED` when not empty | kept |
 
 - **Wholesale drops** (before anything else): the entire `pfblockerngsync` node (sync
@@ -109,12 +109,14 @@ table does not name is written as `REDACTED`**, so a new or forgotten field cann
 - **Encoded text**: a setting stored as base64 (custom lists, suppression lists, the
   whitelist, the regex list, `pfb_client_policies`) is decoded, treated line by line or as
   JSON, and written as readable text. One that cannot be decoded is `REDACTED`.
-- **URLs**: userinfo becomes `REDACTED@` and the entire query string `?REDACTED`, with no list
-  of parameter names to keep current. The path of a source stays only when the feeds catalog
-  holds the same address; any other path becomes `/REDACTED`, since some providers put the key
-  there. The host stays, unless it is personal (below). An rsync, FTP or local source follows
-  the same rule. A custom DNS server is an address or `REDACTED`: some providers put the
-  account's id into the host name.
+- **URLs**: an address that the feeds catalog holds stays as it is: it has a field's name where
+  a key goes. In any other, userinfo becomes `REDACTED@`, the entire query string `?REDACTED`,
+  with no list of parameter names to keep current, and the path `/REDACTED`, since some
+  providers put the key there. The host stays, unless it is personal (below). A URL with an
+  `@` after its host is `REDACTED` whole: its login has a `/`, `?` or `#` of its own. So is a
+  source that is no URL, such as an rsync module or a local file, unless it is an AS number, a
+  country, a continent, a domain or a file of the GeoIP database. The name of a custom DNS server is `REDACTED`: some providers put the
+  account's id into it. So is the server's IPv6 address, for the same reason.
 
 ### Stand-ins
 
@@ -122,12 +124,18 @@ A stand-in is a **fake but valid value of the same kind**, so the file still rea
 parses, like real settings. One value gets one stand-in in the whole file, in both parts.
 
 - **Which values**: every value of a personal setting (users and their identifiers, User
-  Groups and Group Policies with their ids, networks, the Group Policy bypass list, the box's
+  Groups and Group Policies with their ids, the schedules they name, networks, the Group Policy bypass list, the box's
   own addresses, the proxy's host, the pfB-DNS name). Beyond those settings: every private
-  address and every local host name found in a kept value. An address that a personal setting
-  holds is replaced wherever it appears.
-- **A local host name** has no dot, is under the box's own domain, or ends in `.local`,
-  `.lan`, `.internal` or `.home.arpa`. The engine reads `system/domain` for this test alone and
+  address and every local host name found in a kept value, also one escaped for a regular
+  expression. A public address that a personal setting holds, or that is in a network it holds,
+  is replaced wherever it appears; so is a public IPv6 address made from a MAC address. A
+  public name of the box, its proxy or its CrowdSec server is replaced the same way. A public
+  network around such an address, or a neighbour in it, stays unless a personal setting holds
+  the network: nothing says how large the user's network is. A regular expression that writes a
+  dot in another way than `\.` keeps what it names.
+- **A local host name** is under the box's own domain, or ends in `.local`, `.localdomain`,
+  `.lan`, `.internal`, `.fritz.box`, `.home.arpa`, `.in-addr.arpa` or `.ip6.arpa`. The host of a URL is local
+  without a dot too. The engine reads `system/domain` for this test alone and
   never writes it.
 - **Private IP addresses** (RFC 1918, 100.64.0.0/10, link-local, IPv6 ULA) get another address
   of the same private range. The mapping keeps shared prefixes: two addresses that share their
@@ -135,12 +143,15 @@ parses, like real settings. One value gets one stand-in in the whole file, in bo
   keeps its prefix length. Each bit after the range's own prefix is flipped or not by an HMAC of
   the bits before it, under a random key made for each export and never written. A whole private
   range, such as `10.0.0.0/8`, loopback and the unspecified address stay as they are.
-- **Public IP addresses** in personal settings get addresses in turn from `198.18.0.0/15` and
-  `2001:db8::/32`. Public addresses elsewhere, such as in a custom list, stay.
-- **MAC addresses** occur only as identifiers of users, and get `02:00:00:00:00:01` and on
-  (locally administered, so no vendor's) in **both** states of the checkbox: which user has
-  one matters for a diagnosis, the address itself does not.
-- **Names**: `user-1`, `user-group-1`, `policy-1`, `host-1.home.arpa`.
+- **Public IP addresses** get one of `198.18.0.0/15` or `2001:db8::/32` by the same mapping. A
+  public network as wide as these, or wider, stays: it names nobody.
+  With hundreds of public clients from all over the Internet, two of them can get one address:
+  the range for tests has 131,072.
+- **MAC addresses** get `02:00:00:00:00:01` and on (locally administered, so no vendor's) in
+  **both** states of the checkbox: which user has one matters for a diagnosis, the address
+  itself does not. With the checkbox off, an IPv6 address made from a MAC address stays, as
+  every IP address does.
+- **Names**: `user-1`, `user-group-1`, `policy-1`, `schedule-1`, `host-1.home.arpa`.
 - **Limits**, stated on the page: a name typed into the name of a feed or an alias stays, and an
   address range keeps its ends in order but not its size. Two exports of one box have different
   stand-ins, so they cannot be compared address by address.
@@ -197,7 +208,7 @@ makes the author classify it when it is added, one line each.
    Core's schema is missing from the table. An unknown setting reads `REDACTED`.
    **Stand-in tests**: with the checkbox on, no seeded name, address, MAC address or local host
    name appears in either part, encoded lists included. One value has one stand-in in both
-   parts, two clients never share one, a client stays inside its network, and a public address
+   parts, two clients share none (public ones: within the limit above), a client stays inside its network, and a public address
    in a custom list stays. With it off, the real values are there, but
    for the MAC addresses, which stay stand-ins.
 6. The export reads `/conf/config.xml`, the feeds catalog and Core's settings only, and emits only
@@ -207,8 +218,7 @@ makes the author classify it when it is added, one line each.
 8. Green CE+Plus Tier A fan-out; Tier B POSTs the export and asserts the attachment header,
    a seeded non-secret present, and a seeded secret absent from the downloaded body. It does so
    in both states of the checkbox, and finds a seeded client address only with it off.
-9. `scripts/build-pkg-portable.py --dry-run` passes with both new files wired into all
-   three ports (lockstep landing).
+9. The package that CI builds holds both new files (the Tier A and Tier B runs install it).
 
 Out-of-CI confirmation (documented, not an acceptance gate): on a real box with a MaxMind
 key, a token-bearing feed URL, a configured sync peer, and an update hook — export, open

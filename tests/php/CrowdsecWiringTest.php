@@ -186,6 +186,7 @@ final class CrowdsecWiringTest extends TestCase
 			['DNS', FALSE, '/pfblockerng/pfblockerng_dns_general.php'], ['Update', FALSE, '/pfblockerng/pfblockerng_update.php'],
 			['Reports', FALSE, '/pfblockerng/pfblockerng_alerts.php' . ($view === '' ? '' : "?view={$view}")],
 			['Feeds', FALSE, '/pfblockerng/pfblockerng_feeds.php'], ['Logs', FALSE, '/pfblockerng/pfblockerng_log.php'],
+			['Diagnostics', FALSE, '/pfblockerng/pfblockerng_diagnostics.php'],
 			['Sync', FALSE, '/pfblockerng/pfblockerng_sync.php']];
 		$ip = [['General', FALSE, '/pfblockerng/pfblockerng_ip.php'],
 			['IPv4', FALSE, '/pfblockerng/pfblockerng_category.php?type=ipv4'], ['IPv6', FALSE, '/pfblockerng/pfblockerng_category.php?type=ipv6'],

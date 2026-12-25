@@ -211,6 +211,12 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page("alerts_ip_block_stat", "/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat", ("IP Block Stats",)),
     Page("alerts_dnsbl_stat", "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat", ("DNSBL Block Stats",)),
     Page("log", "/pfblockerng/pfblockerng_log.php", ("Log/File Browser selections",)),
+    # issue #1485: the sanitized export of the settings
+    Page(
+        "diagnostics",
+        "/pfblockerng/pfblockerng_diagnostics.php",
+        ("Sanitized Settings Export", "Replace the names and addresses of users and devices"),
+    ),
     Page("sync", "/pfblockerng/pfblockerng_sync.php", ("XMLRPC Sync Settings",)),
     # issue #4071: CrowdSec's Settings page
     Page("crowdsec", "/pfblockerng/pfblockerng_crowdsec.php", ("CrowdSec Bouncer", "cscli bouncers add")),
@@ -4794,6 +4800,7 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
         "/pfblockerng/pfblockerng_group_policies.php",
         "/pfblockerng/pfblockerng_alerts.php",
         "/pfblockerng/pfblockerng_log.php",
+        "/pfblockerng/pfblockerng_diagnostics.php",
         "/pfblockerng/pfblockerng_sync.php",
         "/pfblockerng/pfblockerng_crowdsec.php",
         "/pfblockerng/pfblockerng_crowdsec_status.php",

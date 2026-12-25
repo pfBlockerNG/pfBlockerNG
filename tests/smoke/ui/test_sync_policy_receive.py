@@ -22,7 +22,7 @@ the only thing that can apply a change here is the apply Core starts on the rece
     Given the changed payload was received and its apply is over
     When  the same payload is received
     Then  the record says ``unchanged``; nothing is pending, Core runs no Update, no second update pass ran and the
-          stored ``installedpackages`` is byte-identical
+          stored ``installedpackages`` is the same
 
   Scenario: a payload the receiver must refuse (a duplicate ``aliasname``)
     Given a box without the group
@@ -148,10 +148,24 @@ def _guest_json(vm: helpers.SmokeVM, php: str, *, secret: str = "", timeout: flo
     return json.loads(out[start + len(_OPEN) : end])
 
 
-_STATE_PHP = _emit(
+# The settings in the shape pfSense persists: on 26.10 an empty section reads as array() until config.xml is
+# parsed again, then as '' (#5968). Type and digest per leaf, so a failure names the path and shows no value.
+_STATE_PHP = (
+    "$stored = pfb_sync_persisted_shape(config_get_path('installedpackages'));\n"
+    "$leaves = array();\n"
+    "$walk = static function (string $path, mixed $value) use (&$walk, &$leaves): void {\n"
+    "    if (is_array($value) && $value !== array()) {\n"
+    "        foreach ($value as $key => $child) { $walk($path . '/' . $key, $child); }\n"
+    "    } else {\n"
+    "        $leaves[$path] = get_debug_type($value) . ' ' . substr(hash('sha256', serialize($value)), 0, 12);\n"
+    "    }\n"
+    "};\n"
+    "$walk('installedpackages', $stored);\n"
+) + _emit(
     "array("
+    "'leaves' => $leaves, "
     "'receive' => pfb_sync_receive_state_read($pfb['outpostdir']), "
-    "'installedpackages_sha256' => hash('sha256', serialize(config_get_path('installedpackages'))), "
+    "'installedpackages_sha256' => hash('sha256', serialize($stored)), "
     "'v4_aliasnames' => array_column(config_get_path('" + V4_LISTS + "', array()), 'aliasname')"
     ")"
 )
@@ -161,6 +175,16 @@ def _state(vm: helpers.SmokeVM) -> dict[str, Any]:
     """Receive record, digest of the stored ``installedpackages`` and the stored IPv4 group names."""
     state: dict[str, Any] = _guest_json(vm, _STATE_PHP)
     return state
+
+
+def _changed_leaves(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """The stored leaves that differ between two states, one per line; empty for a change of order alone."""
+    old, new = before["leaves"], after["leaves"]
+    return "\n".join(
+        f"{path}: {old.get(path)} -> {new.get(path)}"
+        for path in sorted(old.keys() | new.keys())
+        if old.get(path) != new.get(path)
+    )
 
 
 def _changed_payload(box: _Box) -> dict[str, Any]:
@@ -346,7 +370,7 @@ def test_identical_retry_is_a_noop(box: _Box) -> None:
     """The same payload received again changes nothing and starts no second apply."""
     vm = box.vm
     payload = _receive_and_apply(box)
-    digest_before = _state(vm)["installedpackages_sha256"]
+    before = _state(vm)
     banners_before = _apply_banners(vm)
 
     sent = _send(box, payload)
@@ -356,7 +380,9 @@ def test_identical_retry_is_a_noop(box: _Box) -> None:
     _assert_record(state, sent, "unchanged")
     assert in_flight == [], f"unchanged receive left an apply in flight: expected [], got {in_flight!r}"
     assert _apply_banners(vm) == banners_before, f"update passes after the retry: expected {banners_before}"
-    assert state["installedpackages_sha256"] == digest_before, "installedpackages changed on an identical retry"
+    assert state["installedpackages_sha256"] == before["installedpackages_sha256"], (
+        f"installedpackages changed on an identical retry:\n{_changed_leaves(before, state) or 'only the order'}"
+    )
 
 
 def test_refused_payload_stores_nothing_and_applies_nothing(box: _Box) -> None:
