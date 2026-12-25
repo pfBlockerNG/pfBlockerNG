@@ -4,7 +4,7 @@
 //	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--spoa-socket PATH [--spoa-socket-group GROUP]] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--hook-dir PATH] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] [--settings-backend-cmd PATH | --settings-file PATH] --state-dir DIR
 //	pfb-core --check-regex [--regex-cap] [--syntax-only]
-//	pfb-core --check-settings [--current-settings PATH]
+//	pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH]
 //	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
@@ -99,13 +99,18 @@
 //	                    a backend, no socket, no lock, nothing published or applied. Prints one JSON object on stdout,
 //	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ..., "code": ..., "params": {...}}...],
 //	                    "faults": [...], "faultCodes": [{"code": ..., "params": {...}}...], "sets": [...]}:
-//	                    every setting at fault ("<projection>.<field>", or a projection id Core does not know), then the
+//	                    every setting at fault ("<projection>.<field>", or a projection id Core does not know), which here includes
+//	                    a feed whose credential set does not exist or lacks a value the feed asks for (#4549), then the
 //	                    values a load would leave out, the code of each (#5120), then the firewall sets an Update of the settings publishes (#4839):
 //	                    none when a setting is at fault
 //	--current-settings PATH
 //	                    with --check-settings: the settings in force, a file of the same document as stdin's (#4752). What the
 //	                    candidate adds or changes is then held to a save's rules: those for an added item (noAaaaList entries, IP
 //	                    groups), and a value a load would clean or convert passes only where they hold it too
+//	--list-scripts PATH
+//	                    with --check-settings: the names of the administrator's list scripts, a JSON list of strings (#4549). A
+//	                    group that is on and has something to run a pre-script or post-script on is then at fault when that script
+//	                    is neither one of them nor one of the feeds bundle in Core's share. Without it no script is checked
 //	--move-earlier      make the moves of --db-from, --dns-stats-from, --log-from and --geoip-from once and exit (#4229): the
 //	                    Outpost runs it as root before Core first runs as its own user, which cannot rename out of root's
 //	                    folders. Every other flag is ignored; no socket, nothing served. It holds the state directory's lock,
@@ -179,9 +184,10 @@
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
-// With --check-settings: 0 when Core would load the document and, with --current-settings, what it adds or changes passes a
-// save's rules; 1 when not; 2 for a usage error, input that is not a settings document (nothing on stdout),
-// --current-settings Core would not load, or a report it cannot write.
+// With --check-settings: 0 when Core would load the document, it refuses none of its feeds' credentials (and, with --list-scripts, none of
+// its groups' list scripts) and, with --current-settings, what it adds or changes passes a save's rules; 1 when not; 2 for a usage
+// error, input that is not a settings document (nothing on stdout), --current-settings Core would not load, --list-scripts
+// or a feeds bundle it cannot use, or a report it cannot write.
 // With --move-earlier: 0 once the moves ran (one that fails is logged and stays), 1 when a Core holds the state directory, 2
 // for a usage error.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
@@ -209,6 +215,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -232,6 +239,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 const shutdownGrace = 3 * time.Second // below the Outpost's 4 s before KILL (#4303)
@@ -254,9 +262,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.Func("jobs-socket", "ask the Outpost for its jobs at this Unix socket (an absolute path)", absolutePath(&jobsSocket))
 	stateDir := fl.String("state-dir", "", "Core's storage directory (required)")
 	backendCmd := fl.String("settings-backend-cmd", "", "keep the settings in this program instead of the state directory's file")
-	var settingsFile, currentSettings string
+	var settingsFile, currentSettings, scriptNames string
 	fl.Func("settings-file", "read the settings from this file, which the platform writes (an absolute path)", absolutePath(&settingsFile))
 	fl.Func("current-settings", "with --check-settings: the settings document in force (an absolute path)", absolutePath(&currentSettings))
+	fl.Func("list-scripts", "with --check-settings: the names of the administrator's list scripts, a JSON list (an absolute path)", absolutePath(&scriptNames))
 	var updateCmd, maintenanceCmd, metricsCmd, countersCmd string
 	fl.Func("update-cmd", "run the scheduler and the Updates through this program", programFlag(&updateCmd))
 	fl.Func("maintenance-cmd", "run independent quarter-hour maintenance through this program", programFlag(&maintenanceCmd))
@@ -334,14 +343,20 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return moveEarlierData(*stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipFrom, geoipDir, stderr)
 	}
 	if *checkSettings {
-		if fl.NArg() != 0 || fl.NFlag() != 1 && (fl.NFlag() != 2 || currentSettings == "") {
-			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-settings [--current-settings PATH]")
+		flags := 1
+		for _, path := range []string{currentSettings, scriptNames} {
+			if path != "" {
+				flags++
+			}
+		}
+		if fl.NArg() != 0 || fl.NFlag() != flags {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH]")
 			return 2
 		}
 		if ownSignals { // a stdout with no reader fails the report's write (exit 2) instead of ending the run
 			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 		}
-		return checkSettingsDocument(os.Stdin, currentSettings, os.Stdout, stderr)
+		return checkSettingsDocument(os.Stdin, currentSettings, scriptNames, os.Stdout, stderr)
 	}
 	others := false // a flag of another mode, given with --check-regex or --regex-cap
 	fl.Visit(func(f *flag.Flag) {
@@ -424,6 +439,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		reason = "--settings-file and --settings-backend-cmd exclude each other"
 	case currentSettings != "":
 		reason = "--current-settings needs --check-settings"
+	case scriptNames != "":
+		reason = "--list-scripts needs --check-settings"
 	case updateCmd != "" && !*updateLoop && !programMode:
 		reason = "--update-cmd needs --update-loop"
 	case *updateLoop && updateCmd == "":
@@ -759,8 +776,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	return 0
 }
 
-// coreShare is Core's share, the files it ships beside its binary (<core>/bin/pfb-core: <core>/share, #4454).
-func coreShare() (string, error) {
+// coreShare is Core's share, the files it ships beside its binary (<core>/bin/pfb-core: <core>/share, #4454). Only a test sets it.
+var coreShare = func() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -946,10 +963,10 @@ func checkRegexList(list io.Reader, capped, syntaxOnly bool, stderr io.Writer) i
 
 // checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document, that
 // changes nothing. The file currentPath ("": none) holds the settings in force, which make the check hold what doc adds to a
-// save's rules (#4752). It prints the JSON report (fieldErrors, faults with their codes, and the firewall sets doc needs, #4839) and answers 0
-// when Core would take doc, 1 when not, and 2 when doc is no settings document, the settings in force cannot be used or the
-// report cannot be written.
-func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.Writer) int {
+// save's rules (#4752). The file scriptsPath ("": the scripts are not checked) names the administrator's list scripts (#4549). It prints the JSON report (fieldErrors, faults with their codes, and the firewall sets doc needs, #4839) and answers 0
+// when Core would take doc, 1 when not, and 2 when doc is no settings document, the settings in force or the list
+// scripts cannot be used or the report cannot be written.
+func checkSettingsDocument(doc io.Reader, currentPath, scriptsPath string, stdout, stderr io.Writer) int {
 	var current map[string]map[string]json.RawMessage
 	if currentPath != "" {
 		file, err := os.Open(currentPath)
@@ -966,12 +983,22 @@ func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.
 			return 2
 		}
 	}
+	var hasScript func(name, kind, slot string) bool
+	if scriptsPath != "" {
+		var err error
+		if hasScript, err = scriptLookup(scriptsPath); err != nil {
+			fmt.Fprintf(stderr, "pfb-core: the list scripts cannot be checked: %v\n", err)
+			return 2
+		}
+	}
 	projections, err := readSettingsDocument(doc)
 	if err != nil {
 		fmt.Fprintf(stderr, "pfb-core: the settings document cannot be read: %v\n", err)
 		return 2
 	}
-	errs, faults, values := settings.Check(settings.Production(), projections, current)
+	share, _ := coreShare() // without its bundle no field has a former name
+	former := feedbundle.RenamedFields(share, share)
+	errs, faults, values := settings.CheckReferences(settings.Production(), projections, current, former, hasScript)
 	report := struct {
 		FieldErrors []fieldError         `json:"fieldErrors"`
 		Faults      []string             `json:"faults"`
@@ -997,20 +1024,55 @@ func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.
 	return 0
 }
 
-// readSettingsDocument reads doc to its end as one settings document, {projection: {field: value}}.
-func readSettingsDocument(doc io.Reader) (map[string]map[string]json.RawMessage, error) {
-	var projections map[string]map[string]json.RawMessage
-	dec := json.NewDecoder(doc)
-	if err := dec.Decode(&projections); err != nil {
+// scriptLookup is whether an Update would find a list script by its name for a kind of group and a slot: one of the feeds bundle in
+// Core's share, or one that the JSON list in the file at path names.
+func scriptLookup(path string) (func(name, kind, slot string) bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
 		return nil, err
 	}
-	if projections == nil {
-		return nil, errors.New("null is not an object")
+	defer file.Close()
+	names, err := readDocument[[]string](file, "a list")
+	if err != nil {
+		return nil, err
+	}
+	share, err := coreShare()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(filepath.Join(share, "feeds.bundle"))
+	if err != nil {
+		return nil, err
+	}
+	bundle, err := feedbundle.Open(raw)
+	if err != nil {
+		return nil, fmt.Errorf("the feeds bundle: %w", err)
+	}
+	return func(name, kind, slot string) bool {
+		_, shipped := bundle.Scripts[name]
+		return feedstage.ListScriptName(name, kind, slot) && (shipped || slices.Contains(names, name))
+	}, nil
+}
+
+// readSettingsDocument reads doc to its end as one settings document, {projection: {field: value}}.
+func readSettingsDocument(doc io.Reader) (map[string]map[string]json.RawMessage, error) {
+	return readDocument[map[string]map[string]json.RawMessage](doc, "an object")
+}
+
+// readDocument reads doc to its end as one JSON value, the shape its error names. Nothing is read past a value it refuses.
+func readDocument[T map[string]map[string]json.RawMessage | []string](doc io.Reader, shape string) (T, error) {
+	var value T
+	dec := json.NewDecoder(doc)
+	if err := dec.Decode(&value); err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return nil, errors.New("null is not " + shape)
 	}
 	if _, err := dec.Token(); err == nil {
 		return nil, errors.New("data after the document")
 	} else if !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	return projections, nil
+	return value, nil
 }

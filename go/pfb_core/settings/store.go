@@ -259,6 +259,12 @@ func readDocument(schema Schema, projections, stored map[string]map[string]json.
 // what projections add to it or change in it is held to a save's rules (#4752).
 func Check(schema Schema, projections, current map[string]map[string]json.RawMessage) (errs []FieldError, faults []*reason.Reason,
 	values map[string]map[string]any) {
+	return check(schema, projections, current, nil)
+}
+
+// check is Check, with references (nil: none), further checks of the change from what current holds, or from nothing.
+func check(schema Schema, projections, current map[string]map[string]json.RawMessage, references func(before, after map[string]map[string]any) []FieldError) (
+	[]FieldError, []*reason.Reason, map[string]map[string]any) {
 	stored, inForce := projections, map[string]map[string]any(nil)
 	if current != nil {
 		stored, inForce = current, readDocument(schema, current, current, nil).values
@@ -267,8 +273,15 @@ func Check(schema Schema, projections, current map[string]map[string]json.RawMes
 	for _, id := range r.unknown {
 		r.errs = append(r.errs, at(id, unknownProjection.With()))
 	}
-	if current != nil && r.errs == nil && schema.Check != nil {
-		r.errs = r.left.under("", schema.Check(inForce, r.values))
+	if r.errs == nil {
+		var errs []FieldError
+		if current != nil && schema.Check != nil {
+			errs = schema.Check(inForce, r.values)
+		}
+		if references != nil {
+			errs = append(errs, references(inForce, r.values)...)
+		}
+		r.errs = r.left.under("", errs)
 	}
 	return r.errs, r.faults, r.values
 }

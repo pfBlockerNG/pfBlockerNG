@@ -280,7 +280,7 @@ func (r stopAfter) Read(p []byte) (int, error) {
 // #4548: input that is not a settings document is refused once read, without waiting for more input.
 func TestCheckSettingsRefusesWithoutReadingPastTheRefusedDocument(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := checkSettingsDocument(stopAfter{t, strings.NewReader(`[]`)}, "", &stdout, &stderr); code != 2 || stdout.Len() != 0 {
+	if code := checkSettingsDocument(stopAfter{t, strings.NewReader(`[]`)}, "", "", &stdout, &stderr); code != 2 || stdout.Len() != 0 {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 2 and nothing on stdout", code, stdout.String(), stderr.String())
 	}
 }
@@ -334,7 +334,7 @@ func (r failAfter) Read(p []byte) (int, error) {
 // document does not have.
 func TestCheckSettingsReportsAFailedReadAfterTheDocumentAsSuch(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := checkSettingsDocument(failAfter{strings.NewReader(`{}`), errors.New("input/output error")}, "", &stdout, &stderr)
+	code := checkSettingsDocument(failAfter{strings.NewReader(`{}`), errors.New("input/output error")}, "", "", &stdout, &stderr)
 	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "input/output error") ||
 		strings.Contains(stderr.String(), "data after the document") {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 2 and the read's failure as the reason", code, stdout.String(), stderr.String())

@@ -59,6 +59,9 @@ var (
 	invalidRegex           = reason.New("invalid_regex", "is refused: %s", "detail")
 	dnsblGroupInUse        = reason.New("dnsbl_group_in_use", "the Group Policy %q uses the DNSBL group %q, which would not exist or be disabled", "policy", "group")
 	unknownDNSBLGroup      = reason.New("unknown_dnsbl_group", "there is no DNSBL group %q", "group")
+	unknownCredentialSet   = reason.New("unknown_credential_set", "there is no credential set %q", "set")
+	credentialLacksFields  = reason.New("credential_fields_missing", "the credential set %q has no usable value for %v", "set", "fields")
+	unknownListScript      = reason.New("unknown_list_script", "there is no list script %q for this group type and slot", "script")
 )
 
 // platformRefused is a save the platform's adapter refuses in its own words.
