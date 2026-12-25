@@ -22,7 +22,7 @@ const (
 )
 
 // neighbours is which MAC address holds each client address (#1621), and on which interface, from the platform's neighbour table. It is
-// read when a query or a denied connection (#5744) needs it, and on a clock while a policy exempts its clients and some User has a MAC address (fresh): a new address is known at its first query, as the client asked for the
+// read when a query or a denied connection (#5744) needs it, and on a clock while a policy says something of Zero Trust and some User has a MAC address (fresh): a new address is known at its first query, as the client asked for the
 // platform's own MAC address before it. A client that was silent for a while may ask without that, and the kernel has
 // dropped its entry meanwhile: the address stays its.
 type neighbours struct {

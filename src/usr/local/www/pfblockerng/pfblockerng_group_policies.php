@@ -158,7 +158,8 @@ if ($act === '') {
 		. '<li>The policies of a client are asked from the top. The first one that permits, blocks or redirects a domain decides.</li>'
 		. '<li>Within one policy, a block wins over SafeSearch, and SafeSearch wins over a permit.</li>'
 		. '<li><strong>Baseline</strong> is always last and applies to every client. It is what the <strong>DNSBL</strong>, <strong>DNSBL Groups</strong>, <strong>DNSBL Category</strong> and <strong>DNSBL SafeSearch</strong> pages say.</li>'
-		. '<li><strong>DNSBLIP</strong> and the firewall rules of pfBlockerNG apply to the whole firewall, whatever a policy says.</li>'
+		. '<li>The first policy of a client that sets a <strong>Zero Trust Mode</strong> decides it. <strong>Bypass all</strong> counts as <strong>Off</strong>. Without one, the <strong>Mode</strong> on the <strong>DNS General</strong> page applies.</li>'
+		. '<li><strong>DNSBLIP</strong> and the other firewall rules of pfBlockerNG apply to the whole firewall, whatever a policy says.</li>'
 		. '</ul>', 'info', FALSE);
 ?>
 </div>
@@ -231,7 +232,7 @@ $section->addInput(pfb_name_select('schedule', $label('schedule'), $schedule, $s
 	->setHelp('When the policy applies, by one of the <a href="/firewall_schedule.php" target="_blank" rel="noopener noreferrer">Firewall Schedules</a>. It starts and ends on time, without an Update.'
 		. '<div class="infoblock">A change of the Schedule takes effect here without a new save. If it is deleted or renamed, the policy does not apply, and a notice says so.</div>');
 $section->addInput($check('bypassAll', gettext('No later policy and not Baseline blocks or changes an answer for these clients')))
-	->setHelp('A policy before this one still decides for these clients. After it, SafeSearch, No AAAA, every later policy and Baseline do not apply. <strong>DNSBLIP</strong> still applies.');
+	->setHelp('A policy before this one still decides for these clients. After it, SafeSearch, No AAAA, Zero Trust, every later policy and Baseline do not apply. <strong>DNSBLIP</strong> still applies.');
 $form->add($section);
 
 $section = new Form_Section('DNSBL Groups and Rules');
@@ -279,6 +280,30 @@ $section->addInput(new Form_Select('safeSearchDohList', $label('safeSearchDohLis
 $section->addInput(new Form_Select('logging', $label('logging'), $value('logging'), pfb_dnsbl_mechanism_labels()))
 	->setHelp('How a block by this policy is answered, and whether it is logged.');
 $form->add($section);
+
+// issue #5744
+$section = new Form_Section('Zero Trust (pfB-ZTA)');
+$section->addClass('decides');
+$section->addInput($feature('ztaMode'))
+	->setHelp('What happens to new connections of these clients to addresses that <strong>pfB-DNS</strong> did not give them. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Default: <strong>Fall through</strong>.'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>Fall through</strong>: the next policy of the client decides. The last is the <strong>Mode</strong> on <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a>.</li>'
+		. '<li><strong>Off</strong>: Zero Trust does not apply to these clients.</li>'
+		. '<li><strong>Tag only</strong>, <strong>Monitor</strong> and <strong>Enforce</strong>: as on that page.</li>'
+		. '</ul>'
+		. '<p>Works only on the <strong>Protected interfaces</strong> of that page, and while <strong>DNSBL</strong> is enabled. To protect only the clients of a policy, select their interfaces there, leave its <strong>Mode</strong> on <strong>Disabled</strong>, and set the mode here.</p>'
+		. '<p>A User Group with only IPv4 addresses does not cover the IPv6 connections of its devices. Add their IPv6 network to the group, or a User with the MAC address of the device. A new address of such a device can have the <strong>Mode</strong> of <strong>DNS General</strong> for up to a minute, and a device can take new addresses again and again. To avoid that, set <strong>Enforce</strong> there, and <strong>Off</strong> only in policies whose User Groups do not have the network of the device.</p></div>');
+$alias = $value('ztaExempt');
+$aliases = pfb_policy_alias_names();
+$alias_options = array('' => gettext('None')) + array_combine($aliases, $aliases);
+$alias_options[$alias] ??= sprintf(gettext('%s (does not exist)'), $alias);
+$section->addInput(pfb_name_select('ztaExempt', $label('ztaExempt'), $alias, $alias_options))
+	->setHelp('Connections of these clients to the addresses in this Host or Network alias never count as denied. Default: <strong>None</strong>.'
+		. '<div class="infoblock"><ul>'
+		. '<li>These are in addition to the <strong>Exempt destinations</strong> on <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a> and those of the other policies of the client.</li>'
+		. '<li>If you rename the alias, select it here again. While it does not exist, this policy exempts no destination, and a notice says so.</li>'
+		. '</ul></div>');
+$form->add($section);
 print($form);
 ?>
 <script type="text/javascript">
@@ -288,7 +313,7 @@ events.push(function() {
 	const bypass = $('#bypassAll');
 	const features = decides.find('select').filter((i, field) => $(field).find('option[value="fallthrough"]').length > 0);
 	const filled = function() {
-		return decides.find('textarea, select[multiple]').toArray().some((field) => $(field).val().length > 0)
+		return decides.find('textarea, select[multiple], #ztaExempt').toArray().some((field) => $(field).val().length > 0)
 			|| features.toArray().some((field) => $(field).val() !== 'fallthrough');
 	};
 	bypass.on('change', function() {
@@ -297,7 +322,7 @@ events.push(function() {
 				bypass.prop('checked', false);
 				return;
 			}
-			decides.find('textarea').val('');
+			decides.find('textarea, #ztaExempt').val('');
 			decides.find('select[multiple]').val([]);
 			features.val('fallthrough');
 		}

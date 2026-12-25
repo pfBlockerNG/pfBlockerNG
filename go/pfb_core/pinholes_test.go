@@ -42,13 +42,13 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 		to                    string
 		warned                string
 	}{
-		"none":                      {"monitor", "", "Cameras", "", "", "", "", ""},
-		"off":                       {"off", "opt1,opt9", "Gone", "", "", "", "", ""},
-		"enforced":                  {"enforce", "lan", "", "em1", "em1 em3", "em2.20 em4", "", ""},
-		"two":                       {"monitor", "opt1, lan", "", "em1 em2.20", "em1 em3", "em4", "", ""},
-		"two tokens of one device":  {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "192.0.2.0/24 203.0.113.0/24", ""},
-		"unknown and without a one": {"tag", "opt9,lan,tun", "Empty", "em1", "em1 em3", "em2.20 em4", "", "opt9, tun"},
-		"an alias that is gone":     {"tag", "lan", "Gone", "em1", "em1 em3", "em2.20 em4", "", "Gone"},
+		"none":                       {"monitor", "", "Cameras", "", "", "", "", ""},
+		"off, a policy can say else": {"off", "opt1,opt9", "Gone", "em2.20", "em1 em3", "em1 em4", "", "opt9"},
+		"enforced":                   {"enforce", "lan", "", "em1", "em1 em3", "em2.20 em4", "", ""},
+		"two":                        {"monitor", "opt1, lan", "", "em1 em2.20", "em1 em3", "em4", "", ""},
+		"two tokens of one device":   {"tag", "lan opt2", "Cameras", "em1", "em1 em3", "em2.20 em4", "192.0.2.0/24 203.0.113.0/24", ""},
+		"unknown and without a one":  {"tag", "opt9,lan,tun", "Empty", "em1", "em1 em3", "em2.20 em4", "", "opt9, tun"},
+		"an alias that is gone":      {"tag", "lan", "Gone", "em1", "em1 em3", "em2.20 em4", "", "Gone"},
 	} {
 		got, warnings := f.protection(pfbdnsValues(map[string]any{"ztaMode": c.mode, "ztaInterfaces": c.stored, "ztaExempt": c.alias}), aliases)
 		var to []string
@@ -60,7 +60,7 @@ func TestWhatTheSettingsProtect(t *testing.T) {
 			t.Errorf("%s: the internal interfaces have the addresses %q", name, a)
 		}
 		if strings.Join(got.Interfaces, " ") != c.want || strings.Join(got.Internal, " ") != c.internal || strings.Join(got.Unprotected, " ") != c.other || strings.Join(to, " ") != c.to ||
-			got.Monitor != (c.mode == "monitor" && c.want != "") || got.Enforce != (c.mode == "enforce") || (warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
+			(warning != "") != (c.warned != "") || !strings.Contains(warning, c.warned) {
 			t.Errorf("%s: %q protects %+v with the warning %q; want %+v", name, c.stored, got, warning, c)
 		}
 	}
@@ -145,6 +145,139 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	exempt("but not with DNSBL off")
+}
+
+// Scenario (#5744): each client has the mode of its first Group Policy that sets one, and the mode of DNS > General without one: also when that is
+// off. Bypass all is off at its place in the order, and ends what later policies say. Exempt destinations are those of the policy's own clients. A
+// policy that decides nothing of DNSBL applies too; its Schedule counts, and so does the Update that brings it.
+func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
+	started, day := time.Now(), time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	var ahead atomic.Int64
+	oldNow := clockNow
+	t.Cleanup(func() { clockNow = oldNow })
+	clockNow = func() time.Time { return day.Add(time.Duration(ahead.Load()) + time.Since(started)) }
+	at := func(d time.Duration) { ahead.Store(int64(d - time.Since(started))) }
+	at(12 * time.Hour)
+	aliases := map[string][]netip.Prefix{"Cameras": {netip.MustParsePrefix("203.0.113.0/24")}, "Printers": {netip.MustParsePrefix("203.0.113.64/28")}}
+	r := newClientsRigOf(t, loadedAliases(aliases), loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "9:00-17:00"}}}),
+		map[string]any{"ztaMode": "off", "ztaInterfaces": "lan"})
+	text := func(all []netip.Prefix) string {
+		out := make([]string, len(all))
+		for i, p := range all {
+			out[i] = p.String()
+		}
+		return strings.Join(out, " ")
+	}
+	is := func(when, enforce, monitor string, exempt ...string) {
+		t.Helper()
+		var last string
+		defer func() {
+			if t.Failed() {
+				t.Logf("%s: the firewall got %s", when, last)
+			}
+		}()
+		waitFor(t, func() bool {
+			c := r.replaced.Load()
+			if c == nil {
+				return false
+			}
+			var pairs []string
+			for _, e := range c.Exempt {
+				pairs = append(pairs, text(e.From)+" to "+text(e.To))
+			}
+			last = "Enforce " + text(c.Enforce) + "; Monitor " + text(c.Monitor) + "; exempt " + strings.Join(pairs, ", ")
+			return text(c.Enforce) == enforce && text(c.Monitor) == monitor && slices.Equal(pairs, exempt) && (enforce+monitor == "") == (len(c.Interfaces) == 0)
+		})
+	}
+	is("nothing sets a mode", "", "")
+	policies := func(all ...string) string {
+		return `{"policy/clients":{"userGroups":[{"id":"g.net","name":"Net","networks":[{"network":"198.51.100.0/24"}]},{"id":"g.some","name":"Some","networks":[{"network":"198.51.100.0/28"}]},
+			{"id":"g.one","name":"One","networks":[{"network":"198.51.100.5"}]}],"policies":[` + strings.Join(all, ",") + `]}}`
+	}
+	policy := func(id, group, more string) string {
+		return `{"id":"p.` + id + `","name":"` + id + `","enabled":true,"userGroups":[{"group":"g.` + group + `"}],` + more + `}`
+	}
+	serve := func(layers []decider.Layer, all ...string) {
+		t.Helper()
+		if err := r.save(policies(all...)); err != nil {
+			t.Fatal(err)
+		}
+		r.layers = layers
+		r.update()
+	}
+	one, some, net := policy("one", "one", `"ztaMode":"monitor"`), policy("some", "some", `"ztaMode":"enforce","schedule":"Work"`), policy("net", "net", `"ztaExempt":"Cameras"`)
+	is2 := func(when string) {
+		t.Helper()
+		is(when, "198.51.100.0/30 198.51.100.4/32 198.51.100.6/31 198.51.100.8/29", "198.51.100.5/32", "198.51.100.0/24 to 203.0.113.0/24")
+	}
+	serve(nil, one, some, net)
+	is2("the first policy that sets one decides")
+	at(17*time.Hour - 200*time.Millisecond)
+	r.h.tell(func(w *wants) { w.exempt = true }) // the worker sees the new time, and then the end of the Schedule by itself
+	is("outside the Schedule", "", "198.51.100.5/32", "198.51.100.0/24 to 203.0.113.0/24")
+	at(12 * time.Hour)
+	r.h.tell(func(w *wants) { w.exempt = true })
+	is2("and within it")
+
+	all := []decider.Layer{{ID: "p.all", Bypass: true}}
+	bypass := policy("all", "some", `"bypassAll":true`)
+	serve(all, one, bypass, some, net)
+	is("Bypass all before Enforce, and before the exemption", "", "198.51.100.5/32",
+		"198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25 to 203.0.113.0/24")
+	serve(all, some, bypass)
+	is("Bypass all after it", "198.51.100.0/28", "")
+	serve(nil, policy("one", "one", `"ztaMode":"tag"`))
+	waitFor(t, func() bool { // Tag only alone turns it on too
+		c := r.replaced.Load()
+		return len(c.Interfaces) > 0 && len(c.Enforce)+len(c.Monitor) == 0 && len(c.ExemptFrom) == 33 && !slices.Contains(c.ExemptFrom, netip.MustParsePrefix("198.51.100.5/32"))
+	})
+
+	storeOwnSettings(t, r.state, 100, map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lan"})
+	if _, err := r.store.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	serve(nil, net)
+	is("Enforce on DNS > General, which a policy falls through to", "0.0.0.0/0 ::/0", "", "198.51.100.0/24 to 203.0.113.0/24")
+	exempt := func(when, want string) {
+		t.Helper()
+		var last string
+		defer func() {
+			if t.Failed() {
+				t.Logf("%s: the firewall exempts %q", when, last)
+			}
+		}()
+		waitFor(t, func() bool {
+			last = text(r.replaced.Load().ExemptFrom)
+			return last == want
+		})
+	}
+	serve(all, policy("all", "some", `"bypassAll":true,"schedule":"Work"`))
+	exempt("Bypass all within its Schedule", "198.51.100.0/28")
+	serve(all, bypass, policy("some", "some", `"ztaExempt":"Cameras"`), net)
+	waitFor(t, func() bool { // the Outpost refuses an exemption without clients
+		c := r.replaced.Load()
+		return len(c.Exempt) == 1 && text(c.Exempt[0].From) == "198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25"
+	})
+	serve(all, policy("all", "some", `"bypassAll":true,"schedule":"Work"`))
+	at(17*time.Hour - 200*time.Millisecond)
+	r.h.tell(func(w *wants) { w.exempt = true })
+	exempt("and once that ends, which nothing tells of", "")
+	at(12 * time.Hour)
+	serve(nil, policy("one", "one", `"ztaMode":"off","ztaExempt":"Printers"`))
+	waitFor(t, func() bool {
+		c := r.replaced.Load()
+		return text(c.ExemptFrom) == "198.51.100.5/32" && len(c.Exempt) == 1 && len(c.Enforce) == 33 && !slices.ContainsFunc(c.Enforce, func(p netip.Prefix) bool { return p.Contains(lan) })
+	})
+	r.document(loadedAliases(nil), loadedSchedules(nil))
+	r.h.platformChanged()
+	waitFor(t, func() bool {
+		return strings.Contains(strings.Join(r.notices.since(0), " "), `"Printers"`) && len(r.replaced.Load().Exempt) == 0
+	})
+	if err := r.save(`{"policy/dnsbl":{"enabled":false}}`); err != nil {
+		t.Fatal(err)
+	}
+	exempt("no policy applies with DNSBL off", "")
+	is("so the mode is that of DNS > General", "0.0.0.0/0 ::/0", "")
 }
 
 // replaces is a clientsPlatform that tells every replace.
@@ -294,10 +427,10 @@ type pinholePlatform struct {
 }
 
 func (p pinholePlatform) Pinholes(_ context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
-	if c.Monitor {
+	if len(c.Monitor) > 0 {
 		op += " monitor"
 	}
-	if c.Enforce {
+	if len(c.Enforce) > 0 {
 		op += " enforce"
 	}
 	p.asked <- op + " " + strings.Join(c.Interfaces, ",")
@@ -403,7 +536,7 @@ func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
 	h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), devicePlatform{pinholePlatform{fileDNS{dir: t.TempDir(), logger: logger}, asked}},
 		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, nil, nil, nil, nil, nil, logger)
 	t.Cleanup(h.stop)
-	h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}, Monitor: true})
+	h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}, Monitor: link.Everyone()})
 	next := func(want string) {
 		t.Helper()
 		select {
@@ -418,7 +551,7 @@ func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
 	next("list")
 	next("replace 192.0.2.10 " + phoneAddr.String())
 	waitFor(t, func() bool { // the Keeper knows what the replace opened, so no patch has it again
-		state, _ := h.pinholes.State()
+		state, _, _ := h.pinholes.State()
 		return state == pinhole.StateOn
 	})
 	event := blocked("198.51.100.1")

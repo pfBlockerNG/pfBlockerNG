@@ -230,6 +230,7 @@ func TestValidateNamesTheFieldItRefuses(t *testing.T) {
 		{"an unknown group", "policies[0].userGroups[0].group", policy(func(c *Config) { c.Policies[0].Groups = []string{"g.none"} })},
 		{"a group twice", "policies[0].userGroups[1].group", policy(func(c *Config) { c.Policies[0].Groups = []string{"g.kids", "g.kids"} })},
 		{"an empty group", "policies[0].userGroups[0].group", Config{Groups: []Group{{ID: "g", Name: "G"}}, Policies: []Policy{{ID: "p", Name: "P", Groups: []string{"g"}}}}},
+		{"pfBlockerNG's own alias as exempt destinations", "policies[0].ztaExempt", policy(func(c *Config) { c.Policies[0].ZTAExempt = "pfB_Europe_v4" })},
 		{"a disabled policy is held to the same", "policies[1].userGroups", policy(func(c *Config) { c.Policies[1].Groups = nil })},
 	} {
 		errs := Validate(c.config)
@@ -264,7 +265,7 @@ func others(all []string) []string {
 }
 
 // Scenario (#5744): the networks that a policy covers are its clients', less those of a more specific User whom it does not cover, and with
-// the addresses that a User's MAC address has now. A Schedule makes them depend on the time.
+// the addresses that a User's MAC address has now, while its Schedule has it apply.
 func TestTheNetworksThatAPolicyCovers(t *testing.T) {
 	c := Config{
 		Users: []User{{Name: "Kid", Identifiers: []string{phone}}, {Name: "Guests", Identifiers: []string{"192.0.2.0/24"}}, {Name: "Guard", Identifiers: []string{"192.0.2.128/25"}},
@@ -285,28 +286,26 @@ func TestTheNetworksThatAPolicyCovers(t *testing.T) {
 		policies []string
 		now      time.Time
 		want     string
-		timed    bool
 	}{
-		{"none", nil, noon, "", false},
-		{"one that is off", []string{"p.off"}, noon, "", false},
-		{"groups by network, one in another", []string{"p.net"}, noon, "198.51.100.0/24 2001:db8::/64", false},
-		{"less a host, half of it and another User's address", []string{"p.guests"}, noon, "192.0.2.1/32 192.0.2.10/31 192.0.2.12/30 192.0.2.16/28 192.0.2.2/31 192.0.2.32/27 192.0.2.4/30 192.0.2.64/26 192.0.2.8/32", false},
-		{"a MAC address, in its Schedule", []string{"p.kid"}, noon, "192.0.2.9/32 2001:db8:1::5/128 203.0.113.5/32", true},
-		{"and outside it", []string{"p.kid"}, noon.Add(6 * time.Hour), "", true},
+		{"none", nil, noon, ""},
+		{"one that is off", []string{"p.off"}, noon, ""},
+		{"groups by network, one in another", []string{"p.net"}, noon, "198.51.100.0/24 2001:db8::/64"},
+		{"less a host, half of it and another User's address", []string{"p.guests"}, noon, "192.0.2.1/32 192.0.2.10/31 192.0.2.12/30 192.0.2.16/28 192.0.2.2/31 192.0.2.32/27 192.0.2.4/30 192.0.2.64/26 192.0.2.8/32"},
+		{"a MAC address, in its Schedule", []string{"p.kid"}, noon, "192.0.2.9/32 2001:db8:1::5/128 203.0.113.5/32"},
+		{"and outside it", []string{"p.kid"}, noon.Add(6 * time.Hour), ""},
 	} {
-		covered, timed := g.Covered(w.policies, known, w.now)
 		got := []string{}
-		for _, p := range covered {
+		for _, p := range g.Covered(oneOf(w.policies...), known, w.now) {
 			got = append(got, p.String())
 		}
 		slices.Sort(got)
-		if strings.Join(got, " ") != w.want || timed != w.timed {
-			t.Errorf("%s: %q, timed %v; want %q, %v", w.why, got, timed, w.want, w.timed)
+		if strings.Join(got, " ") != w.want {
+			t.Errorf("%s: %q; want %q", w.why, got, w.want)
 		}
 	}
 	all := Config{Groups: []Group{{ID: "g", Name: "All", Networks: []string{"0.0.0.0/0"}}}, Policies: []Policy{{ID: "p", Name: "All", Enabled: true, Groups: []string{"g"}}}}
 	g, _ = compile(t, all, Platform{})
-	if got, _ := g.Covered([]string{"p"}, nil, noon); len(got) != 1 || got[0].String() != "0.0.0.0/0" {
+	if got := g.Covered(oneOf("p"), nil, noon); len(got) != 1 || got[0].String() != "0.0.0.0/0" {
 		t.Errorf("every address = %v; want 0.0.0.0/0", got)
 	}
 
@@ -319,11 +318,42 @@ func TestTheNetworksThatAPolicyCovers(t *testing.T) {
 	g, _ = compile(t, all, Platform{})
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	if got, _ := g.Covered([]string{"p"}, nil, noon); len(got) != len(many) {
+	if got := g.Covered(oneOf("p"), nil, noon); len(got) != len(many) {
 		t.Errorf("%d networks; want %d", len(got), len(many))
 	}
 	runtime.ReadMemStats(&after)
 	if took := after.TotalAlloc - before.TotalAlloc; took > 32<<20 {
 		t.Errorf("it took %d bytes", took)
+	}
+}
+
+// oneOf is whether one of policies applies.
+func oneOf(policies ...string) func([]string) bool {
+	return func(applying []string) bool {
+		return slices.ContainsFunc(applying, func(id string) bool { return slices.Contains(policies, id) })
+	}
+}
+
+// Scenario (#5744): what the policies say of Zero Trust, in their order, for those that can apply: the mode, the members that the alias of exempt
+// destinations has now, and whether a Schedule decides when. An alias that is gone exempts nothing, which is a problem to tell, and leaves the policy
+// as it is.
+func TestWhatThePoliciesSayOfZeroTrust(t *testing.T) {
+	cameras := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}
+	group := []string{"g"}
+	g, problems := compile(t, Config{Groups: []Group{{ID: "g", Name: "G", Networks: []string{"192.0.2.0/24"}}}, Policies: []Policy{
+		{ID: "p.work", Name: "Work", Enabled: true, Groups: group, Schedule: "Work", ZTAMode: "enforce", ZTAExempt: "Cameras"},
+		{ID: "p.off", Name: "Off", Groups: group, ZTAMode: "monitor"},
+		{ID: "p.dns", Name: "DNS only", Enabled: true, Groups: group},
+		{ID: "p.gone", Name: "Gone", Enabled: true, Groups: group, ZTAMode: "tag", ZTAExempt: "Gone"},
+		{ID: "p.never", Name: "Never", Enabled: true, Groups: group, Schedule: "Gone", ZTAMode: "off"},
+	}}, Platform{Aliases: map[string][]netip.Prefix{"Cameras": cameras}, Schedules: map[string][]PlatformRange{"Work": {{Hour: "9:00-17:00"}}}})
+	if want := []ZTA{{Policy: "p.work", Mode: "enforce", ExemptTo: cameras, Timed: true}, {Policy: "p.dns"}, {Policy: "p.gone", Mode: "tag"}}; !reflect.DeepEqual(g.ZTA(), want) {
+		t.Errorf("the policies say %+v; want %+v", g.ZTA(), want)
+	}
+	if want := []Problem{{Policy: "p.gone", Kind: MissingExempt, Name: "Gone"}, {Policy: "p.never", Kind: MissingSchedule, Name: "Gone"}}; !reflect.DeepEqual(problems, want) {
+		t.Errorf("the problems are %+v; want %+v", problems, want)
+	}
+	if got := g.Resolve(netip.MustParseAddr("192.0.2.1"), "", noon).Policies; !slices.Equal(got, []string{"p.work", "p.dns", "p.gone", Baseline}) {
+		t.Errorf("the client has the policies %v", got)
 	}
 }

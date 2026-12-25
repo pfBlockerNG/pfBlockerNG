@@ -38,7 +38,7 @@ final class GroupPolicyPagesTest extends TestCase
 	private const KEY = 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies';
 
 	/** What a policy can switch on or off, or leave to the next one. */
-	private const FEATURES = ['regex', 'tldWildcard', 'tldAllow', 'top1m', 'idnMode', 'cnameValidation', 'noAaaa', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh'];
+	private const FEATURES = ['regex', 'tldWildcard', 'tldAllow', 'top1m', 'idnMode', 'cnameValidation', 'noAaaa', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'ztaMode'];
 
 	private array $priorConfig;
 	private array $priorPfb;
@@ -177,12 +177,13 @@ final class GroupPolicyPagesTest extends TestCase
 
 	public function testAPolicyIsStoredWithWhatItDecides(): void
 	{
+		config_set_path('aliases/alias', [['name' => 'Cameras', 'type' => 'network', 'address' => '203.0.113.0/24']]);
 		$this->group('Kids');
 		$this->assertSame([], $this->policy('Evening', ['description' => ' late ', 'schedule' => 'School', 'dnsblGroups' => ['Ads', 'UT1'],
 			'permit' => "Example.COM\n.Example.org.\nbücher.example\nexample.com", 'deny' => '.games.example', 'denyRegex' => " ^ads\\. # adverts \n\n", 'permitRegex' => '',
 			'regex' => 'on', 'tldWildcard' => 'on', 'tldExclusions' => 'Example.net', 'tldAllow' => 'on', 'tldAllowList' => ".COM\norg", 'top1m' => 'on', 'top1mCount' => '5000', 'top1mInclusions' => 'com',
 			'idnMode' => 'confusable', 'idnBlockMalicious' => 'on', 'noAaaa' => 'on', 'noAaaaList' => ".Example.com", 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict',
-			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'logging' => 'nxdomain']));
+			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras']));
 		$stored = self::stored()['policies'][0];
 		$this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', $stored['id']);
 		$list = static fn(string $key, string ...$values): array => array_map(static fn(string $v): array => [$key => $v], $values);
@@ -193,7 +194,7 @@ final class GroupPolicyPagesTest extends TestCase
 			'tldExclusions' => $list('domain', 'example.net'), 'tldAllow' => 'on', 'tldAllowList' => $list('tld', 'com', 'org'), 'top1m' => 'on', 'top1mCount' => 5000,
 			'top1mInclusions' => $list('tld', 'com'), 'idnMode' => 'confusable', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE,
 			'cnameValidation' => 'fallthrough', 'noAaaa' => 'on', 'noAaaaList' => $list('domain', '.example.com'), 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict', 'safeSearchDoh' => 'on',
-			'safeSearchDohList' => $list('host', 'dns.google'), 'logging' => 'nxdomain'], $stored);
+			'safeSearchDohList' => $list('host', 'dns.google'), 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras'], $stored);
 	}
 
 	/** @return array<string, array{0: array<string, mixed>, 1: list<string>}> what a policy is posted with, words of the refusal */
@@ -210,6 +211,8 @@ final class GroupPolicyPagesTest extends TestCase
 			'a count out of range'         => [['top1mCount' => '1000001'], ['TOP1M']],
 			'a mode that does not exist'   => [['idnMode' => 'all'], ['IDN']],
 			'a setting that does not exist' => [['noAaaa' => 'none'], ['No AAAA']],
+			'a Zero Trust mode there is not' => [['ztaMode' => 'block'], ['Zero Trust Mode']],
+			'an exempt alias there is not' => [['ztaExempt' => 'Printers'], ['alias "Printers" does not exist']],
 			'a Schedule that is not there' => [['schedule' => 'Holidays'], ['Schedule', 'Holidays']],
 			'a server Core does not know'  => [['safeSearchDohList' => ['dns.google', 'doh.corp.example']], ['DNS over HTTPS Servers', 'doh.corp.example']],
 			'a list where text belongs'    => [['deny' => ['x']], ['Invalid']],
@@ -469,6 +472,24 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame(['Bypass All'], pfb_policy_summary($all));
 		$this->assertSame(['DNSBL Groups: Ads', 'Permitted Domains: 1', 'Denied Domains: 2', 'TOP1M: On', 'IDN Blocking: Confusable names only', 'SafeSearch: Off',
 			'YouTube Restrictions: Off'], pfb_policy_summary($evening));
+	}
+
+	/** Issue #5744: a policy exempts an alias that is there. One that goes later stays stored, and the policy applies without it, as the list says. */
+	public function testTheExemptAliasOfAPolicyMayGoLater(): void
+	{
+		config_set_path('aliases/alias', [['name' => 'Cameras', 'type' => 'network', 'address' => '203.0.113.0/24']]);
+		$this->group('Kids');
+		$this->assertSame([], $this->policy('Evening', ['dnsblGroups' => [], 'ztaMode' => 'tag', 'ztaExempt' => 'Cameras']));
+		$this->assertContains('Zero Trust Mode: Tag only (no protected interface is selected)', pfb_policy_summary(self::stored()['policies'][0]));
+		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_zta_interfaces', 'lan');
+		$this->assertSame(['Zero Trust Mode: Tag only', 'Zero Trust Exempt Destinations: Cameras'], pfb_policy_summary(self::stored()['policies'][0]));
+
+		config_set_path('aliases/alias', []);
+		$policy = self::stored()['policies'][0];
+		$this->assertSame([], $this->policy('Night', ['loaded' => $policy['id'], 'dnsblGroups' => [], 'ztaMode' => 'off', 'ztaExempt' => 'Cameras']));
+		$policy = self::stored()['policies'][0];
+		$this->assertSame(['Zero Trust Mode: Off', 'Zero Trust Exempt Destinations: Cameras (does not exist)'], pfb_policy_summary($policy));
+		$this->assertSame([], pfb_policy_missing($policy, self::stored(), [], pfb_policy_dnsbl_groups()));
 	}
 
 	/** The aliases a User Group can name, and how many entries each holds: none is not the same as no alias. */

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -56,7 +57,7 @@ func (o *outpost) ask(ctx context.Context, op string, c link.PinholeChange) ([]l
 		return all, nil
 	case link.PinholesReplace:
 		o.replaced = c
-		o.interfaces, o.monitor, o.enforce, o.open = c.Interfaces, c.Monitor, c.Enforce, map[key]time.Time{}
+		o.interfaces, o.monitor, o.enforce, o.open = c.Interfaces, len(c.Monitor) > 0, len(c.Enforce) > 0, map[key]time.Time{}
 	case link.PinholesPatch:
 		if len(o.interfaces) == 0 {
 			return nil, errors.New("not set up")
@@ -138,7 +139,11 @@ func (k *kept) start() {
 
 // Protect is the Keeper's, with nothing exempt.
 func (k *kept) Protect(interfaces []string, monitor bool) {
-	k.Keeper.Protect(Protection{Interfaces: slices.Clone(interfaces), Monitor: monitor})
+	p := Protection{Interfaces: slices.Clone(interfaces)}
+	if monitor {
+		p.Monitor = link.Everyone()
+	}
+	k.Keeper.Protect(p)
 }
 
 func (k *kept) look(client netip.Addr) func() Device {
@@ -444,7 +449,7 @@ func TestEnforceIsPartOfEveryReplaceAndItsStateIsKnown(t *testing.T) {
 			k.settle()
 			var enforces bool
 			k.o.set(func(o *outpost) { enforces = o.enforce })
-			if got, _ := k.State(); got != state || enforces != enforce {
+			if got, _, _ := k.State(); got != state || enforces != enforce {
 				t.Errorf("%s: the state is %q, enforcing %v; want %q, %v", when, got, enforces, state, enforce)
 			}
 		}
@@ -452,11 +457,11 @@ func TestEnforceIsPartOfEveryReplaceAndItsStateIsKnown(t *testing.T) {
 		k.Protect(nil, false)
 		is("off", StateOff, false)
 		k.o.set(func(o *outpost) { o.delay = time.Second })
-		k.Keeper.Protect(Protection{Interfaces: lan, Enforce: true})
+		k.Keeper.Protect(Protection{Interfaces: lan, Enforce: link.Everyone()})
 		is("the rules are on their way", StatePending, false)
 		time.Sleep(3 * time.Second)
 		is("the rules are there", StateOn, true)
-		k.Keeper.Protect(Protection{Interfaces: lan, Enforce: true, Unsettled: true})
+		k.Keeper.Protect(Protection{Interfaces: lan, Enforce: link.Everyone(), Unsettled: true})
 		is("it is not known who is exempt", StatePending, true)
 		k.Protect(lan, false)
 		time.Sleep(500 * time.Millisecond)
@@ -496,7 +501,7 @@ func TestTheUserIsToldThatTheFirewallRefusesTheRules(t *testing.T) {
 		fails(errors.New("busy"))
 		k.Protect(lan, true)
 		time.Sleep(5 * time.Second)
-		if state, why := k.State(); state != StateRefused || why != "busy" {
+		if state, _, why := k.State(); state != StateRefused || why != "busy" {
 			t.Errorf("the state is %q, %q; want refused, busy", state, why)
 		}
 		fails(nil)
@@ -537,12 +542,12 @@ func TestTheUserIsToldThatTheFirewallRefusesTheRules(t *testing.T) {
 		k.o.set(func(o *outpost) { o.only = link.PinholesList })
 		k.Keeper.Protect(Protection{Interfaces: lan, Unsettled: true})
 		time.Sleep(time.Hour)
-		if state, why := k.State(); state != StateRefused || why != "syntax error" {
+		if state, _, why := k.State(); state != StateRefused || why != "syntax error" {
 			t.Errorf("the pinholes cannot be read, and the state is %q, %q; want refused, syntax error", state, why)
 		}
 		k.o.set(func(o *outpost) { o.err = nil })
 		time.Sleep(time.Hour)
-		if state, why := k.State(); state != StatePending || why != "" {
+		if state, _, why := k.State(); state != StatePending || why != "" {
 			t.Errorf("nothing is asked for until it is known who is exempt, and the state is %q, %q; want pending", state, why)
 		}
 	})
@@ -1038,10 +1043,12 @@ func TestConcurrentRepliesReachTheFirewall(t *testing.T) {
 func TestWhatIsExemptIsPartOfEveryReplace(t *testing.T) {
 	keeping(t, func(k *kept) {
 		p := Protection{Interfaces: lan, Internal: []string{"igb1"}, ExemptTo: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")},
-			ExemptFrom: []netip.Prefix{netip.MustParsePrefix("10.0.2.9/32")}}
+			ExemptFrom: []netip.Prefix{netip.MustParsePrefix("10.0.2.9/32")}, Monitor: []netip.Prefix{netip.MustParsePrefix("10.0.3.0/24")}, Enforce: link.Everyone(),
+			Exempt: []link.PinholeExemption{{From: []netip.Prefix{netip.MustParsePrefix("10.0.3.0/24")}, To: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}}}
 		is := func(when string) {
 			t.Helper()
-			if c := k.o.replaced; !slices.Equal(c.Internal, p.Internal) || !slices.Equal(c.ExemptTo, p.ExemptTo) || !slices.Equal(c.ExemptFrom, p.ExemptFrom) {
+			if c := k.o.replaced; !slices.Equal(c.Internal, p.Internal) || !slices.Equal(c.ExemptTo, p.ExemptTo) || !slices.Equal(c.ExemptFrom, p.ExemptFrom) ||
+				!slices.Equal(c.Monitor, p.Monitor) || !slices.Equal(c.Enforce, p.Enforce) || !reflect.DeepEqual(c.Exempt, p.Exempt) {
 				t.Errorf("%s: the firewall exempts %+v; want %+v", when, c, p)
 			}
 		}
@@ -1052,7 +1059,8 @@ func TestWhatIsExemptIsPartOfEveryReplace(t *testing.T) {
 		k.Keeper.Protect(p)
 		k.wantAsked("the same again", "")
 		for when, change := range map[string]func(){"another client": func() { p.ExemptFrom = nil }, "another destination": func() { p.ExemptTo = p.ExemptTo[:0:0] },
-			"another internal interface": func() { p.Internal = []string{"igb2"} }} {
+			"another internal interface": func() { p.Internal = []string{"igb2"} }, "fewer in Enforce": func() { p.Enforce = p.Monitor }, "no Monitor": func() { p.Monitor = nil },
+			"no exemption of a policy": func() { p.Exempt = nil }} {
 			change()
 			k.Keeper.Protect(p)
 			k.wantAsked(when, "replace")
@@ -1061,7 +1069,7 @@ func TestWhatIsExemptIsPartOfEveryReplace(t *testing.T) {
 		}
 		k.Keeper.Protect(Protection{})
 		k.wantAsked("off", "replace")
-		if c := k.o.replaced; len(c.Interfaces)+len(c.Internal)+len(c.ExemptTo)+len(c.ExemptFrom) > 0 {
+		if c := k.o.replaced; len(c.Interfaces)+len(c.Internal)+len(c.ExemptTo)+len(c.ExemptFrom)+len(c.Monitor)+len(c.Enforce)+len(c.Exempt) > 0 {
 			t.Errorf("off, the firewall is asked for %+v", c)
 		}
 	})
@@ -1100,4 +1108,37 @@ func TestAClientOnAnUnprotectedInterfaceWaitsForNothing(t *testing.T) {
 		k.reply(clientB, 60, dest1)
 		k.wantOpen("one that may be", pairB1)
 	})
+}
+
+// Scenario (#5744): the status names the strongest mode that a client has who is not exempt, off without one, and none until the firewall has the rules.
+func TestTheStrongestModeIsNamed(t *testing.T) {
+	nets := func(all ...string) (out []netip.Prefix) {
+		for _, n := range all {
+			out = append(out, netip.MustParsePrefix(n))
+		}
+		return out
+	}
+	some, all := nets("10.0.0.0/24"), nets("0.0.0.0/1", "128.0.0.0/1", "::/0") // all as Core can send it: not merged
+	for _, c := range []struct {
+		want string
+		p    Protection
+	}{
+		{"tag", Protection{ExemptFrom: some}}, {"monitor", Protection{Monitor: some}}, {"enforce", Protection{Monitor: some, Enforce: some}},
+		{"off", Protection{ExemptFrom: link.Everyone()}}, {"off", Protection{ExemptFrom: all, Enforce: some, Monitor: some}},
+		{"enforce", Protection{ExemptFrom: some, Enforce: nets("10.0.0.0/23")}}, {"tag", Protection{ExemptFrom: some, Enforce: some, Monitor: some}},
+	} {
+		keeping(t, func(k *kept) {
+			k.o.set(func(o *outpost) { o.delay = 10 * time.Millisecond })
+			c.p.Interfaces = lan
+			k.Keeper.Protect(c.p)
+			if state, mode, _ := k.State(); state != StatePending || mode != "" {
+				t.Errorf("on its way, the state is %q and the mode %q; want pending, and none", state, mode)
+			}
+			time.Sleep(time.Second)
+			k.settle()
+			if state, mode, _ := k.State(); state != StateOn || mode != c.want {
+				t.Errorf("%+v: the state is %q and the mode %q; want on, and %q", c.p, state, mode, c.want)
+			}
+		})
+	}
 }

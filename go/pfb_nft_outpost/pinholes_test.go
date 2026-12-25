@@ -62,7 +62,7 @@ func TestAPinholesRequestHasAQueueOfItsOwn(t *testing.T) {
 
 // The sets of what is exempt are there only with something in them, each with the addresses of its own family.
 func TestWhatIsExemptHasASetOfItsFamily(t *testing.T) {
-	script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: true,
+	script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: link.Everyone(),
 		ExemptTo: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16"), netip.MustParsePrefix("10.8.1.0/24")}, ExemptFrom: []netip.Prefix{netip.MustParsePrefix("2001:db8::9/128")}}, "7")
 	if strings.LastIndex(script, "@exempt_") > strings.Index(script, " log ") {
 		t.Errorf("what is exempt is logged as denied:\n%s", script)
@@ -87,15 +87,15 @@ func TestTheNetworksOfAnInterface(t *testing.T) {
 // Enforce rejects in a chain of its own, which the platform can empty to suspend it, and rejects without a group to log to as well.
 func TestEnforceRejectsInAChainOfItsOwn(t *testing.T) {
 	for _, group := range []string{"7", ""} {
-		script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Enforce: true}, group)
+		script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Enforce: link.Everyone()}, group)
 		_, enforce, ok := strings.Cut(script, "chain enforce {")
 		enforce, forward, _ := strings.Cut(enforce, "}")
-		if !ok || !strings.Contains(enforce, "reject with tcp reset") || strings.Contains(forward, "reject") || strings.Contains(forward, " log ") || !strings.Contains(forward, "0x80000000 != 0 jump enforce") ||
+		if !ok || !strings.Contains(enforce, "reject with tcp reset") || strings.Contains(forward, "reject") || strings.Contains(forward, " log ") || !strings.Contains(forward, "0x80000000 != 0 ip saddr @enforce_v4 jump enforce") || !strings.Contains(forward, "0x80000000 != 0 ip6 saddr @enforce_v6 jump enforce") ||
 			strings.Contains(enforce, ` log group 7 prefix "pfB block pfb_zta destination 177400702"`) != (group != "") || strings.Contains(enforce, " log ") != (group != "") {
 			t.Errorf("with group %q:\n%s", group, script)
 		}
 	}
-	for _, monitor := range []bool{true, false} {
+	for _, monitor := range [][]netip.Prefix{link.Everyone(), nil} {
 		if script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: monitor}, "7"); strings.Contains(script, "enforce") || strings.Contains(script, "reject") {
 			t.Errorf("without Enforce:\n%s", script)
 		}
@@ -105,13 +105,37 @@ func TestEnforceRejectsInAChainOfItsOwn(t *testing.T) {
 // Monitor logs to the group whose packets the Outpost reads. Without one there is nothing to log to, and the tagging stays.
 func TestMonitorLogsToTheGroupThatIsRead(t *testing.T) {
 	for _, c := range []struct {
-		monitor bool
+		monitor []netip.Prefix
 		group   string
 		logs    bool
-	}{{true, "7", true}, {true, "", false}, {false, "7", false}} {
+	}{{link.Everyone(), "7", true}, {link.Everyone(), "", false}, {nil, "7", false}} {
 		script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: c.monitor}, c.group)
 		if strings.Contains(script, " log ") != c.logs || c.logs && !strings.Contains(script, ` log group 7 prefix "pfB match pfb_zta destination 177400701"`) || !strings.Contains(script, "| 0x80000000") {
 			t.Errorf("monitor %v with group %q; want logging %v:\n%s", c.monitor, c.group, c.logs, script)
 		}
+	}
+}
+
+// Group Policies give clients modes and exempt destinations of their own: a rule is there for a family only when both sides have it.
+func TestClientsHaveModesAndExemptionsOfTheirOwn(t *testing.T) {
+	networks := func(all ...string) (parsed []netip.Prefix) {
+		for _, n := range all {
+			parsed = append(parsed, netip.MustParsePrefix(n))
+		}
+		return parsed
+	}
+	script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: networks("10.0.1.0/24"), Enforce: networks("2001:db8:2::/64"),
+		Exempt: []link.PinholeExemption{{From: networks("10.0.2.0/25", "2001:db8:3::/64"), To: networks("192.0.2.0/24")}, {From: networks("10.0.1.8/32"), To: networks("198.51.100.0/24")}}}, "7")
+	for part, want := range map[string]bool{
+		"ip saddr @exempt_from_0_v4 ip daddr @exempt_to_0_v4 meta mark set": true, "ip saddr @exempt_from_1_v4 ip daddr @exempt_to_1_v4 meta mark set": true,
+		"set exempt_from_1_v4 { type ipv4_addr; flags interval; auto-merge; elements = { 10.0.1.8/32 }; }": true, "ip6 daddr @exempt_to_0_v6": false,
+		"ip saddr @monitor_v4 log group 7 ": true, "ip6 saddr @monitor_v6": false, "ip6 saddr @enforce_v6 jump enforce": true, "ip saddr @enforce_v4": false,
+	} {
+		if strings.Contains(script, part) != want {
+			t.Errorf("%q in the script: want %v:\n%s", part, want, script)
+		}
+	}
+	if enforce, monitor := strings.Index(script, "jump enforce"), strings.Index(script, "@monitor_v4 log"); enforce > strings.Index(script, "syn return") || enforce > monitor {
+		t.Errorf("a late packet is not rejected, or Monitor comes first:\n%s", script)
 	}
 }

@@ -122,13 +122,14 @@ this chain removes the bits.
 
 A `replace` also names what is exempt. The Outpost looks up the networks of the `internal` interfaces when it carries out the `replace`, and
 Core sends another one when the platform document has other addresses for them. They and the networks `exemptTo` and `exemptFrom` are in the sets `exempt_to_v4`, `exempt_to_v6`, `exempt_from_v4` and
-`exempt_from_v6`, each of which is there only with something in it.
+`exempt_from_v6`, each of which is there only with something in it. A pair of `exempt` is in sets of its own, `exempt_from_0_v4` with `exempt_to_0_v4` and so on:
+those destinations are exempt for those clients only.
 
-With `monitor` in the request, the chain also sends the first packet of each connection it marks as denied to the NFLOG group of `--log-group`,
+With clients in `monitor`, which are in the sets `monitor_v4` and `monitor_v6`, the chain also sends the first packet of each connection of theirs that it marks as denied to the NFLOG group of `--log-group`,
 and Core gets it as a [firewall event](#firewall-events). A connection that another rule drops from its first packet on is logged at
 each attempt. A connection whose first packet was let through is marked as allowed while it lasts, also while nobody has answered it.
 
-With `enforce` in the request, the chain `enforce` of the same table rejects what the chain `forward` marks as denied, before the platform's
+With clients in `enforce` (`enforce_v4`, `enforce_v6`), the chain `enforce` of the same table rejects what the chain `forward` marks as denied of theirs, before the platform's
 filter chains, and logs what `monitor` logs. TCP gets a reset, everything else an ICMP error.
 The table sees only packets that conntrack calls `new`. The platform has to drop those that it calls `invalid` or `untracked` itself, as a client could send some to a
 denied address.

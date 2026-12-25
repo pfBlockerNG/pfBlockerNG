@@ -149,6 +149,8 @@
 	"policy/clients.policies.top1m": false,
 	"policy/clients.policies.top1mInclusions.tld": false,
 	"policy/clients.policies.userGroups.group": false,
+	"policy/clients.policies.ztaExempt": false,
+	"policy/clients.policies.ztaMode": false,
 	"policy/clients.policyOnlyGroups.group": false,
 	"policy/clients.userGroups.aliases.alias": false,
 	"policy/clients.userGroups.aliases.label": false,

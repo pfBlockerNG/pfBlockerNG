@@ -59,6 +59,8 @@ func policyContentFields() []Field {
 		feature("safeSearchDoh"),
 		stringList("safeSearchDohList", "host", listToken),
 		{Name: "logging", Type: TypeEnum, Default: "disabled_log", Enum: dnsblMechanisms},
+		{Name: "ztaMode", Type: TypeEnum, Default: FallThrough, Enum: append([]string{FallThrough}, ztaModes...)},
+		{Name: "ztaExempt", Type: TypeString, Default: "", Pattern: clientNameOrNone}, // the platform's alias, by name
 	}
 }
 
@@ -72,8 +74,8 @@ func feature(name string) Field {
 func checkPolicyContent(p map[string]any) []FieldError {
 	filled := func(list string) bool { return len(p[list].([]any)) > 0 }
 	// On for CNAME Validation and either setting of Wildcard Blocking only say how a rule counts
-	decides := slices.ContainsFunc([]string{"dnsblGroups", "permit", "deny", "permitRegex"}, filled) || p["cnameValidation"] == "off" ||
-		slices.ContainsFunc([]string{"regex", "tldAllow", "top1m", "idnMode", "noAaaa", "safeSearch", "safeSearchYoutube", "safeSearchDoh"},
+	decides := slices.ContainsFunc([]string{"dnsblGroups", "permit", "deny", "permitRegex"}, filled) || p["cnameValidation"] == "off" || p["ztaExempt"] != "" ||
+		slices.ContainsFunc([]string{"ztaMode", "regex", "tldAllow", "top1m", "idnMode", "noAaaa", "safeSearch", "safeSearchYoutube", "safeSearchDoh"},
 			func(feature string) bool { return p[feature] != FallThrough })
 	switch {
 	case p["bypassAll"] == true && decides:

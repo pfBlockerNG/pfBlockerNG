@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go4.org/netipx"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -63,8 +65,8 @@ type Keeper struct {
 // Protection is whose clients pfB-ZTA protects, and what of theirs it never denies. Interfaces are named as the firewall names them.
 type Protection struct {
 	Interfaces []string // whose clients are protected; none: off
-	Monitor    bool     // log what is denied
-	Enforce    bool     // reject and log it
+	// the clients of whom what is denied is logged, and those of whom it is rejected and logged; of the others it is tagged only
+	Monitor, Enforce []netip.Prefix
 	// Unprotected are the interfaces whose clients are known not to be: their replies wait for nothing and open nothing
 	Unprotected []string
 	Internal    []string // the interfaces whose networks are never denied
@@ -72,7 +74,8 @@ type Protection struct {
 	InternalAddresses []string
 	ExemptTo          []netip.Prefix // destinations never denied
 	ExemptFrom        []netip.Prefix // clients never denied
-	Unsettled         bool           // ExemptFrom is not known yet: the firewall keeps what it has until it is
+	Exempt            []link.PinholeExemption
+	Unsettled         bool // what depends on the client is not known yet: the firewall keeps what it has until it is
 }
 
 // waiting is a reply that waits until the firewall holds pairs; nil: its client's device is not looked up yet.
@@ -134,19 +137,43 @@ func (k *Keeper) Protect(p Protection) {
 	k.wake()
 }
 
-// State is what became of the rules, and why the firewall refuses them while it does.
-func (k *Keeper) State() (state, refused string) {
+// State is what became of the rules, the mode of those that are on, and why the firewall refuses them while it does.
+func (k *Keeper) State() (state, mode, refused string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	switch {
 	case k.fails > 0 && !(k.now.Unsettled && k.next == link.PinholesReplace): // that one waits
-		return StateRefused, k.why
+		return StateRefused, "", k.why
 	case !k.set:
-		return StatePending, ""
+		return StatePending, "", ""
 	case k.table == nil:
-		return StateOff, ""
+		return StateOff, "", ""
 	}
-	return StateOn, ""
+	return StateOn, k.now.mode(), ""
+}
+
+// mode is the strongest mode that a client has who is not exempt: enforce, monitor or tag, or off without one.
+func (p Protection) mode() string {
+	has := func(clients []netip.Prefix) bool {
+		var left netipx.IPSetBuilder
+		for _, n := range clients {
+			left.AddPrefix(n)
+		}
+		for _, n := range p.ExemptFrom {
+			left.RemovePrefix(n)
+		}
+		set, _ := left.IPSet() // it fails for a prefix that is not valid only
+		return len(set.Ranges()) > 0
+	}
+	switch {
+	case has(p.Enforce):
+		return "enforce"
+	case has(p.Monitor):
+		return "monitor"
+	case has(link.Everyone()):
+		return "tag"
+	}
+	return "off"
 }
 
 // Reply opens the addresses in reply's answer to client, for all addresses of its device, and does not wait for it unless
@@ -313,7 +340,7 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 	case r.op == link.PinholesReplace:
 		if k.table != nil {
 			r.change = link.PinholeChange{Interfaces: k.now.Interfaces, Monitor: k.now.Monitor, Enforce: k.now.Enforce, Internal: k.now.Internal,
-				ExemptTo: k.now.ExemptTo, ExemptFrom: k.now.ExemptFrom}
+				ExemptTo: k.now.ExemptTo, ExemptFrom: k.now.ExemptFrom, Exempt: k.now.Exempt}
 			for p := range k.table.Pinholes() {
 				r.open(key{p.Client, p.Destination}, p.Expires, now)
 			}

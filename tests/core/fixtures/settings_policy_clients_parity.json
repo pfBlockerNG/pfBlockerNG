@@ -173,7 +173,9 @@
 								"host": "dns.google"
 							}
 						],
-						"logging": "nxdomain_log"
+						"logging": "nxdomain_log",
+						"ztaMode": "enforce",
+						"ztaExempt": "Cameras"
 					},
 					{
 						"id": "p.office",
@@ -215,7 +217,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.all",
@@ -253,7 +257,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				],
 				"policyOnlyGroups": [
@@ -418,7 +424,9 @@
 								"host": "dns.google"
 							}
 						],
-						"logging": "nxdomain_log"
+						"logging": "nxdomain_log",
+						"ztaMode": "enforce",
+						"ztaExempt": "Cameras"
 					},
 					{
 						"id": "p.office",
@@ -460,7 +468,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.all",
@@ -498,7 +508,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				],
 				"policyOnlyGroups": [
@@ -564,7 +576,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.regex",
@@ -602,7 +616,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.tldAllow",
@@ -640,7 +656,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.top1m",
@@ -678,7 +696,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.idnMode",
@@ -716,7 +736,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.cnameValidation",
@@ -754,7 +776,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.safeSearch",
@@ -792,7 +816,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.safeSearchYoutube",
@@ -830,7 +856,9 @@
 						"safeSearchYoutube": "Disable",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					},
 					{
 						"id": "p.safeSearchDoh",
@@ -867,6 +895,449 @@
 						"safeSearch": "fallthrough",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "off",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					}
+				],
+				"policyOnlyGroups": []
+			},
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p.noAaaa",
+						"name": "No noAaaa",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "off",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.regex",
+						"name": "No regex",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "off",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.tldAllow",
+						"name": "No tldAllow",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "off",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.top1m",
+						"name": "No top1m",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "off",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.idnMode",
+						"name": "No idnMode",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.cnameValidation",
+						"name": "No cnameValidation",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "off",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.safeSearch",
+						"name": "No safeSearch",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "off",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.safeSearchYoutube",
+						"name": "No safeSearchYoutube",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.safeSearchDoh",
+						"name": "No safeSearchDoh",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "off",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					}
+				]
+			}
+		},
+		{
+			"id": "before-zero-trust",
+			"description": "A policy stored before it had a Zero Trust mode says nothing of it (#5744).",
+			"stored": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p.noAaaa",
+						"name": "No noAaaa",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "off",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
 						"logging": "disabled_log"
 					}
@@ -926,311 +1397,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
-					},
-					{
-						"id": "p.regex",
-						"name": "No regex",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "off",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log"
-					},
-					{
-						"id": "p.tldAllow",
-						"name": "No tldAllow",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "off",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log"
-					},
-					{
-						"id": "p.top1m",
-						"name": "No top1m",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "off",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log"
-					},
-					{
-						"id": "p.idnMode",
-						"name": "No idnMode",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "off",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log"
-					},
-					{
-						"id": "p.cnameValidation",
-						"name": "No cnameValidation",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "off",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log"
-					},
-					{
-						"id": "p.safeSearch",
-						"name": "No safeSearch",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "off",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log"
-					},
-					{
-						"id": "p.safeSearchYoutube",
-						"name": "No safeSearchYoutube",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "Disable",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log"
-					},
-					{
-						"id": "p.safeSearchDoh",
-						"name": "No safeSearchDoh",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "off",
-						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			}
@@ -1625,7 +1794,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -1673,7 +1844,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -1739,12 +1912,218 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
 			"field": "policies[0].schedule",
 			"adapter": true
+		},
+		{
+			"id": "policy-zero-trust-mode",
+			"description": "A Zero Trust mode is one there is.",
+			"policyClients": {
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.1"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "block",
+						"ztaExempt": ""
+					}
+				]
+			},
+			"field": "policies[0].ztaMode",
+			"adapter": true
+		},
+		{
+			"id": "policy-zero-trust-alias-markup",
+			"description": "Nor does the name of the exempt alias.",
+			"policyClients": {
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.1"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": "<b>"
+					}
+				]
+			},
+			"field": "policies[0].ztaExempt",
+			"adapter": true
+		},
+		{
+			"id": "policy-zero-trust-own-alias",
+			"description": "pfBlockerNG's own aliases are not exempt.",
+			"policyClients": {
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.1"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "fallthrough",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": "pfB_Europe_v4"
+					}
+				]
+			},
+			"field": "policies[0].ztaExempt",
+			"adapter": false
 		},
 		{
 			"id": "policy-baseline",
@@ -1805,7 +2184,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -1906,7 +2287,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -1973,7 +2356,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2036,7 +2421,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2107,7 +2494,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2178,7 +2567,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2253,7 +2644,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2324,7 +2717,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2395,7 +2790,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2462,7 +2859,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2529,7 +2928,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2596,7 +2997,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2663,7 +3066,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2730,7 +3135,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "on",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2797,7 +3204,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2864,7 +3273,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "enabled"
+						"logging": "enabled",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},
@@ -2931,7 +3342,9 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log"
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
 					}
 				]
 			},

@@ -46,6 +46,11 @@ type Policy struct {
 
 	ScheduleLabel string
 	DNSBLGroups   []string // those it decides by
+
+	// what it says of Zero Trust (#5744): ZTAMode is off, tag, monitor or enforce, "" when it leaves the mode to the next policy, and ZTAExempt the
+	// alias of the destinations that are never denied to its clients
+	ZTAMode   string `json:",omitempty"`
+	ZTAExempt string `json:",omitempty"`
 }
 
 // Platform is what the platform holds: each alias's current members and each Schedule. A nil map is a platform without them.
@@ -72,9 +77,10 @@ const (
 	MissingAlias    ProblemKind = "missing-alias"
 	MissingSchedule ProblemKind = "missing-schedule"
 	MissingGroup    ProblemKind = "missing-dnsbl-group" // gone or off in the settings
+	MissingExempt   ProblemKind = "missing-exempt"      // the alias ZTAExempt
 )
 
-// Problem is why a policy does not apply at all, enabled or not. Group is the group that names the alias.
+// Problem is why a policy does not apply at all, enabled or not; with MissingExempt it applies, and exempts nothing. Group is the group that names the alias.
 type Problem struct {
 	Policy string      `json:"policy"`
 	Group  string      `json:"group,omitempty"`

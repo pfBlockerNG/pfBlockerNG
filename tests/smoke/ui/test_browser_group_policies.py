@@ -34,7 +34,8 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "users[]": ["Alice"], "networks": "198.51.100.0/24"})
     group = stored(policies_vm)["userGroups"][0]["id"]
     rules = {"userGroups[]": [group], "dnsblGroups[]": ["Smoke1621"], "deny": ".example.com", "safeSearch": "on"}
-    _post(webui, POLICY, {"name": "Evening", "schedule": "smoke1621"} | rules)
+    zero_trust = {"ztaMode": "monitor", "ztaExempt": "smoke1621"}
+    _post(webui, POLICY, {"name": "Evening", "schedule": "smoke1621"} | rules | zero_trust)
     policy = stored(policies_vm)["policies"][0]["id"]
 
     page = browser_page
@@ -57,12 +58,15 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     expect(page.locator("#bypassAll")).to_be_checked()
     expect(page.locator("#deny")).to_be_hidden()
     expect(page.locator("#logging")).to_be_hidden()
+    expect(page.locator("#ztaMode")).to_be_hidden()
     _shot(page, screenshot_dir, "group_policy_bypass")
 
     page.locator("#bypassAll").click()
     expect(page.locator("#deny")).to_be_visible()
     expect(page.locator("#deny")).to_have_value("")
     expect(page.locator("#safeSearch")).to_have_value("fallthrough")
+    expect(page.locator("#ztaMode")).to_have_value("fallthrough")
+    expect(page.locator("#ztaExempt")).to_have_value("")
     page.locator("#bypassAll").click()  # nothing is left to clear, so it asks nothing
 
     page.locator("#save").click()

@@ -28,6 +28,12 @@ const markAllowed, markDenied = 0x40000000, 0x80000000
 // openSets are the sets of zta: the pairs of client and destination that are open, by family.
 var openSets = map[bool]string{true: "open_v4", false: "open_v6"}
 
+// setFamilies are the address families as a rule and a set name them.
+var setFamilies = []struct {
+	name, kind, suffix string
+	is4                bool
+}{{"ip", "ipv4_addr", "v4", true}, {"ip6", "ipv6_addr", "v6", false}}
+
 // answerPinholes runs one pinholes request and answers it on its control channel.
 func (s *server) answerPinholes(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	ctx, cancel := context.WithTimeout(context.Background(), requestWait)
@@ -70,8 +76,51 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 		if len(c.Interfaces) == 0 {
 			return b.String()
 		}
-		last, enforce := "", ""
-		if c.Enforce {
+		allowed := fmt.Sprintf("meta mark set meta mark & 0x3fffffff | 0x%08x", markAllowed)
+		denied := fmt.Sprintf("meta mark & 0x%08x != 0 ", markDenied)
+		sets, exempt, last, enforce := "", "", "", ""
+		made := map[string]bool{}
+		// set makes the set name of the members of networks in each family that has any, and match is a rule for each family in which all of what it
+		// matches has members
+		set := func(name string, networks []netip.Prefix) {
+			for _, f := range setFamilies {
+				var members []string
+				for _, n := range networks {
+					if n.Addr().Is4() == f.is4 {
+						members = append(members, n.String())
+					}
+				}
+				if len(members) > 0 {
+					made[name+"_"+f.suffix] = true
+					sets += fmt.Sprintf("\n\tset %s_%s { type %s; flags interval; auto-merge; elements = { %s }; }", name, f.suffix, f.kind, strings.Join(members, ", "))
+				}
+			}
+		}
+		match := func(before, from, to, action string) (rules string) {
+			for _, f := range setFamilies {
+				rule, all := "\n\t\t"+before, true
+				for _, side := range [][2]string{{"saddr", from}, {"daddr", to}} {
+					if name := side[1] + "_" + f.suffix; side[1] != "" {
+						rule += fmt.Sprintf("%s %s @%s ", f.name, side[0], name)
+						all = all && made[name]
+					}
+				}
+				if all {
+					rules += rule + action
+				}
+			}
+			return rules
+		}
+		set("exempt_to", c.ExemptTo)
+		set("exempt_from", c.ExemptFrom)
+		exempt += match("", "", "exempt_to", allowed) + match("", "exempt_from", "", allowed)
+		for i, e := range c.Exempt {
+			from, to := fmt.Sprintf("exempt_from_%d", i), fmt.Sprintf("exempt_to_%d", i)
+			set(from, e.From)
+			set(to, e.To)
+			exempt += match("", from, to, allowed)
+		}
+		if len(c.Enforce) > 0 {
 			// A chain of its own: the platform empties it to suspend Enforce when Core cannot keep running. For TCP only what opens a
 			// connection is logged: a late packet of one that is over is denied too.
 			if logGroup != "" {
@@ -79,33 +128,13 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 				enforce = fmt.Sprintf("\n\t\ttcp flags & (syn | ack) == syn %s\n\t\tmeta l4proto != tcp %s", log, log)
 			}
 			enforce = fmt.Sprintf("\n\tchain enforce {%s\n\t\tmeta l4proto tcp reject with tcp reset\n\t\treject\n\t}", enforce)
-			last = fmt.Sprintf("\n\t\tmeta mark & 0x%08x != 0 jump enforce", markDenied)
-		} else if c.Monitor && logGroup != "" {
-			last = fmt.Sprintf(`
-		tcp flags & (syn | ack) != syn return
-		meta mark & 0x%08x != 0 log group %s prefix "pfB match %s destination %s"`, markDenied, logGroup, link.ZTAList, link.ZTAMonitorRule)
+			set("enforce", c.Enforce)
+			last = match(denied, "enforce", "", "jump enforce")
 		}
-		allowed := fmt.Sprintf("meta mark set meta mark & 0x3fffffff | 0x%08x", markAllowed)
-		sets, exempt := "", ""
-		for _, e := range []struct {
-			name, side string
-			networks   []netip.Prefix
-		}{{"exempt_to", "daddr", c.ExemptTo}, {"exempt_from", "saddr", c.ExemptFrom}} {
-			for _, f := range []struct {
-				family, kind, name string
-				is4                bool
-			}{{"ip", "ipv4_addr", e.name + "_v4", true}, {"ip6", "ipv6_addr", e.name + "_v6", false}} {
-				var members []string
-				for _, n := range e.networks {
-					if n.Addr().Is4() == f.is4 {
-						members = append(members, n.String())
-					}
-				}
-				if len(members) > 0 {
-					sets += fmt.Sprintf("\n\tset %s { type %s; flags interval; auto-merge; elements = { %s }; }", f.name, f.kind, strings.Join(members, ", "))
-					exempt += fmt.Sprintf("\n\t\t%s %s @%s %s", f.family, e.side, f.name, allowed)
-				}
-			}
+		if len(c.Monitor) > 0 && logGroup != "" {
+			set("monitor", c.Monitor)
+			last += "\n\t\ttcp flags & (syn | ack) != syn return" +
+				match(denied, "monitor", "", fmt.Sprintf(`log group %s prefix "pfB match %s destination %s"`, logGroup, link.ZTAList, link.ZTAMonitorRule))
 		}
 		// The chain comes before the filter chains, which act on the mark. It sees forwarded packets only: what goes to this
 		// host itself, DNS to pfB-DNS included, is never marked. A connection that nobody answers stays new to conntrack, which has

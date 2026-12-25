@@ -33,6 +33,15 @@ type compiled struct {
 	schedule *schedule // nil: always
 	never    Why       // why it applies to nobody; "" when it can
 	missing  []Problem // of NotThere
+	zta      ZTA
+}
+
+// ZTA is what a policy says of Zero Trust (#5744): Mode as Policy.ZTAMode, the destinations never denied to its clients, and whether a Schedule
+// decides when it applies.
+type ZTA struct {
+	Policy, Mode string
+	ExemptTo     []netip.Prefix
+	Timed        bool
 }
 
 // Compile makes the Generation of a Config that Validate accepts, with Schedules read in the zone loc. A policy that refers to
@@ -96,6 +105,14 @@ func Compile(c Config, p Platform, loc *time.Location) (*Generation, []Problem) 
 		} else if len(missing) > 0 {
 			policy.never, policy.missing = NotThere, missing
 		}
+		policy.zta = ZTA{Policy: cp.ID, Mode: cp.ZTAMode, Timed: policy.schedule != nil}
+		if cp.ZTAExempt != "" {
+			members, found := p.Aliases[cp.ZTAExempt]
+			if !found {
+				problems = append(problems, Problem{Policy: cp.ID, Kind: MissingExempt, Name: cp.ZTAExempt})
+			}
+			policy.zta.ExemptTo = members
+		}
 		g.policies = append(g.policies, policy)
 	}
 	return g, problems
@@ -127,18 +144,19 @@ func (g *Generation) Resolve(addr netip.Addr, mac string, now time.Time) Client 
 // full is addr as a network of its own, without its zone; the zero Prefix for no address.
 func full(addr netip.Addr) netip.Prefix { return netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()) }
 
-// Covered are the networks whose clients one of policies applies to at now, none within another, and whether that depends on the time. known
-// is the MAC address of each address that has one: a User's MAC address stands for the addresses it has there.
-func (g *Generation) Covered(policies []string, known map[netip.Addr]string, now time.Time) (covered []netip.Prefix, timed bool) {
-	can := false
+// ZTA is what each policy that can apply says of Zero Trust, in their order.
+func (g *Generation) ZTA() (all []ZTA) {
 	for i := range g.policies {
-		if p := &g.policies[i]; p.never == "" && slices.Contains(policies, p.id) {
-			can, timed = true, timed || p.schedule != nil
+		if p := &g.policies[i]; p.never == "" {
+			all = append(all, p.zta)
 		}
 	}
-	if !can {
-		return nil, false
-	}
+	return all
+}
+
+// Covered are the networks of the clients that is says yes to by the policies that apply to them at now, in order, Baseline last; none is within
+// another. known is the MAC address of each address that has one: a User's MAC address stands for the addresses it has there.
+func (g *Generation) Covered(is func(policies []string) bool, known map[netip.Addr]string, now time.Time) []netip.Prefix {
 	var edges bart.Table[string] // where the answer may differ from the network around it, with the MAC address
 	edges.Insert(netip.PrefixFrom(netip.IPv4Unspecified(), 0), "")
 	edges.Insert(netip.PrefixFrom(netip.IPv6Unspecified(), 0), "")
@@ -153,7 +171,7 @@ func (g *Generation) Covered(policies []string, known map[netip.Addr]string, now
 	var in, out [129][]netip.Prefix // by length: those of one length do not overlap
 	for p, mac := range edges.All() {
 		to := &out
-		if slices.ContainsFunc(g.resolve(p, mac, now, nil).Policies, func(id string) bool { return slices.Contains(policies, id) }) {
+		if is(g.resolve(p, mac, now, nil).Policies) {
 			to = &in
 		}
 		to[p.Bits()] = append(to[p.Bits()], p)
@@ -168,7 +186,7 @@ func (g *Generation) Covered(policies []string, known map[netip.Addr]string, now
 		}
 	}
 	all, _ := set.IPSet() // it fails for a prefix that is not valid only, and the table holds none
-	return all.Prefixes(), timed
+	return all.Prefixes()
 }
 
 // Explain is Resolve with why the other policies do not apply (issue #4299).

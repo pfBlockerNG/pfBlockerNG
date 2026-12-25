@@ -38,14 +38,28 @@ type Pinhole struct {
 // PinholeChange is what a replace or a patch changes.
 type PinholeChange struct {
 	Interfaces []string `json:"interfaces,omitempty"` // whose clients are protected, by the names the platform's firewall uses
-	Monitor    bool     `json:"monitor,omitempty"`    // log each new connection that is tagged as denied, with ZTAMonitorRule
-	Enforce    bool     `json:"enforce,omitempty"`    // reject, and log, each new connection that is tagged as denied, with ZTAEnforceRule
-	// what is never tagged as denied: a connection to the networks of the interfaces Internal, or to ExemptTo, and one from ExemptFrom
-	Internal   []string       `json:"internal,omitempty"`
-	ExemptTo   []netip.Prefix `json:"exemptTo,omitempty"`
-	ExemptFrom []netip.Prefix `json:"exemptFrom,omitempty"`
-	Open       []Pinhole      `json:"open,omitempty"`
-	Close      []Pinhole      `json:"close,omitempty"`
+	// The clients whose new connections are logged when they are tagged as denied, with ZTAMonitorRule, and those whose are rejected and logged,
+	// with ZTAEnforceRule. No client is in both; one in neither has its connections tagged only.
+	Monitor []netip.Prefix `json:"monitor,omitempty"`
+	Enforce []netip.Prefix `json:"enforce,omitempty"`
+	// what is never tagged as denied: a connection to the networks of the interfaces Internal, or to ExemptTo, one from ExemptFrom, and each of Exempt
+	Internal   []string           `json:"internal,omitempty"`
+	ExemptTo   []netip.Prefix     `json:"exemptTo,omitempty"`
+	ExemptFrom []netip.Prefix     `json:"exemptFrom,omitempty"`
+	Exempt     []PinholeExemption `json:"exempt,omitempty"`
+	Open       []Pinhole          `json:"open,omitempty"`
+	Close      []Pinhole          `json:"close,omitempty"`
+}
+
+// PinholeExemption is the connections of the clients From to the destinations To; neither is empty.
+type PinholeExemption struct {
+	From []netip.Prefix `json:"from"`
+	To   []netip.Prefix `json:"to"`
+}
+
+// Everyone is the networks that hold every client.
+func Everyone() []netip.Prefix {
+	return []netip.Prefix{netip.PrefixFrom(netip.IPv4Unspecified(), 0), netip.PrefixFrom(netip.IPv6Unspecified(), 0)}
 }
 
 // The rules that log, as the firewall events name them
@@ -112,14 +126,14 @@ func readPinholes(j Job, files []*os.File) (PinholeChange, error) {
 		return c, fmt.Errorf("the change does not read: %w", err)
 	}
 	var takes bool
-	exempts := len(c.Internal)+len(c.ExemptTo)+len(c.ExemptFrom) > 0
+	rules := len(c.Monitor)+len(c.Enforce)+len(c.Internal)+len(c.ExemptTo)+len(c.ExemptFrom)+len(c.Exempt) > 0
 	switch j.Args[0] {
 	case PinholesReplace:
-		takes = len(c.Close) == 0 && (len(c.Interfaces) > 0 || len(c.Open) == 0 && !exempts)
+		takes = len(c.Close) == 0 && (len(c.Interfaces) > 0 || len(c.Open) == 0 && !rules)
 	case PinholesPatch:
-		takes = len(c.Interfaces) == 0 && !exempts
+		takes = len(c.Interfaces) == 0 && !rules
 	case PinholesList:
-		takes = len(c.Interfaces)+len(c.Open)+len(c.Close) == 0 && !exempts
+		takes = len(c.Interfaces)+len(c.Open)+len(c.Close) == 0 && !rules
 	default:
 		return c, fmt.Errorf("no pinholes operation is named %q", j.Args[0])
 	}
@@ -131,7 +145,14 @@ func readPinholes(j Job, files []*os.File) (PinholeChange, error) {
 			return c, fmt.Errorf("%q is no interface", name)
 		}
 	}
-	for _, p := range slices.Concat(c.ExemptTo, c.ExemptFrom) {
+	networks := slices.Concat(c.Monitor, c.Enforce, c.ExemptTo, c.ExemptFrom)
+	for _, e := range c.Exempt {
+		if len(e.From) == 0 || len(e.To) == 0 {
+			return c, errors.New("an exemption needs its clients and its destinations")
+		}
+		networks = slices.Concat(networks, e.From, e.To)
+	}
+	for _, p := range networks {
 		if !plain(p.Addr()) || p != p.Masked() {
 			return c, fmt.Errorf("%v is no network", p)
 		}

@@ -755,7 +755,7 @@ $section->addInput(new Form_Select(
 	$pconfig['pfb_zta_mode'],
 	pfb_zta_modes()
 ))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
-  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Default: <strong>Disabled</strong>.')
+  ->setHelp(gettext('Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. A <a href="/pfblockerng/pfblockerng_group_policies.php">Group Policy</a> can set another mode for its clients. Default: <strong>Disabled</strong>.')
 		. '<div class="infoblock"><ul>'
 		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
 		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>. Blocks nothing.') . '</li>'
@@ -769,9 +769,11 @@ $section->addInput(new Form_Select(
 		. '<p>' . gettext('Exempt are connections:') . '</p>'
 		. '<ul>'
 		. '<li>' . gettext('To the firewall itself and to the networks of interfaces without a gateway, also through a port forward, 1:1 NAT or NAT reflection.') . '</li>'
-		. '<li>' . gettext('To the addresses in <strong>Exempt destinations</strong>. Use it for networks behind another router or a VPN, and for addresses that a device connects to without a DNS lookup.') . '</li>'
-		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, or that have a temporary bypass. Both need <strong>DNSBL</strong> to be enabled.') . '</li>'
+		. '<li>' . gettext('To the addresses in <strong>Exempt destinations</strong>, here or in a Group Policy of the client. Use it for networks behind another router or a VPN, and for addresses that a device connects to without a DNS lookup.') . '</li>'
+		. '<li>' . gettext('From clients whose Group Policy sets the mode <strong>Off</strong>.') . '</li>'
+		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, unless a policy before it sets a mode, and from clients that have a temporary bypass.') . '</li>'
 		. '</ul>'
+		. '<p>' . gettext('Group Policies and temporary bypasses need <strong>DNSBL</strong> to be enabled.') . '</p>'
 		. '<p>' . gettext('These connections count as denied too:') . '</p>'
 		. '<ul>'
 		. '<li>' . gettext('A device connects from a new address, for example a temporary IPv6 address, before its next DNS lookup. With <strong>Monitor</strong> or <strong>Enforce</strong>, usually only its first connections count as denied.') . '</li>'
@@ -779,15 +781,13 @@ $section->addInput(new Form_Select(
 		. '<li>' . gettext('A device changed its MAC address since its last DNS lookup. To avoid that, turn off <strong>rotating MAC addresses</strong> for this network on the device.') . '</li>'
 		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on or the firewall restarted.') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it has started after a boot, connections have neither tag, and <strong>Enforce</strong> blocks nothing. If <strong>pfB-DNS</strong> cannot start, every connection counts as denied that is not exempt.') . '</p>'
+		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it has started after a boot, connections have neither tag, and <strong>Enforce</strong> blocks nothing. If <strong>pfB-DNS</strong> cannot start, every connection counts as denied that is not exempt. If the pfBlockerNG Core service was restarted too, no Group Policy applies until <strong>pfB-DNS</strong> starts.') . '</p>'
 		. '<p>' . gettext('<strong>Enforce</strong> keeps blocking while the pfBlockerNG Core service restarts after a crash. It is suspended, and blocks nothing, while the service is stopped, also for a restart by hand, or cannot run in safe mode. Connections that are already open stay open.') . '</p></div>');
-// The stored Mode, not a refused save's: the rules follow what is stored
-$pfb_zta_stored = (string) PfbConfig::read('dns/pfb_zta_mode');
-if ($pfb_zta_stored !== 'off') {
-	$section->addInput(new Form_StaticText(
-		gettext('Status'),
-		'<span id="pfb_zta_status">' . pfb_zta_status($pfb_zta_stored, pfb_dns_core_status()) . '</span>'
-	));
+// The stored Mode, not a refused save's: the rules follow what is stored. Group Policies apply while DNSBL is on
+$pfb_zta_status = pfb_zta_status((string) PfbConfig::read('dns/pfb_zta_mode'), pfb_dns_core_status(),
+    PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? pfb_core_policy_clients_settings()['policies'] : []);
+if ($pfb_zta_status !== '') {
+	$section->addInput(new Form_StaticText(gettext('Status'), "<span id=\"pfb_zta_status\">{$pfb_zta_status}</span>"));
 }
 $section->addInput(new Form_Select(
 	'pfb_zta_interfaces',
@@ -798,7 +798,7 @@ $section->addInput(new Form_Select(
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_zta_interfaces) ?: '1')
   ->setAttribute('aria-label', gettext('Protected interfaces'))
-  ->setHelp(gettext('The interfaces your clients are on. At least one is required unless <strong>Mode</strong> is <strong>Disabled</strong>.'));
+  ->setHelp(gettext('The interfaces your clients are on. At least one is required unless <strong>Mode</strong> is <strong>Disabled</strong>. The modes of Group Policies work on these interfaces too.'));
 $section->addInput(new Form_Select(
 	'pfb_zta_exempt',
 	gettext('Exempt destinations'),

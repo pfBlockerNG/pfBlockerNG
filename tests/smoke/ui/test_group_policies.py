@@ -12,6 +12,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * A User Group that is gone stays selected in the form of a policy, so that a save cannot drop it unseen.
 * A policy whose Schedule is gone says that it does not apply.
 * Baseline stores the DNSBL groups that only Group Policies use.
+* A policy with nothing but a Zero Trust mode and an exempt alias is stored and shown; DNS > General names its mode.
 * The pickers of Users, Schedules and DNSBL groups select the stored names alone when two names are equal numbers.
 """
 
@@ -323,6 +324,34 @@ def test_a_policy_without_its_schedule_says_that_it_does_not_apply(webui: WebUI,
     _php(vm, f"config_set_path('{SCHEDULES}', []);")
     row = row_containing(webui.get(POLICIES).text, "<td>Evening")
     assert "Does not apply:" in row and "the Schedule &quot;smoke1621&quot; does not exist" in row, row
+
+
+def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    """Issue #5744."""
+    vm = policies_vm
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
+    base = {"name": "Evening", "userGroups[]": [stored(vm)["userGroups"][0]["id"]]}
+    _post(webui, POLICY, base | {"ztaExempt": "no_such_alias"}, "no_such_alias", "does not exist")
+    page = _post(webui, POLICY, base | {"ztaMode": "enforce", "ztaExempt": "smoke1621"})
+    row = row_containing(page, "<td>Evening")
+    assert "Zero Trust Mode: Enforce" in row and "Zero Trust Exempt Destinations: smoke1621" in row, row
+    policy = stored(vm)["policies"][0]
+    assert (policy["ztaMode"], policy["ztaExempt"]) == ("enforce", "smoke1621")
+    html = webui.get(f"{POLICY}&id={policy['id']}").text
+    assert selected_options(html, "ztaMode") == ["enforce"] and selected_options(html, "ztaExempt") == ["smoke1621"]
+
+    # DNS > General says what becomes of it although its own mode is off, while DNSBL is on
+    mode, dnsbl = helpers.dns_config_path("pfb_zta_mode"), f"{helpers.CFG_DNSBL_SETTINGS}/pfb_dnsbl"
+    before = {path: helpers.config_get_state(vm, path) for path in (mode, dnsbl)}
+    try:
+        for on in ("on", ""):
+            helpers.config_set(vm, mode, "off")
+            helpers.config_set(vm, dnsbl, on)
+            shown = 'id="pfb_zta_status"' in webui.get("/pfblockerng/pfblockerng_dns_general.php").text
+            assert shown == (on == "on"), f"DNSBL {on!r}: a status is shown: {shown}"
+    finally:
+        for path, state in before.items():
+            helpers.config_restore_state(vm, path, state)
 
 
 def test_baseline_leaves_a_dnsbl_group_to_the_policies(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:

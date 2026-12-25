@@ -35,6 +35,7 @@ const (
 	ztaDenied  = "pfb_zta_denied"
 	// enforceAnchor holds the rules that reject, so that they can go alone. pf evaluates userrules/* in the order of the names: after ztaAnchor.
 	enforceAnchor = ztaAnchor + "_enforce"
+	enforceTable  = zta + "_enforce" // its clients
 )
 
 // pinholesTurn queues the pinholes requests: one at a time, in arrival order. A DNS reply waits for its own, so it waits for no
@@ -139,7 +140,7 @@ func (p *pfTables) killTable(ctx context.Context, anchor, table string) error {
 	return err
 }
 
-// enforce makes rules all that rejects, or none while that is suspended.
+// enforce makes rules all that rejects, or none while that is suspended. Without rules it leaves their table to killTable.
 func (p *pfTables) enforce(ctx context.Context, rules string) error {
 	p.enforcing.Lock()
 	defer p.enforcing.Unlock()
@@ -172,18 +173,18 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	if len(c.Interfaces) == 0 {
 		off = p.withFile(ctx, "", "-q", "-a", ztaAnchor)
 	}
-	if !c.Enforce {
-		off = errors.Join(off, p.enforce(ctx, ""))
+	if len(c.Enforce) == 0 {
+		off = errors.Join(off, p.enforce(ctx, ""), p.killTable(ctx, enforceAnchor, enforceTable))
 	}
 	if off != nil {
 		return off
 	}
-	held, err := p.clientTables(ctx)
+	held, others, err := p.clientTables(ctx)
 	if err != nil {
 		return err
 	}
 	if len(c.Interfaces) == 0 {
-		if err := p.killExemptions(ctx, c); err != nil {
+		if err := p.killOthers(ctx, others, nil); err != nil {
 			return err
 		}
 	}
@@ -211,23 +212,29 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	devices := "{ " + strings.Join(c.Interfaces, " ") + " }"
 	on := "match in on " + devices
 	broadcast := "(" + strings.Join(c.Interfaces, ":broadcast) (") + ":broadcast)"
-	monitor, enforce := "", ""
-	if c.Enforce { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address. It is wherever the tagging is
-		enforce = fmt.Sprintf("block return in log quick flags S/SA tagged \"%[1]s\" ridentifier %[2]s\nblock return in quick tagged \"%[1]s\" ridentifier %[2]s\n",
-			ztaDenied, link.ZTAEnforceRule)
-	} else if c.Monitor { // only what opens a TCP connection: a late packet of one that is over is denied too
-		monitor = fmt.Sprintf("match in log on %s flags S/SA tagged \"%s\" ridentifier %s\n", devices, ztaDenied, link.ZTAMonitorRule)
+	tables, exempt, monitor := "", "", ""
+	var used []string // the tables of ztaAnchor
+	table := func(name string, networks []netip.Prefix) string {
+		tables, used = tables+fmt.Sprintf("table <%s> { %s }\n", name, spaced(networks)), append(used, name)
+		return "<" + name + ">"
 	}
-	exempt := ""
-	for _, e := range exemptions(c) {
-		if len(e.networks) > 0 {
-			exempt += fmt.Sprintf("table <%[1]s> { %[2]s }\n%[3]s %[4]s <%[1]s> tag \"%[5]s\"\n", e.table, spaced(e.networks), on, e.side, ztaAllowed)
-		}
+	if len(c.Monitor) > 0 { // only what opens a TCP connection: a late packet of one that is over is denied too
+		monitor = fmt.Sprintf("match in log on %s from %s flags S/SA tagged \"%s\" ridentifier %s\n", devices, table(zta+"_monitor", c.Monitor), ztaDenied, link.ZTAMonitorRule)
+	}
+	if len(c.ExemptTo) > 0 {
+		exempt += fmt.Sprintf("%s to %s tag \"%s\"\n", on, table(zta+"_exempt_to", c.ExemptTo), ztaAllowed)
+	}
+	if len(c.ExemptFrom) > 0 {
+		exempt += fmt.Sprintf("%s from %s tag \"%s\"\n", on, table(zta+"_exempt_from", c.ExemptFrom), ztaAllowed)
+	}
+	for i, e := range c.Exempt {
+		exempt += fmt.Sprintf("%s from %s to %s tag \"%s\"\n", on, table(fmt.Sprintf("%s_exempt_from_%d", zta, i), e.From),
+			table(fmt.Sprintf("%s_exempt_to_%d", zta, i), e.To), ztaAllowed)
 	}
 	if len(c.Internal) > 0 { // pf follows the interfaces' networks itself
 		exempt += fmt.Sprintf("%s to { (%s:network) } tag \"%s\"\n", on, strings.Join(c.Internal, ":network) ("), ztaAllowed)
 	}
-	if err := p.withFile(ctx, fmt.Sprintf(`%[1]s tag "%[2]s"
+	if err := p.withFile(ctx, tables+fmt.Sprintf(`%[1]s tag "%[2]s"
 %[1]s to (self) tag "%[3]s"
 %[1]s inet to { 255.255.255.255 224.0.0.0/4 %[4]s } tag "%[3]s"
 %[1]s inet6 to { fe80::/10 ff00::/8 } tag "%[3]s"
@@ -235,29 +242,57 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 %[6]s`, on, ztaDenied, ztaAllowed, broadcast, devices, monitor, exempt), "-q", "-a", ztaAnchor); err != nil {
 		return cmp.Or(refused, err)
 	}
-	if c.Enforce && refused == nil {
-		if err := p.enforce(ctx, enforce); err != nil {
+	starts := refused == nil
+	if len(c.Enforce) > 0 && !starts { // from Enforce that is on, clients are taken off, so that they are not rejected any longer; none is put on it
+		out, err := p.run(ctx, "-a", enforceAnchor, "-sr")
+		if err != nil {
+			return refused
+		}
+		if starts = strings.Contains(string(out), enforceTable); starts {
+			if out, err = p.run(ctx, "-a", enforceAnchor, "-t", enforceTable, "-T", "show"); err != nil {
+				return refused
+			}
+			if c.Enforce = within(c.Enforce, strings.Fields(string(out))); len(c.Enforce) == 0 {
+				refused = cmp.Or(refused, p.enforce(ctx, ""), p.killTable(ctx, enforceAnchor, enforceTable))
+			}
+		}
+	}
+	if len(c.Enforce) > 0 && starts { // a reject, not a drop: the client stops at once, and the firewall learns its MAC address. It is wherever the tagging is
+		if err := p.enforce(ctx, fmt.Sprintf("table <%[3]s> { %[4]s }\nblock return in log quick from <%[3]s> flags S/SA tagged \"%[1]s\" ridentifier %[2]s\n"+
+			"block return in quick from <%[3]s> tagged \"%[1]s\" ridentifier %[2]s\n", ztaDenied, link.ZTAEnforceRule, enforceTable, spaced(c.Enforce))); err != nil {
 			return err
 		}
 	}
-	return cmp.Or(refused, p.killExemptions(ctx, c))
+	return cmp.Or(refused, p.killOthers(ctx, others, used))
 }
 
-// exemption is a table of what is never denied. No client's table has its name: see tableClient.
-type exemption struct {
-	table, side string
-	networks    []netip.Prefix
+// within is what of networks is also in shown, what pfctl shows of a table: networks, and single addresses without their length.
+func within(networks []netip.Prefix, shown []string) (both []netip.Prefix) {
+	for _, s := range shown {
+		in, err := netip.ParsePrefix(s)
+		if a, bad := netip.ParseAddr(s); bad == nil {
+			in, err = netip.PrefixFrom(a, a.BitLen()), nil
+		}
+		if err != nil {
+			continue
+		}
+		for _, n := range networks {
+			if n.Overlaps(in) { // one holds the other
+				if in.Bits() > n.Bits() {
+					n = in
+				}
+				both = append(both, n)
+			}
+		}
+	}
+	return both
 }
 
-func exemptions(c link.PinholeChange) []exemption {
-	return []exemption{{zta + "_exempt_to", "to", c.ExemptTo}, {zta + "_exempt_from", "from", c.ExemptFrom}}
-}
-
-// killExemptions removes the tables that c does not need, once no rule names them.
-func (p *pfTables) killExemptions(ctx context.Context, c link.PinholeChange) error {
-	for _, e := range exemptions(c) {
-		if len(e.networks) == 0 {
-			if err := p.killTable(ctx, ztaAnchor, e.table); err != nil {
+// killOthers removes the tables others of ztaAnchor that are not among used, once no rule names them.
+func (p *pfTables) killOthers(ctx context.Context, others, used []string) error {
+	for _, table := range others {
+		if !slices.Contains(used, table) {
+			if err := p.killTable(ctx, ztaAnchor, table); err != nil {
 				return err
 			}
 		}
@@ -358,25 +393,27 @@ func (p *pfTables) ruledClients(ctx context.Context, bucket string) (map[netip.A
 	return ruled, nil
 }
 
-// clientTables are the clients that have a table, by anchor. pfctl lists a table of an anchor as `<flags>\t<name>@<anchor>`.
-func (p *pfTables) clientTables(ctx context.Context) (map[string][]netip.Addr, error) {
+// clientTables are the clients that have a table, by anchor, and others the names of the other tables of ztaAnchor. pfctl lists a table of an anchor as `<flags>\t<name>@<anchor>`.
+func (p *pfTables) clientTables(ctx context.Context) (held map[string][]netip.Addr, others []string, err error) {
 	anchors, err := p.run(ctx, "-vsA")
 	if err != nil || !slices.Contains(strings.Fields(string(anchors)), ztaAnchor) { // pfctl fails to list the tables of an anchor that pf does not have
-		return nil, err
+		return nil, nil, err
 	}
 	out, err := p.run(ctx, "-a", ztaAnchor+"/*", "-vsT")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	held := map[string][]netip.Addr{}
+	held = map[string][]netip.Addr{}
 	for line := range strings.Lines(string(out)) {
 		_, table, _ := strings.Cut(strings.TrimSpace(line), "\t")
 		name, anchor, _ := strings.Cut(table, "@")
 		if client, ok := tableClient(name); ok && anchor == bucketOf(client) {
 			held[anchor] = append(held[anchor], client)
+		} else if anchor == ztaAnchor {
+			others = append(others, name)
 		}
 	}
-	return held, nil
+	return held, others, nil
 }
 
 // addressesOf are the addresses in a client's table.
@@ -401,7 +438,7 @@ func (p *pfTables) listPinholes(ctx context.Context) ([]link.Pinhole, error) {
 	if on, err := p.tagging(ctx); err != nil || !on {
 		return nil, err
 	}
-	held, err := p.clientTables(ctx)
+	held, _, err := p.clientTables(ctx)
 	if err != nil {
 		return nil, err
 	}
