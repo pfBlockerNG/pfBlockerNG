@@ -14074,28 +14074,19 @@ function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_o
 		if ($dup_toggle || $drep_on) {
 			$result = pfb_ip_recompute_matrix($dup_toggle, TRUE, $drep_on, FALSE);
 			$result['restore_collapsed'] = TRUE;
-			return $result;
-		}
-		$result['invoke_v4'] = TRUE;
-		$result['restore_collapsed'] = TRUE;
-	}
-	// issue #6007: one pass under the settings on now. De-Duplication off adds only a family that changed.
-	$add_v4 = $changed_v4 && !$result['invoke_v4'];
-	$add_v6 = $changed_v6 && !$result['invoke_v6'];
-	if ($add_v4 || $add_v6) {
-		if ($dup_toggle) {
-			$result = pfb_ip_recompute_matrix(TRUE, TRUE, $drep_on, $prep_on);
-			$result['restore_collapsed'] = TRUE;
 		} else {
-			if ($add_v4) {
-				$result = pfb_ip_recompute_matrix(FALSE, TRUE, $drep_on, $prep_on);
-				$result['invoke_v4'] = TRUE;
-			}
-			if ($add_v6) {
-				$result['invoke_v6'] = TRUE;
-			}
+			$result['invoke_v4'] = TRUE;
 			$result['restore_collapsed'] = TRUE;
 		}
+	}
+	// issue #6007: one pass under the settings on now. A changed family gets its collapsed rows back.
+	if (($changed_v4 && !$result['invoke_v4']) || ($dup_toggle && $changed_v6 && !$result['invoke_v6'])) {
+		$result = pfb_ip_recompute_matrix($dup_toggle, TRUE, $drep_on, $prep_on);
+		$result['invoke_v4'] = TRUE;
+	}
+	if ($changed_v4 || $changed_v6) {
+		$result['invoke_v6'] = $result['invoke_v6'] || $changed_v6;
+		$result['restore_collapsed'] = TRUE;
 	}
 	return $result;
 }
