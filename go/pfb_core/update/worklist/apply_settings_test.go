@@ -3,9 +3,12 @@ package worklist
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -442,5 +445,101 @@ func TestAnApplyReportsAFolderItCannotCompare(t *testing.T) {
 				t.Errorf("after the repair: actual %+v after %d requests", results, requests())
 			}
 		})
+	}
+}
+
+// Scenario Outline: which source a saved download came from is recorded with it (issue #5909)
+// WHEN a feed is downloaded or resolved THEN the record names its source; WHEN its source changes and it is downloaded or resolved again
+// THEN the record names the new one.
+func TestADownloadRecordsItsSource(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		format string
+		move   func(f *fixture)
+	}{
+		"a download":    {"auto", func(f *fixture) { f.setURL(f.row()["url"].(string) + "/moved") }},
+		"a domain list": {"whois", func(f *fixture) { f.setURL("other.example") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _, _ := keptFixture(t, func(*fixture) {})
+			f.stage.Fetcher.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr("203.0.113.1")}, nil
+			}
+			if f.row()["format"] = tc.format; tc.format == "whois" {
+				f.setURL("feed.example")
+			}
+			for _, suffix := range []string{".orig", feedstage.CopySource} { // never downloaded
+				if err := os.Remove(f.path(suffix)); err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			before := ""
+			for _, step := range []string{"the first", "after the source changed"} {
+				plan, results := f.update(t, Input{Trigger: "manual", Scope: "ip", Force: "download"})
+				if len(results) != 1 || results[0].Disposition == "failed" {
+					t.Fatalf("%s: %+v", step, results)
+				}
+				want, ok := f.stage.SourceIdentity(plan.Items[0].Feed)
+				if got, err := os.ReadFile(f.path(feedstage.CopySource)); err != nil || !ok || string(got) != want || want == before {
+					t.Errorf("%s: the record is %q (%v), want %q, another one than %q", step, got, err, want, before)
+				}
+				before = want
+				tc.move(f)
+			}
+		})
+	}
+}
+
+// etagFixture is a feed that a check found unchanged, whose server gives the same list and ETag at every address, and how often it sent
+// the list whole; asked runs before each answer.
+func etagFixture(t *testing.T, asked func(f *fixture, path string)) (f *fixture, whole *atomic.Int32) {
+	t.Helper()
+	whole = new(atomic.Int32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked(f, r.URL.Path)
+		if r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		whole.Add(1)
+		w.Header().Set("ETag", `"a"`)
+		_, _ = w.Write([]byte("1.2.3.4\n"))
+	}))
+	t.Cleanup(srv.Close)
+	f = newFixture(t, remoteURL(srv)+"/list")
+	if item := onlyItem(t, build(t, f.input(named()))); item.Change.Verdict != feedstage.VerdictUnchanged || !present(f.path(".orig.etag")) {
+		t.Fatalf("before: %+v, want an unchanged feed with a validator", item)
+	}
+	return f, whole
+}
+
+// WHEN an apply runs between a change of the URL and its undoing THEN the next check still asks whether the list changed (issue #5909).
+func TestAnApplyKeepsTheValidatorsOfAChangedSource(t *testing.T) {
+	t.Parallel()
+	f, whole := etagFixture(t, func(*fixture, string) {})
+	before, url := whole.Load(), f.row()["url"].(string)
+	f.setURL(url + "/moved")
+	f.update(t, Input{Trigger: "apply"})
+	f.setURL(url)
+	if item := onlyItem(t, build(t, f.input(named()))); item.Change.Verdict != feedstage.VerdictUnchanged || whole.Load() != before {
+		t.Errorf("the check = %+v, and the list was sent %d times, want unchanged and none", item, whole.Load()-before)
+	}
+}
+
+// WHEN a check finds the same list at another address and cannot record that THEN it leaves no validator of the new source beside the
+// record of the former one (issue #5909).
+func TestACheckThatCannotRecordTheSourceKeepsNoValidators(t *testing.T) {
+	t.Parallel()
+	f, _ := etagFixture(t, func(f *fixture, path string) {
+		if path == "/list/moved" { // from here on the record cannot be written
+			if err := os.Mkdir(f.path(feedstage.CopySource+".part"), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	f.setURL(f.row()["url"].(string) + "/moved")
+	if item := onlyItem(t, build(t, f.input(named()))); item.Stopped != "probe_source_write_failed" || present(f.path(".orig.etag")) {
+		t.Errorf("the check stopped with %q, an ETag kept: %v; want probe_source_write_failed and none", item.Stopped, present(f.path(".orig.etag")))
 	}
 }

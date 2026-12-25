@@ -194,7 +194,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) {
 				b.pending[c.feed.ID] = true
 			}
-			if source, ok := probeIdentity(c); ok && c.stop == "" && fetched(c) {
+			if source, ok := probeIdentity(c); ok && c.stop == "" && fetched(c) && !present(c.path(feedstage.CopySource)) {
 				_ = dropStaleValidators(c, source) // a download of before the record gets one; without it the next apply tries again
 			}
 			switch {
@@ -575,6 +575,7 @@ func (b *builder) check(c candidate) verdict {
 		if source, ok := probeIdentity(c); ok {
 			if recorded, err := readRecord(c.path(feedstage.CopySource)); (err != nil || recorded != source) &&
 				writeWhole(c.path(feedstage.CopySource), source) != nil {
+				_ = dropStaleValidators(c, source) // the probe left the new source's
 				return verdict{stop: "probe_source_write_failed"}
 			}
 		}
