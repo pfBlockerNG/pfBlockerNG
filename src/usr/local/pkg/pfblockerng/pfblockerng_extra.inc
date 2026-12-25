@@ -6585,6 +6585,7 @@ function pfb_core_update_v2_result(array $report): string
 
 // issue #5990: an Update uses the settings it read at its start until it ends. The settings read answers what the Outpost apply
 // takes of them (platform.applySettings), and Core hands it back in the apply's request. No secret and no list text is among them.
+// The apply runs as root and Core does not, so the settings carry a proof, made with root's key, that they are the export's.
 const PFB_UPDATE_SETTINGS_KEYS = [
 	'gen/enable_cb', 'gen/pfb_agg_types', 'gen/pfb_alias_delta_mode', 'gen/pfb_alias_delta_batch', 'gen/pfb_metrics_export', 'dns/pfb_dns',
 	'ip/inbound_deny_action', 'ip/outbound_deny_action', 'ip/enable_float', 'ip/fw_self_outbound', 'ip/pass_order', 'ip/enable_log',
@@ -6600,7 +6601,7 @@ const PFB_UPDATE_SETTINGS_KEYS = [
 
 /**
  * The settings of config.xml, as loaded, that the Outpost apply uses: one string of base64 characters. A group keeps whether it
- * has a custom list and which rows have a URL, not what they are.
+ * has a custom list and which rows have a URL, not what they are; one that is off keeps its place alone.
  */
 function pfb_update_settings_export(): string
 {
@@ -6618,6 +6619,10 @@ function pfb_update_settings_export(): string
 		$path = "installedpackages/{$type}/config";
 		$groups = config_get_path($path);
 		foreach (is_array($groups) ? $groups : [] as $i => $group) {
+			if (($group['action'] ?? '') === 'Disabled') {
+				$groups[$i] = ['action' => 'Disabled'];
+				continue;
+			}
 			if (!empty($group['custom'])) {
 				$groups[$i]['custom'] = 'set';
 			}
@@ -6628,7 +6633,8 @@ function pfb_update_settings_export(): string
 		}
 		$settings[$path] = $groups;
 	}
-	return base64_encode((string) gzdeflate(json_encode($settings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE)));
+	$packed = (string) gzdeflate(json_encode($settings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+	return base64_encode(hash_hmac('sha256', $packed, pfb_core_revision_key(), TRUE) . $packed);
 }
 
 /**
@@ -6638,12 +6644,12 @@ function pfb_update_settings_export(): string
  */
 function pfb_update_settings_import(string $settings): array
 {
-	$json = @gzinflate((string) base64_decode($settings, TRUE));
-	$values = $json === FALSE ? NULL : json_decode($json, TRUE);
-	if (!is_array($values)) {
-		throw new UnexpectedValueException('the settings of the Update cannot be read');
+	$signed = (string) base64_decode($settings, TRUE);
+	$packed = substr($signed, 32);
+	if (!hash_equals(hash_hmac('sha256', $packed, pfb_core_revision_key(), TRUE), substr($signed, 0, 32))) {
+		throw new UnexpectedValueException('the settings of the Update are not the ones its settings read answered');
 	}
-	return $values;
+	return json_decode((string) gzinflate($packed), TRUE, 512, JSON_THROW_ON_ERROR);
 }
 
 /**
@@ -7208,6 +7214,8 @@ function pfb_table_limit_apply(array $wanted, array $gone): int
 			if ((int) get_single_sysctl('net.pf.request_maxcount') < $limit && !set_single_sysctl('net.pf.request_maxcount', (string) $limit)) {
 				pfb_logger("\nnet.pf.request_maxcount could not be set to {$limit}\n", 2);
 			}
+			// Reload config.xml to get any recent changes: the write below stores the whole file
+			config_read_file(FALSE, TRUE);
 			config_set_path('system/maximumtableentries', (string) $limit);
 			PfbConfig::writeSystem('apply/pfb_table_limit', (string) $limit);
 			if (in_array(write_config('pfBlockerNG: save max Firewall table entries limit', FALSE), [FALSE, -1], TRUE)) {

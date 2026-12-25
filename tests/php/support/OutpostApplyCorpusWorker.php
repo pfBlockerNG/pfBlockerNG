@@ -56,7 +56,8 @@ declare(strict_types=1);
  *
  * A step with `savedMeanwhile` (config path => value) runs its apply as Core's Updater does (issue #5990): Core reads the
  * settings, the user then saves these values, and the request hands back what the read answered in platform.applySettings.
- * The record's `savedNow` is what those paths hold after the apply.
+ * The record's `savedNow` is what those paths hold after the apply. A load or a write of config.xml that would drop these values
+ * or store others over them throws.
  */
 
 [, $scenarioFile, $work, $resultFile] = $argv;
@@ -695,8 +696,22 @@ foreach ($sc['steps'] as $step) {
 			$step['apply']['request']['settings'] = $read['platform']['applySettings'];
 		}
 		corpus_config($step['savedMeanwhile']);
+		$stored = static fn (): array => array_map(static fn (string $path): mixed => config_get_path($path), array_keys($step['savedMeanwhile']));
+		$saved = $stored();
+		$kept = static function (string $what) use ($stored, $saved): void {
+			if ($stored() !== $saved) {
+				throw new RuntimeException("{$what} while the settings of the Update's start stand in for what the user saved");
+			}
+		};
+		$GLOBALS['pfb_test_config_read_hook'] = static fn () => $kept('config_read_file()');
+		$scenario = $GLOBALS['pfb_test_write_config_hook'];
+		$GLOBALS['pfb_test_write_config_hook'] = static function (string $desc) use ($kept, $scenario): void {
+			$kept("write_config({$desc})");
+			$scenario($desc);
+		};
 	}
 	[$returned, $v2] = corpus_v2_apply($step['apply'], $work, $repo);
+	unset($GLOBALS['pfb_test_config_read_hook']);
 	corpus_assert_sandboxed($pfb, $work, $repo);
 
 	$mirrors = [];

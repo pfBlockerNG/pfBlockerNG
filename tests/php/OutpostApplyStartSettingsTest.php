@@ -21,6 +21,8 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 final class OutpostApplyStartSettingsTest extends TestCase
 {
 	private const LISTS = 'installedpackages/pfblockernglistsv4/config';
+	private const LISTS6 = 'installedpackages/pfblockernglistsv6/config';
+	private const AFRICA = 'installedpackages/pfblockerngafrica/config/0';
 	private const GEN = 'installedpackages/pfblockerng/config/0';
 	private const IP = 'installedpackages/pfblockerngipsettings/config/0';
 	private const DNSBL = 'installedpackages/pfblockerngdnsblsettings/config/0';
@@ -61,6 +63,16 @@ final class OutpostApplyStartSettingsTest extends TestCase
 		return ['request' => $more + ['version' => 2, 'trigger' => 'manual', 'scope' => 'ip', 'resources' => $resources], 'core' => $core];
 	}
 
+	/** The worker's record of each step. */
+	private function records(array $steps): array
+	{
+		file_put_contents("{$this->work}/scenario.json", json_encode(['description' => self::class, 'steps' => $steps], JSON_THROW_ON_ERROR));
+		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/OutpostApplyCorpusWorker.php', "{$this->work}/scenario.json", $this->work,
+			"{$this->work}/result.json"], 300.0);
+		$this->assertSame(0, $process['exit'], "the worker failed: {$process['stderr']}");
+		return json_decode((string) file_get_contents("{$this->work}/result.json"), TRUE, 64, JSON_THROW_ON_ERROR);
+	}
+
 	/**
 	 * The record of an apply that ends an Update during which the user saved $saved.
 	 *
@@ -74,11 +86,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 			['config' => [self::LISTS => array_map(self::group(...), $built)], 'apply' => self::applyOf($built, '1')],
 			['config' => $config, 'files' => $files, 'savedMeanwhile' => $saved, 'pendingToken' => 'saved-meanwhile', 'apply' => self::applyOf(['Abuse'], '2', $more)],
 		];
-		file_put_contents("{$this->work}/scenario.json", json_encode(['description' => self::class, 'steps' => $steps], JSON_THROW_ON_ERROR));
-		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/OutpostApplyCorpusWorker.php', "{$this->work}/scenario.json", $this->work,
-			"{$this->work}/result.json"], 300.0);
-		$this->assertSame(0, $process['exit'], "the worker failed: {$process['stderr']}");
-		$records = json_decode((string) file_get_contents("{$this->work}/result.json"), TRUE, 64, JSON_THROW_ON_ERROR);
+		$records = $this->records($steps);
 		$this->assertSame(0, $records[0]['exit'], 'before-state: ' . $records[0]['log']);
 		$r = $records[1];
 		$this->assertSame(0, $r['exit'], $r['log']);
@@ -131,6 +139,24 @@ final class OutpostApplyStartSettingsTest extends TestCase
 		$this->assertSame(['Deny_Both', 'Deny_Both'], array_column($r['savedNow'][self::LISTS], 'action'));
 	}
 
+	/** WHEN a GeoIP continent and an IPv6 group are turned off meanwhile THEN their aliases and rules stay. */
+	public function testAContinentAndAnIpv6GroupAreThoseOfTheStart(): void
+	{
+		$saved = [self::AFRICA => ['action' => 'Disabled'] + self::africa(), self::LISTS6 => [self::group('Six', 'Disabled')]];
+		$r = $this->applyAfterASave($saved, [self::AFRICA => self::africa(), self::LISTS6 => [self::group('Six', 'Deny_Outbound')]],
+			files: ['{aliasdir}/pfB_Africa_v4.txt' => ['192.0.2.9'], '{aliasdir}/pfB_Six_v6.txt' => ['2001:db8::9']]);
+
+		$this->assertEqualsCanonicalizing(['pfB_Abuse_v4', 'pfB_Africa_v4', 'pfB_Six_v6'], array_column($r['aliases'], 'name'));
+		$this->assertContains('reject lan pfB_Africa_v4 auto rule', self::rules($r));
+		$this->assertContains('reject lan pfB_Six_v6 auto rule', self::rules($r));
+		$this->assertSame('Disabled', $r['savedNow'][self::AFRICA]['action']);
+	}
+
+	private static function africa(): array
+	{
+		return ['action' => 'Deny_Outbound', 'aliaslog' => 'enabled', 'countries4' => 'ZA', 'countries6' => '', 'agateway_in' => 'default', 'agateway_out' => 'default'];
+	}
+
 	/** WHEN rule options change meanwhile THEN this Update's rules keep those of the start. */
 	public function testTheRuleOptionsAreThoseOfTheStart(): void
 	{
@@ -145,13 +171,14 @@ final class OutpostApplyStartSettingsTest extends TestCase
 	/** WHEN the DNSBL IP action and the aggregate types change meanwhile THEN their aliases and rules stay, with the start's action. */
 	public function testTheDnsblIpAndTheAggregateAliasesAreThoseOfTheStart(): void
 	{
-		$saved = [self::DNSBL . '/action' => 'Disabled', self::GEN . '/pfb_agg_types' => ''];
+		$saved = [self::DNSBL . '/action' => 'Disabled', self::DNSBL . '/aliaslog' => 'disabled', self::GEN . '/pfb_agg_types' => ''];
 		$r = $this->applyAfterASave($saved, [self::DNS . '/pfb_dns' => 'on', self::DNSBL . '/pfb_dnsbl' => 'on',
-			self::DNSBL . '/action' => 'Deny_Outbound', self::GEN . '/pfb_agg_types' => 'Deny'],
+			self::DNSBL . '/action' => 'Deny_Outbound', self::DNSBL . '/aliaslog' => 'enabled', self::GEN . '/pfb_agg_types' => 'Deny'],
 			files: ['{aliasdir}/pfB_DNSBLIP_v4.txt' => ['192.0.2.9'], '{aliasdir}/pfB_Deny_Aggregated_v4.txt' => ['192.0.2.1']]);
 
 		$this->assertEqualsCanonicalizing(['pfB_Abuse_v4', 'pfB_DNSBLIP_v4', 'pfB_Deny_Aggregated_v4'], array_column($r['aliases'], 'name'));
 		$this->assertContains('reject lan pfB_DNSBLIP_v4 auto rule', self::rules($r));
+		$this->assertArrayHasKey('log', array_column($r['rules'], NULL, 'descr')['pfB_DNSBLIP_v4 auto rule']);
 		$this->assertSame($saved, $r['savedNow']);
 	}
 
@@ -173,11 +200,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 					['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => "203.0.113.9\n"],
 					['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => "192.0.2.2\n"]]] + self::applyOf(['Abuse'], '3')],
 		];
-		file_put_contents("{$this->work}/scenario.json", json_encode(['description' => self::class, 'steps' => $steps], JSON_THROW_ON_ERROR));
-		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/OutpostApplyCorpusWorker.php', "{$this->work}/scenario.json", $this->work,
-			"{$this->work}/result.json"], 300.0);
-		$this->assertSame(0, $process['exit'], "the worker failed: {$process['stderr']}");
-		$r = json_decode((string) file_get_contents("{$this->work}/result.json"), TRUE, 64, JSON_THROW_ON_ERROR)[1];
+		$r = $this->records($steps)[1];
 
 		$this->assertSame(0, $r['exit'], $r['log']);
 		$this->assertSame(self::NEW, $r['kernel']['pfB_Abuse_v4']);

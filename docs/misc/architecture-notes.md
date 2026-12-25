@@ -2391,13 +2391,19 @@ routing, nothing applied) only `pfb_apply_enter()`, each under the apply lock. T
 
 **An Update uses the settings of its start (#5990).** Core reads the settings once per Update. That read also answers what the
 apply uses of them (`pfb_update_settings_export()`: `PFB_UPDATE_SETTINGS_KEYS`, the GeoIP continents and the IP groups, with no
-secret and no list text), and the apply's request hands it back (`settings`). The apply decides by it: groups, actions, directions,
+secret and no list text), and the apply's request hands it back (`settings`). It carries an HMAC made with root's revision key, so
+Core, which is not root, cannot send settings of its own. The apply decides by it: groups, actions, directions,
 rule options, the DNS redirect and the DoT/DoQ block. A read runs in `pfb_update_settings_with()`, which puts those values in place
 of config.xml's in memory and takes them out again before anything is written, so a write starts from the latest config.xml and
 changes only pfBlockerNG's own aliases and rules. A change saved meanwhile stays stored and pending, for the next Update. A new
-setting that the apply reads belongs in the export. Three things follow config.xml as it is now, because they take effect without
-an Update: whether pfB-DNS runs, the Resolver integration and the SPOA switch. So the DNS redirect and DoT/DoQ rules need the
-switches on at the start and now: none is left for a pfB-DNS turned off meanwhile. This replaces decision 2 of #4037.
+setting that the apply reads belongs in the export. These follow config.xml as it is now:
+
+- what takes effect without an Update: whether pfB-DNS runs, the Resolver integration and the SPOA switch. So the DNS redirect and
+  DoT/DoQ rules need the switches on at the start and now: none is left for a pfB-DNS turned off meanwhile;
+- the addresses Kill States spares (Suppression and the Permit groups' custom lists: the export holds no list text), the
+  placeholder address of an empty table, the names of the DNSBL statistics rows, and the XMLRPC sync.
+
+This replaces decision 2 of #4037.
 
 **The Outpost apply (#4037).** Core's Updater runs the update command (`pfb_core_update.sh`, the `core_update` verb) once
 per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it to `pfb_outpost_apply()`
@@ -2407,8 +2413,8 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    takes the scheduler dispatcher lock and the feed-pass lock as the apply lock (held: exit 75);
    the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
-2. runs `pfb_apply_enter()`, then
-   `pfb_apply_settings()`;
+2. runs `pfb_apply_enter()`, then `pfb_aliastables('conf')` (the RAM-disk registrations), then `pfb_apply_settings()` on the
+   settings of the Update's start;
 3. walks the settings of the Update's start for the aliases it expects (`pfb_outpost_expected_aliases()`:
    continents, IP groups with DNSBLIP, aggregates, with their alias objects and rule templates as the apply builds
    them); a `dnsbl` scope acts on its request's DNSBLIP resources and removals (`ip-set/DNSBLIP/*`) alone (issue #4564).

@@ -480,7 +480,8 @@ The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; 
 
 A read also answers `platform.applySettings` (issue #5990): what the Outpost apply uses of these settings, as base64. Core keeps
 it in memory, never looks inside and hands it back in the apply's request (`settings`); it holds no secret, no API method answers
-it, and it is not part of the revision.
+it, and it is not part of the revision. Its first 32 bytes are an HMAC-SHA-256 of the rest, made with the Outpost's revision key: the
+apply runs as root and refuses settings that Core made or changed.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the configuration, so a change
