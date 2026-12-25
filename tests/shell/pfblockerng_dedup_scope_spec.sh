@@ -334,6 +334,14 @@ Describe 'the /24 of dMax and pMax and what each Deny list blocks'
 		The output should equal "$(printf 'A_v4 192.0.2.0/24\nB_v4 192.0.2.0/24')"
 	End
 
+	It 'the pMax log counts a /24 that two lists get as one range'
+		ds_ranges() {
+			for _p in 1 2; do ds_both off 3 'A_v4:in=192.0.2.1 192.0.2.2' 'B_v4:out=192.0.2.3 192.0.2.4'; sed -n 's/.*\(Ranges \[ [0-9]* \]\).*/\1/p' "${work}/pmax.out"; done
+		}
+		When call ds_ranges
+		The output should equal "$(printf 'Ranges [ 1 ]\nRanges [ 1 ]')"
+	End
+
 	# The feeds stay as they are; only the action of the second group changes, and later changes back.
 	It 'the pMax pass follows a changed action, and rebuilds nothing when nothing changed'
 		ds_change() {

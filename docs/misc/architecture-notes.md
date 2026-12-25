@@ -1333,13 +1333,13 @@ masterfile rows and deny file are not carried forward).
 `alias:<alias>` (Alias Deny). One list covers another when the scopes are equal, or when it is `both` and the
 other is `in` or `out`. A row leaves a list only when one earlier list that covers it keeps the row. The member
 list is `<snapshot path> <scope>`; a line with no scope, or a missing file, is `both`. Each list is pruned
-against its own scope's set, which holds the kept rows of the lists that cover that scope. A list that had
-rows of the /24 gives them up and gets the /24, unless a list that already got it covers it; then it only gives
-them up, or keeps them when that list is of an earlier kind (feeds, then resolved, then typed Custom Lists).
-With De-Duplication on and more than one scope, a row a later list also holds counts for the first
-only. The closing report names a repeat when one scope reaches two lists. The family load keeps an entry for a
-short table only when one of the two scopes covers the other. A rule narrowed in the advanced settings still
-stands in for the others.
+against its own scope's set, which holds the kept rows of the lists that cover that scope. When dMax or pMax
+puts a /24 in the place of rows, a list that had some of them gives them up and gets the /24, unless a list that
+already got it covers it; then it only gives them up, or keeps them when that list is of an earlier kind (feeds,
+then resolved, then typed Custom Lists). With De-Duplication on and more than one scope, a row a later list also
+holds counts for the first only. The closing report names a repeat when one scope reaches two lists. In the
+family load a table keeps an entry for a short table, unless both have a scope and neither covers the other. A
+rule narrowed in the advanced settings still stands in for the others.
 
 **Invocation matrix** (`pfb_ip_recompute_matrix()`), gated on the feed-changed trigger
 (`$pfb['repcheck'] && !$pfb['save'] && $pfb['enable'] == 'on'` — a quiet pass, e.g. a
