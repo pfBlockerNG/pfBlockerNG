@@ -92,15 +92,17 @@ final class ZtaStatusTest extends TestCase
 	/** What Core serves decides what the section says is active: a policy that is stored may wait for its Update, or for its Schedule. */
 	public function testTheStatusNamesTheModeThatCoreServes(): void
 	{
-		$policies = static fn(string $mode): array => [['enabled' => TRUE, 'ztaMode' => $mode]];
+		$policies = static fn(string ...$modes): array => array_map(static fn(string $m): array => ['enabled' => TRUE, 'ztaMode' => $m], $modes);
 		$on = static fn(string $mode): array => ['zta' => ['state' => 'on', 'mode' => $mode]];
 		$only = 'Only clients of a Group Policy have this mode.';
 		$none = static fn(string $mode): string => "A Group Policy sets {$mode}, which no client has at the moment. A change of a Group Policy applies with the next Update.";
 		$ends = 'The stored settings no longer set this mode. It ends with the next Update.';
 		foreach ([
 			'the mode of the page'       => ['enforce', $on('enforce'), [], 'Active: rejects', ''],
+			'a mode of the page that nobody knows' => ['block', $on('monitor'), $policies('monitor'), 'Active: logs', $only],
 			'that of a policy'           => ['tag', $on('enforce'), $policies('enforce'), 'Active: rejects', $only],
 			'a policy that waits'        => ['tag', $on('tag'), $policies('enforce'), 'Active: tags', $none('Enforce')],
+			'a second policy that waits' => ['tag', $on('monitor'), $policies('monitor', 'enforce'), 'Active: logs', $only . ' ' . $none('Enforce')],
 			'one alone that waits'       => ['off', ['zta' => ['state' => 'off']], $policies('monitor'), 'Not active', $none('Monitor')],
 			'one turned off that waits'  => ['off', $on('enforce'), $policies('off'), 'Active: rejects', $ends],
 			'one outside its Schedule'   => ['off', $on('off'), $policies('enforce'), 'Active for no client at the moment.', $none('Enforce')],
@@ -113,7 +115,7 @@ final class ZtaStatusTest extends TestCase
 			$got = pfb_zta_status($mode, $status, $all);
 			$this->assertStringContainsString($want, $got, $case);
 			foreach ([$only, $none('Enforce'), $none('Monitor'), $ends] as $says) {
-				$this->assertSame($says === $why, str_contains($got, $says), "{$case}: {$got}");
+				$this->assertSame(str_contains($why, $says), str_contains($got, $says), "{$case}: {$got}");
 			}
 		}
 		foreach ([NULL, ['zta' => ['state' => 'off']], ['zta' => ['state' => 'pending']]] as $status) {

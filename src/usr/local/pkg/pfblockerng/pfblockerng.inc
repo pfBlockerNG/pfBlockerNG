@@ -5876,11 +5876,13 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 		$says[] = gettext('While safe mode is on, it logs nothing.');
 	}
 	$rank = array_flip(array_keys($modes));
+	$general = $rank[$mode] ?? 0;
 	if ($state === 'on' && $rank[$used] > $rank[$stored]) {
 		$says[] = gettext('The stored settings no longer set this mode. It ends with the next Update.');
-	} elseif ($state === 'on' && $rank[$used] > $rank[$mode]) {
+	} elseif ($state === 'on' && $rank[$used] > $general) {
 		$says[] = gettext('Only clients of a Group Policy have this mode.');
-	} elseif (in_array($state, ['on', 'off'], TRUE) && $rank[$stored] > $rank[$mode] && ($state === 'off' || $used !== $stored)) {
+	}
+	if ($rank[$stored] > $general && ($state === 'off' || $state === 'on' && $rank[$stored] > $rank[$used])) {
 		$says[] = sprintf(gettext('A Group Policy sets %s, which no client has at the moment. A change of a Group Policy applies with the next Update.'), $modes[$stored]);
 	}
 	return implode(' ', $says);
