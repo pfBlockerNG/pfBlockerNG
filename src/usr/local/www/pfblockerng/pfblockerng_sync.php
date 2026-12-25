@@ -164,12 +164,13 @@ if ($_POST) {
 						$pfb_sync_typed_password[$k_field[1]] = $value;
 						break;
 					case 'varsyncipaddress':
-						// issue #6001: store a bare IPv6 address, one bracket pair removed.
+						// issue #6001: store a bare IPv6 address, one bracket pair removed. The whole-value
+						// pattern stands beside is_ipaddrv6() because that helper accepts loose text such as "2001:db8::+1" and "fe80::1 %em0".
 						if (($_POST['varsynconchanges'] == 'auto') && (mb_strlen(strval($value)) < 1)) {
 							continue 2;
 						}
 						$target = preg_replace('/^\[(.+)\]$/D', '$1', $value);
-						$value = (is_ipaddrv6($target) && preg_match('/%(?![A-Za-z0-9_.-]+$)/D', $target) !== 1)
+						$value = (is_ipaddrv6($target) && preg_match('/^[0-9A-Fa-f:.]+(%[A-Za-z0-9_.-]+)?$/D', $target) === 1)
 							? $target
 							: pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync');
 						if (empty($value)) {
