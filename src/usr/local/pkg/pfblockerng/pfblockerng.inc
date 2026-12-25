@@ -1556,8 +1556,8 @@ function pfb_group_geoip_only(string $gtype, array $group): bool {
 	return $geoip && ($group['whois_convert'] ?? '') !== 'on';
 }
 
-/** The Update Frequency that $group, stored with $cron, shows (issue #5907): Once a day where `Never` is not offered. */
-function pfb_group_frequency_shown(string $gtype, array $group, string $cron): string {
+/** The Update Frequency that $group, stored with $cron (NULL for none), shows (issue #5907): Once a day where `Never` is not offered. */
+function pfb_group_frequency_shown(string $gtype, array $group, mixed $cron): mixed {
 	return $cron === 'Never' && pfb_group_geoip_only($gtype, $group) ? 'EveryDay' : $cron;
 }
 

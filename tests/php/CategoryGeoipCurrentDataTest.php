@@ -101,22 +101,23 @@ final class CategoryGeoipCurrentDataTest extends TestCase
 		$this->assertSame([], $errors(['row' => [self::GEOIP]], 'Never', 'dnsbl'));
 	}
 
-	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: string, 3: list<string>}> */
+	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: ?string, 3: list<string>}> */
 	public static function frequencies(): array
 	{
 		return [
 			'GeoIP feeds alone, stored as Never' => ['ipv4', ['row' => [self::GEOIP], 'cron' => 'Never'], 'EveryDay', ['01hour', 'EveryDay']],
 			'GeoIP feeds alone, stored hourly'   => ['ipv4', ['row' => [self::GEOIP], 'cron' => '01hour'], '01hour', ['01hour', 'EveryDay']],
 			'another feed too'                   => ['ipv4', ['row' => [self::GEOIP, self::FEED], 'cron' => 'Never'], 'Never', ['Never', '01hour', 'EveryDay']],
+			'a group stored without a frequency'  => ['ipv4', ['row' => [self::FEED]], NULL, ['Never', '01hour', 'EveryDay']],
 			'a DNSBL group'                      => ['dnsbl', ['row' => [self::GEOIP], 'cron' => 'Never'], 'Never', ['Never', '01hour', 'EveryDay']],
 		];
 	}
 
 	/** @param array<string, mixed> $group @param list<string> $offered */
 	#[DataProvider('frequencies')]
-	public function testTheFrequencyAGroupShowsAndIsOffered(string $gtype, array $group, string $shown, array $offered): void
+	public function testTheFrequencyAGroupShowsAndIsOffered(string $gtype, array $group, ?string $shown, array $offered): void
 	{
 		$options = ['Never' => 'Never', '01hour' => 'Every hour', 'EveryDay' => 'Once a day'];
-		$this->assertSame([$shown, $offered], [pfb_group_frequency_shown($gtype, $group, $group['cron']), array_keys(pfb_group_frequency_options($gtype, $group, $options))]);
+		$this->assertSame([$shown, $offered], [pfb_group_frequency_shown($gtype, $group, $group['cron'] ?? NULL), array_keys(pfb_group_frequency_options($gtype, $group, $options))]);
 	}
 }
