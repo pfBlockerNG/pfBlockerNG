@@ -329,6 +329,40 @@ def test_query_channel_verdict_matches_block_with_no_side_effects(adr65_vm: Smok
             assert "ABSENT" in check.stdout, f"retired cache artifact survived: {retired}: {check.stdout!r}"
 
 
+@pytest.mark.timeout(300)  # an update and an async log write exceed the default tier
+def test_a_query_channel_verdict_leaves_the_idn_alert_for_the_first_dns_query(adr65_vm: SmokeVM) -> None:
+    """Issue #6005: asking the query channel for a look-alike name does not use up its alert row.
+
+    Given IDN Blocking = Confusable and a name with one Armenian letter among Latin ones, which only alerts;
+    When the query channel is asked for the name, and then a client resolves it twice;
+    Then the channel writes no row, the name resolves, and dnsbl.log gets exactly one Homoglyph_Alert row for it.
+    """
+    label = "bank\N{ARMENIAN SMALL LETTER AYB}".encode("idna").decode("ascii")
+    domain = f"{label}.{h.unique_domain('adr65idn')}"
+    barrier = h.unique_domain("adr65idnfeed")
+    feed = h.write_local_feed(adr65_vm, "adr65_idn.txt", f"{barrier}\n")
+    spec = h.DnsblCase(
+        aliasname="adr65idn", feed_url=feed, header="adr65idnhdr", mode=h.DnsblMode.VIP, idn_mode="confusable"
+    )
+
+    with h.CaseContext(adr65_vm, spec):
+        verdict = _query_domain(adr65_vm, domain)
+        assert verdict["blocked"] is False, f"expected an alert-only name, got {verdict!r}"
+        assert _dnsbl_log_hits(adr65_vm, domain) == 0, "the query channel must not log"
+
+        for _ in range(2):
+            answer = h.dns_probe(adr65_vm, domain)
+            assert answer.rcode == "NOERROR" and answer.records and not h.is_vip(answer), (
+                f"expected {domain!r} to resolve, got {answer!r}"
+            )
+        # A listed name's row is written after the alert's: once it is there, the count is final.
+        assert h.is_vip(h.dns_probe(adr65_vm, barrier))
+        assert h.wait_until(lambda: _dnsbl_log_hits(adr65_vm, barrier) >= 1, timeout=12.0, interval=0.5)
+
+        assert _dnsbl_log_hits(adr65_vm, domain) == 1, "expected one row for the look-alike name"
+        assert ",Homoglyph_Alert," in _dnsbl_log_line(adr65_vm, domain)
+
+
 # --------------------------------------------------------------------------- #
 # Row (b): manifest-absent fails loud + self-heals on Force Reload (ADR-65 D3).
 # --------------------------------------------------------------------------- #
