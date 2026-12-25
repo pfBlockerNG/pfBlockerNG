@@ -1324,6 +1324,7 @@ if (!function_exists('where_is_ipaddr_configured')) {
 		}
 		foreach ($subnets as $cidr) {
 			[$net, $bits] = explode('/', $cidr, 2) + [1 => '32'];
+			$bits = $check_subnets ? $bits : '32'; // the interface's own address alone
 			$net_long = ip2long($net);
 			if ($net_long === FALSE) {
 				continue;
@@ -1527,13 +1528,6 @@ if (!function_exists('guess_interface_from_ip')) {
 	// command as it is. Tests seed $GLOBALS['pfb_test_route_interface'].
 	function guess_interface_from_ip($ipaddress) {
 		return $GLOBALS['pfb_test_route_interface'] ?? FALSE;
-	}
-}
-
-if (!function_exists('convert_real_interface_to_friendly_interface_name')) {
-	// pfSense interfaces.inc: pfSense's name of a device, NULL when none has it. Tests seed $GLOBALS['pfb_test_real_interface'].
-	function convert_real_interface_to_friendly_interface_name($interface = 'wan', $checkparent = FALSE) {
-		return array_flip($GLOBALS['pfb_test_real_interface'] ?? [])[$interface] ?? NULL;
 	}
 }
 

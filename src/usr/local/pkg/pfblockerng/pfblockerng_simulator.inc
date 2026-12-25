@@ -106,14 +106,13 @@ function pfb_simulator_behind(string $client): string {
 		return 'self';
 	}
 	$device = (string) guess_interface_from_ip($client);
-	$interface = (string) convert_real_interface_to_friendly_interface_name($device);
-	if ($device !== '' && !interface_has_gateway($interface) && !interface_has_gatewayv6($interface)) {
-		return $device;
+	if (where_is_ipaddr_configured($client, '', FALSE, TRUE)) {
+		return $device; // on a network of the firewall
 	}
-	// The default route, or none: an IPsec policy is no route. The policies of a routed tunnel (`ifnet`) hold every address.
+	// An IPsec policy is no route, so the route is the default one or a workaround. A policy for every address, as a routed tunnel has, says nothing of this client.
 	foreach (ipsec_dump_spd() as $policy) {
 		$from = $policy['srcid'] . (str_contains($policy['srcid'], '/') ? '' : (is_ipaddrv6($policy['srcid']) ? '/128' : '/32'));
-		if (($policy['dir'] ?? '') === 'in' && ($policy['scope'] ?? '') !== 'ifnet' && ip_in_subnet($client, $from)) {
+		if (($policy['dir'] ?? '') === 'in' && !str_ends_with($from, '/0') && ip_in_subnet($client, $from)) {
 			return 'enc0';
 		}
 	}
@@ -487,7 +486,8 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 			default => gettext('an address of the firewall'),
 		} . $port;
 	};
-	$ends = static fn (array $of): string => $at($of['Src']) . ' → ' . $at($of['Dst']);
+	$ends = static fn (array $of): array => array_map(static fn (array $end): array => [$end['Addr'], $end['Among'] ?? [], $end['Port'] ?? ['First' => 0, 'Last' => 0]],
+	    [$of['Src'], $of['Dst']]);
 	$routes = static fn (array $step): string => implode(', ', array_map(static fn (array $r): string => match ($r['Kind']) {
 		1 => gettext('no route'),
 		2 => gettext('the firewall itself'),
@@ -508,7 +508,7 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 			$what = $routes($step);
 		} elseif ($step['Kind'] === 1) {
 			$what = $ends($step['After']) === $before ? sprintf(gettext('not translated,%s'), $by($step['Rule']))
-			    : sprintf(gettext('translated%1$s, to %2$s'), $by($step['Rule']), $ends($step['After']));
+			    : sprintf(gettext('translated%1$s, to %2$s'), $by($step['Rule']), $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']));
 		} else {
 			$what = ($actions[$step['Action']] ?? '?') . $by($step['Rule']) . (empty($step['Routes']) ? '' : ", {$routes($step)}"); // a rule with a gateway
 		}
