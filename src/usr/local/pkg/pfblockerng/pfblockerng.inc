@@ -18611,8 +18611,8 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 // judge, ABP lines of the $plain_only files (allow feeds), blank lines and lines over
 // PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES cost nothing. Above 4 B a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE
 // lines, a seeded 1-in-$step hash sample is scaled up and lowered by four standard errors.
-// NULL when a path is not a readable file.
-function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = array()): ?int {
+// $sample is array($step, $seed) and replaces that sample; NULL keeps it. Returns NULL when a path is not a readable file.
+function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = array(), ?array $sample = NULL): ?int {
 	$bytes = 0;
 	foreach ($paths as $path) {
 		$size = is_file($path) ? @filesize($path) : FALSE;
@@ -18621,8 +18621,7 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 		}
 		$bytes += $size;
 	}
-	$step = intdiv($bytes, 4 * PFB_UNBOUND_PY_DISTINCT_SAMPLE) + 1;
-	$seed = random_int(0, PHP_INT_MAX);
+	[$step, $seed] = $sample ?? array(pfb_unbound_py_distinct_sample_step($bytes), random_int(0, PHP_INT_MAX));
 
 	$seen = $regex = array();
 	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
@@ -18678,6 +18677,12 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 		return $charged;
 	}
 	return (int) max(0, $step * $charged * (1 - 4 / sqrt(max(count($seen), 1))));
+}
+
+
+// The 1-in-$step for $bytes of list: exact through 4 bytes a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE lines.
+function pfb_unbound_py_distinct_sample_step(int $bytes): int {
+	return intdiv($bytes, 4 * PFB_UNBOUND_PY_DISTINCT_SAMPLE) + 1;
 }
 
 
@@ -18737,8 +18742,7 @@ function pfb_unbound_py_feeds_to_hold(array $manifest_feeds, array $raw_metadata
 
 	$last = array();
 	foreach (pfb_unbound_py_manifest_raw_paths($pfb['unbound_py_sources']) as $path) {
-		// A link is not the list the resolver has (it can name a file outside this generation).
-		if (!is_link($path) && is_file($path)) {
+		if (is_file($path)) {
 			$last[basename($path, '.raw')] = $path;
 		}
 	}
@@ -18750,12 +18754,16 @@ function pfb_unbound_py_feeds_to_hold(array $manifest_feeds, array $raw_metadata
 		$header = $row['feed'];
 		$new = "{$stage_dir}/{$header}.raw";
 		$prev = $last[$header] ?? '';
+		$prev_bytes = ($prev !== '') ? @filesize($prev) : FALSE;
 		// Identical bytes are not growth: a sampled estimate could say otherwise.
-		if ($prev !== '' && $raw_metadata[$header] === array('bytes' => @filesize($prev), 'hash' => @hash_file('xxh128', $prev))) {
+		if ($prev !== '' && $raw_metadata[$header] === array('bytes' => $prev_bytes, 'hash' => @hash_file('xxh128', $prev))) {
 			continue;
 		}
 		$permit = ($row['mode'] ?? '') === 'permit';
-		$charge = static fn(string $path): int => pfb_unbound_py_distinct_lines_bytes(array($path), $permit ? array($path) : array()) ?? 0;
+		// One sample for both lists, stepped for the larger file, so a small change is not lost between two samples.
+		$step = pfb_unbound_py_distinct_sample_step(max(@filesize($new) ?: 0, $prev_bytes ?: 0));
+		$sample = array($step, random_int(0, PHP_INT_MAX));
+		$charge = static fn(string $path): int => pfb_unbound_py_distinct_lines_bytes(array($path), $permit ? array($path) : array(), $sample) ?? 0;
 		$grown = $charge($new) - $charge($prev);
 		if ($grown <= 0) {
 			continue;
@@ -18991,6 +18999,7 @@ function pfb_dnsbl_manifest_outdated(array $feeds): bool {
 // Tell why a publication failed. Each Update tries again, and the log has the cause each time. The notice comes once for the
 // same cause, rows and settings ('pfb_dnsbl_told' holds the last one told; a list built since removes it). A retry of a waiting
 // list whose record cannot be written (a full disk) only logs: it would tell the cause on every Update.
+// $told names the record file.
 function pfb_dnsbl_publish_notice(string $notice, string $told = 'pfb_dnsbl_told'): void {
 	global $pfb;
 
@@ -19157,7 +19166,8 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 	$user_whitelist = pfb_dnsbl_whitelist_lines();
 	$fit_top1m = $top1m_enabled ? array($top1m_source) : array();
 	$fit_resident = array_filter(pfb_unbound_py_resident_files(pfb_unbound_py_resident_switches()) ?? array(), 'is_file');
-	$permit = array_column(array_filter($manifest_feeds, static fn(array $row): bool => ($row['mode'] ?? '') === 'permit'), 'feed');
+	// Header keys of digit names are ints, so a strict in_array() against the string names misses them.
+	$permit = array_flip(array_column(array_filter($manifest_feeds, static fn(array $row): bool => ($row['mode'] ?? '') === 'permit'), 'feed'));
 	// $held is header => last list, or '' when that feed has none and is left out.
 	$fits = static function (array $held) use ($stage_dir, $raw_metadata, $permit, $user_whitelist, $fit_top1m, $fit_resident): bool {
 		$paths = $plain = array();
@@ -19167,7 +19177,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 				continue;
 			}
 			$paths[] = $path;
-			if (in_array($header, $permit, TRUE)) {
+			if (isset($permit[$header])) {
 				$plain[] = $path;
 			}
 		}
@@ -19178,7 +19188,6 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		$chosen = pfb_unbound_py_feeds_to_hold($manifest_feeds, $raw_metadata, $stage_dir, $fits);
 		if ($chosen === NULL) {
 			rmdir_recursive($stage_dir);
-			$pfb['dnsbl_held'] = array();
 			$pfb['dnsbl_publish_refused'] = TRUE;
 			pfb_logger("\nDNSBL update not published: the new lists do not fit in RAM even on their own (hw.usermem; an"
 				. " estimate with a safety margin); the previous lists are still in use", 2);

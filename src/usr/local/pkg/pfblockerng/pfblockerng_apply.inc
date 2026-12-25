@@ -2504,7 +2504,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// or the publication failed. They are published and loaded in this pass.
 	$pfb_dnsbl_unapplied		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
 	$pfb_dnsbl_held		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_held");	// tried again each Update; an unchanged set does not reload
-	$pfb['dnsbl_held']		= array();
 	$pfb['updateip']		= $pfb_dnsbl_unapplied;	// Flag to signal updates to DNSBL IP lists
 	$pfb['unapplied_write_failed']	= FALSE;	// pfb_unapplied_write() has logged in this pass
 	$pfb_py_feeds			= array();	// ADR-06: per-feed manifest rows [header,group,log] for pfb_unbound_python_sources()
@@ -4084,8 +4083,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// parse/normalise/classify (the dropped shell/PHP passes) and emits
 			// pfb_py_count itself.
 			$pfb['dnsbl_publish_for'] = md5(serialize([$pfb_py_feeds, pfb_unbound_py_manifest_settings()]));	// what a notice is told for
+			// Read only while a feed is waiting: no list is built when it goes out, so a pass that ends after this publication
+			// leaves the record and the next one reloads.
+			$pfb_dnsbl_md5 = $pfb_dnsbl_held ? @md5_file($pfb['unbound_py_sources']) : FALSE;
 			$pfb_dnsbl_manifest = pfb_unbound_python_sources($pfb_py_feeds);
 			$pfb_dnsbl_published = pfb_dnsbl_publish_result($pfb_dnsbl_manifest !== FALSE);
+			if ($pfb_dnsbl_held && $pfb_dnsbl_published && @md5_file($pfb['unbound_py_sources']) !== $pfb_dnsbl_md5) {
+				pfb_unapplied_write('pfb_dnsbl_unapplied', '');
+			}
 			// The group loop counted the lists it built. A feed held back for RAM is not in use at that size.
 			if ($pfb_dnsbl_manifest !== FALSE && ($pfb_dnsbl_held || !empty($pfb['dnsbl_held']))) {
 				$counts = pfb_dnsbl_published_counts($pfb_dnsbl_manifest, $pfb_py_feeds);
