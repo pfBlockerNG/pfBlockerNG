@@ -52,7 +52,6 @@ PATHS = json.dumps(
         ZTA,
         MODE,
         EXEMPT,
-        f"{h.CFG_DNSBL_SETTINGS}/pfb_control",
         "aliases/alias",
         h.dns_config_path("pfb_dns"),
         f"{h.CFG_GLOBAL}/enable_cb",
@@ -79,7 +78,6 @@ config_set_path('unbound/hosts', [['host' => 'one', 'domain' => '%(domain)s', 'i
 config_set_path('%(enable)s', 'on');
 config_set_path('%(pfb_dns)s', 'on');
 config_set_path('%(mode)s', 'tag');
-config_set_path('%(control)s', 'on');
 write_config('smoke 5744');
 echo 'OK';
 """
@@ -188,7 +186,6 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         "pfb_dns": h.dns_config_path("pfb_dns"),
         "mode": MODE,
         "alias": ALIAS,
-        "control": f"{h.CFG_DNSBL_SETTINGS}/pfb_control",
     }
     h.deploy(smoke_vm)
     n = Net(smoke_vm, client_vm, two, port, blocked_port)
@@ -259,13 +256,22 @@ def test_what_is_exempt_is_never_denied(net: Net) -> None:
     assert not net.reaches(CLIENT_LAN_IP, net.two), f"the alias is still exempt:\n{net.pf()}"
 
     # When a client gets a temporary bypass: it is not held to the answers of pfB-DNS either, until the bypass ends
-    h.dnsbl_control_cli(net.box, "addbypass", SECOND)
-    h.wait_until(lambda: "pfb_zta_exempt_from" in net.pf(), timeout=20, interval=1, what="no bypassed client in pf")
-    assert net.reaches(SECOND, net.two), f"the bypassed client is denied:\n{net.pf()}"
-    assert not net.reaches(CLIENT_LAN_IP, net.two), f"another client is bypassed too:\n{net.pf()}"
-    h.dnsbl_control_cli(net.box, "removebypass", SECOND)
-    h.wait_until(lambda: "pfb_zta_exempt_from" not in net.pf(), timeout=20, interval=1, what="the bypass stays in pf")
-    assert not net.reaches(SECOND, net.two), f"the client is still bypassed:\n{net.pf()}"
+    feed = h.write_local_feed(net.box, "smoke5744.txt", f"{h.unique_domain('listed')}\n")
+    h.inject(net.box, h.DnsblCase(aliasname=ALIAS, feed_url=feed, header=ALIAS, control=True))
+    try:
+        h.reload(net.box, "update")
+        h.dnsbl_control_cli(net.box, "addbypass", SECOND)
+        h.wait_until(lambda: "pfb_zta_exempt_from" in net.pf(), timeout=20, interval=1, what="no bypassed client in pf")
+        assert net.reaches(SECOND, net.two), f"the bypassed client is denied:\n{net.pf()}"
+        assert not net.reaches(CLIENT_LAN_IP, net.two), f"another client is bypassed too:\n{net.pf()}"
+        h.dnsbl_control_cli(net.box, "removebypass", SECOND)
+        h.wait_until(
+            lambda: "pfb_zta_exempt_from" not in net.pf(), timeout=20, interval=1, what="the bypass stays in pf"
+        )
+        assert not net.reaches(SECOND, net.two), f"the client is still bypassed:\n{net.pf()}"
+    finally:
+        h.clear_dnsbl_settings(net.box)
+        h.reload(net.box, "update")
 
     h.config_set(net.box, ZTA, "")
     h.await_pfb_dns_settings(net.box)

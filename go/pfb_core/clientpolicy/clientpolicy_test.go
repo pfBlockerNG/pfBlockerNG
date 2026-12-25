@@ -253,6 +253,15 @@ func TestAPolicyWithoutOneOfItsDNSBLGroupsDoesNotApply(t *testing.T) {
 	}
 }
 
+// others are the addresses that come after each of all.
+func others(all []string) []string {
+	next := make([]string, len(all))
+	for i, a := range all {
+		next[i] = netip.MustParseAddr(a).Next().String()
+	}
+	return next
+}
+
 // Scenario (#5744): the networks that a policy covers are its clients', less those of a more specific User whom it does not cover, and with
 // the addresses that a User's MAC address has now. A Schedule makes them depend on the time.
 func TestTheNetworksThatAPolicyCovers(t *testing.T) {
@@ -298,5 +307,20 @@ func TestTheNetworksThatAPolicyCovers(t *testing.T) {
 	g, _ = compile(t, all, Platform{})
 	if got, _ := g.Covered([]string{"p"}, nil, noon); len(got) != 1 || got[0].String() != "0.0.0.0/0" {
 		t.Errorf("every address = %v; want 0.0.0.0/0", got)
+	}
+
+	// every second address, of 16,384: the time to work that out does not grow with its square
+	many := make([]string, 0, 1<<13)
+	for i := range 1 << 13 {
+		many = append(many, netip.AddrFrom4([4]byte{10, 0, byte(i >> 7), byte(i << 1)}).String())
+	}
+	all.Groups = []Group{{ID: "g", Name: "All", Networks: many}, {ID: "h", Name: "Others", Networks: others(many)}}
+	g, _ = compile(t, all, Platform{})
+	began := time.Now()
+	if got, _ := g.Covered([]string{"p"}, nil, noon); len(got) != len(many) {
+		t.Errorf("%d networks; want %d", len(got), len(many))
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("it took %v", took)
 	}
 }

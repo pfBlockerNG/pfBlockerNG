@@ -150,11 +150,20 @@ func (g *Generation) Covered(policies []string, known map[netip.Addr]string, now
 			edges.Insert(full(a), mac)
 		}
 	}
-	var set netipx.IPSetBuilder
-	for p, mac := range edges.AllSorted() { // each network before those in it
+	var in, out [129][]netip.Prefix // by length: those of one length do not overlap
+	for p, mac := range edges.All() {
+		to := &out
 		if slices.ContainsFunc(g.resolve(p, mac, now, nil).Policies, func(id string) bool { return slices.Contains(policies, id) }) {
+			to = &in
+		}
+		to[p.Bits()] = append(to[p.Bits()], p)
+	}
+	var set netipx.IPSetBuilder
+	for bits := range in { // each network before those in it, and all of a kind at once: the builder sorts all it has at each turn
+		for _, p := range in[bits] {
 			set.AddPrefix(p)
-		} else {
+		}
+		for _, p := range out[bits] {
 			set.RemovePrefix(p)
 		}
 	}

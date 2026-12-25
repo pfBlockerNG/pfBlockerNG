@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -106,17 +105,30 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	at(17*time.Hour - 200*time.Millisecond)
 	r.h.tell(func(w *wants) { w.exempt = true }) // the worker sees the new time, and then the end of the Schedule by itself
 	exempt("outside the Schedule", "198.51.100.0/24")
-	r.h.gateway.SetSettings(controlled(r.h.dnsSettings()))
-	bypass := func(seconds ...string) {
+	if err := r.save(`{"dns":{"control":true}}`); err != nil {
+		t.Fatal(err)
+	}
+	bypass := func(serves bool, seconds ...string) {
 		t.Helper()
-		if applied, live, text, err := r.h.gateway.Control(append([]string{"addbypass", "192.0.2.77"}, seconds...)...); !applied || !live || err != nil {
+		if applied, live, text, err := r.h.gateway.Control(append([]string{"addbypass", "192.0.2.77"}, seconds...)...); !applied || live != serves || err != nil {
 			t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
 		}
 	}
-	bypass()
+	bypass(true)
 	exempt("a bypass", "192.0.2.77/32", "198.51.100.0/24")
-	bypass("1")
+	bypass(true, "1")
 	exempt("and its end", "198.51.100.0/24")
+
+	bypass(true)
+	exempt("a bypass, before pfB-DNS stops", "192.0.2.77/32", "198.51.100.0/24")
+	r.h.gateway.Stop()
+	r.h.tell(func(w *wants) { w.exempt = true })
+	r.settled()
+	exempt("and after", "192.0.2.77/32", "198.51.100.0/24")
+	bypass(false, "1")
+	at(18*time.Hour - 1500*time.Millisecond)
+	r.h.tell(func(w *wants) { w.exempt = true }) // the worker looks now, and by itself at the full minute: the bypass is over then
+	exempt("and its end while pfB-DNS does not serve", "198.51.100.0/24")
 }
 
 // replaces is a clientsPlatform that tells every replace.
@@ -208,13 +220,6 @@ func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
 	}
 	r.h.stop()
 	next(again(noListeners{}), nil)
-}
-
-// controlled is Core's projections with DNSBL Control on.
-func controlled(dnsValues, policy map[string]any) (map[string]any, map[string]any) {
-	dnsValues = maps.Clone(dnsValues)
-	dnsValues["control"] = true
-	return dnsValues, policy
 }
 
 // Scenario (#5744): Core sends its pinholes to the Outpost at its socket, on either driver.

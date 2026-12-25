@@ -527,14 +527,15 @@ func (g *Gateway) SetPinholes(p Pinholes) {
 	g.holes = p
 }
 
-// Bypass is who pfB-DNS bypasses now (#5744); false when nothing serves, which tells nothing of it.
+// Bypass is who pfB-DNS bypasses now (#5744); false when nothing serves: it is then only the bypass list that the next server gets.
 func (g *Gateway) Bypass() (decider.Bypass, bool) {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
 	if d := g.decider(); d != nil {
 		return d.Bypass(), true
 	}
-	return decider.Bypass{}, false
+	list, _ := g.held.Bypassed(g.settings()) // no settings, no list
+	return decider.Bypass{List: list}, false
 }
 
 // Failed is whether the last start failed, also while it is tried again.

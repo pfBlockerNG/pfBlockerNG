@@ -28,7 +28,7 @@ const (
 type neighbours struct {
 	read    func(context.Context) (map[netip.Addr]link.Neighbour, error)
 	logf    func(string, ...any)
-	changed func()        // told after a read that found another device at an address, or a new address; nil: nobody
+	changed func()        // told when an address has another device, is new or is forgotten; nil: nobody
 	reading chan struct{} // holds a token while a read runs: one at a time
 
 	mu     sync.Mutex

@@ -419,7 +419,7 @@ Nothing is blocked. A save takes effect at once, without an Update or a filter r
 - *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; pf
   follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, and from the clients that a Group Policy with Bypass all, a temporary
   bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
-  change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While pfB-DNS does not serve, the clients it bypassed last stay exempt. A Core that starts
+  change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While pfB-DNS does not serve, the clients it bypassed last stay exempt; one that has left the bypass list since, as its bypass ran out, is denied again within a minute. A Core that starts
   leaves the firewall as it is until pfB-DNS serves, or fails to start: before that it does not know who is bypassed.*
 - *Closed on failure. The tagging follows the configuration, not the state of the gateway: while pfB-DNS has a configuration to serve but cannot
   start, no reply opens an address, and a new connection is tagged as denied. Nothing is tagged without one: pfBlockerNG or pfB-DNS is off, or

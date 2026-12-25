@@ -331,7 +331,7 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 
 // protect has the pinholes protect h.protects, with the clients exempt that a Group Policy with Bypass all, a temporary bypass or the
 // bypass list applies to now (#5744): they are not held to pfB-DNS's answers either. While pfB-DNS does not serve, what it bypassed last
-// stays in force.
+// stays in force, but for what ended on the bypass list since.
 // Until it first serves in this run, or cannot start, the firewall keeps what the run before told it.
 func (h *pfbDNS) protect() {
 	if h.exempts != nil {
@@ -342,22 +342,27 @@ func (h *pfbDNS) protect() {
 	}
 	p := *h.protects
 	if len(p.Interfaces) > 0 {
-		again := func(after time.Duration) {
-			h.exempts = time.AfterFunc(after, func() { h.tell(func(w *wants) { w.exempt = true }) })
-		}
+		now := clockNow()
+		minute := now.Truncate(time.Minute).Add(time.Minute).Sub(now)
+		var again time.Duration // until the next look; 0: at a change only
 		if b, serves := h.gateway.Bypass(); serves {
 			h.bypass, h.settled = b, true
 		} else if h.settled = h.settled || h.gateway.Failed(); !h.settled {
-			again(time.Second) // booted tells of a start, and nothing of a failed one
+			again = time.Second // booted tells of a start, and nothing of a failed one
+		} else if len(h.bypass.List) > 0 { // nothing tells that a bypass ended
+			h.bypass.List = slices.DeleteFunc(h.bypass.List, func(p netip.Prefix) bool { return !slices.Contains(b.List, p) })
+			again = minute
 		}
 		p.ExemptFrom, p.Unsettled = networks(h.bypass.List), !h.settled
 		if len(h.bypass.Policies) > 0 {
-			now := clockNow()
 			covered, timed := h.compiled(h.bypass.Clients).Covered(h.bypass.Policies, h.neighbours.macs(), now)
 			p.ExemptFrom = networks(slices.Concat(h.bypass.List, covered))
 			if timed { // a Schedule changes with the minute, and a clock that is set is seen within one
-				again(now.Truncate(time.Minute).Add(time.Minute).Sub(now))
+				again = minute
 			}
+		}
+		if again > 0 {
+			h.exempts = time.AfterFunc(again, func() { h.tell(func(w *wants) { w.exempt = true }) })
 		}
 	}
 	h.pinholes.Protect(p)
