@@ -97,7 +97,7 @@ write_config('smoke 5744: portal');
 captiveportal_configure_zone($zone);
 echo 'OK';
 """
-RESTORE = """
+PORTAL_OFF = """
 require_once('captiveportal.inc');
 global $cpzone, $cpzoneid;  // pfSsh.php runs this inside a function
 $cpzone = 'smoke5744';
@@ -106,12 +106,17 @@ if (config_get_path("captiveportal/{$cpzone}") !== NULL) {
     config_del_path("captiveportal/{$cpzone}/enable");
     captiveportal_configure_zone(config_get_path("captiveportal/{$cpzone}"));
 }
+"""
+RESTORE = (
+    PORTAL_OFF
+    + """
 foreach (array_combine(json_decode('%(paths)s'), json_decode(file_get_contents('%(saved)s'), TRUE)) as $path => $was) {
     if ($was === NULL) { config_del_path($path); } else { config_set_path($path, $was); }
 }
 write_config('smoke 5744: restore');
 echo 'OK';
 """
+)
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -455,12 +460,13 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
 
 
 def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) -> None:
-    # Given no rule of the administrator on the tag, and no crash of Core counted
+    # Given no rule of the administrator on the tag, no portal (it blocks the second device) and no crash of Core
     reset = "/usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc core_reset"
     net.box.ssh(reset, timeout=120)
     done = h.php_eval(
         net.box,
-        "$rules = array_filter(config_get_path('filter/rule', []), fn($r) => $r['descr'] !== 'smoke5744 denied');"
+        PORTAL_OFF
+        + "$rules = array_filter(config_get_path('filter/rule', []), fn($r) => $r['descr'] !== 'smoke5744 denied');"
         "config_set_path('filter/rule', array_values($rules)); write_config('smoke 5744: enforce'); echo 'OK';",
     )
     assert "OK" in done.stdout, done.stdout + done.stderr
