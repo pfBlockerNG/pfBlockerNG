@@ -510,6 +510,24 @@ function pfb_apply_dns(): array {
 	return [$mode, (bool) $pfbupdate, (bool) $pfbpython];
 }
 
+// Log, by name, the pfBlockerNG rules that differ between two rule lists.
+function pfb_log_rule_changes(array $old, array $new): void {
+	$rule_diff = pfb_diff_managed_rules($old, $new);
+	if ($rule_diff['reordered']) {
+		pfb_logger(" " . localize_text("Rule order changed (no pfB rules added, modified, or removed)") . "\n", 1);
+	} else {
+		foreach ($rule_diff['created'] as $descr) {
+			pfb_logger(" Created: {$descr}\n", 1);
+		}
+		foreach ($rule_diff['modified'] as $descr) {
+			pfb_logger(" Modified: {$descr}\n", 1);
+		}
+		foreach ($rule_diff['removed'] as $descr) {
+			pfb_logger(" Removed: {$descr}\n", 1);
+		}
+	}
+}
+
 // Sync DNS-redirect NAT rules (create / reconcile / prune / remove).
 // Each rule uses associated-rule-id='pass' — pfSense emits an inline rdr pass and
 // manages the companion firewall pass automatically; no filter/rule entry is written.
@@ -606,6 +624,8 @@ function pfb_apply_dns_redirect(string $mode): void {
 	pfb_sync_copied_check('nat', $redir_current, $redir_new_owned ?? [], $pfb['outpostdir']);
 
 	if ($redir_changed) {
+		pfb_logger("\n" . localize_text("DNS redirect rule changes found") . "\n", 1);
+		pfb_log_rule_changes($redir_current, $redir_new_owned ?? []);
 		write_config('pfBlockerNG: saving DNS-redirect rule changes');
 		// The NAT rdr rows changed — flag a pf reload so filter_configure()
 		// actually loads them into the ruleset.
@@ -634,6 +654,7 @@ function pfb_apply_dot_block(string $mode): void {
 
 	// Read before any removal below: the detector must still see an external row the writer erases.
 	$dot_current = pfb_managed_obj_rows('filter/rule', PFB_DOT_BLOCK_DESCR_PFX);
+	$dot_old_rules = config_get_path('filter/rule', []);
 
 	if (!$dot_enabled) {
 		// DISABLED: remove all pfB_DoT_Block_* filter rules.
@@ -756,6 +777,8 @@ function pfb_apply_dot_block(string $mode): void {
 	pfb_sync_copied_check('dot_filter', $dot_current, $dot_new_owned ?? [], $pfb['outpostdir']);
 
 	if ($dot_changed) {
+		pfb_logger("\n" . localize_text("DoT/DoQ block rule changes found") . "\n", 1);
+		pfb_log_rule_changes($dot_old_rules, config_get_path('filter/rule', []));	// all rules, not the DoT/DoQ rules alone: that is how a moved one shows
 		write_config('pfBlockerNG: saving DoT/DoQ block rule changes');
 		// The block rule changed — force a pf reload so it loads.
 		$pfb['filter_configure'] = TRUE;
@@ -961,20 +984,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 			logger(LOG_NOTICE, $log, LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_logger("{$log}\n", 1);
 
-			$rule_diff = pfb_diff_managed_rules($orig_rules_nocreated ?? [], $new_rules_nocreated ?? []);
-			if ($rule_diff['reordered']) {
-				pfb_logger(" " . localize_text("Rule order changed (no pfB rules added, modified, or removed)") . "\n", 1);
-			} else {
-				foreach ($rule_diff['created'] as $descr) {
-					pfb_logger(" Created: {$descr}\n", 1);
-				}
-				foreach ($rule_diff['modified'] as $descr) {
-					pfb_logger(" Modified: {$descr}\n", 1);
-				}
-				foreach ($rule_diff['removed'] as $descr) {
-					pfb_logger(" Removed: {$descr}\n", 1);
-				}
-			}
+			pfb_log_rule_changes($orig_rules_nocreated ?? [], $new_rules_nocreated ?? []);
 			if (!empty($pfb_alias_lists)) {
 				pfb_logger(localize_text("Alias tables: skipped (Filter Reload rebuilds them from the alias files)") . "\n", 1);
 			}
@@ -1031,7 +1041,9 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 			$log = "\n\n===[  Aliastables / Rules  ]==========================================\n\n";
 			pfb_logger("{$log}", 1);
 
-			$log = localize_text("No changes to Firewall rules, skipping Filter Reload");
+			$log = $pfb['filter_configure']		// set by the DNS step
+				? localize_text("Applying Filter Reload")
+				: localize_text("No changes to Firewall rules, skipping Filter Reload");
 			logger(LOG_NOTICE, $log, LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_logger("{$log}\n", 1);
 
