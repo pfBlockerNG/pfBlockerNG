@@ -751,6 +751,40 @@ final class OutpostApplyTest extends TestCase
 				$r['writeConfig']), static fn (string $desc): bool => str_contains($desc, 'DNS-redirect') || str_contains($desc, 'DoT/DoQ'))));
 	}
 
+	/**
+	 * Issue #6053: the DNS step writes its rules before the IP rules are compared. WHEN an apply creates, modifies, removes or moves them
+	 * THEN its log names them and the reload; WHEN nothing changes THEN the log says that the reload is skipped.
+	 */
+	public function testTheLogNamesTheDnsRulesThatChangeAndTheirReload(): void
+	{
+		$dnsbl = 'installedpackages/pfblockerngdnsblsettings/config/0';
+		$apply = ['apply' => ['request' => self::request([], ['scope' => 'dnsbl'])]];
+		$on    = ['installedpackages/pfblockerngdns/config/0/pfb_dns' => 'on', "{$dnsbl}/pfb_dnsbl" => 'on', 'unbound/enable' => '',
+			"{$dnsbl}/dnsbl_redir" => 'on', "{$dnsbl}/dnsbl_redir_int" => 'lan', "{$dnsbl}/dnsbl_dot_block" => 'on', "{$dnsbl}/dnsbl_dot_block_int" => 'lan'];
+		$prime = self::prime([self::group('Abuse')]);
+		[, $created, $same, $modified, $removed] = $this->runSteps([$prime, ['config' => $on] + $apply, $apply,
+			['config' => ["{$dnsbl}/dnsbl_dot_block_action" => 'block']] + $apply,
+			['config' => ["{$dnsbl}/dnsbl_redir" => '', "{$dnsbl}/dnsbl_dot_block" => '']] + $apply]);
+		$rules = $created['rules'];
+		$dot   = array_pop($rules);
+		$this->assertSame('pfB_DoT_Block_lan', $dot['descr']);
+		$moved = $this->runSteps([$prime, ['config' => $on + ['nat/rule' => $created['nat'],
+			'filter/rule' => [...$rules, ['type' => 'pass', 'interface' => 'lan', 'descr' => 'My rule'], $dot]]] + $apply])[1];
+
+		$reload = 'Applying Filter Reload';
+		foreach ([
+			[$created, ['Created: pfB_DNS_Redirect_lan_v4', 'Created: pfB_DNS_Redirect_lan_v6', 'Created: pfB_DoT_Block_lan', $reload]],
+			[$same, ['No changes to Firewall rules, skipping Filter Reload']],
+			[$modified, ['Modified: pfB_DoT_Block_lan', $reload]],
+			[$removed, ['Removed: pfB_DNS_Redirect_lan_v4', 'Removed: pfB_DNS_Redirect_lan_v6', 'Removed: pfB_DoT_Block_lan', $reload]],
+			[$moved, ['Rule order changed', $reload]],
+		] as [$r, $lines]) {
+			$this->assertSame(0, $r['exit'], $r['log']);
+			preg_match_all('/(?:Created|Modified|Removed): \S+|Rule order changed|.*Filter Reload/', preg_replace('/^<d> <t> /m', '', $r['log']), $logged);
+			$this->assertSame($lines, $logged[0], $r['log']);
+		}
+	}
+
 	// ---- the coverage matrix, continued ----------------------------------------------------------
 
 	/** A resource whose direction disagrees with the settings is not applied and keeps its cursor. */
