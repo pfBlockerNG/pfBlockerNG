@@ -679,7 +679,7 @@ final class InterruptedUpdateTest extends TestCase
 	public function testAContinentThatWaitsHoldsWhatDeDuplicationLeft(string $step): void
 	{
 		$this->recordScriptCalls('case "$1" in cidr_aggregate) sed -i \'s,^198.51.100.7$,198.51.100.0/24,\' "$d/deny/$2.txt" ;; '
-			. 'recompute) while read -r s; do grep -vx 203.0.113.1 "$s" > "$d/deny/$(basename "$s" .snap).txt"; done < "$3"; cp "$d/snap/Probe_custom_v4.snap" "$d/deny/Probe_custom_v4.txt" ;; esac');
+			. 'recompute) while read -r s _; do grep -vx 203.0.113.1 "$s" > "$d/deny/$(basename "$s" .snap).txt"; done < "$3"; cp "$d/snap/Probe_custom_v4.snap" "$d/deny/Probe_custom_v4.txt" ;; esac');
 		PfbConfig::writeSystem('ip/enable_agg', PfbToggle::On);
 		PfbConfig::writeSystem('ip/enable_dup', PfbToggle::On);
 		$this->saveCustomList("203.0.113.1\n");

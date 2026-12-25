@@ -354,7 +354,7 @@ final class SyncPassInventoryResetTest extends TestCase
 	/**
 	 * Given De-Duplication on and two scheduled feed passes that each leave the save latch clear
 	 * When  the second pass runs in the same process
-	 * Then  the recompute memberlist names each feed snapshot once, per family.
+	 * Then  the recompute memberlist names each feed snapshot once, per family, with what its group blocks.
 	 */
 	public function testSecondScheduledPassKeepsTheRecomputeMemberlistNamingEachSnapshotOnce(): void
 	{
@@ -367,8 +367,8 @@ final class SyncPassInventoryResetTest extends TestCase
 		$GLOBALS['pfb']['script']                 = '/bin/true';
 		$snapdir = "{$this->root}/snapshot";
 		$expected = [
-			'v4' => "{$snapdir}/FeedA_v4.snap\n{$snapdir}/FeedB_v4.snap\n",
-			'v6' => "{$snapdir}/FeedC_v6.snap\n{$snapdir}/FeedD_v6.snap\n",
+			'v4' => "{$snapdir}/FeedA_v4.snap alias:pfB_GroupA_v4\n{$snapdir}/FeedB_v4.snap alias:pfB_GroupB_v4\n",
+			'v6' => "{$snapdir}/FeedC_v6.snap alias:pfB_GroupC_v6\n{$snapdir}/FeedD_v6.snap alias:pfB_GroupD_v6\n",
 		];
 
 		sync_package_pfblockerng('cron');

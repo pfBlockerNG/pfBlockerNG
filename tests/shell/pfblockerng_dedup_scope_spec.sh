@@ -183,16 +183,16 @@ Describe 'De-Duplication and what each Deny list blocks'
 	It 'a Custom List counts a row that no list of its direction has, and not one that such a list has'
 		ds_counted() {
 			printf 'C_v4\nD_v4\n' > "$pfbcustomlists"
-			ds_run on off 0 0 'A_v4:in=192.0.2.1' 'C_v4:out=192.0.2.1 192.0.2.2' 'D_v4:in=192.0.2.1 192.0.2.4' || return 1
+			ds_run on off 0 0 'A_v4:in=192.0.2.1' 'B_v4:out=192.0.2.2' 'C_v4:out=192.0.2.1 192.0.2.2' 'D_v4:in=192.0.2.1 192.0.2.4' || return 1
 			for _n in C_v4 D_v4; do echo "$_n: $(tr '\n' ' ' < "${pfbsnap}${_n}.counted" | sed 's/ *$//')"; done
 			ds_show
 		}
 		When call ds_counted
 		The status should be success
-		The line 1 of output should equal 'C_v4: 192.0.2.1 192.0.2.2'
+		The line 1 of output should equal 'C_v4: 192.0.2.1'
 		The line 2 of output should equal 'D_v4: 192.0.2.4'
-		The line 4 of output should equal 'C_v4: 192.0.2.1 192.0.2.2'
-		The line 5 of output should equal 'D_v4: 192.0.2.1 192.0.2.4'
+		The line 5 of output should equal 'C_v4: 192.0.2.1 192.0.2.2'
+		The line 6 of output should equal 'D_v4: 192.0.2.1 192.0.2.4'
 	End
 End
 
@@ -370,7 +370,7 @@ Describe 'lists that all have the same action'
 	ds_same() {
 		_scope="$1"; _dd="$2"; _rm="$3"; _fu="$4"
 		for _s in none "$_scope"; do
-			ds_cleanup; ds_setup; printf 'C_v4\nD_v4 resolved\n' > "$pfbcustomlists"
+			ds_cleanup; ds_setup; printf 'A_v4\nC_v4\nD_v4 resolved\n' > "$pfbcustomlists"
 			for _pass in 1 2; do
 				ds_run "$_dd" "$_rm" 3 "$_fu" "A_v4:${_s}=192.0.2.1 192.0.2.2 198.51.100.0/24" "B_v4:${_s}=192.0.2.1 192.0.2.3 198.51.100.7 203.0.113.${_pass}" \
 					"C_v4:${_s}=192.0.2.4 198.51.100.8" "D_v4:${_s}=192.0.2.5 203.0.113.1" "pfB_Europe_v4:${_s}=192.0.2.9 203.0.113.0/25" || return 1
@@ -433,6 +433,12 @@ Describe 'the closing report and what each Deny list blocks'
 		printf 'C_v4\n' > "$pfbcustomlists"
 		When call ds_report 'A_v4:in=192.0.2.1' 'B_v4:out=192.0.2.6' 'C_v4:out=192.0.2.6 192.0.2.7'
 		The output should equal '[  PASSED  ]|Masterfile/Deny folder uniq check|Deny folder/Masterfile uniq check|'
+	End
+
+	It 'a row that one list holds twice is a repeat, as before'
+		printf 'C_v4\n' > "$pfbcustomlists"
+		When call ds_report 'A_v4:in=192.0.2.1 192.0.2.1' 'B_v4:in=192.0.2.5' 'C_v4:in=192.0.2.6'
+		The output should equal '[  PASSED  ]|Masterfile/Deny folder uniq check|192.0.2.1|Deny folder/Masterfile uniq check|192.0.2.1|'
 	End
 
 	It 'without a member list every list counts as before'
