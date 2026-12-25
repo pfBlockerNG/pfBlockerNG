@@ -13713,7 +13713,8 @@ function pfblockerng_retire_cron_jobs(): void {
 
 
 // Collect 'gateway(s)' and 'gateway group(s)' for Adv. In/Outbound customizations
-function pfb_get_gateways() {
+// A $stored gateway stays an option when it is gone, so that a save does not replace it with 'default' (issue #5939)
+function pfb_get_gateways(string ...$stored): array {
 	$gateway = array();
 	$gateway['default'] = 'default';
 
@@ -13722,6 +13723,9 @@ function pfb_get_gateways() {
 	}
 	foreach (config_get_path('gateways/gateway_group', []) as $item) {
 		$gateway[$item['name']] = $item['name'];
+	}
+	foreach (array_diff($stored, ['']) as $name) {
+		$gateway[$name] ??= sprintf(gettext('%s (not configured)'), $name);
 	}
 
 	return $gateway;

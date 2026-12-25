@@ -29,15 +29,15 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "ba37fd2a37b27e13cdda62bde7f1fd67cf4813b7a88654090a372a7d9748f3be",
-    "pfblockerng_Antarctica.php": "54543002e15a8ece69550be13d7dceb5e91afd2c23ac9a20675b0f2c840e95db",
-    "pfblockerng_Asia.php": "365691e303121f377da614cd353d0f2f528add003701072006438acea052f594",
-    "pfblockerng_Europe.php": "53d7639dbea3a38c6f473488ec1c0ab8676788f472db83cedcd3d33e1137ea27",
-    "pfblockerng_North_America.php": "7c4341323b7cbaa802c4132b62ada9fbbd456e73a712c0915900b3c3294b102d",
-    "pfblockerng_Oceania.php": "a73a49bf097e9577c771b42b245e8f25cbc983172e5d0dd9af02fd82560476c5",
-    "pfblockerng_South_America.php": "8a9de95dc05600ffe433c796f775ececcf831dcf734cd17bfa8813d5689a5a0d",
-    "pfblockerng_Proxy_and_Satellite.php": "d15e50930e259dd4a2e954a793d525294b2b29da63c55eb7d28c3857c213e9a2",
-    "pfblockerng_Top_Spammers.php": "dee4b84d0f83dd2d8bfbb0cbb76bbbd095ba4335d16f0447d4f1d96228290436"
+    "pfblockerng_Africa.php": "ac56f3e5da71a7f28ba0a1dbad2b6963a9550203aa638d51bda06653cad2cefd",
+    "pfblockerng_Antarctica.php": "417914f0dd21562a38223935c3e0ec3256fb42cdc7c29dc22115bb747e250397",
+    "pfblockerng_Asia.php": "3c26c1e406af98a468b7fe23ab95e0e13e876e88abc69f2abc73111490030af5",
+    "pfblockerng_Europe.php": "6e215f5729ed27393df626a04a174e0ef6e1e40587d09bc1f79a88d4fbbdcd16",
+    "pfblockerng_North_America.php": "d5a64272d971b3afb2bced269304410d26d47e48b6496f24bacda3813df2f8d2",
+    "pfblockerng_Oceania.php": "801ba0ae51c752ce9b422464f87fbdafc453090bcd7d584600be110912dd3348",
+    "pfblockerng_South_America.php": "b7099f1e580feaa68f08f0919f4528ed9d417c44141caa7f952025ec0942cfb3",
+    "pfblockerng_Proxy_and_Satellite.php": "a32f97900029d889479cd28e8556b223c0e5529db841ec10e643952ca12afe06",
+    "pfblockerng_Top_Spammers.php": "b05c68ae0482f45f1c8587fc7acdccc4d173c080f4612acd6ad6568b9c61f01c"
   },
   "reputation_empty": "79eb0d7a253545119679adb3e8c9f0bc41e6e140598d91b17aa3e0bc77a39ab0",
   "reputation_populated": "0d4fc8d3102de268b728c55de817a066c6df33cc66a32803be8935d4d71132c3",
@@ -59,5 +59,6 @@
   "reputation_match_lists_amended": "issue #5158: the Reputation help names each Match list Core writes to match/generated; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "refused_write_amended": "issue #5294: each generated continent page and the Reputation page shows an error and the posted form when write_config() refuses the save, and the Reputation page prints its errors below the header and reads a list the browser left out as empty; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
   "reputation_countries_amended": "issues #5862, #5753 and #5864: the Reputation help says that GeoIP networks are neither counted nor replaced and what Max and dMax do without the MaxMind database, and no longer that dMax leaves out a feed named pfB; the continent pages' help says that Reputation does not apply to GeoIP networks; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
-  "gateway_picker_amended": "issue #5908: the Custom Gateway pickers of each generated continent page are built by pfb_name_select(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged"
+  "gateway_picker_amended": "issue #5908: the Custom Gateway pickers of each generated continent page are built by pfb_name_select(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged",
+  "missing_gateway_amended": "issue #5939: each generated continent page reads its settings before it collects the gateways, and passes the stored ones to pfb_get_gateways(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged"
 }

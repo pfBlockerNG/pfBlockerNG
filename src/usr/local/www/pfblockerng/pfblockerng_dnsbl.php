@@ -514,7 +514,7 @@ $ports_list			= implode(',', array_keys($pfb_ac_lists['ports']));
 $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 
 $options_autoproto_in		= $options_autoproto_out	= get_ipprotocols();
-$options_agateway_in		= $options_agateway_out		= pfb_get_gateways();
+$options_agateway_in		= $options_agateway_out		= pfb_get_gateways($pconfig['agateway_in'], $pconfig['agateway_out']);
 
 // TLD data. Defined before the save so the TLD Allow pickers are validated against it,
 // and before the GUI block so $tld_total is in scope for the TLD Allow help text below.

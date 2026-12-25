@@ -216,12 +216,12 @@ $ports_list			= implode(',', array_keys($pfb_ac_lists['ports']));
 $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 
 $options_autoproto_in		= $options_autoproto_out	= get_ipprotocols();
-$options_agateway_in		= $options_agateway_out		= pfb_get_gateways();
 
 $continent_display		= str_replace('_', ' ', "{$continent}");				// Continent name displayed on page
 $conf_type			= 'pfblockerng' . strtolower(str_replace('_', '', $continent_en));	// XML config location
 
 $pfb['geoipconfig'] = config_get_path("installedpackages/{$conf_type}/config/0", []);
+$options_agateway_in		= $options_agateway_out		= pfb_get_gateways($pfb['geoipconfig']['agateway_in'] ?? '', $pfb['geoipconfig']['agateway_out'] ?? '');
 
 $active[$continent_display]	= TRUE;
 

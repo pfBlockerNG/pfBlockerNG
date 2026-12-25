@@ -384,7 +384,7 @@ $ports_list			= implode(',', array_keys($pfb_ac_lists['ports']));
 $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 
 $options_autoproto_in		= $options_autoproto_out	= get_ipprotocols();
-$options_agateway_in		= $options_agateway_out		= pfb_get_gateways();
+$options_agateway_in		= $options_agateway_out		= pfb_get_gateways($pfb_script_row['agateway_in'] ?? '', $pfb_script_row['agateway_out'] ?? '');
 
 $options_order			= [ 'default' => 'Default', 'primary' => 'Primary' ];
 
