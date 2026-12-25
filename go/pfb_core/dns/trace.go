@@ -294,7 +294,7 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 		if (!asked || safe) && hasAddress && !t.q.NoUpstream { // of safe the name redirected to was asked, not the name itself
 			exchange(t.wire) // t.resolution has written what the answer took
 		}
-		if t.Withheld = (&Withheld{Known: !hasAddress || resolved(res) && reads}); hasAddress && t.Withheld.Known {
+		if t.Withheld = (&Withheld{Known: !hasAddress || resolved(res) && reads && (t.qtype != dnsmessage.TypeALL || len(last.Addresses) > 0)}); hasAddress && t.Withheld.Known {
 			t.Withheld.Addresses = last.Addresses
 		}
 	}

@@ -155,26 +155,34 @@ const (
 	KindDNSBL    = "dnsbl"    // DNSBLIP: the addresses that the DNSBL feeds list
 )
 
-// ListKind is the kind of the list name, by the settings. A group that is off, or whose Custom List is empty by now, counts too: the last
-// Update may have published its lists.
+// ListKind is the kind of the list name, by the settings, and by its name for one that they have no more: the last Update may have published
+// it. For the same reason a group that is off, or whose Custom List is empty by now, counts too.
 func ListKind(settings map[string]map[string]any) func(name string) string {
-	kinds := map[string]string{"DNSBLIP_v4": KindDNSBL, "DNSBLIP_v6": KindDNSBL}
+	kinds, resolved := map[string]string{"DNSBLIP_v4": KindDNSBL, "DNSBLIP_v6": KindDNSBL}, map[string]bool{}
 	for _, family := range []string{"ipv4", "ipv6"} {
 		suffix := "_" + short(family)
 		for _, group := range rows(settings["feeds/"+family]["groups"]) {
 			for _, row := range rows(group["feeds"]) {
+				kind := KindFeed
 				if str(row, "format") == "geoip" {
-					kinds[str(row, "header")+suffix] = KindGeoIP
+					kind = KindGeoIP
 				}
+				kinds[str(row, "header")+suffix] = kind
 			}
-			custom := KindCustom
-			if flag(group, "whoisConvert") {
-				custom = KindResolved
-			}
-			kinds[str(group, "name")+"_custom"+suffix] = custom
+			resolved[str(group, "name")+"_custom"+suffix] = flag(group, "whoisConvert")
 		}
 	}
-	return func(name string) string { return cmp.Or(kinds[name], KindFeed) }
+	return func(name string) string {
+		switch {
+		case kinds[name] != "": // a feed may have the name of a Custom List that is empty
+			return kinds[name]
+		case resolved[name]:
+			return KindResolved
+		case strings.HasSuffix(name, "_custom_v4") || strings.HasSuffix(name, "_custom_v6"):
+			return KindCustom
+		}
+		return KindFeed
+	}
 }
 
 // SuppressedList is a list that has an address which Suppression keeps out of the set of Table.

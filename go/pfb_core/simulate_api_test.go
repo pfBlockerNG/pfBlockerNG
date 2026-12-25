@@ -39,7 +39,7 @@ var simulatedHosts = map[string]string{
 	"free.example": "203.0.113.200", "blocked.example": "203.0.113.200", "both.example": "192.0.2.9", "listed.example": "192.0.2.9",
 	"partly.example": "192.0.2.9 203.0.113.200", "alias.example": "tracker.example", "tracker.example": "192.0.2.9", "kids.example": "203.0.113.200",
 	"typed.example": "203.0.113.200", "land.example": "198.51.100.77", "bing.example": "203.0.113.200 3fff::1", "dual.example": "203.0.113.200 3fff::1", "doh.example": "203.0.113.200", "www.typed.example": "203.0.113.200", "sub.blocked.example": "203.0.113.200", "v4.example": "203.0.113.200", "two.example": "192.0.2.9 192.0.2.5",
-	"mapped.example": "::ffff:192.0.2.9", "duck.example": "203.0.113.200 3fff::1", "safe.duck.example": "203.0.113.200", "wpad": "203.0.113.200", "zip": "203.0.113.200",
+	"mapped.example": "::ffff:192.0.2.9", "duck.example": "203.0.113.200 3fff::1", "safe.duck.example": "203.0.113.200", "wpad": "203.0.113.200", "far.example": "near.example", "near.example": "tracker.example", "zip": "203.0.113.200",
 }
 
 func newSimulatorRig(t *testing.T) *simulatorRig {
@@ -359,6 +359,23 @@ func TestSimulateTrafficNamesTheLockToEnd(t *testing.T) {
 	r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "kids.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
 	if got := r.simulate(kidAsks("kids.example")).short(); !strings.HasSuffix(got, "> dns end_lock domain=kids.example") {
 		t.Errorf("a lock on what p.kids permits and Baseline blocks: %s, want end_lock", got)
+	}
+	for _, c := range []struct { // a lock on what would not allow the blocked target far.example leads to
+		locked, policy string
+		edit           func(kids *decider.Layer)
+	}{
+		{"near.example", clientpolicy.Baseline, func(kids *decider.Layer) { kids.Set.Whitelist = []string{"near.example"} }}, // a target before it
+		{"far.example", "p.kids", func(kids *decider.Layer) {
+			kids.Set.Top1mEnabled, kids.Set.Top1m, kids.Deny = true, []string{"far.example"}, []string{"tracker.example"}
+		}},
+	} {
+		r.build(nil, nil)
+		c.edit(&r.layers[0])
+		r.publish()
+		r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: c.locked, Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
+		if got, want := r.simulate(kidAsks("far.example")).short(), "> dns allow_domain domain=far.example policy="+c.policy; !strings.Contains(got, want) {
+			t.Errorf("with %s locked: %s, want %s", c.locked, got, want)
+		}
 	}
 	r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "both.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
 	want := "> dns allow_domain domain=both.example policy=" + clientpolicy.Baseline + " !lock_stays" // nothing allows it: the lock alone does not block

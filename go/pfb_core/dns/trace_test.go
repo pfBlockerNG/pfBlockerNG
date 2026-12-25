@@ -117,7 +117,7 @@ func (r *traceRig) unbound(wire []byte) [][]byte {
 				Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(r.cnames[name] + ".")}})
 			name = r.cnames[name]
 		}
-		if (q.Type == dnsmessage.TypeA || q.Type == dnsmessage.TypeALL) && r.cnames[name] == "" {
+		if (q.Type == dnsmessage.TypeA || q.Type == dnsmessage.TypeALL && name != "minimal.example") && r.cnames[name] == "" {
 			m.Answers = append(m.Answers, dnsmessage.Resource{Header: head(name, dnsmessage.TypeA), Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 9}}})
 		}
 	}
@@ -434,7 +434,7 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 	r := newTraceRig(t, func(r *traceRig) {
 		r.set.SafeSearch = append(r.set.SafeSearch, dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"},
 			dnsbl.SafeSearch{Host: "lost.example", A: "cname", AAAA: "gone.example", List: "youtube"}, dnsbl.SafeSearch{Host: "down.example", A: "cname", AAAA: "broken.example", List: "youtube"})
-		r.set.Feeds[0].Rows = append(r.set.Feeds[0].Rows, "broken.example", "garbled.example", "both.example")
+		r.set.Feeds[0].Rows = append(r.set.Feeds[0].Rows, "broken.example", "garbled.example", "both.example", "minimal.example")
 	})
 	real := []netip.Addr{netip.MustParseAddr("203.0.113.9")}
 	for _, c := range []struct {
@@ -452,6 +452,8 @@ func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
 		{TraceQuery{Name: "broken.example"}, &Withheld{}},         // its lookup fails
 		{TraceQuery{Name: "garbled.example"}, &Withheld{}},        // its answer does not read
 		{TraceQuery{Name: "both.example", Type: 255}, &Withheld{true, real}},
+		{TraceQuery{Name: "shop.example", Type: 255, Client: netip.MustParseAddr(tracedKid)}, &Withheld{true, real}},
+		{TraceQuery{Name: "minimal.example", Type: 255}, &Withheld{}},          // RFC 8482: a server need not say all to ANY
 		{TraceQuery{Name: "ads.example", Type: 16}, &Withheld{Known: true}},    // a TXT record has no address
 		{TraceQuery{Name: "search.example", Type: 28}, &Withheld{Known: true}}, // the redirect has no IPv6
 		{TraceQuery{Name: "v4.example", Type: 28}, &Withheld{Known: true}},

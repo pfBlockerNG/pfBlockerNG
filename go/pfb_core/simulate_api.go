@@ -390,28 +390,41 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 }
 
 // decidedBy is the layer that hides the addresses, with what it says of a name, and that name: t's own, or a CNAME target. lock is the domain
-// whose temporary lock takes away what would allow the name there or in a layer before, "" for none.
+// whose temporary lock takes away what would allow the name there, or in a layer before; "" for none.
 func decidedBy(t dns.Trace) (layer decider.LayerTrace, name, lock string) {
+	var layers []decider.LayerTrace // of t's own name
+	name = t.Name
 	note := func(n decider.NameTrace) {
 		if lock == "" && n.Temporary == "lock" {
 			lock = n.Lock
 		}
 	}
-	name = t.Name
 	for _, s := range t.Segments {
 		switch d := s.Details.(type) {
 		case []decider.LayerTrace:
-			for _, l := range d {
-				layer = l
-				note(l.NameTrace)
-			}
+			layers = d
 		case []decider.AliasTrace:
-			for _, a := range d {
-				if note(a.NameTrace); a.Blocked && s.Status == dns.Blocked {
-					return decider.LayerTrace{NameTrace: a.NameTrace}, a.Name, lock
+			i := slices.IndexFunc(d, func(a decider.AliasTrace) bool { return a.Blocked })
+			if s.Status != dns.Blocked || i < 0 {
+				continue
+			}
+			layer, name = decider.LayerTrace{NameTrace: d[i].NameTrace}, d[i].Name
+			for _, a := range d[:i+1] {
+				if a.Name == name { // a Permit of another target settles that one alone
+					note(a.NameTrace)
 				}
 			}
+			for _, l := range layers {
+				if l.Policy == d[i].Policy { // what allows t's own name there need not cover its targets: the target's lock above says
+					break
+				}
+				note(l.NameTrace)
+			}
+			return layer, name, lock
 		}
+	}
+	for _, layer = range layers {
+		note(layer.NameTrace)
 	}
 	return layer, name, lock
 }
