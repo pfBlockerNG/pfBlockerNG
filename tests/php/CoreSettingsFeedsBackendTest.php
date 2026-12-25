@@ -16,8 +16,9 @@ use PHPUnit\Framework\TestCase;
  *   - a new group or feed is appended with its projected keys only; a projected one missing from Core's list is deleted;
  *   - what does not project (a group or feed the read leaves out, a key no native field maps to) is never touched;
  *   - credentials go back into the URL's userinfo, a file:// URL back to its local path, an ASN source is stored HTML-escaped;
- *   - bindAddress is an interface's IPv4 address, mapped to and from `srcint` through the adapter's interface seam; an address no
- *     interface holds, like any value outside a field's rule, is invalid_argument naming the field, and changes nothing.
+ *   - bindAddress and bindAddressV6 are an interface's IPv4 and IPv6 address, mapped together to and from `srcint` through the
+ *     adapter's interface seam; a pair no interface has, like any value outside a field's rule, is invalid_argument naming the
+ *     field, and changes nothing.
  *   - the adapter leaves out and never touches what it cannot project faithfully (issue #3946): a group whose Source Interface does not
  *     resolve to an address, whose name or whose rows' headers Core can then not repeat; a custom list is read as valid UTF-8, a script
  *     name is a plain file name, and a changed custom list is flagged for a rebuild, as the Groups editor flags it, once the write is stored.
@@ -35,7 +36,8 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	private const MESSAGE = '[pfBlockerNG] pfBlockerNG Core saved the settings';
 
 	/** The interfaces the seam reports: realif => its IPv4 and its IPv6 address ('' for one it does not have). */
-	private const INTERFACES = ['em0' => ['192.0.2.1', '2001:db8::1'], 'em1' => ['10.0.0.1', ''], 'em2' => ['', ''], 'em3' => ['', '2001:db8::3']];
+	private const INTERFACES = ['em0' => ['192.0.2.1', '2001:db8::1'], 'em1' => ['10.0.0.1', ''], 'em2' => ['', ''], 'em3' => ['', '2001:db8::3'],
+		'em4' => ['0.0.0.0', ''], 'em5' => ['0.0.0.0', '']];
 
 	/** The list folders a rebuild marker lands in, each as the sandbox folder name => the $pfb key that holds its path. */
 	private const LIST_FOLDERS = ['deny' => 'denydir', 'permit' => 'permitdir', 'match' => 'matchdir', 'native' => 'nativedir', 'dnsbl' => 'dnsdir'];
@@ -225,24 +227,85 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		return array_map(static fn(array $g): array => [$g['bindAddress'] ?? NULL, $g['bindAddressV6'] ?? NULL], array_column($read['settings'][$projection]['groups'], NULL, 'name'));
 	}
 
-	public function testAnInterfacesAddressesAreReadFromPfSenseAndAnUnspecifiedOrZonedOneIsNone(): void
+	/**
+	 * The addresses the adapter reads with pfSense answering these; the config is restored in tearDown().
+	 *
+	 * @param array<string, string> $names realif => interface name
+	 * @param array<string, string> $v4 realif => IPv4 address
+	 * @param array<string, string> $v6 device => IPv6 address
+	 * @param array<string, string> $inet6 interface name => the device pfSense gives for its IPv6
+	 */
+	private static function addressesFromPfSense(array $names, array $v4, array $v6, array $inet6 = []): array
 	{
-		$doubles = ['pfb_test_realif_list', 'pfb_test_find_interface_ip', 'pfb_test_find_interface_ipv6'];
-		$prior = array_intersect_key($GLOBALS, array_flip($doubles));
-		$GLOBALS['pfb_test_realif_list'] = ['em0' => 'wan', 'em1' => 'lan', 'em2' => 'opt1', 'em3' => 'opt2', 'em4' => 'opt3'];
-		$GLOBALS['pfb_test_find_interface_ip'] = ['em0' => '192.0.2.1', 'em1' => '0.0.0.0', 'em4' => '192.0.2.4'];
-		$GLOBALS['pfb_test_find_interface_ipv6'] = ['em0' => '2001:db8::1', 'em1' => '2001:db8::2', 'em2' => '::', 'em4' => 'fe80::1%em4'];
+		$doubles = ['pfb_test_realif_list' => $names, 'pfb_test_find_interface_ip' => $v4, 'pfb_test_find_interface_ipv6' => $v6, 'pfb_test_real_interface_inet6' => $inet6];
+		$prior = array_intersect_key($GLOBALS, $doubles);
+		foreach ($doubles as $name => $value) {
+			$GLOBALS[$name] = $value;
+		}
 		try {
-			$this->assertSame(['em0' => ['192.0.2.1', '2001:db8::1'], 'em1' => ['', '2001:db8::2'], 'em2' => ['', ''], 'em3' => ['', ''], 'em4' => ['192.0.2.4', '']],
-				pfb_core_interface_addresses());
+			return pfb_core_interface_addresses();
 		} finally {
-			foreach ($doubles as $double) {
-				unset($GLOBALS[$double]);
+			foreach (array_keys($doubles) as $name) {
+				unset($GLOBALS[$name]);
 			}
 			foreach ($prior as $name => $value) {
 				$GLOBALS[$name] = $value;
 			}
 		}
+	}
+
+	public function testAnInterfacesAddressesAreReadFromPfSenseAndAnUnspecifiedOrZonedOneIsNone(): void
+	{
+		$this->assertSame(['em0' => ['192.0.2.1', '2001:db8::1'], 'em1' => ['', '2001:db8::2'], 'em2' => ['', ''], 'em3' => ['', ''], 'em4' => ['192.0.2.4', '']],
+			self::addressesFromPfSense(['em0' => 'wan', 'em1' => 'lan', 'em2' => 'opt1', 'em3' => 'opt2', 'em4' => 'opt3'],
+				['em0' => '192.0.2.1', 'em1' => '0.0.0.0', 'em4' => '192.0.2.4'],
+				['em0' => '2001:db8::1', 'em1' => '2001:db8::2', 'em2' => '::', 'em4' => 'fe80::1%em4']));
+	}
+
+	/** Core fails the feeds of a group with 0.0.0.0 and keeps their lists; a group that did not project would lose them at the next Update. */
+	public function testAnUnspecifiedIPv4AddressIsGivenToCoreWhenTheInterfaceHasNoUsableIPv6One(): void
+	{
+		$this->assertSame(['em0' => ['0.0.0.0', ''], 'em1' => ['0.0.0.0', ''], 'em2' => ['0.0.0.0', '']],
+			self::addressesFromPfSense(['em0' => 'wan', 'em1' => 'lan', 'em2' => 'opt1'], ['em0' => '0.0.0.0', 'em1' => '0.0.0.0', 'em2' => '0.0.0.0'],
+				['em1' => '::', 'em2' => 'fe80::1%em2']));
+	}
+
+	/** @return array<string, array{0: string, 1: string, 2: string}> pfSense's IPv6 type, the device it names for IPv6, the IPv6 address read */
+	public static function ipv6Devices(): array
+	{
+		return [
+			'6rd'                                         => ['6rd', 'wan_stf', '2001:db8:6::1'],
+			'6to4'                                        => ['6to4', 'wan_stf', '2001:db8:6::1'],
+			'DHCPv6 on the port below PPPoE'              => ['dhcp6', 'em0', '2001:db8:e::1'],
+			'SLAAC on the port below PPPoE'               => ['slaac', 'em0', '2001:db8:e::1'],
+			'DHCPv6 over PPPoE'                           => ['dhcp6', 'pppoe0', '2001:db8:0::1'],
+			// pfSense names the port below for these too, but gives a static address to the PPPoE device, and none to the port
+			'a static address over PPPoE'                 => ['2001:db8:0::1', 'em0', '2001:db8:0::1'],
+			'no IPv6 on PPPoE, the port is another\'s'    => ['', 'em0', '2001:db8:0::1'],
+		];
+	}
+
+	#[DataProvider('ipv6Devices')]
+	public function testTheIPv6AddressIsReadFromTheDeviceThatPfSenseKeepsItOn(string $type, string $device, string $address): void
+	{
+		config_set_path('interfaces/wan', ['if' => 'pppoe0', 'ipaddr' => 'pppoe', 'ipaddrv6' => $type]);
+
+		$this->assertSame(['pppoe0' => ['192.0.2.1', $address]],
+			self::addressesFromPfSense(['pppoe0' => 'wan'], ['pppoe0' => '192.0.2.1'],
+				['pppoe0' => '2001:db8:0::1', 'em0' => '2001:db8:e::1', 'wan_stf' => '2001:db8:6::1'], ['wan' => $device]));
+	}
+
+	public function testAGroupOnAnInterfaceWithoutAnAddressYetKeepsItsInterfaceWhenWrittenBack(): void
+	{
+		$this->arrange([self::V4 => [['srcint' => 'em5'] + self::v4Group()]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+		$this->assertSame(['Spam' => ['0.0.0.0', '']], self::bound($read, 'feeds/ipv4'));
+		$settings['feeds/ipv4']['groups'][0]['action'] = 'Deny_Both';
+
+		$this->assertWritten($this->write($settings, $read['revision']));
+
+		$this->assertSame('em5', config_get_path(self::V4 . '/0/srcint'), 'em4 has the same addresses and comes first');
 	}
 
 	/** @return array<string, array{0: string, 1: string, 2: string, 3: string}> the stored srcint, the addresses Core writes, and the srcint stored then */

@@ -4,6 +4,7 @@ package feedfetch_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -147,8 +148,11 @@ func TestADownloadLeavesFromTheBindAddressOfTheFamilyItConnectsTo(t *testing.T) 
 					}
 				}
 				check("rsync", res, list, "r\n", bound, []string{c.want})
-				if to := "rsync://" + map[bool]string{true: "[::1]", false: "127.0.0.1"}[c.want == "::1"] + "/m/l"; c.want != "" && !noFilter &&
-					!strings.Contains(recorded("args"), to+"\n") {
+				to := "rsync://" + map[bool]string{true: "[::1]", false: "127.0.0.1"}[c.want == "::1"] + "/m/l"
+				if noFilter {
+					to = "rsync://feed.example/m/l" // the name, for rsync to try the host's other addresses of the family
+				}
+				if c.want != "" && !strings.Contains(recorded("args"), to+"\n") {
 					t.Errorf("rsync arguments %q, want the source %s", recorded("args"), to)
 				}
 				if c.want == "" && recorded("args") != "<none>" {
@@ -286,5 +290,94 @@ func TestWithTheFilterOffTheNextAddressIsTriedFromItsOwnFamily(t *testing.T) {
 		BindAddr: netip.MustParseAddr("127.0.0.2"), BindAddrV6: netip.MustParseAddr("::1")})
 	if !res.OK || published(t, feed) != "web\n" || hits.Load() != 1 {
 		t.Fatalf("%+v, published %q after %d requests, want the list over IPv4", res, published(t, feed), hits.Load())
+	}
+}
+
+// boundRequests is a request of each kind for feed.example, to the ports of a web server and an FTP stub, with a source address of each family.
+func boundRequests(web, ftp string) map[string]feedfetch.Request {
+	reqs := map[string]feedfetch.Request{
+		"http":  {URL: "http://feed.example:" + web + "/list"},
+		"ftp":   {URL: "ftp://feed.example:" + ftp + "/list.txt"},
+		"rsync": {URL: "rsync://feed.example/m/l", Rsync: true},
+	}
+	for kind, req := range reqs {
+		req.Timeout, req.BindAddr, req.BindAddrV6 = 30*time.Second, netip.MustParseAddr("127.0.0.2"), netip.MustParseAddr("::1")
+		reqs[kind] = req
+	}
+	return reqs
+}
+
+// The connection goes to an address of the lookup that the filter judged, whatever a later lookup answers.
+func TestABoundDownloadConnectsToTheJudgedAddressWhenALaterLookupDiffers(t *testing.T) {
+	needLoopbacks(t)
+	web, webSources := webServer(t)
+	stub := newFTPStubOn(t, ":0", nil)
+	for kind, req := range boundRequests(web, strconv.Itoa(stub.ln.Addr().(*net.TCPAddr).Port)) {
+		lookups := 0
+		ingest := func(resolve func() []netip.Addr) (feedfetch.Result, string) {
+			bin, recorded := recordingRsync(t)
+			f, feed := quickFetcher(t)
+			f.RsyncBin = bin
+			f.Resolve = func(context.Context, string) ([]netip.Addr, error) { lookups++; return resolve(), nil }
+			return f.Ingest(context.Background(), feed, req), recorded("args")
+		}
+		ingest(func() []netip.Addr { return addrs("10.0.0.1") })
+		judged := lookups + 1 // the entry gate's lookups, and the one the transfer judges
+		lookups = 0
+		res, args := ingest(func() []netip.Addr {
+			if lookups > judged {
+				return slices.Clone(v6Host) // answers too, and nothing judged it
+			}
+			return slices.Clone(v4Host)
+		})
+		if !res.OK || kind == "rsync" && !strings.Contains(args, "--address=127.0.0.2\nrsync://127.0.0.1/m/l\n") {
+			t.Errorf("%s: %+v, rsync %q, want the list from 127.0.0.1", kind, res, args)
+		}
+	}
+	if got := append(webSources(), stub.sources()...); !slices.Equal(got, []string{"127.0.0.2", "127.0.0.2", "127.0.0.2"}) {
+		t.Errorf("connections from %q, want one for HTTP and two for FTP, all from 127.0.0.2", got)
+	}
+}
+
+// A host that stops resolving after the entry gate is no missing family: the interface has nothing to do with it.
+func TestALookupThatFailsAfterTheEntryGateIsNoMissingFamily(t *testing.T) {
+	for kind, req := range boundRequests("9", "9") {
+		bin, recorded := recordingRsync(t)
+		f, feed := quickFetcher(t)
+		f.RsyncBin, f.NoFilter = bin, true
+		lookups := 0
+		f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
+			if lookups++; lookups > 1 {
+				return nil, errors.New("no such host")
+			}
+			return slices.Clone(dualHost), nil
+		}
+		res := f.Ingest(context.Background(), feed, req)
+		want := map[string]string{"http": "curl_incomplete", "ftp": "curl_incomplete", "rsync": "feed host did not resolve"}[kind]
+		if res.OK || res.Reason != want || lookups < 2 || recorded("args") != "<none>" {
+			t.Errorf("%s: %+v after %d lookups, rsync %q; want %q", kind, res, lookups, recorded("args"), want)
+		}
+	}
+}
+
+// With the feed-host filter on, an address that does not answer fails the feed; a proxy's addresses are tried in turn all the same.
+func TestWithTheFilterOnOnlyTheFirstUsableAddressIsTried(t *testing.T) {
+	needLoopbacks(t)
+	web, hits := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "web\n") }) // on 127.0.0.1 alone
+	stub := newFTPStubOn(t, "127.0.0.1:0", nil)
+	reqs := boundRequests(port(t, web), strconv.Itoa(stub.ln.Addr().(*net.TCPAddr).Port))
+	for _, kind := range []string{"http", "ftp"} {
+		for _, proxied := range []bool{false, true} {
+			f, feed := quickFetcher(t)
+			f.Resolve, f.Self = answer(addrs("127.0.0.3", "127.0.0.1", "203.0.113.5")), addrs("127.0.0.3")
+			if proxied {
+				f.Proxy, _ = url.Parse("http://proxy.example:" + port(t, web))
+			}
+			before := int(hits.Load()) + len(stub.sources())
+			res := f.Ingest(context.Background(), feed, reqs[kind])
+			if reached := int(hits.Load())+len(stub.sources()) > before; res.OK != proxied || reached != proxied || !proxied && res.Reason != "curl_incomplete" {
+				t.Errorf("%s, proxied %t: %+v, second address reached %t; want both %t", kind, proxied, res, reached, proxied)
+			}
+		}
 	}
 }
