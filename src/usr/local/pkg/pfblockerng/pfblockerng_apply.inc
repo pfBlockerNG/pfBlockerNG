@@ -102,6 +102,10 @@ function pfb_ip_regex_config(): array {
 	];
 }
 
+// A URL in a row of a list, for an 'i' pattern (issue #5504). '&' is an ordinary URL byte; the group repeats only at the ';' of
+// an escaped ampersand. A scheme right after a digit, '+', '.' or '-' is none.
+const PFB_IP_URL = '(?<![a-z0-9+.\-])(?:https?+:|[a-z][a-z0-9+.\-]*+:\/\/)(?:[^\s,;|"\'<>]++|(?<=&amp|&#38|&#038|&#x26);)*+';
+
 function pfb_ip_regex_matches(string $family, string $line, array $config, ?string $row = NULL): array {
 	if ($family === 'v4') {
 		if (substr_count($line, '.') < 3) {
@@ -117,12 +121,11 @@ function pfb_ip_regex_matches(string $family, string $line, array $config, ?stri
 		return [];
 	}
 	$found = preg_match_all($pattern, $line, $matches) ? $matches[0] : [];
-	// A '/N' is a prefix length only when that same match also stands outside every URL of the row. '&' is an
-	// ordinary URL byte; the group repeats only at the ';' of an escaped ampersand. A failed replace keeps no
-	// prefix length. A scheme right after a digit, '+', '.' or '-' is none (issue #5504).
+	// A '/N' is a prefix length only when that same match also stands outside every URL of the row. A failed
+	// replace keeps no prefix length (issue #5504).
 	$row ??= $line;
 	if (str_contains(implode("\n", $found), '/')) {
-		$bare = (string) preg_replace('/(?<![a-z0-9+.\-])(?:https?+:|[a-z][a-z0-9+.\-]*+:\/\/)(?:[^\s,;|"\'<>]++|(?<=&amp|&#38|&#038|&#x26);)*+/i', ' ', $row);
+		$bare = (string) preg_replace('/' . PFB_IP_URL . '/i', ' ', $row);
 		if ($bare === $row) {
 			return $found;
 		}
@@ -864,20 +867,39 @@ function pfb_ipv6_same_64(string $start, string $end): bool {
 	return $start !== NULL && $end !== NULL && strncmp($start, $end, 19) === 0;
 }
 
-// TRUE when [$start, $start+$length) lies in the authority of a scheme:// URL that starts in the 4096 bytes before it
-// and is not the whole host (issue #5505). A whole host, after '//' or '@' and in brackets or not, loads; so does a range
-// after a ':' that ends the row or stands before a blank, '#' or a column separator, as in a PeerGuardian 'name:range' row.
-function pfb_ip_range_in_url_authority(string $text, int $start, int $length): bool {
+// TRUE when the range at [$start, $start+$length) of the row is part of a URL, so it does not load (issues #5505, #5997).
+// These load: a whole host, after '//' or '@' and in brackets or not; a range after a ':' that ends the row or stands before
+// a blank, '#' or a column separator, as in a PeerGuardian 'name:range' row; and a range in the path, query or fragment that
+// also stands outside every URL of the row, as in the text of a link. $pair is its two ends without leading zeros.
+function pfb_ip_range_in_url(string $row, int $start, int $length, array $pair, array $config): bool {
+	// (*SKIP)(*F) goes on after a URL that ends before the range, so the search stays linear. A failed search loads nothing.
+	$held = preg_match('/' . PFB_IP_URL . '(?:\z|(*SKIP)(*F))/i', substr($row, 0, $start), $url);
+	if ($held === FALSE) {
+		return TRUE;
+	}
+	if ($held !== 1) {
+		return FALSE;
+	}
+	$rest  = substr($row, $start + $length);
 	$break = '\/\\\\?#\s,;|"\'()<>';
-	if (!preg_match('/(?<![a-z0-9+.\-])[a-z][a-z0-9+.\-]*:\/\/([^' . $break . ']*)$/Di', substr($text, max(0, $start - 4096), min($start, 4096)), $url)) {
+	if (str_ends_with($url[0], ':') && preg_match('/^(?:$|[\s#,;|"\'])/D', $rest) === 1) {
 		return FALSE;
 	}
-	$rest = substr($text, $start + $length);
-	if (preg_match('/(?:^|@)\[?$/D', $url[1]) &&
-	    preg_match('/^(?::\d*)?(?![\w.%:\-\x80-\xff])[^@' . $break . ']*+(?:$|[' . $break . '])/D', $rest)) {
-		return FALSE;
+	$auth = (string) preg_replace('/^(?:https?:[\/\\\\]*|[a-z][a-z0-9+.\-]*:\/\/)/i', '', $url[0]);
+	if (preg_match('/^[^' . $break . ']*$/D', $auth) === 1) {
+		return !(preg_match('/(?:^|@)\[?$/D', $auth) === 1 &&
+		    preg_match('/^(?::\d*)?(?![\w.%:\-\x80-\xff])[^@' . $break . ']*+(?:$|[' . $break . '])/D', $rest) === 1);
 	}
-	return !(str_ends_with($url[1], ':') && preg_match('/^(?:$|[\s#,;|"\'])/D', $rest));
+	$bare = preg_replace('/' . PFB_IP_URL . '/i', ',', $row);
+	if (!is_string($bare) || !preg_match_all($config['range'], $bare, $found)) {
+		return TRUE;
+	}
+	foreach ($found[1] as $i => $first) {
+		if (preg_replace('/\b0+(?=\d)/', '', [$first, $found[2][$i]]) === $pair) {
+			return FALSE;
+		}
+	}
+	return TRUE;
 }
 
 /**
@@ -928,6 +950,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	$pfb_padding = '/\b0+(?=\d)/';
 	$pfb_name_cut = '';
 	$pfb_auto_span = 0;
+	$pfb_unblanked = NULL;	// the row before a host is blanked in $raw_line, which keeps its length
 
 	if ($vtype == '_v4') {
 		// iBlocklist/PeerGuardian ".p2p": "<Org Name>:<start-ip>-<end-ip>" (sample "JKS Media, LLC:4.53.2.12-4.53.2.15").
@@ -983,6 +1006,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				if (preg_match('/[%\x80-\xff]/', $pfb_host)) {
 					$pfb_rest = substr_replace($pfb_rest, str_repeat(' ', $pfb_length), $pfb_start, $pfb_length);
 					$raw_line = $pfb_scheme[0] . $pfb_rest;
+					$pfb_unblanked = $pfb_whole;
 				}
 			}
 			if ($pfb_numeric !== NULL && $pfb_numeric['ip'] !== $pfb_host) {
@@ -999,6 +1023,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				}
 				// The host was the first entry of the row, so no range of the rest loads.
 				$raw_line = preg_replace($config['range'], ',', substr($pfb_rest, strlen($pfb_authority)));
+				$pfb_unblanked = NULL;
 			}
 		} elseif (($pfb_mapped = pfb_ipv4_from_mapped($pfb_whole)) !== NULL) {
 			// A whole-line IPv4-mapped IPv6 address on a v4 list is its IPv4 address.
@@ -1067,7 +1092,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			$matches = preg_replace($pfb_padding, '', explode('-', $line));
 			if (count($matches) == 2 && validate_ipv4($matches[0]) && validate_ipv4($matches[1])) {
 				$pfb_len = $pfb_auto_span !== 0 ? $pfb_auto_span : strlen($line);
-				if (pfb_ip_range_in_url_authority($result['line'], strlen($pfb_name_cut), $pfb_len)) {
+				if (pfb_ip_range_in_url($result['line'], strlen($pfb_name_cut), $pfb_len, $matches, $config)) {
 					$a_cidr = ip_range_to_subnet_array($matches[0], $matches[1]);
 					if (!empty($a_cidr)) {
 						foreach ($a_cidr as $cidr) {
@@ -1131,8 +1156,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		if (strpos($raw_line, '-') !== FALSE && strpos($raw_line, '.') !== FALSE &&
 			preg_match($config['range'], $raw_line, $matches, PREG_OFFSET_CAPTURE)) {
 			if (preg_match($config['ipv4'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) && $pfb_first[0][1] === $matches[0][1]) {
-				if (pfb_ip_range_in_url_authority($pfb_name_cut . $raw_line, strlen($pfb_name_cut) + $matches[0][1], strlen($matches[0][0]))) {
-					$pfb_pair = preg_replace($pfb_padding, '', [$matches[1][0], $matches[2][0]]);
+				$pfb_pair = preg_replace($pfb_padding, '', [$matches[1][0], $matches[2][0]]);
+				if (pfb_ip_range_in_url($pfb_unblanked ?? $pfb_name_cut . $raw_line, strlen($pfb_name_cut) + $matches[0][1],
+				    strlen($matches[0][0]), $pfb_pair, $config)) {
 					$a_cidr = ip_range_to_subnet_array($pfb_pair[0], $pfb_pair[1]);
 					$pfb_loads = FALSE;
 					if (!empty($a_cidr)) {
@@ -1140,7 +1166,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 							$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
 							if (!pfb_is_empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
 								$pfb_loads = TRUE;
-							} elseif (!$resolved) {
+							} elseif ($resolved) {
+								$result['suppressed'] = TRUE;
+							} else {
 								$result['parse_fail_delta']++;
 							}
 						}
@@ -1151,7 +1179,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					}
 					$pfb_dropped = TRUE;
 				} else {
-					$pfb_range = preg_replace($pfb_padding, '', [$matches[1][0], $matches[2][0]]);
+					$pfb_range = $pfb_pair;
 				}
 			}
 			// The ends of a range are no single addresses, whether the range loads or not.
