@@ -552,9 +552,9 @@ if ($_POST && isset($_POST['save'])) {
 
 	// issue #5907: a group of GeoIP feeds alone follows the country data
 	$pfb_posted_rows = array();
-	foreach ($_POST as $key => $value) {
-		if (str_starts_with((string) $key, 'url-')) {
-			$pfb_posted_rows[] = array('url' => $value, 'format' => $_POST['format-' . substr((string) $key, 4)] ?? '');
+	foreach ($_POST as $pfb_field => $pfb_posted) {
+		if (str_starts_with((string) $pfb_field, 'url-')) {
+			$pfb_posted_rows[] = array('url' => $pfb_posted, 'format' => $_POST['format-' . substr((string) $pfb_field, 4)] ?? '');
 		}
 	}
 	if (($_POST['cron'] ?? '') === 'Never' && pfb_group_geoip_only(array('row' => $pfb_posted_rows, 'whois_convert' => $_POST['whois_convert'] ?? ''))) {
