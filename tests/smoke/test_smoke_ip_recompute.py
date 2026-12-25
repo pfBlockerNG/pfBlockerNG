@@ -103,6 +103,7 @@ deploy shape.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import subprocess
 import uuid
@@ -250,6 +251,99 @@ def test_recompute_dedup_ownership_across_overlapping_feeds(deployed_vm: SmokeVM
     assert not h.member_covers(b_members, "203.0.113.44"), (
         f"pf table {spec_b.alias} kept the containment-overlap row it should have lost: {b_members}"
     )
+
+
+# --------------------------------------------------------------------------- #
+# #6006 -- a row leaves a list only for one that blocks the same directions
+# --------------------------------------------------------------------------- #
+
+
+def test_dedup_keeps_an_address_for_every_direction(deployed_vm: SmokeVM) -> None:
+    """De-Duplication on: an address stays in the pf table of every direction it is blocked in.
+
+    Scenario: four IPv4 groups and two IPv6 groups share one address each.
+      Given groups with Deny Inbound, Deny Outbound, Deny Both and Deny Inbound again, in this order,
+      When an ``updateip`` reload runs,
+      Then the first three tables hold the shared address, and the fourth does not: Deny Both stands in for it,
+      And both IPv6 tables (Deny Inbound, then Deny Outbound) hold theirs.
+      When only the action of the second group changes to Deny Inbound and a plain ``update`` runs,
+      Then its table loses the shared address, which the first group blocks inbound,
+      And it is back after the action changes back.
+    """
+    shared, shared6 = "172.104.81.9", "2600:3c00:81::9"
+    h.set_ip_dedup(deployed_vm, True)
+    h.set_ip_reputation(deployed_vm)
+    h.set_ip_suppression(deployed_vm, enabled=False)
+
+    def group(name: str, action: str, own: str, family: str = "v4") -> h.IpCase:
+        both = shared if family == "v4" else shared6
+        feed = h.write_local_feed(deployed_vm, f"{name}.txt", f"{both}\n{own}\n")
+        return h.IpCase(aliasname=name, feed_url=feed, header=name, action=action, family=family)
+
+    first = group("dir1", "Deny_Inbound", "172.104.81.21")
+    second = group("dir2", "Deny_Outbound", "172.104.81.22")
+    third = group("dir3", "Deny_Both", "172.104.81.23")
+    fourth = group("dir4", "Deny_Inbound", "172.104.81.24")
+    six_in = group("dir6in", "Deny_Inbound", "2600:3c00:81::21", "v6")
+    six_out = group("dir6out", "Deny_Outbound", "2600:3c00:81::22", "v6")
+    specs = [first, second, third, fourth, six_in, six_out]
+    h.inject_ip_lists(deployed_vm, specs)
+    h.reload(deployed_vm, "updateip", wait_unbound=False)
+    h.apply_filter_sync(deployed_vm)
+
+    def tables() -> dict[str, list[str]]:
+        return {spec.aliasname: sorted(h.pfctl_table_members(deployed_vm, spec.alias)) for spec in specs}
+
+    settled = {
+        "dir1": [shared, "172.104.81.21"],
+        "dir2": ["172.104.81.22", shared],
+        "dir3": ["172.104.81.23", shared],
+        "dir4": ["172.104.81.24"],
+        "dir6in": ["2600:3c00:81::21", shared6],
+        "dir6out": ["2600:3c00:81::22", shared6],
+    }
+    settled = {name: sorted(rows) for name, rows in settled.items()}
+    assert tables() == settled
+
+    h.inject_ip_lists(deployed_vm, [first, dataclasses.replace(second, action="Deny_Inbound"), *specs[2:]])
+    h.reload(deployed_vm, "update", wait_unbound=False)
+    h.apply_filter_sync(deployed_vm)
+    assert tables() == {**settled, "dir2": ["172.104.81.22"]}, "a changed action alone must recompute the lists"
+
+    h.inject_ip_lists(deployed_vm, specs)
+    h.reload(deployed_vm, "update", wait_unbound=False)
+    h.apply_filter_sync(deployed_vm)
+    assert tables() == settled, "the outbound list must get the shared address back"
+
+
+def test_pmax_range_is_in_a_list_of_every_direction(deployed_vm: SmokeVM) -> None:
+    """pMax on, De-Duplication off: a /24 over the limit goes into the first list of each direction that had rows of it.
+
+    Scenario: Deny Inbound, Deny Outbound and Deny Outbound again share ``172.104.82.0/24``.
+      Given each list has one address of the /24 and one of its own (3 > pMax 2),
+      When an ``updateip`` reload runs,
+      Then the pf tables of the first two hold the /24, and the third holds only its own address.
+    """
+    h.set_ip_dedup(deployed_vm, False)
+    h.set_ip_reputation(deployed_vm, drep=False, prep=True, pmax=2)
+    h.set_ip_suppression(deployed_vm, enabled=False)
+    try:
+        specs = []
+        for n, action in enumerate(("Deny_Inbound", "Deny_Outbound", "Deny_Outbound"), start=1):
+            feed = h.write_local_feed(deployed_vm, f"rng{n}.txt", f"172.104.82.{n}\n172.104.9{n}.9\n")
+            specs.append(h.IpCase(aliasname=f"rng{n}", feed_url=feed, header=f"rng{n}", action=action))
+        h.inject_ip_lists(deployed_vm, specs)
+        h.reload(deployed_vm, "updateip", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+
+        tables = {spec.aliasname: sorted(h.pfctl_table_members(deployed_vm, spec.alias)) for spec in specs}
+        assert tables == {
+            "rng1": ["172.104.82.0/24", "172.104.91.9"],
+            "rng2": ["172.104.82.0/24", "172.104.92.9"],
+            "rng3": ["172.104.93.9"],
+        }
+    finally:
+        h.set_ip_reputation(deployed_vm)
 
 
 # --------------------------------------------------------------------------- #
