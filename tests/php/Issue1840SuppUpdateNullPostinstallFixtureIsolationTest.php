@@ -25,7 +25,7 @@ final class Issue1840SuppUpdateNullPostinstallFixtureIsolationTest extends TestC
 
 		try {
 			$GLOBALS['g'] = $incomingG;
-			$fixture = new TickExtrasOrderingTest('testDueExtrasRunDccThenBlThenFeedAndIgnoreApplyWindow');
+			$fixture = new TickExtrasOrderingTest('testDueExtrasRunDccThenBlThenFeed');
 			$setUp = new ReflectionMethod($fixture, 'setUp');
 			$tearDown = new ReflectionMethod($fixture, 'tearDown');
 

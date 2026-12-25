@@ -380,8 +380,7 @@ The receiver's own `syncscope` is not consulted.
   path, and starts the direct `pfblockerng.php tick` verb in the background.
 - The tick applies pending changes through its manual-apply branch
   (`pfblockerng_extra.inc:6449`, `:6595-6611`). The change takes effect right after the receive instead of at the next `*/15` cron tick
-  (`pfblockerng.inc:8819`). (The apply window that could hold it back is removed, issue #5991.) A failed apply
-  keeps the pending marker, as it does today. The receive record states only that the
+  (`pfblockerng.inc:8819`). A failed apply keeps the pending marker, as it does today. The receive record states only that the
   configuration was accepted; the apply has its own record (see [Reporting](#reporting), item 4).
 - Legacy-scope receives trigger no apply, so their behaviour is unchanged.
 - **Received-digest suppression, in any scope.** After every accepted policy receive the node

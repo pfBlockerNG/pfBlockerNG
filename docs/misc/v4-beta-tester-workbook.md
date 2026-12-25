@@ -779,7 +779,8 @@ applied as add/remove on the live table.
 ### Pending changes
 
 Saving General / IP / DNSBL / Feeds often only *queues* the change. They
-apply when you **Run Now**, or when a **scheduled feed pass** runs.
+apply at the next schedule check, normally within 15 minutes, or when you
+**Run Now**.
 
 - [ ] Change a setting, save, see the yellow banner
 - [ ] Run Now applies it and the banner goes away

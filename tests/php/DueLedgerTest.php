@@ -1293,4 +1293,15 @@ final class DueLedgerTest extends TestCase
 			'expected the stored document ' . json_encode($before)
 			. ' while the file is locked, actual ' . json_encode($during));
 	}
+
+	/** Given a pending apply, when mark_ran() writes the job's entry, then nothing is pending. */
+	public function testMarkRanClearsThePendingFlag(): void
+	{
+		$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
+		$this->assertTrue(pfb_due_ledger_is_pending('cron', $this->dir));
+
+		pfb_due_ledger_mark_ran('cron', 86400, self::NOW, 'test-seed', 0, $this->dir);
+
+		$this->assertFalse(pfb_due_ledger_is_pending('cron', $this->dir));
+	}
 }

@@ -1043,11 +1043,11 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->seedRecord('waiting', '', 100);
 		$this->seedApplyEnvironment();
 		$unconfirmed && $this->breakTheDueLedger();
-		$probe = $this->duringPass(fn () => pfb_sync_apply_record('waiting', '', $this->dir));
+		$probe = $this->duringPass(fn () => pfb_sync_apply_record('failed', '', $this->dir));
 
 		sync_package_pfblockerng();
 
-		$this->assertTrue($probe['fired'], 'before-state check: the re-stamp ran inside the pass');
+		$this->assertTrue($probe['fired'], 'before-state check: the move ran inside the pass');
 		$this->assertSame($unconfirmed, pfb_pending_changes(), 'before-state check: the pass ended as the case says');
 		$this->assertSame($settled, $this->settled());
 		$this->assertLastStillChanged();

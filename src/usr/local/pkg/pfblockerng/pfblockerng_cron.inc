@@ -488,7 +488,6 @@ function pfblockerng_sync_cron(
 		}
 	}
 
-	$sync_ok = TRUE;
 	if ($pfb['update_cron']) {
 		$sync_ok = sync_package_pfblockerng('cron');
 		$pfb['update_cron'] = FALSE;

@@ -34,8 +34,8 @@ def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM
     # feed group the runtime model has nothing to schedule, so pfb_schedule_cache_refresh
     # legitimately PRUNES the 'cron' row, and every "entry must exist" assertion in this
     # module goes vacuous. Configure one real feed group, then immediately consume its
-    # reservation so the module's own pending-apply scenario (which arrange
-    # their own due-ness via _seed_pending_apply) never race a surprise scheduled feed pass.
+    # reservation so the module's own pending-apply scenario (which arranges
+    # its own due-ness via _seed_pending_apply) never races a surprise scheduled feed pass.
     feed_url = h.write_local_feed(smoke_vm, "smoke_apply_ip.txt", "192.0.2.20/32\n192.0.2.21/32\n")
     h.inject(smoke_vm, h.IpCase(aliasname="smokeapply", feed_url=feed_url, header="smokeapply", family="v4"))
     h.pin_cron_due(smoke_vm)

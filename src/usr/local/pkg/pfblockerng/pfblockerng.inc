@@ -33684,8 +33684,7 @@ function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, stri
  * reason). Only a changed receive opens one ($open); every other caller moves an OPEN record
  * (waiting|failed), so a purely local apply never creates or changes it. The record keeps the time it
  * was opened ('opened'; a record without one falls back to its last move). With $moved_by set, a record
- * opened after that time stays as it is (a pass settles only what it could have applied); a later
- * move of an older record, such as the tick's waiting re-stamp, does not hide it from the pass.
+ * opened after that time stays as it is (a pass settles only what it could have applied).
  */
 function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?int $moved_by = NULL, array $io = []): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {

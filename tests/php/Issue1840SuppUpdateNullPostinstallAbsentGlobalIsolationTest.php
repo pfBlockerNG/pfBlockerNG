@@ -12,7 +12,7 @@ final class Issue1840SuppUpdateNullPostinstallAbsentGlobalIsolationTest extends 
 	public function testTickExtrasRestoresAbsentGlobalG(): void
 	{
 		$this->assertRestoresAbsentGlobalG(
-			new TickExtrasOrderingTest('testDueExtrasRunDccThenBlThenFeedAndIgnoreApplyWindow'),
+			new TickExtrasOrderingTest('testDueExtrasRunDccThenBlThenFeed'),
 			"TickExtrasOrderingTest::tearDown() must leave absent \$GLOBALS['g'] absent"
 		);
 	}
