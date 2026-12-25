@@ -13,8 +13,8 @@ import (
 // Issue #4621 (owner, 2026-12-11: design A): only a walk of every feed carries and settles an HA receive's pending change. A
 // receive that lands after the quarter hour chose a `retry` Update, and before that Update read the settings, must not lend
 // the retry its pending token: the retry's walk takes the failed feed alone and never builds the group the receive added,
-// so its apply must not settle the change. The change stays pending, and the next quarter hour starts the `apply` Update
-// that builds the new group and carries the receive's token.
+// so its apply must not settle the change. The change stays pending, and the `apply` Update the notice asked for starts once
+// the retry has ended (issue #5868): it builds the new group and carries the receive's token.
 //
 // Scenario: a retry Update admitted before the receive lands
 //
@@ -23,7 +23,7 @@ import (
 //	    Launch reads the settings again, and whose own notice finds the gate busy
 //	When the retry Update finishes, and the platform settles whatever token its apply carried
 //	Then the retry's apply request carries no pending token
-//	And the next quarter hour starts an apply Update whose request carries rx1 and names Beta
+//	And, without another quarter hour, an apply Update starts whose request carries rx1 and names Beta
 func TestARetryUpdateLeavesAReceivesPendingChangeToItsOwnApply(t *testing.T) {
 	group := func(name, header, frequency string) map[string]any {
 		return map[string]any{"name": name, "action": "Deny_Inbound", "updateFrequency": frequency,
@@ -116,12 +116,6 @@ cat "$D/reply"`)
 		adapter.reply(settled) // the platform settles the token the apply carried (pfb_apply_settle)
 	}
 
-	fire()
-	waitFor(t, func() bool { return q.armed.Load() == 3 }) // the evaluation is over: what it started is admitted
-	// the last Update GetUpdate reports is the retry's unless the quarter hour started another
-	if v := c.getUpdate(""); v.Update == nil || v.Update.Trigger != "apply" {
-		t.Fatalf("the last Update after the next quarter hour is %+v, want an apply for the receive's pending change", v.Update)
-	}
 	c.waitFinished("apply")
 	apply := f.request()
 	if !strings.Contains(apply, `"pendingToken":"rx1"`) || !strings.Contains(apply, `"ip-set/Beta/`) {

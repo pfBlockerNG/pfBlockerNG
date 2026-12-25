@@ -70,6 +70,7 @@ type Config struct {
 	ApplyOwed func() bool
 	// NoticeApply (may be nil: never) is ApplyOwed for a notice that a change waits for an apply (ApplyDue), whatever the
 	// scheduled-work off switch says (issue #4599), without the work held back for it: that is scheduled work (issue #5486).
+	// RetryApply asks it too, whoever asked for the refused apply (issue #5868).
 	NoticeApply func() bool
 	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off or scheduled work
 	// is disabled (issue #5029), and whether a change waits for an apply that may start (issue #4563). It is called without the
@@ -84,7 +85,10 @@ type Scheduler struct {
 	mu         sync.Mutex // everything below; held while start runs, so a result waits for its own reservation
 	st         schedule.State
 	geoipReady bool // the Outpost's last report; true until it makes one
-	start      func(update.Request, func() (map[string]int64, error)) error
+	// applyRefused: an apply was refused because an Update ran, and none was admitted since (issue #5868). In memory only: after a
+	// restart the quarter hour asks.
+	applyRefused bool
+	start        func(update.Request, func() (map[string]int64, error)) error
 }
 
 // New loads the state file: absent is an empty state; unreadable or invalid is logged and an empty state too, because the
@@ -142,15 +146,7 @@ func (s *Scheduler) Tick() error {
 			if !pending && (s.cfg.ApplyOwed == nil || !s.cfg.ApplyOwed()) {
 				return s.Recover() // a retained completion is recorded on every quarter hour, as admit does when it starts one
 			}
-			err := s.Start("apply", "", "")
-			if errors.Is(err, update.ErrRunning) {
-				s.cfg.Logf("scheduler: the apply Update was skipped: %v", err)
-				return nil
-			}
-			if err != nil {
-				s.cfg.Logf("scheduler: the apply Update was not started: %v", err)
-			}
-			return err
+			return s.startApply()
 		}
 	}
 	scheduled := update.Request{Trigger: "scheduled"}
@@ -162,11 +158,16 @@ func (s *Scheduler) Tick() error {
 
 // ApplyDue starts the apply Update now when an apply is due (NoticeApply: owed or pending, inside the apply window): the
 // platform just reported a change that waits for one (issue #4599), and the quarter hour need not be waited for. An Update
-// that runs is no error: the quarter hour after it asks again.
+// that runs is no error: RetryApply asks again when it ends.
 func (s *Scheduler) ApplyDue() error {
 	if s.cfg.NoticeApply == nil || !s.cfg.NoticeApply() {
 		return nil
 	}
+	return s.startApply()
+}
+
+// startApply starts the apply Update; an Update that runs is logged and no error.
+func (s *Scheduler) startApply() error {
 	err := s.Start("apply", "", "")
 	if errors.Is(err, update.ErrRunning) {
 		s.cfg.Logf("scheduler: the apply Update was skipped: %v", err)
@@ -176,6 +177,24 @@ func (s *Scheduler) ApplyDue() error {
 		s.cfg.Logf("scheduler: the apply Update was not started: %v", err)
 	}
 	return err
+}
+
+// RetryApply starts the apply Update that was refused because one ran (issue #5868), if an apply is still due once refresh has
+// read the settings again: the Update that ran may have applied the change. It is called when the gate is free again; an apply
+// refused anew waits for the next call.
+func (s *Scheduler) RetryApply(refresh func()) {
+	s.mu.Lock()
+	refused := s.applyRefused
+	s.applyRefused = false
+	s.mu.Unlock()
+	if !refused {
+		return
+	}
+	refresh()
+	notice, owed := s.cfg.NoticeApply, s.cfg.ApplyOwed // the quarter hour's test too: it can have asked for held-back work
+	if notice != nil && notice() || owed != nil && owed() {
+		_ = s.startApply() // logged there; an apply not started waits for the quarter hour
+	}
 }
 
 // evaluate plans what is due and asks for an Update of asked's trigger and package operation with it (always: force),
@@ -263,12 +282,17 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	return nil
 }
 
-// launch passes req and this admission's commit closure to the bound gate. The caller holds s.mu.
+// launch passes req and this admission's commit closure to the bound gate, and notes an apply refused because an Update runs
+// (RetryApply). The caller holds s.mu, so a RetryApply at that Update's end waits for the note.
 func (s *Scheduler) launch(req update.Request, commit func() (map[string]int64, error)) error {
 	if s.start == nil {
 		return errors.New("scheduler: no Update gate is bound")
 	}
-	return s.start(req, commit)
+	err := s.start(req, commit)
+	if req.Trigger == "apply" && (err == nil || errors.Is(err, update.ErrRunning)) {
+		s.applyRefused = err != nil
+	}
+	return err
 }
 
 // Start asks for an Update. Trigger "manual" runs scope (ip, dnsbl or both) with force (none, parse, download or both);
