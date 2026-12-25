@@ -175,7 +175,8 @@
 						],
 						"logging": "nxdomain_log",
 						"ztaMode": "enforce",
-						"ztaExempt": "Cameras"
+						"ztaExempt": "Cameras",
+						"ztaShared": true
 					},
 					{
 						"id": "p.office",
@@ -219,7 +220,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.all",
@@ -259,7 +261,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				],
 				"policyOnlyGroups": [
@@ -426,7 +429,8 @@
 						],
 						"logging": "nxdomain_log",
 						"ztaMode": "enforce",
-						"ztaExempt": "Cameras"
+						"ztaExempt": "Cameras",
+						"ztaShared": true
 					},
 					{
 						"id": "p.office",
@@ -470,7 +474,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.all",
@@ -510,7 +515,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				],
 				"policyOnlyGroups": [
@@ -578,7 +584,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.regex",
@@ -618,7 +625,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.tldAllow",
@@ -658,7 +666,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.top1m",
@@ -698,7 +707,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.idnMode",
@@ -738,7 +748,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.cnameValidation",
@@ -778,7 +789,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.safeSearch",
@@ -818,7 +830,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.safeSearchYoutube",
@@ -858,7 +871,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.safeSearchDoh",
@@ -898,7 +912,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				],
 				"policyOnlyGroups": []
@@ -958,7 +973,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.regex",
@@ -998,7 +1014,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.tldAllow",
@@ -1038,7 +1055,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.top1m",
@@ -1078,7 +1096,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.idnMode",
@@ -1118,7 +1137,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.cnameValidation",
@@ -1158,7 +1178,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.safeSearch",
@@ -1198,7 +1219,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.safeSearchYoutube",
@@ -1238,7 +1260,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					},
 					{
 						"id": "p.safeSearchDoh",
@@ -1278,7 +1301,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			}
@@ -1399,7 +1423,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			}
@@ -1796,7 +1821,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -1846,7 +1872,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -1914,7 +1941,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -1982,7 +2010,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "block",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2050,7 +2079,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": "<b>"
+						"ztaExempt": "<b>",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2118,7 +2148,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": "pfB_Europe_v4"
+						"ztaExempt": "pfB_Europe_v4",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2186,7 +2217,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2289,7 +2321,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2358,7 +2391,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2423,7 +2457,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2496,7 +2531,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2569,7 +2605,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2646,7 +2683,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2719,7 +2757,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2792,7 +2831,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2861,7 +2901,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2930,7 +2971,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -2999,7 +3041,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -3068,7 +3111,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -3137,7 +3181,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -3206,7 +3251,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -3275,7 +3321,8 @@
 						"safeSearchDohList": [],
 						"logging": "enabled",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},
@@ -3344,7 +3391,8 @@
 						"safeSearchDohList": [],
 						"logging": "disabled_log",
 						"ztaMode": "fallthrough",
-						"ztaExempt": ""
+						"ztaExempt": "",
+						"ztaShared": false
 					}
 				]
 			},

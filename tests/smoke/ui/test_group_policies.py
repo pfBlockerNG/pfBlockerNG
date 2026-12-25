@@ -332,11 +332,12 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
     base = {"name": "Evening", "userGroups[]": [stored(vm)["userGroups"][0]["id"]]}
     _post(webui, POLICY, base | {"ztaExempt": "no_such_alias"}, "no_such_alias", "does not exist")
-    page = _post(webui, POLICY, base | {"ztaMode": "enforce", "ztaExempt": "smoke1621"})
+    page = _post(webui, POLICY, base | {"ztaMode": "enforce", "ztaExempt": "smoke1621", "ztaShared": "on"})
     row = row_containing(page, "<td>Evening")
     assert "Zero Trust Mode: Enforce" in row and "Zero Trust Exempt Destinations: smoke1621" in row, row
+    assert "Zero Trust Shared Lookups: On" in row, row
     policy = stored(vm)["policies"][0]
-    assert (policy["ztaMode"], policy["ztaExempt"]) == ("enforce", "smoke1621")
+    assert (policy["ztaMode"], policy["ztaExempt"], policy["ztaShared"]) == ("enforce", "smoke1621", True)
     html = webui.get(f"{POLICY}&id={policy['id']}").text
     assert selected_options(html, "ztaMode") == ["enforce"] and selected_options(html, "ztaExempt") == ["smoke1621"]
 

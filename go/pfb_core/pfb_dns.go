@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -387,7 +388,7 @@ func (h *pfbDNS) perClient(p *pinhole.Protection, g *clientpolicy.Generation, no
 	for _, z := range g.ZTA() {
 		if slices.Contains(h.bypass.Policies, z.Policy) {
 			z.Mode = off
-		} else if z.Mode == "" && len(z.ExemptTo) == 0 {
+		} else if z.Mode == "" && len(z.ExemptTo) == 0 && !z.Shared {
 			continue
 		}
 		all, modes[z.Policy] = append(all, z), z.Mode
@@ -423,15 +424,22 @@ func (h *pfbDNS) perClient(p *pinhole.Protection, g *clientpolicy.Generation, no
 	p.Monitor, p.Enforce = of("monitor"), of("enforce")
 	for _, z := range all {
 		to := networks(z.ExemptTo)
-		if len(to) == 0 {
+		if len(to) == 0 && !z.Shared {
 			continue
 		}
 		from := covered(func(policies []string) bool { // after Bypass all no policy applies
 			i := slices.IndexFunc(policies, func(id string) bool { return id == z.Policy || slices.Contains(h.bypass.Policies, id) })
 			return i >= 0 && policies[i] == z.Policy
 		})
-		if len(from) > 0 {
+		if len(from) == 0 {
+			continue
+		}
+		if len(to) > 0 {
 			p.Exempt = append(p.Exempt, link.PinholeExemption{From: from, To: to})
+		}
+		if z.Shared { // the ID is the policy's in the next Core too, which takes over what is open
+			id := sha256.Sum256([]byte(z.Policy))
+			p.Shared = append(p.Shared, link.PinholeShare{ID: hex.EncodeToString(id[:4]), From: from})
 		}
 	}
 	return again

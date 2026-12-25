@@ -421,6 +421,10 @@ and `enforce` rejects and logs them. A save of DNS > General takes effect at onc
   policy with exempt destinations (`ztaExempt`) its clients with them (`exempt`). The interfaces are the same for all policies. A policy counts from the Update that brings it, and only
   while DNSBL is on. When an exempt alias does not exist, the policy exempts nothing and the notice about Group Policies names it.
   A new address of a device whose User has a MAC address has the mode that its network gives it, else that of DNS > General, until Core reads the neighbour table, a minute at most. Clients that are off get pinholes too, so that they have them when that ends.*
+- *Shared lookups. A lookup by one client of a policy with `ztaShared` opens the address for the client's device, as always, and for all clients of that policy: clients behind another
+  router or a downstream resolver connect from addresses that pfB-DNS never sees ask. The policy is a holder in the pinhole table beside the devices, with one pinhole for each destination, so expiry, the limits and
+  the wait for the firewall are the same. It counts for a client on an interface that is not protected too, as the resolver can be on one. The firewall gets an ID, the start of the SHA-256 of the policy's ID, and the
+  networks of the clients (`shared`): the ID stays the same after a restart, so the next Core takes over what is open. A `replace` closes what no policy shares any more; each client keeps what its own device looked up.*
 - *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; pf
   follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, to the members of a policy's `ztaExempt` from its clients, and from the clients that a Group Policy with the mode off or Bypass all, a temporary
   bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
@@ -435,7 +439,7 @@ and `enforce` rejects and logs them. A save of DNS > General takes effect at onc
   always `pfb_zta_allowed`. A packet has one tag, and pfSense's own rules need theirs: a Captive Portal blocks a client without its tag, and NAT
   reflection passes what has its. pfSense's ruleset has the anchor `userrules/*` after those rules and right before the administrator's, so nothing
   of ours is in the ruleset. pf sees a destination there after its translation, so a port forward, 1:1 NAT or NAT
-  reflection to an internal network is exempt with it. The exempt networks are in tables of `userrules/pfb_zta` itself.
+  reflection to an internal network is exempt with it. The exempt networks are in tables of `userrules/pfb_zta` itself, and so are the clients that share (`pfb_zta_shared_from_<ID>`) and what is open to them (`pfb_zta_shared_to_<ID>`), which a `patch` changes without loading a rule.
   The package's removal flushes the anchors (`pfb_zta_teardown()`), as pfSense would go on evaluating them.*
 - *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied` from the clients in the table `pfb_zta_monitor`, only the packet that opens a connection for TCP. It
   is pfB-ZTA's own rule in its own anchor, so Core switches it with a `replace`. The Outpost knows it by its tracker (`link.ZTAMonitorRule`), as

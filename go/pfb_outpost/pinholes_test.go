@@ -18,7 +18,7 @@ import (
 )
 
 // anchorPf stands in for pfctl's anchors as pfSense 2.9 and 26.10 have them: a load replaces an anchor's rules and the tables it
-// gives addresses, a table that a load names without any keeps its own, and one that no rule names any more stays until it is killed.
+// gives a list, an empty one too, a table that a load names without one keeps its own, and one that no rule names any more stays until it is killed.
 type anchorPf struct {
 	mu     sync.Mutex
 	rules  map[string][]string                       // anchor -> rules
@@ -29,7 +29,7 @@ type anchorPf struct {
 }
 
 var (
-	tableLine = regexp.MustCompile(`^table <([A-Za-z0-9_-]{1,31})> persist(?: \{ (.+) \})?$`)
+	tableLine = regexp.MustCompile(`^table <([A-Za-z0-9_-]{1,31})> persist(?: \{ (.*) \})?$`)
 	setLine   = regexp.MustCompile(`^table <([A-Za-z0-9_-]{1,31})> \{ (.+) \}$`)
 	matchLine = regexp.MustCompile(`^match in (inet6?) from (\S+) to <([^>]+)> tag "pfb_zta_allowed"$`)
 )
@@ -102,7 +102,7 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 				continue
 			}
 			if m := tableLine.FindStringSubmatch(line); m != nil {
-				if m[2] != "" || f.tables[anchor][m[1]] == nil {
+				if strings.Contains(line, "{") || f.tables[anchor][m[1]] == nil {
 					f.tables[anchor][m[1]] = map[netip.Addr]bool{}
 				}
 				for _, a := range strings.Fields(m[2]) {
@@ -516,6 +516,66 @@ func TestClientsHaveModesAndExemptionsOfTheirOwn(t *testing.T) {
 	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{})
 	if len(f.sets[ztaAnchor]) != 0 {
 		t.Errorf("turned off, the tables are %q", f.sets[ztaAnchor])
+	}
+}
+
+// The clients of a Group Policy that share have one table of what is open to all of them, beside the rules of the tagging. A patch changes that
+// table without a new rule, a listing tells of it, and a replace that does not name the policy takes it away.
+func TestClientsThatShareHaveATableOfDestinations(t *testing.T) {
+	p, f := newAnchorTables(t)
+	shared := func(destinations ...string) (all []link.Pinhole) {
+		for _, d := range destinations {
+			all = append(all, link.Pinhole{Shared: "0a1b2c3d", Destination: netip.MustParseAddr(d), Seconds: 60})
+		}
+		return all
+	}
+	const from, to = "pfb_zta_shared_from_0a1b2c3d", "pfb_zta_shared_to_0a1b2c3d"
+	has := func(when string, want ...string) {
+		t.Helper()
+		var got []string
+		for a := range f.tables[ztaAnchor][to] {
+			got = append(got, a.String())
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("%s: open to those who share are %q; want %q", when, got, want)
+		}
+	}
+	change := link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: link.Everyone(), Open: append(shared("192.0.2.1", "2001:db8:1::1"), holes("10.0.0.1 192.0.2.7")...),
+		Shared: []link.PinholeShare{{ID: "0a1b2c3d", From: []netip.Prefix{netip.MustParsePrefix("10.0.2.0/24"), netip.MustParsePrefix("2001:db8::/64")}}}}
+	if got := carryOut(t, p, f, link.PinholesReplace, change); !slices.Equal(got, []string{"10.0.0.1 192.0.2.7"}) {
+		t.Errorf("open to one client are %q", got)
+	}
+	has("a replace", "192.0.2.1", "2001:db8:1::1")
+	rule := `match in on { vtnet0 } from <` + from + `> to <` + to + `> tag "pfb_zta_allowed"`
+	if at := slices.Index(f.rules[ztaAnchor], rule); at < 1 || f.sets[ztaAnchor][from] != "10.0.2.0/24 2001:db8::/64" {
+		t.Errorf("no rule %q after the tagging, or it is not for its clients: %q in\n%s", rule, f.sets[ztaAnchor], strings.Join(f.rules[ztaAnchor], "\n"))
+	}
+
+	loads := len(f.loads)
+	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Close: append(shared("192.0.2.1", "192.0.2.3"), holes("10.0.0.1 192.0.2.7")...), Open: shared("192.0.2.2", "192.0.2.3")})
+	has("a patch", "192.0.2.2", "192.0.2.3", "2001:db8:1::1")
+	if slices.Contains(f.loads[loads:], ztaAnchor) {
+		t.Error("the patch loaded the rules of the tagging again")
+	}
+	held, err := p.pinholes(t.Context(), link.PinholesList, link.PinholeChange{})
+	if err != nil || len(held) != 3 || slices.ContainsFunc(held, func(h link.Pinhole) bool { return h.Shared != "0a1b2c3d" || h.Client.IsValid() }) {
+		t.Errorf("list = %v, %v; want the three that are shared", held, err)
+	}
+	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Close: shared("192.0.2.2", "192.0.2.3", "2001:db8:1::1")})
+	has("a patch that closes the last")
+	if !slices.Contains(f.rules[ztaAnchor], rule) {
+		t.Error("the rule went with the last pinhole: the next patch opens nothing")
+	}
+
+	change.Open = nil
+	carryOut(t, p, f, link.PinholesReplace, change)
+	has("a replace without a pinhole")
+	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Open: shared("192.0.2.4")})
+	has("and a patch after it", "192.0.2.4")
+	change.Shared = nil
+	carryOut(t, p, f, link.PinholesReplace, change)
+	if f.tables[ztaAnchor][to] != nil || len(f.sets[ztaAnchor]) != 0 {
+		t.Errorf("without the policy the tables %v and %v are left", f.tables[ztaAnchor], f.sets[ztaAnchor])
 	}
 }
 

@@ -48,9 +48,10 @@ type Policy struct {
 	DNSBLGroups   []string // those it decides by
 
 	// what it says of Zero Trust (#5744): ZTAMode is off, tag, monitor or enforce, "" when it leaves the mode to the next policy, and ZTAExempt the
-	// alias of the destinations that are never denied to its clients
+	// alias of the destinations that are never denied to its clients. With ZTAShared a lookup by one of its clients counts for all of them.
 	ZTAMode   string `json:",omitempty"`
 	ZTAExempt string `json:",omitempty"`
+	ZTAShared bool   `json:",omitempty"`
 }
 
 // Platform is what the platform holds: each alias's current members and each Schedule. A nil map is a platform without them.

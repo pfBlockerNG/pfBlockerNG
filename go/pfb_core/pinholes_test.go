@@ -232,6 +232,28 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 		return len(c.Interfaces) > 0 && len(c.Enforce)+len(c.Monitor) == 0 && len(c.ExemptFrom) == 33 && !slices.Contains(c.ExemptFrom, netip.MustParsePrefix("198.51.100.5/32"))
 	})
 
+	shares := func(when string, want ...string) {
+		t.Helper()
+		waitFor(t, func() bool {
+			var got []string
+			for _, s := range r.replaced.Load().Shared {
+				got = append(got, s.ID+" "+text(s.From))
+			}
+			return slices.Equal(got, want)
+		})
+		if t.Failed() {
+			t.Logf("%s: the firewall got %v", when, r.replaced.Load().Shared)
+		}
+	}
+	netShares := policy("net", "net", `"ztaShared":true`)
+	serve(all, one, bypass, netShares)
+	shares("who shares, but for those that bypass all first", "5c44ce53 198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25")
+	serve(nil, one, netShares, policy("some", "some", `"ztaShared":true,"schedule":"Work"`))
+	shares("each policy has its own", "5c44ce53 198.51.100.0/24", "f27fadd0 198.51.100.0/28")
+	at(17*time.Hour - 200*time.Millisecond)
+	r.h.tell(func(w *wants) { w.exempt = true })
+	shares("one that is outside its Schedule has none", "5c44ce53 198.51.100.0/24")
+	at(12 * time.Hour)
 	storeOwnSettings(t, r.state, 100, map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lan"})
 	if _, err := r.store.Reload(t.Context()); err != nil {
 		t.Fatal(err)

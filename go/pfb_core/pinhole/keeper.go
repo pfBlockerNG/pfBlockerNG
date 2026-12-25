@@ -75,7 +75,8 @@ type Protection struct {
 	ExemptTo          []netip.Prefix // destinations never denied
 	ExemptFrom        []netip.Prefix // clients never denied
 	Exempt            []link.PinholeExemption
-	Unsettled         bool // what depends on the client is not known yet: the firewall keeps what it has until it is
+	Shared            []link.PinholeShare // clients to whom a lookup by any of them opens too
+	Unsettled         bool                // what depends on the client is not known yet: the firewall keeps what it has until it is
 }
 
 // waiting is a reply that waits until the firewall holds pairs; nil: its client's device is not looked up yet.
@@ -176,7 +177,7 @@ func (p Protection) mode() string {
 	return "off"
 }
 
-// Reply opens the addresses in reply's answer to client, for all addresses of its device, and does not wait for it unless
+// Reply opens the addresses in reply's answer to client, for all addresses of its device and all who share with it, and does not wait for it unless
 // maxOpening others are being opened. The reply is to be sent once the channel it returns is closed, replyWait later at the latest; nil: at once.
 func (k *Keeper) Reply(client netip.Addr, reply []byte) <-chan struct{} {
 	if client = client.Unmap().WithZone(""); !k.on.Load() || !client.IsValid() || client.IsLoopback() {
@@ -219,7 +220,7 @@ func (k *Keeper) Denied(client netip.Addr) {
 	}
 }
 
-// open opens found to client's device, and has w, unless it is nil, wait for the firewall. No router forwards what comes from a link-local
+// open opens found to client's device and to those who share with client, and has w, unless it is nil, wait for the firewall. No router forwards what comes from a link-local
 // address: that one counts only while it is all that is known of a device.
 func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *waiting) {
 	tell := k.look(client)
@@ -232,8 +233,20 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.table != nil && len(to.Addresses) > 0 && !slices.Contains(k.now.Unprotected, to.Interface) {
-		now := time.Now()
+	var all []Device
+	if len(to.Addresses) > 0 && !slices.Contains(k.now.Unprotected, to.Interface) {
+		all = append(all, to)
+	}
+	for _, s := range k.now.Shared { // also from an interface that is not protected: a downstream resolver can be on one
+		if len(found) > 0 && slices.ContainsFunc(s.From, func(n netip.Prefix) bool { return n.Contains(client) }) {
+			all = append(all, Device{Shared: s.ID})
+		}
+	}
+	if k.table == nil {
+		all = nil
+	}
+	now := time.Now()
+	for _, to := range all {
 		touched, closed := k.table.openFor(to, found, now)
 		k.close(closed)
 		for _, p := range touched {
@@ -245,9 +258,9 @@ func (k *Keeper) open(client netip.Addr, found map[netip.Addr]time.Duration, w *
 				w.pairs = append(w.pairs, p)
 			}
 		}
-		if len(k.changed) > 0 {
-			k.wake()
-		}
+	}
+	if len(k.changed) > 0 {
+		k.wake()
 	}
 	if w != nil && len(w.pairs) == 0 {
 		k.end(func(other *waiting) bool { return other == w })
@@ -339,10 +352,11 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 		return nil, time.Hour
 	case r.op == link.PinholesReplace:
 		if k.table != nil {
+			k.table.retain(k.now.Shared)
 			r.change = link.PinholeChange{Interfaces: k.now.Interfaces, Monitor: k.now.Monitor, Enforce: k.now.Enforce, Internal: k.now.Internal,
-				ExemptTo: k.now.ExemptTo, ExemptFrom: k.now.ExemptFrom, Exempt: k.now.Exempt}
+				ExemptTo: k.now.ExemptTo, ExemptFrom: k.now.ExemptFrom, Exempt: k.now.Exempt, Shared: k.now.Shared}
 			for p := range k.table.Pinholes() {
-				r.open(key{p.Client, p.Destination}, p.Expires, now)
+				r.open(key{p.Shared, p.Client, p.Destination}, p.Expires, now)
 			}
 		}
 		clear(k.changed)
@@ -354,7 +368,7 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 				r.open(p, until, now)
 			} else {
 				delete(k.held, p)
-				r.change.Close = append(r.change.Close, link.Pinhole{Client: p.client, Destination: p.destination})
+				r.change.Close = append(r.change.Close, link.Pinhole{Client: p.client, Shared: p.shared, Destination: p.destination})
 			}
 		}
 		clear(k.changed)
@@ -372,7 +386,7 @@ func (k *Keeper) take(now time.Time) (r *request, sleep time.Duration) {
 // open adds the pair p, open until expires, to the request.
 func (r *request) open(p key, expires, now time.Time) {
 	left := expires.Sub(now) + spare
-	r.change.Open = append(r.change.Open, link.Pinhole{Client: p.client, Destination: p.destination, Seconds: int(left/time.Second) + 1})
+	r.change.Open = append(r.change.Open, link.Pinhole{Client: p.client, Shared: p.shared, Destination: p.destination, Seconds: int(left/time.Second) + 1})
 	r.until[p] = now.Add(left)
 }
 
@@ -407,7 +421,7 @@ func (k *Keeper) took(r *request, open []link.Pinhole, err error) {
 			if p.Seconds == 0 { // pf keeps no time: the longest that it can have been opened for
 				left = maxTTL + grace
 			}
-			k.table.adopt(Pinhole{Client: p.Client, Destination: p.Destination, Expires: now.Add(left)})
+			k.table.adopt(Pinhole{Client: p.Client, Shared: p.Shared, Destination: p.Destination, Expires: now.Add(left)})
 		}
 		k.next = link.PinholesReplace
 	case link.PinholesReplace:

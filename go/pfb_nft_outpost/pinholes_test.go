@@ -139,3 +139,31 @@ func TestClientsHaveModesAndExemptionsOfTheirOwn(t *testing.T) {
 		t.Errorf("a late packet is not rejected, or Monitor comes first:\n%s", script)
 	}
 }
+
+// The clients of a Group Policy that share have a set of what is open to all of them, by family. A patch changes that set alone, and what
+// is open to one client stays in the set of the pairs.
+func TestClientsThatShareHaveASetOfDestinations(t *testing.T) {
+	open := []link.Pinhole{{Shared: "0a1b2c3d", Destination: netip.MustParseAddr("192.0.2.1"), Seconds: 60}, {Shared: "0a1b2c3d", Destination: netip.MustParseAddr("2001:db8:1::1"), Seconds: 90},
+		{Client: netip.MustParseAddr("10.0.2.9"), Destination: netip.MustParseAddr("192.0.2.1"), Seconds: 60}}
+	script := pinholeScript(link.PinholesReplace, link.PinholeChange{Interfaces: []string{"lan0"}, Monitor: link.Everyone(), Open: open,
+		Shared: []link.PinholeShare{{ID: "0a1b2c3d", From: []netip.Prefix{netip.MustParsePrefix("10.0.2.0/24")}}}}, "7")
+	for part, want := range map[string]bool{
+		"set shared_from_0a1b2c3d_v4 { type ipv4_addr; flags interval; auto-merge; elements = { 10.0.2.0/24 }; }": true,
+		"set shared_to_0a1b2c3d_v4 { type ipv4_addr; flags timeout; }":                                            true, "set shared_to_0a1b2c3d_v6 { type ipv6_addr; flags timeout; }": true,
+		"ip saddr @shared_from_0a1b2c3d_v4 ip daddr @shared_to_0a1b2c3d_v4 meta mark set": true, "ip6 daddr @shared_to_0a1b2c3d_v6": false,
+		"add element inet pfb_zta shared_to_0a1b2c3d_v4 { 192.0.2.1 timeout 60s }\n": true, "add element inet pfb_zta shared_to_0a1b2c3d_v6 { 2001:db8:1::1 timeout 90s }\n": true,
+		"add element inet pfb_zta open_v4 { 10.0.2.9 . 192.0.2.1 timeout 60s }\n": true,
+	} {
+		if strings.Contains(script, part) != want {
+			t.Errorf("%q in the script: want %v:\n%s", part, want, script)
+		}
+	}
+	if strings.LastIndex(script, "@shared_") > strings.Index(script, " log ") {
+		t.Errorf("what is open is logged as denied:\n%s", script)
+	}
+	want := "add element inet pfb_zta shared_to_0a1b2c3d_v4 { 192.0.2.1 timeout 1h, 192.0.2.2 timeout 1h }\ndelete element inet pfb_zta shared_to_0a1b2c3d_v4 { 192.0.2.1, 192.0.2.2 }\n" +
+		"add element inet pfb_zta shared_to_0a1b2c3d_v4 { 192.0.2.2 timeout 60s }\n"
+	if got := pinholeScript(link.PinholesPatch, link.PinholeChange{Close: open[:1], Open: []link.Pinhole{{Shared: "0a1b2c3d", Destination: netip.MustParseAddr("192.0.2.2"), Seconds: 60}}}, "7"); got != want {
+		t.Errorf("the patch is\n%s; want\n%s", got, want)
+	}
+}

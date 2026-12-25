@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 var (
@@ -54,7 +56,11 @@ func answers(t testing.TB, rrs ...dnsmessage.Resource) []byte {
 func told(ps []Pinhole) []string {
 	out := []string{}
 	for _, p := range ps {
-		out = append(out, fmt.Sprintf("%s>%s until %s", p.Client, p.Destination, p.Expires.Sub(t0)))
+		who := p.Shared
+		if p.Client.IsValid() {
+			who += p.Client.String()
+		}
+		out = append(out, fmt.Sprintf("%s>%s until %s", who, p.Destination, p.Expires.Sub(t0)))
 	}
 	slices.Sort(out)
 	return out
@@ -71,7 +77,7 @@ func want(t *testing.T, what string, got []Pinhole, wanted ...string) {
 func held(table *Table) map[key]time.Time {
 	all := map[key]time.Time{}
 	for p := range table.Pinholes() {
-		all[key{p.Client, p.Destination}] = p.Expires
+		all[key{p.Shared, p.Client, p.Destination}] = p.Expires
 	}
 	return all
 }
@@ -92,7 +98,7 @@ func change(t testing.TB, table *Table, to Device, found map[netip.Addr]time.Dur
 	}
 	for p, expires := range after {
 		if before[p].IsZero() {
-			opened = append(opened, Pinhole{p.client, p.destination, expires})
+			opened = append(opened, Pinhole{p.shared, p.client, p.destination, expires})
 		}
 		if !before[p].Equal(expires) && !told[p] {
 			t.Fatalf("%v is open until %v, which was not told", p, expires)
@@ -100,7 +106,7 @@ func change(t testing.TB, table *Table, to Device, found map[netip.Addr]time.Dur
 	}
 	for p, expires := range before {
 		if after[p].IsZero() {
-			if closed = append(closed, Pinhole{p.client, p.destination, expires}); !told[p] {
+			if closed = append(closed, Pinhole{p.shared, p.client, p.destination, expires}); !told[p] {
 				t.Fatalf("%v closed, which was not told", p)
 			}
 		}
@@ -395,7 +401,7 @@ func TestRandomRepliesMatchAPlainMap(t *testing.T) {
 			expires := now.Add(time.Duration(ttl)*time.Second + 10*time.Minute)
 			old, open := model[p]
 			if !open {
-				wantOpened = append(wantOpened, Pinhole{client, p.destination, expires})
+				wantOpened = append(wantOpened, Pinhole{Client: client, Destination: p.destination, Expires: expires})
 			}
 			if !open || expires.After(old) {
 				model[p] = expires
@@ -407,7 +413,7 @@ func TestRandomRepliesMatchAPlainMap(t *testing.T) {
 				clients[p.client] = true
 				continue
 			}
-			wantClosed = append(wantClosed, Pinhole{p.client, p.destination, expires})
+			wantClosed = append(wantClosed, Pinhole{Client: p.client, Destination: p.destination, Expires: expires})
 			delete(model, p)
 		}
 		opened, closed := lookup(t, table, client, answers(t, rrs...), now)
@@ -423,12 +429,16 @@ func TestRandomRepliesMatchAPlainMap(t *testing.T) {
 // for what it has.
 func checkTable(t *testing.T, table *Table) {
 	t.Helper()
-	total, entries, addresses, macs := 0, 0, 0, 0
+	total, entries, addresses, macs, shares := 0, 0, 0, 0, 0
 	for i, d := range table.most {
-		if d.at != i || i > 0 && d.size > table.most[(i-1)/2].size || len(d.Addresses) == 0 || len(d.open) == 0 || len(d.entries) != len(d.open) {
+		if d.at != i || i > 0 && d.size > table.most[(i-1)/2].size || (len(d.Addresses) == 0) != (d.Shared != "") || len(d.open) == 0 || len(d.entries) != len(d.open) {
 			t.Fatalf("%v is out of place with %d open", d.Device, len(d.open))
 		}
-		if d.MAC != "" {
+		if d.Shared != "" {
+			if shares++; table.shares[d.Shared] != d || d.MAC != "" {
+				t.Fatalf("%v is not found by what it shares by", d.Device)
+			}
+		} else if d.MAC != "" {
 			if macs++; table.macs[d.identity()] != d {
 				t.Fatalf("%v is not found by its MAC address", d.Device)
 			}
@@ -445,7 +455,7 @@ func checkTable(t *testing.T, table *Table) {
 					size++
 				}
 			}
-			if len(d.pinholes(e)) == 0 {
+			if d.Shared != "" || len(d.pinholes(e)) == 0 {
 				size++
 			}
 		}
@@ -459,7 +469,7 @@ func checkTable(t *testing.T, table *Table) {
 		}
 		total, entries, addresses = total+size, entries+len(d.open), addresses+len(d.Addresses)
 	}
-	if table.size != total || total > maxTotal || len(table.all.entries) != entries || len(table.of) != addresses || len(table.macs) != macs {
+	if table.size != total || total > maxTotal || len(table.all.entries) != entries || len(table.of) != addresses || len(table.macs) != macs || len(table.shares) != shares {
 		t.Fatalf("the table counts %d pinholes, %d entries, %d addresses and %d MAC addresses, want %d, %d, %d and %d", table.size,
 			len(table.all.entries), len(table.of), len(table.macs), total, entries, addresses, macs)
 	}
@@ -483,6 +493,9 @@ func TestRandomDevices(t *testing.T) {
 				break
 			}
 		}
+		if rng.IntN(4) == 0 {
+			to = Device{Shared: []string{"kids", "lab"}[rng.IntN(2)]}
+		}
 		found := map[netip.Addr]time.Duration{}
 		for range rng.IntN(3) {
 			d := numbered(rng.IntN(6))
@@ -494,8 +507,11 @@ func TestRandomDevices(t *testing.T) {
 		change(t, table, to, found, now)
 		checkTable(t, table)
 		for destination := range found {
-			asks := to.Addresses[0]
-			if asks.Is4() == destination.Is4() && !table.until(key{asks, destination}).After(now) {
+			asks := key{shared: to.Shared, destination: destination}
+			if to.Shared == "" {
+				asks.client = to.Addresses[0]
+			}
+			if (to.Shared != "" || asks.client.Is4() == destination.Is4()) && !table.until(asks).After(now) {
 				t.Fatalf("%v asked for %v, which is not open to it", asks, destination)
 			}
 		}
@@ -539,7 +555,7 @@ func TestMoreAddressesThanADeviceHas(t *testing.T) {
 	many.Addresses = many.Addresses[:maxAddresses+1]
 	many.Addresses = slices.Delete(many.Addresses, 1, 2)
 	change(t, table, many, nil, t0)
-	if checkTable(t, table); len(table.most) != 1 || table.until(key{last, dest1}).IsZero() {
+	if checkTable(t, table); len(table.most) != 1 || table.until(key{client: last, destination: dest1}).IsZero() {
 		t.Fatalf("%d devices, want 1 that has what both had", len(table.most))
 	}
 }
@@ -548,16 +564,16 @@ func TestMoreAddressesThanADeviceHas(t *testing.T) {
 func TestAPinholeOfTheFirewallIsTakenOver(t *testing.T) {
 	table := New()
 	change(t, table, Device{MAC: phone, Addresses: []netip.Addr{clientA, clientB}}, addresses(answers(t, address(dest1, 60))), t0)
-	table.adopt(Pinhole{clientA, dest1, t0.Add(time.Minute)})
-	table.adopt(Pinhole{clientA, dest2, t0.Add(time.Hour)})
-	table.adopt(Pinhole{phoneV6, dest6, t0.Add(time.Hour)})
+	table.adopt(Pinhole{Client: clientA, Destination: dest1, Expires: t0.Add(time.Minute)})
+	table.adopt(Pinhole{Client: clientA, Destination: dest2, Expires: t0.Add(time.Hour)})
+	table.adopt(Pinhole{Client: phoneV6, Destination: dest6, Expires: t0.Add(time.Hour)})
 	all := slices.Collect(table.Pinholes())
 	want(t, "open", all, "10.0.2.3>192.0.2.1 until 11m0s", "10.0.2.3>192.0.2.2 until 1h0m0s", "10.0.2.4>192.0.2.1 until 11m0s",
 		"10.0.2.4>192.0.2.2 until 1h0m0s", "2001:db8:1::7>2001:db8:2::1 until 1h0m0s")
 	for i := range maxTotal {
-		table.adopt(Pinhole{phoneV6, netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 1, 14: byte(i >> 8), 15: byte(i)}), t0.Add(2 * time.Hour)})
+		table.adopt(Pinhole{Client: phoneV6, Destination: netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 1, 14: byte(i >> 8), 15: byte(i)}), Expires: t0.Add(2 * time.Hour)})
 	}
-	if checkTable(t, table); !table.until(key{phoneV6, dest6}).IsZero() {
+	if checkTable(t, table); !table.until(key{client: phoneV6, destination: dest6}).IsZero() {
 		t.Fatal("at the limit, not the one closest to its expiry made room")
 	}
 }
@@ -570,7 +586,7 @@ func TestADeviceAtTheLimitGetsAnotherAddress(t *testing.T) {
 	if len(opened) != maxTotal/2 || len(closed) != maxTotal/2 || table.size != maxTotal {
 		t.Fatalf("opened %d and closed %d, %d are open; want half of the limit %d twice, and the limit", len(opened), len(closed), table.size, maxTotal)
 	}
-	if table.until(key{clientB, numbered(maxTotal)}).IsZero() || !table.until(key{clientA, numbered(1)}).IsZero() {
+	if table.until(key{client: clientB, destination: numbered(maxTotal)}).IsZero() || !table.until(key{client: clientA, destination: numbered(1)}).IsZero() {
 		t.Fatal("not those that are open for the longest are left")
 	}
 	// An address of the other family takes nothing from it but the room of its own.
@@ -586,4 +602,28 @@ func TestTheSameMACAddressOnAnotherInterfaceIsAnotherDevice(t *testing.T) {
 	table.openFor(Device{MAC: "02:00:00:00:00:01", Interface: "igb2", Addresses: []netip.Addr{clientB}}, addresses(answers(t, address(dest2, 60))), t0)
 	checkTable(t, table)
 	want(t, "each has its own", slices.Collect(table.Pinholes()), "10.0.2.3>192.0.2.1 until 11m0s", "10.0.2.4>192.0.2.2 until 11m0s")
+}
+
+// What clients share is one pinhole for each destination, whatever its family and however many they are. It expires and makes room as that of a
+// device does, is taken over from the firewall, and goes once nobody shares by it.
+func TestWhatIsSharedIsOnePinhole(t *testing.T) {
+	table, kids := New(), Device{Shared: "kids"}
+	opened, _ := change(t, table, kids, addresses(answers(t, address(dest1, 60), address(dest6, 120))), t0)
+	want(t, "opened", opened, "kids>192.0.2.1 until 11m0s", "kids>2001:db8:2::1 until 12m0s")
+	opened, _ = change(t, table, Device{Addresses: []netip.Addr{clientA}}, addresses(answers(t, address(dest1, 60))), t0)
+	want(t, "opened to one client beside it", opened, "10.0.2.3>192.0.2.1 until 11m0s")
+	_, closed := change(t, table, kids, nil, t0.Add(11*time.Minute))
+	want(t, "expired", closed, "10.0.2.3>192.0.2.1 until 11m0s", "kids>192.0.2.1 until 11m0s")
+
+	table.adopt(Pinhole{Shared: "lab", Destination: dest2, Expires: t0.Add(time.Hour)})
+	want(t, "taken over", slices.Collect(table.Pinholes()), "kids>2001:db8:2::1 until 12m0s", "lab>192.0.2.2 until 1h0m0s")
+	checkTable(t, table)
+	table.retain([]link.PinholeShare{{ID: "lab"}})
+	want(t, "with one that shares", slices.Collect(table.Pinholes()), "lab>192.0.2.2 until 1h0m0s")
+	for i := range maxTotal {
+		table.openFor(kids, map[netip.Addr]time.Duration{numbered(i): time.Duration(i) * time.Millisecond}, t0)
+	}
+	if checkTable(t, table); table.size != maxTotal || table.until(key{shared: "lab", destination: dest2}).IsZero() || !table.until(key{shared: "kids", destination: numbered(0)}).IsZero() {
+		t.Fatalf("%d are open; want the limit, by the room that the one with the most made", table.size)
+	}
 }

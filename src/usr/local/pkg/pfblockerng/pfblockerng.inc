@@ -6367,6 +6367,7 @@ function pfb_core_policy_content_fields(): array {
 		'logging'               => $enum(...PFB_DNSBL_CONCRETE_MECHANISMS),
 		'ztaMode'               => $enum('fallthrough', ...array_keys(pfb_zta_modes())),
 		'ztaExempt'             => ['', 'string', static fn(string $v): bool => preg_match('/^[^\p{C}<>"]{0,128}$/Du', $v) === 1],
+		'ztaShared'             => $toggle,
 	];
 }
 
@@ -6381,8 +6382,8 @@ function pfb_core_policy_clients_settings(): array {
 	$stored = pfb_core_table_text('dnsbl/pfb_client_policies');
 	if ($stored !== '') {
 		$value = json_decode((string) base64_decode($stored, TRUE), TRUE);
-		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744)
-			$value['policies'] = array_map(static fn(mixed $p): mixed => is_array($p) ? $p + ['ztaMode' => 'fallthrough', 'ztaExempt' => ''] : $p, $value['policies']);
+		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had all of Zero Trust (issue #5744)
+			$value['policies'] = array_map(static fn(mixed $p): mixed => is_array($p) ? $p + ['ztaMode' => 'fallthrough', 'ztaExempt' => '', 'ztaShared' => FALSE] : $p, $value['policies']);
 		}
 		if (pfb_core_table_faults($value, $fields, 'policy/clients') === []) {
 			return pfb_core_table_ordered($value, $fields);

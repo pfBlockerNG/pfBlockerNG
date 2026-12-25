@@ -125,6 +125,9 @@ Core sends another one when the platform document has other addresses for them. 
 `exempt_from_v6`, each of which is there only with something in it. A pair of `exempt` is in sets of its own, `exempt_from_0_v4` with `exempt_to_0_v4` and so on:
 those destinations are exempt for those clients only.
 
+Clients that share pinholes (`shared`) are in `shared_from_<ID>_v4` and `shared_from_<ID>_v6`, and the addresses that are open to each of them in `shared_to_<ID>_v4` and `shared_to_<ID>_v6`, whose
+elements have a timeout as those of `open_v4` have. A `patch` changes those two sets as it does `open_v4` and `open_v6`.
+
 With clients in `monitor`, which are in the sets `monitor_v4` and `monitor_v6`, the chain also sends the first packet of each connection of theirs that it marks as denied to the NFLOG group of `--log-group`,
 and Core gets it as a [firewall event](#firewall-events). A connection that another rule drops from its first packet on is logged at
 each attempt. A connection whose first packet was let through is marked as allowed while it lasts, also while nobody has answered it.
@@ -142,7 +145,7 @@ Without `--log-group` neither logs anything. The Outpost writes the log rule whe
 
 | Operation | What it does |
 | --------- | ------------ |
-| `replace` | Makes the table again with the interfaces, exemptions and pinholes of the request, in one transaction. Without an interface it deletes the table. |
+| `replace` | Makes the table again with the interfaces, exemptions, clients that share and pinholes of the request, in one transaction. Without an interface it deletes the table. |
 | `patch` | Closes and opens the pinholes of the request, in one transaction. It fails without the table: Core then sends a `replace`. |
 | `list` | Answers every open pinhole with the seconds it has left; none without the table. |
 
