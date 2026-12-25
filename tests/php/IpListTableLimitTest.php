@@ -329,6 +329,51 @@ final class IpListTableLimitTest extends TestCase
 		$this->assertLessThan(100 * 1048576, memory_get_peak_usage() - $before);
 	}
 
+	public function testNoChoiceOfRowsTakesMuchMemory(): void
+	{
+		$rows = '';
+		for ($i = $n = 0; $n < 1150000; $i++) {
+			$row = long2ip(0x2d000000 + $i * 4) . '/30';
+			if (crc32($row) % 3 === 0) {	// rows a plain checksum puts in one part
+				$rows .= "{$row}\n";
+				$n++;
+			}
+		}
+		$checked = 0;
+		memory_reset_peak_usage();
+		$before = memory_get_peak_usage();
+		$this->assertTrue(pfb_ip_list_over_limit($rows, $checked, 1149999, TRUE, FALSE));
+		$this->assertLessThan(100 * 1048576, memory_get_peak_usage() - $before);
+	}
+
+	public function testARefusedFirstDownloadIsReadAgainWhenItIsDue(): void
+	{
+		$this->download('Good', self::GOOD);
+		$this->configure([['Good', self::GOOD], ['Feed', self::hosts(self::LIMIT + 1)]]);
+		$this->pass();
+		$this->assertArrayHasKey('pfB_Probe_v4', $this->open(), 'given: the new list is refused');
+
+		file_put_contents("{$this->dir}/Feed.src", "198.51.100.50\n");
+		$log = $this->pass('cron', ['ipv4:Feed_v4' => TRUE]);
+
+		$this->assertSame("198.51.100.50\n", $this->text($this->member('Feed')), $log);
+		$this->assertSame([], $this->open());
+	}
+
+	public function testARefusedCustomListLoadsInTheNextPassOnceItIsEdited(): void
+	{
+		$this->download('Good', self::GOOD);
+		config_set_path('installedpackages/pfblockernglistsv4/config/0/custom', base64_encode(self::hosts(self::LIMIT + 1)));
+		$this->pass();
+		$this->assertStringContainsString('Probe_custom_v4', $this->open()['pfB_Probe_v4'] ?? '', 'given: the Custom List is refused');
+
+		config_set_path('installedpackages/pfblockernglistsv4/config/0/custom', base64_encode("198.51.100.77\n"));
+		$log = $this->pass('cron');
+
+		$this->assertSame("198.51.100.77\n", $this->text($this->member('Probe_custom')), "a Custom List has no schedule to wait for\n{$log}");
+		$this->assertSame([], $this->open());
+	}
+
 	public function testAListOfRepeatedRowsStaysSmallInMemory(): void
 	{
 		$rows = '';
@@ -408,13 +453,17 @@ final class IpListTableLimitTest extends TestCase
 		return $this->pass();
 	}
 
-	/** One Update. 'cron' is a scheduled one in which no feed is due. */
-	private function pass(string $cron = ''): string
+	/**
+	 * One Update. 'cron' is a scheduled one in which only the feeds of $due are due.
+	 *
+	 * @param array<string, bool> $due
+	 */
+	private function pass(string $cron = '', array $due = []): string
 	{
 		@unlink($GLOBALS['pfb']['log']);
 		@unlink("{$this->dir}/reload.log");
 		$GLOBALS['pfb']['scheduled_runtime_cron'] = $cron !== '';
-		$GLOBALS['pfb']['scheduled_selected_ids'] = [];
+		$GLOBALS['pfb']['scheduled_selected_ids'] = $due;
 		$GLOBALS['pfb']['filter_configure_sync'] = "{$this->dir}/bin/reload.sh";
 		pfb_mark_pending_changes();
 		$ok  = sync_package_pfblockerng($cron);
