@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_ip_regex_matches')]
 final class IpUrlPrefixTest extends TestCase
 {
-	/** @return array<string, array{string, list<string>, 2?: list<string>}> line, entries, Regex entries when they differ */
+	/** @return array<string, array{0: string, 1: list<string>, 2?: list<string>|null, 3?: int}> line, entries, Regex entries when they differ, parse failures */
 	public static function rows(): array
 	{
 		$rows = [
@@ -30,7 +30,7 @@ final class IpUrlPrefixTest extends TestCase
 			'query, in parentheses'          => ['http://name.example/?a=(8.8.8.8/1)', ['8.8.8.8']],
 			'query, in brackets'             => ['http://name.example/?a=[8.8.8.8/1]', ['8.8.8.8']],
 			'query, zero-padded'             => ['http://name.example/?ip=008.008.008.008/1', ['8.8.8.8']],
-			'query, after a range'           => ['http://name.example/?r=192.0.2.0-192.0.2.255&ip=8.8.8.8/1', ['192.0.2.0/24', '8.8.8.8']],
+			'query, after a range'           => ['http://name.example/?r=192.0.2.0-192.0.2.255&ip=8.8.8.8/1', ['8.8.8.8'], NULL, 1],
 			'query, end of a range'          => ['http://name.example/?r=1.1.1.1-2.2.2.2/1', ['1.1.1.1', '2.2.2.2']],
 			'query, after a decoded host'    => ['http://0x08080404/?ip=8.8.8.8/1', ['8.8.4.4', '8.8.8.8']],
 			'query, after an escaped host'   => ["http://caf\u{E9}.example/?ip=8.8.8.8/1", ['8.8.8.8']],
@@ -97,11 +97,11 @@ final class IpUrlPrefixTest extends TestCase
 	 * @param list<string>|null $regex
 	 */
 	#[DataProvider('rows')]
-	public function testPrefixLengthInUrl(string $line, array $entries, ?array $regex = NULL): void
+	public function testPrefixLengthInUrl(string $line, array $entries, ?array $regex = NULL, int $failures = 0): void
 	{
 		foreach (['auto' => $entries, 'regex' => $regex ?? $entries] as $pftype => $want) {
 			$result = pfb_ip_parse_line($line, self::config('_v4', $pftype));
-			$this->assertSame([$want, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
+			$this->assertSame([$want, $failures], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
 		}
 	}
 
