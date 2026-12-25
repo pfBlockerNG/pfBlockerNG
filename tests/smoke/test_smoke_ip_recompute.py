@@ -602,6 +602,70 @@ def test_prep_off_gives_each_list_its_rows_back(deployed_vm: SmokeVM) -> None:
         h.set_ip_suppression(deployed_vm, enabled=False)
 
 
+def test_dedup_off_gives_each_list_its_rows_back(deployed_vm: SmokeVM) -> None:
+    """De-Duplication turned off: the next plain Update gives every list the addresses back that an earlier list has.
+
+    Scenario: two IPv4 and two IPv6 Deny groups, each pair with one shared address, dRep and pRep off.
+      Given an ``updateip`` reload with De-Duplication on left the shared address in the first list of each pair,
+      When De-Duplication is turned off and an ``update`` runs, with no feed rewritten,
+      Then the second list of each pair holds it again, in its deny file and its pf table,
+      And a second ``update`` builds no list.
+      When De-Duplication is turned on again and an ``update`` runs,
+      Then the second lists have lost it again.
+    """
+    h.set_ip_dedup(deployed_vm, True)
+    h.set_ip_reputation(deployed_vm)
+    h.set_ip_suppression(deployed_vm, enabled=False)
+    shared = {"v4": "172.104.83.9", "v6": "2600:3c00:83::9"}
+    own = {"v4": ("172.104.83.21", "172.104.83.22"), "v6": ("2600:3c00:83::21", "2600:3c00:83::22")}
+    specs = []
+    for family in ("v4", "v6"):
+        for n in (0, 1):
+            name = f"off{n}{family}"
+            feed = h.write_local_feed(deployed_vm, f"{name}.txt", f"{shared[family]}\n{own[family][n]}\n")
+            specs.append(h.IpCase(aliasname=name, feed_url=feed, header=name, action="Deny_Both", family=family))
+    h.inject_ip_lists(deployed_vm, specs)
+    h.reload(deployed_vm, "updateip", wait_unbound=False)
+    h.apply_filter_sync(deployed_vm)
+
+    def held() -> dict[str, list[str]]:
+        rows = {}
+        for spec in specs:
+            deny = sorted(_lines(deployed_vm, f"{DENYDIR}/{spec.header}_{spec.family}.txt"))
+            table = sorted(h.pfctl_table_members(deployed_vm, spec.alias))
+            assert deny == table, f"{spec.alias}: deny file {deny}, pf table {table}"
+            rows[spec.aliasname] = table
+        return rows
+
+    def want(*, shared_in_both: bool) -> dict[str, list[str]]:
+        return {
+            f"off{n}{family}": sorted([own[family][n]] + ([shared[family]] if n == 0 or shared_in_both else []))
+            for family in ("v4", "v6")
+            for n in (0, 1)
+        }
+
+    assert held() == want(shared_in_both=False), "De-Duplication did not settle"
+    try:
+        h.set_ip_dedup(deployed_vm, False)
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+        assert held() == want(shared_in_both=True)
+
+        stamps = [f"{SNAPDIR}/{spec.header}_{spec.family}.rec" for spec in specs]
+        before = deployed_vm.ssh("/usr/bin/stat", "-f", "%N %Fm", *stamps).stdout
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        after = deployed_vm.ssh("/usr/bin/stat", "-f", "%N %Fm", *stamps).stdout
+        assert before.count(".rec") == len(specs), f"no recompute stamp of each list: {before!r}"
+        assert after == before, "an Update without changes built the lists again"
+
+        h.set_ip_dedup(deployed_vm, True)
+        h.reload(deployed_vm, "update", wait_unbound=False)
+        h.apply_filter_sync(deployed_vm)
+        assert held() == want(shared_in_both=False)
+    finally:
+        h.set_ip_dedup(deployed_vm, False)
+
+
 # --------------------------------------------------------------------------- #
 # R6 -- suppression realigns across a SIBLING's recompute (regression pin)
 # --------------------------------------------------------------------------- #
