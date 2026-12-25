@@ -221,6 +221,7 @@ func feeds(kind string) Projection {
 		{Name: "postScript", Type: TypeString, Default: "", Pattern: script},
 	}
 	feed = append(feed, credentialFields()...)
+	feed = append(feed, catalogFields()...)
 	if !ip {
 		feed = append(feed, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
 	}
@@ -251,6 +252,9 @@ var (
 	userinfoURL = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*@`)
 )
 
+// apiKeyMark stands in a catalog URL where the user types a key.
+const apiKeyMark = "_API_KEY_"
+
 // checkFeed refuses a source the Outpost could not store as given (credentials go into a scheme:// URL's userinfo, a
 // local file is a file:// URL), then applies the Groups editor's rule for a feed that is not disabled: it needs a
 // source, and not the placeholder of an API key the user has not filled in.
@@ -269,7 +273,7 @@ func checkFeed(item map[string]any) []FieldError {
 	case item["state"] == "disabled":
 	case url == "":
 		return []FieldError{at("url", urlRequired.With())}
-	case strings.Contains(url, "_API_KEY_"):
+	case strings.Contains(url, apiKeyMark):
 		return []FieldError{at("url", apiKeyPlaceholder.With())}
 	}
 	return nil

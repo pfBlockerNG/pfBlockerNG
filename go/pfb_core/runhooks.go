@@ -96,7 +96,7 @@ func runHooks(ctx context.Context, when, stateDir, settingsFile, backendCmd stri
 		logger.Printf("cannot read the credential sets from the %s backend, so no hook gets one: %v", kind, err)
 	} else {
 		share, _ := coreShare()
-		creds.RenameCredentials(feedbundle.RenamedFields(share, stateDir))
+		creds.UseCatalog(feedbundle.InstalledCatalog(share, stateDir))
 		if sets, err := creds.GetClear("credentials"); err == nil {
 			runner.Credentials = hooks.Sets(sets)
 		}

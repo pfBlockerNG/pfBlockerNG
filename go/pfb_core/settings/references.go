@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
@@ -12,14 +13,15 @@ import (
 // CheckReferences is Check, which also refuses what a load and a save take and an Update finds only when it runs a feed (#4549): a
 // credential set that does not exist or lacks a value the feed asks for, and, with hasScript, a list script that it says does not
 // exist for that kind of group (ipv4, ipv6 or dnsbl) and slot (pre or post). Like the checks of a change, it looks once every
-// field is valid on its own. A field of a set has its value by each of its names, as in RenameCredentials: former is the former ones.
-func CheckReferences(schema Schema, projections, current map[string]map[string]json.RawMessage, former map[string]map[string][]string,
+// field is valid on its own. The settings are looked at as an Update runs them with the feeds catalog (UseCatalog).
+func CheckReferences(schema Schema, projections, current map[string]map[string]json.RawMessage, catalog feedbundle.Catalog,
 	hasScript func(name, kind, slot string) bool) (
 	errs []FieldError, faults []*reason.Reason, values map[string]map[string]any) {
 	return check(schema, projections, current, func(before, after map[string]map[string]any) []FieldError {
 		for _, values := range []map[string]map[string]any{before, after} {
-			sets, _ := values["credentials"]["sets"].([]any)
-			byEachName(sets, former)
+			for id := range values {
+				fromCatalog(id, values[id], catalog)
+			}
 		}
 		errs := checkCredentialReferences(before, after)
 		if hasScript != nil {

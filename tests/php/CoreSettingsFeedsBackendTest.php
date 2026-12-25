@@ -234,6 +234,11 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 			'feed preScript'                     => [[], 'feeds.0.preScript', 'pfb_pre.sh', 'row/0/script_pre', 'pfb_pre.sh'],
 			'feed postScript: to none'           => [$feedA(['script_post' => 'pfb_post.sh']), 'feeds.0.postScript', '', 'row/0/script_post', ''],
 			'feed preScript: none in a group an earlier release gave one' => [['script_pre' => 'pfb_pre.sh'], 'feeds.0.preScript', '', 'row/0/script_pre', ''],
+			'feed catalogFeed'                   => [[], 'feeds.0.catalogFeed', 'spamhaus_drop', 'row/0/catalog_feed', 'spamhaus_drop'],
+			'feed catalogSource: its own to the catalog\'s' => [$feedA(['catalog_feed' => 'x']), 'feeds.0.catalogSource', TRUE, 'row/0/catalog_source', 'on'],
+			'feed catalogSource: the catalog\'s to its own' => [$feedA(['catalog_source' => 'on']), 'feeds.0.catalogSource', FALSE, 'row/0/catalog_source', ''],
+			'feed catalogScript: its own to the catalog\'s' => [$feedA(['catalog_feed' => 'x']), 'feeds.0.catalogScript', TRUE, 'row/0/catalog_script', 'on'],
+			'feed catalogScript: the catalog\'s to its own' => [$feedA(['catalog_script' => 'on']), 'feeds.0.catalogScript', FALSE, 'row/0/catalog_script', ''],
 			'customList'                         => [[], 'customList', "192.0.2.0/24\nAS13335", 'custom', base64_encode("192.0.2.0/24\nAS13335")],
 			'suppressionCidr: Disabled to 24'    => [[], 'suppressionCidr', 24, 'suppression_cidr', '24'],
 			'suppressionCidr: 16 to Disabled'    => [['suppression_cidr' => '16'], 'suppressionCidr', 0, 'suppression_cidr', 'Disabled'],
@@ -335,7 +340,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::V4 => [self::v4Group()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'C', 'state' => 'hold', 'format' => 'regex', 'url' => 'https://example.org/c.html', 'credentials' => 'u:p', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''];
+		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'C', 'state' => 'hold', 'format' => 'regex', 'url' => 'https://example.org/c.html', 'credentials' => 'u:p', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);
@@ -353,7 +358,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::DNSBL => [self::dnsblGroup()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/dnsbl']['groups'][0]['feeds'][] = ['header' => 'More', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.com/more', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'action' => 'deny'];
+		$settings['feeds/dnsbl']['groups'][0]['feeds'][] = ['header' => 'More', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.com/more', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE, 'action' => 'deny'];
 
 		$reply = $this->write($settings, $read['revision']);
 
@@ -382,7 +387,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	/** @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: array<string, mixed>}> */
 	public static function newGroups(): array
 	{
-		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => 'pfb_post.sh'];
+		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => 'pfb_post.sh', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$row = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/f.txt', 'header' => 'F', 'script_post' => 'pfb_post.sh'];
 		$group = ['name' => 'New', 'action' => 'Deny_Both', 'updateFrequency' => '01hour', 'bindAddress' => '10.0.0.1', 'customList' => 'x'];
 		$stored = ['aliasname' => 'New', 'action' => 'Deny_Both', 'cron' => '01hour', 'srcint' => 'em1',
@@ -515,6 +520,9 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 			'a bindAddress not a string'        => [$set('bindAddress', 5), "{$prefix}.bindAddress"],
 			'a script with a slash'             => [$feedSet('preScript', 'a/b.sh'), "{$prefix}.feeds[0].preScript"],
 			'a script with a control character' => [$feedSet('postScript', "b\x01.sh"), "{$prefix}.feeds[0].postScript"],
+			'a catalogFeed that is no ID'       => [$feedSet('catalogFeed', 'Spamhaus DROP'), "{$prefix}.feeds[0].catalogFeed"],
+			'a catalogSource not a bool'        => [$feedSet('catalogSource', 'on'), "{$prefix}.feeds[0].catalogSource"],
+			'a catalogScript not a bool'        => [$feedSet('catalogScript', 1), "{$prefix}.feeds[0].catalogScript"],
 			'a customList not a string'         => [$set('customList', ['x']), "{$prefix}.customList"],
 			'a suppressionCidr over 32'         => [$set('suppressionCidr', 33), "{$prefix}.suppressionCidr"],
 			'a suppressionCidr as a string'     => [$set('suppressionCidr', '8'), "{$prefix}.suppressionCidr"],
@@ -703,7 +711,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$read = $this->read();
 		$settings = $read['settings'];
 		$at = count($settings['feeds/ipv4']['groups'][$group]['feeds']);
-		$settings['feeds/ipv4']['groups'][$group]['feeds'][] = ['header' => $header, 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => ''];
+		$settings['feeds/ipv4']['groups'][$group]['feeds'][] = ['header' => $header, 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);

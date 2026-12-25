@@ -412,8 +412,8 @@ func TestAPackageCatchesUpWithTheBundleThatWaits(t *testing.T) {
 	r.is("the package's", v2, "")
 }
 
-// WHEN the catalog renames a field of a credential set THEN Renamed names its former names by set and field.
-func TestRenamedFields(t *testing.T) {
+// WHEN the catalog renames a field of a credential set THEN Names has its former names by set and field.
+func TestTheCatalogNamesItsRenamedFields(t *testing.T) {
 	sign := signer(t)
 	c := content(t)
 	fields := c["catalog"].(map[string]any)["credentials"].(map[string]any)["acme"].(map[string]any)["fields"].(map[string]any)
@@ -422,10 +422,10 @@ func TestRenamedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(b.Renamed()["acme"]["token"], " "); got != "api_key key" {
-		t.Errorf("Renamed = %v", b.Renamed())
+	if got := strings.Join(b.Names().Renamed["acme"]["token"], " "); got != "api_key key" {
+		t.Errorf("Renamed = %v", b.Names().Renamed)
 	}
-	if (*Bundle)(nil).Renamed() != nil {
+	if (*Bundle)(nil).Names().Renamed != nil {
 		t.Error("no bundle renames something")
 	}
 }

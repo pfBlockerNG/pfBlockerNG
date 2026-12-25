@@ -460,7 +460,7 @@ func (b *builder) prepare(c candidate, change feedstage.Change) Item {
 		if c.stop == "credential_missing" {
 			item.Outcome = OutcomeRetryCapReach // settles the occurrence: else the feed is due again each quarter hour
 		}
-	case ok && dropStaleProbe(c, source) != nil:
+	case ok && dropStaleProbe(c, source) != nil, dropStaleValidators(c, source) != nil:
 		item = Item{Feed: c.feed, Stopped: "probe_unavailable"}
 	}
 	if c.marker != "" && present(c.marker) {
@@ -802,6 +802,28 @@ func dropStaleProbe(c candidate, source string) error {
 		errs = append(errs, removeIfExists(c.path(suffix)))
 	}
 	return errors.Join(errs...)
+}
+
+// sourceRecord is the suffix of the record of the source that a feed's validators are of.
+const sourceRecord = ".orig.src"
+
+// dropStaleValidators removes the validators of the published copy when they are of another source than source, and records source: the
+// next check then asks the new address for its list, where one older than the copy would be "not modified" (issue #5692). Without a
+// record nobody knows whose they are: an earlier release kept none. A source without an identity ("") leaves no record, so the next
+// source with one drops what is left.
+func dropStaleValidators(c candidate, source string) error {
+	if source == "" {
+		return removeIfExists(c.path(sourceRecord))
+	}
+	if recorded, err := readRecord(c.path(sourceRecord)); err == nil && recorded == source {
+		return nil
+	}
+	for _, suffix := range feedfetch.ValidatorSuffixes() {
+		if err := removeIfExists(c.path(suffix)); err != nil {
+			return err
+		}
+	}
+	return writeWhole(c.path(sourceRecord), source)
 }
 
 // readRecord reads a small regular file without following a link or waiting on a FIFO.

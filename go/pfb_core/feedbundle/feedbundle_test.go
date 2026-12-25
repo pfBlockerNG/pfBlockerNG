@@ -240,3 +240,31 @@ func TestTextsFallBackToEnglish(t *testing.T) {
 		t.Error("TextsFor changed the bundle's own texts")
 	}
 }
+
+// WHEN the catalog gives its feeds IDs THEN Catalog names the source and the script of each, an alternate's too, by kind and ID. A
+// feed without an ID, as in a release before they had one, is in none.
+func TestTheCatalogNamesEachFeedsSourceByItsID(t *testing.T) {
+	sign := signer(t)
+	c := content(t)
+	groups := c["catalog"].(map[string]any)
+	feed := groups["ipv4"].(map[string]any)["G4"].(map[string]any)["feeds"].([]any)[0].(map[string]any)
+	feed["id"], feed["basic"], feed["headers"] = "a", []string{"user", "token"}, map[string]string{"X-Key": "{token}"}
+	feed["alternate"].([]any)[0].(map[string]any)["id"] = "b"
+	groups["dnsbl"].(map[string]any)["D"].(map[string]any)["feeds"].([]any)[0].(map[string]any)["id"] = "d"
+	b, err := Open(sign(text(t, c)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]Source{
+		"ipv4": {"a": {URL: "https://a.example/?k={token}", Credential: "acme", BasicUser: "user", BasicPassword: "token",
+			Headers: map[string]string{"X-Key": "{token}"}, Script: "ip_pre_pfB_A.star"}, "b": {URL: "https://b.example/"}},
+		"ipv6":  {},
+		"dnsbl": {"d": {URL: "https://d.example/"}},
+	}
+	if got := b.Names().Feeds; text(t, got) != text(t, want) {
+		t.Errorf("Feeds = %s\nwant    %s", text(t, got), text(t, want))
+	}
+	if (*Bundle)(nil).Names().Feeds != nil {
+		t.Error("no bundle names a feed")
+	}
+}

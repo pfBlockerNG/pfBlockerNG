@@ -34,7 +34,7 @@ const parsedSource = ".parsed.src"
 const ResolvedSource = ".orig.names"
 
 // retired are what a failed transfer still publishes: the validators it drops and the probe body it consumes (#2820).
-var retired = slices.Concat([]string{".orig.etag", ".orig.lastmod", ".orig.size"}, probeFiles)
+var retired = slices.Concat(feedfetch.ValidatorSuffixes(), probeFiles)
 
 // probeFiles are the change probe's body, its validators and the record of its source (stage 6), which an ingest consumes;
 // the body comes first.

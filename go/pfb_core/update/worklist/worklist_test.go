@@ -311,3 +311,67 @@ func TestRequestOutsideTheProtocolIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// Scenario: what one address said about its list is never asked of another (issue #5692): a server that has a list older than the
+// published one would answer "not modified", and the feed would stay on the former list.
+// Given an Update published a feed's list with its validators,
+// When the feed's address changes, by the user or in the feeds catalog, and an Update checks it,
+// Then the check sends the new address no validator, and finds its list; at the same address it sends them.
+func TestAMovedFeedIsAskedForWithoutTheFormerValidators(t *testing.T) {
+	const date = "Thu, 01 Jan 2026 00:00:00 GMT"
+	manual := Input{Trigger: "manual", Scope: "ip", Force: "none"}
+	for _, c := range []struct {
+		name, path string
+		validator  string                         // the header the server sends
+		between    func(t *testing.T, f *fixture) // what happens before the check, with the new address
+		verdict    feedstage.Verdict
+	}{
+		{"same address", "/old", "Last-Modified", nil, feedstage.VerdictUnchanged},
+		{"another address", "/new", "Last-Modified", nil, feedstage.VerdictChanged},
+		{"another address, by its ETag", "/new", "ETag", nil, feedstage.VerdictChanged},
+		{"another address after an Update without a check", "/new", "ETag", func(t *testing.T, f *fixture) { build(t, f.input(manual)) }, feedstage.VerdictChanged},
+		{"another address, first checked by an earlier release", "/new", "ETag", func(t *testing.T, f *fixture) {
+			if err := os.Remove(f.path(sourceRecord)); err != nil {
+				t.Fatal(err)
+			}
+		}, feedstage.VerdictChanged},
+		{"the same address after an Update from another kind of source", "/old", "ETag", func(t *testing.T, f *fixture) {
+			row := f.row()
+			url := row["url"]
+			row["url"], row["format"] = "AS64500", "asn"
+			build(t, f.input(manual))
+			row["url"], row["format"] = url, "auto"
+			writeFile(t, f.path(".orig"), "9.9.9.9\n")
+			writeFile(t, f.path(".orig.xxhash128"), digest.Bytes([]byte("9.9.9.9\n")))
+		}, feedstage.VerdictChanged},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("If-Modified-Since") != "" || r.Header.Get("If-None-Match") != "" {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				w.Header().Set(c.validator, map[string]string{"Last-Modified": date, "ETag": `"same"`}[c.validator])
+				_, _ = w.Write([]byte(map[string]string{"/old": "1.2.3.4\n", "/new": "5.6.7.8\n"}[r.URL.Path]))
+			}))
+			t.Cleanup(srv.Close)
+			check := Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
+			f := newFixture(t, remoteURL(srv)+"/old")
+			if item := onlyItem(t, build(t, f.input(check))); item.Change.Verdict != feedstage.VerdictUnchanged ||
+				!present(f.path(map[string]string{"Last-Modified": ".orig.lastmod", "ETag": ".orig.etag"}[c.validator])) {
+				t.Fatalf("before: %+v, want an unchanged feed with a validator", item)
+			}
+			writeFile(t, f.path(".orig.size"), "8") // of an FTP source
+			f.setURL(remoteURL(srv) + c.path)
+			if c.between != nil {
+				c.between(t, f)
+			}
+			if item := onlyItem(t, build(t, f.input(check))); item.Change.Verdict != c.verdict {
+				t.Errorf("the check finds %q, want %q", item.Change.Verdict, c.verdict)
+			}
+			if kept := present(f.path(".orig.size")); kept != (c.verdict == feedstage.VerdictUnchanged) {
+				t.Errorf("the size of the former file is kept: %v", kept)
+			}
+		})
+	}
+}

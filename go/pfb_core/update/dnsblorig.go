@@ -18,11 +18,11 @@ var dnsblOrigLink, dnsblOrigRemove = os.Link, os.Remove
 
 // dnsblOrigSidecars are what the Core Updater reads beside a feed's .orig: the conditional-GET validators
 // (pfb_validator_write), the FTP size, which PHP never writes, and the content digests.
-var dnsblOrigSidecars = append([]string{".orig.etag", ".orig.lastmod", ".orig.size"}, feedfetch.DigestSuffixes()...)
+var dnsblOrigSidecars = append(feedfetch.ValidatorSuffixes(), feedfetch.DigestSuffixes()...)
 
 // MoveDNSBLOrig moves PHP's DNSBL downloads into the Core Updater's DNSBL feed folder, once, at the cutover (issue #4258):
 // each <db>/dnsblorig/<feed>.orig, a regular file of a valid feed name, goes to <db>/dnsbl with its validators and digests,
-// so the first Update re-downloads nothing it would not have before. A feed whose .orig the Core Updater holds is its own:
+// so the first Update builds nothing anew that did not change. A feed whose .orig the Core Updater holds is its own:
 // it is left as it is, and PHP's superseded copies are removed. Anything else in dnsblorig stays.
 //
 // A feed moves by hard links, its sidecars before its .orig, and PHP's copies go only once the .orig is linked: a move cut
