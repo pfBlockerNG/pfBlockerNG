@@ -865,7 +865,9 @@ if (!function_exists('notify_all_remote')) {
 
 if (!function_exists('update_status')) {
 	// no-op: pfblockerng_install.inc progress-text only, never asserted on.
-	function update_status($status) {}
+	function update_status($status) {
+		$GLOBALS['pfb_test_status_updates'][] = $status;
+	}
 }
 
 if (!function_exists('is_subsystem_dirty')) {
@@ -1323,10 +1325,15 @@ if (!function_exists('cert_create')) {
 	// pfSense cert.inc: generate a self-signed certificate and populate $cert['prv'/'crt'].
 	// Off-appliance: write empty base64-encoded blobs so the caller's file_put_contents
 	// has valid (though empty) data. Returns TRUE (success) so the error-log branch is
-	// not triggered, keeping the test clean.
+	// not triggered, keeping the test clean. Tests can seed $GLOBALS['pfb_test_cert_create']:
+	// ['prv' => PEM, 'crt' => PEM] is the pair it makes, FALSE makes it fail as upstream does.
 	function cert_create(&$cert, $caref, $keylen, $lifetime, $dn, $type = 'self-signed', $digest = 'sha256', $curve = '', $pkcs_alg = '') {
-		$cert['prv'] = base64_encode('');
-		$cert['crt'] = base64_encode('');
+		$pair = $GLOBALS['pfb_test_cert_create'] ?? ['prv' => '', 'crt' => ''];
+		if ($pair === FALSE) {
+			return FALSE;
+		}
+		$cert['prv'] = base64_encode($pair['prv']);
+		$cert['crt'] = base64_encode($pair['crt']);
 		return TRUE;
 	}
 }
