@@ -139,8 +139,10 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			convert(ctx)
 		}
 		out.Changed = out.Changed || id == "extra:dcc" && (code == 2 || code == 3)
-		checked := downloaded("geoip", "", res.Rows)
-		if id == "extra:bl" {
+		var checked bool
+		if id == "extra:dcc" {
+			checked = downloaded("geoip", "", res.Rows)
+		} else {
 			checked = !slices.ContainsFunc(x.selected(), func(p string) bool { return !downloaded("blacklist", p, res.Rows) })
 		}
 		switch {
