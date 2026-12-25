@@ -104,6 +104,8 @@ func TestCheckSettingsAcceptsADocumentCoreWouldLoad(t *testing.T) {
 		`{"dns":{"decisionCacheMax":null}}`,
 		`{"dns":{"decisionCacheMax":7000},"ingest":{"skipFeedLimit":3},"policy/dnsbl":{"logging":"enabled"}}`,
 		`{"ingest":{"sinkholeV4":"10.10.10.1"}}`,
+		`{"extras":{"maxmindCsvDisabled":true}}`,
+		`{"feeds/ipv4":{"groups":[{"name":"a","feeds":[{"header":"NL","format":"geoip","state":"hold","url":"NL"}]}]}}`,
 		`{"feeds/ipv4":{"groups":[{"name":"a-b"}]}}`, // a group without an action needs no set
 		`{"dns":{"noAaaaList":[{"domain":"*.example.com"}]}}`,
 	} {

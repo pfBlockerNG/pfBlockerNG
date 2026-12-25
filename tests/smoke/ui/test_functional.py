@@ -174,12 +174,6 @@ FLOWS: tuple[ToggleFlow, ...] = (
         config_path="installedpackages/pfblockerngipsettings/config/0/enable_log",
     ),
     ToggleFlow(
-        name="ip_database_cc",
-        page=IP_PAGE,
-        field="database_cc",
-        config_path="installedpackages/pfblockerngipsettings/config/0/database_cc",
-    ),
-    ToggleFlow(
         name="ip_floating_rules",
         page=IP_PAGE,
         field="enable_float",

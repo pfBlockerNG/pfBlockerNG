@@ -388,11 +388,11 @@ update_status(" General Tab -> IP Tab settings...");
 
 $pfb_gen_section  = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
 $pfb_ip_section   = PfbConfig::readSection('installedpackages/pfblockerngipsettings/config/0');
-// issue #1772: gate on the 14 source keys, not operator-view emptiness.
+// issue #1772: gate on the 13 source keys, not operator-view emptiness.
 // pfb_schedule_migrate() (via pfb_run_migrations, above)
 // seeds schedule keys into General on a virgin box; those survive
 // pfb_gconfig_operator_view() and must not count as pre-existing IP settings.
-$settings = array(	'enable_dup', 'enable_agg', 'suppression', 'enable_log', 'maxmind_locale', 'database_cc',
+$settings = array(	'enable_dup', 'enable_agg', 'suppression', 'enable_log', 'maxmind_locale',
 			'inbound_interface', 'inbound_deny_action', 'outbound_interface', 'outbound_deny_action',
 			'enable_float', 'pass_order', 'autorule_suffix', 'killstates' );
 $has_migratable = FALSE;
@@ -705,7 +705,7 @@ $pfb_maxmind_ip  = PfbConfig::readSection('installedpackages/pfblockerngipsettin
 // raw section read: this legacy move must see a pre-pass absent maxmind_key, before the registry pass seeds it
 if (!empty($pfb_maxmind_gen) && !isset($pfb_maxmind_ip['maxmind_key'])) {
 	$maxmind_config = $pfb_maxmind_gen;
-	foreach (array('maxmind_key', 'maxmind_locale', 'database_cc') as $m_setting) {
+	foreach (array('maxmind_key', 'maxmind_locale') as $m_setting) {
 		if (isset($maxmind_config[$m_setting])) {
 			$ufound = TRUE;
 			$pfb_maxmind_ip[$m_setting] = $maxmind_config[$m_setting];

@@ -2217,14 +2217,6 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => '#336 upgrade preservation is the cross-section pfb_rdns_seed_value() seed, ordered before the registry pass and protected by the installer correcting the captured IP mode to OLDCFG; a per-section map cannot see the General section it keys on',
 		],
 
-		'ip/database_cc' => [
-			'default'       => '',
-			'read_adapter'  => 'pfb_cfg_toggle_read',
-			'write_adapter' => 'pfb_cfg_toggle_write',
-			'sync'          => 'policy',
-			'no_grandfather' => '#2123 relocated pfblockerng_ip.php:65\'s own off default into the registry; absent behaviour unchanged',
-		],
-
 		'ip/enable_float' => [
 			'default'       => '',
 			'read_adapter'  => 'pfb_cfg_toggle_read',

@@ -142,22 +142,6 @@ final class RuntimeToggleConsumersTest extends TestCase
 			"a {$bucket} twin with an Inbound interface must not stop the apply");
 	}
 
-	#[DataProvider('rawToggleStates')]
-	public function testDatabaseCountryConsumerUsesGatewayVerdict(mixed $raw, bool $enabled): void
-	{
-		$ipconfig = [];
-		if ($raw !== NULL) {
-			$ipconfig['database_cc'] = $raw;
-		}
-		config_set_path('installedpackages/pfblockerngipsettings/config/0', $ipconfig);
-
-		$pfb = ['ipconfig' => $ipconfig];
-		$source = self::readSource(self::INC);
-		eval(self::sourceRange($source, "\$pfb['cc']", "\$pfb['cc']"));
-
-		$this->assertSame($enabled, $pfb['cc'], 'database_cc runtime verdict');
-	}
-
 	public static function advancedToggleMatrix(): iterable
 	{
 		$homes = [

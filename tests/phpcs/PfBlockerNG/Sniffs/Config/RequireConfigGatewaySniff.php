@@ -245,7 +245,6 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngipsettings/config/0/enable_agg',
 		'installedpackages/pfblockerngipsettings/config/0/enable_log',
 		'installedpackages/pfblockerngipsettings/config/0/enable_rdns',
-		'installedpackages/pfblockerngipsettings/config/0/database_cc',
 		'installedpackages/pfblockerngipsettings/config/0/enable_float',
 		'installedpackages/pfblockerngipsettings/config/0/killstates',
 		// issue #3382: IP page "Apply outbound rules to firewall traffic" toggle

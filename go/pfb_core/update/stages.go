@@ -397,7 +397,7 @@ func Proxy(ingest map[string]any) (*url.URL, error) {
 func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 	x, sched := snap["extras"], snap["schedule"]
 	s := feedfetch.ExtrasSettings{MaxMindAccount: str(x, "maxmindAccount"), MaxMindKey: str(x, "maxmindKey"),
-		MaxMindCSVDisabled: flag(x, "maxmindCsvDisabled"), ASNToken: str(x, "ipinfoToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
+		ASNToken: str(x, "ipinfoToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
 		Top1MProvider: str(x, "top1mProvider"), Top1MToken: str(x, "top1mToken"), BlacklistEnabled: flag(sched, "categoryUpdates")}
 	s.Top1M = s.Top1M || slices.ContainsFunc(rows(snap["policy/clients"]["policies"]), func(p map[string]any) bool { return flag(p, "enabled") && str(p, "top1m") == "on" })
 	for _, p := range rows(sched["categoryProviders"]) {

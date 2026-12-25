@@ -324,7 +324,7 @@ func (u *updater) configured() func(work string) bool {
 			case "asn":
 				return x.Settings.ASNToken != ""
 			}
-			return x.Settings.MaxMindAccount != "" && x.Settings.MaxMindKey != "" && (name != feedfetch.GeoIPCSV || !x.Settings.MaxMindCSVDisabled)
+			return x.Settings.MaxMindAccount != "" && x.Settings.MaxMindKey != ""
 		}
 		return true
 	}

@@ -388,7 +388,7 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 	if want := `{"version":1,"op":"write","expectedRevision":7,"settings":{"credentials":{"sets":[]},"crowdsec":{"apiKey":"","appsecFailureAction":"passthrough","appsecTimeout":"500ms","appsecUrl":"","captchaProvider":"","captchaSecret":"","captchaSiteKey":"","enabled":false,` +
 		`"lapiUrl":"","logLevel":"info","spoa":false},"dns":` + allDnsFields +
 		`,"events":{"asn":false,"etHeader":"","rdns":false,"syslog":false}` +
-		`,"extras":{"ipinfoToken":"","maxmindAccount":"","maxmindCsvDisabled":false,"maxmindKey":"","maxmindLocale":"en","top1mProvider":"tranco","top1mToken":""}` +
+		`,"extras":{"ipinfoToken":"","maxmindAccount":"","maxmindKey":"","maxmindLocale":"en","top1mProvider":"tranco","top1mToken":""}` +
 		`,"feeds/dnsbl":{"groups":[]},"feeds/geoip":{"groups":[` +
 		`{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Top"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Africa"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Antarctica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Asia"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Europe"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_NAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Oceania"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_SAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_PS"}` +
 		`]},"feeds/ipv4":{"groups":[]},"feeds/ipv6":{"groups":[]},` +

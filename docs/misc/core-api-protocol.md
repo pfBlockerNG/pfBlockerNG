@@ -354,10 +354,10 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
   the schema no longer has stops the start (file backend) or fails the read (adapter): removing one needs a migration.
   *Amendment 2026-11-18 (issue #4055): a field the schema retires is listed as retired in its projection, and a load
   drops it instead of refusing (`dns.logViaWebserver`, `dns.hstsNullBlocking`, `ingest.sinkholeV4`,
-  `ingest.sinkholeV6`); the next save stores the settings without it. The API still refuses the name. Any other
+  `ingest.sinkholeV6`, `ingest.dnsblLenient`, `extras.maxmindCsvDisabled`); the next save stores the settings without it. The API still refuses the name. Any other
   unknown field still stops the start. Likewise a field may map a legacy stored token to its current value, as
   `PfbConfig`'s read adapters do (#4060): a DNSBL mechanism `enabled`, the removed VIP response, loads as
-  `disabled_log`, and the API refuses `enabled`.*
+  `disabled_log`, and the API refuses `enabled`. A `geoip` feed with `state` `hold` loads as `enabled` in the same way (#5907).*
 - **Replay and restarts.** The `requestId` memory is the process's own. After a restart, a repeated
   `InitializeSettings` gets `conflict` (the settings are initialized) instead of the first result, and a repeated
   `SaveSettings` is applied again, over whatever was stored since. A client that does not know whether its save ran reads
@@ -687,6 +687,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
+| `geoip_hold` | | `a GeoIP feed cannot be on hold: MaxMind requires current data` |
 | `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
 | `identifier_taken` | `user` (string) | `belongs to the User "{user}" already` |
@@ -836,7 +837,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | Feed field | Type, default |
 |---|---|
 | `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file). A change may not make it `<group>_custom`, the file of the own entries (`customList`) of a group that has some; such a pair stored before still loads and saves while the feed stays in its group and the entries stay that group's |
-| `state` | enum `enabled` `disabled` `hold` `flex`, `enabled` |
+| `state` | enum `enabled` `disabled` `hold` `flex`, `enabled`; a `geoip` feed takes no `hold` (`geoip_hold`), and one stored on hold loads as `enabled` (issue #5907) |
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
 | `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""`; with the format `rsync`, the login of the rsync daemon |
@@ -1216,7 +1217,6 @@ in clear, as it carries feed credentials, and only Core's API hides them. Whethe
 | `maxmindAccount` | string `[A-Za-z0-9_]*`, `""` | ip `maxmind_account`, as `pfb_global()` filters it (`$pfb['maxmind_account']`): a word, not `0`, else `""` |
 | `maxmindKey` | secret string `[A-Za-z0-9_]*`, `""` | ip `maxmind_key`, the same rule (`$pfb['maxmind_key']`) |
 | `maxmindLocale` | enum `en` `fr` `pt-BR` `de` `ja` `zh-CN` `es`, `en` | ip `maxmind_locale`: a locale the IP page offers, else `en` |
-| `maxmindCsvDisabled` | bool, `false` | ip `database_cc` is `on` (`$pfb['cc']`) |
 | `ipinfoToken` | secret string without control characters, `""` | ip `asn_token` (`$pfb['asn_token']`; a stored `0` is none) |
 | `top1mProvider` | enum `tranco` `cisco` `openpagerank` `majestic` `cloudflare`, `tranco` | DNSBL `top1m_source`, as its gateway adapter reads it (`alexa` is Tranco, `domcop` Open PageRank) |
 | `top1mToken` | secret string without control characters, `""` | DNSBL `top1m_token` |

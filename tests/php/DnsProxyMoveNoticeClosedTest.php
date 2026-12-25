@@ -98,7 +98,7 @@ final class DnsProxyMoveNoticeClosedTest extends TestCase
 			'pfb_min' => '0', 'pfb_hour' => '0', 'pfb_dailystart' => '0', 'skipfeed' => '0', 'enable_cb' => 'on',
 		]);
 		PfbConfig::writeSectionSystem('installedpackages/pfblockerngipsettings/config/0', [
-			'suppression' => '', 'database_cc' => '', 'asn_token' => '', 'maxmind_account' => '',
+			'suppression' => '', 'asn_token' => '', 'maxmind_account' => '',
 			'maxmind_key' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled',
 		]);
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');

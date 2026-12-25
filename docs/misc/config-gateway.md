@@ -191,13 +191,13 @@ Authorization = property of **write**, not call site (generalises
     both sides scalar (`''`, not the enum's backing `'off'`).
     Registered checkbox fields still on `NULL`/`NULL` adapters, such as
     `tld_wildcard`, keep raw storage until all their consumers adopt the pair.
-  - **The sixteen remaining #2123 relocations** (a seventeenth, `sync/syncinterfaces`, was
-    replaced in #3452, below). `PFB_FILTER_ON_OFF` save sites whose default,
+  - **The fifteen remaining #2123 relocations** (`sync/syncinterfaces` was replaced in #3452, below;
+    `ip/database_cc` was removed in #5907). `PFB_FILTER_ON_OFF` save sites whose default,
     stored vocabulary and render comparison were still declared in the page (the 3.2
     arrangement) now read through the registry: `ip/{enable_dup,enable_agg,enable_log,`
-    `enable_rdns,database_cc,enable_float,killstates}`,
+    `enable_rdns,enable_float,killstates}`,
     `dnsbl/auto{addrnot,ports,addr,not}_{in,out}` (the DNSBL page's two Advanced
-    Firewall Rule panels), and `global/alertrefresh`. Fifteen
+    Firewall Rule panels), and `global/alertrefresh`. Fourteen
     default `''`; `alertrefresh` defaults `'on'`, so absence reads On while an
     operator's stored `''` reads Off — the same shape as the nine below. Each save site
     keeps its `pfb_filter(…, PFB_FILTER_ON_OFF, …) ?: ''` (transport normalisation of a

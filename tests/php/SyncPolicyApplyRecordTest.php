@@ -76,7 +76,7 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		foreach ($general as $key => $value) {
 			config_set_path('installedpackages/pfblockerng/config/0/' . $key, $value);
 		}
-		foreach (['suppression' => '', 'database_cc' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '', 'maxmind_account' => '', 'maxmind_key' => ''] as $key => $value) {
+		foreach (['suppression' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '', 'maxmind_account' => '', 'maxmind_key' => ''] as $key => $value) {
 			config_set_path('installedpackages/pfblockerngipsettings/config/0/' . $key, $value);
 		}
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');

@@ -676,7 +676,6 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		"ASN":           {func(s map[string]map[string]any) { s["extras"]["ipinfoToken"] = "" }, all[4:5]},
 		"GeoIP account": {func(s map[string]map[string]any) { s["extras"]["maxmindAccount"] = "" }, all[5:8]},
 		"GeoIP key":     {func(s map[string]map[string]any) { s["extras"]["maxmindKey"] = "" }, all[5:8]},
-		"GeoIP CSV":     {func(s map[string]map[string]any) { s["extras"]["maxmindCsvDisabled"] = true }, all[6:7]},
 		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[8:10]},
 		"category":      {func(s map[string]map[string]any) { rows(s["schedule"]["categoryProviders"])[0]["categories"] = "games" }, all[9:10]},
 		"policy":        {func(s map[string]map[string]any) { rows(s["policy/clients"]["policies"])[0]["enabled"] = false }, all[11:12]},

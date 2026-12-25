@@ -3325,7 +3325,6 @@ function pfb_global() {
 	$pfb['supp']		= PfbConfig::read('ip/suppression');					// Enable Suppression (default on, issue #1907)
 	$pfb['supp_cidr']	= PfbConfig::read('ip/suppression_cidr');				// Global Suppression CIDR Limit, IPv4 (issue #3413)
 	$pfb['supp_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');				// Global Suppression CIDR Limit, IPv6
-	$pfb['cc']		= PfbConfig::read('ip/database_cc') === PfbToggle::On;	// Disable Country database CRON updates
 	$pfb['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');	// MaxMind Localized Language setting
 	$pfb['asn_reporting']	= PfbConfig::read('ip/asn_reporting');	// ASN Reporting
 	$pfb['asn_token']	= PfbConfig::read('ip/asn_token');	// ASN Token (IPinfo)
@@ -5049,7 +5048,6 @@ function pfb_core_extras_fields(): array {
 		'maxmindAccount'     => ['ip/maxmind_account', 'value', $word],
 		'maxmindKey'         => ['ip/maxmind_key', 'value', $word],
 		'maxmindLocale'      => ['ip/maxmind_locale', 'enum', $same(['en', 'fr', 'pt-BR', 'de', 'ja', 'zh-CN', 'es'])],
-		'maxmindCsvDisabled' => ['ip/database_cc', 'toggle', NULL],
 		'ipinfoToken'        => ['ip/asn_token', 'value', static fn(string $v): bool => $v !== '0' && $token($v)],	// the registry reads a stored 0 as none
 		'top1mProvider'      => ['dnsbl/top1m_source', 'adapted', $same(array_column(PfbTop1mSource::cases(), 'value'))],
 		'top1mToken'         => ['dnsbl/top1m_token', 'value', $token],
@@ -6730,7 +6728,9 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 		$format = strtolower($cell('format'));
 		$format = in_array($format, pfb_core_feed_formats($gtype), TRUE) ? $format : 'auto';
 		[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
-		$feed = ['header' => $cell('header'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled', 'format' => $format,
+		$state = array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled';
+		$state = $format === 'geoip' && $state === 'hold' ? 'enabled' : $state;	// issue #5907: country data is never kept old
+		$feed = ['header' => $cell('header'), 'state' => $state, 'format' => $format,
 			'url' => $url, 'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'),
 			'basicPassword' => $cell('basic_password'), 'headers' => [],
 			'preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post')),

@@ -235,13 +235,13 @@ func (x Extras) nothingToConvert() bool {
 	return (x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "") && len(csvs) == 0
 }
 
-// dccMissing: MaxMind is configured and its data is missing (the Blocks CSV only when the CSV is not skipped), or TOP1M
+// dccMissing: MaxMind is configured and its data is missing (the Blocks CSV included), or TOP1M
 // is on and its list or baseline is missing.
 func (x Extras) dccMissing() bool {
 	s := x.Settings
 	maxmind := s.MaxMindAccount != "" && s.MaxMindKey != "" && (x.countriesMissing() ||
 		!exists(filepath.Join(x.GeoIPShare, "GeoLite2-Country.mmdb")) ||
-		!s.MaxMindCSVDisabled && !exists(filepath.Join(x.GeoIPShare, "GeoLite2-Country-Blocks-IPv4.csv")))
+		!exists(filepath.Join(x.GeoIPShare, "GeoLite2-Country-Blocks-IPv4.csv")))
 	top1m := s.Top1M && (!exists(filepath.Join(x.DBDir, "top-1m.csv")) || !exists(filepath.Join(x.DBDir, "top-1m.csv.zip.orig")))
 	return maxmind || top1m
 }

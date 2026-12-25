@@ -74,7 +74,6 @@ $pconfig['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');
 $pconfig['asn_reporting']	= PfbConfig::read('ip/asn_reporting');
 // issue #2922: asn_token is masked/write-only; never load the stored token into the form.
 $pconfig['asn_token']		= $_POST['asn_token'] ?? '';
-$pconfig['database_cc']		= PfbConfig::read('ip/database_cc');
 $pconfig['maxmind_account']	= PfbConfig::read('ip/maxmind_account');
 // issue #924: maxmind_key is masked/write-only -- never populate it from the stored value.
 // A GET renders blank; a validation-error redisplay preserves the just-typed $_POST value
@@ -279,7 +278,6 @@ if ($_POST) {
 			$pfb['iconfig']['enable_rdns']		= pfb_filter($_POST['enable_rdns'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			$pfb['iconfig']['ip_placeholder']	= $_POST['ip_placeholder']					?: '127.1.7.7';
 			$pfb['iconfig']['maxmind_locale']	= $_POST['maxmind_locale']					?: 'en';
-			$pfb['iconfig']['database_cc']		= pfb_filter($_POST['database_cc'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			$pfb['iconfig']['maxmind_account']	= pfb_filter($_POST['maxmind_account'], PFB_FILTER_WORD, 'ip')	?: '';
 			// issue #924: blank keeps the existing stored key -- only overwrite on a non-empty
 			// submission, never clear it via a blank re-post ($pfb['iconfig']['maxmind_key']
@@ -645,14 +643,6 @@ $section->addInput(new Form_Select(
 	. pfb_text_html('ip.maxmind_locale.help.background') . '<br />'
 	. pfb_text_html('ip.maxmind_locale.help.notice'))
   ->setAttribute('style', 'width: auto');
-
-$section->addInput(new Form_Checkbox(
-	'database_cc',
-	pfb_text('ip.maxmind_csv.label'),
-	pfb_text('ip.maxmind_csv.disable'),
-	pfb_cfg_toggle_read($pconfig['database_cc'] ?? NULL) === PfbToggle::On,
-	'on'
-))->setHelp(pfb_text_html('ip.maxmind_csv.default') . '<br />' . pfb_text_html('ip.maxmind_csv.help'));
 
 $form->add($section);
 

@@ -21,7 +21,6 @@ import (
 // schedule's Blacklist providers. The secrets are held in memory only.
 type ExtrasSettings struct {
 	MaxMindAccount, MaxMindKey string
-	MaxMindCSVDisabled         bool // the IP tab's "skip the MaxMind CSV" ($pfb['cc'])
 	ASNToken                   string
 	Top1M                      bool // policy/dnsbl top1m
 	Top1MProvider, Top1MToken  string
@@ -112,13 +111,12 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 			File: "asn.csv"},
 	}
 	maxmind := s.MaxMindAccount != "" && s.MaxMindKey != ""
-	csv := !s.MaxMindCSVDisabled // the IP tab skips the GeoIP CSV (:371-373)
 	var keep []bool
 	switch v.Name {
 	case "dc":
-		keep = []bool{true, csv}
+		keep = []bool{true, true}
 	case "dcc":
-		keep = []bool{maxmind, maxmind && csv, s.Top1M, s.ASNToken != "", s.ASNToken != ""}
+		keep = []bool{maxmind, maxmind, s.Top1M, s.ASNToken != "", s.ASNToken != ""}
 	case "bu":
 		if !maxmind {
 			log("\nTerminating MaxMind download due to invalid Account or Key")
@@ -204,7 +202,6 @@ func archiveName(feed string) string {
 
 // exit is the verb's exit code (pfblockerng.php:374-386, :380-449), after dc and dcc's country conversion.
 func (v ExtrasVerb) exit(ctx context.Context, res ExtrasResult) int {
-	s := v.Settings
 	switch v.Name {
 	case "dc", "dcc":
 		// Any failed geoip row blocks the conversion, as PHP's maxmind_feed_error does: an aborted one is no MaxMind
@@ -212,7 +209,7 @@ func (v ExtrasVerb) exit(ctx context.Context, res ExtrasResult) int {
 		failed := res.MaxMindError || slices.ContainsFunc(res.Rows, func(r ExtrasRow) bool { return r.Kind == "geoip" && !r.OK })
 		ended := ctx.Err() != nil
 		ok := res.OK && !ended
-		if !failed && !ended && (!s.MaxMindCSVDisabled || s.MaxMindKey != "" || s.MaxMindAccount != "") && v.Convert != nil {
+		if !failed && !ended && v.Convert != nil {
 			ok = v.Convert(ctx) && ok && ctx.Err() == nil // a run that ended during the conversion did not succeed
 		}
 		_, err := os.Stat(filepath.Join(v.DBDir, "geoip.update"))

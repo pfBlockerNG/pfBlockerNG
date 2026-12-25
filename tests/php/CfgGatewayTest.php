@@ -1664,7 +1664,6 @@ final class CfgGatewayTest extends TestCase
 			'blacklist_selected',
 			'item',
 			'pfbextdns',
-			'database_cc',
 			'enable_float',
 			'fw_self_outbound',
 			'enable_dup',

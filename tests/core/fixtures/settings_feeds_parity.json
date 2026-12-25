@@ -97,12 +97,13 @@
 		},
 		{
 			"id": "ipv4-stored-geoip-asn",
-			"description": "GeoIP and ASN tokens stay as written (an ASN source is stored HTML-escaped and reads decoded); an empty disabled placeholder row and a row with an empty header do not project",
+			"description": "GeoIP and ASN tokens stay as written (an ASN source is stored HTML-escaped and reads decoded); a GeoIP feed on Hold reads as enabled; an empty disabled placeholder row and a row with an empty header do not project",
 			"projection": "feeds/ipv4",
 			"source": "stored",
 			"stored": {"aliasname": "Geo", "action": "Alias_Native", "cron": "Weekly", "srcint": "",
 				"row": [
 					{"format": "geoip", "state": "Enabled", "url": "US United States", "header": "US"},
+					{"format": "geoip", "state": "Hold", "url": "NL Netherlands", "header": "NL"},
 					{"format": "asn", "state": "Enabled", "url": "AS13335 &amp; Cloudflare", "header": "CF"},
 					{"format": "Auto", "state": "Disabled", "url": "", "header": ""},
 					{"format": "auto", "state": "Disabled", "url": "https://example.net/z.txt", "header": ""}
@@ -111,6 +112,7 @@
 			"native": {"name": "Geo", "action": "Alias_Native", "updateFrequency": "Weekly", "bindAddress": "", "bindAddressV6": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "native",
 				"feeds": [
 					{"header": "US", "state": "enabled", "format": "geoip", "url": "US United States", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
+					{"header": "NL", "state": "enabled", "format": "geoip", "url": "NL Netherlands", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
 					{"header": "CF", "state": "enabled", "format": "asn", "url": "AS13335 & Cloudflare", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},

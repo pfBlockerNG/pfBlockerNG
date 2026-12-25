@@ -45,7 +45,7 @@ final class SuppressionCidrLimitTest extends TestCase
 		foreach (['pfb_min', 'pfb_hour', 'pfb_dailystart', 'skipfeed'] as $key) {
 			config_set_path("{$gen}/{$key}", '0');
 		}
-		foreach (['suppression' => 'on', 'database_cc' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled',
+		foreach (['suppression' => 'on', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled',
 			'asn_token' => '', 'maxmind_account' => '', 'maxmind_key' => ''] as $key => $value) {
 			config_set_path(self::IP . "/{$key}", $value);
 		}
