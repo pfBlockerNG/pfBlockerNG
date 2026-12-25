@@ -164,11 +164,14 @@ if ($_POST) {
 						$pfb_sync_typed_password[$k_field[1]] = $value;
 						break;
 					case 'varsyncipaddress':
-						// Validate IP Address/Hostname
+						// issue #6001: store a bare IPv6 address, one bracket pair removed.
 						if (($_POST['varsynconchanges'] == 'auto') && (mb_strlen(strval($value)) < 1)) {
 							continue 2;
 						}
-						$value = pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync');
+						$target = preg_replace('/^\[(.+)\]$/D', '$1', $value);
+						$value = (is_ipaddrv6($target) && preg_match('/%(?![A-Za-z0-9_.-]+$)/D', $target) !== 1)
+							? $target
+							: pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync');
 						if (empty($value)) {
 							$input_errors[] = gettext('The Target IP Address is invalid.');
 						}
