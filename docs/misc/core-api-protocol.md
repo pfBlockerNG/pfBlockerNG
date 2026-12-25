@@ -684,6 +684,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_address` | | `must be an IP address without a zone` |
 | `invalid_address_or_cidr` | | `must be an IP address or a CIDR` |
 | `invalid_bind_address` | | `must be an IP address or empty` |
+| `invalid_bind_address_family` | | `must be an IPv6 address or empty` |
 | `invalid_domain` | | `must be a domain: labels of at most 63 characters joined by dots, none empty` |
 | `invalid_header_name` | | `a header's name is not valid` |
 | `invalid_header_value` | `header` (string) | `the value of the header {header} holds a control character` |
@@ -813,7 +814,8 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `name` (key) | string `[A-Za-z0-9_]+`, IP at most 24 characters; an IP group a write adds may not be `DNSBLIP` or a GeoIP continent (`Top` `Africa` `Antarctica` `Asia` `Europe` `NAmerica` `Oceania` `SAmerica` `PS`), whose aliases pfBlockerNG builds itself (#4593); one stored under such a name still loads and saves |
 | `action` | enum: IP `Disabled` `Deny_*` `Permit_*` `Match_*` (`Inbound`/`Outbound`/`Both`) `Alias_Deny` `Alias_Permit` `Alias_Match` `Alias_Native`; DNSBL `Disabled` `unbound`; `Disabled` |
 | `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` |
-| `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, or `""` for the default route; `""` |
+| `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, or `""` for none; `""`. Core takes an IPv6 address here too, from a platform that sends one address |
+| `bindAddressV6` | string, that interface's IPv6 address, `::1` for `lo0`, or `""` for none; `""`. With both fields `""` the system chooses the source address |
 | `customList` | UTF-8 string (invalid stored bytes scrubbed on read without rewriting storage), `""` |
 | `suppressionCidr` (IPv4) | int 0 to 32 (0: off), `0`; the group's own Suppression CIDR Limit, over `suppressionCidrV4` for each feed but a `geoip` one, which neither limit cuts (issue #5861) |
 | `whoisConvert` (IP) | bool, `false` |
@@ -851,8 +853,9 @@ header with characters that are no word characters is answered as stored, for Co
 whose value changed. Groups and feeds are matched by key: a rename is a delete and an add (the Outpost-only fields of
 the old one go); the ones Core keeps take their slots in Core's order, one that does not project keeps its slot; a
 deleted name or header goes with every stored duplicate of it. The revision is keyed (HMAC with a per-box key, root's
-alone, in `/var/db/pfb_outpost/core_revision.key`), so it confirms no guess of a credential. `bindAddress` is the
-interface's IPv4 address, so a changed interface address moves the revision.
+alone, in `/var/db/pfb_outpost/core_revision.key`), so it confirms no guess of a credential. `bindAddress` and
+`bindAddressV6` are the interface's IPv4 and IPv6 address, so a changed interface address moves the revision. A write names an
+interface with both, `""` for the one it does not have.
 
 Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the password on its standard input
 (`--password-file=-`), so neither is an argument (issue #5865). rsync never asks for a password: without one it sends an empty one
@@ -861,12 +864,16 @@ to a daemon that wants a login. A user or password with a line break or a NUL fa
 with an IPv6 address without brackets as its host. A failed transfer says rsync's exit code alone (`rsync exit 5`: the daemon refused the login), never its
 output. The sign-in does not protect the connection nor prove which server answers, as plain FTP does not.
 
-`bindAddress` is the source address of the group's HTTP, FTP and rsync downloads (rsync's `--address`, issue #5329). A feed host
-that is reached by an IPv6 address fails from an IPv4 one. With `0.0.0.0` or `::`, which bind nothing, every such feed fails
-(`bind_address_unspecified`) instead of leaving by the default route. A feed that the firewall itself serves over HTTP ignores
-`bindAddress`.
+`bindAddress` and `bindAddressV6` are the source addresses of the group's HTTP, FTP and rsync downloads (rsync's `--address`,
+issues #5329 and #5902): a connection leaves from the one of the family of the address it goes to. A feed host, or the host of a redirect, is
+reached at its first address of a family that the group has a source address for; the feed-host filter, when on, still judges all of
+its addresses first. A host without such an address fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a
+proxy it is the proxy's address that counts, not the feed host's. With `0.0.0.0` or `::`, which bind nothing, in either field every such
+feed fails (`bind_address_unspecified`) instead of leaving by the default route. A feed that the firewall itself serves over HTTP
+ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
 
-A group whose stored Source Interface is missing or has no IPv4 address does not project, including IPv6 groups. Hiding a
+On pfSense they are the interface's primary IPv4 address and its preferred IPv6 address, never a link-local one; `0.0.0.0` and `::`
+count as none. A group whose stored Source Interface is missing or has neither address does not project. Hiding a
 group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
 earlier group holds (a row of a hidden group included). A new group cannot take the name of a stored group that does not
 project; a new feed cannot take the header of any stored row of its type that does not project. Edit these entries on
@@ -967,7 +974,7 @@ from the valid defaulted projection.
 What the feed phase (the Core translation of the download and parse stages, map #3813) reads of the package settings and of the
 platform it runs on (issue #3975), published as `settings/ingest`. It is **read-only** ([`readOnly`](#settings)): Core never
 changes it, the adapter never writes it, and a change set that names it is refused. A fact that is the box's own (an interface
-address, a VIP, the proxy) moves the revision when it changes, as `bindAddress` does; a save's
+address, a VIP, the proxy) moves the revision when it changes, as `bindAddress` and `bindAddressV6` do; a save's
 start and the Update's start read the backend again ([Update and schedule](#update-and-schedule)).
 
 | Field | Type, default | config.xml / platform (PHP reader) |
@@ -1618,7 +1625,8 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
-| `bind_address_unspecified` | download | the group's `bindAddress` is `0.0.0.0` or `::`, which names no interface |
+| `bind_address_family_missing` | download | the feed's host, a redirect's host or the proxy has no address of a family that the group's `bindAddress` or `bindAddressV6` has |
+| `bind_address_unspecified` | download | the group's `bindAddress` or `bindAddressV6` is `0.0.0.0` or `::`, which names no interface |
 | `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
 | `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays as it is; `message` says why |
 | `cancelled` | download, script, parse | the run was cancelled |

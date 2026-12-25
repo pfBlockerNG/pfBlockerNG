@@ -1241,7 +1241,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$groups = array_column($settings['feeds/ipv4']['groups'], NULL, 'name');
 		$kept = $groups['Kept'];
 		$kept['feeds'] = array_values(array_filter($kept['feeds'], static fn(array $f): bool => $f['header'] === 'K1'));
-		$kept['bindAddress'] = '';	// a change, so that the write stores something
+		$kept['bindAddress'] = $kept['bindAddressV6'] = '';	// a change, so that the write stores something
 		$settings['feeds/ipv4']['groups'] = [$kept];
 		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
 			'renamed' => ['feeds/ipv4' => ['name' => ['!!!' => ''], 'header' => ['DNSBL IP' => '']]]]);

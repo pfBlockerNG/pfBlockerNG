@@ -606,7 +606,7 @@ func KeepsList(dir string, f Feed) bool {
 
 func (s *Stage) request(f Feed) (feedfetch.Request, string) {
 	request := feedfetch.Request{Rsync: f.Format == "rsync", Flex: f.State == "flex", Username: f.Username, Password: f.Password,
-		URL: f.Source, BindAddr: f.BindAddress}
+		URL: f.Source, BindAddr: f.BindAddress, BindAddrV6: f.BindAddressV6}
 	if r := f.Request; r != nil {
 		request.URL, request.Username, request.Password, request.Headers = r.URL, r.Username, r.Password, r.Headers
 		request.Flex = false // a set's secrets never go to a server whose certificate does not hold

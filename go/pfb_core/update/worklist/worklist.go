@@ -705,6 +705,9 @@ func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.F
 	if addr, err := netip.ParseAddr(text(group, "bindAddress")); err == nil {
 		f.BindAddress = addr
 	}
+	if addr, err := netip.ParseAddr(text(group, "bindAddressV6")); err == nil {
+		f.BindAddressV6 = addr
+	}
 	return f
 }
 

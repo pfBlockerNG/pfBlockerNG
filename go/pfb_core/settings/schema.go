@@ -231,6 +231,7 @@ func feeds(kind string) Projection {
 		{Name: "updateFrequency", Type: TypeEnum, Default: "Never",
 			Enum: []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"}},
 		{Name: "bindAddress", Type: TypeString, Default: ""},
+		{Name: "bindAddressV6", Type: TypeString, Default: ""},
 		{Name: "customList", Type: TypeString, Default: ""},
 	}
 	if kind == "ipv4" {
@@ -339,11 +340,16 @@ func admitIPGroup(item map[string]any) []FieldError {
 	return nil
 }
 
-// checkGroup holds bindAddress to an IP address or none.
+// checkGroup holds bindAddress to an IP address or none, and bindAddressV6 to an IPv6 address or none.
 func checkGroup(item map[string]any) []FieldError {
 	if a := item["bindAddress"].(string); a != "" {
 		if ip, err := netip.ParseAddr(a); err != nil || ip.Zone() != "" {
 			return []FieldError{at("bindAddress", invalidBindAddress.With())}
+		}
+	}
+	if a := item["bindAddressV6"].(string); a != "" {
+		if ip, err := netip.ParseAddr(a); err != nil || !ip.Is6() || ip.Is4In6() || ip.Zone() != "" {
+			return []FieldError{at("bindAddressV6", invalidBindFamily.With())}
 		}
 	}
 	return nil

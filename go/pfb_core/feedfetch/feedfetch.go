@@ -101,6 +101,20 @@ type Request struct {
 	BindAddr, BindAddrV6 netip.Addr
 }
 
+// bound reports whether the request has a source address.
+func (r Request) bound() bool { return r.BindAddr.IsValid() || r.BindAddrV6.IsValid() }
+
+// source is the source address of a connection to a: the zero value of a request that has none, and ok false when a request that has
+// one has none of a's family.
+func (r Request) source(a netip.Addr) (from netip.Addr, ok bool) {
+	for _, from := range []netip.Addr{r.BindAddr.Unmap(), r.BindAddrV6.Unmap()} {
+		if from.IsValid() && from.Is4() == a.Unmap().Is4() {
+			return from, true
+		}
+	}
+	return netip.Addr{}, !r.bound()
+}
+
 // Feed names where a feed's files live.
 type Feed struct{ Dir, Name string }
 

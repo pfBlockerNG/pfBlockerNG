@@ -136,29 +136,25 @@ func (f *Fetcher) fetchFTP(ctx context.Context, src *source, req Request, dst st
 	}
 	defer out.Close()
 
-	var pin netip.Addr
+	var pins []netip.Addr
 	if !f.NoFilter {
 		var reason string
-		if pin, _, reason = f.vet(ctx, src.host); reason != "" {
+		if pins, _, reason = f.vet(ctx, src.host); reason != "" {
 			return transfer{reason: reason}
 		}
 	}
-	host := src.host
-	if pin.IsValid() {
-		host = pin.String()
-	}
-	addr := net.JoinHostPort(host, strconv.Itoa(src.port))
+	addr := net.JoinHostPort(src.host, strconv.Itoa(src.port))
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := out.Truncate(0); err != nil {
 			return transfer{reason: "download file could not be reset"}
 		}
 		out.Seek(0, io.SeekStart)
-		t, err := ftpAttempt(ctx, req, src.ftp, addr, out, baseline)
+		t, err := f.ftpAttempt(ctx, req, src.ftp, pins, addr, out, baseline)
 		if err == nil {
 			return t
 		}
-		if errors.Is(err, errTooLarge) {
-			return transfer{reason: "download_too_large"}
+		if errors.Is(err, errTooLarge) || errors.Is(err, errNoBindFamily) {
+			return transfer{reason: err.Error()}
 		}
 		if attempt < attempts {
 			select {
@@ -187,21 +183,17 @@ func (l *replyLimit) Read(p []byte) (int, error) {
 
 // ftpAttempt logs in, reads MDTM and SIZE, and either returns a metadata match or retrieves the body. Ingest opens EPSV
 // before TYPE/SIZE; Probe checks metadata first and opens EPSV only when it needs RETR. Each attempt has the request timeout.
-func ftpAttempt(ctx context.Context, req Request, t *ftpTarget, addr string, out *os.File, baseline *ftpMetadata) (transfer, error) {
+func (f *Fetcher) ftpAttempt(ctx context.Context, req Request, t *ftpTarget, pins []netip.Addr, addr string, out *os.File, baseline *ftpMetadata) (transfer, error) {
 	ctx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
-	dialer := &net.Dialer{Timeout: connectTimeout}
-	if req.BindAddr.IsValid() {
-		dialer.LocalAddr = &net.TCPAddr{IP: req.BindAddr.AsSlice()}
-	}
-	dial := func(addr string) (net.Conn, error) {
-		c, err := dialer.DialContext(ctx, "tcp", addr)
+	dial := func(pins []netip.Addr, addr string) (net.Conn, error) {
+		c, err := f.dial(ctx, req, pins, addr)
 		if err == nil {
 			context.AfterFunc(ctx, func() { c.Close() })
 		}
 		return c, err
 	}
-	raw, err := dial(addr)
+	raw, err := dial(pins, addr)
 	if err != nil {
 		return transfer{}, err
 	}
@@ -294,7 +286,7 @@ func ftpAttempt(ctx context.Context, req Request, t *ftpTarget, addr string, out
 	}
 
 	// The data connection goes to the control connection's peer, the vetted address, never to one the reply names.
-	data, err := dial(net.JoinHostPort(raw.RemoteAddr().(*net.TCPAddr).IP.String(), strconv.Itoa(dataPort)))
+	data, err := dial(nil, net.JoinHostPort(raw.RemoteAddr().(*net.TCPAddr).IP.String(), strconv.Itoa(dataPort)))
 	if err != nil {
 		return transfer{}, err
 	}

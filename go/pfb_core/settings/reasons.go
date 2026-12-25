@@ -30,6 +30,7 @@ var (
 	invalidAddress         = reason.New("invalid_address", "must be an IP address without a zone")
 	notABoxAddress         = reason.New("not_a_box_address", "must be an address of the box: not unspecified, link-local or IPv4-mapped")
 	invalidBindAddress     = reason.New("invalid_bind_address", "must be an IP address or empty")
+	invalidBindFamily      = reason.New("invalid_bind_address_family", "must be an IPv6 address or empty")
 	invalidSuppressionCIDR = reason.New("invalid_suppression_cidr", "must be a lower-case %s CIDR with a prefix length from %d to %d", "family", "min", "max")
 	invalidProxyURL        = reason.New("invalid_proxy_url", "must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query")
 	hookScriptName         = reason.New("hook_script_name", "must be named for the row's fire point: hook_<when>_")

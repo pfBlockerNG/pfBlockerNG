@@ -5163,7 +5163,7 @@ function pfb_core_dnsbl_blacklist_logging(): string {
  * The groups `feeds/dnsbl` projects, in its order, each with what the apply pass makes of its stored logging, order and TOP1M filter:
  * the mechanism it logs with, whether it goes first (stored order primary) and whether it filters TOP1M.
  *
- * @param callable(): array<string, string> $interfaces
+ * @param callable(): array<string, array{string, string}> $interfaces
  * @return list<array{name: string, logging: string, primary: bool, top1mFilter: bool}>
  */
 function pfb_core_dnsbl_groups(callable $interfaces): array {
@@ -5259,7 +5259,7 @@ function pfb_core_table_text_lines(string $stored64): array {
  * the entries of the text area's lines; a 'derived' value is what its reader answers.
  *
  * @param array<string, array{0: string, 1: string, 2: mixed}> $fields
- * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
+ * @param ?callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, mixed>
  */
 function pfb_core_table_read(array $fields, ?callable $interfaces = NULL): array {
@@ -6202,7 +6202,7 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
  * (pfb_core_geoip_groups(), issue #4031), the read-only `hooks` (pfb_core_hooks_settings()), the read-only `maintenance` (issue #3996), and the read-only
  * `pfbdns`, `crowdsec` (issue #4303), `events` (issue #4724) and `credentials` (issue #4983), then `policy/clients` (issue #1621).
  *
- * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
+ * @param ?callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, array<string, mixed>>
  */
 function pfb_core_settings(?callable $interfaces = NULL): array {
@@ -6384,16 +6384,32 @@ function pfb_core_events_settings(): array {
 }
 
 /**
- * realif => its IPv4 address ('' when it has none), for every interface the Groups editor offers as a Source Interface (issue #3937).
+ * realif => its IPv4 and its IPv6 address ('' for one it does not have; the IPv6 one is never link-local), for every interface the Groups
+ * editor offers as a Source Interface (issues #3937, #5902). An unspecified address counts as none: it would bind no interface.
  *
- * @return array<string, string>
+ * @return array<string, array{string, string}>
  */
 function pfb_core_interface_addresses(): array {
 	$addresses = [];
 	foreach (array_keys(get_configured_interface_list_by_realif()) as $realif) {
-		$addresses[(string) $realif] = (string) find_interface_ip($realif);
+		$addresses[(string) $realif] = array_map(static fn(mixed $ip): string => in_array($ip, ['0.0.0.0', '::'], TRUE) ? '' : (string) $ip,
+			[find_interface_ip($realif), find_interface_ipv6($realif)]);
 	}
 	return $addresses;
+}
+
+/** The IPv4 and IPv6 address of loopback, which the Groups editor offers beside the interfaces as `lo0`. */
+const PFB_CORE_LOOPBACK = ['127.0.0.1', '::1'];
+
+/**
+ * The stored Source Interface whose IPv4 and IPv6 address are $addresses ('' for the default route), or NULL when no interface has just these.
+ *
+ * @param array{mixed, mixed} $addresses
+ * @param callable(): array<string, array{string, string}> $interfaces
+ */
+function pfb_core_bind_interface(array $addresses, callable $interfaces): ?string {
+	$realif = match ($addresses) { ['', ''] => '', PFB_CORE_LOOPBACK => 'lo0', default => array_search($addresses, $interfaces(), TRUE) };
+	return $realif === FALSE ? NULL : (string) $realif;
 }
 
 /** The feed formats of a group type (the Groups editor's choices). @return list<string> */
@@ -6679,25 +6695,26 @@ function pfb_core_list_class(string $action, array $stored): string {
 /**
  * One stored group as Core's native group (issue #3937), its `feeds` keyed by row index (pfb_core_feed_rows_native()): each token as
  * the download path reads it (an invalid action is Disabled, an unknown frequency Never, a custom
- * list as valid UTF-8). NULL when its Source Interface names an interface with no IPv4 address or none that exists: such a group
+ * list as valid UTF-8). NULL when its Source Interface names an interface with no address or none that exists: such a group
  * has no address to bind, and the default route is not one (issue #3946).
  *
  * @param array<mixed> $stored
- * @param callable(): array<string, string> $interfaces
+ * @param callable(): array<string, array{string, string}> $interfaces
  * @return ?array<string, mixed>
  */
 function pfb_core_feed_group_native(array $stored, string $gtype, callable $interfaces): ?array {
 	$text = static fn(string $key): string => is_scalar($stored[$key] ?? NULL) ? (string) $stored[$key] : '';
 	$srcint = $text('srcint');
-	$bindAddress = match ($srcint) { '' => '', 'lo0' => '127.0.0.1', default => $interfaces()[$srcint] ?? '' };
-	if ($srcint !== '' && $bindAddress === '') {
+	$bind = match ($srcint) { '' => ['', ''], 'lo0' => PFB_CORE_LOOPBACK, default => $interfaces()[$srcint] ?? ['', ''] };
+	if ($srcint !== '' && $bind === ['', '']) {
 		return NULL;
 	}
 	$group = [
 		'name'            => $text('aliasname'),
 		'action'          => pfb_group_action_valid($stored['action'] ?? NULL, $gtype) ? $stored['action'] : 'Disabled',
 		'updateFrequency' => in_array($stored['cron'] ?? NULL, PFB_CORE_FEED_CRON, TRUE) ? $stored['cron'] : 'Never',
-		'bindAddress'     => $bindAddress,
+		'bindAddress'     => $bind[0],
+		'bindAddressV6'   => $bind[1],
 		'customList'      => mb_scrub((string) base64_decode($text('custom')), 'UTF-8'),
 	];
 	if ($gtype === 'ipv4') {
@@ -6718,7 +6735,7 @@ function pfb_core_feed_group_native(array $stored, string $gtype, callable $inte
  * name of an earlier group, or one whose Source Interface does not resolve (pfb_core_feed_group_native()) does not project. A name or a header an earlier group holds stays that group's, whether or
  * not it projects, so hiding a group never promotes a later duplicate (issue #3946).
  *
- * @param callable(): array<string, string> $interfaces
+ * @param callable(): array<string, array{string, string}> $interfaces
  * @return array<int, array<string, mixed>>
  */
 function pfb_core_feed_groups(string $projection, callable $interfaces): array {
@@ -6759,7 +6776,7 @@ function pfb_core_feed_headers(array $groups): array {
  * group the read left out holds, each with exactly its type's fields within their rules, and its feeds as pfb_core_feed_faults() checks
  * them, with unique headers that no stored row the read left out holds (issue #3946).
  *
- * @param callable(): array<string, string> $interfaces
+ * @param callable(): array<string, array{string, string}> $interfaces
  * @return list<array{field: string, message: string}>
  */
 function pfb_core_feed_projection_faults(mixed $value, string $projection, callable $interfaces): array {
@@ -6769,13 +6786,14 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
 	if ($faults !== [] || !is_array($value)) {
 		return $faults;
 	}
+	$string = static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string';
 	$fields = [
 		'name'            => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
 		'action'          => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
 		'updateFrequency' => static fn(mixed $v): ?string => in_array($v, PFB_CORE_FEED_CRON, TRUE) ? NULL : 'not a valid value',
-		'bindAddress'     => static fn(mixed $v): ?string => is_string($v) && ($v === '' || $v === '127.0.0.1' || in_array($v, $interfaces(), TRUE))
-			? NULL : 'no interface holds this IPv4 address',
-		'customList'      => static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string',
+		'bindAddress'     => $string,
+		'bindAddressV6'   => $string,
+		'customList'      => $string,
 	];
 	if ($gtype === 'ipv4') {
 		$fields['suppressionCidr'] = static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32';
@@ -6800,6 +6818,9 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
 		$faults = array_merge($faults, pfb_core_object_faults($group, $fields, $prefix));
 		if (!is_array($group)) {
 			continue;
+		}
+		if (pfb_core_bind_interface([$group['bindAddress'] ?? '', $group['bindAddressV6'] ?? ''], $interfaces) === NULL) {
+			$faults[] = ['field' => "{$prefix}.bindAddress", 'message' => 'no interface has this IPv4 address and the IPv6 address of bindAddressV6'];
 		}
 		$name = is_string($group['name'] ?? NULL) ? $group['name'] : '';
 		if ($name !== '' && isset($names[$name])) {
@@ -6837,20 +6858,18 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
  * @param array<mixed> $stored
  * @param array<string, mixed> $current
  * @param array<string, mixed> $wanted a group pfb_core_feed_projection_faults() accepts
- * @param callable(): array<string, string> $interfaces
+ * @param callable(): array<string, array{string, string}> $interfaces
  * @param array<string, string> $renamed stored header => the header Core sanitised it to (issue #3977)
  * @return array<mixed>
  */
 function pfb_core_feed_group_patch(array $stored, array $current, array $wanted, callable $interfaces, array $renamed = []): array {
+	$srcint = (string) pfb_core_bind_interface([$wanted['bindAddress'], $wanted['bindAddressV6']], $interfaces);
 	$keys = [
 		'name'            => ['aliasname', $wanted['name']],
 		'action'          => ['action', $wanted['action']],
 		'updateFrequency' => ['cron', $wanted['updateFrequency']],
-		'bindAddress'     => ['srcint', match ($wanted['bindAddress']) {
-			''          => '',
-			'127.0.0.1' => 'lo0',
-			default     => (string) array_search($wanted['bindAddress'], $interfaces(), TRUE),
-		}],
+		'bindAddress'     => ['srcint', $srcint],
+		'bindAddressV6'   => ['srcint', $srcint],
 		'customList'      => ['custom', base64_encode($wanted['customList'])],
 	];
 	if (array_key_exists('suppressionCidr', $wanted)) {
@@ -6944,7 +6963,7 @@ function pfb_core_merge_keyed(array $stored, array $current, array $wanted, stri
  * $wanted lacks deleted; a group that does not project stays where it is.
  *
  * @param list<array<string, mixed>> $wanted groups pfb_core_feed_projection_faults() accepts
- * @param callable(): array<string, string> $interfaces
+ * @param callable(): array<string, array{string, string}> $interfaces
  * @return ?list<mixed>
  */
 function pfb_core_feed_merge(string $projection, array $wanted, callable $interfaces, array $renamed = []): ?array {
@@ -7039,7 +7058,7 @@ function pfb_core_schedule_providers(array $blacklist): array {
  * (the feed projections: read here when not given) and nothing else.
  *
  * @param ?array<string, array<string, mixed>> $feeds
- * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
+ * @param ?callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, mixed>
  */
 function pfb_core_schedule_settings(?array $feeds = NULL, ?callable $interfaces = NULL): array {
@@ -7245,7 +7264,7 @@ function pfb_core_settings_refusal(string $code, string $message, array $fieldEr
  * projections (pfb_core_table_faults(), issue #4031), `feeds/geoip` (pfb_core_geoip_faults()) and `policy/clients` (its shape).
  *
  * @param array<mixed> $request
- * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
+ * @param ?callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address; pfb_core_interface_addresses() by default (a test seam)
  * @return ?array{version: int, error: array<string, mixed>}
  */
 function pfb_core_settings_request_refusal(array $request, ?callable $interfaces = NULL): ?array {
@@ -7372,7 +7391,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  *
  * @param array<mixed> $request
  * @param string $metricsDir node_exporter's textfile directory (a test seam)
- * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
+ * @param ?callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, mixed> the reply
  */
 function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tmp/node_exporter', ?callable $interfaces = NULL): array {

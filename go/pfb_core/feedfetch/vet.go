@@ -273,26 +273,26 @@ func (p *Policy) candidates(ctx context.Context, host string) []netip.Addr {
 }
 
 // vet is the feed-host guard (the former PHP pfb_feed_host_allowed): it refuses a host with any non-public address that is neither
-// the host's own nor exempted, and returns the first address for the connection to be pinned to and the mapped host
-// that address was resolved for ("" on a refusal).
-func (p *Policy) vet(ctx context.Context, host string) (pin netip.Addr, mapped, reason string) {
+// the host's own nor exempted, and returns the addresses for the connection to be pinned to one of and the mapped host
+// they were resolved for ("" on a refusal).
+func (p *Policy) vet(ctx context.Context, host string) (pins []netip.Addr, mapped, reason string) {
 	if host == "" {
-		return netip.Addr{}, "", "feed host is empty"
+		return nil, "", "feed host is empty"
 	}
 	mapped, reason = literalReason(host)
 	if reason != "" {
-		return netip.Addr{}, "", reason
+		return nil, "", reason
 	}
 	addrs := p.candidates(ctx, mapped)
 	if len(addrs) == 0 {
-		return netip.Addr{}, "", "feed host did not resolve"
+		return nil, "", "feed host did not resolve"
 	}
 	for _, a := range addrs {
 		if internal(a) && !p.self(a) && !p.allowed(a) {
-			return netip.Addr{}, "", "feed host resolves to a non-permitted address"
+			return nil, "", "feed host resolves to a non-permitted address"
 		}
 	}
-	return addrs[0], mapped, ""
+	return addrs, mapped, ""
 }
 
 // Check is the feed-URL gate a download applies to url (issue #4510: the feed edit page's check): "" when the download
@@ -386,7 +386,7 @@ func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 			return nil, reason
 		}
 	}
-	if src.kind != kindSelfHosted && req.BindAddr.IsValid() && req.BindAddr.Unmap().IsUnspecified() {
+	if src.kind != kindSelfHosted && (req.BindAddr.Unmap().IsUnspecified() || req.BindAddrV6.IsUnspecified()) {
 		return nil, "bind_address_unspecified" // it binds nothing: the feed would leave by the default route
 	}
 	if src.kind != kindRsync {
@@ -493,32 +493,32 @@ func resolveRelative(ref, base string) string {
 }
 
 // redirectTarget resolves and checks one redirect hop (pfb_feed_redirect_target): only http(s), and with the filter on
-// the target host is vetted and its address returned for the pin.
-func (f *Fetcher) redirectTarget(ctx context.Context, location, current string) (string, rawURL, netip.Addr, string) {
+// the target host is vetted and its addresses returned for the pin.
+func (f *Fetcher) redirectTarget(ctx context.Context, location, current string) (string, rawURL, []netip.Addr, string) {
 	location = strings.TrimSpace(location)
 	if location == "" {
-		return "", rawURL{}, netip.Addr{}, "feed redirect has no target"
+		return "", rawURL{}, nil, "feed redirect has no target"
 	}
 	target := resolveRelative(location, current)
 	if target == "" {
-		return "", rawURL{}, netip.Addr{}, "feed redirect target could not be resolved"
+		return "", rawURL{}, nil, "feed redirect target could not be resolved"
 	}
 	r, ok := parseRaw(target)
 	if !ok || r.host == "" || (r.scheme != "http" && r.scheme != "https") {
-		return "", rawURL{}, netip.Addr{}, "feed redirect target is not an http(s) URL"
+		return "", rawURL{}, nil, "feed redirect target is not an http(s) URL"
 	}
 	if f.NoFilter {
 		// As cURL's own following: no vetting, no pin; the host is mapped only to compare origins for the credentials.
 		if m, ok := mapHost(r.host); ok {
 			r.host = m
 		}
-		return target, r, netip.Addr{}, ""
+		return target, r, nil, ""
 	}
-	pin, mapped, reason := f.vet(ctx, r.host)
+	pins, mapped, reason := f.vet(ctx, r.host)
 	if reason == "" && mapped != r.host {
 		target, r.host = r.withHost(mapped), mapped // the request stays on the name that was vetted, as PHP rebuilds it
 	}
-	return target, r, pin, reason
+	return target, r, pins, reason
 }
 
 // pinRsync substitutes the vetted address for the host of an rsync source that entry accepted: it has no login and no

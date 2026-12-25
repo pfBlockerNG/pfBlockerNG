@@ -380,7 +380,7 @@ through the Settings backend's adapter, each with a parity fixture frozen agains
 | Scheduled work disabled (`.pfb_cron_disable`) | `extra.inc:6744-6747` | read-only field in `ingest` |
 | Sinkhole addresses (§12) | `pfb.inc:19714` | read-only box fact; withdrawn 2026-11-17 (issue #4053) |
 
-Interfaces reach Core only as `bindAddress` and `selfAddresses`, and the proxy is in `ingest`; all three exist
+Interfaces reach Core only as `bindAddress`, `bindAddressV6` and `selfAddresses`, and the proxy is in `ingest`; all four exist
 (`protocol.md:194,297-301`). Rule interfaces, gateways, rule selectors, alias names, the placeholder address
 (`apply.inc:1529`) and kill-states never reach Core.
 
