@@ -835,56 +835,20 @@ function pfb_ipv6_same_64(string $start, string $end): bool {
 	return $start !== NULL && $end !== NULL && strncmp($start, $end, 19) === 0;
 }
 
-// TRUE when [$start, $start+$length) lies in a URL authority and is not the whole host.
-// PeerGuardian 'name:start-end' is the row value, including when the name is a URL (issue #5505).
+// TRUE when [$start, $start+$length) lies in the authority of a scheme:// URL that starts in the 4096 bytes before it
+// and is not the whole host (issue #5505). A whole host, after '//' or '@' and in brackets or not, loads; so does a range
+// after a ':' that ends the row or stands before a blank, '#' or a column separator, as in a PeerGuardian 'name:range' row.
 function pfb_ip_range_in_url_authority(string $text, int $start, int $length): bool {
-	$from = max(0, $start - 4096);
-	$span = substr($text, $from, $start - $from);
-	$break = "/\\?# \t\n\r\v\f,;|\"'()<>";
-	$back = strcspn(strrev($span), $break);
-	if ($back === strlen($span) || $start - 1 - $back < 2) {
+	$break = '\/\\\\?#\s,;|"\'()<>';
+	if (!preg_match('/(?<![a-z0-9+.\-])[a-z][a-z0-9+.\-]*:\/\/([^' . $break . ']*)$/Di', substr($text, max(0, $start - 4096), min($start, 4096)), $url)) {
 		return FALSE;
-	}
-	$mark = $start - 1 - $back;
-	if ($text[$mark] !== '/' || $text[$mark - 1] !== '/' || $text[$mark - 2] !== ':') {
-		return FALSE;
-	}
-	$at = $mark - 3;
-	while ($at >= 0) {
-		$byte = $text[$at];
-		$letter = ($byte >= 'a' && $byte <= 'z') || ($byte >= 'A' && $byte <= 'Z');
-		if (!$letter && !($byte >= '0' && $byte <= '9') && $byte !== '+' && $byte !== '.' && $byte !== '-') {
-			break;
-		}
-		$at--;
-	}
-	$scheme = $at + 1;
-	$first = $scheme <= $mark - 3 ? $text[$scheme] : '';
-	if ($first === '' || !(($first >= 'a' && $first <= 'z') || ($first >= 'A' && $first <= 'Z'))) {
-		return FALSE;
-	}
-	$between = substr($text, $mark + 1, $start - $mark - 1);
-	$bracket = $between === '[' || str_ends_with($between, '@[');
-	if ($between === '' || str_ends_with($between, '@') || $bracket) {
-		$pos = $start + $length;
-		$size = strlen($text);
-		if ($bracket && $pos < $size && $text[$pos] === ']') {
-			$pos++;
-		}
-		$tail = $pos >= $size || str_contains($break, $text[$pos]);
-		if (!$tail && $text[$pos] === ':') {
-			$pos += strspn($text, '0123456789', $pos + 1) + 1;
-			$tail = $pos >= $size || str_contains($break, $text[$pos]);
-		}
-		if ($tail) {
-			return FALSE;
-		}
 	}
 	$rest = substr($text, $start + $length);
-	if ($start > 0 && $text[$start - 1] === ':' && strspn($rest, " \t\r\n") === strlen($rest)) {
+	if (preg_match('/(?:^|@)\[?$/D', $url[1]) &&
+	    preg_match('/^(?::\d*)?(?![\w.%:\-\x80-\xff])[^@' . $break . ']*+(?:$|[' . $break . '])/D', $rest)) {
 		return FALSE;
 	}
-	return TRUE;
+	return !(str_ends_with($url[1], ':') && preg_match('/^(?:$|[\s#,;|"\'])/D', $rest));
 }
 
 /**
@@ -1079,8 +1043,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					if (!empty($a_cidr)) {
 						foreach ($a_cidr as $cidr) {
 							$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
-							if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
+							if (!pfb_is_empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
 								$result['parse_fail_delta']++;
+								$result['detailed_parse_fail'] = TRUE;
 								break;
 							}
 						}
@@ -1137,7 +1102,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					if (!empty($a_cidr)) {
 						foreach ($a_cidr as $cidr) {
 							$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
-							if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
+							if (!pfb_is_empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
 								$pfb_loads = TRUE;
 							} elseif (!$resolved) {
 								$result['parse_fail_delta']++;
@@ -1146,6 +1111,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					}
 					if ($pfb_loads) {
 						$result['parse_fail_delta']++;
+						$result['detailed_parse_fail'] = TRUE;
 					}
 					$pfb_dropped = TRUE;
 				} else {
