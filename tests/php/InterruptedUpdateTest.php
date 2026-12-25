@@ -21,6 +21,7 @@ require_once __DIR__ . '/UpdatePassTrait.php';
 #[CoversFunction('pfb_ip_unapplied')]
 #[CoversFunction('pfb_list_stage')]
 #[CoversFunction('pfb_dnsbl_publish_notice')]
+#[CoversFunction('pfb_dnsbl_published_counts')]
 #[CoversFunction('pfb_ip_row_unfinished')]
 #[CoversFunction('pfb_unapplied_write')]
 final class InterruptedUpdateTest extends TestCase
@@ -1001,6 +1002,144 @@ final class InterruptedUpdateTest extends TestCase
 		$this->update();
 
 		$this->assertFileDoesNotExist("{$this->dir}/pfb_dnsbl_unapplied");
+	}
+
+	/** Two groups: a feed of $feed names, read from a file, and a Custom List of $custom names. Only what changed is built again. */
+	private function saveFeedAndList(int $feed, int $custom): void
+	{
+		$names = static fn (string $prefix, int $count): string => implode('', array_map(static fn (int $i): string => "{$prefix}{$i}.example.com\n", range(1, $count)));
+		$group = static fn (string $name, array $row, string $list): array => ['aliasname' => $name, 'action' => 'unbound', 'cron' => 'EveryDay',
+			'logging' => 'disabled_log', 'order' => 'default', 'filter_top1m' => '', 'row' => $row, 'custom' => base64_encode($list)];
+		$source = "{$this->dir}/domains.txt";
+		if ((string) @file_get_contents($source) !== $names('f', $feed)) {
+			file_put_contents($source, $names('f', $feed));
+			touch("{$GLOBALS['pfb']['dnsdir']}/Big.update");
+		}
+		if (base64_decode((string) config_get_path('installedpackages/pfblockerngdnsbl/config/1/custom', '')) !== $names('c', $custom)) {
+			touch("{$GLOBALS['pfb']['dnsdir']}/Own_custom.update");
+		}
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [
+			$group('Feeds', [['format' => 'auto', 'state' => 'Enabled', 'url' => $source, 'header' => 'Big']], ''),
+			$group('Own', [], $names('c', $custom)),
+		]);
+	}
+
+	/** @return array{f:int,c:int} how many names of the feed and of the Custom List the resolver reads */
+	private function publishedOfEach(): array
+	{
+		$of = fn (string $prefix): int => count(array_filter($this->published(), static fn (string $name): bool => $name[0] === $prefix));
+		return ['f' => $of('f'), 'c' => $of('c')];
+	}
+
+	/** @return array<string,int> group => the count the dashboard shows */
+	private function groupCounts(): array
+	{
+		$counts = array_map(intval(...), array_column($GLOBALS['pfb']['dnsbl_info_stats'], 'entries', 'groupname'));
+		return array_intersect_key($counts, ['DNSBL_Feeds' => 0, 'DNSBL_Own' => 0]);
+	}
+
+	private function ramForNames(int $names): void
+	{
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = (string) (64 * 1024 * 1024 + 320 * $names);
+	}
+
+	/** @return list<string> the open publish entries of the sync status ledger */
+	private function publishEntries(): array
+	{
+		return array_column(array_filter(pfb_sync_status_list_open($GLOBALS['pfb']['dbdir'], 'dnsbl'),
+			static fn (array $e): bool => $e['stage'] === 'publish'), 'message');
+	}
+
+	/** @return iterable<string,array{bool,bool}> */
+	public static function heldPasses(): iterable
+	{
+		yield 'an Update' => [FALSE, FALSE];
+		yield 'a scheduled Update' => [TRUE, FALSE];
+		yield 'an Update, with Wildcard Blocking' => [FALSE, TRUE];
+	}
+
+	/**
+	 * issue #6019. Given a feed that has grown too large for RAM and a changed Custom List
+	 * When an Update runs
+	 * Then the Custom List goes out and the feed keeps its last list; it is tried again at each Update, without a reload or a
+	 * second notice, and goes out once it fits although nothing changed since.
+	 */
+	#[DataProvider('heldPasses')]
+	public function testAFeedThatDoesNotFitWaitsAloneAndGoesOutOnceItFits(bool $scheduled, bool $wildcard): void
+	{
+		$this->seedDnsbl();
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/tld_wildcard', $wildcard ? 'on' : '');
+		$this->saveFeedAndList(3, 1);
+		$this->settle();
+		$this->assertSame(['f' => 3, 'c' => 1], $this->publishedOfEach(), 'before-state: ' . $this->log());
+		$this->assertSame(['DNSBL_Feeds' => 3, 'DNSBL_Own' => 1], $this->groupCounts(), 'before-state');
+
+		$this->ramForNames(50);
+		$this->saveFeedAndList(100, 2);
+		PfbConfig::writeSystem('dnsbl/whitelist', base64_encode("allowed.example.com\n"));
+		$this->update();
+
+		$this->assertSame(['f' => 3, 'c' => 2], $this->publishedOfEach(), $this->log());
+		$this->assertStringContainsString('allowed.example.com', (string) file_get_contents($GLOBALS['pfb']['unbound_py_wh']));
+		$this->assertStringContainsString(self::RELOADED, $this->log(), 'the resolver loads the rest');
+		$this->assertSame(['DNSBL_Feeds' => 3, 'DNSBL_Own' => 2], $this->groupCounts(), 'the counts are those of the lists in use');
+		$this->assertCount(1, $this->publishEntries());
+		$this->assertStringContainsString('Big', $this->publishEntries()[0]);
+		$notices = count($GLOBALS['pfb_test_file_notices']);
+
+		if ($scheduled) {
+			$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
+			$GLOBALS['pfb']['scheduled_selected_ids'] = [];
+		}
+		for ($i = 0; $i < 2; $i++) {
+			$this->update();
+			$this->assertStringContainsString('Assembling DNSBL database', $this->log(), 'it is tried again');
+			$this->assertStringContainsString('Big', $this->log());
+			$this->assertStringNotContainsString(self::RELOADED, $this->log(), 'nothing new for the resolver to load');
+			$this->assertSame(['f' => 3, 'c' => 2], $this->publishedOfEach());
+			$this->assertSame(['DNSBL_Feeds' => 3, 'DNSBL_Own' => 2], $this->groupCounts());
+			$this->assertCount(1, $this->publishEntries());
+		}
+		$this->assertCount($notices, $GLOBALS['pfb_test_file_notices'], 'told once');
+
+		$this->ramForNames(1000);
+		$this->update();
+
+		$this->assertSame(['f' => 100, 'c' => 2], $this->publishedOfEach(), $this->log());
+		$this->assertStringContainsString(self::RELOADED, $this->log());
+		$this->assertSame(['DNSBL_Feeds' => 100, 'DNSBL_Own' => 2], $this->groupCounts());
+		$this->assertSame([], $this->publishEntries());
+		$this->update();
+		$this->assertStringNotContainsString('Assembling DNSBL database', $this->log(), 'nothing waits any more');
+	}
+
+	/** issue #6019: a feed that never had a list in use counts nothing, and the dashboard says so. */
+	public function testAFeedThatWaitsWithoutALastListCountsNothing(): void
+	{
+		$this->seedDnsbl();
+		$this->ramForNames(50);
+		$this->saveFeedAndList(100, 2);
+
+		$this->update();
+
+		$this->assertSame(['f' => 0, 'c' => 2], $this->publishedOfEach(), $this->log());
+		$this->assertSame(['DNSBL_Feeds' => 0, 'DNSBL_Own' => 2], $this->groupCounts());
+	}
+
+	/** issue #6019 */
+	public function testNoFeedWaitsForRamOnceDnsblIsTurnedOff(): void
+	{
+		$this->seedDnsbl();
+		$this->ramForNames(50);
+		$this->saveFeedAndList(100, 2);
+		$this->update();
+		$this->assertFileExists("{$this->dir}/pfb_dnsbl_held", 'before-state: the feed waits');
+		PfbConfig::write('dnsbl/pfb_dnsbl', '');
+
+		$this->update();
+
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_dnsbl_held");
+		$this->assertSame([], $this->publishEntries());
 	}
 
 	public function testTheAddressesOfAnUnpublishedDnsblListReachTheirAlias(): void

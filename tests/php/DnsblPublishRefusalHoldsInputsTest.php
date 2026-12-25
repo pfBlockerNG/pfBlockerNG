@@ -120,7 +120,7 @@ final class DnsblPublishRefusalHoldsInputsTest extends TestCase
 		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = (string) (self::HEADROOM + $entries * self::BYTES_PER_ENTRY);
 	}
 
-	/** Write one downloaded feed of $count names and publish it, as the apply pass's update step does. */
+	/** Write one Custom List of $count names (a feed would wait alone, issue #6019) and publish it, as the apply pass's update step does. */
 	private function publish(int $count): array|false
 	{
 		$ndjson = '';
@@ -129,7 +129,7 @@ final class DnsblPublishRefusalHoldsInputsTest extends TestCase
 		}
 		file_put_contents("{$this->tmp}/dnsbl/a.txt", $ndjson);
 		$owned = static fn(): bool => TRUE;
-		return pfb_unbound_python_sources([['header' => 'a', 'group' => 'Group', 'log' => '1', 'provenance' => 'feed']],
+		return pfb_unbound_python_sources([['header' => 'a', 'group' => 'Group', 'log' => '1', 'provenance' => 'user']],
 			['top1m_atomic' => ['chown' => $owned, 'chgrp' => $owned, 'chmod' => $owned]]);
 	}
 
