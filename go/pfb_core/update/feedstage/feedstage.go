@@ -143,6 +143,10 @@ type Stage struct {
 	// Redact is what ParseErrors shows of a text (#5010); nil: all of it. The parser's form of a line may hold a secret in no form
 	// Redact knows, so it is left out of the record of a line that holds one.
 	Redact func(text string) string
+
+	// starFiles is scriptInput's digest of the Starlark files, read once for all feeds of the Update. A file edited after that differs from
+	// it at the next Update.
+	starFiles string
 }
 
 // Verdict is stage 6's change detection answer for a transferred feed (sub-slice 9d produces it): Run never probes.
@@ -836,7 +840,7 @@ func (s *Stage) sinks() output.Sinks {
 }
 
 // parseInput is the record of what a parse of f makes its lists of: the normalized download at path, every setting the parse reads and
-// the list scripts that run, by name; "" when the download cannot be read. A whois that resolved only ASes with no prefix of the
+// the list scripts that run (scriptInput); "" when the download cannot be read. A whois that resolved only ASes with no prefix of the
 // family publishes the list empty where the same input otherwise keeps a custom list's last one, so noPrefixes is part of it (issue #4473).
 func (s *Stage) parseInput(path string, f Feed, pre, post string, noPrefixes bool) string {
 	normalized, err := digest.File(path)
@@ -846,7 +850,7 @@ func (s *Stage) parseInput(path string, f Feed, pre, post string, noPrefixes boo
 	// The last term: an earlier Core recorded a download without a usable entry as read (issue #5126).
 	key := normalized + "\n" + s.parseSettings(f) + "\nno_usable_entry"
 	if pre != "" || post != "" {
-		key += fmt.Sprintf("\nscripts %q %q", filepath.Base(pre), filepath.Base(post))
+		key += fmt.Sprintf("\nscripts %q %q", s.scriptInput(pre), s.scriptInput(post))
 	}
 	if noPrefixes {
 		key += "\nno_prefixes_only"
@@ -854,9 +858,36 @@ func (s *Stage) parseInput(path string, f Feed, pre, post string, noPrefixes boo
 	return digest.Bytes([]byte(key))
 }
 
+// scriptInput is the name of the list script at path and a digest of what it runs: its file, and for a Starlark script every Starlark
+// file of the list-script folders, as it can load any of them. "" for no script.
+func (s *Stage) scriptInput(path string) string {
+	if path == "" {
+		return ""
+	}
+	content := s.starFiles
+	switch {
+	case !strings.HasSuffix(path, ".star"):
+		content, _ = digest.File(path) // one that cannot be read cannot run either
+	case content == "":
+		var files strings.Builder
+		for _, dir := range s.Paths.ScriptDirs {
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				if file, ok := feedparse.ResolveListScript(e.Name(), []string{dir}); ok && strings.HasSuffix(file, ".star") {
+					sum, _ := digest.File(file)
+					fmt.Fprintf(&files, "%q %s\n", file, sum)
+				}
+			}
+		}
+		content = digest.Bytes([]byte(files.String()))
+		s.starFiles = content
+	}
+	return filepath.Base(path) + " " + content
+}
+
 // SettingsChanged reports whether a parse of f's saved download would not make the lists f has: a setting that the parse reads, or a list
-// script, is not the one they were made with (issue #5909). It is also true while a list script of f cannot run, which a run reports.
-// The caller made sure that both the lists and the download are there.
+// script, is not the one they were made with, or the script was edited since (issue #5909). It is also true while a list script of f
+// cannot run, which a run reports. The caller made sure that both the lists and the download are there.
 func (s *Stage) SettingsChanged(f Feed) bool {
 	if !slices.Contains(formats, f.Format) {
 		f.Format = "auto"

@@ -1517,8 +1517,8 @@ List. With it every feed of the scope is parsed again, whatever `forceDownload` 
 download, without a request. Only a feed that `forceDownload` downloads while its credential set lacks a value is not run.
 
 An `apply` parses a feed or a Blacklist category again, without asking its source, when a setting that its parse reads is not the one its list was made with: a
-list script, a CIDR limit, the format or another one. A script counts by its name: an edited one runs at the next Update that parses the
-feed. A feed that was never downloaded is downloaded, and a changed URL waits for the next scheduled check. An `apply` also runs a feed whose list
+list script, a CIDR limit, the format or another one. An edited script counts as another one, and for a Starlark script so does a
+change of any `.star` file in the script folders, as it can `load` each of them. A feed that was never downloaded is downloaded, and a changed URL waits for the next scheduled check. An `apply` also runs a feed whose list
 script cannot run, so that `list_script_refused` is reported. A `manual` Update without a force follows such a change too, and so for a feed on `hold`.
 
 A feed set to `Never` or on `hold` that has its list is downloaded or resolved again by `feeds` and `all` alone. Without its saved download,

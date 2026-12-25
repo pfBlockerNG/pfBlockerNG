@@ -265,7 +265,9 @@ data changed (`go/pfb_core/update/worklist/worklist.go` `walk`, `go/pfb_core/upd
 *Amendment 2026-12-25 (issue #5909): an `apply` Update also parses, from the saved download and without a request, each feed and each
 selected Blacklist category that has its list and its download and whose parse settings are not those the list was made with. The record
 beside the lists (`<name>.parsed.src.xxhash128`), a digest of the normalized download and of every setting the parse reads, says so. It
-now also names the list scripts that ran, where a list made with a script had an empty record; such a list is still never reused. So the
+now also covers the list scripts that ran, where a list made with a script had an empty record; such a list is still never reused. A
+script counts with its name and its content, and a Starlark script with every `.star` file of the list-script folders, as it can `load`
+each of them: the digest of those files is made once for the IP feeds and once for the DNSBL feeds of an Update. So the
 first `apply` after the upgrade parses each feed with a list script once. A list without a record file is left alone. A feed on Hold that
 has its list and no list script is compared too, in every Update that comes to it, and is parsed again when they differ; it stays held when
 its pre-script cannot run. A feed whose folder cannot be recovered is reported, as nothing of it can be compared
