@@ -88,8 +88,8 @@ func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
 }
 
 // WHEN a transfer is cancelled THEN it does not count against the retry cap: the feed did not fail, as a cancelled run neither
-// creates nor removes its fail marker. Only a failed transfer counts.
-func TestACancelledTransferIsNotCounted(t *testing.T) {
+// creates nor removes its fail marker. WHEN a run fails before it can ask the source THEN it does not count either (issue #5909).
+func TestOnlyAFailedTransferIsCounted(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		r    feedstage.Result
@@ -97,6 +97,8 @@ func TestACancelledTransferIsNotCounted(t *testing.T) {
 	}{
 		{feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "feed_fetch_failed"}, true},
 		{feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "cancelled"}, false},
+		{feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "baseline_unavailable"}, false},
+		{feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "run_folder_failed"}, false},
 		{feedstage.Result{Disposition: "failed", Stage: "script", Reason: "script_failed"}, false},
 		{feedstage.Result{Disposition: "changed", Stage: "parse"}, false},
 	} {

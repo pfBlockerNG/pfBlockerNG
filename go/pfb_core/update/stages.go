@@ -755,9 +755,10 @@ func refusedAccess(f feedstage.Feed, reason string) string {
 }
 
 // failedTransfer is whether r counts against the retry cap: a failed transfer, as pfb_download_failure() logs its FAIL line;
-// not a cancelled one, nor a feed that fails at another stage.
+// not a cancelled one, nor a feed that fails at another stage or before it could ask its source (issue #5909).
 func failedTransfer(r feedstage.Result) bool {
-	return r.Disposition == "failed" && r.Stage == "fetch" && r.Reason != "cancelled"
+	return r.Disposition == "failed" && r.Stage == "fetch" &&
+		!slices.Contains([]string{"cancelled", "baseline_unavailable", "run_folder_failed"}, r.Reason)
 }
 
 // noteRefusedScripts records a failure of f for each of its list scripts that cannot run, and files a list_script_refused issue once
