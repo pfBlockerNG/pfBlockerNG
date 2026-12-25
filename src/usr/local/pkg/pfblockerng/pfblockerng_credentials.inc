@@ -67,7 +67,7 @@ function pfb_catalog_feed_row(array $feed): array {
 		'credential' => $feed['credential'] ?? '', 'basic_user' => $feed['basic'][0] ?? '', 'basic_password' => $feed['basic'][1] ?? '',
 		'headers' => implode(' | ', array_map(static fn(string $name, string $value): string => "{$name}: {$value}", array_keys($headers), $headers))])
 		+ (($feed['script'] ?? '') === '' ? [] : ['script_pre' => $feed['script']])
-		+ (($feed['id'] ?? '') === '' ? [] : ['catalog_feed' => $feed['id'], 'catalog_source' => 'on', 'catalog_script' => 'on']);
+		+ (($feed['id'] ?? '') === '' ? [] : ['catalog_feed' => $feed['id']] + (pfb_catalog_source_usable([], $feed) ? ['catalog_source' => 'on'] : []) + ['catalog_script' => 'on']);
 }
 
 /** @return array<string, array<string, mixed>> the feeds and alternates of the catalog in use for $gtype (`ipv4`, `ipv6` or `dnsbl`), by ID */
@@ -112,10 +112,14 @@ function pfb_catalog_row_now(array $row, array $feeds): array {
 	return $row;
 }
 
-/** A feed's $row linked to the catalog's $feed: its source is the catalog's from now on, and so is its script when it is the same one now. */
+/**
+ * A feed's $row linked to the catalog's $feed: its source is the catalog's from now on, and so is its script when it is the same one now, or
+ * when the row has none and moves to another address, which may need one.
+ */
 function pfb_catalog_row_link(array $row, array $feed): array {
-	$link = ['catalog_feed' => $feed['id'], 'catalog_source' => 'on'] + (($row['script_pre'] ?? '') === ($feed['script'] ?? '') ? ['catalog_script' => 'on'] : []);
-	return pfb_catalog_row_now($link + $row, [$feed['id'] => $feed]);
+	$script = $row['script_pre'] ?? '';
+	return array_merge($row, ['catalog_feed' => $feed['id'], 'catalog_source' => 'on'],
+		$script === ($feed['script'] ?? '') || $script === '' && $row['url'] !== $feed['url'] ? ['catalog_script' => 'on'] : []);
 }
 
 /** Whether to offer the user the link of a stored feed's $row to the catalog's $feed: it has the feed's address, or a former one, and no link yet. */
@@ -134,27 +138,20 @@ function pfb_catalog_row_offer(array $row, array $feed): bool {
  * @return array<mixed>
  */
 function pfb_catalog_feed_post(array $post, array $feeds): array {
-	foreach (preg_grep('/^url-\d+$/D', array_map('strval', array_keys($post))) as $key) {
-		$n = substr($key, 4);
-		$link = $post["catalog_source-{$n}"] ?? '';
-		$linked = is_string($link) && preg_match('/^(own:)?([a-z0-9_]{1,64})$/D', $link, $m) === 1;
-		$script = $post["script_pre-{$n}"] ?? '';
-		$script = is_string($script) && preg_match('/^catalog:(.*)$/D', $script, $s) === 1 ? $s[1] : NULL;
-		$row = ['format' => $post["format-{$n}"] ?? '', 'catalog_feed' => $linked ? $m[2] : ''];
-		$feed = $feeds[$row['catalog_feed']] ?? NULL;
-		$row['catalog_source'] = $linked && $m[1] === '' && ($feed === NULL || pfb_catalog_source_usable($row, $feed)) ? 'on' : '';
-		$row['catalog_script'] = $linked && $script !== NULL ? 'on' : '';
-		if ($script !== NULL) {
-			$row['script_pre'] = $script;
+	foreach (array_unique(preg_filter('/^\w+-(\d+)$/D', '$1', array_keys($post))) as $n) {
+		$text = static fn(string $column): string => is_string($post["{$column}-{$n}"] ?? NULL) ? $post["{$column}-{$n}"] : '';
+		$own = str_starts_with($text('catalog_source'), 'own:');
+		$id = substr($text('catalog_source'), $own ? 4 : 0);
+		$id = preg_match(PFB_CATALOG_FEED_ID, $id) === 1 ? $id : '';
+		$feed = $feeds[$id] ?? NULL;
+		$source = $id !== '' && !$own && pfb_catalog_source_usable(['format' => $text('format')], $feed ?? ['url' => '']);
+		$row = ['catalog_feed' => $id, 'catalog_source' => $source ? 'on' : '', 'catalog_script' => ''];
+		if (str_starts_with($text('script_pre'), 'catalog:')) {
+			$row['catalog_script'] = $id === '' ? '' : 'on';
+			$row['script_pre'] = $feed === NULL ? substr($text('script_pre'), strlen('catalog:')) : $feed['script'] ?? '';
 		}
-		if ($feed !== NULL) {
-			$row = pfb_catalog_row_now($row, $feeds);
-			if ($row['catalog_source'] === 'on') {
-				$row = pfb_feed_source_columns($row) + $row;
-			}
-			if ($script !== NULL) {
-				$row += ['script_pre' => ''];
-			}
+		if ($source && $feed !== NULL) {
+			$row += pfb_feed_source_columns(pfb_catalog_feed_row($feed));
 		}
 		foreach ($row as $column => $value) {
 			$post["{$column}-{$n}"] = $value;
@@ -172,8 +169,7 @@ function pfb_feed_source_columns(array $row): array {
 
 /**
  * The upgrade's links (issue #5692): each stored feed with exactly the source of one catalog feed takes it from the catalog from now on, so
- * it downloads what it did. Two catalog feeds with one source are told apart by the name. A firewall that runs this version already may
- * have sent the choice of the catalog's script, which the former version here kept beside a script of its own: that script stays.
+ * it downloads what it did. Two catalog feeds with one source are told apart by the name.
  *
  * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL groups, by config path
  * @return ?array<string, array<mixed>> the sections that changed, NULL for none
@@ -185,27 +181,16 @@ function pfb_catalog_feeds_link(array $sections): ?array {
 		$feeds = pfb_catalog_feeds(strtolower($kind));
 		foreach (is_array($sections[$path] ?? NULL) ? $sections[$path] : [] as $g => $group) {
 			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $r => $row) {
-				if (!is_array($row)) {
+				if (!is_array($row) || ($row['catalog_feed'] ?? '') !== '') {
 					continue;
 				}
-				$new = $row;
-				if (($row['catalog_feed'] ?? '') !== '') {
-					$script = $row['script_pre'] ?? '';
-					if (($row['catalog_script'] ?? '') === 'on' && $script !== '' && preg_match('/^(?:ip|dnsbl)_pre_pfB_\w+\.star$/D', $script) !== 1) {
-						$new['catalog_script'] = '';
-					}
-				} else {
-					$same = array_filter($feeds, static fn(array $feed): bool => ($row['url'] ?? '') === $feed['url'] && pfb_catalog_source_usable($row, $feed)
-						&& pfb_feed_source_cells($row) == pfb_feed_source_cells(pfb_catalog_feed_row($feed)));
-					if (count($same) > 1) {
-						$same = array_filter($same, static fn(array $feed): bool => $feed['header'] === ($row['header'] ?? ''));
-					}
-					if (count($same) === 1) {
-						$new = $row + array_intersect_key(pfb_catalog_row_link($row, reset($same)), array_flip(PFB_FEED_CATALOG_CELLS));
-					}
+				$same = array_filter($feeds, static fn(array $feed): bool => ($row['url'] ?? '') === $feed['url'] && pfb_catalog_source_usable($row, $feed)
+					&& pfb_feed_source_cells($row) == pfb_feed_source_cells(pfb_catalog_feed_row($feed)));
+				if (count($same) > 1) {
+					$same = array_filter($same, static fn(array $feed): bool => $feed['header'] === ($row['header'] ?? ''));
 				}
-				if ($new !== $row) {
-					$sections[$path][$g]['row'][$r] = $new;
+				if (count($same) === 1) {
+					$sections[$path][$g]['row'][$r] = pfb_catalog_row_link($row, reset($same));
 					$changed[$path] = $sections[$path];
 				}
 			}

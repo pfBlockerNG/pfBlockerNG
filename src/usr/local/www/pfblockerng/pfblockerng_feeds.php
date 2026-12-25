@@ -387,7 +387,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 
 					// Determine all Aliases that reference the Feed URL
 					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], pfb_feeds_row_url($row, $feed), $feed['url'],
-							$row['state'], $feed['header'], 0, FALSE, '', '', '', pfb_catalog_row_offer($row, $feed) ? $feed['id'] : '');
+							$row['state'], $feed['header'], 0, link_id: pfb_catalog_row_offer($row, $feed) ? $feed['id'] : '');
 					if (!empty($row_icon)) {
 						$icon = $row_icon;
 					}
@@ -785,6 +785,8 @@ print ($section);
 						<dd><?=gettext('Add Item');?></dd>
 					<dt><span class="text-danger"><i class="fa-solid fa-key"></i></span></dt>
 						<dd><?=gettext('Feed URL - http/https protocol mismatch');?></dd>
+					<dt><i class="fa-solid fa-link"></i></dt>
+						<dd><?=gettext('Take the address of this feed from the feeds catalog from now on');?></dd>
 					<dt><i class="fa-solid fa-angle-right"></i></dt>
 						<dd><?=gettext('Alternate Feed URL options');?></dd>
 					<dt><span class="text-danger"><i class="fa-solid fa-bug"></i></span></dt>

@@ -1220,11 +1220,6 @@ foreach ($rowdata[$rowid]['row'] as $row) {
 			. htmlspecialchars(pfb_catalog_credentials()[$pfb_credential_id]['label'] ?? $pfb_credential_id) . '</a>';
 	}
 }
-// issue #5692: the set of the catalog's source, for a feed that has its own now and may take that one again
-foreach ($rowdata[$rowid]['row'] as $row) {
-	$pfb_credential_id = is_array($row) && is_string($row['catalog_feed'] ?? NULL) ? $pfb_catalog_feeds[$row['catalog_feed']]['credential'] ?? '' : '';
-	$pfb_credential_options += array($pfb_credential_id => sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id));
-}
 $pfb_show_credentials = count($pfb_credential_options) > 1;
 if ($pfb_credential_links) {
 	print_info_box(sprintf(gettext('This group has a feed whose credentials are not on this firewall: %s. Save the group, enter them, then enable the feed.'),
@@ -1356,13 +1351,14 @@ foreach ($rowdata[$rowid] as $tags) {
 		$pfb_catalog_id = is_string($row['catalog_feed'] ?? NULL) ? $row['catalog_feed'] : '';
 		if ($pfb_catalog_id !== '') {
 			$pfb_catalog_feed = $pfb_catalog_feeds[$pfb_catalog_id] ?? NULL;
+			$pfb_catalog_usable = $pfb_catalog_feed === NULL || pfb_catalog_source_usable(array(), $pfb_catalog_feed);	// else the user fills in the address
 			$pfb_catalog_select = new Form_Select(
 				'catalog_source-' . $r_id,
 				'',
-				(($row['catalog_source'] ?? '') === 'on' ? '' : 'own:') . $pfb_catalog_id,
-				array($pfb_catalog_id => gettext('Use the catalog\'s source'), "own:{$pfb_catalog_id}" => gettext('Use my own source'))
+				($pfb_catalog_usable && ($row['catalog_source'] ?? '') === 'on' ? '' : 'own:') . $pfb_catalog_id,
+				($pfb_catalog_usable ? array($pfb_catalog_id => gettext('Use the catalog\'s source')) : array()) + array("own:{$pfb_catalog_id}" => gettext('Use my own source'))
 			);
-			if ($pfb_catalog_feed !== NULL && pfb_catalog_source_usable(array(), $pfb_catalog_feed)) {
+			if ($pfb_catalog_feed !== NULL && $pfb_catalog_usable) {
 				$pfb_catalog_select->setAttribute('data-source', json_encode(pfb_feed_source_columns(pfb_catalog_feed_row($pfb_catalog_feed))));
 			}
 			$group->add($pfb_catalog_select)->setHelp(($numrows == $r_id) ? 'Feeds catalog' : NULL)
@@ -1403,7 +1399,7 @@ foreach ($rowdata[$rowid] as $tags) {
 				$pfb_script = is_string($row["script_{$pfb_when}"] ?? NULL) ? $row["script_{$pfb_when}"] : '';
 				$pfb_script_choices = array('' => $pfb_when === 'pre' ? gettext('No pre-process script') : gettext('No post-process script'));
 				if ($pfb_when === 'pre' && $pfb_catalog_id !== '') {
-					$pfb_catalog_script = isset($pfb_catalog_feeds[$pfb_catalog_id]) ? $pfb_catalog_feeds[$pfb_catalog_id]['script'] ?? '' : $pfb_script;
+					$pfb_catalog_script = $pfb_catalog_feed === NULL ? $pfb_script : $pfb_catalog_feed['script'] ?? '';
 					$pfb_script_choices = array("catalog:{$pfb_catalog_script}" => sprintf(gettext('Catalog default (%s)'), $pfb_catalog_script === '' ? gettext('none') : $pfb_catalog_script))
 						+ $pfb_script_choices;
 					$pfb_script = ($row['catalog_script'] ?? '') === 'on' ? "catalog:{$pfb_catalog_script}" : $pfb_script;
@@ -1497,7 +1493,7 @@ $infotxt .= '<dt>Feeds catalog:</dt>
 		<dd>Shown for a feed of the feeds catalog, such as one added from <a href="/pfblockerng/pfblockerng_feeds.php"><strong>Feeds</strong></a>.
 			<dl class="dl-horizontal">
 				<dt>Use the catalog\'s source:</dt><dd>The address and the way the credentials are sent come from the catalog. If the feed moves, the next download uses the new address. The address you see is the one it has now.</dd>
-				<dt>Use my own source:</dt><dd>Enter them yourself, for example for a mirror. You can go back to the catalog\'s source at any time.</dd>
+				<dt>Use my own source:</dt><dd>Enter them yourself, for example for a mirror. You can go back to the catalog\'s source at any time. A feed with the format GeoIP, Whois, ASN or RSync always has its own.</dd>
 				<dt>Catalog default:</dt><dd>As the Pre-process Script, runs the script that the catalog names for the feed, now and after a change.</dd>
 			</dl>
 			The name, state, format, schedule and action of the feed are always yours.
@@ -1983,14 +1979,22 @@ events.push(function() {
 <?php if ($pfb_show_catalog) { ?>
 // Issue #5692: a feed with the catalog's source shows it, and no other can be entered beside it. A row added with Add is not of the catalog.
 events.push(function() {
+	var without = <?=json_encode(PFB_CORE_FEED_FORMATS_WITHOUT_SET)?>;	// the formats that are no download take no source from the catalog
 	function lockSource(row, on) {
 		row.find('[id^=url-], [id^=basic_], [id^=bearer-], [id^=headers-]').prop('readonly', on);
 		row.find('[id^=credential-], [id^=auth-]').prop('disabled', on);
 	}
 	function syncSource() {
 		var row = $(this).closest('.form-group');
-		var source = $(this).data('source');	// none: this catalog cannot give it, so the row has its own
-		var on = source !== undefined && !$(this).val().startsWith('own:');
+		var select = row.find('[id^=catalog_source-]');
+		if (select.length === 0) {
+			return;
+		}
+		if (without.includes(row.find('[id^=format-]').val())) {
+			select.val(select.find('option[value^="own:"]').val());
+		}
+		var source = select.data('source');	// none: this catalog cannot give it, so the row has its own
+		var on = source !== undefined && !select.val().startsWith('own:');
 		if (on) {
 			$.each(source, function(column, value) {
 				row.find('[id^=' + column + '-]').val(value);
@@ -2000,10 +2004,7 @@ events.push(function() {
 		lockSource(row, on);
 	}
 	$('#sourcedefinitions [id^=catalog_source-]').each(syncSource);
-	$('#sourcedefinitions').on('change', '[id^=catalog_source-]', syncSource);
-	$('form').on('submit', function() {	// a disabled selection is not posted, and Core reads what is stored when the catalog no longer has the feed
-		$('#sourcedefinitions').find('[id^=credential-], [id^=auth-]').prop('disabled', false);
-	});
+	$('#sourcedefinitions').on('change', '[id^=catalog_source-], [id^=format-]', syncSource);
 	$('#addrow').click(function() {
 		var row = $('#sourcedefinitions .repeatable').last();
 		row.find('[id^=catalog_source-]').parent().remove();

@@ -99,6 +99,20 @@ def test_a_stored_feed_is_linked_from_the_feeds_page_and_keeps_its_place_in_the_
     expect(source).to_have_value(f"own:{FEED}")
     expect(url).to_have_value(MIRROR)
 
+    # The Feeds page still finds the feed, by its ID alone, and has nothing to offer.
+    _open(page, webui, "/pfblockerng/pfblockerng_feeds.php?type=ipv4")
+    expect(page.locator(f"a[href$='rowid={stored_group}'][title*='smokelink']")).to_have_count(1)
+    expect(offer).to_have_count(0)
+
+    # A format that is no download has no source of the catalog.
+    _open(page, webui, f"{EDITOR}?type=ipv4&rowid={stored_group}")
+    source.select_option(FEED)
+    expect(url).not_to_be_editable()
+    page.locator("#format-1").select_option("asn")
+    expect(source).to_have_value(f"own:{FEED}")
+    expect(url).to_be_editable()
+    page.locator("#format-1").select_option("auto")
+
     # And back to the catalog's, with no script for the feed.
     source.select_option(FEED)
     expect(url).to_have_value(CURRENT)

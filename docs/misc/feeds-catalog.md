@@ -64,10 +64,13 @@ A feed of a list can hold that ID (issue #5692), in these cells of its row:
 - So a feed that moves needs only a new `url` in the catalog, and nobody edits a list. No part of pfBlockerNG writes a new address into the configuration by itself.
 - The row keeps its own `url`, credential cells and `script_pre` beside them. Core uses those when the catalog in use has no feed with that
   ID, and so does an older version of pfBlockerNG, which ignores the three cells.
+- A row with the format GeoIP, Whois, ASN or RSync always has its own source, and so has a feed whose catalog URL holds `_API_KEY_`, which the user
+  fills in.
 - Everything else of the row, such as its name, state, format and action, is the user's. The catalog only fills it in when the feed is added.
 - Core records the source that a feed has (`<header>.orig.src`) and sends no `If-None-Match` or `If-Modified-Since` of one source to
-  another. So the next check of a feed that moved, on its schedule, downloads the whole list, and so does a forced download. An Update that does not check the
-  feed uses the list it has, as for any other feed. The first check after an upgrade from a version without the record downloads the whole list too.
+  another. So the next check of a feed that moved, on its schedule, downloads the whole list, and so does a forced download that reaches the feed (one on Hold, or in a
+  group updated Never, only with all feeds). An Update that does not check the feed uses the list it has, as for any other feed.
+  The first check after an upgrade from a version without the record downloads the whole list too.
 - A feed that no longer exists stays in the catalog with the status `discontinued`, and a script that lists may name stays in the
   bundle.
 
@@ -76,8 +79,9 @@ How a row gets the cells (`pfblockerng_credentials.inc`):
 - **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all three.
 - **Upgraded** (`pfb_catalog_feeds_link()`): a row with exactly the source of one catalog feed is linked to it, so the upgrade changes no
   download. Where two feeds share an address, the name decides. The script is the catalog's only if the row had that one already.
+  The step reads the catalog of the package, which is the one an installation has at hand.
 - **Offered:** the Feeds page has a link icon at a feed that a list has by its address, or by one of its `past_urls`, without the ID. It opens the
-  group with the feed linked (`act=link`), and the user's Save stores it.
+  group with the feed linked (`act=link`), and the user's Save stores it. A feed without a script takes the catalog's too, because its new address may need one.
 
 On the Groups page a feed with an ID has a selection of its own. **Use the catalog's source** shows the source and locks it; **Use my own source**
 replaces the source as a whole. The row keeps the ID either way, so one click goes back. The pages show such a row through `pfb_catalog_row_now()`, by the same rules

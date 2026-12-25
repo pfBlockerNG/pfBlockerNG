@@ -450,8 +450,8 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 	return plan
 }
 
-// prepare is the item of a feed with change, its kept probe body dropped when it was fetched for another source. A feed it
-// cannot prepare is stopped, with no change.
+// prepare is the item of a feed with change, its kept probe body and the published copy's validators dropped when they are of
+// another source. A feed it cannot prepare is stopped, with no change.
 func (b *builder) prepare(c candidate, change feedstage.Change) Item {
 	item := Item{Feed: c.feed, Change: change}
 	switch source, ok := probeIdentity(c); {
@@ -768,7 +768,7 @@ func suffix(kind string) string { return map[string]string{"ipv4": "_v4", "ipv6"
 
 func (c candidate) path(suffix string) string { return filepath.Join(c.dir, c.feed.Name+suffix) }
 
-// probeIdentity names the source a kept probe body stands for: the transfer request's URL, user and rsync flag, by a digest.
+// probeIdentity names the source that a kept probe body and the published copy's validators are of: the transfer request's URL, user and rsync flag, by a digest.
 // The password is no part of it, nor any value of a credential set: a body fetched from the same URL as the same user is that
 // source's content whatever the password. A feed with a credential set is named by its template and its set. A feed that
 // transfers nothing has none.
@@ -804,18 +804,13 @@ func dropStaleProbe(c candidate, source string) error {
 	return errors.Join(errs...)
 }
 
-// sourceRecord is the suffix of the record of the source that a feed's validators are of.
-const sourceRecord = ".orig.src"
-
-// dropStaleValidators removes the validators of the published copy when they are of another source than source, and records source: the
-// next check then asks the new address for its list, where one older than the copy would be "not modified" (issue #5692). Without a
-// record nobody knows whose they are: an earlier release kept none. A source without an identity ("") leaves no record, so the next
-// source with one drops what is left.
+// dropStaleValidators removes the published copy's validators when they are of another source than source, or of an unknown one, and
+// records source ("": no record): docs/misc/feeds-catalog.md, "A feed's ID".
 func dropStaleValidators(c candidate, source string) error {
 	if source == "" {
-		return removeIfExists(c.path(sourceRecord))
+		return removeIfExists(c.path(feedstage.CopySource))
 	}
-	if recorded, err := readRecord(c.path(sourceRecord)); err == nil && recorded == source {
+	if recorded, err := readRecord(c.path(feedstage.CopySource)); err == nil && recorded == source {
 		return nil
 	}
 	for _, suffix := range feedfetch.ValidatorSuffixes() {
@@ -823,7 +818,7 @@ func dropStaleValidators(c candidate, source string) error {
 			return err
 		}
 	}
-	return writeWhole(c.path(sourceRecord), source)
+	return writeWhole(c.path(feedstage.CopySource), source)
 }
 
 // readRecord reads a small regular file without following a link or waiting on a FIFO.

@@ -832,6 +832,7 @@ group's scripts, until it is upgraded. The same holds for the scopes that send w
 A feed row's `catalog_feed`, `catalog_source` and `catalog_script` are policy. `catalog_script` chooses the script of the feeds
 catalog, so it follows the rule of the scripts that pfBlockerNG ships: the merge keeps the receiver's own value, and lists the incoming `on` under the ignored
 paths, where the receiver has another script for that feed and does not take the catalog's. An older receiver
-stores all three, does not use them, and takes the source and script that the row also has. A sender that ends the choice of the
+stores all three, does not use them, and takes the source and script that the row also has. Once it is upgraded it uses them, so a script of its own
+that it had for such a feed must be selected again. A sender that ends the choice of the
 catalog's script ends it on the receiver, which then runs the script its row has. An older sender knows none of the three, so its
 sync removes them from the receiver's rows, which go back to their own source and script.
