@@ -278,6 +278,36 @@ func TestAnExactPermitOfAPolicyIsForItsNameAlone(t *testing.T) {
 	}
 }
 
+// Issue #386: the client of a policy that denies .* and permits a few domains gets those alone, one that Baseline blocks and one behind
+// a CNAME included; a client without policies gets Baseline's answers. No policy judges the names under in-addr.arpa.
+func TestAPolicyBlocksEverythingExceptWhatItPermits(t *testing.T) {
+	b := baseline("ads.example", "x.allowed.example")
+	b.with(kid, layer("p.kid", nil, func(l *Layer) {
+		l.Set.Whitelist = []string{".allowed.example", "shop.example"}
+		l.Policy["regex"], l.Policy["regexList"] = true, listOf("pattern", ".*")
+		l.DNS["cnameValidation"] = true
+	}))
+	f := b.open(t)
+	for _, c := range []struct{ name, kid, other string }{
+		{"allowed.example", real, real},
+		{"x.allowed.example", real, "block"},
+		{"shop.example", "tracker.example " + real, "tracker.example " + real},
+		{"www.shop.example", "nxdomain", real}, // an exact Permit is for its name alone
+		{"tracker.example", "nxdomain", real},
+		{"ads.example", "nxdomain", "block"},
+		{"free.example", "nxdomain", real},
+	} {
+		for client, want := range map[string]string{kid: c.kid, other: c.other} {
+			if got := asks(t, f, client, c.name, RR_TYPE_A); got != want {
+				t.Errorf("%s asks for %s: %s, want %s", client, c.name, got, want)
+			}
+		}
+	}
+	if got := asks(t, f, kid, "free.example", RR_TYPE_AAAA); got != "nxdomain" {
+		t.Errorf("AAAA of a name that is not permitted: %s, want nxdomain", got)
+	}
+}
+
 // TOP1M permits in a policy: above every feed, below the administrator's own rules, and it ends the evaluation; also as the only
 // feature of a policy. In Baseline it spares a name of the groups it is on for, but no more one that the administrator blocked.
 func TestTOP1M(t *testing.T) {
