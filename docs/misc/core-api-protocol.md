@@ -29,7 +29,7 @@ whether pfB-DNS is enabled or not.
 - Any HTTP method but `POST` is `method_not_allowed` (`Allow: POST`). A path that is not `/v1/<a method Core has>` is
   `not_found`, an unknown version included. On pfSense the Outpost answers [SimulateFirewall](#simulatefirewall) itself.
 - A Core started with `--dns-only` (issue #4986: the Outpost's crash-loop safe mode) serves the settings and resource reads,
-  `SettingsChanged`, `LookupListed` and pfB-DNS's own methods; `FilterReloaded` does what `PlatformChanged` does. Any other mutating method is `unavailable`, and the methods of the parts it
+  `SettingsChanged`, `LookupListed`, `SimulateTraffic` and pfB-DNS's own methods; `FilterReloaded` does what `PlatformChanged` does. Any other mutating method is `unavailable`, and the methods of the parts it
   leaves out (the logs, the DNS statistics, the metrics, CrowdSec, the list scripts, the feeds catalog) are `not_found`.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
@@ -269,6 +269,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom List, as published, holds the address: no unlock opens that list, and Suppression only its addresses that nobody typed. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
 | `LookupListed` | `addresses`, `domains` (at least one, at most 1024 together); `client`, `time` (optional, for the domains) | `{"addresses": [{"address", "sets", "country", "asn", "unknown"}], "domains": [{"domain", "result", "generation"}], "client"}`: every set that holds each address, with its feeds, and what the DNSBL and the client's policies say of each domain ([LookupListed](#lookuplisted)). Nothing is resolved. Read-only (issue #4300) |
+| `SimulateTraffic` | `target`; `client`, `time`, `qtype`, `transport`, `listener`, `resolveUpstream` (optional) | `{"input", "segments", "diagnosis", "solutions"}`: why a client does not reach a URL, a domain or an address, as far as Core decides it, and what to change ([SimulateTraffic](#simulatetraffic)). Read-only (issue #4300) |
 | `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
@@ -2096,6 +2097,83 @@ is that of the DNSBL snapshot that the domain was looked up in. Without pfB-DNS 
 `unknown` with the code `not_serving`.
 
 A Core started with `--dns-only` answers too. It runs no event log and no bouncer, so `feeds` is unknown, and so is CrowdSec's set for every address: its tables keep what they had.
+
+### SimulateTraffic
+
+Read-only. Issue #4300: why can a client not reach this? The answer has the steps that the traffic takes, the layers that block it and the changes that
+let it through, as codes with their arguments. It changes nothing, and Core evaluates no firewall rule: that step is the platform's.
+
+| Parameter | Meaning |
+|---|---|
+| `target` | a URL, a domain or an address. Of a URL the host alone counts: its scheme, port, path and credentials are not in the answer. An IDN may be given as text |
+| `client` | the client's address, which decides the Group Policies and the Resolver ACL. Without it Baseline alone applies |
+| `time` | Unix seconds, default now: the moment the Schedules of the policies are read at. Everything else is as it is now |
+| `qtype` | a DNS record type, default `A`. Only the addresses of this type are looked up in the IP lists: ask again with `AAAA` for IPv6 |
+| `transport`, `listener` | `UDP` (default), `TCP`, `DoT`, `DoH` or `DoQ`, and the address of pfB-DNS that is asked |
+| `resolveUpstream` | default `true`: the name is resolved. The queries are real ([the DNS trace](dns-trace.md)). A name that DNSBL blocks is resolved too, which a client's query would not do, to find its addresses. With `false` nothing is sent, and what rests on it is unknown |
+
+Input that is no traffic is `invalid_argument`, naming the field. An address skips the DNS steps, and the parameters for them have no effect.
+
+```json
+{"input": {"kind": "domain", "target": "both.example", "client": "192.0.2.8", "time": 1797595200, "qtype": "A", "transport": "UDP", "resolveUpstream": true},
+ "segments": [..., {"id": "answer", "status": "blocked", "code": "blocked", "details": {...}},
+   {"id": "ip_lists", "status": "blocked", "code": "blocked", "params": {"withheld": "true"}, "details": [{"address": "192.0.2.9", "status": "blocked", "code": "blocked", "sets": [...]}]},
+   {"id": "firewall", "status": "unknown", "code": "platform"}],
+ "diagnosis": [{"layer": "dns", "code": "blocked", "params": {"policy": "p.kids", "rule": "both.example"}}, {"layer": "ip", "code": "blocked"}],
+ "solutions": [{"layer": "dns", "code": "allow_domain", "params": {"policy": "p.kids", "domain": "both.example"}, "guardrails": [{"code": "ip_block_stays"}]},
+   {"layer": "ip", "code": "suppress_address", "params": {"address": "192.0.2.9"}, "guardrails": [{"code": "dns_block_stays"}]}]}
+```
+
+**Segments.** Those of [the DNS trace](dns-trace.md) for a domain, then:
+
+- `ip_lists`: for each address, what [LookupListed](#lookuplisted) says of it, with the `status` and the `code` of a new connection that goes out to it.
+  The segment has the code that its addresses share. When only some of them are blocked it is `some_blocked` (`alert`). The parameter `withheld` says that DNSBL blocks the name, so
+  the client is not given these addresses.
+- `firewall`: always `unknown`, `platform`. The platform puts the steps of its own rules in this place, such as those of [SimulateFirewall](#simulatefirewall).
+
+| Code of an address | Status | Meaning |
+|---|---|---|
+| `blocked` | `blocked` | a set that pfBlockerNG's own rules block for connections that go out holds it, or CrowdSec's. Whether those rules are in place, such as an interface chosen for them, is for the firewall's step |
+| `firewall_decides` | `unknown` | such a set and a Permit set hold it, so the order of the rules decides; or only a set for the administrator's own rules does (`alias_only`) |
+| `unknown` | `unknown` | Core cannot tell what a set holds, and no other blocks the address |
+| `listed` | `pass` | sets say something of it, and none blocks a connection that goes out: a set for connections that come in, a Permit or Match set, an unlock, Suppression |
+| `no_match` | `pass` | no set says anything of it |
+
+Without an address the segment is `no_address` (`skipped`), or `not_resolved` (`unknown`) when Core does not know the addresses.
+
+**Diagnosis.** One finding for each layer that stops the traffic or that Core cannot tell; `{"layer": "", "code": "none"}` when there is no such layer, which leaves the
+firewall's own rules, the route and the server.
+
+| Layer | Codes |
+|---|---|
+| `dns` | `blocked`, `cname_blocked` (a CNAME target, `name`), `no_aaaa`, each with `policy` and `rule`; `refused` and `no_reply`: the Resolver ACL; `resolution_failed` and `no_record`, with `rcode`; `unknown` (`because`: the segments) |
+| `ip` | `blocked`, `some_blocked`, `firewall_decides`, `unknown` |
+
+**Solutions.** Each names its `layer`, the kind of change, what to change, and its `guardrails`. With more than one, all of them are needed. A change can uncover a block behind it, so simulate again
+after it. What Core cannot tell has no solution.
+
+| Layer | Code | Change |
+|---|---|---|
+| `dns` | `allow_domain` (`policy`, `domain`) | permit the domain in this policy: a Group Policy's ID, or `group-policy.dnsbl.baseline` for the DNSBL's own Whitelist. It covers the CNAME targets of the domain |
+| `dns` | `remove_deny` (`policy`, `entry`) | take the entry out of the policy's Deny |
+| `dns` | `end_lock` (`domain`) | end the temporary lock |
+| `dns` | `turn_off` (`policy`, `feature`) | `noAaaa`, or `safeSearchDoh`, which hides the DoH servers; both also have a list, which can leave the name out instead |
+| `dns` | `allow_client` (`client`) | let the client ask, in the Resolver ACL |
+| `ip` | `suppress_address` (`address`) | add it to Suppression, which counts from the next Update on |
+| `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the group's Custom List, which Suppression does not open |
+| `ip` | `permit_address` (`address`) | add it to a Permit group: a GeoIP list, or Suppression is off |
+| `ip` | `end_crowdsec_decision` (`table`, `entry`, `address`) | delete CrowdSec's decision |
+
+| Guardrail | Meaning |
+|---|---|
+| `ip_block_stays` | allowing the domain does not unblock its address |
+| `dns_block_stays` | allowing the address does not unblock the domain |
+| `later_permit_no_effect` (`policies`) | a Permit in these later policies does nothing against this block |
+| `other_policies_no_effect` (`policies`) | a change to these does nothing for this client: they do not apply to it now |
+| `rule_order` | a Permit rule counts only when it comes before the Deny rules |
+
+`generation` in the `answer` step and in each set names the lists that were used. At most four simulations ask pfB-DNS at once, and one at a time reads the sets, in turn with `LookupListed`: another waits.
+A Core started with `--dns-only` answers too, with CrowdSec's set unknown.
 
 ### FirewallEvents
 

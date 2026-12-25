@@ -425,6 +425,38 @@ func TestATraceOpensAndCachesNothing(t *testing.T) {
 	}
 }
 
+// Scenario (#4300): a trace that is asked to says what a client would get for a name that DNSBL blocks, and leaves its steps and its answer as
+// they are; it asks upstream only for a name that is blocked before it is resolved, and never with NoUpstream.
+func TestATraceGivesTheAddressesOfABlockedName(t *testing.T) {
+	r := newTraceRig(t, func(r *traceRig) {
+		r.set.SafeSearch = append(r.set.SafeSearch, dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"})
+	})
+	real := []netip.Addr{netip.MustParseAddr("203.0.113.9")}
+	for _, c := range []struct {
+		q    TraceQuery
+		want *Withheld
+	}{
+		{TraceQuery{Name: "ads.example"}, &Withheld{}},
+		{TraceQuery{Name: "ads.example", Withheld: true}, &Withheld{true, real}},
+		{TraceQuery{Name: "ads.example", Withheld: true, NoUpstream: true}, &Withheld{}},
+		{TraceQuery{Name: "doh.example", Withheld: true}, &Withheld{true, real}},
+		{TraceQuery{Name: "shop.example"}, &Withheld{true, real}}, // blocked by its CNAME target, so already resolved
+		{TraceQuery{Name: "free.example", Withheld: true}, nil},
+		{TraceQuery{Name: "search.example", Withheld: true}, nil},
+		{TraceQuery{Name: "v4.example", Type: 28, Withheld: true}, nil},
+	} {
+		got := r.trace(c.q)
+		if !reflect.DeepEqual(got.Withheld, c.want) {
+			t.Errorf("%+v: %+v, want %+v", c.q, got.Withheld, c.want)
+		}
+		plain := c.q
+		plain.Withheld = false
+		if a, b := steps(got), steps(r.trace(plain)); a != b {
+			t.Errorf("%s: the steps are\n%s, without the addresses\n%s", c.q.Name, a, b)
+		}
+	}
+}
+
 func TestATraceRefusesWhatIsNoQuery(t *testing.T) {
 	g := newApplyRig(t).g
 	for _, q := range []TraceQuery{{}, {Name: "a..example"}, {Name: "a b.example"}, {Name: "bücher.example"}, {Name: strings.Repeat("a", 64) + ".example"},

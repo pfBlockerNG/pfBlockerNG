@@ -2,7 +2,7 @@
 
 Scope: what pfB-DNS would answer to one hypothetical query, and why (issue #4299). Load when: changing the trace, or the order in which
 pfB-DNS decides a query. Core calls it for the domains of
-`LookupListed` (`docs/misc/core-api-protocol.md`, issue #4300).
+`LookupListed`, and for `SimulateTraffic` (`docs/misc/core-api-protocol.md`, issue #4300).
 
 ## How it stays true
 
@@ -32,7 +32,8 @@ Nothing limits how many traces run at once: the caller has to.
 ## The query
 
 `TraceQuery`: the name (an IDN in its `xn--` form), the type (A by default), the client, the transport, the address asked (the listener) and
-`NoUpstream`. `pfbDNS.tracer` takes the time, for all the queries of one call. The time applies to the Schedules of Group Policies alone: settings, temporary unlocks,
+`NoUpstream`. `Withheld` asks for the addresses of a name that DNSBL blocks before it is resolved, which takes one upstream query that a client's
+would not: they are in `Trace.Withheld`, and no step changes. `pfbDNS.tracer` takes the time, for all the queries of one call. The time applies to the Schedules of Group Policies alone: settings, temporary unlocks,
 DNSBL Control and the servers are those of now. Without a client, Baseline alone applies and Unbound is asked as 127.0.0.1.
 
 The answer is the whole one, which a UDP client may get only after it asked again over TCP. A trace has as long as a client's query: twice

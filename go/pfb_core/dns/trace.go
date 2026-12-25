@@ -28,6 +28,7 @@ type TraceQuery struct {
 	Transport  string     // one of transportNames; "" is UDP
 	Listener   netip.Addr // the address asked; invalid: not known
 	NoUpstream bool       // ask neither Unbound nor a server
+	Withheld   bool       // ask what a name has that is blocked before it is resolved, for Trace.Withheld
 	// Clients is who the client is, by text, the Group Policies of the snapshot served
 	Clients func(text []byte, client netip.Addr) clientpolicy.Explanation
 }
@@ -37,6 +38,13 @@ type Trace struct {
 	Name     string    `json:"name"`
 	Type     string    `json:"type"`
 	Segments []Segment `json:"segments"`
+	Withheld *Withheld `json:"-"` // nil: DNSBL does not block the name
+}
+
+// Withheld is the addresses that a client would get for a name if DNSBL did not block it. Known is false when they were not asked, or did not come.
+type Withheld struct {
+	Known     bool
+	Addresses []netip.Addr
 }
 
 // Segment is one step. Code, with Params, says what happened; Details is of the type that the segment's constant names.
@@ -110,6 +118,9 @@ type Answer struct {
 	Generation int64        `json:"generation,omitempty"` // of the DNSBL snapshot
 }
 
+// IsTransport is whether a client can ask over name.
+func IsTransport(name string) bool { return slices.Contains(transportNames[:], name) }
+
 const maxChain = 16 // CNAMEs followed in one reply; Unbound gives up at fewer
 
 // tracer collects a trace.
@@ -163,7 +174,7 @@ func (g *Gateway) Trace(ctx context.Context, q TraceQuery) (trace Trace, err err
 
 // build makes the query's wire.
 func (t *tracer) build() error {
-	if t.q.Transport != "" && !slices.Contains(transportNames[:], t.q.Transport) {
+	if t.q.Transport != "" && !IsTransport(t.q.Transport) {
 		return fmt.Errorf("%.64q is no transport", t.q.Transport)
 	}
 	t.Name = plainName(t.q.Name)
@@ -233,11 +244,14 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	defer router.Close()
 	res := Resolution{}
 	asked := false
+	exchange := func(w []byte) ([]byte, forward.Hop) {
+		return router.Exchange(ctx, w, func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) })
+	}
 	tr := srv.frontend.(*decider.Frontend).Trace(t.wire, clientIP, func(w []byte) []byte {
 		if asked = true; t.q.NoUpstream {
 			return nil
 		}
-		reply, hop := router.Exchange(ctx, w, func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) })
+		reply, hop := exchange(w)
 		a := answerOf(reply)
 		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, a.Rcode, a.Records})
 		return reply
@@ -271,7 +285,27 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 			answer.Policy = policyID(d.Policy)
 		}
 	}
+	if d := tr.Decided; d.Action == "block" || d.Action == "safesearch" && !asked && answer.Rcode == "NXDOMAIN" {
+		if t.q.Withheld && !asked && !t.q.NoUpstream {
+			reply, _ := exchange(t.wire)
+			res.Exchanges = append(res.Exchanges, Exchange{Name: t.Name, Rcode: answerOf(reply).Rcode, Records: answerOf(reply).Records})
+		}
+		t.Withheld = withheld(res)
+	}
 	return t.replied(answer), nil
+}
+
+// withheld is the addresses of res, which the client does not get.
+func withheld(res Resolution) *Withheld {
+	w := &Withheld{Known: resolved(res)}
+	if w.Known {
+		for _, r := range res.Exchanges[len(res.Exchanges)-1].Records {
+			if a, err := netip.ParseAddr(r.Data); err == nil && r.Type != "CNAME" {
+				w.Addresses = append(w.Addresses, a)
+			}
+		}
+	}
+	return w
 }
 
 // listenerNeeded is which of pfB-DNS's own answers depends on the address asked, which is not known; "" when none does.

@@ -84,6 +84,7 @@ type listedAnswer struct {
 }
 
 func (l *lister) wrap(methods map[string]method) {
+	methods["SimulateTraffic"] = l.simulator()
 	methods["LookupListed"] = method{call: func(ctx context.Context, params []byte) (any, error) {
 		var p struct {
 			Addresses []string `json:"addresses"`
@@ -111,28 +112,20 @@ func (l *lister) wrap(methods map[string]method) {
 				return nil, err
 			}
 		}
-		var client netip.Addr
-		if p.Client != "" {
-			var err error
-			if client, err = plainAddress("client", p.Client); err != nil {
-				return nil, err
-			}
+		client, err := optionalAddress("client", p.Client)
+		if err != nil {
+			return nil, err
 		}
-		at := l.now()
-		if p.Time != nil {
-			if *p.Time < 0 {
-				return nil, newError(codeInvalidArgument, "no time to look up", fieldError{Field: "time", Message: "must be a time in Unix seconds"})
-			}
-			at = time.Unix(*p.Time, 0)
+		at, err := l.at(p.Time)
+		if err != nil {
+			return nil, err
 		}
-		select {
-		case l.turn <- struct{}{}:
-			defer func() { <-l.turn }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		done, err := take(ctx, l.turn)
+		if err != nil {
+			return nil, err
 		}
+		defer done()
 		answer := listedAnswer{}
-		var err error
 		if answer.Addresses, err = l.addresses(ctx, addrs); err != nil {
 			return nil, err
 		}
@@ -141,6 +134,35 @@ func (l *lister) wrap(methods map[string]method) {
 		}
 		return answer, nil
 	}}
+}
+
+// take waits for one of the places of turn, as long as ctx lasts; done gives it back.
+func take(ctx context.Context, turn chan struct{}) (done func(), err error) {
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// at is the time that a call asks for, now by default.
+func (l *lister) at(unix *int64) (time.Time, error) {
+	if unix == nil {
+		return l.now(), nil
+	}
+	if *unix < 0 {
+		return time.Time{}, newError(codeInvalidArgument, "no time to look up", fieldError{Field: "time", Message: "must be a time in Unix seconds"})
+	}
+	return time.Unix(*unix, 0), nil
+}
+
+// optionalAddress is plainAddress, and no address for "".
+func optionalAddress(field, s string) (netip.Addr, error) {
+	if s == "" {
+		return netip.Addr{}, nil
+	}
+	return plainAddress(field, s)
 }
 
 func plainAddress(field, s string) (netip.Addr, error) {

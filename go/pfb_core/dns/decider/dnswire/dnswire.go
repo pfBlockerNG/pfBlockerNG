@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -108,6 +109,21 @@ func TypeStr(rtype uint16) string {
 		return name
 	}
 	return fmt.Sprintf("TYPE%d", rtype)
+}
+
+// TypeOf is the type that TypeStr writes as name, whatever its case; 0 for none.
+func TypeOf(name string) uint16 {
+	name = strings.ToUpper(name)
+	for rtype, known := range _TYPE_NAMES {
+		if name == known {
+			return rtype
+		}
+	}
+	number, found := strings.CutPrefix(name, "TYPE")
+	if rtype, err := strconv.ParseUint(number, 10, 16); found && err == nil {
+		return uint16(rtype)
+	}
+	return 0
 }
 
 type Question struct {
