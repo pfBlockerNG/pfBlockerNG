@@ -4782,7 +4782,7 @@ function pfb_alias_rename_followup(string $old_name, string $new_name): bool
 		}
 	}
 
-	// issue #5744: the exempt destinations of pfB-ZTA; the next maintenance tells Core
+	// issue #5744: the exempt destinations of pfB-ZTA; the filter reload that applies the rename tells Core
 	if (PfbConfig::read('dns/pfb_zta_exempt') === $old_name) {
 		PfbConfig::writeSystem('dns/pfb_zta_exempt', $new_name);
 		$changed = TRUE;

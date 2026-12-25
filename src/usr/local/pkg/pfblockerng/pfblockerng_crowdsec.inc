@@ -696,12 +696,17 @@ function pfb_crowdsec_rule_name(int $tracker): ?string {
 /**
  * After a filter reload (D5): the Outpost, which the call passes through, reads pf's rules again for the filter log's events (#4723), and
  * pfB-DNS reads the platform document again. The bouncer is not told: each of its pulls repairs a table that went missing (#4332). The
- * reload's process waits 2 s at most for Core.
+ * reload's process waits 2 s at most for Core. With an alias of exempt destinations (#5744), Core reads the settings again before that: the
+ * alias may have a new name (pfb_alias_rename_followup()), which the platform document has from then on.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
  */
 function pfb_crowdsec_filter_reloaded(?callable $call = NULL): void {
-	($call ?? 'pfb_core_call')('FilterReloaded', [], NULL, 2);
+	$call ??= 'pfb_core_call';
+	if (PfbConfig::read('dns/pfb_zta_exempt') !== '') {
+		$call('SettingsChanged', [], NULL, 2);
+	}
+	$call('FilterReloaded', [], NULL, 2);
 }
 
 /**

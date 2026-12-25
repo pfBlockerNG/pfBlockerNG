@@ -37,12 +37,18 @@ final class CrowdsecCoreCallsTest extends TestCase
 	public function testFilterReloadedWaitsTwoSecondsAtMost(): void
 	{
 		$calls = [];
-		pfb_crowdsec_filter_reloaded(static function (mixed ...$args) use (&$calls): array {
+		$call = static function (mixed ...$args) use (&$calls): array {
 			$calls[] = $args;
 			return ['status' => 200, 'body' => [], 'error' => NULL];
-		});
-
+		};
+		pfb_crowdsec_filter_reloaded($call);
 		$this->assertSame([['FilterReloaded', [], NULL, 2]], $calls);
+
+		// issue #5744: the alias of exempt destinations may have a new name, so Core reads the settings first
+		$calls = [];
+		PfbConfig::writeSystem('dns/pfb_zta_exempt', 'VPN_nets');
+		pfb_crowdsec_filter_reloaded($call);
+		$this->assertSame([['SettingsChanged', [], NULL, 2], ['FilterReloaded', [], NULL, 2]], $calls);
 	}
 
 	public function testAKeyTheSettingsWouldRefuseIsNoKey(): void

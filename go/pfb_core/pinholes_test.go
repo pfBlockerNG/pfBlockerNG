@@ -140,6 +140,10 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	at(19*time.Hour - 200*time.Millisecond)
 	r.h.tell(func(w *wants) { w.exempt = true })
 	exempt("and one that begins then", "192.0.2.77/32")
+	if err := r.save(`{"policy/dnsbl":{"enabled":false}}`); err != nil {
+		t.Fatal(err)
+	}
+	exempt("but not with DNSBL off")
 }
 
 // replaces is a clientsPlatform that tells every replace.

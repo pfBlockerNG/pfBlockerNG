@@ -102,6 +102,7 @@ type pfbDNS struct {
 	protects *pinhole.Protection            // what the settings and the platform have pinholes protect, without ExemptFrom; nil before the first configuration; the worker's alone
 	exempts  *time.Timer                    // looks again who is exempt, when that may have changed; the worker's alone
 	bypass   decider.Bypass                 // whom pfB-DNS bypassed when it last served; the worker's alone
+	noDNSBL  bool                           // the configuration to serve has no DNSBL, so nobody is bypassed; the worker's alone
 	settled  bool                           // bypass is known in this run, or pfB-DNS could not start; the worker's alone
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 
@@ -304,6 +305,7 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	cfg, warnings := dnsConfigOf(in, facts)
 	h.protects = &pinhole.Protection{} // none without a configuration to serve: no reply would ever open an address
 	if cfg != nil {
+		h.noDNSBL = cfg.NoModule
 		var missing []string
 		*h.protects, missing = facts.protection(in.pfbdns, h.held.Load().aliases.Aliases)
 		warnings = append(warnings, missing...)
@@ -355,12 +357,15 @@ func (h *pfbDNS) protect() {
 		} else { // nothing tells of a bypass that begins or ends
 			h.bypass.List, again = b.List, minute
 		}
+		if h.noDNSBL {
+			h.bypass = decider.Bypass{}
+		}
 		p.ExemptFrom, p.Unsettled = networks(h.bypass.List), !h.settled
 		if len(h.bypass.Policies) > 0 {
 			if compiled == nil {
 				compiled = h.compile(h.bypass.Clients, true).policies // compileClients leaves them as they are until pfB-DNS serves
 			}
-			if compiled.NeedsMAC() { // an exempt device may never ask, and one that took its address is never denied
+			if compiled.NeedsMAC() { // one of them may be exempt by it: an exempt device may never ask, and one that took its address is never denied
 				h.neighbours.fresh(h.ctx)
 				again = minute
 			}
