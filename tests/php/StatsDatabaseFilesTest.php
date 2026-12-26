@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_open_sqlite')]
 #[CoversFunction('pfb_stats_db_attach')]
 #[CoversFunction('pfb_stats_db_create')]
+#[CoversFunction('pfb_stats_db_new_file')]
 #[CoversFunction('pfb_stats_db_remove')]
 #[CoversFunction('pfb_stats_db_set_aside')]
 #[CoversFunction('pfb_stats_db_has_table')]
@@ -68,7 +69,7 @@ final class StatsDatabaseFilesTest extends TestCase
 	/** @return array<string, array{int, string}> the table number and its database */
 	public static function databases(): array
 	{
-		return ['DNSBL statistics' => [1, 'dnsbl_info'], 'last clear times' => [6, 'dnsbl_resolver']];
+		return array_map(static fn (array $case): array => [$case[0], $case[1]], self::tables());
 	}
 
 	/** @return array<string, array{int, string, string}> */
@@ -154,6 +155,36 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertSame('fifo', filetype($GLOBALS['pfb'][$key]));
 	}
 
+	/** SQLite would put the pages of such a journal into the database. */
+	#[DataProvider('databases')]
+	public function testAJournalLeftOfAnotherDatabaseChangesNothing(int $table, string $key): void
+	{
+		$path = $this->database($GLOBALS['pfb'][$key]);
+		$this->interruptedTransaction("{$this->dir}/elsewhere");
+		$this->assertTrue(copy("{$this->dir}/elsewhere-journal", "{$path}-journal"));
+		$GLOBALS['pfb']['sqlite_timeout'] = 100;
+
+		$handle = pfb_open_sqlite($table, 'old journal');
+
+		$this->assertInstanceOf(SQLite3::class, $handle);
+		$this->assertSame('ok', $handle->querySingle('PRAGMA integrity_check'));
+		$this->assertSame(7, @$handle->querySingle('SELECT n FROM kept'));
+		$handle->close();
+		$this->assertFileDoesNotExist("{$path}-journal");
+	}
+
+	/** Only a file can be the journal of a running transaction; nothing waits for a folder to go away. */
+	public function testAFolderWithTheNameOfTheJournalIsRefused(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->assertTrue(mkdir("{$path}-journal"));
+
+		$this->assertRefused(1);
+
+		$this->assertStringContainsString('-journal', $this->errors());
+		$this->assertDirectoryExists("{$path}-journal");
+	}
+
 	#[DataProvider('databases')]
 	public function testTheJournalOfARunningTransactionIsWaitedFor(int $table, string $key): void
 	{
@@ -193,6 +224,31 @@ final class StatsDatabaseFilesTest extends TestCase
 		$kept = new SQLite3("{$path}.invalid", SQLITE3_OPEN_READONLY);
 		$this->assertSame(2, $kept->querySingle('SELECT count(*) FROM t NOT INDEXED'), 'expected the damaged content');
 		$kept->close();
+	}
+
+	public function testACopyThatCannotBeNamedIsNotLeftBehind(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		$this->damagedDatabase($path);
+		$this->assertTrue(mkdir("{$path}.invalid/kept", 0700, TRUE));
+
+		$handle = pfb_open_sqlite(1, 'damaged');
+
+		$this->assertInstanceOf(SQLite3::class, $handle);
+		$handle->close();
+		$this->assertOnlyDatabaseNames();
+	}
+
+	public function testOnlyAPlainFileIsCopied(): void
+	{
+		$other = $this->otherFile();
+		$source = "{$this->dir}/source";
+		$this->assertTrue(symlink($other, $source));
+		$this->assertFalse(pfb_stats_db_new_file("{$this->dir}/unbound", $source), 'a link');
+		unlink($source);
+		$this->assertTrue(posix_mkfifo($source, 0600));
+		$this->assertFalse(pfb_stats_db_new_file("{$this->dir}/unbound", $source), 'a pipe');
+		$this->assertOnlyDatabaseNames();
 	}
 
 	/** @return array<string, array{int, string, string}> */
@@ -312,6 +368,78 @@ final class StatsDatabaseFilesTest extends TestCase
 		$handle = pfb_open_sqlite($table, 'after the other process');
 		$this->assertInstanceOf(SQLite3::class, $handle);
 		$handle->close();
+	}
+
+	/** @return array<string, array{int, string, bool}> */
+	public static function whatTheOtherProcessHasDone(): array
+	{
+		return self::whileAnotherProcessMakesADatabase();
+	}
+
+	/** The second process waits, and then uses what the first one has made. */
+	#[DataProvider('whatTheOtherProcessHasDone')]
+	public function testTheDatabaseTheOtherProcessMadeIsUsed(int $table, string $key, bool $named): void
+	{
+		$path = $GLOBALS['pfb'][$key];
+		if ($named) {
+			touch($path);
+		}
+		$finished = $this->database("{$this->dir}/unbound/finished");
+		$lock = "{$this->dir}/run/pfb_stats_db.lock";
+		$maker = fopen($lock, 'ce'); // the second process must not inherit it
+		$this->assertIsResource($maker);
+		$this->assertTrue(flock($maker, LOCK_EX | LOCK_NB));
+		$settings = array_intersect_key($GLOBALS['pfb'], array_flip(['dnsbl_info', 'dnsbl_resolver', 'errlog', 'log']));
+		$code = 'require ' . var_export(__DIR__ . '/bootstrap.php', TRUE) . ';'
+			. '$GLOBALS["g"]["varrun_path"] = ' . var_export("{$this->dir}/run", TRUE) . ';'
+			. '$GLOBALS["pfb"] = array_merge($GLOBALS["pfb"], ' . var_export($settings, TRUE) . ', ["sqlite_timeout" => 30000]);'
+			. "\$d = pfb_open_sqlite({$table}, 'second'); echo 'n=', \$d ? @\$d->querySingle('SELECT n FROM kept') : 'refused', \"\\n\";";
+		$second = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['file', "{$this->dir}/second.err", 'w']], $pipes);
+		$this->assertIsResource($second);
+		try {
+			$pid = proc_get_status($second)['pid'];
+			// It has the lock file open: it has looked at the name and waits its turn. The deadline only ends a stuck run.
+			$deadline = hrtime(TRUE) + 60 * 1_000_000_000;
+			while (!in_array($lock, array_map(static fn (string $fd): string => (string) @readlink($fd), glob("/proc/{$pid}/fd/*") ?: []), TRUE)) {
+				if (!proc_get_status($second)['running']) {
+					$this->fail('expected the second process to wait, output: ' . stream_get_contents($pipes[1]));
+				}
+				if (hrtime(TRUE) > $deadline) {
+					proc_terminate($second, SIGKILL);
+					$this->fail('STUCK/ENVIRONMENT: the second process never opened the lock file');
+				}
+				usleep(1000);
+			}
+			$this->assertTrue(rename($finished, $path));
+			$inode = fileinode($path);
+			flock($maker, LOCK_UN);
+			$this->assertSame("n=7\n", stream_get_contents($pipes[1]), (string) file_get_contents("{$this->dir}/second.err"));
+		} finally {
+			fclose($maker);
+			fclose($pipes[1]);
+			proc_close($second);
+		}
+		clearstatcache();
+		$this->assertSame($inode, fileinode($path), 'expected the file of the first process');
+	}
+
+	/** A database that is only busy is not damaged. */
+	#[DataProvider('databases')]
+	public function testABusyDatabaseIsNotSetAside(int $table, string $key): void
+	{
+		$path = $this->database($GLOBALS['pfb'][$key]);
+		$inode = fileinode($path);
+		$writer = new SQLite3($path);
+		$this->assertTrue($writer->exec('BEGIN EXCLUSIVE'));
+		$GLOBALS['pfb']['sqlite_timeout'] = 1;
+
+		$this->assertRefused($table);
+
+		$writer->exec('COMMIT');
+		$writer->close();
+		clearstatcache();
+		$this->assertSame($inode, fileinode($path));
+		$this->assertFileDoesNotExist("{$path}.invalid");
 	}
 
 	/** A finished database never waits for the making of another one. */
@@ -449,6 +577,26 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/old/{$old}");
 	}
 
+	/** SQLite puts the content of a -wal file into the database beside it. */
+	#[DataProvider('movedDatabases')]
+	public function testTheInstallerLeavesOutWhatIsLeftOfAnotherDatabase(string $old, string $key): void
+	{
+		$this->database("{$this->dir}/old/{$old}");
+		$earlier = $this->database("{$this->dir}/elsewhere");
+		$db = new SQLite3($earlier);
+		$this->assertSame('wal', $db->querySingle('PRAGMA journal_mode = WAL'));
+		$this->assertTrue($db->exec('UPDATE kept SET n = 9'));
+		$path = $GLOBALS['pfb'][$key];
+		$this->assertTrue(copy("{$earlier}-wal", "{$path}-wal"));
+		$db->close();
+
+		$this->runInstallerMove();
+
+		$file = new SQLite3($path);
+		$this->assertSame(7, $file->querySingle('SELECT n FROM kept'));
+		$file->close();
+	}
+
 	#[DataProvider('movedDatabases')]
 	public function testTheInstallerKeepsWhatHasTheNameAlready(string $old, string $key): void
 	{
@@ -471,6 +619,7 @@ final class StatsDatabaseFilesTest extends TestCase
 		$GLOBALS['pfb']['sqlite_timeout'] = 1;
 		pfb_stats_db_remove($path);
 		$this->assertFileExists($path, 'another process makes a database');
+		$this->assertStringContainsString(basename($path), $this->errors(), 'expected a line that it stays');
 
 		flock($maker, LOCK_UN);
 		fclose($maker);
@@ -492,8 +641,9 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertStringContainsString('dns_metric_totals', $all);
 
 		$this->assertSame([], $this->found('/.{20}(?<!pfb\.)sqlite_(?:master|schema)/', $all), 'the list of tables');
-		$this->assertSame([], $this->found('/PRAGMA (?:journal_mode|integrity_check)/', $all), 'a PRAGMA');
-		$this->assertSame([], $this->found('/(?:CREATE TABLE IF NOT EXISTS|DROP TABLE IF EXISTS) (?!pfb\.|\{\$).{20}/', $all), 'a table');
+		$this->assertSame(['PRAGMA table_info({$table})'], $this->found('/PRAGMA (?!\{\$|pfb\.)[a-z_]+\S*(?=")/', $all), 'a PRAGMA; table_info looks in every database');
+		$this->assertSame(['DROP TABLE pfb_private_details'],
+			$this->found('/(?:CREATE|DROP|ALTER) (?:TABLE|INDEX|TRIGGER|VIEW)(?: IF (?:NOT )?EXISTS)?+ (?!pfb\.|\{\$)\w+/', $all), 'a table; that one is temporary');
 		$this->assertSame(['new SQLite3($database', "new SQLite3(':memory:'"], $this->found('/new SQLite3\([^,)]*/', $all), 'an open');
 		$this->assertSame([], $this->found('/(?<!l)ch(?:own|grp)\([^,]*(?:database|dnsbl_info|dnsbl_resolver).{0,20}/', $all), 'an owner');
 		$this->assertSame([], $this->found('/unlink_if_exists\([^)]*dnsbl_(?:info|resolver)\'\]\}?"?\)/', $all), 'a removal');
@@ -581,6 +731,18 @@ final class StatsDatabaseFilesTest extends TestCase
 		$check = new SQLite3($path);
 		$this->assertNotSame('ok', $check->querySingle('PRAGMA integrity_check'), 'fixture: the integrity check must fail');
 		$check->close();
+	}
+
+	/** A process that ended within a transaction leaves its journal. */
+	private function interruptedTransaction(string $path): void
+	{
+		$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA cache_size = 2; CREATE TABLE a (x); INSERT INTO a VALUES (1); BEGIN; UPDATE a SET x = 2;");'
+			. ' for ($i = 0; $i < 3000; $i++) { $d->exec("INSERT INTO a VALUES (hex(randomblob(200)))"); } posix_kill(getmypid(), SIGKILL);';
+		$process = proc_open([PHP_BINARY, '-r', $code, $path], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+		$this->assertIsResource($process);
+		proc_close($process);
+		clearstatcache();
+		$this->assertGreaterThan(512, (int) @filesize("{$path}-journal"), 'fixture: a journal must be left');
 	}
 
 	/** Runs the installer's own block, its folder rebased to the test's. Returns whether it asks for a restart. */

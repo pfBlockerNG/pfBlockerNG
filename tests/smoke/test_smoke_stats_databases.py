@@ -41,6 +41,7 @@ pfb_close_sqlite($a); pfb_close_sqlite($b);
 
 # Makes the database when it is missing, together with other processes, and adds one row.
 ONE_OF_MANY = f"""{PACKAGE}
+touch('/tmp/pfb_ready.' . getmypid());
 while (!file_exists('/tmp/pfb_start')) {{ usleep(1000); }}
 $a = pfb_open_sqlite(1, 'smoke');
 echo $a && $a->exec("INSERT INTO dnsbl VALUES ('many', '', 0, 1)") ? "added\\n" : "FAILED\\n";
@@ -57,10 +58,9 @@ $a->exec('COMMIT'); pfb_close_sqlite($a);
 """
 
 
-def _sh(vm: SmokeVM, script: str, *, user: str = "root", timeout: float = 180.0) -> str:
+def _sh(vm: SmokeVM, script: str, *, timeout: float = 180.0) -> str:
     vm.ssh(f"cat > /tmp/pfb_step.sh <<'PFBSTEP'\n{script}\nPFBSTEP\nchmod 755 /tmp/pfb_step.sh")
-    command = "/bin/sh /tmp/pfb_step.sh" if user == "root" else f"/usr/bin/su -m {user} -c '/bin/sh /tmp/pfb_step.sh'"
-    done = vm.ssh(f"{command} 2>&1", timeout=timeout)
+    done = vm.ssh("/bin/sh /tmp/pfb_step.sh 2>&1", timeout=timeout)
     return f"{done.stdout}rc={done.returncode}"
 
 
@@ -168,6 +168,17 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         start()
         return f"{made}\n--- opened\n{opened}\n{left}\n{counts()}\n{_sh(vm, LISTING)}"
 
+    def modules_empty_file() -> str:
+        """The module has just made its database and has written nothing yet: PHP uses that file."""
+        made = _sh(
+            vm,
+            f"{STOP}; {REMOVE}; umask 077; for d in {' '.join(DATABASES)}; do true > $d; chown unbound:unbound $d;"
+            "stat -f 'before=%i %N' $d; done",
+        )
+        opened = php(OPEN_BOTH)
+        after = _sh(vm, f"for d in {' '.join(DATABASES)}; do stat -f 'after=%i %N' $d; done")
+        return f"{made}\n--- opened\n{opened}\n{after}"
+
     def roots_database() -> str:
         """An earlier version that opened the last clear times first left the Resolver's database to root."""
         made = _sh(vm, f"{STOP}; {REMOVE}") + php(
@@ -202,17 +213,18 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
     def many() -> str:
         made = _sh(
             vm,
-            f"{STOP}; {REMOVE}; rm -f /tmp/pfb_start /tmp/pfb_many.*;"
+            f"{STOP}; {REMOVE}; rm -f /tmp/pfb_start /tmp/pfb_many.* /tmp/pfb_ready.*;"
             f"cat > /tmp/pfb_many.php <<'PFBPHP'\n{ONE_OF_MANY}\nPFBPHP\n"
             "for i in $(jot 8); do /usr/local/bin/php /tmp/pfb_many.php > /tmp/pfb_many.$i 2>&1 & done;"
-            "sleep 8; touch /tmp/pfb_start; wait; cat /tmp/pfb_many.[0-9]*; rm -f /tmp/pfb_start /tmp/pfb_many.*",
+            "for i in $(jot 60); do [ $(ls /tmp/pfb_ready.* | wc -l) -eq 8 ] && break; sleep 1; done;"
+            "touch /tmp/pfb_start; wait; cat /tmp/pfb_many.[0-9]*; rm -f /tmp/pfb_start /tmp/pfb_many.*",
         )
         rows = sql(GROUPS, "SELECT count(*) FROM dnsbl WHERE groupname = 'many'")
         return f"{made}\nrows={rows}\n{_sh(vm, LISTING)}"
 
     def link_at_the_name() -> str:
         made = _sh(vm, f"{STOP}; {REMOVE}; rm -rf /var/tmp/pfb_elsewhere") + _sh(
-            vm, f"for d in {' '.join(DATABASES)}; do ln -s /var/tmp/pfb_elsewhere $d; done", user="unbound"
+            vm, f"for d in {' '.join(DATABASES)}; do ln -s /var/tmp/pfb_elsewhere $d; done"
         )
         opened = php(OPEN_BOTH)
         target = _sh(vm, "ls -l /var/tmp/pfb_elsewhere 2>/dev/null || echo no-file-there; rm -f /var/tmp/pfb_elsewhere")
@@ -266,6 +278,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         record("clear", clear)
         record("interrupted", lambda: interrupted(start_first=False))
         record("interrupted, module started", lambda: interrupted(start_first=True))
+        record("module's empty file", modules_empty_file)
         record("root's database", roots_database)
         record("root's -wal", roots_wal)
         record("many at once", many)
@@ -331,6 +344,12 @@ def test_the_module_counts_while_php_reads(seen: dict[str, str]) -> None:
 @pytest.mark.parametrize("name", ("interrupted", "interrupted, module started"))
 def test_the_empty_file_is_replaced_and_keeps_its_owner(seen: dict[str, str], name: str) -> None:
     assert seen[name].count("left=root 0 1\n") == 2, seen[name]
+
+
+def test_an_empty_file_of_the_module_is_used(seen: dict[str, str]) -> None:
+    got = seen["module's empty file"]
+    before = re.findall(r"before=(\d+ \S+)", got)
+    assert "OPENED=true true\n" in got and len(before) == 2 and before == re.findall(r"after=(\d+ \S+)", got), got
 
 
 def test_what_the_wal_holds_stays(seen: dict[str, str]) -> None:
