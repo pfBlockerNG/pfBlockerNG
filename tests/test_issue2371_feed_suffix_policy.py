@@ -589,6 +589,25 @@ class TestAllowAtSuffix:
         assert not _is_blocked(result, "www.github.io")  # a whitelist entry covers its www name
         assert _is_blocked(result, "one.github.io")
 
+    @pytest.mark.parametrize("policy", ["apex", "honor"])
+    def test_a_custom_list_block_beats_a_permit_row(self, policy: str) -> None:
+        raw = {"user.raw": ["||github.io^"], "permit.raw": ["github.io"]}
+        rows = [
+            {"feed": "USER", "group": "GRP", "log_flag": "1", "provenance": "user", "raw": "user.raw"},
+            {"feed": "ALLOW", "group": "GRP", "log_flag": "1", "mode": "permit", "raw": "permit.raw"},
+        ]
+        config = {"psl_rules": _rules(), "psl_feed_private_policy": policy, "user_whitelist": []}
+        result = P.build({"feeds": rows}, config, line_reader=lambda key: list(raw[key]))
+        assert _is_blocked(result, "github.io")
+        assert _is_blocked(result, "one.github.io")
+
+    def test_apex_keeps_a_www_name_that_the_rule_writes_out(self) -> None:
+        result = _build_with_allows([r"@@/^(www\.)?github\.io$/"], private="apex")
+        assert not _is_blocked(result, "github.io")
+        assert not _is_blocked(result, "www.github.io")
+        assert _is_blocked(result, "one.github.io")
+        assert _reject_row(result, "ALLOW") == {}
+
     def test_an_exact_allow_at_a_suffix_is_kept_by_apex_and_not_counted(self) -> None:
         result = _build_with_allows([r"@@/^github\.io$/"], private="apex")
         assert not _is_blocked(result, "github.io")
