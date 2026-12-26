@@ -147,6 +147,8 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Feed entries at shared-hosting suffixes (PSL PRIVATE)",
             "Feed entries at public suffixes (ICANN)",
             "Block the suffix apex only",
+            # issue #6085: the help says that the allows of a feed follow the settings.
+            "the exact suffix name is blocked or allowed",
         ),
     ),
     # issue #3515: the pfB-DNS tab (experimental DNS proxy). The section titles are the page's own: the tab label alone

@@ -520,7 +520,8 @@ class TestAllowAtSuffix:
         [("github.io", "one.github.io", "private"), ("co.uk", "ads.shop.co.uk", "icann")],
     )
     def test_ignore_drops_the_allow(self, shape: str, permit: bool, suffix: str, below: str, section: str) -> None:
-        result = _build_with_allows([shape.format(suffix)], permit=permit, **{section: "ignore"})
+        private, icann = ("ignore", "honor") if section == "private" else ("honor", "ignore")
+        result = _build_with_allows([shape.format(suffix)], permit=permit, private=private, icann=icann)
         assert suffix not in result.white_db
         assert _is_blocked(result, below)
         assert _reject_row(result, "ALLOW") == {"shape": 0, "wire_cap": 0, "suffix_drop": 1}
@@ -533,7 +534,8 @@ class TestAllowAtSuffix:
     def test_apex_keeps_the_allow_for_the_exact_name(
         self, shape: str, permit: bool, suffix: str, below: str, section: str
     ) -> None:
-        result = _build_with_allows([shape.format(suffix)], permit=permit, **{section: "apex"})
+        private, icann = ("apex", "honor") if section == "private" else ("honor", "apex")
+        result = _build_with_allows([shape.format(suffix)], permit=permit, private=private, icann=icann)
         assert not _is_blocked(result, suffix)
         assert _is_blocked(result, below)
         assert _reject_row(result, "ALLOW") == {"shape": 0, "wire_cap": 0, "suffix_demote": 1}
