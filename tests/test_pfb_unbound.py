@@ -2948,6 +2948,39 @@ class TestOperateDnsbl:
         if blocked:
             assert entry.dnsbl.b_type == "DNSBL_CNAME", f"expected 'DNSBL_CNAME', got {entry.dnsbl.b_type!r}"
 
+    @pytest.mark.parametrize(
+        ("qname", "qtype", "whitelisted", "blocked"),
+        [
+            ("orig.com", 5, False, True),
+            ("orig.com", RR_A, True, False),
+            ("1.2.0.192.in-addr.arpa", 12, False, False),
+        ],
+        ids=["question-of-type-CNAME", "whitelisted-alias", "reverse-lookup"],
+    )
+    def test_who_is_judged_by_a_lone_cname(
+        self, monkeypatch: Any, qname: str, qtype: int, whitelisted: bool, blocked: bool
+    ) -> None:
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        add_data("evil-cname.com", log="1", index=0)
+        set_feed_group(0, "F", "G")
+        if whitelisted:
+            add_white(qname)
+        cname = types.SimpleNamespace(
+            rk=types.SimpleNamespace(type_str="CNAME"),
+            entry=types.SimpleNamespace(data=types.SimpleNamespace(count=1, rr_data=[_rr_dname("evil-cname.com")])),
+        )
+        reply = types.SimpleNamespace(
+            rep=types.SimpleNamespace(security=0, an_numrrsets=1, rrsets=[cname], flags=0, ttl=300),
+            qinfo=types.SimpleNamespace(qname_str=f"{qname}.", qname_list=qname.split(".")),
+        )
+        qstate = make_qstate(f"{qname}.", qtype=qtype, q_ip="1.2.3.4", return_msg=reply)
+
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+
+        assert (qstate.return_msg is not reply) is blocked, f"answer replaced: {qstate.return_msg is not reply!r}"
+
     def test_cname_memoized_target_block_uses_original_qname(self, monkeypatch: Any) -> None:
         # Issue #3222: when the CNAME *target* is already memoized,
         # operate() used to keep q_name as the target, so A/SOA owners were
