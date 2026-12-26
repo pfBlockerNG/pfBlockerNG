@@ -42,13 +42,14 @@ func TestPriorityBands(t *testing.T) {
 			t.Errorf("allowPriority(%v, %v) = %d, want %d", c.important, c.user, got, c.allow)
 		}
 	}
-	for want, got := range map[int]int{1: PRIO_FEED_BLOCK, 2: PRIO_FEED_ALLOW, 3: PRIO_FEED_BLOCK_IMPORTANT, 4: PRIO_FEED_ALLOW_IMPORTANT, 5: PRIO_USER_BLOCK, 6: PRIO_USER_ALLOW} {
+	for want, got := range map[int]int{1: PRIO_FEED_BLOCK, 2: PRIO_FEED_ALLOW, 3: PRIO_FEED_BLOCK_IMPORTANT, 4: PRIO_FEED_ALLOW_IMPORTANT, 5: PRIO_SETTING_BLOCK,
+		7: PRIO_USER_BLOCK, 8: PRIO_USER_ALLOW} {
 		if got != want {
 			t.Errorf("band constant = %d, want %d", got, want)
 		}
 	}
-	// test_no_ties_block_odd_allow_even: the "no ties" guarantee rests on block in {1,3,5}, allow in {2,4,6}.
-	for _, p := range []int{PRIO_FEED_BLOCK, PRIO_FEED_BLOCK_IMPORTANT, PRIO_USER_BLOCK} {
+	// test_no_ties_block_odd_allow_even: the "no ties" guarantee rests on odd blocks and even allows.
+	for _, p := range []int{PRIO_FEED_BLOCK, PRIO_FEED_BLOCK_IMPORTANT, PRIO_SETTING_BLOCK, PRIO_USER_BLOCK} {
 		if p%2 != 1 {
 			t.Errorf("block band %d is not odd", p)
 		}
@@ -87,12 +88,12 @@ func TestWhiteEntryAccessors(t *testing.T) {
 		{"bare False", mwLegacy(false), false, false, 2},
 		{"{}", whiteEntry{}, false, false, 2},
 		{"wildcard only", whiteEntry{wildcard: true}, true, false, 2},
-		{"important only (derived band)", whiteEntry{important: true}, false, true, 6},
+		{"important only (derived band)", whiteEntry{important: true}, false, true, PRIO_USER_ALLOW},
 		{"band 4 only", whiteEntry{band: 4, hasBand: true}, false, false, 4},
 		{"explicit band beats important", whiteEntry{band: 2, hasBand: true, important: true}, false, true, 2},
 		{"important False", whiteEntry{important: false}, false, false, 2},
-		{"wildcard+important", mwDict(true, true), true, true, 6},
-		{"wildcard False + important", mwDict(false, true), false, true, 6},
+		{"wildcard+important", mwDict(true, true), true, true, PRIO_USER_ALLOW},
+		{"wildcard False + important", mwDict(false, true), false, true, PRIO_USER_ALLOW},
 		{"wildcard + important False", mwDict(true, false), true, false, 2},
 	} {
 		if got := whiteEntryWildcard(c.entry); got != c.wildcard {
@@ -127,7 +128,7 @@ func TestWhiteWidenEntry(t *testing.T) {
 		{"feed allow + user allow", mwBand(true, false, 2), mwBand(false, true, 6), mwBand(true, true, 6)},
 		{"important feed allow + feed allow", mwBand(false, true, 4), mwBand(true, false, 2), mwBand(true, true, 4)},
 		{"index dropped", indexed(7), indexed(9), mwBand(false, false, 2)},
-		{"derived band 6 + bare wildcard", mwDict(false, true), mwLegacy(true), mwBand(true, true, 6)},
+		{"derived user band + bare wildcard", mwDict(false, true), mwLegacy(true), mwBand(true, true, PRIO_USER_ALLOW)},
 		{"band only", whiteEntry{band: 4, hasBand: true}, whiteEntry{band: 2, hasBand: true}, mwBand(false, false, 4)},
 		{"wildcard only + bare False", whiteEntry{wildcard: true}, mwLegacy(false), mwBand(true, false, 2)},
 	} {
@@ -177,8 +178,8 @@ func TestWhitelistOracleRows(t *testing.T) {
 		{"x.feed.example", false, false, 0},
 		{"a.feedimp.example", true, true, 4},
 		{"a.b.feedimp.example", true, true, 4},
-		{"noband.example", true, true, 6},
-		{"x.noband.example", true, true, 6},
+		{"noband.example", true, true, PRIO_USER_ALLOW},
+		{"x.noband.example", true, true, PRIO_USER_ALLOW},
 		{"bandonly.example", true, false, 4},
 		{"x.bandonly.example", false, false, 0},
 		{"printer.lan", true, true, 6},

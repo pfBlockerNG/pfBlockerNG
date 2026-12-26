@@ -221,7 +221,7 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 	return db, admitted
 }
 
-// dnsblCompileUserRegex compiles the admin's Regex List rows into band-5 (user block) regex-DB entries. A row
+// dnsblCompileUserRegex compiles the admin's Regex List rows into user-block regex-DB entries. A row
 // regexrules.Compile refuses (with the opt-in length cap regexCap) is skipped and logged by excerpt with its 1-based row
 // number.
 func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {
@@ -235,7 +235,7 @@ func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {
 				entry.name, regexrules.Excerpt(entry.pattern), rowCount, err))
 			continue
 		}
-		// ADR-07: a USER regex is SOVEREIGN -- band 5 (user block), so it beats feed allows and remains user-owned.
+		// ADR-07: a USER regex is SOVEREIGN -- a user block, so it beats feed allows and remains user-owned.
 		db.set(entry.name, &regexEntry{
 			re:          compiled,
 			important:   false,
@@ -474,7 +474,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		zoneDB[tld] = &blockEntry{
 			log:            builtinLogFlag,
 			index:          idx,
-			band:           PRIO_FEED_BLOCK,
+			band:           PRIO_SETTING_BLOCK,
 			groupOwner:     "DNSBL_TLD",
 			groupOrigin:    "builtin",
 			hasGroupOwner:  true,
@@ -483,7 +483,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	}
 
 	// ADR-06 (#51): the temporary per-alert Unlock store loads into whiteDB exactly like the permanent user whitelist
-	// -- both are band-6 sovereign user allows. Merge it WITHOUT narrowing an existing permanent allow: widen on
+	// -- both are sovereign user allows. Merge it WITHOUT narrowing an existing permanent allow: widen on
 	// collision instead.
 	whiteDB := dnsblNormaliseWhitelist(config.userWhitelist, rejects, "user-whitelist")
 	for domain, unlockEntry := range dnsblNormaliseWhitelist(config.userUnlock, rejects, "user-unlock") {
@@ -533,7 +533,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					continue
 				}
 				// Insert as band-2 wildcard allow (@@||host^ shape) into whiteDB. Monotonic-widen on collision: never
-				// downgrade an existing higher band (a user whitelist entry at band 6 must not be narrowed to band 2).
+				// downgrade an existing higher band (a user whitelist entry must not be narrowed to band 2).
 				idx := indexFor(feed, group)
 				newEntry := whiteEntry{wildcard: true, important: false, band: PRIO_FEED_ALLOW, hasBand: true, index: idx, hasIndex: true}
 				existing, found := whiteDB[domain]
@@ -546,7 +546,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			continue
 		}
 		// ADR-07: a DNSBL Group Custom_List (provenance='user') is USER-curated -> SOVEREIGN over feeds: its blocks
-		// carry the user-block band (5), which beats any feed allow; only the band-6 whitelist wins. A downloaded feed
+		// carry the user-block band, which beats any feed allow; only the whitelist wins. A downloaded feed
 		// stays band 1.
 		provenance := RULE_PROV_FEED
 		if feedRow.provenance == "user" {
@@ -598,7 +598,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 			idx := indexFor(feed, group)
 			cls, key := tldWildcardClassify(domain, pslClassification, exclusion, config.pslIncludePrivate, blacklistRoots)
-			// Non-ABP block: band 1 (downloaded feed) or 5 (USER Custom_List); never $important (the plain path has no
+			// Non-ABP block: band 1 (downloaded feed) or the user block (USER Custom_List); never $important (the plain path has no
 			// $options grammar).
 			payload := &blockEntry{log: logFlag, index: idx, important: false, band: blockBand}
 			if cls == DNSBL_CLASS_ZONE && policy == "apex" {
@@ -657,7 +657,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 		}
 
-		// Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist entry (band 6) must never be
+		// Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist entry must never be
 		// downgraded by a feed allow on the SAME key, so only widen when the key is absent or the existing band is lower.
 		for _, a := range result.allowDomains {
 			existing, found := whiteDB[a.domain]

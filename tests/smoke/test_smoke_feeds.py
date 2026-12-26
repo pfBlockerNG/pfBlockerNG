@@ -498,7 +498,7 @@ def test_abp_perline_detection_in_plain_feed(
     must route the anchors to ``parse_abp`` while the plain line keeps the plain pipeline.
 
     Delivery note — the entries ride a normal FEED row, not the GUI Custom_List field. A
-    Custom_List entry is tagged provenance='user' (band-5 SOVEREIGN user block) by the
+    Custom_List entry is tagged provenance='user' (band-7 SOVEREIGN user block) by the
     manifest, which would beat a feed ``@@`` allow and defeat the §4.2 override under test.
     Feed-level ABP semantics (where a feed ``@@`` allow band 2 beats a feed block band 1)
     are exactly what per-line detection must reproduce, so the feed row is the faithful
@@ -1259,13 +1259,13 @@ def test_allow_ports_keeps_a_port_and_skips_a_path(deployed_vm: SmokeVM, client_
 # A DNSBL feed row with ``action='Permit'`` emits ``mode='permit'`` in the PHP
 # manifest, which the Python module loads into whiteDB at band 2 (feed-allow).
 # Band 2 overrides any same-feed-or-cross-feed block (band 1) but loses to:
-#   band 6 — manual DNSBL whitelist (suppression textarea)
-#   band 5 — sovereign user block (Custom_List / pfb_regex / lock)
+#   band 8 — manual DNSBL whitelist (suppression textarea)
+#   band 7 — sovereign user block (Custom_List / pfb_regex / lock)
 #
 # §2.2 contract cases proven here (all before-and-after, no false-greens):
 #   §2.2.1  block-only feed (absent/Deny action): domain still blocks (baseline)
 #   §2.2.2  Permit feed overrides a block feed on the shared domain
-#   §2.2.3  band 5 (Custom_List) and band 6 (whitelist suppression) still win
+#   §2.2.3  band 7 (Custom_List) and band 8 (whitelist suppression) still win
 #   §2.2.4  subdomain-covering (child of a listed parent resolves); non-listed unaffected
 #   teardown: remove Permit → shared domain is blocked again (no whiteDB residue)
 # --------------------------------------------------------------------------- #
@@ -1282,16 +1282,16 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
     first response after each reload is authoritative.
 
     Background — the feed layout used:
-      * Block feed  (Deny action, aliasname=smokednyblk):  S, B, M (+ M in Custom_List -> band 5)
+      * Block feed  (Deny action, aliasname=smokednyblk):  S, B, M (+ M in Custom_List -> band 7)
       * Permit feed (Permit action, aliasname=smokednypmt): S, P (parent); child.P is a subdomain
 
     where:
       S = shared domain   (block feed + permit feed  -> permit wins at band 2)
       B = block-only      (block feed only           -> blocked at band 1)
-      M = manually-blocked(block feed + Custom_List  -> blocked at band 5, beats permit)
+      M = manually-blocked(block feed + Custom_List  -> blocked at band 7, beats permit)
       P = permit parent   (permit feed only          -> resolves; child.P also resolves)
       X = non-listed      (not on any feed           -> always resolves)
-      W = whitelisted     (permit feed + suppression -> suppression/band 6 still resolves)
+      W = whitelisted     (permit feed + suppression -> suppression/band 8 still resolves)
 
     Scenario (BDD):
       Given (§2.2.1 — block-only baseline, before permit feed exists):
@@ -1302,7 +1302,7 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
       When the PERMIT FEED is added alongside the block feed (Permit action),
       Then (§2.2.2) S RESOLVES (permit feed at band 2 beats block feed at band 1);
            (§2.2.2) B remains null-blocked (B is on the block feed, not the permit feed);
-           (§2.2.3) M remains null-blocked (Custom_List = band-5 sovereign block beats band 2);
+           (§2.2.3) M remains null-blocked (Custom_List = band-7 sovereign block beats band 2);
            (§2.2.4) P and child.P RESOLVE (permit feed covers P; Unbound's wildcard logic
                     extends the allow to child.P); X RESOLVES (not on any feed).
       When the PERMIT FEED is removed (Permit→Deny teardown):
@@ -1311,7 +1311,7 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
     # --- Domain setup (unique_domain ensures no collision / RFC 6761 issue) ---
     s_domain = h.unique_domain("adr31s")  # Shared: block + permit -> permit wins
     b_domain = h.unique_domain("adr31b")  # Block-only -> always blocked
-    m_domain = h.unique_domain("adr31m")  # Manually-blocked via Custom_List (band 5)
+    m_domain = h.unique_domain("adr31m")  # Manually-blocked via Custom_List (band 7)
     p_domain = h.unique_domain("adr31p")  # Permit parent -> resolves
     child_p = "child." + p_domain  # Subdomain of permit parent -> also resolves (§2.2.4)
     x_domain = h.unique_domain("adr31x")  # Non-listed -> always resolves
@@ -1325,13 +1325,13 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
     permit_body = "\n".join([s_domain, p_domain]) + "\n"
     permit_feed_url = h.write_local_feed(deployed_vm, "smoke_adr31_permit.txt", permit_body)
 
-    # Block spec: M is also in Custom_List so it gets a band-5 sovereign-user-block row
+    # Block spec: M is also in Custom_List so it gets a band-7 sovereign-user-block row
     # (provenance='user'), which beats the band-2 permit even if M were on the permit feed.
     block_spec = h.DnsblCase(
         aliasname="smokeadr31blk",
         feed_url=block_feed_url,
         header="smokeadr31blk",
-        custom_domains=[m_domain],  # -> band-5 sovereign block for M
+        custom_domains=[m_domain],  # -> band-7 sovereign block for M
     )
     # Permit spec: VIP mode (same sinkhole shape); no custom_domains.
     permit_spec = h.DnsblCase(
@@ -1378,10 +1378,10 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
             f"§2.2.1: {b_domain} should be null-blocked by the block feed: {ans_b_blk}"
         )
 
-        # §2.2.1/§2.2.3: M is blocked via the block feed AND via band-5 Custom_List.
+        # §2.2.1/§2.2.3: M is blocked via the block feed AND via band-7 Custom_List.
         ans_m_blk = h.dns_probe_client_until(client_vm, m_domain, h.is_null_ip)
         assert not h.resolves_to(ans_m_blk, STUB_DNS_A), (
-            f"§2.2.3: {m_domain} should be null-blocked (Custom_List band-5 + block feed): {ans_m_blk}"
+            f"§2.2.3: {m_domain} should be null-blocked (Custom_List band-7 + block feed): {ans_m_blk}"
         )
 
         # §2.2.4: P and child.P RESOLVE (not on any block feed); X RESOLVES (not listed).
@@ -1396,13 +1396,13 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
         # §2.2.2 — ADD PERMIT FEED (block + permit coexist).
         # Expected: S RESOLVES (permit band 2 beats block band 1);
         #           B still BLOCKED (only on block feed);
-        #           M still BLOCKED (band-5 Custom_List beats band-2 permit);
+        #           M still BLOCKED (band-7 Custom_List beats band-2 permit);
         #           P and child.P RESOLVE (on permit feed); X RESOLVES (not listed).
         # ------------------------------------------------------------------ #
         h.inject_dnsbl_lists(
             deployed_vm,
             [
-                (block_spec, "Deny"),  # block feed: S, B, M (+ Custom_List band 5 for M)
+                (block_spec, "Deny"),  # block feed: S, B, M (+ Custom_List band 7 for M)
                 (permit_spec, "Permit"),  # permit feed: S, P -> band 2 allow
             ],
         )
@@ -1433,13 +1433,13 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
             f"§2.2.2: {b_domain} wrongly resolving — block-only domain must stay blocked: {ans_b_pmt}"
         )
 
-        # §2.2.3: M remains null-blocked — Custom_List (band 5) beats permit (band 2).
+        # §2.2.3: M remains null-blocked — Custom_List (band 7) beats permit (band 2).
         ans_m_pmt = h.dns_probe_client(client_vm, m_domain, "A")
         assert h.is_null_ip(ans_m_pmt), (
-            f"§2.2.3: {m_domain} must remain null-blocked (Custom_List band 5 > permit band 2): {ans_m_pmt}"
+            f"§2.2.3: {m_domain} must remain null-blocked (Custom_List band 7 > permit band 2): {ans_m_pmt}"
         )
         assert not h.resolves_to(ans_m_pmt, STUB_DNS_A), (
-            f"§2.2.3: {m_domain} wrongly resolving — band-5 Custom_List must beat permit feed: {ans_m_pmt}"
+            f"§2.2.3: {m_domain} wrongly resolving — band-7 Custom_List must beat permit feed: {ans_m_pmt}"
         )
 
         # §2.2.4: P RESOLVES — on the permit feed; child.P RESOLVES — subdomain covering.

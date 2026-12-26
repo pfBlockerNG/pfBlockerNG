@@ -1404,7 +1404,7 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | `regex` | switches `denyRegex` |
   | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are. `off` is for the policy's own groups alone |
   | `tldAllow`, `tldAllowList` | a switch; list of `{tld}`, of every kind of TLD |
-  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted, so no later policy and not Baseline blocks it; `deny`, `denyRegex` and a group's own custom list do |
+  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted, so no later policy and not Baseline blocks it; `deny`, `denyRegex`, a group's own custom list, and the policy's `tldAllow` and `idnMode` do |
   | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious` | as in `dns`; `idnMode` can fall through |
   | `cnameValidation`, `noAaaa`, `noAaaaList` | switches; the list as in `dns` |
   | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl`, the first and the third switches; `safeSearchYoutube` can fall through |

@@ -19,15 +19,17 @@ import (
 	"sync/atomic"
 )
 
-// ADR-07: the 6-band precedence scale. Highest wins; a block wins iff block_prio > allow_prio (no ties: block in
-// {1,3,5}, allow in {2,4,6}).
+// ADR-07: the precedence scale. Highest wins; a block wins iff block_prio > allow_prio (no ties: a block is odd, an allow even).
+// The user's rules outrank every feed's, and the blocks of the settings (TLD Blacklist, TLD Allow, IDN Blocking) come between the two
+// (issue #5943). A snapshot file written before that has the user's rules at 5 and 6: its allows still outrank the settings, and its blocks tie.
 const (
 	PRIO_FEED_BLOCK           = 1
 	PRIO_FEED_ALLOW           = 2
 	PRIO_FEED_BLOCK_IMPORTANT = 3
 	PRIO_FEED_ALLOW_IMPORTANT = 4
-	PRIO_USER_BLOCK           = 5
-	PRIO_USER_ALLOW           = 6
+	PRIO_SETTING_BLOCK        = 5
+	PRIO_USER_BLOCK           = 7
+	PRIO_USER_ALLOW           = 8
 )
 
 func blockPriority(important, user bool) int {
@@ -633,7 +635,7 @@ func whiteEntryImportant(e whiteEntry) bool {
 	return !e.legacy && e.important
 }
 
-// whiteEntryBand is the numeric band: an explicit band, else derived from important (a user allow, band 6); a
+// whiteEntryBand is the numeric band: an explicit band, else derived from important (a user allow); a
 // bare-bool legacy entry is a feed allow, band 2.
 func whiteEntryBand(e whiteEntry) int {
 	if e.legacy {

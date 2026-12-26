@@ -257,7 +257,7 @@ class DnsblCase:
                        field). pfBlockerNG auto-generates a synthetic
                        '{aliasname}_custom' row from it (inc:7752) which the manifest
                        tags provenance='user' -> the Python build bands those domains
-                       as a SOVEREIGN user block (5), beating any feed allow (the user
+                       as a SOVEREIGN user block (7), beating any feed allow (the user
                        is the sovereign; lists are automated). This is the GUI
                        Custom_List / the alerts "add to DNSBL customlist" button.
     """
@@ -3361,7 +3361,7 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
     if spec.user_regex:
         # User "Python Regex List" is emitted only when pfb_regex=on and
         # pfb_regex_list is non-empty; value remains a base64 MAIN.regex_list payload
-        # decoded by Python at the shared INI boundary (sovereign block, band 5).
+        # decoded by Python at the shared INI boundary (sovereign block, band 7).
         settings["pfb_regex"] = "on"
         settings["pfb_regex_list"] = _b64_textarea(spec.user_regex)
     if spec.regex_cap:

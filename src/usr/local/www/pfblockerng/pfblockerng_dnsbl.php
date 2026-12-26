@@ -2514,7 +2514,15 @@ $dnsbl_text = '<div class="infoblock">'
 		. '<li><strong>Regex Blocking</strong> — user regex and ABP feed block-regex.</li>'
 		. '</ol>'
 		. 'Feed exact and wildcard matching (1–2) run only while DNSBL blocking is enabled; TLD Allow, IDN, and Regex (3–5) still run.<br /><br />'
-		. 'If a block is found, a whitelist entry, an ABP allow rule (<code>@@</code>) or an allow-regex can override it. If several rules match, the one with the highest priority decides; <code>$important</code> rules and Custom List entries outrank ordinary feed rules.<br /><br />'
+		. 'If several rules match, the strongest one decides:'
+		. '<ol id="dnsbl_precedence">'
+		. '<li>Your allows: <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab, and <code>@@</code> lines in a <strong>Custom List</strong>.</li>'
+		. '<li>Your blocks: <strong>Custom List</strong> and <strong>Regex List</strong>.</li>'
+		. '<li>Blocks from your settings: <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong>.</li>'
+		. '<li>Allows of a feed: <code>@@</code> lines, and the domains of a source set to <strong>Permit</strong>.</li>'
+		. '<li>Blocks of a feed.</li>'
+		. '</ol>'
+		. 'Between feeds, rules marked <code>$important</code> outrank those without. A temporary lock on the <strong>Alerts</strong> tab blocks a name over all of these until it ends.<br /><br />'
 		. 'If the name is still blocked, the reply is shaped last: NXDOMAIN and NODATA replies (logged or silent) replace a null answer; a hit via a CNAME chain is tagged <code>_CNAME</code>. Null-blocking is not a property of which stage matched.<br /><br />'
 		. '<strong>CNAME Validation</strong> and <strong>no-AAAA</strong> are separate features, not steps in this order. Feed-at-suffix (PSL) policies, <strong>Limit regex length to 200 characters</strong> and <strong>Feed Line Parsing</strong> shape what is loaded, not the per-query order.'
 		. '</div><br /><br />'
@@ -2598,6 +2606,7 @@ $section->addInput(new Form_Select(
 		. '<li><strong>Confusable</strong> - block only cross-script homoglyphs (Latin/Cyrillic/Greek mixes, '
 		. 'including Cyrillic+Greek).<br />Does not catch whole-script confusables or pure-ASCII typosquats.</li>'
 		. '<li><strong>Always</strong> - block every IDN/\'xn--\' domain (blunt).</li></ul>'
+		. 'An allow of a feed does not open a name blocked here; the <strong>DNSBL Whitelist</strong> does.'
 		. '</div>');
 
 $section->addInput(new Form_Checkbox(
@@ -2709,7 +2718,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['tld_allow']) === PfbToggle::On,
 	'on'
 ))->setHelp('Enable <strong>Allow Only Selected Domain Suffixes</strong> (' . number_format($tld_total) . ' TLDs available). '
-		. 'This will block all TLDs that are not specifically selected. '
+		. 'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; the <strong>DNSBL Whitelist</strong> does. '
 		. pfb_list_section_help_note(['TLD Allow list'], TRUE));
 
 $section->addInput(new Form_Input(
@@ -3229,7 +3238,7 @@ $section = new Form_Section('TLD Blacklist', 'TLD_BW_list', COLLAPSIBLE|SEC_CLOS
 
 $section->addInput(new Form_StaticText(
 	'Alerts',
-	'Blocks every name under each listed TLD, for example <code>pw</code>. Responses and logging follow <strong>Global Logging/Blocking Mode</strong>. Requires <strong>Wildcard Blocking</strong>.'
+	'Blocks every name under each listed TLD, for example <code>pw</code>. Responses and logging follow <strong>Global Logging/Blocking Mode</strong>. Requires <strong>Wildcard Blocking</strong>. An allow of a feed does not open such a name; the <strong>DNSBL Whitelist</strong> does.'
 ));
 
 $tld_blacklist_text = 'Enter TLDs to block.

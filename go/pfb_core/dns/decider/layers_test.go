@@ -338,6 +338,22 @@ func TestTOP1M(t *testing.T) {
 	}
 }
 
+// TOP1M is a downloaded list: in a policy too it opens no name that TLD Allow or IDN Blocking of the policy blocks (issue #5943).
+func TestTOP1MOfAPolicyYieldsToItsSettings(t *testing.T) {
+	b := baseline("popular.example")
+	b.with(kid, layer("p.settings", nil, func(l *Layer) {
+		l.Set.Top1mEnabled, l.Set.Top1m = true, []string{"popular.example", "popular.net", "xn--bcher-kva.example"}
+		l.Policy["tldAllow"], l.Policy["tldAllowGtld"] = true, listOf("tld", "example")
+		l.DNS["idnMode"] = "on"
+	}))
+	f := b.open(t)
+	for name, want := range map[string]string{"popular.example": real, "popular.net": "nxdomain", "xn--bcher-kva.example": "nxdomain"} {
+		if got := asks(t, f, kid, name, RR_TYPE_A); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}
+
 // Bypass all permits everything from where it stands: a policy before it still decides, and none after it does, Baseline's
 // SafeSearch and No-AAAA included. A temporary bypass of DNSBL Control comes before the first layer.
 func TestBypass(t *testing.T) {

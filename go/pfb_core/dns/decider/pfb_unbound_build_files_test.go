@@ -391,7 +391,7 @@ func (m *pfbUnbound) dnsblConfigFromManifest(manifest map[string]any, _ string) 
 		tldWildcardBlacklist: stringList(config["tld_wildcard_blacklist"]),
 		tldWildcardExclusion: stringList(config["tld_wildcard_exclusion"]),
 		userWhitelist:        stringList(config["user_whitelist"]),
-		// ADR-06 (#51): the temporary per-alert unlock set -> band-6 whiteDB allows.
+		// ADR-06 (#51): the temporary per-alert unlock set -> user-band whiteDB allows.
 		userUnlock:     stringList(config["user_unlock"]),
 		regexCap:       regexCap,
 		builtinLogFlag: builtinLogFlag,
