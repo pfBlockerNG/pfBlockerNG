@@ -424,6 +424,9 @@ func TestSimulateTrafficNamesTheLockToEnd(t *testing.T) {
 		{"the user blocks in p.kids and permits in Baseline", "allow_domain domain=alias.example policy=p.kids", func() {
 			r.layers[0].Deny, r.set.Whitelist = []string{"tracker.example"}, []string{"tracker.example"}
 		}},
+		{"TOP1M of p.kids has the name, its feed the target", "allow_domain domain=alias.example policy=p.kids", func() { // in its own layer TOP1M does not cover the target
+			r.layers[0].Set.Top1mEnabled, r.layers[0].Set.Top1m, r.layers[0].Set.Feeds[0].Rows = true, []string{"alias.example"}, []string{"tracker.example"}
+		}},
 		{"p.kids has a feed's exception, the user blocks in Baseline", "allow_domain domain=alias.example policy=" + clientpolicy.Baseline, func() {
 			r.layers[0].Set.Feeds[0].Rows = []string{"@@||alias.example^"}
 			r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"tracker.example"}})
