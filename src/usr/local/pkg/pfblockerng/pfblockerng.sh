@@ -381,6 +381,7 @@ aliastables() {
 # wiped on reboot, so DNSBL comes up dead; this keeps it alive across reboot with file ops
 # only, kept separate from the IP aliastables flow above (different lifecycles). The folder
 # is root:unbound mode 1775. The two hooks and an empty _include.inc stay root's.
+# The files PHP writes for the module are root's too, group unbound.
 # own = the folder, then the two hooks (a RAM-disk boot; teardown does this before it removes
 # the rest); stage = own, then the SHIPPED set from /usr/local (the DNSBL pass and restore,
 # never save); teardown = own, then remove the other shipped files (DNSBL and pfB-DNS off);
@@ -408,15 +409,19 @@ dnsbl_cache() {
 	# Names that stay while DNSBL and pfB-DNS are off: pfSense loads the hook of the script the Resolver names.
 	PFB_PY_HOOKS='pfb_unbound_include.inc pfb_upstream_observer_include.inc'
 
-	# Put a copy of file $1 at $2: a new file of root's, mode 0644, or 0755 when $1 is executable, renamed into place.
-	# A folder of that name is removed first. A leading dot keeps a leftover out of a pfb_unbound* or pfb_py_* save.
+	# Put a copy of $1 at $2, written as a whole: root's file, mode 0644, or 0755 when $1 is executable.
+	# When $3 is data the copy is group unbound, mode 0640, before it is renamed. A failure removes the copy.
+	# A folder at $2 is removed first. A leading dot keeps a leftover out of a pfb_unbound* or pfb_py_* save.
 	dnsbl_cache_put() {
 		_new="$(mktemp "${2%/*}/.${2##*/}.XXXXXX")" || return
 		_mode=0644
 		if [ -x "${1}" ]; then
 			_mode=0755
 		fi
-		if cat "${1}" > "${_new}" && chmod "${_mode}" "${_new}"; then
+		if [ "${3:-}" = data ]; then
+			_mode=0640
+		fi
+		if cat "${1}" > "${_new}" && chmod "${_mode}" "${_new}" && { [ "${3:-}" != data ] || chgrp unbound "${_new}"; }; then
 			if [ -d "${2}" ]; then
 				rm -rf "${2}"
 			fi
@@ -431,8 +436,9 @@ dnsbl_cache() {
 		[ -n "$(find "${1}" -prune -type f -links 1 -user "${pfbowner:-0}" 2>/dev/null)" ]
 	}
 
-	# A regular file of this user with one name stays. Any other regular file with one name is copied to a new one.
-	# It is moved to a new folder first and checked there. The rest is dropped, and pfSense writes it again.
+	# A regular file of root's with one name stays. Another with one name is copied to a new file.
+	# A data file with a second name is copied when its group matches and the group can read it.
+	# The file is moved aside and checked there. The rest is removed, and pfSense (its files) or the next Update (data files) writes it again.
 	dnsbl_cache_regular() {
 		if { [ ! -e "$1" ] && [ ! -L "$1" ]; } || dnsbl_cache_roots "$1"; then
 			return 0
@@ -443,8 +449,14 @@ dnsbl_cache() {
 			rm -rf "${_hold}"
 			return 1
 		fi
-		if [ -n "$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)" ]; then
-			if ! chmod a-x "${_hold}/${_base}" || ! dnsbl_cache_put "${_hold}/${_base}" "$1"; then
+		if [ "${2:-}" = data ]; then
+			_kept="$(find "${_hold}/${_base}" -prune -type f \( -links 1 -o \( -group "${pfbgroup:-unbound}" -perm -0040 \) \) 2>/dev/null)" \
+				|| _kept="$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)"
+		else
+			_kept="$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)"
+		fi
+		if [ -n "${_kept}" ]; then
+			if ! chmod a-x "${_hold}/${_base}" || ! dnsbl_cache_put "${_hold}/${_base}" "$1" "${2:-}"; then
 				if ! mv "${_hold}/${_base}" "$1"; then
 					return 1
 				fi
@@ -455,6 +467,19 @@ dnsbl_cache() {
 			_drop=1
 		fi
 		rm -rf "${_hold}"
+	}
+
+	# A plain file of root's with one name stays. A second name of root's that the group can read is copied in place.
+	# Anything else becomes a new file, group unbound and mode 0640, or is removed.
+	dnsbl_cache_data() {
+		if { [ ! -e "$1" ] && [ ! -L "$1" ]; } || dnsbl_cache_roots "$1"; then
+			return 0
+		fi
+		if [ -n "$(find "$1" -prune -type f -user "${pfbowner:-0}" -group "${pfbgroup:-unbound}" -perm -0040 2>/dev/null)" ]; then
+			dnsbl_cache_put "$1" "$1" data
+			return
+		fi
+		dnsbl_cache_regular "$1" data
 	}
 
 	# The folder is root:unbound mode 1775. unbound.conf, its includes and an empty _include.inc stay root's.
@@ -512,6 +537,9 @@ dnsbl_cache() {
 			chown -hf root:unbound "${_f}" || true
 			chmod 0755 "${_f}" || _failed=1
 		fi
+		for _n in pfb_unbound.ini pfb_py_whitelist.txt pfb_py_vip pfb_py_sources.json pfb_py_ss.txt pfb_py_top1m.txt pfb_py_reload pfb_py_control; do
+			dnsbl_cache_data "${pfbchroot}/${_n}" || _failed=1
+		done
 		return "${_failed}"
 	}
 
@@ -617,9 +645,9 @@ dnsbl_cache() {
 			;;
 		restore)
 			pfb_archive_extract "${dnsblarchive}"
-			# issue #4843: this archive, or the one 3.x left for aliastables(), can hold the count as root's.
-			if [ -e "${pfbchroot}/pfb_py_count" ]; then
-				chown -hf unbound "${pfbchroot}/pfb_py_count"
+			# A count of this user is removed, also with a second name. The module writes a new one.
+			if [ -n "$(find "${pfbchroot}/pfb_py_count" -prune -user "${pfbowner:-0}" 2>/dev/null)" ]; then
+				rm -f "${pfbchroot}/pfb_py_count"
 			fi
 			dnsbl_cache_stage
 			;;

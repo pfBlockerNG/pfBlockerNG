@@ -2661,6 +2661,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb['dnsbl_publish_failed']	= FALSE;	// Fixed TOP1M/manifest publication failed; suppress reload
 	$pfb['dnsbl_publish_refused']	= FALSE;	// The new lists do not fit in RAM alone: they wait, and if built in this pass so do whitelist and ini
 	$pfb['dnsbl_accounting_failed']	= FALSE;
+	$pfb['dnsbl_data_failed']	= FALSE;
 	$pfb_accounting_reconciled	= FALSE;
 	$pfb_dnsbl_published		= FALSE;	// issue #3539: this pass published a new DNSBL manifest
 	// Lists an earlier Update built and did not publish, or published and did not load into the resolver: it ended partway,
@@ -2735,6 +2736,18 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		if ($config_complete) {
 			$pfb['alias_dnsbl_configured'] = array_values(array_unique($configured));
 		}
+
+		// A folder, pipe or link at these names is removed before they are read. A regular file stays.
+		foreach (array($pfb['unbound_py_sources'] ?? '', $pfb['unbound_py_top1m'] ?? '', "{$pfb['dnsbldir']}/pfb_py_reload") as $pfb_data_name) {
+			if ($pfb_data_name === '') {
+				continue;
+			}
+			$pfb_data_stat = @lstat($pfb_data_name);
+			if ($pfb_data_stat !== FALSE && ($pfb_data_stat['mode'] & 0170000) !== 0100000) {
+				pfb_remove_nofollow($pfb_data_name);
+			}
+		}
+
 		if ((config_get_path('installedpackages/pfblockerngdnsbl/config') != null) ||
 		    (config_get_path('installedpackages/pfblockerngblacklist/blacklist_enable') == 'Enable')) {
 
@@ -2779,7 +2792,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				$log = "\n Missing DNSBL stats and/or Unbound DNSBL files - Rebuilding\n";
 				pfb_logger("{$log}", 1);
 				$pfb['reuse_dnsbl'] = 'on';
-				touch("{$pfb['dnsbl_file']}.reload");
+				$pfb_reload_sentinel = "{$pfb['dnsbldir']}/pfb_py_reload";
+				$pfb_reload_applied = pfb_unbound_py_applied_number("{$pfb_reload_sentinel}.applied");
+				if (!pfb_own_file($pfb_reload_sentinel) && $pfb_reload_applied > 0) {
+					pfb_unbound_py_replace($pfb_reload_sentinel, "{$pfb_reload_applied}\n");
+				}
+				pfb_dnsbl_reload_mark();
 			}
 
 			// SafeSearch
@@ -2887,6 +2905,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 			// Python mode create a CSV list of SafeSearch hosts
 			if (!empty($safesearch_hosts)) {
+				$ss_rows = '';
 				foreach ($safesearch_hosts as $host => $data) {
 					$v4 = $v6 = '';
 					// CNAME redirect: bake the target's current A/AAAA as the #2
@@ -2894,18 +2913,17 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					if (($data['A'] ?? '') === 'cname') {
 						list($v4, $v6) = pfb_ss_resolve_target($data['AAAA'] ?? '');
 					}
-					@file_put_contents('/var/unbound/pfb_py_ss.raw', pfb_ss_csv_rows($host, $data, $v4, $v6), FILE_APPEND);
+					$ss_rows .= pfb_ss_csv_rows($host, $data, $v4, $v6);
 				}
 
-				// Copy file if not exists or has been updated
-				if (!file_exists("{$pfb['unbound_py_ss']}") ||
-				    @md5_file("{$pfb['unbound_py_ss']}") !==
-				    @md5_file('/var/unbound/pfb_py_ss.raw')) {
-					@rename('/var/unbound/pfb_py_ss.raw', "{$pfb['unbound_py_ss']}");
-					$safesearch_update = TRUE;
-					touch("{$pfb['dnsbl_file']}.reload");
+				if ($ss_rows !== pfb_own_content($pfb['unbound_py_ss'])) {
+					if (pfb_unbound_py_replace($pfb['unbound_py_ss'], $ss_rows)) {
+						$safesearch_update = TRUE;
+						pfb_dnsbl_reload_mark();
+					} else {
+						pfb_dnsbl_data_failed();
+					}
 				}
-				unlink_if_exists('/var/unbound/pfb_py_ss.raw');
 			}
 			else {
 				// SafeSearch off (no hosts): drop the CSV. If one existed, flag a
@@ -2915,7 +2933,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				if (file_exists("{$pfb['unbound_py_ss']}")) {
 					$safesearch_update = TRUE;
 				}
-				unlink_if_exists("/var/unbound/pfb_py_ss.*");
+				unlink_if_exists(dirname($pfb['unbound_py_ss']) . '/pfb_py_ss.*');
 			}
 
 			// Wildcard whitelist SafeSearch domains (Unbound mode only)
@@ -3005,7 +3023,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// Process TOP1M database
 				if (pfb_top1m_apply_reprocess_if_ready($pfb['dbdir'], 'pfblockerng_top1m')) {
 					$pfb['reuse_dnsbl'] = 'on';
-					touch("{$pfb['dnsbl_file']}.reload");
+					pfb_dnsbl_reload_mark();
 					pfb_logger("\n DNSBL - TOP1M changes found - Rebuilding!\n", 1);
 				}
 				pfb_logger(" completed", 1);
@@ -3955,16 +3973,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									unset($csvline);
 								}
 
-								// Validate feed with Unbound-checkconf
 								if (!empty($domain_data)) {
-									$conf  = "server:\n";
-									$conf .= "chroot: {$pfb['dnsbldir']}\n";
-									$conf .= "username: \"unbound\"\n";
-									$conf .= "directory: \"{$pfb['dnsbldir']}\"\n";
-									$conf .= "pidfile: \"/var/run/unbound.pid\"\n";
-									$conf .= "server:include: {$pfbfolder}/{$header}.bk";
-									@file_put_contents("{$pfb['dnsbldir']}/check.conf", $conf, LOCK_EX);
-
 									// ADR-06: The build-time De-Duplication / user-whitelist /
 									// TOP1M removal passes (dnsbl_scrub) are DROPPED. The Python
 									// dict load dedups keys for free, the user whitelist + TOP1M
@@ -3980,7 +3989,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									}
 
 									$result = array('unbound-checkconf: no errors');
-									unlink_if_exists("{$pfb['dnsbldir']}/check.conf");
 								}
 								else {
 									$log = "\n No Domains Found! Ensure only domain based Feeds are used for DNSBL!\n";
@@ -4644,8 +4652,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_accounting_retry = pfb_own_file("{$pfb['dnsbl_file']}.reload")
 		&& @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting';
 	if (!$pfb_accounting_retry && $pfb_accounting_reconciled && $pfb_dnsbl_published
-	    && $pfb_dnsbl_vip_hold && !$pfb_data_changed && @file_get_contents($pfb['unbound_py_vip']) !== '0') {
-		if (pfb_unbound_py_atomic_write("{$pfb['dnsbl_file']}.reload", 'accounting')) {
+	    && $pfb_dnsbl_vip_hold && !$pfb_data_changed && pfb_own_content($pfb['unbound_py_vip']) !== '0') {
+		if (pfb_unbound_py_replace("{$pfb['dnsbl_file']}.reload", 'accounting')) {
 			$pfb_accounting_retry = TRUE;
 		} else {
 			pfb_dnsbl_accounting_failure(FALSE);
@@ -4689,7 +4697,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 		// Only intent submitted for activation can later be trusted by the convergence gate.
 		if (($pfb_dnsbl_published || ($pfb_accounting_retry && $pfb_accounting_reconciled)) && empty($pfb['dnsbl_publish_failed'])
-		    && @file_put_contents($pfb['unbound_py_vip'], empty($pfb['dnsbl_vip_demand']) ? '0' : '1') === FALSE) {
+		    && !pfb_unbound_py_replace($pfb['unbound_py_vip'], empty($pfb['dnsbl_vip_demand']) ? '0' : '1')) {
 			unlink_if_exists($pfb['unbound_py_vip']);
 		}
 
@@ -4721,6 +4729,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		unlink_if_exists("{$pfb['dnsbl_file']}.reload");
 	}
 	$pfb_accounting_pending = !empty($pfb['dnsbl_accounting_failed'])
+		|| !empty($pfb['dnsbl_data_failed'])
 		|| (pfb_own_file("{$pfb['dnsbl_file']}.reload")
 		&& @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting');
 	if ($pfb_accounting_pending) {
@@ -4744,7 +4753,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// issue #3539: released once the record is '0' and the resolver has converged, this pass or a later one.
 	// A failed publication leaves the previous record. A missing record does not release a hold.
 	if ($pfb_dnsbl_vip_hold && empty($pfb['dnsbl_publish_failed'])
-	    && @file_get_contents($pfb['unbound_py_vip']) === '0' && pfb_dnsbl_converged()) {
+	    && pfb_own_content($pfb['unbound_py_vip']) === '0' && pfb_dnsbl_converged()) {
 		pfb_create_dnsbl($mode);
 		$pfb_dnsbl_vip_hold = FALSE;
 	}
@@ -7061,7 +7070,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// A real Update pass (NOT a settings-save sync, $pfb['save']) has rebuilt from the current
 	// config, so the deferred-settings changes it saw at its start are now applied: settle the
 	// "pending changes" marks it saw (a later mark survives) unless this pass's filter reload expired
-	// or failed to launch (firewall state unknown; the pending mark must survive so the next tick re-applies).
+	// or failed to launch (firewall state unknown; the pending mark must survive so the next tick re-applies),
+	// or a DNSBL data file could not be written, or DNSBL accounting or the reload is not confirmed.
 	// A limited scheduled pass settles only the change check's own mark and leaves the HA apply record alone.
 
 	if (!$pfb['save']) {
@@ -7091,7 +7101,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['dbdir']);
 			}
 		} elseif (empty($pfb['scheduled_runtime_cron'])) {
-			$reason = $pfb_accounting_pending ? 'DNSBL accounting or reload not confirmed; pending changes kept'
+			$reason = $pfb_accounting_pending ? 'DNSBL accounting or reload not confirmed, or a data file could not be written; pending changes kept'
 				: 'firewall reload not confirmed; pending changes kept';
 			pfb_sync_apply_record('failed', $reason, $pfb['dbdir'], FALSE, $pfb_pass_started);
 		}
