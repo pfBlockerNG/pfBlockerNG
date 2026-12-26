@@ -309,8 +309,9 @@ $pfb['metrics_sentinel_missing']= '/usr/local/etc/pfb_metrics_sentinel_missing';
 $pfb['metrics_detail_capped']	= '/usr/local/etc/pfb_metrics_detail_capped';
 $pfb['pass_status']		= '/usr/local/etc/pfb_pass_status.json';
 
-$pfb['dnsbl_conf']	= '/var/unbound/pfb_dnsbl_lighty.conf';
-$pfb['dnsbl_cert']	= '/var/unbound/dnsbl_cert.pem';
+// Root owns /var/etc, and a boot leaves it empty.
+$pfb['dnsbl_conf']	= '/var/etc/pfb_dnsbl_lighty.conf';
+$pfb['dnsbl_cert']	= '/var/etc/dnsbl_cert.pem';
 $pfb['unbound_py_conf']	= '/var/unbound/pfb_unbound.ini';
 $pfb['unbound_py_wh']	= '/var/unbound/pfb_py_whitelist.txt';
 $pfb['unbound_py_data']	= '/var/unbound/pfb_py_data.txt';
@@ -5640,13 +5641,13 @@ function pfb_dnsbl_service() {
 	rc_stop || return 1
 
 	# Start DNSBL Lighttpd webserver (Python mode)
-	if [ -e '/var/unbound/pfb_dnsbl_lighty.conf' ]; then
+	if [ -e '{$pfb['dnsbl_conf']}' ]; then
 		/usr/bin/logger -p daemon.info -t lighttpd_pfb "INFO [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNSBL Webserver started"
 		# Detach std fds (#662): lighttpd self-daemonizes, and its forked child would
 		# otherwise inherit the caller's pipe (the package-manager capture pipe during a
 		# package install/upgrade) and hold it open, freezing the upgrade page's live log.
 		# Redirect so the daemon never holds an inherited descriptor.
-		/usr/local/sbin/lighttpd_pfb -f /var/unbound/pfb_dnsbl_lighty.conf >/dev/null 2>&1 </dev/null
+		/usr/local/sbin/lighttpd_pfb -f {$pfb['dnsbl_conf']} >/dev/null 2>&1 </dev/null
 	fi
 
 	# Warn if the DNSBL python script is missing
@@ -16301,7 +16302,7 @@ EOF;
 
 	\$SERVER["socket"] == "127.0.0.1:{$pfb['dnsbl_port_ssl']}" {
 		ssl.engine			= "enable"
-		ssl.pemfile			= "/var/unbound/dnsbl_cert.pem"
+		ssl.pemfile			= "{$pfb['dnsbl_cert']}"
 		ssl.dh-file			= "/etc/dh-parameters.4096"
 		ssl.ec-curve			= "secp384r1"
 		ssl.honor-cipher-order		= "enable"
@@ -16320,7 +16321,7 @@ EOF;
 
 	\$SERVER["socket"] == "{$pfb['dnsbl_vip4']}:443" {
 		ssl.engine			= "enable"
-		ssl.pemfile			= "/var/unbound/dnsbl_cert.pem"
+		ssl.pemfile			= "{$pfb['dnsbl_cert']}"
 		ssl.dh-file			= "/etc/dh-parameters.4096"
 		ssl.ec-curve			= "secp384r1"
 		ssl.honor-cipher-order		= "enable"
@@ -16340,7 +16341,7 @@ EOF;
 
 	\$SERVER["socket"] == "[::1]:{$pfb['dnsbl_port_ssl']}" {
 		ssl.engine			= "enable"
-		ssl.pemfile			= "/var/unbound/dnsbl_cert.pem"
+		ssl.pemfile			= "{$pfb['dnsbl_cert']}"
 		ssl.dh-file			= "/etc/dh-parameters.4096"
 		ssl.ec-curve			= "secp384r1"
 		ssl.honor-cipher-order 		= "enable"
@@ -16359,7 +16360,7 @@ EOF;
 
 	\$SERVER["socket"] == "[{$pfb['dnsbl_vip6']}]:443" {
 		ssl.engine			= "enable"
-		ssl.pemfile			= "/var/unbound/dnsbl_cert.pem"
+		ssl.pemfile			= "{$pfb['dnsbl_cert']}"
 		ssl.dh-file			= "/etc/dh-parameters.4096"
 		ssl.ec-curve			= "secp384r1"
 		ssl.honor-cipher-order		= "enable"
@@ -16382,17 +16383,28 @@ EOF;
 }
 
 
+// Mode 0600. The file already at this path stays until the rename.
+function pfb_dnsbl_web_file_write(string $path, string $contents): bool {
+	$tmp = "{$path}.tmp";
+	@unlink($tmp);
+	$umask = umask(0077);
+	try {
+		if (@file_put_contents($tmp, $contents, LOCK_EX) !== strlen($contents) || !@rename($tmp, $path)) {
+			@unlink($tmp);
+			return FALSE;
+		}
+		return TRUE;
+	} finally {
+		umask($umask);
+	}
+}
+
+
 // issue #6072: not written in place -- the rc script starts the web server whenever the file exists, so a partial file must never be there.
 function pfb_dnsbl_conf_write(string $conf): bool {
 	global $pfb;
 
-	$path = $pfb['dnsbl_conf'];
-	$tmp  = "{$path}.tmp";
-	if (@file_put_contents($tmp, $conf, LOCK_EX) !== strlen($conf) || !@rename($tmp, $path)) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	return TRUE;
+	return pfb_dnsbl_web_file_write($pfb['dnsbl_conf'], $conf);
 }
 
 
@@ -16422,11 +16434,7 @@ function pfb_create_dnsbl_cert(): bool {
 	$privatekey	= base64_decode($cert['prv']);
 	$publickey	= base64_decode($cert['crt']);
 	$pem		= "{$privatekey}{$publickey}";
-	if (@file_put_contents("{$pfb['dnsbl_cert']}", $pem, LOCK_EX) !== strlen($pem)) {
-		unlink_if_exists($pfb['dnsbl_cert']);
-		return FALSE;
-	}
-	return TRUE;
+	return pfb_dnsbl_web_file_write($pfb['dnsbl_cert'], $pem);
 }
 
 
@@ -16436,6 +16444,44 @@ function pfb_create_dnsbl_cert(): bool {
 function pfb_dnsbl_nat_enabled(string $iface, PfbToggle $nonat): bool {
 	return $iface !== 'lo0' && $nonat !== PfbToggle::On;
 }
+
+// When the web server is held, a file already there stays and a missing one is made.
+// A running server is restarted only with both files there, because the rc script
+// stops it first.
+function pfb_dnsbl_web_hold(): bool {
+	global $pfb;
+
+	if (!empty($pfb['dnsbl_vip_demand'])) {
+		return FALSE;
+	}
+	$conf_there	= file_exists($pfb['dnsbl_conf']);
+	$ready		= !empty($pfb['dnsbl_vip4']) && !empty($pfb['dnsbl_port']) && !empty($pfb['dnsbl_port_ssl']);
+	$record		= @file_get_contents($pfb['unbound_py_vip']) === '1';
+	if (!$conf_there && !($record && $ready)) {
+		return FALSE;
+	}
+	$made = FALSE;
+	if (!$conf_there) {
+		if (pfb_dnsbl_conf_write(pfb_create_lighttpd())) {
+			$made = TRUE;
+		} else {
+			pfb_logger("\nDNSBL web server configuration could not be saved", 2);
+		}
+	}
+	if (!file_exists($pfb['dnsbl_cert'])) {
+		if (pfb_create_dnsbl_cert()) {
+			$made = TRUE;
+		} else {
+			pfb_logger("\nDNSBL certificate could not be created", 2);
+		}
+	}
+	if (!is_service_running('pfb_dnsbl')
+	    || ($made && file_exists($pfb['dnsbl_conf']) && file_exists($pfb['dnsbl_cert']))) {
+		restart_service('pfb_dnsbl');
+	}
+	return TRUE;
+}
+
 
 // Create the DNSBL VIP and NAT rules, lighttpd conf and certificate, and (re)start the web server -- or, while no block answers
 // with the VIP (issue #3539), remove them all and stop it
@@ -16455,6 +16501,7 @@ function pfb_create_dnsbl($mode) {
 
 	$new_nat = $pfb_ex_nat = $dnsbl_ex_nat = array();
 	$pfbupdate = FALSE;
+	$pfb_conf_saved = FALSE;
 
 	// issue #3539: the web server, its NAT and certificate exist only while a block answers with the VIP; any other mode or
 	// no demand strips all of them, with or without ports or a VIP.
@@ -16512,8 +16559,9 @@ function pfb_create_dnsbl($mode) {
 			$pfb_lighty_conf = pfb_create_lighttpd();
 			$pfb_lighty_conf_ex = @file_get_contents($pfb['dnsbl_conf']);
 			if ($pfb_lighty_conf !== $pfb_lighty_conf_ex) {
+				// A boot empties /var/etc, so the new conf is not a config.xml change.
 				if (pfb_dnsbl_conf_write($pfb_lighty_conf)) {
-					$pfbupdate = TRUE;
+					$pfb_conf_saved = TRUE;
 					$log = "\nSaving new DNSBL web server configuration to port [ {$pfb['dnsbl_port']} and {$pfb['dnsbl_port_ssl']} ]";
 					pfb_logger("{$log}", 1);
 				} else {
@@ -16550,8 +16598,10 @@ function pfb_create_dnsbl($mode) {
 	if ($serve) {
 
 		// Create DNSBL SSL certificate
+		$cert_made = FALSE;
 		if (!file_exists("{$pfb['dnsbl_cert']}")) {
 			if (pfb_create_dnsbl_cert()) {
+				$cert_made = TRUE;
 				$log = "\nNew DNSBL certificate created";
 				pfb_logger("{$log}", 1);
 			} else {
@@ -16560,7 +16610,9 @@ function pfb_create_dnsbl($mode) {
 			}
 		}
 
-		if ($pfbupdate || !is_service_running('pfb_dnsbl')) {
+		// The rc script stops a running web server before it reads the conf.
+		if (!is_service_running('pfb_dnsbl')
+		    || (($pfbupdate || $pfb_conf_saved || $cert_made) && file_exists($pfb['dnsbl_conf']) && file_exists($pfb['dnsbl_cert']))) {
 
 			// Remove any existing and create link for DNSBL lighttpd executable
 			unlink_if_exists('/usr/local/sbin/lighttpd_pfb');
