@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -36,6 +37,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
 // snapshotFile is the DNSBL snapshot the Update worker writes into Core's state directory (update.DNSBLSet.Snapshot).
@@ -62,6 +64,7 @@ var dnsPlatformRetry = 30 * time.Second
 // (dnsConfigOf), each change reaching the gateway in place; the decider's data comes from the snapshot file.
 type pfbDNS struct {
 	gateway  *dns.Gateway
+	stateDir string // Core's state folder
 	snapshot string
 	settings *settings.Store
 	store    *resources.Store // nil without --resource-dir: no temporary unlocks
@@ -110,15 +113,27 @@ type pfbDNS struct {
 	clientState
 }
 
-// dnsSettings is the dns and policy/dnsbl projections Core holds; their defaults while the settings are not initialized.
+// dnsSettings is the dns and policy/dnsbl projections pfB-DNS serves (projection).
 func (h *pfbDNS) dnsSettings() (dnsValues, policy map[string]any) {
 	return h.projection("dns"), h.projection("policy/dnsbl")
 }
 
+// projection is the projection id as Core holds it, its defaults while the settings are not initialized, but for the settings that wait
+// for an Update: those are as the last one applied them (#6100).
 func (h *pfbDNS) projection(id string) map[string]any {
-	if values, err := h.settings.GetClear(id); err == nil {
-		return values
+	values, err := h.settings.GetClear(id)
+	if err != nil {
+		values = h.defaults(id)
 	}
+	waits := update.DNSApplied(h.stateDir)[id]
+	if list, _ := values["groupPolicyBypassList"].([]any); len(list) == 0 { // Core empties it once a Group Policy does its work (MigrateBypass)
+		delete(waits, "groupPolicyBypassList")
+	}
+	maps.Copy(values, waits)
+	return values
+}
+
+func (h *pfbDNS) defaults(id string) map[string]any {
 	values := map[string]any{}
 	for _, p := range h.settings.Schema().Projections {
 		if p.ID == id {
@@ -875,7 +890,7 @@ func (h *pfbDNS) dnsblControl(command string) method {
 func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform dnsPlatform, binder dns.Binder, st *settings.Store,
 	store *resources.Store, events *eventlog.Log, rows func(string, []string), zone func() *time.Location, logger *log.Logger) *pfbDNS {
 	ctx, cancel := context.WithCancel(ctx)
-	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, events: events, rows: rows, zone: zone, log: logger, ctx: ctx,
+	h := &pfbDNS{stateDir: stateDir, snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, events: events, rows: rows, zone: zone, log: logger, ctx: ctx,
 		cancel: cancel, done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	instance := make([]byte, 16)
 	_, _ = rand.Read(instance) // crypto/rand never fails

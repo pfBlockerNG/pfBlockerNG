@@ -1071,6 +1071,11 @@ func (u *updater) request() (apply.Request, error) {
 // apply runs (process.RunIndependent: never signalled). Its stdin is the request, its fd 3 a result file of its own,
 // update.log.apply, read with the version 2 rules. Its state is saved first: the plan's pending feeds.
 func (u *updater) applyStage() error {
+	if u.scope() != "ip" {
+		if err := u.recordDNS(); err != nil { // before the apply, which has Core configure pfB-DNS again
+			return fmt.Errorf("the DNS settings of the Update cannot be recorded: %w", err)
+		}
+	}
 	if u.plan.Decision == worklist.Nothing && !u.off {
 		// Nothing is due, but the store may hold what an earlier Update published and no apply that
 		// ran to its end was requested to load: it is applied now.
