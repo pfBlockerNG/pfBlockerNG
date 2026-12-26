@@ -879,18 +879,21 @@ def test_idn_always_keeps_an_xn_name_closed_when_a_feed_exempts_it(
         h.reset(deployed_vm)
 
 
-def test_idn_confusable_opens_a_name_a_feed_exempts(
+def test_idn_confusable_keeps_a_name_closed_when_a_feed_exempts_it(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """A feed exception opens one confusable name. A second, with no exception, stays blocked."""
-    opened = "xn--pple-43d.com"
-    closed = "xn--mxa00ab.com"
-    exempt_url = h.write_local_feed(deployed_vm, "smoke_5895_conf_exc.txt", h.abp_feed(f"@@||{opened}^"))
+    """IDN Confusable keeps a name it blocks closed when a feed exempts it. The Whitelist opens one."""
+    closed = "xn--pple-43d.com"
+    opened = "xn--mxa00ab.com"
+    exempt_url = h.write_local_feed(
+        deployed_vm, "smoke_5895_conf_exc.txt", h.abp_feed(f"@@||{closed}^", f"@@||{opened}^")
+    )
     spec = h.DnsblCase(
         aliasname="smoke5895conf",
         feed_url=exempt_url,
         header="smoke5895conf",
         mode=h.DnsblMode.VIP,
+        whitelist=[opened],
         idn_mode="confusable",
         idn_block_malicious=True,
     )
@@ -899,7 +902,7 @@ def test_idn_confusable_opens_a_name_a_feed_exempts(
         h.inject(deployed_vm, spec)
         h.reload(deployed_vm, "updatednsbl")
         h.unblock_egress()
-        _expect(client_vm, ((opened, "opened"), (closed, "blocked")))
+        _expect(client_vm, ((closed, "blocked"), (opened, "opened")))
     finally:
         h.unblock_egress()
         h.reset(deployed_vm)

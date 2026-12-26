@@ -1,7 +1,7 @@
-"""Issue #5895: TLD Allow and IDN Always stay closed when a feed exempts the name.
+"""Issue #5895: TLD Allow and IDN Blocking stay closed when a feed exempts the name.
 
 The user's Whitelist, an Alerts unlock, and the user's own @@ line still open it.
-IDN Confusable stays a check a feed can correct.
+A name that IDN Confusable only reports is no block, so a feed exception decides it.
 """
 
 from __future__ import annotations
@@ -18,6 +18,9 @@ _COM = ("com",)
 _RU = "shop.ru"
 _IDN = "xn--mnchen-3ya.de"
 _CONFUSABLE = "xn--pple-43d.com"
+_CONFUSABLE_SHOWN = "xn--pple-43d [\u0430pple] Cyrillic Latin"
+_SUSPICIOUS = "xn--bnk-1ce.com"
+_SUSPICIOUS_SHOWN = "xn--bnk-1ce [b\u0561nk] Armenian Latin"
 _ORDINARY = "shop.com"
 
 
@@ -36,6 +39,7 @@ class _Case:
     tld_allow: tuple[str, ...] = ()
     idn_mode: P.IdnMode | None = None
     python_idn_block_malicious: bool = True
+    python_idn_escalate_suspicious: bool = False
     expects_regex: bool = False
     regex_list: str | None = None
     reported: tuple[str, ...] | None = None
@@ -49,6 +53,7 @@ def _rows(
     *,
     tld_allow: tuple[str, ...] = (),
     idn_mode: P.IdnMode | None = None,
+    escalate_suspicious: bool = False,
 ) -> tuple[_Case, ...]:
     """The shared rows for one built-in block. ``reported`` is what the log says for it, as in ``_report``."""
     block = f"||{name}^"
@@ -75,6 +80,7 @@ def _rows(
             unlock=unlock,
             tld_allow=tld_allow,
             idn_mode=idn_mode,
+            python_idn_escalate_suspicious=escalate_suspicious,
             expects_regex=expects_regex,
             reported=reported_rule,
         )
@@ -204,20 +210,28 @@ _CASES = (
         {"A": ["||shop.com^"], "F": ["@@||shop.com^"]},
         idn_mode=P.IdnMode.All,
     ),
-    _Case(
-        "IDN Confusable: xn--pple-43d.com alone stays blocked",
+    *_rows(
+        "IDN Confusable",
         _CONFUSABLE,
-        "blocked",
-        {},
+        r"@@/^xn--pp[l]e-43d\.com$/",
+        (
+            P.IDN_FEED_MALICIOUS,
+            P.IDN_GROUP_MALICIOUS,
+            "0",
+            "Python",
+            _CONFUSABLE_SHOWN,
+            P.IDN_GROUP_MALICIOUS,
+            "builtin",
+        ),
         idn_mode=P.IdnMode.Confusable,
     ),
-    # A feed exception opens this name. The check is a guess that a feed can correct.
-    _Case(
-        "IDN Confusable: a feed exception opens xn--pple-43d.com",
-        _CONFUSABLE,
-        "opened",
-        {"F": ["@@||xn--pple-43d.com^"]},
+    *_rows(
+        "IDN Confusable, suspicious names blocked too",
+        _SUSPICIOUS,
+        r"@@/^xn--bn[k]-1ce\.com$/",
+        (P.IDN_FEED_SUSPECT, P.IDN_GROUP_SUSPECT, "0", "Python", _SUSPICIOUS_SHOWN, P.IDN_GROUP_SUSPECT, "builtin"),
         idn_mode=P.IdnMode.Confusable,
+        escalate_suspicious=True,
     ),
     _Case(
         "IDN Confusable: xn--pple-43d.com is an alert and resolves when the block is off",
@@ -228,14 +242,71 @@ _CASES = (
         python_idn_block_malicious=False,
     ),
     _Case(
-        "IDN Confusable: a feed exception opens xn--pple-43d.com when a feed also lists it",
+        "IDN Confusable: a listed target of an alias stays blocked and is logged by its own name",
         _CONFUSABLE,
-        "opened",
+        "blocked",
         {"A": ["||xn--pple-43d.com^"], "F": ["@@||xn--pple-43d.com^"]},
+        original="alias.example",
+        idn_mode=P.IdnMode.Confusable,
+        reported=(
+            P.IDN_FEED_MALICIOUS,
+            P.IDN_GROUP_MALICIOUS,
+            "0",
+            "Python_CNAME",
+            _CONFUSABLE,
+            P.IDN_GROUP_MALICIOUS,
+            "builtin",
+        ),
+    ),
+    _Case(
+        "IDN Confusable: a feed exception for the alias leaves its target blocked",
+        _CONFUSABLE,
+        "blocked",
+        {"F": ["@@||alias.example^$important"]},
+        original="alias.example",
         idn_mode=P.IdnMode.Confusable,
     ),
     _Case(
-        "IDN Confusable: the same with alerts only",
+        "IDN Confusable: a name below it that a feed lists by itself stays blocked",
+        f"a.{_CONFUSABLE}",
+        "blocked",
+        {"A": [f"a.{_CONFUSABLE}"], "F": [f"@@||{_CONFUSABLE}^"]},
+        idn_mode=P.IdnMode.Confusable,
+    ),
+    _Case(
+        "TLD Allow blocks an xn-- name of another suffix that IDN Confusable leaves alone",
+        "xn--mnchen-3ya.ru",
+        "blocked",
+        {"F": ["@@||xn--mnchen-3ya.ru^"]},
+        tld_allow=_COM,
+        idn_mode=P.IdnMode.Confusable,
+    ),
+    _Case(
+        "TLD Allow leaves a name of an allowed suffix open that IDN Confusable only reports",
+        _SUSPICIOUS,
+        "alert",
+        {},
+        tld_allow=_COM,
+        idn_mode=P.IdnMode.Confusable,
+    ),
+    _Case(
+        "IDN Confusable: the whitelist opens an alias whose target would stay blocked",
+        _CONFUSABLE,
+        "opened",
+        {"F": ["@@||xn--pple-43d.com^"]},
+        whitelist=("alias.example",),
+        original="alias.example",
+        idn_mode=P.IdnMode.Confusable,
+    ),
+    _Case(
+        "IDN Confusable: a feed exception opens shop.com, which is an ordinary name",
+        _ORDINARY,
+        "opened",
+        {"A": ["||shop.com^"], "F": ["@@||shop.com^"]},
+        idn_mode=P.IdnMode.Confusable,
+    ),
+    _Case(
+        "IDN Confusable: a feed exception opens a listed xn--pple-43d.com when the name is only reported",
         _CONFUSABLE,
         "opened",
         {"A": ["||xn--pple-43d.com^"], "F": ["@@||xn--pple-43d.com^"]},
@@ -265,6 +336,14 @@ _CASES = (
         {"permit": [_IDN]},
         permit_feeds=("permit",),
         idn_mode=P.IdnMode.All,
+    ),
+    _Case(
+        "a Permit source leaves xn--pple-43d.com blocked with IDN Confusable",
+        _CONFUSABLE,
+        "blocked",
+        {"permit": [_CONFUSABLE]},
+        permit_feeds=("permit",),
+        idn_mode=P.IdnMode.Confusable,
     ),
     _Case(
         "a Permit source leaves shop.com blocked by the Regex List",
@@ -299,6 +378,7 @@ def _cfg(result: P.BuildResult, case: _Case) -> dict[str, Any]:
         cfg["tld_allow_list"] = list(case.tld_allow)
     cfg["idn_mode"] = case.idn_mode or P.IdnMode.Off
     cfg["python_idn_block_malicious"] = case.python_idn_block_malicious
+    cfg["python_idn_escalate_suspicious"] = case.python_idn_escalate_suspicious
     return cfg
 
 
