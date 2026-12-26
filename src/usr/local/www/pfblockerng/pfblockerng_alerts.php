@@ -3431,7 +3431,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			$dst_icons	= "{$alert_ip}";
 		}
 	}
-	$sim_icon = pfb_simulator_link($fields[8], $fields[7], array('direction' => $fields[11], 'proto' => $fields[6], 'port' => $fields[10], 'interface' => $fields[1],
+	$sim_icon = '&nbsp;' . pfb_simulator_link($fields[8], $fields[7], array('direction' => $fields[11], 'proto' => $fields[6], 'port' => $fields[10], 'interface' => $fields[1],
 		'detail' => $fields[9]));
 	if ($fields[11] == 'in') {
 		$src_icons .= $sim_icon;
