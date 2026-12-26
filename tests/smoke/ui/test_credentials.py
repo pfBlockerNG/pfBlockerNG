@@ -29,6 +29,7 @@ from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _del_rowid, _free_rowid
 from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
+    from ..conftest import _StubDnsServer
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
@@ -50,6 +51,16 @@ def _sets(vm: helpers.SmokeVM) -> dict[str, dict[str, str]]:
     stored = _read_json(vm, f"{SECTION}/config")
     assert isinstance(stored, list), stored
     return {s["id"]: {i["name"]: i["value"] for i in s["item"]} for s in stored if isinstance(s, dict)}
+
+
+@pytest.fixture
+def fake_dns(smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer) -> _StubDnsServer:
+    """Core resolves the host of an auto feed in any state but Disabled: the fake upstream answers, not public DNS.
+
+    For each test: ``_ui_pfb_isolation`` puts the session's DNS servers back after a test that changed the config.
+    """
+    helpers.use_system_dns_upstream(smoke_vm)
+    return stub_dns
 
 
 @pytest.fixture
@@ -123,7 +134,7 @@ def test_a_set_is_stored_kept_cleared_and_deleted_and_its_values_never_shown(
 
 
 def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
-    webui: WebUI, credentials: helpers.SmokeVM
+    webui: WebUI, credentials: helpers.SmokeVM, fake_dns: _StubDnsServer
 ) -> None:
     vm = credentials
     _save(
@@ -133,10 +144,11 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
     )
     rowid = _free_rowid(vm, CFG_IPV4)
     path = f"{CFG_IPV4}/{rowid}/row"
+    host = helpers.unique_domain("pfbpaid")
     paid = {
         "format": "auto",
         "state": "Disabled",
-        "url": f"https://{helpers.unique_domain('pfbpaid')}/list?key={{token}}",
+        "url": f"https://{host}/list?key={{token}}",
         "header": "SmokePaid",
         "credential": "smokeset",
         "basic_user": "user",
@@ -168,6 +180,7 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
         assert _read_json(vm, path) == [free, stored], "the set goes with its feed, not with its row"
 
         post(paid | {"state": "Enabled"}, refused="has no value for user")
+        assert fake_dns.received(host), f"the save's lookup missed the fake DNS: {fake_dns.queries()}"
         assert _read_json(vm, path) == [free, stored], "a refused save stores nothing"
 
         response = webui.post(PAGE, {"id": "smokeset"}, submit=("delete", "1"), timeout=120.0)
@@ -257,7 +270,7 @@ def _added_row(webui: WebUI, ftype: str, header: str) -> tuple[str, dict[str, st
 
 
 def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
-    webui: WebUI, credentials: helpers.SmokeVM, phishtank_alternate: None
+    webui: WebUI, credentials: helpers.SmokeVM, phishtank_alternate: None, fake_dns: _StubDnsServer
 ) -> None:
     vm = credentials
     _, basic = _added_row(webui, "ipv4", "BBC_C2")
@@ -289,7 +302,9 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     rowid = _free_rowid(vm, CFG_IPV4)
     try:
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
+        fake_dns.reset_queries()
         _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **row))
+        assert fake_dns.received("api.qfeeds.com"), f"the save's lookup missed the fake DNS: {fake_dns.queries()}"
         stored = _read_json(vm, f"{CFG_IPV4}/{rowid}/row")
         assert isinstance(stored, list) and stored[0]["credential"] == "qfeeds" and marker not in stored[0]["url"]
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text

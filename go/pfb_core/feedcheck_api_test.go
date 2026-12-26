@@ -1,18 +1,26 @@
 package main
 
 import (
+	"context"
+	"encoding/binary"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // CheckFeedURL (issue #4510): the feed edit page asks Core whether a feed URL is one Core's download accepts, by the
-// download's own gate and the settings' feed-host policy, so no PHP resolves a feed host. Literal addresses only: no DNS.
+// download's own gate and the settings' feed-host policy, so no PHP resolves a feed host. Literal addresses, or the
+// test's own DNS server: no live DNS.
 
 // startFeedCheck serves CheckFeedURL over a store whose ingest projection holds ingest.
 func startFeedCheck(t *testing.T, ingest string) *harness {
@@ -131,5 +139,82 @@ func TestCheckFeedURLAdmitsAFileInABlacklistProvidersFolder(t *testing.T) {
 	}, nil)
 	if got := checkFeed(t, h, "file://"+list, false); !got.Allowed {
 		t.Errorf("CheckFeedURL refused a list in the provider's folder: %q", got.Reason)
+	}
+}
+
+// lateDNS dials a DNS server that answers each question after delay: 8.8.8.8 for an A record, nothing for the rest.
+func lateDNS(delay time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	return func(context.Context, string, string) (net.Conn, error) {
+		client, server := net.Pipe() // no packet connection: the resolver frames its messages as over TCP
+		go func() {
+			defer server.Close()
+			var size [2]byte
+			if _, err := io.ReadFull(server, size[:]); err != nil {
+				return
+			}
+			raw := make([]byte, binary.BigEndian.Uint16(size[:]))
+			var msg dnsmessage.Message
+			if _, err := io.ReadFull(server, raw); err != nil || msg.Unpack(raw) != nil {
+				return
+			}
+			time.Sleep(delay)
+			msg.Response, msg.RecursionAvailable, msg.Additionals = true, true, nil
+			if q := msg.Questions[0]; q.Type == dnsmessage.TypeA {
+				msg.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 60},
+					Body: &dnsmessage.AResource{A: [4]byte{8, 8, 8, 8}}}}
+			}
+			answer, _ := msg.Pack()
+			_, _ = server.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(answer))), answer...))
+		}()
+		return client, nil
+	}
+}
+
+// The page waits 5 s for the answer (PFB_CORE_PAGE_TIMEOUT) and then blames the service. The check looks the host up twice:
+// Core accepts it from a DNS server that is slow but in time, and refuses it as not resolved before the 5 s from one that
+// is not (issue #5901).
+func TestCheckFeedURLAnswersBeforeThePageGivesUpWhateverDNSDoes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"format":1,"revision":1,"projections":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := settings.Open(dir, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = system })
+	// The first lookup makes net's semaphore, for the whole process: not in the bubble, or a later test's lookup is fatal.
+	if _, err := (&net.Resolver{PreferGo: true}).LookupNetIP(t.Context(), "ip", "localhost"); err != nil {
+		t.Fatal(err)
+	}
+	const refused = `{"allowed":false,"reason":"feed host did not resolve"}`
+	for _, c := range []struct {
+		name  string
+		delay time.Duration // of each answer
+		want  string
+	}{
+		{"slow but in time", 1500 * time.Millisecond, `{"allowed":true}`},
+		{"in time for the first lookup alone", 3 * time.Second, refused},
+		{"no answer", time.Hour, refused},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: lateDNS(c.delay)}
+				check := feedCheckMethods(st, &update.Loop{DBDir: dir, GeoIPDir: dir})["CheckFeedURL"]
+				asked := time.Now()
+				got, err := check.call(t.Context(), []byte(`{"url":"https://feeds.example.com/list.txt"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if body, _ := json.Marshal(got); string(body) != c.want {
+					t.Errorf("CheckFeedURL = %s, want %s", body, c.want)
+				}
+				if took := time.Since(asked); took >= 5*time.Second {
+					t.Errorf("CheckFeedURL answered after %s, want before the page's 5 s", took)
+				}
+				time.Sleep(2 * time.Hour) // the bubble's clock stops with the test: let the last answer's goroutines end first
+			})
+		})
 	}
 }
