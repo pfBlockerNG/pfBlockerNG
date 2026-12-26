@@ -16380,6 +16380,20 @@ EOF;
 }
 
 
+// issue #6072: not written in place -- the rc script starts the web server whenever the file exists, so a partial file must never be there.
+function pfb_dnsbl_conf_write(string $conf): bool {
+	global $pfb;
+
+	$path = $pfb['dnsbl_conf'];
+	$tmp  = "{$path}.tmp";
+	if (@file_put_contents($tmp, $conf, LOCK_EX) !== strlen($conf) || !@rename($tmp, $path)) {
+		@unlink($tmp);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+
 // TRUE when the certificate file holds the full key and certificate. A partial write is removed: Update creates the certificate only when the file does not exist.
 function pfb_create_dnsbl_cert(): bool {
 	global $pfb, $cert_strict_values;
@@ -16496,10 +16510,13 @@ function pfb_create_dnsbl($mode) {
 			$pfb_lighty_conf = pfb_create_lighttpd();
 			$pfb_lighty_conf_ex = @file_get_contents($pfb['dnsbl_conf']);
 			if ($pfb_lighty_conf !== $pfb_lighty_conf_ex) {
-				$pfbupdate = TRUE;
-				@file_put_contents($pfb['dnsbl_conf'], $pfb_lighty_conf, LOCK_EX);
-				$log = "\nSaving new DNSBL web server configuration to port [ {$pfb['dnsbl_port']} and {$pfb['dnsbl_port_ssl']} ]";
-				pfb_logger("{$log}", 1);
+				if (pfb_dnsbl_conf_write($pfb_lighty_conf)) {
+					$pfbupdate = TRUE;
+					$log = "\nSaving new DNSBL web server configuration to port [ {$pfb['dnsbl_port']} and {$pfb['dnsbl_port_ssl']} ]";
+					pfb_logger("{$log}", 1);
+				} else {
+					pfb_logger("\nDNSBL web server configuration could not be saved", 2);
+				}
 			}
 		} else {
 			// Strip the exact pfB DNSBL NAT rules; pfb_remove_managed_obj preserves user-owned
