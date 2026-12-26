@@ -141,11 +141,16 @@ final class ZtaStatusTest extends TestCase
 	public function testAModeThatWaitsForAnUpdateIsNamed(): void
 	{
 		$marker = $GLOBALS['pfb']['pending_marker'] ?? NULL;
+		$script = $_SERVER['SCRIPT_NAME'];
 		$GLOBALS['pfb']['pending_marker'] = sys_get_temp_dir() . '/pfb_zta_pending_' . bin2hex(random_bytes(6));
 		$says = 'The saved <strong>Mode</strong> applies with the next Update.';
 		$on = static fn (string $mode): array => ['zta' => ['state' => 'on', 'mode' => $mode]];
 		try {
 			$this->assertStringNotContainsString($says, pfb_zta_status('enforce', ['zta' => ['state' => 'off']]), 'nothing waits');
+			$_SERVER['SCRIPT_NAME'] = '/pfblockerng/pfblockerng_ip.php';
+			pfb_mark_pending_changes();
+			$this->assertStringNotContainsString($says, pfb_zta_status('enforce', ['zta' => ['state' => 'off']]), 'only a change of another page waits');
+			$_SERVER['SCRIPT_NAME'] = '/pfblockerng/pfblockerng_dnsbl.php';
 			pfb_mark_pending_changes();
 			$this->assertStringContainsString($says, pfb_zta_status('enforce', ['zta' => ['state' => 'off']]));
 			$this->assertStringContainsString($says, pfb_zta_status('enforce', $on('monitor')));
@@ -153,6 +158,7 @@ final class ZtaStatusTest extends TestCase
 			$this->assertStringNotContainsString($says, pfb_zta_status('off', $on('monitor')), 'its end has a sentence of its own');
 		} finally {
 			pfb_clear_pending_changes();
+			$_SERVER['SCRIPT_NAME'] = $script;
 			$GLOBALS['pfb']['pending_marker'] = $marker;
 		}
 	}

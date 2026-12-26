@@ -161,6 +161,7 @@ $options_dnsbl_dot_block_int	= $options_dnsbl_interface;
 
 // issues #5744, #6100: pfB-ZTA's settings of Baseline; its Protected interfaces are on DNS > General
 $pconfig['pfb_zta_mode']		= (string) PfbConfig::read('dns/pfb_zta_mode');
+$pfb_zta_stored_mode = $pconfig['pfb_zta_mode'];	// a refused save leaves the posted one in memory
 $pconfig['pfb_zta_exempt']		= (string) PfbConfig::read('dns/pfb_zta_exempt');
 $pfb_zta_aliases = pfb_policy_alias_names();
 $options_zta_exempt = ['' => gettext('None')] + array_combine($pfb_zta_aliases, $pfb_zta_aliases);
@@ -182,7 +183,7 @@ $options_global_log_mode_txt = 'Choose how <strong>Global Logging/Blocking Mode<
 			. '<li><strong>Default</strong>: each group uses its own setting. Groups set to <strong>Default</strong> inherit <strong>Global Logging/Blocking Mode</strong> without being edited individually.</li>'
 			. '<li><strong>Override</strong>: every group uses <strong>Global Logging/Blocking Mode</strong>; its saved choice is kept for when you return to <strong>Default</strong>.</li>'
 			. '</ul>'
-			. '<p>Saved changes take effect at an automatic apply or when you use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
+			. '<p>Saved changes take effect with the next Update, or when you use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
 			. '</div>';
 
 $options_global_log_mode	= [	'default'	=> 'Default',
@@ -2089,7 +2090,7 @@ if ($_POST) {
 
 		// issue #1723: sanitize at ingestion -- first step, before any evaluation.
 		foreach (array('dnsbl_redir_exclude', 'dnsbl_dot_block_exclude',
-				'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
+				'pfb_zta_mode', 'pfb_zta_exempt', 'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
 			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 		}
 		foreach (array('pfb_regex_list', 'pfb_noaaaa_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist') as $pfb_text_area_field) {
@@ -2458,9 +2459,6 @@ if ($_POST) {
 		if ($input_errors) {
 			// Restore $_POST data on input errors; a refused multi-select re-renders its stored value, never its default.
 			$pconfig = array_replace($_POST, array_intersect_key($pconfig, array_flip($refused_select)));
-			foreach (['pfb_zta_mode', 'pfb_zta_exempt'] as $pfb_zta_field) {
-				$pconfig[$pfb_zta_field] = is_string($pconfig[$pfb_zta_field] ?? NULL) ? $pconfig[$pfb_zta_field] : '';
-			}
 		}
 	}
 }
@@ -3118,7 +3116,7 @@ $section->addInput(new Form_Select(
 		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it has started after a boot, connections have neither tag, and <strong>Enforce</strong> blocks nothing. If <strong>pfB-DNS</strong> cannot start, every connection counts as denied that is not exempt. If the pfBlockerNG Core service was restarted too, no Group Policy applies until <strong>pfB-DNS</strong> starts.') . '</p>'
 		. '<p>' . gettext('<strong>Enforce</strong> keeps blocking while the pfBlockerNG Core service restarts after a crash. It is suspended, and blocks nothing, while the service is stopped, also for a restart by hand, or cannot run in safe mode. Connections that are already open stay open.') . '</p></div>');
 // The stored Mode, not a refused save's: the rules follow what is stored. Group Policies apply while DNSBL is on
-$pfb_zta_status = pfb_zta_status((string) PfbConfig::read('dns/pfb_zta_mode'), pfb_dns_core_status(),
+$pfb_zta_status = pfb_zta_status($pfb_zta_stored_mode, pfb_dns_core_status(),
     PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? pfb_core_policy_clients_settings()['policies'] : []);
 if ($pfb_zta_status !== '') {
 	$section->addInput(new Form_StaticText(gettext('Status'), "<span id=\"pfb_zta_status\">{$pfb_zta_status}</span>"));

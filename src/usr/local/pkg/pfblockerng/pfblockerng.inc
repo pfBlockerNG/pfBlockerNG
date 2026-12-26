@@ -425,7 +425,7 @@ function pfb_dns_held_file(): string {
  * @return array{pfb_dns_mode: string, pfb_dns_interface: string}
  */
 function pfb_dns_served(): array {
-	$held = json_decode((string) @file_get_contents(pfb_dns_held_file()), TRUE);
+	$held = is_file(pfb_dns_held_file()) ? json_decode((string) @file_get_contents(pfb_dns_held_file()), TRUE) : NULL;
 	return is_array($held) && is_string($held['pfb_dns_mode'] ?? NULL) && is_string($held['pfb_dns_interface'] ?? NULL) ? $held : pfb_dns_stored();
 }
 
@@ -451,8 +451,13 @@ function pfb_dns_hold(?array $serve): void {
 function pfb_dns_hold_release(): void {
 	$served = pfb_dns_served();
 	pfb_dns_hold(pfb_update_settings_with('pfb_dns_stored'));
-	if (pfb_dns_served() !== $served) {
-		pfb_core_service();	// its certificate file follows whether pfB-DNS serves in this mode
+	if (pfb_dns_served() === $served) {
+		return;
+	}
+	if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
+		pfb_dns_proxy_ensure_running();	// as the page's save: it also waits for Core's reconfigure and files the startup notice
+	} else {
+		pfb_core_service();
 		pfb_core_settings_changed(NULL, TRUE);
 	}
 }
@@ -5966,7 +5971,7 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 	if ($state === 'off' || $state === 'on' && $rank[$stored] > $rank[$used]) {
 		if ($rank[$stored] > $general) {
 			$says[] = sprintf(gettext('A Group Policy sets %s, which no client has at the moment. A change of a Group Policy applies with the next Update.'), $modes[$stored]);
-		} elseif (pfb_pending_changes()) {
+		} elseif (array_intersect(['DNSBL', 'DNS General'], pfb_pending_changes_pages()) !== []) {
 			$says[] = gettext('The saved <strong>Mode</strong> applies with the next Update.');
 		}
 	}
@@ -11637,7 +11642,7 @@ function pfb_mark_pending_changes(): void {
 	$type = $_REQUEST['type'] ?? '';
 	// issue #6100: which page the change is from, for the banner. The list starts anew once nothing was pending
 	@file_put_contents(pfb_pending_changes_marker() . '.pages', "{$token} " . pfb_pending_page_name(basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')),
-	    is_string($type) ? $type : '') . "\n", pfb_pending_changes() ? FILE_APPEND : 0);
+	    is_string($type) ? $type : '') . "\n", is_file(pfb_pending_changes_marker()) && pfb_pending_changes() ? FILE_APPEND : 0);
 	@file_put_contents(pfb_pending_changes_marker(), $token);
 }
 /** What the banner calls the page $script, whose saved changes wait for an Update; '' for none. $type is that of a groups page. */
@@ -11665,7 +11670,7 @@ function pfb_pending_changes_pages(): array {
 		[$token, $page] = explode(' ', $line, 2) + [1 => ''];
 		$pages = $token === $applied ? [] : [...$pages, $page];
 	}
-	return array_values(array_unique(array_filter($pages, 'strlen')));
+	return array_values(array_unique(array_diff($pages, [''])));
 }
 // The version a pass applies, NULL without a marker. A pre-upgrade or touched empty marker is
 // versioned first; any mark this overwrites saved its config before marking, so the pass applies it.
@@ -20124,8 +20129,8 @@ function pfb_remove_config_settings() {
 }
 
 
-/* Uses XMLRPC to synchronize the changes to a remote node */
-function pfblockerng_sync_on_changes() {
+/* Uses XMLRPC to synchronize the changes to a remote node; $only: these sections of the policy alone (NULL: all of it) */
+function pfblockerng_sync_on_changes(?array $only = NULL) {
 	global $pfb;
 
 	// Create array of sync settings and exit if sync is disabled.
@@ -20170,9 +20175,9 @@ function pfblockerng_sync_on_changes() {
 				break;
 		}
 		if (isset($rs)) {
-			// Every entry carries the digest of the payload this pass sent; the legacy scopes have none.
+			// Every entry carries the digest of the payload this pass sent; the legacy scopes and a part of the policy have none.
 			$attempts = array();
-			$digest   = $scope === 'policy' ? pfb_sync_policy_current_digest() : NULL;
+			$digest   = $scope === 'policy' && $only === NULL ? pfb_sync_policy_current_digest() : NULL;
 			foreach ($rs as $sh) {
 				// Only sync enabled replication targets
 				if ($sh['varsyncdestinenable']) {
@@ -20220,7 +20225,7 @@ function pfblockerng_sync_on_changes() {
 					if ($validate) {
 						pfb_logger("\n Sync with [ {$protocol}://{$sync_to_ip_display}:{$port} ] ...", 1);
 						$client_error = NULL;
-						$success = pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, $client_error);
+						$success = pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, $client_error, $only);
 						$attempt = array('target' => "{$sync_to_ip_display}:{$port}", 'time' => time(), 'outcome' => $success ? 'sent' : 'failed');
 						if (!$success) {
 							$attempt['error'] = (string) $client_error;
@@ -20861,7 +20866,7 @@ function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, 
 }
 
 /* Do the actual XMLRPC sync */
-function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, &$error = NULL) {
+function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, &$error = NULL, ?array $only = NULL) {
 	global $g;
 	$success = TRUE;
 
@@ -20879,7 +20884,7 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 	if ($scope === 'policy') {
 		$method = 'restore_config_section';
 
-		$stored = pfb_sync_stored_sections();
+		$stored = pfb_sync_stored_sections($only);
 
 		// Normalize each leaf as write_config persists it, then build the payload with core's
 		// own expression so both transports put the same array on the wire (#3452).

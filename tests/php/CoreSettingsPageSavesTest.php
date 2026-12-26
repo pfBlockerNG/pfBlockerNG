@@ -359,6 +359,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'the interfaces'                       => [[], ['pfb_dns_interface' => ['lan']], NULL, $old],
 			'a second change keeps what is served' => [['dns/pfb_dns_mode' => 'standalone'], ['pfb_dns_mode' => 'standalone', 'pfb_dns_interface' => ['lan']], $old, $old],
 			'changed back'                         => [['dns/pfb_dns_mode' => 'standalone'], [], $old, NULL],
+			'the same interfaces in another order' => [['dns/pfb_dns_interface' => 'lo0,lan'], ['pfb_dns_interface' => ['lan', 'lo0']], NULL, NULL],
 			'neither changed'                      => [[], ['pfb_dns_cache_max' => '7200'], NULL, NULL],
 			'pfB-DNS turned on'                    => [['dns/pfb_dns' => ''], ['pfb_dns_mode' => 'standalone'], NULL, NULL],
 			'pfB-DNS turned off'                   => [[], ['pfb_dns_mode' => 'standalone', 'pfb_dns' => NULL], $old, NULL],

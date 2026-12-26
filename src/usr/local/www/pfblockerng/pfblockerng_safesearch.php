@@ -64,7 +64,7 @@ if (isset($_POST['save'])) {
 		if (!pfb_dns_config_write_failed(write_config("[ pfBlockerNG ] {$msg}"))) {
 			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			pfb_core_settings_changed(NULL, TRUE);	// Core reads these settings (issue #4031); a failure never undoes the save
-			$savemsg = 'Changes saved. Apply them using "Run Now" on "Update", or wait for the next automatic apply.';
+			$savemsg = 'Changes saved. Apply them using "Run Now" on "Update", or wait for the next Update.';
 			header("Location: /pfblockerng/pfblockerng_safesearch.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}

@@ -79,12 +79,13 @@ final class OutpostApplyStartSettingsTest extends TestCase
 	 * @param array<string, mixed> $saved  config path => value
 	 * @param array<string, mixed> $config the configuration at the Update's start
 	 * @param array<string, mixed> $more   the request's other fields
+	 * @param bool                 $serves whether pfB-DNS serves
 	 */
-	private function applyAfterASave(array $saved, array $config = [], array $more = [], array $built = ['Abuse'], array $files = []): array
+	private function applyAfterASave(array $saved, array $config = [], array $more = [], array $built = ['Abuse'], array $files = [], bool $serves = FALSE): array
 	{
 		$steps = [
 			['config' => [self::LISTS => array_map(self::group(...), $built)], 'apply' => self::applyOf($built, '1')],
-			['config' => $config, 'files' => $files, 'savedMeanwhile' => $saved, 'pendingToken' => 'before-the-update', 'apply' => self::applyOf(['Abuse'], '2', $more)],
+			['config' => $config, 'files' => $files, 'savedMeanwhile' => $saved, 'pendingToken' => 'before-the-update', 'apply' => self::applyOf(['Abuse'], '2', $more) + ['proxyRunning' => $serves]],
 		];
 		$records = $this->records($steps);
 		$this->assertSame(0, $records[0]['exit'], 'before-state: ' . $records[0]['log']);
@@ -279,7 +280,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 	public function testAnUpdateReleasesTheHeldModeAndInterfacesOfPfbDns(): void
 	{
 		[$config, $files] = self::heldDns();
-		$r = $this->applyAfterASave([], $config, ['scope' => 'both'], files: $files);
+		$r = $this->applyAfterASave([], $config, ['scope' => 'both'], files: $files, serves: TRUE);
 
 		$this->assertNull($r['dnsHeld']);
 		$this->assertSame(['SettingsChanged'], $r['settingsNotices']);
@@ -289,7 +290,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 	public function testAModeAndInterfacesChangedMeanwhileStayHeld(): void
 	{
 		[$config, $files] = self::heldDns();
-		$r = $this->applyAfterASave([self::DNS . '/pfb_dns_interface' => 'wan'], $config, ['scope' => 'both'], files: $files);
+		$r = $this->applyAfterASave([self::DNS . '/pfb_dns_interface' => 'wan'], $config, ['scope' => 'both'], files: $files, serves: TRUE);
 
 		$this->assertSame(['pfb_dns_mode' => 'standalone', 'pfb_dns_interface' => 'lan'], $r['dnsHeld']);
 		$this->assertSame(['SettingsChanged'], $r['settingsNotices']);
@@ -299,7 +300,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 	public function testAModeAndInterfacesSavedBackMeanwhileStillGiveWayToThoseOfTheStart(): void
 	{
 		[$config] = self::heldDns();
-		$r = $this->applyAfterASave([self::DNS . '/pfb_dns_mode' => 'unbound', self::DNS . '/pfb_dns_interface' => 'lo0'], $config, ['scope' => 'both']);
+		$r = $this->applyAfterASave([self::DNS . '/pfb_dns_mode' => 'unbound', self::DNS . '/pfb_dns_interface' => 'lo0'], $config, ['scope' => 'both'], serves: TRUE);
 
 		$this->assertSame(['pfb_dns_mode' => 'standalone', 'pfb_dns_interface' => 'lan'], $r['dnsHeld']);
 		$this->assertSame(['SettingsChanged'], $r['settingsNotices']);

@@ -12,11 +12,34 @@ use PHPUnit\Framework\TestCase;
  * apply judges the gateway only once Core reports the reconfigure generation that SettingsChanged named as applied.
  */
 #[CoversFunction('pfb_dns_proxy_ensure_running')]
+#[CoversFunction('pfb_dns_hold_release')]
 final class DnsProxyAppliedGenerationTest extends TestCase
 {
 	use DnsProxyMovedResolverFixtureTrait;
 
+	/** Issue #6100: also when an Update gives pfB-DNS the Mode and DNS Interfaces that waited for it. */
+	public function testTheApplyJudgesTheGatewayThatServesTheInterfacesWhichWaitedForIt(): void
+	{
+		$this->judgesTheNewGateway(static function (): void {
+			$GLOBALS['pfb']['outpostdir'] = sys_get_temp_dir() . '/pfb_dns_release_' . bin2hex(random_bytes(6));
+			mkdir($GLOBALS['pfb']['outpostdir']);
+			try {
+				pfb_dns_hold(['pfb_dns_interface' => 'opt9'] + pfb_dns_stored());
+				pfb_dns_hold_release();
+				self::assertFileDoesNotExist(pfb_dns_held_file());
+			} finally {
+				unlink_if_exists(pfb_dns_held_file());
+				rmdir($GLOBALS['pfb']['outpostdir']);
+			}
+		});
+	}
+
 	public function testTheApplyJudgesTheGatewayOfTheGenerationItAskedForNotTheOneThatStillServes(): void
+	{
+		$this->judgesTheNewGateway(pfb_dns_proxy_ensure_running(...));
+	}
+
+	private function judgesTheNewGateway(callable $apply): void
 	{
 		// Given a gateway that serves generation 1, and a Core whose SettingsChanged answers generation 2: until Core applies it,
 		// the gateway that answers is the old one; the one that serves generation 2 reports a degraded DNSBL
@@ -41,7 +64,7 @@ final class DnsProxyAppliedGenerationTest extends TestCase
 		};
 
 		// When the apply tells Core and judges what serves
-		pfb_dns_proxy_ensure_running();
+		$apply();
 
 		// Then it judged generation 2's gateway: its degraded DNSBL is reported
 		$texts = array_column($this->notices(), 'notice');

@@ -670,9 +670,9 @@ print_callout('<p>A saved change waits for an <strong>Update</strong>. While any
 	. '<p>These take effect when saved:</p>'
 	. '<ul>'
 	. '<li>Turning <strong>pfBlockerNG</strong> or <strong>pfB-DNS</strong> on or off. It starts an Update, which applies the waiting changes too.</li>'
-	. '<li>How a service runs: the ports, certificate, addresses, DNS servers and limits of <strong>pfB-DNS</strong>, and <strong>SPOA</strong>.</li>'
+	. '<li>How a service runs: the ports, certificate, addresses, DNS servers, limits and cache sizes of <strong>pfB-DNS</strong>, <strong>DNS Reply Logging</strong>, <strong>DNSBL Control</strong>, and <strong>SPOA</strong>.</li>'
 	. '<li><strong>CrowdSec</strong>.</li>'
-	. '<li>The other settings on this page, except <strong>Keep Settings</strong> and <strong>Metrics export</strong>. With a manual XMLRPC sync, the peers get them with the next Update.</li>'
+	. '<li>The other settings on this page, except <strong>Keep Settings</strong> and turning on <strong>Metrics export</strong>. With a manual XMLRPC sync, the peers get them with the next Update.</li>'
 	. '<li>Temporary unlocks and locks.</li>'
 	. '</ul>');
 ?>
