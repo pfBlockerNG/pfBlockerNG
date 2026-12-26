@@ -60,6 +60,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 
 		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
 		$GLOBALS['pfb']['dbdir']    = $this->dir;
+		mkdir("{$this->dir}/resolver", 0700);
 		$GLOBALS['pfb']['log']      = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog']   = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['php']      = PHP_BINARY;
@@ -103,10 +104,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		}
 		$this->savedConfig = [];
 
-		foreach (glob($this->dir . '/*') ?: [] as $file) {
-			@unlink($file);
-		}
-		@rmdir($this->dir);
+		rmdir_recursive($this->dir);
 	}
 
 	/** The swap's RAM gate sizes the published lists, so a swap needs a readable manifest. */
@@ -432,7 +430,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$newConfig = "server:\n\tmodule-config: \"python validator iterator\"\n";
 		$oldConfig = "server:\n\tmodule-config: \"validator iterator\"\n";
 		file_put_contents("{$this->dir}/unbound.conf", $newConfig);
-		file_put_contents("{$this->dir}/unbound.bk", $oldConfig);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $oldConfig);
 		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/dnsbl_file";
 		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/unbound_py_count";
 		$GLOBALS['pfb']['chroot_cmd'] = '/bin/echo';
@@ -457,12 +455,116 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 			'the retry must run only after restoring the last-known-good resolver config');
 		$this->assertSame($newConfig, file_get_contents("{$this->dir}/unbound.conf.error"),
 			'the failed candidate config must remain observable for diagnosis');
+		$this->assertFileDoesNotExist("{$this->dir}/resolver/unbound.bk", 'the backup is used once');
 		$this->assertSame(1, $ledgerCalls,
 			'the failed retry path must still reach the shared apply-ledger tail exactly once');
 		$open = pfb_sync_status_list_open($this->dir, 'dnsbl');
 		$this->assertCount(1, $open,
 			'a resolver that is still down after retry must leave one explicit apply entry open');
 		$this->assertSame('apply', $open[0]['stage']);
+	}
+
+	/** The backup is the one in the package's folder; the failed conf is kept as a new file. */
+	public function testRestartFailureUsesTheBackupInThePackagesFolderAndKeepsTheFailedConfAsANewFile(): void
+	{
+		$conf = "server:\n\tmodule-config: \"python validator iterator\"\n";
+		file_put_contents("{$this->dir}/unbound.conf", $conf);
+		file_put_contents("{$this->dir}/other", "server:\n\tverbosity: 1\n");
+		copy("{$this->dir}/other", "{$this->dir}/unbound.bk");	// where earlier versions kept it
+		file_put_contents("{$this->dir}/target", 'UNTOUCHED');
+		symlink("{$this->dir}/target", "{$this->dir}/unbound.conf.error");
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/dnsbl_file";
+		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/unbound_py_count";
+		$GLOBALS['pfb']['chroot_cmd'] = '/bin/echo';
+		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
+		$GLOBALS['g']['varrun_path'] = $this->dir;
+		$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;
+
+		pfb_reload_unbound('enabled', FALSE, FALSE, static fn (): bool => TRUE);
+
+		$this->assertSame($conf, file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertSame('UNTOUCHED', file_get_contents("{$this->dir}/target"));
+		$this->assertFalse(is_link("{$this->dir}/unbound.conf.error"));
+		$this->assertSame($conf, file_get_contents("{$this->dir}/unbound.conf.error"));
+	}
+
+	/** @return array<string, array{callable(string, string): bool}> how unbound.conf is made in a folder that has a file "other" */
+	public static function unusableConfs(): array
+	{
+		return [
+			'a FIFO'        => [static fn (string $other, string $conf): bool => posix_mkfifo($conf, 0600)],
+			'a link'        => [static fn (string $other, string $conf): bool => symlink($other, $conf)],
+			'a second name' => [static fn (string $other, string $conf): bool => link($other, $conf)],
+		];
+	}
+
+	/**
+	 * The copy for diagnosis is made only of the regular file Unbound was started from.
+	 *
+	 * @param callable(string, string): bool $make
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('unusableConfs')]
+	public function testRestartFailureKeepsNoCopyOfAnotherKindOfFile(callable $make): void
+	{
+		file_put_contents("{$this->dir}/other", 'OTHER');
+		$make("{$this->dir}/other", "{$this->dir}/unbound.conf");
+		file_put_contents("{$this->dir}/resolver/unbound.bk", "server:\n");
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/dnsbl_file";
+		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/unbound_py_count";
+		$GLOBALS['pfb']['chroot_cmd'] = '/bin/echo';
+		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
+		$GLOBALS['g']['varrun_path'] = $this->dir;
+		$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;
+
+		pfb_reload_unbound('enabled', FALSE, FALSE, static fn (): bool => TRUE);
+
+		$this->assertFileDoesNotExist("{$this->dir}/unbound.conf.error");
+		$this->assertSame("server:\n", file_get_contents("{$this->dir}/unbound.conf"), 'the backup is back');
+		$this->assertSame('OTHER', file_get_contents("{$this->dir}/other"));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function noConfigurations(): array
+	{
+		return ['an empty file' => [''], 'the file that keeps the name' => ["include: /nonexistent/unbound.conf\n"]];
+	}
+
+	/** Unbound would start with an empty file, on its defaults. The configuration that failed stays instead. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('noConfigurations')]
+	public function testRestartFailureUsesNoBackupThatIsNoConfiguration(string $backup): void
+	{
+		$conf = "server:\n\tmodule-config: \"python validator iterator\"\n";
+		file_put_contents("{$this->dir}/unbound.conf", $conf);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $backup);
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/dnsbl_file";
+		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/unbound_py_count";
+		$GLOBALS['pfb']['chroot_cmd'] = '/bin/echo';
+		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
+		$GLOBALS['g']['varrun_path'] = $this->dir;
+		$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;
+
+		pfb_reload_unbound('enabled', FALSE, FALSE, static fn (): bool => TRUE);
+
+		$this->assertSame($conf, file_get_contents("{$this->dir}/unbound.conf"));
+	}
+
+	/** A file with a second name is not the backup the pass wrote. */
+	public function testRestartFailureUsesNoBackupWithASecondName(): void
+	{
+		$conf = "server:\n\tmodule-config: \"python validator iterator\"\n";
+		file_put_contents("{$this->dir}/unbound.conf", $conf);
+		file_put_contents("{$this->dir}/other", "server:\n");
+		link("{$this->dir}/other", "{$this->dir}/resolver/unbound.bk");
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/dnsbl_file";
+		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/unbound_py_count";
+		$GLOBALS['pfb']['chroot_cmd'] = '/bin/echo';
+		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
+		$GLOBALS['g']['varrun_path'] = $this->dir;
+		$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;
+
+		pfb_reload_unbound('enabled', FALSE, FALSE, static fn (): bool => TRUE);
+
+		$this->assertSame($conf, file_get_contents("{$this->dir}/unbound.conf"));
 	}
 
 	/**
@@ -490,7 +592,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$newConfig = "server:\n\tmodule-config: \"python validator iterator\"\n";
 		$oldConfig = "server:\n\tmodule-config: \"validator iterator\"\n";
 		file_put_contents("{$this->dir}/unbound.conf", $newConfig);
-		file_put_contents("{$this->dir}/unbound.bk", $oldConfig);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $oldConfig);
 		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/dnsbl_file";
 		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/unbound_py_count";
 		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
@@ -545,7 +647,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 			'the resolver config must survive a stop failure: it was never the fault');
 		$this->assertFileDoesNotExist("{$this->dir}/unbound.conf.error",
 			'no candidate config may be quarantined for a fault that is not the config');
-		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/unbound.bk"),
+		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/resolver/unbound.bk"),
 			'the last-known-good copy must be left untouched, not consumed by a false rollback');
 
 		// "Fix error(s) and a Force Reload required!" names an action that cannot help when
@@ -570,7 +672,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$newConfig = "server:\n";
 		$oldConfig = "server:\n\tverbosity: 1\n";
 		file_put_contents("{$this->dir}/unbound.conf", $newConfig);
-		file_put_contents("{$this->dir}/unbound.bk", $oldConfig);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $oldConfig);
 		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/dnsbl_file";
 		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/unbound_py_count";
 		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;

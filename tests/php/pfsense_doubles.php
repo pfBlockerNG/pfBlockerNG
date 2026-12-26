@@ -255,7 +255,7 @@ if (!function_exists('is_platform_booting')) {
 	// any real work -- off-appliance there is no such marker, so FALSE (not booting) is
 	// the faithful answer and lets tests drive the real post-boot code paths.
 	function is_platform_booting() {
-		return false;
+		return $GLOBALS['pfb_test_platform_booting'] ?? false;
 	}
 }
 

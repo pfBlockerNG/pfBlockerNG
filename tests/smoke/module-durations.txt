@@ -622,6 +622,7 @@ test_smoke_tick.py::test_tick_verb_ignores_disable_flag 1.12
 test_smoke_tick.py::test_tick_wiped_ledger_regenerates 5.42
 test_smoke_tld_wildcard.py 27.23
 test_smoke_tld_wildcard.py::test_tld_wildcard_toggle_governs_subdomain_blocking 27.23
+test_smoke_unbound_conf_written.py 133.78
 test_smoke_upstream_block.py 31.96
 test_smoke_upstream_block.py::TestUpstreamBlockAuthoritativeControl::test_authoritative_nxdomain_not_logged 0.90
 test_smoke_upstream_block.py::TestUpstreamBlockEDE15::test_ede15_block_detected_with_provider 0.32

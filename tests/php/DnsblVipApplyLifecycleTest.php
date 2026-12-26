@@ -416,6 +416,34 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$db->close();
 	}
 
+	/** A file with a second name is not the marker a pass wrote: it asks for no retry, and a failure writes a new one. */
+	public function testAnAccountingMarkerWithASecondNameAsksForNothing(): void
+	{
+		// Given lists that are published, live and unchanged
+		$db = $this->arrangeAccountingFailure(FALSE);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '0');
+		$this->assertTrue($db->exec('DROP TRIGGER refuse'));
+		$this->runPass();
+		$this->runPass();
+		$this->assertFalse(pfb_pending_changes(), 'before-state: nothing to retry');
+		$marker = "{$GLOBALS['pfb']['dnsbl_file']}.reload";
+		file_put_contents("{$this->dir}/other", 'accounting');
+		link("{$this->dir}/other", $marker);
+		file_put_contents($GLOBALS['pfb']['log'], '');
+
+		$this->runPass();
+
+		$this->assertFalse($this->reloadFinished(), 'no reload for the retry');
+		$this->assertFalse(pfb_pending_changes(), 'nothing is left to retry');
+		$db->close();
+
+		@unlink($marker);
+		link("{$this->dir}/other", $marker);
+		pfb_dnsbl_accounting_failure();
+		$this->assertTrue(pfb_own_file($marker));
+		$this->assertSame('accounting', file_get_contents($marker));
+	}
+
 	public function testAccountingRecoveryReloadsAnIdenticalPublicationOnce(): void
 	{
 		$db = $this->arrangeAccountingFailure(FALSE);

@@ -4641,10 +4641,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_data_changed = ($pfb_fp_old === null || $pfb_fp_new === null)
 		? ($pfb['domain_update'] || $pfb['domain_clear'])
 		: ($pfb_fp_old !== $pfb_fp_new);
-	$pfb_accounting_retry = @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting';
+	$pfb_accounting_retry = pfb_own_file("{$pfb['dnsbl_file']}.reload")
+		&& @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting';
 	if (!$pfb_accounting_retry && $pfb_accounting_reconciled && $pfb_dnsbl_published
 	    && $pfb_dnsbl_vip_hold && !$pfb_data_changed && @file_get_contents($pfb['unbound_py_vip']) !== '0') {
-		if (pfb_unbound_py_atomic_write_root("{$pfb['dnsbl_file']}.reload", 'accounting')) {
+		if (pfb_unbound_py_atomic_write("{$pfb['dnsbl_file']}.reload", 'accounting')) {
 			$pfb_accounting_retry = TRUE;
 		} else {
 			pfb_dnsbl_accounting_failure(FALSE);
@@ -4720,7 +4721,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		unlink_if_exists("{$pfb['dnsbl_file']}.reload");
 	}
 	$pfb_accounting_pending = !empty($pfb['dnsbl_accounting_failed'])
-		|| @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting';
+		|| (pfb_own_file("{$pfb['dnsbl_file']}.reload")
+		&& @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting');
 	if ($pfb_accounting_pending) {
 		if (!pfb_pending_changes()) {
 			pfb_mark_pending_changes();

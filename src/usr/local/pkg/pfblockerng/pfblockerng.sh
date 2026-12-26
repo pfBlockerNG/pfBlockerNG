@@ -370,24 +370,24 @@ pfb_archive_extract() {
 aliastables() {
 	pfb_ensure_mfs
 	if [ "${USE_MFS_TMPVAR}" -gt 0 ] || [ "${DISK_TYPE}" = 'md' ]; then
-		if [ ! -d '/var/unbound' ]; then
-			mkdir '/var/unbound'
-			chown -f unbound:unbound /var/unbound
-			chgrp -f unbound /var/unbound
-		fi
+		# With DNSBL and pfB-DNS off this is the only step that prepares the folder at boot.
+		dnsbl_cache own
 		pfb_archive_extract "${aliasarchive}"
 	fi
 }
 
 
 # DNSBL python-integration cache (#468). On a RAM-disk /var (use_mfs_tmpvar) the chroot is
-# wiped on reboot, so DNSBL comes up dead; this keeps it alive across reboot with PURE FILE
-# OPS (no reload/restart), kept SEPARATE from the IP aliastables flow above (different
-# lifecycles). stage = copy the SHIPPED set (PFB_PY_SHIPPED) from /usr/local into the chroot
-# (during the DNSBL pass and restore, never during save); teardown = remove the SHIPPED set;
+# wiped on reboot, so DNSBL comes up dead; this keeps it alive across reboot with file ops
+# only, kept separate from the IP aliastables flow above (different lifecycles). The folder
+# is root:unbound mode 1775. The two hooks and an empty _include.inc stay root's.
+# own = the folder, then the two hooks (a RAM-disk boot; teardown does this before it removes
+# the rest); stage = own, then the SHIPPED set from /usr/local (the DNSBL pass and restore,
+# never save); teardown = own, then remove the other shipped files (DNSBL and pfB-DNS off);
+# remove = every shipped file (the package goes), and _include.inc stays;
 # save = archive the GENERATED set plus exact TOP1M detector sidecars, with the caller holding
-# the publication lock; restore = boot earlyshellcmd, untar
-# the cached files THEN stage. Naming contract: a new generated file MUST keep the
+# the publication lock; restore = boot earlyshellcmd, untar the cached files THEN stage.
+# Naming contract: a new generated file MUST keep the
 # pfb_unbound*/pfb_py_* prefix; a new shipped file goes in PFB_PY_SHIPPED (the port's plist
 # is GENERATED from the stagedir, so packaging needs nothing) -- dnsbl_psl rides
 # PFB_PY_SHIPPED with the same source/chroot basename like every other entry; no
@@ -405,28 +405,166 @@ dnsbl_cache() {
 
 	# The shipped (static) DNSBL Python files + their launcher -- the ONE definition of the set.
 	PFB_PY_SHIPPED='dnsbl_psl pfb_dnsbl_regex_rules.py pfb_unbound.py pfb_unbound_include.inc pfb_py_hsts.txt pfb_python.sh pfb_upstream_observer.py pfb_upstream_observer_include.inc'
+	# Names that stay while DNSBL and pfB-DNS are off: pfSense loads the hook of the script the Resolver names.
+	PFB_PY_HOOKS='pfb_unbound_include.inc pfb_upstream_observer_include.inc'
 
-	dnsbl_cache_stage() {
-		mkdir -p "${pfbchroot}"
-		chown -f unbound:unbound "${pfbchroot}"
-		# The nullfs/devfs mount-point dirs pfb_python_mount expects (fresh-MFS safety).
-		for _d in lib dev var/log/pfblockerng usr/local/share/GeoIP; do
-			mkdir -p "${pfbchroot}/${_d}"
+	# Put a copy of file $1 at $2: a new file of root's, mode 0644, or 0755 when $1 is executable, renamed into place.
+	# A folder of that name is removed first. A leading dot keeps a leftover out of a pfb_unbound* or pfb_py_* save.
+	dnsbl_cache_put() {
+		_new="$(mktemp "${2%/*}/.${2##*/}.XXXXXX")" || return
+		_mode=0644
+		if [ -x "${1}" ]; then
+			_mode=0755
+		fi
+		if cat "${1}" > "${_new}" && chmod "${_mode}" "${_new}"; then
+			if [ -d "${2}" ]; then
+				rm -rf "${2}"
+			fi
+			mv -f "${_new}" "${2}" && return
+		fi
+		rm -f "${_new}"
+		return 1
+	}
+
+	# Whether $1 is a regular file of root's, under that one name.
+	dnsbl_cache_roots() {
+		[ -n "$(find "${1}" -prune -type f -links 1 -user "${pfbowner:-0}" 2>/dev/null)" ]
+	}
+
+	# A regular file of this user with one name stays. Any other regular file with one name is copied to a new one.
+	# It is moved to a new folder first and checked there. The rest is dropped, and pfSense writes it again.
+	dnsbl_cache_regular() {
+		if { [ ! -e "$1" ] && [ ! -L "$1" ]; } || dnsbl_cache_roots "$1"; then
+			return 0
+		fi
+		_hold="$(mktemp -d "${pfbchroot}/.XXXXXX")" || return 1
+		_base="${1##*/}"
+		if ! mv "$1" "${_hold}/${_base}"; then
+			rm -rf "${_hold}"
+			return 1
+		fi
+		if [ -n "$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)" ]; then
+			if ! chmod a-x "${_hold}/${_base}" || ! dnsbl_cache_put "${_hold}/${_base}" "$1"; then
+				if ! mv "${_hold}/${_base}" "$1"; then
+					return 1
+				fi
+				rm -rf "${_hold}"
+				return 1
+			fi
+		else
+			_drop=1
+		fi
+		rm -rf "${_hold}"
+	}
+
+	# The folder is root:unbound mode 1775. unbound.conf, its includes and an empty _include.inc stay root's.
+	# A missing include other than dhcpleases_entries.conf, a dropped file, or a missing or empty unbound.conf leaves
+	# the file pfSense writes again. Includes are made empty after that, the four only when it worked. leases/ is 0755 for this user.
+	dnsbl_cache_own() {
+		_failed=0
+		_drop=''
+		mkdir -p "${pfbchroot}" || _failed=1
+		chown -f root:unbound "${pfbchroot}" || true
+		chmod 1775 "${pfbchroot}" || _failed=1
+		for _n in unbound.conf access_lists.conf host_entries.conf dhcpleases_entries.conf domainoverrides.conf remotecontrol.conf; do
+			dnsbl_cache_regular "${pfbchroot}/${_n}" || _failed=1
 		done
-		# Copy the shipped files from /usr/local into the chroot (current code). A file that is not in the package
-		# directory itself is the DNS proxy's (dns_proxy/, e.g. pfb_upstream_observer.py): it lands flat in the chroot.
-		for _f in ${PFB_PY_SHIPPED}; do
-			_src="${pfbpkgdir}/${_f}"
-			[ -f "${_src}" ] || _src="${pfbpkgdir}/dns_proxy/${_f}"
-			if [ -f "${_src}" ]; then
-				cp -f "${_src}" "${pfbchroot}/${_f}"
-				chown -f unbound:unbound "${pfbchroot}/${_f}"
+		for _n in access_lists.conf host_entries.conf domainoverrides.conf remotecontrol.conf; do
+			[ -e "${pfbchroot}/${_n}" ] || [ -L "${pfbchroot}/${_n}" ] || _drop=1
+		done
+		_f="${pfbchroot}/unbound.conf"
+		_ok=1
+		if [ -n "${_drop}" ] || [ ! -s "${_f}" ]; then
+			if _src="$(mktemp "${pfbchroot}/.unbound.conf.XXXXXX")" &&
+				printf '%s\n' '# pfSense writes this file. Unbound does not start with it until then.' \
+					"include: ${pfbpkgdir}/unbound.conf.not-written" > "${_src}" &&
+				dnsbl_cache_put "${_src}" "${_f}"; then
+				rm -f "${_src}"
+			else
+				_failed=1
+				_ok=0
+				[ -z "${_src}" ] || rm -f "${_src}"
+			fi
+		fi
+		for _n in access_lists.conf host_entries.conf dhcpleases_entries.conf domainoverrides.conf remotecontrol.conf; do
+			_f="${pfbchroot}/${_n}"
+			if [ ! -e "${_f}" ] && [ ! -L "${_f}" ] && { [ "${_ok}" = 1 ] || [ "${_n}" = dhcpleases_entries.conf ]; }; then
+				dnsbl_cache_put /dev/null "${_f}" || _failed=1
 			fi
 		done
+		# pfSense runs this when the Resolver names no script. It is root's, and empty.
+		_f="${pfbchroot}/_include.inc"
+		if [ -L "${_f}" ] || { [ -e "${_f}" ] && [ ! -f "${_f}" ]; }; then
+			rm -rf "${_f}"
+		fi
+		if ! dnsbl_cache_roots "${_f}" || [ -s "${_f}" ]; then
+			dnsbl_cache_put /dev/null "${_f}" || _failed=1
+		fi
+		_f="${pfbchroot}/leases"
+		if [ -z "$(find "${_f}" -prune -type d -user "${pfbowner:-0}" 2>/dev/null)" ]; then
+			rm -rf "${_f}"
+			if ! mkdir "${_f}"; then
+				_failed=1
+				_f=''
+			fi
+		fi
+		if [ -n "${_f}" ]; then
+			chown -hf root:unbound "${_f}" || true
+			chmod 0755 "${_f}" || _failed=1
+		fi
+		return "${_failed}"
 	}
+
+	# Copy the named shipped files from /usr/local. One that is not in the package directory is the DNS proxy's
+	# (dns_proxy/): it lands flat in the chroot. A file of root's that already matches is left in place.
+	dnsbl_cache_stage_files() {
+		_sf=0
+		for _f in "$@"; do
+			_src="${pfbpkgdir}/${_f}"
+			[ -f "${_src}" ] || _src="${pfbpkgdir}/dns_proxy/${_f}"
+			if [ -f "${_src}" ] && ! { dnsbl_cache_roots "${pfbchroot}/${_f}" && cmp -s "${_src}" "${pfbchroot}/${_f}"; }; then
+				dnsbl_cache_put "${_src}" "${pfbchroot}/${_f}" || _sf=1
+			fi
+		done
+		return "${_sf}"
+	}
+
+	dnsbl_cache_stage() {
+		dnsbl_cache_own
+		_failed="$?"
+		# The nullfs/devfs mount-point dirs pfb_python_mount expects (fresh-MFS safety).
+		for _d in lib dev var/log/pfblockerng usr/local/share/GeoIP; do
+			mkdir -p "${pfbchroot}/${_d}" || _failed=1
+		done
+		# Basename list, split on spaces the same way the teardown loop is.
+		# shellcheck disable=SC2086
+		dnsbl_cache_stage_files ${PFB_PY_SHIPPED} || _failed=1
+		return "${_failed}"
+	}
+
+	# The folder, then the two hooks. own stops here; teardown removes every other shipped file after.
+	dnsbl_cache_own_hooks() {
+		dnsbl_cache_own
+		_failed="$?"
+		# Basename list, split on spaces the same way the teardown loop is.
+		# shellcheck disable=SC2086
+		dnsbl_cache_stage_files ${PFB_PY_HOOKS} || _failed=1
+		return "${_failed}"
+	}
+
+	# $1.. names to keep. The loop is the one removal of the shipped set.
 	dnsbl_cache_teardown() {
 		for _f in ${PFB_PY_SHIPPED}; do
-			rm -f "${pfbchroot}/${_f}"
+			_keep=''
+			for _k in "$@"; do
+				if [ "${_f}" = "${_k}" ]; then
+					_keep=1
+					break
+				fi
+			done
+			if [ -z "${_keep}" ]; then
+				rm -f "${pfbchroot}/${_f}"
+			fi
 		done
 	}
 
@@ -434,7 +572,18 @@ dnsbl_cache() {
 		stage)
 			dnsbl_cache_stage
 			;;
+		own)
+			dnsbl_cache_own_hooks
+			;;
 		teardown)
+			dnsbl_cache_own_hooks
+			_rc="$?"
+			# Basename list, split on spaces the same way the teardown loop is.
+			# shellcheck disable=SC2086
+			dnsbl_cache_teardown ${PFB_PY_HOOKS}
+			return "${_rc}"
+			;;
+		remove)
 			dnsbl_cache_teardown
 			;;
 		save)
@@ -3481,8 +3630,14 @@ case "${1}" in
 		aliastables
 		;;
 	dnsbl_cache)
-		# #468: DNSBL python-integration cache. $2 = stage | save | restore.
+		# #468: DNSBL python-integration cache. $2 = stage | own | teardown | save | restore | remove.
 		dnsbl_cache "${2}"
+		_rc="$?"
+		case "${2}" in
+			stage|own|teardown)
+				exitnow "${_rc}"
+				;;
+		esac
 		;;
 	pfb_compress)
 		# #468: single-sourced archive compression for callers (e.g. PHP

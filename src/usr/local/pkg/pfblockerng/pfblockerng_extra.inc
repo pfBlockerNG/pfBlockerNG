@@ -10634,10 +10634,8 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 	}
 
 	try {
-		if (!pfb_unbound_py_atomic_write_root($channel, $payload . "\n")) {
-			// The shared atomic-write helper logs a PFBL-03 "control channel" message,
-			// which misattributes a query-channel write failure -- emit an ADR-65-scoped
-			// line so it is attributable.
+		if (!pfb_unbound_py_atomic_write($channel, $payload . "\n")) {
+			// The shared writer logs the path only: name this query-channel failure here.
 			pfb_logger("\nADR-65: pfb_dnsbl_query failed to publish the request for [ {$clean} ]", 2);
 			return NULL;
 		}

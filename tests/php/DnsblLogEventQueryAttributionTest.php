@@ -263,8 +263,8 @@ final class DnsblLogEventQueryAttributionTest extends TestCase
 		}
 
 		return array_values(array_filter($caught, static function (string $msg): bool {
-			// pfb_dnsbl_query() -> pfb_unbound_py_atomic_write_root()'s @chown($tmp,'root')
-			// is a documented no-op for a non-root test runner (UnboundPyControlWriteTest).
+			// pfb_dnsbl_query() -> pfb_unbound_py_atomic_write()'s @chgrp($tmp, 'unbound')
+			// has no effect on a test runner without that group.
 			return !str_contains($msg, 'Unable to find uid for unbound')
 				&& !str_contains($msg, 'Unable to find gid for unbound')
 				&& !str_contains($msg, "chown(): Operation not permitted");

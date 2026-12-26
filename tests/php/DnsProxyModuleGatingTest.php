@@ -63,6 +63,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 			'log'             => "{$this->tmp}/pfb.log",
 			'errlog'          => "{$this->tmp}/pfb.err",
 			'dnsbldir'        => $this->tmp,
+			'dbdir'           => "{$this->tmp}/db",
 			'unbound_py_conf' => "{$this->tmp}/pfb_unbound.ini",
 			'unbound_py_wh'   => "{$this->tmp}/pfb_whitelist.txt",
 			'unbound_py_sources' => "{$this->tmp}/pfb_sources.json",
@@ -526,16 +527,131 @@ final class DnsProxyModuleGatingTest extends TestCase
 	private function writeUnboundConf(string $conf): void
 	{
 		file_put_contents("{$this->tmp}/unbound.conf", $conf);
-		@unlink("{$this->tmp}/unbound.tmp");
+		@unlink("{$this->tmp}/db/resolver/unbound.tmp");
 	}
 
 	private function patchedConf(): string
 	{
-		return (string) @file_get_contents("{$this->tmp}/unbound.tmp");
+		return (string) @file_get_contents("{$this->tmp}/db/resolver/unbound.tmp");
 	}
 
 	private const CONF_WITH_MODULE = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_unbound.py\n";
 	private const CONF_WITHOUT_MODULE = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"validator iterator\"\n";
+
+	/** The patch waits in the package's own folder, not beside the live file. */
+	public function testTheConfPatchWaitsInThePackagesFolder(): void
+	{
+		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
+		file_put_contents("{$this->tmp}/target", 'UNTOUCHED');
+		symlink("{$this->tmp}/target", "{$this->tmp}/unbound.tmp");
+
+		$this->assertTrue(pfb_unbound_dnsbl('enabled'));
+
+		$this->assertSame('UNTOUCHED', file_get_contents("{$this->tmp}/target"));
+		$this->assertStringContainsString('python-script: pfb_unbound.py', $this->patchedConf());
+		$this->assertSame(0700, fileperms("{$this->tmp}/db/resolver") & 07777);
+		$this->assertSame(posix_geteuid(), fileowner("{$this->tmp}/db/resolver/unbound.tmp"));
+	}
+
+	/** The package's folder cannot be made, as on a full disk: the pass has no patch, and the log says so. */
+	public function testAPatchThatCannotBeSavedIsLogged(): void
+	{
+		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
+		mkdir("{$this->tmp}/db", 0700, TRUE);
+		file_put_contents("{$this->tmp}/db/resolver", 'OTHER');
+
+		$this->assertFalse(@pfb_unbound_dnsbl('enabled'));
+
+		$this->assertStringContainsString('The DNS Resolver configuration could not be saved; the next Update tries again', $this->pfbLog());
+		$this->assertSame(self::CONF_WITHOUT_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
+	}
+
+	/** @return array<string, array{callable(string, string): bool}> how unbound.conf is made in a folder that has a file "other" */
+	public static function unusableConfs(): array
+	{
+		return [
+			'a FIFO'        => [static fn (string $other, string $conf): bool => posix_mkfifo($conf, 0600)],
+			'a link'        => [static fn (string $other, string $conf): bool => symlink($other, $conf)],
+			'a second name' => [static fn (string $other, string $conf): bool => link($other, $conf)],
+		];
+	}
+
+	/**
+	 * Only the regular file pfSense wrote is read and patched.
+	 *
+	 * @param callable(string, string): bool $make
+	 */
+	#[DataProvider('unusableConfs')]
+	public function testOnlyAFileOfPfSensesIsPatched(callable $make): void
+	{
+		file_put_contents("{$this->tmp}/other", self::CONF_WITHOUT_MODULE);
+		$make("{$this->tmp}/other", "{$this->tmp}/unbound.conf");
+
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
+
+		$this->assertStringContainsString('Unbound.conf file missing', $this->pfbLog());
+		$this->assertSame('', $this->patchedConf());
+	}
+
+	/** @return array<string, array{string}> */
+	public static function noConfigurations(): array
+	{
+		return ['an empty file' => [''], 'the file that keeps the name' => ["include: /nonexistent/unbound.conf\n"]];
+	}
+
+	/** The pass asks pfSense for its files and patches the new one. */
+	#[DataProvider('noConfigurations')]
+	public function testAConfThatIsNoConfigurationIsWrittenAgainByPfSenseAndThenPatched(string $content): void
+	{
+		$GLOBALS['config']['unbound'] = self::originalResolver();
+		$this->writeUnboundConf($content);
+		$GLOBALS['pfb_test_unbound_configure_hook'] = fn () => file_put_contents("{$this->tmp}/unbound.conf", self::CONF_WITHOUT_MODULE);
+
+		try {
+			$this->assertTrue(pfb_unbound_dnsbl('enabled'));
+		} finally {
+			unset($GLOBALS['pfb_test_unbound_configure_hook']);
+		}
+
+		$this->assertCount(1, $this->configureCalls());
+		$this->assertStringContainsString('interface: 127.0.0.1', $this->patchedConf());
+		$this->assertStringContainsString('python-script: pfb_unbound.py', $this->patchedConf());
+	}
+
+	/** @return array<string, array{bool}> */
+	public static function resolverStates(): array
+	{
+		return ['the Resolver is off' => [FALSE], 'pfSense wrote nothing' => [TRUE]];
+	}
+
+	/** A configuration of the Python lines alone would start Unbound without the Resolver's settings. */
+	#[DataProvider('resolverStates')]
+	public function testAnEmptyConfIsNotPatched(bool $enabled): void
+	{
+		$GLOBALS['config']['unbound'] = self::originalResolver();
+		if (!$enabled) {
+			unset($GLOBALS['config']['unbound']['enable']);
+		}
+		$this->writeUnboundConf('');
+
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
+
+		$this->assertCount($enabled ? 1 : 0, $this->configureCalls());
+		$this->assertSame('', $this->patchedConf());
+		$this->assertSame('', file_get_contents("{$this->tmp}/unbound.conf"));
+	}
+
+	/** A patch from an earlier pass is not used when this pass finds nothing to change. */
+	public function testAnOlderPatchIsDroppedWhenTheConfNeedsNoChange(): void
+	{
+		$this->writeUnboundConf(self::CONF_WITH_MODULE);
+		mkdir("{$this->tmp}/db/resolver", 0700, TRUE);
+		file_put_contents("{$this->tmp}/db/resolver/unbound.tmp", 'OLDER');
+
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
+
+		$this->assertSame('', $this->patchedConf());
+	}
 
 	public function testUnboundConfSwapsTheModuleForTheObserverWhileASnapshotExists(): void
 	{
