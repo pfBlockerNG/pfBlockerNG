@@ -6008,6 +6008,26 @@ def _dnsbl_suffix_feed_policy(name: str, rules: PslRules, private_policy: str, i
     return private_policy if resolution.private_active else icann_policy
 
 
+def _dnsbl_feed_allow_suffix(
+    name: str,
+    wildcard: bool,
+    www: bool,
+    rules: PslRules,
+    private_policy: str,
+    icann_policy: str,
+) -> tuple[str | None, bool, bool]:
+    """``suffix_drop`` / ``suffix_demote`` for a FEED allow exactly at a public suffix, else ``None``.
+
+    Apex narrows only when wildcard or www cover is removed, and then to the exact name.
+    """
+    policy = _dnsbl_suffix_feed_policy(name, rules, private_policy, icann_policy)
+    if policy == "ignore":
+        return "suffix_drop", wildcard, www
+    if policy == "apex" and (wildcard or www):
+        return "suffix_demote", False, False
+    return None, wildcard, www
+
+
 # --------------------------------------------------------------------------- #
 # ADR-07 Stage-B reconcile: $badfilter prune + regex reduction + data/zone classify +
 # priority bands. PURE / reentrant -- consumes the typed ``Rule`` stream from
@@ -6117,7 +6137,8 @@ class AllowDomainRule:
 
     ``wildcard`` True -> domain + subdomains; False -> exact. ``important`` raises a
     feed allow's band to 4 (and is always effectively sovereign for USER rules).
-    ``www`` False: the rule does not cover ``www.<domain>`` (an exact ``@@/^host$/`` fold)."""
+    ``www`` False: the rule does not cover ``www.<domain>`` (an exact ``@@/^host$/`` fold).
+    ``feed`` / ``group`` name the row a suffix-policy tally is charged to."""
 
     domain: str
     wildcard: bool
@@ -6125,6 +6146,8 @@ class AllowDomainRule:
     important: bool
     provenance: str
     www: bool = True
+    feed: str = ""
+    group: str = ""
 
 
 @dataclass(frozen=True)
@@ -6281,6 +6304,8 @@ def reconcile(
                     important=r.important,
                     provenance=r.provenance,
                     www=covers_www,
+                    feed=r.feed,
+                    group=r.group,
                 )
             )
         else:
@@ -6778,10 +6803,13 @@ def build(
     plain path, both parse_abp() call sites) and the reconcile() wire-cap fold-drop
     are tallied into ``BuildResult.rejects`` (bucket 'shape' | 'wire_cap', keyed
     (feed, group)) -- accounting only, no gate DECISION changes. issue #2371 adds a
-    real gate: a FEED entry AT its winning public suffix is dropped ('ignore',
-    tallied 'suffix_drop') or a wildcard ZONE anchor demoted to exact DATA ('apex',
-    tallied 'suffix_demote'); USER provenance is exempt in every state. A '.host^' zone
-    (issue #4284) has no exact form, so 'apex' drops it too ('suffix_drop').
+    real gate on a FEED block or domain allow whose name is exactly its winning
+    public suffix: 'ignore' drops it (tallied 'suffix_drop'); 'apex' keeps the exact
+    name only -- a wildcard ZONE becomes exact DATA, and an allow loses names below
+    it and ``www.<suffix>`` (tallied 'suffix_demote' only when that cover was removed).
+    USER provenance (Custom List, whitelist, Alerts unlock) and irreducible regex are
+    exempt. A '.host^' zone (issue #4284) has no exact form, so 'apex' drops it too
+    ('suffix_drop').
     """
     # issue #3050: dot-stripped ONCE here; every consumer below reads these as-is.
     blacklist_roots = frozenset(t.strip(".") for t in config.get("tld_wildcard_blacklist", []))
@@ -6967,13 +6995,32 @@ def build(
                 # Insert as band-2 wildcard allow (@@||host^ shape) into whiteDB.
                 # Monotonic-widen on collision: never downgrade an existing higher band
                 # (e.g. a user whitelist entry at band 6 must not be narrowed to band 2).
+                # A permit host covers the name, names below it, and www.<host>.
+                wildcard = True
+                covers_www = True
+                if feed_row.get("provenance") != "user" and psl_feed_policy_active:
+                    action, wildcard, covers_www = _dnsbl_feed_allow_suffix(
+                        domain,
+                        wildcard,
+                        covers_www,
+                        psl_rules,
+                        psl_feed_private_policy,
+                        psl_feed_icann_policy,
+                    )
+                    if action is not None:
+                        _tally_reject(rejects, feed, group, action)
+                        if action == "suffix_drop":
+                            continue
                 idx = index_for(feed, group)
                 new_entry: dict[str, Any] = {
-                    "wildcard": True,
+                    "wildcard": wildcard,
                     "important": False,
                     "band": PRIO_FEED_ALLOW,
                     "index": idx,
                 }
+                # No www_band means www.<host> is allowed at ``band``; 0 means not at all.
+                if not covers_www:
+                    new_entry["www_band"] = 0
                 existing = white_db.get(domain)
                 if existing is None:
                     white_db[domain] = new_entry
@@ -6981,12 +7028,13 @@ def build(
                 elif _white_entry_band(existing) < PRIO_FEED_ALLOW:
                     white_db[domain] = new_entry
                     permit_allow_inserted = True
-                elif not _white_entry_wildcard(existing):
+                elif wildcard and not _white_entry_wildcard(existing):
                     # issue #5920: the exact entry stays; this row still covers names below it.
                     # The kept cover has a level; only the band check reads it, so turn it on.
                     _white_note_cover(existing, PRIO_FEED_ALLOW)
                     permit_allow_inserted = True
-                # Same or higher wildcard: keep existing (monotonic widen — never downgrade).
+                # Else keep that entry's band, wildcard cover and www cover. A demoted
+                # exact allow must not narrow them, whichever path stored the name first.
             continue
         # ADR-07: a DNSBL Group Custom_List (the {alias}_custom synthetic row, PHP
         # provenance='user') is USER-curated -> SOVEREIGN over feeds: the user is the
@@ -7071,9 +7119,8 @@ def build(
 
         # Domain blocks -> dataDB/zoneDB (carry band + $important). issue #2371:
         # a FEED rule AT a suffix boundary is dropped ('ignore') or demoted from
-        # ZONE to DATA at the SAME key ('apex', band/important/log preserved) --
-        # ABP ALLOW rules, irreducible regex, and reduced-allow domains never
-        # reach this loop, so policy governs BLOCK emission only.
+        # ZONE to DATA at the SAME key ('apex', band/important/log preserved).
+        # Domain allows take the same policy in the whiteDB loop below.
         for b in result.block_domains:
             cls = b.cls
             if b.provenance == RULE_PROV_FEED and psl_feed_policy_active:
@@ -7106,6 +7153,22 @@ def build(
         # allows that also cover www.<key>; an exact @@/^d$/ fold covers only <key> itself.
         # issue #5920: a higher exact keeps a weaker wildcard of the same key on ``wildcard_band``.
         for a in result.allow_domains:
+            # issue #6085: narrow or drop a FEED allow before the merge, so an entry
+            # already stored for this name keeps its band, wildcard cover and www cover.
+            if a.provenance == RULE_PROV_FEED and psl_feed_policy_active:
+                action, wildcard, covers_www = _dnsbl_feed_allow_suffix(
+                    a.domain,
+                    a.wildcard,
+                    a.www,
+                    psl_rules,
+                    psl_feed_private_policy,
+                    psl_feed_icann_policy,
+                )
+                if action is not None:
+                    _tally_reject(rejects, a.feed or "DNSBL", a.group or "DNSBL", action)
+                    if action == "suffix_drop":
+                        continue
+                    a = replace(a, wildcard=wildcard, www=covers_www)
             existing = white_db.get(a.domain)
             www_band = a.band if a.www else 0
             if existing is None:

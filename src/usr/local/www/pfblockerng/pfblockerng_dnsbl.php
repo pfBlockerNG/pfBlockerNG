@@ -3068,11 +3068,11 @@ $psl_feed_policy_options = array(
 	'honor'		=> 'Honor list rules',
 );
 $psl_feed_policy_help = '<div class="infoblock"><ul>'
-	. '<li><strong>Ignore entirely</strong> - the feed entry is dropped (counted in the reject stats).</li>'
-	. '<li><strong>Block the suffix apex only</strong> - only the exact suffix name is blocked; this entry no longer affects names under the suffix (other list entries still apply).</li>'
+	. '<li><strong>Ignore entirely</strong> - the block or allow is dropped (counted in the reject stats).</li>'
+	. '<li><strong>Block the suffix apex only</strong> - the exact suffix name is blocked or allowed; this entry no longer affects names under the suffix (other list entries still apply).</li>'
 	. '<li><strong>Honor list rules</strong> - the list is honored as written, including an explicit ABP wildcard rule that may still blanket the suffix.</li>'
 	. '</ul>'
-	. 'Applies only to downloaded feed entries; <strong>Custom List</strong> entries are not affected. Intentional whole-suffix blocking belongs in '
+	. 'Allows of a feed follow the same choice. Applies only to downloaded feed entries; <strong>Custom List</strong> entries are not affected. Intentional whole-suffix blocking belongs in '
 	. '<strong>TLD Blacklist</strong> below (dotted entries supported).</div>';
 
 $section->addInput(new Form_Select(
