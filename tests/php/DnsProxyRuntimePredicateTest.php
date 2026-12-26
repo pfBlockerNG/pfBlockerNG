@@ -182,7 +182,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 	{
 		file_put_contents(
 			"{$this->dir}/unbound.conf",
-			$referencesPfbUnbound ? "python-script: pfb_unbound.py\n" : "server:\n\tmodule-config: \"validator iterator\"\n"
+			$referencesPfbUnbound ? "server:\n\npython:\npython-script: pfb_unbound.py\n" : "server:\n\tmodule-config: \"validator iterator\"\n"
 		);
 	}
 

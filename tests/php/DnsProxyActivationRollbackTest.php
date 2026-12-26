@@ -543,10 +543,10 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	}
 
 	/** The installer's DNS proxy block, cut out of the shipped file between its anchors and run as shipped. */
-	private function runInstallProxyBlock(): void
+	private function runInstallProxyBlock(string $anchor = '// Create DNS proxy service once its runtime files are staged'): void
 	{
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$from = strpos($install, '// Create DNS proxy service once its runtime files are staged');
+		$from = strpos($install, $anchor);
 		$to = strpos($install, 'if ($ufound) {', (int) $from);
 		$this->assertIsInt($from, 'test bootstrap: the installer\'s proxy block lost its start anchor');
 		$this->assertIsInt($to, 'test bootstrap: the installer\'s proxy block lost its end anchor');
@@ -627,6 +627,55 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Then the proxy's rc script is written and its service stopped, nothing started
 		$this->assertSame(['stop_service'], $this->proxyCalls);
 		$this->assertArrayHasKey('pfb_dns_proxy.sh', $GLOBALS['pfb_test_rcfile_writes'] ?? [], 'the rc script is written');
+	}
+
+	/** @return array<string,array{bool,mixed}> pfSense has removed the package's services; write_config()'s answer (NULL = it saves) */
+	public static function installerWrites(): array
+	{
+		return [
+			'the services are registered again and saved' => [TRUE, NULL],
+			'the services are there, so nothing is saved'  => [FALSE, NULL],
+			'config.xml refuses the write'                 => [TRUE, FALSE],
+			'config.xml could not be written'              => [TRUE, -1],
+		];
+	}
+
+	/**
+	 * The installer has changed settings of an earlier version and saves them later. When it has pfSense write the Resolver's files
+	 * in between, the hook of our script reads config.xml again.
+	 */
+	#[DataProvider('installerWrites')]
+	public function testAnInstallationKeepsItsMigratedSettingsWhenPfSenseWritesTheResolverAgain(bool $removed, mixed $answer): void
+	{
+		// Given DNSBL's Python module in the Resolver, a file pfSense has to write again, and a migration that is not saved yet
+		$this->activate(TRUE);
+		$GLOBALS['config']['unbound'] = ['python' => '', 'python_script' => 'pfb_unbound'] + self::originalResolver();
+		config_set_path(self::SAVED, '');
+		$this->upgradeInstallState();
+		if (!$removed) {
+			pfb_package_services_register(parse_xml_config_pkg(PFB_PACKAGE_XML, 'packagegui')['service']);
+		}
+		$this->configXmlOnDisk($answer);
+		$conf = "{$this->tmp}/unbound.conf";
+		file_put_contents($conf, "include: /nonexistent/unbound.conf\n");
+		$GLOBALS['pfb_test_unbound_configure_hook'] = function () use ($conf): void {
+			$GLOBALS['config'] = $this->disk;
+			file_put_contents($conf, "server:\n");
+		};
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_rdns', 'on');
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+
+		// When the installer runs from the staging to the end of the proxy block
+		$this->runInstallProxyBlock("exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage");
+
+		// Then the Resolver has its configuration, and the migrated setting is there for the save at the end
+		unset($GLOBALS['pfb_test_unbound_configure_hook']);
+		$this->assertSame("server:\n", file_get_contents($conf));
+		$this->assertSame('on', config_get_path('installedpackages/pfblockerngipsettings/config/0/enable_rdns'));
+		$this->assertCount($removed ? 1 : 0, $GLOBALS['pfb_test_write_config_calls'], 'no other save');
+		if ($removed && $answer === NULL) {
+			$this->assertSame('on', $this->onDisk('installedpackages/pfblockerngipsettings/config/0/enable_rdns'));
+		}
 	}
 
 	public function testNothingIsWaitedOnUnderTheConfigLock(): void
@@ -1635,6 +1684,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a Resolver with nothing of ours moved, and Unbound stopped; first enabled: a restart starts it once
 		$GLOBALS['config']['unbound'] = self::originalResolver();
+		file_put_contents("{$this->tmp}/unbound.conf", "server:\n");
 		$before = $this->startAttempts();
 		$started = pfb_stop_start_unbound('');
 		$this->assertSame(0, $started['retval']);
@@ -1656,6 +1706,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Given pfB-DNS off and nothing moved (the DNSBL-only path), and Unbound stopped
 		$GLOBALS['config']['unbound'] = self::originalResolver();
 		$this->assertSame('', $this->toggleStored(), 'before: pfB-DNS is off');
+		file_put_contents("{$this->tmp}/unbound.conf", "server:\n");
 		$this->assertNull(pfb_dns_proxy_saved(), 'before: nothing is moved');
 		$before = $this->startAttempts();
 

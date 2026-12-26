@@ -146,7 +146,10 @@ final class UnboundRestartSeamTest extends TestCase
 			. '$GLOBALS[\'pfb\'][\'errlog\'] = ' . var_export($errlog, TRUE) . ";\n"
 			. "\$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;\n"
 			. '$GLOBALS[\'g\'][\'varrun_path\'] = ' . var_export($this->dir, TRUE) . ";\n"
+			. '$GLOBALS[\'pfb\'][\'dnsbldir\'] = ' . var_export($this->dir, TRUE) . ";\n"
+			. 'file_put_contents(' . var_export("{$this->dir}/unbound.conf", TRUE) . ", \"server:\\n\");\n"
 			. "\$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;\n"
+			. "\$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => '', 'python_script' => 'pfb_unbound'];\n"
 			. $prelude
 			. "\$final = (\$GLOBALS['pfb_test_start_entry'] ?? 'pfb_stop_start_unbound')('');\n"
 			. "\$after = isset(\$GLOBALS['pfb_test_after_start']) ? (\$GLOBALS['pfb_test_after_start'])() : NULL;\n"
@@ -172,6 +175,36 @@ final class UnboundRestartSeamTest extends TestCase
 			$payload = is_array($decoded) ? $decoded : NULL;
 		}
 		return ['status' => $status, 'output' => $output, 'payload' => $payload];
+	}
+
+	/**
+	 * Unbound would start with an empty file, on its defaults, and with the file that keeps the name not at all. The one that
+	 * runs is left alone.
+	 */
+	#[DataProvider('noConfigurations')]
+	public function testARunningUnboundIsNotStoppedWithoutAConfiguration(string $content): void
+	{
+		$started = "{$this->dir}/started";
+		$run = $this->runIsolatedStart('/usr/bin/touch ' . escapeshellarg($started), prelude:
+			"file_put_contents(\$GLOBALS['pfb']['dnsbldir'] . '/unbound.conf', " . var_export($content, TRUE) . ");\n"
+			. "\$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;\n"
+			. "\$GLOBALS['pfb_test_sigkillbyname_calls'] = [];\n"
+			. "\$GLOBALS['pfb_test_after_start'] = static fn (): array => \$GLOBALS['pfb_test_sigkillbyname_calls'];\n");
+
+		$this->assertIsArray($run['payload'], implode("\n", $run['output']));
+		$this->assertSame([], $run['payload']['after'], 'no signal');
+		$this->assertFileDoesNotExist($started);
+		$this->assertFalse($run['payload']['final']['start_completed']);
+		$this->assertNotSame(0, $run['payload']['final']['retval']);
+		$this->assertNotSame(PFB_UNBOUND_STOP_FAILED, $run['payload']['final']['retval']);
+		$this->assertStringContainsString('configuration cannot be used', implode("\n", $run['payload']['final']['result']));
+		$this->assertStringContainsString('configuration cannot be used', $run['payload']['errlog']);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function noConfigurations(): array
+	{
+		return ['an empty file' => [''], 'the file that keeps the name' => ["include: /nonexistent/unbound.conf\n"]];
 	}
 
 	private function pidIsAlive(int $pid): bool
@@ -893,6 +926,50 @@ PHP;
 		$this->assertFileExists($marker,
 			'the overridden include must actually execute -- proving the seam is live, '
 			. 'with none of the shipped file\'s exec()s involved');
+	}
+
+	/**
+	 * Scenario: the hook stays in the chroot while the Resolver names no script of the package.
+	 *   Given an installed hook and a Resolver with no script, an admin's own, or ours with the Python module off,
+	 *   When pfb_stop_start_unbound() restarts Unbound,
+	 *   Then the hook does not run: it reads config.xml again and unmounts, which only a Resolver that uses it needs.
+	 */
+	#[DataProvider('resolversWithoutOurScript')]
+	public function testAStagedHookDoesNotRunWhileTheResolverNamesNoScriptOfOurs(string $unbound): void
+	{
+		$marker = "{$this->dir}/mount_include_ran";
+		$include = "{$this->dir}/mount-include-double.inc";
+		file_put_contents($include, '<?php touch(' . var_export($marker, TRUE) . ");\n");
+
+		$run = $this->runIsolatedStart('true', prelude: "\$GLOBALS['config']['unbound'] = {$unbound};\n", includeFile: $include);
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertTrue($run['payload']['final']['start_completed'] ?? NULL);
+		$this->assertFileDoesNotExist($marker);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function resolversWithoutOurScript(): array
+	{
+		return [
+			'no script'   => ["['enable' => '', 'python_script' => '']"],
+			'admin script' => ["['enable' => '', 'python' => '', 'python_script' => 'mine']"],
+			'module off'  => ["['enable' => '', 'python_script' => 'pfb_unbound']"],
+		];
+	}
+
+	/** pfB-DNS's observer runs in Unbound too and needs the same mounts. */
+	public function testAStagedHookRunsWhileTheResolverNamesTheObserver(): void
+	{
+		$marker = "{$this->dir}/mount_include_ran";
+		$include = "{$this->dir}/mount-include-double.inc";
+		file_put_contents($include, '<?php touch(' . var_export($marker, TRUE) . ");\n");
+
+		$this->runIsolatedStart('true',
+			prelude: "\$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => '', 'python_script' => 'pfb_upstream_observer'];\n",
+			includeFile: $include);
+
+		$this->assertFileExists($marker);
 	}
 
 	/**

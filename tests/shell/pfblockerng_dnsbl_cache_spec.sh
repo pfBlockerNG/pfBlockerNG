@@ -4,7 +4,8 @@
 # Pins the three subcommands against a sandbox chroot:
 #   stage   -- copies the SHIPPED files into the chroot and creates the nullfs/devfs
 #              mount-point dirs (the fresh-MFS fix that made pfb_python_mount fail).
-#   teardown -- removes the SHIPPED files from the chroot.
+#   teardown -- removes the SHIPPED files from the chroot (DNSBL and pfB-DNS off), but the two hooks.
+#   remove  -- removes the two hooks too (the package goes).
 #   save    -- archives ONLY the GENERATED set (pfb_py_* + pfb_unbound.ini), never the
 #              shipped files (those come from /usr/local on restore -> no stale code).
 #   restore -- untars the generated set THEN stages the shipped files; round-trips the
@@ -13,7 +14,7 @@
 # pfb_archive_compress writes "<base>.zst"; pfb_archive_extract also reads the "<base>.bz2"
 # of an older version. The tests resolve the archive via pfb_spec_archive_path().
 #
-# Off-appliance the staged-file chown to unbound:unbound fails (no such user/group);
+# Off-appliance the chown to root:unbound fails (no such group, and not root);
 # that is harmless and not the behaviour under test, so each example runs the function
 # through a wrapper that swallows the chown noise and the resulting non-zero status.
 # Before-state is asserted where a transition is claimed (the wiped chroot is empty
@@ -127,18 +128,29 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
-  hook_teardown_before_after() {
-    if [ -f "${pfbchroot}/pfb_upstream_observer_include.inc" ]; then echo staged; else echo absent; fi
-    dnsbl_cache teardown 2>/dev/null
-    if [ -f "${pfbchroot}/pfb_upstream_observer_include.inc" ]; then echo staged; else echo absent; fi
+  hooks_after() {
+    for _m in "$@"; do
+      dnsbl_cache "${_m}" 2>/dev/null
+      echo "${_m}:$(cat "${pfbchroot}/pfb_unbound_include.inc" "${pfbchroot}/pfb_upstream_observer_include.inc" 2>/dev/null | paste -sd, -)"
+    done
   }
 
-  It 'teardown removes the staged observer boot hook'
+  # pfSense runs a hook as soon as the Resolver names it, so both files stay installed.
+  It 'teardown keeps the two hooks, and only remove takes them away'
     setup_sandbox
-    dc stage
-    When call hook_teardown_before_after
-    The line 1 of output should equal 'staged'
-    The line 2 of output should equal 'absent'
+    When call hooks_after stage teardown remove
+    The output should equal 'stage:INC-CODE-v1,OBSERVER-INC-v1
+teardown:INC-CODE-v1,OBSERVER-INC-v1
+remove:'
+    cleanup_sandbox
+  End
+
+  It 'teardown stages the hooks in a chroot that has none (a RAM disk that came up with DNSBL off)'
+    setup_sandbox
+    When call hooks_after teardown
+    The output should equal 'teardown:INC-CODE-v1,OBSERVER-INC-v1'
+    The path "${pfbchroot}/_include.inc" should be empty file
+    The path "${pfbchroot}/pfb_unbound.py" should not be exist
     cleanup_sandbox
   End
 
@@ -161,11 +173,11 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
-  It 'teardown removes all shipped files from a chroot path with spaces'
+  It 'remove takes all shipped files from a chroot path with spaces'
     setup_sandbox
     pfbchroot="${sandbox}/chroot path"
     dc stage
-    When call dc teardown
+    When call dc remove
     The status should be success
     The path "${pfbchroot}/pfb_dnsbl_regex_rules.py" should not be exist
     The path "${pfbchroot}/pfb_unbound.py" should not be exist
@@ -176,40 +188,598 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
-  teardown_twice() {
-    dnsbl_cache teardown 2>/dev/null
+  remove_twice() {
+    dnsbl_cache remove 2>/dev/null
     first=$?
-    dnsbl_cache teardown 2>/dev/null
+    dnsbl_cache remove 2>/dev/null
     second=$?
     printf '%s:%s\n' "${first}" "${second}"
   }
 
-  It 'teardown is idempotent when all files are already absent'
+  It 'remove is idempotent when all files are already absent'
     setup_sandbox
     pfbchroot="${sandbox}/chroot path"
     dc stage
-    dc teardown
-    When call teardown_twice
+    dc remove
+    When call remove_twice
     The output should equal '0:0'
     The path "${pfbchroot}/dnsbl_psl" should not be exist
     cleanup_sandbox
   End
 
-  stage_root_chown() (
+  # Unbound's user keeps its own files in this folder; the folder and the files of the package and of pfSense are root's.
+  folder_owner_after() (
     setup_sandbox
     # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
-    chown() {
-      if [ "$3" = "${pfbchroot}" ]; then
-        printf '%s %s CHROOT\n' "$1" "$2"
-      fi
-    }
-    dnsbl_cache stage
+    chown() { printf '%s\n' "$*" | sed "s#${sandbox}/##"; }
+    dnsbl_cache "$1"
+    find "${pfbchroot}" -prune -perm 1775 | sed "s#^${sandbox}/##"
     cleanup_sandbox
   )
 
-  It 'stage gives unbound the chroot directory without recursive ownership changes'
-    When call stage_root_chown
-    The output should equal '-f unbound:unbound CHROOT'
+  It "stage makes the chroot root:unbound 1775"
+    When call folder_owner_after stage
+    The output should equal '-f root:unbound chroot
+-hf root:unbound chroot/leases
+chroot'
+  End
+
+  It "teardown makes the chroot root:unbound 1775 too"
+    When call folder_owner_after teardown
+    The output should equal '-f root:unbound chroot
+-hf root:unbound chroot/leases
+chroot'
+  End
+
+  inode() { ls -di "$1" | awk '{ print $1 }'; }
+
+  # The files unbound.conf includes, as pfSense writes them.
+  make_includes() {
+    for _n in access_lists.conf host_entries.conf dhcpleases_entries.conf domainoverrides.conf remotecontrol.conf; do
+      echo "${_n}" > "${pfbchroot}/${_n}"
+    done
+  }
+
+  # "held" when unbound.conf is the file that keeps the name until pfSense writes it: no setting in it, and an include that
+  # does not exist, so Unbound does not start with it. Otherwise its content.
+  conf_state() {
+    _conf="${pfbchroot}/unbound.conf"
+    [ -f "${_conf}" ] || { echo 'no file'; return; }
+    _inc="$(sed -n 's/^include: //p' "${_conf}")"
+    if [ -n "${_inc}" ] && [ ! -e "${_inc}" ] && [ "$(grep -vc '^#' "${_conf}")" = 1 ]; then echo 'held'; else cat "${_conf}"; fi
+  }
+
+  # $1: the user the files should have; $2: "second" gives each file a second name (hard link).
+  # Prints for each file whether it was replaced, and what it holds.
+  stage_over_files_of() {
+    umask 022
+    mkdir -p "${pfbchroot}" "${sandbox}/second"
+    make_includes
+    _names='unbound.conf access_lists.conf _include.inc pfb_unbound.py pfb_unbound_include.inc pfb_upstream_observer_include.inc dnsbl_psl'
+    for _n in ${_names}; do
+      cat "${pfbpkgdir}/${_n}" "${pfbpkgdir}/dns_proxy/${_n}" 2>/dev/null > "${pfbchroot}/${_n}"
+      [ -s "${pfbchroot}/${_n}" ] || echo 'OTHER' > "${pfbchroot}/${_n}"
+      inode "${pfbchroot}/${_n}" > "${sandbox}/${_n}.inode"
+      if [ "${2:-}" = second ]; then ln "${pfbchroot}/${_n}" "${sandbox}/second/${_n}"; fi
+    done
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$1"
+    dc stage
+    unset pfbowner
+    for _n in ${_names}; do
+      if [ "$(inode "${pfbchroot}/${_n}")" = "$(cat "${sandbox}/${_n}.inode")" ]; then _s='same'; else _s='new'; fi
+      if [ "${_n}" = unbound.conf ]; then echo "${_n}:${_s}:$(conf_state)"; else echo "${_n}:${_s}:$(cat "${pfbchroot}/${_n}")"; fi
+    done
+    echo "staged leftovers:$(find "${pfbchroot}" -name '*.??????' ! -name '*.*.*' -o -name '*.*.??????' | wc -l | tr -d ' ')"
+    echo "modes:$(find "${pfbchroot}" -type f ! -perm 0644 | sed 's#.*/##')"
+  }
+
+  REPLACED='unbound.conf:new:OTHER
+access_lists.conf:new:OTHER
+_include.inc:new:
+pfb_unbound.py:new:PY-CODE-v1
+pfb_unbound_include.inc:new:INC-CODE-v1
+pfb_upstream_observer_include.inc:new:OBSERVER-INC-v1
+dnsbl_psl:new:PSL-AUTHORITY-v1
+staged leftovers:0
+modes:pfb_python.sh'
+
+  # An earlier version gave these files to unbound. unbound.conf and the files it includes keep their content, since Unbound
+  # can restart before pfSense writes them again.
+  It "stage installs the files again as root's when they have another owner"
+    setup_sandbox
+    When call stage_over_files_of "$(( $(id -u) + 1 ))"
+    The output should equal "${REPLACED}"
+    cleanup_sandbox
+  End
+
+  # A file with a second name is not one pfSense or the package wrote here: its content is not copied. unbound.conf is
+  # held until pfSense writes all of its files again.
+  It "stage starts over with a file that has a second name"
+    setup_sandbox
+    When call stage_over_files_of "$(id -u)" second
+    The output should equal "$(echo "${REPLACED}" | sed -e 's/^\(unbound.conf:new\):OTHER$/\1:held/' -e 's/:OTHER$/:/')"
+    cleanup_sandbox
+  End
+
+  It "stage leaves files that are root's as they are"
+    setup_sandbox
+    When call stage_over_files_of "$(id -u)"
+    The output should equal 'unbound.conf:same:OTHER
+access_lists.conf:same:OTHER
+_include.inc:new:
+pfb_unbound.py:same:PY-CODE-v1
+pfb_unbound_include.inc:same:INC-CODE-v1
+pfb_upstream_observer_include.inc:same:OBSERVER-INC-v1
+dnsbl_psl:same:PSL-AUTHORITY-v1
+staged leftovers:0
+modes:pfb_python.sh'
+    cleanup_sandbox
+  End
+
+  stage_twice() {
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)"
+    dc stage
+    echo 'PY-CODE-v2' > "${pfbpkgdir}/pfb_unbound.py"
+    echo 'OBSERVER-INC-v2' > "${pfbpkgdir}/dns_proxy/pfb_upstream_observer_include.inc"
+    dc stage
+    unset pfbowner
+    cat "${pfbchroot}/pfb_unbound.py" "${pfbchroot}/pfb_upstream_observer_include.inc"
+  }
+
+  It "stage updates a file that a new package changed"
+    setup_sandbox
+    When call stage_twice
+    The output should equal 'PY-CODE-v2
+OBSERVER-INC-v2'
+    cleanup_sandbox
+  End
+
+  # pfSense looks for <python_script>_include.inc also when the Resolver names no script.
+  It 'stage installs an empty hook for a Resolver without a script'
+    setup_sandbox
+    When call dc stage
+    The path "${pfbchroot}/_include.inc" should be empty file
+    cleanup_sandbox
+  End
+
+  # pfSense writes these in place; until it does, unbound.conf is held and the files it includes are empty files of root's.
+  names_unbound_includes() {
+    mkdir -p "${pfbchroot}"
+    mkfifo "${pfbchroot}/unbound.conf" "${pfbchroot}/host_entries.conf"
+    ln -s "${sandbox}" "${pfbchroot}/leases"
+    dc stage
+    for _n in unbound.conf access_lists.conf host_entries.conf dhcpleases_entries.conf domainoverrides.conf remotecontrol.conf; do
+      if [ "${_n}" = unbound.conf ]; then
+        echo "${_n}:$(conf_state)"
+      elif [ -f "${pfbchroot}/${_n}" ] && [ ! -s "${pfbchroot}/${_n}" ]; then
+        echo "${_n}:empty"
+      else
+        echo "${_n}:other"
+      fi
+    done
+    if [ -d "${pfbchroot}/leases" ] && [ ! -L "${pfbchroot}/leases" ]; then find "${pfbchroot}/leases" -prune -perm 0755 | sed 's#.*/##'; fi
+  }
+
+  It "stage makes unbound.conf and the files it includes when they are missing or no regular files"
+    setup_sandbox
+    When call names_unbound_includes
+    The output should equal 'unbound.conf:held
+access_lists.conf:empty
+host_entries.conf:empty
+dhcpleases_entries.conf:empty
+domainoverrides.conf:empty
+remotecontrol.conf:empty
+leases'
+    cleanup_sandbox
+  End
+
+  # Kea's script keeps its files in this folder.
+  leases_after_stage() {
+    mkdir -p "${pfbchroot}/leases"
+    echo 'KEA' > "${pfbchroot}/leases/leases4.conf"
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$1"
+    dc stage
+    unset pfbowner
+    ls -A "${pfbchroot}/leases" | wc -l | tr -d ' '
+    find "${pfbchroot}/leases" -prune -type d -perm 0755 | sed 's#.*/##'
+  }
+
+  It "stage keeps the files in root's leases folder"
+    setup_sandbox
+    When call leases_after_stage "$(id -u)"
+    The output should equal '1
+leases'
+    cleanup_sandbox
+  End
+
+  It "stage makes the leases folder again when it has another owner"
+    setup_sandbox
+    When call leases_after_stage "$(( $(id -u) + 1 ))"
+    The output should equal '0
+leases'
+    cleanup_sandbox
+  End
+
+  file_named_leases() {
+    mkdir -p "${pfbchroot}"
+    echo 'OTHER' > "${pfbchroot}/leases"
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)"
+    dc stage
+    unset pfbowner
+    find "${pfbchroot}/leases" -prune -type d -perm 0755 | sed 's#.*/##'
+  }
+
+  It "stage replaces a file named leases with a folder"
+    setup_sandbox
+    When call file_named_leases
+    The output should equal 'leases'
+    cleanup_sandbox
+  End
+
+  # Every file pfSense writes here: the owner changes and the content stays, or it starts over.
+  configuration_files() {
+    umask 022
+    mkdir -p "${pfbchroot}" "${sandbox}/outside"
+    echo 'CONTENT' > "${sandbox}/outside/file"
+    chmod 0600 "${sandbox}/outside/file"
+    for _n in unbound.conf access_lists.conf host_entries.conf dhcpleases_entries.conf domainoverrides.conf remotecontrol.conf; do
+      if [ "${_n}" = "$1" ]; then ln "${sandbox}/outside/file" "${pfbchroot}/${_n}"; else echo "${_n}" > "${pfbchroot}/${_n}"; fi
+    done
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(( $(id -u) + 1 ))"
+    dc own
+    unset pfbowner
+    for _n in unbound.conf access_lists.conf host_entries.conf dhcpleases_entries.conf domainoverrides.conf remotecontrol.conf; do
+      if [ "${_n}" = unbound.conf ]; then echo "${_n}:$(conf_state)"; else echo "${_n}:$(cat "${pfbchroot}/${_n}")"; fi
+    done
+    find "${sandbox}/outside/file" -perm 0600 -links 1 | wc -l | tr -d ' '
+  }
+
+  It "own keeps the content of each configuration file"
+    setup_sandbox
+    When call configuration_files none
+    The output should equal 'unbound.conf:unbound.conf
+access_lists.conf:access_lists.conf
+host_entries.conf:host_entries.conf
+dhcpleases_entries.conf:dhcpleases_entries.conf
+domainoverrides.conf:domainoverrides.conf
+remotecontrol.conf:remotecontrol.conf
+1'
+    cleanup_sandbox
+  End
+
+  Describe 'a configuration file with a second name'
+    Parameters
+      unbound.conf
+      access_lists.conf
+      host_entries.conf
+      dhcpleases_entries.conf
+      domainoverrides.conf
+      remotecontrol.conf
+    End
+
+    It "own copies nothing from a file with a second name, and pfSense's files start over ($1)"
+      setup_sandbox
+      When call configuration_files "$1"
+      The line 1 of output should equal 'unbound.conf:held'
+      The output should not include 'CONTENT'
+      The line 7 of output should equal '1'
+      cleanup_sandbox
+    End
+  End
+
+  # A complete set of root's files, but for $1.
+  conf_without() {
+    mkdir -p "${pfbchroot}"
+    make_includes
+    echo 'CONF' > "${pfbchroot}/unbound.conf"
+    case "$1" in
+      empty) true > "${pfbchroot}/unbound.conf" ;;
+      *) rm "${pfbchroot}/$1" ;;
+    esac
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)"
+    dc own
+    _first="$(inode "${pfbchroot}/unbound.conf")"
+    dc own
+    unset pfbowner
+    conf_state
+    if [ "$(inode "${pfbchroot}/unbound.conf")" = "${_first}" ]; then echo 'same'; fi
+  }
+
+  # Unbound does not start without a file unbound.conf includes, and an empty one in its place would drop its settings. pfSense
+  # writes all of them again only with unbound.conf. It only makes sure dhcpleases_entries.conf exists.
+  Describe 'a configuration that is not complete'
+    Parameters
+      unbound.conf held
+      empty held
+      access_lists.conf held
+      host_entries.conf held
+      domainoverrides.conf held
+      remotecontrol.conf held
+      dhcpleases_entries.conf CONF
+    End
+
+    It "own leaves unbound.conf for pfSense to write when a file is missing ($1: $2)"
+      setup_sandbox
+      When call conf_without "$1"
+      The output should equal "$2
+same"
+      cleanup_sandbox
+    End
+  End
+
+  # A full disk still takes an empty file, but not the one that keeps the name unbound.conf. An empty file beside the
+  # configuration in use would drop its settings for good. $1: what is wrong with access_lists.conf.
+  no_room_for_the_held_file() {
+    mkdir -p "${pfbchroot}"
+    make_includes
+    echo 'CONF' > "${pfbchroot}/unbound.conf"
+    if [ "$1" = missing ]; then rm "${pfbchroot}/access_lists.conf"; else ln "${pfbchroot}/access_lists.conf" "${sandbox}/second"; fi
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    mktemp() {
+      case "$*" in
+        */.unbound.conf.*) return 1 ;;
+        *) command mktemp "$@" ;;
+      esac
+    }
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() { :; }
+    dnsbl_cache own 2>/dev/null
+    echo "status:$?"
+    unset -f mktemp
+    conf_state
+    if [ -e "${pfbchroot}/access_lists.conf" ]; then echo 'made'; else echo 'not made'; fi
+    dnsbl_cache own 2>/dev/null
+    echo "status:$?"
+    unset -f chown
+    unset pfbowner
+    conf_state
+    if [ -e "${pfbchroot}/access_lists.conf" ]; then echo 'made'; else echo 'not made'; fi
+  }
+
+  Describe 'without room for the held file'
+    Parameters
+      missing
+      second
+    End
+
+    It "own makes no empty file beside the configuration in use, and the next call starts over ($1)"
+      setup_sandbox
+      When call no_room_for_the_held_file "$1"
+      The output should equal 'status:1
+CONF
+not made
+status:0
+held
+made'
+      cleanup_sandbox
+    End
+  End
+
+  # $1: the command that fails, as on a full disk. A file that cannot be written again stays as it is, and the caller is told.
+  own_with_failing() (
+    setup_sandbox
+    mkdir -p "${pfbchroot}"
+    echo 'CONF' > "${pfbchroot}/unbound.conf"
+    echo 'OLD' > "${pfbchroot}/pfb_unbound.py"
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(( $(id -u) + 1 ))"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() { :; }
+    eval "$1() { return 1; }"
+    dnsbl_cache stage 2>/dev/null
+    echo "status:$?"
+    unset -f "$1"
+    cat "${pfbchroot}/unbound.conf" "${pfbchroot}/pfb_unbound.py"
+    find "${pfbchroot}" -name '.*' ! -path "${pfbchroot}" | wc -l | tr -d ' '
+    cleanup_sandbox
+  )
+
+  It "stage reports a copy that failed and leaves the file and no remains"
+    When call own_with_failing cat
+    The output should equal 'status:1
+CONF
+OLD
+0'
+  End
+
+  It "stage reports a temporary file it could not make"
+    When call own_with_failing mktemp
+    The output should equal 'status:1
+CONF
+OLD
+0'
+  End
+
+  stage_with_failing_mv() (
+    setup_sandbox
+    dc stage
+    echo 'PY-CODE-v2' > "${pfbpkgdir}/pfb_unbound.py"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() { :; }
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    mv() { return 1; }
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)"
+    dnsbl_cache stage 2>/dev/null
+    echo "status:$?"
+    unset -f mv
+    cat "${pfbchroot}/pfb_unbound.py"
+    find "${pfbchroot}" -name '.*' ! -path "${pfbchroot}" | wc -l | tr -d ' '
+    cleanup_sandbox
+  )
+
+  It "stage reports a file it could not rename into place"
+    When call stage_with_failing_mv
+    The output should equal 'status:1
+PY-CODE-v1
+0'
+  End
+
+  stage_succeeds() (
+    setup_sandbox
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() { :; }
+    for _verb in stage own teardown; do
+      dnsbl_cache "${_verb}"
+      echo "${_verb}:$?"
+    done
+    cleanup_sandbox
+  )
+
+  It "stage, own and teardown report success"
+    When call stage_succeeds
+    The output should equal 'stage:0
+own:0
+teardown:0'
+  End
+
+  # The PHP side reads the exit status of the script itself. $1: the folder.
+  script_status() {
+    for _verb in stage own teardown; do
+      env -u PFB_SOURCED pfbchroot="$1" pfbpkgdir="${pfbpkgdir}" sh "${PFB_PKGDIR}/pfblockerng.sh" dnsbl_cache "${_verb}" >/dev/null 2>&1
+      echo "${_verb}:$?"
+    done
+  }
+
+  It "the script exits with the status of stage, own and teardown"
+    setup_sandbox
+    When call script_status "${pfbchroot}"
+    The output should equal 'stage:0
+own:0
+teardown:0'
+    cleanup_sandbox
+  End
+
+  It "the script exits with 1 when the folder cannot be made"
+    setup_sandbox
+    echo 'FILE' > "${sandbox}/file"
+    When call script_status "${sandbox}/file/chroot"
+    The output should equal 'stage:1
+own:1
+teardown:1'
+    cleanup_sandbox
+  End
+
+  executable_conf() {
+    umask 022
+    mkdir -p "${pfbchroot}"
+    make_includes
+    echo 'CONF' > "${pfbchroot}/unbound.conf"
+    chmod 0755 "${pfbchroot}/unbound.conf"
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(( $(id -u) + 1 ))"
+    dc own
+    unset pfbowner
+    find "${pfbchroot}/unbound.conf" -perm 0644 -exec cat {} +
+  }
+
+  It "own makes unbound.conf mode 0644"
+    setup_sandbox
+    When call executable_conf
+    The output should equal 'CONF'
+    cleanup_sandbox
+  End
+
+  # The folder cannot be made, and a link has its name by then.
+  leases_not_made() (
+    setup_sandbox
+    command mkdir -p "${pfbchroot}" "${sandbox}/outside"
+    chmod 0700 "${sandbox}/outside"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() { :; }
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    mkdir() {
+      case "$*" in
+        */leases) ln -s "${sandbox}/outside" "${pfbchroot}/leases"; return 1 ;;
+        *) command mkdir "$@" ;;
+      esac
+    }
+    dnsbl_cache own 2>/dev/null
+    echo "status:$?"
+    find "${sandbox}/outside" -prune -perm 0700 | wc -l | tr -d ' '
+    cleanup_sandbox
+  )
+
+  It "own changes no mode when the leases folder could not be made"
+    When call leases_not_made
+    The output should equal 'status:1
+1'
+  End
+
+  # Links and folders at the names of files.
+  stage_over_other_names() {
+    mkdir -p "${pfbchroot}/_include.inc/in" "${pfbchroot}/pfb_unbound.py" "${sandbox}/outside"
+    chmod 0700 "${sandbox}/outside"
+    echo 'CONTENT' > "${sandbox}/outside/file"
+    ln -s "${sandbox}/outside" "${pfbchroot}/pfb_unbound_include.inc"
+    ln -s "${sandbox}/outside/file" "${pfbchroot}/dnsbl_psl"
+    ln -s "${sandbox}/outside/file" "${pfbchroot}/unbound.conf"
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(( $(id -u) + 1 ))"
+    dc stage
+    unset pfbowner
+    find "${sandbox}/outside" -prune -perm 0700 | wc -l | tr -d ' '
+    ls "${sandbox}/outside"
+    cat "${sandbox}/outside/file"
+    grep -l CONTENT "${pfbchroot}"/* 2>/dev/null
+    for _n in _include.inc pfb_unbound.py pfb_unbound_include.inc dnsbl_psl; do
+      if [ -L "${pfbchroot}/${_n}" ]; then echo "${_n}:link"; elif [ -d "${pfbchroot}/${_n}" ]; then echo "${_n}:folder"; else echo "${_n}:file:$(cat "${pfbchroot}/${_n}")"; fi
+    done
+  }
+
+  It "stage puts files where links and folders were, and leaves what they point to alone"
+    setup_sandbox
+    When call stage_over_other_names
+    The output should equal '1
+file
+CONTENT
+_include.inc:file:
+pfb_unbound.py:file:PY-CODE-v1
+pfb_unbound_include.inc:file:INC-CODE-v1
+dnsbl_psl:file:PSL-AUTHORITY-v1'
+    cleanup_sandbox
+  End
+
+  # aliastables() makes the folder at the boot of a RAM disk, before anything else does.
+  aliastables_folder() (
+    setup_sandbox
+    pfbchroot="${sandbox}/new"
+    # shellcheck disable=SC2034  # read by aliastables
+    aliasarchive="${sandbox}/none.tar" USE_MFS_TMPVAR=1
+    # shellcheck disable=SC2329  # invoked indirectly by aliastables
+    pfb_ensure_mfs() { :; }
+    # shellcheck disable=SC2329  # invoked indirectly by aliastables
+    chown() { printf '%s\n' "$*" | sed "s#${sandbox}/##"; }
+    aliastables
+    find "${pfbchroot}" -prune -perm 1775 | sed "s#^${sandbox}/##"
+    ls -A "${pfbchroot}" | LC_ALL=C sort
+    cleanup_sandbox
+  )
+
+  # With DNSBL and pfB-DNS off this is the only step that prepares the folder at boot.
+  It "aliastables prepares the chroot at the boot of a RAM disk"
+    When call aliastables_folder
+    The output should equal '-f root:unbound new
+-hf root:unbound new/leases
+new
+_include.inc
+access_lists.conf
+dhcpleases_entries.conf
+domainoverrides.conf
+host_entries.conf
+leases
+pfb_unbound_include.inc
+pfb_upstream_observer_include.inc
+remotecontrol.conf
+unbound.conf'
   End
 
   It 'stage copies the PSL authority by basename'

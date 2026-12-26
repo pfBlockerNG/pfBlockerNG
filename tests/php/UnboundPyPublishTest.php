@@ -92,6 +92,14 @@ final class UnboundPyPublishTest extends TestCase
 		$this->assertSame('NEW', file_get_contents($path));
 	}
 
+	/** The file is root's and readable by the group unbound. */
+	public function testAtomicWriteMakesTheFileReadableByItsGroup(): void
+	{
+		$path = "{$this->tmp}/unbound.tmp";
+		$this->assertTrue(pfb_unbound_py_atomic_write($path, 'x'));
+		$this->assertSame(0640, fileperms($path) & 07777);
+	}
+
 	public function testAtomicWriteLeavesNoStagingTempBehind(): void
 	{
 		$path = "{$this->tmp}/manifest.json";

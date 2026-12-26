@@ -27,7 +27,7 @@ use PHPUnit\Framework\TestCase;
  *   - timeout paths emit the expected verdict/lock signals and clean up;
  *     an injected stalled clock proves the independent hard poll cap runs;
  *   - cleanup: reply+request unlinked on a matched verdict or timeout, no
- *     ".pfbctl_" staging residue.
+ *     ".pfbpub_" staging residue.
  *
  * Test mode: issue #1352 behaviour-changing regression coverage. The frozen
  * overlapping-caller and lock-open rows fail against the pre-fix production
@@ -793,7 +793,7 @@ final class DnsblQueryClientTest extends TestCase
 
 		// No atomic-write staging residue.
 		$leftover = array_filter(scandir($this->tmp), static function ($f) {
-			return strpos($f, '.pfbctl_') === 0;
+			return strpos($f, '.pfbpub_') === 0;
 		});
 		$this->assertSame([], array_values($leftover));
 	}

@@ -6,8 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Control-channel writer: pfb_unbound_py_write_control(),
- * pfb_unbound_py_wait_control_applied(), and pfb_unbound_py_atomic_write_root().
+ * Control-channel writer: pfb_unbound_py_write_control() and
+ * pfb_unbound_py_wait_control_applied().
  *
  * Scenario: the writer is the ROOT-only producer of the local privileged command
  * channel (/var/unbound/pfb_py_control, here redirected to a temp dnsbldir). It
@@ -36,7 +36,6 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_unbound_py_write_control')]
 #[CoversFunction('pfb_unbound_py_wait_control_applied')]
-#[CoversFunction('pfb_unbound_py_atomic_write_root')]
 final class UnboundPyControlWriteTest extends TestCase
 {
 	private string $tmp;
@@ -258,24 +257,6 @@ final class UnboundPyControlWriteTest extends TestCase
 		clearstatcache();
 		// Owner read/write, group read, no other access (the command-channel model).
 		$this->assertSame('0640', substr(sprintf('%o', fileperms($this->channel())), -4));
-	}
-
-	public function testAtomicWriteRootLeavesNoStagingTempBehind(): void
-	{
-		$path = "{$this->tmp}/cmd";
-		$this->assertTrue(pfb_unbound_py_atomic_write_root($path, "x\n"));
-		$leftover = array_filter(scandir($this->tmp), static function ($f) {
-			return strpos($f, '.pfbctl_') === 0;
-		});
-		$this->assertSame([], array_values($leftover));
-	}
-
-	public function testAtomicWriteRootFailsWhenDirMissing(): void
-	{
-		// Staging dir absent -> tempnam fails -> FALSE, fail-safe (no crash).
-		$this->assertFalse(
-			pfb_unbound_py_atomic_write_root("{$this->tmp}/nope/deep/cmd", 'x')
-		);
 	}
 
 	// --- wait_control_applied: poll semantics -------------------------------

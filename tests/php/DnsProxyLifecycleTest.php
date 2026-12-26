@@ -783,8 +783,8 @@ final class DnsProxyLifecycleTest extends TestCase
 		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
 		$stage = "exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');";
 		$this->assertSame(1, substr_count($install, $stage), 'test bootstrap: the installer stages the module files once');
-		$this->assertStringContainsString($stage . ' update_status("Creating DNS proxy service...");', $install,
-			'the proxy block follows the staging command, with nothing in between');
+		$this->assertStringContainsString($stage . ' pfb_unbound_conf_ensure(); update_status("Creating DNS proxy service...");', $install,
+			'the proxy block follows the staging command and the Resolver configuration it reads, with nothing else in between');
 	}
 
 	// -----------------------------------------------------------------------

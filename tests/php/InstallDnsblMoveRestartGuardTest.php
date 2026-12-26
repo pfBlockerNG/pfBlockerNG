@@ -56,6 +56,23 @@ final class InstallDnsblMoveRestartGuardTest extends TestCase
 	}
 
 	/**
+	 * Staging can leave unbound.conf for pfSense to write. The pass of an installation ends before it reaches the Resolver, so the
+	 * installer asks for the configuration itself, before anything reads it or restarts Unbound.
+	 */
+	public function testTheInstallerHasTheConfigurationWrittenRightAfterStaging(): void
+	{
+		$src = self::installSource();
+
+		$stage = strpos($src, 'pfblockerng.sh dnsbl_cache stage');
+		$this->assertNotFalse($stage);
+		$ensure = strpos($src, 'pfb_unbound_conf_ensure()', $stage);
+		$this->assertNotFalse($ensure, 'the configuration is not asked for');
+		foreach (['pfb_dns_proxy_ready()', 'pfb_dns_proxy_restart()', "pfb_stop_start_unbound('')"] as $reader) {
+			$this->assertGreaterThan($ensure, strpos($src, $reader, $stage), $reader);
+		}
+	}
+
+	/**
 	 * No orphaned `$u_found` (a typo of `$ufound`) anywhere in install.inc: such a
 	 * variable is assigned but never read and silently breaks the restart-guard reset.
 	 */
