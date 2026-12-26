@@ -464,7 +464,13 @@ class TestRejectTally:
 
 
 def _build_with_allows(
-    allows: list[str], *, private: str = "honor", icann: str = "honor", permit: bool = False, provenance: str = "feed"
+    allows: list[str],
+    *,
+    private: str = "honor",
+    icann: str = "honor",
+    permit: bool = False,
+    provenance: str = "feed",
+    whitelist: tuple[str, ...] = (),
 ) -> P.BuildResult:
     """One feed blocks names at and below two suffixes; a second one holds the allows."""
     raw = {
@@ -491,7 +497,7 @@ def _build_with_allows(
         "psl_rules": _rules(),
         "psl_feed_private_policy": private,
         "psl_feed_icann_policy": icann,
-        "user_whitelist": [],
+        "user_whitelist": list(whitelist),
     }
     return P.build({"feeds": [block_row, allow_row]}, config, line_reader=lambda key: list(raw[key]))
 
@@ -564,6 +570,24 @@ class TestAllowAtSuffix:
         result = _build_with_allows(["@@||github.io^"], private=policy, icann=policy, provenance="user")
         assert not _is_blocked(result, "one.github.io")
         assert _reject_row(result, "ALLOW") == {}
+
+    @pytest.mark.parametrize("policy", ["ignore", "apex", "honor"])
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_the_whitelist_keeps_what_it_covers(self, shape: str, permit: bool, policy: str) -> None:
+        allows = [shape.format("github.io")]
+        result = _build_with_allows(allows, permit=permit, private=policy, whitelist=(".github.io",))
+        assert not _is_blocked(result, "github.io")
+        assert not _is_blocked(result, "one.github.io")
+        assert not _is_blocked(result, "www.github.io")
+        assert result.white_db["github.io"]["band"] == P.PRIO_USER_ALLOW
+
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_apex_adds_nothing_to_an_exact_whitelist_entry(self, shape: str, permit: bool) -> None:
+        allows = [shape.format("github.io")]
+        result = _build_with_allows(allows, permit=permit, private="apex", whitelist=("github.io",))
+        assert not _is_blocked(result, "github.io")
+        assert not _is_blocked(result, "www.github.io")  # a whitelist entry covers its www name
+        assert _is_blocked(result, "one.github.io")
 
     def test_an_exact_allow_at_a_suffix_is_kept_by_apex_and_not_counted(self) -> None:
         result = _build_with_allows([r"@@/^github\.io$/"], private="apex")
