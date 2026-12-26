@@ -690,7 +690,8 @@ What that means in practice:
 
 **AdBlock suffix handling** (collapsed section on DNSBL) is for a feed that
 lists a *suffix itself*, such as `github.io` or `com`. That is dangerous
-because it can blanket every site under that suffix.
+because it can blanket every site under that suffix. The choices cover the
+allows of a feed too.
 
 There are **two** policy dropdowns with the same three choices — one for
 shared-hosting suffixes (PSL PRIVATE, e.g. `github.io`) and one for public
@@ -698,9 +699,9 @@ suffixes (ICANN, e.g. `com`). Set them separately.
 
 | Choice | Effect |
 | --- | --- |
-| Ignore entirely | Drop that feed line |
-| Block the suffix apex only | Block only that exact name, not everything under it |
-| Honor list rules | Do what the list wrote, including an explicit wildcard |
+| Ignore entirely | Drop that feed line, block or allow |
+| Block the suffix apex only | Keep only that exact name, blocked or allowed |
+| Honor list rules | Do what the list wrote, block or allow, including an explicit wildcard |
 
 Your own custom list is not changed by this policy. Whole-TLD blocks still
 belong in **TLD Blacklist**.
