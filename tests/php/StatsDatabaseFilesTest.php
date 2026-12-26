@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_stats_db_new_file')]
 #[CoversFunction('pfb_stats_db_remove')]
 #[CoversFunction('pfb_stats_db_set_aside')]
+#[CoversFunction('pfb_stats_db_purge')]
 #[CoversFunction('pfb_stats_db_has_table')]
 #[CoversFunction('pfb_metrics_sqlite_snapshot')]
 #[CoversFunction('pfb_metrics_client_reconcile')]
@@ -77,7 +78,7 @@ final class StatsDatabaseFilesTest extends TestCase
 	{
 		$cases = [];
 		foreach (self::databases() as $name => [$table, $key]) {
-			foreach (['-wal', '-shm'] as $suffix) {
+			foreach (['-wal', '-shm', '-journal'] as $suffix) {
 				$cases["{$name} {$suffix}"] = [$table, $key, $suffix];
 			}
 		}
@@ -131,6 +132,8 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertRefused($table);
 
 		$this->assertSame(self::OTHER, file_get_contents($other));
+		clearstatcache();
+		$this->assertSame(2, stat($other)['nlink'], 'expected both names to stay');
 	}
 
 	#[DataProvider('sideFiles')]
@@ -155,22 +158,84 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertSame('fifo', filetype($GLOBALS['pfb'][$key]));
 	}
 
-	/** SQLite would put the pages of such a journal into the database. */
+	/** A journal left beside the database means that a transaction was cut off: the database is kept as it is, and a new one is made. */
 	#[DataProvider('databases')]
-	public function testAJournalLeftOfAnotherDatabaseChangesNothing(int $table, string $key): void
+	public function testADatabaseWithAJournalLeftBesideItIsSetAside(int $table, string $key): void
 	{
-		$path = $this->database($GLOBALS['pfb'][$key]);
-		$this->interruptedTransaction("{$this->dir}/elsewhere");
-		$this->assertTrue(copy("{$this->dir}/elsewhere-journal", "{$path}-journal"));
+		$path = $GLOBALS['pfb'][$key];
+		$this->interruptedTransaction($path);
+		$cut = (string) md5_file($path);
 		$GLOBALS['pfb']['sqlite_timeout'] = 100;
 
-		$handle = pfb_open_sqlite($table, 'old journal');
+		$handle = pfb_open_sqlite($table, 'journal left');
 
-		$this->assertInstanceOf(SQLite3::class, $handle);
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
 		$this->assertSame('ok', $handle->querySingle('PRAGMA integrity_check'));
-		$this->assertSame(7, @$handle->querySingle('SELECT n FROM kept'));
+		$this->assertFalse(@$handle->querySingle('SELECT count(*) FROM a'), 'expected a new database');
 		$handle->close();
-		$this->assertFileDoesNotExist("{$path}-journal");
+		$this->assertSame($cut, md5_file("{$path}.invalid"));
+		$this->assertOnlyDatabaseNames();
+	}
+
+	/** The metrics only read: what they find stays as it is, for the next open that writes. */
+	public function testAReaderLeavesADatabaseWithAJournalAsItIs(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		$this->interruptedTransaction($path);
+		$before = [md5_file($path), md5_file("{$path}-journal")];
+		$GLOBALS['pfb']['sqlite_timeout'] = 100;
+
+		$this->assertNull(pfb_metrics_sqlite_snapshot($path, 'SELECT count(*) AS n FROM a', 'absent', 'SELECT 1'));
+
+		clearstatcache();
+		$this->assertSame($before, [md5_file($path), @md5_file("{$path}-journal")]);
+		$this->assertFileDoesNotExist("{$path}.invalid");
+	}
+
+	/** The setting is not lost on the way: it is written into the database that stays, or the caller is told. */
+	public function testTheClientAddressSettingIsNotWrittenBesideAJournal(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		$this->interruptedTransaction($path);
+		$before = [md5_file($path), md5_file("{$path}-journal")];
+		$GLOBALS['pfb']['sqlite_timeout'] = 100;
+
+		$error = pfb_metrics_client_reconcile(TRUE);
+
+		$this->assertIsString($error);
+		clearstatcache();
+		$this->assertSame($before, [md5_file($path), @md5_file("{$path}-journal")]);
+	}
+
+	public function testTheClientAddressSettingGoesIntoAFinishedDatabase(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		$other = "{$this->dir}/elsewhere";
+		touch($other);
+		$this->assertTrue(link($other, $path)); // what an interrupted creation leaves
+
+		$this->assertNull(pfb_metrics_client_reconcile(TRUE));
+
+		$this->assertSame('', file_get_contents($other), 'expected the found file to stay empty');
+		$file = new SQLite3($path);
+		$this->assertSame(1, $file->querySingle('SELECT client_ip FROM dns_metric_settings WHERE row = 0'));
+		$file->close();
+	}
+
+	public function testTheClientAddressSettingWaitsForAnotherProcessThatMakesTheDatabase(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		touch($path);
+		$maker = fopen("{$this->dir}/run/pfb_stats_db.lock", 'ce');
+		$this->assertIsResource($maker);
+		$this->assertTrue(flock($maker, LOCK_EX | LOCK_NB));
+		$GLOBALS['pfb']['sqlite_timeout'] = 1;
+
+		$this->assertIsString(pfb_metrics_client_reconcile(TRUE));
+
+		clearstatcache();
+		$this->assertSame(0, filesize($path));
+		fclose($maker);
 	}
 
 	/** Only a file can be the journal of a running transaction; nothing waits for a folder to go away. */
@@ -226,6 +291,52 @@ final class StatsDatabaseFilesTest extends TestCase
 		$kept->close();
 	}
 
+	#[DataProvider('databases')]
+	public function testAFolderWithTheNameOfTheKeptCopyMakesWay(int $table, string $key): void
+	{
+		$path = $GLOBALS['pfb'][$key];
+		file_put_contents($path, str_repeat("not a database\n", 512));
+		$this->assertTrue(mkdir("{$path}.invalid/inside", 0700, TRUE));
+
+		$handle = @pfb_open_sqlite($table, 'unreadable');
+
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$handle->close();
+		$this->assertStringStartsWith('not a database', (string) @file_get_contents("{$path}.invalid"));
+	}
+
+	/** The table cannot even be made again in such a file. The first open says so, and the next one has a new database. */
+	#[DataProvider('databases')]
+	public function testADatabaseThatCannotBeRebuiltIsReplaced(int $table, string $key): void
+	{
+		$path = $GLOBALS['pfb'][$key];
+		$spec = pfb_sqlite_table_spec($table);
+		$column = $table === 1 ? 'counter' : 'row';
+		$db = new SQLite3($path);
+		$this->assertTrue($db->exec("{$spec['db_create']} BEGIN;"));
+		for ($i = 0; $i < 2000; $i++) {
+			$db->exec("INSERT INTO {$spec['db_table']} ({$column}) VALUES ({$i})");
+		}
+		$this->assertTrue($db->exec('COMMIT'));
+		$this->assertSame(2, $db->querySingle("SELECT rootpage FROM sqlite_master WHERE name = '{$spec['db_table']}'"));
+		$db->close();
+		$file = fopen($path, 'r+');
+		fseek($file, 4096);
+		fwrite($file, str_repeat("\xff", 4096));
+		fclose($file);
+
+		$first = @pfb_open_sqlite($table, 'damaged page');
+		if ($first instanceof SQLite3) {
+			$first->close();
+		}
+		$second = @pfb_open_sqlite($table, 'the next open');
+
+		$this->assertInstanceOf(SQLite3::class, $second, $this->errors());
+		$this->assertSame(0, $second->querySingle("SELECT count(*) FROM {$spec['db_table']}"));
+		$second->close();
+		$this->assertFileExists("{$path}.invalid");
+	}
+
 	public function testACopyThatCannotBeNamedIsNotLeftBehind(): void
 	{
 		$path = $GLOBALS['pfb']['dnsbl_info'];
@@ -249,6 +360,40 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertTrue(posix_mkfifo($source, 0600));
 		$this->assertFalse(pfb_stats_db_new_file("{$this->dir}/unbound", $source), 'a pipe');
 		$this->assertOnlyDatabaseNames();
+	}
+
+	/** The clean-up before a new database takes only what a creation left. */
+	public function testACopyInTheMakingIsNotCleanedUp(): void
+	{
+		$from = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$copy = pfb_stats_db_new_file("{$this->dir}/unbound", $from, '.pfbinvalid_');
+		$this->assertIsString($copy);
+		$this->assertStringStartsWith('.pfbinvalid_', basename($copy));
+
+		$this->assertTrue(pfb_stats_db_create($GLOBALS['pfb']['dnsbl_resolver']));
+
+		$this->assertFileExists($copy);
+	}
+
+	/** Without the settings nothing of the databases stays. */
+	public function testTheRemovalOfThePackageTakesEverything(): void
+	{
+		foreach (['dnsbl_info', 'dnsbl_resolver'] as $key) {
+			foreach (['', '-wal', '-shm', '-journal', '.invalid'] as $suffix) {
+				touch($GLOBALS['pfb'][$key] . $suffix);
+			}
+		}
+		foreach (['.pfbstats_a', '.pfbinvalid_b'] as $left) {
+			touch("{$this->dir}/unbound/{$left}");
+		}
+		touch("{$this->dir}/unbound/root.key");
+
+		pfb_stats_db_purge();
+
+		$this->assertSame(['root.key'], array_values(array_diff(scandir("{$this->dir}/unbound") ?: [], ['.', '..'])));
+		$this->assertFileDoesNotExist("{$this->dir}/run/pfb_stats_db.lock");
+		$removal = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
+		$this->assertMatchesRegularExpression('/if \(\$pfb\[\'keep\'\] !== PfbToggle::On\) \{[^}]*pfb_stats_db_purge\(\);/', $removal, 'expected it only without the settings');
 	}
 
 	/** @return array<string, array{int, string, string}> */
@@ -291,19 +436,49 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertStringContainsString('unreadable', $this->errors());
 	}
 
+	/** The journal of the next transaction is not the one that was waited for. */
+	public function testAJournalThatChangedSinceTheWaitSetsNothingAside(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$inode = fileinode($path);
+		touch("{$path}-journal");
+		$journal = fileinode("{$path}-journal");
+
+		$this->assertFalse(pfb_stats_db_set_aside($path, $inode, $journal + 1));
+		$this->assertFileExists($path);
+		$this->assertFileExists("{$path}-journal");
+
+		unlink("{$path}-journal");
+		$this->assertFalse(pfb_stats_db_set_aside($path, $inode, $journal), 'the transaction has ended');
+		$this->assertFileExists($path);
+
+		touch("{$path}-journal");
+		$this->assertTrue(pfb_stats_db_set_aside($path, $inode, (int) fileinode("{$path}-journal")));
+		$this->assertSame(["{$path}.invalid"], glob("{$path}*"));
+	}
+
 	/** Two processes can meet the same unreadable file; the second one must not set aside what the first one made since. */
 	public function testOnlyTheFileThatCouldNotBeReadIsSetAside(): void
 	{
 		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
 		$inode = fileinode($path);
 
-		pfb_stats_db_set_aside($path, $inode + 1);
+		file_put_contents("{$path}-wal", 'earlier');
+		$this->assertFalse(pfb_stats_db_set_aside($path, $inode + 1));
 		$this->assertFileExists($path);
+		$this->assertFileExists("{$path}-wal");
 		$this->assertFileDoesNotExist("{$path}.invalid");
 
-		pfb_stats_db_set_aside($path, $inode);
-		$this->assertFileDoesNotExist($path);
-		$this->assertFileExists("{$path}.invalid");
+		$maker = fopen("{$this->dir}/run/pfb_stats_db.lock", 'ce');
+		$this->assertIsResource($maker);
+		$this->assertTrue(flock($maker, LOCK_EX | LOCK_NB));
+		$GLOBALS['pfb']['sqlite_timeout'] = 1;
+		$this->assertFalse(pfb_stats_db_set_aside($path, $inode), 'expected no change while another process makes a database');
+		$this->assertFileExists($path);
+		fclose($maker);
+
+		$this->assertTrue(pfb_stats_db_set_aside($path, $inode));
+		$this->assertSame(["{$path}.invalid"], glob("{$path}*"), 'expected the files beside it to go with it');
 	}
 
 	/** The first PHP process that stopped between naming the empty file and handing it over leaves it like this. */
@@ -577,7 +752,7 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/old/{$old}");
 	}
 
-	/** SQLite puts the content of a -wal file into the database beside it. */
+	/** A -wal left beside the database is not part of the database the installer moves. */
 	#[DataProvider('movedDatabases')]
 	public function testTheInstallerLeavesOutWhatIsLeftOfAnotherDatabase(string $old, string $key): void
 	{
@@ -608,6 +783,42 @@ final class StatsDatabaseFilesTest extends TestCase
 
 		$this->assertFalse(file_exists($other), 'expected no file where the link points');
 		$this->assertTrue(is_link($GLOBALS['pfb'][$key]));
+		$this->assertFileExists("{$this->dir}/old/{$old}", 'expected the old database to wait for the next installation');
+	}
+
+	#[DataProvider('movedDatabases')]
+	public function testTheInstallerKeepsAVeryOldDatabaseItCouldNotMove(string $old, string $key): void
+	{
+		$this->database("{$this->dir}/old/{$old}");
+		$maker = fopen("{$this->dir}/run/pfb_stats_db.lock", 'ce');
+		$this->assertIsResource($maker);
+		$this->assertTrue(flock($maker, LOCK_EX | LOCK_NB));
+		$GLOBALS['pfb']['sqlite_timeout'] = 1;
+
+		$this->runInstallerMove();
+		$this->assertFileExists("{$this->dir}/old/{$old}");
+		$this->assertFileDoesNotExist($GLOBALS['pfb'][$key]);
+
+		fclose($maker);
+		$GLOBALS['pfb']['sqlite_timeout'] = 2000;
+		$this->runInstallerMove();
+		$this->assertFileDoesNotExist("{$this->dir}/old/{$old}");
+		$this->assertFileExists($GLOBALS['pfb'][$key]);
+	}
+
+	/** Once the module has its own database, the very old one is of no more use. */
+	#[DataProvider('movedDatabases')]
+	public function testTheInstallerDropsAVeryOldDatabaseThatHasASuccessor(string $old, string $key): void
+	{
+		$this->database("{$this->dir}/old/{$old}");
+		$path = $this->database($GLOBALS['pfb'][$key]);
+		$inode = fileinode($path);
+
+		$this->assertFalse($this->runInstallerMove());
+
+		clearstatcache();
+		$this->assertSame($inode, fileinode($path));
+		$this->assertFileDoesNotExist("{$this->dir}/old/{$old}");
 	}
 
 	public function testADatabaseIsRemovedOnlyWhileNoneIsMade(): void
@@ -641,12 +852,26 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertStringContainsString('dns_metric_totals', $all);
 
 		$this->assertSame([], $this->found('/.{20}(?<!pfb\.)sqlite_(?:master|schema)/', $all), 'the list of tables');
-		$this->assertSame(['PRAGMA table_info({$table})'], $this->found('/PRAGMA (?!\{\$|pfb\.)[a-z_]+\S*(?=")/', $all), 'a PRAGMA; table_info looks in every database');
+		// The IP cache is opened as its own file, and its user_version with it.
+		$this->assertSame(['PRAGMA table_info({$table})', 'PRAGMA user_version', 'PRAGMA user_version = {$id}'], $this->found('/PRAGMA (?!\{\$|pfb\.)[a-z_]+[^"\';]*(?=["\';])/', $all), 'a PRAGMA; table_info looks in every database');
 		$this->assertSame(['DROP TABLE pfb_private_details'],
-			$this->found('/(?:CREATE|DROP|ALTER) (?:TABLE|INDEX|TRIGGER|VIEW)(?: IF (?:NOT )?EXISTS)?+ (?!pfb\.|\{\$)\w+/', $all), 'a table; that one is temporary');
+			$this->found('/(?:CREATE|DROP|ALTER) (?:UNIQUE )?(?:TABLE|INDEX|TRIGGER|VIEW)(?: IF (?:NOT )?EXISTS)?+ (?!pfb\.|\{\$)\w+/', $all), 'a table; that one is temporary');
 		$this->assertSame(['new SQLite3($database', "new SQLite3(':memory:'"], $this->found('/new SQLite3\([^,)]*/', $all), 'an open');
 		$this->assertSame([], $this->found('/(?<!l)ch(?:own|grp)\([^,]*(?:database|dnsbl_info|dnsbl_resolver).{0,20}/', $all), 'an owner');
 		$this->assertSame([], $this->found('/unlink_if_exists\([^)]*dnsbl_(?:info|resolver)\'\]\}?"?\)/', $all), 'a removal');
+	}
+
+	/** Once the file is unbound's, nothing more is done to it by its name. */
+	public function testTheOwnerIsTheLastThingThatChanges(): void
+	{
+		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
+		$this->assertSame(1, preg_match('/function pfb_stats_db_create\(.*?(?=function pfb_)/s', $source, $function));
+		$group = strpos($function[0], 'lchgrp(');
+		$owner = strpos($function[0], 'lchown(');
+		$this->assertIsInt($group);
+		$this->assertIsInt($owner);
+		$this->assertLessThan($owner, $group);
+		$this->assertSame(1, substr_count($function[0], 'lchown('));
 	}
 
 	/** @return list<string> */

@@ -186,7 +186,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
             '$d->exec("CREATE TABLE lastclear (row INTEGER, lastipclear TEXT, lastdnsblclear TEXT);'
             " INSERT INTO lastclear VALUES (0, 'earlier', 'earlier')\");"
         )
-        made += _sh(vm, LISTING)
+        made += _sh(vm, f"mkdir -p {RESOLVER}.invalid/inside; {LISTING}")  # a folder with the name of the kept file
         opened = php(OPEN_BOTH)
         start()
         update()
@@ -344,6 +344,11 @@ def test_the_module_counts_while_php_reads(seen: dict[str, str]) -> None:
 @pytest.mark.parametrize("name", ("interrupted", "interrupted, module started"))
 def test_the_empty_file_is_replaced_and_keeps_its_owner(seen: dict[str, str], name: str) -> None:
     assert seen[name].count("left=root 0 1\n") == 2, seen[name]
+
+
+def test_a_database_of_root_is_kept_beside_the_new_one(seen: dict[str, str]) -> None:
+    kept = _files(_opened(seen["root's database"]).split("\nrc=", 1)[0]).get("pfb_py_resolver.sqlite.invalid", "")
+    assert kept.startswith("root:") and kept.endswith(" 0600 1 Regular File"), seen["root's database"]
 
 
 def test_an_empty_file_of_the_module_is_used(seen: dict[str, str]) -> None:
