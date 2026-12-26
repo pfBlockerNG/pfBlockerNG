@@ -316,7 +316,7 @@ $pfb['unbound_py_wh']	= '/var/unbound/pfb_py_whitelist.txt';
 $pfb['unbound_py_data']	= '/var/unbound/pfb_py_data.txt';
 $pfb['unbound_py_zone'] = '/var/unbound/pfb_py_zone.txt';
 $pfb['unbound_py_ss']	= '/var/unbound/pfb_py_ss.txt';
-$pfb['unbound_py_hsts']	= '/var/unbound/pfb_py_hsts.txt';	// SHIPPED file re-staged by dnsbl_cache_stage() cp -f; fingerprinted so a package update ships a new list and triggers a zero-downtime reload
+$pfb['unbound_py_hsts']	= '/var/unbound/pfb_py_hsts.txt';	// SHIPPED file: a new file renamed into place, left alone when it is equal; fingerprinted so a package update ships a new list and triggers a zero-downtime reload
 $pfb['unbound_py_psl']	= '/var/unbound/dnsbl_psl';	// SHIPPED PSL authority, staged/fingerprinted exactly like unbound_py_hsts above
 $pfb['unbound_py_hsts_src']	= '/usr/local/pkg/pfblockerng/pfb_py_hsts.txt';	// the shipped copies 'dnsbl_cache stage' copies to the two above
 $pfb['unbound_py_psl_src']	= '/usr/local/pkg/pfblockerng/dnsbl_psl';
@@ -3355,9 +3355,9 @@ function pfb_list_script_path(array $list, string $prefix, string $when, array $
 
 /* Return the ordered list of input paths the Python DNSBL module loads.
    These are fingerprinted before/after a pass to detect real changes.
-   Includes unbound_py_hsts: the shipped HSTS preload list re-staged by dnsbl_cache_stage()
-   via cp -f between the two fingerprint snapshots, so a package update that ships a new
-   list is detected (old chroot copy vs freshly staged copy differ) and triggers a reload.
+   Includes unbound_py_hsts: the shipped HSTS preload list re-staged by dnsbl_cache_stage(),
+   a new file renamed into place and left alone when it is equal, between the two fingerprint
+   snapshots, so a package update that ships a new list is detected (old chroot copy vs freshly staged copy differ) and triggers a reload.
    Excluded: unbound_py_count / unbound_py_regex_count / unbound_py_resident_count (Python-emitted outputs —
    including them makes every pass look changed), unbound_py_ss (has its own
    md5 gate via $safesearch_update; double-gating would suppress SafeSearch restarts), and
@@ -5176,6 +5176,8 @@ if (!defined('PFB_UNBOUND_CONTROL_WAIT')) {
 if (!defined('PFB_UNBOUND_INCLUDE_FILE')) {
 	define('PFB_UNBOUND_INCLUDE_FILE', '/var/unbound/pfb_unbound_include.inc');
 }
+
+const PFB_UNBOUND_CONF_NOT_SAVED = "\nThe DNS Resolver configuration could not be saved; the next Update tries again";
 
 // issue #3515: the experimental DNS proxy takes the Resolver's client-facing place, so the Resolver is moved onto
 // loopback through config.xml (its port and lo0 stay: pfSense keeps 127.0.0.1 in the firewall's resolv.conf) and
@@ -16755,6 +16757,9 @@ function pfb_unbound_dnsbl($mode) {
 	global $g, $pfb;
 	pfb_global();
 
+	// A patch left by an earlier pass is removed. This pass writes one when the configuration changes.
+	pfb_remove_nofollow(pfb_unbound_resolver_dir() . '/unbound.tmp');
+
 	// Reload config.xml to get any recent changes
 	config_read_file(FALSE, TRUE);
 
@@ -16820,102 +16825,104 @@ function pfb_unbound_dnsbl($mode) {
 		write_config('pfBlockerNG: saving Unbound custom options');
 	}
 
-	// Modify unbound.conf file as required
-	if (file_exists("{$pfb['dnsbldir']}/unbound.conf")) {
-		$conf = file("{$pfb['dnsbldir']}/unbound.conf");
-		if (empty($conf)) {
-			pfb_logger("\nDNS Resolver configuration file missing or empty, Exiting!", 1);
+	if ($mode == 'enabled' || $script !== NULL) {
+		// #468: the shipped-file list lives ONLY in 'dnsbl_cache stage' (single
+		// source of truth); it also mkdirs the chroot + nullfs mount-point dirs. It stays staged while Unbound
+		// is given any python script: the observer's boot hook is a staged file too.
+		exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1', $output, $status);
+	} else {
+		exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1', $output, $status);
+	}
+	if ($status === 1) {
+		pfb_logger("\nThe files of the DNS Resolver's folder could not all be written", 2);
+	}
+
+	$conf_path = "{$pfb['dnsbldir']}/unbound.conf";
+	$conf = pfb_unbound_conf_ensure() ? file($conf_path) : FALSE;
+	if ($conf === FALSE) {
+		pfb_logger("\n\n*** [ Unbound.conf file missing. Exiting! ] ***\n\n", 1);
+		return FALSE;
+	}
+
+	$unbound_py_script = FALSE;	// the wanted 'python:' script block is present
+
+	$u_update = FALSE;
+	$u_msg = '';
+	foreach ($conf as $key => $line) {
+
+		if (empty($line)) {
+			continue;
 		}
 
-		$unbound_py_script = FALSE;	// the wanted 'python:' script block is present
-
-		$u_update = FALSE;
-		$u_msg = '';
-		foreach ($conf as $key => $line) {
-
-			if (empty($line)) {
-				continue;
-			}
-
-			elseif (strpos($line, 'pfb_dnsbl.*conf') !== FALSE) {
-				// Orphaned native SafeSearch CNAME include (issue #149) -- always drop;
-				// the CNAME redirect is now done by pfb_unbound.py.
-				$u_update = TRUE;
-				$u_msg .= "  Removed orphaned DNSBL SafeSearch CNAME include\n";
-				unset($conf[$key]);
-			}
-
-			elseif (strpos($line, 'module-config:') !== FALSE) {
-				if ($script !== NULL) {
-					// Ensure the python module is loaded. The pfb_unbound.py script
-					// block is tracked separately ($unbound_py_script) and ensured
-					// after the loop, so do NOT infer its presence from this line.
-					if (strpos($line, 'module-config: "python') === FALSE) {
-						$u_update = TRUE;
-						$u_msg .= "  Added DNSBL Unbound Python mode\n";
-						$conf[$key] = str_replace('module-config: "', 'module-config: "python ', $line);
-					}
-				}
-				else {
-					// Only remove python module if the script is ours ('pfb_unbound' or the upstream observer)
-					if (strpos($line, 'module-config: "python') !== FALSE &&
-					    (in_array("python-script: pfb_unbound.py\n", $conf) ||
-					    in_array('python-script: ' . PFB_DNS_PROXY_OBSERVER . ".py\n", $conf))) {
-						$u_update = TRUE;
-						$u_msg .= "  Removed DNSBL Unbound Python mode\n";
-						$conf[$key] = str_replace('module-config: "python ', 'module-config: "', $line);
-					}
-				}
-			}
-
-			// Remove any DNSBL VIPs added to unbound.conf on 'disable'
-			elseif ((strpos($line, 'interface:') !== FALSE) && ($mode == 'disabled') &&
-			    !empty($pfb['dnsbl_vip4']) && (strpos($line, $pfb['dnsbl_vip4']) !== FALSE)) { 
-				$u_update = TRUE;
-				$u_msg .= "  Removed DNSBL VIP from Unbound Interface settings\n";
-				unset($conf[$key]);
-			}
-
-			elseif (strpos($line, 'python-script: pfb_unbound.py') !== FALSE ||
-			    strpos($line, 'python-script: ' . PFB_DNS_PROXY_OBSERVER . '.py') !== FALSE) {
-				if ($script !== NULL && strpos($line, "python-script: {$script}") !== FALSE) {
-					$unbound_py_script = TRUE;
-				} else {
-					$u_update = TRUE;
-					$u_msg .= "  Removed DNSBL Unbound Python mode script\n";
-					unset($conf[$key-1]); // remove 'python:' line above
-					unset($conf[$key]);
-				}
-			}
-		}
-
-		// Add python script line
-		if (!$unbound_py_script && $script !== NULL) {
+		elseif (strpos($line, 'pfb_dnsbl.*conf') !== FALSE) {
+			// Orphaned native SafeSearch CNAME include (issue #149) -- always drop;
+			// the CNAME redirect is now done by pfb_unbound.py.
 			$u_update = TRUE;
-			$u_msg .= "  Added DNSBL Unbound Python mode script\n";
-			$conf[] = "\npython:\npython-script: {$script}\n";
+			$u_msg .= "  Removed orphaned DNSBL SafeSearch CNAME include\n";
+			unset($conf[$key]);
 		}
 
-		if ($mode == 'enabled' || $script !== NULL) {
-			// #468: the shipped-file list lives ONLY in 'dnsbl_cache stage' (single
-			// source of truth); it also mkdirs the chroot + nullfs mount-point dirs. It stays staged while Unbound
-			// is given any python script: the observer's boot hook is a staged file too.
-			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
-		} else {
-			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1');
+		elseif (strpos($line, 'module-config:') !== FALSE) {
+			if ($script !== NULL) {
+				// Ensure the python module is loaded. The pfb_unbound.py script
+				// block is tracked separately ($unbound_py_script) and ensured
+				// after the loop, so do NOT infer its presence from this line.
+				if (strpos($line, 'module-config: "python') === FALSE) {
+					$u_update = TRUE;
+					$u_msg .= "  Added DNSBL Unbound Python mode\n";
+					$conf[$key] = str_replace('module-config: "', 'module-config: "python ', $line);
+				}
+			}
+			else {
+				// Only remove python module if the script is ours ('pfb_unbound' or the upstream observer)
+				if (strpos($line, 'module-config: "python') !== FALSE &&
+				    (in_array("python-script: pfb_unbound.py\n", $conf) ||
+				    in_array('python-script: ' . PFB_DNS_PROXY_OBSERVER . ".py\n", $conf))) {
+					$u_update = TRUE;
+					$u_msg .= "  Removed DNSBL Unbound Python mode\n";
+					$conf[$key] = str_replace('module-config: "python ', 'module-config: "', $line);
+				}
+			}
 		}
 
-		// Save changes to unbound.conf
-		if ($u_update) {
-			pfb_logger("\nDNS Resolver ( {$mode} ) unbound.conf modifications:\n{$u_msg}", 1);
-			@file_put_contents("{$pfb['dnsbldir']}/unbound.tmp", $conf, LOCK_EX);
-			@chown("{$pfb['dnsbldir']}/unbound.tmp", 'unbound');
-			@chgrp("{$pfb['dnsbldir']}/unbound.tmp", 'unbound');
-			return TRUE;
+		// Remove any DNSBL VIPs added to unbound.conf on 'disable'
+		elseif ((strpos($line, 'interface:') !== FALSE) && ($mode == 'disabled') &&
+		    !empty($pfb['dnsbl_vip4']) && (strpos($line, $pfb['dnsbl_vip4']) !== FALSE)) { 
+			$u_update = TRUE;
+			$u_msg .= "  Removed DNSBL VIP from Unbound Interface settings\n";
+			unset($conf[$key]);
+		}
+
+		elseif (strpos($line, 'python-script: pfb_unbound.py') !== FALSE ||
+		    strpos($line, 'python-script: ' . PFB_DNS_PROXY_OBSERVER . '.py') !== FALSE) {
+			if ($script !== NULL && strpos($line, "python-script: {$script}") !== FALSE) {
+				$unbound_py_script = TRUE;
+			} else {
+				$u_update = TRUE;
+				$u_msg .= "  Removed DNSBL Unbound Python mode script\n";
+				unset($conf[$key-1]); // remove 'python:' line above
+				unset($conf[$key]);
+			}
 		}
 	}
-	else {
-		pfb_logger("\n\n*** [ Unbound.conf file missing. Exiting! ] ***\n\n", 1);
+
+	// Add python script line
+	if (!$unbound_py_script && $script !== NULL) {
+		$u_update = TRUE;
+		$u_msg .= "  Added DNSBL Unbound Python mode script\n";
+		$conf[] = "\npython:\npython-script: {$script}\n";
+	}
+
+	// Save changes to unbound.conf
+	if ($u_update) {
+		pfb_logger("\nDNS Resolver ( {$mode} ) unbound.conf modifications:\n{$u_msg}", 1);
+		// /var/db and /var/unbound can be different file systems, so the patch is not renamed onto the conf.
+		$resolver = pfb_unbound_resolver_dir(TRUE);
+		if (!pfb_unbound_py_atomic_write("{$resolver}/unbound.tmp", implode('', $conf))) {
+			pfb_logger(PFB_UNBOUND_CONF_NOT_SAVED, 2);
+			return FALSE;
+		}
+		return TRUE;
 	}
 
 	return FALSE;
@@ -17892,10 +17899,9 @@ function pfb_unbound_py_atomic_write($path, $content, array $stream_ops=array())
 		return FALSE;
 	}
 
-	// Preserve the helper's existing best-effort ownership semantics: test/dev hosts
-	// need not have an unbound account, while appliance writes still request it.
-	@chown($tmp, 'unbound');
+	// The file stays root's. Its group is unbound, mode 0640.
 	@chgrp($tmp, 'unbound');
+	@chmod($tmp, 0640);
 
 	$rename_fn = $stream_ops['rename'] ?? static fn($from, $to) => @rename($from, $to);
 	if (!$rename_fn($tmp, $path)) {
@@ -17904,6 +17910,111 @@ function pfb_unbound_py_atomic_write($path, $content, array $stream_ops=array())
 		return FALSE;
 	}
 
+	return TRUE;
+}
+
+/**
+ * $path is a regular file of this process's user, with one name.
+ */
+function pfb_own_file(string $path): bool {
+	clearstatcache(TRUE, $path);
+	$stat = @lstat($path);
+	return $stat !== FALSE && ($stat['mode'] & 0170000) === 0100000 && $stat['uid'] === posix_geteuid() && $stat['nlink'] === 1;
+}
+
+/**
+ * The content when $path is this process's file and a line starts with "server:". Otherwise FALSE.
+ */
+function pfb_unbound_conf_read(string $path): string|false {
+	if (!pfb_own_file($path)) {
+		return FALSE;
+	}
+	$content = @file_get_contents($path);
+	if (!is_string($content) || $content === '') {
+		return FALSE;
+	}
+	foreach (explode("\n", $content) as $line) {
+		if (str_starts_with($line, 'server:')) {
+			return $content;
+		}
+	}
+	return FALSE;
+}
+
+/**
+ * TRUE when unbound.conf is a configuration. When it is not and the Resolver is on, pfSense writes it again.
+ */
+function pfb_unbound_conf_ensure(): bool {
+	global $pfb;
+
+	$path = "{$pfb['dnsbldir']}/unbound.conf";
+	if (pfb_unbound_conf_read($path) !== FALSE) {
+		return TRUE;
+	}
+	if (!config_path_enabled('unbound')) {
+		return FALSE;
+	}
+	// While booting, only until Unbound runs: later pfSense has started it and does not write its files again.
+	if (is_platform_booting() && !is_process_running('unbound')) {
+		return FALSE;
+	}
+	pfb_logger("\nThe DNS Resolver configuration cannot be used: pfSense writes it again", 1);
+	// The hook reads config.xml again. Settings not saved yet stay; the Resolver section is as pfSense left it.
+	$kept = config_get_path('');
+	services_unbound_configure(FALSE);
+	$kept['unbound'] = config_get_path('unbound');
+	config_set_path('', $kept);
+	return pfb_unbound_conf_read($path) !== FALSE;
+}
+
+/**
+ * Root's folder for the patched unbound.conf and the backup a failed start puts back. Mode 0700, and only made when
+ * something is written there.
+ */
+function pfb_unbound_resolver_dir(bool $make = FALSE): string {
+	global $pfb;
+	$dir = "{$pfb['dbdir']}/resolver";
+	if ($make) {
+		if (!is_dir($dir)) {
+			@mkdir($dir, 0700, TRUE);
+		}
+		if (is_dir($dir) && !is_link($dir)) {
+			@chmod($dir, 0700);
+		}
+	}
+	return $dir;
+}
+
+/**
+ * TRUE when there is no patch, or the patch replaced unbound.conf and was removed.
+ * FALSE when the backup or the conf could not be written: the conf stays and the function itself leaves the patch.
+ */
+function pfb_unbound_conf_publish(): bool {
+	global $pfb;
+	$dir = pfb_unbound_resolver_dir();
+	$patch = "{$dir}/unbound.tmp";
+	$backup = "{$dir}/unbound.bk";
+	$conf = "{$pfb['dnsbldir']}/unbound.conf";
+	if (!pfb_own_file($patch)) {
+		return TRUE;
+	}
+	$next = file_get_contents($patch);
+	if ($next === FALSE) {
+		return FALSE;
+	}
+	$live = pfb_unbound_conf_read($conf);
+	if ($live !== FALSE) {
+		if (!pfb_unbound_py_atomic_write($backup, $live)) {
+			pfb_remove_nofollow($backup);
+			return FALSE;
+		}
+	} else {
+		pfb_remove_nofollow($backup);
+	}
+	if (!pfb_unbound_py_atomic_write($conf, $next)) {
+		return FALSE;
+	}
+	pfb_remove_nofollow($patch);
 	return TRUE;
 }
 
@@ -18131,12 +18242,17 @@ function pfb_unbound_py_raw_artifacts(array $pfb): array {
 	return $paths;
 }
 
+/**
+ * Remove $path. A link is removed as a link. rmdir_recursive() would remove the folder it names.
+ */
+function pfb_remove_nofollow(string $path): void {
+	exec('/bin/rm -rf ' . escapeshellarg($path) . ' 2>/dev/null');
+	clearstatcache(TRUE, $path);
+}
+
 function pfb_unbound_py_remove_raw_artifact(string $path): bool {
-	if (is_dir($path) && !is_link($path)) {
-		rmdir_recursive($path);
-	} else {
-		@unlink($path);
-	}
+	pfb_remove_nofollow($path);
+	clearstatcache(TRUE, $path);
 	return !file_exists($path) && !is_link($path);
 }
 
@@ -18362,71 +18478,10 @@ function pfb_unbound_py_wait_control_applied($seq, $timeout_s = 5) {
 }
 
 
-// PFBL-03: atomically publish the DNSBL-control command channel to the chroot
-// (/var/unbound/pfb_py_control). Mirrors pfb_unbound_py_atomic_write (stage -> fwrite ->
-// fflush -> fsync -> rename) but uses a COMMAND-CHANNEL permission model rather than the
-// data model: the published file keeps owner ROOT, group unbound, mode 0640 -- root
-// WRITES, unbound READS via its group, no write for group/other, no access for other.
-// The authorization is therefore purely "only root may write": the channel is unwritable
-// by the unbound user that consumes it (and by everyone else). This is why the data
-// publisher (which chowns to owner unbound) is NOT reused here. Returns TRUE on success;
-// no die()/exit() -- a failure is logged + returned FALSE.
-function pfb_unbound_py_atomic_write_root($path, $content) {
-	$dir = dirname($path);
-	$tmp = @tempnam($dir, '.pfbctl_');
-	if ($tmp === FALSE) {
-		pfb_logger("\nPFBL-03: failed to stage control write for [ {$path} ]", 2);
-		return FALSE;
-	}
-
-	$fh = @fopen($tmp, 'wb');
-	if ($fh === FALSE) {
-		@unlink($tmp);
-		pfb_logger("\nPFBL-03: failed to open control staging file [ {$tmp} ]", 2);
-		return FALSE;
-	}
-
-	// Require the FULL content to land (fwrite returns the byte count, not just
-	// TRUE/FALSE) and that the durability barrier itself succeeds, so a truncated or
-	// unflushed command record is never published as success.
-	$written = @fwrite($fh, $content);
-	$ok = ($written === strlen($content));
-	if ($ok) {
-		// Durably persist the staged bytes before the rename so a crash cannot
-		// expose a half-written command record.
-		$ok = (@fflush($fh) && @fsync($fh));
-	}
-	@fclose($fh);
-
-	if (!$ok) {
-		@unlink($tmp);
-		pfb_logger("\nPFBL-03: failed to write control staging file [ {$tmp} ]", 2);
-		return FALSE;
-	}
-
-	// Command-channel permission model: owner root, group unbound, mode 0640. Set it on
-	// the staging inode so the rename publishes the correctly-owned/permissioned file
-	// atomically. root is the staging file's owner already (the package runs as root);
-	// set the group explicitly so the consuming (chrooted) unbound user can READ it, and
-	// the mode so only the owner may write.
-	@chown($tmp, 'root');
-	@chgrp($tmp, 'unbound');
-	@chmod($tmp, 0640);
-
-	if (!@rename($tmp, $path)) {
-		@unlink($tmp);
-		pfb_logger("\nPFBL-03: failed to publish control channel [ {$path} ]", 2);
-		return FALSE;
-	}
-
-	return TRUE;
-}
-
-
 // PFBL-03: root-only DNSBL-control writer. Validates command + argument (bypass IP via
 // PFB_FILTER_IP, duration via PFB_FILTER_NUM clamped 1-3600), assembles a JSON record with a
 // monotonically-advancing SEQUENCE, and atomically publishes to the privileged command channel
-// (root:unbound 0640, pfb_unbound_py_atomic_write_root). pfb_unbound.py's control-watcher
+// (root:unbound 0640, pfb_unbound_py_atomic_write). pfb_unbound.py's control-watcher
 // consumes a record only when its seq advances and re-validates every argument itself — writer
 // + reader form a dual-validation boundary. $cmd: disable|enable|addbypass|removebypass; $ip
 // required for add/removebypass; $duration optional 1-3600s. Returns the published sequence
@@ -18507,7 +18562,7 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 		return FALSE;
 	}
 
-	if (!pfb_unbound_py_atomic_write_root($channel, $payload . "\n")) {
+	if (!pfb_unbound_py_atomic_write($channel, $payload . "\n")) {
 		@flock($lock, LOCK_UN);
 		@fclose($lock);
 		return FALSE;
@@ -21409,7 +21464,8 @@ function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 	$pfb['dnsbl_publish_failed'] = TRUE;
 	$pfb['dnsbl_accounting_failed'] = TRUE;
 	$retry = "{$pfb['dnsbl_file']}.reload";
-	$retry_recorded ??= (@file_get_contents($retry) === 'accounting' || pfb_unbound_py_atomic_write_root($retry, 'accounting'));
+	$retry_recorded ??= ((pfb_own_file($retry) && @file_get_contents($retry) === 'accounting')
+		|| pfb_unbound_py_atomic_write($retry, 'accounting'));
 	if (!$retry_recorded) {
 		$notice = "DNSBL accounting retry could not be recorded [ {$retry} ]. Repair the marker or storage, then run Force Parse.";
 		pfb_logger("\n{$notice}", 2);
@@ -21474,6 +21530,12 @@ function pfb_dnsbl_tld_stats_finalize(array $group_counts): bool {
 function pfb_stop_start_unbound($type) {
 	global $g, $pfb;
 
+	if (config_path_enabled('unbound') && pfb_unbound_conf_read("{$pfb['dnsbldir']}/unbound.conf") === FALSE) {
+		$msg = 'The DNS Resolver configuration cannot be used; Unbound is not restarted';
+		pfb_logger("\n{$msg}", 2);
+		return array('result' => array($msg), 'retval' => -1, 'start_completed' => FALSE);
+	}
+
 	// TRUE only after the supervisor's completion record has been validated. Pre-start,
 	// supervision, and expiry failures leave it FALSE.
 	$final = array('start_completed' => FALSE);
@@ -21525,8 +21587,11 @@ function pfb_stop_start_unbound($type) {
 		}
 	}
 
-	// Add/Remove additional python mounts
-	if (file_exists(PFB_UNBOUND_INCLUDE_FILE)) {
+	// The hook file stays staged while DNSBL is off. Include it only while the Resolver names our script,
+	// so a pass with DNSBL off does not run it.
+	$unbound_script = (string) config_get_path('unbound/python_script', '');
+	if (file_exists(PFB_UNBOUND_INCLUDE_FILE) && config_path_enabled('unbound', 'python')
+	    && in_array($unbound_script, array('pfb_unbound', PFB_DNS_PROXY_OBSERVER), TRUE)) {
 		$g['pfblockerng_include_verbose'] = TRUE;
 		pfb_logger("\nAdditional mounts{$type}:", 1);
 		require_once(PFB_UNBOUND_INCLUDE_FILE);
@@ -22054,7 +22119,7 @@ function pfb_dnsbl_apply_retry(): void {
 	    && pfb_unbound_py_mode_active()
 	    && pfb_unbound_py_host_running()
 	    && empty($pfb['dnsbl_python_unmount'])
-	    && !file_exists("{$pfb['dnsbldir']}/unbound.tmp")) {
+	    && !file_exists(pfb_unbound_resolver_dir() . '/unbound.tmp')) {
 		$declined = "{$pfb['dbdir']}/pfb_dnsbl_retry.ramdecline";
 		if (pfb_unbound_py_swap_fits_ram()) {
 			unlink_if_exists($declined);
@@ -22113,8 +22178,8 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	}
 
 	// ZERO-DOWNTIME DATA FAST PATH (no restart). Eligible iff this is a data-only update
-	// in the live python mode, its host (Unbound or the DNS proxy) is up, NO config change is staged (a pending
-	// unbound.tmp or an unmount-in-progress means the resolver config changed -> restart),
+	// in the live python mode, its host (Unbound or the DNS proxy) is up, NO config change is staged (a patched
+	// unbound.conf waiting in root's folder, or an unmount in progress, means the Resolver's configuration changed, so it restarts),
 	// and the primary RAM gate says the ~2x transient build fits. Otherwise fall through
 	// to the restart path below (also the fallback when the swap is unavailable).
 	if ($datapath &&
@@ -22122,7 +22187,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	    pfb_unbound_py_mode_active() &&
 	    pfb_unbound_py_host_running() &&
 	    empty($pfb['dnsbl_python_unmount']) &&
-	    !file_exists("{$pfb['dnsbldir']}/unbound.tmp")) {
+	    !file_exists(pfb_unbound_resolver_dir() . '/unbound.tmp')) {
 
 		if (pfb_unbound_py_swap_fits_ram()) {
 			// Suppress the DNSBL Queries daemon's control-socket use during the swap +
@@ -22231,11 +22296,17 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	}
 	elseif ($final['retval'] != 0) {
 
-		@copy("{$pfb['dnsbldir']}/unbound.conf", "{$pfb['dnsbldir']}/unbound.conf.error");
+		$conf_path = "{$pfb['dnsbldir']}/unbound.conf";
+		if (pfb_own_file($conf_path)) {
+			pfb_unbound_py_atomic_write("{$conf_path}.error", (string) file_get_contents($conf_path));
+		}
 		if ($mode == 'enabled') {
 			$log = "\nDNSBL {$mode} FAIL  *** Fix error(s) and run an Update (Run Scope: DNSBL)! ***\n";
-			if (file_exists("{$pfb['dnsbldir']}/unbound.bk")) {
-				@rename("{$pfb['dnsbldir']}/unbound.bk", "{$pfb['dnsbldir']}/unbound.conf");
+			// Only a configuration in root's folder is put back. Nothing in the Resolver's folder is.
+			$backup = pfb_unbound_resolver_dir() . '/unbound.bk';
+			$previous = pfb_unbound_conf_read($backup);
+			if ($previous !== FALSE && pfb_unbound_py_atomic_write("{$pfb['dnsbldir']}/unbound.conf", $previous)) {
+				pfb_remove_nofollow($backup);
 			}
 			pfb_logger("{$log}", 2);
 		}
@@ -22309,6 +22380,8 @@ function pfb_unbound_clear_work_files() {
 	foreach (array( $pfb['dnsbl_cache'],
 			"{$pfb['dnsbl_cache']}-wal",
 			"{$pfb['dnsbl_cache']}-shm",
+			pfb_unbound_resolver_dir() . '/unbound.bk',
+			pfb_unbound_resolver_dir() . '/unbound.tmp',
 			"{$pfb['dnsbldir']}/unbound.bk",
 			"{$pfb['dnsbldir']}/unbound.tmp",
 			"{$pfb['dnsbl_file']}.bk",
@@ -22355,14 +22428,19 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	// Create file marker to disable DNSBL Queries daemon to avoid unbound-control collisions
 	touch("{$pfb['dnsbl_file']}.sync");
 
-	// Marker file(s) to instruct Unbound to be reloaded
+	// The marker counts, and is read, only when it is this process's own file. Anything else of that name is removed.
+	$reload = "{$pfb['dnsbl_file']}.reload";
+	$reload_own = pfb_own_file($reload);
+	if (!$reload_own) {
+		pfb_remove_nofollow($reload);
+	}
 	if ($pfb['reuse_dnsbl'] == 'on' ||
-	    file_exists("{$pfb['dnsbl_file']}.reload") ||
+	    $reload_own ||
 	    pfb_unlock_pending($pfb['dnsbl_unlock'])) {
 
 		$pfbupdate = TRUE;
-		if (@file_get_contents("{$pfb['dnsbl_file']}.reload") !== 'accounting') {
-			unlink_if_exists("{$pfb['dnsbl_file']}.reload");
+		if (!$reload_own || @file_get_contents($reload) !== 'accounting') {
+			unlink_if_exists($reload);
 		}
 
 		// ADR-06 (#51): re-lock the temporary unlocks on this reload (Cron/Force
@@ -22380,10 +22458,9 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		}
 	}
 
-	// Backup existing unbound.conf and rename new unbound.conf file
-	if (file_exists("{$pfb['dnsbldir']}/unbound.tmp")) {
-		@copy("{$pfb['dnsbldir']}/unbound.conf", "{$pfb['dnsbldir']}/unbound.bk");
-		@rename("{$pfb['dnsbldir']}/unbound.tmp", "{$pfb['dnsbldir']}/unbound.conf");
+	// The next pass builds a patch that could not be saved again.
+	if (!pfb_unbound_conf_publish()) {
+		pfb_logger(PFB_UNBOUND_CONF_NOT_SAVED, 2);
 	}
 
 	// When pfBlockerNG is disabled and 'keep blocklists' is disabled.
@@ -32261,7 +32338,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		}
 	}
 
-	exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1');
+	exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache remove >/dev/null 2>&1');
 
 	// Remove widget (code from Snort deinstall)
 	$pfb['widgets'] = config_get_path('widgets/sequence', '');

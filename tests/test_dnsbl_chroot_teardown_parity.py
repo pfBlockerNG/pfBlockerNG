@@ -1,7 +1,7 @@
 """DNSBL chroot teardown stays wired to the shell's single source of truth.
 
-`dnsbl_cache stage` owns ``PFB_PY_SHIPPED`` and both PHP consumers must invoke
-`dnsbl_cache teardown`; the shell operation derives the static set, including
+`dnsbl_cache stage` owns ``PFB_PY_SHIPPED``; the pass with DNSBL off must invoke `dnsbl_cache teardown`
+and the package's removal `dnsbl_cache remove`; the shell operation derives the static set, including
 the same-basename PSL authority. No PHP teardown block may duplicate those basenames.
 """
 
@@ -29,8 +29,9 @@ def _shipped_files() -> list[str]:
 
 def test_both_chroot_teardown_consumers_call_the_derived_shell_operation() -> None:
     source = INC.read_text()
-    teardown_call = "exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1');"
-    assert source.count(teardown_call) == 2
+    for operation in ("teardown", "remove"):
+        call = f"exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache {operation} >/dev/null 2>&1'"
+        assert source.count(call) == 1, operation
     assert not re.search(
         r"""unlink_if_exists\("\{\$g\['unbound_chroot_path'\]\}/pfb_[^"]+"\)""",
         source,

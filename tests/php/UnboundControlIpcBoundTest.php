@@ -70,6 +70,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$this->assertNotFalse($dir);
 		$this->assertTrue(unlink($dir) && mkdir($dir, 0700));
 		$this->dir = $dir;
+		file_put_contents("{$dir}/unbound.conf", "server:\n");	// Unbound is restarted only with a configuration
 	}
 
 	protected function tearDown(): void
@@ -476,7 +477,8 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$newConfig = "server:\n\tmodule-config: \"python validator iterator\"\n";
 		$oldConfig = "server:\n\tmodule-config: \"validator iterator\"\n";
 		file_put_contents("{$this->dir}/unbound.conf", $newConfig);
-		file_put_contents("{$this->dir}/unbound.bk", $oldConfig);
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $oldConfig);
 		$start = $this->startCommand('timeout', 'exec sleep 20');
 		$run = $this->runIsolated(
 			"\$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;\n"
@@ -490,7 +492,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$this->assertSame(['timeout'], $this->startAttempts(),
 			"a timed-out {$mode} start must not be retried as though the config were invalid");
 		$this->assertSame($newConfig, file_get_contents("{$this->dir}/unbound.conf"));
-		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/unbound.bk"));
+		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/resolver/unbound.bk"));
 		$this->assertFileDoesNotExist("{$this->dir}/unbound.conf.error");
 		$this->assertNotContains('status', $run['control'],
 			'a timed-out start must not confirm an unrelated resolver');
@@ -502,7 +504,8 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$newConfig = "server:\n\tmodule-config: \"python validator iterator\"\n";
 		$oldConfig = "server:\n\tmodule-config: \"validator iterator\"\n";
 		file_put_contents("{$this->dir}/unbound.conf", $newConfig);
-		file_put_contents("{$this->dir}/unbound.bk", $oldConfig);
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $oldConfig);
 		$start = $this->startCommand('exit-124', 'exit 124');
 		$run = $this->runIsolated(
 			"\$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;\n"
@@ -514,7 +517,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$this->assertSame(['exit-124'], $this->startAttempts(),
 			'a completed status 124 is conservatively preserved without a config retry');
 		$this->assertSame($newConfig, file_get_contents("{$this->dir}/unbound.conf"));
-		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/unbound.bk"));
+		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/resolver/unbound.bk"));
 		$this->assertFileDoesNotExist("{$this->dir}/unbound.conf.error");
 		$this->assertNotContains('status', $run['control']);
 	}
@@ -524,7 +527,8 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$newConfig = "server:\n\tmodule-config: \"python validator iterator\"\n";
 		$oldConfig = "server:\n\tmodule-config: \"validator iterator\"\n";
 		file_put_contents("{$this->dir}/unbound.conf", $newConfig);
-		file_put_contents("{$this->dir}/unbound.bk", $oldConfig);
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $oldConfig);
 		$start = $this->startCommand('unstageable', 'exit 0');
 		$root = dirname(__DIR__, 2);
 		$stopChecks = "{$this->dir}/stop-checks";
@@ -549,7 +553,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$this->assertSame(["stop", "stop"], file($stopChecks, FILE_IGNORE_NEW_LINES),
 			'staging failure must not repeat the restart stop phase');
 		$this->assertSame($newConfig, file_get_contents("{$this->dir}/unbound.conf"));
-		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/unbound.bk"));
+		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/resolver/unbound.bk"));
 		$this->assertFileDoesNotExist("{$this->dir}/unbound.conf.error");
 		$this->assertNotContains('status', $run['control']);
 		$this->assertStringContainsString('config left unchanged', $run['log']);
@@ -560,7 +564,8 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$newConfig = "server:\n";
 		$oldConfig = "server:\n\tverbosity: 1\n";
 		file_put_contents("{$this->dir}/unbound.conf", $newConfig);
-		file_put_contents("{$this->dir}/unbound.bk", $oldConfig);
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $oldConfig);
 		$start = $this->startCommand('never-ran', 'exit 0');
 		$phpCli = $this->startCommand('supervisor-exit-zero', 'exit 0');
 		$run = $this->runIsolated(
@@ -575,7 +580,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$this->assertSame(['supervisor-exit-zero'], $this->startAttempts(),
 			'the configured start command must not run when its supervisor exits first');
 		$this->assertSame($newConfig, file_get_contents("{$this->dir}/unbound.conf"));
-		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/unbound.bk"));
+		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/resolver/unbound.bk"));
 		$this->assertNotContains('status', $run['control'],
 			'an incomplete start must not query a daemon another actor started');
 	}
@@ -620,7 +625,8 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$newConfig = "server:\n\tmodule-config: \"python validator iterator\"\n";
 		$oldConfig = "server:\n\tmodule-config: \"validator iterator\"\n";
 		file_put_contents("{$this->dir}/unbound.conf", $newConfig);
-		file_put_contents("{$this->dir}/unbound.bk", $oldConfig);
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", $oldConfig);
 		$count = escapeshellarg("{$this->dir}/retry-count");
 		$start = $this->startCommand('retry-success',
 			"n=\$(cat {$count} 2>/dev/null || printf 0)\n"
@@ -644,7 +650,8 @@ final class UnboundControlIpcBoundTest extends TestCase
 	public function testTimedOutRecoveryRetryCannotCreditAnUnrelatedDaemon(): void
 	{
 		file_put_contents("{$this->dir}/unbound.conf", "server:\nnew\n");
-		file_put_contents("{$this->dir}/unbound.bk", "server:\nold\n");
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", "server:\nold\n");
 		$count = escapeshellarg("{$this->dir}/retry-count");
 		$start = $this->startCommand('retry-timeout',
 			"n=\$(cat {$count} 2>/dev/null || printf 0)\n"
@@ -667,7 +674,8 @@ final class UnboundControlIpcBoundTest extends TestCase
 	public function testIncompleteRecoveryRetryCannotCreditAnUnrelatedDaemon(): void
 	{
 		file_put_contents("{$this->dir}/unbound.conf", "server:\nnew\n");
-		file_put_contents("{$this->dir}/unbound.bk", "server:\nold\n");
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", "server:\nold\n");
 		$start = $this->startCommand('retry-incomplete', 'exit 1');
 		$count = escapeshellarg("{$this->dir}/php-count");
 		$realPhp = escapeshellarg(PHP_BINARY);

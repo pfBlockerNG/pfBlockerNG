@@ -63,6 +63,25 @@ final class PfbUnboundClearWorkFilesTest extends TestCase
 		$this->assertFileDoesNotExist($legacy, 'a stray pre-upgrade DNSBL_TLD.txt must be swept opportunistically');
 	}
 
+	/** Earlier versions kept the patch and the backup in the Resolver's folder. */
+	public function testTheConfPatchAndItsBackupAreRemovedInBothFolders(): void
+	{
+		$saved = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$GLOBALS['pfb']['dbdir'] = "{$this->workdir}/db";
+		mkdir("{$this->workdir}/db/resolver", 0700, TRUE);
+		$files = [];
+		foreach (['dnsbldir', 'db/resolver'] as $folder) {
+			foreach (['unbound.tmp', 'unbound.bk'] as $name) {
+				file_put_contents($files[] = "{$this->workdir}/{$folder}/{$name}", 'old');
+			}
+		}
+
+		pfb_unbound_clear_work_files();
+		$GLOBALS['pfb']['dbdir'] = $saved;
+
+		$this->assertSame([], array_values(array_filter($files, 'file_exists')));
+	}
+
 	public function testAbsentLegacyDnsblTldTxtIsANoOp(): void
 	{
 		$legacy = "{$this->workdir}/dnsdir/DNSBL_TLD.txt";

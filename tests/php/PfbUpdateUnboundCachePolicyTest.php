@@ -104,11 +104,7 @@ final class PfbUpdateUnboundCachePolicyTest extends TestCase
 			$GLOBALS['pfb_test_sysctl'],
 			$GLOBALS['pfb_test_unbound_py_sentinel_published']
 		);
-		foreach (glob("{$this->dir}/*") ?: [] as $file) {
-			@unlink($file);
-		}
-		@rmdir("{$this->dir}/dnsdir");
-		@rmdir($this->dir);
+		rmdir_recursive($this->dir);
 	}
 
 	private function installRecorder(string $log): void
@@ -155,6 +151,69 @@ final class PfbUpdateUnboundCachePolicyTest extends TestCase
 		$lines = file_exists($log) ? (file($log, FILE_IGNORE_NEW_LINES) ?: []) : [];
 		$this->assertSame([], $lines,
 			'default-disabled bulk cache clearing must retain Unbound cache after a successful swap');
+	}
+
+	/** Earlier versions kept the patch in the Resolver's folder: one left there is not used. */
+	public function testAPatchInTheFormerFolderIsNotUsedAndTheSwapGoesOn(): void
+	{
+		$this->installRecorder("{$this->dir}/control.log");
+		$this->installAppliedMarkerWatcher();
+		file_put_contents("{$this->dir}/unbound.tmp", "server:\n\tverbosity: 1\n");
+
+		pfb_update_unbound('enabled', FALSE, FALSE);
+
+		$this->assertSame("python-script: pfb_unbound.py\n", file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertStringContainsString('[ zero-downtime swap ] completed', (string) file_get_contents($GLOBALS['pfb']['log']));
+	}
+
+	/** A patch that waits means the Resolver's configuration changed: the lists are not swapped into the running one. */
+	public function testAWaitingConfPatchMeansNoSwapAndNoRetry(): void
+	{
+		$this->installRecorder("{$this->dir}/control.log");
+		$this->installAppliedMarkerWatcher();
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.tmp", "server:\n");
+		file_put_contents("{$this->dir}/pfb_py_reload.applied", "0\n");	// not converged
+
+		pfb_dnsbl_apply_retry();
+		$this->assertSame("1\n", file_get_contents("{$this->dir}/pfb_py_reload"), 'no retry');
+		pfb_reload_unbound('enabled', FALSE, TRUE);
+		$this->assertStringNotContainsString('zero-downtime swap', (string) @file_get_contents($GLOBALS['pfb']['log']));
+
+		unlink("{$this->dir}/resolver/unbound.tmp");
+		pfb_dnsbl_apply_retry();
+		$this->assertSame("2\n", file_get_contents("{$this->dir}/pfb_py_reload"), 'without a patch the retry runs');
+	}
+
+	/** The pass says so, does not swap the lists into the running Resolver, and goes on. */
+	public function testAConfPatchThatCouldNotBeSavedIsReported(): void
+	{
+		$this->installRecorder("{$this->dir}/control.log");
+		$this->installAppliedMarkerWatcher();
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.tmp", "server:\n");
+		unlink("{$this->dir}/unbound.conf");
+		mkdir("{$this->dir}/unbound.conf/in", 0700, TRUE);	// a file cannot be renamed over it; root too
+
+		pfb_update_unbound('enabled', FALSE, FALSE);
+
+		$this->assertStringContainsString("DNS Resolver configuration could not be saved", (string) file_get_contents($GLOBALS['pfb']['errlog']));
+		$log = (string) file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertStringNotContainsString('zero-downtime swap', $log);
+		$this->assertStringContainsString('DNSBL update [', $log, 'the pass goes on');
+	}
+
+	/** Only a regular file is the marker; anything else of that name is removed and asks for no reload. */
+	public function testAReloadMarkerThatIsNoRegularFileIsRemoved(): void
+	{
+		$this->installRecorder("{$this->dir}/control.log");
+		$this->installAppliedMarkerWatcher();
+		posix_mkfifo("{$this->dir}/pfb_dnsbl.reload", 0600);
+
+		pfb_update_unbound('enabled', FALSE, FALSE);
+
+		$this->assertFalse(file_exists("{$this->dir}/pfb_dnsbl.reload"));
+		$this->assertStringContainsString('[ zero-downtime swap ] completed', (string) file_get_contents($GLOBALS['pfb']['log']));
 	}
 
 	public function testEnabledBulkSwapFlushesOnlyAfterAppliedGeneration(): void

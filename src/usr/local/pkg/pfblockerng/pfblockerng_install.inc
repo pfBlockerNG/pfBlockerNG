@@ -809,6 +809,8 @@ unlink_if_exists('/var/db/pfblockerng/dnsbl.sqlite');
  * chroot + nullfs mount-point dirs, so a fresh RAM-disk /var (e.g. after an upgrade
  * with RAM Disks enabled) can't make the copy fail. */
 exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
+// An installation ends before it reaches the Resolver, so the configuration is asked for here.
+pfb_unbound_conf_ensure();
 
 // Create DNS proxy service once its runtime files are staged (it reads its module, lists and ini only at start):
 // restart it while the Resolver is moved aside for it and it does not serve, and wait for it to become ready (a proxy that does not
