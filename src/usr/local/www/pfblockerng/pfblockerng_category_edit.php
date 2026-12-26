@@ -835,8 +835,13 @@ if ($_POST && isset($_POST['save'])) {
 		// issue #3955: the row at this index must still be the group this form loaded ('' for a new one: a row that is still free).
 		// Compared as posted, never sanitized: it names a stored value.
 		$pfb_loaded_name = $_POST['aliasname_loaded'] ?? NULL;
+		// issue #4111: the names of the other groups as Core reads them. Core takes only the first group of a name.
+		$pfb_other_names = preg_replace('/\W/', '',
+			array_column(array_diff_key(PfbConfig::readSection("installedpackages/{$conf_type}/config"), [$rowid => TRUE]), 'aliasname'));
 		if (!is_string($pfb_loaded_name) || $pfb_loaded_name !== config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '')) {
 			$input_errors[] = 'Groups: this group was changed by another save, so these settings were not saved. Reload the Groups page.';
+		} elseif (in_array($_POST['aliasname'], $pfb_other_names, TRUE)) {
+			$input_errors[] = "Info: Name field [ {$_POST['aliasname']} ] is already used by another group of this type. Names must be unique.";
 		} elseif ($gtype == 'dnsbl' && $_POST['action'] !== 'unbound' && config_get_path("installedpackages/{$conf_type}/config/{$rowid}/action") === 'unbound'
 		    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal($pfb_loaded_name)) !== NULL) {	// issue #1621
 			$input_errors[] = 'Groups: ' . htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
@@ -858,6 +863,10 @@ if ($_POST && isset($_POST['save'])) {
 		}
 
 		$pfb_old_aliasname = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '');
+		// issue #4111: of a stored pair of groups with one name, the policies and the open failures are those of the first
+		if (in_array($pfb_old_aliasname, array_column(array_slice(PfbConfig::readSection("installedpackages/{$conf_type}/config"), 0, (int) $rowid), 'aliasname'), TRUE)) {
+			$pfb_old_aliasname = '';
+		}
 
 		// foreign structure: pfblockernglistsv4/v6/dnsbl per-row keys are not in registry
 		config_set_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", $_POST['aliasname'] ?: '');

@@ -961,6 +961,43 @@ def test_header_that_meets_a_custom_list_is_refused(webui: WebUI, smoke_vm: help
         _del_rowid(vm, root, first)
 
 
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+def test_name_of_another_group_is_refused(webui: WebUI, smoke_vm: helpers.SmokeVM, gtype: str) -> None:
+    """A group cannot take the name of another group of its type (issue #4111).
+
+    Given: a stored group,
+    When:  a new group is saved under its name,
+    Then:  the save is refused and stores nothing.
+
+    When:  the new group is saved under a free name, and then renamed to the first one's,
+    Then:  the rename is refused and leaves the name as it was, and the first group still saves under its own.
+    """
+    vm = smoke_vm
+    root, make = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
+    taken, free = f"smoketaken{gtype}", f"smokefree{gtype}"
+    refused = f"Name field [ {taken} ] is already used by another group of this type"
+    first = _free_rowid(vm, root)
+    second = first + 1
+    other_header = {"header-0": "smoke_unique_name"}
+    try:
+        _post_form(webui, make(first, taken))
+        assert helpers.config_get(vm, f"{root}/{first}/aliasname") == taken, "precondition: the first group is stored"
+
+        _post_form(webui, make(second, taken, **other_header), expect_rejection=refused)
+        assert helpers.config_get(vm, f"{root}/{second}/aliasname") == "", "a refused save stored the group"
+
+        _post_form(webui, make(second, free, **other_header))
+        assert helpers.config_get(vm, f"{root}/{second}/aliasname") == free, "a free name was not stored"
+        _post_form(webui, make(second, taken, **other_header), expect_rejection=refused)
+        assert helpers.config_get(vm, f"{root}/{second}/aliasname") == free, "the refused name was stored"
+
+        _post_form(webui, make(first, taken, description="saved again"))
+        assert helpers.config_get(vm, f"{root}/{first}/description") == "saved again", "its own name was refused"
+    finally:
+        _del_rowid(vm, root, second)
+        _del_rowid(vm, root, first)
+
+
 # --------------------------------------------------------------------------- #
 # ASN autocomplete JSON endpoint (?term=...) -- read-only GET, assert JSON shape.
 # --------------------------------------------------------------------------- #
