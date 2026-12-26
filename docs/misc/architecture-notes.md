@@ -352,20 +352,25 @@ self-contained synthetic corpus (`legacy/benchmarks/_corpus_raw.py`) and never i
 Two `PfbConfig`-registered selects, `dnsbl/pfb_psl_feed_private_policy` (PSL PRIVATE —
 shared domains, e.g. `github.io`) and `dnsbl/pfb_psl_feed_icann_policy` (public suffix),
 each a `PfbFeedSuffixPolicy` enum (`ignore`/`apex`/`honor`, absent → Honor), govern what
-a **FEED**-provenance rule does when its normalized name resolves EXACTLY to its
-winning public suffix. **USER**-provenance rows (Custom_List, sovereign ABP) are exempt
-in every state.
+a **FEED**-provenance block or domain allow does when its normalized name resolves
+EXACTLY to its winning public suffix. **USER**-provenance rows (Custom List, sovereign
+ABP, the whitelist, Alerts unlock) are exempt in every state. An irreducible regex is
+not a suffix name and is left alone.
 
-**Enforcement points** (`pfb_unbound.py`): both the plain `tld_wildcard_classify()`
-loop and the ABP reconcile-fold loop run every suffix-apex FEED row through
-`_dnsbl_suffix_feed_policy()` — `ignore` drops the entry (tallied `suffix_drop`); `apex`
-demotes a would-be wildcard ZONE anchor to an exact-apex DATA block (tallied
-`suffix_demote`); `honor` leaves the row alone (pre-#2371 behaviour) — an explicit ABP
-wildcard rule can still blanket the suffix even under `honor`. A policy != `honor` is
-ALSO a third authority load gate in `_dnsbl_config_from_manifest()`, applying
-regardless of Wildcard Blocking (ABP zones exist independently of it, #1255). The two
-tally buckets ride the existing reject-stats bucket enumeration (`_tally_reject()`)
-PHP already consumes.
+**Enforcement points** (`pfb_unbound.py`): the plain `tld_wildcard_classify()` loop and
+the ABP reconcile-fold block loop, plus permit-mode rows and `allow_domains` (issue #6085),
+run every such FEED name through `_dnsbl_suffix_feed_policy()` — `ignore` drops the entry
+(tallied `suffix_drop`); `apex` keeps the exact name only: a would-be wildcard ZONE anchor
+becomes an exact-apex DATA block (tallied `suffix_demote`). `apex` narrows only an allow
+that covers names below the suffix (wildcard), to that exact name (tallied `suffix_demote`).
+An exact allow is kept as written, its www name included when the rule writes it out, and
+is not counted. `honor` leaves the row alone (pre-#2371 behaviour) — an explicit ABP
+wildcard rule can still blanket the suffix even under `honor`. A narrowed allow is merged with the whiteDB
+entry already stored for that name, so the earlier entry keeps its band, its wildcard
+cover and its www cover. A policy != `honor` is ALSO a third authority load gate in
+`_dnsbl_config_from_manifest()`, applying regardless of Wildcard Blocking (ABP zones
+exist independently of it, #1255). The two tally buckets ride the existing reject-stats
+bucket enumeration (`_tally_reject()`) PHP already consumes.
 
 **Defaults.** A fresh install seeds BOTH selects `apex`/`apex` (owner decision
 2026-08-14): `pfb_psl_feed_policy_is_fresh_install()` reads the DNSBL section's

@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 
 import pfb_unbound as P
+from tests.test_adr31_permit_build import _decide
 
 # A small, self-contained PSL fixture (not the shipped file) exercising every
 # shape the coverage matrix needs: a PRIVATE exact suffix (github.io) whose
@@ -104,6 +105,11 @@ def _block_payload(result: P.BuildResult, domain: str) -> dict[str, Any]:
     if domain in result.zone_db:
         return result.zone_db[domain]
     return result.data_db[domain]
+
+
+def _is_blocked(result: P.BuildResult, domain: str) -> bool:
+    decision = _decide(result, domain)
+    return decision.is_found and not decision.in_whitelist
 
 
 def _reject_row(result: P.BuildResult, feed: str = "FEED", group: str = "GRP") -> dict[str, int]:
@@ -453,20 +459,180 @@ class TestRejectTally:
 
 
 # --------------------------------------------------------------------------- #
-# Row 12: ABP allow/regex rules and allow_domains at suffix-shaped names are
-# untouched -- policy governs BLOCK emission only.
+# Row 12: a feed's allow at a suffix follows the policy too; an irreducible regex does not.
 # --------------------------------------------------------------------------- #
 
 
-class TestAllowAndRegexUntouched:
-    def test_allow_rule_at_suffix_survives_ignore(self) -> None:
-        result = _run_build(["||github.io^", "@@||github.io^"], private_policy="ignore", icann_policy="ignore")
-        # The BLOCK anchor was dropped by policy...
-        assert "github.io" not in result.data_db
-        assert "github.io" not in result.zone_db
-        # ...but the ALLOW anchor at the exact same suffix name is untouched.
-        assert "github.io" in result.white_db
+def _build_with_allows(
+    allows: list[str],
+    *,
+    private: str = "honor",
+    icann: str = "honor",
+    permit: bool = False,
+    provenance: str = "feed",
+    whitelist: tuple[str, ...] = (),
+    psl_wildcard_enabled: bool = True,
+) -> P.BuildResult:
+    """One feed blocks names at and below two suffixes; a second one holds the allows."""
+    raw = {
+        "block.raw": [
+            "||github.io^",
+            "||one.github.io^",
+            "||www.github.io^",
+            "||ads.shop.co.uk^",
+            "||www.example.com^",
+        ],
+        "allow.raw": allows,
+    }
+    allow_row: dict[str, Any] = {
+        "feed": "ALLOW",
+        "group": "GRP",
+        "log_flag": "1",
+        "provenance": provenance,
+        "raw": "allow.raw",
+    }
+    if permit:
+        allow_row["mode"] = "permit"
+    block_row = {"feed": "BLOCK", "group": "GRP", "log_flag": "1", "provenance": "feed", "raw": "block.raw"}
+    config: dict[str, Any] = {
+        "psl_rules": _rules(),
+        "psl_feed_private_policy": private,
+        "psl_feed_icann_policy": icann,
+        "user_whitelist": list(whitelist),
+        "psl_wildcard_enabled": psl_wildcard_enabled,
+    }
+    return P.build({"feeds": [block_row, allow_row]}, config, line_reader=lambda key: list(raw[key]))
 
+
+ALLOW_SHAPES = [
+    pytest.param("@@||{}^", False, id="abp"),
+    pytest.param("@@||{}^$important", False, id="abp-important"),
+    pytest.param("{}", True, id="permit"),
+]
+
+
+class TestAllowAtSuffix:
+    """issue #6085"""
+
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    @pytest.mark.parametrize(
+        ("suffix", "below", "section"),
+        [("github.io", "one.github.io", "private"), ("co.uk", "ads.shop.co.uk", "icann")],
+    )
+    def test_ignore_drops_the_allow(self, shape: str, permit: bool, suffix: str, below: str, section: str) -> None:
+        private, icann = ("ignore", "honor") if section == "private" else ("honor", "ignore")
+        result = _build_with_allows([shape.format(suffix)], permit=permit, private=private, icann=icann)
+        assert suffix not in result.white_db
+        assert _is_blocked(result, below)
+        assert _reject_row(result, "ALLOW") == {"shape": 0, "wire_cap": 0, "suffix_drop": 1}
+
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    @pytest.mark.parametrize(
+        ("suffix", "below", "section"),
+        [("github.io", "one.github.io", "private"), ("co.uk", "ads.shop.co.uk", "icann")],
+    )
+    def test_apex_keeps_the_allow_for_the_exact_name(
+        self, shape: str, permit: bool, suffix: str, below: str, section: str
+    ) -> None:
+        private, icann = ("apex", "honor") if section == "private" else ("honor", "apex")
+        result = _build_with_allows([shape.format(suffix)], permit=permit, private=private, icann=icann)
+        assert not _is_blocked(result, suffix)
+        assert _is_blocked(result, below)
+        assert _reject_row(result, "ALLOW") == {"shape": 0, "wire_cap": 0, "suffix_demote": 1}
+
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_apex_does_not_allow_the_www_name(self, shape: str, permit: bool) -> None:
+        # www.github.io is a site of its own, not another name of the suffix.
+        result = _build_with_allows([shape.format("github.io")], permit=permit, private="apex")
+        assert _is_blocked(result, "www.github.io")
+
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_each_setting_governs_its_own_section(self, shape: str, permit: bool) -> None:
+        allows = [shape.format("github.io"), shape.format("co.uk")]
+        result = _build_with_allows(allows, permit=permit, private="ignore", icann="honor")
+        assert _is_blocked(result, "one.github.io")
+        assert not _is_blocked(result, "ads.shop.co.uk")
+
+    @pytest.mark.parametrize("policy", ["ignore", "apex", "honor"])
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_an_allow_that_is_no_suffix_stays(self, shape: str, permit: bool, policy: str) -> None:
+        allows = [shape.format("one.github.io"), shape.format("example.com")]
+        result = _build_with_allows(allows, permit=permit, private=policy, icann=policy)
+        assert not _is_blocked(result, "one.github.io")
+        assert not _is_blocked(result, "www.example.com")
+        assert _reject_row(result, "ALLOW") == {}
+
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_honor_keeps_the_allow(self, shape: str, permit: bool) -> None:
+        result = _build_with_allows([shape.format("github.io"), shape.format("co.uk")], permit=permit)
+        assert not _is_blocked(result, "one.github.io")
+        assert not _is_blocked(result, "ads.shop.co.uk")
+        assert _reject_row(result, "ALLOW") == {}
+
+    @pytest.mark.parametrize("policy", ["ignore", "apex"])
+    def test_the_users_own_allow_stays(self, policy: str) -> None:
+        result = _build_with_allows(["@@||github.io^"], private=policy, icann=policy, provenance="user")
+        assert not _is_blocked(result, "one.github.io")
+        assert _reject_row(result, "ALLOW") == {}
+
+    @pytest.mark.parametrize("policy", ["ignore", "apex", "honor"])
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_the_whitelist_keeps_what_it_covers(self, shape: str, permit: bool, policy: str) -> None:
+        allows = [shape.format("github.io")]
+        result = _build_with_allows(allows, permit=permit, private=policy, whitelist=(".github.io",))
+        assert not _is_blocked(result, "github.io")
+        assert not _is_blocked(result, "one.github.io")
+        assert not _is_blocked(result, "www.github.io")
+        assert result.white_db["github.io"]["band"] == P.PRIO_USER_ALLOW
+
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_apex_adds_nothing_to_an_exact_whitelist_entry(self, shape: str, permit: bool) -> None:
+        allows = [shape.format("github.io")]
+        result = _build_with_allows(allows, permit=permit, private="apex", whitelist=("github.io",))
+        assert not _is_blocked(result, "github.io")
+        assert not _is_blocked(result, "www.github.io")  # a whitelist entry covers its www name
+        assert _is_blocked(result, "one.github.io")
+
+    @pytest.mark.parametrize("policy", ["apex", "honor"])
+    def test_a_custom_list_block_beats_a_permit_row(self, policy: str) -> None:
+        raw = {"user.raw": ["||github.io^"], "permit.raw": ["github.io"]}
+        rows = [
+            {"feed": "USER", "group": "GRP", "log_flag": "1", "provenance": "user", "raw": "user.raw"},
+            {"feed": "ALLOW", "group": "GRP", "log_flag": "1", "mode": "permit", "raw": "permit.raw"},
+        ]
+        config = {"psl_rules": _rules(), "psl_feed_private_policy": policy, "user_whitelist": []}
+        result = P.build({"feeds": rows}, config, line_reader=lambda key: list(raw[key]))
+        assert _is_blocked(result, "github.io")
+        assert _is_blocked(result, "one.github.io")
+
+    def test_apex_keeps_a_www_name_that_the_rule_writes_out(self) -> None:
+        result = _build_with_allows([r"@@/^(www\.)?github\.io$/"], private="apex")
+        assert not _is_blocked(result, "github.io")
+        assert not _is_blocked(result, "www.github.io")
+        assert _is_blocked(result, "one.github.io")
+        assert _reject_row(result, "ALLOW") == {}
+
+    @pytest.mark.parametrize("policy", ["ignore", "apex"])
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_the_settings_work_with_wildcard_blocking_off(self, shape: str, permit: bool, policy: str) -> None:
+        allows = [shape.format("github.io")]
+        result = _build_with_allows(allows, permit=permit, private=policy, psl_wildcard_enabled=False)
+        assert _is_blocked(result, "one.github.io")
+        assert sum(_reject_row(result, "ALLOW").values()) == 1
+
+    @pytest.mark.parametrize(("allow", "blocked"), [("@@||github.io^$important", False), ("@@||github.io^", True)])
+    def test_apex_keeps_the_rank_of_an_important_allow(self, allow: str, blocked: bool) -> None:
+        result = _build_with_allows([allow, "||github.io^$important"], private="apex")
+        assert _is_blocked(result, "github.io") is blocked
+
+    def test_an_exact_allow_at_a_suffix_is_kept_by_apex_and_not_counted(self) -> None:
+        result = _build_with_allows([r"@@/^github\.io$/"], private="apex")
+        assert not _is_blocked(result, "github.io")
+        assert _is_blocked(result, "one.github.io")
+        assert _reject_row(result, "ALLOW") == {}
+
+
+class TestIrreducibleRegexUntouched:
     def test_irreducible_regex_at_suffix_shape_survives_ignore(self) -> None:
         # An irreducible pattern (alternation) never folds into block_domains,
         # so it never reaches the suffix-policy check at all.
