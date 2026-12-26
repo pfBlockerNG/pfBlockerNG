@@ -168,7 +168,9 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 			} elseif ($gtype == 'dnsbl' && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal($name)) !== NULL) {	// issue #1621
 				$savemsg = $pfb_in_policy;
 			} else {
-				if ($gtype == 'dnsbl') {
+				// issue #4111: another stored group can have the name, which its policies and open failures then stay with
+				$pfb_name_stays = in_array($name, array_column(array_diff_key($rowdata, [$rowid => TRUE]), 'aliasname'), TRUE);
+				if ($gtype == 'dnsbl' && !$pfb_name_stays) {
 					pfb_policy_dnsbl_group_removed($name);
 				}
 				if (isset($rowdata_path)) {
@@ -182,7 +184,9 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 					$pfb_groups_changed = TRUE;
 					pfb_mark_pending_changes();	// applies on the next Update, not on save
 					// issue #1014/#1019/#2060: close the removed alias's alias-pass ledger entries, once the removal is written.
-					pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
+					if (!$pfb_name_stays) {
+						pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
+					}
 					$savemsg = "Removed [ Type: {$type}, Name: {$name} ]";
 				}
 			}
