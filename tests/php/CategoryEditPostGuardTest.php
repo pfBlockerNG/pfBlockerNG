@@ -96,7 +96,7 @@ final class CategoryEditPostGuardTest extends TestCase
 				throw new RuntimeException('test bootstrap: state validation executable region incomplete');
 			}
 			eval(
-				'function pfb_category_oracle_state_loop(string $type): array {'
+				'function pfb_category_oracle_state_loop(string $type, array $pfb_headers_seen = []): array {'
 				. ' global $pfb; $input_errors = array(); $line = 1;'
 				. $m[1]
 				. ' return $input_errors; }'
@@ -520,6 +520,34 @@ final class CategoryEditPostGuardTest extends TestCase
 			$want[] = "DNSBL Source Definitions, Line {$line}: Header field [ {$header} ] is already used by another feed of this group.";
 		}
 		$this->assertSame($want, array_values($errors));
+	}
+
+	/** Issue #5832: Core also runs one feed for each header of the type, so a header of another group is refused, by that group's name. */
+	public function testStateLoopRefusesAHeaderOfAnotherGroup(): void
+	{
+		$rows = static fn(string ...$headers): array => ['row' => array_map(static fn(string $h): array => ['header' => $h, 'state' => 'Disabled'], $headers)];
+		$GLOBALS['config']['installedpackages'] = [
+			'pfblockerngdnsbl' => ['config' => [
+				['aliasname' => 'First'] + $rows('SWC', '1', ''),
+				['aliasname' => 'Edited'] + $rows('Own', 'SWC'),
+				['aliasname' => '<b>'] + $rows('Later'),
+				['aliasname' => 'NoFeeds'],
+				['aliasname' => 'Odd', 'row' => ['x', ['header' => ['y']]]],
+			]],
+			'pfblockernglistsv4' => ['config' => [['aliasname' => 'Other_Type'] + $rows('Fine')]],
+		];
+		$_POST = ['aliasname' => 'Edited'];
+		foreach (['Own', 'SWC', 'Later', 'Fine', 'swc', '01', '1', '', 'SWC'] as $i => $header) {
+			$_POST += ["state-{$i}" => 'Disabled', "header-{$i}" => $header, "url-{$i}" => '', "format-{$i}" => 'auto'];
+		}
+		$refusal = static fn(int $line, string $header, string $of): string
+			=> "DNSBL Source Definitions, Line {$line}: Header field [ {$header} ] is already used by another feed of {$of}.";
+		$this->assertSame([
+			$refusal(2, 'SWC', 'the group [ First ]'),
+			$refusal(3, 'Later', 'the group [ &lt;b&gt; ]'),
+			$refusal(7, '1', 'the group [ First ]'),
+			$refusal(9, 'SWC', 'this group'),
+		], pfb_category_oracle_state_loop('DNSBL', pfb_feed_headers_elsewhere('pfblockerngdnsbl', 1)));
 	}
 
 	public function testStateLoopUrlArrayValueDoesNotThrow(): void

@@ -537,6 +537,9 @@ if ($_POST && isset($_POST['save'])) {
 					);
 
 	$input_errors = array_merge($input_errors, pfb_feed_script_errors($_POST, $pfb_script_options));	// issue #5976
+	// issue #5832. A form that is not of the group at its row now is refused below (issue #3955).
+	$pfb_headers_seen = ($_POST['aliasname_loaded'] ?? NULL) === config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '')
+		? pfb_feed_headers_elsewhere($conf_type, (int) $rowid) : array();
 
 	foreach ($select_options as $s_option => $s_default) {
 		if (!isset($_POST[$s_option])) {
@@ -621,12 +624,13 @@ if ($_POST && isset($_POST['save'])) {
 					$input_errors[] = "{$type} Source Definitions, Line {$line}: {$pfb_header_reserved}";
 				}
 
-				// issue #5823: a header names the feed's file, so Core runs one feed for each header
+				// issue #5823: a header names the feed's file, so Core runs one feed for each header (of the type: issue #5832)
 				if (isset($pfb_headers_seen[$_POST["header-{$key_1}"]])) {
 					$input_errors[] = "{$type} Source Definitions, Line {$line}: "
-								. "Header field [ " . htmlspecialchars($_POST["header-{$key_1}"]) . " ] is already used by another feed of this group.";
+								. "Header field [ " . htmlspecialchars($_POST["header-{$key_1}"]) . " ] is already used by another feed of "
+								. htmlspecialchars($pfb_headers_seen[$_POST["header-{$key_1}"]]) . ".";
 				}
-				$pfb_headers_seen[$_POST["header-{$key_1}"]] = TRUE;
+				$pfb_headers_seen[$_POST["header-{$key_1}"]] = 'this group';
 			}
 
 			foreach (pfb_feed_credential_errors(pfb_feed_posted_row($_POST, $key_1)) as $pfb_credential_error) {

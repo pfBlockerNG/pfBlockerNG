@@ -5173,6 +5173,28 @@ function pfb_header_reserved_error(string $header): string
 }
 
 /**
+ * The headers of the groups of a type but the one at $rowid, each with the name of its group (issue #5832): a header names one file
+ * of the type, so Core runs the first feed of a header alone. A feed that is disabled or that Core does not take has its header too.
+ *
+ * @return array<int|string, string>
+ */
+function pfb_feed_headers_elsewhere(string $conf_type, int $rowid): array
+{
+	$headers = [];
+	foreach (PfbConfig::readSection("installedpackages/{$conf_type}/config") as $n => $group) {
+		if ($n === $rowid || !is_array($group['row'] ?? NULL)) {
+			continue;
+		}
+		foreach ($group['row'] as $row) {
+			if (is_string($row['header'] ?? NULL)) {
+				$headers[$row['header']] ??= "the group [ " . ($group['aliasname'] ?? '') . ' ]';
+			}
+		}
+	}
+	return $headers;
+}
+
+/**
  * pfb_ip_group_name_reserved_error — reject an IPv4/IPv6 group name whose alias
  * pfB_<name>_v4/_v6 is one pfBlockerNG builds itself (issue #4593): DNSBL-IP
  * (pfB_DNSBLIP_v4) or a GeoIP continent (pfB_Africa_v4). Such a group would share

@@ -445,6 +445,37 @@ def test_feeds_that_share_a_header_are_all_shown_and_saved_only_with_their_own(
         _del_rowid(vm, CFG_DNSBL, rowid)
 
 
+def test_a_header_of_another_group_is_refused_by_that_groups_name(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Core downloads one feed for each header of a type, so a header of another group is refused (issue #5832)."""
+    vm = smoke_vm
+    rowids: list[int] = []
+
+    def feed(header: str) -> dict[str, str]:
+        return {"header-0": header, "url-0": f"https://{helpers.unique_domain('pfbdup')}/x"}
+
+    try:
+        rowids.append(_free_rowid(vm, CFG_DNSBL))
+        _post_form(webui, _dnsbl_payload(rowids[0], "smokedupone", **feed("SmokeShared")))
+        rowids.append(_free_rowid(vm, CFG_DNSBL))
+        _post_form(
+            webui,
+            _dnsbl_payload(rowids[1], "smokeduptwo", **feed("SmokeShared")),
+            expect_rejection="[ SmokeShared ] is already used by another feed of the group [ smokedupone ]",
+        )
+        assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowids[1]}/aliasname") == "", "a refused save stored the group"
+
+        _post_form(webui, _dnsbl_payload(rowids[1], "smokeduptwo", **feed("SmokeSharedB")))
+        assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowids[1]}/row/0/header") == "SmokeSharedB"
+        _post_form(webui, _dnsbl_payload(rowids[0], "smokedupone", **feed("SmokeShared")))
+
+        # a form opened before its group moved to another row: its own header is not another group's
+        moved = _dnsbl_payload(rowids[0], "smokeduptwo", aliasname_loaded="smokeduptwo", **feed("SmokeSharedB"))
+        _post_form(webui, moved, expect_rejection="this group was changed by another save")
+    finally:
+        for rowid in reversed(rowids):
+            _del_rowid(vm, CFG_DNSBL, rowid)
+
+
 def test_dnsbl_source_core_refuses_shows_its_reason_and_saves_nothing(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
