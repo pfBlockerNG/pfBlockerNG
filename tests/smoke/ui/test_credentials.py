@@ -152,6 +152,7 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
         "format": "auto",
         "state": "Disabled",
         "url": f"https://{host}/list?key={{token}}",
+        "id": str(uuid.uuid4()),
         "header": "SmokePaid",
         "credential": "smokeset",
         "basic_user": "user",
@@ -162,6 +163,7 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
         "format": "auto",
         "state": "Disabled",
         "url": f"https://{helpers.unique_domain('pfbfree')}/l",
+        "id": str(uuid.uuid4()),
         "header": "SmokeFree",
     }
 
