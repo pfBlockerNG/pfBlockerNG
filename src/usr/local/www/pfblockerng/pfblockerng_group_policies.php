@@ -164,7 +164,7 @@ if ($act === '') {
 		. '<li><strong>SafeSearch</strong> and <strong>No AAAA</strong> apply unless an earlier policy blocks the domain and no other rule lifts that block, or you permit the domain in an earlier policy. Your own blocks win over <strong>SafeSearch</strong> in any policy.</li>'
 		. '<li>Within one policy, a block wins over SafeSearch, and SafeSearch wins over a permit.</li>'
 		. '<li><strong>Baseline</strong> is always last and applies to every client. It is what the <strong>DNSBL</strong>, <strong>DNSBL Groups</strong>, <strong>DNSBL Category</strong> and <strong>DNSBL SafeSearch</strong> pages say.</li>'
-		. '<li>The first policy of a client that sets a <strong>Zero Trust Mode</strong> decides it. <strong>Bypass all</strong> counts as <strong>Off</strong>. Without one, the <strong>Mode</strong> on the <strong>DNS General</strong> page applies.</li>'
+		. '<li>The first policy of a client that sets a <strong>Zero Trust Mode</strong> decides it. <strong>Bypass all</strong> counts as <strong>Off</strong>. Without one, that of <strong>Baseline</strong> applies, on the <strong>DNSBL</strong> page.</li>'
 		. '<li><strong>DNSBLIP</strong> and the other firewall rules of pfBlockerNG apply to the whole firewall, whatever a policy says.</li>'
 		. '</ul>', 'info', FALSE);
 ?>
@@ -293,12 +293,12 @@ $section->addClass('decides');
 $section->addInput($feature('ztaMode'))
 	->setHelp('What happens to new connections of these clients to addresses that <strong>pfB-DNS</strong> did not give them. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Default: <strong>Fall through</strong>.'
 		. '<div class="infoblock"><ul>'
-		. '<li><strong>Fall through</strong>: the next policy of the client decides. The last is the <strong>Mode</strong> on <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a>.</li>'
+		. '<li><strong>Fall through</strong>: the next policy of the client decides. The last is that of <strong>Baseline</strong>, on the <a href="/pfblockerng/pfblockerng_dnsbl.php#dnsbl_zta">DNSBL</a> page.</li>'
 		. '<li><strong>Off</strong>: Zero Trust does not apply to these clients.</li>'
 		. '<li><strong>Tag only</strong>, <strong>Monitor</strong> and <strong>Enforce</strong>: as on that page.</li>'
 		. '</ul>'
-		. '<p>Works only on the <strong>Protected interfaces</strong> of that page, and while <strong>DNSBL</strong> is enabled. To protect only the clients of a policy, select their interfaces there, leave its <strong>Mode</strong> on <strong>Disabled</strong>, and set the mode here.</p>'
-		. '<p>A User Group with only IPv4 addresses does not cover the IPv6 connections of its devices. Add their IPv6 network to the group, or a User with the MAC address of the device. A new address of such a device can have the <strong>Mode</strong> of <strong>DNS General</strong> for up to a minute, and a device can take new addresses again and again. To avoid that, set <strong>Enforce</strong> there, and <strong>Off</strong> only in policies whose User Groups do not have the network of the device.</p></div>');
+		. '<p>Works only on the <strong>Protected interfaces</strong> of <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a>, and while <strong>DNSBL</strong> is enabled. To protect only the clients of a policy, select their interfaces there, leave the <strong>Mode</strong> of <strong>Baseline</strong> on <strong>Disabled</strong>, and set the mode here.</p>'
+		. '<p>A User Group with only IPv4 addresses does not cover the IPv6 connections of its devices. Add their IPv6 network to the group, or a User with the MAC address of the device. A new address of such a device can have the <strong>Mode</strong> of <strong>Baseline</strong> for up to a minute, and a device can take new addresses again and again. To avoid that, set <strong>Enforce</strong> there, and <strong>Off</strong> only in policies whose User Groups do not have the network of the device.</p></div>');
 $alias = $value('ztaExempt');
 $aliases = pfb_policy_alias_names();
 $alias_options = array('' => gettext('None')) + array_combine($aliases, $aliases);
@@ -306,7 +306,7 @@ $alias_options[$alias] ??= sprintf(gettext('%s (does not exist)'), $alias);
 $section->addInput(pfb_name_select('ztaExempt', $label('ztaExempt'), $alias, $alias_options))
 	->setHelp('Connections of these clients to the addresses in this Host or Network alias never count as denied. Default: <strong>None</strong>.'
 		. '<div class="infoblock"><ul>'
-		. '<li>These are in addition to the <strong>Exempt destinations</strong> on <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a> and those of the other policies of the client.</li>'
+		. '<li>These are in addition to the <strong>Exempt destinations</strong> of <strong>Baseline</strong>, on the <a href="/pfblockerng/pfblockerng_dnsbl.php#dnsbl_zta">DNSBL</a> page and those of the other policies of the client.</li>'
 		. '<li>If you rename the alias, select it here again. While it does not exist, this policy exempts no destination, and a notice says so.</li>'
 		. '</ul></div>');
 $form->add($section);

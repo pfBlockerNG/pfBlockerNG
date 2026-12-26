@@ -739,6 +739,9 @@ policy-synced one. A DNS > General save applies pfB-DNS itself and starts one on
 Update builds reads or, while the apply sends them to the HA peers, a synced one (manual mode: the Resolver VIP settings with
 scope `policy` or `all`, the shared DoT, DoH, DoQ and DDR settings with scope `all`; `pfb_dns_update_settings()`).*
 
+*Amendment 2026-12-26 (issue #6100): only the switches of pfBlockerNG and pfB-DNS start an `apply` Update. The other settings the
+2026-12-17 amendment names mark the change pending, and the next Update applies it. A CrowdSec save starts no Update and marks nothing.*
+
 ### 12. Defaults applied (the owner may override)
 
 1. **Encoding of large bodies.** JSON, one resource per call, member lists as arrays. A measurement on a lab box is an

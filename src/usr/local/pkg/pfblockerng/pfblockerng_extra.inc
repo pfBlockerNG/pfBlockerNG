@@ -2561,7 +2561,7 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; \'\' = nothing advertised on 443 by choice; per node like the DoH interface list it is drawn from; the retired Nightly toggles are not carried over',
 		],
-		// issue #5744: pfB-ZTA (DNS > General): off, tag, monitor or enforce, the interfaces whose clients it protects, and the alias of what is never
+		// issue #5744: pfB-ZTA (Mode and alias on DNS > DNSBL, interfaces on DNS > General): off, tag, monitor or enforce, the interfaces whose clients it protects, and the alias of what is never
 		// denied: a connection is tagged by whether pfB-DNS gave the client's device that address
 		'dns/pfb_zta_mode' => [
 			'default'       => 'off',

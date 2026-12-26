@@ -136,4 +136,24 @@ final class ZtaStatusTest extends TestCase
 		$this->assertSame(['pfBlockerNG pfB-DNS'], array_keys($filed()), 'it closes its own alone');
 		$this->assertSame('invalid_argument', $ask('zta_notice', 5)['error']['code'] ?? NULL);
 	}
+
+	/** Issue #6100: a saved Mode of Baseline waits for an Update, and the status says so instead of naming only what is missing. */
+	public function testAModeThatWaitsForAnUpdateIsNamed(): void
+	{
+		$marker = $GLOBALS['pfb']['pending_marker'] ?? NULL;
+		$GLOBALS['pfb']['pending_marker'] = sys_get_temp_dir() . '/pfb_zta_pending_' . bin2hex(random_bytes(6));
+		$says = 'The saved <strong>Mode</strong> applies with the next Update.';
+		$on = static fn (string $mode): array => ['zta' => ['state' => 'on', 'mode' => $mode]];
+		try {
+			$this->assertStringNotContainsString($says, pfb_zta_status('enforce', ['zta' => ['state' => 'off']]), 'nothing waits');
+			pfb_mark_pending_changes();
+			$this->assertStringContainsString($says, pfb_zta_status('enforce', ['zta' => ['state' => 'off']]));
+			$this->assertStringContainsString($says, pfb_zta_status('enforce', $on('monitor')));
+			$this->assertStringNotContainsString($says, pfb_zta_status('enforce', $on('enforce')), 'it is in use');
+			$this->assertStringNotContainsString($says, pfb_zta_status('off', $on('monitor')), 'its end has a sentence of its own');
+		} finally {
+			pfb_clear_pending_changes();
+			$GLOBALS['pfb']['pending_marker'] = $marker;
+		}
+	}
 }

@@ -79,4 +79,32 @@ final class DnsblSettingsSaveTest extends TestCase
 		}
 	}
 
+
+	private const ZTA = 'installedpackages/pfblockerngdns/config/0/pfb_zta_';
+
+	/** Issue #6100: Baseline's Zero Trust Mode and exempt destinations are saved on this page, with DNSBL off too. */
+	public function testBaselinesZeroTrustModeAndExemptDestinationsAreStored(): void
+	{
+		$aliases = [['name' => 'Cameras', 'type' => 'host'], ['name' => 'Site2', 'type' => 'network'], ['name' => 'Web', 'type' => 'port'], ['name' => 'pfB_Top', 'type' => 'network']];
+		$seed = static fn (string $interfaces, string $exempt): array => ['config' => [self::ZTA . 'mode' => 'tag', self::ZTA . 'interfaces' => $interfaces,
+			self::ZTA . 'exempt' => $exempt, 'aliases/alias' => $aliases]];
+		foreach (['enforce, a host alias' => ['lan', '', 'enforce', 'Cameras'], 'monitor, a network alias' => ['lan', 'Cameras', 'monitor', 'Site2'],
+			'off, no alias' => ['lan', 'Cameras', 'off', ''], 'off without an interface' => ['', '', 'off', ''],
+			'an alias that is gone now' => ['lan', 'Gone', 'tag', 'Gone']] as $case => [$interfaces, $stored, $mode, $exempt]) {
+			$result = $this->runScenario('plain', ['seed' => $seed($interfaces, $stored), 'post' => ['pfb_dnsbl' => '', 'pfb_zta_mode' => $mode, 'pfb_zta_exempt' => $exempt]]);
+			$this->assertSame([], $result['inputErrors'], $case);
+			$this->assertSame([$mode, $exempt, $interfaces], [self::at($result['disk'], self::ZTA . 'mode'), self::at($result['disk'], self::ZTA . 'exempt'),
+				self::at($result['disk'], self::ZTA . 'interfaces')], $case);
+			$this->assertTrue($result['pendingMarked'], "{$case}: it waits for an Update");
+		}
+		foreach (['no such mode' => ['lan', 'block', '', 'select a Mode'], 'a mode that is no text' => ['lan', ['tag'], '', 'select a Mode'],
+			'no protected interface' => ['', 'monitor', '', 'select Protected interfaces'],
+			'an unknown alias' => ['lan', 'tag', 'Gone', 'select an alias from the list'], 'a port alias' => ['lan', 'tag', 'Web', 'select an alias from the list'],
+			'an alias of pfBlockerNG' => ['lan', 'tag', 'pfB_Top', 'select an alias from the list']] as $case => [$interfaces, $mode, $exempt, $error]) {
+			$result = $this->runScenario('plain', ['seed' => $seed($interfaces, ''), 'post' => ['pfb_zta_mode' => $mode, 'pfb_zta_exempt' => $exempt]]);
+			$this->assertCount(1, $result['inputErrors'], $case);
+			$this->assertStringContainsString($error, $result['inputErrors'][0], $case);
+			$this->assertSame([], $result['writes'], $case);
+		}
+	}
 }

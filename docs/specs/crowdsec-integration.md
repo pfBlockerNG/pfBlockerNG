@@ -880,3 +880,10 @@ emptied hold the full set again by the bouncer's next pull.
   tables`. The rule hook still sends it on every reload: the Outpost reads pf's rules again on it (#4723), and pfB-DNS reads the
   platform document again. Should a reload remove a table, the reconcile after a later pull, successful or not, re-creates
   and refills it once a pull has succeeded in this run (D1).
+
+## Amendment 2026-12-26 — a CrowdSec save starts no Update (#6100, #4361)
+
+Owner decision: CrowdSec is independent of Updates, feeds and everything else. The Settings save applies the bouncer at once, starts no
+Update and marks no pending change. With a manual XMLRPC sync of scope `policy`, the save sends the settings to the peers itself
+(`pfblockerng_sync_on_changes()`); the legacy scopes carry no CrowdSec section. This replaces the 2026-11-20 amendment's "Sync" and every later
+statement that the save starts an Update.
