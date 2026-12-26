@@ -379,8 +379,8 @@ func (t *tracer) layers(tr decider.Trace) {
 
 // nameDecided is what decided before anything was asked upstream.
 func nameDecided(tr decider.Trace) decider.Decided {
-	if n := len(tr.Layers); n > 0 && tr.Layers[n-1].Action != "" {
-		return tr.Layers[n-1].Decided
+	if i := slices.IndexFunc(tr.Layers, func(l decider.LayerTrace) bool { return l.Action != "" }); i >= 0 {
+		return tr.Layers[i].Decided
 	}
 	return tr.Bypassed
 }
@@ -467,6 +467,9 @@ func (t *tracer) aliases(tr decider.Trace, res Resolution, chainEnd string) {
 		tr.Aliases[i].Policy = policyID(a.Policy)
 	}
 	status, code, params := decided(d, tr.Aliases)
+	if code == "listed" && params["rule"] == "" && before.Action == "permit" {
+		params["rule"] = before.Rule // what permits the name covers its targets
+	}
 	switch {
 	case status != Blocked && chainEnd != "":
 		status, code, params = Alert, chainEnd, nil

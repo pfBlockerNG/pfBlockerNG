@@ -274,7 +274,7 @@ function pfb_simulator_step(array $segment): array {
 		'text' => pfb_simulator_text($texts[$segment['id']] ?? [], $segment['code'], $params),
 		'details' => match ($segment['id']) {
 			'clients' => pfb_simulator_client($details),
-			'layers', 'cname' => array_map(static fn (array $layer, int $i): string => pfb_simulator_layer($layer, $i === count($details) - 1), $details, array_keys($details)),
+			'layers', 'cname' => array_map('pfb_simulator_layer', $details),
 			'resolution' => pfb_simulator_resolution($details),
 			'answer' => array_map(static fn (array $r): string => "{$r['name']} {$r['type']} " . ($r['data'] ?? ''), $details['records'] ?? []),
 			'ip_lists' => array_merge(...array_map('pfb_simulator_address', $details)),
@@ -305,8 +305,8 @@ function pfb_simulator_client(array $client): array {
 	return $lines;
 }
 
-/** What one policy, or Baseline, did with the name asked or with a CNAME target. Nothing follows the $last one. */
-function pfb_simulator_layer(array $layer, bool $last): string {
+/** What one policy, or Baseline, did with the name asked or with a CNAME target. */
+function pfb_simulator_layer(array $layer): string {
 	$did = ['block' => gettext('blocked'), 'noaaaa' => gettext('its IPv6 addresses are hidden'), 'safesearch' => gettext('redirected by SafeSearch'),
 		'permit' => gettext('permitted'), 'bypass' => gettext('bypassed')];
 	$action = $layer['action'] ?? '';
@@ -315,13 +315,14 @@ function pfb_simulator_layer(array $layer, bool $last): string {
 	if ($action !== '') {
 		$parts[] = $did[$action] ?? $action;
 	} elseif (isset($layer['name'])) {
-		$parts[] = $layer['name'] . ' ' . (empty($layer['blocked']) ? gettext('is not blocked') : gettext('is blocked'));
+		$parts[] = sprintf(empty($layer['blocked']) ? gettext('does not block %s') : gettext('blocks %s'), $layer['name']);	// another rule can decide
 	} else {
 		$parts[] = match (TRUE) {
+			!empty($layer['blocked']) => gettext('blocks the name, but a stronger or an earlier rule decides'),
 			isset($layer['match']) || isset($layer['permit']) => gettext('did not decide'),
 			isset($layer['alert']) => sprintf(gettext('looks like another name: %s'), $entry($layer['alert'])),
 			default => gettext('nothing matched'),
-		} . ($last ? '' : gettext('; the next policy follows'));
+		};
 	}
 	if (isset($layer['match'])) {
 		$parts[] = sprintf(gettext('list entry %s'), $entry($layer['match']));
@@ -628,7 +629,7 @@ function pfb_simulator_solution(array $solution): array {
 	$warnings = [
 		'ip_block_stays'           => gettext('An IP list still blocks its address.'),
 		'dns_block_stays'          => gettext('DNS still blocks the domain.'),
-		'later_permit_no_effect'   => gettext('A Permit in these policies does nothing against this block, as they come later: {policies}'),
+		'later_permit_no_effect'   => gettext('A Permit in these policies does nothing against this, as they come later: {policies}'),
 		'other_policies_no_effect' => gettext('A change to these policies does nothing, as they do not apply to this client now: {policies}'),
 		'lock_stays'               => gettext('A temporary lock covers the domain too, and beats the Permit until it ends.'),
 		'rule_order'               => gettext('The Permit rule counts only when it comes before the Deny rules.'),

@@ -554,8 +554,8 @@ final class PfbSimulatorTest extends TestCase
 		$sim = $this->simulate(self::answer([['id' => 'layers', 'status' => 'alert', 'code' => 'idn_alert', 'details' => [['policy' => 'p.one'],
 			['policy' => 'p.two', 'temporary' => 'lock', 'lock' => 'example', 'match' => ['entry' => 'a.example', 'group' => 'G', 'feed' => 'F']],
 			['policy' => '', 'alert' => ['entry' => 'ex\u{e4}mple.com (example.com)', 'group' => 'IDN', 'feed' => 'IDN_feed']]]], self::lists([], 'unknown', 'not_resolved')]));
-		$this->assertSame(['p.one: nothing matched; the next policy follows',
-			'p.two: did not decide; the next policy follows; list entry a.example (G, F); temporarily locked: example',
+		$this->assertSame(['p.one: nothing matched',
+			'p.two: did not decide; list entry a.example (G, F); temporarily locked: example',
 			'Baseline: looks like another name: ex\u{e4}mple.com (example.com) (IDN, IDN_feed)'], $this->step($sim, 'DNSBL and Group Policies')['details']);
 		$last = $this->simulate(self::answer([['id' => 'layers', 'status' => 'pass', 'code' => 'no_match', 'details' => [['policy' => '']]], self::lists([], 'unknown', 'not_resolved')]));
 		$this->assertSame(['Baseline: nothing matched'], $this->step($last, 'DNSBL and Group Policies')['details']);
@@ -570,11 +570,21 @@ final class PfbSimulatorTest extends TestCase
 		    $this->step($this->simulate(self::answer([$lists]), [self::firewall(1)]), 'IP lists')['details']);
 	}
 
+	/** Scenario (#6096): a feed's block of a policy, and what the user permits in Baseline, which decides. */
+	public function testABlockThatAStrongerRuleBeatsIsToldApart(): void
+	{
+		$sim = $this->simulate(self::answer([['id' => 'layers', 'status' => 'pass', 'code' => 'permit', 'params' => ['policy' => '', 'rule' => 'a.example'], 'details' => [
+			['policy' => 'p.one', 'match' => ['entry' => 'a.example', 'group' => 'G', 'feed' => 'F'], 'blocked' => TRUE],
+			['policy' => '', 'action' => 'permit', 'rule' => 'a.example', 'permit' => 'a.example']]], self::lists([], 'unknown', 'not_resolved')]));
+		$this->assertSame(['p.one: blocks the name, but a stronger or an earlier rule decides; list entry a.example (G, F)', 'Baseline: permitted; allowed by a.example'],
+		    $this->step($sim, 'DNSBL and Group Policies')['details']);
+	}
+
 	/** A policy's own domains have one name for both the group and the feed: it is said once. */
 	public function testAGroupThatIsItsOwnFeedIsNamedOnce(): void
 	{
 		$own = ['policy' => 'p.kids', 'action' => 'block', 'match' => ['entry' => 'ads.example', 'group' => 'DNSBL_Policy', 'feed' => 'DNSBL_Policy']];
-		$this->assertStringEndsWith('list entry ads.example (DNSBL_Policy)', pfb_simulator_layer($own, TRUE));
+		$this->assertStringEndsWith('list entry ads.example (DNSBL_Policy)', pfb_simulator_layer($own));
 	}
 
 	/** A code of a newer Core is shown as it is, so that nothing is hidden. */
@@ -603,7 +613,7 @@ final class PfbSimulatorTest extends TestCase
 			self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1)]);
 		$this->assertSame(['User: Kim', 'User Groups: g.kids', 'Policies, in order: p.one, p.two, Baseline', 'Does not apply: p.night (outside its Schedule)',
 			'Does not apply: p.gone (something it refers to is missing: Laptops)'], $this->step($sim, 'Client')['details']);
-		$this->assertSame(['p.one: nothing matched; the next policy follows', 'p.two: blocked; list entry .ads.example (Ads, Ads_feed)'],
+		$this->assertSame(['p.one: nothing matched', 'p.two: blocked; list entry .ads.example (Ads, Ads_feed)'],
 		    $this->step($sim, 'DNSBL and Group Policies')['details']);
 		$this->assertStringContainsString('p.two', $this->step($sim, 'DNSBL and Group Policies')['text']);
 	}

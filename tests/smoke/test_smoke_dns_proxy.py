@@ -266,6 +266,8 @@ class Names:
     group_policy: tuple[str, ...]  # listed; one per Group Policy round
     permitted: str  # listed; the Group Policy of 192.168.1.13 permits it
     denied: str  # not listed; the same policy denies it
+    opened: str  # listed, also for the policy; the DNSBL Whitelist has it
+    policy_listed: str  # listed; only the client of the policy asks for it
     firewall: str  # listed; only the firewall's own lookups ask for it
     dnsbl_off_client: str  # listed; only the DNSBL-off test asks for it, from the client
     dnsbl_off_firewall: str  # listed; only the DNSBL-off test asks for it, from the firewall
@@ -414,7 +416,7 @@ def _configure_group_policy(vm: SmokeVM, names: Names) -> None:
         "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
         "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
         "    'logging' => 'disabled_log'] + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
-        f"$post += ['permit' => '{names.permitted}', 'deny' => '{names.denied}'];\n"
+        f"$post += ['permit' => '{names.permitted}', 'deny' => '{names.denied}', 'dnsblGroups' => ['{FEED_HEADER}']];\n"
         "$no = array_merge($no, pfb_policy_save($post));\n"
         "if ($no) { throw new Exception(implode('; ', $no)); }",
         "Group Policy settings",
@@ -754,6 +756,8 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         group_policy=tuple(h.unique_domain("gp") for _ in range(3)),
         permitted=h.unique_domain("permitted"),
         denied=h.unique_domain("denied"),
+        opened=h.unique_domain("opened"),
+        policy_listed=h.unique_domain("policylisted"),
         firewall=h.unique_domain("firewall"),
         dnsbl_off_client=h.unique_domain("dnsbloff"),
         dnsbl_off_firewall=h.unique_domain("dnsbloff-fw"),
@@ -768,6 +772,8 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         names.boot_probe,
         *names.group_policy,
         names.permitted,
+        names.opened,
+        names.policy_listed,
     )
     feed_url = h.write_local_feed(vm, FEED_FILE, "".join(f"{name}\n" for name in listed))
     _snapshot_config(vm)
@@ -782,7 +788,9 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         )
         assert trusted.returncode == 0, f"copying the certificate to the client failed: {trusted.stderr!r}"
         _configure_resolver(vm, refid)
-        h.inject(vm, h.DnsblCase(aliasname=FEED_HEADER, feed_url=feed_url, header=FEED_HEADER))
+        h.inject(
+            vm, h.DnsblCase(aliasname=FEED_HEADER, feed_url=feed_url, header=FEED_HEADER, whitelist=[names.opened])
+        )
         # inject turns pfB-DNS on with DNSBL; this module starts from pfB-DNS off and toggles it itself
         _set_proxy_toggle(vm, False)
         # A package delete drops the manifest, so the next apply reuses a cached `.orig` of the module that ran
@@ -1065,6 +1073,7 @@ def test_each_client_gets_what_its_own_group_policy_decides(rig: Rig, proxy_on: 
 
     Given a Group Policy for 192.168.1.13 that permits the listed name and denies the other,
     Then that client gets the upstream's address for the first and a block for the second, the other the reverse;
+      And both get the address of a name that a feed group of the policy lists and the DNSBL Whitelist permits;
       And dnsbl.log names the policy in its client's row and in no other.
     """
     names = rig.names
@@ -1077,13 +1086,21 @@ def test_each_client_gets_what_its_own_group_policy_decides(rig: Rig, proxy_on: 
         for name, source, blocked in (
             (names.permitted, POLICY_ALIAS_IP, False),
             (names.permitted, None, True),
+            # issue #6096: the policy's own feed group lists it, and the user's whitelist in Baseline is stronger
+            (names.opened, POLICY_ALIAS_IP, False),
+            (names.opened, None, False),
+            (names.policy_listed, POLICY_ALIAS_IP, True),
             (names.denied, None, False),
             (names.denied, POLICY_ALIAS_IP, True),  # blocked last: a stray row lands first
         ):
             answer, raw = _query(rig.client, name, source=source)
             as_decided = h.is_null_ip(answer) if blocked else h.resolves_to(answer, STUB_DNS_A)
             assert as_decided, f"{name} for {source or CLIENT_LAN_IP}, blocked {blocked}: got {answer}\n{raw}"
-    for name, client, decided in ((names.permitted, CLIENT_LAN_IP, []), (names.denied, POLICY_ALIAS_IP, [policy])):
+    for name, client, decided in (
+        (names.permitted, CLIENT_LAN_IP, []),
+        (names.policy_listed, POLICY_ALIAS_IP, [policy]),
+        (names.denied, POLICY_ALIAS_IP, [policy]),
+    ):
         _wait_dnsbl_row(rig.vm, name)
         rows = _dnsbl_rows(rig.vm, name)
         assert {row[3] for row in rows} == {client} and all(row[14:] == decided for row in rows), rows

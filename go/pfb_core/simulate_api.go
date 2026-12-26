@@ -357,7 +357,7 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	}
 
 	f.Code, f.Params = "blocked", map[string]string{"policy": a.Policy, "rule": a.Rule}
-	by, name, lock := decidedBy(t)
+	by, name, lock := decidedBy(t, a)
 	turnOff := func(feature string) *solution {
 		return change("turn_off", map[string]string{"policy": a.Policy, "feature": feature})
 	}
@@ -385,52 +385,63 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 			s.Guardrails = append(s.Guardrails, guardrail{Code: "lock_stays"})
 		}
 	}
-	s.Guardrails = append(s.Guardrails, policyGuardrails(t, a.Policy)...)
+	s.Guardrails = append(s.Guardrails, policyGuardrails(t, a.Policy, a.Action != "block" || by.Strength == decider.StrengthUser)...)
 	return f, s
 }
 
-// decidedBy is the layer that hides the addresses, with what it says of a name, and that name: t's own, or a CNAME target. lock is the domain
-// whose temporary lock takes away what would allow the name there, or in a layer before; "" for none.
-func decidedBy(t dns.Trace) (layer decider.LayerTrace, name, lock string) {
+// decidedBy is the layer that hides the addresses by answer a, with what it says of a name, and that name: t's own, or a CNAME target. lock
+// is the domain whose temporary lock takes away what would allow the name, there or in another layer; "" for none.
+func decidedBy(t dns.Trace, a dns.Answer) (by decider.LayerTrace, name, lock string) {
 	var layers []decider.LayerTrace // of t's own name
-	name = t.Name
-	note := func(n decider.NameTrace) {
-		if lock == "" && n.Temporary == "lock" {
-			lock = n.Lock
-		}
-	}
+	var target []decider.AliasTrace // the layers that judged the target it is by, the last one judged
+	var order []string              // the client's policies and Baseline
 	for _, s := range t.Segments {
 		switch d := s.Details.(type) {
+		case dns.TracedClient:
+			order = d.Policies
 		case []decider.LayerTrace:
 			layers = d
 		case []decider.AliasTrace:
-			i := slices.IndexFunc(d, func(a decider.AliasTrace) bool { return a.Blocked })
-			if s.Status != dns.Blocked || i < 0 {
-				continue
+			if s.Status == dns.Blocked && len(d) > 0 {
+				target = slices.DeleteFunc(slices.Clone(d), func(o decider.AliasTrace) bool { return o.Name != d[len(d)-1].Name })
 			}
-			layer, name = decider.LayerTrace{NameTrace: d[i].NameTrace}, d[i].Name
-			for _, a := range d[:i+1] {
-				if a.Name == name { // a Permit of another target settles that one alone
-					note(a.NameTrace)
-				}
-			}
-			for _, l := range layers {
-				if l.Policy == d[i].Policy { // what allows t's own name there need not cover its targets: the target's lock above says
-					break
-				}
-				note(l.NameTrace)
-			}
-			return layer, name, lock
 		}
 	}
-	for _, layer = range layers {
-		note(layer.NameTrace)
+	wins := func(policy string, strength int) bool { // over the block: it is stronger, or as strong and no later
+		return strength > by.Strength || strength == by.Strength && slices.Index(order, policy) <= slices.Index(order, a.Policy)
 	}
-	return layer, name, lock
+	note := func(policy string, n decider.NameTrace) { // what the lock took away decides once it ends
+		if lock == "" && n.Temporary == "lock" && wins(policy, n.Strength) {
+			lock = n.Lock
+		}
+	}
+	if i := slices.IndexFunc(target, func(o decider.AliasTrace) bool { return o.Blocked && o.Policy == a.Policy }); i >= 0 {
+		by, name = decider.LayerTrace{NameTrace: target[i].NameTrace}, target[i].Name
+		for _, o := range target {
+			note(o.Policy, o.NameTrace)
+		}
+		for _, l := range layers {
+			if l.Policy != a.Policy { // what allows t's own name there need not cover its targets: the target's lock above says
+				note(l.Policy, l.NameTrace)
+				if lock == "" && l.Permit != "" && wins(l.Policy, l.Strength) {
+					lock = by.Lock // it takes away what l's permit of t's own name covers
+				}
+			}
+		}
+		return by, name, lock
+	}
+	if i := slices.IndexFunc(layers, func(l decider.LayerTrace) bool { return l.Action != "" }); i >= 0 {
+		by = layers[i]
+	}
+	for _, l := range layers {
+		note(l.Policy, l.NameTrace)
+	}
+	return by, t.Name, lock
 }
 
-// policyGuardrails is where a change has no effect for t's client: a policy that does not apply to it, and one that comes after policy.
-func policyGuardrails(t dns.Trace, policy string) (out []guardrail) {
+// policyGuardrails is where a change has no effect for t's client: a policy that does not apply to it, and, where
+// policy is final, one that comes after it: only what the user blocks, and what hides the addresses otherwise, stands against a later Permit.
+func policyGuardrails(t dns.Trace, policy string, final bool) (out []guardrail) {
 	for _, s := range t.Segments {
 		who, ok := s.Details.(dns.TracedClient)
 		if !ok {
@@ -443,7 +454,7 @@ func policyGuardrails(t dns.Trace, policy string) (out []guardrail) {
 			}
 			out = append(out, g)
 		}
-		if i := slices.Index(who.Policies, policy); i >= 0 && i+1 < len(who.Policies) {
+		if i := slices.Index(who.Policies, policy); final && i >= 0 && i+1 < len(who.Policies) {
 			out = append(out, guardrail{"later_permit_no_effect", who.Policies[i+1:]})
 		}
 	}

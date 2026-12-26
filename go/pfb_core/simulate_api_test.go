@@ -252,7 +252,7 @@ func TestSimulateTrafficNamesTheLayersThatBlockAndTheirSolutions(t *testing.T) {
 		{plain("bing.example"), "none > "}, // redirected, and reached
 		{`{"target": "bing.example", "qtype": "AAAA"}`, "dns safesearch policy=" + base + " rule=bing.example > dns turn_off feature=safeSearch policy=" + base},
 		{plain("kids.example"), "dns blocked policy=" + base + " rule=kids.example > dns allow_domain domain=kids.example policy=" + base},
-		{kidAsks("kids.example"), "dns blocked policy=p.kids rule=kids.example > dns allow_domain domain=kids.example policy=p.kids !other_policies_no_effect:p.lan !later_permit_no_effect:" + base},
+		{kidAsks("kids.example"), "dns blocked policy=p.kids rule=kids.example > dns allow_domain domain=kids.example policy=p.kids !other_policies_no_effect:p.lan"}, // a feed's block: a Permit in Baseline lifts it too
 		{kidAsks("typed.example"), "dns blocked policy=p.kids rule=typed.example > dns remove_deny entry=typed.example policy=p.kids !other_policies_no_effect:p.lan !later_permit_no_effect:" + base},
 		{fmt.Sprintf(`{"target": "kids.example", "client": %q, "time": %d}`, otherAddr, evening.Unix()), "dns blocked policy=" + base + " rule=kids.example > dns allow_domain domain=kids.example policy=" + base +
 			" !other_policies_no_effect:p.kids,p.lan"}, // the Schedule of p.kids is over
@@ -306,6 +306,12 @@ func TestSimulateTrafficsDNSSolutionsWork(t *testing.T) {
 			t.Errorf("%s: %s, want %s", params, got, want)
 		}
 	}
+	r.build(nil, nil) // SafeSearch of a policy: a Permit in Baseline does not change it
+	r.layers[0].Set.SafeSearch = r.set.SafeSearch
+	r.publish()
+	if got, want := r.simulate(kidAsks("doh.example")).short(), "turn_off feature=safeSearchDoh policy=p.kids !other_policies_no_effect:p.lan !later_permit_no_effect:"+clientpolicy.Baseline; !strings.Contains(got, want) {
+		t.Errorf("SafeSearch of p.kids: %s, want %s", got, want)
+	}
 	r.build([]string{".wpad"}, nil)
 	r.layers[0].Policy["regex"], r.layers[0].Policy["regexList"] = true, []any{map[string]any{"pattern": "^wpad$"}}
 	r.publish()
@@ -314,9 +320,9 @@ func TestSimulateTrafficsDNSSolutionsWork(t *testing.T) {
 	}
 	r.build(allow, nil)
 	r.publish()
-	for i, p := range all {
-		if got := dnsBlocks(p); got != (i == 3) { // Baseline's Permit does nothing against p.kids
-			t.Errorf("with the domains allowed in Baseline: %s blocked: %t", p, got)
+	for _, p := range all {
+		if got := dnsBlocks(p); got { // the block of a feed in p.kids too
+			t.Errorf("with the domains allowed in Baseline: %s is blocked still", p)
 		}
 	}
 	r.build(nil, allow)
@@ -360,6 +366,24 @@ func TestSimulateTrafficNamesTheLockToEnd(t *testing.T) {
 	if got := r.simulate(kidAsks("kids.example")).short(); !strings.HasSuffix(got, "> dns end_lock domain=kids.example") {
 		t.Errorf("a lock on what p.kids permits and Baseline blocks: %s, want end_lock", got)
 	}
+	for _, c := range []struct { // p.kids lists kids.example, and what a lock on it takes away would allow it, or would not
+		what, want string
+		edit       func(kids *decider.Layer)
+		permits    []string // in Baseline
+	}{
+		{"a permit in Baseline", "end_lock domain=kids.example", func(*decider.Layer) {}, []string{"kids.example"}},
+		{"a feed's exception, against a Deny", "remove_deny entry=kids.example policy=p.kids", func(kids *decider.Layer) {
+			kids.Set.Feeds[0].Rows, kids.Deny = []string{"@@||kids.example^"}, []string{"kids.example"}
+		}, nil},
+	} {
+		r.build(c.permits, nil)
+		c.edit(&r.layers[0])
+		r.publish()
+		r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "kids.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
+		if got := r.simulate(kidAsks("kids.example")).short(); !strings.Contains(got, "> dns "+c.want) {
+			t.Errorf("a lock on %s: %s, want %s", c.what, got, c.want)
+		}
+	}
 	for _, c := range []struct { // a lock on what would not allow the blocked target far.example leads to
 		locked, policy string
 		edit           func(kids *decider.Layer)
@@ -375,6 +399,46 @@ func TestSimulateTrafficNamesTheLockToEnd(t *testing.T) {
 		r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: c.locked, Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
 		if got, want := r.simulate(kidAsks("far.example")).short(), "> dns allow_domain domain=far.example policy="+c.policy; !strings.Contains(got, want) {
 			t.Errorf("with %s locked: %s, want %s", c.locked, got, want)
+		}
+	}
+	r.build(nil, nil) // the lock takes a feed's exception away in p.kids, and what blocks alias.example's target is the user's in Baseline (issue #6096)
+	r.layers[0].Set.Feeds[0].Rows = []string{"tracker.example", "@@||tracker.example^"}
+	r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"tracker.example"}})
+	r.publish()
+	r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "tracker.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
+	if got, want := r.simulate(kidAsks("alias.example")).short(), "> dns allow_domain domain=alias.example policy="+clientpolicy.Baseline; !strings.Contains(got, want) {
+		t.Errorf("a lock on what the user blocks in Baseline: %s, want %s", got, want)
+	}
+	for _, c := range []struct { // the lock on alias.example's target takes away what another layer's permit of the name asked covers
+		what, want string
+		edit       func()
+	}{
+		{"p.kids permits, Baseline's feed lists", "end_lock domain=tracker.example", func() { r.layers[0].Set.Whitelist = []string{"alias.example"} }},
+		{"Baseline permits, p.kids lists", "end_lock domain=tracker.example", func() {
+			r.set.Whitelist, r.layers[0].Set.Feeds[0].Rows = []string{"alias.example"}, []string{"tracker.example"}
+		}},
+		{"p.kids permits, the user blocks in Baseline", "end_lock domain=tracker.example", func() {
+			r.layers[0].Set.Whitelist = []string{"alias.example"} // it ends the layers for the name asked
+			r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"tracker.example"}})
+		}},
+		{"the user blocks in p.kids and permits in Baseline", "allow_domain domain=alias.example policy=p.kids", func() {
+			r.layers[0].Deny, r.set.Whitelist = []string{"tracker.example"}, []string{"tracker.example"}
+		}},
+		{"TOP1M of p.kids has the name, its feed the target", "allow_domain domain=alias.example policy=p.kids", func() { // in its own layer TOP1M does not cover the target
+			r.layers[0].Set.Top1mEnabled, r.layers[0].Set.Top1m, r.layers[0].Set.Feeds[0].Rows = true, []string{"alias.example"}, []string{"tracker.example"}
+		}},
+		{"p.kids has a feed's exception, the user blocks in Baseline", "allow_domain domain=alias.example policy=" + clientpolicy.Baseline, func() {
+			r.layers[0].Set.Feeds[0].Rows = []string{"@@||alias.example^"}
+			r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"tracker.example"}})
+		}},
+	} {
+		r.h.gateway.SetUnlocks(nil)
+		r.build(nil, nil)
+		c.edit()
+		r.publish()
+		r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "tracker.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
+		if got := r.simulate(kidAsks("alias.example")).short(); !strings.Contains(got, "> dns "+c.want) {
+			t.Errorf("%s: %s, want %s", c.what, got, c.want)
 		}
 	}
 	r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "both.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})

@@ -2205,7 +2205,8 @@ function dnsbl_log_details($fields) {
 function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) {
 	global $pfb;
 
-	// A Group Policy blocked it (issue #1617): the whitelist and TLD Exclusion here are Baseline's, which its block does not read
+	// A Group Policy blocked it (issue #1617): TLD Exclusion here is Baseline's, which its block does not read, and the
+	// whitelist, Baseline's too, lifts only what a feed or a setting of the policy blocks (issue #6096)
 	if (($fields[14] ?? '') !== '') {
 		return array('', '', FALSE);
 	}

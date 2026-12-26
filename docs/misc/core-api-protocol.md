@@ -1404,7 +1404,7 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | `regex` | switches `denyRegex` |
   | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are. `off` is for the policy's own groups alone |
   | `tldAllow`, `tldAllowList` | a switch; list of `{tld}`, of every kind of TLD |
-  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted, so no later policy and not Baseline blocks it; `deny`, `denyRegex`, a group's own custom list, and the policy's `tldAllow` and `idnMode` do |
+  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted against the feeds of the policy, of every later one and of Baseline. What the user blocks and what a setting blocks (`tldAllow`, `idnMode`, the TLD Blacklist) stays blocked, whichever policy has it (#6096) |
   | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious` | as in `dns`; `idnMode` can fall through |
   | `cnameValidation`, `noAaaa`, `noAaaaList` | switches; the list as in `dns` |
   | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl`, the first and the third switches; `safeSearchYoutube` can fall through |
@@ -2187,7 +2187,7 @@ Input that is no traffic is `invalid_argument`, naming the field. An address ski
    {"id": "firewall", "status": "unknown", "code": "platform"}],
  "diagnosis": [{"layer": "dns", "code": "blocked", "params": {"policy": "p.kids", "rule": "both.example"}}, {"layer": "ip", "code": "blocked"}],
  "solutions": [{"layer": "dns", "code": "allow_domain", "params": {"policy": "p.kids", "domain": "both.example"},
-    "guardrails": [{"code": "later_permit_no_effect", "policies": ["group-policy.dnsbl.baseline"]}, {"code": "ip_block_stays"}]},
+    "guardrails": [{"code": "ip_block_stays"}]},
    {"layer": "ip", "code": "suppress_address", "params": {"address": "192.0.2.9"}, "guardrails": [{"code": "dns_block_stays"}]}]}
 ```
 
@@ -2236,7 +2236,7 @@ after that Update. The end of a lock, the Resolver ACL and the DNSBL's own No AA
 |---|---|
 | `ip_block_stays` | allowing the domain does not unblock its address |
 | `dns_block_stays` | allowing the address does not unblock the domain |
-| `later_permit_no_effect` (`policies`) | a Permit in these later policies does nothing against this block |
+| `later_permit_no_effect` (`policies`) | a Permit in these later policies does nothing against this: the user blocks the name in this one, or its No AAAA or SafeSearch hides the addresses |
 | `other_policies_no_effect` (`policies`) | a change to these does nothing for this client: they do not apply to it now |
 | `lock_stays` | a temporary lock covers the domain too, and beats the Permit until it ends (`lock` in the details of the `layers` or `cname` step) |
 | `rule_order` | a Permit rule counts only when it comes before the Deny rules |

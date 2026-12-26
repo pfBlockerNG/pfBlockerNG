@@ -225,7 +225,7 @@ type snapshot struct {
 	policyID string
 	off      Features
 	// ownWhiteDB is whiteDB without the temporary unlocks. It and permitExact, the administrator's Permits of one name alone, which do
-	// not cover its www. name, are the Permits of a policy's layer.
+	// not cover its www. name, are the layer's Permits.
 	ownWhiteDB  map[string]whiteEntry
 	permitExact map[string]bool
 	top1m       map[string]struct{}    // the build's TOP1M set: in a policy's layer, names it permits
@@ -355,7 +355,9 @@ type dnsblDecision struct {
 	idnAlert    *idnAlert
 	groupOwner  string
 	groupOrigin string
-	// permit is what permits the name in a policy's layer, "" for nothing: such a layer ends the evaluation (issue #1617).
+	// band is that of the block or the permit which the layer decides by, 0 where it says nothing.
+	band int
+	// permit is what permits the name in a policy's layer, or by a rule of the user in a Baseline after policies, "" for nothing.
 	permit string
 	// policyID is the policy whose layer it is, "" for Baseline.
 	policyID string
