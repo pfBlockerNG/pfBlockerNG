@@ -140,6 +140,7 @@ final class PrivPageMatchesTest extends TestCase
 			'feeds (bare)'        => ['/pfblockerng/pfblockerng_feeds.php'],
 			'credentials (bare)'  => ['/pfblockerng/pfblockerng_credentials.php'],
 			'diagnostics (bare)'  => ['/pfblockerng/pfblockerng_diagnostics.php'],
+			'a row of Reports in the simulator' => ['/pfblockerng/pfblockerng_diagnostics.php?sim_target=a.example&sim_client=192.0.2.8'],
 			'user groups (bare)'  => ['/pfblockerng/pfblockerng_user_groups.php'],
 			'user group editor'   => ['/pfblockerng/pfblockerng_user_groups.php?act=group&id=a'],
 			'policies (bare)'     => ['/pfblockerng/pfblockerng_group_policies.php'],

@@ -10,6 +10,9 @@ the LAN client (civm) that denies one more domain. The page must say, from the l
 * without a client, the answer of Baseline alone, and no answer about the firewall;
 * what is wrong with a value that it cannot use.
 
+A row of Reports links to the form with the values of the row: a DNSBL row, and an IP row of a connection that came in,
+which is then simulated in that direction. The link fills in the form and asks nothing.
+
 In a browser, "Copy report" puts the report on the clipboard. The words themselves are PfbSimulatorTest's.
 """
 
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import html
 import re
+import subprocess
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -26,6 +30,7 @@ from .. import helpers
 from ..conftest import CLIENT_LAN_IP, PFSENSE_LAN_IP, SmokeVM, _StubDnsServer
 from .render_oracle import input_errors_block
 from .test_browser_feeds import JS_TIMEOUT_MS, _open, _shot
+from .webui import row_containing
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,6 +40,7 @@ if TYPE_CHECKING:
     from .webui import WebUI
 
 PAGE = "/pfblockerng/pfblockerng_diagnostics.php"
+REPORTS = "/pfblockerng/pfblockerng_alerts.php"
 OTHER_CLIENT = "192.168.1.20"
 FREE_IP, BLOCKED_IP = "198.51.100.77", "198.51.100.88"
 IP_ALIAS = "pfB_smoke4301_v4"
@@ -176,6 +182,122 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     # pfSense takes any text after the % of a link-local address, and puts it into a shell command
     page = _simulate(webui, FREE_IP, "fe80::1%;id>x")
     assert "Client: enter" in html.unescape(input_errors_block(page) or "")
+
+
+class Rows(NamedTuple):
+    wan: str  # the device
+    wan_ip: str
+    asked: str  # the domain of the DNSBL row
+
+
+@pytest.fixture
+def rows(smoke_vm: SmokeVM) -> Iterator[Rows]:
+    """Two rows as Core logs them: a name that DNSBL blocked, and a connection from BLOCKED_IP to the WAN."""
+    vm = smoke_vm
+    wan, wan_ip = (
+        helpers._php_read_scalar(vm, "", f"{read}('wan')").strip()
+        for read in ("get_real_interface", "get_interface_ip")
+    )
+    rows = Rows(wan, wan_ip, helpers.unique_domain("sim4301row"))
+    dnsbl = (
+        f"DNSBL-python,2026-12-26 10:00:00,{rows.asked},{CLIENT_LAN_IP},Python,DNSBL,smoke4301,{rows.asked},"
+        "smoke4301dns,+,AAAA"
+    )
+    ip = (
+        f"2026-12-26 10:00:01,1770004301,{rows.wan},WAN,block,4,6,TCP-S,{BLOCKED_IP},{rows.wan_ip},51234,22,in,Unk,"
+        f"{IP_ALIAS},{BLOCKED_IP},smoke4301ip_v4,Unknown,Unknown,Unknown,,,+"
+    )
+    logs = {"dnsbl.log": [dnsbl], "ip_block.log": [ip], "unified.log": [dnsbl, f"Block,{ip}"]}
+    sizes: dict[str, str] = {}
+    try:
+        for name, lines in logs.items():
+            path = helpers.pfb_log_path(name)
+            helpers.ensure_core_log(vm, path)
+            size = vm.ssh("stat", "-f", "%z", path)
+            assert size.returncode == 0, size.stderr
+            sizes[path] = size.stdout.strip()
+            added = subprocess.run(
+                vm.ssh_argv("tee", "-a", path),
+                input="\n".join(lines) + "\n",
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            assert added.returncode == 0, added.stderr
+        yield rows
+    finally:
+        restored = [vm.ssh("/usr/bin/truncate", "-s", before, path) for path, before in sizes.items()]
+        assert all(done.returncode == 0 for done in restored), restored
+
+
+def _value(page: str, field: str) -> str:
+    """What the form has in ``sim_<field>``."""
+    control = re.search(
+        rf'<input[^>]*name="sim_{field}"[^>]*>|<select[^>]*name="sim_{field}".*?</select>', page, re.DOTALL
+    )
+    assert control, field
+    value = re.search(
+        r'value="([^"]*)"[^>]*\bselected\b' if control[0].startswith("<select") else r'value="([^"]*)"', control[0]
+    )
+    return html.unescape(value[1]) if value else ""
+
+
+@pytest.mark.ui_e2e
+def test_a_row_of_reports_opens_the_simulator_with_its_values(webui: WebUI, names: Names, rows: Rows) -> None:
+    fields = ("target", "client", "direction", "qtype", "proto", "port", "interface")
+    want = {
+        f"sim_target={rows.asked}&": (rows.asked, CLIENT_LAN_IP, "out", "AAAA", "tcp", "", ""),
+        f"sim_target={rows.wan_ip}&": (rows.wan_ip, BLOCKED_IP, "in", "A", "tcp", "22", "wan"),
+    }
+    for view in ("alert", "unified"):
+        reports = webui.get(f"{REPORTS}?view={view}").text
+        for needle, values in want.items():
+            link = re.search(
+                rf'href="({PAGE}\?{re.escape(html.escape(needle))}[^"]*)"', row_containing(reports, html.escape(needle))
+            )
+            assert link, (view, needle)
+            page = webui.get(html.unescape(link[1])).text
+            assert tuple(_value(page, field) for field in fields) == values, (view, link[1])
+            assert 'id="pfb-sim-linked"' in page and 'id="pfb-sim-result"' not in page
+
+    # The connection that came in: the list judges where it comes from
+    came = {"direction": "in", "port": "22", "interface": "wan"}
+    report = _report(_simulate(webui, rows.wan_ip, BLOCKED_IP, **came))
+    assert "Direction: Incoming" in report and "Connection: TCP 22, in on WAN" in report
+    assert (
+        "A list that pfBlockerNG blocks holds the address." in report
+        and f"{IP_ALIAS} (deny): holds {BLOCKED_IP}" in report
+    )
+    assert f"Firewall: {rows.wan_ip} [Blocked]" in report
+    assert "No list holds the address." in _report(_simulate(webui, rows.wan_ip, FREE_IP, **came))
+    refused = html.unescape(input_errors_block(_simulate(webui, names.denied, FREE_IP, **came)) or "")
+    assert "Target must be an IPv4 or IPv6 address when the connection comes in." in refused, refused
+
+    # A link that nobody of Reports made
+    page = webui.get(f"{PAGE}?sim_target=%22%3E%3Cscript%3E4301&sim_client[]=x&sim_interface=nope").text
+    assert "<script>4301" not in page and _value(page, "target") == '"><script>4301'
+    assert 'id="pfb-sim-linked"' not in webui.get(PAGE).text
+
+
+@pytest.mark.ui_browser
+def test_the_icon_of_a_row_opens_the_simulator(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, names: Names, rows: Rows
+) -> None:
+    page = browser_page
+    for view in ("alert", "unified"):
+        _open(page, webui, f"{REPORTS}?view={view}")
+        _shot(page, screenshot_dir, f"traffic_simulator_{view}_rows")
+    with page.expect_popup() as opened:
+        page.locator(f'a[href*="sim_target={rows.wan_ip}&"]').first.click()
+    form = opened.value
+    form.locator("#pfb-sim-linked").wait_for(timeout=JS_TIMEOUT_MS)
+    form.get_by_role("button", name="Simulate").click()
+    report = form.get_by_label("Report", exact=True)
+    report.wait_for(timeout=JS_TIMEOUT_MS * 6)
+    _shot(form, screenshot_dir, "traffic_simulator_incoming")
+    assert f"Client: {BLOCKED_IP}\nDirection: Incoming" in report.input_value()
+    form.close()
 
 
 @pytest.mark.ui_browser

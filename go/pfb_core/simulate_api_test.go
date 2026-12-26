@@ -153,9 +153,9 @@ type simulatedFinding struct {
 
 type simulatedReply struct {
 	Input struct {
-		Kind, Target, Client, Qtype, Transport, Listener string
-		Time                                             int64
-		ResolveUpstream                                  bool
+		Kind, Target, Client, Direction, Qtype, Transport, Listener string
+		Time                                                        int64
+		ResolveUpstream                                             bool
 	}
 	Segments  []dns.Segment
 	Diagnosis []simulatedFinding
@@ -641,6 +641,62 @@ func TestSimulateTrafficJudgesTheSetsOfAnAddress(t *testing.T) {
 	}
 	if got := simulate(r.lister, t, `{"target": "a.example"}`).short(); got != "dns unknown because=access; ip not_resolved > " {
 		t.Errorf("without pfB-DNS: %s", got)
+	}
+}
+
+// Scenario (#4301): the lists judge a connection that comes in by the address it comes from, and by their rules for that direction.
+func TestSimulateTrafficJudgesAConnectionThatComesInByItsSource(t *testing.T) {
+	r := newListedRig(t)
+	r.set("ip-set/In/ipv4", map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"ingress"}}, "203.0.113.50", "203.0.113.55")
+	r.set("ip-set/Out/ipv4", map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"egress"}}, "203.0.113.60")
+	r.set("ip-set/Known/ipv4", map[string]any{"action": "permit", "listClass": "permit", "direction": []string{"ingress"}}, "203.0.113.55")
+	r.lists(map[string]string{"deny/S1_v4": "203.0.113.50"}, `{"pfB_In_v4":["deny/S1_v4"]}`)
+	r.crowdSec.answers = &fakeBouncer{}
+	from := func(client string) string {
+		s := simulate(r.lister, t, `{"target": "203.0.113.60", "client": "`+client+`", "direction": "ingress"}`)
+		if s.Input.Direction != "ingress" || s.Input.Target != "203.0.113.60" || s.Input.Client != client {
+			t.Errorf("from %s: the input is %+v", client, s.Input)
+		}
+		seg := s.segment("ip_lists")
+		var judged []struct{ Address string }
+		asJSON(t, seg.Details, &judged)
+		if len(judged) != 1 || judged[0].Address != client {
+			t.Errorf("from %s: looked up %v", client, judged)
+		}
+		return string(seg.Status) + " " + seg.Code + ": " + s.short()
+	}
+	for client, want := range map[string]string{
+		"203.0.113.200": "pass no_match: none > ", // the target's own list is for what goes out to it
+		"203.0.113.50":  "blocked blocked: ip blocked > ip suppress_address address=203.0.113.50",
+		"203.0.113.55":  "unknown firewall_decides: ip firewall_decides > ",
+		"203.0.113.60":  "pass listed: none > ",
+		"198.51.100.9":  "blocked blocked: ip blocked > ip end_crowdsec_decision address=198.51.100.9 entry=198.51.100.0/24 table=crowdsec_v4",
+	} {
+		if got := from(client); got != want {
+			t.Errorf("from %s:\n got %s\nwant %s", client, got, want)
+		}
+	}
+	if s := simulate(r.lister, t, `{"target": "203.0.113.50"}`); s.Input.Direction != "egress" || s.segment("ip_lists").Code != "listed" {
+		t.Errorf("without a direction: %+v", s)
+	}
+}
+
+// Scenario (#4301): a connection that comes in is one between two addresses.
+func TestSimulateTrafficNeedsBothEndsOfAConnectionThatComesIn(t *testing.T) {
+	r := newListedRig(t)
+	methods := map[string]method{}
+	r.wrap(methods)
+	for params, field := range map[string]string{
+		`{"target": "192.0.2.9", "direction": "ingress"}`:                          "client",
+		`{"target": "a.example", "client": "192.0.2.9", "direction": "ingress"}`:   "target",
+		`{"target": "192.0.2.9", "client": "192.0.2.9", "direction": "in"}`:        "direction",
+		`{"target": "2001:db8::9", "client": "192.0.2.9", "direction": "ingress"}`: "client",
+	} {
+		_, err := methods["SimulateTraffic"].call(t.Context(), []byte(params))
+		var e *apiError
+		if !errors.As(err, &e) || e.Code != codeInvalidArgument || len(e.FieldErrors) != 1 || e.FieldErrors[0].Field != field {
+			t.Errorf("%s: %v", params, err)
+		}
 	}
 }
 

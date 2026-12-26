@@ -29,6 +29,7 @@ type simulatedInput struct {
 	Kind            string     `json:"kind"` // domain or address
 	Target          string     `json:"target"`
 	Client          netip.Addr `json:"client,omitzero"`
+	Direction       string     `json:"direction"` // egress, or ingress for a connection that comes in from Client
 	Time            int64      `json:"time"`
 	Qtype           string     `json:"qtype"`
 	Transport       string     `json:"transport"`
@@ -36,7 +37,7 @@ type simulatedInput struct {
 	ResolveUpstream bool       `json:"resolveUpstream"`
 }
 
-// simulatedAddress is what the lists say of an address, and what comes of it for a connection to it.
+// simulatedAddress is what the lists say of an address, and what comes of it for a connection to it, or from it.
 type simulatedAddress struct {
 	listedAddress
 	Status dns.StepStatus `json:"status"`
@@ -75,12 +76,13 @@ func (l *lister) simulator() method {
 		p := struct {
 			Target          string `json:"target"`
 			Client          string `json:"client"`
+			Direction       string `json:"direction"`
 			Time            *int64 `json:"time"`
 			Qtype           string `json:"qtype"`
 			Transport       string `json:"transport"`
 			Listener        string `json:"listener"`
 			ResolveUpstream bool   `json:"resolveUpstream"`
-		}{Qtype: "A", Transport: "UDP", ResolveUpstream: true}
+		}{Direction: "egress", Qtype: "A", Transport: "UDP", ResolveUpstream: true}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
@@ -107,13 +109,27 @@ func (l *lister) simulator() method {
 		if !dns.IsTransport(p.Transport) {
 			return nil, newError(codeInvalidArgument, "not a transport", fieldError{Field: "transport", Message: "must be UDP, TCP, DoT, DoH or DoQ"})
 		}
-		out := simulation{Input: simulatedInput{Kind: "domain", Target: name, Client: client, Time: at.Unix(), Qtype: dnswire.TypeStr(qtype),
+		incoming := p.Direction == "ingress"
+		switch {
+		case !incoming && p.Direction != "egress":
+			return nil, newError(codeInvalidArgument, "not a direction", fieldError{Field: "direction", Message: "must be egress or ingress"})
+		case incoming && !address.IsValid(): // the client asks its own DNS for the name, not pfB-DNS
+			return nil, newError(codeInvalidArgument, "no address", fieldError{Field: "target", Message: "must be an IPv4 or IPv6 address when the connection comes in"})
+		case incoming && !client.IsValid():
+			return nil, newError(codeInvalidArgument, "no client", fieldError{Field: "client", Message: "must be the address that the connection comes in from"})
+		case incoming && client.Is4() != address.Is4():
+			return nil, newError(codeInvalidArgument, "not one IP version", fieldError{Field: "client", Message: "must be of the same IP version as the target"})
+		}
+		out := simulation{Input: simulatedInput{Kind: "domain", Target: name, Client: client, Direction: p.Direction, Time: at.Unix(), Qtype: dnswire.TypeStr(qtype),
 			Transport: p.Transport, Listener: listener, ResolveUpstream: p.ResolveUpstream}}
 
 		var trace *dns.Trace
 		addrs, known := []netip.Addr{address}, true
 		if address.IsValid() {
 			out.Input.Kind, out.Input.Target = "address", address.String()
+			if incoming { // the rules for what comes in match its source
+				addrs[0] = client
+			}
 		} else {
 			t, err := l.traced(ctx, traces, at, dns.TraceQuery{Name: name, Type: qtype, Client: client, Transport: p.Transport, Listener: listener, NoUpstream: !p.ResolveUpstream})
 			if err != nil {
@@ -131,7 +147,7 @@ func (l *lister) simulator() method {
 		if err != nil {
 			return nil, err
 		}
-		ip, judged := ipSegment(listed, known)
+		ip, judged := ipSegment(listed, known, p.Direction)
 		out.Segments = append(out.Segments, ip, dns.Segment{ID: segmentFirewall, Status: dns.Unknown, Code: "platform"})
 		ingest, _ := l.settings.GetClear("ingest") // nil, and so off, before there are settings
 		suppression, _ := ingest["suppression"].(bool)
@@ -219,8 +235,8 @@ func targetsOf(t dns.Trace) (addrs []netip.Addr, known bool) {
 	return a.Addresses, len(a.Addresses) > 0 || last.Status == dns.Pass
 }
 
-// ipSegment is what the sets do with a connection that goes out to each of listed. known is whether these are the target's addresses.
-func ipSegment(listed []listedAddress, known bool) (dns.Segment, []simulatedAddress) {
+// ipSegment is what the sets do with a connection to each of listed, or from it, as direction says. known is whether these are the addresses to look at.
+func ipSegment(listed []listedAddress, known bool, direction string) (dns.Segment, []simulatedAddress) {
 	s := dns.Segment{ID: segmentIPLists}
 	if len(listed) == 0 {
 		if s.Status, s.Code = dns.Skipped, "no_address"; !known {
@@ -230,7 +246,7 @@ func ipSegment(listed []listedAddress, known bool) (dns.Segment, []simulatedAddr
 	}
 	judged := make([]simulatedAddress, len(listed))
 	for i, a := range listed {
-		status, code := judge(a)
+		status, code := judge(a, direction)
 		judged[i] = simulatedAddress{a, status, code}
 	}
 	s.Details = judged
@@ -251,23 +267,23 @@ func ipSegment(listed []listedAddress, known bool) (dns.Segment, []simulatedAddr
 	return s, judged
 }
 
-// blocks is whether pfBlockerNG's own rules for s block a connection to an address that it holds. CrowdSec's do so in both directions.
-func blocks(s listedSet) bool {
-	return s.Class == crowdSecClass || s.Action == "deny" && slices.Contains(s.Direction, "egress")
+// blocks is whether pfBlockerNG's own rules for s block a connection of this direction with an address that it holds. CrowdSec's do so in both.
+func blocks(s listedSet, direction string) bool {
+	return s.Class == crowdSecClass || s.Action == "deny" && slices.Contains(s.Direction, direction)
 }
 
-// judge is what the sets that say something of a do with a connection to it.
-func judge(a listedAddress) (dns.StepStatus, string) {
+// judge is what the sets that say something of a do with a connection of this direction.
+func judge(a listedAddress, direction string) (dns.StepStatus, string) {
 	var blocked, permitted, others bool
 	unknown := slices.Contains(a.Unknown, "sets")
 	for _, s := range a.Sets {
-		permits := s.Action == "permit" && slices.Contains(s.Direction, "egress")
+		permits := s.Action == "permit" && slices.Contains(s.Direction, direction)
 		switch {
 		case s.State == update.SetUnknown:
-			unknown = unknown || blocks(s) || permits || s.Action == "alias_only" || s.Action == ""
+			unknown = unknown || blocks(s, direction) || permits || s.Action == "alias_only" || s.Action == ""
 			permitted = permitted || permits // it may be
 		case s.State != update.SetHeld: // an unlock or Suppression keeps it out
-		case blocks(s):
+		case blocks(s, direction):
 			blocked = true
 		case permits:
 			permitted = true
@@ -314,7 +330,7 @@ func diagnose(trace *dns.Trace, in simulatedInput, ip dns.Segment, judged []simu
 	switch {
 	case ipBlocks:
 		found = append(found, finding{Layer: "ip", Code: ip.Code})
-		for _, s := range ipSolutions(judged, suppression) {
+		for _, s := range ipSolutions(judged, suppression, in.Direction) {
 			if dnsBlocks {
 				s.Guardrails = append(s.Guardrails, guardrail{Code: "dns_block_stays"})
 			}
@@ -462,7 +478,7 @@ func policyGuardrails(t dns.Trace, policy string, final bool) (out []guardrail) 
 }
 
 // ipSolutions is what to change for each blocked address, once each.
-func ipSolutions(judged []simulatedAddress, suppression bool) (out []solution) {
+func ipSolutions(judged []simulatedAddress, suppression bool, direction string) (out []solution) {
 	add := func(code string, params map[string]string, rails ...guardrail) {
 		s := solution{finding{"ip", code, params}, append([]guardrail{}, rails...)}
 		if !slices.ContainsFunc(out, func(o solution) bool { return o.Code == code && maps.Equal(o.Params, params) }) {
@@ -474,7 +490,7 @@ func ipSolutions(judged []simulatedAddress, suppression bool) (out []solution) {
 			continue
 		}
 		for _, s := range a.Sets {
-			if s.State != update.SetHeld || !blocks(s) {
+			if s.State != update.SetHeld || !blocks(s, direction) {
 				continue
 			}
 			if s.Class == crowdSecClass {

@@ -32,6 +32,78 @@ const PFB_SIMULATOR_STATUS = ['pass' => ['Passed', 'success'], 'alert' => ['Atte
 
 const PFB_SIMULATOR_QTYPES = ['A', 'AAAA'];
 const PFB_SIMULATOR_PROTOCOLS = ['tcp' => 'TCP', 'udp' => 'UDP', 'icmp' => 'ICMP (ping)'];
+const PFB_SIMULATOR_DIRECTIONS = ['out' => 'Outgoing', 'in' => 'Incoming'];
+
+/** The query types that a client asks to connect to the name; '' is that of an old row. */
+const PFB_SIMULATOR_CONNECTS = ['', 'A', 'AAAA', 'ANY', 'CNAME', 'HTTPS', 'SVCB'];
+
+/** The fields that a link of Reports fills in; pfb_simulator_prefill() takes no other. */
+const PFB_SIMULATOR_LINKED = ['target', 'client', 'direction', 'qtype', 'proto', 'port', 'interface'];
+
+/**
+ * The icon of a row of Reports that opens the simulator with the row's values, or '' for traffic that it does not simulate: what opens no
+ * connection, a packet whose port is not known, or a name that the form would read as another target.
+ *
+ * @param array{qtype?: string, direction?: string, proto?: string, port?: string, interface?: string, detail?: string} $row as logged: the query
+ *   type, or the direction, the protocol, the target's port and the device of a connection, and what the firewall says of an ICMP message
+ */
+function pfb_simulator_link(string $target, string $client, array $row = []): string {
+	$fields = ['target' => $target, 'client' => $client];
+	if (!in_array($row['qtype'] ?? '', PFB_SIMULATOR_CONNECTS, TRUE)) {
+		return '';
+	}
+	if (in_array($row['qtype'] ?? '', PFB_SIMULATOR_QTYPES, TRUE)) {
+		$fields['qtype'] = $row['qtype'];
+	}
+	// A client can ask for any bytes as a name, also `allowed.example/x.blocked.example`, and the form takes a URL
+	if (!isset($row['proto']) && (preg_match('/^[a-z0-9_.-]+$/iD', $target) !== 1 || filter_var($target, FILTER_VALIDATE_IP) !== FALSE)) {
+		return '';
+	}
+	if (isset($row['proto'])) {
+		// Only a SYN opens a connection. The rows of IPv6 have no flags, and so all get the icon.
+		if (preg_match('/^(TCP(?=-(?:S[^AR]*)?$)|UDP|ICMP)(?:-.*|V6)?$/D', $row['proto'], $proto) !== 1
+		    || ($proto[1] === 'ICMP' ? !in_array($row['detail'] ?? '', ['', 'request'], TRUE) : preg_match('/^[1-9][0-9]*$/D', $row['port']) !== 1)) {
+			return '';
+		}
+		$fields += ['direction' => $row['direction'], 'proto' => strtolower($proto[1])];
+		if ($proto[1] !== 'ICMP') {
+			$fields['port'] = $row['port'];
+		}
+		$fields['interface'] = $row['interface'] ?? '';
+	}
+	$query = http_build_query(array_combine(array_map(static fn (string $name): string => "sim_{$name}", array_keys($fields)), $fields));
+	return '<a class="fa-solid fa-route icon-pointer" title="' . gettext('Click to simulate this traffic as it would go now.') . '" target="_blank" rel="noopener noreferrer"'
+	    . ' href="/pfblockerng/pfblockerng_diagnostics.php?' . htmlspecialchars($query, ENT_QUOTES) . '"></a>';
+}
+
+/**
+ * The form's fields as a link of Reports fills them in. The form is only shown: nothing is asked before the administrator sends it.
+ *
+ * @param array<string, mixed> $query the page's query
+ * @param callable(string): (string|false) $behind the device that an address is behind
+ * @param array<string, string> $interfaces those the form offers, by pfSense's key
+ * @return array<string, string>
+ */
+function pfb_simulator_prefill(array $query, callable $behind, array $interfaces): array {
+	$fields = [];
+	foreach (PFB_SIMULATOR_LINKED as $name) {
+		if (is_string($query["sim_{$name}"] ?? NULL)) {
+			$fields["sim_{$name}"] = $query["sim_{$name}"];
+		}
+	}
+	$device = $fields['sim_interface'] ?? '';
+	unset($fields['sim_interface']); // Automatic, unless the row's device is the way in: a rule can also be where the connection leaves
+	$target = $fields['sim_target'] ?? '';
+	if ($device === '' || filter_var($target, FILTER_VALIDATE_IP) === FALSE || $behind($target) === $device) {
+		return $fields;
+	}
+	foreach (array_keys($interfaces) as $key) {
+		if ((string) get_real_interface($key, is_ipaddrv6($target) ? 'inet6' : 'all') === $device) {
+			$fields['sim_interface'] = $key;
+		}
+	}
+	return $fields;
+}
 
 /**
  * What the form asks for: SimulateTraffic's parameters, what the firewall needs besides, and what is wrong with the values.
@@ -59,6 +131,12 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 		$errors[] = gettext('Client: enter an IPv4 or IPv6 address.');
 	} elseif ($client !== '') {
 		$params['client'] = $client = pfb_ipv4_from_mapped($client) ?? (string) inet_ntop((string) inet_pton($client));
+	}
+	$direction = $field('direction', 'out');
+	if (!isset(PFB_SIMULATOR_DIRECTIONS[$direction])) {
+		$errors[] = gettext('Direction: choose one of the list.');
+	} elseif ($direction === 'in') {
+		$params['direction'] = 'ingress';
 	}
 	$device = static fn (string $if): string => (string) get_real_interface($if, is_ipaddrv6($client) ? 'inet6' : 'all'); // 6rd has another for IPv6
 	if (($time = $field('time')) !== '') {
@@ -149,6 +227,10 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 		}
 		$steps[] = pfb_simulator_step($segment);
 	}
+	$incoming = ($params['direction'] ?? '') === 'ingress';
+	if ($incoming) { // the lists looked at the client
+		$lists['details'] = [['address' => $answer['input']['target']]];
+	}
 	$firewall = pfb_simulator_firewall($lists, $params['client'] ?? '', $traffic, $call, $rules);
 	[$status, $verdict] = pfb_simulator_verdict($answer['diagnosis'], array_column($firewall, 'status'), $params['qtype'],
 	    (array_column($answer['segments'], 'details', 'id')['answer']['rcode'] ?? '') !== 'NXDOMAIN');
@@ -161,6 +243,7 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 	$input = $answer['input'];
 	$asked = [gettext('Target') . ": {$input['target']}",
 		gettext('Client') . ': ' . ($input['client'] ?? gettext('none, so the DNS answer is that of Baseline alone')),
+		...($incoming ? [gettext('Direction') . ': ' . PFB_SIMULATOR_DIRECTIONS['in']] : []),
 		gettext('Time') . ': ' . date('Y-m-d H:i T', $input['time']),
 		gettext('Query Type') . ": {$input['qtype']}",
 		gettext('Connection') . ': ' . PFB_SIMULATOR_PROTOCOLS[$traffic['proto']] . ($traffic['proto'] === 'icmp' ? '' : " {$traffic['port']}")
@@ -262,7 +345,7 @@ function pfb_simulator_step(array $segment): array {
 			'some_blocked'     => gettext('A list that pfBlockerNG blocks holds some of the addresses.'),
 			'firewall_decides' => gettext('Lists hold the address, and the order of the firewall rules decides.'),
 			'unknown'          => gettext('Whether a list holds the address is not known.'),
-			'listed'           => gettext('Lists have the address, but none blocks a connection that goes out to it.'),
+			'listed'           => gettext('Lists have the address, but none blocks this connection.'),
 			'no_match'         => gettext('No list holds the address.'),
 			'no_address'       => gettext('There is no address to look for.'),
 			'not_resolved'     => gettext('The addresses are not known.'),
@@ -359,7 +442,7 @@ function pfb_simulator_resolution(array $resolution): array {
 /** What the sets say of one address. @return list<string> */
 function pfb_simulator_address(array $address): array {
 	$codes = ['blocked' => gettext('a list that pfBlockerNG blocks holds it'), 'firewall_decides' => gettext('the order of the firewall rules decides'),
-		'unknown' => gettext('not known'), 'listed' => gettext('no list blocks a connection that goes out to it'), 'no_match' => gettext('no list holds it')];
+		'unknown' => gettext('not known'), 'listed' => gettext('no list blocks this connection'), 'no_match' => gettext('no list holds it')];
 	$reasons = ['not_applied' => gettext('the firewall has not been given the list yet'), 'unreadable' => gettext('the list cannot be read'),
 		'not_loaded' => gettext('CrowdSec has not loaded its decisions')];
 	$lines = [$address['address'] . (($address['country'] ?? '') === '' ? '' : " ({$address['country']})") . ': ' . pfb_simulator_text($codes, $address['code'])
@@ -388,7 +471,7 @@ function pfb_simulator_address(array $address): array {
 /**
  * The firewall's steps: one for each address, as the Outpost simulates pf's loaded rules.
  *
- * @param array<string, mixed> $lists Core's ip_lists segment, which has the addresses
+ * @param array<string, mixed> $lists Core's ip_lists segment, with the addresses to connect to
  * @return list<array{title: string, status: string, text: string, details: list<string>}>
  */
 function pfb_simulator_firewall(array $lists, string $client, array $traffic, callable $call, callable $rules): array {

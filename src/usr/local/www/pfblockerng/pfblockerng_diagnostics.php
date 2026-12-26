@@ -57,7 +57,9 @@ if (isset($_POST['simulate'])) {
 		}
 	}
 }
-$pfb_sim_value = static fn (string $name, string $default = ''): string => is_string($_POST["sim_{$name}"] ?? NULL) ? $_POST["sim_{$name}"] : $default;
+$pfb_sim_linked = pfb_simulator_prefill($_GET, 'pfb_simulator_behind', $pfb_sim_interfaces);
+$pfb_sim_form = isset($_POST['simulate']) ? $_POST : $pfb_sim_linked;
+$pfb_sim_value = static fn (string $name, string $default = ''): string => is_string($pfb_sim_form["sim_{$name}"] ?? NULL) ? $pfb_sim_form["sim_{$name}"] : $default;
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Diagnostics'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
@@ -94,10 +96,16 @@ $section->addInput(new Form_StaticText(
 	. '<li>The answer is about a new connection. One that is already open can pass whatever the rules say.</li>'
 	. '<li>The query type decides which addresses are tried: simulate again with <strong>AAAA</strong> for IPv6.</li></ul></div>'
 ));
+if ($pfb_sim_linked) {
+	$section->addInput(new Form_StaticText(NULL, '<div id="pfb-sim-linked">Opened from a row of Reports. That row shows what happened then, and a simulation what would happen now. If a port forward applies, the row has the target after it: enter the address and port that the client connects to.</div>'));
+}
 $section->addInput(new Form_Input('sim_target', 'Target', 'text', $pfb_sim_value('target'), ['aria-label' => 'Target', 'placeholder' => 'https://www.example.com/']))
 	->setHelp('A URL, a domain or an IP address.');
 $section->addInput(new Form_Input('sim_client', 'Client', 'text', $pfb_sim_value('client'), ['aria-label' => 'Client', 'placeholder' => 'IPv4 or IPv6 address']))
-	->setHelp('The address of the device. Without it, the DNS answer is that of Baseline alone, and the firewall rules are not simulated.');
+	->setHelp('The address of the device. Without it, the DNS answer is that of Baseline alone, and the firewall rules are not simulated. An incoming connection needs it.');
+$section->addInput(new Form_Select('sim_direction', 'Direction', $pfb_sim_value('direction', 'out'), PFB_SIMULATOR_DIRECTIONS))
+	->setAttribute('aria-label', 'Direction')
+	->setHelp('Outgoing: the client is behind this firewall. Incoming: it is outside, and the target is an address of yours, such as the WAN address for a forwarded port.');
 $section->addInput(new Form_Input('sim_time', 'Time', 'datetime-local', $pfb_sim_value('time'), ['aria-label' => 'Time']))
 	->setHelp('When the Schedules of the Group Policies are read at, in the time zone of the firewall. Default: now.');
 $section->addInput(new Form_Select('sim_qtype', 'Query Type', $pfb_sim_value('qtype', 'A'), array_combine(PFB_SIMULATOR_QTYPES, PFB_SIMULATOR_QTYPES)))
