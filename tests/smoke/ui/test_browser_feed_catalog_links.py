@@ -31,19 +31,24 @@ pytestmark = pytest.mark.ui_browser
 
 EDITOR = "/pfblockerng/pfblockerng_category_edit.php"
 FEED = "honeypot_ips"
-FORMER = catalog_feed("ipv4", FEED)["past_urls"][0]
-CURRENT = catalog_feed("ipv4", FEED)["url"]
 SCRIPT = "ip_pre_pfB_ProjectHoneyPot.star"
 MIRROR = "https://mirror.example.com/honeypot.txt"
 
 
 @pytest.fixture
-def stored_group(smoke_vm: helpers.SmokeVM) -> Iterator[int]:
+def addresses() -> tuple[str, str]:
+    """A former address of the feed, and its present one."""
+    feed = catalog_feed("ipv4", FEED)
+    return feed["past_urls"][0], feed["url"]
+
+
+@pytest.fixture
+def stored_group(smoke_vm: helpers.SmokeVM, addresses: tuple[str, str]) -> Iterator[int]:
     """A disabled group: a custom feed, one with a former address of a catalog feed, and one the catalog lacks."""
     rowid = _free_rowid_ipv4(smoke_vm)
     row = "'format' => 'auto', 'state' => 'Disabled'"
     group = "'aliasname' => 'smokelink', 'action' => 'Disabled', 'cron' => 'Never', 'sort' => 'sort'"
-    former = f"'url' => {helpers._php_str(FORMER)}, 'script_pre' => {helpers._php_str(SCRIPT)}"
+    former = f"'url' => {helpers._php_str(addresses[0])}, 'script_pre' => {helpers._php_str(SCRIPT)}"
     unknown = "'url' => 'https://example.com/b.txt', 'catalog_feed' => 'smoke_unknown', 'catalog_source' => 'on'"
     seed = (
         f"config_set_path({helpers._php_str(f'{_CFG_IPV4}/{rowid}')}, [{group}, 'row' => ["
@@ -67,10 +72,16 @@ def _stored(vm: helpers.SmokeVM, rowid: int) -> dict[str, str]:
 
 
 def test_a_stored_feed_is_linked_from_the_feeds_page_and_keeps_its_place_in_the_catalog(
-    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, stored_group: int, screenshot_dir: Path
+    browser_page: Page,
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    stored_group: int,
+    addresses: tuple[str, str],
+    screenshot_dir: Path,
 ) -> None:
     page = browser_page
-    before = {"header": "SmokeLinked", "url": FORMER, "script_pre": SCRIPT}
+    former, current = addresses
+    before = {"header": "SmokeLinked", "url": former, "script_pre": SCRIPT}
     before |= dict.fromkeys(("catalog_feed", "catalog_source", "catalog_script"), "")
     assert _stored(smoke_vm, stored_group) == before
     _open(page, webui, "/pfblockerng/pfblockerng_feeds.php?type=ipv4")
@@ -83,7 +94,7 @@ def test_a_stored_feed_is_linked_from_the_feeds_page_and_keeps_its_place_in_the_
     source, url, script = (page.locator(f"#{column}-1") for column in ("catalog_source", "url", "script_pre"))
     expect(page.locator("#header-1")).to_have_value("SmokeLinked")
     expect(source).to_have_value(FEED)
-    expect(url).to_have_value(CURRENT)
+    expect(url).to_have_value(current)
     expect(url).not_to_be_editable()
     expect(script).to_have_value(f"catalog:{SCRIPT}")
     expect(page.locator("#catalog_source-0")).to_have_count(0)
@@ -122,11 +133,11 @@ def test_a_stored_feed_is_linked_from_the_feeds_page_and_keeps_its_place_in_the_
 
     # And back to the catalog's, with no script for the feed.
     source.select_option(FEED)
-    expect(url).to_have_value(CURRENT)
+    expect(url).to_have_value(current)
     expect(url).not_to_be_editable()
     script.select_option("")
     _save_via_ui(page)
-    linked |= {"url": CURRENT, "script_pre": "", "catalog_source": "on", "catalog_script": ""}
+    linked |= {"url": current, "script_pre": "", "catalog_source": "on", "catalog_script": ""}
     assert _stored(smoke_vm, stored_group) == linked
     expect(script).to_have_value("")
 

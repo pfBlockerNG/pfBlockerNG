@@ -1,7 +1,8 @@
 """The feeds catalog that the package ships, for tests that need an address of it (issue #6105).
 
-The Feeds page shows this catalog: a newer one is used only after an administrator accepts it. A new release of the
-feeds repository can move a feed or its provider's pages, so a test names a feed by its ID, which never changes.
+The Feeds page of a test VM shows this catalog: by default, a newer one is used only after an administrator accepts it.
+A new release of the feeds repository can move a feed or its provider's pages, so a test names a feed by its ID, which
+never changes.
 """
 
 from __future__ import annotations

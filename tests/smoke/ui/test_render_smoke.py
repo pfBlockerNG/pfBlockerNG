@@ -519,6 +519,13 @@ _NOOPENER_RENDER_CASES: tuple[tuple[str, str], ...] = (
 )
 
 
+def _assert_noopener_link(body: str, href: str, path: str) -> None:
+    assert f'href="{href}"' in body, f"pfBlockerNG link {href} did not render on {path}"
+    assert f'target="_blank" rel="noopener noreferrer" href="{href}"' in body, (
+        f'link {href} on {path} renders without the adjacent rel="noopener noreferrer"'
+    )
+
+
 @pytest.mark.parametrize(("path", "url"), _NOOPENER_RENDER_CASES, ids=lambda v: v)
 def test_pfblockerng_new_tab_link_renders_with_noopener_rel(path: str, url: str, webui: WebUI) -> None:
     """A pfBlockerNG-owned target="_blank" link renders with rel="noopener noreferrer" (#1217).
@@ -528,22 +535,19 @@ def test_pfblockerng_new_tab_link_renders_with_noopener_rel(path: str, url: str,
     its own out-of-scope new-tab links, so a whole-body sweep would false-positive. Asserts
     the link renders (non-vacuity) THEN that its anchor carries the rel adjacent to target.
     """
-    body = webui.get(path).text
-    assert f'href="{url}"' in body, f"pfBlockerNG link {url} did not render on {path}"
-    assert f'target="_blank" rel="noopener noreferrer" href="{url}"' in body, (
-        f'link {url} on {path} renders without the adjacent rel="noopener noreferrer"'
-    )
+    _assert_noopener_link(webui.get(path).text, url, path)
 
 
 def test_feeds_page_provider_links_render_with_noopener_rel(webui: WebUI) -> None:
     """The donation and registration links of the feeds catalog open a new tab with the same rel (#1217)."""
-    body = webui.get("/pfblockerng/pfblockerng_feeds.php").text
+    path = "/pfblockerng/pfblockerng_feeds.php"
+    body = webui.get(path).text
     for url in (
         catalog_feed("ipv4", "botscout")["donate"],
         registration_page("pulsedive"),
         registration_page("bambenek"),
     ):
-        assert f'target="_blank" rel="noopener noreferrer" href="{html.escape(url)}"' in body, url
+        _assert_noopener_link(body, html.escape(url), path)
 
 
 # issue #1845: every page that ships pfBlockerNG.js must render the include with an
