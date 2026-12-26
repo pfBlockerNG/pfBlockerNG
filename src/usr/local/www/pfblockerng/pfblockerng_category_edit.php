@@ -537,10 +537,9 @@ if ($_POST && isset($_POST['save'])) {
 					);
 
 	$input_errors = array_merge($input_errors, pfb_feed_script_errors($_POST, $pfb_script_options));	// issue #5976
-	// issue #5832: the headers of the other groups. A form that is not of the group at its row now is refused below (issue #3955).
-	$pfb_loaded_name = $_POST['aliasname_loaded'] ?? NULL;
-	$pfb_headers_seen = $pfb_loaded_name === config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '')
-		? pfb_feed_headers_elsewhere($conf_type, $pfb_loaded_name) : array();
+	// issue #5832. A form that is not of the group at its row now is refused below (issue #3955).
+	$pfb_headers_seen = ($_POST['aliasname_loaded'] ?? NULL) === config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '')
+		? pfb_feed_headers_elsewhere($conf_type, (int) $rowid) : array();
 
 	foreach ($select_options as $s_option => $s_default) {
 		if (!isset($_POST[$s_option])) {

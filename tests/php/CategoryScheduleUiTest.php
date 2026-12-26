@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\BackupGlobals;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /** Issue #2309: feed-group schedule controls and config-authoritative save. */
+#[BackupGlobals(true)]
 final class CategoryScheduleUiTest extends TestCase
 {
 	private const PAGE = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
@@ -323,6 +325,8 @@ final class CategoryScheduleUiTest extends TestCase
 		$taken = ['IP Source Definitions, Line 1: Header field [ Taken ] is already used by another feed of the group [ Two ].'];
 		$this->assertSame($taken, $refusals('One', 'Taken', $group('One', 'Own'), $group('Two', 'Taken')));
 		$this->assertSame($taken, $refusals('', 'Taken', [], $group('Two', 'Taken')), 'a new group');
+		$twin = str_replace('Two', 'One', $taken);
+		$this->assertSame($twin, $refusals('One', 'Taken', $group('One', 'Own'), $group('One', 'Taken')), 'a second group of the same name');
 		$this->assertSame([], $refusals('One', 'Own', $group('One', 'Own'), $group('Two', 'Taken')));
 		$this->assertSame([], $refusals('One', 'Own', $group('Renamed', 'Own')), 'another save renamed the group');
 		$this->assertSame([], $refusals('Two', 'Taken', $group('One', 'Own'), $group('Two', 'Taken')), 'the group moved to another row');

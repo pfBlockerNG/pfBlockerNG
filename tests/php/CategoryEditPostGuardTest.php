@@ -547,7 +547,7 @@ final class CategoryEditPostGuardTest extends TestCase
 			$refusal(3, 'Later', 'the group [ &lt;b&gt; ]'),
 			$refusal(7, '1', 'the group [ First ]'),
 			$refusal(9, 'SWC', 'this group'),
-		], pfb_category_oracle_state_loop('DNSBL', pfb_feed_headers_elsewhere('pfblockerngdnsbl', 'Edited')));
+		], pfb_category_oracle_state_loop('DNSBL', pfb_feed_headers_elsewhere('pfblockerngdnsbl', 1)));
 	}
 
 	public function testStateLoopUrlArrayValueDoesNotThrow(): void
