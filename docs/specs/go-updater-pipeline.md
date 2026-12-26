@@ -249,13 +249,21 @@ place of `force`. The request the worker reads keeps `force`, whose `none`, `par
 `reach`: `feeds` when the forced download takes all feeds, `all` when it takes the Extras of its scope too, due or not
 (`go/pfb_core/update/extras.go` `Stage`). A feed set to `Never` or on Hold that has its list is downloaded or
 resolved again only by such a download, which replaces what the amendments for issues #5718 and #5831 say of the feeds of a `Never`
-group. No other Update does it: not for a `.fail` marker, a pending mark, a changed source, or a saved download that a reboot took
-(issue #5002), without which the list stays as it is. It changes no setting. When the download fails and the feed has its list, the
+group. No other Update does it: not for a `.fail` marker, a pending mark or a changed source. It changes no setting. When the download fails and the feed has its list, the
 feed keeps the list and leaves no `.fail` marker, so nothing retries it. A feed without a list is downloaded once, also by a forced
 download of one scope. A forced parse with a forced download of the scheduled feeds parses a feed that the download leaves out as a
 Reload does. A forced download without a forced parse does not parse a feed again whose body is unchanged.*
 
-*The same holds for a Custom List with Enable Domain/AS of a `Never` group: it is resolved again only by a forced download of all feeds,
+*Amendment 2026-12-25 (issue #6055): the amendment above holds for a feed that has its list and its saved download. Without the saved
+download, as after a power loss with `/var` on a RAM disk, when only the lists are put back (issue #5002), the feed is treated as one that
+was just added: the same Updates download it, a failed download is retried as for such a feed, and its list stays in use until the feed
+has been downloaded and its new list made. A download whose pre-script or parse fails is not saved, so each Update that comes to the feed asks
+for it again, as for a feed that was just added. Once the list is made, the feed is left alone again. When the retry cap stops the download
+of a feed without a saved download, the feed is not parsed either: its list and the failure of its last download stay. A `geoip` feed
+is read at each of its checks, as it asks no source: past the cap only its retries stop, so the cap keeps no new country data from it. A `whois` or `asn` feed downloads no list and needs its list alone
+(`go/pfb_core/update/feedstage/feedstage.go` `KeepsList`).*
+
+*What the amendment for issue #5857 says also holds for a Custom List with Enable Domain/AS of a `Never` group: it is resolved again only by a forced download of all feeds,
 or when its text changed or it was typed before. The stage records the digest of the text beside the stored answer
 (`<name>.orig.names`), published in the same commit and kept with the lists across a reboot; an answer stored without the record is
 resolved once more. A Reload still resolves nothing that has an answer (issue #5831), and a forced download still takes a changed list

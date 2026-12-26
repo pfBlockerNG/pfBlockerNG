@@ -198,7 +198,7 @@ func TestHoldsDisabledBaselineAndWithoutBaseline(t *testing.T) {
 		verdict                                  Verdict
 		requests                                 int32
 	}{
-		{name: "held with a list", state: "hold", hasList: true, want: "held"},
+		{name: "hold with a list and without its download downloads once", state: "hold", verdict: VerdictChanged, hasList: true, want: "changed", requests: 1},
 		{name: "held with a list and a download", state: "hold", hasList: true, hasOrig: true, want: "held"},
 		{name: "held baseline with a pre-script", state: "hold", preScript: "ip_pre_test.sh", hasOrig: true, hasList: true, want: "reparsed"},
 		{name: "held baseline with a post-script", state: "hold", postScript: "ip_post_test.sh", hasOrig: true, hasList: true, want: "reparsed"},

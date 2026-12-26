@@ -1469,7 +1469,7 @@ $infotxt .= '	<dt>State:</dt>
 			<dl class="dl-horizontal">
 				<dt><strong>ON</strong></dt><dd>Enable List</dd>
 				<dt><strong>OFF</strong></dt><dd>Disable List</dd>
-				<dt><strong>HOLD</strong></dt><dd>Download List only once. To download it again, set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</dd>'
+				<dt><strong>HOLD</strong></dt><dd>Download List only once. It is downloaded again if its saved download is lost, or if you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</dd>'
 				. ($gtype == 'dnsbl' ? '' : '<dd>Not offered for a <strong>GeoIP</strong> feed: MaxMind requires current data.</dd>') . '
 				<dt><strong>FLEX</strong></dt><dd>After a TLS failure, retry this feed with certificate verification disabled and a widened cipher list (Not Recommended). Only for feeds whose server has a broken certificate chain — the feed\'s contents are then unauthenticated.</dd>
 			</dl>
@@ -1633,7 +1633,7 @@ $section->addInput(new Form_Select(
 	$options_cron
 ))->setHelp('Default: <strong>Never</strong><br />'
 		. 'Choose how often feeds are checked. Uses <strong>Default Schedule</strong> on <strong>General</strong> unless <strong>Override Default Schedule</strong> is enabled. <strong>Never</strong> skips scheduled checks.'
-		. '<div class="infoblock"><p>With <strong>Never</strong>, a feed that has its list is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</p>'
+		. '<div class="infoblock"><p>With <strong>Never</strong>, a feed that has its list and its saved download is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</p>'
 		. ($gtype == 'dnsbl' ? '' : '<p>GeoIP feeds are always remade when new country data arrives, whatever you choose here: MaxMind requires current data. '
 			. 'A group that has only GeoIP feeds is not offered <strong>Never</strong>.</p>') . '</div>')
   ->setAttribute('style', 'width: auto');

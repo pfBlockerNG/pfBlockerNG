@@ -90,7 +90,7 @@ type Feed struct {
 	// setting against $pfb['failed'][$header], as pfb_download_failure() does (worklist.Build).
 	SkipFeedPassed bool
 	// Never: a feed of a group updated Never but for a geoip feed, which asks no source. As one on Hold, it is
-	// downloaded or resolved again only with Change.AllFeeds once it has its list (KeepsList, issue #5857).
+	// downloaded or resolved again only with Change.AllFeeds once it has what KeepsList asks for (issue #5857).
 	Never bool
 }
 
@@ -166,7 +166,7 @@ type Change struct {
 	Verdict Verdict
 	Reason  string // a failed verdict's reason, feedfetch's; reported only when it names no path or credential
 	Force   string // none, parse (from the baseline), download, or both (download and drop the digests too)
-	// AllFeeds: a forced download also of a feed on Hold or of a group updated Never that has its list (issue #5857).
+	// AllFeeds: a forced download also of a feed on Hold or of a group updated Never that keeps its list (KeepsList, issue #5857).
 	AllFeeds bool
 }
 
@@ -223,9 +223,8 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		return failedFeed(f.ID, "fetch", "baseline_unavailable")
 	}
 	hasOrig := baseline != nil
-	// Only AllFeeds fetches a feed again that is on Hold or of a group updated Never and has its list (issue #5857): forced both, it is
-	// parsed alone. Without its saved download there is nothing to parse again either. The lists may be back after a reboot only since
-	// the work list was decided (issue #5002), so the stage decides this again.
+	// Only AllFeeds fetches a kept feed again (KeepsList, issues #5857 and #6055): forced both, it is parsed alone. The lists may
+	// be back after a reboot only since the work list was decided (issue #5002), so the stage decides this again.
 	keeps := KeepsList(dir, f)
 	kept := !change.AllFeeds && keeps
 	defer func() { result.Kept = kept && f.Never && f.State != "hold" }()
@@ -239,13 +238,16 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// A script that does not resolve is no script for Hold (apply.inc:2641), nor, for a post-script, for reuse (apply.inc:4071).
 	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
 	post, _ := s.listScript(f.PostScript, f.Kind, "post")
-	if kept && !hasOrig {
+	resolves := f.Custom || f.Format == "whois" || f.Format == "asn"
+	// An unchanged feed without its saved download is one whose download the retry cap stopped: there is nothing to parse (issue #6055).
+	stopped := !resolves && force == "none" && change.Verdict == VerdictUnchanged
+	if !hasOrig && (kept || stopped) {
 		result.Disposition = "held"
 		return result
 	}
 	// A Reload (force parse) parses the saved download, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
 	if f.State == "hold" && change.Force != "parse" && !change.AllFeeds {
-		// Hold is download once: held while its published list stands, unless a script asks for the download to be parsed
+		// Hold is download once: held while its list and its saved download stand (KeepsList), unless a script asks for the download to be parsed
 		// again or a setting its list was made with changed (issue #5909); a list that is gone is parsed again from the download, and a
 		// feed never downloaded downloads once.
 		noPre := pre == "" && f.PreScript != "" && f.PreScript != "0" // a parse without its pre-script would fail
@@ -609,14 +611,15 @@ func ListsPublished(dir string, f Feed) bool {
 }
 
 // KeepsList reports whether only a forced download of all feeds fetches f again (issue #5857): a feed on Hold, or of a group updated
-// Never, that has its list. A Custom List keeps what its text was resolved to: one with another text, or typed
-// before, is resolved again, and a typed one has nothing to keep.
+// Never, that has its list and its saved download; without the download it is as one just added (issue #6055). A whois or asn feed
+// downloads no list and needs its list alone. A Custom List keeps what its text was resolved to: one
+// with another text, or typed before, is resolved again, and a typed one has nothing to keep.
 func KeepsList(dir string, f Feed) bool {
 	if !f.Never && f.State != "hold" || !ListsPublished(dir, f) {
 		return false
 	}
 	if !f.Custom {
-		return true
+		return f.Format == "whois" || f.Format == "asn" || regularExists(filepath.Join(dir, f.Name+".orig"))
 	}
 	record, _ := os.ReadFile(filepath.Join(dir, f.Name+ResolvedSource))
 	return f.WhoisConvert && string(record) == digest.Bytes([]byte(f.CustomText))

@@ -114,7 +114,7 @@ type Plan struct {
 	Differs bool
 	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A plan
 	// that builds hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
-	// a held feed with its list is held, and counts as built, as does a feed its check found unchanged or past the retry
+	// a feed that keeps its list (keepsList) is held, and counts as built, as does a feed its check found unchanged or past the retry
 	// cap (its fail marker consumed, as today, so no later Update builds it past the cap). What stays are the feeds it could
 	// not build and that can be built later without a settings change: outside the scope, under a Reload, failed by its
 	// check, or stopped for a reason that can clear (its folder unrecoverable, its kept probe or its fail marker not
@@ -365,7 +365,7 @@ func (b *builder) build(c candidate, item Item, planned bool) (Item, bool) {
 	return item, true
 }
 
-// hold is the walk's rule for a held feed with its list: not checked and not built. The stage removes a fail marker only
+// hold is the walk's rule for a held feed that keeps its list (KeepsList): not checked and not built. The stage removes a fail marker only
 // after a download, which a held feed makes only when all feeds are forced, so the walk consumes it for every held feed, as today's does: else the
 // marker would make every later scheduled Update due.
 func (b *builder) hold(c candidate, force string) Item {
@@ -548,6 +548,10 @@ func (b *builder) check(c candidate) verdict {
 	request, reason := c.stage.Request(f)
 	if reason != "" {
 		return verdict{verdict: feedstage.VerdictFailed, reason: reason} // today's "Invalid URL": no outcome
+	}
+	if f.Format == "geoip" {
+		// Read on this machine, so the cap spares no source; past it the stage leaves no fail marker, and nothing retries the feed.
+		return changed(OutcomeSuccess)
 	}
 	if b.in.SkipFeed != 0 && b.in.Failures[f.Name] >= b.in.SkipFeed {
 		// Not downloaded, so no stage run removes the marker: consumed here, as the former PHP pfb_update_check() did.

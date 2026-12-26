@@ -251,6 +251,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4",
         (
             "Suppression CIDR Limit",  # issue #3413: the per-list IPv4 override of the IP tab's global limit
+            "It is downloaded again if its saved download is lost",  # the HOLD help (issue #6055)
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
@@ -265,6 +266,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl",
         (
             "No script runs on the <strong>Custom List</strong>",
+            "It is downloaded again if its saved download is lost",  # the HOLD help (issue #6055)
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
@@ -1339,6 +1341,10 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
     # The help of Force download: a term per choice.
     for needle in ("<dt>None</dt>", "<dt>Scheduled feeds</dt>", "<dt>All feeds</dt>"):
         assert needle in body, f"Force download help not itemized — missing {needle!r}"
+    # It says which feeds the scheduled ones leave out (issue #6055).
+    assert "One that has its list and its saved download is left out" in body, (
+        "Force download help lacks the saved download"
+    )
     # It also says when an unchanged feed is processed again (issue #5909).
     assert "or if a setting for its processing changed." in body, "Force download help lacks the changed setting"
 

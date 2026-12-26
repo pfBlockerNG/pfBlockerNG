@@ -18,13 +18,19 @@ final class ForcedDownloadHelpTest extends TestCase
 	public function testTheHoldHelpNamesTheForcedDownloadOfAllFeeds(): void
 	{
 		$this->assertSame(1, preg_match('~<dt><strong>HOLD</strong></dt><dd>(.*?)</dd>~', self::page('pfblockerng_category_edit.php'), $help), 'the HOLD help was not found');
-		$this->assertSame('Download List only once. To download it again, set Force download to All feeds or All downloadable data on Update.', strip_tags($help[1]));
+		$this->assertSame('Download List only once. It is downloaded again if its saved download is lost, or if you set Force download to All feeds or All downloadable data on Update.', strip_tags($help[1]));
 	}
 
 	public function testTheNeverHelpNamesTheForcedDownloadOfAllFeeds(): void
 	{
-		$this->assertStringContainsString('With <strong>Never</strong>, a feed that has its list is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.',
+		$this->assertStringContainsString('With <strong>Never</strong>, a feed that has its list and its saved download is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.',
 			self::page('pfblockerng_category_edit.php'));
+	}
+
+	public function testTheScheduledFeedsHelpSaysWhichFeedsAreLeftOut(): void
+	{
+		$this->assertStringContainsString('One that has its list and its saved download is left out when it is on <strong>HOLD</strong>, or when the <strong>Update Frequency</strong> of its group is <strong>Never</strong>.',
+			preg_replace("~'\s*\. '~", '', self::page('pfblockerng_update.php')));
 	}
 
 	public function testTheForceDownloadHelpSaysWhenAnUnchangedFeedIsProcessedAgain(): void

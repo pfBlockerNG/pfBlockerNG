@@ -33,8 +33,9 @@ start→finish + unbound RSS) — see issue #76 and `legacy/ADRs/ADR_06_DNSBL_Pr
 
 Each Update also keeps a gzip copy of every configured feed's parsed lists, DNSBL and IP, and of DNSBLIP's lists, in `lists/` of
 the state folder (`go/pfb_core/update/keptlists.go`, #5002). After a reboot took the feed folders (`/var` on a RAM disk), the next
-Update that builds puts the missing lists back once its work list is decided: a feed it runs is still fetched, but for a held one,
-and one that cannot be keeps its last list. A list put back has no `.orig`, so the work list keeps treating its feed as one to fetch. The copy of
+Update that builds puts the missing lists back once its work list is decided: a feed it runs is still fetched, but for one that keeps its list without a
+saved download (`KeepsList`), and one that cannot be keeps its last list. A list put back has no `.orig`, so the work list keeps treating its feed as one to fetch, also one on Hold or in a
+group updated Never (#6055). The copy of
 a feed no longer configured goes with the next Update that builds its kind.
 
 ### ADR-07 — ABP / EasyList support
@@ -2721,7 +2722,7 @@ The **Update page** (`www/pfblockerng/pfblockerng_update.php`) starts and views 
 forceDownload}` (`pfb_update_start()`, issue #5906). An Update already running is Core's `conflict`: the page says "An Update is running."
 and views it. With nothing forced, the Update is a plain detector-respecting one. **Force parse** parses every list again, a cached one
 without downloading it. **Force download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
-that has its list and is on Hold or in a group whose Update Frequency is Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
+that has its list and its saved download and is on Hold or in a group whose Update Frequency is Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
 downloadable data** also takes the MaxMind, ASN, TOP1M and Blacklist data of the scope. A
 downloaded feed whose body is unchanged is not parsed again unless **Force parse** is on as well, it has a list script, or a setting that its parse reads changed. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque

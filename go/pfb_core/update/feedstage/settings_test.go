@@ -11,7 +11,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 )
 
-// Run reads the verdict only for a transferred feed: a disabled feed, a Hold feed with its list, a custom list and a
+// Run reads the verdict only for a transferred feed: a disabled feed, a Hold feed with its list and its download, a custom list and a
 // whois feed run without one.
 func TestVerdictIsReadOnlyForATransfer(t *testing.T) {
 	for _, tc := range []struct {
@@ -20,8 +20,9 @@ func TestVerdictIsReadOnlyForATransfer(t *testing.T) {
 		want string
 	}{
 		{"disabled", func(*Stage) Feed { return testFeed("ipv4", "disabled", "auto", "http://feed.example/list") }, "held"},
-		{"hold with a list", func(stage *Stage) Feed {
+		{"hold with a list and a download", func(stage *Stage) Feed {
 			writeFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip"), "203.0.113.6\n")
+			writeFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.orig"), "203.0.113.6\n")
 			return testFeed("ipv4", "hold", "auto", "http://feed.example/list")
 		}, "held"},
 		{"custom list", func(*Stage) Feed {
