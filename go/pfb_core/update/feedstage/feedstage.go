@@ -959,6 +959,34 @@ func (s *Stage) ofAnotherSource(f Feed) bool {
 	return err == nil && string(recorded) != source
 }
 
+// OtherCountry reports whether f is a country whose saved list is another's.
+func (s *Stage) OtherCountry(f Feed) bool {
+	_, ok := s.SourceIdentity(f)
+	return ok && f.Format == "geoip" && s.ofAnotherSource(f)
+}
+
+// DropOtherKind removes every file of the name of f when they are of a country and f is a feed, or the other way round (#6124): neither
+// starts with what the other left. The record that says so goes last, so that a removal that fails is tried again.
+func (s *Stage) DropOtherKind(f Feed) error {
+	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}
+	_, read := recordedSource(live)
+	if f.Custom || read == "" || (read == countryReader) == (f.Format == "geoip") {
+		return nil
+	}
+	record := parsedSource + "." + digest.XXH128
+	for _, suffix := range published {
+		if suffix != record {
+			if err := removeIfExists(feedPath(live, suffix)); err != nil {
+				return err
+			}
+		}
+	}
+	return removeIfExists(feedPath(live, record))
+}
+
+// countryReader is what reader says of a country's list.
+const countryReader = "geoip"
+
 // iqrisk reports whether the download of f is split as an ET IQRisk file.
 func iqrisk(f Feed) bool { return !f.Custom && strings.Contains(f.Source, "iprepdata.txt") }
 
@@ -969,7 +997,7 @@ func (s *Stage) reader(f Feed) string {
 	switch {
 	case f.Kind == "dnsbl":
 	case f.Format == "geoip":
-		reader = "geoip"
+		reader = countryReader
 	default:
 		reader = feedparse.IPParseType(f.Format, s.listSource(f))
 	}

@@ -30,6 +30,23 @@ const (
 	asnDatabase     = "asn.mmdb"
 )
 
+// isoList is the ISO list of the country folder ccDir, "" when there is none.
+func isoList(ccDir string) (string, error) {
+	if ccDir == "" { // no GeoIP folder: never a name read against the working directory
+		return "", nil
+	}
+	f, err := openOwn(filepath.Join(ccDir, geoip.ISOList), "the ISO list")
+	if f == nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxLogPreview))
+	if err != nil {
+		return "", newError(codeInternal, "the ISO list cannot be read: "+err.Error())
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
 // wrapGeo adds SearchASN and GetGeoISOs (#4453): the category editor's ASN search and its GeoIP source list, read from
 // the ASN table and the country folder Core writes, so root never opens them. It also adds GeoLookup (#4724): the country and the AS of an address, for the Reports pages.
 func (l *logFiles) wrapGeo(methods map[string]method) {
@@ -67,19 +84,11 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err
 		}
-		if l.ccDir == "" { // no GeoIP folder: never a name read against the working directory
-			return map[string]any{"isos": ""}, nil
-		}
-		f, err := openOwn(filepath.Join(l.ccDir, ".geoip_isos"), "the ISO list")
-		if f == nil {
-			return map[string]any{"isos": ""}, err
-		}
-		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, maxLogPreview))
+		isos, err := isoList(l.ccDir)
 		if err != nil {
-			return nil, newError(codeInternal, "the ISO list cannot be read: "+err.Error())
+			return nil, err
 		}
-		return map[string]any{"isos": strings.TrimSpace(string(b))}, nil
+		return map[string]any{"isos": isos}, nil
 	}}
 	methods["GeoLookup"] = method{call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {

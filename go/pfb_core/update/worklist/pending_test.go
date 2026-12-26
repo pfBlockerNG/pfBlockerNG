@@ -69,7 +69,7 @@ func TestApplyHoldsAPendingFeedOnHold(t *testing.T) {
 func TestGeoIPChangeBuildsEveryGeoIPFeed(t *testing.T) {
 	f := newFixture(t, "http://192.0.2.1/list")
 	f.group["entries"] = append(f.group["entries"].([]any), map[string]any{"header": "C", "state": "enabled",
-		"format": "geoip", "url": "US", "credentials": ""})
+		"kind": "country", "code": "US", "credentials": ""})
 	writeFile(t, filepath.Join(f.dir, "C_v4.parsed.ip"), "1.2.3.4\n")
 	f.stage.Paths.GeoIPDir = t.TempDir() // the stage can read country lists
 	writeFile(t, f.path(".fail"), "")    // A is checked without a probe

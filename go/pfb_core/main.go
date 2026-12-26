@@ -232,6 +232,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
@@ -614,6 +615,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if countriesDir == "" && geoipDir != "" {
 		countriesDir = filepath.Join(geoipDir, "cc")
 	}
+	store.UseCountries(func() ([]string, error) {
+		list, err := isoList(countriesDir)
+		return geoip.Codes(list), err
+	})
 	var events *eventlog.Log // nil without --firewall-events
 	if *firewallLogs {
 		// not ctx: it ends with Stop, once nothing sends it events any more

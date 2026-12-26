@@ -9,7 +9,7 @@ import (
 // countryOf is a Deny group with one GeoIP row and one other feed, their lists named header and header + "Feed".
 func countryOf(header string) map[string]any {
 	g := group(header, "Deny_Both", "deny", header, header+"Feed")
-	g["entries"].([]any)[0].(map[string]any)["format"] = "geoip"
+	g["entries"].([]any)[0].(map[string]any)["kind"] = "country"
 	return g
 }
 
@@ -88,6 +88,6 @@ func TestARowThatBecomesACountrysIsBuiltAgain(t *testing.T) {
 	settings := ipSettings([]any{denyOf("Mix", "Deny_Both")}, nil)
 	settings["policy/ip"] = reputationOf(2)["Max"]
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/Mix/ipv4": {"198.51.100.0/24"}})
-	settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)["format"] = "geoip"
+	settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)["kind"] = "country"
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/Mix/ipv4": countryNets})
 }

@@ -29,8 +29,8 @@ func TestRetryCappedPendingFeedIsNotBuiltLater(t *testing.T) {
 // the stage's own configuration (no rsync program, no GeoIP folder) can clear without one: the feed stays pending.
 func TestRequestRefusedPendingFeedIsDropped(t *testing.T) {
 	for _, in := range []Input{{Trigger: "apply"}, {Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}} {
-		f := newFixture(t, "../US")
-		f.row()["format"] = "geoip" // a country code that is no word: the stage refuses the source
+		f := newFixture(t, "")
+		f.country("../US") // a country code that is no word: the stage refuses the source
 		in.PendingFeeds = []string{"ipv4:A_v4"}
 		if plan := build(t, f.input(in)); len(plan.PendingFeeds) != 0 || in.Trigger == "apply" && len(plan.Items) != 0 {
 			t.Errorf("%s: plan %+v, want the refused feed dropped and not run", in.Trigger, plan)

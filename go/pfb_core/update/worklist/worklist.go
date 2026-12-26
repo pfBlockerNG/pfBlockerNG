@@ -741,10 +741,11 @@ func (b *builder) feeds(scope string) []listed {
 			}
 			walked := text(group, "updateFrequency") != "Never"
 			for _, row := range list(group, "entries") {
-				if text(row, "state") != "disabled" && text(row, "url") != "" {
+				if On(row) {
 					f := feedFor(kind, group, row, b.in.Settings["credentials"])
-					f.Never = !walked && f.Format != "geoip" // which asks no source
-					out = append(out, listed{Feed: f, walked: walked})
+					country := f.Format == "geoip" // it has no frequency: it is built when its data or its settings change (#6124)
+					f.Never = !walked && !country
+					out = append(out, listed{Feed: f, walked: walked && !country})
 				}
 			}
 			if custom := text(group, "customList"); custom != "" {
@@ -825,6 +826,11 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 			err = feedstage.Recover(c.dir)
 			b.recovered[c.dir] = err
 		}
+		if err == nil && !f.taken && f.marker == "" && feedstage.ValidName(f.Name) {
+			if err = stage.DropOtherKind(f.Feed); err == nil && stage.OtherCountry(f.Feed) {
+				b.pending[f.ID] = true
+			}
+		}
 		switch {
 		case f.taken:
 			c.stop = "feed_name_taken"
@@ -847,13 +853,21 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 	return out, nil
 }
 
-// feedFor is a feed row as the stage reads it. The projection's format is the adapter's, lower-cased
+// On reports whether an entry of a group is on and has a source: a feed its URL, a country its code.
+func On(entry map[string]any) bool {
+	return text(entry, "state") != "disabled" && (text(entry, "url") != "" || text(entry, "code") != "")
+}
+
+// feedFor is an entry of a group as the stage reads it: a country (#6124) has the format geoip, and its code is the source. The projection's format is the adapter's, lower-cased
 // (pfb_core_feed_rows_native()): a format stored "Regex", which today's pass runs as auto, arrives as regex.
 func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.Feed {
 	name := text(row, "header") + suffix(kind)
 	f := feedstage.Feed{ID: kind + ":" + name, Kind: kind, Name: name, Group: text(group, "name"), State: text(row, "state"), Format: text(row, "format"),
 		Source: text(row, "url"), PreScript: text(row, "preScript"), PostScript: text(row, "postScript"),
 		SuppressionCIDR: number(group, "suppressionCidr"), Permit: kind == "dnsbl" && text(row, "action") == "permit"}
+	if text(row, "kind") == "country" {
+		f.Format, f.Source = "geoip", text(row, "code")
+	}
 	if set := text(row, "credential"); set != "" {
 		request, missing := Rendered(row, credentialSets)
 		f.Credential, f.Template, f.Request, f.Missing = set, template(row), &request, missing

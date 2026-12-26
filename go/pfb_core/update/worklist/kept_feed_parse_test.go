@@ -138,7 +138,8 @@ func TestAPendingCountryFeedOfANeverListIsBuilt(t *testing.T) {
 	t.Parallel()
 	for _, in := range []Input{{Trigger: "manual", Scope: "ip", Force: "none"}, {Trigger: "apply"}} {
 		f := newFixture(t, "NL")
-		f.group["updateFrequency"], f.row()["format"] = "Never", "geoip"
+		f.group["updateFrequency"] = "Never"
+		f.country("NL")
 		f.stage.Paths.GeoIPDir = f.dir
 		f.stage.Fetcher.Policy.LocalDirs = append(f.stage.Fetcher.Policy.LocalDirs, f.dir)
 		writeFile(t, filepath.Join(f.dir, "NL_v4.txt"), "5.6.7.8\n")

@@ -13,7 +13,6 @@ func TestAFeedSourceMustReadBackAsWritten(t *testing.T) {
 	}{
 		"credentials on https":         {`{"header": "F", "url": "https://example.org/a", "credentials": "u:p@ss"}`, true},
 		"file url":                     {`{"header": "F", "url": "file:///var/db/pfblockerng/a.txt"}`, true},
-		"geoip token":                  {`{"header": "F", "format": "geoip", "url": "US United States"}`, true},
 		"credentials on a token":       {`{"header": "F", "format": "asn", "url": "AS13335", "credentials": "u:p"}`, false},
 		"credentials on host::module":  {`{"header": "F", "format": "rsync", "url": "example.org::feeds", "credentials": "u:p"}`, false},
 		"userinfo inside the url":      {`{"header": "F", "url": "https://u:p@example.org/a"}`, false},

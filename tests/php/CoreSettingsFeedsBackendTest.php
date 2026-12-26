@@ -457,7 +457,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::V4 => [self::v4Group()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['entries'][] = ['header' => 'C', 'state' => 'hold', 'format' => 'regex', 'url' => 'https://example.org/c.html', 'credentials' => 'u:p', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
+		$settings['feeds/ipv4']['groups'][0]['entries'][] = ['header' => 'C', 'kind' => 'feed', 'code' => '', 'state' => 'hold', 'format' => 'regex', 'url' => 'https://example.org/c.html', 'credentials' => 'u:p', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);
@@ -475,7 +475,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::DNSBL => [self::dnsblGroup()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/dnsbl']['groups'][0]['entries'][] = ['header' => 'More', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.com/more', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE, 'action' => 'deny'];
+		$settings['feeds/dnsbl']['groups'][0]['entries'][] = ['header' => 'More', 'kind' => 'feed', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.com/more', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE, 'action' => 'deny'];
 
 		$reply = $this->write($settings, $read['revision']);
 
@@ -504,7 +504,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	/** @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: array<string, mixed>}> */
 	public static function newGroups(): array
 	{
-		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => 'pfb_post.sh', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
+		$feed = ['header' => 'F', 'kind' => 'feed', 'code' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => 'pfb_post.sh', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$row = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/f.txt', 'header' => 'F', 'script_post' => 'pfb_post.sh'];
 		$group = ['name' => 'New', 'action' => 'Deny_Both', 'updateFrequency' => '01hour', 'bindAddress' => '10.0.0.1', 'bindAddressV6' => '', 'customList' => 'x'];
 		$stored = ['aliasname' => 'New', 'action' => 'Deny_Both', 'cron' => '01hour', 'srcint' => 'em1',
@@ -514,7 +514,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 				$stored + ['suppression_cidr' => 'Disabled', 'whois_convert' => 'on', 'row' => [$row]]],
 			'IPv6'  => ['feeds/ipv6', self::V6, $group + ['whoisConvert' => FALSE, 'listClass' => 'deny', 'entries' => [$feed]],
 				$stored + ['whois_convert' => '', 'row' => [$row]]],
-			'DNSBL' => ['feeds/dnsbl', self::DNSBL, array_merge($group, ['action' => 'unbound', 'entries' => [$feed + ['action' => 'permit']]]),
+			'DNSBL' => ['feeds/dnsbl', self::DNSBL, array_merge($group, ['action' => 'unbound', 'entries' => [array_diff_key($feed, ['code' => '']) + ['action' => 'permit']]]),
 				array_merge($stored, ['action' => 'unbound', 'row' => [$row + ['action' => 'Permit']]])],
 		];
 	}
@@ -630,6 +630,9 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$feedSet = static fn(string $field, mixed $value): callable => $feed(static function (array &$f) use ($field, $value): void {
 			$f[$field] = $value;
 		});
+		$country = static fn(array $fields): callable => $feed(static function (array &$f) use ($fields): void {
+			$f = array_replace($f, PFB_CORE_COUNTRY_NO_FIELDS, ['kind' => 'country', 'code' => 'DE', 'state' => 'enabled'], $fields);
+		});
 		$whole = static fn(callable $edit): callable => static function (array $s) use ($edit): array {
 			$edit($s);
 			return $s;
@@ -674,11 +677,21 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 			'a url with the API key placeholder' => [$feedSet('url', 'https://example.org/_API_KEY_/a.txt'), "{$prefix}.entries[0].url"],
 			'a url holding credentials'         => [$feedSet('url', 'https://u:p@example.org/a.txt'), "{$prefix}.entries[0].url"],
 			'credentials with a quote'          => [$feedSet('credentials', 'u:"p'), "{$prefix}.entries[0].credentials"],
-			'credentials on a source with no scheme' => [$feed(static function (array &$f): void { $f['format'] = 'geoip'; $f['url'] = 'US United States'; $f['credentials'] = 'u:p'; }), "{$prefix}.entries[0].url"],
+			'credentials on a source with no scheme' => [$feed(static function (array &$f): void { $f['format'] = 'asn'; $f['url'] = 'AS64500'; $f['credentials'] = 'u:p'; }), "{$prefix}.entries[0].url"],
 			'a suppressionCidr on an IPv6 group' => [$whole(static function (array &$s): void { $s['feeds/ipv6']['groups'][0]['suppressionCidr'] = 0; }), 'feeds/ipv6.groups[0].suppressionCidr'],
 			'a whoisConvert on a DNSBL group'   => [$whole(static function (array &$s): void { $s['feeds/dnsbl']['groups'][0]['whoisConvert'] = FALSE; }), 'feeds/dnsbl.groups[0].whoisConvert'],
 			'an IP action on a DNSBL group'     => [$whole(static function (array &$s): void { $s['feeds/dnsbl']['groups'][0]['action'] = 'Deny_Inbound'; }), 'feeds/dnsbl.groups[0].action'],
-			'a GeoIP format on a DNSBL feed'    => [$whole(static function (array &$s): void { $s['feeds/dnsbl']['groups'][0]['entries'][0]['format'] = 'geoip'; }), 'feeds/dnsbl.groups[0].entries[0].format'],
+			'an IP format on a DNSBL feed'      => [$whole(static function (array &$s): void { $s['feeds/dnsbl']['groups'][0]['entries'][0]['format'] = 'asn'; }), 'feeds/dnsbl.groups[0].entries[0].format'],
+			'a country in a DNSBL group'        => [$whole(static function (array &$s): void { $s['feeds/dnsbl']['groups'][0]['entries'][0]['kind'] = 'country'; }), 'feeds/dnsbl.groups[0].entries[0].kind'],
+			'a code on a DNSBL feed'            => [$whole(static function (array &$s): void { $s['feeds/dnsbl']['groups'][0]['entries'][0]['code'] = ''; }), 'feeds/dnsbl.groups[0].entries[0].code'],
+			'the format GeoIP'                  => [$feedSet('format', 'geoip'), "{$prefix}.entries[0].format"],
+			'a kind that is none'               => [$feedSet('kind', 'asn'), "{$prefix}.entries[0].kind"],
+			'a code on a feed'                  => [$feedSet('code', 'DE'), "{$prefix}.entries[0].code"],
+			'a code of other characters'        => [$country(['code' => '../DE']), "{$prefix}.entries[0].code"],
+			'an enabled country without a code' => [$country(['code' => '']), "{$prefix}.entries[0].code"],
+			'a country on Hold'                 => [$country(['state' => 'hold']), "{$prefix}.entries[0].state"],
+			'a country with a source'           => [$country(['url' => 'https://example.org/a.txt']), "{$prefix}.entries[0].url"],
+			'a country with a format'           => [$country(['format' => 'regex']), "{$prefix}.entries[0].format"],
 			'a DNSBL feed action not a token'   => [$whole(static function (array &$s): void { $s['feeds/dnsbl']['groups'][0]['entries'][0]['action'] = 'Permit'; }), 'feeds/dnsbl.groups[0].entries[0].action'],
 		];
 	}
@@ -844,7 +857,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$read = $this->read();
 		$settings = $read['settings'];
 		$at = count($settings['feeds/ipv4']['groups'][$group]['entries']);
-		$settings['feeds/ipv4']['groups'][$group]['entries'][] = ['header' => $header, 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
+		$settings['feeds/ipv4']['groups'][$group]['entries'][] = ['header' => $header, 'kind' => 'feed', 'code' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);

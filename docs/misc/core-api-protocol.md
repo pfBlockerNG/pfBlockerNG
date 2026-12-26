@@ -687,7 +687,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
-| `geoip_hold` | | `a GeoIP feed cannot be on hold: MaxMind requires current data` |
 | `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
 | `identifier_taken` | `user` (string) | `belongs to the User "{user}" already` |
@@ -749,6 +748,12 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `unsupported_type` | `type` (string) | `field type "{type}" is not supported` |
 | `url_required` | | `required unless the feed is disabled` |
 | `user_groups_required` | | `needs at least one User Group` |
+| `country_required` | | `required unless the country is disabled` |
+| `country_state` | | `a country is enabled or disabled` |
+| `no_country_data` | `code` (string) | `there is no GeoIP data to take the country "{code}" from: download it first` |
+| `not_of_a_country` | | `a country has no such setting: it is built from the GeoIP data` |
+| `not_of_a_feed` | | `a feed has no country code` |
+| `unknown_country` | `code` (string) | `the GeoIP data has no country "{code}"` |
 
 ### Projection `dns`
 
@@ -1699,6 +1704,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `country_data_old` | download | the MaxMind country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or `updates_off` while `scheduledWorkDisabled` is true, which stops the daily check (Scheduled Feed Updates off does not); none when no reason is known |
 | `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |
+| `country_not_in_data` | download | a country of a group is no longer in the GeoIP data; its last list stays, and it is built again once the data has it; params: `country`, its code |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
 | `custom_source_unavailable` | download | the text of a custom list could not be stored |

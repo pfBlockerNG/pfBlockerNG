@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -209,14 +210,16 @@ var ipActions = []string{"Disabled", "Deny_Inbound", "Deny_Outbound", "Deny_Both
 // file:// URL, and a URL's userinfo the write-only credentials.
 func feeds(kind string) Projection {
 	ip := kind != "dnsbl"
-	name, actions, formats := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}
+	name, actions, formats, kinds := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}, []string{"feed"}
 	if ip {
 		name = `^[A-Za-z0-9_]{1,24}$` // pfB_<name>_v4 within PF's 31 characters
 		actions = ipActions
-		formats = []string{"auto", "geoip", "regex", "whois", "asn", "rsync"}
+		formats = []string{"auto", "regex", "whois", "asn", "rsync"}
+		kinds = append(kinds, "country")
 	}
 	feed := []Field{
 		{Name: "header", Type: TypeString, Default: "", Pattern: word, Reserved: reservedHeaders, Sanitize: stripWord},
+		{Name: "kind", Type: TypeEnum, Default: "feed", Enum: kinds},
 		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "disabled", "hold", "flex"}},
 		{Name: "format", Type: TypeEnum, Default: "auto", Enum: formats},
 		{Name: "url", Type: TypeString, Default: "", Pattern: printable},
@@ -226,7 +229,9 @@ func feeds(kind string) Projection {
 	}
 	feed = append(feed, credentialFields()...)
 	feed = append(feed, catalogFields()...)
-	if !ip {
+	if ip {
+		feed = append(feed, Field{Name: "code", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`})
+	} else {
 		feed = append(feed, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
 	}
 	group := []Field{
@@ -244,7 +249,7 @@ func feeds(kind string) Projection {
 	if ip {
 		group = append(group, Field{Name: "whoisConvert", Type: TypeBool, Default: false}, listClass(), statesRemoval())
 	}
-	group = append(group, Field{Name: "entries", Type: TypeList, Default: []any{}, Key: "header", Items: feed, Check: checkFeed, Upgrade: upgradeFeed})
+	group = append(group, Field{Name: "entries", Type: TypeList, Default: []any{}, Key: "header", Items: feed, Check: func(item map[string]any) []FieldError { return checkEntry(feed, item) }})
 	groups := Field{Name: "groups", Type: TypeList, Default: []any{}, Key: "name", Items: group, Check: checkGroup, CheckList: uniqueHeaders}
 	if ip {
 		groups.Admit = admitIPGroup
@@ -260,17 +265,32 @@ var (
 // apiKeyMark stands in a catalog URL where the user types a key.
 const apiKeyMark = "_API_KEY_"
 
-// upgradeFeed reads a GeoIP feed stored on hold as enabled (#5907): on hold it would keep old country data.
-func upgradeFeed(item, stored map[string]json.RawMessage) {
-	onHold := func(f map[string]json.RawMessage) bool {
-		return holds(f["format"], "geoip") && holds(f["state"], "hold")
+// countryFields are what an entry of the kind country has (#6124); any other field of an entry is a feed's.
+var countryFields = []string{"header", "kind", "code", "state", "preScript", "postScript"}
+
+// checkEntry checks an entry of a group, which has fields, by its kind.
+func checkEntry(fields []Field, item map[string]any) []FieldError {
+	if item["kind"] != "country" {
+		if code, ok := item["code"]; ok && code != "" {
+			return []FieldError{at("code", notOfAFeed.With())}
+		}
+		return checkFeed(item)
 	}
-	if onHold(item) && onHold(stored) {
-		item["state"] = json.RawMessage(`"enabled"`)
+	for _, f := range fields {
+		if !slices.Contains(countryFields, f.Name) && !reflect.DeepEqual(item[f.Name], f.Default) {
+			return []FieldError{at(f.Name, notOfACountry.With())}
+		}
 	}
+	switch {
+	case item["state"] != "enabled" && item["state"] != "disabled":
+		return []FieldError{at("state", countryState.With())}
+	case item["state"] == "enabled" && item["code"] == "":
+		return []FieldError{at("code", countryRequired.With())}
+	}
+	return nil
 }
 
-// checkFeed refuses a GeoIP feed on hold and a source the Outpost could not store as given (credentials go into a scheme:// URL's userinfo, a
+// checkFeed refuses a source the Outpost could not store as given (credentials go into a scheme:// URL's userinfo, a
 // local file is a file:// URL), then applies the Groups editor's rule for a feed that is not disabled: it needs a
 // source, and not the placeholder of an API key the user has not filled in.
 func checkFeed(item map[string]any) []FieldError {
@@ -279,8 +299,6 @@ func checkFeed(item map[string]any) []FieldError {
 		return []FieldError{at("credential", why)}
 	}
 	switch {
-	case item["format"] == "geoip" && item["state"] == "hold":
-		return []FieldError{at("state", geoipHold.With())}
 	case item["credentials"] != "" && !schemeURL.MatchString(url):
 		return []FieldError{at("credentials", credentialsNeedScheme.With())}
 	case userinfoURL.MatchString(url):

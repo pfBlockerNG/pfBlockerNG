@@ -189,3 +189,28 @@ func TestModelFromSettingsNamesTheFirstBadSlotFieldEveryTime(t *testing.T) {
 		}
 	}
 }
+
+// #6124: a country follows the GeoIP data, so a group schedules only its feeds, and one of countries alone nothing.
+func TestCountriesAreNotScheduled(t *testing.T) {
+	country := map[string]any{"header": "NL", "kind": "country", "code": "NL", "state": "enabled", "url": ""}
+	feed := map[string]any{"header": "F", "kind": "feed", "code": "", "state": "enabled", "url": "https://lists.example/f"}
+	group := func(name string, entries ...any) map[string]any {
+		return map[string]any{"name": name, "action": "Deny_Both", "updateFrequency": "01hour", "entries": entries}
+	}
+	none := map[string]any{"groups": []any{}}
+	model := func(groups ...any) Model {
+		m, err := ModelFromSettings(map[string]any{"scheduledUpdates": true, "weekday": 1, "hour": 0, "minute": 0, "groups": []any{}, "categoryUpdates": false,
+			"categoryFrequency": "Never", "categoryProviders": []any{}},
+			map[string]map[string]any{"feeds/ipv4": {"groups": groups}, "feeds/ipv6": none, "feeds/dnsbl": none})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if got, want := model(group("Mixed", country, feed)), model(group("Mixed", feed)); !reflect.DeepEqual(got, want) {
+		t.Errorf("a feed beside a country: %+v, want %+v", got, want)
+	}
+	if got, want := model(group("Countries", country)), model(group("Countries")); !reflect.DeepEqual(got, want) {
+		t.Errorf("a group of countries: %+v, want %+v", got, want)
+	}
+}

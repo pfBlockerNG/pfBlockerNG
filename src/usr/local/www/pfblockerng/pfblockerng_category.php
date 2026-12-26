@@ -288,9 +288,6 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 								case 'cron':
 									if (!in_array($value, $cron_values)) {
 										$input_errors[] = "Failed Cron: " . htmlspecialchars($value);
-									} elseif ($value === 'Never' && pfb_group_geoip_only($gtype, $rowdata[$rowid])) {	// issue #5907
-										$input_errors[] = 'Update Frequency of [ ' . htmlspecialchars((string) ($rowdata[$rowid]['aliasname'] ?? ''))
-											. " ] cannot be 'Never': the group has only GeoIP feeds. MaxMind requires current data.";
 									}
 									break;
 								case 'aliaslog':
@@ -574,19 +571,23 @@ if (isset($savemsg)) {
 
 					<td>
 					<?php
-						$selectadd = new Form_Select(
-								'cron-' . $r_id,
-								'Update Frequency',
-								pfb_group_frequency_shown($gtype, $rowdata[$r_id], $rowdata[$r_id]['cron']),
-								pfb_group_frequency_options($gtype, $rowdata[$r_id], [	'Never' => 'Never', '01hour' => 'Every hour', '02hours' => 'Every 2 hours',
-									'03hours' => 'Every 3 hours', '04hours' => 'Every 4 hours',
-									'06hours' => 'Every 6 hours', '08hours' => 'Every 8 hours',
-									'12hours' => 'Every 12 hours', 'EveryDay' => 'Once a day',
-									'Weekly' => 'Weekly'
-								])
-						);
-						$selectadd->setWidth(8)->setAttribute('style', 'width: auto');
-						print ($selectadd);
+						if (pfb_group_countries_only($gtype, $rowdata[$r_id])) {	// issue #6124
+							print ('With the GeoIP data');
+						} else {
+							$selectadd = new Form_Select(
+									'cron-' . $r_id,
+									'Update Frequency',
+									$rowdata[$r_id]['cron'],
+									[	'Never' => 'Never', '01hour' => 'Every hour', '02hours' => 'Every 2 hours',
+										'03hours' => 'Every 3 hours', '04hours' => 'Every 4 hours',
+										'06hours' => 'Every 6 hours', '08hours' => 'Every 8 hours',
+										'12hours' => 'Every 12 hours', 'EveryDay' => 'Once a day',
+										'Weekly' => 'Weekly'
+									]
+							);
+							$selectadd->setWidth(8)->setAttribute('style', 'width: auto');
+							print ($selectadd);
+						}
 					?>
 					</td>
 

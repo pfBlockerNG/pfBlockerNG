@@ -87,7 +87,7 @@ func TestAnIPv6ChangeWithoutTheDatabaseLeavesMaxAlone(t *testing.T) {
 	in.Settings["feeds/ipv6"]["groups"] = []any{denyOf("C", "Deny_Both")}
 	parsed(t, s, "C_v6", "2606:4700::1\n")
 	country := denyOf("D", "Deny_Both")
-	country["entries"].([]any)[0].(map[string]any)["format"] = "geoip"
+	country["entries"].([]any)[0].(map[string]any)["kind"] = "country"
 	in.Settings["feeds/ipv4"]["groups"] = append(in.Settings["feeds/ipv4"]["groups"].([]any), country)
 	parsed(t, s, "D_v4", "203.0.113.0/28\n")
 	s.Geo = everywhere("US")

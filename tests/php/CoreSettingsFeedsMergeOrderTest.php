@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/ConfigXmlDiskTrait.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -45,7 +46,7 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls', 'core_call'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);
@@ -116,22 +117,53 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 		$this->assertSame(['G'], array_column($stored[0]['row'], 'header'), 'no feed F is left to become the projected F');
 	}
 
-	/** Issue #5907: a GeoIP feed stored on Hold reads as enabled; made a feed of another format, it must not be on hold again. */
-	public function testAFeedSetToEnabledDoesNotStayOnHold(): void
+	/** Issue #6124: a country is stored as before, a row of the format GeoIP; a write that does not change it leaves its row, but for a Hold or Flex, which means on. */
+	public function testAnUntouchedCountryKeepsItsRowButIsStoredAsOn(): void
 	{
-		$geoip = ['format' => 'geoip', 'state' => 'Hold', 'url' => 'NL Netherlands', 'header' => 'NL'];
-		$stored = $this->writeV4([self::group('A', [$geoip])], static function (array $g): array {
-			$g[0]['entries'][0] = ['format' => 'auto', 'url' => 'https://example.org/nl.txt'] + $g[0]['entries'][0];
+		$rows = [['format' => 'geoip', 'state' => 'Hold', 'url' => 'NL Netherlands', 'header' => 'NL'],
+			['format' => 'GeoIP', 'state' => 'Flex', 'url' => 'DE [ Germany ]', 'header' => 'DE', 'credential' => 'left']];
+		$stored = $this->writeV4([self::group('A', $rows)], static function (array $g): array {
+			self::assertSame([['country', 'NL', 'enabled'], ['country', 'DE', 'enabled']],
+				array_map(static fn(array $e): array => [$e['kind'], $e['code'], $e['state']], $g[0]['entries']));
+			$g[0]['updateFrequency'] = 'EveryDay';
 			return $g;
 		});
 
-		$this->assertSame([['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/nl.txt', 'header' => 'NL']], $stored[0]['row']);
+		$on = array_map(static fn(array $row): array => array_replace($row, ['state' => 'Enabled']), $rows);
+		$this->assertSame(['EveryDay', $on], [$stored[0]['cron'], $stored[0]['row']]);
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, string>, 2: array<string, string>}> */
+	public static function changedEntries(): array
+	{
+		$country = ['format' => 'geoip', 'state' => 'Enabled', 'url' => 'DE [ Germany ]', 'header' => 'X'];
+		return [
+			'another country'         => [['code' => 'FR'], $country, ['url' => 'FR [ France ]'] + $country],
+			'one the list has not'    => [['code' => 'XX'], $country, ['url' => 'XX'] + $country],
+			'a country turned off'    => [['state' => 'disabled'], $country, ['state' => 'Disabled'] + $country],
+			'a country made a feed'   => [['kind' => 'feed', 'code' => '', 'url' => 'https://example.org/X.txt'], ['state' => 'Hold'] + $country, self::row('X')],
+			'a feed made a country'   => [['kind' => 'country', 'code' => 'DE', 'url' => ''], self::row('X'), $country],
+		];
+	}
+
+	/** @param array<string, mixed> $change @param array<string, string> $row @param array<string, string> $want */
+	#[DataProvider('changedEntries')]
+	public function testAChangedCountryIsStoredAsAGeoipRow(array $change, array $row, array $want): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn(string $method): array => $method === 'GetGeoISOs'
+			? ['status' => 200, 'body' => ['isos' => 'DE [ Germany ],DE_rep [ Germany ],FR [ France ]'], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'down'];
+		$stored = $this->writeV4([self::group('A', [$row])], static function (array $g) use ($change): array {
+			$g[0]['entries'][0] = array_replace($g[0]['entries'][0], $change);
+			return $g;
+		});
+
+		$this->assertEquals([$want], $stored[0]['row']);
 	}
 
 	public function testAFeedCoreAddsToAGroupWhoseFirstRowHasNoSourceIsStored(): void
 	{
 		$placeholder = ['format' => 'auto', 'state' => 'Disabled', 'url' => '', 'header' => ''];
-		$new = ['header' => 'New', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
+		$new = ['header' => 'New', 'kind' => 'feed', 'code' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$stored = $this->writeV4([self::group('A', [$placeholder, self::row('Old')])], static function (array $g) use ($new): array {
 			$g[0]['entries'][] = $new;
 			return $g;
@@ -147,7 +179,7 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 		$this->configXmlOnDisk();
 		$read = $this->backend(['version' => 1, 'op' => 'read']);
 		$settings = $read['settings'];
-		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
+		$feed = ['header' => 'F', 'kind' => 'feed', 'code' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$group = ['name' => 'A', 'action' => 'Deny_Inbound', 'updateFrequency' => 'Never', 'bindAddress' => '', 'bindAddressV6' => '',
 			'customList' => '', 'suppressionCidr' => 0, 'whoisConvert' => FALSE, 'listClass' => 'deny', 'entries' => [$feed]];
 		$settings['feeds/ipv4']['groups'] = [$group, ['name' => 'B'] + $group];

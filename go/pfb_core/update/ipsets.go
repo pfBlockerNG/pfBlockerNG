@@ -23,6 +23,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
 // IPSets is the group-level part of stage 12 and stages 13 to 16 of the Update loop (docs/specs/go-updater-pipeline.md §3):
@@ -515,8 +516,8 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 			continue
 		}
 		for _, row := range rows(group["entries"]) {
-			if str(row, "state") != "disabled" && str(row, "url") != "" {
-				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix, country: str(row, "format") == "geoip"})
+			if worklist.On(row) {
+				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix, country: str(row, "kind") == "country"})
 			}
 		}
 		if str(group, "customList") != "" {

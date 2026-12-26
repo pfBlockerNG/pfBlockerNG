@@ -357,7 +357,7 @@ $pfb_script_options = pfb_list_script_options($list_prefix, pfb_list_scripts_cor
 
 $options_format			= '';
 if ($gtype == 'ipv4' || $gtype == 'ipv6') {
-	$options_format		= [	'auto' => 'Auto', 'geoip' => 'GeoIP', 'regex' => 'Regex', 'whois' => 'Whois', 'asn' => 'ASN', 'rsync' => 'RSync' ];
+	$options_format		= [	'auto' => 'Auto', 'geoip' => 'Country', 'regex' => 'Regex', 'whois' => 'Whois', 'asn' => 'ASN', 'rsync' => 'RSync' ];
 } elseif ($gtype == 'dnsbl') {
 	$options_format		= [	'auto' => 'Auto', 'rsync' => 'RSync' ];
 }
@@ -553,17 +553,6 @@ if ($_POST && isset($_POST['save'])) {
 		}
 	}
 
-	// issue #5907: a group of GeoIP feeds alone follows the country data
-	$pfb_posted_rows = array();
-	foreach ($_POST as $pfb_field => $pfb_posted) {
-		if (str_starts_with((string) $pfb_field, 'url-')) {
-			$pfb_posted_rows[] = array('url' => $pfb_posted, 'format' => $_POST['format-' . substr((string) $pfb_field, 4)] ?? '');
-		}
-	}
-	if (($_POST['cron'] ?? '') === 'Never' && pfb_group_geoip_only($gtype, array('row' => $pfb_posted_rows, 'whois_convert' => $_POST['whois_convert'] ?? ''))) {
-		$input_errors[] = "Settings: Update Frequency cannot be 'Never' for a group that has only GeoIP feeds. MaxMind requires current data.";
-	}
-
 	if (empty($_POST['aliasname'])) {
 		$input_errors[] = 'Info: Name field must be defined.';
 	}
@@ -659,19 +648,13 @@ if ($_POST && isset($_POST['save'])) {
 				}
 			}
 
-			if ($value == 'Hold' && $_POST["format-{$key_1}"] == 'geoip' && $gtype != 'dnsbl') {	// issue #5907
-				$input_errors[] = "{$type} Source Definitions, Line {$line}: State cannot be 'HOLD' for a GeoIP feed. MaxMind requires current data.";
-			}
-
-			if ($value != 'Disabled' && $_POST["format-{$key_1}"] == 'geoip') {
-				if (strpos($_POST["url-{$key_1}"], "_") !== FALSE) {
-					$k_validate = str_replace('_', '', strstr($_POST["url-{$key_1}"], ' ', TRUE));
-				} else {
-					$k_validate = strstr($_POST["url-{$key_1}"], ' ', TRUE); 
-				}
-				if (empty(pfb_filter($k_validate, PFB_FILTER_ALNUM, 'Category_edit'))) {
-					$input_errors[] = "{$type} Source Definitions, Line {$line}: "
-							. "Invalid GeoIP entry!";
+			// issue #6124: a country is on or off, and one new to the group is one of the GeoIP data
+			if ($value != 'Disabled' && $_POST["format-{$key_1}"] == 'geoip' && $gtype != 'dnsbl') {
+				$_POST["state-{$key_1}"] = 'Enabled';
+				$pfb_isos ??= pfb_geoip_isos();
+				$pfb_refusal = pfb_geoip_source_refusal((string) $_POST["url-{$key_1}"], (array) config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []), $pfb_isos);
+				if ($pfb_refusal !== NULL) {
+					$input_errors[] = "{$type} Source Definitions, Line {$line}: " . htmlspecialchars($pfb_refusal);
 				}
 			}
 
@@ -1258,6 +1241,22 @@ if ($pfb_credential_links) {
 		implode(', ', $pfb_credential_links)), 'warning', FALSE);
 }
 
+// issue #6124: the countries of the Source field lookup, and those of the group that the data no longer has
+if ($gtype == 'ipv4' || $gtype == 'ipv6') {
+	$geoip_isos = pfb_geoip_isos();
+	$pfb_countries_gone = array();
+	foreach ($geoip_isos === '' ? array() : $rowdata[$rowid]['row'] as $row) {
+		if (is_array($row) && ($row['format'] ?? '') === 'geoip' && ($row['state'] ?? '') !== 'Disabled' && is_string($row['url'] ?? NULL) && $row['url'] !== ''
+		    && !isset(pfb_geoip_sources($geoip_isos)[pfb_geoip_code($row['url'])])) {
+			$pfb_countries_gone[] = htmlspecialchars($row['url']);
+		}
+	}
+	if ($pfb_countries_gone) {
+		print_info_box(sprintf(gettext('The GeoIP data no longer has these countries of the group: %s. Their last lists stay in use until you remove them.'),
+			implode(', ', $pfb_countries_gone)), 'warning', FALSE);
+	}
+}
+
 $pfb_show_catalog = array_filter(array_column($rowdata[$rowid]['row'], 'catalog_feed')) !== [];
 $pfb_show_scripts = $pfb_script_options !== ['pre' => [], 'post' => []] || $pfb_show_catalog;
 
@@ -1305,8 +1304,8 @@ foreach ($rowdata[$rowid] as $tags) {
 		if ($chg_state) {
 			$row['state'] = 'Enabled';
 		}
-		// issue #5907: a GeoIP feed stored on Hold runs as ON; pfb_geoip_choices() leaves HOLD out for it
-		if ($gtype != 'dnsbl' && $row['state'] == 'Hold' && strtolower((string) ($row['format'] ?? '')) === 'geoip') {
+		// issue #6124: a country stored on Hold or Flex runs as ON; pfb_entry_choices() offers it ON and OFF
+		if ($gtype != 'dnsbl' && in_array($row['state'], ['Hold', 'Flex'], TRUE) && strtolower((string) ($row['format'] ?? '')) === 'geoip') {
 			$row['state'] = 'Enabled';
 		}
 
@@ -1472,7 +1471,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 			<dd>Select the Format type:
 			<dl class="dl-horizontal">
 				<dt><strong>Auto</strong></dt><dd>Default parser</dd>
-				<dt><strong>GeoIP</strong></dt><dd>GeoIP Country ISO (autocomplete form)</dd>
+				<dt><strong>Country</strong></dt><dd>A country of the GeoIP data. Use <strong>Add country</strong>. It is built again whenever new GeoIP data arrives.</dd>
 				<dt><strong>Regex</strong></dt><dd>\'Regex\' style parsing (for example HTML lists)</dd>
 				<dt><strong>Whois</strong></dt><dd>Convert a domain name into its IP addresses.</dd>
 				<dt><strong>ASN</strong></dt><dd>Converts an AS number to its IP ranges using the IPinfo ASN database (needs <strong>ASN IPinfo Token</strong> on <strong>IP</strong>). Autocomplete list from cidr-report.org (type 3+ characters).</dd>
@@ -1487,7 +1486,7 @@ $infotxt .= '	<dt>State:</dt>
 				<dt><strong>ON</strong></dt><dd>Enable List</dd>
 				<dt><strong>OFF</strong></dt><dd>Disable List</dd>
 				<dt><strong>HOLD</strong></dt><dd>Download List only once. It is downloaded again if its saved download is lost, or if you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</dd>'
-				. ($gtype == 'dnsbl' ? '' : '<dd>Not offered for a <strong>GeoIP</strong> feed: MaxMind requires current data.</dd>') . '
+				. ($gtype == 'dnsbl' ? '' : '<dd>A country has only <strong>ON</strong> and <strong>OFF</strong>.</dd>') . '
 				<dt><strong>FLEX</strong></dt><dd>After a TLS failure, retry this feed with certificate verification disabled and a widened cipher list (Not Recommended). Only for feeds whose server has a broken certificate chain — the feed\'s contents are then unauthenticated.</dd>
 			</dl>
 		</dd>
@@ -1505,8 +1504,8 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 					</dd>
 				<dt>Local file:</dt>
 					<dd><code>http(s)://127.0.0.1/filename</code> or <code>/var/db/pfblockerng/filename</code></dd>
-				<dt>GeoIP ISO:</dt>
-					<dd>Set <strong>Format</strong> to <strong>GeoIP</strong> and choose a country from autocomplete. For a local file, set <strong>Format</strong> to <strong>Auto</strong> and enter its path, such as <code>/usr/local/share/pfb_core/geoip/cc/US_v4.txt</code>.</dd>
+				<dt>Country:</dt>
+					<dd>Select <strong>Add country</strong> and choose a country from autocomplete. For a local file, set <strong>Format</strong> to <strong>Auto</strong> and enter its path, such as <code>/usr/local/share/pfb_core/geoip/cc/US_v4.txt</code>.</dd>
 				<dt>Whois:</dt><dd>Domain name to IP address (for example <code>facebook.com</code>)<br />
 					Note: This will only return a partial list of resolved IPs for each Domain!</dd>
 				<dt>ASN:</dt><dd>ASN to IP address (for example <code>AS32934</code>)
@@ -1588,13 +1587,28 @@ $section->addInput(new Form_StaticText(
 // Add 'Change state' and 'Add Row' buttons
 $btnadd = new Form_Button(
 	'addrow',
-	'Add',
+	$gtype == 'dnsbl' ? 'Add' : 'Add feed',
 	null,
 	'fa-solid fa-plus'
 );
 $btnadd->removeClass('btn-primary')
 	->addClass('btn-xs btn-success')
 	->setAttribute('title', "Add new entry to {$type} Source Definition table");
+
+$btncountry = '';
+if ($gtype != 'dnsbl') {	// issue #6124
+	$btncountry = new Form_Button(
+		'pfb_addcountry',
+		'Add country',
+		NULL,
+		'fa-solid fa-plus'
+	);
+	$btncountry->removeClass('btn-primary')
+		->addClass('btn-xs btn-success')
+		->setAttribute('type', 'button')
+		->setAttribute('title', "Add a country to {$type} Source Definition table");
+	$btncountry = "{$btncountry}&emsp;";
+}
 
 $btnstate = new Form_Button(
 	'chgstate',
@@ -1609,7 +1623,7 @@ $btnstate->removeClass('btn-primary')
 $group = new Form_Group(NULL);
 $group->add(new Form_StaticText(
 	'',
-	$btnadd . '&emsp;' . $btnstate));
+	$btnadd . '&emsp;' . $btncountry . $btnstate));
 $section->add($group);
 
 // Print Customization section
@@ -1646,13 +1660,12 @@ $section->addInput(new Form_Select(
 $section->addInput(new Form_Select(
 	'cron',
 	'Update Frequency',
-	pfb_group_frequency_shown($gtype, ['whois_convert' => $pconfig['whois_convert'] ?? ''] + $rowdata[$rowid], $pconfig['cron']),
+	$pconfig['cron'],
 	$options_cron
 ))->setHelp('Default: <strong>Never</strong><br />'
 		. 'Choose how often feeds are checked. Uses <strong>Default Schedule</strong> on <strong>General</strong> unless <strong>Override Default Schedule</strong> is enabled. <strong>Never</strong> skips scheduled checks.'
 		. '<div class="infoblock"><p>With <strong>Never</strong>, a feed that has its list and its saved download is not downloaded again, unless you set <strong>Force download</strong> to <strong>All feeds</strong> or <strong>All downloadable data</strong> on <strong>Update</strong>.</p>'
-		. ($gtype == 'dnsbl' ? '' : '<p>GeoIP feeds are always remade when new country data arrives, whatever you choose here: MaxMind requires current data. '
-			. 'A group that has only GeoIP feeds is not offered <strong>Never</strong>.</p>') . '</div>')
+		. ($gtype == 'dnsbl' ? '' : '<p>Countries are built again when new GeoIP data arrives, whatever you choose here.</p>') . '</div>')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Checkbox(
@@ -1856,7 +1869,7 @@ if ($gtype == 'ipv4') {
 		'Suppression CIDR Limit',
 		$pconfig['suppression_cidr'],
 		$options_suppression_cidr
-	))->setHelp('When <strong>Suppression</strong> is enabled on <strong>IP</strong>, this limits the CIDR size for this whole IPv4 alias (excluding GeoIP feeds and <strong>Custom List</strong> entries).<br />'
+	))->setHelp('When <strong>Suppression</strong> is enabled on <strong>IP</strong>, this limits the CIDR size for this whole IPv4 alias (excluding countries and <strong>Custom List</strong> entries).<br />'
 		. 'Default: <strong>Disabled</strong> (uses <strong>Suppression CIDR Limit</strong> on <strong>IP</strong>)')
 	  ->setAttribute('style', 'width: auto');
 }
@@ -1904,9 +1917,6 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 		pfb_cfg_toggle_read($pconfig['whois_convert']) === PfbToggle::On,
 		'on'
 	));
-
-	// Collect list of GeoIP ISOs for Source field lookup
-	$geoip_isos = pfb_geoip_isos();
 }
 
 // issue #1873: the "#Custom" anchor that used to live here was its own Form_StaticText,
@@ -1992,23 +2002,47 @@ events.push(function() {
 });
 
 <?php if ($gtype == 'ipv4' || $gtype == 'ipv6') { ?>
-// Issue #5907: HOLD and Never are offered as the feeds on the page allow
+// Issue #6124: a row is a feed or a country for good, and the Update Frequency shows only where something follows it
 events.push(function() {
-	function syncGeoipChoices() {
-		var rows = $('#sourcedefinitions .repeatable').map(function() {
+	var rows = '#sourcedefinitions .repeatable';
+	function syncEntries() {
+		var shown = pfb_entry_choices($(rows).map(function() {
+			var country = $(this).find('[id^=format-]').val() === 'geoip';
+			$(this).find('[id^=credential-], [id^=catalog_source-]').parent().toggle(!country);
 			return {format: $(this).find('[id^=format-]')[0], state: $(this).find('[id^=state-]')[0], url: $(this).find('[id^=url-]')[0]};
-		}).get();
-		pfb_geoip_choices(rows, $('#cron')[0], $('#whois_convert').is(':checked'));
+		}).get(), $('#whois_convert').is(':checked'));
+		$('#cron, #schedule_override, #schedule_weekday, #schedule_hour, #schedule_minute').closest('.form-group').toggle(shown);
 	}
-	$('#sourcedefinitions').on('change', '[id^=format-], [id^=url-]', syncGeoipChoices);
-	$('#whois_convert').on('change', syncGeoipChoices);
-	// Once pfSense's own handlers have added or removed the row; captured, as a removed row's click does not bubble to here
+	function become(row, format) {
+		row.find('[id^=format-]').val(format);
+		row.find('[id^=url-], [id^=header-]').val('');
+		row.find('[id^=state-]').val('Enabled').css({'background-color': '', 'color': ''});
+		row.find('[id^=credential-]').val('').change();
+		pfb_autocomplete_function(row.find('[id^=format-]'), true);
+		syncEntries();
+	}
+	$('#sourcedefinitions').on('change', '[id^=url-]', syncEntries);
+	$('#whois_convert').on('change', syncEntries);
+	$('#addrow').click(function() {	// after pfSense's add_row, which cloned the last row
+		if ($(rows).eq(-2).find('[id^=format-]').val() === 'geoip') {
+			become($(rows).last(), 'auto');
+		}
+		syncEntries();
+	});
+	$('#pfb_addcountry').click(function() {
+		var last = $(rows).last();
+		if (last.find('[id^=format-]').val() === 'geoip' || last.find('[id^=url-]').val() !== '' || last.find('[id^=header-]').val() !== '') {
+			$('#addrow').click();
+		}	// else the empty row that a group starts with
+		become($(rows).last(), 'geoip');
+	});
+	// Once pfSense's own handler has removed the row; captured, as a removed row's click does not bubble to here
 	document.addEventListener('click', function(e) {
-		if (e.target.closest('#addrow, [id^=deleterow]')) {
-			setTimeout(syncGeoipChoices);
+		if (e.target.closest('[id^=deleterow]')) {
+			setTimeout(syncEntries);
 		}
 	}, true);
-	syncGeoipChoices();
+	syncEntries();
 });
 <?php } ?>
 

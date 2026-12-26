@@ -59,7 +59,7 @@ func TestAQuarterHourLeavesAFeedItCannotDownload(t *testing.T) {
 		"a disabled feed":              {set: func(f *fixture) { f.row()["state"] = "disabled" }},
 		"a disabled group":             {set: func(f *fixture) { f.group["action"] = "Disabled" }},
 		"a name that is no word":       {set: func(f *fixture) { f.row()["header"] = "A/B" }},
-		"a source that is refused":     {set: func(f *fixture) { f.row()["format"], f.row()["url"] = "geoip", "../x" }},
+		"a source that is refused":     {set: func(f *fixture) { f.country("../x") }},
 		"an AS number that is refused": {set: func(f *fixture) { f.row()["format"], f.row()["url"] = "asn", "AS-1" }},
 		"no program to download with":  {set: func(f *fixture) { f.row()["format"], f.row()["url"] = "rsync", "rsync://192.0.2.1/x" }},
 		"a resolved feed on Hold":      {set: func(f *fixture) { f.row()["format"], f.row()["url"], f.row()["state"] = "asn", "AS64500", "hold" }},
@@ -67,7 +67,7 @@ func TestAQuarterHourLeavesAFeedItCannotDownload(t *testing.T) {
 			in.SkipFeed, in.Failures = 2, map[string]int{"A_v4": 2}
 			return in
 		}},
-		"country data past the retry cap": {set: func(f *fixture) { f.row()["format"], f.row()["url"] = "geoip", "NL"; f.stage.Paths.GeoIPDir = f.dir },
+		"country data past the retry cap": {set: func(f *fixture) { f.country("NL"); f.stage.Paths.GeoIPDir = f.dir },
 			in: func(in Input) Input {
 				in.SkipFeed, in.Failures = 2, map[string]int{"A_v4": 2}
 				return in

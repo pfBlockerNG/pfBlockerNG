@@ -69,8 +69,8 @@ func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) 
 	domains := func(items string) string { return `{"dns":{"noAaaaList":[` + items + `]}}` }
 	groups := func(items string) string { return `{"feeds/ipv4":{"groups":[` + items + `]}}` }
 	dnsblGroups := func(items string) string { return `{"policy/dnsbl":{"groups":[` + items + `]}}` }
-	geoipFeed := func(state string) string {
-		return `{"name":"g","entries":[{"header":"NL","format":"geoip","url":"NL","state":"` + state + `"}]}`
+	country := func(state string) string {
+		return `{"name":"g","entries":[{"header":"NL","kind":"country","code":"NL","state":"` + state + `"}]}`
 	}
 	for _, tc := range []struct {
 		name, current, candidate string
@@ -106,7 +106,7 @@ func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) 
 			[]string{"policy/dnsbl.groups[0].logging"}, true},
 		{"a group changed to a legacy token another one holds", dnsblGroups(`{"name":"g","logging":"nxdomain"},{"name":"h","logging":"enabled"}`),
 			dnsblGroups(`{"name":"g","logging":"enabled"},{"name":"h"}`), []string{"policy/dnsbl.groups[0].logging"}, true},
-		{"a GeoIP feed put on hold", groups(geoipFeed("enabled")), groups(geoipFeed("hold")), []string{"feeds/ipv4.groups[0].entries[0].state"}, true},
+		{"a country put on hold", groups(country("enabled")), groups(country("hold")), []string{"feeds/ipv4.groups[0].entries[0].state"}, false},
 		{"the retired MaxMind CSV switch", `{"extras":{"maxmindCsvDisabled":true}}`, `{"extras":{"maxmindLocale":"de"}}`, nil, true},
 		{"a value no load takes", domains(``), `{"dns":{"decisionCacheMax":1.5}}`, []string{"dns.decisionCacheMax"}, false},
 	} {
@@ -148,9 +148,6 @@ func TestCheckSettingsTakesAStoredValueOnlyWhereItWas(t *testing.T) {
 		{"a legacy token moved to another group", `{"policy/dnsbl":{"groups":[{"name":"g","logging":"enabled"},{"name":"h"}]}}`,
 			`{"policy/dnsbl":{"groups":[{"name":"g"},{"name":"h","logging":"enabled"}]}}`,
 			`{"policy/dnsbl":{"groups":[{"name":"g"},{"name":"h","logging":"enabled"}]}}`},
-		{"a GeoIP feed that was on hold", `{"feeds/ipv4":{"groups":[{"name":"g","entries":[{"header":"NL","format":"geoip","url":"NL","state":"hold"}]}]}}`,
-			`{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both","entries":[{"header":"NL","format":"geoip","url":"NL","state":"hold"}]}]}}`,
-			`{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both","entries":[{"header":"NL","format":"geoip","url":"NL","state":"enabled"}]}]}}`},
 		{"an added group with the header of another", `{"feeds/ipv4":{"groups":[{"name":"g",` + feed + `}]}}`,
 			`{"feeds/ipv4":{"groups":[{"name":"g",` + feed + `},{"name":"n",` + feed + `}]}}`,
 			`{"feeds/ipv4":{"groups":[{"name":"g","entries":[{"header":"cd","url":"https://example.com/l"}]},{"name":"n",` + feed + `}]}}`},

@@ -38,7 +38,7 @@ func credentialFields() []Field {
 
 // formatsWithoutSet are the formats of a feed whose source is no address that a credential set, or the feeds catalog, can give: rsync's is
 // an argument any user can list.
-var formatsWithoutSet = []any{"geoip", "asn", "whois", "rsync"}
+var formatsWithoutSet = []any{"asn", "whois", "rsync"}
 
 // credentialTemplate is how a feed sends the values of its credential set.
 func credentialTemplate(item map[string]any) feedcred.Template {

@@ -58,7 +58,9 @@ func TestAFeedIdentityFieldOfTheWrongTypeRefusesTheBuild(t *testing.T) {
 	group := func(m map[string]map[string]any) map[string]any {
 		return m["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)
 	}
-	row := func(m map[string]map[string]any) map[string]any { return group(m)["entries"].([]any)[0].(map[string]any) }
+	row := func(m map[string]map[string]any) map[string]any {
+		return group(m)["entries"].([]any)[0].(map[string]any)
+	}
 	provider := func(m map[string]map[string]any) map[string]any {
 		p := map[string]any{"id": "ut1", "selected": true, "categories": "x", "title": "UT1"}
 		m["schedule"]["categoryProviders"] = []any{p}

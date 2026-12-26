@@ -41,19 +41,13 @@ window.onload = function() {
 }
 
 // 'GeoIP ISOs'/ASNs Auto-Complete for Source (URL) field lookup
-function pfb_autocomplete_function(input_type, destroy, pageload) {
+function pfb_autocomplete_function(input_type, destroy) {
 
 	var rowid = input_type.attr('id').split('-')[1];
 	var url_fld = '#url-' + rowid;
 	var hdr_fld = '#header-' + rowid;
 
 	if (input_type.val() == 'geoip') {
-
-		// clear source field when clicking 'geoip' selectbox
-		if (!pageload) {
-			$(url_fld).val('');
-			$(hdr_fld).val('');
-		}
 
 		$(url_fld).autocomplete( {
 			minLength: 0,
@@ -110,10 +104,10 @@ function pfb_autocomplete_function(input_type, destroy, pageload) {
 function pfb_autocomplete() {
 
 	$("[id^='format-']").each(function() {
-		pfb_autocomplete_function($(this), false, true);		// on page load
+		pfb_autocomplete_function($(this), false);		// on page load
 
 		$(this).click(function() {
-			pfb_autocomplete_function($(this), true, false);	// on click
+			pfb_autocomplete_function($(this), true);	// on click
 		})
 	});
 }
@@ -143,28 +137,22 @@ function pfb_greyout(sel) {
 	});
 }
 
-// Issue #5907: MaxMind requires current country data, so a GeoIP feed is not offered HOLD, and a group with only GeoIP feeds not Never.
-// rows holds the format, state and url field of each feed; followsFrequency is whether more than the feeds follows the Update Frequency.
-function pfb_geoip_choices(rows, cron, followsFrequency) {
-	function offer(select, value, offered, instead) {
+// Issue #6124: a row of a group is a feed or a country. A country keeps its format and is on or off; a feed cannot become one.
+// rows holds the format, state and url field of each. Returns whether the group shows an Update Frequency: a country follows the
+// GeoIP data, so not where there are only countries; customFollows is whether the Custom List follows it.
+function pfb_entry_choices(rows, customFollows) {
+	function offer(select, offered) {
 		Array.from(select.options).forEach(function(option) {
-			if (option.value === value) {
-				option.disabled = option.hidden = !offered;
-			}
+			option.disabled = option.hidden = !offered(option.value);
 		});
-		if (!offered && select.value === value) {
-			select.value = instead;
-			select.pfbReplaced = true;	// given back once it is offered again, unless the user chose another meanwhile
-		} else if (offered && select.pfbReplaced) {
-			select.value = select.value === instead ? value : select.value;
-			select.pfbReplaced = false;
-		}
 	}
+	var countries = rows.filter(function(row) { return row.format.value === 'geoip'; });
 	rows.forEach(function(row) {
-		offer(row.state, 'Hold', row.format.value !== 'geoip', 'Enabled');
+		var country = countries.includes(row);
+		offer(row.format, function(value) { return (value === 'geoip') === country; });
+		offer(row.state, function(value) { return !country || value === 'Enabled' || value === 'Disabled'; });
 	});
-	var feeds = rows.filter(function(row) { return row.url.value !== ''; });	// not the empty row
-	offer(cron, 'Never', followsFrequency || !feeds.length || feeds.some(function(row) { return row.format.value !== 'geoip'; }), 'EveryDay');
+	return customFollows || !countries.length || rows.some(function(row) { return !countries.includes(row) && row.url.value !== ''; });
 }
 
 function pfb_chg_state_bkgd() {

@@ -47,6 +47,12 @@ func (f *fixture) setURL(url string) {
 	f.group["entries"].([]any)[0].(map[string]any)["url"] = url
 }
 
+// country makes the fixture's entry a country.
+func (f *fixture) country(code string) {
+	row := f.row()
+	row["kind"], row["code"], row["url"], row["format"] = "country", code, "", "auto"
+}
+
 // input is the request in, with the fixture's group as the only settings and its stage for IPv4.
 func (f *fixture) input(in Input) Input {
 	empty := map[string]any{"groups": []any{}}

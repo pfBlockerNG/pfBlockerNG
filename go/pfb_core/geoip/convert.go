@@ -252,6 +252,20 @@ func (c Conversion) generationDir() string {
 // continentFile is the str_replace() that makes a continent name a file name.
 var continentFile = strings.NewReplacer(" ", "_", `"`, "")
 
+// ISOList is the file of the country folder that names every country and continent there is a list of.
+const ISOList = ".geoip_isos"
+
+var isoEntry = regexp.MustCompile(`(?:^|,)([A-Za-z0-9_]+) \[`)
+
+// Codes are the codes that list, the text of ISOList, names: "DE [ Germany ],DE_rep [ Germany ],Africa [Continent]".
+func Codes(list string) []string {
+	var codes []string
+	for _, m := range isoEntry.FindAllStringSubmatch(list, -1) {
+		codes = append(codes, m[1])
+	}
+	return codes
+}
+
 // build is the conversion in memory: the generation's files (the ISO list as .geoip_isos, the geo-catalog as
 // .geo_catalog), and whether every required file is there.
 func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (stage, bool, error) {
@@ -474,7 +488,7 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 		return nil, false, nil
 	}
 	s[".geo_catalog"] = c.split(s)
-	s[".geoip_isos"] = []byte(isoList.String())
+	s[ISOList] = []byte(isoList.String())
 	s[".geoip_locale"] = []byte(c.Locale + "\n") // #3977: the locale the lists were built with; a changed one converts again
 	return s, true, nil
 }

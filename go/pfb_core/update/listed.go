@@ -164,7 +164,7 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 		for _, group := range rows(settings["feeds/"+family]["groups"]) {
 			for _, row := range rows(group["entries"]) {
 				kind := KindFeed
-				if str(row, "format") == "geoip" {
+				if str(row, "kind") == "country" {
 					kind = KindGeoIP
 				}
 				kinds[str(row, "header")+suffix] = kind

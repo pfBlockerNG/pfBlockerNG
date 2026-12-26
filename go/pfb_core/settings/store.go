@@ -84,6 +84,7 @@ type Store struct {
 	faults       []string                  // what the last load left out
 	reported     []string                  // what the host finds wrong (Report)
 	refuse       Refusal                   // nil: the host refuses nothing
+	countries    func() ([]string, error)  // UseCountries
 	notified     *[]string                 // the faults the notifier last took (at start: none)
 	watch        []func()                  // who is told a revision moved
 	catalog      feedbundle.Catalog        // what GetClear takes from the feeds catalog
@@ -550,10 +551,60 @@ func (s *Store) Refuse(refuse Refusal) {
 }
 
 func (s *Store) refused(projection string, before, values map[string]any) []FieldError {
-	if s.refuse == nil {
+	errs := s.newCountries(before, values)
+	if s.refuse != nil {
+		errs = append(errs, s.refuse(projection, before, values)...)
+	}
+	return under(projection+".", errs)
+}
+
+// UseCountries has every later save take a new country of a group only when countries, the codes that the GeoIP data has now, names it
+// (#6124). One that the settings have already stays valid when it leaves the data. countries must not call the store.
+func (s *Store) UseCountries(countries func() ([]string, error)) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.countries = countries
+}
+
+// newCountries refuses the countries of the groups of values that before has in no group and the GeoIP data does not name.
+func (s *Store) newCountries(before, values map[string]any) []FieldError {
+	if s.countries == nil {
 		return nil
 	}
-	return under(projection+".", s.refuse(projection, before, values))
+	var held, data []string
+	for _, g := range items(before, "groups") {
+		for _, entry := range items(g, "entries") {
+			code, _ := entry["code"].(string) // an entry of a DNSBL group has none
+			held = append(held, code)
+		}
+	}
+	read := false
+	var errs []FieldError
+	for i, g := range items(values, "groups") {
+		for j, entry := range items(g, "entries") {
+			code, _ := entry["code"].(string)
+			if code == "" || slices.Contains(held, code) {
+				continue
+			}
+			if !read {
+				var err error
+				if data, err = s.countries(); err != nil {
+					data = nil
+				}
+				read = true
+			}
+			why := unknownCountry.With(code)
+			if len(data) == 0 {
+				why = noCountryData.With(code)
+			}
+			if !slices.Contains(data, code) {
+				errs = append(errs, at(fmt.Sprintf("groups[%d].entries[%d].code", i, j), why))
+			}
+		}
+	}
+	return errs
 }
 
 // Schema is the store's schema.

@@ -214,6 +214,9 @@ func TestForcingAllFeedsTakesKeptFeedsOfEveryKind(t *testing.T) {
 					f.setURL(c.source)
 				}
 				f.group["action"], f.row()["format"] = c.action, c.format
+				if c.format == "geoip" {
+					f.country(c.source)
+				}
 				feed := "A" + suffix(c.kind)
 				writeFile(t, filepath.Join(f.dir, feed+".orig"), "1.2.3.4\n")
 				for _, list := range listNames(c.kind, feed) {
@@ -313,7 +316,8 @@ func TestForcingAllFeedsParsesAnUnchangedFeedOnlyWhenAsked(t *testing.T) {
 func TestACountryFeedSetToNeverFollowsNewCountryData(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, "NL")
-	f.group["updateFrequency"], f.row()["format"] = "Never", "geoip"
+	f.group["updateFrequency"] = "Never"
+	f.country("NL")
 	f.stage.Paths.GeoIPDir = f.dir
 	in := f.input(Input{Trigger: "manual", Scope: "ip", Force: "none"})
 	in.GeoIPChanged = true

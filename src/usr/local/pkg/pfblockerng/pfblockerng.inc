@@ -1535,11 +1535,10 @@ function pfb_general_schedule_validate(array $post): array
 }
 
 /**
- * Has $group (stored, or posted in that shape), an IP group, only GeoIP feeds, at least one (issue #5907)? They follow the country data whatever
- * the group's Update Frequency, so `Never`, which would seem to keep old data, is not offered. An empty row is no feed; a Custom List of domains
- * and AS numbers follows the frequency as a feed does. A DNSBL group has no GeoIP feeds: Core takes `auto` and `rsync` there.
+ * Has $group, a stored IP group, only countries, at least one (issue #6124)? They follow the GeoIP data, so it shows no Update Frequency.
+ * An empty row is no feed; a Custom List of domains and AS numbers follows the frequency as a feed does.
  */
-function pfb_group_geoip_only(string $gtype, array $group): bool {
+function pfb_group_countries_only(string $gtype, array $group): bool {
 	if ($gtype === 'dnsbl') {
 		return FALSE;
 	}
@@ -1554,16 +1553,6 @@ function pfb_group_geoip_only(string $gtype, array $group): bool {
 		$geoip = TRUE;
 	}
 	return $geoip && ($group['whois_convert'] ?? '') !== 'on';
-}
-
-/** The Update Frequency that $group, stored with $cron (NULL for none, which Core reads as `Never`), shows (issue #5907): Once a day where `Never` is not offered. */
-function pfb_group_frequency_shown(string $gtype, array $group, mixed $cron): mixed {
-	return in_array($cron, [NULL, '', 'Never'], TRUE) && pfb_group_geoip_only($gtype, $group) ? 'EveryDay' : $cron;
-}
-
-/** $options, the Update Frequencies, without `Never` where $group is not offered it (issue #5907). */
-function pfb_group_frequency_options(string $gtype, array $group, array $options): array {
-	return pfb_group_geoip_only($gtype, $group) ? array_diff_key($options, ['Never' => '']) : $options;
 }
 
 /** Validate and canonicalize a feed-group schedule override before config save. */
@@ -4185,6 +4174,37 @@ function pfb_geoip_isos(): string {
 	return is_string($isos) ? $isos : '';
 }
 
+/** The sources of the ISO list by code (issue #6124): 'DE' => 'DE [ Germany ]'. @return array<string, string> */
+function pfb_geoip_sources(string $isos): array {
+	preg_match_all('/(?:^|,)(([A-Za-z0-9_]+) \[[^\]]*\])/', $isos, $m);
+	return array_combine($m[2], $m[1]);
+}
+
+/** The code of a country's row (issue #6124): the first word of its source. */
+function pfb_geoip_code(string $source): string {
+	return strtok($source, ' ') ?: '';
+}
+
+/**
+ * Why the group editor refuses the source of a country, or NULL (issue #6124): the GeoIP data names a country that is new to its
+ * group; one that the group's $stored rows have stays, whatever the data names now.
+ *
+ * @param array<mixed> $stored
+ */
+function pfb_geoip_source_refusal(string $source, array $stored, string $isos): ?string {
+	$code = pfb_geoip_code($source);
+	foreach ($stored as $row) {
+		if ($code !== '' && is_array($row) && is_string($row['url'] ?? NULL) && ($row['format'] ?? '') === 'geoip' && pfb_geoip_code($row['url']) === $code) {
+			return NULL;
+		}
+	}
+	return match (TRUE) {
+		$isos === ''                            => 'There is no GeoIP data to take the country from. Download it first: run an Update with the MaxMind credentials set on IP.',
+		!isset(pfb_geoip_sources($isos)[$code]) => 'The GeoIP data has no country [ ' . $code . ' ]. Choose one from the list.',
+		default                                 => NULL,
+	};
+}
+
 /** The code of a Core API error envelope when it has the protocol's shape (lower-case letters and underscores, at most 64 bytes). */
 function pfb_core_error_code(mixed $reply): ?string {
 	$code = is_array($reply) ? $reply['error']['code'] ?? NULL : NULL;
@@ -6522,9 +6542,9 @@ function pfb_core_bind_interface(array $addresses, callable $interfaces): ?strin
 	return $realif === FALSE ? NULL : (string) $realif;
 }
 
-/** The feed formats of a group type (the Groups editor's choices). @return list<string> */
+/** The feed formats of a group type: the Groups editor's choices, but for GeoIP, which is a country and no feed (issue #6124). @return list<string> */
 function pfb_core_feed_formats(string $gtype): array {
-	return $gtype === 'dnsbl' ? ['auto', 'rsync'] : ['auto', 'geoip', 'regex', 'whois', 'asn', 'rsync'];
+	return $gtype === 'dnsbl' ? ['auto', 'rsync'] : ['auto', 'regex', 'whois', 'asn', 'rsync'];
 }
 
 /** A group name the download path takes: a word, at most 24 characters for an IP group (its alias is pfB_<name>_v4). */
@@ -6631,7 +6651,7 @@ function pfb_core_object_faults(mixed $object, array $fields, string $prefix): a
 	return $faults;
 }
 
-/** The formats of a feed that take no credential set: Core's list (checkCredential() in go/pfb_core/settings). */
+/** The formats of a stored row that take no credential set: Core's list (checkCredential() in go/pfb_core/settings), and a country's. */
 const PFB_CORE_FEED_FORMATS_WITHOUT_SET = ['geoip', 'asn', 'whois', 'rsync'];
 
 /** The request headers the download sets itself or that change how it is framed or routed: Core's list (go/pfb_core/feedcred). */
@@ -6677,8 +6697,12 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
 	};
 }
 
+/** The fields of a feed that a country (issue #6124) has not, each with the value it holds there. */
+const PFB_CORE_COUNTRY_NO_FIELDS = ['format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '',
+	'headers' => [], 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
+
 /**
- * The faults of one native feed of a $gtype group (issue #3937): a word header that is not reserved, its type's tokens, url and
+ * The faults of one native feed or country of a $gtype group (issues #3937 and #6124): a word header that is not reserved, its type's tokens, url and
  * credentials free of control characters and < > ", a url (without the _API_KEY_ placeholder) unless the feed is disabled, a url
  * and credentials that read back as they are once stored, a use of a credential set that Core accepts (issue #4983), and list
  * scripts that are file names or none (issue #5976).
@@ -6710,13 +6734,32 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 		'catalogFeed'   => static fn(mixed $v): ?string => is_string($v) && preg_match(PFB_CATALOG_FEED_ID, $v) === 1 ? NULL : 'not an ID of the feeds catalog',
 		'catalogSource' => $bool,
 		'catalogScript' => $bool,
+		'kind'          => static fn(mixed $v): ?string => $v === 'feed' || $v === 'country' && $gtype !== 'dnsbl' ? NULL : 'not a valid value',
 	];
 	if ($gtype === 'dnsbl') {
 		$fields['action'] = static fn(mixed $v): ?string => in_array($v, ['deny', 'permit'], TRUE) ? NULL : 'not a valid value';
+	} else {
+		$fields['code'] = static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_]*$/D', $v) === 1 ? NULL : 'not a country code';
 	}
 	$faults = pfb_core_object_faults($feed, $fields, $prefix);
 	if ($faults !== [] || !is_array($feed)) {
 		return $faults;
+	}
+	if ($feed['kind'] === 'country') {
+		foreach (PFB_CORE_COUNTRY_NO_FIELDS as $field => $none) {
+			if ($feed[$field] !== $none) {
+				$faults[] = ['field' => "{$prefix}.{$field}", 'message' => 'a country has no such setting'];
+			}
+		}
+		if (!in_array($feed['state'], ['enabled', 'disabled'], TRUE)) {
+			$faults[] = ['field' => "{$prefix}.state", 'message' => 'a country is enabled or disabled'];
+		} elseif ($feed['state'] === 'enabled' && $feed['code'] === '') {
+			$faults[] = ['field' => "{$prefix}.code", 'message' => 'a country that is not disabled needs a code'];
+		}
+		return $faults;
+	}
+	if (($feed['code'] ?? '') !== '') {
+		$faults[] = ['field' => "{$prefix}.code", 'message' => 'a feed has no country code'];
 	}
 	$credential = pfb_core_feed_credential_fault($feed);
 	if ($credential !== NULL) {
@@ -6760,8 +6803,7 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 		$format = in_array($format, pfb_core_feed_formats($gtype), TRUE) ? $format : 'auto';
 		[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
 		$state = array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled';
-		$state = $format === 'geoip' && $state === 'hold' ? 'enabled' : $state;	// issue #5907: country data is never kept old
-		$feed = ['header' => $cell('header'), 'state' => $state, 'format' => $format,
+		$feed = ['header' => $cell('header'), 'kind' => 'feed', 'code' => '', 'state' => $state, 'format' => $format,
 			'url' => $url, 'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'),
 			'basicPassword' => $cell('basic_password'), 'headers' => [],
 			'preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post')),
@@ -6773,7 +6815,12 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 			$feed['headers'][] = ['name' => $part('name'), 'value' => $part('value')];
 		}
 		if ($gtype === 'dnsbl') {
+			unset($feed['code']);
 			$feed['action'] = ($row['action'] ?? NULL) === 'Permit' ? 'permit' : 'deny';
+		} elseif (strtolower($cell('format')) === 'geoip') {
+			// issue #6124: stored as a row of the format GeoIP, a country is on or off; its code is the first word of its source
+			$feed = array_replace($feed, PFB_CORE_COUNTRY_NO_FIELDS, ['kind' => 'country', 'code' => pfb_geoip_code($cell('url')),
+				'state' => $state === 'disabled' ? 'disabled' : 'enabled']);
 		}
 		if (!isset($headers[$feed['header']]) && pfb_core_feed_faults($feed, $gtype, '', TRUE) === []) {
 			$feeds[$r] = $feed;
@@ -7005,9 +7052,12 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 		// A new row stores no key for a credential or catalog field left at its default
 		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'catalogFeed' => '',
 			'catalogSource' => FALSE, 'catalogScript' => FALSE, ...$scripts] : $was[$r];
-		$url = pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']);
+		$country = $feed['kind'] === 'country';
+		// issue #6124: a country is stored as a row of the format GeoIP, its source looked up only for a code the row does not hold yet
+		$moved = $feed['kind'] !== ($old['kind'] ?? NULL) || ($feed['code'] ?? '') !== ($old['code'] ?? '');
+		$url = !$country ? pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']) : ($moved ? (pfb_geoip_sources(pfb_geoip_isos())[$feed['code']] ?? $feed['code']) : '');
 		// The order the Groups editor stores a row in; the stored url depends on the format too (an ASN source is escaped)
-		$cells = ['format' => ['format', $feed['format']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]], 'url' => ['url', $url],
+		$cells = ['format' => ['format', $country ? 'geoip' : $feed['format']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]], 'url' => ['url', $url],
 			'credentials' => ['url', $url], 'header' => ['header', $feed['header']], 'credential' => ['credential', $feed['credential']],
 			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
 			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]],
@@ -7020,7 +7070,8 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 		// issue #5907: the read gives a GeoIP feed stored on Hold as enabled
 		$old['state'] = array_search($row['state'] ?? '', PFB_CORE_FEED_STATES, TRUE) ?: ($old['state'] ?? NULL);
 		foreach ($cells as $field => [$key, $token]) {
-			if ($feed[$field] !== ($old[$field] ?? NULL) || ($key === 'url' && $feed['format'] !== ($old['format'] ?? NULL))) {
+			if ($feed[$field] !== ($old[$field] ?? NULL) || ($key === 'url' && $feed['format'] !== ($old['format'] ?? NULL))
+				|| ($moved && in_array($key, ['format', 'url'], TRUE))) {
 				$row[$key] = $token;
 			}
 		}

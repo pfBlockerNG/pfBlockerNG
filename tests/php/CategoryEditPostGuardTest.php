@@ -97,7 +97,7 @@ final class CategoryEditPostGuardTest extends TestCase
 			}
 			eval(
 				'function pfb_category_oracle_state_loop(string $type, array $pfb_headers_seen = []): array {'
-				. ' global $pfb; $input_errors = array(); $line = 1;'
+				. ' global $pfb; $input_errors = array(); $line = 1; $conf_type = "pfblockernglistsv4"; $gtype = "ipv4"; $rowid = 0;'
 				. $m[1]
 				. ' return $input_errors; }'
 			);

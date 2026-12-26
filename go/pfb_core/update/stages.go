@@ -714,6 +714,17 @@ func (u *updater) countFailure(name string) error {
 	return u.saveState()
 }
 
+// countryLeft reports whether f is a country that the GeoIP data does not name: no other Update with the same data can build it, so the
+// data's marker does not stay for it (#6124).
+func (u *updater) countryLeft(f feedstage.Feed) bool {
+	if f.Format != "geoip" {
+		return false
+	}
+	list, err := readBounded(filepath.Join(u.ccDir(), geoip.ISOList), geoCatalogMax)
+	codes := geoip.Codes(string(list))
+	return err == nil && len(codes) > 0 && !slices.Contains(codes, f.Source)
+}
+
 // runFeeds is the per-feed stage of every item of kinds, in work-list order, each outcome written once its feed ends.
 func (u *updater) runFeeds(kinds ...string) error {
 	for _, item := range u.plan.Items {
@@ -726,7 +737,7 @@ func (u *updater) runFeeds(kinds ...string) error {
 			if item.Marker != "" {
 				u.markers[item.Marker] = true
 			}
-			u.geoFailed = u.geoFailed || item.Feed.Format == "geoip"
+			u.geoFailed = u.geoFailed || item.Feed.Format == "geoip" && !u.countryLeft(item.Feed)
 			continue
 		}
 		r := u.stages[item.Feed.Kind].Run(context.Background(), item.Feed, item.Change)
@@ -748,8 +759,13 @@ func (u *updater) runFeeds(kinds ...string) error {
 			case "converter_script_needed":
 				failed.Params = map[string]any{"kind": r.NotPlainText}
 			}
+			left := u.countryLeft(item.Feed)
+			if left {
+				failed.Code, failed.Params = "country_not_in_data", map[string]any{"country": item.Feed.Source}
+				failed.Message = "the GeoIP data has no country " + item.Feed.Source + " any more; its last list stays"
+			}
 			u.issues = append(u.issues, *failed)
-			if item.Feed.Format == "geoip" {
+			if item.Feed.Format == "geoip" && !left {
 				u.geoFailed = true
 			}
 		}

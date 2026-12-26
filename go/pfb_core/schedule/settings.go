@@ -128,6 +128,9 @@ func groupsOf(projection map[string]any, family string, overrides map[string]map
 			if !ok || !known {
 				return nil, fmt.Errorf("feeds/%s: groups[%d].entries[%d] is not a feed with a known state", family, i, j)
 			}
+			if f["kind"] == "country" { // it follows the GeoIP data (#6124)
+				continue
+			}
 			rows = append(rows, map[string]any{"header": f["header"], "url": f["url"], "state": state})
 		}
 		group["row"] = rows
