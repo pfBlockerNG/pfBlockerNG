@@ -865,8 +865,8 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 		// Issue #37: adding a domain to a Custom_List is the user's "block this"
 		// intent. If the same domain sits in the DNSBL Whitelist, the two user stores
-		// would silently disagree -- the band-6 whitelist would keep it resolving
-		// despite the new band-5 Custom_List block. Newest action wins: strip it from
+		// would silently disagree -- the whitelist would keep it resolving
+		// despite the new Custom_List block. Newest action wins: strip it from
 		// the whitelist so the block takes effect. (The dead file_put_contents into
 		// pfb_py_data/pfb_py_zone was removed: under ADR-06 the resolver builds the
 		// DNSBL structures from the manifest raws, never those legacy CSVs -- see
@@ -1147,7 +1147,7 @@ if (isset($_POST) && !empty($_POST)) {
 			// user's "stop blocking this" intent, so also strip it (its www. and, when
 			// wildcarded, leading-dot forms) from every user DNSBL Group Custom_List --
 			// the stores then agree at rest, not merely via query-time band precedence
-			// (whitelist band 6 > Custom_List band 5). The dead 'grep -vF' of
+			// (the whitelist outranks a Custom_List). The dead 'grep -vF' of
 			// pfb_py_data/pfb_py_zone was removed: under ADR-06 the resolver builds the
 			// DNSBL structures from the manifest raws, never those legacy CSVs.
 			$cl_changed = array();

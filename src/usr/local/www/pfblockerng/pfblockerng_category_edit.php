@@ -1552,7 +1552,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 if ($gtype == 'dnsbl') {
 	$infotxt .= '<dt>Action:</dt>
 			<dd>Default: <strong>Deny</strong> — blocks matched domains (standard block feed).<br />
-				<strong>Permit</strong> allows matching domains over ordinary feed blocks. <strong>Custom List</strong> entries, <strong>DNSBL Whitelist</strong> and rules marked <code>$important</code> still take precedence.
+				<strong>Permit</strong> allows matching domains over ordinary feed blocks. It never opens what you block yourself, in a list or by a setting, nor what a rule marked <code>$important</code> blocks.
 			</dd>';
 }
 
@@ -1612,7 +1612,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 			</div>";
 }
 else {
-	$action_txt = "Default: <strong>Disabled</strong><br />Select <strong>Enable</strong> to activate this DNSBL group. Each feed's <strong>Action</strong> then decides how its domains are used: <strong>Deny</strong> blocks them; <strong>Permit</strong> allows them over ordinary feed blocks. <strong>Custom List</strong> entries, <strong>DNSBL Whitelist</strong> and rules marked <code>\$important</code> still take precedence.";
+	$action_txt = "Default: <strong>Disabled</strong><br />Select <strong>Enable</strong> to activate this DNSBL group. Each feed's <strong>Action</strong> then decides how its domains are used: <strong>Deny</strong> blocks them; <strong>Permit</strong> allows them over ordinary feed blocks. It never opens what you block yourself, in a list or by a setting, nor what a rule marked <code>\$important</code> blocks.";
 }
 
 $form->add($section);

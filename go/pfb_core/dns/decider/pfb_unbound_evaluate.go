@@ -183,7 +183,7 @@ func bestAllowRegex(allowRegexDB *regexDB, candidates []string, qName string, sc
 
 // scanBlockBand is the highest block band that matches qName across dataDB (exact), zoneDB (the suffix walk) and the
 // block-regex DBs (the user list, then the feed list), AND the winning entry that carries it; (0, nil) when nothing
-// matched. The numeric 6-band resolution takes the max block band (decide() semantics), where the fast-path discovery
+// matched. The numeric band resolution takes the max block band (decide() semantics), where the fast-path discovery
 // short-circuits on the first hit. On a tie the first scanned kind (data, zone, regex; the user list before the feed
 // one) holds the meta, and the caller only re-attributes when this band strictly exceeds the discovered one.
 func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*blockEntry, regexDB, userRegexDB *regexDB) (int, *blockMeta) {
@@ -256,7 +256,7 @@ func firstRegexMatch(regexDB *regexDB, qName string, scan *regexScan) (string, *
 	return foundName, found
 }
 
-// resolveNumericAllow is the numeric 6-band resolution (ADR.md SS2): true iff an ALLOW overrides the matched BLOCK (the
+// resolveNumericAllow is the numeric band resolution (ADR.md SS2): true iff an ALLOW overrides the matched BLOCK (the
 // name resolves), mapped onto in_whitelist so the downstream null-blocking logic is shared with the fast path.
 // A block always matched here (the caller gates on is_found); blockBand is its highest matching band. Blocked iff
 // blockBand > allow band; with no allow match the allow band is 0, so the block stands.
@@ -388,7 +388,7 @@ func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers)
 		return PRIO_USER_ALLOW, qName
 	}
 	band, rule = whitelistLookupRule(qName, containers.ownWhiteDB)
-	if band == PRIO_USER_ALLOW {
+	if band > PRIO_SETTING_BLOCK {
 		return band, rule
 	}
 	for _, db := range []*regexDB{containers.userAllowRegexDB, containers.allowRegexDB} {
@@ -409,6 +409,39 @@ func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers)
 	return band, rule
 }
 
+// settingBlock is the block of a setting that judges a name by itself: TLD Allow or IDN Blocking.
+type settingBlock struct{ feed, group, bEval string }
+
+// blockOfSetting is the block that TLD Allow or IDN Blocking gives qName, nil for none, or the alert for a name that Confusable only
+// reports, which still resolves (ADR-08).
+func blockOfSetting(qName, tld string, cfg evaluateConfig, containers matcherContainers) (*settingBlock, *idnAlert) {
+	if tldAllowBlocks(qName, tld, cfg, containers) {
+		return &settingBlock{"TLD_Allow", "DNSBL_TLD_Allow", qName}, nil
+	}
+	// idn_mode is the three-valued selector; any other value decides as Off. All-IDN blocks every xn-- query.
+	if idnModeDecision(qName, cfg.idnMode) {
+		return &settingBlock{"IDN", "DNSBL_IDN", qName}, nil
+	}
+	if cfg.idnMode != IdnModeConfusable {
+		return nil, nil
+	}
+	// Decode + TR39 mixed-script analysis, PER-LABEL, gated by is_idn_domain (a non-xn-- query pays nothing). classify_idn is
+	// decode-safe: a malformed label is FLAGGED, never raised.
+	action, verdict := idnConfusableAction(qName, cfg.pythonIdnBlockMalicious, cfg.pythonIdnEscalateSuspicious)
+	if action == IDN_ACT_NONE || verdict == nil { // legit, or a non-xn-- name
+		return nil, nil
+	}
+	// The dual form (xn-- [decoded] script) makes the log line actionable, where the bare A-label is not.
+	b := settingBlock{IDN_FEED_SUSPECT, IDN_GROUP_SUSPECT, idnDualForm(verdict)}
+	if verdict.severity == SEV_MALICIOUS {
+		b.feed, b.group = IDN_FEED_MALICIOUS, IDN_GROUP_MALICIOUS
+	}
+	if action == IDN_ACT_ALERT {
+		return nil, &idnAlert{feed: b.feed, group: b.group, bEval: b.bEval}
+	}
+	return &b, nil
+}
+
 func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluateConfig, containers matcherContainers) *dnsblDecision {
 	isFound := false
 	logType := ""
@@ -425,11 +458,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	// ADR-08: a Confusable-mode ALERT (non-blocking) records its attribution here so operate() can log it while the
 	// name still resolves; nil on the common path.
 	var alert *idnAlert
-	// The dual-form description of a Confusable BLOCK (xn-- [decoded] script), captured in the IDN branch and written
-	// into b_eval AFTER the generic "b_eval = q_name" below, so the log line is actionable instead of the bare A-label.
-	idnBlockBEval, hasIdnBlockBEval := "", false
-
-	// blockBand carries the discovered block's numeric band (1-5) into the numeric resolution below; the fast path
+	// blockBand carries the discovered block's numeric band into the numeric resolution below; the fast path
 	// never reads it.
 	blockBand := 0
 
@@ -461,58 +490,18 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 		}
 	}
 
-	if !isFound {
-		if tldAllowBlocks(qName, tld, cfg, containers) {
-			isFound = true
-			feed = "TLD_Allow"
-			group = "DNSBL_TLD_Allow"
-			groupOwner, groupOrigin = "DNSBL_TLD_Allow", "builtin"
-			// Feed-stratum block band: without it blockBand stays 0, and the numeric resolution (blocked iff
-			// blockBand > allow band) would treat band 0 as already overridden by any allow (allow band >= 0 is always
-			// true), so a disallowed-TLD query would resolve instead of being blocked.
-			blockBand = PRIO_FEED_BLOCK
-		}
+	// blockedBySetting has the block of a setting decide.
+	blockedBySetting := func(b *settingBlock) {
+		isFound, blockBand = true, PRIO_SETTING_BLOCK
+		feed, group, groupOwner, groupOrigin = b.feed, b.group, b.group, "builtin"
+		bType, bEval = "Python", b.bEval
+		logType = cfg.builtinLogFlag // issue #3291: built-ins inherit the global mechanism
+	}
 
-		// ADR-08: the IDN feed. idn_mode is the three-valued selector; any other value decides as Off.
-		if !isFound {
-			idnMode := cfg.idnMode
-			// All-IDN / Off arm: idn_mode_decision blocks IFF All-IDN on an xn-- query.
-			if idnModeDecision(qName, idnMode) {
-				isFound = true
-				feed = "IDN"
-				group = "DNSBL_IDN"
-				groupOwner, groupOrigin = "DNSBL_IDN", "builtin"
-				// An IDN block is a feed-stratum block: give it the feed band so the numeric path doesn't treat
-				// blockBand=0 as already overridden (allow band >= 0 is always true) and resolve it anyway.
-				blockBand = PRIO_FEED_BLOCK
-			} else if idnMode == IdnModeConfusable {
-				// Confusable arm: decode + TR39 mixed-script analysis, PER-LABEL, gated by is_idn_domain (a non-xn--
-				// query pays nothing). classify_idn is decode-safe: a malformed label is FLAGGED, never raised.
-				action, verdict := idnConfusableAction(qName, cfg.pythonIdnBlockMalicious, cfg.pythonIdnEscalateSuspicious)
-				if action == IDN_ACT_BLOCK && verdict != nil {
-					// Malicious (or escalated suspicious / flagged) -> block, attributed apart from the All-IDN feed.
-					isFound = true
-					blockBand = PRIO_FEED_BLOCK
-					if verdict.severity == SEV_MALICIOUS {
-						feed = IDN_FEED_MALICIOUS
-						group = IDN_GROUP_MALICIOUS
-					} else {
-						feed = IDN_FEED_SUSPECT
-						group = IDN_GROUP_SUSPECT
-					}
-					groupOwner, groupOrigin = group, "builtin"
-					idnBlockBEval, hasIdnBlockBEval = idnDualForm(verdict), true
-				} else if action == IDN_ACT_ALERT && verdict != nil {
-					// Suspicious/flagged (or malicious with block disabled) -> ALERT only: the name still resolves
-					// (isFound stays false); record the attribution so operate() emits a log line in the block-line shape.
-					if verdict.severity == SEV_MALICIOUS {
-						alert = &idnAlert{feed: IDN_FEED_MALICIOUS, group: IDN_GROUP_MALICIOUS, bEval: idnDualForm(verdict)}
-					} else {
-						alert = &idnAlert{feed: IDN_FEED_SUSPECT, group: IDN_GROUP_SUSPECT, bEval: idnDualForm(verdict)}
-					}
-				}
-				// IDN_ACT_NONE (legit, or a non-xn-- name) -> no IDN action, resolves.
-			}
+	if !isFound {
+		var setting *settingBlock
+		if setting, alert = blockOfSetting(qName, tld, cfg, containers); setting != nil {
+			blockedBySetting(setting)
 		}
 
 		if !isFound && qName != "" {
@@ -534,18 +523,10 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 					blockBand = rule.band
 					groupOwner = rule.groupOwner
 					groupOrigin = rule.groupOrigin
+					bEval = qName
+					logType = cfg.builtinLogFlag // issue #3291
 					break
 				}
-			}
-		}
-
-		if isFound {
-			bEval = qName
-			logType = cfg.builtinLogFlag // issue #3291: built-ins inherit the global mechanism
-			// ADR-08: a Confusable BLOCK reports the dual form (xn-- [decoded] script) instead of the bare A-label. Only
-			// set on the homoglyph block path; every other stratum keeps b_eval = q_name.
-			if hasIdnBlockBEval {
-				bEval = idnBlockBEval
 			}
 		}
 	}
@@ -557,7 +538,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	}
 
 	// Resolution stratum. FAST PATH (important_rules False): the historical "a block is found, then an allow overrides
-	// it": whiteDB checked as a plain override. The numeric 6-band resolution is the important_rules branch, reached
+	// it": whiteDB checked as a plain override. The numeric band resolution is the important_rules branch, reached
 	// once an ABP feed (or user regex / Custom_List) loads a feed @@ / $important / feed-regex.
 	if isFound {
 		if !cfg.importantRules {
@@ -568,12 +549,11 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 				}
 			}
 		} else {
-			// NUMERIC 6-band path: decide() resolves by the HIGHEST matching block band vs the highest matching allow
+			// NUMERIC path: decide() resolves by the HIGHEST matching block band vs the highest matching allow
 			// band, so augment the first-discovered block's band with a full scan over every matching block. When a
 			// STRICTLY higher band wins, re-attribute feed/group/log_type/b_type/b_eval to that entry (issue #47): the
 			// band decides priority, but reporting AND the response shape must follow the rule that actually won. A tie
-			// keeps the discovered attribution, also against another entry of the same band (a built-in TLD_Allow or IDN
-			// block tied by a feed regex: pfb_unbound_evaluate_gaps_test.go E1, E2).
+			// keeps the discovered attribution, also against another entry of the same band.
 			scanBand, scanMeta := scanBlockBand(qName, cfg, containers.dataDB, containers.zoneDB, containers.regexDB, containers.userRegexDB)
 			if scanMeta != nil && scanBand > blockBand {
 				blockBand = scanBand
@@ -599,12 +579,17 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 					}
 				}
 			}
+			if blockBand < PRIO_SETTING_BLOCK { // a feed's list was found first (issue #5943); an alert is only for a name no list holds
+				if setting, _ := blockOfSetting(qName, tld, cfg, containers); setting != nil {
+					blockedBySetting(setting)
+				}
+			}
 			inWhitelist = resolveNumericAllow(qName, qNameOriginal, isCname, cfg, containers.whiteDB, containers.allowRegexDB, containers.userAllowRegexDB, blockBand)
 			if !inWhitelist && cfg.policyID != "" {
 				inWhitelist = permitBand >= blockBand
 				if !inWhitelist && isCname { // a Permit of the administrator for the name asked covers its aliases, as the whitelist's does
 					band, _ := layerPermit(qNameOriginal, cfg, containers)
-					inWhitelist = band == PRIO_USER_ALLOW
+					inWhitelist = band > PRIO_SETTING_BLOCK
 				}
 			}
 		}

@@ -34,22 +34,46 @@ import (
 	"unicode/utf8"
 )
 
+// recordedBand is a band of the recordings. They have the user's block and allow at 5 and 6, from before the settings had a band of
+// their own (issue #5943).
+type recordedBand int
+
+func (b recordedBand) band() int {
+	switch b {
+	case 5:
+		return PRIO_USER_BLOCK
+	case 6:
+		return PRIO_USER_ALLOW
+	}
+	return int(b)
+}
+
+// recordBand is the band as a recording has it.
+func recordBand(band int) recordedBand {
+	for b := recordedBand(1); b <= 6; b++ {
+		if b.band() == band {
+			return b
+		}
+	}
+	return 0
+}
+
 type bldEntry struct {
-	Log         string    `json:"log"`
-	Index       int       `json:"index"`
-	Important   bool      `json:"important"`
-	Band        int       `json:"band"`
-	GroupOwner  *string   `json:"group_owner"`
-	GroupOrigin *string   `json:"group_origin"`
-	Top1m       *[]string `json:"top1m"`
-	Fallback    *bldEntry `json:"top1m_fallback"`
+	Log         string       `json:"log"`
+	Index       int          `json:"index"`
+	Important   bool         `json:"important"`
+	Band        recordedBand `json:"band"`
+	GroupOwner  *string      `json:"group_owner"`
+	GroupOrigin *string      `json:"group_origin"`
+	Top1m       *[]string    `json:"top1m"`
+	Fallback    *bldEntry    `json:"top1m_fallback"`
 }
 
 type bldWhite struct {
-	Wildcard  bool `json:"wildcard"`
-	Important bool `json:"important"`
-	Band      int  `json:"band"`
-	Index     *int `json:"index"`
+	Wildcard  bool         `json:"wildcard"`
+	Important bool         `json:"important"`
+	Band      recordedBand `json:"band"`
+	Index     *int         `json:"index"`
 }
 
 type bldWant struct {
@@ -82,20 +106,20 @@ type bldBuildRow struct {
 }
 
 type bldRegexWant struct {
-	Pattern     string  `json:"pattern"`
-	Important   bool    `json:"important"`
-	Band        int     `json:"band"`
-	GroupOwner  *string `json:"group_owner"`
-	GroupOrigin *string `json:"group_origin"`
+	Pattern     string       `json:"pattern"`
+	Important   bool         `json:"important"`
+	Band        recordedBand `json:"band"`
+	GroupOwner  *string      `json:"group_owner"`
+	GroupOrigin *string      `json:"group_origin"`
 }
 
 type bldRuleSpec struct {
-	Pattern   string `json:"pattern"`
-	Kind      string `json:"kind"`
-	Feed      string `json:"feed"`
-	Group     string `json:"group"`
-	Band      int    `json:"band"`
-	Important bool   `json:"important"`
+	Pattern   string       `json:"pattern"`
+	Kind      string       `json:"kind"`
+	Feed      string       `json:"feed"`
+	Group     string       `json:"group"`
+	Band      recordedBand `json:"band"`
+	Important bool         `json:"important"`
 }
 
 type bldOracleFile struct {
@@ -332,9 +356,13 @@ func bldLedger(m *pfbUnbound, dir string) []string {
 
 func bldEntryDiff(got *blockEntry, want bldEntry) string {
 	var problems []string
-	if got.log != want.Log || got.index != want.Index || got.important != want.Important || got.band != want.Band {
+	band := want.Band.band()
+	if want.GroupOwner != nil && *want.GroupOwner == "DNSBL_TLD" {
+		band = PRIO_SETTING_BLOCK // recorded as a feed's (issue #5943)
+	}
+	if got.log != want.Log || got.index != want.Index || got.important != want.Important || got.band != band {
 		problems = append(problems, fmt.Sprintf("log/index/important/band = %q/%d/%v/%d, want %q/%d/%v/%d",
-			got.log, got.index, got.important, got.band, want.Log, want.Index, want.Important, want.Band))
+			got.log, got.index, got.important, got.band, want.Log, want.Index, want.Important, band))
 	}
 	if got.hasGroupOwner != (want.GroupOwner != nil) || want.GroupOwner != nil && got.groupOwner != *want.GroupOwner {
 		problems = append(problems, fmt.Sprintf("group_owner = (%v, %q), want %v", got.hasGroupOwner, got.groupOwner, want.GroupOwner))
@@ -381,11 +409,11 @@ func bldRegexDiff(label string, got *regexDB, want [][2]json.RawMessage) string 
 		}
 		i++
 		pattern := strings.TrimPrefix(entry.re.String(), "(?is)")
-		if name != wantName || pattern != wantEntry.Pattern || entry.important != wantEntry.Important || entry.band != wantEntry.Band ||
+		if name != wantName || pattern != wantEntry.Pattern || entry.important != wantEntry.Important || entry.band != wantEntry.Band.band() ||
 			wantEntry.GroupOwner == nil || entry.groupOwner != *wantEntry.GroupOwner || wantEntry.GroupOrigin == nil || entry.groupOrigin != *wantEntry.GroupOrigin {
 			return fmt.Sprintf("%s rule #%d = %q %q important=%v band=%d owner=%q origin=%q, want %q %q important=%v band=%d owner=%v origin=%v",
 				label, i, name, pattern, entry.important, entry.band, entry.groupOwner, entry.groupOrigin,
-				wantName, wantEntry.Pattern, wantEntry.Important, wantEntry.Band, wantEntry.GroupOwner, wantEntry.GroupOrigin)
+				wantName, wantEntry.Pattern, wantEntry.Important, wantEntry.Band.band(), wantEntry.GroupOwner, wantEntry.GroupOrigin)
 		}
 	}
 	return ""
@@ -455,7 +483,7 @@ func bldResultDiff(got *buildResult, want *bldWant) string {
 	}
 	for key, wantRow := range want.WhiteDB {
 		row, ok := got.whiteDB[key]
-		if !ok || row.legacy || row.wildcard != wantRow.Wildcard || row.important != wantRow.Important || !row.hasBand || row.band != wantRow.Band ||
+		if !ok || row.legacy || row.wildcard != wantRow.Wildcard || row.important != wantRow.Important || !row.hasBand || row.band != wantRow.Band.band() ||
 			row.hasIndex != (wantRow.Index != nil) || wantRow.Index != nil && row.index != *wantRow.Index {
 			add("white_db[%q] = %+v, want %+v", key, row, wantRow)
 		}
@@ -599,7 +627,7 @@ func TestRegexCompilersMatchPython(t *testing.T) {
 			if row.Kind == "feed" {
 				rules := make([]regexRule, len(row.Rules))
 				for i, spec := range row.Rules {
-					rules[i] = regexRule{pattern: spec.Pattern, kind: spec.Kind, band: spec.Band, important: spec.Important,
+					rules[i] = regexRule{pattern: spec.Pattern, kind: spec.Kind, band: spec.Band.band(), important: spec.Important,
 						provenance: RULE_PROV_FEED, feed: spec.Feed, group: spec.Group, log: "1"}
 				}
 				var admitted int

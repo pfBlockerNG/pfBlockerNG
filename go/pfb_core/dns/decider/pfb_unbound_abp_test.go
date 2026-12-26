@@ -608,7 +608,7 @@ func TestReconcileBands(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s %s: band %d, want %d", c.prov, c.line, got, c.want)
 		}
-		// test_band_matches_oracle_priority: dnsblRuleBand is the oracle's priority() (1..6)
+		// test_band_matches_oracle_priority: dnsblRuleBand is the oracle's priority()
 		r := parseAbp(c.line, c.prov, "", "", "", nil)
 		if r == nil {
 			t.Fatalf("%s %s did not parse", c.prov, c.line)
@@ -1143,7 +1143,7 @@ func whitelistFromRows(rows [][]any) map[string]whiteEntry {
 	out := map[string]whiteEntry{}
 	for _, r := range rows {
 		e := r[1].(map[string]any)
-		out[r[0].(string)] = whiteEntry{wildcard: e["wildcard"].(bool), important: e["important"].(bool), band: int(e["band"].(float64)), hasBand: true}
+		out[r[0].(string)] = whiteEntry{wildcard: e["wildcard"].(bool), important: e["important"].(bool), band: recordedBand(e["band"].(float64)).band(), hasBand: true}
 	}
 	return out
 }
@@ -1302,14 +1302,14 @@ func TestAbpOracleReconcile(t *testing.T) {
 
 		var got abpOracleResult
 		for _, b := range res.blockDomains {
-			got.BlockDomains = append(got.BlockDomains, strings.Join([]string{b.cls, b.key, fmt.Sprint(b.band), b2i(b.important), b.provenance, b.feed, b.group, b.log}, "\t"))
+			got.BlockDomains = append(got.BlockDomains, strings.Join([]string{b.cls, b.key, fmt.Sprint(recordBand(b.band)), b2i(b.important), b.provenance, b.feed, b.group, b.log}, "\t"))
 		}
 		for _, a := range res.allowDomains {
-			got.AllowDomains = append(got.AllowDomains, strings.Join([]string{a.domain, b2i(a.wildcard), fmt.Sprint(a.band), b2i(a.important), a.provenance}, "\t"))
+			got.AllowDomains = append(got.AllowDomains, strings.Join([]string{a.domain, b2i(a.wildcard), fmt.Sprint(recordBand(a.band)), b2i(a.important), a.provenance}, "\t"))
 		}
 		regexRows := func(rs []regexRule) (out []string) {
 			for _, r := range rs {
-				out = append(out, strings.Join([]string{r.pattern, r.kind, fmt.Sprint(r.band), b2i(r.important), r.provenance, r.feed, r.group, r.log}, "\t"))
+				out = append(out, strings.Join([]string{r.pattern, r.kind, fmt.Sprint(recordBand(r.band)), b2i(r.important), r.provenance, r.feed, r.group, r.log}, "\t"))
 			}
 			return out
 		}

@@ -215,9 +215,9 @@ func TestEvaluateDomainIdnArms(t *testing.T) {
 
 	cfg = evCfgAll()
 	cfg.idnMode, cfg.importantRules = IdnModeAll, true
-	evCheck(t, "oracle: the All-IDN block carries the feed band, a feed allow (band 2) overrides it",
+	evCheck(t, "a feed allow leaves the All-IDN block standing (issue #5943)",
 		evEval("xn--any1234.uuid1011.com", "com", false, cfg, matcherContainers{whiteDB: map[string]whiteEntry{"xn--any1234.uuid1011.com": evWhite(false, false, 2)}}),
-		dd{isFound: true, inWhitelist: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "IDN", group: "DNSBL_IDN", bEval: "xn--any1234.uuid1011.com", groupOwner: "DNSBL_IDN", groupOrigin: "builtin"})
+		dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "IDN", group: "DNSBL_IDN", bEval: "xn--any1234.uuid1011.com", groupOwner: "DNSBL_IDN", groupOrigin: "builtin"})
 
 	// An absent or unrecognised idn_mode is Off (python_idn is not read, owner 2026-11-25).
 	for _, row := range []struct {
@@ -400,10 +400,10 @@ func TestEvaluateDomainNumericBands(t *testing.T) {
 	}{
 		{"b1 block, no allow: block stands", false, nil, nil, false},
 		{"b2 feed allow-regex beats b1 block", false, nil, user("evil", PRIO_FEED_ALLOW, false), true},
-		{"b6 user allow beats b1 block", false, userWhite, nil, true},
+		{"user allow beats b1 block", false, userWhite, nil, true},
 		{"b3 important block beats b2 feed allow", true, nil, user("evil", PRIO_FEED_ALLOW, false), false},
 		{"b4 important feed allow beats b3 important block", true, nil, user("evil", PRIO_FEED_ALLOW_IMPORTANT, true), true},
-		{"b6 user allow beats b3 important block", true, userWhite, nil, true},
+		{"user allow beats b3 important block", true, userWhite, nil, true},
 		{"b3 important block beats b2 non-important whitelist", true, map[string]whiteEntry{"evil.com": evLegacyWhite(false)}, nil, false},
 		{"b2 non-important whitelist beats b1 block", false, map[string]whiteEntry{"evil.com": evLegacyWhite(false)}, nil, true},
 		{"the highest allow wins: user allow beside a feed allow", true, userWhite, user("evil", PRIO_FEED_ALLOW, false), true},
@@ -432,20 +432,20 @@ func TestEvaluateDomainTldAllowNumericBand(t *testing.T) {
 	if got := decide("com", nil); got.isFound {
 		t.Errorf("an allowed TLD is not a block: isFound = true")
 	}
-	if got := decide("xyz", evRegexDB(evRx("r", "host", PRIO_FEED_ALLOW))); !got.inWhitelist {
-		t.Errorf("a feed allow (band 2) overrides the TLD_Allow block (band 1): inWhitelist = false")
+	if got := decide("xyz", evRegexDB(evRx("r", "host", PRIO_FEED_ALLOW))); got.inWhitelist {
+		t.Errorf("a feed allow leaves the TLD_Allow block standing (issue #5943): inWhitelist = true")
 	}
 	if got := decide("xyz", evRegexDB(evRx("r", "zzz-never-match", PRIO_FEED_ALLOW))); !got.isFound || got.inWhitelist {
 		t.Errorf("a non-matching allow-regex leaves the block standing: got %+v", *got)
 	}
-	// oracle: a wildcard whitelist entry (band 2) overrides it, a non-wildcard one on the parent does not.
+	// a user's wildcard whitelist entry overrides it, a non-wildcard one on the parent does not.
 	cfg := evCfg()
 	cfg.tldAllow, cfg.tldAllowList, cfg.whiteDB, cfg.importantRules = true, []string{"com"}, true, true
 	for _, row := range []struct {
 		wildcard bool
 		want     bool
 	}{{true, true}, {false, false}} {
-		got := evEval("x.example.net", "net", false, cfg, matcherContainers{whiteDB: map[string]whiteEntry{"example.net": evWhite(row.wildcard, false, 2)}})
+		got := evEval("x.example.net", "net", false, cfg, matcherContainers{whiteDB: map[string]whiteEntry{"example.net": evWhite(row.wildcard, true, PRIO_USER_ALLOW)}})
 		if !got.isFound || got.inWhitelist != row.want {
 			t.Errorf("whitelist example.net wildcard=%v: got isFound=%v inWhitelist=%v, want true %v", row.wildcard, got.isFound, got.inWhitelist, row.want)
 		}
@@ -467,10 +467,10 @@ func TestEvaluateDomainUserRegexSovereign(t *testing.T) {
 		want  bool
 	}{
 		{"blocks with no allow", nil, nil, false},
-		{"beats a feed allow-regex (5 > 2)", nil, evRegexDB(evRx("r", "evil", PRIO_FEED_ALLOW)), false},
-		{"beats a feed important allow (5 > 4)", nil, evRegexDB(evRule{name: "r", pattern: "evil", band: PRIO_FEED_ALLOW_IMPORTANT, important: true}), false},
+		{"beats a feed allow-regex ", nil, evRegexDB(evRx("r", "evil", PRIO_FEED_ALLOW)), false},
+		{"beats a feed important allow ", nil, evRegexDB(evRule{name: "r", pattern: "evil", band: PRIO_FEED_ALLOW_IMPORTANT, important: true}), false},
 		{"beats a feed domain allow (whiteDB band 2)", map[string]whiteEntry{"evil.com": evWhite(false, false, 2)}, nil, false},
-		{"loses to the user whitelist (6 > 5)", map[string]whiteEntry{"evil.com": evWhite(false, true, 0)}, nil, true},
+		{"loses to the user whitelist", map[string]whiteEntry{"evil.com": evWhite(false, true, 0)}, nil, true},
 	} {
 		if got := decide(row.white, row.allow); got != row.want {
 			t.Errorf("%s: inWhitelist = %v, want %v", row.name, got, row.want)
@@ -482,7 +482,7 @@ func TestEvaluateDomainUserRegexSovereign(t *testing.T) {
 func TestEvaluateDomainWinningEntryAttribution(t *testing.T) {
 	cfg := evCfg()
 	cfg.dataDB, cfg.regexDB, cfg.importantRules, cfg.builtinLogFlag = true, true, true, "1"
-	evCheck(t, "user regex band 5 wins over feed data band 1 (VIP, DNSBL_Regex)", evEval("evil.com", "com", false, cfg, matcherContainers{
+	evCheck(t, "a user regex wins over feed data band 1 (VIP, DNSBL_Regex)", evEval("evil.com", "com", false, cfg, matcherContainers{
 		dataDB:           map[string]*blockEntry{"evil.com": evBlk("2", 7, PRIO_FEED_BLOCK)},
 		regexDB:          evRegexDB(evRx("Regex_1", "evil", PRIO_USER_BLOCK)),
 		feedGroupIndexDB: map[int]feedGroup{7: {"FeedA", "GroupA"}}}),
@@ -909,7 +909,7 @@ func TestResolveNumericAllow(t *testing.T) {
 		{"cname: the original name's band 4 beats block 3", "t.net", "orig.com", true, 3, true},
 		{"not a cname: the original name is not consulted", "t.net", "orig.com", false, 3, false},
 		{"allow regex band 4 beats block 3", "x.viaregex.net", "x.viaregex.net", false, 3, true},
-		{"user allow regex band 6 beats block 5", "x.viauser.net", "x.viauser.net", false, 5, true},
+		{"a user allow regex beats a user block", "x.viauser.net", "x.viauser.net", false, PRIO_USER_BLOCK, true},
 		{"allow regex band 4 loses to block 5", "x.viaregex.net", "x.viaregex.net", false, 5, false},
 	} {
 		got := resolveNumericAllow(row.q, row.orig, row.isCname, cfg, white, allow, userAllow, row.blockBand)

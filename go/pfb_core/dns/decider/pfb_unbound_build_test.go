@@ -517,7 +517,7 @@ func TestBuildFeedAllowDoesNotDowngradeUserWhitelist(t *testing.T) {
 	cfg.userWhitelist = []string{"x.com"}
 	result := bldMustBuild(t, []manifestFeed{bldFeed("r", "F", "G")}, cfg, bldReader("@@||x.com^"))
 	if entry := result.whiteDB["x.com"]; entry.band != PRIO_USER_ALLOW {
-		t.Errorf("whiteDB[x.com] = %+v, want the user's band 6", entry)
+		t.Errorf("whiteDB[x.com] = %+v, want the user's band", entry)
 	}
 }
 
@@ -1767,7 +1767,7 @@ func TestTheRegexListsRowsPreserveTheirNames(t *testing.T) {
 	for name, entry := range db.items() {
 		if !strings.HasPrefix(entry.re.String(), "(?is)") || entry.important || entry.band != PRIO_USER_BLOCK ||
 			entry.groupOwner != "DNSBL_Regex" || entry.groupOrigin != "builtin" {
-			t.Errorf("%s = %+v, want a case-insensitive, non-important band-5 DNSBL_Regex builtin", name, entry)
+			t.Errorf("%s = %+v, want a case-insensitive, non-important user-block DNSBL_Regex builtin", name, entry)
 		}
 	}
 }
@@ -2091,7 +2091,7 @@ func TestUserRegexLoader(t *testing.T) {
 			t.Errorf("log = %q", text)
 		}
 	})
-	t.Run("rows are user blocks: band 5, not important", func(t *testing.T) {
+	t.Run("rows are user blocks, not important", func(t *testing.T) {
 		db := dnsblCompileUserRegex([]userRegexEntry{{"a", `^a\.example$`}}, false)
 		if entry, _ := db.get("a"); entry == nil || entry.band != PRIO_USER_BLOCK || entry.important {
 			t.Errorf("entry = %+v", entry)

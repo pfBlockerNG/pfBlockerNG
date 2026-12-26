@@ -30,9 +30,9 @@ Every expected answer is pinned to the REAL semantics in
 * ``||domain^`` / ``@@||domain^`` / hosts / bare-domain are **wildcard** rules —
   they cover the domain AND its subdomains (``parse_abp`` ``wildcard=True``,
   pfb_unbound.py:2161/2186/2206); a block lands in zoneDB (suffix match).
-* The 6-band precedence (``_dnsbl_rule_band`` / ``PRIO_*``): feed-block **1**,
+* The precedence (``PRIO_*``): feed-block **1**,
   feed-allow **2**, feed-block+``$important`` **3**, feed-allow+``$important`` **4**,
-  user-block **5**, user-allow **6**. A matched block STANDS iff
+  the block of a setting **5**, user-block **7**, user-allow **8**. A matched block STANDS iff
   ``block_band > allow_band`` (``_resolve_numeric_allow`` returns
   ``allow_band >= block_band`` == "resolves"). Loading any feed ``@@`` / feed regex /
   ``$important`` sets ``important_rules=True`` so the numeric branch runs.
@@ -68,6 +68,7 @@ reason).
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Iterator
 
 import pytest
@@ -445,10 +446,10 @@ def test_abp_whitelist_sovereign_over_important(
     """A whitelisted name resolves even against a feed ``||w^$important``.
 
     The settings whitelist (``suppression``) loads into whiteDB as a user allow
-    (``important=True`` → band 6, ``_white_entry_band``). vs feed block+``$important``
-    band 3: allow_band 6 ≥ block_band 3 → resolves via the controlled stub upstream.
+    (``important=True`` → the user-allow band, ``_white_entry_band``). vs feed block+``$important``
+    band 3: user allow ≥ block_band 3 → resolves via the controlled stub upstream.
     The whitelist is the ultimate override — it beats even a sovereign user regex
-    (band 5), proven by ``test_user_regex_beats_feed_important_allow`` below. NOTE:
+    (a user block), proven by ``test_user_regex_beats_feed_important_allow`` below. NOTE:
     no ``control_local_data`` override — it would be served as local-data BEFORE the
     python module and mask a broken sovereignty rule as a pass (#582); egress is
     unblocked so the probe reaches the stub for real.
@@ -497,11 +498,11 @@ def test_user_regex_beats_feed_important_allow(
 ) -> None:
     """A user regex is SOVEREIGN over an ABP feed allow — even ``@@…$important``.
 
-    A user ``pfb_regex_list`` pattern matching the name (band 5, user block) vs a feed
-    ``@@||name^$important`` (band 4, feed allow+important): block_band 5 > allow_band 4
-    → the name stays null-blocked. The user regex loads as the band-5 payload
+    A user ``pfb_regex_list`` pattern matching the name (a user block) vs a feed
+    ``@@||name^$important`` (band 4, feed allow+important): user block > feed allow
+    → the name stays null-blocked. The user regex loads as the payload
     (``PRIO_USER_BLOCK``) so a feed ``@@`` can never un-block it; only the user
-    whitelist (band 6) can — see ``test_abp_whitelist_sovereign_over_important``.
+    whitelist can — see ``test_abp_whitelist_sovereign_over_important``.
     """
     uid = h.unique_domain("urxsov").split(".", 1)[0]
     name = f"trackerx-{uid}.com"
@@ -515,7 +516,7 @@ def test_user_regex_beats_feed_important_allow(
     )
     with h.CaseContext(deployed_vm, spec):
         ans = h.dns_probe_client(client_vm, name, "A")
-        assert h.is_null_ip(ans), f"user regex (band 5) must beat feed @@$important (band 4): {name} -> {ans}"
+        assert h.is_null_ip(ans), f"user regex must beat feed @@$important (band 4): {name} -> {ans}"
 
 
 def test_custom_list_block_beats_feed_important_allow(
@@ -523,9 +524,9 @@ def test_custom_list_block_beats_feed_important_allow(
 ) -> None:
     """A DNSBL Group Custom_List entry is SOVEREIGN over a feed ``@@…$important``.
 
-    The user is the sovereign: an explicit Custom_List block (band 5, the
+    The user is the sovereign: an explicit Custom_List block (the
     ``{alias}_custom`` row tagged provenance='user' through the manifest) must beat a
-    feed ``@@||name^$important`` (band 4) — block_band 5 > allow_band 4 → VIP. This is
+    feed ``@@||name^$important`` (band 4) — user block > feed allow → VIP. This is
     the live proof of the PHP→Python provenance threading the build() unit tests
     (``TestUserCustomListSovereign``) prove in pure Python. The feed alone would
     un-block the name (the ADR-04 contrast); the user's Custom_List overrides it.
@@ -541,7 +542,51 @@ def test_custom_list_block_beats_feed_important_allow(
     )
     with h.CaseContext(deployed_vm, spec):
         ans = h.dns_probe_client(client_vm, name, "A")
-        assert h.is_null_ip(ans), f"Custom_List block (band 5) must beat feed @@$important (band 4): {name} -> {ans}"
+        assert h.is_null_ip(ans), f"Custom_List block must beat feed @@$important (band 4): {name} -> {ans}"
+
+
+def test_user_settings_beat_a_feeds_allow(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """Issue #5943: a feed's allow does not open what the TLD Blacklist or IDN Confusable blocks; the Whitelist does."""
+    tld = f"pfb{uuid.uuid4().hex}"
+    shop, opened = f"shop.{tld}", f"open.{tld}"
+    confusable = "xn--pple-43d.com"
+    base = h.unique_domain("pfb5943")
+    good, bad = f"good.{base}", f"bad.{base}"
+    blocks = h.write_local_feed(deployed_vm, "smoke_5943_block.txt", h.abp_feed(f"||{base}^", f"||{shop}^"))
+    allows = h.write_local_feed(
+        deployed_vm, "smoke_5943_allow.txt", h.abp_feed(*(f"@@||{n}^" for n in (shop, opened, confusable, good)))
+    )
+    spec = h.DnsblCase(
+        aliasname="smoke5943",
+        feed_url=blocks,
+        header="smoke5943blk",
+        extra_rows=[("smoke5943alw", allows)],
+        whitelist=[opened],
+        tld_enabled=True,
+        idn_mode="confusable",
+        idn_block_malicious=True,
+    )
+    h.unblock_egress()
+    try:
+        h.inject(deployed_vm, spec)
+        stored = h.php_eval(
+            deployed_vm,
+            f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS + '/tld_wildcard_blacklist')}, "
+            f"{h._php_str(h._b64_textarea([tld]))}); write_config('pfBlockerNG smoke: TLD Blacklist'); echo 'OK';",
+            timeout=90,
+        )
+        assert stored.returncode == 0 and "OK" in stored.stdout, f"TLD Blacklist not stored: {stored!r}"
+        h.reload(deployed_vm, "updatednsbl")
+        h.unblock_egress()
+        answers = {n: h.dns_probe_client(client_vm, n, "A") for n in (shop, confusable, bad, opened, good)}
+        wrong = [n for n in (shop, confusable, bad) if not h.is_null_ip(answers[n])]
+        wrong += [n for n in (opened, good) if not h.resolves_to(answers[n], STUB_DNS_A)]
+        assert not wrong, f"blocked or opened against the order: {wrong}; answers {answers}"
+    finally:
+        h.unblock_egress()
+        h.reset(deployed_vm)
 
 
 # --------------------------------------------------------------------------- #

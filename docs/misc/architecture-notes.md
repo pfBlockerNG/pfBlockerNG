@@ -43,7 +43,7 @@ ABP/EasyList rule shapes are parsed **entirely in the Go decider** — `parseAbp
 (`go/pfb_core/dns/decider/pfb_unbound_abp.go`, translated from Python's `parse_abp()`) is the one DNS-only
 ABP parser: it adds `@@` allow exceptions, regex (feed block `regexDB` / feed allow `allowRegexDB`, with
 anchored patterns folded to dicts), and `$important`/`$badfilter` precedence resolved by a
-6-band numeric scale, with a build-emitted `important_rules` flag preserving a byte-identical
+numeric scale (bands), with a build-emitted `important_rules` flag preserving a byte-identical
 fast path when no ABP precedence feature or user regex is loaded (a loaded Regex List or
 Custom_List regex raises the flag, so a user regex outranks a plain feed block). (ADR-62 retired PHP's feed-level detection
 that used to route a whole feed here — see below; which lines reach `parseAbp()` is now a
@@ -205,7 +205,15 @@ the block is logged under. It had been the row written last, so a `Primary` grou
 other one, a feed could replace a Custom List entry, and an Adblock rule always replaced a plain
 row. A winner that does not block every name of the key (a `.host^`, or a group that TOP1M filters)
 leaves the rest to the next in rank. An exact entry is still looked up before a wildcard one. The
-whole-TLD entries of the TLD Blacklist belong to no row and come last in their band.
+whole-TLD entries of the TLD Blacklist belong to no row and have a band of their own.
+
+**Amended by issue #5943: what the user defines outranks every feed.** The blocks of the settings (TLD
+Blacklist, TLD Allow, IDN Always and IDN Confusable) have a band of their own (`PRIO_SETTING_BLOCK`),
+below the user's Custom List and Regex List and above every feed rule, `$important` included. Only the
+user's own allows lift them. When a feed's list holds the name too, they are asked again on the numeric
+path; without a feed's allow or regex loaded, the first match is still the one logged. A snapshot file
+from before has the user's rules at 5 and 6, which still outrank the settings, so it needs no new
+version; its TLD Blacklist entries keep the feed's band until the next Update.
 
 **Amended by issue #4286 (ported to devel by #4287): a `$badfilter` prunes only a rule of its own
 type.** `reconcile()` prunes a feed rule whose kind (block or allow) and signature both match a feed

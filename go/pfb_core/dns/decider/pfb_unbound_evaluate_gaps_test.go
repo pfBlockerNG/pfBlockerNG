@@ -1,15 +1,14 @@
-// Rows added after a mutation run over pfb_unbound_evaluate_test.go left them alive: the band ties between the
-// discovery and the re-scan, the built-in strata's feed band under the numeric path, the tie order inside
+// Rows added after a mutation run over pfb_unbound_evaluate_test.go left them alive: the built-in discovery
+// against the re-scan, the built-in strata's band under the numeric path, the tie order inside
 // scanBlockBand, and the CNAME allow band taking the higher of the two names. The expected decisions of the evaluate
 // rows were produced by running evaluate_domain in Python (uv run python, Python 3.11, this worktree).
 package decider
 
 import "testing"
 
-func TestEvaluateDomainBandTiesAndBuiltinBands(t *testing.T) {
+func TestEvaluateDomainBuiltinBands(t *testing.T) {
 	fg := map[int]feedGroup{1: {"FeedA", "GroupA"}}
-	// On a band tie the numeric re-scan keeps the discovered attribution; a strictly higher band takes over. Data and zone
-	// hits are discovered first, so the ties left are a built-in discovery against a feed regex of its band.
+	// A built-in block outranks a feed's regex, also an important one, so the numeric re-scan keeps the discovered attribution.
 	tied := func(over func(*evaluateConfig)) evaluateConfig {
 		cfg := evCfg()
 		cfg.importantRules, cfg.regexDB = true, true
@@ -17,19 +16,19 @@ func TestEvaluateDomainBandTiesAndBuiltinBands(t *testing.T) {
 		return cfg
 	}
 	tldAllow := func(c *evaluateConfig) { c.tldAllow, c.tldAllowList = true, []string{"com"} }
-	evCheck(t, "E1 a tie with the TLD_Allow discovery", evEval("x.example.net", "net", false, tied(tldAllow),
+	evCheck(t, "E1 the TLD_Allow discovery and a feed regex", evEval("x.example.net", "net", false, tied(tldAllow),
 		matcherContainers{regexDB: evRegexDB(evRx("F#0", "example", PRIO_FEED_BLOCK)), feedGroupIndexDB: fg}),
 		dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "TLD_Allow", group: "DNSBL_TLD_Allow", bEval: "x.example.net", groupOwner: "DNSBL_TLD_Allow", groupOrigin: "builtin"})
-	evCheck(t, "E2 a tie with the IDN discovery", evEval("xn--abc.example.com", "com", false,
+	evCheck(t, "E2 the IDN discovery and a feed regex", evEval("xn--abc.example.com", "com", false,
 		tied(func(c *evaluateConfig) { c.idnMode = IdnModeAll }),
 		matcherContainers{regexDB: evRegexDB(evRx("F#0", "example", PRIO_FEED_BLOCK)), feedGroupIndexDB: fg}),
 		dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "IDN", group: "DNSBL_IDN", bEval: "xn--abc.example.com", groupOwner: "DNSBL_IDN", groupOrigin: "builtin"})
 	if got := evEval("x.example.net", "net", false, tied(tldAllow),
-		matcherContainers{regexDB: evRegexDB(evRx("F#0", "example", PRIO_FEED_BLOCK_IMPORTANT)), feedGroupIndexDB: fg}); !got.isFound || got.feed != "F#0" || got.group != "DNSBL_Regex" {
-		t.Errorf("E1b a higher band takes over from the TLD_Allow discovery: got %+v, want the regex F#0", *got)
+		matcherContainers{regexDB: evRegexDB(evRx("F#0", "example", PRIO_FEED_BLOCK_IMPORTANT)), feedGroupIndexDB: fg}); !got.isFound || got.group != "DNSBL_TLD_Allow" {
+		t.Errorf("E1b an important feed regex does not take over from the TLD_Allow discovery: got %+v", *got)
 	}
 
-	// The IDN blocks carry the feed band, so under the numeric path with no allow they stand (band 1 > 0), where a
+	// The IDN blocks carry a band of their own, so under the numeric path with no allow they stand, where a
 	// band of 0 would read as already overridden.
 	cfg := evCfg()
 	cfg.importantRules, cfg.idnMode = true, IdnModeAll
