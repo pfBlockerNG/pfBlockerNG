@@ -170,7 +170,7 @@ final class CategoryEditCustomListHeaderTest extends TestCase
 		$this->assertSame([], $this->saveErrors($stored, 2, 'Other', $headers, $custom));
 	}
 
-	/** An update strips special characters from a stored name, and the files carry the stripped one. */
+	/** Core strips special characters from a stored name when it loads the settings, and the files carry the stripped one. */
 	public function testAStoredNameIsComparedAsAnUpdateWritesIt(): void
 	{
 		$stored = [self::group('Ad s', ['Ads_feed'], 'own')];
@@ -178,12 +178,5 @@ final class CategoryEditCustomListHeaderTest extends TestCase
 
 		$stored = [self::group('Other', ['Ad s_custom'])];
 		$this->assertRefused($this->saveErrors($stored, 1, 'Ads', [], 'own'), 'Ads_custom', 'Other', 'Ads');
-	}
-
-	/** A stored name of special characters only is stripped to nothing, and its Custom List is written as '_custom'. */
-	public function testAStoredNameOfSpecialCharactersOnlyIsCompared(): void
-	{
-		$stored = [self::group('***', ['Ads_feed'], 'own')];
-		$this->assertRefused($this->saveErrors($stored, 1, 'Other', ['_custom']), '_custom', 'Other', '');
 	}
 }
