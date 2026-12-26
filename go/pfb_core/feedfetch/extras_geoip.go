@@ -326,7 +326,7 @@ func copyZipMember(ctx context.Context, zf *zip.File, w io.Writer) error {
 }
 
 // mergeIntoDir publishes an archive's entries into target, the share (#4142). extract fills a generation reached through
-// one hidden link per archive, target/.<archive>, which replaceDir swaps in one step, and each entry is a fixed link
+// one hidden link per archive, target/.<archive>, which swapDir swaps in one step, dropping the older ones (MaxMind requires current data, #5907), and each entry is a fixed link
 // through it (<entry> -> .<archive>/<entry>), so every entry of the archive switches with that one rename and a reader
 // never sees two generations of it. An entry that is still a real file, or a link this code did not make, becomes its
 // link by one rename; one that a newer generation no longer holds reads as missing. A member named with a leading dot,
@@ -342,7 +342,7 @@ func mergeIntoDir(target, archive string, extract func(dir string) error) bool {
 	}
 	hidden := "." + archive
 	var names []string
-	if !replaceDir(filepath.Join(target, hidden), func(dir string) error {
+	if !swapDir(filepath.Join(target, hidden), false, func(dir string) error {
 		if err := extract(dir); err != nil {
 			return err
 		}

@@ -122,20 +122,20 @@ final class CoreSettingsExtrasParityTest extends TestCase
 		$doc = self::fixture();
 		$this->assertSame(1, $doc['schema']);
 		$this->assertSame('extras', $doc['projection']);
-		$this->assertSame(['maxmindAccount', 'maxmindKey', 'maxmindLocale', 'maxmindCsvDisabled', 'ipinfoToken', 'top1mProvider', 'top1mToken'],
+		$this->assertSame(['maxmindAccount', 'maxmindKey', 'maxmindLocale', 'ipinfoToken', 'top1mProvider', 'top1mToken'],
 			array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 		$ids = array_column($doc['cases'], 'id');
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');
 		foreach (['defaults', 'account-word', 'account-zero', 'account-not-a-word', 'account-array', 'key-word', 'key-not-a-word', 'key-array',
 			'locale-en', 'locale-fr', 'locale-pt-BR', 'locale-de', 'locale-ja', 'locale-zh-CN', 'locale-es', 'locale-upper-case', 'locale-unknown', 'locale-path',
-			'locale-array', 'csv-disabled-on', 'csv-disabled-empty', 'csv-disabled-array', 'ipinfo-token', 'ipinfo-token-symbols', 'ipinfo-token-crlf',
+			'locale-array', 'csv-disabled-on', 'ipinfo-token', 'ipinfo-token-symbols', 'ipinfo-token-crlf',
 			'ipinfo-token-nul', 'ipinfo-token-array', 'provider-tranco', 'provider-cisco', 'provider-openpagerank', 'provider-majestic', 'provider-cloudflare',
 			'provider-legacy-alexa', 'provider-legacy-domcop', 'provider-capitalized', 'provider-array', 'top1m-token', 'top1m-token-crlf', 'top1m-token-array'] as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
-		foreach (['account-dash', 'key-space', 'locale-unknown', 'csv-disabled-string', 'ipinfo-token-line-break', 'ipinfo-token-nul', 'provider-legacy',
+		foreach (['account-dash', 'key-space', 'locale-unknown', 'ipinfo-token-line-break', 'ipinfo-token-nul', 'provider-legacy',
 			'top1m-token-carriage-return'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
@@ -156,7 +156,6 @@ final class CoreSettingsExtrasParityTest extends TestCase
 			'account'     => static fn(): string => $pfb['maxmind_account'],
 			'key'         => static fn(): string => $pfb['maxmind_key'],
 			'locale'      => static fn(): string => $pfb['maxmind_locale'],
-			'csvDisabled' => static fn(): bool => $pfb['cc'],
 			'ipinfo'      => static fn(): string => $pfb['asn_token'],
 			'provider'    => static fn(): string => $pfb['dnsbl_top1m_type']->value,
 			'top1mToken'  => static fn(): string => (string) PfbConfig::read('dnsbl/top1m_token'),
@@ -212,7 +211,6 @@ final class CoreSettingsExtrasParityTest extends TestCase
 			'the key'                => ['maxmindKey', 'New_Key_9', self::IP . '/maxmind_key', 'New_Key_9'],
 			'the key cleared'        => ['maxmindKey', '', self::IP . '/maxmind_key', ''],
 			'the locale'             => ['maxmindLocale', 'ja', self::IP . '/maxmind_locale', 'ja'],
-			'CSV updates disabled'   => ['maxmindCsvDisabled', TRUE, self::IP . '/database_cc', 'on'],
 			'the IPinfo token'       => ['ipinfoToken', 'ipi=new/1', self::IP . '/asn_token', 'ipi=new/1'],
 			'the IPinfo token cleared' => ['ipinfoToken', '', self::IP . '/asn_token', ''],
 			'the provider'           => ['top1mProvider', 'cloudflare', self::DNSBL . '/top1m_source', 'cloudflare'],

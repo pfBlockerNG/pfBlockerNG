@@ -270,7 +270,7 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 		foreach (['pfb_min' => '0', 'pfb_hour' => '0', 'pfb_dailystart' => '0', 'skipfeed' => '0', 'pfb_interval' => 'Disabled'] as $leaf => $value) {
 			config_set_path("{$gen}/{$leaf}", $value);
 		}
-		foreach (['suppression' => '', 'database_cc' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '', 'maxmind_account' => '', 'maxmind_key' => ''] as $leaf => $value) {
+		foreach (['suppression' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '', 'maxmind_account' => '', 'maxmind_key' => ''] as $leaf => $value) {
 			config_set_path("{$ip}/{$leaf}", $value);
 		}
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');

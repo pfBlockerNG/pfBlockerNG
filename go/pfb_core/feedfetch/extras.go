@@ -20,7 +20,7 @@ import (
 // to the parity corpus in tests/extras/fixtures/parity. A failed or refused Extra keeps what it published before. The
 // asn, blacklist, geoip and top1m types are translated; any other kind is refused before it is fetched.
 
-// GeoIPCSV is the Download of the country CSVs' row, which the IP tab can skip.
+// GeoIPCSV is the Download of the country CSVs' row.
 const GeoIPCSV = "GeoLite2-Country-CSV.zip"
 
 // GeoIPUnconverted is the marker, beside the country CSVs, of CSVs that the country lists were not made from: a CSV download leaves it
@@ -303,7 +303,12 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		}
 	}
 	if x.Kind == "geoip" {
-		return f.publishGeoIP(ctx, mime, raw, x.Dir, target)
+		r := f.publishGeoIP(ctx, mime, raw, x.Dir, target)
+		if r.OK {
+			os.Remove(base) // an older archive, which pfBlockerNG 4.0 kept beside its files (#5907)
+			os.Remove(base + ".orig")
+		}
+		return r
 	}
 	return f.publishASN(ctx, cfg, mime, raw, target)
 }

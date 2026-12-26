@@ -116,6 +116,18 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 		$this->assertSame(['G'], array_column($stored[0]['row'], 'header'), 'no feed F is left to become the projected F');
 	}
 
+	/** Issue #5907: a GeoIP feed stored on Hold reads as enabled; made a feed of another format, it must not be on hold again. */
+	public function testAFeedSetToEnabledDoesNotStayOnHold(): void
+	{
+		$geoip = ['format' => 'geoip', 'state' => 'Hold', 'url' => 'NL Netherlands', 'header' => 'NL'];
+		$stored = $this->writeV4([self::group('A', [$geoip])], static function (array $g): array {
+			$g[0]['feeds'][0] = ['format' => 'auto', 'url' => 'https://example.org/nl.txt'] + $g[0]['feeds'][0];
+			return $g;
+		});
+
+		$this->assertSame([['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/nl.txt', 'header' => 'NL']], $stored[0]['row']);
+	}
+
 	public function testAFeedCoreAddsToAGroupWhoseFirstRowHasNoSourceIsStored(): void
 	{
 		$placeholder = ['format' => 'auto', 'state' => 'Disabled', 'url' => '', 'header' => ''];

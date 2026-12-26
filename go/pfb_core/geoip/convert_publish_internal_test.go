@@ -55,11 +55,11 @@ func TestAGenerationIsPublishedByOneLinkRename(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.CCDir, ".pfb_generation_swapping")); err == nil {
 		t.Error("a swap marker in the generation")
 	}
-	assertBeside(t, c, previousGeneration, gen)
+	assertBeside(t, c, gen)
 }
 
-// Only the current generation and the one before it remain.
-func TestOnlyTwoGenerationsRemain(t *testing.T) {
+// Only the current generation remains (#5907): the lists of older MaxMind data go once the new ones are live.
+func TestOnlyTheCurrentGenerationRemains(t *testing.T) {
 	c, log := conversionRoot(t, testBlocks)
 	var gens []string
 	for range 3 {
@@ -71,7 +71,7 @@ func TestOnlyTwoGenerationsRemain(t *testing.T) {
 	if gens[0] == gens[1] || gens[1] == gens[2] {
 		t.Fatalf("a run reused a generation: %v", gens)
 	}
-	assertBeside(t, c, gens[1], gens[2])
+	assertBeside(t, c, gens[2])
 }
 
 // A failed link rename leaves the previous generation live and removes the new one.
@@ -85,9 +85,9 @@ func TestAFailedLinkRenameKeepsThePreviousGeneration(t *testing.T) {
 	assertPrevious(t, c)
 }
 
-// A country folder that is still a real folder (an install from before #4140) is set aside once, as the previous
-// generation, and the link takes its place; a failed rename puts it back.
-func TestARealCountryFolderIsSetAsideOnce(t *testing.T) {
+// A country folder that is still a real folder (an install from before #4140) is set aside while the link takes
+// its place, and removed then; a failed rename puts it back.
+func TestARealCountryFolderGivesWayToTheLink(t *testing.T) {
 	realFolder := func(t *testing.T) Conversion {
 		c, _ := conversionRoot(t, testBlocks)
 		for _, step := range []error{os.Remove(c.CCDir), os.Mkdir(c.CCDir, 0o755),
@@ -104,21 +104,10 @@ func TestARealCountryFolderIsSetAsideOnce(t *testing.T) {
 		if !c.Run(context.Background()) {
 			t.Fatal("conversion failed")
 		}
-		gen := current(t, c)
-		entries, _ := filepath.Glob(filepath.Join(filepath.Dir(c.CCDir), ".cc.*"))
-		var aside string
-		for _, e := range entries {
-			if name := filepath.Base(e); name != gen && name != ".cc.lock" {
-				aside = name
-			}
+		if b, _ := os.ReadFile(filepath.Join(c.CCDir, "US_v4.txt")); string(b) != "3.0.0.0/15\n" {
+			t.Errorf("US_v4.txt = %q, want the new list", b)
 		}
-		if !generationName.MatchString(aside) {
-			t.Fatalf("the real folder was not set aside as a generation: %v", entries)
-		}
-		if b, _ := os.ReadFile(filepath.Join(filepath.Dir(c.CCDir), aside, "US_v4.txt")); string(b) != "198.51.100.0/24\n" {
-			t.Errorf("the folder set aside holds %q", b)
-		}
-		assertBeside(t, c, aside, gen)
+		assertBeside(t, c, current(t, c))
 	})
 	t.Run("rename fails", func(t *testing.T) {
 		c := realFolder(t)
@@ -156,7 +145,7 @@ func TestStaleSiblingsAreRemovedByName(t *testing.T) {
 	if !c.Run(context.Background()) {
 		t.Fatalf("conversion failed:\n%s", log)
 	}
-	assertBeside(t, c, append([]string{previousGeneration, current(t, c)}, kept...)...)
+	assertBeside(t, c, append([]string{current(t, c)}, kept...)...)
 }
 
 // A forged "# ISO Code: *" header removes nothing: today's PHP hands it to unlink_if_exists(), which globs, and loses
@@ -221,9 +210,9 @@ func TestAGenerationIsWrittenUnderTheLockBesideTheLink(t *testing.T) {
 	assertPrevious(t, c)
 }
 
-// A country folder that is missing (a run killed while setting a real folder aside) leaves no previous generation to
-// tell apart, so a publication removes no generation: the folder set aside may hold the only copy of the old lists.
-func TestAMissingCountryFolderKeepsEveryGeneration(t *testing.T) {
+// A country folder that is missing (a run killed while setting a real folder aside) may have left the only copy of
+// the old lists in a folder set aside: a publication removes it once the new lists are live.
+func TestAMissingCountryFolderLeavesNoOldGeneration(t *testing.T) {
 	c, log := conversionRoot(t, testBlocks)
 	if err := os.Remove(c.CCDir); err != nil {
 		t.Fatal(err)
@@ -231,7 +220,7 @@ func TestAMissingCountryFolderKeepsEveryGeneration(t *testing.T) {
 	if !c.Run(context.Background()) {
 		t.Fatalf("conversion failed:\n%s", log)
 	}
-	assertBeside(t, c, previousGeneration, current(t, c))
+	assertBeside(t, c, current(t, c))
 }
 
 // Concurrent conversions each link a whole generation: one publication's cleanup never removes part of another's
@@ -294,14 +283,11 @@ func TestATrailingSlashOnTheCountryFolderPublishesBesideIt(t *testing.T) {
 		t.Fatalf("conversion failed:\n%s", log)
 	}
 	c.CCDir = filepath.Clean(c.CCDir)
-	assertBeside(t, c, previousGeneration, current(t, c))
-	if _, err := os.Stat(filepath.Join(filepath.Dir(c.CCDir), previousGeneration, ".cc.lock")); err == nil {
-		t.Error("a lock inside the previous generation")
-	}
+	assertBeside(t, c, current(t, c))
 }
 
-// A link to the previous generation spelt as a path (absolute, or with a ./ prefix) still names it: the cleanup keeps it.
-func TestAPreviousGenerationLinkedByPathIsKept(t *testing.T) {
+// A link to the previous generation spelt as a path (absolute, or with a ./ prefix) goes as any.
+func TestAPreviousGenerationLinkedByPathIsRemoved(t *testing.T) {
 	for _, spelling := range []string{"abs", "./"} {
 		t.Run(spelling, func(t *testing.T) {
 			c, log := conversionRoot(t, testBlocks)
@@ -318,7 +304,7 @@ func TestAPreviousGenerationLinkedByPathIsKept(t *testing.T) {
 			if !c.Run(context.Background()) {
 				t.Fatalf("conversion failed:\n%s", log)
 			}
-			assertBeside(t, c, previousGeneration, current(t, c))
+			assertBeside(t, c, current(t, c))
 		})
 	}
 }

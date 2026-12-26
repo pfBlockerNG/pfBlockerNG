@@ -252,7 +252,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the feeds and the Extras were last checked or run and are next due, and each item's last successful check |
-| `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
+| `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download, and country data that is old ([GetUpdateFailures](#getupdatefailures)) |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
@@ -354,10 +354,10 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
   the schema no longer has stops the start (file backend) or fails the read (adapter): removing one needs a migration.
   *Amendment 2026-11-18 (issue #4055): a field the schema retires is listed as retired in its projection, and a load
   drops it instead of refusing (`dns.logViaWebserver`, `dns.hstsNullBlocking`, `ingest.sinkholeV4`,
-  `ingest.sinkholeV6`); the next save stores the settings without it. The API still refuses the name. Any other
+  `ingest.sinkholeV6`, `ingest.dnsblLenient`, `extras.maxmindCsvDisabled`); the next save stores the settings without it. The API still refuses the name. Any other
   unknown field still stops the start. Likewise a field may map a legacy stored token to its current value, as
   `PfbConfig`'s read adapters do (#4060): a DNSBL mechanism `enabled`, the removed VIP response, loads as
-  `disabled_log`, and the API refuses `enabled`.*
+  `disabled_log`, and the API refuses `enabled`. A `geoip` feed with `state` `hold` loads as `enabled` in the same way (#5907).*
 - **Replay and restarts.** The `requestId` memory is the process's own. After a restart, a repeated
   `InitializeSettings` gets `conflict` (the settings are initialized) instead of the first result, and a repeated
   `SaveSettings` is applied again, over whatever was stored since. A client that does not know whether its save ran reads
@@ -687,6 +687,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
+| `geoip_hold` | | `a GeoIP feed cannot be on hold: MaxMind requires current data` |
 | `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
 | `identifier_taken` | `user` (string) | `belongs to the User "{user}" already` |
@@ -836,7 +837,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | Feed field | Type, default |
 |---|---|
 | `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file). A change may not make it `<group>_custom`, the file of the own entries (`customList`) of a group that has some; such a pair stored before still loads and saves while the feed stays in its group and the entries stay that group's |
-| `state` | enum `enabled` `disabled` `hold` `flex`, `enabled` |
+| `state` | enum `enabled` `disabled` `hold` `flex`, `enabled`; a `geoip` feed takes no `hold` (`geoip_hold`), and one stored on hold loads as `enabled` (issue #5907) |
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
 | `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""`; with the format `rsync`, the login of the rsync daemon |
@@ -1216,7 +1217,6 @@ in clear, as it carries feed credentials, and only Core's API hides them. Whethe
 | `maxmindAccount` | string `[A-Za-z0-9_]*`, `""` | ip `maxmind_account`, as `pfb_global()` filters it (`$pfb['maxmind_account']`): a word, not `0`, else `""` |
 | `maxmindKey` | secret string `[A-Za-z0-9_]*`, `""` | ip `maxmind_key`, the same rule (`$pfb['maxmind_key']`) |
 | `maxmindLocale` | enum `en` `fr` `pt-BR` `de` `ja` `zh-CN` `es`, `en` | ip `maxmind_locale`: a locale the IP page offers, else `en` |
-| `maxmindCsvDisabled` | bool, `false` | ip `database_cc` is `on` (`$pfb['cc']`) |
 | `ipinfoToken` | secret string without control characters, `""` | ip `asn_token` (`$pfb['asn_token']`; a stored `0` is none) |
 | `top1mProvider` | enum `tranco` `cisco` `openpagerank` `majestic` `cloudflare`, `tranco` | DNSBL `top1m_source`, as its gateway adapter reads it (`alexa` is Tranco, `domcop` Open PageRank) |
 | `top1mToken` | secret string without control characters, `""` | DNSBL `top1m_token` |
@@ -1591,8 +1591,8 @@ has one-second precision and may not distinguish two Update admissions made in t
 
 ### GetUpdateFailures
 
-Takes no parameters; read-only (issue #5121). `{"failures": [...]}` is what Updates left failed, sorted by `resource`, `[]` when
-nothing is. It survives a restart of Core. Each failure is:
+Takes no parameters; read-only (issue #5121). `{"failures": [...]}` is what Updates left failed, and country data that is old
+(`country_data_old`), sorted by `resource`, `[]` when there is none. It survives a restart of Core. Each failure is:
 
 | Field | Value |
 |---|---|
@@ -1631,6 +1631,9 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
   when the database is back.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
+- **Old country data** (`country_data_old`, resource `extra/geoip`, issue #5907) is no failure an Update found: Core adds it to the
+  answer while pfBlockerNG is on, has the MaxMind Account ID and License Key, and the last successful check of the country data is
+  seven days old or more. Without a recorded check, the file time of the country database or of the country CSVs counts, whichever is older. Nothing is deleted.
 
 Any other setting that changes inside such work closes nothing by itself: a list script taken away from one of a feed's
 two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,
@@ -1643,7 +1646,7 @@ says of that Update.
 While pfBlockerNG is off, no source is asked and nothing is built, but the apply that runs then closes the failures of sets. An
 Update that fails as a whole is `failed` in [GetUpdate](#getupdate), and is no entry here.
 
-Only an Update changes the answer, and before `GetUpdate` shows it finished: a client that follows Updates reads the failures again
+But for `country_data_old`, which comes with time and goes with a change of the settings too, only an Update changes the answer, and before `GetUpdate` shows it finished: a client that follows Updates reads the failures again
 when `update.finishedAt` appears or `update.startedAt` moves, and needs no other signal.
 
 ```json
@@ -1667,6 +1670,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download; the next daily run tries again, from the files that are there |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
+| `country_data_old` | download | the MaxMind country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or `updates_off` while `scheduledWorkDisabled` is true, which stops the daily check (Scheduled Feed Updates off does not); none when no reason is known |
 | `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
@@ -3463,7 +3467,9 @@ Core does not hold a php-fpm worker. Pinned by `UpdateViewResponseTest`, `Update
 The quarter-hour maintenance (`pfblockerng_maintenance()`, the `core_maintenance` verb; issue #4599 retired the tick and its
 `tick`, `cron-tick` and `ss_refresh` verbs) keeps the Outpost's own duties and asks Core for no Update: the gateway's
 certificate file, pfB-DNS's Resolver VIPs and advertisements unless an Update runs (issue #4798), the unforced settings notice, the
-move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the DNSBL apply entry's reading, and log maintenance unless Core reports an Update running or a pass runs. Core's scheduler
+move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the notice for country data that
+`GetUpdateFailures` lists as old (`pfb_country_data_notice()`, issue #5907), the DNSBL apply entry's reading, and log
+maintenance unless Core reports an Update running or a pass runs. Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
 `platform.pendingApply`), and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
 feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds). The apply comes before any

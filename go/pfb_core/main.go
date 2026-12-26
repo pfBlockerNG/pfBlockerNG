@@ -682,6 +682,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		defer holes.close()
 	}
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, temp, spoaEng)
+	methods["GetUpdateFailures"] = withCountryDataAge(methods["GetUpdateFailures"], store, sched, geoipDir, time.Now)
 	if *dnsOnly {
 		refuseChanges(methods) // before pfB-DNS adds its own
 	} else {

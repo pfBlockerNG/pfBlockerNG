@@ -55,7 +55,7 @@ final class OutpostDisablePassTest extends TestCase
 		foreach (['enable_cb' => 'on', 'pfb_keep' => '', 'skipfeed' => '0', 'pfb_interval' => '24'] as $key => $value) {
 			config_set_path("{$gen}/{$key}", $value);
 		}
-		foreach (['suppression' => '', 'database_cc' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '',
+		foreach (['suppression' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '',
 			'maxmind_account' => '123456', 'maxmind_key' => 'aMaxmindKey123', 'enable_dup' => '', 'enable_agg' => '', 'enable_float' => '',
 			'enable_log' => '', 'killstates' => '', 'ip_placeholder' => '', 'inbound_deny_action' => '', 'outbound_deny_action' => '',
 			'pass_order' => '', 'autorule_suffix' => ''] as $key => $value) {

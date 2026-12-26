@@ -59,7 +59,6 @@ final class CfgToggleRegistryPageParityTest extends TestCase
 		'ip/enable_agg'   => ['installedpackages/pfblockerngipsettings/config/0', 'pfblockerng_ip.php:40', self::SHAPE_FALSY_EMPTY],
 		'ip/enable_log'   => ['installedpackages/pfblockerngipsettings/config/0', 'pfblockerng_ip.php:59', self::SHAPE_FALSY_EMPTY],
 		'ip/enable_rdns'  => ['installedpackages/pfblockerngipsettings/config/0', 'pfblockerng_ip.php:60', self::SHAPE_FALSY_EMPTY],
-		'ip/database_cc'  => ['installedpackages/pfblockerngipsettings/config/0', 'pfblockerng_ip.php:65', self::SHAPE_FALSY_EMPTY],
 		'ip/enable_float' => ['installedpackages/pfblockerngipsettings/config/0', 'pfblockerng_ip.php:75', self::SHAPE_FALSY_EMPTY],
 		'ip/killstates'   => ['installedpackages/pfblockerngipsettings/config/0', 'pfblockerng_ip.php:78', self::SHAPE_FALSY_EMPTY],
 
@@ -239,7 +238,6 @@ final class CfgToggleRegistryPageParityTest extends TestCase
 			'ip/enable_agg'         => '',
 			'ip/enable_log'         => '',
 			'ip/enable_rdns'        => '',
-			'ip/database_cc'        => '',
 			'ip/enable_float'       => '',
 			'ip/killstates'         => '',
 			'dnsbl/autoaddrnot_in'  => '',

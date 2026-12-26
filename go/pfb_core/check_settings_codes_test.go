@@ -107,6 +107,8 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 		{"", ipv4Feed(`"url":""`), feed + "url", "url_required", "", "required unless the feed is disabled"},
 		{"", ipv4Feed(`"url":"https://a.example/_API_KEY_/l"`), feed + "url", "api_key_placeholder", "",
 			"holds the _API_KEY_ placeholder: add the API key or disable the feed"},
+		{`{}`, ipv4Feed(`"url":"NL","format":"geoip","state":"hold"`), feed + "state", "geoip_hold", "",
+			"a GeoIP feed cannot be on hold: MaxMind requires current data"},
 		{"", ipv4Feed(`"url":"https://a.example/l","basicUser":"u"`), feed + "credential", "credential_set_missing", "",
 			"headers and Basic credentials need a credential set"},
 		{"", ipv4Feed(`"url":"https://a.example/l","credential":"c","credentials":"u:p"`), feed + "credential", "credential_set_and_own", "",

@@ -187,22 +187,6 @@ func TestABlacklistOnDemandFetchTakesTheMissingProvidersAlone(t *testing.T) {
 	}
 }
 
-// Scenario: with the MaxMind CSV skipped (the IP tab), the missing Blocks CSV is no missing data: dcc does not run at
-// every Update.
-func TestASkippedMaxMindCSVIsNotMissing(t *testing.T) {
-	t.Parallel()
-	x := extrasBox(t)
-	x.Settings.MaxMindCSVDisabled = true
-	if err := os.Remove(filepath.Join(x.GeoIPShare, "GeoLite2-Country-Blocks-IPv4.csv")); err != nil {
-		t.Fatal(err)
-	}
-	calls := stand(&x, nil)
-	x.Stage(context.Background(), nil)
-	if len(*calls) != 0 {
-		t.Errorf("verbs = %v, want none", *calls)
-	}
-}
-
 // Scenario: data an Extra is not configured for is not missing: no MaxMind credentials, TOP1M off, no provider selected.
 func TestDataOfAnExtraNotConfiguredIsNotMissing(t *testing.T) {
 	t.Parallel()

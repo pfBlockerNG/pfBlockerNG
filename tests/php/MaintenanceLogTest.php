@@ -363,7 +363,6 @@ final class MaintenanceLogTest extends TestCase
 		config_set_path("{$gen}/skipfeed",       '0');
 
 		config_set_path("{$ip}/suppression",     '');
-		config_set_path("{$ip}/database_cc",     '');
 		config_set_path("{$ip}/maxmind_locale",  'en');
 		config_set_path("{$ip}/asn_reporting",   'disabled');
 		config_set_path("{$ip}/asn_token",       '');
@@ -936,7 +935,7 @@ final class MaintenanceLogTest extends TestCase
 				return ['status' => 200, 'body' => ['running' => FALSE], 'error' => NULL];
 			}
 		);
-		$this->assertSame(['GetFeedCatalog', 'GetUpdate'], $methods, 'two reads: Core starts the apply itself');
+		$this->assertSame(['GetFeedCatalog', 'GetUpdateFailures', 'GetUpdate'], $methods, 'reads alone: Core starts the apply itself');
 		$this->assertTrue(pfb_due_ledger_is_pending('cron', $GLOBALS['pfb']['dbdir']), 'the Update that runs the apply clears the flag');
 
 		clearstatcache(TRUE, $logPath);

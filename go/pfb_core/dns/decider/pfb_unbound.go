@@ -157,7 +157,10 @@ type pfbUnbound struct {
 	geoIPFloor logFloor
 	// maxmind is maxmindReader, nil when python_maxmind is off.
 	maxmind   *maxminddb.Reader
-	maxmindMu sync.RWMutex // guards maxmind: a lookup holds it for reading, closing the reader takes it for writing
+	maxmindMu sync.RWMutex // guards maxmind and maxmindFile: a lookup holds it for reading, closing the reader takes it for writing
+	// maxmindFile is the file maxmind was opened from; maxmindCheck holds the look for a newer one to one per SILENCE_LOG_INTERVAL.
+	maxmindFile  os.FileInfo
+	maxmindCheck logFloor
 	// dnsblLast is _dnsbl_last_event, the previous block, which a repeat of marks its row a duplicate.
 	dnsblLastMu sync.Mutex
 	dnsblLast   *dnsblEvent

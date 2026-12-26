@@ -29,7 +29,6 @@ trait SyncPrereqSeedTrait
 		config_set_path("{$gen}/pfb_interval",   '24');
 
 		config_set_path("{$ip}/suppression",     '');
-		config_set_path("{$ip}/database_cc",     '');
 		config_set_path("{$ip}/maxmind_locale",  'en');
 		config_set_path("{$ip}/asn_reporting",   'disabled');
 		config_set_path("{$ip}/asn_token",       '');

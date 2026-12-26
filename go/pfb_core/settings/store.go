@@ -446,6 +446,9 @@ func upgradedValue(f Field, path string, raw, stored json.RawMessage, z *sanitiz
 					}
 				}
 			}
+			if f.Upgrade != nil {
+				f.Upgrade(item, was)
+			}
 			changed = changed || !maps.EqualFunc(before, item, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) })
 			kept = append(kept, item)
 		}

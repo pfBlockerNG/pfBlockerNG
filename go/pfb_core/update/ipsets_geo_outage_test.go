@@ -37,8 +37,8 @@ func sets(a, b []string) map[string][]string {
 
 // Scenario: the first Update that has the country database again recomputes the lists, once
 // GIVEN dMax on with a limit of 5, and six addresses of one US /24 in the Deny feeds
-// WHEN the database is missing while an Update builds the lists, missing at the next one, there at the third, and of a newer version,
-// which moves the /24 to an excluded country, at the fourth, with no feed and no setting changed
+// WHEN the database is missing while an Update builds the lists, missing at the next one, there at the third, and still there at the
+// fourth, by which a recompute would find the /24 in an excluded country, with no feed and no setting changed
 // THEN the /24 is single rows, still single rows, blocked as a whole, and, as nothing is recomputed any more, still blocked.
 func TestDMaxRecomputesOnceWhenTheCountryDatabaseIsBack(t *testing.T) {
 	t.Parallel()
@@ -53,19 +53,36 @@ func TestDMaxRecomputesOnceWhenTheCountryDatabaseIsBack(t *testing.T) {
 	wantBodies(t, s, in, sets(net24, []string{}))
 }
 
-// Scenario: a new version of the country database alone recomputes nothing
-// GIVEN a US /24 that dMax blocks as a whole
-// WHEN a newer version moves the /24 to an excluded country, and then a feed changes
-// THEN the /24 stays blocked, and then falls back to its single rows.
-func TestANewCountryDatabaseAloneRecomputesNothing(t *testing.T) {
+// Scenario Outline: a new release of the country database alone recomputes the lists that rest on it, once (issue #5907)
+// GIVEN a US /24 that dMax, or Max, blocks as a whole
+// WHEN a newer release moves the /24 to an excluded country
+// THEN the /24 falls back to its single rows, and the same release recomputes nothing more.
+func TestANewCountryDatabaseAloneRecomputesOnce(t *testing.T) {
 	t.Parallel()
-	s, in := outageFixture(t, dMaxOf5)
-	s.Geo = everywhere("US")
-	wantBodies(t, s, in, sets(net24, []string{}))
-	s.Geo = everywhere("CN")
-	wantBodies(t, s, in, sets(net24, []string{}))
-	parsed(t, s, "B_v4", "198.51.100.4\n198.51.100.5\n198.51.100.6\n192.0.2.1\n")
-	wantBodies(t, s, in, sets(singleA, []string{"192.0.2.1", "198.51.100.4", "198.51.100.5", "198.51.100.6"}))
+	for name, policy := range map[string]map[string]any{"dMax": dMaxOf5, "Max": {"max": true, "maxLimit": int64(2)}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, in := outageFixture(t, policy)
+			s.Geo, s.GeoRelease = everywhere("US"), 1
+			wantBodies(t, s, in, sets(net24, []string{}))
+			s.Geo, s.GeoRelease = everywhere("CN"), 2
+			wantBodies(t, s, in, sets(singleA, singleB))
+			s.Geo = everywhere("US")
+			wantBodies(t, s, in, sets(singleA, singleB))
+		})
+	}
+}
+
+// Scenario: with Reputation off, a new release of the country database recomputes nothing
+func TestANewCountryDatabaseRecomputesNothingWithoutReputation(t *testing.T) {
+	t.Parallel()
+	s, in := outageFixture(t, map[string]any{})
+	s.Geo, s.GeoRelease = everywhere("US"), 1
+	build(t, s, in)
+	s.GeoRelease = 2
+	if build(t, s, in).Closing != nil {
+		t.Error("the lists were recomputed")
+	}
 }
 
 // Scenario: the country database disappears while dMax blocks a /24

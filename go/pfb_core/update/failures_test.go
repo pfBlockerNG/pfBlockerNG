@@ -676,7 +676,6 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		"ASN":           {func(s map[string]map[string]any) { s["extras"]["ipinfoToken"] = "" }, all[4:5]},
 		"GeoIP account": {func(s map[string]map[string]any) { s["extras"]["maxmindAccount"] = "" }, all[5:8]},
 		"GeoIP key":     {func(s map[string]map[string]any) { s["extras"]["maxmindKey"] = "" }, all[5:8]},
-		"GeoIP CSV":     {func(s map[string]map[string]any) { s["extras"]["maxmindCsvDisabled"] = true }, all[6:7]},
 		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[8:10]},
 		"category":      {func(s map[string]map[string]any) { rows(s["schedule"]["categoryProviders"])[0]["categories"] = "games" }, all[9:10]},
 		"policy":        {func(s map[string]map[string]any) { rows(s["policy/clients"]["policies"])[0]["enabled"] = false }, all[11:12]},
@@ -926,10 +925,10 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 	}
 }
 
-// notCodes are the words of the sources below that look like a code and are none, and feed_files_removed, whose feed has left the
-// settings, so it is never open.
+// notCodes are the words of the sources below that look like a code and are none, feed_files_removed, whose feed has left the
+// settings, so it is never open, and the reason of a country_data_old that is no failure.
 var notCodes = []string{"not_applied", "asn_shell", "rank_domain", "normalized_unchanged", "alias_only", "iso_code", "ip_parse_error", "dnsbl_parse_error",
-	"nxdomain_log", "nodata_log", "dnsbl_psl", "feed_files_removed"}
+	"nxdomain_log", "nodata_log", "dnsbl_psl", "feed_files_removed", "updates_off"}
 
 // Every code the sources of an Update name is in failureCodes, which names no other, and the protocol document explains each.
 func TestTheListOfCodesIsComplete(t *testing.T) {

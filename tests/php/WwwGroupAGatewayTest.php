@@ -269,7 +269,6 @@ final class WwwGroupAGatewayTest extends TestCase
 			'maxmind_locale'       => 'en',
 			'asn_reporting'        => 'disabled',
 			'asn_token'            => '',
-			'database_cc'          => '',
 			'maxmind_account'      => '',
 			'maxmind_key'          => '',
 			'inbound_interface'    => '',

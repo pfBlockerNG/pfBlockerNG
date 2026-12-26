@@ -143,6 +143,30 @@ function pfb_greyout(sel) {
 	});
 }
 
+// Issue #5907: MaxMind requires current country data, so a GeoIP feed is not offered HOLD, and a group with only GeoIP feeds not Never.
+// rows holds the format, state and url field of each feed; followsFrequency is whether more than the feeds follows the Update Frequency.
+function pfb_geoip_choices(rows, cron, followsFrequency) {
+	function offer(select, value, offered, instead) {
+		Array.from(select.options).forEach(function(option) {
+			if (option.value === value) {
+				option.disabled = option.hidden = !offered;
+			}
+		});
+		if (!offered && select.value === value) {
+			select.value = instead;
+			select.pfbReplaced = true;	// given back once it is offered again, unless the user chose another meanwhile
+		} else if (offered && select.pfbReplaced) {
+			select.value = select.value === instead ? value : select.value;
+			select.pfbReplaced = false;
+		}
+	}
+	rows.forEach(function(row) {
+		offer(row.state, 'Hold', row.format.value !== 'geoip', 'Enabled');
+	});
+	var feeds = rows.filter(function(row) { return row.url.value !== ''; });	// not the empty row
+	offer(cron, 'Never', followsFrequency || !feeds.length || feeds.some(function(row) { return row.format.value !== 'geoip'; }), 'EveryDay');
+}
+
 function pfb_chg_state_bkgd() {
 	pfb_greyout("select[id^='state-']");
 }

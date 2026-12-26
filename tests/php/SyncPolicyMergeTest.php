@@ -68,7 +68,7 @@ final class SyncPolicyMergeTest extends TestCase
 			],
 			'pfblockerngipsettings' => [
 				'keys' => ['v4suppression', 'v6suppression', 'suppression', 'enable_dup', 'enable_agg', 'enable_log',
-					'database_cc'],
+					'enable_float'],
 				'head' => ['maxmind_key'], 'tail' => ['zz_unknown'], 'fixed' => [],
 			],
 			'pfblockerngdnsblsettings' => [

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"net/netip"
@@ -42,6 +41,8 @@ type IPSets struct {
 	StateDir string            // Core's own: ipsets.state, the pipeline's state from one Update to the next
 	Store    *resources.Store
 	Geo      ipset.GeoLookup // the country lookup of dMax and of a feed's reputation stage (CountryLookup); nil: none
+	// GeoRelease is the build time of Geo's database: each MaxMind release has its own (issue #5907).
+	GeoRelease uint
 }
 
 // IPInput is what one Update hands the IP sets.
@@ -125,6 +126,8 @@ type ipState struct {
 	// Geo is false when a list may rest on a Reputation step that had no country lookup. A state saved before issue #5159 does
 	// not say, which is no.
 	Geo bool `json:"geo"`
+	// GeoRelease is the IPSets.GeoRelease that the last recompute of every list used; a state saved before issue #5907 has none.
+	GeoRelease uint `json:"geoRelease,omitempty"`
 }
 
 var classes = []string{"deny", "permit", "match", "native"}
@@ -185,9 +188,9 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	settings.Geo = nil
 	// "table-merge" names how the lists are made: a state saved before issue #5132, and so before #5128 and #5129, is recomputed
 	policyDigest := digestOf(fmt.Sprintf("table-merge %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
-	// the last case: "Without the country database" in docs/misc/architecture-notes.md
+	// the last case: "Without the country database" and "A new country database" in docs/misc/architecture-notes.md
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy ||
-		s.Geo != nil && !st.Geo && cfg.NeedsCountry() {
+		s.Geo != nil && (!st.Geo || st.GeoRelease != s.GeoRelease) && cfg.NeedsCountry() {
 		changed = order
 	}
 	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchRepDRep: st.MatchRepDRep, MatchExempt: st.MatchExempt})
@@ -197,7 +200,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	case pass.NoCountry:
 		st.Geo = false
 	case s.Geo != nil && len(changed) == len(order):
-		st.Geo = true
+		st.Geo, st.GeoRelease = true, s.GeoRelease
 	}
 	out.Countries = st.Geo && !in.DNSBLIPOnly
 	next := p.State()
@@ -208,7 +211,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			return out, err
 		}
 		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master,
-			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt, Geo: st.Geo}); err != nil {
+			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt, Geo: st.Geo, GeoRelease: st.GeoRelease}); err != nil {
 			return out, err
 		}
 	}
@@ -929,7 +932,7 @@ func num(m map[string]any, k string) int { v, _ := m[k].(int64); return int(v) }
 // CountryLookup opens the MaxMind country database at path as the lookup dMax and a feed's reputation stage take: the ISO
 // code of the address "<octets>.1", as today's mmdblookup of "country iso_code" prints it, "" when the database has none.
 // The caller closes the reader after the IP sets are built.
-func CountryLookup(path string) (ipset.GeoLookup, io.Closer, error) {
+func CountryLookup(path string) (ipset.GeoLookup, *maxminddb.Reader, error) {
 	db, err := maxminddb.Open(path)
 	if err != nil {
 		return nil, nil, err

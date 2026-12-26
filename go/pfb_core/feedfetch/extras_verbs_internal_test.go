@@ -50,7 +50,7 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 		log        string // a line the verb logs before any download
 	}{
 		// dcc (:346-363, :371-373): every row, less MaxMind without both its account and key, TOP1M when it is off, ASN
-		// without a token, and the GeoIP CSV when the IP tab skips it.
+		// without a token.
 		{name: "dcc", verb: "dcc", want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M, verbASNDB, verbASNCSV}},
 		{name: "dcc scheduled", verb: "dcc", args: []string{"scheduled"},
 			want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M, verbASNDB, verbASNCSV}},
@@ -62,18 +62,12 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 			want: []Extra{verbGeoIP, verbGeoIPCSV, verbASNDB, verbASNCSV}},
 		{name: "dcc without an IPinfo token", verb: "dcc", edit: func(s *ExtrasSettings) { s.ASNToken = "" },
 			want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M}},
-		{name: "dcc with the GeoIP CSV skipped", verb: "dcc", edit: func(s *ExtrasSettings) { s.MaxMindCSVDisabled = true },
-			want: []Extra{verbGeoIP, verbTop1M, verbASNDB, verbASNCSV}},
-		// dc (:365-368, :371-373): the MaxMind rows only, kept without a key, less the CSV the IP tab skips.
+		// dc (:365-368, :371-373): the MaxMind rows only, kept without a key.
 		{name: "dc", verb: "dc", want: []Extra{verbGeoIP, verbGeoIPCSV}},
 		{name: "dc without a MaxMind key", verb: "dc", edit: func(s *ExtrasSettings) { s.MaxMindKey = "" },
 			want: []Extra{verbGeoIP, verbGeoIPCSV}},
-		{name: "dc with the GeoIP CSV skipped", verb: "dc", edit: func(s *ExtrasSettings) { s.MaxMindCSVDisabled = true },
-			want: []Extra{verbGeoIP}},
 		// bu (:381-388): the MaxMind database only; nothing without the account and key.
 		{name: "bu", verb: "bu", want: []Extra{verbGeoIP}},
-		{name: "bu with the GeoIP CSV skipped", verb: "bu", edit: func(s *ExtrasSettings) { s.MaxMindCSVDisabled = true },
-			want: []Extra{verbGeoIP}},
 		{name: "bu without a MaxMind account", verb: "bu", edit: func(s *ExtrasSettings) { s.MaxMindAccount = "" },
 			log: "\nTerminating MaxMind download due to invalid Account or Key"},
 		// al (:390-396): the TOP1M row only, whether TOP1M is on or not.
@@ -152,8 +146,7 @@ func TestTheTOP1MRowTakesItsProvidersURL(t *testing.T) {
 
 // Each verb's exit code (pfblockerng.php:374-386 for dc and dcc, :380-449 for the others). A scheduled dc or dcc that
 // changed something exits 2, or 3 when it also failed; a change is a changed TOP1M list or a geoip.update marker. The
-// country conversion runs after a download without a MaxMind failure, unless the IP tab skips the CSV and no MaxMind
-// credential is set, and its failure fails the verb. bu, al and asn exit 0 whatever their download did: PHP's switch
+// country conversion runs after a download without a MaxMind failure, and its failure fails the verb. bu, al and asn exit 0 whatever their download did: PHP's switch
 // falls off its end without an exit.
 func TestTheExtrasVerbsExitCodes(t *testing.T) {
 	for _, tc := range []struct {
@@ -180,12 +173,6 @@ func TestTheExtrasVerbsExitCodes(t *testing.T) {
 		{name: "dc conversion fails", verb: "dc", res: ExtrasResult{OK: true}, convert: new(false), want: 1, converted: true},
 		{name: "no conversion after a MaxMind failure", verb: "dcc", res: ExtrasResult{MaxMindError: true}, convert: new(true),
 			want: 1},
-		{name: "no conversion with the CSV skipped and no credential", verb: "dcc", res: ExtrasResult{OK: true},
-			edit:    func(s *ExtrasSettings) { s.MaxMindCSVDisabled, s.MaxMindAccount, s.MaxMindKey = true, "", "" },
-			convert: new(false), want: 0},
-		{name: "conversion with the CSV skipped and an account", verb: "dcc", res: ExtrasResult{OK: true},
-			edit: func(s *ExtrasSettings) { s.MaxMindCSVDisabled, s.MaxMindKey = true, "" }, convert: new(false), want: 1,
-			converted: true},
 		{name: "bu failed", verb: "bu", scheduled: true, geoip: true, want: 0},
 		{name: "al failed", verb: "al", want: 0},
 		{name: "asn failed", verb: "asn", want: 0},

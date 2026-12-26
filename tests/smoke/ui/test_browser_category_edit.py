@@ -175,6 +175,112 @@ def test_schedule_override_toggle_and_weekly_cadence_controls(
     expect(minute).to_be_disabled(timeout=JS_TIMEOUT_MS)
 
 
+def test_geoip_feeds_are_not_offered_hold_or_never(
+    browser_page: Page,
+    webui: WebUI,
+    screenshot_dir: Path,
+) -> None:
+    """A GeoIP feed has no HOLD, and a group in which every feed is a GeoIP feed no Never (issue #5907)."""
+    page = browser_page
+    _open(page, webui, ADVANCED_IP_EDITOR)
+    cadence = page.locator("#cron")
+    never = cadence.locator("option[value='Never']")
+    hold = page.locator("#state-0 option[value='Hold']")
+
+    # BEFORE: a feed of another format has both choices
+    page.locator("#state-0").select_option("Hold")
+    cadence.select_option("Never")
+    expect(hold).to_be_enabled(timeout=JS_TIMEOUT_MS)
+    expect(never).to_be_enabled(timeout=JS_TIMEOUT_MS)
+
+    # A GeoIP feed alone: neither is offered, and what was chosen moves to ON and Once a day
+    page.locator("#url-0").fill("NL Netherlands")
+    page.locator("#format-0").select_option("geoip")
+    expect(hold).to_be_disabled(timeout=JS_TIMEOUT_MS)
+    expect(never).to_be_disabled(timeout=JS_TIMEOUT_MS)
+    expect(page.locator("#state-0")).to_have_value("Enabled", timeout=JS_TIMEOUT_MS)
+    expect(cadence).to_have_value("EveryDay", timeout=JS_TIMEOUT_MS)
+    _shot(page, screenshot_dir, "geoip_choices_geoip_alone")
+
+    # Undone: both choices are there again, and chosen
+    page.locator("#format-0").select_option("auto")
+    expect(page.locator("#state-0")).to_have_value("Hold", timeout=JS_TIMEOUT_MS)
+    expect(cadence).to_have_value("Never", timeout=JS_TIMEOUT_MS)
+    page.locator("#format-0").select_option("geoip")
+    expect(cadence).to_have_value("EveryDay", timeout=JS_TIMEOUT_MS)
+
+    # An added row is a clone of the GeoIP row, in the format the page was loaded with: HOLD is offered there
+    # without another change
+    page.locator("#addrow").click()
+    expect(page.locator("#format-1")).to_have_value("auto", timeout=JS_TIMEOUT_MS)
+    expect(page.locator("#state-1 option[value='Hold']")).to_be_enabled(timeout=JS_TIMEOUT_MS)
+
+    # A feed of another format beside it brings Never back; the GeoIP feed still has no HOLD
+    page.locator("#url-1").fill("https://lists.example/a")
+    page.locator("#format-1").select_option("auto")
+    expect(never).to_be_enabled(timeout=JS_TIMEOUT_MS)
+    expect(page.locator("#state-1 option[value='Hold']")).to_be_enabled(timeout=JS_TIMEOUT_MS)
+    expect(hold).to_be_disabled(timeout=JS_TIMEOUT_MS)
+    _shot(page, screenshot_dir, "geoip_choices_mixed")
+
+
+def test_a_stored_geoip_group_is_offered_what_its_feeds_allow(
+    browser_page: Page,
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """The editor of a stored group follows its feeds from the first load on (issue #5907).
+
+    Given a stored IPv4 group with a GeoIP feed and a feed of another format, both on HOLD, and Never,
+    Then the GeoIP feed shows ON without HOLD at once, and the group keeps Never;
+    When the other feed is deleted, then Never goes;
+    When Enable Domain/AS is checked, then Never is back, as the Custom List follows the frequency;
+    When it is unchecked, then Never goes again.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid_ipv4(vm)
+    group = {"aliasname": "pfbgeoipchoices", "action": "Disabled", "cron": "Never", "sort": "no-sort", "custom": ""}
+    feeds = (
+        {"format": "geoip", "state": "Hold", "url": "NL Netherlands", "header": "PfbGeoNL"},
+        {"format": "auto", "state": "Hold", "url": "https://lists.example/a", "header": "PfbGeoOther"},
+    )
+    rows = ", ".join(helpers._php_kv_array(feed) for feed in feeds)
+    seeded = helpers.php_eval(
+        vm,
+        f"config_set_path({helpers._php_str(f'{_CFG_IPV4}/{rowid}')}, "
+        f"{helpers._php_kv_array(group)} + array('row' => array({rows})));\n"
+        "write_config('pfBlockerNG smoke: GeoIP choices test group');\n"
+        "echo 'OK';",
+        timeout=_SAVE_TIMEOUT,
+    )
+    try:
+        assert seeded.returncode == 0 and "OK" in seeded.stdout, f"seeding failed: {seeded.stdout!r} {seeded.stderr!r}"
+        page = browser_page
+        _open(page, webui, _edit_page_url("ipv4", rowid))
+        cadence = page.locator("#cron")
+        never = cadence.locator("option[value='Never']")
+        whois = page.locator("#whois_convert")
+
+        expect(page.locator("#state-0 option[value='Hold']")).to_be_disabled(timeout=JS_TIMEOUT_MS)
+        expect(page.locator("#state-0")).to_have_value("Enabled", timeout=JS_TIMEOUT_MS)
+        expect(page.locator("#state-1")).to_have_value("Hold", timeout=JS_TIMEOUT_MS)
+        expect(never).to_be_enabled(timeout=JS_TIMEOUT_MS)
+        expect(cadence).to_have_value("Never", timeout=JS_TIMEOUT_MS)
+
+        _rows(page).nth(1).locator("button[id^='deleterow']").click()
+        expect(_rows(page)).to_have_count(1, timeout=JS_TIMEOUT_MS)
+        expect(never).to_be_disabled(timeout=JS_TIMEOUT_MS)
+        expect(cadence).to_have_value("EveryDay", timeout=JS_TIMEOUT_MS)
+
+        whois.evaluate("box => box.click()")  # its section is collapsed
+        expect(never).to_be_enabled(timeout=JS_TIMEOUT_MS)
+        expect(cadence).to_have_value("Never", timeout=JS_TIMEOUT_MS)
+        whois.evaluate("box => box.click()")
+        expect(never).to_be_disabled(timeout=JS_TIMEOUT_MS)
+    finally:
+        _del_rowid_ipv4(vm, rowid)
+
+
 def test_enable_change_out_toggle_disables_then_enables_targets(
     browser_page: Page,
     webui: WebUI,

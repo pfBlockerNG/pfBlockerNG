@@ -1534,6 +1534,38 @@ function pfb_general_schedule_validate(array $post): array
 	return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
 }
 
+/**
+ * Has $group (stored, or posted in that shape), an IP group, only GeoIP feeds, at least one (issue #5907)? They follow the country data whatever
+ * the group's Update Frequency, so `Never`, which would seem to keep old data, is not offered. An empty row is no feed; a Custom List of domains
+ * and AS numbers follows the frequency as a feed does. A DNSBL group has no GeoIP feeds: Core takes `auto` and `rsync` there.
+ */
+function pfb_group_geoip_only(string $gtype, array $group): bool {
+	if ($gtype === 'dnsbl') {
+		return FALSE;
+	}
+	$geoip = FALSE;
+	foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
+		if (!is_array($row) || empty($row['url'])) {
+			continue;
+		}
+		if (!is_string($row['format'] ?? NULL) || strtolower($row['format']) !== 'geoip') {
+			return FALSE;
+		}
+		$geoip = TRUE;
+	}
+	return $geoip && ($group['whois_convert'] ?? '') !== 'on';
+}
+
+/** The Update Frequency that $group, stored with $cron (NULL for none, which Core reads as `Never`), shows (issue #5907): Once a day where `Never` is not offered. */
+function pfb_group_frequency_shown(string $gtype, array $group, mixed $cron): mixed {
+	return in_array($cron, [NULL, '', 'Never'], TRUE) && pfb_group_geoip_only($gtype, $group) ? 'EveryDay' : $cron;
+}
+
+/** $options, the Update Frequencies, without `Never` where $group is not offered it (issue #5907). */
+function pfb_group_frequency_options(string $gtype, array $group, array $options): array {
+	return pfb_group_geoip_only($gtype, $group) ? array_diff_key($options, ['Never' => '']) : $options;
+}
+
 /** Validate and canonicalize a feed-group schedule override before config save. */
 function pfb_category_schedule_validate(
 	array $post,
@@ -3325,7 +3357,6 @@ function pfb_global() {
 	$pfb['supp']		= PfbConfig::read('ip/suppression');					// Enable Suppression (default on, issue #1907)
 	$pfb['supp_cidr']	= PfbConfig::read('ip/suppression_cidr');				// Global Suppression CIDR Limit, IPv4 (issue #3413)
 	$pfb['supp_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');				// Global Suppression CIDR Limit, IPv6
-	$pfb['cc']		= PfbConfig::read('ip/database_cc') === PfbToggle::On;	// Disable Country database CRON updates
 	$pfb['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');	// MaxMind Localized Language setting
 	$pfb['asn_reporting']	= PfbConfig::read('ip/asn_reporting');	// ASN Reporting
 	$pfb['asn_token']	= PfbConfig::read('ip/asn_token');	// ASN Token (IPinfo)
@@ -5049,7 +5080,6 @@ function pfb_core_extras_fields(): array {
 		'maxmindAccount'     => ['ip/maxmind_account', 'value', $word],
 		'maxmindKey'         => ['ip/maxmind_key', 'value', $word],
 		'maxmindLocale'      => ['ip/maxmind_locale', 'enum', $same(['en', 'fr', 'pt-BR', 'de', 'ja', 'zh-CN', 'es'])],
-		'maxmindCsvDisabled' => ['ip/database_cc', 'toggle', NULL],
 		'ipinfoToken'        => ['ip/asn_token', 'value', static fn(string $v): bool => $v !== '0' && $token($v)],	// the registry reads a stored 0 as none
 		'top1mProvider'      => ['dnsbl/top1m_source', 'adapted', $same(array_column(PfbTop1mSource::cases(), 'value'))],
 		'top1mToken'         => ['dnsbl/top1m_token', 'value', $token],
@@ -6730,7 +6760,9 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 		$format = strtolower($cell('format'));
 		$format = in_array($format, pfb_core_feed_formats($gtype), TRUE) ? $format : 'auto';
 		[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
-		$feed = ['header' => $cell('header'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled', 'format' => $format,
+		$state = array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled';
+		$state = $format === 'geoip' && $state === 'hold' ? 'enabled' : $state;	// issue #5907: country data is never kept old
+		$feed = ['header' => $cell('header'), 'state' => $state, 'format' => $format,
 			'url' => $url, 'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'),
 			'basicPassword' => $cell('basic_password'), 'headers' => [],
 			'preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post')),
@@ -6986,6 +7018,8 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 		if (array_key_exists('action', $feed)) {
 			$cells['action'] = ['action', ucfirst($feed['action'])];
 		}
+		// issue #5907: the read gives a GeoIP feed stored on Hold as enabled
+		$old['state'] = array_search($row['state'] ?? '', PFB_CORE_FEED_STATES, TRUE) ?: ($old['state'] ?? NULL);
 		foreach ($cells as $field => [$key, $token]) {
 			if ($feed[$field] !== ($old[$field] ?? NULL) || ($key === 'url' && $feed['format'] !== ($old['format'] ?? NULL))) {
 				$row[$key] = $token;
@@ -18877,6 +18911,51 @@ function pfb_feeds_catalog_notice(callable $call): void {
 	file_notice('pfBlockerNG Feeds', sprintf(gettext('pfBlockerNG: the feeds catalog %s is ready. It is used once you accept it on the Feeds page.'), $waiting),
 		'pfBlockerNG', '/pfblockerng/pfblockerng_feeds.php', 1);
 	@file_put_contents($told, $waiting);
+}
+
+/**
+ * The notice while Core lists the MaxMind country data as old (issue #5907): one for each date and reason, whether or not it was
+ * dismissed, closed once the data is current. A reason that comes back is not told again for the same date: the notice that stands stays.
+ * One that cannot be recorded (a full RAM disk) is not filed, else each quarter hour would file it. The reason updates_off has no text:
+ * the file that sets it stops the maintenance that calls this too.
+ */
+function pfb_country_data_notice(callable $call): void {
+	global $pfb;
+
+	$failures = $call('GetUpdateFailures', [])['body']['failures'] ?? NULL;
+	if (!is_array($failures)) {
+		return;
+	}
+	$text = '';
+	foreach ($failures as $failure) {
+		if (($failure['code'] ?? '') === 'country_data_old') {
+			$reason = $failure['params']['reason'] ?? '';
+			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data has not been updated since %s. MaxMind requires current data.'), date('Y-m-d', (int) ($failure['since'] ?? 0))) . ' ' . match (TRUE) {
+				$reason === 'http_status' && in_array($failure['params']['status'] ?? 0, [401, 403], TRUE) => gettext('MaxMind refused the Account ID or the License Key: correct them in Firewall > pfBlockerNG > IP.'),
+				$reason === 'country_conversion_failed' => gettext('The downloaded data could not be made into country lists: see Firewall > pfBlockerNG > Logs.'),
+				default => gettext('No download from MaxMind has succeeded since: see Firewall > pfBlockerNG > Logs.'),
+			};
+		}
+	}
+	$told = "{$pfb['outpostdir']}/country_data.notified";
+	$texts = @file($told, FILE_IGNORE_NEW_LINES) ?: [];	// each text told since the data was current
+	if ($text === '') {
+		if ($texts !== []) {
+			pfb_core_dns_notice('', 'pfBlockerNG GeoIP');
+			unlink_if_exists($told);
+		}
+		return;
+	}
+	if (in_array($text, $texts, TRUE)) {
+		return;
+	}
+	$record = implode("\n", [...$texts, $text]);
+	if (@file_put_contents("{$told}.new", $record) !== strlen($record) || !@rename("{$told}.new", $told)) {
+		unlink_if_exists("{$told}.new");
+		return;
+	}
+	pfb_core_dns_notice('', 'pfBlockerNG GeoIP');
+	pfb_core_dns_notice($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php');
 }
 
 /** $value of the catalog with the text of each {"i18n": key}, and with a list of them, a group's or feed's info, as one text of a line each. */

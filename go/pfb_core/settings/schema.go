@@ -4,6 +4,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -49,6 +50,9 @@ type Field struct {
 	// Sanitize is what a load makes of a stored string before it validates it (stripWord: as the PHP update pass stripped an
 	// alias name and a feed header in config.xml); the load writes a value it changed back.
 	Sanitize func(string) string `json:"-"`
+	// Upgrade is Legacy for an item of a list whose fields together hold what the schema no longer takes: a load gives it each item beside
+	// the stored one of that key, to change in place.
+	Upgrade func(item, stored map[string]json.RawMessage) `json:"-"`
 	// OutOfRangeDefault has a load read a stored integer outside Min..Max as Default, for a range the schema narrowed
 	// (decisionCacheMax, issue #4607): the next save stores the default, and the API refuses the stored value.
 	OutOfRangeDefault bool                                   `json:"-"`
@@ -240,7 +244,7 @@ func feeds(kind string) Projection {
 	if ip {
 		group = append(group, Field{Name: "whoisConvert", Type: TypeBool, Default: false}, listClass(), statesRemoval())
 	}
-	group = append(group, Field{Name: "feeds", Type: TypeList, Default: []any{}, Key: "header", Items: feed, Check: checkFeed})
+	group = append(group, Field{Name: "feeds", Type: TypeList, Default: []any{}, Key: "header", Items: feed, Check: checkFeed, Upgrade: upgradeFeed})
 	groups := Field{Name: "groups", Type: TypeList, Default: []any{}, Key: "name", Items: group, Check: checkGroup, CheckList: uniqueHeaders}
 	if ip {
 		groups.Admit = admitIPGroup
@@ -256,7 +260,17 @@ var (
 // apiKeyMark stands in a catalog URL where the user types a key.
 const apiKeyMark = "_API_KEY_"
 
-// checkFeed refuses a source the Outpost could not store as given (credentials go into a scheme:// URL's userinfo, a
+// upgradeFeed reads a GeoIP feed stored on hold as enabled (#5907): on hold it would keep old country data.
+func upgradeFeed(item, stored map[string]json.RawMessage) {
+	onHold := func(f map[string]json.RawMessage) bool {
+		return holds(f["format"], "geoip") && holds(f["state"], "hold")
+	}
+	if onHold(item) && onHold(stored) {
+		item["state"] = json.RawMessage(`"enabled"`)
+	}
+}
+
+// checkFeed refuses a GeoIP feed on hold and a source the Outpost could not store as given (credentials go into a scheme:// URL's userinfo, a
 // local file is a file:// URL), then applies the Groups editor's rule for a feed that is not disabled: it needs a
 // source, and not the placeholder of an API key the user has not filled in.
 func checkFeed(item map[string]any) []FieldError {
@@ -265,6 +279,8 @@ func checkFeed(item map[string]any) []FieldError {
 		return []FieldError{at("credential", why)}
 	}
 	switch {
+	case item["format"] == "geoip" && item["state"] == "hold":
+		return []FieldError{at("state", geoipHold.With())}
 	case item["credentials"] != "" && !schemeURL.MatchString(url):
 		return []FieldError{at("credentials", credentialsNeedScheme.With())}
 	case userinfoURL.MatchString(url):
