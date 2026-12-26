@@ -6018,12 +6018,14 @@ def _dnsbl_feed_allow_suffix(
 ) -> tuple[str | None, bool, bool]:
     """``suffix_drop`` / ``suffix_demote`` for a FEED allow exactly at a public suffix, else ``None``.
 
-    Apex narrows only when wildcard or www cover is removed, and then to the exact name.
+    ``apex`` narrows only an allow that covers names below the suffix (``wildcard``), to the exact
+    name (tallied ``suffix_demote``). An exact allow is kept as written, its ``www`` name included
+    when the rule writes it out, and is not counted.
     """
     policy = _dnsbl_suffix_feed_policy(name, rules, private_policy, icann_policy)
     if policy == "ignore":
         return "suffix_drop", wildcard, www
-    if policy == "apex" and (wildcard or www):
+    if policy == "apex" and wildcard:
         return "suffix_demote", False, False
     return None, wildcard, www
 
@@ -6805,10 +6807,12 @@ def build(
     (feed, group)) -- accounting only, no gate DECISION changes. issue #2371 adds a
     real gate on a FEED block or domain allow whose name is exactly its winning
     public suffix: 'ignore' drops it (tallied 'suffix_drop'); 'apex' keeps the exact
-    name only -- a wildcard ZONE becomes exact DATA, and an allow loses names below
-    it and ``www.<suffix>`` (tallied 'suffix_demote' only when that cover was removed).
-    USER provenance (Custom List, whitelist, Alerts unlock) and irreducible regex are
-    exempt. A '.host^' zone (issue #4284) has no exact form, so 'apex' drops it too
+    name only -- a wildcard ZONE becomes exact DATA (tallied 'suffix_demote').
+    'apex' narrows only an allow that covers names below the suffix (wildcard),
+    tallied 'suffix_demote'. An exact allow is kept as written, its www name
+    included when the rule writes it out, and is not counted. USER provenance
+    (Custom List, whitelist, Alerts unlock) and irreducible regex are exempt. A
+    '.host^' zone (issue #4284) has no exact form, so 'apex' drops it too
     ('suffix_drop').
     """
     # issue #3050: dot-stripped ONCE here; every consumer below reads these as-is.

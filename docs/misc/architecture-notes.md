@@ -361,10 +361,11 @@ not a suffix name and is left alone.
 the ABP reconcile-fold block loop, plus permit-mode rows and `allow_domains` (issue #6085),
 run every such FEED name through `_dnsbl_suffix_feed_policy()` — `ignore` drops the entry
 (tallied `suffix_drop`); `apex` keeps the exact name only: a would-be wildcard ZONE anchor
-becomes an exact-apex DATA block, and a domain allow no longer covers names below it or
-`www.<suffix>` (tallied `suffix_demote`, and only when that cover was actually removed);
-`honor` leaves the row alone (pre-#2371 behaviour) — an explicit ABP wildcard rule can
-still blanket the suffix even under `honor`. A narrowed allow is merged with the whiteDB
+becomes an exact-apex DATA block (tallied `suffix_demote`). `apex` narrows only an allow
+that covers names below the suffix (wildcard), to that exact name (tallied `suffix_demote`).
+An exact allow is kept as written, its www name included when the rule writes it out, and
+is not counted. `honor` leaves the row alone (pre-#2371 behaviour) — an explicit ABP
+wildcard rule can still blanket the suffix even under `honor`. A narrowed allow is merged with the whiteDB
 entry already stored for that name, so the earlier entry keeps its band, its wildcard
 cover and its www cover. A policy != `honor` is ALSO a third authority load gate in
 `_dnsbl_config_from_manifest()`, applying regardless of Wildcard Blocking (ABP zones
