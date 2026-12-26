@@ -128,7 +128,7 @@ final class DnsblServiceRestartTest extends TestCase
 	protected function setUp(): void
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_dnsbl_rc_' . bin2hex(random_bytes(6));
-		foreach (['bin', 'state', 'var'] as $sub) {
+		foreach (['bin', 'state', 'var', 'varetc'] as $sub) {
 			$this->assertTrue(mkdir("{$this->dir}/{$sub}", 0777, TRUE), "sandbox mkdir failed: {$this->dir}/{$sub}");
 		}
 		$double = "{$this->dir}/double.sh";
@@ -137,7 +137,7 @@ final class DnsblServiceRestartTest extends TestCase
 		foreach (self::DOUBLES as $name) {
 			$this->assertTrue(symlink($double, "{$this->dir}/bin/{$name}"), "double link failed: {$name}");
 		}
-		touch("{$this->dir}/var/pfb_dnsbl_lighty.conf");
+		touch("{$this->dir}/varetc/pfb_dnsbl_lighty.conf");
 		touch("{$this->dir}/var/pfb_unbound.py");
 		$dash = trim((string) shell_exec('command -v dash 2>/dev/null'));
 		$this->shell = $dash !== '' ? $dash : '/bin/sh';
@@ -203,6 +203,9 @@ final class DnsblServiceRestartTest extends TestCase
 				}
 				if (preg_match('~^/var/unbound/([\w.\-]+)$~', $path, $file) === 1) {
 					return "{$this->dir}/var/{$file[1]}";
+				}
+				if (preg_match('~^/var/etc/([\w.\-]+)$~', $path, $file) === 1) {
+					return "{$this->dir}/varetc/{$file[1]}";
 				}
 				$this->fail("generated rc body references {$path} with no sandbox replacement; refusing to run it");
 			},
@@ -394,7 +397,7 @@ final class DnsblServiceRestartTest extends TestCase
 	{
 		// Given a previous web server still alive that exits one tick after TERM, and no conf (the apply removed it)
 		$this->arrange(['lighttpd_pfb'], '1');
-		unlink("{$this->dir}/var/pfb_dnsbl_lighty.conf");
+		unlink("{$this->dir}/varetc/pfb_dnsbl_lighty.conf");
 
 		// When the service is started / restarted
 		[$status, $output] = $this->rc($verb);
@@ -409,7 +412,7 @@ final class DnsblServiceRestartTest extends TestCase
 	{
 		// Given a launcher probe, first run bare under the harness pipes (control)
 		$this->arrange([]);
-		[$status, $output] = $this->runCommand("{$this->dir}/bin/lighttpd_pfb", '-f', "{$this->dir}/var/pfb_dnsbl_lighty.conf");
+		[$status, $output] = $this->runCommand("{$this->dir}/bin/lighttpd_pfb", '-f', "{$this->dir}/varetc/pfb_dnsbl_lighty.conf");
 		$this->assertSame(0, $status, "control launch failed: {$output}");
 		$this->assertSame(['none'], $this->fdReports(), 'the probe reports no /dev/null fd for pipe stdio');
 		file_put_contents("{$this->dir}/state/procs", '');

@@ -943,6 +943,28 @@ final class DnsblVipLifecycleTest extends TestCase
 		$this->assertSame([], $this->serviceCalls('stop_service'));
 	}
 
+	/** The web server reads both files as root. */
+	public function testTheConfAndTheCertificateHaveMode0600(): void
+	{
+		$this->seedDnsblNatWriter($this->dir, [], TRUE);
+		unlink($GLOBALS['pfb']['dnsbl_cert']);
+		foreach (['dnsbl_conf', 'dnsbl_cert'] as $file) {	// left by a write that was cut off
+			file_put_contents("{$GLOBALS['pfb'][$file]}.tmp", 'PART');
+			chmod("{$GLOBALS['pfb'][$file]}.tmp", 0644);
+		}
+		$umask = umask(0022);
+
+		try {
+			$this->applyDnsblEnabled();
+			$this->assertSame(0022, umask(), 'the umask is as before');
+		} finally {
+			umask($umask);
+		}
+
+		$this->assertSame(0600, fileperms($GLOBALS['pfb']['dnsbl_cert']) & 07777);
+		$this->assertSame(0600, fileperms($GLOBALS['pfb']['dnsbl_conf']) & 07777);
+	}
+
 	public function testEnabledWithoutDemandTearsDownTheServedStateWithoutPortsOrVip(): void
 	{
 		// GIVEN a served state (NAT, conf, certificate, running web server) whose block no longer answers with the VIP,

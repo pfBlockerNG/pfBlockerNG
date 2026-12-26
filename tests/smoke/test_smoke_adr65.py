@@ -731,7 +731,7 @@ def test_vip_hit_increments_widget_counter_with_query_group(adr65_vm: SmokeVM) -
 
             still_on = h.config_get(adr65_vm, f"{_DNSBL_SETTINGS_PATH}/pfb_py_nolog")
             assert still_on == "on", f"pfb_py_nolog did not survive the update pass: reads {still_on!r}"
-            conf = adr65_vm.ssh("cat", "/var/unbound/pfb_dnsbl_lighty.conf", timeout=15.0)
+            conf = adr65_vm.ssh("cat", "/var/etc/pfb_dnsbl_lighty.conf", timeout=15.0)
             assert "accesslog.filename" in conf.stdout, (
                 "the regenerated sinkhole conf carries no accesslog pipe, so no webserver-hit "
                 f"event can ever be logged (pfb_py_nolog reads {still_on!r}); conf:\n{conf.stdout}"

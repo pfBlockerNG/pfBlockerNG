@@ -39,8 +39,8 @@ from .conftest import SmokeVM, _StubDnsServer
 from .test_smoke_dnsbl_policy_default_override import _group_php, _set_global_policy
 
 _LIGHTY_PROC = "lighttpd_pfb"
-_LIGHTY_CONF = "/var/unbound/pfb_dnsbl_lighty.conf"
-_DNSBL_CERT = "/var/unbound/dnsbl_cert.pem"
+_LIGHTY_CONF = "/var/etc/pfb_dnsbl_lighty.conf"
+_DNSBL_CERT = "/var/etc/dnsbl_cert.pem"
 _DNSBL_RC = "/usr/local/etc/rc.d/pfb_dnsbl.sh"
 _NAT_DESCR = "pfB DNSBL - DO NOT EDIT"
 _NOTICE_ID = "pfBlockerNG DNSBL"

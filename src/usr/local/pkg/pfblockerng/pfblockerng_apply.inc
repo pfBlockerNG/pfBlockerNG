@@ -1908,12 +1908,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		system_syslogd_start(TRUE);
 	}
 
-	// Detect boot process or package installation
+	// A package install, or a boot that has not finished. A normal boot and an upgrade are ordinary
+	// passes: pfSense has finished booting before packages start, and an upgrade unsets the install
+	// flag before the resync. Both use the same hold.
 	if (is_platform_booting() || $g['pfblockerng_install']) {
-		// Create DNSBL NAT, VIP, Lighttpd service and certs if required on reboot (pfb_create_dnsbl() applies the VIP demand rule).
-		// issue #3539: no demand but a conf on disk -> the on-disk generation may still answer with the VIP; the next publishing pass tears down.
 		if ($pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && $pfb['unbound_state'] === PfbToggle::On) {
-			if (!empty($pfb['dnsbl_vip_demand']) || !file_exists($pfb['dnsbl_conf'])) {
+			if (!pfb_dnsbl_web_hold()) {
 				pfb_create_dnsbl('enabled');
 			}
 		}
@@ -4357,9 +4357,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// turned pfBlockerNG off in it), and handed to pfb_unbound_python(), which re-reads config.xml and would see it back on.
 	$pfb_dns_wanted = pfb_dns_wanted();
 
-	// issue #3539: demand just ended while the web server still serves (its conf exists). The previous generation keeps
-	// answering with the VIP until the reload below has made the new one live, so VIP, NAT and web server stay until then.
-	$pfb_dnsbl_vip_hold = $mode === 'enabled' && empty($pfb['dnsbl_vip_demand']) && file_exists($pfb['dnsbl_conf']);
+	// issue #3539: no demand while the previous generation still answers with the VIP. The VIP, the NAT
+	// and the web server stay until the reload below has made a generation live that does not.
+	$pfb_dnsbl_vip_hold = $mode === 'enabled' && pfb_dnsbl_web_hold();
 
 	// [ ADR-13 ] Provision (or remove) the auto-created DNSBL sinkhole VIP(s) BEFORE the
 	// DNSBL config consumers below. pfb_unbound_python() bakes the sinkhole IP
@@ -4741,9 +4741,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		pfb_logger("\npfB-DNS: the DNS proxy did not become ready; see the notices", 2);
 	}
 
-	// issue #3539: the conf means "the last published generation may still answer with the VIP". The hold is released once the
-	// last published generation is recorded as answering with no VIP and the resolver has converged on it -- by this pass or
-	// a later one. A failed publication leaves the previous record, and a missing record keeps the hold.
+	// issue #3539: released once the record is '0' and the resolver has converged, this pass or a later one.
+	// A failed publication leaves the previous record. A missing record does not release a hold.
 	if ($pfb_dnsbl_vip_hold && empty($pfb['dnsbl_publish_failed'])
 	    && @file_get_contents($pfb['unbound_py_vip']) === '0' && pfb_dnsbl_converged()) {
 		pfb_create_dnsbl($mode);
