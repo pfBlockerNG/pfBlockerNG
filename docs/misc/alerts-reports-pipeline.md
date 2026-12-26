@@ -91,7 +91,7 @@ differ, the page strikes the old marker and shows the new one, as it does for a 
 
 Landing view defaults to **Unified** (`pfbpageload` default `'unified'`) with 200 entries (`pfbunicnt`); classic Alerts view renders four tables (DNSBL + Block + Permit + Match, 25 entries each); page auto-refreshes every 60 s (`alertrefresh` default on). Each table render copies the log from Core to a private temporary file, then walks it newest first (`tail -r` through a pipe) with `fgetcsv`, feeding each line to converter:
 
-- `convert_dnsbl_log()` — DNSBL rows. Renders row's own logged fields (group@6, feed@8) directly — no external lookup, no re-check. Also decides whitelist/exclusion/unlock icons (`dnsbl_whitelist_type()`); a row that a Group Policy decided (index 14, #1617) gets the Unlock icon alone, since the whitelist and the TLD Exclusions are Baseline's.
+- `convert_dnsbl_log()` — DNSBL rows. Renders row's own logged fields (group@6, feed@8) directly — no external lookup, no re-check. Also decides whitelist/exclusion/unlock icons (`dnsbl_whitelist_type()`); a row that a Group Policy decided (index 14, #1617) gets the Unlock icon alone: Baseline's whitelist lifts a policy's feed and setting blocks, but not its own Deny, and the TLD Exclusions are Baseline's.
 - `convert_dns_reply_log()` — DNS-reply rows. String work only; cheap.
 - `convert_ip_log()` — IP rows. Renders Core's answer to whether logged IP/CIDR is still in logged feed's list, or where IP lives *now* (new feed, new CIDR, new alias table), as drift.
 

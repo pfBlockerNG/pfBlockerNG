@@ -3153,7 +3153,7 @@ $top1m_text = '<p><span class="text-danger"><strong>Warning:</strong></span> Pop
 		. '</ul>'
 		. '<div class="infoblock">'
 		. '<p><strong>Group scope:</strong> TOP1M is checked only for groups with <strong>TOP1M Whitelist</strong> ticked. Clear the box on groups that carry advertising feeds, such as yoyo or Adaway. Other groups and Category feeds still block TOP1M domains.</p>'
-		. '<p>To block a TOP1M domain, add it to a group\'s <strong>Custom List</strong> and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. The user\'s <strong>DNSBL Whitelist</strong> overrides every block.</p>'
+		. '<p>To block a TOP1M domain, add it to a group\'s <strong>Custom List</strong> and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. The <strong>DNSBL Whitelist</strong> overrides every block on this page and in the groups, but not what a Group Policy denies.</p>'
 		. '<p>For a name in the TOP1M list, a ticked group no longer blocks the name or its <code>www.</code> form as a domain entry; deeper subdomains stay blocked. Regex rules are not filtered, so a regex from a ticked group can still block a listed name.</p>'
 		. '<p>When enabled, the list is checked for updates daily at the <strong>Default Schedule</strong> time. After an upgrade, run a DNSBL update to apply saved group settings.</p>'
 		. '</div>';

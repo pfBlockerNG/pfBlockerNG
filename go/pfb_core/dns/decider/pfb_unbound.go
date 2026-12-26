@@ -1014,7 +1014,7 @@ type verdict struct {
 	rule      string          // what the action is by: the name asked, or the Permit that matched; a block's is in dnsbl
 	dnsbl     *dnsblDecision  // of a block: of the name asked, or of the alias that it is by
 	safe      safeSearchEntry // of safesearch
-	alias     int             // the index of the policy that permits an alias by aliasRule, where that is not ""
+	alias     int             // the index of the layer that permits an alias by aliasRule, where that is not "": a policy rather than Baseline
 	aliasRule string
 	alerts    []nameAlert // those of verdicts that were not memoized yet
 }
@@ -1052,7 +1052,7 @@ type mergedName struct {
 	layer    int  // the one that decides, where strength is not 0
 	blocked  bool // what it decides
 	dnsbl    *dnsblDecision
-	blocker  int // the first layer that blocks the name, whether it decides or not; -1 for none
+	blocker  int // the first layer whose block decided when it was added; -1 for none
 }
 
 // add takes what the next layer says: a block or a permit of a band, or nothing with band 0.
@@ -1060,35 +1060,26 @@ func (n *mergedName) add(layer, band int, blocked bool, dnsbl *dnsblDecision) {
 	strength := strengthOf(band)
 	if blocked {
 		strength = max(strength, StrengthFeed) // a rule without a band blocks as a feed's
-		if n.blocker < 0 {
-			n.blocker = layer
-		}
 	}
 	if strength > n.strength {
 		n.strength, n.layer, n.blocked, n.dnsbl = strength, layer, blocked, dnsbl
+		if blocked && n.blocker < 0 {
+			n.blocker = layer
+		}
 	}
 }
 
 // evaluate merges what the layers say, Baseline last. The strongest rule for a name decides, and of equal ones the first (mergedName).
 // noAAAA and SafeSearch neither block nor permit but change the answer, so they keep their place among the layers: the first that applies
-// does, unless a layer before it blocks the name or the user permits it there. In one layer the order is noAAAA, a block, SafeSearch, a
-// permit. A block of the user stands before the SafeSearch of any layer.
+// does, unless the name is blocked by what the layers before it say, or the user permits it there. In one layer the order is noAAAA, a
+// block, SafeSearch, a permit. A block of the user stands before the SafeSearch of any layer.
 // The names asked while Unbound resolves are judged again with its answer, so a decision must come out the same both times.
 func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 	layers := q.qstate.layers
 	name := mergedName{blocker: -1}
 	permits := make([]int, len(layers)) // the band by which each layer permits the name asked, which covers its aliases
-	changed := false                    // v has what changes the answer
-	stands := func(n mergedName) bool { // whether the block n does
-		switch {
-		case !n.blocked:
-			return false
-		case !changed:
-			return true
-		case v.action == "noaaaa":
-			return n.blocker < v.layer
-		}
-		return n.blocker <= v.layer || n.strength == StrengthUser
+	stands := func(n mergedName) bool { // whether the block n does, against what changes the answer
+		return n.blocked && (v.action == "" || n.blocker <= v.layer || n.strength == StrengthUser)
 	}
 	block := func(qName string, n mergedName) verdict {
 		alerts := slices.DeleteFunc(v.alerts, func(a nameAlert) bool { return a.name == qName && a.layer > n.layer })
@@ -1097,10 +1088,10 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 
 	for i := range layers {
 		l := &layers[i]
-		if !changed {
+		if v.action == "" {
 			if rule := m.noAAAARule(q, l); rule != "" {
-				v.layer, v.action, v.rule, changed = i, "noaaaa", rule, true
-				if name.blocker < 0 {
+				v.layer, v.action, v.rule = i, "noaaaa", rule
+				if !name.blocked {
 					if m.trace != nil {
 						m.trace.layer(m, q, i, nil)
 					}
@@ -1121,9 +1112,9 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 				name.add(i, dnsbl.band, blocked, dnsbl)
 			}
 		}
-		if !changed && !(name.blocked && i == len(layers)-1) { // no later layer lifts that block
+		if v.action == "" && !(name.blocked && i == len(layers)-1) { // no later layer lifts that block
 			if entry, applies := m.safeSearch(q, l); applies {
-				v.layer, v.action, v.rule, v.safe, changed = i, "safesearch", q.name, entry, true
+				v.layer, v.action, v.rule, v.safe = i, "safesearch", q.name, entry
 			}
 		}
 		if name.strength == StrengthUser {
@@ -1139,6 +1130,9 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 		for i := range layers {
 			var dnsbl *dnsblDecision
 			band, blocked := permits[i], false
+			if lockedDomain(alias, layers[i].snap.lockDB) {
+				band = 0 // the lock beats what permits the name asked too
+			}
 			if m.validates(q, &layers[i]) {
 				dnsbl = m.judge(q, i, alias, &v)
 				if m.trace != nil {
@@ -1157,12 +1151,12 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 		if stands(target) {
 			return block(alias, target)
 		}
-		if d := target.dnsbl; !target.blocked && d != nil && d.permit != "" && d.policyID != "" {
+		if d := target.dnsbl; !target.blocked && d != nil && d.permit != "" && (d.policyID != "" || v.aliasRule == "") {
 			v.alias, v.aliasRule = target.layer, d.permit
 		}
 	}
 
-	if !changed && name.strength > 0 && !name.blocked {
+	if v.action == "" && name.strength > 0 && !name.blocked {
 		v.layer, v.action, v.rule = name.layer, "permit", name.dnsbl.permit
 	}
 	return v

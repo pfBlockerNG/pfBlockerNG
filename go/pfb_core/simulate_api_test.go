@@ -395,6 +395,14 @@ func TestSimulateTrafficNamesTheLockToEnd(t *testing.T) {
 			t.Errorf("with %s locked: %s, want %s", c.locked, got, want)
 		}
 	}
+	r.build(nil, nil) // the lock takes a feed's exception away in p.kids, and what blocks alias.example's target is the user's in Baseline (issue #6096)
+	r.layers[0].Set.Feeds[0].Rows = []string{"tracker.example", "@@||tracker.example^"}
+	r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"tracker.example"}})
+	r.publish()
+	r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "tracker.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
+	if got, want := r.simulate(kidAsks("alias.example")).short(), "> dns allow_domain domain=alias.example policy="+clientpolicy.Baseline; !strings.Contains(got, want) {
+		t.Errorf("a lock on what the user blocks in Baseline: %s, want %s", got, want)
+	}
 	r.h.gateway.SetUnlocks([]dnsbl.Unlock{{Domain: "both.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix(), Lock: true}})
 	want := "> dns allow_domain domain=both.example policy=" + clientpolicy.Baseline + " !lock_stays" // nothing allows it: the lock alone does not block
 	if got := r.simulate(`{"target": "both.example"}`).short(); !strings.Contains(got, want) {

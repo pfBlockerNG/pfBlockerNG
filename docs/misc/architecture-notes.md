@@ -351,7 +351,7 @@ decision cache cap (`snapshot_host.go`) take effect when Core is told, before th
 the client of a query, in order, from the text of the same snapshot; Baseline is always the last layer. `evaluate` merges what the layers
 say by strength first and by order second (issue #6096): what the user permits or blocks, then the blocks of settings, then feeds and
 TOP1M; of equal rules the first layer's decides. No AAAA and SafeSearch, with the DNS over HTTPS list, change the answer: the first layer
-that has one for the name applies it, unless an earlier layer blocks the name (for SafeSearch also the same layer, and the user in any
+that has one for the name applies it, unless what the earlier layers say together blocks the name (for SafeSearch also the same layer, and the user in any
 layer) or the user permits it in an earlier layer. `Bypass all` ends the layers
 with the upstream's answer: no block, SafeSearch or No AAAA, and so does a temporary bypass. A feature a layer has off is off in every
 layer after it, except Wildcard Blocking, whose Off is for that layer's groups alone. A client without policies asks Baseline alone. A layer's answer is

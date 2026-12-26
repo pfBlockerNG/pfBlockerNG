@@ -2,6 +2,8 @@ package decider
 
 import (
 	"fmt"
+	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
@@ -211,5 +213,87 @@ func TestAWhitelistAloneInBaselineReachesThePolicies(t *testing.T) {
 	f := b.with(kid, layer("p.kid", []string{"games.example"}, nil)).open(t)
 	if got := asks(t, f, kid, "games.example", RR_TYPE_A); got != real {
 		t.Errorf("%s, want %s", got, real)
+	}
+}
+
+// Scenario (#6096): more layers than two, and locks. Each case names a rule that a layer adds and what it may not change.
+func TestTheMergeOfSeveralLayers(t *testing.T) {
+	rows := func(rows ...string) func(l *Layer) {
+		return func(l *Layer) {
+			for _, row := range rows {
+				feedRow(&l.Set, row)
+			}
+		}
+	}
+	allows := func(names ...string) func(l *Layer) { return func(l *Layer) { l.Set.Whitelist = names } }
+	searches := func(l *Layer) { l.Set.SafeSearch = search }
+	otherSearch := func(l *Layer) {
+		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.99", List: "safesearch"}}
+	}
+	noAAAA := func(l *Layer) { l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "v4.example") }
+	tldAllow := func(b *layered) { b.policy["tldAllow"], b.policy["tldAllowGtld"] = true, listOf("tld", "com") }
+	nothing := func(*layered) {}
+	through := "tracker.example " + real
+	const homoglyph = "xn--pple-43d.example" // a Cyrillic letter among Latin ones
+	for _, c := range []struct {
+		what   string
+		layers []func(l *Layer)
+		base   func(b *layered)
+		lock   string
+		name   string
+		qtype  uint16
+		want   string
+	}{
+		{"a lock on the target of a name that Baseline permits", []func(l *Layer){rows("tracker.example")}, func(b *layered) { b.set.Whitelist = []string{"shop.example"} }, "tracker.example", "shop.example", RR_TYPE_A, "block"},
+		{"a lock on the target of a name that a policy permits", []func(l *Layer){allows("shop.example")}, func(b *layered) { feedRow(&b.set, "tracker.example") }, "tracker.example", "shop.example", RR_TYPE_A, "block"},
+		{"a lock on a target that nothing blocks", []func(l *Layer){allows("shop.example")}, nothing, "tracker.example", "shop.example", RR_TYPE_A, through},
+		{"a feed's exception for the target of a name the user permits", []func(l *Layer){func(l *Layer) { allows("shop.example")(l); feedRow(&l.Set, "@@||tracker.example^") }},
+			func(b *layered) { custom(&b.set, "tracker.example") }, "", "shop.example", RR_TYPE_A, through},
+
+		{"SafeSearch after a feed's block, before a setting's", []func(l *Layer){rows("search.example"), searches}, tldAllow, "", "search.example", RR_TYPE_A, "block"},
+		{"SafeSearch after a feed's block that did not decide", []func(l *Layer){rows("@@||search.example^"), rows("search.example"), searches}, tldAllow, "", "search.example", RR_TYPE_A, safe},
+		{"SafeSearch after a feed's block that Baseline lifts", []func(l *Layer){rows("search.example"), searches}, func(b *layered) { b.set.Whitelist = []string{"search.example"} }, "", "search.example", RR_TYPE_A, safe},
+		{"SafeSearch in two layers", []func(l *Layer){searches, otherSearch}, nothing, "", "search.example", RR_TYPE_A, safe},
+		{"No AAAA after a feed's block, before a setting's", []func(l *Layer){rows("v4.example"), noAAAA}, tldAllow, "", "v4.example", RR_TYPE_AAAA, "block"},
+		{"No AAAA after a feed's block that did not decide", []func(l *Layer){rows("@@||v4.example^"), rows("v4.example"), noAAAA}, tldAllow, "", "v4.example", RR_TYPE_AAAA, "nodata"},
+
+		{"a feed's exception, for a name that Baseline's feed lists and its TLD Allow blocks", []func(l *Layer){rows("@@||name.example^")},
+			func(b *layered) { tldAllow(b); feedRow(&b.set, "name.example") }, "", "name.example", RR_TYPE_A, "block"},
+		{"a block, for a name that Baseline alerts of", []func(l *Layer){rows(homoglyph)}, func(b *layered) { b.dns["idnMode"], b.dns["idnBlockMalicious"] = "confusable", false }, "", homoglyph, RR_TYPE_A, "block"},
+	} {
+		b := baseline()
+		b.dns["cnameValidation"] = true
+		c.base(b)
+		for i, edit := range c.layers {
+			b.with(kid, layer(fmt.Sprint("p.", i), nil, func(l *Layer) { l.DNS["cnameValidation"] = true; edit(l) }))
+		}
+		f := b.open(t)
+		if c.lock != "" {
+			f.SetUnlocks([]dnsbl.Unlock{{Domain: c.lock, Lock: true}})
+		}
+		for _, cache := range []string{"", " again"} {
+			if got := asks(t, f, kid, c.name, c.qtype); got != c.want {
+				t.Errorf("%s%s: %s, want %s", c.what, cache, got, c.want)
+			}
+		}
+		b.rowsMu.Lock()
+		for _, row := range b.rows {
+			if strings.Contains(row, "Homoglyph_Alert") {
+				t.Errorf("%s: alerts beside the block: %s", c.what, row)
+			}
+		}
+		b.rowsMu.Unlock()
+	}
+}
+
+// The trace names the Permit of Baseline that lifts a policy's block of a CNAME target, as it names a policy's.
+func TestATraceNamesTheBaselinePermitOfACNAMETarget(t *testing.T) {
+	b := baseline()
+	b.dns["cnameValidation"], b.set.Whitelist = true, []string{"tracker.example"}
+	b.with(kid, layer("p.kid", []string{"tracker.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
+	f := b.open(t)
+	got := tracesIn(t, f, kid, "shop.example", RR_TYPE_A, upstream(t), func(_ []byte, a netip.Addr) []string { return b.of[a.String()] })
+	if want := (Decided{"", "permit", "tracker.example"}); got.Decided != want {
+		t.Errorf("%+v decided, want %+v: %s", got.Decided, want, said(got))
 	}
 }
