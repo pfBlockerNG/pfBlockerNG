@@ -1442,9 +1442,8 @@ class _StubDnsServer:
       * :meth:`register_cname` — ``src -> target``; an ``A``/``AAAA`` query returns
         ``CNAME + the TARGET's A/AAAA`` in one response, so the chain resolves
         CONSISTENTLY to the target's own addresses (sentinel if the target is
-        unregistered). That 2-rrset shape (``an_numrrsets > 1``) is what
-        ``pfb_unbound.py``'s CNAME walk reads — a raw Unbound ``local-data`` CNAME
-        can't stand in (Unbound returns the bare CNAME, a single rrset).
+        unregistered). A raw Unbound ``local-data`` CNAME can't stand in: Unbound
+        answers it without asking ``pfb_unbound.py``.
       * :meth:`register_nxdomain` — deny the name exists.
       * :meth:`register_txt` — serve raw TXT character-strings (CVE-2026-78902 reply log).
       * :meth:`register_rdata` — serve any qtype from presentation-format rdata.
