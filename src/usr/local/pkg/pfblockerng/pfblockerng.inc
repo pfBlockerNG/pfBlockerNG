@@ -13450,6 +13450,9 @@ function pfb_metrics_client_reconcile(bool $enabled, bool $rotate = TRUE): ?stri
 		if (!is_file($pfb[$key])) {
 			continue;
 		}
+		if (!pfb_stats_db_create($pfb[$key])) {
+			return basename($pfb[$key]) . ': could not be created';
+		}
 		$db = NULL;
 		try {
 			$db = pfb_stats_db_attach($pfb[$key], SQLITE3_OPEN_READWRITE, min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
@@ -30864,34 +30867,59 @@ function pfb_stats_db_lock() {
 	return $lock;
 }
 
-// Rename to .invalid and report it. The caller holds pfb_stats_db_lock().
-function pfb_stats_db_set_aside_held(string $path): void {
+// A folder at .invalid makes way.
+function pfb_stats_db_make_way(string $path): void {
 	$invalid = "{$path}.invalid";
-	if (@rename($path, $invalid)) {
-		logger(LOG_WARNING, localize_text('DNSBL SQLite3 database [ %s ] cannot be used. It is kept as [ %s ] and a new one is made.', $path, $invalid), LOG_PREFIX_PKG_PFBLOCKERNG);
+	$st = pfb_stats_db_stat($invalid);
+	if ($st !== FALSE && ($st['mode'] & 0170000) === 0040000) {
+		pfb_remove_nofollow($invalid);
 	}
 }
 
-// When the file still has this inode, rename it to .invalid. Nothing is done when another process already replaced it.
-function pfb_stats_db_set_aside(string $path, int $inode): void {
+// The caller holds the lock. TRUE, and the log line, only when the rename worked.
+function pfb_stats_db_set_aside_held(string $path): bool {
+	$invalid = "{$path}.invalid";
+	pfb_stats_db_make_way($path);
+	// The module can make a new database as soon as this name is free, so these go while the name is still here.
+	foreach (array('-wal', '-shm', '-journal') as $suffix) {
+		@unlink($path . $suffix);
+	}
+	if (!@rename($path, $invalid)) {
+		return FALSE;
+	}
+	logger(LOG_WARNING, localize_text('DNSBL SQLite3 database [ %s ] cannot be used. It is kept as [ %s ] and a new one is made.', $path, $invalid), LOG_PREFIX_PKG_PFBLOCKERNG);
+	return TRUE;
+}
+
+// When the database still has $inode, and the journal still has $journal when one was given, rename it to .invalid.
+// FALSE when the lock is not taken or either file changed.
+function pfb_stats_db_set_aside(string $path, int $inode, ?int $journal = NULL): bool {
 	$lock = pfb_stats_db_lock();
 	if ($lock === FALSE) {
-		return;
+		return FALSE;
 	}
 	try {
 		$st = pfb_stats_db_stat($path);
-		if ($st !== FALSE && (int) $st['ino'] === $inode) {
-			pfb_stats_db_set_aside_held($path);
+		if ($st === FALSE || (int) $st['ino'] !== $inode) {
+			return FALSE;
 		}
+		if ($journal !== NULL) {
+			$beside = pfb_stats_db_stat($path . '-journal');
+			if ($beside === FALSE || (int) $beside['ino'] !== $journal) {
+				return FALSE;
+			}
+		}
+		return pfb_stats_db_set_aside_held($path);
 	} finally {
 		flock($lock, LOCK_UN);
 		fclose($lock);
 	}
 }
 
-// An empty file, mode 0600. With $from, that file's bytes; FALSE when the read, the copy or the close fails.
-function pfb_stats_db_new_file(string $dir, ?string $from): string|false {
-	$new = $dir . '/.pfbstats_' . bin2hex(random_bytes(6));
+// An empty file, mode 0600, named $prefix plus random bytes. With $from, that file's bytes.
+// FALSE when the read, the copy or the close fails.
+function pfb_stats_db_new_file(string $dir, ?string $from, string $prefix = '.pfbstats_'): string|false {
+	$new = $dir . '/' . $prefix . bin2hex(random_bytes(6));
 	$umask = umask(0077);
 	$out = @fopen($new, 'x');
 	umask($umask);
@@ -30929,9 +30957,9 @@ function pfb_stats_db_new_file(string $dir, ?string $from): string|false {
 	return $new;
 }
 
-// An empty regular file of this process, whatever its link count, is an interrupted creation and is removed.
-// A non-empty regular file of root's with one name is kept as .invalid when the account unbound exists.
-// Anything else already there is left as it is. TRUE when the database is in place.
+// An empty file of this process is replaced. A non-empty file of root's with one name is kept as .invalid
+// when that rename works; otherwise FALSE. With $from, TRUE only when this call gave the new file its name.
+// Anything else already there is left as it is.
 function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 	// 'keep' is left as it is. 'empty' and 'root' are replaced. 'new' is not there yet.
 	$kind = static function (string $file): string {
@@ -30950,9 +30978,9 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 		}
 		return 'keep';
 	};
-	// An existing database does not take the lock.
+	// An existing database does not take the lock. A copy is made only when this call gives it the name.
 	if ($kind($path) === 'keep') {
-		return TRUE;
+		return $from === NULL;
 	}
 	$lock = pfb_stats_db_lock();
 	if ($lock === FALSE) {
@@ -30961,10 +30989,12 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 	try {
 		$what = $kind($path);
 		if ($what === 'keep') {
-			return TRUE;
+			return $from === NULL;
 		}
 		if ($what === 'root') {
-			pfb_stats_db_set_aside_held($path);
+			if (!pfb_stats_db_set_aside_held($path)) {
+				return FALSE;
+			}
 		} elseif ($what === 'empty') {
 			@unlink($path);
 		}
@@ -30979,23 +31009,39 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 		if ($new === FALSE) {
 			return FALSE;
 		}
+		// The module has made its own database meanwhile, and these files can be its own.
+		if (pfb_stats_db_stat($path) !== FALSE) {
+			@unlink($new);
+			return $from === NULL;
+		}
+		// Leftovers go before the name exists. One that is there once the file has its name is removed with it.
+		foreach (array('-wal', '-shm', '-journal') as $suffix) {
+			@unlink($path . $suffix);
+		}
+		foreach (array('-wal', '-shm', '-journal') as $suffix) {
+			if (pfb_stats_db_stat($path . $suffix) !== FALSE) {
+				@unlink($new);
+				return FALSE;
+			}
+		}
 		$linked = @link($new, $path);
 		@unlink($new);
 		if (!$linked) {
-			return pfb_stats_db_stat($path) !== FALSE;
+			return $from === NULL && pfb_stats_db_stat($path) !== FALSE;
 		}
 		foreach (array('-wal', '-shm', '-journal') as $suffix) {
-			$side = $path . $suffix;
-			@unlink($side);
-			if (pfb_stats_db_stat($side) !== FALSE) {
+			if (pfb_stats_db_stat($path . $suffix) !== FALSE) {
 				@unlink($path);
 				return FALSE;
 			}
 		}
-		// The module, which runs as unbound, writes the database. A system without that account goes on.
-		$owner = @lchown($path, 'unbound');
+		// Group, then owner. A failure is undone only while the file is still this process's.
 		$group = @lchgrp($path, 'unbound');
-		if (posix_geteuid() === 0 && posix_getpwnam('unbound') !== FALSE && (!$owner || !$group)) {
+		if (posix_geteuid() === 0 && posix_getpwnam('unbound') !== FALSE && !$group) {
+			@unlink($path);
+			return FALSE;
+		}
+		if (!@lchown($path, 'unbound') && posix_geteuid() === 0 && posix_getpwnam('unbound') !== FALSE) {
 			@unlink($path);
 			return FALSE;
 		}
@@ -31006,6 +31052,24 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 	}
 }
 
+// The stat of a one-name journal that is still here after the wait, or FALSE.
+// A folder, a link or a second name is not waited for, and nothing is removed.
+function pfb_stats_db_journal(string $path, int $timeout_ms): array|false {
+	$journal = $path . '-journal';
+	$limit_ms = min(5000, $timeout_ms);
+	$started = hrtime(TRUE);
+	while (TRUE) {
+		$st = pfb_stats_db_stat($journal);
+		if ($st === FALSE || ($st['mode'] & 0170000) !== 0100000 || $st['nlink'] !== 1) {
+			return FALSE;
+		}
+		if ((hrtime(TRUE) - $started) / 1e6 >= $limit_ms) {
+			return $st;
+		}
+		usleep(20000);
+	}
+}
+
 function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3 {
 	$dir = realpath(dirname($path));
 	if ($dir === FALSE) {
@@ -31013,30 +31077,23 @@ function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3
 	}
 	$path = $dir . '/' . basename($path);
 
-	// A transaction that runs longer than the wait loses its journal, which matters
-	// only for a database that is not in WAL mode yet.
-	$journal = $path . '-journal';
-	$limit_ms = min(5000, $timeout_ms);
-	$started = microtime(TRUE);
-	$st = pfb_stats_db_stat($journal);
-	while ($st !== FALSE && ($st['mode'] & 0170000) === 0100000) {
-		if ((microtime(TRUE) - $started) * 1000 >= $limit_ms) {
-			@unlink($journal);
-			break;
+	// Absent, or a regular file with one name. A journal that stays is a transaction that was cut off: it is left here.
+	$plain = static function () use ($path): void {
+		foreach (array($path, $path . '-wal', $path . '-shm', $path . '-journal') as $file) {
+			$st = pfb_stats_db_stat($file);
+			if ($st === FALSE) {
+				continue;
+			}
+			if ((($st['mode'] & 0170000) !== 0100000) || $st['nlink'] !== 1) {
+				throw new RuntimeException("{$file} is not a plain file");
+			}
 		}
-		usleep(20000);
-		$st = pfb_stats_db_stat($journal);
+	};
+	$plain();
+	if (pfb_stats_db_journal($path, $timeout_ms) !== FALSE) {
+		throw new RuntimeException("{$path}-journal was left behind");
 	}
-
-	foreach (array($path, $path . '-wal', $path . '-shm', $path . '-journal') as $file) {
-		$st = pfb_stats_db_stat($file);
-		if ($st === FALSE) {
-			continue;
-		}
-		if ((($st['mode'] & 0170000) !== 0100000) || $st['nlink'] !== 1) {
-			throw new RuntimeException("{$file} is not a plain file");
-		}
-	}
+	$plain();
 
 	$db = new SQLite3(':memory:', $flags | PFB_SQLITE_OPEN_NOFOLLOW);
 	$db->busyTimeout($timeout_ms);
@@ -31082,6 +31139,37 @@ function pfb_stats_db_remove(string $path): void {
 		flock($lock, LOCK_UN);
 		fclose($lock);
 	}
+}
+
+// The statistics databases, the files beside them, and the lock. The package is leaving, so a busy lock does not keep them.
+function pfb_stats_db_purge(): void {
+	global $g, $pfb;
+
+	$lock = pfb_stats_db_lock();
+	try {
+		$dirs = array();
+		foreach (array($pfb['dnsbl_info'], $pfb['dnsbl_resolver']) as $path) {
+			foreach (array($path, "{$path}-wal", "{$path}-shm", "{$path}-journal") as $file) {
+				@unlink($file);
+			}
+			pfb_stats_db_make_way($path);
+			@unlink("{$path}.invalid");
+			$dirs[dirname($path)] = TRUE;
+		}
+		foreach (array_keys($dirs) as $dir) {
+			foreach (array('.pfbstats_', '.pfbinvalid_') as $prefix) {
+				foreach (glob($dir . '/' . $prefix . '*') ?: array() as $left) {
+					@unlink($left);
+				}
+			}
+		}
+	} finally {
+		if ($lock !== FALSE) {
+			flock($lock, LOCK_UN);
+			fclose($lock);
+		}
+	}
+	@unlink("{$g['varrun_path']}/pfb_stats_db.lock");
 }
 
 
@@ -31171,6 +31259,14 @@ function pfb_open_sqlite($table, $message) {
 			if (!pfb_stats_db_create($database)) {
 				throw new RuntimeException('could not be created');
 			}
+			$db_stat = pfb_stats_db_stat($database);
+			$journal = pfb_stats_db_journal($database, (int) $pfb['sqlite_timeout']);
+			if ($journal !== FALSE && $db_stat !== FALSE
+			    && pfb_stats_db_set_aside($database, (int) $db_stat['ino'], (int) $journal['ino'])) {
+				if (!pfb_stats_db_create($database)) {
+					throw new RuntimeException('could not be created');
+				}
+			}
 			return pfb_stats_db_attach($database, SQLITE3_OPEN_READWRITE, (int) $pfb['sqlite_timeout']);
 		}
 		$umask = umask(0077);
@@ -31251,8 +31347,11 @@ function pfb_open_sqlite($table, $message) {
 
 		if (!$pfb_validate) {
 			if ($stats) {
-				$copied = pfb_stats_db_new_file(dirname($database), $database);
-				if (is_string($copied) && !@rename($copied, "{$database}.invalid")) {
+				$invalid = "{$database}.invalid";
+				pfb_stats_db_make_way($database);
+				// .pfbinvalid_ is not taken by the clean-up before a new database, which removes .pfbstats_* only.
+				$copied = pfb_stats_db_new_file(dirname($database), $database, '.pfbinvalid_');
+				if (is_string($copied) && !@rename($copied, $invalid)) {
 					@unlink($copied);
 				}
 			} else {
@@ -31273,7 +31372,12 @@ function pfb_open_sqlite($table, $message) {
 			if (!$pfb_validate) {
 				logger(LOG_WARNING, localize_text("DNSBL SQLite3 database [ %s ] corrupt. Table deletion/re-creation failed.", $db_table), LOG_PREFIX_PKG_PFBLOCKERNG);
 			}
+			$rebuild = $db_handle->lastErrorCode() & 0xFF;
 			$db_handle->close();
+			// Codes 11 and 26: the table cannot be made in this file, so the next open starts from a new one.
+			if ($stats && $aside_inode !== FALSE && ($rebuild === 11 || $rebuild === 26)) {
+				pfb_stats_db_set_aside($database, $aside_inode);
+			}
 			return FALSE;
 		}
 		if (!$pfb_validate) {
@@ -32863,6 +32967,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 
 	// Maintain pfBlockerNG settings and database files if $pfb['keep'] is ON.
 	if ($pfb['keep'] !== PfbToggle::On) {
+		pfb_stats_db_purge();
 		update_status(" Removing all customizations/data...");
 		// Remove pfBlockerNG log and DB folder
 		rmdir_recursive("{$pfb['dbdir']}");
