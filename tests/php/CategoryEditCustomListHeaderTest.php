@@ -132,6 +132,7 @@ final class CategoryEditCustomListHeaderTest extends TestCase
 		$stored = [self::group('Ads', ['Ads_feed'], 'own'), self::group('Other', ['Ads_custom'])];
 		$this->assertSame([], $this->saveErrors($stored, 0, 'Ads', ['Ads_feed', 'New_feed'], 'changed'), 'the group of the Custom List');
 		$this->assertSame([], $this->saveErrors($stored, 1, 'Other', ['Ads_custom', 'New_feed']), 'the group of the source');
+		$this->assertSame([], $this->saveErrors($stored, 1, 'Renamed', ['Ads_custom']), 'the group of the source under a new name');
 		$this->assertSame([], $this->saveErrors($stored, 2, 'Third', ['Third_feed'], 'own'), 'a group that has no part in it');
 	}
 
@@ -139,6 +140,9 @@ final class CategoryEditCustomListHeaderTest extends TestCase
 	{
 		$stored = [self::group('Ads', ['Ads_feed'], 'own'), self::group('Other', ['Ads_custom'])];
 		$this->assertRefused($this->saveErrors($stored, 2, 'Third', ['Ads_custom']), 'Ads_custom', 'Third', 'Ads');
+
+		$stored[1] = self::group('Other', ['Ads_custom', 'Bee_custom']);
+		$this->assertRefused($this->saveErrors($stored, 0, 'Bee', ['Ads_feed'], 'own'), 'Bee_custom', 'Other', 'Bee');
 	}
 
 	/** The group that a form was opened for can be another one by now: the form is told to reload, not of a Header (issue #3955). */

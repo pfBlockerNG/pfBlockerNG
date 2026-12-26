@@ -927,9 +927,12 @@ def test_header_that_meets_a_custom_list_is_refused(webui: WebUI, smoke_vm: help
     """
     vm = smoke_vm
     root, make = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
-    entry = "192.0.2.9" if gtype == "ipv4" else "custom.example.com"
+    entry = "192.0.2.9" if gtype == "ipv4" else helpers.unique_domain("pfbcustom")
     owner, other = f"smokeown{gtype}", f"smokeoth{gtype}"
-    refused = f"Custom List of the group &#039;{owner}&#039;"  # pfSense escapes the quotes
+    refused = (  # pfSense escapes the quotes
+        f"The Header &#039;{owner}_custom&#039; of the group &#039;{other}&#039;"
+        f" and the Custom List of the group &#039;{owner}&#039;"
+    )
     first = _free_rowid(vm, root)
     second = first + 1
     try:
@@ -950,6 +953,7 @@ def test_header_that_meets_a_custom_list_is_refused(webui: WebUI, smoke_vm: help
 
         _post_form(webui, make(first, f"{owner}2", custom=entry))
         assert helpers.config_get(vm, f"{root}/{first}/aliasname") == f"{owner}2", "nothing meets the new name"
+        assert helpers.config_get(vm, f"{root}/{first}/custom") != "", "the Custom List was lost in the rename"
         _post_form(webui, make(first, owner, custom=entry), expect_rejection=refused)
         assert helpers.config_get(vm, f"{root}/{first}/aliasname") == f"{owner}2", "the refused name was stored"
     finally:
