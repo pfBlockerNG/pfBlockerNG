@@ -1303,10 +1303,11 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
 - <a id="a-missing-download"></a>**A missing download (issue #6116).** The saved download of a feed can go missing, as after a power loss with
   `/var` on a RAM disk. The Update of the next quarter hour downloads each enabled feed that lacks it, also one on `hold` or set to `Never`, and
   its list stays in use until the new one is made. With nothing due that is a `retry` Update; with something due the `scheduled` one does it. A
-  feed is left alone while it has failed as often that day as [`skipFeedLimit`](#projection-ingest) allows, lacks a value of its credential
-  set, or has a source or a format that Core refuses, and while the last failure of its source's download was at its script or its parse: such a
-  download is not saved, and only an Update that comes to the feed for another reason asks for it again. `scheduledUpdates` off and
-  `scheduledWorkDisabled` start none of this.
+  feed is left alone when it lacks a value of its credential set or has a source that Core refuses, and for the rest of the day once its
+  downloads failed as often as [`skipFeedLimit`](#projection-ingest) allows, or once it failed in a way that this limit does not count: an
+  unanswered `whois` or `asn` lookup, or a download whose script or parse failed, which is not saved. Until the next day, or a
+  [`ResetFeedFailures`](#resetfeedfailures), only an Update that comes to the feed for another reason tries it again. With `scheduledUpdates` off or
+  `scheduledWorkDisabled` on, no quarter hour does any of this.
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
   the Outpost's maintenance run that tells Core is up to 15 minutes away. A failed read keeps the values in Core's memory, is logged
@@ -1515,7 +1516,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 |---|---|---|
 | `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
 | `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) or whose saved download is gone, every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
-| `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due; while a change waits or an apply is owed, also what `apply` runs | none: `scope`, `forceParse` and `forceDownload` are refused |
+| `retry` | the pending feeds, those with [a missing download](#a-missing-download) and due Extras, the way a quarter-hour run plans them, even when nothing is due; while a change waits or an apply is owed, also what `apply` runs | none: `scope`, `forceParse` and `forceDownload` are refused |
 
 What `forceDownload` downloads again, whether it is due or not and without asking the source whether it changed (issue #5906):
 
@@ -1819,7 +1820,7 @@ cleared feed (its next scheduled run, or a manual Update) fetches it instead of 
 | --- | --- |
 | `{"requestId": "..."}` | `{}` |
 
-Every feed's count is reset; the Updater's other state is kept, and a state with no count, or no state at all, is not
+Every feed's count is reset, and so are the feeds that [a missing download](#a-missing-download) tries no more that day; the Updater's other state is kept, and a state with neither, or no state at all, is not
 written. A reset may come while an Update runs: it stands, and only that Update's failures after it are counted; the
 running Update still skips the feeds it found at the cap when it started, so the next one fetches them. A state
 that cannot be read or written is `unavailable`; without `--update-cmd` the method answers `unavailable` like the other
@@ -2716,7 +2717,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, the token of the settings file applied last, unless an Update since began to build another file's lists or found the package switched off by it (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
-  day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
+  day `failuresDay`), the feeds that [a missing download](#a-missing-download) tries no more that day (`unmade`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
   The last stage, after the settle, is Kill States (`killStates` of [`policy/ip`](#projection-policyip)): it asks the Outpost to end the

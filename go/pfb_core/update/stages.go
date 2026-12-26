@@ -57,6 +57,7 @@ type updaterState struct {
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
+	Unmade           []string          `json:"unmade,omitempty"`   // worklist.Input.Unmade, on FailuresDay
 	AppliedToken     string            `json:"appliedToken,omitempty"`
 	Record
 	OpenWork []openWork `json:"openWork,omitempty"` // what GetUpdateFailures answers
@@ -146,10 +147,10 @@ func ResetFailures(dir string) error {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return fmt.Errorf("%s cannot be read: %w", updaterStateName, err)
 	}
-	if len(st.Failures) == 0 {
+	if len(st.Failures) == 0 && len(st.Unmade) == 0 {
 		return nil
 	}
-	st.Failures, st.FailuresDay = nil, ""
+	st.Failures, st.Unmade, st.FailuresDay = nil, nil, ""
 	out, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -506,16 +507,6 @@ func (l *Loop) zone() (*time.Location, error) {
 	return zone, nil
 }
 
-// unmade are the feeds whose last download failed at its script or its parse (worklist.Input.Unmade).
-func (st updaterState) unmade() (ids []string) {
-	for _, w := range st.OpenWork {
-		if id, ok := strings.CutPrefix(w.Work, "feed/"); ok && w.Stage != "download" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 // DownloadMissing reports whether a scheduled Update that loop starts now, with the Updater's state in dir, downloads a feed because its saved
 // download is missing (worklist.DownloadMissing). What cannot be read reports none.
 func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
@@ -536,7 +527,7 @@ func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
 		return false
 	}
 	if state.FailuresDay != loopNow().In(zone).Format(time.DateOnly) {
-		state.Failures = nil
+		state.Failures, state.Unmade = nil, nil
 	}
 	stage := func(folder string) *feedstage.Stage {
 		return &feedstage.Stage{Paths: feedstage.Paths{FeedDir: filepath.Join(loop.DBDir, folder), GeoIPDir: loop.ccDir()},
@@ -544,7 +535,7 @@ func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
 	}
 	ip := stage("original")
 	return worklist.DownloadMissing(worklist.Input{Settings: snap, Stages: map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage("dnsbl")},
-		SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.unmade()})
+		SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade})
 }
 
 // changeDetection is stages 6 and 7: the work list, its change detection and the decision whether anything is due.
@@ -558,7 +549,7 @@ func (u *updater) changeDetection() error {
 	u.zone = zone
 	// The failed downloads of today only, as pfb_failures() greps the error log for today's date.
 	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
-		u.state.FailuresDay, u.state.Failures, u.written = day, nil, nil
+		u.state.FailuresDay, u.state.Failures, u.state.Unmade, u.written = day, nil, nil, nil
 	}
 	if u.off {
 		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once.
@@ -576,7 +567,7 @@ func (u *updater) changeDetection() error {
 		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		ExtrasChanged: u.extrasOut.Changed, ApplyOwed: u.state.ApplyOwed, ChangeWaits: PendingApply(u.stateDir, u.settings),
-		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.unmade(),
+		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
 	if err != nil {
@@ -697,6 +688,8 @@ func (u *updater) saveState() error {
 		maps.Copy(st.Failures, base)
 	case held.FailuresDay == u.state.FailuresDay:
 		maps.Copy(st.Failures, held.Failures)
+	default: // a reset, or the first save of a new day
+		u.state.Unmade, st.Unmade = nil, nil
 	}
 	for name, n := range u.added {
 		st.Failures[name] += n
@@ -767,6 +760,12 @@ func (u *updater) runFeeds(kinds ...string) error {
 		}
 		if failedTransfer(r) {
 			if err := u.countFailure(item.Feed.Name); err != nil {
+				return err
+			}
+		} else if id := item.Feed.ID; r.Disposition == "failed" && r.Reason != "cancelled" && !slices.Contains(u.state.Unmade, id) &&
+			!exists(filepath.Join(u.stages[item.Feed.Kind].Paths.FeedDir, item.Feed.Name+".orig")) {
+			u.state.Unmade = append(u.state.Unmade, id)
+			if err := u.saveState(); err != nil {
 				return err
 			}
 		}

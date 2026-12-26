@@ -74,8 +74,8 @@ type Input struct {
 	// its name, before this Update, as the Core Updater's state counts them (today's pfb_failures() greps the error log).
 	SkipFeed int
 	Failures map[string]int
-	// Unmade are the feeds whose source last answered with a download that then failed at its script or its parse, which is not saved: a
-	// quarter hour does not ask for it again because it is missing (issue #6116).
+	// Unmade are the feeds without a saved download that an Update tried today and that failed otherwise than Failures counts, such as at
+	// their parse: no quarter hour of the day tries one again because its download is missing (issue #6116).
 	Unmade []string
 	// BlacklistDir is the database folder ($pfb['dbdir']) the Extras stage publishes each Blacklist provider into: the
 	// category <id>/<id>_<category> and, after a new download, the provider's update marker <id>/<id>.update. Each
@@ -192,8 +192,6 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		for _, c := range cands {
 			if c.capped() { // only a manual Update asks its source again today; it leaves pending, as a feed that its check finds so does
 				delete(b.pending, c.feed.ID)
-			} else if in.Trigger != "apply" && b.downloadMissing(c) { // an apply has its own rule, below
-				b.pending[c.feed.ID] = true
 			}
 		}
 	}
@@ -431,13 +429,19 @@ func (b *builder) consumeFail(c candidate, item Item) Item {
 }
 
 // scheduled is pfb_core_update_scheduled(): a walk when a feed is named, a fail marker or the missing DNSBL manifest asks
-// for one, else the pass of a changed Extra.
+// for one, else the pass of a changed Extra, else a walk for the feeds whose saved download is missing (issue #6116).
 func (b *builder) scheduled(cands []candidate) Plan {
 	due := len(b.in.Feeds) > 0 || b.in.ManifestMissing || b.buildable(cands) || slices.ContainsFunc(cands, func(c candidate) bool {
 		return c.walked && c.stop == "" && present(c.path(".fail")) || c.downloaded()
 	})
+	missing := false
+	for _, c := range cands {
+		if b.downloadMissing(c) {
+			b.pending[c.feed.ID], missing = true, true // settle hands it to the stage
+		}
+	}
 	switch {
-	case due:
+	case due || missing && !b.in.ExtrasChanged: // the pass comes to every feed
 		pending := map[string]bool{}
 		for _, id := range b.in.Feeds {
 			pending[id] = true
@@ -455,18 +459,17 @@ func DownloadMissing(in Input) bool {
 	b := &builder{in: in}
 	return slices.ContainsFunc(b.feeds("both"), func(f listed) bool {
 		stage := in.Stages[f.Kind]
-		if stage == nil || !feedstage.ValidName(f.Name) {
-			return false
-		}
-		f.SkipFeedPassed = b.capPassed(f.Name)
-		return b.downloadMissing(candidate{feed: f.Feed, stage: stage, dir: stage.Paths.FeedDir, marker: f.marker})
+		return feedstage.ValidName(f.Name) && b.downloadMissing(candidate{feed: f.Feed, stage: stage, dir: stage.Paths.FeedDir, marker: f.marker})
 	})
 }
 
-// downloadMissing reports whether c is downloaded at a quarter hour, though it is not due, as its saved download is missing: not past the
-// retry cap, country data included, which no Update would find there either, and not when its last download made no list (Unmade).
+// downloadMissing reports whether c is downloaded at a quarter hour, though it is not due, as its saved download is missing: not with
+// scheduled updates off, though an Extra starts an Update then too, and not past the retry cap, which here holds for country data as well.
 func (b *builder) downloadMissing(c candidate) bool {
-	if c.feed.Custom || c.marker != "" || c.stop != "" || c.feed.SkipFeedPassed || slices.Contains(b.in.Unmade, c.feed.ID) ||
+	if on, known := b.in.Settings["schedule"]["scheduledUpdates"].(bool); known && !on {
+		return false
+	}
+	if c.feed.Custom || c.marker != "" || c.stop != "" || b.capPassed(c.feed.Name) || slices.Contains(b.in.Unmade, c.feed.ID) ||
 		present(c.path(".orig")) || keepsList(c) {
 		return false
 	}
