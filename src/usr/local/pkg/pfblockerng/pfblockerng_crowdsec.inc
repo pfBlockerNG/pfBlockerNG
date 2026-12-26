@@ -285,8 +285,8 @@ function pfb_crowdsec_rule_state(): array {
 
 /**
  * The Settings subtab's save (D4): store $values (pfb_crowdsec_validate()'s, over the section's other keys), then
- * pfb_crowdsec_resync() with whether a rule setting changed. The page then runs the save-mode pass, which sends the change to the peers
- * as the General save does.
+ * pfb_crowdsec_resync() with whether a rule setting changed. CrowdSec is independent of Updates (issue #6100), so the save also sends the
+ * change to the peers of a manual XMLRPC sync whose scope carries it; pfSense's HA sync carries it in the automatic mode.
  *
  * @param array<string, string> $values
  * @return bool FALSE when pfSense did not write config.xml (#4812): nothing is applied, and the settings read as stored again
@@ -299,6 +299,9 @@ function pfb_crowdsec_save(array $values): bool {
 		return FALSE;
 	}
 	pfb_crowdsec_resync($before !== pfb_crowdsec_rule_state());
+	if (pfb_sync_manual_scope() === 'policy') {	// the legacy scopes carry no CrowdSec section
+		pfblockerng_sync_on_changes();
+	}
 	return TRUE;
 }
 

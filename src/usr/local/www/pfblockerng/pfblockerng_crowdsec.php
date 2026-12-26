@@ -45,15 +45,11 @@ if ($_POST && isset($_POST['save'])) {
 	} elseif (!pfb_crowdsec_save($checked['values'])) {
 		$input_errors[] = gettext('CrowdSec: the configuration could not be written, so these settings were not saved.');
 	} else {
-		$savemsg = pfb_apply_update_start('pfb_core_call');
-		if ($savemsg === NULL) {
-			header('Location: ' . PFB_CROWDSEC_PAGE);
-			exit;
-		}
-		$settings = pfb_crowdsec_settings();
+		header('Location: ' . PFB_CROWDSEC_PAGE);
+		exit;
 	}
 }
-// #4788, #4812: after a save, written or refused, the form shows what is stored; never the key or the captcha secret
+// #4812: after a refused write the form shows what is stored; never the key or the captcha secret
 if (!$pconfig) {
 	foreach ($settings as $field => $value) {
 		$pconfig[$field] = $value instanceof PfbToggle ? $value->toStored() : $value;
@@ -70,10 +66,6 @@ include_once('head.inc');
 
 if ($input_errors) {
 	print_input_errors($input_errors);
-}
-// #3977: a save whose apply Update Core did not start says why (the change stays pending)
-if (!empty($savemsg)) {
-	print_info_box(htmlspecialchars($savemsg), 'warning');
 }
 
 pfb_crowdsec_display_tabs(PFB_CROWDSEC_PAGE);
