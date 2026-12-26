@@ -68,7 +68,7 @@ func TestAStoppedCategoryCarriesItsProvidersMarker(t *testing.T) {
 func TestACategoryWhoseNameAFeedHoldsIsRefused(t *testing.T) {
 	c := newCategoryFixture(t)
 	c.in.Settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "Ads", "action": "unbound",
-		"updateFrequency": "01hour", "customList": "", "feeds": []any{map[string]any{"header": "UT1_ads", "state": "enabled",
+		"updateFrequency": "01hour", "customList": "", "entries": []any{map[string]any{"header": "UT1_ads", "state": "enabled",
 			"format": "auto", "url": "file://" + filepath.Join(c.db, "UT1", "UT1_ads"), "credentials": ""}}}}}
 	in := c.in
 	in.Trigger, in.Scope, in.Force = "manual", "dnsbl", "none"

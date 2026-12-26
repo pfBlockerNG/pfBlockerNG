@@ -223,7 +223,7 @@ func TestTheMatchListGoesWithARowThatBecomesACountrysWithoutTheDatabase(t *testi
 	build(t, s, in)
 	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "198.51.100.0/24\n!198.51.100.1\n!198.51.100.2\n"})
 	s.Geo = nil
-	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)["format"] = "geoip"
 	build(t, s, in)
 	wantGenerated(t, s, "as a country's", map[string]string{})
 }
@@ -237,7 +237,7 @@ func TestTheMatchListOfDMaxGoesWithARowThatBecomesACountrysWithoutTheDatabase(t 
 	ofB := "203.0.113.0/24\n!203.0.113.3\n!203.0.113.4\n!203.0.113.5\n"
 	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "203.0.113.0/24\n!203.0.113.1\n!203.0.113.2\n", "pfB_Match_Rep_B_v4.txt": ofB})
 	s.Geo = nil
-	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)["format"] = "geoip"
 	build(t, s, in)
 	wantGenerated(t, s, "as a country's", map[string]string{"pfB_Match_Rep_B_v4.txt": ofB})
 }
@@ -325,7 +325,7 @@ func TestAnAliasMatchGroupGetsTheMatchListAtTheNextUpdate(t *testing.T) {
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryWhitelistAction": "match",
 		"countryWhitelist": []any{map[string]any{"code": "CN"}}}
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Watch", "action": "Alias_Match",
-		"listClass": "match", "updateFrequency": "01hour", "feeds": []any{map[string]any{"header": "Exempt", "state": "enabled", "format": "auto", "url": "file://" + file}}})
+		"listClass": "match", "updateFrequency": "01hour", "entries": []any{map[string]any{"header": "Exempt", "state": "enabled", "format": "auto", "url": "file://" + file}}})
 	fx.reply(t)
 
 	if _, err := fx.run(t, manual()); err != nil {

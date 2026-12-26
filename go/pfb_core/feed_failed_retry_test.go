@@ -39,7 +39,7 @@ func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 				"ingest":   map[string]any{"scheduledWorkDisabled": tc.off},
 				"schedule": map[string]any{"scheduledUpdates": true},
 				"feeds/ipv4": map[string]any{"groups": []any{map[string]any{"name": "Alpha", "action": "Deny_Inbound",
-					"updateFrequency": "01hour", "feeds": []any{map[string]any{"header": "Feed1", "state": "enabled",
+					"updateFrequency": "01hour", "entries": []any{map[string]any{"header": "Feed1", "state": "enabled",
 						"url": "https://example.org/f.txt"}}}}}}}
 			if tc.pending {
 				doc["platform"] = map[string]any{"pendingToken": "tok", "pendingApply": true}

@@ -5,7 +5,7 @@ import "testing"
 // Scenario (#4300): the last Update may have published a list that the settings have no more, and a feed can have the name that a Custom List would.
 func TestListKind(t *testing.T) {
 	kind := ListKind(map[string]map[string]any{"feeds/ipv4": {"groups": []any{
-		map[string]any{"name": "A", "customList": "", "feeds": []any{map[string]any{"header": "A_custom"}, map[string]any{"header": "Land", "format": "geoip"}}},
+		map[string]any{"name": "A", "customList": "", "entries": []any{map[string]any{"header": "A_custom"}, map[string]any{"header": "Land", "format": "geoip"}}},
 		map[string]any{"name": "B", "customList": "", "whoisConvert": true},
 		map[string]any{"name": "C", "customList": "192.0.2.1", "action": "Disabled"},
 	}}})

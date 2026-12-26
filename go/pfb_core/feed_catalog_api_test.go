@@ -133,7 +133,7 @@ func TestCoreGoesOnWithoutAFeedsBundle(t *testing.T) {
 // WHEN a GUI asks for the catalog THEN Core answers its version, the catalog as released, and every text in the locale asked,
 // or else in English (#5692, #5717).
 func TestGetFeedCatalogServesTheCatalogAndItsTexts(t *testing.T) {
-	bundle := &feedbundle.Bundle{Version: "v2026-12-23.1.aaaaaaa", Catalog: []byte(`{"ipv4":{"G":{"feeds":[{"url":"https://a.example/?a&b"}]}}}`),
+	bundle := &feedbundle.Bundle{Version: "v2026-12-23.1.aaaaaaa", Catalog: []byte(`{"ipv4":{"G":{"entries":[{"url":"https://a.example/?a&b"}]}}}`),
 		Texts: map[string]map[string]string{"en": {"a": "Hello", "b": "World"}, "pt": {"a": "Olá"}}}
 	waiting := ""
 	r := logRig{methods: feedCatalogMethods(func() (*feedbundle.Bundle, string) { return bundle, waiting }, nil)}

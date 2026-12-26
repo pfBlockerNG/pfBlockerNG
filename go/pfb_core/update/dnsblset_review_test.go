@@ -154,7 +154,7 @@ func TestAbsentOrMisshapenSettingsRefuseTheBuildAndDeleteNothing(t *testing.T) {
 		"groups not a list":     func(m map[string]map[string]any) { m["feeds/dnsbl"]["groups"] = "G" },
 		"a group not an object": func(m map[string]map[string]any) { m["feeds/dnsbl"]["groups"] = []any{"G"} },
 		"a group's feeds not a list": func(m map[string]map[string]any) {
-			m["feeds/dnsbl"]["groups"] = []any{map[string]any{"name": "G", "action": "unbound", "feeds": "A"}}
+			m["feeds/dnsbl"]["groups"] = []any{map[string]any{"name": "G", "action": "unbound", "entries": "A"}}
 		},
 		"policy groups not a list": func(m map[string]map[string]any) { m["policy/dnsbl"]["groups"] = 1 },
 		"providers not a list":     func(m map[string]map[string]any) { m["schedule"]["categoryProviders"] = map[string]any{} },

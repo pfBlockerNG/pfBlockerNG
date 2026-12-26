@@ -60,7 +60,7 @@ func TestARefusedListScriptNamesItsGroupsSetAndEachGroupOnce(t *testing.T) {
 	}
 	u := &updater{stages: map[string]*feedstage.Stage{"ipv4": stage, "ipv6": stage},
 		snap: map[string]map[string]any{"feeds/ipv6": {"groups": []any{map[string]any{"name": "G6",
-			"feeds": []any{map[string]any{"header": "F"}}}}}},
+			"entries": []any{map[string]any{"header": "F"}}}}}},
 		plan: worklist.Plan{Items: []worklist.Item{
 			item("ipv6", "F_v6", "G6", "pfblockerng.sh", ""),
 			item("ipv4", "X_v4", "A", "B|post|C", ""),

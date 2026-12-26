@@ -106,7 +106,7 @@ func TestASaveWritesOnceWhenItsReadSanitises(t *testing.T) {
 	f := newFakeAdapter(t, readReply(t, 7, nil))
 	st := loadFake(t, f, 0)
 	f.reply(jsonOf(t, map[string]any{"version": 1, "revision": 8, "settings": map[string]any{"feeds/ipv4": map[string]any{"groups": []any{
-		map[string]any{"name": "Pfb Group!", "action": "Deny_Inbound", "feeds": []any{}}}}}}))
+		map[string]any{"name": "Pfb Group!", "action": "Deny_Inbound", "entries": []any{}}}}}}))
 	f.writeReply(`{"version":1,"revision":9}`, readReply(t, 9, map[string]any{"control": true}))
 	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`)); err != nil {
 		t.Fatal(err)

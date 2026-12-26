@@ -30,7 +30,7 @@ func (fx *loopFixture) mustRun(t *testing.T, req Request) {
 func (fx *loopFixture) group(kind string) map[string]any {
 	if fx.settings["feeds/"+kind] == nil {
 		fx.settings["feeds/"+kind] = map[string]any{"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound",
-			"listClass": "deny", "updateFrequency": "01hour", "feeds": []any{}}}}
+			"listClass": "deny", "updateFrequency": "01hour", "entries": []any{}}}}
 	}
 	return fx.settings["feeds/"+kind]["groups"].([]any)[0].(map[string]any)
 }
@@ -125,7 +125,7 @@ func TestAReloadLeavesAChangePendingBesideADomainASList(t *testing.T) {
 	}{
 		{"another AS number", "AS64501", true, func(g map[string]any) { g["customList"] = "AS64500" }, "93.184.230.2"},
 		{"a typed list turned into one", "93.184.231.1", false, func(g map[string]any) { g["customList"], g["whoisConvert"] = "AS64500", true }, "93.184.230.2"},
-		{"the list as it was", "AS64501", true, func(g map[string]any) { g["feeds"] = g["feeds"].([]any)[:1] }, "93.184.231.2"},
+		{"the list as it was", "AS64501", true, func(g map[string]any) { g["entries"] = g["entries"].([]any)[:1] }, "93.184.231.2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
@@ -218,14 +218,14 @@ func TestAForcedDownloadBuildsANewFeedOfANeverList(t *testing.T) {
 				fx := newLoopFixture(t)
 				group := fx.group(tc.kind)
 				group["updateFrequency"] = "Never"
-				group["feeds"] = group["feeds"].([]any)[:1]
+				group["entries"] = group["entries"].([]any)[:1]
 				fx.answer(t, "tok-A", true)
 				fx.mustRun(t, manual())
 				for _, name := range []string{"A", "D"} {
 					touch(t, filepath.Join(fx.src, name+".txt"), "93.184.219.1\nother.example\n")
 				}
 				touch(t, filepath.Join(fx.src, "N.txt"), tc.added+"\n")
-				group["feeds"] = append(slices.Clone(group["feeds"].([]any)),
+				group["entries"] = append(slices.Clone(group["entries"].([]any)),
 					map[string]any{"header": "N", "state": "enabled", "url": "file://" + filepath.Join(fx.src, "N.txt")})
 				fx.answer(t, "tok-B", true)
 				fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: force})

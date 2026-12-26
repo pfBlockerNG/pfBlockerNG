@@ -11,13 +11,13 @@ import (
 // of adding a new one without its own keys (issue #3977).
 func TestALoadSanitisesStoredNamesAndHeadersAndWritesThemBack(t *testing.T) {
 	group := map[string]any{"name": "Pfb Group!", "action": "Deny_Inbound",
-		"feeds": []any{map[string]any{"header": "Pfb Header!1", "url": "https://feed.example/list"}}}
+		"entries": []any{map[string]any{"header": "Pfb Header!1", "url": "https://feed.example/list"}}}
 	f := newFakeAdapter(t, jsonOf(t, map[string]any{"version": 1, "revision": 7,
 		"settings": map[string]any{"feeds/ipv4": map[string]any{"groups": []any{group}}}}))
 	st := loadFake(t, f, 0)
 
 	g := projection(t, get(t, st), "feeds/ipv4").Value["groups"].([]any)[0].(map[string]any)
-	if name, header := g["name"], g["feeds"].([]any)[0].(map[string]any)["header"]; name != "PfbGroup" || header != "PfbHeader1" {
+	if name, header := g["name"], g["entries"].([]any)[0].(map[string]any)["header"]; name != "PfbGroup" || header != "PfbHeader1" {
 		t.Errorf("the loaded group is %v with header %v, want PfbGroup with header PfbHeader1", name, header)
 	}
 	w := f.lastWrite()
@@ -35,7 +35,7 @@ func TestALoadSanitisesStoredNamesAndHeadersAndWritesThemBack(t *testing.T) {
 // Settings already clean are not written: a Load is one read.
 func TestALoadOfCleanNamesWritesNothing(t *testing.T) {
 	group := map[string]any{"name": "PfbGroup", "action": "Deny_Inbound",
-		"feeds": []any{map[string]any{"header": "PfbHeader1", "url": "https://feed.example/list"}}}
+		"entries": []any{map[string]any{"header": "PfbHeader1", "url": "https://feed.example/list"}}}
 	f := newFakeAdapter(t, jsonOf(t, map[string]any{"version": 1, "revision": 7,
 		"settings": map[string]any{"feeds/ipv4": map[string]any{"groups": []any{group}}}}))
 	loadFake(t, f, 0)

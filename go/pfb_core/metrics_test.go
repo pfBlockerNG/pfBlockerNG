@@ -57,7 +57,7 @@ func newMetricsBox(t *testing.T) *metricsBox {
 		return map[string]any{"header": header, "state": state, "url": "https://example.org/" + header}
 	}
 	group := func(name, action string, feeds ...any) map[string]any {
-		return map[string]any{"name": name, "action": action, "updateFrequency": "01hour", "feeds": feeds}
+		return map[string]any{"name": name, "action": action, "updateFrequency": "01hour", "entries": feeds}
 	}
 	b := &metricsBox{t: t, backend: &csBackend{values: map[string]map[string]any{
 		"dns":          {"pfbDnsEnabled": true},

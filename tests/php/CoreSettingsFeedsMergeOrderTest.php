@@ -91,7 +91,7 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 	{
 		$rows = [self::row('X'), self::row('DNSBLIP'), self::row('Y')];
 		$stored = $this->writeV4([self::group('A', $rows)], static function (array $g): array {
-			$g[0]['feeds'] = array_reverse($g[0]['feeds']);
+			$g[0]['entries'] = array_reverse($g[0]['entries']);
 			return $g;
 		});
 
@@ -109,7 +109,7 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 	{
 		$rows = [self::row('F', 'https://example.org/one.txt'), self::row('G'), self::row('F', 'https://example.org/two.txt')];
 		$stored = $this->writeV4([self::group('A', $rows)], static function (array $g): array {
-			$g[0]['feeds'] = [$g[0]['feeds'][1]];
+			$g[0]['entries'] = [$g[0]['entries'][1]];
 			return $g;
 		});
 
@@ -121,7 +121,7 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 	{
 		$geoip = ['format' => 'geoip', 'state' => 'Hold', 'url' => 'NL Netherlands', 'header' => 'NL'];
 		$stored = $this->writeV4([self::group('A', [$geoip])], static function (array $g): array {
-			$g[0]['feeds'][0] = ['format' => 'auto', 'url' => 'https://example.org/nl.txt'] + $g[0]['feeds'][0];
+			$g[0]['entries'][0] = ['format' => 'auto', 'url' => 'https://example.org/nl.txt'] + $g[0]['entries'][0];
 			return $g;
 		});
 
@@ -133,7 +133,7 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 		$placeholder = ['format' => 'auto', 'state' => 'Disabled', 'url' => '', 'header' => ''];
 		$new = ['header' => 'New', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$stored = $this->writeV4([self::group('A', [$placeholder, self::row('Old')])], static function (array $g) use ($new): array {
-			$g[0]['feeds'][] = $new;
+			$g[0]['entries'][] = $new;
 			return $g;
 		});
 
@@ -149,13 +149,13 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 		$settings = $read['settings'];
 		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
 		$group = ['name' => 'A', 'action' => 'Deny_Inbound', 'updateFrequency' => 'Never', 'bindAddress' => '', 'bindAddressV6' => '',
-			'customList' => '', 'suppressionCidr' => 0, 'whoisConvert' => FALSE, 'listClass' => 'deny', 'feeds' => [$feed]];
+			'customList' => '', 'suppressionCidr' => 0, 'whoisConvert' => FALSE, 'listClass' => 'deny', 'entries' => [$feed]];
 		$settings['feeds/ipv4']['groups'] = [$group, ['name' => 'B'] + $group];
 
 		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
 
 		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, 'one file per header in the type\'s directory: ' . json_encode($reply));
-		$this->assertSame('feeds/ipv4.groups[1].feeds[0].header', $reply['error']['fieldErrors'][0]['field'] ?? NULL, json_encode($reply));
+		$this->assertSame('feeds/ipv4.groups[1].entries[0].header', $reply['error']['fieldErrors'][0]['field'] ?? NULL, json_encode($reply));
 	}
 
 	public function testTheReadLeavesOutAHeaderAnEarlierGroupOfTheTypeHas(): void
@@ -165,13 +165,13 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 
 		$groups = $this->backend(['version' => 1, 'op' => 'read'])['settings']['feeds/ipv4']['groups'];
 
-		$this->assertSame([['F'], ['G']], [array_column($groups[0]['feeds'], 'header'), array_column($groups[1]['feeds'], 'header')]);
+		$this->assertSame([['F'], ['G']], [array_column($groups[0]['entries'], 'header'), array_column($groups[1]['entries'], 'header')]);
 	}
 
 	public function testDeletingAHeaderDeletesItsDuplicateInAnotherGroup(): void
 	{
 		$stored = $this->writeV4([self::group('A', [self::row('F')]), self::group('B', [self::row('F'), self::row('G')])], static function (array $g): array {
-			$g[0]['feeds'] = [];
+			$g[0]['entries'] = [];
 			return $g;
 		});
 
@@ -185,7 +185,7 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 		$stored = $this->writeV4([self::group('A', [self::row('F')]), $hidden], static function (array $g): array {
 			$thisNames = array_column($g, 'name');
 			self::assertSame(['A'], $thisNames, 'the unresolved group does not project');
-			$g[0]['feeds'] = [];
+			$g[0]['entries'] = [];
 			return $g;
 		});
 

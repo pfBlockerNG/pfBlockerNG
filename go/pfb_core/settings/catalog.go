@@ -32,7 +32,7 @@ func fromCatalog(id string, values map[string]any, catalog feedbundle.Catalog) {
 		return
 	}
 	for _, group := range items(values, "groups") {
-		for _, feed := range items(group, "feeds") {
+		for _, feed := range items(group, "entries") {
 			id, _ := feed["catalogFeed"].(string)
 			source, ok := catalog.Feeds[kind][id]
 			if !ok {

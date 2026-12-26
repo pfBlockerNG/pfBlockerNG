@@ -740,7 +740,7 @@ func (b *builder) feeds(scope string) []listed {
 				continue
 			}
 			walked := text(group, "updateFrequency") != "Never"
-			for _, row := range list(group, "feeds") {
+			for _, row := range list(group, "entries") {
 				if text(row, "state") != "disabled" && text(row, "url") != "" {
 					f := feedFor(kind, group, row, b.in.Settings["credentials"])
 					f.Never = !walked && f.Format != "geoip" // which asks no source

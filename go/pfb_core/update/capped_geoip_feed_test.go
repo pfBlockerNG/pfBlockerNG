@@ -27,7 +27,7 @@ func TestNewCountryDataReachesAGeoIPFeedPastTheRetryCap(t *testing.T) {
 				fx.settings["ingest"]["skipFeedLimit"] = 1
 				groups := fx.settings["feeds/ipv4"]
 				groups["groups"] = append(groups["groups"].([]any), map[string]any{"name": "Geo", "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour",
-					"feeds": []any{map[string]any{"header": "GeoNL", "state": "enabled", "format": "geoip", "url": "NL"}}})
+					"entries": []any{map[string]any{"header": "GeoNL", "state": "enabled", "format": "geoip", "url": "NL"}}})
 				fx.reply(t)
 				if listed {
 					touch(t, country, "93.184.219.0/24\n")

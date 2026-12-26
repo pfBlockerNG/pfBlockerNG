@@ -327,9 +327,9 @@ func newLoopFixture(t *testing.T) *loopFixture {
 		"policy/ip":    {"dedup": true},
 		"policy/dnsbl": {"enabled": true, "dnsblIpAction": "Deny_Inbound"},
 		"feeds/ipv4": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny",
-			"updateFrequency": "01hour", "feeds": []any{feed("A"), feed("B")}}}},
+			"updateFrequency": "01hour", "entries": []any{feed("A"), feed("B")}}}},
 		"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "updateFrequency": "01hour",
-			"feeds": []any{map[string]any{"header": "D", "state": "enabled", "url": "file://" + filepath.Join(fx.src, "D.txt"), "action": "deny"}}}}},
+			"entries": []any{map[string]any{"header": "D", "state": "enabled", "url": "file://" + filepath.Join(fx.src, "D.txt"), "action": "deny"}}}}},
 		"hooks": {"rows": []any{map[string]any{"id": "0", "when": "pre", "script": "hook_pre_rec.sh", "enabled": true},
 			map[string]any{"id": "1", "when": "post", "script": "hook_post_rec.sh", "enabled": true}}},
 	}
@@ -504,8 +504,8 @@ func manual() Request { return Request{Trigger: "manual", Scope: "both", Force: 
 // own file; the outcome file says GeoIP is ready; the closing report and the marker's consumption follow.
 func TestAManualUpdateBuildsPublishesAppliesAndSettles(t *testing.T) {
 	fx := newLoopFixture(t)
-	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"] = append(
-		fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any),
+	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"] = append(
+		fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any),
 		map[string]any{"header": "C", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "C.txt")})
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
 		map[string]any{"id": "UT1", "title": "UT1", "selected": true, "categories": "ads"}}}

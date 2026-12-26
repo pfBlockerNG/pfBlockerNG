@@ -67,7 +67,7 @@ func checkCredentialReferences(before, after map[string]map[string]any) []FieldE
 	var had []credentialGap
 	for _, kind := range feedKinds {
 		for _, g := range items(before["feeds/"+kind], "groups") {
-			for _, feed := range items(g, "feeds") {
+			for _, feed := range items(g, "entries") {
 				if g["action"] != "Disabled" {
 					had = append(had, credentialGaps(before, kind, feed)...)
 				}
@@ -80,14 +80,14 @@ func checkCredentialReferences(before, after map[string]map[string]any) []FieldE
 			if g["action"] == "Disabled" {
 				continue
 			}
-			for j, feed := range items(g, "feeds") {
+			for j, feed := range items(g, "entries") {
 				var fields []string
 				for _, gap := range credentialGaps(after, kind, feed) {
 					if !slices.Contains(had, gap) {
 						fields = append(fields, gap.field)
 					}
 				}
-				path := fmt.Sprintf("feeds/%s.groups[%d].feeds[%d].credential", kind, i, j)
+				path := fmt.Sprintf("feeds/%s.groups[%d].entries[%d].credential", kind, i, j)
 				switch {
 				case fields == nil:
 				case fields[0] == "":
@@ -110,14 +110,14 @@ func checkScriptReferences(values map[string]map[string]any, hasScript func(name
 			if g["action"] == "Disabled" {
 				continue
 			}
-			for j, feed := range items(g, "feeds") {
+			for j, feed := range items(g, "entries") {
 				if feed["state"] == "disabled" {
 					continue
 				}
 				for _, slot := range []string{"pre", "post"} {
 					// "0" is no name either, as an Update reads it
 					if name := feed[slot+"Script"].(string); name != "" && name != "0" && !hasScript(name, kind, slot) {
-						errs = append(errs, at(fmt.Sprintf("feeds/%s.groups[%d].feeds[%d].%sScript", kind, i, j, slot), unknownListScript.With(name)))
+						errs = append(errs, at(fmt.Sprintf("feeds/%s.groups[%d].entries[%d].%sScript", kind, i, j, slot), unknownListScript.With(name)))
 					}
 				}
 			}

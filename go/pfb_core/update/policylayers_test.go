@@ -23,7 +23,7 @@ import (
 func clientSettings(t *testing.T, policies string, more ...string) map[string]map[string]any {
 	t.Helper()
 	group := func(name, action string) string {
-		return `{"name":"` + name + `","action":"` + action + `","feeds":[{"header":"` + name + `_feed","url":"https://example.org/` + name + `"}]}`
+		return `{"name":"` + name + `","action":"` + action + `","entries":[{"header":"` + name + `_feed","url":"https://example.org/` + name + `"}]}`
 	}
 	doc := `{"feeds/dnsbl":{"groups":[` + group("Ads", "unbound") + `,` + group("Games", "unbound") + `,` + group("Off", "Disabled") + `]},
 		"schedule":{"categoryUpdates":true,"categoryProviders":[{"id":"ut1","title":"UT1","selected":true,"categories":"adult"}]},

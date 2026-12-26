@@ -158,7 +158,7 @@ func TestAStoppedCategoryKeepsItsProvidersMarker(t *testing.T) {
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
 		map[string]any{"id": "UT1", "title": "UT1", "selected": true, "categories": "ads,games"}}}
 	group := fx.settings["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)
-	group["feeds"] = append(group["feeds"].([]any), map[string]any{"header": "UT1_ads", "state": "enabled",
+	group["entries"] = append(group["entries"].([]any), map[string]any{"header": "UT1_ads", "state": "enabled",
 		"url": "file://" + filepath.Join(fx.src, "UT1_ads.txt"), "action": "deny"})
 	fx.reply(t)
 	touch(t, filepath.Join(fx.src, "UT1_ads.txt"), "feed.example\n")

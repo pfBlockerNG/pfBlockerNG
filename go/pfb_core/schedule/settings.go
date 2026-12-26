@@ -116,9 +116,9 @@ func groupsOf(projection map[string]any, family string, overrides map[string]map
 				group[k] = v
 			}
 		}
-		feedList, ok := g["feeds"].([]any)
+		feedList, ok := g["entries"].([]any)
 		if !ok {
-			return nil, fmt.Errorf("feeds/%s: groups[%d].feeds is not a list", family, i)
+			return nil, fmt.Errorf("feeds/%s: groups[%d].entries is not a list", family, i)
 		}
 		rows := make([]any, 0, len(feedList))
 		for j, rawFeed := range feedList {
@@ -126,7 +126,7 @@ func groupsOf(projection map[string]any, family string, overrides map[string]map
 			stateName, _ := f["state"].(string)
 			state, known := feedStates[stateName]
 			if !ok || !known {
-				return nil, fmt.Errorf("feeds/%s: groups[%d].feeds[%d] is not a feed with a known state", family, i, j)
+				return nil, fmt.Errorf("feeds/%s: groups[%d].entries[%d] is not a feed with a known state", family, i, j)
 			}
 			rows = append(rows, map[string]any{"header": f["header"], "url": f["url"], "state": state})
 		}

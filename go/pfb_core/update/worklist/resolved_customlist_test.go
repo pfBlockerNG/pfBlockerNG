@@ -45,7 +45,7 @@ func runCustom(t *testing.T, stage *feedstage.Stage, kind, class, text string, r
 	in := Input{Trigger: "manual", Scope: "ip", Force: "none", Stages: map[string]*feedstage.Stage{kind: stage},
 		Settings: map[string]map[string]any{"feeds/ipv4": empty, "feeds/ipv6": empty, "feeds/dnsbl": empty}}
 	in.Settings["feeds/"+kind] = map[string]any{"groups": []any{map[string]any{"name": "G", "action": "Deny_Both", "listClass": class,
-		"updateFrequency": "01hour", "customList": text, "whoisConvert": resolved, "suppressionCidr": int64(0), "feeds": []any{}}}}
+		"updateFrequency": "01hour", "customList": text, "whoisConvert": resolved, "suppressionCidr": int64(0), "entries": []any{}}}}
 	item := onlyItem(t, build(t, in))
 	result := stage.Run(context.Background(), item.Feed, item.Change)
 	list, err := os.ReadFile(filepath.Join(stage.Paths.FeedDir, item.Feed.Name+".parsed.ip"))

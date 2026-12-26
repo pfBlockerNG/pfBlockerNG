@@ -444,9 +444,9 @@ func TestASavedFeedReachesCoreAndItsCredentialsNeverAppearInARead(t *testing.T) 
 		t.Fatalf("Core holds the feed before the page saved it: %s", r.body)
 	}
 	saved := `{"version":1,"revision":6,"settings":{"dns":{},` +
-		`"feeds/ipv4":{"groups":[{"name":"Spamhaus","action":"Deny_Inbound","feeds":[` +
+		`"feeds/ipv4":{"groups":[{"name":"Spamhaus","action":"Deny_Inbound","entries":[` +
 		`{"header":"DROP","url":"https://www.spamhaus.org/drop/drop.txt","credentials":"user:s3cret"}]}]},` +
-		`"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","feeds":[{"header":"Hosts","url":"https://example.com/hosts","action":"permit"}]}]}}}`
+		`"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","entries":[{"header":"Hosts","url":"https://example.com/hosts","action":"permit"}]}]}}}`
 	f.reply(saved)
 	changed := c.post("SettingsChanged", `{}`)
 	for _, r := range []reply{changed, c.post("GetSettings", `{}`), c.post("GetSettings", `{"projectionIds":["feeds/ipv4","feeds/dnsbl"]}`)} {

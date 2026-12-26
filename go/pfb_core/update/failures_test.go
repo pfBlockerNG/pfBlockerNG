@@ -65,7 +65,7 @@ func groupOf(fx *loopFixture, projection string) map[string]any {
 
 // setPreScript gives the first IPv4 group's feeds, or those of the headers alone, the pre-script name.
 func setPreScript(fx *loopFixture, name string, headers ...string) {
-	for _, row := range rows(groupOf(fx, "feeds/ipv4")["feeds"]) {
+	for _, row := range rows(groupOf(fx, "feeds/ipv4")["entries"]) {
 		if len(headers) == 0 || slices.Contains(headers, str(row, "header")) {
 			row["preScript"] = name
 		}
@@ -108,7 +108,7 @@ func TestAnOpenFailureNamesTheFeedAndItsGroup(t *testing.T) {
 // THEN the failure is rsync's, with its exit code, and holds neither what rsync printed nor the login.
 func TestARefusedRsyncLoginIsAnRsyncFailureWithItsExitCode(t *testing.T) {
 	fx := newLoopFixture(t)
-	groupOf(fx, "feeds/ipv4")["feeds"] = []any{map[string]any{"header": "A", "state": "enabled", "format": "rsync",
+	groupOf(fx, "feeds/ipv4")["entries"] = []any{map[string]any{"header": "A", "state": "enabled", "format": "rsync",
 		"url": "rsync://192.0.2.9/feeds/list.txt", "credentials": "someuser:hunter2"}}
 	fx.reply(t)
 	loop := fx.loop()
@@ -187,10 +187,10 @@ func TestAFeedThatDownloadsClosesItsOwnFailure(t *testing.T) {
 func TestAFeedThatLeavesTheSettingsClosesItsFailure(t *testing.T) {
 	for name, change := range map[string]func(fx *loopFixture){
 		"removed": func(fx *loopFixture) {
-			groupOf(fx, "feeds/ipv4")["feeds"] = groupOf(fx, "feeds/ipv4")["feeds"].([]any)[1:]
+			groupOf(fx, "feeds/ipv4")["entries"] = groupOf(fx, "feeds/ipv4")["entries"].([]any)[1:]
 		},
 		"disabled": func(fx *loopFixture) {
-			groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)["state"] = "disabled"
+			groupOf(fx, "feeds/ipv4")["entries"].([]any)[0].(map[string]any)["state"] = "disabled"
 		},
 		"its group disabled": func(fx *loopFixture) {
 			groupOf(fx, "feeds/ipv4")["action"] = "Disabled"
@@ -211,7 +211,7 @@ func TestAHeldFeedClosesItsFailure(t *testing.T) {
 	for _, frequency := range []string{"01hour", "Never"} {
 		fx := failingFeeds(t)
 		group := groupOf(fx, "feeds/ipv4")
-		group["updateFrequency"], group["feeds"].([]any)[0].(map[string]any)["state"] = frequency, "hold"
+		group["updateFrequency"], group["entries"].([]any)[0].(map[string]any)["state"] = frequency, "hold"
 		fx.reply(t)
 		must(t, fx, manual(), 2000, false)
 		wantOpen(t, fx, "on hold, "+frequency, openD)
@@ -314,7 +314,7 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
 			// as a whois feed set to Never and without its saved copy, it is left as it is: nothing settles its failure (issue #5857)
 			group, baseline := groupOf(fx, "feeds/ipv4"), filepath.Join(fx.db, "original", "A_v4.orig")
-			feed := group["feeds"].([]any)[0].(map[string]any)
+			feed := group["entries"].([]any)[0].(map[string]any)
 			frequency, format, url := group["updateFrequency"], feed["format"], feed["url"]
 			group["updateFrequency"], feed["format"], feed["url"] = "Never", "whois", "feed.example"
 			fx.reply(t)
@@ -657,10 +657,10 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 			"schedule": {"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1", "title": "UT1", "selected": true,
 				"categories": "ads"}}},
 			"feeds/ipv4": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny",
-				"feeds": []any{map[string]any{"header": "A", "preScript": "pre.sh", "state": "enabled", "format": "auto", "url": "https://lists.example/a"}}}}},
+				"entries": []any{map[string]any{"header": "A", "preScript": "pre.sh", "state": "enabled", "format": "auto", "url": "https://lists.example/a"}}}}},
 			// a feed that holds the name of the selected category, which is not run then, but still asked for
 			"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound",
-				"feeds": []any{map[string]any{"header": "UT1_ads", "postScript": "post.sh", "state": "enabled", "url": "https://lists.example/d"}}}}},
+				"entries": []any{map[string]any{"header": "UT1_ads", "postScript": "post.sh", "state": "enabled", "url": "https://lists.example/d"}}}}},
 			"policy/clients": {"policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true}}},
 		}
 	}
@@ -680,7 +680,7 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		"category":      {func(s map[string]map[string]any) { rows(s["schedule"]["categoryProviders"])[0]["categories"] = "games" }, all[9:10]},
 		"policy":        {func(s map[string]map[string]any) { rows(s["policy/clients"]["policies"])[0]["enabled"] = false }, all[11:12]},
 		"scripts": {func(s map[string]map[string]any) {
-			rows(rows(s["feeds/ipv4"]["groups"])[0]["feeds"])[0]["preScript"] = ""
+			rows(rows(s["feeds/ipv4"]["groups"])[0]["entries"])[0]["preScript"] = ""
 		}, all[2:3]},
 		"group": {func(s map[string]map[string]any) { s["feeds/ipv4"]["groups"] = []any{} }, all[:3]},
 	} {
@@ -701,7 +701,7 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 // A feed that waits for a value of its credential set says which in its params.
 func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
 	fx := newLoopFixture(t)
-	feed := groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)
+	feed := groupOf(fx, "feeds/ipv4")["entries"].([]any)[0].(map[string]any)
 	feed["url"], feed["credential"] = "https://lists.example/{key}", "vendor"
 	fx.reply(t)
 	must(t, fx, manual(), 1000, false)

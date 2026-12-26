@@ -23,7 +23,7 @@ func TestAFeedSourceMustReadBackAsWritten(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := open(t, t.TempDir())
-			text := `{"feeds/ipv4": {"groups": [{"name": "G", "feeds": [` + c.feed + `]}]}}`
+			text := `{"feeds/ipv4": {"groups": [{"name": "G", "entries": [` + c.feed + `]}]}}`
 			if err := st.Validate(changes(t, text)); (err == nil) != c.valid {
 				t.Errorf("Validate(%s) = %v, want valid %v", text, err, c.valid)
 			}

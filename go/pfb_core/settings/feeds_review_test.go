@@ -12,13 +12,13 @@ import (
 // group of the projection, not only within its group.
 func TestAFeedHeaderIsUniqueAcrossTheGroupsOfAType(t *testing.T) {
 	st := open(t, t.TempDir())
-	distinct := `{"feeds/dnsbl": {"groups": [{"name": "A", "feeds": [{"header": "F", "state": "disabled"}]}, {"name": "B", "feeds": [{"header": "G", "state": "disabled"}]}]}}`
+	distinct := `{"feeds/dnsbl": {"groups": [{"name": "A", "entries": [{"header": "F", "state": "disabled"}]}, {"name": "B", "entries": [{"header": "G", "state": "disabled"}]}]}}`
 	if err := st.Validate(changes(t, distinct)); err != nil {
 		t.Fatalf("Validate refused distinct headers: %v", err)
 	}
 	repeated := strings.Replace(distinct, `"G"`, `"F"`, 1)
 	err := st.Validate(changes(t, repeated))
-	if err == nil || !strings.Contains(err.Error(), "feeds/dnsbl.groups[1].feeds[0].header") {
+	if err == nil || !strings.Contains(err.Error(), "feeds/dnsbl.groups[1].entries[0].header") {
 		t.Fatalf("Validate(%s) = %v, want the second group's header refused", repeated, err)
 	}
 }
@@ -32,7 +32,7 @@ func TestAnEditedFeedKeepsItsCredentialsUnlessTheSaveClearsThem(t *testing.T) {
 	}
 	saved := func(revision uint64, feed string) string {
 		t.Helper()
-		if _, err := st.Save(t.Context(), changes(t, `{"feeds/ipv4": {"groups": [{"name": "G", "feeds": [`+feed+`]}]}}`)); err != nil {
+		if _, err := st.Save(t.Context(), changes(t, `{"feeds/ipv4": {"groups": [{"name": "G", "entries": [`+feed+`]}]}}`)); err != nil {
 			t.Fatal(err)
 		}
 		return jsonOf(t, st.values["feeds/ipv4"])
@@ -67,12 +67,12 @@ func TestAScriptNameIsAPlainFileName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			text := fmt.Sprintf(`{"feeds/ipv4": {"groups": [{"name": "G", "feeds": [{"header": "F", "state": "disabled", %q: %s}]}]}}`, field, quoted)
+			text := fmt.Sprintf(`{"feeds/ipv4": {"groups": [{"name": "G", "entries": [{"header": "F", "state": "disabled", %q: %s}]}]}}`, field, quoted)
 			err = st.Validate(changes(t, text))
 			switch {
 			case ok && err != nil:
 				t.Errorf("Validate(%s) = %v, want %s %q accepted", text, err, field, name)
-			case !ok && (err == nil || !strings.Contains(err.Error(), "feeds/ipv4.groups[0].feeds[0]."+field)):
+			case !ok && (err == nil || !strings.Contains(err.Error(), "feeds/ipv4.groups[0].entries[0]."+field)):
 				t.Errorf("Validate(%s) = %v, want %s %q refused by name", text, err, field, name)
 			}
 		}
@@ -96,27 +96,27 @@ func TestAGroupHasNoScript(t *testing.T) {
 // whichever of the two it adds. A pair stored before still loads and stands in no save's way.
 func TestNoFeedTakesTheHeaderOfAGroupsOwnEntries(t *testing.T) {
 	group := func(name, custom, header string) string {
-		return fmt.Sprintf(`{"name": %q, "customList": %q, "feeds": [{"header": %q, "url": "https://a.example/l"}]}`, name, custom, header)
+		return fmt.Sprintf(`{"name": %q, "customList": %q, "entries": [{"header": %q, "url": "https://a.example/l"}]}`, name, custom, header)
 	}
 	groups := func(kind string, list ...string) string {
 		return `{"feeds/` + kind + `": {"groups": [` + strings.Join(list, ", ") + `]}}`
 	}
 	const own = "192.0.2.1"
 	for _, c := range []struct{ why, stored, change, field, group string }{
-		{"the group's own feed", `{}`, groups("ipv4", group("A", own, "A_custom")), "feeds/ipv4.groups[0].feeds[0].header", "A"},
-		{"a feed of a group before", `{}`, groups("ipv6", group("B", "", "A_custom"), group("A", own, "x")), "feeds/ipv6.groups[0].feeds[0].header", "A"},
-		{"a feed of a group after", `{}`, groups("dnsbl", group("A", own, "x"), group("B", "", "A_custom")), "feeds/dnsbl.groups[1].feeds[0].header", "A"},
+		{"the group's own feed", `{}`, groups("ipv4", group("A", own, "A_custom")), "feeds/ipv4.groups[0].entries[0].header", "A"},
+		{"a feed of a group before", `{}`, groups("ipv6", group("B", "", "A_custom"), group("A", own, "x")), "feeds/ipv6.groups[0].entries[0].header", "A"},
+		{"a feed of a group after", `{}`, groups("dnsbl", group("A", own, "x"), group("B", "", "A_custom")), "feeds/dnsbl.groups[1].entries[0].header", "A"},
 		{"a group without own entries", `{}`, groups("ipv4", group("A", "", "A_custom")), "", ""},
 		{"another name", `{}`, groups("ipv4", group("A", own, "a_custom")), "", ""},
 		{"another type's group", `{}`, strings.TrimSuffix(groups("ipv4", group("A", own, "x")), "}") + "," + groups("ipv6", group("B", "", "A_custom"))[1:], "", ""},
 		{"own entries added beside the feed", groups("ipv4", group("A", "", "A_custom")), groups("ipv4", group("A", own, "A_custom")),
-			"feeds/ipv4.groups[0].feeds[0].header", "A"},
+			"feeds/ipv4.groups[0].entries[0].header", "A"},
 		{"a stored pair, with another edit", groups("ipv4", group("A", own, "A_custom")), groups("ipv4", group("A", own+"\n192.0.2.2", "A_custom"), group("B", own, "y")), "", ""},
 		{"a stored pair, and another projection", groups("ipv4", group("A", own, "A_custom")), `{"dns": {"replyLogging": false}}`, "", ""},
 		{"a stored pair's header under another group's own entries", groups("ipv4", group("A", own, "A_custom"), group("B", own, "y")),
-			groups("ipv4", group("C", own, "A_custom"), group("A", own, "y")), "feeds/ipv4.groups[0].feeds[0].header", "A"},
+			groups("ipv4", group("C", own, "A_custom"), group("A", own, "y")), "feeds/ipv4.groups[0].entries[0].header", "A"},
 		{"a new pair beside a stored one", groups("ipv4", group("A", own, "A_custom")), groups("ipv4", group("A", own, "A_custom"), group("B", own, "B_custom")),
-			"feeds/ipv4.groups[1].feeds[0].header", "B"},
+			"feeds/ipv4.groups[1].entries[0].header", "B"},
 	} {
 		dir := t.TempDir()
 		st := open(t, dir)

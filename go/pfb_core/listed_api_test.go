@@ -46,10 +46,10 @@ func listedSettings() map[string]map[string]any {
 	}
 	return map[string]map[string]any{
 		"feeds/ipv4": {"groups": []any{
-			map[string]any{"name": "Abuse", "action": "Deny_Both", "listClass": "deny", "customList": "x", "feeds": []any{feed("A1", "auto"), feed("Land", "geoip")}},
-			map[string]any{"name": "Good", "action": "Permit_Outbound", "listClass": "permit", "feeds": []any{feed("P1", "auto")}},
-			map[string]any{"name": "Spam", "action": "Alias_Deny", "listClass": "deny", "feeds": []any{feed("S1", "auto")}}}},
-		"feeds/ipv6": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Both", "listClass": "deny", "feeds": []any{feed("A1", "auto")}}}},
+			map[string]any{"name": "Abuse", "action": "Deny_Both", "listClass": "deny", "customList": "x", "entries": []any{feed("A1", "auto"), feed("Land", "geoip")}},
+			map[string]any{"name": "Good", "action": "Permit_Outbound", "listClass": "permit", "entries": []any{feed("P1", "auto")}},
+			map[string]any{"name": "Spam", "action": "Alias_Deny", "listClass": "deny", "entries": []any{feed("S1", "auto")}}}},
+		"feeds/ipv6": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Both", "listClass": "deny", "entries": []any{feed("A1", "auto")}}}},
 		"policy/ip":  {"suppressionV4": []any{map[string]any{"cidr": "203.0.113.0/24"}}, "suppressionV6": []any{map[string]any{"cidr": "2001:db8:1::/48"}}},
 		"ingest":     {"suppression": true},
 	}

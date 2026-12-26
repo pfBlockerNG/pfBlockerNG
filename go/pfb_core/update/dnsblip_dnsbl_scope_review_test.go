@@ -21,7 +21,7 @@ func TestADNSBLUpdateKeepsAUserGroupsSetNamedDNSBLIP(t *testing.T) {
 	touch(t, filepath.Join(fx.src, "C.txt"), "93.184.218.1\n")
 	feed := map[string]any{"header": "C", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "C.txt")}
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "DNSBLIP",
-		"action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "feeds": []any{feed}})
+		"action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "entries": []any{feed}})
 	fx.reply(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestADNSBLUpdateWritesNothingOfTheIPSide(t *testing.T) {
 	if len(before) < 3 {
 		t.Fatalf("before: the IP side holds %q, want Abuse's lists and ipsets.state", slices.Sorted(maps.Keys(before)))
 	}
-	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[1].(map[string]any)["state"] = "disabled"
+	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[1].(map[string]any)["state"] = "disabled"
 	fx.reply(t)
 	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n151.101.1.7\n151.101.1.8\n")
 	touch(t, filepath.Join(fx.geoip, "cc", ".geo_catalog"), `{"kind":"page","name":"Other"}`+"\n")
@@ -291,7 +291,7 @@ func TestADNSBLUpdateReadsNoIPFeedsList(t *testing.T) {
 func TestADNSBLUpdateLeavesNoHoleWherePMaxCollapsedAnIPGroup(t *testing.T) {
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": 2, "pMax": true, "pMaxLimit": 2}
-	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["header"] = "Spam"
+	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)["header"] = "Spam"
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n151.101.1.1\n151.101.1.2\n")
 	fx.reply(t)
 	if _, err := fx.run(t, manual()); err != nil {
@@ -336,7 +336,7 @@ const baseIPState = `{"order":["Spam_v4","B_v4","DNSBLIP_v4","DNSBLIP_v6"],"inpu
 func TestAnUpgradeMovesPMaxsCollapsedRowOffDNSBLIP(t *testing.T) {
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": 2, "pMax": true, "pMaxLimit": 2}
-	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["header"] = "Spam"
+	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)["header"] = "Spam"
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n151.101.1.1\n151.101.1.2\n")
 	fx.reply(t)
 	if _, err := fx.run(t, manual()); err != nil {
@@ -365,7 +365,7 @@ func TestADNSBLUpdateReportsThatDNSBLIPTakesAStoredGroupsID(t *testing.T) {
 	touch(t, filepath.Join(fx.src, "C.txt"), "93.184.218.1\n")
 	feed := map[string]any{"header": "C", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "C.txt")}
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "DNSBLIP",
-		"action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "feeds": []any{feed}})
+		"action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "entries": []any{feed}})
 	fx.reply(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

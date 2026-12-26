@@ -33,7 +33,7 @@ final class CoreSettingsRevisionKeyTest extends TestCase
 	/** Settings with one feed whose credentials are $credentials. @return array<string, mixed> */
 	private static function settings(string $credentials): array
 	{
-		return ['dns' => ['control' => FALSE], 'feeds/ipv4' => ['groups' => [['name' => 'G', 'feeds' => [
+		return ['dns' => ['control' => FALSE], 'feeds/ipv4' => ['groups' => [['name' => 'G', 'entries' => [
 			['header' => 'F', 'url' => 'https://example.org/f', 'credentials' => $credentials],
 		]]]]];
 	}

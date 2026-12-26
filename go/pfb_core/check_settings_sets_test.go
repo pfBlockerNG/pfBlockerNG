@@ -47,7 +47,7 @@ func TestCheckSettingsNamesTheFirewallSets(t *testing.T) {
 	doc := `{` + geoipDocument(map[string]string{"Africa": `"action":"Permit_Inbound","listClass":"permit","countriesV4":[{"code":"ZA"}],"countriesV6":[{"code":"ZA"}]`}) + `,` +
 		dnsblipOn + `,
 		"policy/ip":{"aggregates":[{"class":"match"},{"class":"deny"}]},
-		"feeds/ipv4":{"groups":[{"name":"Zeta","action":"Deny_Inbound","listClass":"deny","feeds":[{"header":"Z","url":"https://example.org/z"}]},` +
+		"feeds/ipv4":{"groups":[{"name":"Zeta","action":"Deny_Inbound","listClass":"deny","entries":[{"header":"Z","url":"https://example.org/z"}]},` +
 		ipGroupWith("Abuse", "Deny_Inbound", "deny") + `]},
 		"feeds/ipv6":{"groups":[{"name":"Six","action":"Match_Outbound","listClass":"match","customList":"2001:db8::1"}]}}`
 	want := []string{
@@ -98,7 +98,7 @@ func TestCheckSettingsNamesEachActionAndDirection(t *testing.T) {
 // fault) is not named, and an id two groups take is named once, for the set Core builds itself.
 func TestCheckSettingsNamesOnlyTheSetsAnUpdatePublishes(t *testing.T) {
 	feeds := func(state string) string {
-		return `{"feeds/ipv4":{"groups":[{"name":"A","action":"Deny_Both","listClass":"deny","feeds":[{"header":"F","state":"` + state + `","url":"https://example.org/f"}]}]}}`
+		return `{"feeds/ipv4":{"groups":[{"name":"A","action":"Deny_Both","listClass":"deny","entries":[{"header":"F","state":"` + state + `","url":"https://example.org/f"}]}]}}`
 	}
 	groups := func(g ...string) string { return `{"feeds/ipv4":{"groups":[` + strings.Join(g, ",") + `]}}` }
 	for _, tc := range []struct {

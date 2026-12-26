@@ -514,7 +514,7 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 		if g.action == "" || g.action == "Disabled" || !slices.Contains(classes, g.class) {
 			continue
 		}
-		for _, row := range rows(group["feeds"]) {
+		for _, row := range rows(group["entries"]) {
 			if str(row, "state") != "disabled" && str(row, "url") != "" {
 				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix, country: str(row, "format") == "geoip"})
 			}

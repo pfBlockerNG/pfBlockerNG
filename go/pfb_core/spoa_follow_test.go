@@ -115,7 +115,7 @@ func TestASPOAFilterChangeNamesTheListsAsTheirUpdateDid(t *testing.T) {
 	}
 	group := func(state string) map[string]any {
 		return map[string]any{"groups": []any{map[string]any{"name": "G", "action": "Deny_Inbound",
-			"feeds": []any{map[string]any{"header": "F", "state": state, "url": "https://example.org/f.txt"}}}}}
+			"entries": []any{map[string]any{"header": "F", "state": state, "url": "https://example.org/f.txt"}}}}}
 	}
 	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}, "feeds/ipv4": group("enabled")}}
 	eng, _, settingsChanged := spoaOver(t, db, b)

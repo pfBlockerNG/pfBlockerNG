@@ -25,7 +25,7 @@ func TestAnApplyReportsARefusedScriptWithoutAParse(t *testing.T) {
 			t.Errorf("%s: the feed was parsed again (%v, %v)", when, err, werr)
 		}
 	}
-	row := rows(groupOf(fx, "feeds/ipv4")["feeds"])[0]
+	row := rows(groupOf(fx, "feeds/ipv4")["entries"])[0]
 	row["postScript"] = "ip_post_gone.sh"
 	fx.reply(t)
 	for _, at := range []int64{1000, 2000} {

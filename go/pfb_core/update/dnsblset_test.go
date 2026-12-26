@@ -75,7 +75,7 @@ func dnsblGroup(name, action string, custom string, feeds ...map[string]any) map
 	for _, f := range feeds {
 		rows = append(rows, f)
 	}
-	return map[string]any{"name": name, "action": action, "customList": custom, "feeds": rows}
+	return map[string]any{"name": name, "action": action, "customList": custom, "entries": rows}
 }
 
 func dnsblFeed(header, state, action string) map[string]any {

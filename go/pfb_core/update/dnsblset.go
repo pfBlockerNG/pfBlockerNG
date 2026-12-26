@@ -323,11 +323,11 @@ func checkDNSBLSettings(settings map[string]map[string]any) error {
 	}
 	for i, g := range rows(settings["feeds/dnsbl"]["groups"]) {
 		where := fmt.Sprintf("feeds/dnsbl.groups[%d]", i)
-		if err := check(where, g, field{"name", "text"}, field{"action", "text"}, field{"customList", "text"}, field{"feeds", "list"}); err != nil {
+		if err := check(where, g, field{"name", "text"}, field{"action", "text"}, field{"customList", "text"}, field{"entries", "list"}); err != nil {
 			return err
 		}
-		for j, row := range rows(g["feeds"]) {
-			if err := check(fmt.Sprintf("%s.feeds[%d]", where, j), row, field{"header", "text"}, field{"state", "text"}, field{"url", "text"}); err != nil {
+		for j, row := range rows(g["entries"]) {
+			if err := check(fmt.Sprintf("%s.entries[%d]", where, j), row, field{"header", "text"}, field{"state", "text"}, field{"url", "text"}); err != nil {
 				return err
 			}
 		}
@@ -380,7 +380,7 @@ func dnsblFeeds(settings map[string]map[string]any) []dnsbl.Feed {
 		name, gp := settingText(g, "name"), byName[settingText(g, "name")]
 		f := dnsbl.Feed{Group: "DNSBL_" + name, LogFlag: mechanismFlag(settingText(gp, "logging")), Top1m: settingBool(gp, "top1mFilter")}
 		var list []dnsbl.Feed
-		for _, row := range rows(g["feeds"]) {
+		for _, row := range rows(g["entries"]) {
 			if settingText(row, "state") != "disabled" && settingText(row, "url") != "" {
 				f.Name, f.Mode = settingText(row, "header"), settingText(row, "action")
 				list = append(list, f)

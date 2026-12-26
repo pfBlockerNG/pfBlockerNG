@@ -103,7 +103,7 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 	{
 		config_set_path(self::GROUPS, [['aliasname' => 'G', 'row' => [$case['stored']]]]);
 
-		$this->assertSame($case['native'] === NULL ? [] : [$case['native']], $this->read()['settings']['feeds/ipv4']['groups'][0]['feeds']);
+		$this->assertSame($case['native'] === NULL ? [] : [$case['native']], $this->read()['settings']['feeds/ipv4']['groups'][0]['entries']);
 	}
 
 	/** @param array<string, mixed> $case */
@@ -121,7 +121,7 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 		$write = function (array $fields): void {
 			$read = $this->read();
 			$settings = $read['settings'];
-			$settings['feeds/ipv4']['groups'][0]['feeds'][0] = array_replace($settings['feeds/ipv4']['groups'][0]['feeds'][0], $fields);
+			$settings['feeds/ipv4']['groups'][0]['entries'][0] = array_replace($settings['feeds/ipv4']['groups'][0]['entries'][0], $fields);
 			$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
 			$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
 			$this->assertSame($settings['feeds/ipv4'], $this->read()['settings']['feeds/ipv4'], 'what was written reads back');

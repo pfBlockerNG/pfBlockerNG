@@ -75,7 +75,7 @@ func TestAManualUpdateFollowsAChangedSetting(t *testing.T) {
 			must(t, fx, manual(), 500, false)
 			group := groupOf(fx, "feeds/ipv4")
 			group["suppressionCidr"], group["updateFrequency"] = 24, tc.frequency
-			for _, row := range rows(group["feeds"]) {
+			for _, row := range rows(group["entries"]) {
 				row["state"] = tc.state
 			}
 			fx.replyPending(t, true)

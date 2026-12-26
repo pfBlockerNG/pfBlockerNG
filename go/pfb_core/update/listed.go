@@ -162,7 +162,7 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 	for _, family := range []string{"ipv4", "ipv6"} {
 		suffix := "_" + short(family)
 		for _, group := range rows(settings["feeds/"+family]["groups"]) {
-			for _, row := range rows(group["feeds"]) {
+			for _, row := range rows(group["entries"]) {
 				kind := KindFeed
 				if str(row, "format") == "geoip" {
 					kind = KindGeoIP

@@ -73,7 +73,7 @@ func TestAResolvedCustomListOfANeverListIsResolvedOnce(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, "http://192.0.2.1/list")
 			f.group["updateFrequency"], f.group["whoisConvert"], f.group["customList"] = "Never", true, "host.example\n"
-			f.group["feeds"] = []any{}
+			f.group["entries"] = []any{}
 			asked, answer := 0, "203.0.113.1"
 			f.stage.Fetcher.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 				asked++
@@ -118,7 +118,7 @@ func TestAResolvedCustomListOfANeverListIsResolvedOnce(t *testing.T) {
 func TestAResolvedCustomListOfAScheduledListIsResolvedEachUpdate(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, "http://192.0.2.1/list")
-	f.group["whoisConvert"], f.group["customList"], f.group["feeds"] = true, "host.example\n", []any{}
+	f.group["whoisConvert"], f.group["customList"], f.group["entries"] = true, "host.example\n", []any{}
 	asked := 0
 	f.stage.Fetcher.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 		asked++

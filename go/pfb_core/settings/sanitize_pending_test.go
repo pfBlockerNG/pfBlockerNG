@@ -11,7 +11,7 @@ import (
 // one came from, or the adapter cannot find the stored group and adds a new one without its own keys (issue #3977).
 func TestAWriteAfterARefusedWriteBackStillNamesTheStoredValues(t *testing.T) {
 	group := map[string]any{"name": "Pfb Group!", "action": "Deny_Inbound",
-		"feeds": []any{map[string]any{"header": "PfbHeader1", "url": "https://feed.example/list"}}}
+		"entries": []any{map[string]any{"header": "PfbHeader1", "url": "https://feed.example/list"}}}
 	f := newFakeAdapter(t, jsonOf(t, map[string]any{"version": 1, "revision": 7,
 		"settings": map[string]any{"feeds/ipv4": map[string]any{"groups": []any{group}}}}))
 	// Given an adapter that refuses every write, as one that is busy does, and keeps each write it was asked for

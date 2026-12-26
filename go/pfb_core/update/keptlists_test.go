@@ -267,7 +267,7 @@ func TestTheDNSBLListsAreKeptBeforeTheIPFeedsRun(t *testing.T) {
 		_, _ = w.Write([]byte("93.184.216.1\n"))
 	}))
 	t.Cleanup(server.Close)
-	a := fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)
+	a := fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)
 	a["url"] = server.URL + "/A"
 	fx.reply(t)
 	kept = errors.New("feed A was never fetched")
@@ -283,7 +283,7 @@ func TestADisabledFeedIsNotPutBack(t *testing.T) {
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	for _, id := range []string{"feeds/ipv4", "feeds/dnsbl"} {
-		fx.settings[id]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["state"] = "disabled"
+		fx.settings[id]["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)["state"] = "disabled"
 	}
 	fx.reply(t)
 	fx.reboot(t)

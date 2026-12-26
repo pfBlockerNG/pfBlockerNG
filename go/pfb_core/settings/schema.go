@@ -244,7 +244,7 @@ func feeds(kind string) Projection {
 	if ip {
 		group = append(group, Field{Name: "whoisConvert", Type: TypeBool, Default: false}, listClass(), statesRemoval())
 	}
-	group = append(group, Field{Name: "feeds", Type: TypeList, Default: []any{}, Key: "header", Items: feed, Check: checkFeed, Upgrade: upgradeFeed})
+	group = append(group, Field{Name: "entries", Type: TypeList, Default: []any{}, Key: "header", Items: feed, Check: checkFeed, Upgrade: upgradeFeed})
 	groups := Field{Name: "groups", Type: TypeList, Default: []any{}, Key: "name", Items: group, Check: checkGroup, CheckList: uniqueHeaders}
 	if ip {
 		groups.Admit = admitIPGroup
@@ -301,10 +301,10 @@ func uniqueHeaders(groups []any) []FieldError {
 	seen := map[any]bool{}
 	var errs []FieldError
 	for i, g := range groups {
-		for j, f := range g.(map[string]any)["feeds"].([]any) {
+		for j, f := range g.(map[string]any)["entries"].([]any) {
 			header := f.(map[string]any)["header"]
 			if seen[header] {
-				errs = append(errs, at(fmt.Sprintf("[%d].feeds[%d].header", i, j), duplicateHeader.With()))
+				errs = append(errs, at(fmt.Sprintf("[%d].entries[%d].header", i, j), duplicateHeader.With()))
 			}
 			seen[header] = true
 		}
@@ -320,15 +320,15 @@ func checkCustomHeaders(before, after map[string]map[string]any) []FieldError {
 	for _, kind := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl"} {
 		had, owners := map[pair]bool{}, customHeaders(before[kind])
 		for _, g := range items(before[kind], "groups") {
-			for _, header := range texts(g, "feeds", "header") {
+			for _, header := range texts(g, "entries", "header") {
 				had[pair{g["name"].(string), header, owners[header]}] = true
 			}
 		}
 		owners = customHeaders(after[kind])
 		for i, g := range items(after[kind], "groups") {
-			for j, header := range texts(g, "feeds", "header") {
+			for j, header := range texts(g, "entries", "header") {
 				if owner := owners[header]; owner != "" && !had[pair{g["name"].(string), header, owner}] {
-					errs = append(errs, at(fmt.Sprintf("%s.groups[%d].feeds[%d].header", kind, i, j), customListHeader.With(owner)))
+					errs = append(errs, at(fmt.Sprintf("%s.groups[%d].entries[%d].header", kind, i, j), customListHeader.With(owner)))
 				}
 			}
 		}

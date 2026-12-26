@@ -38,7 +38,7 @@ func newRefusalBox(t *testing.T) *refusalBox {
 		fx.feed(t, name, refusalFeeds[name]...)
 		g := group(name, "Deny_Inbound", "deny", name)
 		g["updateFrequency"] = "01hour"
-		f := g["feeds"].([]any)[0].(map[string]any)
+		f := g["entries"].([]any)[0].(map[string]any)
 		f["format"], f["url"] = "auto", "file://"+filepath.Join(fx.src, name+".txt")
 		groups = append(groups, g)
 	}
@@ -300,7 +300,7 @@ func TestARefusedTableChangesNoListThatDoesNotRestOnIt(t *testing.T) {
 			touch(t, filepath.Join(fx.src, "Six.txt"), "2606:2800:220:1::1\n")
 			six := group("First", "Deny_Inbound", "deny", "Six")
 			six["updateFrequency"] = "01hour"
-			f := six["feeds"].([]any)[0].(map[string]any)
+			f := six["entries"].([]any)[0].(map[string]any)
 			f["format"], f["url"] = "auto", "file://"+filepath.Join(fx.src, "Six.txt")
 			fx.settings["feeds/ipv6"] = map[string]any{"groups": []any{six}}
 			fx.reply(t)

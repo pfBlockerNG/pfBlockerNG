@@ -13,10 +13,10 @@ func skipReply(t *testing.T) string {
 		return map[string]any{"header": header, "url": "https://feed.example/" + strings.Trim(header, " !") + ".txt"}
 	}
 	groups := []any{
-		map[string]any{"name": "G1", "action": "Deny_Inbound", "feeds": []any{feed("A1"), feed("DNSBL IP"), feed("x y")}},
-		map[string]any{"name": "!!!", "action": "Deny_Inbound", "feeds": []any{feed("B1")}},
-		map[string]any{"name": "ab", "action": "Deny_Inbound", "feeds": []any{feed("C1")}},
-		map[string]any{"name": "a b", "action": "Deny_Inbound", "feeds": []any{feed("D1")}},
+		map[string]any{"name": "G1", "action": "Deny_Inbound", "entries": []any{feed("A1"), feed("DNSBL IP"), feed("x y")}},
+		map[string]any{"name": "!!!", "action": "Deny_Inbound", "entries": []any{feed("B1")}},
+		map[string]any{"name": "ab", "action": "Deny_Inbound", "entries": []any{feed("C1")}},
+		map[string]any{"name": "a b", "action": "Deny_Inbound", "entries": []any{feed("D1")}},
 	}
 	return jsonOf(t, map[string]any{"version": 1, "revision": 7,
 		"settings": map[string]any{"feeds/ipv4": map[string]any{"groups": groups}}})
@@ -33,7 +33,7 @@ func TestALoadLeavesOutWhatIsEmptyReservedOrTakenOnceStrippedAndKeepsItStored(t 
 	var names, headers []string
 	for _, g := range groups {
 		names = append(names, g.(map[string]any)["name"].(string))
-		for _, feed := range g.(map[string]any)["feeds"].([]any) {
+		for _, feed := range g.(map[string]any)["entries"].([]any) {
 			headers = append(headers, feed.(map[string]any)["header"].(string))
 		}
 	}

@@ -71,7 +71,7 @@ func TestTheApplyOfASwitchedOffPackageListsNoIPSetAndBuildsNothing(t *testing.T)
 	touch(t, filepath.Join(fx.src, "N.txt"), "93.184.218.1\n")
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "New",
 		"action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour",
-		"feeds": []any{map[string]any{"header": "N", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "N.txt")}}})
+		"entries": []any{map[string]any{"header": "N", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "N.txt")}}})
 	switchedOff(t, fx)
 	runs := fx.applyRuns(t)
 

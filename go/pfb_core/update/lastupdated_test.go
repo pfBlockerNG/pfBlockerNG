@@ -27,7 +27,7 @@ func TestTheUpdateLogListsWhenEachEnabledFeedLastHadNewContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	group := fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)
-	group["feeds"] = append(group["feeds"].([]any),
+	group["entries"] = append(group["entries"].([]any),
 		map[string]any{"header": "C", "state": "disabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "A.txt")},
 		map[string]any{"header": "E", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "missing.txt")},
 		map[string]any{"header": "G", "state": "hold", "format": "auto", "url": "file://" + filepath.Join(fx.src, "A.txt")})

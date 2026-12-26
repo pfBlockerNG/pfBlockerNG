@@ -36,13 +36,13 @@ func ipv4Group(members string) string {
 	return `{"feeds/ipv4":{"groups":[{"name":"g",` + members + `}]}}`
 }
 func ipv4Feed(members string) string {
-	return ipv4Group(`"feeds":[{"header":"h",` + members + `}]`)
+	return ipv4Group(`"entries":[{"header":"h",` + members + `}]`)
 }
 
 // #5120: a platform that shows its own texts looks each refusal up by its code and fills in the params, so each check has one
 // code, what varies in its sentence is a param, and the English message stays as it was.
 func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
-	const feed, suppression = "feeds/ipv4.groups[0].feeds[0].", "must be a lower-case "
+	const feed, suppression = "feeds/ipv4.groups[0].entries[0].", "must be a lower-case "
 	for _, tc := range []struct{ current, doc, field, code, params, message string }{
 		{"", `{"nosuch":{}}`, "nosuch", "unknown_projection", "", "no such projection"},
 		{"", `{"dns":{"nosuch":1}}`, "dns.nosuch", "unknown_field", "", "no such field"},
@@ -94,11 +94,11 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 		{"", ipv4Group(`"bindAddressV6":"x"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_family", "", "must be an IPv6 address or empty"},
 		{`{}`, `{"feeds/ipv4":{"groups":[{"name":"Top"}]}}`, "feeds/ipv4.groups[0].name", "reserved_group_name", `{"name":"Top"}`,
 			`"Top" is reserved: pfBlockerNG builds the alias pfB_Top_v4/_v6 itself`},
-		{"", `{"feeds/ipv4":{"groups":[{"name":"a","feeds":[{"header":"h","url":"https://a.example/l"}]},` +
-			`{"name":"b","feeds":[{"header":"h","url":"https://b.example/l"}]}]}}`, "feeds/ipv4.groups[1].feeds[0].header", "duplicate_header", "",
+		{"", `{"feeds/ipv4":{"groups":[{"name":"a","entries":[{"header":"h","url":"https://a.example/l"}]},` +
+			`{"name":"b","entries":[{"header":"h","url":"https://b.example/l"}]}]}}`, "feeds/ipv4.groups[1].entries[0].header", "duplicate_header", "",
 			"repeats a header of another group: it names one file of the type"},
-		{`{}`, `{"feeds/ipv4":{"groups":[{"name":"g","customList":"192.0.2.1","feeds":[{"header":"g_custom","url":"https://a.example/l"}]}]}}`,
-			"feeds/ipv4.groups[0].feeds[0].header", "custom_list_header", `{"group":"g"}`,
+		{`{}`, `{"feeds/ipv4":{"groups":[{"name":"g","customList":"192.0.2.1","entries":[{"header":"g_custom","url":"https://a.example/l"}]}]}}`,
+			"feeds/ipv4.groups[0].entries[0].header", "custom_list_header", `{"group":"g"}`,
 			`is the header of the own entries of the group "g": it names one file of the type`},
 		{"", ipv4Feed(`"url":"host::module","credentials":"u:p"`), feed + "credentials", "credentials_need_scheme", "", "need a scheme:// url"},
 		{"", ipv4Feed(`"url":"https://u:hunter2@a.example/l"`), feed + "url", "credentials_in_url", "",
@@ -160,7 +160,7 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 // #5120: a secret that its own field refuses is named by neither the message nor the params, as before.
 func TestCheckSettingsNamesNoRefusedSecret(t *testing.T) {
 	for _, tc := range []struct{ doc, field string }{
-		{ipv4Feed(`"url":"https://a.example/l","credentials":"hunter2<"`), "feeds/ipv4.groups[0].feeds[0].credentials"},
+		{ipv4Feed(`"url":"https://a.example/l","credentials":"hunter2<"`), "feeds/ipv4.groups[0].entries[0].credentials"},
 		{`{"schedule":{"categoryProviders":[{"id":"p","password":"hunter2\u0001"}]}}`, "schedule.categoryProviders[0].password"},
 		{`{"credentials":{"sets":[{"id":"c","values":[{"name":"k","value":"hunter2\u0001"}]}]}}`, "credentials.sets[0].values[0].value"},
 	} {
@@ -178,7 +178,7 @@ func TestCheckSettingsNamesNoRefusedSecret(t *testing.T) {
 // #5120: the faults stay the sentences they are, and faultCodes holds each one's code and params, in the same order.
 func TestCheckSettingsAnswersACodeWithEachFault(t *testing.T) {
 	code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"ab"},{"name":"a b"},`+
-		`{"name":"g","feeds":[{"header":"pfB_ Top","url":"https://a.example/l"}]}]}}`)
+		`{"name":"g","entries":[{"header":"pfB_ Top","url":"https://a.example/l"}]}]}}`)
 	if code != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want 0", code, stdout, stderr)
 	}

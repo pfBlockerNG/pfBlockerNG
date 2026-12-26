@@ -322,7 +322,7 @@ func TestAResolvedCustomListWithoutASavedCopyIsNotResolvedAgain(t *testing.T) {
 		t.Run(when, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, "http://192.0.2.1/list")
-			f.group["updateFrequency"], f.group["whoisConvert"], f.group["customList"], f.group["feeds"] = "Never", true, "host.example\n", []any{}
+			f.group["updateFrequency"], f.group["whoisConvert"], f.group["customList"], f.group["entries"] = "Never", true, "host.example\n", []any{}
 			looked := f.countLookups(t)
 			f.update(t, Input{Trigger: "manual", Scope: "ip", Force: "none"})
 			if looked.Load() != 1 {

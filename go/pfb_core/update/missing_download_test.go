@@ -86,7 +86,7 @@ func TestAMissingDownloadIsTriedAgainTheNextDay(t *testing.T) {
 			fx.settings["ingest"]["skipFeedLimit"] = 1
 			fx.answer(t, "tok-A", false)
 			fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
-			set(t, fx, fx.group("ipv4")["feeds"].([]any)[0].(map[string]any))
+			set(t, fx, fx.group("ipv4")["entries"].([]any)[0].(map[string]any))
 			fx.answer(t, "tok-A", false)
 			fx.lose(t, "original/A_v4.orig")
 			for _, again := range []func(){func() {}, next, func() {

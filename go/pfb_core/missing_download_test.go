@@ -43,7 +43,7 @@ func (w *waitingCore) loseGood(due bool) {
 var goodKept = map[string]func(w *waitingCore){
 	"scheduled": func(*waitingCore) {},
 	"Never":     func(w *waitingCore) { w.abuse["updateFrequency"] = "Never" },
-	"Hold":      func(w *waitingCore) { w.abuse["feeds"].([]any)[0].(map[string]any)["state"] = "hold" },
+	"Hold":      func(w *waitingCore) { w.abuse["entries"].([]any)[0].(map[string]any)["state"] = "hold" },
 }
 
 // Scenario Outline: the download of a feed that is not due is missing, and no change waits

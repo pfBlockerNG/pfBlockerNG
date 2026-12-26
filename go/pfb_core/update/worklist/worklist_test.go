@@ -38,13 +38,13 @@ func newFixture(t *testing.T, url string) *fixture {
 		stage: &feedstage.Stage{Paths: feedstage.Paths{FeedDir: dir}, Fetcher: fetcher},
 		group: map[string]any{"name": "G4", "action": "Deny_Inbound", "updateFrequency": "01hour", "bindAddress": "",
 			"customList": "", "whoisConvert": false, "suppressionCidr": int64(0),
-			"listClass": "deny", "feeds": []any{map[string]any{"header": "A", "state": "enabled", "format": "auto", "url": url,
+			"listClass": "deny", "entries": []any{map[string]any{"header": "A", "state": "enabled", "format": "auto", "url": url,
 				"credentials": ""}}},
 	}
 }
 
 func (f *fixture) setURL(url string) {
-	f.group["feeds"].([]any)[0].(map[string]any)["url"] = url
+	f.group["entries"].([]any)[0].(map[string]any)["url"] = url
 }
 
 // input is the request in, with the fixture's group as the only settings and its stage for IPv4.
@@ -160,7 +160,7 @@ func TestProbeSourceRecordHoldsNoCredential(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	f := newFixture(t, remoteURL(srv)+"/list")
-	f.group["feeds"].([]any)[0].(map[string]any)["credentials"] = "operator:s3cret-pass"
+	f.group["entries"].([]any)[0].(map[string]any)["credentials"] = "operator:s3cret-pass"
 	in := f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
 	build(t, in)
 	if !asked.Load() {
@@ -273,7 +273,7 @@ func TestCustomListRunsOnManualAndApply(t *testing.T) {
 func TestFeedResolvedFromTheSettings(t *testing.T) {
 	f := newFixture(t, "https://feed.example/list")
 	f.group["bindAddress"], f.group["bindAddressV6"], f.group["suppressionCidr"] = "192.0.2.7", "2001:db8::7", int64(20)
-	row := f.group["feeds"].([]any)[0].(map[string]any)
+	row := f.group["entries"].([]any)[0].(map[string]any)
 	row["state"], row["format"], row["credentials"] = "flex", "regex", "user:p%40ss"
 	row["preScript"], row["postScript"] = "pre.sh", "post.sh"
 	got := onlyItem(t, build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: "parse"}))).Feed
@@ -292,7 +292,7 @@ func TestEachFeedHasItsOwnScripts(t *testing.T) {
 	feed := func(header, pre, post string) map[string]any {
 		return map[string]any{"header": header, "state": "enabled", "format": "auto", "url": "https://feed.example/" + header, "preScript": pre, "postScript": post}
 	}
-	f.group["feeds"], f.group["customList"] = []any{feed("A", "ip_pre_a.star", ""), feed("B", "ip_pre_b.star", "ip_post_b.star"), feed("C", "", "")}, "198.51.100.7\n"
+	f.group["entries"], f.group["customList"] = []any{feed("A", "ip_pre_a.star", ""), feed("B", "ip_pre_b.star", "ip_post_b.star"), feed("C", "", "")}, "198.51.100.7\n"
 	got := map[string][2]string{}
 	for _, feed := range Enabled(f.input(Input{}), "ip") {
 		got[feed.Name] = [2]string{feed.PreScript, feed.PostScript}

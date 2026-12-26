@@ -16,7 +16,7 @@ import (
 func TestTheRetryCapEndsAFeedWithoutItsDownloadBeforeItsParse(t *testing.T) {
 	enabled := func(map[string]any) {}
 	hold := func(group map[string]any) {
-		for _, row := range group["feeds"].([]any) {
+		for _, row := range group["entries"].([]any) {
 			row.(map[string]any)["state"] = "hold"
 		}
 	}

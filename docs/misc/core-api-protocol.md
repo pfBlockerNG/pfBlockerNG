@@ -832,9 +832,9 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `whoisConvert` (IP) | bool, `false` |
 | `listClass` (IP, derived) | enum `none` `deny` `permit` `match` `native`, `none` |
 | `statesRemoval` (IP) | bool, `true`: States Removal, the list's part in [`killStates`](#projection-policyip); pfSense's adapter has none |
-| `feeds` | list keyed by `header`, `[]` |
+| `entries` | list keyed by `header`, `[]`: the feeds of the group, in its order |
 
-| Feed field | Type, default |
+| Entry field | Type, default |
 |---|---|
 | `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file). A change may not make it `<group>_custom`, the file of the own entries (`customList`) of a group that has some; such a pair stored before still loads and saves while the feed stays in its group and the entries stay that group's |
 | `state` | enum `enabled` `disabled` `hold` `flex`, `enabled`; a `geoip` feed takes no `hold` (`geoip_hold`), and one stored on hold loads as `enabled` (issue #5907) |

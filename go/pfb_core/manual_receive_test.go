@@ -13,7 +13,7 @@ func TestAManualUpdateAfterAReceiveCarriesItsTokenAndBuildsItsGroup(t *testing.T
 	f := newFakeUpdate(t)
 	f.release()
 	adapter := newFakeAdapter(t, `{"version":1,"revision":6,"settings":{"feeds/ipv4":{"groups":[{"name":"Beta","action":"Deny_Inbound",`+
-		`"updateFrequency":"Never","feeds":[{"header":"Feed2","state":"enabled","url":"https://example.org/Feed2.txt"}]}]}},`+
+		`"updateFrequency":"Never","entries":[{"header":"Feed2","state":"enabled","url":"https://example.org/Feed2.txt"}]}]}},`+
 		`"platform":{"pendingToken":"rx1","pendingApply":true}}`)
 	flags, _ := loopFlags(t)
 	c := startCore(t, scratchDir(t), append([]string{"--update-cmd", f.path, "--update-loop", "--settings-backend-cmd", adapter.path}, flags...)...)

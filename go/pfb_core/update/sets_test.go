@@ -64,7 +64,7 @@ func (fx *loopFixture) everySetKind(t *testing.T) {
 		v4 = append(v4, custom("By_"+action, action, class, fmt.Sprintf("93.184.218.%d", i+1)))
 	}
 	disabled := custom("Off", "Deny_Both", "deny", "")
-	disabled["feeds"] = []any{map[string]any{"header": "Off", "state": "disabled", "url": "https://example.org/off"}}
+	disabled["entries"] = []any{map[string]any{"header": "Off", "state": "disabled", "url": "https://example.org/off"}}
 	v4 = append(v4, disabled,
 		custom("Classless", "Deny_Both", "none", "93.184.219.1"),
 		custom("Deny_Aggregated", "Deny_Both", "deny", "93.184.219.2"), // a name no alias can hold

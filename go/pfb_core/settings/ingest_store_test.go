@@ -160,7 +160,7 @@ func TestProxyUnusableIsAValidatedBoolean(t *testing.T) {
 
 func TestGetClearGivesTheSecretsOfListItemsToo(t *testing.T) {
 	b := ingestBackend(t, nil)
-	b.values["feeds/ipv4"] = map[string]any{"groups": []any{map[string]any{"name": "A", "action": "Deny_Inbound", "feeds": []any{
+	b.values["feeds/ipv4"] = map[string]any{"groups": []any{map[string]any{"name": "A", "action": "Deny_Inbound", "entries": []any{
 		map[string]any{"header": "A_f", "url": "https://example.org/f.txt", "credentials": "user:pw"}}}}}
 	st := storeOver(t, b)
 
@@ -171,7 +171,7 @@ func TestGetClearGivesTheSecretsOfListItemsToo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	feed := plain["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)
+	feed := plain["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)
 	if feed["credentials"] != "user:pw" {
 		t.Errorf("GetClear feed = %v, want the credentials in clear", feed)
 	}

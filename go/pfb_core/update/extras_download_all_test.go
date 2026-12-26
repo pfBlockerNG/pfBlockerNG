@@ -192,7 +192,7 @@ func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
 	touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,first.com\n")
 	policy := fx.settings["policy/dnsbl"]
 	policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(1), []any{map[string]any{"tld": "com"}}
-	groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)["state"] = "hold"
+	groupOf(fx, "feeds/ipv4")["entries"].([]any)[0].(map[string]any)["state"] = "hold"
 	groupOf(fx, "feeds/dnsbl")["updateFrequency"] = "Never"
 	fx.reply(t)
 	var ran []string

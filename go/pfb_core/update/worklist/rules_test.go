@@ -14,7 +14,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
-func (f *fixture) row() map[string]any { return f.group["feeds"].([]any)[0].(map[string]any) }
+func (f *fixture) row() map[string]any { return f.group["entries"].([]any)[0].(map[string]any) }
 
 func named() Input { return Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}} }
 
@@ -188,7 +188,7 @@ func TestFailMarkerThatCannotBeRemovedStopsTheFeed(t *testing.T) {
 // Groups of a kind are walked in config order, whatever order Core named their feeds in or their names sort in.
 func TestGroupsAreWalkedInConfigOrder(t *testing.T) {
 	f := newFixture(t, "http://192.0.2.1/list")
-	second := map[string]any{"name": "G0", "action": "Deny_Inbound", "updateFrequency": "01hour", "feeds": []any{
+	second := map[string]any{"name": "G0", "action": "Deny_Inbound", "updateFrequency": "01hour", "entries": []any{
 		map[string]any{"header": "B", "state": "enabled", "format": "auto", "url": "http://192.0.2.1/b", "credentials": ""}}}
 	for _, name := range []string{"A_v4", "B_v4"} {
 		base := filepath.Join(f.dir, name)

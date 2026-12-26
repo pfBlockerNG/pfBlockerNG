@@ -131,12 +131,12 @@ var brokenSettings = map[string]func(t *testing.T, path string){
 		}
 	},
 	"truncated": func(t *testing.T, path string) {
-		replaceFile(t, path, `{"format":1,"revision":6,"projections":{"feeds/ipv4":{"values":{"groups":[{"name":"g","feeds":[`+
+		replaceFile(t, path, `{"format":1,"revision":6,"projections":{"feeds/ipv4":{"values":{"groups":[{"name":"g","entries":[`+
 			`{"header":"h","url":"https://example.com/l","credentials":"user:s3cret"`, 0o600)
 	},
 	"holding a value Core refuses": func(t *testing.T, path string) {
 		replaceFile(t, path, settingsDocument(t, 6, map[string]any{"feeds/ipv4": map[string]any{"groups": []any{map[string]any{"name": "g",
-			"feeds": []any{map[string]any{"header": "h", "url": "https://example.com/l", "credentials": "user:s3cret/"}}}}}}), 0o600)
+			"entries": []any{map[string]any{"header": "h", "url": "https://example.com/l", "credentials": "user:s3cret/"}}}}}}), 0o600)
 	},
 	"without a revision": func(t *testing.T, path string) { replaceFile(t, path, `{"format":1,"projections":{}}`, 0o600) },
 }

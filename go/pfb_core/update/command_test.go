@@ -136,7 +136,7 @@ func TestTheProgramReadsTheRequestOnStdinAsOneVersion1Object(t *testing.T) {
 	}{
 		{"a manual request",
 			Request{Trigger: "manual", Scope: "ip", Force: "parse", Feeds: []string{"ipv4:a_v4", "dnsbl:b"}, Extras: []string{"extra:dcc"}},
-			map[string]any{"version": 1.0, "trigger": "manual", "scope": "ip", "force": "parse", "feeds": []any{"ipv4:a_v4", "dnsbl:b"}, "extras": []any{"extra:dcc"}}},
+			map[string]any{"version": 1.0, "trigger": "manual", "scope": "ip", "force": "parse", "entries": []any{"ipv4:a_v4", "dnsbl:b"}, "extras": []any{"extra:dcc"}}},
 		{"nothing but the trigger", Request{Trigger: "scheduled"}, map[string]any{"version": 1.0, "trigger": "scheduled"}},
 		{"empty lists", Request{Trigger: "retry", Feeds: []string{}, Extras: []string{}}, map[string]any{"version": 1.0, "trigger": "retry"}},
 		{"a request larger than a pipe buffer", Request{Trigger: "apply", Feeds: feeds}, map[string]any{"version": 1.0, "trigger": "apply", "feeds": wantFeeds}},

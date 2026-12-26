@@ -55,7 +55,7 @@
 				]},
 			"valid": true,
 			"native": {"name": "Spamhaus", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "bindAddress": "", "bindAddressV6": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "deny",
-				"feeds": [
+				"entries": [
 					{"header": "DROP", "state": "enabled", "format": "auto", "url": "https://www.spamhaus.org/drop/drop.txt", "credentials": "user:s3cret", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "pfb_pre_x.sh", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
 					{"header": "Own", "state": "flex", "format": "auto", "url": "file:///var/db/pfblockerng/own.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "pfb_pre_x.sh", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
 					{"header": "Held", "state": "hold", "format": "regex", "url": "https://example.com/x.html", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_post_z.sh", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
@@ -74,7 +74,7 @@
 				]},
 			"valid": true,
 			"native": {"name": "Catalog", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "bindAddress": "", "bindAddressV6": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "deny",
-				"feeds": [
+				"entries": [
 					{"header": "Both", "state": "enabled", "format": "auto", "url": "https://example.org/Both", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "ip_pre_pfB_x.star", "postScript": "", "catalogFeed": "feed_1", "catalogSource": true, "catalogScript": true},
 					{"header": "Own", "state": "enabled", "format": "auto", "url": "https://example.org/Own", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "feed_2", "catalogSource": false, "catalogScript": false},
 					{"header": "Bad", "state": "enabled", "format": "auto", "url": "https://example.org/Bad", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
@@ -91,7 +91,7 @@
 				]},
 			"valid": true,
 			"native": {"name": "Mixed", "action": "Permit_Outbound", "updateFrequency": "Never", "bindAddress": "", "bindAddressV6": "", "customList": "example.com\nAS13335", "suppressionCidr": 16, "whoisConvert": true, "listClass": "permit",
-				"feeds": [
+				"entries": [
 					{"header": "A", "state": "enabled", "format": "auto", "url": "https://example.org/a.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},
@@ -110,7 +110,7 @@
 				]},
 			"valid": true,
 			"native": {"name": "Geo", "action": "Alias_Native", "updateFrequency": "Weekly", "bindAddress": "", "bindAddressV6": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "native",
-				"feeds": [
+				"entries": [
 					{"header": "US", "state": "enabled", "format": "geoip", "url": "US United States", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
 					{"header": "NL", "state": "enabled", "format": "geoip", "url": "NL Netherlands", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false},
 					{"header": "CF", "state": "enabled", "format": "asn", "url": "AS13335 & Cloudflare", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
@@ -130,7 +130,7 @@
 				]},
 			"valid": true,
 			"native": {"name": "Dups", "action": "Deny_Both", "updateFrequency": "01hour", "bindAddress": "", "bindAddressV6": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "deny",
-				"feeds": [
+				"entries": [
 					{"header": "One", "state": "enabled", "format": "auto", "url": "https://example.org/1.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},
@@ -141,7 +141,7 @@
 			"source": "stored",
 			"stored": {"aliasname": "Odd", "action": "unbound", "cron": "Never", "row": []},
 			"valid": true,
-			"native": {"name": "Odd", "action": "Disabled", "updateFrequency": "Never", "bindAddress": "", "bindAddressV6": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "none", "feeds": []}
+			"native": {"name": "Odd", "action": "Disabled", "updateFrequency": "Never", "bindAddress": "", "bindAddressV6": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "none", "entries": []}
 		},
 		{
 			"id": "ipv4-stored-no-name",
@@ -163,7 +163,7 @@
 				]},
 			"valid": true,
 			"native": {"name": "Six", "action": "Match_Both", "updateFrequency": "12hours", "bindAddress": "", "bindAddressV6": "", "customList": "", "whoisConvert": false, "listClass": "match",
-				"feeds": [
+				"entries": [
 					{"header": "SixFeed", "state": "enabled", "format": "rsync", "url": "rsync://example.org/feeds/six.txt", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "", "catalogFeed": "", "catalogSource": false, "catalogScript": false}
 				]}
 		},
@@ -179,7 +179,7 @@
 				]},
 			"valid": true,
 			"native": {"name": "Ads", "action": "unbound", "updateFrequency": "EveryDay", "bindAddress": "", "bindAddressV6": "", "customList": "",
-				"feeds": [
+				"entries": [
 					{"header": "Hosts", "state": "enabled", "format": "auto", "url": "https://example.com/hosts", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_dnsbl_post_y.py", "catalogFeed": "", "catalogSource": false, "catalogScript": false, "action": "permit"},
 					{"header": "More", "state": "enabled", "format": "auto", "url": "https://example.com/more", "credentials": "", "credential": "", "basicUser": "", "basicPassword": "", "headers": [], "preScript": "", "postScript": "pfb_dnsbl_post_y.py", "catalogFeed": "", "catalogSource": false, "catalogScript": false, "action": "deny"}
 				]}
@@ -190,7 +190,7 @@
 			"projection": "feeds/ipv4",
 			"source": "posted",
 			"posted": {"aliasname": "Good", "action": "Deny_Inbound", "cron": "Never", "suppression_cidr": "Disabled", "format-0": "auto", "state-0": "Enabled", "url-0": "/var/db/pfblockerng/own.txt", "header-0": "Feed"},
-			"input": {"name": "Good", "action": "Deny_Inbound", "updateFrequency": "Never", "feeds": [{"header": "Feed", "state": "enabled", "format": "auto", "url": "file:///var/db/pfblockerng/own.txt"}]},
+			"input": {"name": "Good", "action": "Deny_Inbound", "updateFrequency": "Never", "entries": [{"header": "Feed", "state": "enabled", "format": "auto", "url": "file:///var/db/pfblockerng/own.txt"}]},
 			"valid": true
 		},
 		{
@@ -226,7 +226,7 @@
 			"projection": "feeds/ipv4",
 			"source": "posted",
 			"posted": {"aliasname": "G", "action": "Disabled", "cron": "Never", "suppression_cidr": "Disabled", "format-0": "auto", "state-0": "Enabled", "url-0": "", "header-0": "Feed"},
-			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "feeds": [{"header": "Feed", "state": "enabled", "format": "auto", "url": ""}]},
+			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "entries": [{"header": "Feed", "state": "enabled", "format": "auto", "url": ""}]},
 			"valid": false
 		},
 		{
@@ -235,7 +235,7 @@
 			"projection": "feeds/ipv4",
 			"source": "posted",
 			"posted": {"aliasname": "G", "action": "Disabled", "cron": "Never", "suppression_cidr": "Disabled", "format-0": "auto", "state-0": "Disabled", "url-0": "", "header-0": "Feed"},
-			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "feeds": [{"header": "Feed", "state": "disabled", "format": "auto", "url": ""}]},
+			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "entries": [{"header": "Feed", "state": "disabled", "format": "auto", "url": ""}]},
 			"valid": true
 		},
 		{
@@ -244,7 +244,7 @@
 			"projection": "feeds/ipv4",
 			"source": "posted",
 			"posted": {"aliasname": "G", "action": "Disabled", "cron": "Never", "suppression_cidr": "Disabled", "format-0": "auto", "state-0": "Disabled", "url-0": "", "header-0": "a-b"},
-			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "feeds": [{"header": "a-b", "state": "disabled", "format": "auto", "url": ""}]},
+			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "entries": [{"header": "a-b", "state": "disabled", "format": "auto", "url": ""}]},
 			"valid": false
 		},
 		{
@@ -253,7 +253,7 @@
 			"projection": "feeds/ipv4",
 			"source": "posted",
 			"posted": {"aliasname": "G", "action": "Disabled", "cron": "Never", "suppression_cidr": "Disabled", "format-0": "auto", "state-0": "Disabled", "url-0": "", "header-0": "DNSBLIP"},
-			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "feeds": [{"header": "DNSBLIP", "state": "disabled", "format": "auto", "url": ""}]},
+			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "entries": [{"header": "DNSBLIP", "state": "disabled", "format": "auto", "url": ""}]},
 			"valid": false
 		},
 		{
@@ -262,7 +262,7 @@
 			"projection": "feeds/ipv4",
 			"source": "posted",
 			"posted": {"aliasname": "G", "action": "Disabled", "cron": "Never", "suppression_cidr": "Disabled", "format-0": "geoip", "state-0": "Enabled", "url-0": "US_API_KEY_ x", "header-0": "Feed"},
-			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "feeds": [{"header": "Feed", "state": "enabled", "format": "geoip", "url": "US_API_KEY_ x"}]},
+			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "entries": [{"header": "Feed", "state": "enabled", "format": "geoip", "url": "US_API_KEY_ x"}]},
 			"valid": false
 		},
 		{
@@ -271,7 +271,7 @@
 			"projection": "feeds/ipv4",
 			"source": "posted",
 			"posted": {"aliasname": "G", "action": "Disabled", "cron": "Never", "suppression_cidr": "Disabled", "format-0": "auto", "state-0": "Disabled", "url-0": "https://example.org/<x>", "header-0": "Feed"},
-			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "feeds": [{"header": "Feed", "state": "disabled", "format": "auto", "url": "https://example.org/<x>"}]},
+			"input": {"name": "G", "action": "Disabled", "updateFrequency": "Never", "entries": [{"header": "Feed", "state": "disabled", "format": "auto", "url": "https://example.org/<x>"}]},
 			"valid": false
 		}
 	]

@@ -115,7 +115,7 @@ func TestModelFromSettingsTakesIntegersAsTheStoreHoldsThem(t *testing.T) {
 		map[string]any{"id": "ipv4/A", "override": true, "weekday": int64(5), "hour": int64(13), "minute": int64(45)}},
 		"categoryUpdates": false, "categoryFrequency": "Never", "categoryProviders": []any{}}
 	feeds := map[string]map[string]any{
-		"feeds/ipv4": {"groups": []any{map[string]any{"name": "A", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "feeds": []any{
+		"feeds/ipv4": {"groups": []any{map[string]any{"name": "A", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "entries": []any{
 			map[string]any{"header": "F", "state": "enabled", "url": "https://example.org/f"}}}}},
 		"feeds/ipv6":  {"groups": []any{}},
 		"feeds/dnsbl": {"groups": []any{}},
@@ -155,7 +155,7 @@ func TestModelFromSettingsRefusesWhatTheStoreNeverServes(t *testing.T) {
 		"a feeds groups missing":     func(_ map[string]any, f map[string]map[string]any) { f["feeds/ipv4"] = map[string]any{} },
 		"a feed state unknown": func(_ map[string]any, f map[string]map[string]any) {
 			f["feeds/ipv4"] = map[string]any{"groups": []any{map[string]any{"name": "A", "action": "Disabled", "updateFrequency": "Never",
-				"feeds": []any{map[string]any{"header": "F", "state": "on", "url": "u"}}}}}
+				"entries": []any{map[string]any{"header": "F", "state": "on", "url": "u"}}}}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

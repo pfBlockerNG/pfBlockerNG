@@ -101,9 +101,9 @@ const disabledReply = `{"version":1,"revision":7,"settings":{"ingest":{"schedule
 const secretReply = `{"version":1,"revision":9,"settings":{
 "extras":{"maxmindKey":"MMKEYsecret01","ipinfoToken":"IPINFOsecret02","top1mToken":"TOP1Msecret03"},
 "ingest":{"proxyPassword":"PROXYsecret04"},
-"feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","feeds":[{"header":"FourA","url":"https://example.org/a","credentials":"u:FEEDFOURsecret05"}]}]},
-"feeds/ipv6":{"groups":[{"name":"Beta","action":"Deny_Inbound","feeds":[{"header":"SixB","url":"https://example.org/b","credentials":"u:FEEDSIXsecret06"}]}]},
-"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","feeds":[{"header":"DnsC","url":"https://example.org/c","credentials":"u:DNSBLsecret07"}]}]},
+"feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","entries":[{"header":"FourA","url":"https://example.org/a","credentials":"u:FEEDFOURsecret05"}]}]},
+"feeds/ipv6":{"groups":[{"name":"Beta","action":"Deny_Inbound","entries":[{"header":"SixB","url":"https://example.org/b","credentials":"u:FEEDSIXsecret06"}]}]},
+"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","entries":[{"header":"DnsC","url":"https://example.org/c","credentials":"u:DNSBLsecret07"}]}]},
 "schedule":{"categoryProviders":[{"id":"prov","selected":true,"categories":"cat1","password":"PROVIDERsecret08"}]},
 "crowdsec":{"apiKey":"CROWDSECsecret10","captchaSecret":"CAPTCHAsecret11"},
 "credentials":{"sets":[{"id":"s","values":[{"name":"key","value":"SETsecret12"}]}]}},

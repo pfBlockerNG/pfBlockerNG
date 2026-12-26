@@ -61,7 +61,7 @@ func TestTheCredentialSetsMatchTheAdapterOnEveryFixtureCase(t *testing.T) {
 	}
 	save := func(t *testing.T, feed map[string]any) (*Store, error) {
 		st, _ := initialized(t)
-		groups := jsonOf(t, []any{map[string]any{"name": "G", "feeds": []any{feed}}})
+		groups := jsonOf(t, []any{map[string]any{"name": "G", "entries": []any{feed}}})
 		_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": json.RawMessage(groups)}})
 		return st, err
 	}
@@ -78,7 +78,7 @@ func TestTheCredentialSetsMatchTheAdapterOnEveryFixtureCase(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			feed := got["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0]
+			feed := got["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0]
 			if have, want := jsonOf(t, feed), jsonOf(t, c.Native); have != want {
 				t.Errorf("read %s, want %s", have, want)
 			}

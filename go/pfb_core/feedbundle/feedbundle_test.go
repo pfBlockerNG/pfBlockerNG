@@ -37,11 +37,11 @@ func content(t *testing.T) map[string]any {
 	if err := json.Unmarshal([]byte(`{"format": 1, "version": "v2026-12-23.1.aaaaaaa",
 	  "catalog": {
 	    "credentials": {"acme": {"label": {"i18n": "acme"}, "register": "mailto:a@acme.example", "fields": {"token": {"label": {"i18n": "token"}, "secret": true}}}},
-	    "ipv4": {"G4": {"description": {"i18n": "g"}, "info": [{"i18n": "note"}], "feeds": [{"header": "A", "url": "https://a.example/?k={token}",
+	    "ipv4": {"G4": {"description": {"i18n": "g"}, "info": [{"i18n": "note"}], "entries": [{"header": "A", "url": "https://a.example/?k={token}",
 	      "website": "http://a.example/", "script": "ip_pre_pfB_A.star", "credential": "acme",
 	      "alternate": [{"header": "B", "url": "https://b.example/", "info": [{"i18n": "alt", "warning": true}]}]}]}},
-	    "ipv6": {"G6": {"description": {"i18n": "g"}, "feeds": [{"header": "C", "url": "https://c.example/"}]}},
-	    "dnsbl": {"D": {"description": {"i18n": "g"}, "feeds": [{"header": "D", "url": "https://d.example/"}]}}},
+	    "ipv6": {"G6": {"description": {"i18n": "g"}, "entries": [{"header": "C", "url": "https://c.example/"}]}},
+	    "dnsbl": {"D": {"description": {"i18n": "g"}, "entries": [{"header": "D", "url": "https://d.example/"}]}}},
 	  "scripts": {"ip_pre_pfB_A.star": "a", "library.star": "b"},
 	  "texts": {"en": {"acme": "Acme", "token": "Token", "g": "Group", "note": "Note", "alt": "Alternate"},
 	    "zh_Hant": {"g": "群組"}, "zh": {"g": "组"}, "pt": {"g": "Grupo", "note": "Nota"}, "pt_BR": {"note": "Nota do Brasil"}}}`), &c); err != nil {
@@ -108,7 +108,7 @@ func TestASignedBundleWithAFaultIsRefused(t *testing.T) {
 	sign := signer(t)
 	type tree = map[string]any
 	group := func(c tree, section, name string) tree { return c["catalog"].(tree)[section].(tree)[name].(tree) }
-	feed := func(c tree) tree { return group(c, "ipv4", "G4")["feeds"].([]any)[0].(tree) }
+	feed := func(c tree) tree { return group(c, "ipv4", "G4")["entries"].([]any)[0].(tree) }
 	alternate := func(c tree) tree { return feed(c)["alternate"].([]any)[0].(tree) }
 	set := func(c tree) tree { return c["catalog"].(tree)["credentials"].(tree)["acme"].(tree) }
 	for want, change := range map[string]func(c tree){
@@ -119,7 +119,7 @@ func TestASignedBundleWithAFaultIsRefused(t *testing.T) {
 		"ipv6: no group":                  func(c tree) { delete(c["catalog"].(tree), "ipv6") },
 		`"a b" is not a group`:            func(c tree) { c["catalog"].(tree)["ipv4"].(tree)["a b"] = group(c, "ipv4", "G4") },
 		`into Go string within "/ipv4/G4/feeds/0/website"`: func(c tree) { feed(c)["website"] = 1 },
-		"D: no feed":                        func(c tree) { group(c, "dnsbl", "D")["feeds"] = []any{} },
+		"D: no feed":                        func(c tree) { group(c, "dnsbl", "D")["entries"] = []any{} },
 		`"../x" is not a header`:            func(c tree) { feed(c)["header"] = "../x" },
 		`"a|b" is not a header`:             func(c tree) { alternate(c)["header"] = "a|b" },
 		`"file:///etc/passwd" is not`:       func(c tree) { feed(c)["url"] = "file:///etc/passwd" },
@@ -250,10 +250,10 @@ func TestTheCatalogNamesEachFeedsSourceByItsID(t *testing.T) {
 	sign := signer(t)
 	c := content(t)
 	groups := c["catalog"].(map[string]any)
-	feed := groups["ipv4"].(map[string]any)["G4"].(map[string]any)["feeds"].([]any)[0].(map[string]any)
+	feed := groups["ipv4"].(map[string]any)["G4"].(map[string]any)["entries"].([]any)[0].(map[string]any)
 	feed["id"], feed["basic"], feed["headers"] = "a", []string{"user", "token"}, map[string]string{"X-Key": "{token}"}
 	feed["alternate"].([]any)[0].(map[string]any)["id"] = "b"
-	groups["dnsbl"].(map[string]any)["D"].(map[string]any)["feeds"].([]any)[0].(map[string]any)["id"] = "d"
+	groups["dnsbl"].(map[string]any)["D"].(map[string]any)["entries"].([]any)[0].(map[string]any)["id"] = "d"
 	b, err := Open(sign(text(t, c)))
 	if err != nil {
 		t.Fatal(err)

@@ -141,7 +141,7 @@ func TestAnUpdateAsksForTheConnectionsOfItsDenySets(t *testing.T) {
 		map[string]any{"name": "Closed", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "customList": "2606:4700::4", "statesRemoval": false})
 	touch(t, filepath.Join(fx.src, "P.txt"), "93.184.223.1\n")
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Mixed", "action": "Permit_Both", "listClass": "permit",
-		"updateFrequency": "01hour", "customList": "93.184.223.2", "feeds": []any{map[string]any{"header": "P", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "P.txt")}}})
+		"updateFrequency": "01hour", "customList": "93.184.223.2", "entries": []any{map[string]any{"header": "P", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "P.txt")}}})
 	fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "93.184.216.0/24"}}
 	fx.settings["policy/ip"]["suppressionV6"] = []any{map[string]any{"cidr": "2606:4700:8::/48"}}
 	k := fx.killStates(t)

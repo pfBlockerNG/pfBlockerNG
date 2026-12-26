@@ -14,7 +14,7 @@ func TestADNSBLPermitFeedIsRunAsOne(t *testing.T) {
 			"url": "file://" + filepath.Join(c.db, header), "credentials": ""}
 	}
 	c.in.Settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "Ads", "action": "unbound",
-		"updateFrequency": "01hour", "customList": "", "feeds": []any{row("Allow", "permit"), row("Block", "deny")}}}}
+		"updateFrequency": "01hour", "customList": "", "entries": []any{row("Allow", "permit"), row("Block", "deny")}}}}
 	in := c.in
 	in.Trigger, in.Scope, in.Force = "manual", "dnsbl", "none"
 	got := map[string]bool{}

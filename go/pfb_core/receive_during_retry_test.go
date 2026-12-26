@@ -27,7 +27,7 @@ func TestARetryUpdateBuildsAReceivesPendingChangeAndHandsOverItsToken(t *testing
 	retryApplyDelay = time.Hour // the apply that the refused notice asks for would replace the retry that this test reads
 	group := func(name, header, frequency string) map[string]any {
 		return map[string]any{"name": name, "action": "Deny_Inbound", "updateFrequency": frequency,
-			"feeds": []any{map[string]any{"header": header, "state": "enabled", "url": "https://example.org/" + header + ".txt"}}}
+			"entries": []any{map[string]any{"header": header, "state": "enabled", "url": "https://example.org/" + header + ".txt"}}}
 	}
 	doc := func(revision int, pending bool, groups ...any) string {
 		d := map[string]any{"version": 1, "revision": revision, "settings": map[string]any{

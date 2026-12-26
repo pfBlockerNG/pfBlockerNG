@@ -31,7 +31,7 @@ func spoaWith(filter string, groups ...any) map[string]map[string]any {
 
 func ipGroupOf(name, action, header, customList string) map[string]any {
 	return map[string]any{"name": name, "action": action, "customList": customList,
-		"feeds": []any{map[string]any{"header": header, "state": "enabled", "url": "https://example.org/" + header}}}
+		"entries": []any{map[string]any{"header": header, "state": "enabled", "url": "https://example.org/" + header}}}
 }
 
 // spoaBlock is the alias txn.pfb.alias names for ip, "" when HAProxy is told that no list blocks it; alias: the message's argument.

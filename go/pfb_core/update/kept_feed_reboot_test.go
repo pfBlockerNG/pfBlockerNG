@@ -21,7 +21,7 @@ func TestAFeedDownloadedOnceIsDownloadedOnceMoreAfterItsFolderWasLost(t *testing
 	for name, set := range map[string]func(group map[string]any){
 		"Never": func(group map[string]any) { group["updateFrequency"] = "Never" },
 		"Hold": func(group map[string]any) {
-			for _, row := range group["feeds"].([]any) {
+			for _, row := range group["entries"].([]any) {
 				row.(map[string]any)["state"] = "hold"
 			}
 		},

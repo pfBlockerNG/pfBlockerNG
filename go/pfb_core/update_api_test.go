@@ -209,7 +209,7 @@ func sameJSON(t *testing.T, got, want string) {
 // scheduleFixture initializes the settings with one hourly feed and a Blacklist provider with a category: the schedule model
 // has the feed, extra:dcc and extra:bl.
 const scheduleFixture = `{"requestId":"init","settings":{
-"feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","updateFrequency":"01hour","feeds":[
+"feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","updateFrequency":"01hour","entries":[
   {"header":"Feed1","state":"enabled","url":"https://example.org/f.txt"}]}]},
 "schedule":{"categoryUpdates":true,"categoryFrequency":"Weekly","categoryProviders":[{"id":"prov","selected":true,"categories":"cat1"}]}}}`
 

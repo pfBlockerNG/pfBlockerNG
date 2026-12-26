@@ -68,7 +68,7 @@ func TestApplyHoldsAPendingFeedOnHold(t *testing.T) {
 // A GeoIP change builds every geoip feed (today's geoip.update).
 func TestGeoIPChangeBuildsEveryGeoIPFeed(t *testing.T) {
 	f := newFixture(t, "http://192.0.2.1/list")
-	f.group["feeds"] = append(f.group["feeds"].([]any), map[string]any{"header": "C", "state": "enabled",
+	f.group["entries"] = append(f.group["entries"].([]any), map[string]any{"header": "C", "state": "enabled",
 		"format": "geoip", "url": "US", "credentials": ""})
 	writeFile(t, filepath.Join(f.dir, "C_v4.parsed.ip"), "1.2.3.4\n")
 	f.stage.Paths.GeoIPDir = t.TempDir() // the stage can read country lists
@@ -99,7 +99,7 @@ func TestApplyNeedsOnlyThePendingFeedsStages(t *testing.T) {
 	f := newFixture(t, "http://192.0.2.1/list")
 	in := f.input(Input{Trigger: "apply", PendingFeeds: []string{"ipv4:A_v4"}})
 	in.Settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "GD", "action": "unbound",
-		"updateFrequency": "01hour", "feeds": []any{map[string]any{"header": "D", "state": "enabled", "format": "auto",
+		"updateFrequency": "01hour", "entries": []any{map[string]any{"header": "D", "state": "enabled", "format": "auto",
 			"url": "http://192.0.2.1/d", "credentials": ""}}}}}
 	if item := onlyItem(t, build(t, in)); item.Change.Verdict != feedstage.VerdictChanged {
 		t.Fatalf("item %+v, want the pending IPv4 feed built", item)

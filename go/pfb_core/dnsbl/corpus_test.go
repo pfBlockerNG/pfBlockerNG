@@ -231,7 +231,7 @@ func publishModule(t *testing.T, name string, m module) goldenScenario {
 		set.BuiltinLogFlag = flag
 	}
 	set.Top1mEnabled, _ = config["top1m_enabled"].(bool)
-	feeds, _ := m.manifest["feeds"].([]any)
+	feeds, _ := m.manifest["entries"].([]any)
 	for _, item := range feeds {
 		row := item.(map[string]any)
 		str := func(key string) string { s, _ := row[key].(string); return s }

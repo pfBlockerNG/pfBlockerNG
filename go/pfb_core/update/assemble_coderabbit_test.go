@@ -21,7 +21,7 @@ func TestAGeoIPFormatFeedBuildsFromTheCountryFolder(t *testing.T) {
 	touch(t, filepath.Join(fx.geoip, "cc", "US_v4.txt"), "93.184.220.0/24\n")
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Geo",
 		"action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour",
-		"feeds": []any{map[string]any{"header": "GeoUS", "state": "enabled", "format": "geoip", "url": "US"}}})
+		"entries": []any{map[string]any{"header": "GeoUS", "state": "enabled", "format": "geoip", "url": "US"}}})
 	fx.reply(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

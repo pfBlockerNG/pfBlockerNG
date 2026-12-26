@@ -57,10 +57,10 @@ func groupsOf(feeds []struct{ Name, Alias, Text string }, family string) []any {
 		row := map[string]any{"header": header, "state": "enabled", "url": "https://example.org/" + f.Name}
 		if n := len(groups); n > 0 && groups[n-1].(map[string]any)["name"] == f.Alias {
 			g := groups[n-1].(map[string]any)
-			g["feeds"] = append(g["feeds"].([]any), row)
+			g["entries"] = append(g["entries"].([]any), row)
 			continue
 		}
-		groups = append(groups, map[string]any{"name": f.Alias, "action": "Deny_Both", "listClass": "deny", "feeds": []any{row}})
+		groups = append(groups, map[string]any{"name": f.Alias, "action": "Deny_Both", "listClass": "deny", "entries": []any{row}})
 	}
 	return groups
 }

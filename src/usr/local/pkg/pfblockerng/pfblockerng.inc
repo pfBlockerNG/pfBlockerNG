@@ -6308,7 +6308,7 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 	foreach (array_keys(PFB_CORE_FEED_SECTIONS) as $projection) {
 		$groups = [];
 		foreach (pfb_core_feed_groups($projection, $interfaces ?? 'pfb_core_interface_addresses') as $group) {
-			$group['feeds'] = array_values($group['feeds']);
+			$group['entries'] = array_values($group['entries']);
 			$groups[] = $group;
 		}
 		$settings[$projection] = ['groups' => $groups];
@@ -6837,7 +6837,7 @@ function pfb_core_feed_group_native(array $stored, string $gtype, callable $inte
 		$group['whoisConvert'] = ($stored['whois_convert'] ?? NULL) === 'on';
 		$group['listClass'] = pfb_core_list_class($group['action'], $stored);
 	}
-	$group['feeds'] = pfb_core_feed_rows_native($stored, $gtype);
+	$group['entries'] = pfb_core_feed_rows_native($stored, $gtype);
 	return $group;
 }
 
@@ -6863,10 +6863,10 @@ function pfb_core_feed_groups(string $projection, callable $interfaces): array {
 		$named[$stored['aliasname']] = TRUE;
 		$group = pfb_core_feed_group_native($stored, $gtype, $interfaces);
 		// A header names one file in the type's directory: an earlier group's feed has it
-		$feeds = array_filter($group['feeds'] ?? pfb_core_feed_rows_native($stored, $gtype), static fn(array $feed): bool => !isset($seen[$feed['header']]));
+		$feeds = array_filter($group['entries'] ?? pfb_core_feed_rows_native($stored, $gtype), static fn(array $feed): bool => !isset($seen[$feed['header']]));
 		$seen += array_fill_keys(array_column($feeds, 'header'), TRUE);
 		if ($group !== NULL) {
-			$group['feeds'] = $feeds;
+			$group['entries'] = $feeds;
 			$groups[$n] = $group;
 		}
 	}
@@ -6880,7 +6880,7 @@ function pfb_core_feed_groups(string $projection, callable $interfaces): array {
  * @return list<string>
  */
 function pfb_core_feed_headers(array $groups): array {
-	return array_merge([], ...array_map(static fn(array $g): array => array_column($g['feeds'], 'header'), array_values($groups)));
+	return array_merge([], ...array_map(static fn(array $g): array => array_column($g['entries'], 'header'), array_values($groups)));
 }
 
 /**
@@ -6915,7 +6915,7 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
 		// Derived from the stored keys the Outpost owns (pfb_core_list_class()): a client's value is checked and never stored
 		$fields['listClass'] = static fn(mixed $v): ?string => in_array($v, PFB_CORE_LIST_CLASSES, TRUE) ? NULL : 'not a valid value';
 	}
-	$fields['feeds'] = $list;
+	$fields['entries'] = $list;
 	$names = $headers = [];
 	$section = config_get_path('installedpackages/' . PFB_CORE_FEED_SECTIONS[$projection] . '/config', []);
 	$current = pfb_core_feed_groups($projection, $interfaces);
@@ -6942,19 +6942,19 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
 		if ($name !== '' && !isset($byName[$name]) && in_array($name, $storedNames, TRUE)) {
 			$faults[] = ['field' => "{$prefix}.name", 'message' => 'a stored group of this name does not project: edit it on the Groups page'];
 		}
-		$feeds = is_array($group['feeds'] ?? NULL) && array_is_list($group['feeds']) ? $group['feeds'] : [];
+		$feeds = is_array($group['entries'] ?? NULL) && array_is_list($group['entries']) ? $group['entries'] : [];
 		foreach ($feeds as $j => $feed) {
-			$faults = array_merge($faults, pfb_core_feed_faults($feed, $gtype, "{$prefix}.feeds[{$j}]"));
+			$faults = array_merge($faults, pfb_core_feed_faults($feed, $gtype, "{$prefix}.entries[{$j}]"));
 			$header = is_array($feed) && is_string($feed['header'] ?? NULL) ? $feed['header'] : '';
 			if ($header !== '' && isset($headers[$header])) {
-				$faults[] = ['field' => "{$prefix}.feeds[{$j}].header", 'message' => "not unique in {$projection}: a header names one file of the type"];
+				$faults[] = ['field' => "{$prefix}.entries[{$j}].header", 'message' => "not unique in {$projection}: a header names one file of the type"];
 			}
 			// A row of the group's own that does not project would be the one that stays when the header comes to this group
 			$n = $byName[$name] ?? NULL;
-			$ownHidden = $n !== NULL && !in_array($header, array_column($current[$n]['feeds'], 'header'), TRUE)
+			$ownHidden = $n !== NULL && !in_array($header, array_column($current[$n]['entries'], 'header'), TRUE)
 				&& in_array($header, array_column(is_array($section[$n]['row'] ?? NULL) ? $section[$n]['row'] : [], 'header'), TRUE);
 			if ($header !== '' && ($ownHidden || (!in_array($header, $projectedHeaders, TRUE) && in_array($header, $storedHeaders, TRUE)))) {
-				$faults[] = ['field' => "{$prefix}.feeds[{$j}].header", 'message' => 'a stored row of this header does not project: edit or remove it on the Groups page'];
+				$faults[] = ['field' => "{$prefix}.entries[{$j}].header", 'message' => 'a stored row of this header does not project: edit or remove it on the Groups page'];
 			}
 			$headers[$header] = TRUE;
 		}
@@ -6999,8 +6999,8 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 	// What a row that stores no script has: none, or the one an earlier release stored on its group (pfb_feed_group_scripts())
 	$scripts = ['preScript' => $stored['script_pre'] ?? '', 'postScript' => $stored['script_post'] ?? ''];
 	$rows = is_array($stored['row'] ?? NULL) ? $stored['row'] : [];
-	$was = $current['feeds'] ?? [];
-	$merged = pfb_core_merge_keyed($rows, $was, $wanted['feeds'], 'header', 'header', static function (?int $r, array $feed) use ($rows, $was, $scripts): array {
+	$was = $current['entries'] ?? [];
+	$merged = pfb_core_merge_keyed($rows, $was, $wanted['entries'], 'header', 'header', static function (?int $r, array $feed) use ($rows, $was, $scripts): array {
 		$row = $r === NULL ? [] : $rows[$r];
 		// A new row stores no key for a credential or catalog field left at its default
 		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'catalogFeed' => '',

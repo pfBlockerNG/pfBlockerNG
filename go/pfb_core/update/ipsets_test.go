@@ -24,7 +24,7 @@ func group(name, action, class string, headers ...string) map[string]any {
 	for _, h := range headers {
 		feeds = append(feeds, map[string]any{"header": h, "state": "enabled", "url": "https://example.org/" + h})
 	}
-	return map[string]any{"name": name, "action": action, "listClass": class, "feeds": feeds}
+	return map[string]any{"name": name, "action": action, "listClass": class, "entries": feeds}
 }
 
 func ipSettings(v4 []any, v6 []any) map[string]map[string]any {

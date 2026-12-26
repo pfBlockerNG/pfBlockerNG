@@ -26,7 +26,7 @@ func feedsOfAGroup(feeds [][2]string) map[string]any {
 		}
 		items = append(items, map[string]any{"header": f[0], "state": "disabled", "format": "auto", "url": f[1], "credentials": credentials})
 	}
-	return map[string]any{"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "updateFrequency": "Never", "feeds": items}}}
+	return map[string]any{"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "updateFrequency": "Never", "entries": items}}}
 }
 
 // redactor is what an Update over changed settings makes of the text of a line of its output. Each changed projection's
@@ -67,7 +67,7 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 	redact := redactor(t, map[string]map[string]any{"feeds/dnsbl": feedsOfAGroup([][2]string{
 		{"Typed", "https://h.example/9876543210987654/reputation/list.txt.gz?key=to%2Fken99"},
 		{"Module", "r.example::mod/folder/list"},
-	}), "feeds/ipv4": {"groups": []any{map[string]any{"name": "Own", "action": "Deny_Inbound", "updateFrequency": "Never", "feeds": []any{
+	}), "feeds/ipv4": {"groups": []any{map[string]any{"name": "Own", "action": "Deny_Inbound", "updateFrequency": "Never", "entries": []any{
 		map[string]any{"header": "Stored", "state": "disabled", "format": "auto", "url": "https://c.example/", "credentials": "LOWuser%2fa:LOW%2fsecret"},
 		map[string]any{"header": "setfeed_7d", "state": "disabled", "format": "auto", "url": "https://t.example/setfeed_7d/{short}/list?k={long}", "credential": "my_set",
 			"headers": []any{map[string]any{"name": "X-Key", "value": " key-{short} "}, map[string]any{"name": "X-Kind", "value": "plainlist"}}},

@@ -134,7 +134,7 @@ func (e *spoaEngine) feedCatalog() map[string]ipMatch {
 			if _, feed := out[name+"_custom"+fam.suffix]; !feed {
 				out[name+"_custom"+fam.suffix] = ipMatch{Alias: alias, Feed: name + "_custom", Action: "deny"}
 			}
-			feeds, _ := g["feeds"].([]any)
+			feeds, _ := g["entries"].([]any)
 			for _, fraw := range feeds {
 				f, ok := fraw.(map[string]any)
 				if !ok {

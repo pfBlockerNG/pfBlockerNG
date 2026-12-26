@@ -55,8 +55,8 @@ func (fx *lostListsFixture) configure(t *testing.T, ip, names []string) {
 		}
 		return out
 	}
-	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"] = feeds(ip)
-	fx.settings["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)["feeds"] = feeds(names)
+	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["entries"] = feeds(ip)
+	fx.settings["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)["entries"] = feeds(names)
 	fx.reply(t)
 }
 

@@ -55,7 +55,7 @@ final class PfbDiagExportTest extends TestCase
 	{
 		$projections = [
 			'feeds/ipv4' => ['groups' => [['name' => 'PRI1', 'action' => 'Deny_Both', 'customList' => "192.168.7.20 # my private note\n198.51.100.9",
-				'feeds' => [['header' => 'Mine', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://lists.example.net/' . self::SECRET . '/x.txt',
+				'entries' => [['header' => 'Mine', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://lists.example.net/' . self::SECRET . '/x.txt',
 					'credentials' => ['present' => TRUE], 'basicUser' => self::SECRET, 'basicPassword' => self::SECRET, 'credential' => 'acme',
 					'headers' => [['name' => 'X-Api', 'value' => self::SECRET]]]]]]],
 			'policy/clients' => $this->clients(),
@@ -174,7 +174,7 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame(12, $core['ingest']['suppressionCidrV4']);
 		$this->assertSame('pt-BR', $core['extras']['maxmindLocale']);
 		$this->assertSame(['surprise' => 'REDACTED', 'count' => 7], $core['futures']);
-		$this->assertSame('X-Api', $core['feeds/ipv4']['groups'][0]['feeds'][0]['headers'][0]['name']);
+		$this->assertSame('X-Api', $core['feeds/ipv4']['groups'][0]['entries'][0]['headers'][0]['name']);
 		$this->assertStringContainsString('dot 9.9.9.9 REDACTED', $core['pfbdns']['customServers']);
 		$this->assertStringContainsString('198.51.100.9', (string) $this->value($xml, 'v4suppression'), 'a public address of a list stays');
 		$this->assertStringContainsString('.example.com', (string) $this->value($xml, 'whitelist'));

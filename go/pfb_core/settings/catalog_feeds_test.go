@@ -48,7 +48,7 @@ func TestAFeedTakesWhatItAsksForFromTheCatalog(t *testing.T) {
 			if _, err := st.Initialize(t.Context(), nil); err != nil {
 				t.Fatal(err)
 			}
-			groups := json.RawMessage(`[{"name":"G","feeds":[{"header":"F",` + tc.feed + `}]}]`)
+			groups := json.RawMessage(`[{"name":"G","entries":[{"header":"F",` + tc.feed + `}]}]`)
 			if _, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": groups}}); err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +58,7 @@ func TestAFeedTakesWhatItAsksForFromTheCatalog(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				feed := values["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)
+				feed := values["groups"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)
 				got := map[string]any{"url": feed["url"], "preScript": feed["preScript"]}
 				for _, field := range []string{"credentials", "credential", "basicUser", "basicPassword"} {
 					if feed[field] != "" {
@@ -94,7 +94,7 @@ func TestACatalogFeedIsNamedByAnID(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, valid := range map[string]bool{"spamhaus_drop": true, "": true, "Spamhaus DROP": false, "a\n": false} {
-		feed, _ := json.Marshal([]any{map[string]any{"name": "G", "feeds": []any{map[string]any{"header": "F", "url": "https://a.example/", "catalogFeed": id}}}})
+		feed, _ := json.Marshal([]any{map[string]any{"name": "G", "entries": []any{map[string]any{"header": "F", "url": "https://a.example/", "catalogFeed": id}}}})
 		_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": feed}})
 		if (err == nil) != valid {
 			t.Errorf("catalogFeed %q: %v", id, err)

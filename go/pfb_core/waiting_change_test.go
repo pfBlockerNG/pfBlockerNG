@@ -56,7 +56,7 @@ func newWaitingCore(t *testing.T, answered bool, before func(w *waitingCore)) *w
 		return map[string]any{"header": header, "state": "enabled", "format": "auto", "url": srv.URL + path}
 	}
 	group := func(name string, feed map[string]any) map[string]any {
-		return map[string]any{"name": name, "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "feeds": []any{feed}}
+		return map[string]any{"name": name, "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "entries": []any{feed}}
 	}
 	w.abuse, w.other = group("Abuse", w.feed("Good", "/good")), group("Other", w.feed("Due", "/due"))
 	if before != nil {
@@ -192,12 +192,12 @@ func TestTheUpdateOfADueFeedAppliesAWaitingChange(t *testing.T) {
 		parsed         bool     // Good is parsed again
 	}{
 		{name: "a Custom List entry", change: func(w *waitingCore) { w.abuse["customList"] = "93.184.240.1" }, abuse: good + " 93.184.240.1", other: due},
-		{name: "a new feed", change: func(w *waitingCore) { w.abuse["feeds"] = append(w.abuse["feeds"].([]any), w.feed("New", "/new")) },
+		{name: "a new feed", change: func(w *waitingCore) { w.abuse["entries"] = append(w.abuse["entries"].([]any), w.feed("New", "/new")) },
 			abuse: good + " 93.184.230.1", other: due, asked: []string{"/new"}},
 		{name: "a CIDR limit", change: func(w *waitingCore) { w.abuse["suppressionCidr"] = 24 }, abuse: "93.184.216.0", other: due, parsed: true},
 		{name: "Suppression", before: func(w *waitingCore) { w.ingest["suppression"], w.abuse["suppressionCidr"] = false, 24 },
 			change: func(w *waitingCore) { w.ingest["suppression"] = true }, abuse: "93.184.216.0", other: due, parsed: true},
-		{name: "a feed's own state", change: func(w *waitingCore) { w.abuse["feeds"].([]any)[0].(map[string]any)["state"] = "disabled" }, other: due},
+		{name: "a feed's own state", change: func(w *waitingCore) { w.abuse["entries"].([]any)[0].(map[string]any)["state"] = "disabled" }, other: due},
 		{name: "the CIDR limit of Due itself", change: func(w *waitingCore) { w.other["suppressionCidr"] = 24 }, abuse: good, other: "93.184.248.0"},
 	} {
 		for what, answered := range map[string]bool{"Due has a list": true, "Due never had one": false} {

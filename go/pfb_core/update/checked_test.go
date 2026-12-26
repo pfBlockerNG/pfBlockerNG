@@ -63,7 +63,7 @@ func TestAHeldFeedThatIsDueSucceedsWithoutACheck(t *testing.T) {
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "both"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range rows(groupOf(fx, "feeds/ipv4")["feeds"]) {
+	for _, row := range rows(groupOf(fx, "feeds/ipv4")["entries"]) {
 		row["state"] = "hold"
 	}
 	fx.reply(t)

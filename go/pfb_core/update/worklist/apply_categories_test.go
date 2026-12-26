@@ -50,7 +50,7 @@ func TestAnApplyKeepsTheMarkerOfACategoryItCannotRun(t *testing.T) {
 	in := c.in
 	in.Trigger = "apply"
 	in.Settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "D", "action": "unbound",
-		"updateFrequency": "EveryDay", "feeds": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "http://d.example/x"}}}}}
+		"updateFrequency": "EveryDay", "entries": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "http://d.example/x"}}}}}
 	got := categories(build(t, in))
 	if ads := got["UT1_ads"]; ads.Stopped != "feed_name_taken" || ads.Marker != c.marker() {
 		t.Errorf("UT1_ads: %+v, want stopped feed_name_taken, carrying the marker %q", ads, c.marker())
@@ -113,7 +113,7 @@ func TestAnApplyLeavesOutANeverPublishedCategoryItCannotRun(t *testing.T) {
 		t.Fatalf("without the other feed: categories %+v, want ads to run", got)
 	}
 	in.Settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "D", "action": "unbound",
-		"updateFrequency": "EveryDay", "feeds": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "http://d.example/x"}}}}}
+		"updateFrequency": "EveryDay", "entries": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "http://d.example/x"}}}}}
 	for _, item := range build(t, in).Items {
 		if item.Feed.ID == "blacklist:UT1:ads" {
 			t.Errorf("%+v is in the plan, want it left out", item)

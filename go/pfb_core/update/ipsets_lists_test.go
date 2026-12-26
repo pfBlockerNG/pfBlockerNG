@@ -38,7 +38,7 @@ func TestADisabledFeedIsLeftOut(t *testing.T) {
 	parsed(t, s, "On_v4", "192.0.2.1\n")
 	parsed(t, s, "Off_v4", "198.51.100.1\n")
 	g := group("A", "Deny_Both", "deny", "On", "Off")
-	g["feeds"].([]any)[1].(map[string]any)["state"] = "disabled"
+	g["entries"].([]any)[1].(map[string]any)["state"] = "disabled"
 	build(t, s, IPInput{Settings: ipSettings([]any{g}, nil)})
 	if got := body(t, s.Store, "ip-set/A/ipv4"); !slices.Equal(got, []string{"192.0.2.1"}) {
 		t.Errorf("A = %q, want the disabled feed left out", got)

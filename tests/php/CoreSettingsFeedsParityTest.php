@@ -118,7 +118,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$this->assertSame($valid, pfb_core_script_name_valid($name), json_encode($name));
 		foreach (self::PROJECTIONS as $projection) {
 			foreach (['preScript', 'postScript'] as $field) {
-				$this->assertAdapterVerdict($valid, $projection, self::filled(['name' => 'G', 'feeds' => [['header' => 'F', 'state' => 'disabled', $field => $name]]], $projection), "{$field} " . json_encode($name));
+				$this->assertAdapterVerdict($valid, $projection, self::filled(['name' => 'G', 'entries' => [['header' => 'F', 'state' => 'disabled', $field => $name]]], $projection), "{$field} " . json_encode($name));
 			}
 		}
 	}
@@ -240,7 +240,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		}
 		$feed = ['state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE] + ($projection === 'feeds/dnsbl' ? ['action' => 'deny'] : []);
 		$group = array_merge($group, $input);
-		$group['feeds'] = array_map(static fn(array $posted): array => array_merge($feed, $posted), $input['feeds'] ?? []);
+		$group['entries'] = array_map(static fn(array $posted): array => array_merge($feed, $posted), $input['entries'] ?? []);
 		return $group;
 	}
 

@@ -70,7 +70,7 @@ func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) 
 	groups := func(items string) string { return `{"feeds/ipv4":{"groups":[` + items + `]}}` }
 	dnsblGroups := func(items string) string { return `{"policy/dnsbl":{"groups":[` + items + `]}}` }
 	geoipFeed := func(state string) string {
-		return `{"name":"g","feeds":[{"header":"NL","format":"geoip","url":"NL","state":"` + state + `"}]}`
+		return `{"name":"g","entries":[{"header":"NL","format":"geoip","url":"NL","state":"` + state + `"}]}`
 	}
 	for _, tc := range []struct {
 		name, current, candidate string
@@ -90,7 +90,7 @@ func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) 
 			[]string{"feeds/ipv4.groups[1].name"}, true},
 		{"a group added under a name a load would clean", groups(``), groups(`{"name":"a b"}`), []string{"feeds/ipv4.groups[0].name"}, true},
 		{"a group added with a header a load would clean", groups(``),
-			groups(`{"name":"mine","feeds":[{"header":"a b","url":"https://example.com/l"}]}`), []string{"feeds/ipv4.groups[0].feeds[0].header"}, true},
+			groups(`{"name":"mine","entries":[{"header":"a b","url":"https://example.com/l"}]}`), []string{"feeds/ipv4.groups[0].entries[0].header"}, true},
 		{"a group added under a name a load would leave out", groups(``), groups(`{"name":"!!!"}`), []string{"feeds/ipv4.groups[0].name"}, true},
 		{"an integer changed to one below its range", `{"dns":{"decisionCacheMax":20000}}`, `{"dns":{"decisionCacheMax":500}}`,
 			[]string{"dns.decisionCacheMax"}, true},
@@ -106,7 +106,7 @@ func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) 
 			[]string{"policy/dnsbl.groups[0].logging"}, true},
 		{"a group changed to a legacy token another one holds", dnsblGroups(`{"name":"g","logging":"nxdomain"},{"name":"h","logging":"enabled"}`),
 			dnsblGroups(`{"name":"g","logging":"enabled"},{"name":"h"}`), []string{"policy/dnsbl.groups[0].logging"}, true},
-		{"a GeoIP feed put on hold", groups(geoipFeed("enabled")), groups(geoipFeed("hold")), []string{"feeds/ipv4.groups[0].feeds[0].state"}, true},
+		{"a GeoIP feed put on hold", groups(geoipFeed("enabled")), groups(geoipFeed("hold")), []string{"feeds/ipv4.groups[0].entries[0].state"}, true},
 		{"the retired MaxMind CSV switch", `{"extras":{"maxmindCsvDisabled":true}}`, `{"extras":{"maxmindLocale":"de"}}`, nil, true},
 		{"a value no load takes", domains(``), `{"dns":{"decisionCacheMax":1.5}}`, []string{"dns.decisionCacheMax"}, false},
 	} {
@@ -138,7 +138,7 @@ func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) 
 // #4752: a value a load cleans or converts stays allowed only where the settings in force hold it. change is what a client of
 // SaveSettings sends for the same edit: the values as Core holds them, cleaned and converted.
 func TestCheckSettingsTakesAStoredValueOnlyWhereItWas(t *testing.T) {
-	const feed = `"feeds":[{"header":"c d","url":"https://example.com/l"}]` // a load cleans c d to cd
+	const feed = `"entries":[{"header":"c d","url":"https://example.com/l"}]` // a load cleans c d to cd
 	for _, tc := range []struct{ name, current, candidate, change string }{
 		{"an integer out of its range that was there", `{"dns":{"decisionCacheMax":500}}`, `{"dns":{"decisionCacheMax":500,"control":true}}`,
 			`{"dns":{"control":true}}`},
@@ -148,17 +148,17 @@ func TestCheckSettingsTakesAStoredValueOnlyWhereItWas(t *testing.T) {
 		{"a legacy token moved to another group", `{"policy/dnsbl":{"groups":[{"name":"g","logging":"enabled"},{"name":"h"}]}}`,
 			`{"policy/dnsbl":{"groups":[{"name":"g"},{"name":"h","logging":"enabled"}]}}`,
 			`{"policy/dnsbl":{"groups":[{"name":"g"},{"name":"h","logging":"enabled"}]}}`},
-		{"a GeoIP feed that was on hold", `{"feeds/ipv4":{"groups":[{"name":"g","feeds":[{"header":"NL","format":"geoip","url":"NL","state":"hold"}]}]}}`,
-			`{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both","feeds":[{"header":"NL","format":"geoip","url":"NL","state":"hold"}]}]}}`,
-			`{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both","feeds":[{"header":"NL","format":"geoip","url":"NL","state":"enabled"}]}]}}`},
+		{"a GeoIP feed that was on hold", `{"feeds/ipv4":{"groups":[{"name":"g","entries":[{"header":"NL","format":"geoip","url":"NL","state":"hold"}]}]}}`,
+			`{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both","entries":[{"header":"NL","format":"geoip","url":"NL","state":"hold"}]}]}}`,
+			`{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both","entries":[{"header":"NL","format":"geoip","url":"NL","state":"enabled"}]}]}}`},
 		{"an added group with the header of another", `{"feeds/ipv4":{"groups":[{"name":"g",` + feed + `}]}}`,
 			`{"feeds/ipv4":{"groups":[{"name":"g",` + feed + `},{"name":"n",` + feed + `}]}}`,
-			`{"feeds/ipv4":{"groups":[{"name":"g","feeds":[{"header":"cd","url":"https://example.com/l"}]},{"name":"n",` + feed + `}]}}`},
+			`{"feeds/ipv4":{"groups":[{"name":"g","entries":[{"header":"cd","url":"https://example.com/l"}]},{"name":"n",` + feed + `}]}}`},
 		{"a second group under a stored name", `{"feeds/ipv4":{"groups":[{"name":"a b"}]}}`, `{"feeds/ipv4":{"groups":[{"name":"a b"},{"name":"a b"}]}}`,
 			`{"feeds/ipv4":{"groups":[{"name":"ab"},{"name":"a b"}]}}`},
 		{"a group the load left out, now alone", `{"feeds/ipv4":{"groups":[{"name":"ab"},{"name":"a b",` + feed + `}]}}`,
 			`{"feeds/ipv4":{"groups":[{"name":"a b",` + feed + `}]}}`,
-			`{"feeds/ipv4":{"groups":[{"name":"ab","feeds":[{"header":"cd","url":"https://example.com/l"}]}]}}`},
+			`{"feeds/ipv4":{"groups":[{"name":"ab","entries":[{"header":"cd","url":"https://example.com/l"}]}]}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, stdout, stderr := checkAgainst(t, tc.current, tc.candidate)
@@ -179,7 +179,7 @@ func TestCheckSettingsTakesAStoredValueOnlyWhereItWas(t *testing.T) {
 // #4752: a name the settings in force hold uncleaned, as a platform that owns them may keep it, is not an added one: the check
 // passes the document and reports what the load leaves out of it, as without the current settings.
 func TestCheckSettingsWithTheCurrentSettingsTakesTheNamesThatWereThere(t *testing.T) {
-	held := `{"feeds/ipv4":{"groups":[{"name":"a b"},{"name":"!!!"},{"name":"DNSBL IP","feeds":[{"header":"c d","url":"https://example.com/l"}]}]}}`
+	held := `{"feeds/ipv4":{"groups":[{"name":"a b"},{"name":"!!!"},{"name":"DNSBL IP","entries":[{"header":"c d","url":"https://example.com/l"}]}]}}`
 	_, want, _ := runCheckSettings(t, []string{"--check-settings"}, held)
 	if len(report(t, want).Faults) != 1 {
 		t.Fatalf("the report without the current settings = %s, want the one fault of !!!", want)
@@ -196,9 +196,9 @@ func TestCheckSettingsWithTheCurrentSettingsTakesTheNamesThatWereThere(t *testin
 
 // #4752: a field the candidate leaves out is its default, as at a load, never the value in force.
 func TestCheckSettingsDoesNotFillTheCandidateFromTheCurrentSettings(t *testing.T) {
-	current := `{"feeds/ipv4":{"groups":[{"name":"g","feeds":[{"header":"h","url":"https://example.com/l"}]}]}}`
-	code, stdout, stderr := checkAgainst(t, current, `{"feeds/ipv4":{"groups":[{"name":"g","feeds":[{"header":"h"}]}]}}`)
-	if code != 1 || !strings.Contains(stdout, `"feeds/ipv4.groups[0].feeds[0].url"`) {
+	current := `{"feeds/ipv4":{"groups":[{"name":"g","entries":[{"header":"h","url":"https://example.com/l"}]}]}}`
+	code, stdout, stderr := checkAgainst(t, current, `{"feeds/ipv4":{"groups":[{"name":"g","entries":[{"header":"h"}]}]}}`)
+	if code != 1 || !strings.Contains(stdout, `"feeds/ipv4.groups[0].entries[0].url"`) {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 1: the feed has no url", code, stdout, stderr)
 	}
 }
@@ -206,7 +206,7 @@ func TestCheckSettingsDoesNotFillTheCandidateFromTheCurrentSettings(t *testing.T
 // #4752: without settings in force to compare with there is no verdict: exit 2, nothing on stdout, and the reason, which holds
 // no secret.
 func TestCheckSettingsRefusesCurrentSettingsItCannotUse(t *testing.T) {
-	const secret = `{"feeds/ipv4":{"groups":[{"name":"g","feeds":[{"header":"h","url":"https://example.com/l","credentials":"user:s3cret/"}]}]}}`
+	const secret = `{"feeds/ipv4":{"groups":[{"name":"g","entries":[{"header":"h","url":"https://example.com/l","credentials":"user:s3cret/"}]}]}}`
 	for _, current := range []string{``, `null`, `[]`, `{} {}`, secret, strings.TrimSuffix(secret, "}"), `{"nosuch":{}}`} {
 		code, stdout, stderr := checkAgainst(t, current, `{}`)
 		if code != 2 || stdout != "" || !strings.Contains(stderr, "the current settings") || strings.Contains(stderr, "s3cret") {
@@ -257,7 +257,7 @@ func TestCheckSettingsHoldsAGroupPolicyToASavesRules(t *testing.T) {
 // Scenario (#5179): the check leaves a name out that a load cannot clean, and the field errors of the rows after it still name the place
 // each has in the document that was given, whether the row itself, a list in it or the whole list is at fault.
 func TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
-	const gone, good = `{"name":"!!!"}`, `{"name":"a","feeds":[{"header":"h","url":"https://a.example/l"}]}`
+	const gone, good = `{"name":"!!!"}`, `{"name":"a","entries":[{"header":"h","url":"https://a.example/l"}]}`
 	groups := func(rows ...string) string { return `{"feeds/ipv4":{"groups":[` + strings.Join(rows, ",") + `]}}` }
 	for _, tc := range []struct {
 		name, doc string
@@ -268,11 +268,11 @@ func TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
 		{"one after", groups(`{"name":"b","bindAddress":"x"}`, gone), []string{"groups[0].bindAddress"}},
 		{"several, around several", groups(gone, `{"name":"b","bindAddress":"x"}`, `{"name":"???"}`, `{"name":"-"}`, good, `{"name":"c","bindAddress":"x"}`),
 			[]string{"groups[1].bindAddress", "groups[5].bindAddress"}},
-		{"in a list of a row after one", groups(gone, `{"name":"b","feeds":[{"header":"!!!"},{"header":"i","state":"disabled"},{"header":"j"}]}`),
-			[]string{"groups[1].feeds[2].url"}},
-		{"in the list of another row", groups(`{"name":"b","feeds":[{"header":"!!!"}]}`, `{"name":"c","feeds":[{"header":"j"}]}`), []string{"groups[1].feeds[0].url"}},
-		{"a whole list's rule", groups(good, gone, `{"name":"b","feeds":[{"header":"!!!"},{"header":"h","url":"https://b.example/l"}]}`),
-			[]string{"groups[2].feeds[1].header"}},
+		{"in a list of a row after one", groups(gone, `{"name":"b","entries":[{"header":"!!!"},{"header":"i","state":"disabled"},{"header":"j"}]}`),
+			[]string{"groups[1].entries[2].url"}},
+		{"in the list of another row", groups(`{"name":"b","entries":[{"header":"!!!"}]}`, `{"name":"c","entries":[{"header":"j"}]}`), []string{"groups[1].entries[0].url"}},
+		{"a whole list's rule", groups(good, gone, `{"name":"b","entries":[{"header":"!!!"},{"header":"h","url":"https://b.example/l"}]}`),
+			[]string{"groups[2].entries[1].header"}},
 	} {
 		for how, args := range map[string]func() (int, string, string){
 			"as a load":               func() (int, string, string) { return runCheckSettings(t, []string{"--check-settings"}, tc.doc) },
@@ -296,22 +296,22 @@ func TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
 // So does the error of a rule that a change is held to across its groups (#5179).
 func TestTheErrorOfAChangeNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
 	code, stdout, stderr := checkAgainst(t, heldNames,
-		`{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"a","customList":"192.0.2.1","feeds":[{"header":"a_custom","url":"https://a.example/l"}]}]}}`)
+		`{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"a","customList":"192.0.2.1","entries":[{"header":"a_custom","url":"https://a.example/l"}]}]}}`)
 	if code != 1 {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want 1", code, stdout, stderr)
 	}
-	if errs := report(t, stdout).FieldErrors; len(errs) != 1 || errs[0].Field != "feeds/ipv4.groups[1].feeds[0].header" {
-		t.Errorf("field errors %v, want one, at feeds/ipv4.groups[1].feeds[0].header", errs)
+	if errs := report(t, stdout).FieldErrors; len(errs) != 1 || errs[0].Field != "feeds/ipv4.groups[1].entries[0].header" {
+		t.Errorf("field errors %v, want one, at feeds/ipv4.groups[1].entries[0].header", errs)
 	}
 }
 
 // heldNames are settings in force that hold each name TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut has left out, in the same group.
-const heldNames = `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"???"},{"name":"-"},{"name":"b","feeds":[{"header":"!!!","state":"disabled"}]}]}}`
+const heldNames = `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"???"},{"name":"-"},{"name":"b","entries":[{"header":"!!!","state":"disabled"}]}]}}`
 
 // Scenario (#5179): the faults a change makes across projections come in the order of the projections, as every other field error does.
 func TestTheFaultsOfAChangeComeInTheOrderOfTheProjections(t *testing.T) {
 	code, stdout, stderr := checkAgainst(t, `{}`, `{"dns":{"regexCap":true},"policy/dnsbl":{"regexList":[{"pattern":"`+strings.Repeat("a", 201)+
-		`"}]},"policy/clients":{"policyOnlyGroups":[{"group":"Gone"}]},"feeds/dnsbl":{"groups":[{"name":"A","customList":"a.example","feeds":[{"header":"A_custom","url":"https://a.example/l"}]}]}}`)
+		`"}]},"policy/clients":{"policyOnlyGroups":[{"group":"Gone"}]},"feeds/dnsbl":{"groups":[{"name":"A","customList":"a.example","entries":[{"header":"A_custom","url":"https://a.example/l"}]}]}}`)
 	if code != 1 {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want 1", code, stdout, stderr)
 	}
@@ -319,7 +319,7 @@ func TestTheFaultsOfAChangeComeInTheOrderOfTheProjections(t *testing.T) {
 	for _, f := range report(t, stdout).FieldErrors {
 		got = append(got, f.Field)
 	}
-	if want := []string{"feeds/dnsbl.groups[0].feeds[0].header", "policy/dnsbl.regexList[0].pattern", "policy/clients.policyOnlyGroups[0].group"}; !slices.Equal(got, want) {
+	if want := []string{"feeds/dnsbl.groups[0].entries[0].header", "policy/dnsbl.regexList[0].pattern", "policy/clients.policyOnlyGroups[0].group"}; !slices.Equal(got, want) {
 		t.Errorf("field errors %q, want %q", got, want)
 	}
 }

@@ -861,7 +861,7 @@ func (u *updater) issueResource(f feedstage.Feed) string {
 	suffix := "_" + short(f.Kind)
 	for _, g := range rows(u.snap["feeds/"+f.Kind]["groups"]) {
 		owns := str(g, "name")+"_custom"+suffix == f.Name
-		for _, row := range rows(g["feeds"]) {
+		for _, row := range rows(g["entries"]) {
 			owns = owns || str(row, "header")+suffix == f.Name
 		}
 		if id, ok := apply.SetID(str(g, "name"), f.Kind); owns && ok {

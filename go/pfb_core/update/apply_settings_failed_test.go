@@ -38,7 +38,7 @@ func TestAFailedApplyOfAChangedSettingAsksNoSource(t *testing.T) {
 			const source = "93.184.216.0/22\n93.184.220.1\n"
 			touch(t, filepath.Join(fx.src, "A.txt"), source)
 			must(t, fx, manual(), 500, false)
-			rows(groupOf(fx, "feeds/ipv4")["feeds"])[0]["state"] = tc.state
+			rows(groupOf(fx, "feeds/ipv4")["entries"])[0]["state"] = tc.state
 			touch(t, filepath.Join(fx.src, "A.txt"), "198.51.100.7\n")
 			groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
 			fx.reply(t)

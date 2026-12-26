@@ -50,7 +50,7 @@ func TestADownloadOutsideTheScheduleIsACheck(t *testing.T) {
 			doc, err := json.Marshal(map[string]any{"version": 1, "revision": 5, "settings": map[string]any{
 				"schedule": map[string]any{"scheduledUpdates": true, "weekday": 1, "hour": 3, "minute": 0},
 				"feeds/ipv4": map[string]any{"groups": []any{map[string]any{"name": "Alpha", "action": "Deny_Inbound", "listClass": "deny",
-					"updateFrequency": "Never", "feeds": []any{feed("Good"), feed("Bad")}}}}}})
+					"updateFrequency": "Never", "entries": []any{feed("Good"), feed("Bad")}}}}}})
 			if err != nil {
 				t.Fatal(err)
 			}

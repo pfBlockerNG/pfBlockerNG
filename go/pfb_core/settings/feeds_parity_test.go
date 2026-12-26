@@ -84,7 +84,7 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 				if _, err := st.Initialize(t.Context(), nil); err != nil {
 					t.Fatal(err)
 				}
-				group := jsonOf(t, map[string]any{"name": "G", "feeds": []any{map[string]string{"header": "F", "state": "disabled", field: n.Name}}})
+				group := jsonOf(t, map[string]any{"name": "G", "entries": []any{map[string]string{"header": "F", "state": "disabled", field: n.Name}}})
 				_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{id: {"groups": json.RawMessage("[" + group + "]")}})
 				if accepted := err == nil; accepted != n.Valid {
 					t.Errorf("Core's verdict on %s %q in %s: accepted %v (%v), PHP's %v", field, n.Name, id, accepted, err, n.Valid)
@@ -130,7 +130,7 @@ func hideCredentials(t *testing.T, native json.RawMessage) string {
 	if err := json.Unmarshal(native, &group); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range group["feeds"].([]any) {
+	for _, f := range group["entries"].([]any) {
 		feed := f.(map[string]any)
 		feed["credentials"] = map[string]bool{"present": feed["credentials"] != ""}
 	}
@@ -143,7 +143,7 @@ func TestFeedCredentialsAreWriteOnly(t *testing.T) {
 	if _, err := st.Initialize(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	res, err := st.Save(t.Context(), changes(t, `{"feeds/dnsbl": {"groups": [{"name": "G", "feeds": [
+	res, err := st.Save(t.Context(), changes(t, `{"feeds/dnsbl": {"groups": [{"name": "G", "entries": [
 		{"header": "A", "url": "https://example.org/a", "credentials": "user:s3cret"},
 		{"header": "B", "url": "https://example.org/b"}]}]}}`))
 	if err != nil {
@@ -167,7 +167,7 @@ func TestListKeysAreRequiredAndUnique(t *testing.T) {
 		t.Fatal(err)
 	}
 	valid := `{"feeds/ipv4": {"groups": [{"name": "A"}, {"name": "B"}]},
-		"feeds/dnsbl": {"groups": [{"name": "A", "feeds": [{"header": "F", "state": "disabled"}, {"header": "G", "state": "disabled"}]}]}}`
+		"feeds/dnsbl": {"groups": [{"name": "A", "entries": [{"header": "F", "state": "disabled"}, {"header": "G", "state": "disabled"}]}]}}`
 	if _, err := st.Save(t.Context(), changes(t, valid)); err != nil {
 		t.Fatalf("Save refused rows with distinct keys: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestListKeysAreRequiredAndUnique(t *testing.T) {
 		"duplicate group": `{"feeds/ipv4": {"groups": [{"name": "A"}, {"name": "A"}]}}`,
 		"empty group":     `{"feeds/ipv4": {"groups": [{"name": ""}]}}`,
 		"missing group":   `{"feeds/ipv4": {"groups": [{"action": "Disabled"}]}}`,
-		"duplicate feed":  `{"feeds/dnsbl": {"groups": [{"name": "A", "feeds": [{"header": "F", "state": "disabled"}, {"header": "F", "state": "disabled"}]}]}}`,
+		"duplicate feed":  `{"feeds/dnsbl": {"groups": [{"name": "A", "entries": [{"header": "F", "state": "disabled"}, {"header": "F", "state": "disabled"}]}]}}`,
 		"unknown field":   `{"feeds/dnsbl": {"groups": [{"name": "A", "bogus": 1}]}}`,
 		"not a list":      `{"feeds/dnsbl": {"groups": {"name": "A"}}}`,
 		"not an object":   `{"feeds/dnsbl": {"groups": ["A"]}}`,
