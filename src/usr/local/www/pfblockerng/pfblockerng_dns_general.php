@@ -155,6 +155,7 @@ if ($_POST && isset($_POST['save'])) {
 
 	if (!$input_errors) {
 		$pfb_update_before = pfb_dns_update_settings();	// issue #4798: what the Update built with, before this save writes
+		$pfb_dns_serves = pfb_dns_on() ? pfb_dns_served() : NULL;	// issue #6100: a changed Mode or interface list waits while pfB-DNS serves
 		// The pfB-DNS enable goes into memory first: the VIP-only check judges the configuration this save leaves.
 		foreach (pfb_dns_proxy_listeners_stored($_POST) as $pfb_dns_key => $pfb_dns_value) {
 			PfbConfig::write(pfb_dns_config_key($pfb_dns_key), $pfb_dns_value);
@@ -201,18 +202,26 @@ if ($_POST && isset($_POST['save'])) {
 		// saved, so the save is an input error and the form comes back as submitted. A written save whose Resolver VIP or
 		// advertisement write failed stays saved: the quarter-hour maintenance or the next save retries the apply.
 		if ($pfb_written !== FALSE && $pfb_written !== -1) {
-			// issue #4798: pfB-DNS is a service apart from the Update, so its settings take effect now: Core's rc script and certificate
-			// file follow them (no restart) and Core is told, judged by the saved settings. A failure never undoes
-			// the save, and the maintenance tells Core again.
+			// issues #4798, #6100: how the pfB-DNS service runs, which no Update builds, takes effect now: Core's rc script and certificate
+			// file follow (no restart) and Core is told, judged by the saved settings. Its Mode and DNS Interfaces are held for the Update,
+			// and Core holds the other settings that wait. A failure never undoes the save, and the maintenance tells Core again.
 			pfb_global();
+			pfb_dns_hold(pfb_dns_on() ? $pfb_dns_serves : NULL);
 			if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
 				pfb_dns_proxy_ensure_running();	// also waits for Core's reconfigure and files the startup notice
 			} else {
 				pfb_core_service();
 				pfb_core_settings_changed(NULL, TRUE);
 			}
-			// A setting the Update builds from, or sends to the HA peers, starts the apply Update now, as the General page's save does (#3977)
-			$savemsg = pfb_dns_update_settings() !== $pfb_update_before ? pfb_apply_update_start('pfb_core_call') : NULL;
+			// issue #6100: the pfB-DNS switch starts the apply Update now; any other setting the Update builds from, or sends to the HA
+			// peers, waits for one
+			$savemsg = NULL;
+			$pfb_update_after = pfb_dns_update_settings();
+			if ($pfb_update_after['dns/pfb_dns'] !== $pfb_update_before['dns/pfb_dns']) {
+				$savemsg = pfb_apply_update_start('pfb_core_call');
+			} elseif ($pfb_update_after !== $pfb_update_before) {
+				pfb_mark_pending_changes();
+			}
 			if ($pfb_applied && $savemsg === NULL) {
 				// issue #4410: with an encrypted server, the page a save returns to points to DNS > Status, which checks the servers
 				$pfb_dns_encrypted = array_diff(array_merge([$_POST['pfb_dns_transport']], array_column($pfb_dns_rows, 'transport')), ['normal']) !== [];

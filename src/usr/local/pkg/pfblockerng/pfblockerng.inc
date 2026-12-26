@@ -324,8 +324,8 @@ function pfb_update_start(string $scope, bool $parse, string $download, callable
 }
 
 /**
- * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec; #4798: DNS > General): ask Core
- * for an `apply` Update. The change is marked pending first: the Update reads the mark's token after its admission and its apply settles it,
+ * A page save that turns pfBlockerNG or pfB-DNS on or off (issue #6100; every other saved change waits for an Update): ask Core
+ * for an `apply` Update, which applies the other waiting changes too. The change is marked pending first: the Update reads the mark's token after its admission and its apply settles it,
  * so an Update that never reaches the apply leaves the change for the next one.
  * NULL once Core started it; otherwise the line to show the person says that the next Update applies it. The call is bounded
  * by PFB_CORE_PAGE_TIMEOUT.
@@ -353,8 +353,9 @@ function pfb_sync_manual_scope(): ?string {
 
 /**
  * The General settings the Update's Outpost apply reads (issue #4800): the master enable, Keep Settings (with pfBlockerNG off, the
- * apply's Resolver step keeps or deletes the DNSBL lists) and the metrics export (the apply sets it up or tears it down). Every other
- * General setting takes effect without an Update, so only a save that changes one of these starts it (pfb_apply_update_start()).
+ * apply's Resolver step keeps or deletes the DNSBL lists) and the metrics export (the apply sets it up or tears it down). A save that
+ * changes one of these waits for an Update, which the master enable alone starts (issue #6100). Every other General setting takes
+ * effect without one.
  * The policy-synced settings count too while the apply sends them to the HA peers (owner, 2026-12-17): manual mode, scope policy or all.
  * In auto mode pfSense's own HA sync sends them after write_config(), and scope lists leaves them out.
  *
@@ -379,11 +380,12 @@ function pfb_general_apply_settings(?callable $read = NULL): array {
 }
 
 /**
- * The DNS > General settings something only the Update builds reads (issue #4798): the pfB-DNS switch (DNSBL is active only with it,
+ * The DNS > General settings that wait for an Update (issues #4798, #6100): the pfB-DNS switch (DNSBL is active only with it,
  * pfb_dnsbl_active() and Core's DNSBLSet, and the apply's Unbound integration, DNS-redirect NAT rules and DoT/DoQ block rules follow
  * that, pfb_apply_dns()), and what the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6(): the mode, the plain DNS
- * interfaces and the Resolver VIPs, IPv6 and VIP-only). Core's pfB-DNS serves every other one at the settings notice, so the save
- * that changes one of these starts the apply Update (pfb_apply_update_start()), as the General page's does.
+ * interfaces and the Resolver VIPs, IPv6 and VIP-only), and pfB-ZTA's Protected interfaces, which Core's pfB-DNS takes from the last
+ * Update. It serves every other one at the settings notice: how the service runs, which no Update builds. Only the switch starts the
+ * Update (pfb_apply_update_start()). Until it applies them, the mode and the plain DNS interfaces are held (pfb_dns_hold()).
  * The page's synced settings count too while the apply sends them to the HA peers (owner, 2026-12-17), as on the General page: in manual
  * mode the Resolver VIP ones with scope policy or all, and the shared DoT, DoH, DoQ and DDR ones with scope all.
  *
@@ -399,11 +401,63 @@ function pfb_dns_update_settings(): array {
 		'all'    => [...PFB_DNS_POLICY_FIELDS, ...PFB_DNS_SHARED_FIELDS],
 		default  => [],
 	};
-	foreach (['dns/pfb_dns', 'dns/pfb_dns_mode', 'gen/pfb_dns_listen_vip', 'gen/pfb_dns_listen_vip6', 'gen/pfb_dns_listen_vip_only',
+	foreach (['dns/pfb_dns', 'dns/pfb_dns_mode', 'dns/pfb_zta_interfaces', 'gen/pfb_dns_listen_vip', 'gen/pfb_dns_listen_vip6', 'gen/pfb_dns_listen_vip_only',
 	    ...array_map('pfb_dns_config_key', $sent)] as $key) {
 		$values[$key] = serialize(PfbConfig::read($key));
 	}
 	return $values;
+}
+
+/** The Mode and the plain DNS interfaces of pfB-DNS as config.xml stores them. @return array{pfb_dns_mode: string, pfb_dns_interface: string} */
+function pfb_dns_stored(): array {
+	return ['pfb_dns_mode' => (string) PfbConfig::read('dns/pfb_dns_mode'), 'pfb_dns_interface' => (string) pfb_dns_proxy_setting('pfb_dns_interface')];
+}
+
+/** Holds the Mode and the plain DNS interfaces pfB-DNS serves with, only while a change of them waits for an Update (issue #6100). */
+function pfb_dns_held_file(): string {
+	global $pfb;
+	return "{$pfb['outpostdir']}/pfb_dns_held.json";
+}
+
+/**
+ * The Mode and the plain DNS interfaces pfB-DNS serves with: the stored ones, unless a change of them waits for an Update.
+ *
+ * @return array{pfb_dns_mode: string, pfb_dns_interface: string}
+ */
+function pfb_dns_served(): array {
+	$held = is_file(pfb_dns_held_file()) ? json_decode((string) @file_get_contents(pfb_dns_held_file()), TRUE) : NULL;
+	return is_array($held) && is_string($held['pfb_dns_mode'] ?? NULL) && is_string($held['pfb_dns_interface'] ?? NULL) ? $held : pfb_dns_stored();
+}
+
+/**
+ * Have pfB-DNS serve with $serve until an Update applies what is stored; NULL, or values equal to the stored ones, holds nothing.
+ *
+ * @param ?array{pfb_dns_mode: string, pfb_dns_interface: string} $serve
+ */
+function pfb_dns_hold(?array $serve): void {
+	$same = static function (array $values): array {	// the form posts the interfaces in option order: the same set is no change
+		$interfaces = pfb_dns_proxy_tokens($values['pfb_dns_interface']);
+		sort($interfaces);
+		return [$values['pfb_dns_mode'] === 'standalone', $interfaces];
+	};
+	if ($serve === NULL || $same($serve) === $same(pfb_dns_stored())) {
+		unlink_if_exists(pfb_dns_held_file());
+	} else {
+		@file_put_contents(pfb_dns_held_file(), json_encode($serve), LOCK_EX);
+	}
+}
+
+/** The apply's step for a held Mode or interface list: pfB-DNS serves with those of the Update's start now, and Core is told. */
+function pfb_dns_hold_release(): void {
+	if (!is_file(pfb_dns_held_file())) {
+		return;
+	}
+	$served = pfb_dns_served();
+	pfb_dns_hold(pfb_update_settings_with('pfb_dns_stored'));
+	if (pfb_dns_served() !== $served) {
+		pfb_core_service();	// its certificate file follows whether pfB-DNS serves in this mode
+		pfb_core_settings_changed(NULL, TRUE);
+	}
 }
 
 /**
@@ -5617,13 +5671,13 @@ function pfb_core_maintenance_settings(): array {
 }
 
 /**
- * The read-only `pfbdns` projection (issues #4303, #4298): pfB-DNS's own settings as DNS > General stores them, which Core derives
- * what pfB-DNS serves from. Lists and ports are the stored text: Core checks them. The custom servers are one per line.
+ * The read-only `pfbdns` projection (issues #4303, #4298): pfB-DNS's own settings as DNS > General stores them (its mode and plain DNS
+ * interfaces as pfb_dns_served() has them), which Core derives what pfB-DNS serves from. Lists and ports are the stored text: Core checks them. The custom servers are one per line.
  *
  * @return array<string, bool|int|string>
  */
 function pfb_core_pfbdns_settings(): array {
-	$values = ['interfaces' => (string) pfb_dns_proxy_setting('pfb_dns_interface')];
+	$values = ['interfaces' => pfb_dns_served()['pfb_dns_interface']];
 	foreach (['dot', 'doh', 'doq'] as $kind) {
 		$values[$kind] = pfb_dns_proxy_setting("pfb_dns_{$kind}") === PfbToggle::On;
 		$values["{$kind}Port"] = (string) pfb_dns_proxy_setting("pfb_dns_{$kind}_port");
@@ -5640,7 +5694,7 @@ function pfb_core_pfbdns_settings(): array {
 		'ztaInterfaces'       => (string) PfbConfig::read('dns/pfb_zta_interfaces'),
 		'ztaExempt'           => (string) PfbConfig::read('dns/pfb_zta_exempt'),
 		'vipOnly'             => pfb_dns_listen_vip_only(),
-		'mode'                => PfbConfig::read('dns/pfb_dns_mode') === 'standalone' ? 'standalone' : 'unbound',
+		'mode'                => pfb_dns_standalone() ? 'standalone' : 'unbound',
 		'servers'             => PfbConfig::read('dns/pfb_dns_servers') === 'custom' ? 'custom' : 'system',
 		'customServers'       => implode("\n", array_map(static fn(array $row): string => implode(' ', array_filter([$row['transport'], $row['address'],
 		    $row['host']], static fn(string $v): bool => $v !== '')), pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')))),
@@ -7904,14 +7958,14 @@ function pfb_dns_proxy_vip_only_families(string $kind): array {
 }
 
 /**
- * Addresses the DNS proxy binds for plain DNS: those of pfB-DNS's own interface list (dns/pfb_dns_interface), and the Resolver VIPs.
+ * Addresses the DNS proxy binds for plain DNS: those of pfB-DNS's own interface list (pfb_dns_served()), and the Resolver VIPs.
  *
  * @param list<array{interface:string,why:string}>|null $skipped as in pfb_dns_proxy_interface_addresses()
  * @return list<string>
  */
 function pfb_dns_proxy_listen(?array &$skipped = NULL): array {
 	return pfb_dns_proxy_interface_addresses(
-		pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface')),
+		pfb_dns_proxy_tokens(pfb_dns_served()['pfb_dns_interface']),
 		pfb_dns_proxy_vip_only_families('plain'),
 		$skipped
 	);
@@ -7990,7 +8044,7 @@ function pfb_dns_proxy_skipped_warnings(string $label, array $skipped): array {
 function pfb_dns_proxy_plain_listen(array &$warnings): array {
 	$listen = pfb_dns_proxy_listen($skipped);
 	array_push($warnings, ...pfb_dns_proxy_skipped_warnings('plain DNS', $skipped));
-	if (pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface')) === []) {
+	if (pfb_dns_proxy_tokens(pfb_dns_served()['pfb_dns_interface']) === []) {
 		$warnings[] = 'DNS proxy: the stored plain DNS interface list names no interface; plain DNS is served on loopback only';
 	}
 	return $listen;
@@ -11567,7 +11621,39 @@ function pfb_pending_changes_marker(): string {
 	return $pfb['pending_marker'] ?? '/usr/local/etc/pfb_pending_changes';
 }
 function pfb_mark_pending_changes(): void {
-	@file_put_contents(pfb_pending_changes_marker(), bin2hex(random_bytes(8)));
+	$token = bin2hex(random_bytes(8));
+	$type = $_REQUEST['type'] ?? '';
+	// issue #6100: which page the change is from, for the banner. The list starts anew once nothing was pending
+	@file_put_contents(pfb_pending_changes_marker() . '.pages', "{$token} " . pfb_pending_page_name(basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')),
+	    is_string($type) ? $type : '') . "\n", pfb_pending_changes() ? FILE_APPEND : 0);
+	@file_put_contents(pfb_pending_changes_marker(), $token);
+}
+/** What the banner calls the page $script, whose saved changes wait for an Update; '' for none. $type is that of a groups page. */
+function pfb_pending_page_name(string $script, string $type): string {
+	global $pfb;
+	$page = preg_replace('/\Apfblockerng_|\.php\z/', '', $script);
+	if ($page === 'category' || $page === 'category_edit') {
+		$page = $type === 'dnsbl' ? 'dnsbl_groups' : $type;
+	} elseif (in_array($page, array_map(static fn (string $name): string => str_replace(' ', '_', $name), array_keys($pfb['continents'] ?? [])), TRUE)) {
+		$page = 'geoip';
+	}
+	return ['general' => 'General', 'ip' => 'IP', 'ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'geoip' => 'GeoIP', 'reputation' => 'Reputation',
+		'dns_general' => 'DNS General', 'dnsbl' => 'DNSBL', 'dnsbl_groups' => 'DNSBL Groups', 'blacklist' => 'DNSBL Category',
+		'safesearch' => 'DNSBL SafeSearch', 'user_groups' => 'User Groups', 'group_policies' => 'Group Policies', 'feeds' => 'Feeds',
+		'credentials' => 'Credentials', 'hooks' => 'Hooks', 'alerts' => 'Reports'][$page] ?? '';
+}
+/** The pages with a change that no Update applied yet, in the order they were first saved. @return list<string> */
+function pfb_pending_changes_pages(): array {
+	if (!pfb_pending_changes()) {
+		return [];
+	}
+	$pages = [];
+	$applied = is_file(pfb_pending_changes_marker() . '.applied') ? @file_get_contents(pfb_pending_changes_marker() . '.applied') : FALSE;
+	foreach (@file(pfb_pending_changes_marker() . '.pages', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+		[$token, $page] = explode(' ', $line, 2) + [1 => ''];
+		$pages = $token === $applied ? [] : [...$pages, $page];
+	}
+	return array_values(array_unique(array_filter($pages, 'strlen')));
 }
 // The version a pass applies, NULL without a marker. A pre-upgrade or touched empty marker is
 // versioned first; any mark this overwrites saved its config before marking, so the pass applies it.
@@ -11593,6 +11679,7 @@ function pfb_settle_pending_changes(?string $seen): void {
 function pfb_clear_pending_changes(): void {
 	@unlink(pfb_pending_changes_marker());
 	@unlink(pfb_pending_changes_marker() . '.applied');
+	@unlink(pfb_pending_changes_marker() . '.pages');
 }
 // An empty (unversioned) marker is always pending: a pass versions it before applying it.
 function pfb_pending_changes(): bool {
@@ -11623,6 +11710,10 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
 		return;
 	}
 	$msg = gettext('Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled.');
+	$pages = array_map(static fn (string $page): string => '<strong>' . gettext($page) . '</strong>', pfb_pending_changes_pages());
+	if ($pages) {
+		$msg .= ' ' . sprintf(gettext('These changes are from: %s.'), implode(', ', $pages));
+	}
 	if ($on_update_page) {
 		$msg .= ' ' . gettext('To apply them now, use <strong>Run Now</strong> below.');
 	} else {
@@ -14771,7 +14862,7 @@ function pfb_dnsbl_active(): bool {
 
 /** Is pfB-DNS in Standalone mode (issue #4298): it forwards itself, and Core keeps Unbound stopped while it serves. */
 function pfb_dns_standalone(): bool {
-	return PfbConfig::read('dns/pfb_dns_mode') === 'standalone';
+	return pfb_dns_served()['pfb_dns_mode'] === 'standalone';
 }
 
 /** pfBlockerNG and pfB-DNS are on. A process that never ran pfb_global() (the settings job, the Resolver hook's) reads config.xml. */
@@ -15562,7 +15653,7 @@ function pfb_dns_resolver_takeover(?string &$why = NULL): ?array {
 		return NULL;
 	}
 	pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
-	$interfaces = pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface'));
+	$interfaces = pfb_dns_proxy_tokens(pfb_dns_served()['pfb_dns_interface']);
 	foreach (['dot', 'doh', 'doq'] as $kind) {
 		if (pfb_dns_proxy_setting("pfb_dns_{$kind}") === PfbToggle::On) {
 			$interfaces = array_merge($interfaces, pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting("pfb_dns_{$kind}_interface")));

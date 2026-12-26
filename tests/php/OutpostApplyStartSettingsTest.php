@@ -265,4 +265,43 @@ final class OutpostApplyStartSettingsTest extends TestCase
 		$this->assertStringContainsString('No changes to Firewall rules', $r['log'], 'no teardown reload');
 		$this->assertSame([], $r['nat'], 'pfB-DNS stops with pfBlockerNG');
 	}
+
+	private const HELD = '{outpostdir}/pfb_dns_held.json';
+
+	/** The configuration whose Mode and DNS Interfaces changed after the last Update, which pfB-DNS still serves with. @return array{array<string, mixed>, array<string, list<string>>} */
+	private static function heldDns(): array
+	{
+		return [[self::DNS . '/pfb_dns_mode' => 'standalone', self::DNS . '/pfb_dns_interface' => 'lan'] + self::dnsOn(),
+			[self::HELD => [(string) json_encode(['pfb_dns_mode' => 'unbound', 'pfb_dns_interface' => 'lo0'])]]];
+	}
+
+	/** Issue #6100: WHEN an Update runs THEN pfB-DNS serves with the Mode and the interfaces it took at its start, and Core is told once. */
+	public function testAnUpdateReleasesTheHeldModeAndInterfacesOfPfbDns(): void
+	{
+		[$config, $files] = self::heldDns();
+		$r = $this->applyAfterASave([], $config, ['scope' => 'both'], files: $files);
+
+		$this->assertNull($r['dnsHeld']);
+		$this->assertSame(['SettingsChanged'], $r['settingsNotices']);
+	}
+
+	/** WHEN the Mode and the interfaces change again meanwhile THEN pfB-DNS serves with those of the start until the next Update. */
+	public function testAModeAndInterfacesChangedMeanwhileStayHeld(): void
+	{
+		[$config, $files] = self::heldDns();
+		$r = $this->applyAfterASave([self::DNS . '/pfb_dns_interface' => 'wan'], $config, ['scope' => 'both'], files: $files);
+
+		$this->assertSame(['pfb_dns_mode' => 'standalone', 'pfb_dns_interface' => 'lan'], $r['dnsHeld']);
+		$this->assertSame(['SettingsChanged'], $r['settingsNotices']);
+	}
+
+	/** WHEN an Update applies only the IP side THEN what waits for the DNS step still waits. */
+	public function testAnUpdateOfTheIpSideReleasesNothing(): void
+	{
+		[$config, $files] = self::heldDns();
+		$r = $this->applyAfterASave([], $config, files: $files);
+
+		$this->assertSame(['pfb_dns_mode' => 'unbound', 'pfb_dns_interface' => 'lo0'], $r['dnsHeld']);
+		$this->assertSame([], $r['settingsNotices']);
+	}
 }

@@ -118,19 +118,16 @@ final class CrowdsecRefusedSaveTest extends TestCase
 		$this->assertNothingApplied();
 	}
 
-	public function testASaveThatIsWrittenIsAppliedAndAsksForAnUpdate(): void
+	/** The control: a written save is applied at once and leaves nothing for an Update (issue #6100). */
+	public function testASaveThatIsWrittenIsAppliedAtOnce(): void
 	{
 		$this->configXmlOnDisk();
 
-		$_POST = self::POSTED;
-		$page = self::page();
+		$this->assertTrue(pfb_crowdsec_save(array_replace(self::STORED, ['api_key' => 'posted-KEY', 'rules_tag' => 'posted'])));
 
-		$this->assertSame([], $page['input_errors']);
-		$this->assertStringStartsWith('The change is saved, but', (string) $page['savemsg'], 'Core did not start its Update');
-		$this->assertSame('posted', $page['pconfig']['rules_tag']);
-		$this->assertTrue($page['key_stored'] && $page['captcha_secret_stored']);
-		$this->assertSame('posted-KEY', $this->onDisk(self::SECTION . '/api_key'));
-		$this->assertSame(['SettingsChanged', 'StartUpdate'], $this->core);
+		$this->assertSame(['posted-KEY', 'posted'], [$this->onDisk(self::SECTION . '/api_key'), $this->onDisk(self::SECTION . '/rules_tag')]);
+		$this->assertSame(['SettingsChanged'], $this->core);
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['pending_marker']);
 	}
 
 	public function testASaveWithAnInputErrorShowsWhatWasPosted(): void

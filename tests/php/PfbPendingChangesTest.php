@@ -122,6 +122,70 @@ final class PfbPendingChangesTest extends TestCase
 		$this->assertNotSame($first, $second, 'a second mark writes a different token');
 	}
 
+	/** Saves on $script, one page of the GUI. @param array<string, string> $request */
+	private static function saveOn(string $script, array $request = []): void
+	{
+		[$server, $sent] = [$_SERVER['SCRIPT_NAME'] ?? NULL, $_REQUEST];
+		[$_SERVER['SCRIPT_NAME'], $_REQUEST] = ["/pfblockerng/{$script}", $request];
+		try {
+			pfb_mark_pending_changes();
+		} finally {
+			[$_SERVER['SCRIPT_NAME'], $_REQUEST] = [$server, $sent];
+		}
+	}
+
+	/** Issue #6100: the banner names the pages whose saved changes wait: turning pfBlockerNG or pfB-DNS on or off applies them all. */
+	public function testTheBannerNamesThePagesWhoseChangesWait(): void
+	{
+		self::saveOn('pfblockerng_ip.php');
+		self::saveOn('pfblockerng_category_edit.php', ['type' => 'dnsbl']);
+		self::saveOn('pfblockerng_ip.php');
+		pfb_mark_pending_changes();	// no page: a package resync
+		$this->assertSame(['IP', 'DNSBL Groups'], pfb_pending_changes_pages());
+
+		$GLOBALS['pfb_test_info_boxes'] = [];
+		pfb_print_pending_changes_box();
+		$this->assertStringContainsString('These changes are from: <strong>IP</strong>, <strong>DNSBL Groups</strong>.', $GLOBALS['pfb_test_info_boxes'][0][0]);
+	}
+
+	/** GIVEN a change saved while an Update runs WHEN that Update settles what it saw THEN only the page of the later change is named. */
+	public function testAnUpdateLeavesOnlyThePagesSavedAfterItsStart(): void
+	{
+		self::saveOn('pfblockerng_ip.php');
+		$seen = pfb_pending_changes_token();
+		self::saveOn('pfblockerng_dnsbl.php');
+		pfb_settle_pending_changes($seen);
+		$this->assertSame(['DNSBL'], pfb_pending_changes_pages());
+
+		pfb_settle_pending_changes(pfb_pending_changes_token());
+		$this->assertSame([], pfb_pending_changes_pages());
+		self::saveOn('pfblockerng_general.php');
+		$this->assertSame(['General'], pfb_pending_changes_pages(), 'nothing applied earlier comes back');
+		$this->assertCount(1, (array) file("{$this->marker}.pages"), 'the list starts anew');
+	}
+
+	public function testABannerWithoutAKnownPageNamesNone(): void
+	{
+		pfb_mark_pending_changes();
+		$GLOBALS['pfb_test_info_boxes'] = [];
+		pfb_print_pending_changes_box();
+		$this->assertStringNotContainsString('These changes are from', $GLOBALS['pfb_test_info_boxes'][0][0]);
+	}
+
+	/** Every page that marks a change pending has a name in the banner. */
+	public function testEveryPageThatMarksAChangeIsNamed(): void
+	{
+		$unnamed = [];
+		foreach (glob(__DIR__ . '/../../src/usr/local/www/pfblockerng/*.php') ?: [] as $page) {
+			if (str_contains((string) file_get_contents($page), 'pfb_mark_pending_changes()') && pfb_pending_page_name(basename($page), 'ipv4') === '') {
+				$unnamed[] = basename($page);
+			}
+		}
+		$this->assertSame([], $unnamed);
+		$this->assertSame(['GeoIP', 'GeoIP', ''], [pfb_pending_page_name('pfblockerng_North_America.php', ''), pfb_pending_page_name('pfblockerng_category.php', 'geoip'),
+			pfb_pending_page_name('pfblockerng.php', '')]);
+	}
+
 	public function testTokenIsNullWithoutAMarker(): void
 	{
 		$this->assertNull(pfb_pending_changes_token(), 'no marker, no token');

@@ -292,11 +292,14 @@ if ($_POST) {
 			if ($privacy_error !== NULL) {
 				$input_errors[] = $privacy_error . ' ' . gettext('No General settings were saved.');
 			} elseif (!$pfb_core_errors) {
-				// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the saved settings; issue #4800: only when
-				// the save changed one the apply reads or sends to the HA peers; the settings notice above already gave Core the others
+				// issue #6100: the master enable starts the apply Update now (#3977); any other setting the apply reads or sends to the HA
+				// peers (#4800) waits for one. The settings notice above already gave Core the rest
 				$savemsg = NULL;
-				if (pfb_general_apply_settings() !== $pfb_apply_before) {
+				$pfb_apply_after = pfb_general_apply_settings();
+				if ($pfb_apply_after['gen/enable_cb'] !== $pfb_apply_before['gen/enable_cb']) {
 					$savemsg = pfb_apply_update_start('pfb_core_call');
+				} elseif ($pfb_apply_after !== $pfb_apply_before) {
+					pfb_mark_pending_changes();
 				}
 				// issue #4139: the CrowdSec bouncer follows the master enable at once; the apply never applies it. It reads the
 				// master enable the page loaded before the save, which the update pass's pfb_global() used to refresh (#3977)

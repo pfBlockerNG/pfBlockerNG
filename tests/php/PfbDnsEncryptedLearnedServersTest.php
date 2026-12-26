@@ -25,7 +25,7 @@ final class PfbDnsEncryptedLearnedServersTest extends TestCase
 		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb_test_dynamic_nameservers'] ?? NULL, $GLOBALS['pfb'] ?? NULL];
 		$GLOBALS['config'] = ['system' => ['dnsserver' => [], 'dnsallowoverride' => TRUE]];
 		$GLOBALS['pfb_test_dynamic_nameservers'] = ['198.51.100.53'];
-		$GLOBALS['pfb'] = ['enable' => PfbToggle::On, 'pfb_dns' => PfbToggle::On];
+		$GLOBALS['pfb'] = ['enable' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'outpostdir' => '/nonexistent'];
 	}
 
 	protected function tearDown(): void

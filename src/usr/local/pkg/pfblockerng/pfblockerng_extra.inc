@@ -6667,6 +6667,7 @@ function pfb_core_update_v2_result(array $report): string
 // The apply runs as root and Core does not, so the settings carry a proof, made with root's key, that they are the export's.
 const PFB_UPDATE_SETTINGS_KEYS = [
 	'gen/enable_cb', 'gen/pfb_agg_types', 'gen/pfb_alias_delta_mode', 'gen/pfb_alias_delta_batch', 'gen/pfb_metrics_export', 'dns/pfb_dns',
+	'dns/pfb_dns_mode', 'dns/pfb_dns_interface',
 	'ip/inbound_deny_action', 'ip/outbound_deny_action', 'ip/enable_float', 'ip/fw_self_outbound', 'ip/pass_order', 'ip/enable_log',
 	'ip/autorule_suffix', 'ip/killstates', 'ip/ip_placeholder', 'ip/inbound_interface', 'ip/outbound_interface',
 	'ip/enable_dup', 'ip/enable_agg', 'rep/enable_rep', 'rep/enable_pdup', 'rep/enable_dedup',
