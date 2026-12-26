@@ -68,7 +68,7 @@ func (b capBox) update(t *testing.T, feeds map[string]string) []apply.Issue {
 		t.Fatal(err)
 	}
 	defer result.Close()
-	u := &updater{stages: map[string]*feedstage.Stage{"dnsbl": b.stage}, changed: map[string]bool{}, markers: map[string]bool{},
+	u := &updater{stateDir: t.TempDir(), stages: map[string]*feedstage.Stage{"dnsbl": b.stage}, changed: map[string]bool{}, markers: map[string]bool{},
 		result: result}
 	var rows []map[string]any
 	for _, name := range slices.Sorted(maps.Keys(feeds)) {
