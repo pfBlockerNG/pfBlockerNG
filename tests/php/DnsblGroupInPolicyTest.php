@@ -118,6 +118,37 @@ final class DnsblGroupInPolicyTest extends TestCase
 		$this->assertSame([['Bravo'], ['Bravo']], self::references($result['disk']));
 	}
 
+	/**
+	 * Issue #4111: two stored groups can share a name, which the editor refuses now. The name stands for the first, the one that Core uses:
+	 * the policies and its open failure follow a rename of the first, and stay when the second is renamed.
+	 */
+	public function testRenamingOneOfTwoGroupsOfANameMovesThePoliciesOnlyWithTheFirst(): void
+	{
+		$rename = fn(int $row): array => $this->worker('edit', 'Alpha', ['bravoName' => 'Alpha', 'ledger' => ['Alpha'], 'rowid' => $row,
+			'post' => ['aliasname' => 'Delta', 'action' => 'unbound']], NULL, ['Alpha']);
+		$result = $rename(1);
+		$this->assertSame(['Alpha', 'Delta'], array_column($result['disk']['installedpackages']['pfblockerngdnsbl']['config'], 'aliasname'));
+		$this->assertSame([['Alpha'], ['Alpha']], self::references($result['disk']));
+		$this->assertSame(['DNSBL_Alpha/download'], $result['ledger']);
+
+		$result = $rename(0);
+		$this->assertSame(['Delta', 'Alpha'], array_column($result['disk']['installedpackages']['pfblockerngdnsbl']['config'], 'aliasname'));
+		$this->assertSame([['Delta'], ['Delta']], self::references($result['disk']));
+		$this->assertSame([], $result['ledger']);
+	}
+
+	/** Issue #4111: deleting either of the two leaves a group of that name, which goes on serving policies only and keeps its open failure. */
+	public function testDeletingOneOfTwoGroupsOfANameForgetsNothing(): void
+	{
+		foreach (['0', '1'] as $row) {
+			$result = $this->worker('list', 'Bravo', ['bravoName' => 'Alpha', 'ledger' => ['Alpha'],
+				'post' => ['act' => 'del', 'type' => 'dnsbl', 'rowid' => $row, 'aliasname' => 'Alpha']], NULL, ['Alpha']);
+			$this->assertSame(['Alpha'], array_column($result['disk']['installedpackages']['pfblockerngdnsbl']['config'], 'aliasname'));
+			$this->assertSame([['Bravo'], ['Alpha']], self::references($result['disk']), "row {$row}");
+			$this->assertSame(['DNSBL_Alpha/download'], $result['ledger'], "row {$row}");
+		}
+	}
+
 	/** An IP group may have the name of a DNSBL group: no policy uses it. */
 	public function testAnIpGroupOfThatNameIsDeleted(): void
 	{

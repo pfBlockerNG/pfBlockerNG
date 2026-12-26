@@ -836,8 +836,8 @@ if ($_POST && isset($_POST['save'])) {
 		// Compared as posted, never sanitized: it names a stored value.
 		$pfb_loaded_name = $_POST['aliasname_loaded'] ?? NULL;
 		// issue #4111: the names of the other groups as Core reads them. Core takes only the first group of a name.
-		$pfb_other_names = preg_replace('/\W/', '', array_filter(array_column(
-			array_diff_key(PfbConfig::readSection("installedpackages/{$conf_type}/config"), [$rowid => TRUE]), 'aliasname'), 'is_string'));
+		$pfb_other_names = preg_replace('/\W/', '',
+			array_column(array_diff_key(PfbConfig::readSection("installedpackages/{$conf_type}/config"), [$rowid => TRUE]), 'aliasname'));
 		if (!is_string($pfb_loaded_name) || $pfb_loaded_name !== config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '')) {
 			$input_errors[] = 'Groups: this group was changed by another save, so these settings were not saved. Reload the Groups page.';
 		} elseif (in_array($_POST['aliasname'], $pfb_other_names, TRUE)) {
