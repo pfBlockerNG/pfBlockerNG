@@ -85,7 +85,8 @@ pfb_print_pending_changes_box();
 
 print_callout(
 	gettext('The capabilities offered here can be dangerous. No support is available. A list script selected on an IP '
-		. 'or DNSBL list runs during every update; a shell or Python one runs as the <code>_pfblockerng</code> account. '
+		. 'or DNSBL list runs when that list is downloaded, when it is checked at its scheduled time, and when it is '
+		. 'processed again, such as with <strong>Force parse</strong>. A shell or Python one runs as the <code>_pfblockerng</code> account. '
 		. 'Saving a script here does not select it. Edit only scripts you trust.'),
 	'danger',
 	gettext('Advanced Users Only')

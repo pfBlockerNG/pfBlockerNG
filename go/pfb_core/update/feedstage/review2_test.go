@@ -144,8 +144,8 @@ func TestALatePostScriptLeavesNoReuseRecord(t *testing.T) {
 	if _, err := os.Stat(witness); err != nil {
 		t.Fatalf("the late post-script did not run: %v", err)
 	}
-	if got := readFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.src.xxhash128")); got != "" {
-		t.Errorf("the reuse record is %q after a post-script took part, want it empty", got)
+	if got := readFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.src.xxhash128")); !strings.HasPrefix(got, "\n") {
+		t.Errorf("the reuse record is %q after a post-script took part, want no digest in it", got)
 	}
 }
 

@@ -10,21 +10,21 @@ import (
 	"time"
 )
 
-// Issue #4621 (owner, 2026-12-11: design A): only a walk of every feed carries and settles an HA receive's pending change. A
-// receive that lands after the quarter hour chose a `retry` Update, and before that Update read the settings, must not lend
-// the retry its pending token: the retry's walk takes the failed feed alone and never builds the group the receive added,
-// so its apply must not settle the change. The change stays pending, and the `apply` Update the notice asked for starts once
-// the retry has ended (issue #5868): it builds the new group and carries the receive's token.
+// Issue #6095: an Update runs with the settings as they are when it starts. A receive that lands after the quarter hour chose a `retry` Update,
+// and before that Update read the settings, is built by it: a retry with a change waiting does all that an apply does, and hands its apply the
+// change's token, by which that settles it.
 //
 // Scenario: a retry Update admitted before the receive lands
 //
 //	Given a failed feed Feed1 in group Alpha and nothing else due, so the quarter hour asks for a retry
 //	And an HA receive that adds the group Beta (update frequency Never) with pending token rx1, landing while the gate's
 //	    Launch reads the settings again, and whose own notice finds the gate busy
-//	When the retry Update finishes, and the platform settles whatever token its apply carried
-//	Then the retry's apply request carries no pending token
-//	And, without another quarter hour, an apply Update starts whose request carries rx1 and names Beta
-func TestARetryUpdateLeavesAReceivesPendingChangeToItsOwnApply(t *testing.T) {
+//	When the retry Update finishes
+//	Then its apply request carries rx1 and names Beta
+func TestARetryUpdateBuildsAReceivesPendingChangeAndHandsOverItsToken(t *testing.T) {
+	delay := retryApplyDelay
+	t.Cleanup(func() { retryApplyDelay = delay })
+	retryApplyDelay = time.Hour // the apply that the refused notice asks for would replace the retry that this test reads
 	group := func(name, header, frequency string) map[string]any {
 		return map[string]any{"name": name, "action": "Deny_Inbound", "updateFrequency": frequency,
 			"feeds": []any{map[string]any{"header": header, "state": "enabled", "url": "https://example.org/" + header + ".txt"}}}
@@ -44,7 +44,6 @@ func TestARetryUpdateLeavesAReceivesPendingChangeToItsOwnApply(t *testing.T) {
 	}
 	alpha, beta := group("Alpha", "Feed1", "01hour"), group("Beta", "Feed2", "Never")
 	received := doc(6, true, alpha, beta)
-	settled := doc(6, false, alpha, beta) // what the platform reports once an apply that carried rx1 succeeded
 
 	q := holdQuarters(t)
 	f := newFakeUpdate(t) // not released yet: the retry holds the gate until the receive's notice is answered
@@ -110,15 +109,7 @@ cat "$D/reply"`)
 	if end.Update.Result != "success" {
 		t.Fatalf("the retry Update ended %q, want success\n%s", end.Update.Result, end.Log)
 	}
-	retry := f.request()
-	if strings.Contains(retry, `"pendingToken"`) {
-		t.Errorf("the retry's apply request carries a pending token, want none: its walk did not build Beta\n%s", retry)
-		adapter.reply(settled) // the platform settles the token the apply carried (pfb_apply_settle)
-	}
-
-	c.waitFinished("apply")
-	apply := f.request()
-	if !strings.Contains(apply, `"pendingToken":"rx1"`) || !strings.Contains(apply, `"ip-set/Beta/`) {
-		t.Fatalf("the apply's request = %s, want the receive's token rx1 and the group Beta", apply)
+	if retry := f.request(); !strings.Contains(retry, `"pendingToken":"rx1"`) || !strings.Contains(retry, `"ip-set/Beta/`) {
+		t.Fatalf("the retry's request = %s, want the receive's token rx1 and the group Beta", retry)
 	}
 }

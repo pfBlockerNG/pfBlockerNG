@@ -73,28 +73,9 @@ func TestADNSBLListIsNotParsedAgainWithoutTheICANNTLDs(t *testing.T) {
 	}
 }
 
-// WHEN an administrator edits a Starlark script in the second script folder THEN the list that it made counts as changed.
-func TestAStarlarkScriptCountsInEachFolder(t *testing.T) {
-	stage := testStage(t)
-	stage.Paths.ScriptDirs = []string{t.TempDir(), t.TempDir()}
-	writeFile(t, filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_shipped.star"), "def transform(text, family):\n    return []\n")
-	script := filepath.Join(stage.Paths.ScriptDirs[1], "ip_pre_own.star")
-	writeFile(t, script, "def transform(text, family):\n    return [\"7.7.7.1\"]\n")
-	feed := testFeed("ipv4", "enabled", "auto", "")
-	feed.PreScript = "ip_pre_own.star"
-	writeFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.orig"), "1.2.3.4\n")
-	if got := run(stage, feed, "parse"); got.Disposition == "failed" || stage.SettingsChanged(feed) {
-		t.Fatalf("the parse = %+v, changed %v", got, stage.SettingsChanged(feed))
-	}
-	writeFile(t, script, "def transform(text, family):\n    return [\"7.7.7.2\"]\n")
-	next := &Stage{Paths: stage.Paths, Fetcher: stage.Fetcher, Config: stage.Config}
-	if !next.SettingsChanged(feed) {
-		t.Error("the edited script: expected a change")
-	}
-}
-
-// WHEN a post-script ran for a DNSBL feed THEN its list counts as made with that script, and as changed once the script is edited.
-func TestADNSBLListRecordsItsPostScript(t *testing.T) {
+// WHEN a post-script ran for a DNSBL feed, and the script is edited or selected no more THEN its list does not count as made with other
+// settings (issue #6095); WHEN a setting changes THEN it does.
+func TestADNSBLListIsNoOtherForItsPostScript(t *testing.T) {
 	stage := testStage(t)
 	stage.Config.ICANN = icannOf(t, "com")
 	stage.Paths.ScriptDirs = []string{t.TempDir()}
@@ -113,18 +94,24 @@ func TestADNSBLListRecordsItsPostScript(t *testing.T) {
 		t.Fatalf("the parse = %+v, changed %v", got, stage.SettingsChanged(feed))
 	}
 	write("#!/bin/sh\ntrue\n")
-	if !stage.SettingsChanged(feed) {
-		t.Error("the edited script: expected a change")
+	if stage.SettingsChanged(feed) {
+		t.Error("the edited script: expected no change")
+	}
+	if feed.PostScript = ""; stage.SettingsChanged(feed) {
+		t.Error("no script any more: expected no change")
+	}
+	if stage.Config.Suppression = !stage.Config.Suppression; !stage.SettingsChanged(feed) {
+		t.Error("Suppression: expected a change")
 	}
 }
 
-// Scenario: the source and a setting of a feed on Hold change
-// WHEN the feed runs THEN the list that its former source gave stays, and a forced download that fails does not change that;
-// WHEN the feed has its former source again THEN its saved download is parsed with the setting.
-func TestAHeldDownloadOfAnotherSourceIsNotParsedForAChangedSetting(t *testing.T) {
+// Scenario: the source of a feed on Hold changes, and then a setting (issue #6095)
+// WHEN the feed runs after the first THEN its list stays, and a forced download that fails does not change that;
+// WHEN it runs after the second THEN its saved download is parsed with the setting.
+func TestAHeldDownloadOfAnotherSourceIsParsedForAChangedSetting(t *testing.T) {
 	stage := testStage(t)
 	feed := testFeed("ipv4", "hold", "auto", "https://127.0.0.1:1/list")
-	list, source := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip"), feed.Source
+	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	writeFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.orig"), "5.0.0.0/8\n")
 	identity, ok := stage.SourceIdentity(feed)
 	if !ok {
@@ -135,7 +122,6 @@ func TestAHeldDownloadOfAnotherSourceIsNotParsedForAChangedSetting(t *testing.T)
 		t.Fatalf("the parse = %+v", got)
 	}
 	made := readFile(t, list)
-	stage.Config.Suppression, stage.Config.FloorV4 = true, 16
 	feed.Source = "https://127.0.0.1:1/moved"
 	for _, change := range []Change{{Force: "none"}, {Force: "download", AllFeeds: true}, {Force: "none"}} {
 		got := stage.Run(t.Context(), feed, change)
@@ -143,8 +129,26 @@ func TestAHeldDownloadOfAnotherSourceIsNotParsedForAChangedSetting(t *testing.T)
 			t.Errorf("%+v = %+v, list %q, want %q", change, got, readFile(t, list), made)
 		}
 	}
-	feed.Source = source
+	stage.Config.Suppression, stage.Config.FloorV4 = true, 16
 	if got := run(stage, feed, "none"); got.Disposition != "reparsed" || readFile(t, list) == made {
-		t.Errorf("the former source = %+v, list %q", got, readFile(t, list))
+		t.Errorf("the changed setting = %+v, list %q", got, readFile(t, list))
+	}
+}
+
+// A GeoIP feed has no CIDR limit, whatever the IP tab says: another country alone is no changed setting.
+func TestAnotherCountryIsNoChangedSetting(t *testing.T) {
+	stage := testStage(t)
+	stage.Paths.GeoIPDir = t.TempDir()
+	stage.Config.Suppression, stage.Config.FloorV4 = true, 16
+	feed := testFeed("ipv4", "enabled", "geoip", "NL")
+	base := filepath.Join(stage.Paths.FeedDir, "feed_v4")
+	writeFile(t, base+".orig", "5.0.0.0/8\n")
+	identity, _ := stage.SourceIdentity(feed)
+	writeFile(t, base+CopySource, identity)
+	if got := run(stage, feed, "parse"); got.Disposition == "failed" {
+		t.Fatalf("the parse = %+v", got)
+	}
+	if feed.Source = "BE"; !stage.ofAnotherSource(feed) || stage.SettingsChanged(feed) {
+		t.Error("another country: expected another source and no changed setting")
 	}
 }

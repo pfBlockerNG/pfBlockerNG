@@ -12,8 +12,7 @@ import (
 // issue #2607, kept by the cutover (#3977): DNSBL on and no dnsbl/manifest in the store leaves pfB-DNS matching nothing, so
 // the quarter hour starts a `retry` Update though no feed or Extra is due (the PHP tick's rule, which the cutover moved to
 // Core: the Updater's work list makes such an Update walk, ManifestMissing). Issue #4599: a change that waits for an apply
-// comes first, as the tick's apply did; the apply builds the DNSBL data too (#4598), and a retry would settle the pending
-// change without building it. Issue #5029: the scheduled-work off switch holds the retry back.
+// comes first when nothing is due, as the tick's apply did; the apply builds the DNSBL data too (#4598). Issue #5029: the scheduled-work off switch holds the retry back.
 func TestAQuarterHourStartsARetryUpdateWhileDNSBLIsOnAndTheStoreHoldsNoManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

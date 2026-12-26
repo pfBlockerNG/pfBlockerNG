@@ -22,8 +22,8 @@ func gzipped(t *testing.T, text string) []byte {
 	return b.Bytes()
 }
 
-// issue #4256: today a configured script makes every pass of an unchanged feed parse its download again through the reuse
-// arm (pfb_list_script_reparse_active(), on Hold or not), which re-runs processet() with the categories now selected.
+// issue #4256: a configured script makes the check of a due feed whose source is unchanged parse its download again (issue #6095), which
+// splits that with the categories now selected.
 func TestAnUnchangedETFeedWithAScriptSplitsItsKeptDownloadAgain(t *testing.T) {
 	srv, requests := etServer(t, gzipped(t, etCSV))
 	stage := testStage(t)
@@ -42,7 +42,7 @@ func TestAnUnchangedETFeedWithAScriptSplitsItsKeptDownloadAgain(t *testing.T) {
 	before := requests.Load()
 
 	stage.Fetcher.ETBlock = []string{"ET_P2P"}
-	r := stage.Run(context.Background(), feed, Change{Verdict: VerdictUnchanged, Force: "none"})
+	r := stage.Run(context.Background(), feed, Change{Verdict: VerdictUnchanged, Force: "none", Checked: true})
 
 	if r.Disposition == "failed" {
 		t.Fatalf("the unchanged run = %+v", r)

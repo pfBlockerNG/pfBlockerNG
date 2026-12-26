@@ -121,13 +121,15 @@ type Result struct {
 	UnreadLines int `json:"unreadLines,omitempty"`
 	// NotPlainText is what feedparse.NotPlainText names a download refused as converter_script_needed.
 	NotPlainText string `json:"notPlainText,omitempty"`
-	// SameCopy is whether a transfer whose script or parse failed brought the bytes of the copy Core has.
+	// SameCopy is whether the script or the parse failed on the bytes of the copy Core has, or found no entry in them, though the source was asked.
 	SameCopy bool `json:"sameCopy,omitempty"`
 	// Kept: a feed of a group updated Never kept what it has (KeepsList): its source was not asked. Held, it was not parsed either.
 	Kept bool `json:"kept,omitempty"`
 	// Answered: this run asked the feed's source, which answered in full, with a new file or that nothing changed. A download that an
 	// earlier change probe kept asks nothing.
 	Answered bool `json:"answered,omitempty"`
+	// Followed: the run made no new list, and the saved download was parsed instead, as a setting that its parse reads changed (issue #6095).
+	Followed bool `json:"followed,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -145,10 +147,6 @@ type Stage struct {
 	// Redact is what ParseErrors shows of a text (#5010); nil: all of it. The parser's form of a line may hold a secret in no form
 	// Redact knows, so it is left out of the record of a line that holds one.
 	Redact func(text string) string
-
-	// starFiles is scriptInput's digest of the Starlark files, read once for all feeds of this Stage. A file edited after that differs from
-	// it at the next Update.
-	starFiles string
 }
 
 // Verdict is stage 6's change detection answer for a transferred feed (sub-slice 9d produces it): Run never probes.
@@ -168,6 +166,8 @@ type Change struct {
 	Force   string // none, parse (from the baseline), download, or both (download and drop the digests too)
 	// AllFeeds: a forced download also of a feed on Hold or of a group updated Never that keeps its list (KeepsList, issue #5857).
 	AllFeeds bool
+	// Checked: the feed's time has come, and its check decided the verdict: its list scripts run, also on an unchanged download (issue #6095).
+	Checked bool
 }
 
 // step is a test seam: called at the named boundaries of a run. Production never sets it.
@@ -193,8 +193,40 @@ func failedFeed(id, stage, reason string) Result {
 // feed folder only through its commit; a failed run leaves the feed folder as it was, but for a failed transfer, which
 // still retires the validators and consumes the probe body (#2820). Stage 6's change probe reads the feed's files, the
 // validators among them: the caller runs Recover on the feed folder before stage 6 probes a feed in it, and stops the feed
-// when Recover fails, so that no probe reads the feed while a committed run is unfinished.
-func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) {
+// when Recover fails, so that no probe reads the feed while a committed run is unfinished. When the run makes no new list and a setting that
+// the list was made with changed, the saved download is parsed with it (issue #6095), unless the run did just that; the
+// result stays that of the run, unless only that parse failed.
+func (s *Stage) Run(ctx context.Context, f Feed, change Change) Result {
+	result := s.run(ctx, f, change)
+	early := slices.Contains([]string{"settings", "probe", "fetch", "whois"}, result.Stage) // it failed before its script and its parse
+	if (result.Disposition == "failed" && early || newCopyFailed(result)) && ctx.Err() == nil && s.follows(f) {
+		saved := s.run(ctx, f, Change{Force: "parse"})
+		if saved.Disposition == "failed" && result.Disposition == "empty" {
+			// The one failure is that of the copy that Core has: the source was asked, and gave no list to blame.
+			saved.SourceChanged, saved.Answered, saved.SameCopy = true, result.Answered, true
+			return saved
+		}
+		if result.Followed = saved.Disposition == "reparsed"; result.Followed {
+			result.Detail = strings.Replace(result.Detail, lastListStays, "The saved download was processed again with the changed settings", 1)
+		}
+	}
+	return result
+}
+
+// lastListStays ends the Detail of a failed run.
+const lastListStays = "The feed's last list, if any, stays"
+
+// newCopyFailed reports whether a new download, of other bytes than the copy that Core has, made no list.
+func newCopyFailed(r Result) bool {
+	return (r.Disposition == "failed" || r.Disposition == "empty") && r.SourceChanged && !r.SameCopy
+}
+
+// follows reports whether f has its list and its saved download, and a changed setting makes another list of that.
+func (s *Stage) follows(f Feed) bool {
+	return !f.Custom && ListsPublished(s.Paths.FeedDir, f) && regularExists(filepath.Join(s.Paths.FeedDir, f.Name+".orig")) && s.SettingsChanged(f)
+}
+
+func (s *Stage) run(ctx context.Context, f Feed, change Change) (result Result) {
 	result = Result{ID: f.ID}
 	if !slices.Contains(formats, f.Format) {
 		if s.Log != nil && f.Format != "" && f.Format != "Auto" {
@@ -231,6 +263,10 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if kept && change.Force == "both" {
 		change.Force = "parse"
 	}
+	// A list script that was selected, removed or edited waits for the feed's own time, a new download or a force (issue #6095), and with the
+	// URL when nothing but a Reload may have the saved download read otherwise than before.
+	unasked := kept && change.Force != "parse" || change.Force == "none" && change.Verdict == VerdictUnchanged
+	scripts := (change.Force != "none" || !kept && (change.Checked || change.Verdict != VerdictUnchanged)) && !(unasked && s.readOtherwise(f))
 	force := change.Force
 	if force == "parse" && !hasOrig {
 		force = "download"
@@ -247,12 +283,12 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	}
 	// A Reload (force parse) parses the saved download, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
 	if f.State == "hold" && change.Force != "parse" && !change.AllFeeds {
-		// Hold is download once: held while its list and its saved download stand (KeepsList), unless a script asks for the download to be parsed
-		// again or a setting its list was made with changed (issue #5909); a list that is gone is parsed again from the download, and a
+		// Hold is download once: held while its list and its saved download stand (KeepsList), unless a forced download runs its list scripts
+		// or a setting its list was made with changed (issue #5909); a list that is gone is parsed again from the download, and a
 		// feed never downloaded downloads once.
 		noPre := pre == "" && f.PreScript != "" && f.PreScript != "0" // a parse without its pre-script would fail
 		switch {
-		case kept && pre == "" && post == "" && (noPre || !s.settingsChanged(f, pre, post)):
+		case kept && (!scripts || pre == "" && post == "") && (noPre || !s.settingsChanged(f, scripts)):
 			result.Disposition, result.Reason = "held", "hold"
 			return result
 		case hasOrig:
@@ -297,7 +333,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		}
 		partialWhois := result.Disposition == "failed" && result.Stage == "whois" && result.SourceChanged
 		suffixes, removable := retire, seeded
-		if result.Disposition != "failed" || partialWhois {
+		// A new download that leaves the last list does not replace the copy that a changed setting makes the list of (Run): the next check
+		// asks for it again.
+		if emptied := result.Disposition == "empty" && newCopyFailed(result) && s.follows(f); !emptied && result.Disposition != "failed" || partialWhois {
 			suffixes = published
 		}
 		if clearFail || clearFailOnPublish && (result.Disposition == "changed" || result.Disposition == "unchanged") {
@@ -511,10 +549,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		return failedFeed(f.ID, "fetch", "cancelled")
 	}
 	// A Reload of an ET IQRisk feed splits its kept download again with the categories now selected (#4256), and so does a
-	// run that parses an unchanged download again for its script, as today's reuse arm does on Hold or not
-	// (pfb_list_script_reparse_active()). Its failure is no failed transfer: today's arm logs no FAIL line for it.
-	et := !f.Custom && strings.Contains(f.Source, "iprepdata.txt")
-	if et && (force == "parse" || force == "none" && change.Verdict == VerdictUnchanged && (pre != "" || post != "")) {
+	// run that parses an unchanged download again for its script (pfb_list_script_reparse_active()). Its failure is no failed
+	// transfer: today's arm logs no FAIL line for it.
+	if iqrisk(f) && (force == "parse" || force == "none" && change.Verdict == VerdictUnchanged && scripts && (pre != "" || post != "")) {
 		res := s.Fetcher.ReprocessET(ctx, feed)
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled):
@@ -531,9 +568,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if change.Force == "download" && !f.Custom {
 		force = "none" // the download was forced, not the parse: a file that turns out unchanged is not processed again (issue #5906)
 	}
-	result = s.parseAndPublish(ctx, f, feed, pre, post, force, disposition, whoisPartial, whoisNoPrefixes, result)
+	result = s.parseAndPublish(ctx, f, feed, pre, post, scripts, force, disposition, whoisPartial, whoisNoPrefixes, result)
 	listOutcome = result.Disposition
-	if result.Disposition == "failed" && sourceChanged {
+	if (result.Disposition == "failed" || result.Disposition == "empty") && sourceChanged {
 		orig := feedPath(feed, ".orig")
 		if info, _ := regularFile(orig); info != nil {
 			result.SameCopy, _ = sameCopy(feedPath(live, ".orig"), orig, info) // unreadable: as a new download
@@ -697,7 +734,7 @@ func (s *Stage) safeReason(reason, fallback string, f Feed) string {
 	return reason
 }
 
-func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed, pre, post, force, disposition string,
+func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed, pre, post string, scripts bool, force, disposition string,
 	whoisPartial, whoisNoPrefixes bool, result Result) Result {
 	result.Stage = "normalize"
 	norm := feedparse.NormalizeFile(feed.Dir, feed.Name)
@@ -731,20 +768,22 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 			refused.NotPlainText = kind
 			refused.Detail = "the download is " + what + ", not a list in plain text: it needs a script that takes the list out of it, selected as the " +
 				"feed's Pre-process Script, or an address where the provider has the list in plain text; the Feeds page has the current " +
-				"addresses of the feeds pfBlockerNG offers. The feed's last list, if any, stays"
+				"addresses of the feeds pfBlockerNG offers. " + lastListStays
 			s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
 			return refused
 		}
 	}
 	// The input the lists will stand for, so that a changed setting parses an unchanged download once again. Today's reuse has no
-	// settings term: a deliberate improvement, which the Go tests cover and no corpus row can (today's block differs by design). A
-	// configured script runs every pass, so a feed with one is never reused (issue #1960).
+	// settings term: a deliberate improvement, which the Go tests cover and no corpus row can (today's block differs by design). When
+	// its time comes, a feed with a list script is never reused (issue #1960); until then its scripts do not count (issue #6095).
 	source := ""
 	if norm.Normalized {
-		source = s.parseInput(norm.Path, f, pre, post, whoisNoPrefixes)
+		source = s.parseInput(norm.Path, f, pre != "" || post != "", whoisNoPrefixes)
 	}
 	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}
-	if force == "none" && source != "" && pre == "" && post == "" && !whoisPartial && parsedArtifactsExist(live, f.Kind) && recordedSource(live) == source {
+	recorded, _ := recordedSource(live)
+	if force == "none" && source != "" && (!scripts || pre == "" && post == "") && !whoisPartial && parsedArtifactsExist(live, f.Kind) &&
+		(recorded == source || s.madeOf(live, norm.Path, f, scripts, whoisNoPrefixes) || !result.SourceChanged && s.readOtherwise(f)) {
 		result.Disposition, result.Stage, result.Reason = "unchanged", "normalize", "normalized_unchanged"
 		return result
 	}
@@ -851,17 +890,17 @@ func (s *Stage) sinks() output.Sinks {
 }
 
 // parseInput is the record of what a parse of f makes its lists of: the normalized download at path, the settings the parse reads (parseSettings) and
-// the list scripts that run (scriptInput); "" when the download cannot be read. A whois that resolved only ASes with no prefix of the
+// whether a list script ran, but not which (issue #6095); "" when the download cannot be read. A whois that resolved only ASes with no prefix of the
 // family publishes the list empty where the same input otherwise keeps a custom list's last one, so noPrefixes is part of it (issue #4473).
-func (s *Stage) parseInput(path string, f Feed, pre, post string, noPrefixes bool) string {
+func (s *Stage) parseInput(path string, f Feed, script, noPrefixes bool) string {
 	normalized, err := digest.File(path)
 	if err != nil {
 		return ""
 	}
 	// The last term: an earlier Core recorded a download without a usable entry as read (issue #5126).
 	key := normalized + "\n" + s.parseSettings(f) + "\nno_usable_entry"
-	if pre != "" || post != "" {
-		key += fmt.Sprintf("\nscripts %q %q", s.scriptInput(pre), s.scriptInput(post))
+	if script {
+		key += "\nscript"
 	}
 	if noPrefixes {
 		key += "\nno_prefixes_only"
@@ -869,31 +908,11 @@ func (s *Stage) parseInput(path string, f Feed, pre, post string, noPrefixes boo
 	return digest.Bytes([]byte(key))
 }
 
-// scriptInput is the name of the list script at path and a digest of what it runs: its file, and for a Starlark script every Starlark
-// file of the list-script folders, as it can load any of them. "" for no script.
-func (s *Stage) scriptInput(path string) string {
-	if path == "" {
-		return ""
-	}
-	content := s.starFiles
-	switch {
-	case !strings.HasSuffix(path, ".star"):
-		content, _ = digest.File(path) // one that cannot be read cannot run either
-	case content == "":
-		var files strings.Builder
-		for _, dir := range s.Paths.ScriptDirs {
-			entries, _ := os.ReadDir(dir)
-			for _, e := range entries {
-				if file, ok := feedparse.ResolveListScript(e.Name(), []string{dir}); ok && strings.HasSuffix(file, ".star") {
-					sum, _ := digest.File(file)
-					fmt.Fprintf(&files, "%q %s\n", file, sum)
-				}
-			}
-		}
-		content = digest.Bytes([]byte(files.String()))
-		s.starFiles = content
-	}
-	return filepath.Base(path) + " " + content
+// madeOf reports whether the lists of live are recorded as made of the normalized download at path with the settings of f, and with scripts also
+// that no list script made them.
+func (s *Stage) madeOf(live feedfetch.Feed, path string, f Feed, scripts, noPrefixes bool) bool {
+	recorded, _ := recordedSource(live)
+	return recorded != "" && (recorded == s.parseInput(path, f, false, noPrefixes) || !scripts && recorded == s.parseInput(path, f, true, noPrefixes))
 }
 
 // SourceIdentity names the source f is downloaded or resolved from, by a digest: the transfer request's URL, user and rsync flag, or the
@@ -940,28 +959,55 @@ func (s *Stage) ofAnotherSource(f Feed) bool {
 	return err == nil && string(recorded) != source
 }
 
-// SettingsChanged reports whether a parse of f's saved download would not make the lists f has: a setting that the parse reads, or a list
-// script, is not the one they were made with, or the script was edited since (issue #5909). The caller made sure that
-// both the lists and the download are there.
+// iqrisk reports whether the download of f is split as an ET IQRisk file.
+func iqrisk(f Feed) bool { return !f.Custom && strings.Contains(f.Source, "iprepdata.txt") }
+
+// reader names what reads a download of f apart from its settings: the IP parser that its format and its URL choose, or that of a GeoIP
+// list, which has no CIDR limit, and the split of an ET IQRisk file.
+func (s *Stage) reader(f Feed) string {
+	reader := f.Kind
+	switch {
+	case f.Kind == "dnsbl":
+	case f.Format == "geoip":
+		reader = "geoip"
+	default:
+		reader = feedparse.IPParseType(f.Format, s.listSource(f))
+	}
+	if iqrisk(f) {
+		reader += " iqrisk"
+	}
+	return reader
+}
+
+// readOtherwise reports whether the saved download of f came from another source and something else than now read it, or nothing says what
+// did: every changed setting then waits with the source (issue #6095).
+func (s *Stage) readOtherwise(f Feed) bool {
+	if f.Custom || !s.ofAnotherSource(f) {
+		return false
+	}
+	_, read := recordedSource(feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name})
+	return read != s.reader(f)
+}
+
+// SettingsChanged reports whether f's lists were made of its saved download with other settings than the parse reads now (issue #5909). A
+// list script is none of them: it waits for the feed's own time (issue #6095). The caller made sure that both the lists and the download are there.
 func (s *Stage) SettingsChanged(f Feed) bool {
 	if !slices.Contains(formats, f.Format) {
 		f.Format = "auto"
 	}
-	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
-	post, _ := s.listScript(f.PostScript, f.Kind, "post")
-	return s.settingsChanged(f, pre, post)
+	return s.settingsChanged(f, false)
 }
 
-// settingsChanged is SettingsChanged for the list scripts found. Lists without a record are left
-// alone: nothing says what they were made with. So are those of a download of another source, which waits for the feed's next check, and
-// DNSBL lists while no ICANN TLDs are loaded, as a parse would leave the Adblock hostnames out.
-func (s *Stage) settingsChanged(f Feed, pre, post string) bool {
+// settingsChanged is SettingsChanged, and with scripts also whether a list script made the lists (madeOf). Lists
+// without a record are left alone: nothing says what they were made with. So are DNSBL lists while no ICANN TLDs are loaded, as a parse would
+// leave the Adblock hostnames out, and a feed whose saved download would be read otherwise.
+func (s *Stage) settingsChanged(f Feed, scripts bool) bool {
 	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}
-	if !regularExists(feedPath(live, parsedSource+"."+digest.XXH128)) || s.ofAnotherSource(f) || f.Kind == "dnsbl" && s.Config.ICANN.Len() == 0 {
+	if !regularExists(feedPath(live, parsedSource+"."+digest.XXH128)) || f.Kind == "dnsbl" && s.Config.ICANN.Len() == 0 || s.readOtherwise(f) {
 		return false
 	}
-	recorded, norm := recordedSource(live), feedPath(live, ".norm")
-	return recorded == "" || recorded != s.parseInput(norm, f, pre, post, false) && recorded != s.parseInput(norm, f, pre, post, true)
+	norm := feedPath(live, ".norm")
+	return !s.madeOf(live, norm, f, scripts, false) && !s.madeOf(live, norm, f, scripts, true)
 }
 
 // parseSettings is the settings the parse of f reads, as its configuration, but for the converter requirement and the ET IQRisk categories.
@@ -1075,7 +1121,7 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 	if parsed.Entries == 0 && parsed.Placeholder == "" {
 		result.Disposition = "empty" // the parse wrote no list: the last one stays, and stands for this input
 	}
-	return withRecord(feed, source, result)
+	return s.withRecord(f, feed, source, result)
 }
 
 // noUsableEntry refuses a list with content of which the parser could read none, such as a web page in place of the list
@@ -1087,8 +1133,8 @@ func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int, result
 		skipped = fmt.Sprintf(" (the Feed Line Parsing setting skipped %d of them)", strict)
 	}
 	result.Disposition, result.Stage, result.Reason = "failed", "parse", "no_usable_entry"
-	result.Detail = fmt.Sprintf("the list has no entry Core can use, and lines it cannot read: %d%s. The feed's last list, if any, stays",
-		read.Unread, skipped)
+	result.Detail = fmt.Sprintf("the list has no entry Core can use, and lines it cannot read: %d%s. %s",
+		read.Unread, skipped, lastListStays)
 	result.UnreadLines, result.SchemeSkipped = read.Unread, strict
 	s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, result.Detail)
 	return result
@@ -1194,7 +1240,7 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 			return failedFeed(f.ID, "parse", "dnsbl_parse_failed")
 		}
 	}
-	return withRecord(feed, source, result)
+	return s.withRecord(f, feed, source, result)
 }
 
 // regexRowCount passes a DNSBL parse's staged rows on to w and counts those that are regex rules the decider compiles, and
@@ -1248,12 +1294,12 @@ func (c *regexRowCount) count(line []byte) {
 	}
 }
 
-// withRecord writes the record of the input the run's lists stand for ("" for none) beside them in the run folder. One
+// withRecord writes the record of the input the run's lists stand for ("" for none), and of what read it, beside them in the run folder. One
 // COMMIT publishes them with the download, and a KILL inside it is finished forward: no list stands beside another
 // download.
-func withRecord(feed feedfetch.Feed, source string, result Result) Result {
+func (s *Stage) withRecord(f Feed, feed feedfetch.Feed, source string, result Result) Result {
 	if newFile(feedPath(feed, parsedSource+"."+digest.XXH128), func(w io.Writer) error {
-		_, err := io.WriteString(w, source)
+		_, err := io.WriteString(w, source+"\n"+s.reader(f)+"\n")
 		return err
 	}) != nil {
 		result.Disposition, result.Stage, result.Reason = "failed", "publish", "parsed_publish_failed"
@@ -1284,11 +1330,11 @@ func postCopy(feed feedfetch.Feed) (string, error) {
 	return copied, rename(staged, copied)
 }
 
-func recordedSource(feed feedfetch.Feed) string {
-	if algo, recorded := digest.Read(feedPath(feed, parsedSource)); algo == digest.XXH128 {
-		return recorded
-	}
-	return ""
+// recordedSource is what withRecord wrote for feed, "" for what is missing: an earlier version named no reader.
+func recordedSource(feed feedfetch.Feed) (source, reader string) {
+	record, _ := os.ReadFile(feedPath(feed, parsedSource+"."+digest.XXH128))
+	source, reader, _ = strings.Cut(string(record), "\n")
+	return strings.TrimSpace(source), strings.TrimSpace(reader)
 }
 
 // cleanPath is the rule the loop applies to its paths (update.CheckPath): absolute and clean, valid UTF-8 without a control

@@ -2,6 +2,7 @@ package worklist
 
 import (
 	"context"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -188,6 +189,61 @@ func TestTheRetryCapStopsTheChecksOfAFeedWithoutItsDownload(t *testing.T) {
 	}
 }
 
+// Scenario Outline: a feed is past the retry cap (issue #6095)
+// GIVEN a feed that was just added, one without its saved download, and one with both that an earlier Update left pending, and a source that
+// does not answer
+// WHEN an apply runs, or an Update that does what one does THEN the source is not asked; WHEN a manual Update runs THEN it is asked.
+func TestNoApplyAsksASourcePastTheRetryCap(t *testing.T) {
+	t.Parallel()
+	updates := map[string]Input{"a plain Update": quiet["a plain Update"]}
+	maps.Copy(updates, appliesToo)
+	for name, take := range map[string]func(*fixture, *testing.T){"added": (*fixture).added, "lost": (*fixture).lost, "complete": func(*fixture, *testing.T) {}} {
+		for when, in := range updates {
+			for _, pending := range [][]string{nil, {"ipv4:A_v4"}} {
+				f, hits, down := keptFixture(t, func(*fixture) {})
+				take(f, t)
+				down.Store(true)
+				in.SkipFeed, in.Failures, in.PendingFeeds = 2, map[string]int{"A_v4": 2}, pending
+				want := int32(0)
+				if in.Trigger == "manual" && (name != "complete" || pending != nil) {
+					want = 1
+				}
+				if f.update(t, in); hits.Load() != want {
+					t.Errorf("%s, %s, pending %q: %d requests, want %d", name, when, pending, hits.Load(), want)
+				}
+			}
+		}
+	}
+}
+
+// WHEN an Extra changed, and a scheduled Update or a retry passes over every feed THEN it does not ask a source past the retry cap either.
+func TestThePassOfAChangedExtraAsksNoSourcePastTheRetryCap(t *testing.T) {
+	t.Parallel()
+	for kept, keep := range scheduledOrKept {
+		for name, take := range map[string]func(*fixture, *testing.T){"added": (*fixture).added, "lost": (*fixture).lost,
+			"without its list": func(f *fixture, t *testing.T) {
+				if err := os.Remove(f.path(".parsed.ip")); err != nil {
+					t.Fatal(err)
+				}
+			}} {
+			for _, trigger := range []string{"scheduled", "retry"} {
+				for limit, want := range map[int]int32{2: 0, 3: 1} {
+					f, hits, down := keptFixture(t, keep)
+					take(f, t)
+					down.Store(true)
+					f.update(t, Input{Trigger: trigger, ExtrasChanged: true, SkipFeed: limit, Failures: map[string]int{"A_v4": 2}})
+					if kept == "Hold" && name == "without its list" {
+						want = 0 // it is parsed from its saved download
+					}
+					if hits.Load() != want {
+						t.Errorf("%s, %s, %s, a limit of %d: %d requests, want %d", kept, name, trigger, limit, hits.Load(), want)
+					}
+				}
+			}
+		}
+	}
+}
+
 // Scenario Outline: such a feed has a credential set without a value
 // WHEN an Update runs THEN no source is asked, and the feed is stopped, or left out, and waits, or does not, as one that was just added: an
 // apply without an earlier pending mark leaves both out, with nothing pending.
@@ -222,8 +278,9 @@ func TestAKeptFeedWithoutItsDownloadWaitsForItsCredential(t *testing.T) {
 	}
 }
 
-// WHEN a setting that the parse reads changes together with the loss of the saved download THEN an apply downloads the feed and its list
-// follows the setting; WHEN the setting changes again THEN the next apply follows it without a request (issues #5909, #6055).
+// WHEN a list script is selected together with the loss of the saved download THEN an apply downloads the feed and the script makes its
+// list; WHEN another script is selected and a setting that the parse reads changes THEN the next apply parses the download with both, without a
+// request (issues #5909, #6055, #6095).
 func TestAKeptFeedFollowsItsSettingsAfterItsDownloadWasLost(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
@@ -231,12 +288,13 @@ func TestAKeptFeedFollowsItsSettingsAfterItsDownloadWasLost(t *testing.T) {
 		f.reload(t)
 		f.lost(t)
 		f.script("preScript", "ip_pre_a.star")
-		plan, _ := f.update(t, Input{Trigger: "apply"})
-		if requests() != 1 || plan.Differs {
+		f.update(t, Input{Trigger: "apply"})
+		if requests() != 1 {
 			t.Errorf("%s: expected one request, actual %d", name, requests())
 		}
 		f.wantList(t, name+", the first apply", "7.7.7.1\n")
 		f.script("preScript", "ip_pre_b.star")
+		f.stage.Config.Suppression = false
 		if f.update(t, Input{Trigger: "apply"}); requests() != 1 {
 			t.Errorf("%s: expected no further request, actual %d", name, requests()-1)
 		}

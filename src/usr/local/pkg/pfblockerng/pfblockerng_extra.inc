@@ -7224,9 +7224,9 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$failed !== [] => 'a resource was not applied; pending changes kept',
 		$untracked !== [] => 'a table outside the request was not applied; pending changes kept',
 		default        => NULL,
-	}, $request['trigger'] === 'apply' || $request['trigger'] === 'manual' && $request['scope'] === 'both'
-		// issue #5831: Core hands no token when a Reload may not have built the change that waits
-		&& ($request['pendingToken'] !== NULL || !pfb_pending_changes()));
+	}, $request['scope'] === 'both'
+		// not a change marked after Core read the settings, nor one a Reload may not have built, for which it hands no token (issue #5831)
+		&& (!pfb_pending_changes() || $request['pendingToken'] === @file_get_contents(pfb_pending_changes_marker())));
 	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
 }
 

@@ -109,7 +109,7 @@ final class OutpostApplySettleTest extends TestCase
 	}
 
 	/**
-	 * issue #4621: WHEN a retry or scheduled Update's apply completes on a node holding an accepted policy THEN it settles nothing
+	 * issue #4621: WHEN a one-scope Update's apply completes on a node holding an accepted policy THEN it settles nothing
 	 * and leaves the receive's apply record waiting, yet it still refreshes what of that policy cannot take effect.
 	 */
 	public function testAnApplyThatSettlesNothingStillRefreshesTheHaFindings(): void

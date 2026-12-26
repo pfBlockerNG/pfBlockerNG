@@ -8,10 +8,12 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
@@ -35,6 +37,7 @@ func madeFixture(t *testing.T, keep func(f *fixture)) (f *fixture, requests func
 		writeFile(t, filepath.Join(dir, "ip_pre_"+name+".star"), "def transform(text, family):\n    return [\""+entry+"\"]\n")
 	}
 	writeFile(t, f.path(".orig"), saved)
+	writeFile(t, f.path(".orig.xxhash128"), digest.Bytes([]byte(saved)))
 	return f, hits.Load
 }
 
@@ -60,11 +63,7 @@ func TestAnApplyFollowsAChangedParseSetting(t *testing.T) {
 	changes := map[string]struct{ before, change func(f *fixture) }{
 		"the list's CIDR limit":   {nil, func(f *fixture) { f.group["suppressionCidr"] = int64(16) }},
 		"the IP tab's CIDR limit": {nil, func(f *fixture) { f.stage.Config.FloorV4 = 16 }},
-		"a new pre-script":        {nil, func(f *fixture) { f.script("preScript", "ip_pre_a.star") }},
-		"another pre-script": {func(f *fixture) { f.script("preScript", "ip_pre_a.star") },
-			func(f *fixture) { f.script("preScript", "ip_pre_b.star") }},
-		"no pre-script any more": {func(f *fixture) { f.script("preScript", "ip_pre_a.star") },
-			func(f *fixture) { f.script("preScript", "") }},
+		"Suppression":             {func(f *fixture) { f.group["suppressionCidr"] = int64(16) }, func(f *fixture) { f.stage.Config.Suppression = false }},
 		"the CIDR limit beside a script": {func(f *fixture) { f.script("postScript", "ip_post_a.sh") },
 			func(f *fixture) { f.group["suppressionCidr"] = int64(16) }},
 	}
@@ -180,61 +179,140 @@ func TestAnApplyParsesAListWithAnEmptyRecordOnce(t *testing.T) {
 	}
 }
 
-// WHEN the credential set of such a feed has no value THEN an apply still parses its saved download, which needs none.
+// WHEN the credential set of such a feed has no value THEN an apply still parses its saved download, which needs none, also when the feed is
+// pending, which goes on waiting for the value.
 func TestAnApplyParsesAFeedWhoseCredentialIsMissing(t *testing.T) {
 	t.Parallel()
-	f, _ := madeFixture(t, scheduledOrKept["scheduled"])
-	f.withSet(Input{}, "") // the feed's source, before it is downloaded
-	f.reload(t)
-	f.group["suppressionCidr"] = int64(16)
-	in := f.input(Input{Trigger: "apply"})
-	in.Settings["credentials"] = credentialSets("")
-	item := onlyItem(t, build(t, in))
-	if r := f.stage.Run(t.Context(), item.Feed, item.Change); item.Stopped != "" || r.Disposition != "reparsed" {
-		t.Errorf("expected the feed parsed again, actual stopped %q, %+v", item.Stopped, r)
+	for _, pending := range [][]string{nil, {"ipv4:A_v4"}} {
+		f, requests := madeFixture(t, scheduledOrKept["scheduled"])
+		f.withSet(Input{}, "") // the feed's source, before it is downloaded
+		f.reload(t)
+		f.group["suppressionCidr"] = int64(16)
+		in := f.input(Input{Trigger: "apply", PendingFeeds: pending})
+		in.Settings["credentials"] = credentialSets("")
+		plan := build(t, in)
+		if len(plan.Items) != 1+len(pending) || plan.Items[0].Stopped != "" || !slices.Equal(plan.PendingFeeds, pending) {
+			t.Fatalf("pending %q: expected the feed parsed again and as pending as before, actual %+v, pending %q", pending, plan.Items, plan.PendingFeeds)
+		}
+		if r := f.stage.Run(t.Context(), plan.Items[0].Feed, plan.Items[0].Change); r.Disposition != "reparsed" || requests() != 0 {
+			t.Errorf("pending %q: expected the feed parsed again, actual %+v after %d requests", pending, r, requests())
+		}
 	}
 }
 
-// Scenario Outline: no request can be made for a feed whose setting changed, as its credential set has no value
-// WHEN another Update than an apply is planned THEN it leaves an apply owed: one that is owed already, or, when it is manual, of both scopes
-// and does not run the feed, a new one; one that names the feed as stopped owes none.
-func TestAnUpdateLeavesAnApplyOwedForAFeedWithoutItsCredential(t *testing.T) {
+// Scenario Outline: a feed is pending from an earlier Update, whose apply failed (issue #6095)
+// GIVEN such a feed with its list and its saved download, and a setting that changed since
+// WHEN an Update that does what an apply does runs and the source does not answer THEN the list is what a Reload makes with the new setting;
+// WHEN the source answers THEN it is asked once, and its list is taken; WHEN the feed is past the retry cap THEN it is not asked, also when due.
+func TestAPendingFeedFollowsItsChangedSetting(t *testing.T) {
 	t.Parallel()
-	download := Input{Trigger: "manual", Scope: "both", Force: "download"}
-	ip, owed, retry := download, download, Input{Trigger: "retry", ApplyOwed: true}
-	ip.Scope, owed.ApplyOwed = "ip", true
-	for name, tc := range map[string]struct {
-		kept string
-		in   Input
-		want bool
-	}{
-		"Never, a retry with a debt":                 {"Never", retry, true},
-		"scheduled, a retry with a debt":             {"scheduled", retry, true},
-		"Never, a forced download":                   {"Never", download, true},
-		"Never, a forced download of the IP scope":   {"Never", ip, false},
-		"scheduled, a forced download":               {"scheduled", download, false},
-		"scheduled, a forced download with the debt": {"scheduled", owed, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f, _ := madeFixture(t, scheduledOrKept[tc.kept])
-			f.withSet(Input{}, "") // the feed's source, before it is downloaded
+	for name, in := range appliesToo {
+		for _, down := range []bool{true, false} {
+			f, requests := madeFixture(t, scheduledOrKept["scheduled"])
 			f.reload(t)
-			for _, limit := range []int64{0, 16} {
-				f.group["suppressionCidr"] = limit
-				in := f.input(tc.in)
-				in.Settings["credentials"] = credentialSets("")
-				if plan := build(t, in); plan.Differs != (tc.want && limit != 0) {
-					t.Errorf("limit %d: Differs %v, want %v", limit, plan.Differs, tc.want && limit != 0)
+			f.group["suppressionCidr"] = int64(16)
+			f.down.Store(down)
+			in.PendingFeeds = []string{"ipv4:A_v4"}
+			_, results := f.update(t, in)
+			if len(results) != 1 || (results[0].Disposition == "failed") != down || present(f.path(".fail")) != down || requests() != 1 {
+				t.Errorf("%s, the source does not answer %v: actual %+v after %d requests, a fail marker %v", name, down, results, requests(), present(f.path(".fail")))
+			}
+			f.wantList(t, name, map[bool]string{true: "1.2.3.4\n5.0.0.0/32\n", false: "5.6.7.8\n"}[down])
+		}
+		f, requests := madeFixture(t, scheduledOrKept["scheduled"])
+		f.reload(t)
+		f.group["suppressionCidr"] = int64(16)
+		in.SkipFeed, in.Failures = 1, map[string]int{"A_v4": 1}
+		if in.Trigger == "scheduled" {
+			in.Feeds = in.PendingFeeds
+		}
+		if f.update(t, in); requests() != 0 {
+			t.Errorf("%s, past the retry cap: %d requests, want none", name, requests())
+		}
+		f.wantList(t, name+", past the retry cap", "1.2.3.4\n5.0.0.0/32\n")
+	}
+}
+
+// WHEN the new download of such a feed holds no address, so that its last list stays THEN that list follows the setting too, and once more nothing
+// changes when the same download comes again.
+func TestAnEmptyDownloadDoesNotKeepAChangedSettingOut(t *testing.T) {
+	t.Parallel()
+	f, _ := madeFixture(t, scheduledOrKept["scheduled"])
+	srv := servedBodies(t, map[string]string{"/list": "0.0.0.0\n"})
+	f.setURL(remoteURL(srv) + "/list")
+	f.reload(t)
+	f.group["suppressionCidr"] = int64(16)
+	for _, want := range []string{"empty", "empty"} {
+		_, results := f.update(t, Input{Trigger: "manual", Scope: "both", Force: "download"})
+		if len(results) != 1 || results[0].Disposition != want {
+			t.Errorf("expected one %s run, actual %+v", want, results)
+		}
+		f.wantList(t, "the empty download", "1.2.3.4\n5.0.0.0/32\n")
+	}
+}
+
+// appliesToo are the Updates that do what an apply does.
+var appliesToo = map[string]Input{
+	"an apply":                         {Trigger: "apply"},
+	"a scheduled Update, change waits": {Trigger: "scheduled", ChangeWaits: true},
+	"a retry, an apply owed":           {Trigger: "retry", ApplyOwed: true},
+}
+
+// Scenario Outline: a setting of a feed changed, and a manual Update cannot download the feed, or leaves it out (issue #6095)
+// GIVEN a feed with its list and its saved download, whose source does not answer, or whose credential set has no value
+// WHEN a manual Update of both scopes or of the feed's own runs THEN the list is what a Reload makes with the new setting;
+// WHEN one of the other scope runs THEN the list stays.
+func TestAManualUpdateFollowsAChangedSettingWithoutADownload(t *testing.T) {
+	t.Parallel()
+	const old, limited = "1.2.3.4\n5.0.0.0/8\n", "1.2.3.4\n5.0.0.0/32\n"
+	for kept, keep := range scheduledOrKept {
+		for _, force := range []string{"none", "download", "both", "all feeds"} {
+			for _, scope := range []string{"both", "ip", "dnsbl"} {
+				for _, why := range []string{"pending", "a failed download", "no credential"} {
+					t.Run(kept+", "+force+", "+scope+", "+why, func(t *testing.T) {
+						t.Parallel()
+						f, requests := madeFixture(t, keep)
+						in := Input{Trigger: "manual", Scope: scope, Force: force}
+						if force == "all feeds" {
+							in = allFeeds(scope, "download")
+						}
+						if why == "no credential" {
+							f.withSet(Input{}, "") // the feed's source, before it is downloaded
+						}
+						f.reload(t)
+						f.group["suppressionCidr"] = int64(16)
+						f.down.Store(true)
+						switch why {
+						case "pending":
+							in.PendingFeeds = []string{"ipv4:A_v4"}
+						case "a failed download":
+							writeFile(t, f.path(".fail"), "")
+						}
+						in = f.input(in)
+						in.Stages["dnsbl"] = f.stage
+						in.Settings["credentials"] = credentialSets("")
+						for _, item := range build(t, in).Items {
+							if item.Stopped == "" {
+								f.stage.Run(t.Context(), item.Feed, item.Change)
+							}
+						}
+						want := limited
+						if scope == "dnsbl" {
+							want = old
+						}
+						if f.wantList(t, why, want); requests() > 1 || why == "no credential" && requests() != 0 {
+							t.Errorf("%d requests, want one at most, and none without the credential", requests())
+						}
+					})
 				}
 			}
-		})
+		}
 	}
 }
 
 // Scenario Outline: the pre-script that made a feed's list is deleted
-// WHEN applies run THEN each one runs the feed, which keeps its list, makes no request and is not left pending: it fails, or on Hold is held;
-// WHEN the script is back THEN the feed is left alone.
+// WHEN applies run THEN none runs the feed, which keeps its list, and each reports the script as one that cannot run;
+// WHEN the script is back THEN nothing is reported.
 func TestAnApplyKeepsTheListOfADeletedPreScript(t *testing.T) {
 	t.Parallel()
 	for kept, keep := range scheduledOrKept {
@@ -247,44 +325,39 @@ func TestAnApplyKeepsTheListOfADeletedPreScript(t *testing.T) {
 			if err := os.Rename(script, script+".gone"); err != nil {
 				t.Fatal(err)
 			}
-			reason := map[bool]string{true: "hold", false: "script_failed"}[kept == "Hold"]
-			for range 2 {
-				f.nextUpdate()
+			for _, refused := range []int{1, 1, 0} {
+				if refused == 0 {
+					if err := os.Rename(script+".gone", script); err != nil {
+						t.Fatal(err)
+					}
+				}
 				plan, results := f.update(t, Input{Trigger: "apply"})
-				if item := onlyItem(t, plan); !item.Reparse || len(plan.PendingFeeds) != 0 {
-					t.Errorf("expected the feed parsed again alone and not pending, actual %+v, pending %q", item, plan.PendingFeeds)
+				if len(plan.Refused) != refused || len(results) != 0 || requests() != 0 || len(plan.PendingFeeds) != 0 {
+					t.Errorf("expected %d scripts reported and nothing run, actual %+v, %+v after %d requests, pending %q",
+						refused, plan.Refused, results, requests(), plan.PendingFeeds)
 				}
-				if len(results) != 1 || results[0].Reason != reason || requests() != 0 {
-					t.Errorf("expected %s without a request, actual %+v after %d", reason, results, requests())
-				}
-				f.wantList(t, "without the script", made)
-			}
-			if err := os.Rename(script+".gone", script); err != nil {
-				t.Fatal(err)
-			}
-			f.nextUpdate()
-			if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 0 {
-				t.Errorf("with the script back: expected the feed left alone, actual %+v", results)
+				f.wantList(t, "after the apply", made)
 			}
 		})
 	}
 }
 
-// Scenario Outline: the saved download came from another source than the feed has now (issue #5909)
-// GIVEN a feed that was downloaded, and whose source changed since, together with a setting its list was made with
-// WHEN an apply runs THEN it leaves the feed alone, whatever a check that failed since has written, and an owed apply can be paid;
-// WHEN the source is the former one again and an apply runs THEN the feed is parsed again.
-func TestAnApplyLeavesTheDownloadOfAnotherSourceAlone(t *testing.T) {
+// Scenario Outline: the saved download came from another source than the feed has now (issues #5909 and #6095)
+// GIVEN a feed that was downloaded, and whose source changed since
+// WHEN applies run THEN they leave the feed alone, whatever a check that failed since has written;
+// WHEN a setting its list was made with changes too and applies run THEN the first parses the saved download with it, unless another parser would
+// read that now, and neither asks a source.
+func TestAChangedSourceWaitsAndAChangedSettingDoesNot(t *testing.T) {
 	t.Parallel()
-	for what, move := range map[string]func(f *fixture){
-		"another URL": func(f *fixture) { f.setURL(f.row()["url"].(string) + "/moved") },
-		"another URL, whose extension makes another parser read it, alone": func(f *fixture) {
-			f.setURL(f.row()["url"].(string) + ".txt")
-			f.group["suppressionCidr"] = int64(0)
-		},
-		"another user":     func(f *fixture) { f.row()["credentials"] = "u:p" },
-		"names to resolve": func(f *fixture) { f.row()["format"] = "whois"; f.setURL("feed.example") },
-		"no source":        func(f *fixture) { f.setURL("") },
+	for what, tc := range map[string]struct {
+		move    func(f *fixture)
+		follows bool
+	}{
+		"another URL": {func(f *fixture) { f.setURL(f.row()["url"].(string) + "/moved") }, true},
+		"another URL, whose extension makes another parser read it": {func(f *fixture) { f.setURL(f.row()["url"].(string) + ".txt") }, false},
+		"another URL, and a format that the same parser reads":      {func(f *fixture) { f.setURL(f.row()["url"].(string) + ".txt"); f.row()["format"] = "regex" }, true},
+		"another user":     {func(f *fixture) { f.row()["credentials"] = "u:p" }, true},
+		"names to resolve": {func(f *fixture) { f.row()["format"] = "whois"; f.setURL("feed.example") }, false},
 	} {
 		for kept, keep := range scheduledOrKept {
 			t.Run(kept+", "+what, func(t *testing.T) {
@@ -294,49 +367,75 @@ func TestAnApplyLeavesTheDownloadOfAnotherSourceAlone(t *testing.T) {
 					t.Errorf("%s was looked up", host)
 					return nil, errors.New("no lookup")
 				}
-				if _, results := f.update(t, Input{Trigger: "manual", Scope: "ip", Force: "download", AllFeeds: true}); len(results) != 1 || results[0].Disposition == "failed" {
-					t.Fatalf("the download: %+v", results)
+				source, ok := f.stage.SourceIdentity(build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: "parse"})).Items[0].Feed)
+				if !ok {
+					t.Fatal("the feed has no source")
 				}
-				before, url, format := f.reload(t), f.row()["url"], f.row()["format"]
+				writeFile(t, f.path(feedstage.CopySource), source)
+				before := f.reload(t)
 
-				f.group["suppressionCidr"] = int64(16)
-				move(f)
+				tc.move(f)
 				f.down.Store(true)
 				build(t, f.input(named())) // a check that the new source does not answer
 				f.down.Store(false)
 				asked := requests()
-				for range 2 {
-					f.nextUpdate()
-					plan, results := f.update(t, Input{Trigger: "apply"})
-					if len(results) != 0 || requests() != asked || len(plan.PendingFeeds) != 0 {
-						t.Errorf("expected the feed left alone, actual %+v after %d requests, pending %q", results, requests()-asked, plan.PendingFeeds)
+				applies := func(runs ...int) {
+					t.Helper()
+					for _, want := range runs {
+						f.nextUpdate()
+						plan, results := f.update(t, Input{Trigger: "apply"})
+						if len(results) != want || want == 1 && results[0].Disposition != "reparsed" || requests() != asked || len(plan.PendingFeeds) != 0 {
+							t.Errorf("expected %d parses, actual %+v after %d requests, pending %q", want, results, requests()-asked, plan.PendingFeeds)
+						}
 					}
 				}
-				f.wantList(t, "after the applies", before)
-				if plan := build(t, f.input(Input{Trigger: "retry", ApplyOwed: true})); plan.Differs {
-					t.Error("the feed keeps the apply owed")
-				}
-
-				f.row()["url"], f.row()["format"], f.row()["credentials"] = url, format, ""
+				applies(0, 0)
+				f.wantList(t, "the source alone", before)
 				f.group["suppressionCidr"] = int64(16)
-				if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 1 || results[0].Disposition != "reparsed" {
-					t.Errorf("the former source: expected the feed parsed again, actual %+v", results)
+				if tc.follows {
+					applies(1, 0)
+					f.wantList(t, "a setting too", "1.2.3.4\n5.0.0.0/32\n")
+				} else {
+					applies(0, 0)
+					f.wantList(t, "a setting too", before)
+				}
+				if recorded, err := os.ReadFile(f.path(feedstage.CopySource)); err != nil || string(recorded) != source {
+					t.Errorf("the download is recorded as of %q (%v), want its own source %q", recorded, err, source)
 				}
 			})
 		}
 	}
 }
 
+// WHEN the URL, the format and a setting of a feed change, and nothing can be read of its saved download THEN the parse fails and the last list
+// stays (issue #6095).
+func TestADownloadThatCannotBeReadKeepsTheList(t *testing.T) {
+	t.Parallel()
+	for kept, keep := range scheduledOrKept {
+		f, requests := madeFixture(t, keep)
+		source, _ := f.stage.SourceIdentity(build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: "parse"})).Items[0].Feed)
+		writeFile(t, f.path(feedstage.CopySource), source)
+		made := f.reload(t)
+		writeFile(t, f.path(".orig"), "no address\n")
+		f.setURL(f.row()["url"].(string) + ".txt")
+		f.row()["format"], f.group["suppressionCidr"] = "regex", int64(16)
+		if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 1 || results[0].Reason != "no_usable_entry" || requests() != 0 {
+			t.Errorf("%s: actual %+v after %d requests", kept, results, requests())
+		}
+		f.wantList(t, kept, made)
+	}
+}
+
 // Scenario: nothing says where a download came from, as it was made before Core recorded that
-// WHEN a setting changes and an apply runs THEN it is taken for a download of the feed's source, and the feed is parsed again;
-// WHEN the source and a setting change after an apply has run THEN the feed is left alone.
+// WHEN an apply runs THEN it is recorded as a download of the feed's source; WHEN the source changes after that THEN the feed is left alone, also
+// when the new URL makes another parser read it.
 func TestADownloadOfUnknownOriginIsOfTheSourceTheFeedHas(t *testing.T) {
 	t.Parallel()
 	for kept, keep := range scheduledOrKept {
 		for _, changed := range []bool{true, false} {
 			f, requests := madeFixture(t, keep)
 			f.reload(t)
-			if err := os.Remove(f.path(".orig.src")); err != nil {
+			if err := os.Remove(f.path(".orig.src")); err != nil && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal(err)
 			}
 			if changed {
@@ -345,8 +444,7 @@ func TestADownloadOfUnknownOriginIsOfTheSourceTheFeedHas(t *testing.T) {
 			if _, results := f.update(t, Input{Trigger: "apply"}); len(results) == 1 != changed || requests() != 0 {
 				t.Errorf("%s, a changed setting %v: actual %+v after %d requests", kept, changed, results, requests())
 			}
-			f.group["suppressionCidr"] = int64(20)
-			f.setURL(f.row()["url"].(string) + "/moved")
+			f.setURL(f.row()["url"].(string) + ".txt")
 			if _, results := f.update(t, Input{Trigger: "apply"}); len(results) != 0 || requests() != 0 {
 				t.Errorf("%s, another source: expected the feed left alone, actual %+v after %d requests", kept, results, requests())
 			}
