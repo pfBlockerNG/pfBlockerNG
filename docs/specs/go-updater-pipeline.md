@@ -259,8 +259,8 @@ download, as after a power loss with `/var` on a RAM disk, when only the lists a
 was just added: the same Updates download it, a failed download is retried as for such a feed, and its list stays in use until the feed
 has been downloaded and its new list made. A download whose pre-script or parse fails is not saved, so each Update that comes to the feed asks
 for it again, as for a feed that was just added. Once the list is made, the feed is left alone again. When the retry cap stops the download
-of a feed without a saved download, the feed is not parsed either: its list and the failure of its last download stay. The cap
-does not stop a `geoip` feed while there is new country data that it has not used. A `whois`, `asn` or `geoip` feed downloads no list and needs its list alone
+of a feed without a saved download, the feed is not parsed either: its list and the failure of its last download stay. A `geoip` feed
+is read at each of its checks, as it asks no source: past the cap only its retries stop, so the cap keeps no new country data from it. A `whois`, `asn` or `geoip` feed downloads no list and needs its list alone
 (`go/pfb_core/update/feedstage/feedstage.go` `KeepsList`).*
 
 *What the amendment for issue #5857 says also holds for a Custom List with Enable Domain/AS of a `Never` group: it is resolved again only by a forced download of all feeds,

@@ -549,8 +549,11 @@ func (b *builder) check(c candidate) verdict {
 	if reason != "" {
 		return verdict{verdict: feedstage.VerdictFailed, reason: reason} // today's "Invalid URL": no outcome
 	}
-	newData := f.Format == "geoip" && b.in.GeoIPChanged // the failed reads of the data before it do not count
-	if !newData && b.in.SkipFeed != 0 && b.in.Failures[f.Name] >= b.in.SkipFeed {
+	if f.Format == "geoip" {
+		// Read on this machine, so the cap spares no source; past it the stage leaves no fail marker, and nothing retries the feed.
+		return changed(OutcomeSuccess)
+	}
+	if b.in.SkipFeed != 0 && b.in.Failures[f.Name] >= b.in.SkipFeed {
 		// Not downloaded, so no stage run removes the marker: consumed here, as the former PHP pfb_update_check() did.
 		if removeIfExists(c.path(".fail")) != nil {
 			return verdict{stop: "fail_marker_remove_failed"}

@@ -1789,7 +1789,8 @@ the later of its last successful check and the slot it completed last. When the 
 
 Privileged; mutating (`requestId`). Issue #4257 (owner, 2026-11-26, decision 3 on #3977, which amends the "no API change"
 constraint for this method): the Core Updater counts each feed's failed downloads for the local day in `updater.json` in the
-state directory, and stops retrying a feed whose count reaches the retry cap (`ingest.skipFeedLimit`) until the day ends, but for a `geoip` feed when there is new country data. The
+state directory, and stops retrying a feed whose count reaches the retry cap (`ingest.skipFeedLimit`) until the day ends. A `geoip` feed is
+still read at each of its checks, as it asks no source: past the cap only its retries stop. The
 widget's "Clear Failed Downloads" calls this method, beside what it clears in the Outpost, so the next Update that comes to a
 cleared feed (its next scheduled run, or a manual Update) fetches it instead of skipping it; the reset itself starts none.
 
