@@ -34,31 +34,37 @@ const PFB_SIMULATOR_QTYPES = ['A', 'AAAA'];
 const PFB_SIMULATOR_PROTOCOLS = ['tcp' => 'TCP', 'udp' => 'UDP', 'icmp' => 'ICMP (ping)'];
 const PFB_SIMULATOR_DIRECTIONS = ['out' => 'Outgoing', 'in' => 'Incoming'];
 
+/** The query types that a client asks to connect to the name; '' is that of an old row. */
+const PFB_SIMULATOR_CONNECTS = ['', 'A', 'AAAA', 'ANY', 'CNAME', 'HTTPS', 'SVCB'];
+
 /** The fields that a link of Reports fills in; pfb_simulator_prefill() takes no other. */
 const PFB_SIMULATOR_LINKED = ['target', 'client', 'direction', 'qtype', 'proto', 'port', 'interface'];
 
 /**
- * The icon of a row of Reports that opens the simulator with the row's values, or '' for traffic that it does not simulate.
+ * The icon of a row of Reports that opens the simulator with the row's values, or '' for traffic that it does not simulate: what opens no
+ * connection, or a packet whose port is not known.
  *
- * @param array{qtype?: string, direction?: string, proto?: string, port?: string, interface?: string} $row as logged: the query type, or the
- *   direction, the protocol, the target's port and the device of a connection
+ * @param array{qtype?: string, direction?: string, proto?: string, port?: string, interface?: string, detail?: string} $row as logged: the query
+ *   type, or the direction, the protocol, the target's port and the device of a connection, and what the firewall says of an ICMP message
  */
 function pfb_simulator_link(string $target, string $client, array $row = []): string {
 	$fields = ['target' => $target, 'client' => $client];
+	if (!in_array($row['qtype'] ?? '', PFB_SIMULATOR_CONNECTS, TRUE)) {
+		return '';
+	}
 	if (in_array($row['qtype'] ?? '', PFB_SIMULATOR_QTYPES, TRUE)) {
 		$fields['qtype'] = $row['qtype'];
 	}
 	if (isset($row['proto'])) {
-		if (preg_match('/^(TCP|UDP|ICMP)(?:-.*|V6)?$/D', $row['proto'], $proto) !== 1) {
+		if (preg_match('/^(TCP|UDP|ICMP)(?:-(?!SA).*|V6)?$/D', $row['proto'], $proto) !== 1
+		    || ($proto[1] === 'ICMP' ? !in_array($row['detail'] ?? '', ['', 'request'], TRUE) : !ctype_digit($row['port']))) {
 			return '';
 		}
 		$fields += ['direction' => $row['direction'], 'proto' => strtolower($proto[1])];
 		if ($proto[1] !== 'ICMP') {
 			$fields['port'] = $row['port'];
 		}
-		if ($row['direction'] === 'in') { // a rule for what goes out can be on the interface where it leaves
-			$fields['interface'] = $row['interface'];
-		}
+		$fields['interface'] = $row['interface'] ?? '';
 	}
 	$query = http_build_query(array_combine(array_map(static fn (string $name): string => "sim_{$name}", array_keys($fields)), $fields));
 	return '<a class="fa-solid fa-route icon-pointer" title="' . gettext('Click to simulate this traffic as it would go now.') . '" target="_blank" rel="noopener noreferrer"'
@@ -69,24 +75,27 @@ function pfb_simulator_link(string $target, string $client, array $row = []): st
  * The form's fields as a link of Reports fills them in. The form is only shown: nothing is asked before the administrator sends it.
  *
  * @param array<string, mixed> $query the page's query
+ * @param callable(string): (string|false) $behind the device that an address is behind
  * @param array<string, string> $interfaces those the form offers, by pfSense's key
  * @return array<string, string>
  */
-function pfb_simulator_prefill(array $query, array $interfaces): array {
+function pfb_simulator_prefill(array $query, callable $behind, array $interfaces): array {
 	$fields = [];
 	foreach (PFB_SIMULATOR_LINKED as $name) {
 		if (is_string($query["sim_{$name}"] ?? NULL)) {
 			$fields["sim_{$name}"] = $query["sim_{$name}"];
 		}
 	}
-	if (isset($fields['sim_interface'])) { // the device, as the row has it
-		foreach (array_keys($interfaces) as $key) {
-			if (get_real_interface($key) === $fields['sim_interface']) {
-				$fields['sim_interface'] = $key;
-				return $fields;
-			}
+	$device = $fields['sim_interface'] ?? '';
+	unset($fields['sim_interface']); // Automatic, unless the row's device is the way in: a rule can also be where the connection leaves
+	$target = $fields['sim_target'] ?? '';
+	if ($device === '' || filter_var($target, FILTER_VALIDATE_IP) === FALSE || $behind($target) === $device) {
+		return $fields;
+	}
+	foreach (array_keys($interfaces) as $key) {
+		if ((string) get_real_interface($key, is_ipaddrv6($target) ? 'inet6' : 'all') === $device) {
+			$fields['sim_interface'] = $key;
 		}
-		unset($fields['sim_interface']); // it is gone: Automatic
 	}
 	return $fields;
 }

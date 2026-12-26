@@ -391,7 +391,7 @@ final class PfbSimulatorTest extends TestCase
 
 	/** What a link of Reports carries is in the form again; nothing else gets there. */
 	#[DataProvider('links')]
-	public function testALinkFillsInTheForm(array $row, ?array $want): void
+	public function testALinkFillsInTheForm(array $row, ?array $want, string $targetBehind = 'igb1'): void
 	{
 		$link = pfb_simulator_link(...$row);
 		if ($want === NULL) {
@@ -401,7 +401,8 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertSame(1, preg_match('~^<a class="[^"]*" title="[^"]+" target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_diagnostics\.php\?([^"]+)"></a>$~', $link, $m), $link);
 		parse_str(html_entity_decode($m[1]), $query);
 		$GLOBALS['pfb_test_real_interface'] = ['wan' => 'igb0', 'lan' => 'igb1'];
-		$this->assertSame($want, pfb_simulator_prefill($query, ['wan' => 'WAN', 'lan' => 'LAN']));
+		$GLOBALS['pfb_test_real_interface_inet6'] = ['wan' => 'wan_stf'];
+		$this->assertSame($want, pfb_simulator_prefill($query, static fn (string $address): string => $targetBehind, ['wan' => 'WAN', 'lan' => 'LAN']));
 	}
 
 	public static function links(): array
@@ -409,18 +410,28 @@ final class PfbSimulatorTest extends TestCase
 		$ip = ['sim_target' => '192.0.2.8', 'sim_client' => '203.0.113.50'];
 		return [
 			'a name' => [['a.example', '192.0.2.8', ['qtype' => 'AAAA']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8', 'sim_qtype' => 'AAAA']],
+			'a name asked for a service, which has no address itself' => [['_ldap._tcp.example', '192.0.2.8', ['qtype' => 'SRV']], NULL],
+			'an address looked up' => [['8.2.0.192.in-addr.arpa', '192.0.2.8', ['qtype' => 'PTR']], NULL],
+			'an old row without a type' => [['a.example', '192.0.2.8', ['qtype' => '']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8']],
 			'a type that the form does not have' => [['a.example', '192.0.2.8', ['qtype' => 'HTTPS']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8']],
 			'a hostile name' => [['a"><b>&sim_client=x.example', '192.0.2.8'], ['sim_target' => 'a"><b>&sim_client=x.example', 'sim_client' => '192.0.2.8']],
 			'a TCP connection that came in' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'TCP-S', 'port' => '22', 'interface' => 'igb0']],
 				$ip + ['sim_direction' => 'in', 'sim_proto' => 'tcp', 'sim_port' => '22', 'sim_interface' => 'wan']],
 			'on an interface that is gone' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'UDP', 'port' => '53', 'interface' => 'igb7']],
 				$ip + ['sim_direction' => 'in', 'sim_proto' => 'udp', 'sim_port' => '53']],
-			'one that went out, on what can be the way out' => [['192.0.2.8', '203.0.113.50', ['direction' => 'out', 'proto' => 'TCP-', 'port' => '443', 'interface' => 'igb0']],
-				$ip + ['sim_direction' => 'out', 'sim_proto' => 'tcp', 'sim_port' => '443']],
-			'a ping has no port' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'ICMP', 'port' => 'request', 'interface' => '']],
+			'one that went out' => [['203.0.113.50', '192.0.2.8', ['direction' => 'out', 'proto' => 'TCP-', 'port' => '443', 'interface' => 'igb1']],
+				['sim_target' => '203.0.113.50', 'sim_client' => '192.0.2.8', 'sim_direction' => 'out', 'sim_proto' => 'tcp', 'sim_port' => '443', 'sim_interface' => 'lan'], 'igb0'],
+			'one that a rule stopped where it leaves' => [['203.0.113.50', '192.0.2.8', ['direction' => 'out', 'proto' => 'TCP-', 'port' => '443', 'interface' => 'igb0']],
+				['sim_target' => '203.0.113.50', 'sim_client' => '192.0.2.8', 'sim_direction' => 'out', 'sim_proto' => 'tcp', 'sim_port' => '443'], 'igb0'],
+			'IPv6 on the device of a 6rd' => [['2001:db8::8', '2001:db8:1::5', ['direction' => 'in', 'proto' => 'TCP-', 'port' => '22', 'interface' => 'wan_stf']],
+				['sim_target' => '2001:db8::8', 'sim_client' => '2001:db8:1::5', 'sim_direction' => 'in', 'sim_proto' => 'tcp', 'sim_port' => '22', 'sim_interface' => 'wan']],
+			'a ping has no port' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'ICMP', 'port' => '77', 'interface' => '', 'detail' => 'request']],
 				$ip + ['sim_direction' => 'in', 'sim_proto' => 'icmp']],
 			'an IPv6 ping' => [['2001:db8::8', '2001:db8::5', ['direction' => 'out', 'proto' => 'ICMPV6', 'port' => '']],
 				['sim_target' => '2001:db8::8', 'sim_client' => '2001:db8::5', 'sim_direction' => 'out', 'sim_proto' => 'icmp']],
+			'the answer to a ping' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'ICMP', 'port' => '77', 'detail' => 'reply']], NULL],
+			'the answer to a connection' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'TCP-SA', 'port' => '51234']], NULL],
+			'a later fragment, whose port is not known' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'UDP', 'port' => '']], NULL],
 			'a protocol that is not simulated' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'GRE', 'port' => '']], NULL],
 		];
 	}
@@ -477,7 +488,7 @@ final class PfbSimulatorTest extends TestCase
 			'a block of what came in' => ['convert_ip_log', $ip('block', 'in'), $in],
 			'a permit' => ['convert_ip_log', $ip('pass', 'in'), $in],
 			'a match' => ['convert_ip_log', $ip('match', 'in'), $in],
-			'a block of what went out' => ['convert_ip_log', $ip('block', 'out'), 'sim_target=192.0.2.8&sim_client=203.0.113.50&sim_direction=out&sim_proto=tcp&sim_port=22'],
+			'a block of what went out' => ['convert_ip_log', $ip('block', 'out'), 'sim_target=192.0.2.8&sim_client=203.0.113.50&sim_direction=out&sim_proto=tcp&sim_port=22&sim_interface=igb0'],
 			'DNSBL: the name asked, not the one listed' => ['convert_dnsbl_log', $dnsbl, 'sim_target=www.a.example&sim_client=192.0.2.8&sim_qtype=AAAA'],
 			'an upstream block' => ['convert_dnsbl_log', array_replace($dnsbl, [5 => 'Upstream_Block', 10 => 'A']), 'sim_target=www.a.example&sim_client=192.0.2.8&sim_qtype=A'],
 			'a DNS reply' => ['convert_dns_reply_log', $reply('A', 'a.example'), 'sim_target=a.example&sim_client=192.0.2.8&sim_qtype=A'],
@@ -486,11 +497,20 @@ final class PfbSimulatorTest extends TestCase
 		];
 	}
 
-	/** The address bar can hold anything: no list, and no other field. */
+	/** The address bar can hold anything: no list, no other field, and nothing but an address reaches the route lookup. */
 	public function testOnlyTheFieldsOfTheFormAreFilledIn(): void
 	{
-		$this->assertSame(['sim_target' => 'a.example'], pfb_simulator_prefill(['sim_target' => 'a.example', 'sim_client' => ['x'], 'sim_interface' => 'lan; id', 'export' => '1', 'simulate' => '1'], ['lan' => 'LAN']));
-		$this->assertSame([], pfb_simulator_prefill([], ['lan' => 'LAN']));
+		$asked = [];
+		$behind = static function (string $address) use (&$asked): string {
+			$asked[] = $address;
+			return 'igb9';
+		};
+		$this->assertSame(['sim_target' => 'a.example'], pfb_simulator_prefill(['sim_target' => 'a.example', 'sim_client' => ['x'], 'sim_interface' => 'lan; id', 'export' => '1', 'simulate' => '1'], $behind, ['lan' => 'LAN']));
+		$this->assertSame([], pfb_simulator_prefill([], $behind, ['lan' => 'LAN']));
+		foreach (['fe80::1%;id>x', '192.0.2.8;id', '192.0.2.9'] as $target) {
+			pfb_simulator_prefill(['sim_target' => $target, 'sim_interface' => 'lan'], $behind, ['lan' => 'LAN']);
+		}
+		$this->assertSame(['192.0.2.9'], $asked);
 	}
 
 	// ---- the verdict -----------------------------------------------------------------------------

@@ -57,7 +57,7 @@ if (isset($_POST['simulate'])) {
 		}
 	}
 }
-$pfb_sim_linked = pfb_simulator_prefill($_GET, $pfb_sim_interfaces);
+$pfb_sim_linked = pfb_simulator_prefill($_GET, 'pfb_simulator_behind', $pfb_sim_interfaces);
 $pfb_sim_form = isset($_POST['simulate']) ? $_POST : $pfb_sim_linked;
 $pfb_sim_value = static fn (string $name, string $default = ''): string => is_string($pfb_sim_form["sim_{$name}"] ?? NULL) ? $pfb_sim_form["sim_{$name}"] : $default;
 
@@ -97,7 +97,7 @@ $section->addInput(new Form_StaticText(
 	. '<li>The query type decides which addresses are tried: simulate again with <strong>AAAA</strong> for IPv6.</li></ul></div>'
 ));
 if ($pfb_sim_linked) {
-	$section->addInput(new Form_StaticText(NULL, '<div id="pfb-sim-linked">Filled in from a row of Reports. The row shows what happened then, and the simulation what would happen now.</div>'));
+	$section->addInput(new Form_StaticText(NULL, '<div id="pfb-sim-linked">Opened from a row of Reports. That row shows what happened then, and a simulation what would happen now.</div>'));
 }
 $section->addInput(new Form_Input('sim_target', 'Target', 'text', $pfb_sim_value('target'), ['aria-label' => 'Target', 'placeholder' => 'https://www.example.com/']))
 	->setHelp('A URL, a domain or an IP address.');

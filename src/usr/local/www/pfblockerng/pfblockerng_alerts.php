@@ -2908,9 +2908,7 @@ function convert_dns_reply_log($mode, $fields) {
 		if (!empty($ex_dom)) {
 			$icons .= "&nbsp;{$ex_dom}";
 		}
-		if ($fields[3] !== 'PTR') { // the name of an address: no client connects to it
-			$icons .= '&nbsp;' . pfb_simulator_link($fields[6], $fields[7], array('qtype' => $fields[3]));
-		}
+		$icons .= '&nbsp;' . pfb_simulator_link($fields[6], $fields[7], array('qtype' => $fields[3]));
 	}
 
 	// Timestamp / Type / Orig Type / Final Type / SRC IP / GeoIP printed verbatim
@@ -3433,7 +3431,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			$dst_icons	= "{$alert_ip}";
 		}
 	}
-	$sim_icon = pfb_simulator_link($fields[8], $fields[7], array('direction' => $fields[11], 'proto' => $fields[6], 'port' => $fields[10], 'interface' => $fields[1]));
+	$sim_icon = pfb_simulator_link($fields[8], $fields[7], array('direction' => $fields[11], 'proto' => $fields[6], 'port' => $fields[10], 'interface' => $fields[1],
+		'detail' => $fields[9]));
 	if ($fields[11] == 'in') {
 		$src_icons .= $sim_icon;
 	} else {
