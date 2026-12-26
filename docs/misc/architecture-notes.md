@@ -875,8 +875,8 @@ and `DnsProxyApplyStartTest`.
 **Upstream-block observer and the boot hook.** Unbound rewrites RA/AA and drops the upstream's EDE on every client
 reply, so a block the upstream signals cannot be classified from what the proxy gets back. While pfB-DNS fronts the
 Resolver (a snapshot), in every mode, Unbound therefore runs one tiny python module, `dns_proxy/pfb_upstream_observer.py`,
-staged flat into `/var/unbound` with the other shipped files (`dnsbl_cache stage`, which runs, never teardown, while Unbound
-has a python script), instead of `pfb_unbound.py`: `pfb_unbound_python()` sets `python_script` `pfb_upstream_observer`
+staged flat into `/var/unbound` with the other shipped files (`dnsbl_cache stage` while Unbound has a python script;
+`teardown` keeps the hook), instead of `pfb_unbound.py`: `pfb_unbound_python()` sets `python_script` `pfb_upstream_observer`
 (Unbound has one python slot: it replaces an admin's own script, as `pfb_unbound` does), `pfb_unbound_dnsbl()` patches
 `module-config: "python ..."` and `python-script: pfb_upstream_observer.py`, and the python bin/lib chroot mounts are kept
 (the unmount flag is not set while the observer runs). It relays each raw upstream response over the proxy's
@@ -905,6 +905,21 @@ a probe it plants in `/etc/rc.custom_boot_early` queries 127.0.0.1:53 from early
 before `rc.start_packages` begins, and the proxy must keep its pids and keep answering through the package stage. It
 prints the daemon launch, the listening socket, Unbound's process start, the first correct answers and Unbound's sync as
 separate times; a launch is not an answer.
+
+**Who owns `/var/unbound`.** The folder is `root:unbound` with mode `1775`: Unbound, the DNSBL module and pfB-DNS run as `unbound` and
+keep `root.key`, counts, markers and databases there. The installed files, `unbound.conf`, the files it includes by name and `leases/` are
+root's. `dnsbl_cache stage`, `own` (RAM-disk boot) and `teardown` (DNSBL and pfB-DNS off) see to that; pfSense sets the owner of the
+folder only when it creates it. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes
+the installed files with the package. A configuration file with another owner is written again with the same content. When one is missing
+(`dhcpleases_entries.conf` is only made empty), is no regular file or has a second name, or when `unbound.conf` is empty, all of them
+start over: `unbound.conf` then holds only an `include:` of a file that does not exist. Unbound does not start with that (with an empty
+file it would, on its defaults), and pfB-DNS reads it as not loaded. A configuration is a file with a `server:` line
+(`pfb_unbound_conf_read()`). Without one `pfb_unbound_conf_ensure()` has pfSense write its files again, in the pass and right after the
+installer has staged the files; `pfb_stop_start_unbound()` leaves a running Unbound alone; and no backup is made or put back. The patched
+`unbound.conf` and its backup wait in `/var/db/pfblockerng/resolver`. `/var/db` and `/var/unbound` can be different file systems, so both
+are copied with `pfb_unbound_py_atomic_write()`, never renamed across. A patch that cannot be saved is reported, and the next pass builds
+it again. As before: files the package writes in place (`pfb_unbound.ini`, the whitelist, the `.sync` marker), the mount points, and
+pfSense's `openvpn.*.conf` and `sslcert.*`.
 
 The named recovery component waits total 400 s before the upstream socket inventory. A readiness check (`pfb_dns_proxy_serving_ready()`)
 runs two bounded probes in order: `ps` for the running gateway's command line, then `sockstat` for its owner. Each has a one-second budget
