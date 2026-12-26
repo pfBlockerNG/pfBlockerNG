@@ -299,8 +299,6 @@ def test_dns64_maps_a_listed_name_for_a_bypassed_client_only(
     answers = [(client, dnsbl.ask(client, name, AAAA)) for client in order]
     mapped = [_rr(IPV4_ONLY, AAAA, "64:ff9b::192.0.2.99")] if dnsbl.maps else []  # REAL[A] in the prefix of DNS64
     real, sinkhole = _records(*cname, *mapped), _blocked(name, AAAA)
-    if alias and not dnsbl.maps:
-        sinkhole = real  # a lone CNAME is not judged (issue #6071)
     assert answers == [(c, real if c == BYPASSED_CLIENT else sinkhole) for c in order], f"in order: {answers!r}"
     assert dnsbl.ask(FILTERED_CLIENT, name, A) == _blocked(name, A), "an A query afterwards"
 

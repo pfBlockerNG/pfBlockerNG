@@ -2910,6 +2910,44 @@ class TestOperateDnsbl:
         answers = DNSMessage.instances[-1].answer
         assert any(a.startswith("orig.com. ") for a in answers), f"expected a match in {answers!r}"
 
+    @pytest.mark.parametrize(
+        ("target", "listed", "validation", "blocked"),
+        [
+            ("evil-cname.com", True, True, True),
+            ("fine-cname.com", False, True, False),
+            ("evil-cname.com", True, False, False),
+        ],
+        ids=["listed-target", "target-not-listed", "validation-off"],
+    )
+    @pytest.mark.parametrize("qtype", [RR_A, RR_AAAA, RR_TXT])
+    def test_answer_that_is_one_cname(
+        self, monkeypatch: Any, qtype: int, target: str, listed: bool, validation: bool, blocked: bool
+    ) -> None:
+        # issue #6071: a target without a record of the asked type leaves an answer of the CNAME alone.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = validation
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        if listed:
+            add_data(target, log="1", index=0)
+            set_feed_group(0, "F", "G")
+        cname = types.SimpleNamespace(
+            rk=types.SimpleNamespace(type_str="CNAME"),
+            entry=types.SimpleNamespace(data=types.SimpleNamespace(count=1, rr_data=[_rr_dname(target)])),
+        )
+        reply = types.SimpleNamespace(
+            rep=types.SimpleNamespace(security=0, an_numrrsets=1, rrsets=[cname], flags=0, ttl=300),
+            qinfo=types.SimpleNamespace(qname_str="orig.com.", qname_list=["orig", "com"]),
+        )
+        qstate = make_qstate("orig.com.", qtype=qtype, q_ip="1.2.3.4", return_msg=reply)
+
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+
+        assert (qstate.return_msg is not reply) is blocked, f"answer replaced: {qstate.return_msg is not reply!r}"
+        entry = pfb_unbound.decisionDB.get("orig.com")
+        assert _is_block(entry) is blocked, f"expected block={blocked!r}, got {entry!r}"
+        if blocked:
+            assert entry.dnsbl.b_type == "DNSBL_CNAME", f"expected 'DNSBL_CNAME', got {entry.dnsbl.b_type!r}"
+
     def test_cname_memoized_target_block_uses_original_qname(self, monkeypatch: Any) -> None:
         # Issue #3222: when the CNAME *target* is already memoized,
         # operate() used to keep q_name as the target, so A/SOA owners were
