@@ -2453,6 +2453,7 @@ if ($_POST) {
 				exit;
 			}
 			if (!$input_errors) {
+				pfb_dns_config_write_failed($pfb_written);
 				$input_errors[] = 'DNSBL: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 			}
 		}
@@ -3080,7 +3081,7 @@ $section->addInput(new Form_Select(
 
 $form->add($section);
 
-$section = new Form_Section('Baseline Zero Trust (pfB-ZTA)', 'dnsbl_zta', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section('Baseline Zero Trust (pfB-ZTA)', 'dnsbl_zta', COLLAPSIBLE | ($pfb_zta_stored_mode === 'off' ? SEC_CLOSED : SEC_OPEN));	// open shows its Status
 $section->addInput(new Form_Select(
 	'pfb_zta_mode',
 	gettext('Mode'),

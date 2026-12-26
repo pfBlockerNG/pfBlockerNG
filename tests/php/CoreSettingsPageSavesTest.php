@@ -7,6 +7,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 require_once __DIR__ . '/ConfigXmlDiskTrait.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -378,6 +379,23 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame($serves, $result['held']);
 		$disk = $result['disk']['installedpackages']['pfblockerngdns']['config'][0];
 		$this->assertSame($serves ?? ['pfb_dns_mode' => $disk['pfb_dns_mode'], 'pfb_dns_interface' => $disk['pfb_dns_interface']], $result['served'], 'what Core is told to serve');
+		if ($serves !== NULL) {
+			$this->assertSame($serves, $result['servedAtWrite'], 'Core may read the settings as soon as config.xml has the new ones');
+		}
+	}
+
+	/** Issue #6100: GIVEN no change waits, or one of an earlier save does WHEN a save's write is refused THEN pfB-DNS serves as before the save. */
+	#[TestWith(['unbound', NULL])]
+	#[TestWith(['standalone', ['pfb_dns_mode' => 'unbound', 'pfb_dns_interface' => 'lo0']])]
+	public function testARefusedWriteLeavesWhatIsHeldAsItWas(string $stored, ?array $held): void
+	{
+		$result = $this->save('DnsSaveWorker', 'write_refused', ['core' => ['socket' => $this->core(self::accepting())], 'held' => $held,
+			'interfaceOptions' => ['lan' => 'LAN', 'lo0' => 'Localhost'], 'config' => ['unbound/enable' => ''],
+			'stored' => ['gen/enable_cb' => 'on', 'dns/pfb_dns' => 'on', 'dns/pfb_dns_mode' => $stored, 'dns/pfb_dns_interface' => 'lo0', 'dns/pfb_dns_servers' => 'custom'],
+			'post' => ['pfb_dns_mode' => 'standalone', 'pfb_dns_interface' => ['lan'], 'pfb_dns_servers' => 'custom', 'pfb_dns_server_transport-0' => 'normal', 'pfb_dns_server_address-0' => '192.0.2.53']]);
+
+		$this->assertNotSame([], $result['inputErrors'], 'before: the write was refused');
+		$this->assertSame($held, $result['held']);
 	}
 
 	/**

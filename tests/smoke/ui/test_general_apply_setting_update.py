@@ -2,7 +2,8 @@
 
 A save of the switch starts an apply Update, which applies the other waiting changes too. A setting that the Update's
 Outpost apply reads (Keep Settings, the metrics export) waits for the next Update, and the page says which pages have
-changes that wait. A save of any other field neither starts an Update nor waits for one.
+changes that wait. A save of any other field neither starts an Update nor waits
+for one, unless a manual XMLRPC sync sends it to the peers.
 
 The oracle is Core's own record of its Updates (``GetUpdate``), read on the box, never the HTTP body.
 """

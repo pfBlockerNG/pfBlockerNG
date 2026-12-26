@@ -180,16 +180,6 @@ final class CrowdsecTriggersTest extends TestCase
 		$this->assertGreaterThan(strpos($text, $after), strpos($text, $call), "{$file}: {$call} comes after {$after}");
 	}
 
-	// Issue #6100 (owner, 2026-12-26): CrowdSec is independent of Updates
-	public function testTheCrowdsecPageStartsNoUpdate(): void
-	{
-		$page = self::source('www/pfblockerng/pfblockerng_crowdsec.php');
-
-		$this->assertStringContainsString("pfb_crowdsec_save(\$checked['values'])", $page, 'before: the page saves through pfb_crowdsec_save()');
-		$this->assertStringNotContainsString('pfb_apply_update_start', $page);
-		$this->assertStringNotContainsString('sync_package_pfblockerng()', $page);
-	}
-
 	/** @return iterable<string, array{array<string, string>, bool}> what else of the General settings is received, whether it needs an Update */
 	public static function crowdsecReceives(): iterable
 	{

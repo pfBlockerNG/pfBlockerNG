@@ -18,7 +18,7 @@ declare(strict_types=1);
  * `core.socket` is the Core API socket the page's validation and notice talk to (default: none listens, so Core is down); the result's
  * "settingsFailed" is the record of a failed notice to Core the save left (the reason), or NULL. `config` maps a config.xml path to the
  * value it holds before the save (`{"unbound/enable": ""}`), `held` is the Mode and interface list an earlier save left served (issue
- * #6100; the result's "held" is the one this save leaves, "served" what pfB-DNS serves with after it), and `coreRuns` has Core's pidfile name a live process.
+ * #6100; the result's "held" is the one this save leaves, "served" what Core is told to serve with after it, and "servedAtWrite" while config.xml is being written), and `coreRuns` has Core's pidfile name a live process.
  *
  * Scenarios: `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `advert_write_fails` (DNS General selects a
  * listener VIP whose advertisement write_config answers FALSE while every other write succeeds), `page_write_refused_with_vip` and
@@ -64,7 +64,8 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 		'rcfiles'       => array_keys($GLOBALS['pfb_test_rcfile_writes'] ?? []),
 		'savemsg'       => $GLOBALS['savemsg'] ?? NULL,
 		'held'          => is_file(pfb_dns_held_file()) ? json_decode((string) file_get_contents(pfb_dns_held_file()), TRUE) : NULL,
-		'served'        => pfb_dns_served(),
+		'served'        => ['pfb_dns_mode' => pfb_core_pfbdns_settings()['mode'], 'pfb_dns_interface' => pfb_core_pfbdns_settings()['interfaces']],
+		'servedAtWrite' => $GLOBALS['pfb_test_served_at_write'] ?? NULL,
 	], JSON_THROW_ON_ERROR));
 });
 
@@ -185,6 +186,7 @@ $GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {
 	$GLOBALS['config'] = $disk;
 };
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
+	$GLOBALS['pfb_test_served_at_write'] ??= pfb_dns_served();
 	if ($scenario === 'advert_write_fails') {
 		$refused = str_contains($description, 'DNS listener advertisements');
 		$GLOBALS['pfb_test_write_config_result'] = !$refused;

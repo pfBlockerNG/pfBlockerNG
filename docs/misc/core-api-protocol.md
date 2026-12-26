@@ -1468,8 +1468,8 @@ Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.
 ### Projection `pfbdns`
 
 pfB-DNS's own settings (issues #4303, #4298), published as `settings/pfbdns`, from which Core derives what pfB-DNS serves. It is
-**read-only**: DNS > General saves them and tells Core (`SettingsChanged`). Lists of interfaces and ports are the stored text, which
-Core checks itself (a port that is no port leaves its transport out, with a warning in Core's log and the startup notice).
+**read-only**: DNS > General saves them, and DNS > DNSBL `ztaMode` and `ztaExempt`; both pages tell Core (`SettingsChanged`). Lists of
+interfaces and ports are the stored text, which Core checks itself (a port that is no port leaves its transport out, with a warning in Core's log and the startup notice).
 
 When a change takes effect (issue #6100): `ztaMode`, `ztaInterfaces` and `ztaExempt` with the next Update, as the last Update that applied
 them had them until then, and as saved while no Update has; every other field at `SettingsChanged`. Core does the same on every platform.

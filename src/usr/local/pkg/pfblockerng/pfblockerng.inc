@@ -415,8 +415,7 @@ function pfb_dns_stored(): array {
 
 /** Holds the Mode and the plain DNS interfaces pfB-DNS serves with, only while a change of them waits for an Update (issue #6100). */
 function pfb_dns_held_file(): string {
-	global $pfb;
-	return "{$pfb['outpostdir']}/pfb_dns_held.json";
+	return pfb_pending_changes_marker() . '.dns';	// beside the mark: a RAM disk loses /var at a reboot, and the change still waits
 }
 
 /**
@@ -9300,7 +9299,7 @@ function pfb_dns_proxy_startup_check(bool $ready): void {
 		$closeRows(TRUE);
 		pfb_dns_proxy_notify($id, 'pfB-DNS started with problems: ' .
 		    implode(' ', array_map(static fn (string $problem): string => rtrim($problem, '.') . '.', $problems)) .
-		    ' Correct the settings on "DNS" > "General" or the cause named, then save "DNS" > "General" again.', '/pfblockerng/pfblockerng_dns_general.php');
+		    ' Correct the settings on "DNS" > "General" or the cause named, then save "DNS" > "General" again. A changed Mode or DNS Interface(s) applies with the next Update.', '/pfblockerng/pfblockerng_dns_general.php');
 	} elseif ($judged) {
 		pfb_core_dns_notice('', $id);
 	}
@@ -11657,7 +11656,7 @@ function pfb_pending_page_name(string $script, string $type): string {
 	return ['general' => 'General', 'ip' => 'IP', 'ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'geoip' => 'GeoIP', 'reputation' => 'Reputation',
 		'dns_general' => 'DNS General', 'dnsbl' => 'DNSBL', 'dnsbl_groups' => 'DNSBL Groups', 'blacklist' => 'DNSBL Category',
 		'safesearch' => 'DNSBL SafeSearch', 'user_groups' => 'User Groups', 'group_policies' => 'Group Policies', 'feeds' => 'Feeds',
-		'credentials' => 'Credentials', 'hooks' => 'Hooks', 'alerts' => 'Reports'][$page] ?? '';
+		'credentials' => 'Credentials', 'hooks' => 'Hooks', 'alerts' => 'Reports', 'xmlrpc' => 'XMLRPC Sync'][$page] ?? '';
 }
 /** The pages with a change that no Update applied yet, in the order they were first saved. @return list<string> */
 function pfb_pending_changes_pages(): array {
@@ -11697,6 +11696,7 @@ function pfb_clear_pending_changes(): void {
 	@unlink(pfb_pending_changes_marker());
 	@unlink(pfb_pending_changes_marker() . '.applied');
 	@unlink(pfb_pending_changes_marker() . '.pages');
+	unlink_if_exists(pfb_dns_held_file());
 }
 // An empty (unversioned) marker is always pending: a pass versions it before applying it.
 function pfb_pending_changes(): bool {
@@ -15691,7 +15691,7 @@ function pfb_dns_resolver_move_notice(string $why): void {
 	    ? "pfB-DNS: {$why}. Unbound therefore answers on its port at each boot, until pfB-DNS starts" . ($dnsbl ? ', and DNSBL does not block until then' : '') .
 	      '. Correct it in Services > DNS Resolver, or disable the DNS Resolver.'
 	    : "pfB-DNS: {$why}. Unbound keeps its port, so pfB-DNS does not serve" . ($dnsbl ? ' and DNSBL does not block' : '') .
-	      '. Correct it in Services > DNS Resolver, or turn pfB-DNS off or set it to Standalone in Firewall > pfBlockerNG > DNS > General.';
+	      '. Correct it in Services > DNS Resolver, or turn pfB-DNS off or set it to Standalone in Firewall > pfBlockerNG > DNS > General. A changed Mode applies with the next Update.';
 	// one row: a reason or a mode that changed replaces the standing text
 	$standing = array_filter(get_notices() ?: [], static fn(array $row): bool => ($row['id'] ?? NULL) === htmlentities(PFB_DNS_MOVE_NOTICE));
 	if (!in_array(htmlentities($text), array_column($standing, 'notice'), TRUE)) {

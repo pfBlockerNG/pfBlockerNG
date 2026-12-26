@@ -157,9 +157,10 @@ the result to pfSense. What changes for you:
 - **Hooks** keep the variables listed under [Update Hooks](#update-hooks),
   `PFB_TRIGGER` included, with the same values. Their output now
   appears in the Update log while they run.
-- **A saved change waits for an Update.** A message on every page names the pages
-  the waiting changes are from, and **Run Now** on **Update** applies them at once.
-  With a manual XMLRPC sync, the other nodes get them with that Update too.
+- **A saved change waits for an Update.** A message on the settings pages
+  names the pages the waiting changes are from, and **Run Now** on **Update**
+  applies them at once. With a manual XMLRPC sync, the other nodes get them with
+  that Update too.
 - **Turning pfBlockerNG or pfB-DNS on or off** asks Core for an Update when you
   save, which applies the waiting changes too. If one is already running, the page
   says so and the change stays pending until a later Update applies it.

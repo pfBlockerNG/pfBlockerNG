@@ -234,7 +234,8 @@ def test_a_policy_save_leaves_nothing_pending(webui: WebUI, crowdsec: helpers.Sm
     vm = crowdsec
     helpers.set_package_enabled(vm, True)
     _wait_no_update_running(webui)
-    pending = php_json(vm, emit("pfb_pending_changes()"))
+    marker = emit("@file_get_contents(pfb_pending_changes_marker())")  # each mark writes a new token
+    pending = php_json(vm, marker)
     before = helpers.core_update_view(vm)["update"]
 
     _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4139-{uuid.uuid4().hex}"})
@@ -242,7 +243,7 @@ def test_a_policy_save_leaves_nothing_pending(webui: WebUI, crowdsec: helpers.Sm
     assert helpers.config_get(vm, f"{SECTION}/enable") == "on", "vacuity guard: a policy setting changed"
     helpers.wait_until(lambda: _running(vm), timeout=30.0, what="Core runs the bouncer")
     assert helpers.core_update_view(vm)["update"] == before, "the save started an Update"
-    assert php_json(vm, emit("pfb_pending_changes()")) == pending, "the save marked a change as waiting"
+    assert php_json(vm, marker) == pending, "the save marked a change as waiting"
 
 
 def test_turning_pfblockerng_off_on_the_general_page_stops_the_bouncer_at_once(

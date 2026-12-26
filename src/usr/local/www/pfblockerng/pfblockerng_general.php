@@ -666,7 +666,7 @@ $section->addInput(new Form_StaticText(
 
 $form->add($section);
 print($form);
-print_callout('<p>A saved change waits for an <strong>Update</strong>. While any wait, a message on every page names the pages they are from. To apply them at once, use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
+print_callout('<p>A saved change waits for an <strong>Update</strong>. While any wait, a message on the settings pages names the pages they are from. To apply them at once, use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
 	. '<p>These take effect when saved:</p>'
 	. '<ul>'
 	. '<li>Turning <strong>pfBlockerNG</strong> or <strong>pfB-DNS</strong> on or off. It starts an Update, which applies the waiting changes too.</li>'

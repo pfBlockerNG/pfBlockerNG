@@ -21,15 +21,15 @@ final class DnsProxyAppliedGenerationTest extends TestCase
 	public function testTheApplyJudgesTheGatewayThatServesTheInterfacesWhichWaitedForIt(): void
 	{
 		$this->judgesTheNewGateway(static function (): void {
-			$GLOBALS['pfb']['outpostdir'] = sys_get_temp_dir() . '/pfb_dns_release_' . bin2hex(random_bytes(6));
-			mkdir($GLOBALS['pfb']['outpostdir']);
+			$marker = $GLOBALS['pfb']['pending_marker'] ?? NULL;
+			$GLOBALS['pfb']['pending_marker'] = sys_get_temp_dir() . '/pfb_dns_release_' . bin2hex(random_bytes(6));
 			try {
 				pfb_dns_hold(['pfb_dns_interface' => 'opt9'] + pfb_dns_stored());
 				pfb_dns_hold_release();
 				self::assertFileDoesNotExist(pfb_dns_held_file());
 			} finally {
 				unlink_if_exists(pfb_dns_held_file());
-				rmdir($GLOBALS['pfb']['outpostdir']);
+				$GLOBALS['pfb']['pending_marker'] = $marker;
 			}
 		});
 	}

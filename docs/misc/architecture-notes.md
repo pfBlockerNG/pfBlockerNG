@@ -2419,7 +2419,7 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
   limits, DNS servers, Transport, reply cache and decision cache size; DNSBL Control; the DNS Reply and other log settings; the SPOA switch
   with its alias filter;
 - CrowdSec, which is independent of Updates: its save applies it, marks nothing pending, and with a manual XMLRPC sync of scope `policy`
-  sends the policy to the peers, within the page request (a peer that does not answer delays the page by up to the sync timeout). It is
+  sends the policy to the peers, within the page request (each peer that does not answer delays the page by up to the sync timeout). It is
   the whole policy, as in pfSense's own HA sync: a peer empties the policy of most sections a payload lacks. So changes that still wait here go along;
 - the end of the metrics export: turning it off stops Core's runs at once, and the Update removes what it exported; turning it on waits;
 - temporary unlocks, locks and bypasses.
@@ -2430,8 +2430,9 @@ waiting changes names the pages they are from: `pfb_mark_pending_changes()` writ
 Core holds what only it reads: an Update writes No AAAA, the old bypass list, the DNSBL switch and pfB-ZTA's Mode, interfaces and exempt
 alias to `dns.applied.json` in its state folder, and pfB-DNS serves them from there (`go/pfb_core/update/dns_applied.go`). Without
 that file, at a first start or after an upgrade, the saved ones count, so a first start serves without an Update. pfSense holds pfB-DNS's Mode and
-DNS Interfaces, which PHP reads too (the Resolver's move, the DNS redirect's IPv6 target): `pfb_dns_held.json` in the driver's folder
-exists only while a change of them waits and has the values served (`pfb_dns_hold()`, `pfb_dns_served()`); the apply's DNS step removes it.
+DNS Interfaces, which PHP reads too (the Resolver's move, the DNS redirect's IPv6 target): `<marker>.dns`, beside the pending
+mark because a RAM disk loses `/var` at a reboot, exists only while a change of them waits and has the values served (`pfb_dns_hold()`,
+`pfb_dns_served()`); the apply's DNS step removes it, or leaves the values of the Update's start in it when another change was saved meanwhile.
 
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
 `pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade, which a removal skips so it creates nothing,

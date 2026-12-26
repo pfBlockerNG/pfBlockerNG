@@ -320,8 +320,8 @@ function corpus_write_sorted(string $file, array $lines): void
 function corpus_path(string $path, string $work): string
 {
 	global $pfb;
-	return str_replace(['{aliasdir}', '{dbdir}', '{outpostdir}', '{denydir}', '{permitdir}', '{matchdir}', '{nativedir}', '{ccdir}'],
-		[$pfb['aliasdir'], $pfb['dbdir'], $pfb['outpostdir'], $pfb['denydir'], $pfb['permitdir'], $pfb['matchdir'], $pfb['nativedir'], $pfb['ccdir']],
+	return str_replace(['{aliasdir}', '{dbdir}', '{outpostdir}', '{denydir}', '{permitdir}', '{matchdir}', '{nativedir}', '{ccdir}', '{marker}'],
+		[$pfb['aliasdir'], $pfb['dbdir'], $pfb['outpostdir'], $pfb['denydir'], $pfb['permitdir'], $pfb['matchdir'], $pfb['nativedir'], $pfb['ccdir'], pfb_pending_changes_marker()],
 		str_starts_with($path, '{') ? $path : "{$work}/{$path}");
 }
 
@@ -769,7 +769,7 @@ foreach ($sc['steps'] as $step) {
 		'services'     => $GLOBALS['pfb_test_service_calls'],
 		'hook'         => $ctx,
 		'pending'      => pfb_pending_changes(),
-		'dnsHeld'      => is_file("{$pfb['outpostdir']}/pfb_dns_held.json") ? json_decode((string) file_get_contents("{$pfb['outpostdir']}/pfb_dns_held.json"), TRUE) : NULL,
+		'dnsHeld'      => is_file(pfb_dns_held_file()) ? json_decode((string) file_get_contents(pfb_dns_held_file()), TRUE) : NULL,
 		'settingsNotices' => $GLOBALS['corpus_settings_notices'],
 		'ledgerPending' => pfb_due_ledger_is_pending('cron', $pfb['outpostdir']),
 		// issue #4599: whether the install lifecycle the resync recorded (#3977) is still waiting for an apply

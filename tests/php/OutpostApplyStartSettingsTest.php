@@ -267,7 +267,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 		$this->assertSame([], $r['nat'], 'pfB-DNS stops with pfBlockerNG');
 	}
 
-	private const HELD = '{outpostdir}/pfb_dns_held.json';
+	private const HELD = '{marker}.dns';
 
 	/** The configuration whose Mode and DNS Interfaces changed after the last Update, which pfB-DNS still serves with. @return array{array<string, mixed>, array<string, list<string>>} */
 	private static function heldDns(): array

@@ -25,6 +25,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_mark_pending_changes')]
 #[CoversFunction('pfb_clear_pending_changes')]
+#[CoversFunction('pfb_dns_held_file')]
 #[CoversFunction('pfb_pending_changes')]
 #[CoversFunction('pfb_pending_changes_marker')]
 #[CoversFunction('pfb_deinstall_clear_pending_changes')]
@@ -162,6 +163,17 @@ final class PfbPendingChangesTest extends TestCase
 		self::saveOn('pfblockerng_general.php');
 		$this->assertSame(['General'], pfb_pending_changes_pages(), 'nothing applied earlier comes back');
 		$this->assertCount(1, (array) file("{$this->marker}.pages"), 'the list starts anew');
+	}
+
+	/** Issue #6100: a RAM disk loses /var at a reboot, so what pfB-DNS serves with until the Update is kept where the mark is. */
+	public function testTheHeldDnsSettingsLastAndGoWithTheMark(): void
+	{
+		$this->assertSame(dirname($this->marker), dirname(pfb_dns_held_file()));
+		pfb_mark_pending_changes();
+		pfb_dns_hold(['pfb_dns_mode' => 'standalone', 'pfb_dns_interface' => 'opt9']);
+		$this->assertFileExists(pfb_dns_held_file(), 'before: a change is held');
+		pfb_clear_pending_changes();
+		$this->assertFileDoesNotExist(pfb_dns_held_file(), 'a removal leaves nothing of it');
 	}
 
 	public function testABannerWithoutAKnownPageNamesNone(): void

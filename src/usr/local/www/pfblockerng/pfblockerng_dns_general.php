@@ -186,6 +186,7 @@ if ($_POST && isset($_POST['save'])) {
 			// config.xml again, which drops these unsaved settings
 			$pfb['pfb_dns'] = PfbConfig::read('dns/pfb_dns');
 			pfb_dns_resolver_hook_set();
+			pfb_dns_hold(pfb_dns_on() ? $pfb_dns_serves : NULL);	// first: Core may read the settings as soon as they are written
 			$pfb_written = write_config('[pfBlockerNG] save DNS settings');
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
 				$pfb_applied = pfb_dns_listen_vips_apply();
@@ -199,7 +200,6 @@ if ($_POST && isset($_POST['save'])) {
 			// file follow (no restart) and Core is told, judged by the saved settings. Its Mode and DNS Interfaces are held for the Update,
 			// and Core holds the other settings that wait. A failure never undoes the save, and the maintenance tells Core again.
 			pfb_global();
-			pfb_dns_hold(pfb_dns_on() ? $pfb_dns_serves : NULL);
 			if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
 				pfb_dns_proxy_ensure_running();	// also waits for Core's reconfigure and files the startup notice
 			} else {
@@ -226,6 +226,7 @@ if ($_POST && isset($_POST['save'])) {
 			}
 		} elseif (!$input_errors) {
 			pfb_dns_config_write_failed($pfb_written);
+			pfb_dns_hold($pfb_dns_serves);
 			$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
 		}
 	}
@@ -309,12 +310,12 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('Answer client DNS queries with <strong>pfB-DNS</strong>, which <strong>DNSBL</strong> and encrypted DNS need. Default: <strong>Disabled</strong>.'
 		. '<div class="infoblock"><p>With <strong>DNSBL</strong> enabled, <strong>pfB-DNS</strong> answers blocked names itself. It forwards other queries as <strong>Mode</strong> says. Turning <strong>pfB-DNS</strong> off stops <strong>DNSBL</strong> and keeps its setting.</p>'
 		. '<p><strong>When changes apply</strong></p>'
-		. '<p>Turning <strong>pfB-DNS</strong> on or off starts an <strong>Update</strong> when saved. It also applies your other saved changes that wait. While any wait, a message on every page names the pages they are from.</p>'
+		. '<p>Turning <strong>pfB-DNS</strong> on or off starts an <strong>Update</strong> when saved. It also applies your other saved changes that wait. While any wait, a message on the settings pages names the pages they are from.</p>'
 		. '<p>A change of one of these waits for an Update:</p>'
 		. '<ul>'
 		. '<li><strong>Mode</strong>, <strong>DNS Interface(s)</strong> and <strong>Protected interfaces</strong>.</li>'
 		. '<li><strong>Resolver addresses</strong>, only for the DNS redirect rules. <strong>pfB-DNS</strong> serves on them when saved.</li>'
-		. '<li>With a manual XMLRPC sync, only to reach the peers: the <strong>IPv4 VIP</strong> (scope <strong>Policy and lists</strong> or <strong>All settings</strong>), and the DoT, DoH, DoQ and DDR settings (scope <strong>All settings</strong>).</li>'
+		. '<li>With a manual XMLRPC sync, only to reach the peers: the <strong>Resolver addresses</strong> settings (scope <strong>Policy and lists</strong> or <strong>All settings</strong>), and the DoT, DoH, DoQ and DDR settings (scope <strong>All settings</strong>).</li>'
 		. '</ul>'
 		. '<p>The other settings on this page take effect when saved.</p>'
 		. '<p><strong>DNS Resolver</strong></p>'
