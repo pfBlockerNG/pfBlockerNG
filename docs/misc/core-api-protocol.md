@@ -1534,9 +1534,11 @@ A `manual` Update without a force follows a changed parse setting too, and so fo
 
 A feed set to `Never` or on `hold` that has its list and its saved download is downloaded again by `feeds` and `all` alone. When that
 download fails, the feed keeps its list and nothing retries it. A feed that has no list yet is downloaded once, by an `apply`, by a
-`manual` Update of its scope, forced or not, or, on `hold`, when its schedule comes to it. So is one whose saved download is gone, as after a power loss with
+`manual` Update of its scope, forced or not, by a scheduled Update that comes to every feed because an apply is owed or an Extra changed,
+or, on `hold`, when its schedule comes to it. So is one whose saved download is gone, as after a power loss with
 `/var` on a RAM disk: the same Updates download it and retry it as one that was just added, and its list stays in use until the feed
-has been downloaded and its new list made (issue #6055). A download whose pre-script or parse fails is not saved, so each Update that comes to the feed asks for it again, as for one that was just added.
+has been downloaded and its new list made (issue #6055). A download whose pre-script or parse fails is not saved, so each Update that comes to the feed asks for it again, as for one that was just added;
+but the schedule of a feed on `hold` comes to it again at its next time, not each quarter hour, as its list is still in use.
 A `whois` or `asn` feed set to `Never` or on `hold` that has its list is resolved again by `feeds` and `all` alone, also without its stored answer:
 `forceParse` then leaves its list as it is. A `geoip` feed set to `Never` reads the country data
 and asks no source, so it is still built when that data changes.
@@ -2588,7 +2590,7 @@ The worker receives this request on stdin and reports progress and results as fo
   program writes each outcome as it finishes. Complete lines are preserved for recovery; if the final unterminated line is invalid,
   that line is dropped and the Update fails while earlier complete lines remain settleable. Any malformed complete line or more than
   1 MiB in all fails validation without a usable result. `retry-cap-reached` completes the item's reserved occurrence without a
-  successful check: a feed past its retry cap, or without its credential set or its pre-script, a feed whose check found that it needs a download, which its
+  successful check: a feed past its retry cap (but a `geoip` feed), or without its credential set or its pre-script, a feed whose check found that it needs a download, which its
   source then did not give in full, a due `extra:dcc` that succeeded without asking MaxMind, and a due `extra:bl` that succeeded without
   the archive of a selected provider. `checked` names the items whose source the Update asked and got all of, whatever its trigger: it sets the time of
   their last successful check and completes no occurrence, so one that is due stays due (issue #5886). The

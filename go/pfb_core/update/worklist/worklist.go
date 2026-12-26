@@ -365,7 +365,7 @@ func (b *builder) build(c candidate, item Item, planned bool) (Item, bool) {
 	return item, true
 }
 
-// hold is the walk's rule for a held feed with its list: not checked and not built. The stage removes a fail marker only
+// hold is the walk's rule for a held feed that keeps its list (KeepsList): not checked and not built. The stage removes a fail marker only
 // after a download, which a held feed makes only when all feeds are forced, so the walk consumes it for every held feed, as today's does: else the
 // marker would make every later scheduled Update due.
 func (b *builder) hold(c candidate, force string) Item {
