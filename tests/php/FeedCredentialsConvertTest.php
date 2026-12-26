@@ -300,25 +300,32 @@ final class FeedCredentialsConvertTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
-	/** Moved by the button, after the upgrade gave the feed its ID: it has exactly the catalog's source now, so it follows it from then on. */
-	public function testAFeedWithAnIdTakesItsSourceFromTheCatalogOnceItsKeyMoved(): void
+	/**
+	 * Moved by the button, after the upgrade gave the feeds their IDs: one that has exactly the source of its catalog feed now follows it from
+	 * then on. Another feed with that address, also of another type, does not take its place.
+	 */
+	public function testAFeedOfTheCatalogTakesItsSourceFromThereOnceItsKeyMoved(): void
 	{
-		$feeds = "{$this->dir}/feeds.bundle";
-		$GLOBALS['pfb']['feeds'] = $feeds;
-		file_put_contents($feeds, pfb_test_feeds_bundle([
+		$GLOBALS['pfb']['feeds'] = "{$this->dir}/feeds.bundle";
+		$feed = static fn(string $id, array $more = []): array => ['id' => $id, 'header' => $id, 'url' => 'https://paid.example/{token}', 'credential' => 'paid'] + $more;
+		$group = static fn(array ...$feeds): array => ['G' => ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay', 'feeds' => $feeds]];
+		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle([
 			'credentials' => ['paid' => ['label' => ['i18n' => 'd'], 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => ['i18n' => 'd'], 'secret' => TRUE]]]],
-			'ipv4' => ['G' => ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay', 'feeds' => [
-				['id' => 'paid', 'header' => 'Paid', 'url' => 'https://paid.example/{token}', 'credential' => 'paid', 'script' => 'ip_pre_pfB_Page.star']]]],
-			'ipv6' => [], 'dnsbl' => []], ['en' => ['d' => 'D']]));
-		$now = ['url' => 'https://paid.example/{token}', 'credential' => 'paid', 'catalog_feed' => 'paid', 'catalog_source' => 'on'];
-		$id = ['id' => '0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e'];
-		$old = self::row('https://paid.example/s3cret');
-		$own = ['script_pre' => 'ip_pre_a.star'];
-		[$changed] = pfb_feed_credentials_convert([self::V4 => self::group($id + $old + ['catalog_feed' => 'paid', 'script_pre' => 'ip_pre_pfB_Page.star'], $id + $own + $old, $old)]);
-
-		$rows = $changed[self::V4][0]['row'];
-		$this->assertEquals($now + $id + ['catalog_script' => 'on', 'script_pre' => 'ip_pre_pfB_Page.star'] + $old, $rows[0]);
-		$this->assertEquals($now + $id + $own + $old, $rows[1], 'its own script stays');
-		$this->assertEquals(array_diff_key($now, ['catalog_feed' => '', 'catalog_source' => '']) + $old, $rows[2], 'one without an ID gets its place with it');
+			'ipv4' => $group($feed('first'), $feed('second', ['script' => 'ip_pre_pfB_New.star']), ['url' => 'https://other.example/'] + $feed('other')),
+			'ipv6' => $group($feed('six')), 'dnsbl' => []], ['en' => ['d' => 'D']]));
+		$old = ['id' => '0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e'] + self::row('https://paid.example/s3cret');
+		$cases = [
+			'its script is the catalog\'s'    => [self::V4, ['catalog_feed' => 'second', 'script_pre' => 'ip_pre_pfB_New.star'], ['catalog_source' => 'on', 'catalog_script' => 'on']],
+			'a script of its own'             => [self::V4, ['catalog_feed' => 'second', 'script_pre' => 'ip_pre_a.star'], ['catalog_source' => 'on']],
+			'the script of an older catalog'  => [self::V4, ['catalog_feed' => 'second', 'script_pre' => 'ip_pre_pfB_Old.star', 'catalog_script' => 'on'], ['catalog_source' => 'on']],
+			'IPv6'                            => [self::V6, ['catalog_feed' => 'six'], ['catalog_source' => 'on', 'catalog_script' => 'on']],
+			'a variant of a feed elsewhere'   => [self::V4, ['catalog_feed' => 'other'], []],
+			'a feed of the user'              => [self::V4, [], []],
+			'an ID the catalog lacks'         => [self::V4, ['catalog_feed' => 'gone'], []],
+		];
+		foreach ($cases as $case => [$path, $cells, $gets]) {
+			[$changed] = pfb_feed_credentials_convert([$path => self::group($cells + $old)]);
+			$this->assertEquals($gets + $cells + ['url' => 'https://paid.example/{token}', 'credential' => 'paid'] + $old, $changed[$path][0]['row'][0], $case);
+		}
 	}
 }

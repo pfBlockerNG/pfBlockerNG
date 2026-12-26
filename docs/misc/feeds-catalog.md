@@ -83,7 +83,8 @@ How a row gets the cells (`pfblockerng_credentials.inc`):
 - **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all, but no
   `catalog_source` for a feed whose address holds `_API_KEY_`, which the user fills in.
 - **Saved** on the Groups page (`pfb_catalog_feed_post()`): a row that posts no valid `id`, or that of a row before it, gets a new one.
-- **Moved to a credential set** by the button of the Credentials page (`pfb_feed_credentials_convert()`): the feed whose source the row then has.
+- **Moved to a credential set** by the button of the Credentials page (`pfb_feed_credentials_convert()`): a row that then has exactly the
+  source of its `catalog_feed` takes it from the catalog from then on, also if it had **Use my own source**.
 - **Upgraded** (`pfb_feed_row_identify()`): only a row without an `id`, from pfBlockerNG 3.x, a 4.0 beta up to b10 or a sync from one. This is the only place
   where an address or a name says which feed of the catalog a row is:
   1. The feed with exactly the row's address.
