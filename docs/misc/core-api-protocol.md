@@ -757,7 +757,11 @@ The DNSBL resolver settings pfB-DNS serves. Issue #4303: pfB-DNS runs in Core's 
 generation over the DNSBL snapshot it serves, except that what the snapshot is built with or records (`tldWildcard`, `regexCap`,
 the `psl*` and `idn*` fields, `cnameValidation`, and from `policy/dnsbl` the Regex List (`regex`, `regexList`) and TLD Allow
 (`tldAllow` and its four lists)) takes effect with the next Update's snapshot, and a snapshot of an earlier version serves the saved
-settings for what it lacks until then (after the reply, which never waits for the gateway; settings that did not change
+settings for what it lacks until then. `noAaaa`, `noAaaaList`, `groupPolicy` and `groupPolicyBypassList`, and `enabled` of `policy/dnsbl`,
+wait for the next Update too: Core serves them as the last Update that applied them had them, on every platform, a `--settings-file` one
+included, and as saved while no Update has (a first start, an upgrade; issue #6100), so pfB-DNS serves from a first start without an Update.
+At `SettingsChanged` take effect `replyLogging`, `metricsClientIp`, `decisionCacheMax`, `control` and `controlLegacy`, which say how the service runs
+(after the reply, which never waits for the gateway; settings that did not change
 keep what DNSBL control commands changed at runtime); nothing writes `pfb_unbound.ini`. The field list with registry keys is on [#3842](https://github.com/pfBlockerNG/pfBlockerNG/issues/3842#issuecomment-6834529521).
 
 | Field | Type, default |
@@ -1446,7 +1450,7 @@ adapter to it, `go/pfb_core/settings/policy_clients_parity_test.go` Core.
 ### Projection `spoa`
 
 What Core's one SPOA listener answers from pfBlockerNG's IP lists (issue #4454), published as `settings/spoa`. It is **read-only**: the
-IP page saves it and tells Core (`SettingsChanged`), which rebuilds the lists' tree before it answers when the switch or the alias
+IP page saves it and tells Core. Both fields take effect at `SettingsChanged`, without an Update, on every platform: Core rebuilds the lists' tree before it answers when the switch or the alias
 filter changed: no restart. Any other read of the settings that finds them changed (the maintenance lane's, the one before an
 Update) rebuilds it too. That rebuild names the list files by the feeds of the Update that wrote them: a feeds change waits for
 its Update. An Update's end reads the lists again while they are on, or were on until then; with the lists off nothing is read.
@@ -1466,6 +1470,11 @@ Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.
 pfB-DNS's own settings (issues #4303, #4298), published as `settings/pfbdns`, from which Core derives what pfB-DNS serves. It is
 **read-only**: DNS > General saves them and tells Core (`SettingsChanged`). Lists of interfaces and ports are the stored text, which
 Core checks itself (a port that is no port leaves its transport out, with a warning in Core's log and the startup notice).
+
+When a change takes effect (issue #6100): `ztaMode`, `ztaInterfaces` and `ztaExempt` with the next Update, as the last Update that applied
+them had them until then, and as saved while no Update has; every other field at `SettingsChanged`. Core does the same on every platform.
+pfSense makes its `mode` and `interfaces` wait by answering the ones pfB-DNS serves with until its apply (`pfb_dns_served()`). A
+platform whose settings Core reads from a file (`--settings-file`) gets those two at `SettingsChanged`.
 
 | Field | Type, default | config.xml (PHP reader `pfb_core_pfbdns_settings()`) |
 |---|---|---|
@@ -3496,11 +3505,10 @@ retry. While `scheduledWorkDisabled` is set, the quarter hour starts none of it:
 missing DNSBL manifest or a failed feed, and no feed that is due. Pinned by `CoreMaintenanceTest`,
 `MaintenanceLogTest` and the Go scheduler tests.
 
-**Page saves and the package resync** (#3977). The General and CrowdSec saves send `StartUpdate` of `apply`
-(`pfb_apply_update_start()`), a General save only when it changes a setting the apply reads or, while the apply sends them to
-the HA peers, a policy-synced one (`pfb_general_apply_settings()`, issue #4800); the DNS > General save applies pfB-DNS itself
-and sends it only when it changes a setting something only the Update builds reads or, while the apply sends them to the HA
-peers, a synced one (`pfb_dns_update_settings()`, issue #4798);
+**Page saves and the package resync** (#3977). A General save that changes the master enable and a DNS > General save that changes
+the pfB-DNS switch send `StartUpdate` of `apply` (`pfb_apply_update_start()`, issue #6100). Any other setting these pages save that the
+apply reads, or sends to the HA peers, only marks the change pending (`pfb_general_apply_settings()`, issue #4800;
+`pfb_dns_update_settings()`, issue #4798). The CrowdSec save sends `SettingsChanged` alone and marks nothing;
 the DNSBL page's save and the Alerts page's
 settings edits send `SettingsChanged` alone, after marking the change pending, and the next Update applies it (issue #4706);
 the package resync sends one `manual`

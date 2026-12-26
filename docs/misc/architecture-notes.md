@@ -344,8 +344,9 @@ and CNAME Validation are read at query time, so the file carries the values the 
 restart too, whatever the settings say meanwhile (issues #4806, #4828). A file an earlier version wrote can lack them: the
 settings' values are served for what it lacks until the next Update, as that version did. While no file has loaded (none yet, or
 a damaged one), TLD Allow and IDN Blocking block nothing.
-What the snapshot file leaves to Core's settings (Baseline's noAAAA, the old bypass list until it is a Group Policy: `snapshot_file.go`) and the
-decision cache cap (`snapshot_host.go`) take effect when Core is told, before that Update.
+What the snapshot file leaves to Core's settings (Baseline's noAAAA, the old bypass list until it is a Group Policy: `snapshot_file.go`)
+is served as the last Update had it (issue #6100, "What waits for an Update" below). The decision cache cap (`snapshot_host.go`) takes
+effect when Core is told.
 
 **Group Policies** (issue #1617): each policy that is on is a layer of the snapshot, beside Baseline. `PoliciesOf` names the policies of
 the client of a query, in order, from the text of the same snapshot; Baseline is always the last layer. `evaluate` merges what the layers
@@ -407,9 +408,9 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
-*Pinholes (#5744, pfB-ZTA, in progress). DNS > General turns it on, or a Group Policy for its clients. While `dns/pfb_zta_mode` or the `ztaMode` of a policy is `tag`, `monitor` or `enforce`, `dns/pfb_zta_interfaces` names an interface
+*Pinholes (#5744, pfB-ZTA, in progress). The Mode of Baseline (DNS > DNSBL) turns it on, or a Group Policy for its clients. While `dns/pfb_zta_mode` or the `ztaMode` of a policy is `tag`, `monitor` or `enforce`, `dns/pfb_zta_interfaces` names an interface
 and pfB-DNS has a configuration to serve, every new connection that comes in on it is tagged by whether pfB-DNS gave that client's device that address, or it is exempt. `monitor` also logs the denied ones,
-and `enforce` rejects and logs them. A save of DNS > General takes effect at once, without an Update or a filter reload; a Group Policy with the next Update.*
+and `enforce` rejects and logs them. A change of these settings takes effect with the next Update, as that of a Group Policy does, without a filter reload (issue #6100). Baseline's Mode works while DNSBL is off too.*
 
 - *The table. `go/pfb_core/pinhole` holds, in memory, which addresses each device got in a reply: the A and AAAA records of the answer and the
   address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`, which answer a blocked
@@ -439,7 +440,7 @@ and `enforce` rejects and logs them. A save of DNS > General takes effect at onc
   its place in the order. The firewall gets networks, not policies: those of the clients that are off (`exemptFrom`), of Monitor and of Enforce (`clientpolicy.Generation.Covered()`), and for each
   policy with exempt destinations (`ztaExempt`) its clients with them (`exempt`). The interfaces are the same for all policies. A policy counts from the Update that brings it, and only
   while DNSBL is on. When an exempt alias does not exist, the policy exempts nothing and the notice about Group Policies names it.
-  A new address of a device whose User has a MAC address has the mode that its network gives it, else that of DNS > General, until Core reads the neighbour table, a minute at most. Clients that are off get pinholes too, so that they have them when that ends.*
+  A new address of a device whose User has a MAC address has the mode that its network gives it, else that of Baseline, until Core reads the neighbour table, a minute at most. Clients that are off get pinholes too, so that they have them when that ends.*
 - *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; pf
   follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, to the members of a policy's `ztaExempt` from its clients, and from the clients that a Group Policy with the mode off or Bypass all, a temporary
   bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
@@ -700,7 +701,7 @@ Lifecycle: the package removal does not touch the Resolver (issue #4303): config
 pfSense's own half of the removal has already run when the hook starts, and persisted: `delete_package_xml()` stops the registered service (Core, which hosts pfB-DNS and the CrowdSec bouncer), unlinks its rc script, deletes its registration and the package's menu entry, and writes config.xml, and only then loads the package's include and evaluates the hook (pfSense master `9363ac5b`, `pkg-utils.inc` 1002-1097, and RELENG_2_7_2 `ec956d34` 993-1090; the pinned lines and a probe of a real pkg 2.1.0 delete are in the issue-3515 handoff). At the abort the proxy is therefore stopped, nothing is registered that could start it (`start_service()` and `stop_service()` act only on a registered service whose rc script exists), and a retry would find no registered service to stop, so the proxy would survive its stop and the removal would abort again for ever. `pfb_package_removal_recover()` puts that back, from what config.xml stores and without an apply: it drops the removal's masks (`$pfb['install']`, `save` and the lifecycle context) and re-reads `pfb_global()`, so Core is given the stored DNSBL state and not the uninstall's; `pfb_package_registration_restore()` appends the menu entry and the service from the installed `pfblockerng.xml` (`install_package_xml()`'s own append-and-dedupe over the copy `delete_package_xml()` just wrote, `write_config()` as pfSense writes its half: other packages' entries are untouched, nothing is registered twice); the rc script is written again; Core is told to serve pfB-DNS (`pfb_dns_proxy_reconfigure()`) and waited for to be READY (`pfb_dns_proxy_await_ready()`) while pfB-DNS serves (`pfb_dns_proxy_unbound_serves()` or Standalone), and Core is started when it is not running. The TOP1M teardown removes the DNSBL manifest and raw lists a restarted proxy loads its blocklists from, so it runs after the abort check and an aborted removal keeps them. Registration that cannot be written starts nothing, because a start through an unregistered service does nothing and a proxy started past it could never be stopped by a retry; the rc script is still written, and the notice names the failed step and the rc script's `start` command. The recovery never throws (a status other than 3 lets pkg delete the files) and never claims success it did not observe. What the removal's disable pass changed beyond that (an auto-created DNSBL VIP, the DNS-redirect and DoT/DoQ block rules, pf rules and tables) is not re-applied. The removal stops when config.xml does not take the write that removes Unbound's python settings (an earlier version's observer or DNSBL module). The order inside the disable pass matters: `pfb_unbound_python()` makes that write first, then `pfb_unbound_dnsbl()` patches unbound.conf and stages or tears down the scripts (`pfblockerng.sh dnsbl_cache stage|teardown`) by the script Unbound is given, all before the hook's second `pfb_dns_proxy_deinstall()` reads the outcome. A refused write therefore keeps the settings stored, schedules no unmount of the python libraries and sets `$pfb['python_removal_failed']`, and `pfb_unbound_dnsbl()` takes the script config.xml still names as the one Unbound is given: unbound.conf keeps loading it and its files stay staged, where a pass that treated it as removed would have torn them down before the removal stopped. `pfb_dns_proxy_deinstall()` then returns FALSE, before the TOP1M teardown and the hook's own `dnsbl_cache teardown` (the one the abort skips), and the notice says config.xml could not be written (`DnsProxyUninstallAbortTest`, `DnsProxyModuleGatingTest`). Known limit: the removal's last write (`remove package config sections on deinstall`, which persists the Keep Settings off wipe) is not checked, because the hook can no longer abort there (see Known limits). The operator removes the package again once config.xml can be written;
 `pfb_reload_unbound()`'s restart path tells Core to reconfigure pfB-DNS after Unbound's restart and waits for READY
 (`pfb_dns_proxy_restart()`, see "Readiness" below); the apply ledger reads the result. The zero-downtime swap never restarts
-pfB-DNS. The apply runs no pfB-DNS service step except that reload restart (issue #4798): the DNS > General save calls `pfb_dns_proxy_ensure_running()`, which
+pfB-DNS. The apply runs no pfB-DNS service step except that reload restart and the release of a held Mode or DNS Interfaces (issues #4798, #6100): the DNS > General save calls `pfb_dns_proxy_ensure_running()`, which
 writes Core's rc script and tells Core to serve pfB-DNS as config.xml says now (`pfb_dns_proxy_reconfigure()`; Core applies it in its own
 process, so nothing is restarted from here), confirming only a start it made (see "Package upgrades and restarts" below). The installer regenerates Core's rc script and restarts Core on the new binary (see below).
 Before that it registers the package's services and writes config.xml when it added one (`pfb_package_services_register()`,
@@ -2412,6 +2413,23 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
 - **`forceParse`** (`true` | `false`) and **`forceDownload`** ∈ `none` | `scheduled` | `feeds` | `all` — what Core re-does whatever ADR-42's
   detector says (issue #5906).
 
+**What waits for an Update (issue #6100, owner 2026-12-26).** A saved setting waits for an Update. Few take effect when saved:
+
+- how a service runs, which no Update builds: pfB-DNS's DoT, DoH, DoQ and DDR listeners, its Resolver addresses, DNS Name, certificate,
+  limits, DNS servers, Transport and reply cache; DNSBL Control; the DNS Reply and other log settings; the SPOA switch with its alias filter;
+- CrowdSec, which is independent of Updates: its save applies it, marks nothing pending, and with a manual XMLRPC sync of scope `policy`
+  sends it to the peers itself;
+- temporary unlocks, locks and bypasses.
+
+The switches of pfBlockerNG and of pfB-DNS start an Update when saved, which applies every other waiting change too. The message about
+waiting changes names the pages they are from: `pfb_mark_pending_changes()` writes the page beside each mark, in `<marker>.pages`.
+
+Core holds what only it reads: an Update writes No AAAA, the old bypass list, the DNSBL switch and pfB-ZTA's Mode, interfaces and exempt
+alias to `dns.applied.json` in its state folder, and pfB-DNS serves them from there (`go/pfb_core/update/dns_applied.go`). Without
+that file, at a first start or after an upgrade, the saved ones count, so a first start serves without an Update. pfSense holds pfB-DNS's Mode and
+DNS Interfaces, which PHP reads too (the Resolver's move, the DNS redirect's IPv6 target): `pfb_dns_held.json` in the driver's folder
+exists only while a change of them waits and has the values served (`pfb_dns_hold()`, `pfb_dns_served()`); the apply's DNS step removes it.
+
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
 `pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade, which a removal skips so it creates nothing,
 issue #5288; the DNS listener VIPs are
@@ -2434,7 +2452,7 @@ of config.xml's in memory and takes them out again before anything is written, s
 keeps every setting the user saved. A change saved meanwhile stays stored and pending, for the next Update. A new
 setting that the apply reads belongs in the export. These follow config.xml as it is now:
 
-- what takes effect without an Update: whether pfB-DNS runs, its listeners (the IPv6 target of the DNS redirect), the Resolver
+- what takes effect without an Update: whether pfB-DNS runs, its Resolver addresses (the IPv6 target of the DNS redirect), the Resolver
   integration and the SPOA switch. The DNS redirect and DoT/DoQ rules need the pfBlockerNG, pfB-DNS and DNSBL switches on at the
   start and now, so an Update that writes them (any scope but `ip`) leaves none for a switch turned off meanwhile;
 - the addresses Kill States spares (Suppression and the Permit groups' custom lists: the export holds no list text), the
@@ -2542,14 +2560,15 @@ removal is targeted for a future **major** release (announced in its release not
 **Other entry points (#3977).** No entry point runs a PHP pass; each starts an Update through Core, runs Outpost apply code
 alone, or stores a setting for the next Update:
 
-- The General and CrowdSec saves call `pfb_apply_update_start()`: a `StartUpdate` of `apply`. When Core does not start it,
-  the change is marked pending and the page says why; a `conflict` says an Update is running and that a later one applies
-  the change. A General save does so only when it changes a setting the apply reads (the master enable, Keep Settings, the
-  metrics export) or, while the apply sends them to the HA peers (manual mode, scope `policy` or `all`), a policy-synced one
+- A General save that changes the master enable, and a DNS > General save that changes the pfB-DNS switch, call
+  `pfb_apply_update_start()`: a `StartUpdate` of `apply`. When Core does not start it, the change stays pending and the page
+  says why; a `conflict` says an Update is running and that a later one applies the change (issue #6100).
+- A General save that changes another setting the apply reads (Keep Settings, the metrics export) or, while the apply sends them
+  to the HA peers (manual mode, scope `policy` or `all`), a policy-synced one marks the change pending
   (`pfb_general_apply_settings()`, issue #4800).
-- The DNS > General save applies pfB-DNS itself (issue #4798) and calls `pfb_apply_update_start()` too when it changes a
-  setting something only the Update builds reads (`pfb_dns_update_settings()`: the pfB-DNS switch, Mode, the plain DNS
-  interfaces, the Resolver addresses switch, the IPv6 VIP and VIP-only mode) or one the apply sends to the HA peers: in manual
+- The DNS > General save applies how pfB-DNS runs itself (issue #4798) and marks the change pending when it changes a setting that
+  waits (`pfb_dns_update_settings()`: Mode, the plain DNS interfaces, Protected interfaces, and for the redirect's IPv6 target the
+  Resolver addresses switch, the IPv6 VIP and VIP-only mode) or one the apply sends to the HA peers: in manual
   mode, the Resolver VIP settings (`PFB_DNS_POLICY_FIELDS`) with scope `policy` or `all`, and the shared DoT, DoH, DoQ and DDR
   settings (`PFB_DNS_SHARED_FIELDS`) with scope `all`.
 - The DNSBL page's save and the Alerts page's settings edits (suppressions, Permit entries, DNSBL Whitelist, TLD Exclusion

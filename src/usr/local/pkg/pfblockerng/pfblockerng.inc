@@ -5919,7 +5919,7 @@ function pfb_zta_modes(): array {
 	return ['off' => gettext('Disabled'), 'tag' => gettext('Tag only'), 'monitor' => gettext('Monitor'), 'enforce' => gettext('Enforce')];
 }
 
-/** The strongest Mode of pfB-ZTA in use: $mode, that of DNS > General, or one that an enabled policy of $policies sets for its clients. */
+/** The strongest Mode of pfB-ZTA in use: $mode, that of Baseline, or one that an enabled policy of $policies sets for its clients. */
 function pfb_zta_strongest_mode(string $mode, array $policies): string {
 	$used = [$mode, ...array_column(array_filter($policies, static fn(array $p): bool => $p['enabled']), 'ztaMode')];
 	return array_key_last(array_intersect_key(pfb_zta_modes(), array_flip($used))) ?? 'off';
@@ -5927,7 +5927,7 @@ function pfb_zta_strongest_mode(string $mode, array $policies): string {
 
 /**
  * What the Zero Trust section says of pfB-ZTA's rules (issue #5744), HTML: what Core's DNS $status (pfb_dns_core_status()) reports, and that
- * the Outpost suspended Enforce because Core cannot run in safe mode either. '' while neither $mode, that of DNS > General, nor an enabled
+ * the Outpost suspended Enforce because Core cannot run in safe mode either. '' while neither $mode, that of Baseline, nor an enabled
  * policy of $policies turns it on, unless Core has rules on, or the firewall refuses to take them out.
  *
  * @param ?array<string, mixed> $status
@@ -5969,34 +5969,48 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 	if ($rank[$stored] > $general && ($state === 'off' || $state === 'on' && $rank[$stored] > $rank[$used])) {
 		$says[] = sprintf(gettext('A Group Policy sets %s, which no client has at the moment. A change of a Group Policy applies with the next Update.'), $modes[$stored]);
 	}
+	if ($rank[$stored] <= $general && ($state === 'off' || $state === 'on' && $general > $rank[$used]) && pfb_pending_changes()) {
+		$says[] = gettext('The saved <strong>Mode</strong> applies with the next Update.');
+	}
 	return implode(' ', $says);
 }
 
 /**
- * The DNS General page's pfB-ZTA settings (issue #5744): a Mode, interfaces of $valid_interfaces, which every Mode but off needs, and one of
- * $valid_aliases, '' for none.
+ * Baseline's pfB-ZTA settings, on the DNSBL page (issues #5744, #6100): a Mode, which needs a Protected interface unless it is off, and one
+ * of $valid_aliases, '' for none.
  *
  * @param array<string, mixed> $post
- * @param list<string> $valid_interfaces
  * @param list<string> $valid_aliases
  * @return list<string>
  */
-function pfb_validate_zta_post(array $post, array $valid_interfaces, array $valid_aliases): array {
+function pfb_validate_zta_baseline_post(array $post, array $valid_aliases): array {
 	$errors = [];
 	$mode = $post['pfb_zta_mode'] ?? '';
 	if (!is_string($mode) || !isset(pfb_zta_modes()[$mode])) {
 		$errors[] = gettext('Zero Trust: select a Mode from the list.');
-	}
-	$interfaces = $post['pfb_zta_interfaces'] ?? [];
-	if (!is_array($interfaces) || array_filter($interfaces, static fn(mixed $i): bool => !is_string($i) || !in_array($i, $valid_interfaces, TRUE)) !== []) {
-		$errors[] = gettext('Zero Trust: select interfaces from the list.');
-	} elseif ($interfaces === [] && $mode !== 'off') {
-		$errors[] = gettext('Zero Trust: select at least one interface, or set the Mode to Disabled.');
+	} elseif ($mode !== 'off' && pfb_dns_proxy_tokens((string) PfbConfig::read('dns/pfb_zta_interfaces')) === []) {
+		$errors[] = gettext('Zero Trust: select Protected interfaces in DNS > General first, or set the Mode to Disabled.');
 	}
 	if (!in_array($post['pfb_zta_exempt'] ?? '', $valid_aliases, TRUE)) {
 		$errors[] = gettext('Zero Trust: select an alias from the list.');
 	}
 	return $errors;
+}
+
+/**
+ * pfB-ZTA's Protected interfaces, on the DNS General page: of $valid_interfaces, and at least one unless Baseline's stored Mode is off.
+ *
+ * @param array<string, mixed> $post
+ * @param list<string> $valid_interfaces
+ * @return list<string>
+ */
+function pfb_validate_zta_interfaces_post(array $post, array $valid_interfaces): array {
+	$interfaces = $post['pfb_zta_interfaces'] ?? [];
+	if (!is_array($interfaces) || array_filter($interfaces, static fn(mixed $i): bool => !is_string($i) || !in_array($i, $valid_interfaces, TRUE)) !== []) {
+		return [gettext('Zero Trust: select interfaces from the list.')];
+	}
+	return $interfaces === [] && PfbConfig::read('dns/pfb_zta_mode') !== 'off'
+	    ? [gettext("Zero Trust: select at least one protected interface, or set Baseline's Mode to Disabled in DNS > DNSBL first.")] : [];
 }
 
 /**

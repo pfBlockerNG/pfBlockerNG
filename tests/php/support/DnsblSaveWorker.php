@@ -156,12 +156,15 @@ $_POST['tld_wildcard'] = 'on';
 $_POST['tld_wildcard_blacklist'] = 'zip';
 $_POST['pfb_py_cache_max'] = '7777';	// the unrelated field this save changes
 $_POST['top1m_count'] = '1000';
+$_POST['pfb_zta_mode'] = 'off';
 foreach ($case['post'] ?? [] as $field => $value) {
 	$_POST[$field] = $value;
 }
 $pfb_posted_policy = pfb_dnsbl_policy_from_post($_POST, $local_tld, $default_tlds);	// the page's validation computes it once; the save reuses it
 // The page's own top-level init (no multi-select refused): its save block reads it on every input-error path.
 eval(pfb_test_page_statement('src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php', '/^\$refused_select\s*=/m'));
+// the aliases on offer for Zero Trust, by the page's own code
+eval(pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php', "\$pconfig['pfb_zta_exempt']", '// [ ADR-37 ] DoT/DoQ Block: rule action'));
 
 if ($scenario === 'pfb_dns_off') {
 	config_set_path("{$dns}/pfb_dns", '');

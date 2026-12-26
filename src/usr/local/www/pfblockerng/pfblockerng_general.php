@@ -374,7 +374,7 @@ $section->addInput(new Form_Checkbox(
 	gettext('Enable'),
 	pfb_cfg_toggle_read($pconfig['enable_cb']) === PfbToggle::On,
 	'on'
-))->setHelp('Turn pfBlockerNG on. Blue (i) icons open more help.');
+))->setHelp('Turn pfBlockerNG on. A change starts an <strong>Update</strong> when saved, which also applies your other saved changes that wait. Blue (i) icons open more help.');
 
 $section->addInput(new Form_Checkbox(
 	'pfb_keep',
@@ -666,7 +666,15 @@ $section->addInput(new Form_StaticText(
 
 $form->add($section);
 print($form);
-print_callout('<p><strong>General</strong> settings take effect when saved. Apply pending list and rule changes from other pages using <strong>Run Now</strong> on <strong>Update</strong>.</p>');
+print_callout('<p>A saved change waits for an <strong>Update</strong>. While any wait, a message on every page names the pages they are from. To apply them at once, use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
+	. '<p>These take effect when saved:</p>'
+	. '<ul>'
+	. '<li>Turning <strong>pfBlockerNG</strong> or <strong>pfB-DNS</strong> on or off. It starts an Update, which applies the waiting changes too.</li>'
+	. '<li>How a service runs: the ports, certificate, addresses, DNS servers and limits of <strong>pfB-DNS</strong>, and <strong>SPOA</strong>.</li>'
+	. '<li><strong>CrowdSec</strong>.</li>'
+	. '<li>The other settings on this page, except <strong>Keep Settings</strong> and <strong>Metrics export</strong>. With a manual XMLRPC sync, the peers get them with the next Update.</li>'
+	. '<li>Temporary unlocks and locks.</li>'
+	. '</ul>');
 ?>
 <?=$pfb_general_editor['asset']?>
 
