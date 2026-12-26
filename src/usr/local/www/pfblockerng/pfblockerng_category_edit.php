@@ -863,6 +863,10 @@ if ($_POST && isset($_POST['save'])) {
 		}
 
 		$pfb_old_aliasname = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '');
+		// issue #4111: of a stored pair of groups with one name, the policies and the open failures are those of the first
+		if (in_array($pfb_old_aliasname, array_column(array_slice(PfbConfig::readSection("installedpackages/{$conf_type}/config"), 0, (int) $rowid), 'aliasname'), TRUE)) {
+			$pfb_old_aliasname = '';
+		}
 
 		// foreign structure: pfblockernglistsv4/v6/dnsbl per-row keys are not in registry
 		config_set_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", $_POST['aliasname'] ?: '');

@@ -31,6 +31,12 @@ final class CategoryEditUniqueGroupNameTest extends TestCase
 		}
 		eval('function pfb_category_oracle_unique_name_region(string $gtype, string $conf_type, int $rowid): array {'
 			. ' $input_errors = array();' . $m[1] . ' return $input_errors; }');
+		if (!preg_match('/(\$pfb_old_aliasname = .*?;\s*)(?=config_set_path\()/s', $edit, $old)
+		    || !preg_match('/if \([^{]*\{\s*pfb_policy_dnsbl_group_renamed\(.*?\}/s', $edit, $rename)) {
+			throw new RuntimeException('test bootstrap: category edit rename regions not found');
+		}
+		eval('function pfb_category_oracle_rename_region(string $gtype, string $conf_type, int $rowid): string {'
+			. $old[1] . $rename[0] . ' return $pfb_old_aliasname; }');
 	}
 
 	protected function setUp(): void
@@ -98,6 +104,22 @@ final class CategoryEditUniqueGroupNameTest extends TestCase
 		foreach ([0, 1] as $rowid) {
 			$this->assertRefused($this->saveErrors(['Threats', 'Threats'], $rowid, 'Threats'), 'Threats');
 			$this->assertSame([], $this->saveErrors(['Threats', 'Threats'], $rowid, 'Other'), 'the way out');
+		}
+	}
+
+	/**
+	 * Policies refer to a group by name, and mean the one that Core uses, the first. They follow its rename, and stay when the
+	 * other one is renamed. The same holds for the open failures of the name, which the page closes for the name returned here.
+	 */
+	public function testARenameOfTheUnusedGroupOfAPairLeavesThePoliciesAlone(): void
+	{
+		foreach (['the first' => [0, 'Other'], 'the second' => [2, 'Ads']] as $which => [$rowid, $expected]) {
+			$this->saveErrors(['Ads', 'Third', 'Ads'], $rowid, 'Other', 'dnsbl');
+			$now = pfb_core_policy_clients_settings();
+			pfb_policy_clients_put($now, ['policyOnlyGroups' => [['group' => 'Ads']]] + $now);
+			$old = pfb_category_oracle_rename_region('dnsbl', self::CONF['dnsbl'], $rowid);
+			$this->assertSame([['group' => $expected]], pfb_core_policy_clients_settings()['policyOnlyGroups'], $which);
+			$this->assertSame($rowid === 0 ? 'Ads' : '', $old, $which);
 		}
 	}
 
