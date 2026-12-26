@@ -224,7 +224,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	}
 	hasOrig := baseline != nil
 	// Only AllFeeds fetches a feed again that is on Hold or of a group updated Never and has its list (KeepsList, issues #5857
-	// and #6055): forced both, it is parsed alone. One that is resolved, or made from the country data, has nothing to parse again without
+	// and #6055): forced both, it is parsed alone. One that is resolved has nothing to parse again without
 	// its saved copy. The lists may be back after a reboot only since the work list was decided (issue #5002), so the stage decides this
 	// again.
 	keeps := KeepsList(dir, f)
@@ -615,14 +615,14 @@ func ListsPublished(dir string, f Feed) bool {
 // KeepsList reports whether only a forced download of all feeds fetches f again (issue #5857): a feed on Hold, or of a group updated
 // Never, that has its list and its saved download. Without the download it is treated as one that was just added, until it has been
 // downloaded and its list made (issue #6055): a download whose pre-script or parse fails is not saved, so the feed is asked again. Not so a
-// whois, asn or geoip feed, which downloads no list and needs its list alone. A Custom List keeps what its text was resolved to: one
+// whois or asn feed, which downloads no list and needs its list alone. A Custom List keeps what its text was resolved to: one
 // with another text, or typed before, is resolved again, and a typed one has nothing to keep.
 func KeepsList(dir string, f Feed) bool {
 	if !f.Never && f.State != "hold" || !ListsPublished(dir, f) {
 		return false
 	}
 	if !f.Custom {
-		return slices.Contains([]string{"whois", "asn", "geoip"}, f.Format) || regularExists(filepath.Join(dir, f.Name+".orig"))
+		return f.Format == "whois" || f.Format == "asn" || regularExists(filepath.Join(dir, f.Name+".orig"))
 	}
 	record, _ := os.ReadFile(filepath.Join(dir, f.Name+ResolvedSource))
 	return f.WhoisConvert && string(record) == digest.Bytes([]byte(f.CustomText))

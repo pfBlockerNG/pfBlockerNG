@@ -244,26 +244,20 @@ func TestAKeptFeedFollowsItsSettingsAfterItsDownloadWasLost(t *testing.T) {
 	}
 }
 
-// Scenario Outline: a feed that is made from an answer or from the country data has its own rule
-// GIVEN a whois, asn or geoip feed set to Never or on Hold, or a Custom List with Enable Domain/AS of a list set to Never, with its list and
+// Scenario Outline: a feed that is made from an answer has its own rule
+// GIVEN a whois or asn feed set to Never or on Hold, or a Custom List with Enable Domain/AS of a list set to Never, with its list and
 // without a saved download
-// WHEN any Update but a forced download of all feeds runs THEN nothing is asked and the list stays. A geoip feed set to Never is no such
-// feed: it follows the country data as before.
-func TestAResolvedOrCountryFeedWithoutASavedCopyStaysAsItIs(t *testing.T) {
+// WHEN any Update but a forced download of all feeds runs THEN nothing is asked and the list stays.
+func TestAResolvedFeedWithoutASavedCopyStaysAsItIs(t *testing.T) {
 	t.Parallel()
 	for name, keep := range keptBy {
-		for format, source := range map[string]string{"whois": "feed.example", "asn": "AS64500 Example", "geoip": "NL"} {
-			if format == "geoip" && name == "Never" {
-				continue
-			}
+		for format, source := range map[string]string{"whois": "feed.example", "asn": "AS64500 Example"} {
 			for when, in := range quiet {
 				t.Run(name+", "+format+", "+when, func(t *testing.T) {
 					t.Parallel()
 					f, _, _ := keptFixture(t, keep)
 					f.setURL(source)
 					f.row()["format"] = format
-					f.stage.Paths.GeoIPDir = f.dir
-					writeFile(t, filepath.Join(f.dir, "NL_v4.txt"), "9.9.9.9\n")
 					looked := f.countLookups(t)
 					f.lost(t)
 					for range 2 {

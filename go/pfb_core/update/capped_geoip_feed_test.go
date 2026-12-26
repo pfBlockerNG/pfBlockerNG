@@ -16,12 +16,9 @@ import (
 func TestNewCountryDataReachesAGeoIPFeedPastTheRetryCap(t *testing.T) {
 	named := Request{Trigger: "scheduled", Feeds: []string{"ipv4:GeoNL_v4"}}
 	for name, req := range map[string]Request{"a retry": {Trigger: "retry"}, "a scheduled Update": named} {
-		for _, given := range []string{"", ", with a list of before", ", on Hold", ", with a fail marker"} {
+		for _, given := range []string{"", ", with a list of before", ", with a fail marker"} {
 			t.Run(name+given, func(t *testing.T) {
-				listed, state := given == ", with a list of before", "enabled"
-				if given == ", on Hold" {
-					state = "hold"
-				}
+				listed := given == ", with a list of before"
 				prev := loopNow
 				t.Cleanup(func() { loopNow = prev })
 				fx := newLoopFixture(t)
@@ -30,7 +27,7 @@ func TestNewCountryDataReachesAGeoIPFeedPastTheRetryCap(t *testing.T) {
 				fx.settings["ingest"]["skipFeedLimit"] = 1
 				groups := fx.settings["feeds/ipv4"]
 				groups["groups"] = append(groups["groups"].([]any), map[string]any{"name": "Geo", "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour",
-					"feeds": []any{map[string]any{"header": "GeoNL", "state": state, "format": "geoip", "url": "NL"}}})
+					"feeds": []any{map[string]any{"header": "GeoNL", "state": "enabled", "format": "geoip", "url": "NL"}}})
 				fx.reply(t)
 				if listed {
 					touch(t, country, "93.184.219.0/24\n")
