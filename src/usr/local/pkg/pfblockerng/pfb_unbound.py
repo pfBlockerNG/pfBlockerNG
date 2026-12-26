@@ -9140,7 +9140,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
             validate.append(q_name_original)
 
             # DNSBL CNAME Validation
-            if pfb["python_cname"] and qstate.return_msg and qstate.return_msg.rep.an_numrrsets > 1:
+            if pfb["python_cname"] and qstate.return_msg and qstate.return_msg.rep.an_numrrsets > 0:
                 validate.extend(_cname_targets(qstate.return_msg.rep))
 
         # The validator's own lookup (is_valrec, no client on the mesh state): DS (43),
