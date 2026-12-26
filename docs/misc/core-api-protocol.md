@@ -844,7 +844,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `basicUser`, `basicPassword` | string: the set's fields sent as Basic credentials, `""` |
 | `headers` | list keyed by `name` of `{name, value}`: the request headers; `[]` |
 | `preScript`, `postScript` | string, a file name in Core's script directory or `""`; not `.` or `..`, no leading `-`, `/` or control character; `""` |
-| `catalogFeed` | string `[a-z0-9_]{0,64}`: the ID of the feed in the [feeds catalog](#the-feeds-bundle) (issue #5692), `""` for none; `""` |
+| `catalogFeed` | string `[a-z0-9_-]{0,64}`: the ID of the feed in the [feeds catalog](#the-feeds-bundle) (issue #5692), `""` for none; `""` |
 | `catalogSource` | bool: take the source from the catalog's feed; `false` |
 | `catalogScript` | bool: take the pre-process script from the catalog's feed; `false` |
 | `action` (DNSBL) | enum `deny` `permit`, `deny` |

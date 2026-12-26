@@ -313,7 +313,7 @@ final class WwwGroupBGatewayTest extends TestCase
 	/**
 	 * Feeds global section — dynamic alias-name keys round-trip byte-identically.
 	 *
-	 * pfblockerngglobal stores `feed_<aliasname>` overrides and `feed_alt_<header>`
+	 * pfblockerngglobal stores `feed_<aliasname>` overrides and `feed_alt_<ID>`
 	 * alternate URL selections as dynamic keys. These are foreign to the registry.
 	 * The section load uses PfbConfig::readSection. Assert a representative payload
 	 * survives the gateway unchanged.
@@ -332,8 +332,8 @@ final class WwwGroupBGatewayTest extends TestCase
 			'feed_pfbdenyv6'      => '',
 			'feed_pfbpermitv4'    => 'MyPermitAlias',
 			'feed_dnsblhphosts'   => '',
-			'feed_alt_hagezi_pro' => 'alt_HaGeZi_Pro_mini',
-			'feed_alt_someother'  => 'alt_AnotherAlt',
+			'feed_alt_0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e' => '5b0e3f0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b',
+			'feed_alt_someother'  => 'another',
 		];
 
 		// Before: section absent.
@@ -348,7 +348,7 @@ final class WwwGroupBGatewayTest extends TestCase
 
 		// Specifically: dynamic keys preserved.
 		$this->assertSame('MyPermitAlias', $result['feed_pfbpermitv4'], 'Alternate alias name preserved');
-		$this->assertSame('alt_HaGeZi_Pro_mini', $result['feed_alt_hagezi_pro'], 'Alternate URL selection preserved');
+		$this->assertSame('5b0e3f0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b', $result['feed_alt_0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e'], 'Alternate URL selection preserved');
 	}
 
 	// -----------------------------------------------------------------------

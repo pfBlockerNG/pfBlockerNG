@@ -93,7 +93,7 @@ func TestACatalogFeedIsNamedByAnID(t *testing.T) {
 	if _, err := st.Initialize(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	for id, valid := range map[string]bool{"spamhaus_drop": true, "": true, "Spamhaus DROP": false, "a\n": false} {
+	for id, valid := range map[string]bool{"spamhaus_drop": true, "0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e": true, "": true, "Spamhaus DROP": false, "a\n": false} {
 		feed, _ := json.Marshal([]any{map[string]any{"name": "G", "feeds": []any{map[string]any{"header": "F", "url": "https://a.example/", "catalogFeed": id}}}})
 		_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": feed}})
 		if (err == nil) != valid {

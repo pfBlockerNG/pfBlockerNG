@@ -138,9 +138,9 @@ final class GroupsPageSaveTest extends TestCase
 	public function testAGroupSaveStoresTheCatalogCellsOfEachPostedFeed(): void
 	{
 		$stored = ['url' => 'https://example.invalid/', 'state' => 'Enabled', 'format' => 'auto'];
-		$linked = ['catalog_feed' => 'one', 'catalog_source' => 'on', 'catalog_script' => 'on'];
+		$linked = ['id' => '0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e', 'catalog_feed' => 'one', 'catalog_source' => 'on', 'catalog_script' => 'on'];
 		$row = static fn (int $n, string $name, array $cells): array => ["state-{$n}" => 'Enabled', "header-{$n}" => $name, "url-{$n}" => 'https://example.invalid/', "format-{$n}" => 'auto',
-			"catalog_feed-{$n}" => $cells['catalog_feed'] ?? '', "catalog_source-{$n}" => $cells['catalog_source'] ?? '', "catalog_script-{$n}" => $cells['catalog_script'] ?? ''];
+			"id-{$n}" => $cells['id'] ?? '', "catalog_feed-{$n}" => $cells['catalog_feed'] ?? '', "catalog_source-{$n}" => $cells['catalog_source'] ?? '', "catalog_script-{$n}" => $cells['catalog_script'] ?? ''];
 		$result = $this->worker('edit', 'plain', ['type' => 'ipv4', 'bravo' => ['row' => [['header' => 'Linked'] + $linked + $stored, ['header' => 'Custom'] + $stored]],
 			'post' => $row(0, 'Custom', []) + $row(1, 'Linked', $linked)]);
 

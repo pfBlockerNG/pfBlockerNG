@@ -2,149 +2,77 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
- * Feeds page alt_selected config-key vetting (issue #1076).
- *
- * The save handler exploded the request field ``alt_selected`` and used each
- * raw token as part of a config_set_path() KEY
- * (``installedpackages/pfblockerngglobal/feed_alt_{$value}``). Only the
- * alt_ VALUE was filtered; a crafted token like ``a/b`` spliced a path
- * separator into the config tree, writing an unintended nested node. Each
- * token is now vetted through PFB_FILTER_WORD (every shipped feed header is
- * word-charset; audited against the feeds catalog) before any key use.
- *
- * Like WidgetSubmitPostGuardTest, the page carries top-level execution and
- * cannot be require()d off-appliance, so the REAL alt_selected block is
- * eval-extracted verbatim (the executable ``if (isset($_POST['alt_selected']))``
- * start and following ``if ($config_mod)`` line are the unique anchors).
+ * The Feeds page's save of the chosen alternates (issues #1076 and #6119): a choice is stored as the ID of an alternate under the ID of its
+ * feed. The keys come from the catalog, so nothing that a request names becomes a path of the configuration.
  */
 final class FeedsAltSelectedKeyTest extends TestCase
 {
-	private array $savedPost = [];
-	private mixed $savedConfig = null;
-	private static string $altRegion;
+	private const GLOBAL = 'installedpackages/pfblockerngglobal';
 
-	public static function setUpBeforeClass(): void
-	{
-		$src = file_get_contents(
-			dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_feeds.php'
-		);
-		if ($src === false) {
-			throw new RuntimeException('test bootstrap: failed to read pfblockerng_feeds.php');
-		}
-
-		if (!function_exists('pfb_feeds_oracle_alt_selected')) {
-			if (!preg_match(
-				'/(if \(isset\(\$_POST\[\'alt_selected\'\]\)\) \{.*?)(?=\n\n\t\tif \(\$config_mod\))/s',
-				$src,
-				$m
-			)) {
-				throw new RuntimeException('test bootstrap: alt_selected block not found in feeds source');
-			}
-			self::$altRegion = $m[1];
-			eval(
-				'function pfb_feeds_oracle_alt_selected(): array {'
-				. ' $fconfig = array(); $input_errors = array(); $config_mod = FALSE; '
-				. $m[1]
-				. ' return $input_errors; }'
-			);
-		}
-	}
-
-	public function testExtractionStartsAtExecutableCodeNotProductionComment(): void
-	{
-		$this->assertStringStartsWith("if (isset(\$_POST['alt_selected']))", self::$altRegion);
-		$this->assertStringNotContainsString('Save all', self::$altRegion);
-	}
+	private array $priorPost;
+	private array $priorConfig;
+	private array $priorPfb;
+	private string $dir;
 
 	protected function setUp(): void
 	{
-		$this->savedPost   = $_POST;
-		$this->savedConfig = $GLOBALS['config'] ?? null;
+		$this->priorPost = $_POST;
+		$this->priorConfig = $GLOBALS['config'] ?? [];
+		$this->priorPfb = $GLOBALS['pfb'];
+		$this->dir = sys_get_temp_dir() . '/pfb_alternates_' . bin2hex(random_bytes(8));
+		$this->assertTrue(mkdir($this->dir, 0700));
 		$GLOBALS['config'] = [];
+		$GLOBALS['pfb']['feeds'] = "{$this->dir}/feeds.bundle";
+		$feed = static fn(string $id, array ...$alternates): array => ['id' => $id, 'header' => "H_{$id}", 'url' => "https://{$id}.example/"] + ($alternates === [] ? [] : ['alternate' => $alternates]);
+		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle([
+			'ipv4' => ['G' => ['description' => ['i18n' => 'd'], 'feeds' => [$feed('one-1', $feed('one-2'), $feed('one-3')), $feed('two-1', $feed('two-2')), $feed('plain')]]],
+			'ipv6' => ['G6' => ['description' => ['i18n' => 'd'], 'feeds' => [$feed('six-1', $feed('six-2'))]]],
+			'dnsbl' => []], ['en' => ['d' => 'D']]));
 	}
 
 	protected function tearDown(): void
 	{
-		$_POST = $this->savedPost;
-		if ($this->savedConfig === null) {
-			unset($GLOBALS['config']);
-		} else {
-			$GLOBALS['config'] = $this->savedConfig;
-		}
+		$_POST = $this->priorPost;
+		$GLOBALS['config'] = $this->priorConfig;
+		$GLOBALS['pfb'] = $this->priorPfb;
+		rmdir_recursive($this->dir);
 	}
 
-	private function globalNodes(): array
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, string>, 2: bool, 3: int}> the posted fields, the section afterwards, whether it is to be written, the number of errors */
+	public static function posts(): array
 	{
-		$nodes = config_get_path('installedpackages/pfblockerngglobal');
-		return is_array($nodes) ? $nodes : [];
+		$stored = ['feed_alt_two-1' => 'two-2'];
+		return [
+			'an alternate'                     => [['alt_one-1' => 'one-3'], ['feed_alt_one-1' => 'one-3'] + $stored, TRUE, 0],
+			'the feed itself again'            => [['alt_two-1' => 'two-1'], ['feed_alt_two-1' => 'two-1'], TRUE, 0],
+			'what is chosen already'           => [['alt_one-1' => 'one-1', 'alt_two-1' => 'two-2'], $stored, FALSE, 0],
+			'an alternate of another feed'     => [['alt_one-1' => 'two-2'], $stored, FALSE, 1],
+			'a name'                           => [['alt_one-1' => 'H_one-3'], $stored, FALSE, 1],
+			'a list'                           => [['alt_one-1' => ['one-3']], $stored, FALSE, 1],
+			'a feed without alternates'        => [['alt_plain' => 'plain'], $stored, FALSE, 0],
+			'a feed of another type'           => [['alt_six-1' => 'six-2'], $stored, FALSE, 0],
+			'a path'                           => [['alt_a/b' => 'one-3', 'alt_selected' => 'a/b'], $stored, FALSE, 0],
+			'nothing'                          => [[], $stored, FALSE, 0],
+		];
 	}
 
-	/** Run the oracle while capturing PHP warnings/notices (PHPUnit passes them by default). */
-	private function runOracleCapturingWarnings(array &$warnings): array
+	#[DataProvider('posts')]
+	public function testAChoiceIsStoredByIdAlone(array $post, array $want, bool $write, int $errors): void
 	{
-		$warnings = [];
-		set_error_handler(
-			static function (int $errno, string $errstr) use (&$warnings): bool {
-				$warnings[] = $errstr;
-				return true;
-			},
-			E_WARNING | E_NOTICE
-		);
-		try {
-			return pfb_feeds_oracle_alt_selected();
-		} finally {
-			restore_error_handler();
-		}
-	}
+		config_set_path(self::GLOBAL, ['feed_alt_two-1' => 'two-2']);
+		$_POST = $post;
+		$page = pfb_test_page_eval(pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_feeds.php', 'foreach (pfb_catalog_feeds($gtype) as $id => $feed) {', '		if ($config_mod) {'),
+			['gtype' => 'ipv4', 'fconfig' => config_get_path(self::GLOBAL), 'input_errors' => [], 'config_mod' => FALSE]);
 
-	public function testPathBearingTokenWritesNoConfigNode(): void
-	{
-		// Given: a crafted token carrying a path separator, with a matching
-		// filtered-clean alt_ value so only the KEY vetting can stop the write.
-		$_POST['alt_selected'] = 'a/b';
-		$_POST['alt_a/b']      = 'EvilWord';
-
-		$errors = pfb_feeds_oracle_alt_selected();
-
-		// Then: nothing lands under pfblockerngglobal (before the fix, the raw
-		// token spliced config_set_path into a nested feed_alt_a/b node) and the
-		// token is rejected loudly.
-		$this->assertSame([], $this->globalNodes(), 'a path-bearing token must write no config node');
-		$this->assertNotEmpty($errors, 'the crafted token must be rejected as an input error');
-	}
-
-	public function testValidTokenStillSavesLowercasedKey(): void
-	{
-		// Behaviour-preserving pin, with empty CSV entries skipped on the way.
-		$_POST['alt_selected']  = ',EasyList,';
-		$_POST['alt_EasyList']  = 'EasyListAlt';
-
-		$errors = pfb_feeds_oracle_alt_selected();
-
-		$this->assertSame([], $errors);
-		$this->assertSame(
-			'EasyListAlt',
-			config_get_path('installedpackages/pfblockerngglobal/feed_alt_easylist')
-		);
-	}
-
-	public function testWordTokenWithMissingAltFieldIsRejectedNotFatal(): void
-	{
-		// A word-charset token with no matching alt_ field must produce the
-		// existing 'Invalid Alternative Alias Name' error -- with NO PHP 8
-		// "Undefined array key" warning (PHPUnit passes warnings by default,
-		// so they are captured and asserted explicitly).
-		$_POST['alt_selected'] = 'GhostAlias';
-		unset($_POST['alt_GhostAlias']);
-
-		$warnings = [];
-		$errors = $this->runOracleCapturingWarnings($warnings);
-
-		$this->assertSame([], $this->globalNodes());
-		$this->assertNotEmpty($errors);
-		$this->assertSame([], $warnings, 'the missing alt_ field read must not warn');
+		$this->assertEquals($want, config_get_path(self::GLOBAL));
+		$this->assertEquals($want, $page['fconfig'], 'the page shows the same after a refused save');
+		$this->assertSame($write, $page['config_mod']);
+		$this->assertCount($errors, $page['input_errors']);
 	}
 }

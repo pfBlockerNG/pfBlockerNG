@@ -261,7 +261,6 @@ def test_feeds_alt_radio_submit_wiring(
 
     # Confirm the always-rendered scaffolding the handler submits through exists.
     expect(page.locator("#save")).to_be_attached(timeout=JS_TIMEOUT_MS)
-    expect(page.locator("#alt_selected")).to_be_attached(timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "feeds_alt_radios")
 
     # Neutralise the actual navigation so asserting the wiring does not persist or

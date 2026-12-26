@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .feeds_catalog import catalog_feed
 from .render_oracle import evaluate_render
 from .test_category import _php_row_literal
 from .test_category_edit import (
@@ -82,8 +83,17 @@ POST_TIMEOUT = 120.0
 
 # Real, current, shipped catalog entries (core/share/feeds.bundle) -- the same
 # 'ADs_Basic'/'StevenBlack_ADs'/'PRI1' the setup wizard defaults to.
-_ADD_DNSBL_PAGE = f"{CATEGORY_PAGE}?type=dnsbl&act=add&atype=StevenBlack_ADs"
 _ADDGROUP_DNSBL_PAGE = f"{CATEGORY_PAGE}?type=dnsbl&act=addgroup&atype=ADs_Basic"
+
+
+def _stevenblack() -> str:
+    """The ID of a catalog feed of the group ADs_Basic."""
+    return str(catalog_feed("dnsbl", "stevenblack_ads")["id"])
+
+
+def _add_dnsbl_page() -> str:
+    return f"{CATEGORY_PAGE}?type=dnsbl&act=add&atype={_stevenblack()}"
+
 
 # The seven valid, non-inherited-by-migration explicit choices a group's OWN
 # 'logging' select can carry: the six concrete mechanisms PLUS 'default'
@@ -216,8 +226,9 @@ def test_add_new_dnsbl_alias_renders_default_selected(webui: WebUI, smoke_vm: he
     header) renders 'Default' selected -- live inheritance of the global
     mechanism, not a concrete value copied in at creation (issue #3288)."""
     with _alias_name_parked(smoke_vm, CFG_DNSBL, "ADs_Basic"):
-        resp = webui.get(_ADD_DNSBL_PAGE)
-        result = evaluate_render(_ADD_DNSBL_PAGE, resp.status_code, resp.text, ("Override Default Schedule",))
+        page = _add_dnsbl_page()
+        resp = webui.get(page)
+        result = evaluate_render(page, resp.status_code, resp.text, ("Override Default Schedule",))
         assert result.ok, f"Tier-A render oracle failed for act=add: {result.detail}"
         assert _logging_selected(resp.text, "default"), (
             "a brand-new DNSBL alias must render Logging/Blocking Mode = 'default' selected (issue #3288)"
@@ -542,7 +553,7 @@ def test_catalog_feed_append_preserves_existing_group_mode(webui: WebUI, smoke_v
         rowid = _free_rowid(vm, CFG_DNSBL)
         try:
             _post_form(webui, _dnsbl_payload(rowid, "ADs_Basic", logging="nxdomain_log"))
-            response = webui.get(_ADD_DNSBL_PAGE)
+            response = webui.get(_add_dnsbl_page())
             assert response.ok and not looks_like_login_page(response.text), "catalog append GET failed"
             fields = scrape_form_fields(response.text)
             assert fields["rowid"] == str(rowid), "catalog add must reuse the existing group"
@@ -597,7 +608,7 @@ def test_catalog_feed_add_form_carries_the_existing_groups_name_and_its_save_is_
         rowid = _free_rowid(vm, CFG_DNSBL)
         try:
             _post_form(webui, _dnsbl_payload(rowid, "ADs_Basic", logging="nxdomain_log"))
-            page = webui.get(_ADD_DNSBL_PAGE)
+            page = webui.get(_add_dnsbl_page())
             assert page.ok and not looks_like_login_page(page.text), "catalog add GET failed"
             assert scrape_form_fields(page.text)["rowid"] == str(rowid), (
                 "before-state: the add form edits the stored group"
@@ -613,7 +624,7 @@ def test_catalog_feed_add_form_carries_the_existing_groups_name_and_its_save_is_
                     description="feed added",
                     logging="nxdomain_log",
                     act="add",
-                    atype="StevenBlack_ADs",
+                    atype=_stevenblack(),
                     aliasname_loaded=loaded,
                 ),
             )

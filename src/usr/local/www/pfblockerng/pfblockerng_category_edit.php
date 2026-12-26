@@ -68,8 +68,6 @@ if (isset($_GET)) {
 			$action = 'add';
 		} elseif ($_GET['act'] == 'addgroup') {
 			$action = 'addgroup';
-		} elseif ($_GET['act'] == 'link') {
-			$action = 'link';	// issue #5692: the Feeds page's offer, which the user saves here
 		}
 	}
 	if (isset($_GET['atype']) && !empty($_GET['atype']) && is_string($_GET['atype'])) {
@@ -171,6 +169,8 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 	$a_feed		= array();
 
 	$rowdata	= PfbConfig::readSection("installedpackages/{$conf_type}/config");
+	// foreign section: pfblockerngglobal/feed_alt_* are dynamic alternate-feed keys, not in registry
+	$a_choices	= config_get_path('installedpackages/pfblockerngglobal', []);
 
 	$feed_info = convert_feeds_json();			// Load/convert Feeds (w/alternative aliasname(s), if user-configured
 	if (is_array($feed_info) &&
@@ -189,22 +189,10 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 
 				foreach ($data['feeds'] as $feed) {
 
-					// If an alternate URL is defined, add applicable URL
-					if (isset($feed['alternate'])) {
-						// foreign key: pfblockerngglobal/feed_alt_* are dynamic alternate-URL keys, not in registry
-						$selected = config_get_path('installedpackages/pfblockerngglobal/feed_alt_' . strtolower($feed['header']), '');
-						$selected = str_replace('alt_', '', $selected);
-
-						if ($feed['header'] != $selected) {
-							foreach ($feed['alternate'] as $alt) {
-								if ($alt['header'] == $selected) {
-									$feed = $alt;	// with its own use of a credential set, or none
-								}
-							}
-						}
-					}
-
-					if ($action == 'add' && $atype == $feed['header']) {
+					// issue #6119: a feed or an alternate is added by its ID, a group with the alternates that the user chose
+					$a_same = $action == 'add' ? array_column([$feed, ...$feed['alternate'] ?? []], NULL, 'id')[$atype] ?? NULL : NULL;
+					if ($a_same !== NULL) {
+						$feed = $a_same;
 
 						// Find rowid
 						if (!empty($rowdata)) {
@@ -229,7 +217,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 						$a_description	= $data['description'];
 						$a_cron		= $data['cron'];
 
-						$all_group[] = pfb_catalog_feed_row($feed);
+						$all_group[] = pfb_catalog_feed_row(pfb_catalog_feed_chosen($feed, $a_choices));
 					}
 				}
 			}
@@ -297,26 +285,6 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 			$rowdata[$rowid]['description']	= $a_description;
 			$rowdata[$rowid]['cron']	= $a_cron;
 			$rowdata[$rowid]['row']		= $all_group;
-		}
-	}
-}
-
-// issue #5692: the feed of this group that has the address, or a former one, of the catalog feed $atype takes its source from the catalog
-if ($action == 'link' && !isset($_POST['save'])) {
-	$rowdata = PfbConfig::readSection("installedpackages/{$conf_type}/config");
-	$pfb_link_feed = pfb_catalog_feeds($gtype)[$atype] ?? NULL;
-	$pfb_link_rows = $pfb_link_feed === NULL || !is_array($rowdata[$rowid]['row'] ?? NULL) ? array()
-		: array_filter($rowdata[$rowid]['row'], static fn(mixed $row): bool => is_array($row) && pfb_catalog_row_offer($row, $pfb_link_feed));
-	if ($pfb_link_rows === array()) {
-		$input_errors[] = sprintf(gettext('No feed of this group can be linked to [ %s ] of the feeds catalog. Open the Feeds page again.'), htmlspecialchars($atype));
-	} else {
-		$rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);
-		$pfb_link_key = array_key_first($pfb_link_rows);
-		$rowdata[$rowid]['row'][$pfb_link_key] = pfb_catalog_row_link($rowdata[$rowid]['row'][$pfb_link_key], $pfb_link_feed);
-		$savemsg = sprintf(gettext('[ %s ] now takes its address and credentials from the feeds catalog. Save the group to keep this.'), htmlspecialchars((string) ($rowdata[$rowid]['row'][$pfb_link_key]['header'] ?? '')));
-		if (($pfb_link_rows[$pfb_link_key]['script_pre'] ?? '') === '' && ($pfb_link_feed['script'] ?? '') !== ''
-		    && ($rowdata[$rowid]['row'][$pfb_link_key]['catalog_script'] ?? '') === 'on') {
-			$savemsg .= ' ' . sprintf(gettext('It also runs the pre-process script of the catalog: %s.'), htmlspecialchars($pfb_link_feed['script']));
 		}
 	}
 }
@@ -1007,7 +975,7 @@ if ($_POST && isset($_POST['save'])) {
 }
 else {
 
-	if ($action == 'addgroup' || $action == 'add' || $action == 'link') {
+	if ($action == 'addgroup' || $action == 'add') {
 		;
 	} else {
 		$rowdata = PfbConfig::readSection("installedpackages/{$conf_type}/config");
@@ -1212,8 +1180,8 @@ if (empty($rowdata[$rowid]['row'])) {
 
 $rowdata[$rowid] = pfb_feed_group_scripts($rowdata[$rowid]);	// issue #5976
 
-// issue #5692: a feed that takes its source or script from the catalog shows what it is now
-$rowdata[$rowid]['row'] = array_map(static fn(mixed $row): mixed => is_array($row) ? pfb_catalog_row_now($row, $pfb_catalog_feeds) : $row, $rowdata[$rowid]['row']);
+// issue #5692: a feed that takes its source or script from the catalog shows what it is now; issue #6119: one that came from an earlier version gets its IDs
+$rowdata[$rowid]['row'] = array_map(static fn(mixed $row): mixed => is_array($row) ? pfb_catalog_row_now(pfb_feed_row_identify($row, $pfb_catalog_feeds), $pfb_catalog_feeds) : $row, $rowdata[$rowid]['row']);
 
 // issue #1496: $input_errors is now unconditionally an array -- isset() would
 // always be TRUE and permanently disable the sort/rebuild below; empty()
@@ -1441,6 +1409,9 @@ foreach ($rowdata[$rowid] as $tags) {
 				  ->setWidth(3);
 			}
 		}
+
+		// issue #6119: the feed's own ID, which its save posts back
+		$group->add(new Form_Input('id-' . $r_id, '', 'hidden', $row['id'] ?? ''))->setWidth(1);
 
 		$rowcounter++;
 		$section->add($group);
@@ -2075,6 +2046,13 @@ events.push(function() {
 	});
 });
 <?php } ?>
+
+// Issue #6119: a row added with Add is a copy of the last one, and gets an ID of its own from the save
+events.push(function() {
+	$('#addrow').click(function() {
+		$('#sourcedefinitions .repeatable').last().find('[id^=id-]').val('');
+	});
+});
 
 <?php if (($rowdata[$rowid]['sort'] ?? '') == 'no-sort') { ?>
 // ADR-63: staged reorder via shared component; renumber() keeps field names positional

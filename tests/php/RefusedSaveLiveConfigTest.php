@@ -247,19 +247,22 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->feedsConfig($answer);
 		$before = $GLOBALS['config'];
 
-		$scope = $this->feedsSave(['feed_good' => 'Changed', 'feed_long' => 'Other', 'alt_selected' => 'src', 'alt_src' => 'alt_NewChoice']);
+		$scope = $this->feedsSave(['feed_good' => 'Changed', 'feed_long' => 'Other', 'alt_src' => 'new']);
 
 		$this->assertStringContainsString('the configuration could not be written', implode("\n", $scope['input_errors']));
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'] ?? [], 'before-state: the page did try to write');
 		$this->assertSame($before, $GLOBALS['config']);
 		$this->assertSame(['feed_good' => 'Changed', 'feed_long' => 'Other'], $scope['pconfig'], 'the form comes back as it was posted: Save again stores that');
-		$this->assertSame(['NewChoice'], $scope['feed_alt_selected'] ?? NULL, 'and so do the Alternate URL choices');
+		$this->assertSame('new', $scope['fconfig']['feed_alt_src'] ?? NULL, 'and so do the choices of an alternate');
 		$this->assertFileDoesNotExist("{$this->dir}/pending", 'nothing waits for the next Update');
 	}
 
 	private function feedsConfig(mixed $answer = NULL): void
 	{
-		config_set_path('installedpackages/pfblockerngglobal', ['feed_good' => 'Stored', 'feed_long' => 'Stored', 'feed_alt_src' => 'alt_OldChoice']);
+		config_set_path('installedpackages/pfblockerngglobal', ['feed_good' => 'Stored', 'feed_long' => 'Stored', 'feed_alt_src' => 'old']);
+		$GLOBALS['pfb']['feeds'] = "{$this->dir}/feeds.bundle";
+		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle(['ipv4' => ['G' => ['feeds' => [
+			['id' => 'src', 'url' => 'https://a.example/', 'alternate' => [['id' => 'old', 'url' => 'https://b.example/'], ['id' => 'new', 'url' => 'https://c.example/']]]]]]], ['en' => []]));
 		$this->configXmlOnDisk($answer);
 	}
 

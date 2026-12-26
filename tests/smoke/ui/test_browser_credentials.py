@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .feeds_catalog import catalog_feed
 from .test_browser_feeds import _open, _shot
 from .test_credentials import PAGE, SECTION
 
@@ -100,7 +101,8 @@ def test_a_field_added_below_a_providers_is_an_empty_secret(
     expect(rows.nth(0)).to_contain_text("Password")
     expect(rows.nth(0)).not_to_contain_text("User name")
 
-    _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=QFeeds_Malware_IP")
+    feed_id = catalog_feed("ipv4", "qfeeds_malware_ip")["id"]
+    _open(page, webui, f"/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype={feed_id}")
     _shot(page, screenshot_dir, "category_edit_add_catalog_feed")
 
 
