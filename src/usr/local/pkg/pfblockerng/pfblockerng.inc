@@ -8208,6 +8208,9 @@ const PFB_PKG_REMOVAL_ABORT = 3;
 // The pfBlockerNG setup wizard on core's wizard.php; linked only through pfb_wizard_allowed().
 const PFB_WIZARD_URL = '/wizard.php?xml=pfblockerng_wizard.xml';
 
+// PHP does not define SQLITE3_OPEN_NOFOLLOW (SQLite's 0x01000000).
+const PFB_SQLITE_OPEN_NOFOLLOW = 0x01000000;
+
 /**
  * Package removal: put the Resolver back whatever the disable pass did, stop the proxy, remove the rc script and the key it served with.
  * pfb_dns_proxy_resolver() stops the proxy itself, under its lock, when there is a Resolver to put back: stopping it first
@@ -13097,7 +13100,7 @@ function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_t
 	}
 	$db = NULL;
 	try {
-		$db = $open === NULL ? new SQLite3($path, SQLITE3_OPEN_READONLY) : $open($path);
+		$db = $open === NULL ? pfb_stats_db_attach($path, SQLITE3_OPEN_READONLY, min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000))) : $open($path);
 		$db->enableExceptions(TRUE);
 		// A scrape must not inherit the writer's 100-second wait.
 		$db->busyTimeout(min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
@@ -13114,7 +13117,7 @@ function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_t
 		}
 		$detail_ceiling = 20000;
 		$ceiling_marker = $pfb['metrics_detail_capped'] . '.' . $detail_table;
-		if ($db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = '{$detail_table}'") > 0) {
+		if (pfb_stats_db_has_table($db, $detail_table)) {
 			$detail_count = (int) $db->querySingle("SELECT count(*) FROM {$detail_table}");
 			if ($detail_count > $detail_ceiling) {
 				// During collect, before pfb_metrics_lock: this read must not block an enable or a disable.
@@ -13127,7 +13130,7 @@ function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_t
 			}
 			$result->finalize();
 		}
-		if ($db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = 'dns_metric_settings'")) {
+		if (pfb_stats_db_has_table($db, 'dns_metric_settings')) {
 			$policy = $db->query('SELECT row, client_ip, epoch FROM dns_metric_settings')->fetchArray(SQLITE3_ASSOC);
 			if (!is_array($policy) || $policy['row'] !== 0 || !in_array($policy['client_ip'], array(0, 1), TRUE)
 			    || !is_string($policy['epoch']) || !preg_match('/^[0-9a-f]{32}$/D', $policy['epoch'])
@@ -13138,7 +13141,7 @@ function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_t
 		}
 		if ($owned) {
 			foreach (array('totals' => 'dns_metric_totals', 'epochs' => 'dnsbl_group_epochs') as $key => $table) {
-				if ($db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = '{$table}'")) {
+				if (pfb_stats_db_has_table($db, $table)) {
 					$result = $db->query("SELECT * FROM {$table}");
 					while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
 						$rows[$key][] = $row;
@@ -13449,16 +13452,16 @@ function pfb_metrics_client_reconcile(bool $enabled, bool $rotate = TRUE): ?stri
 		}
 		$db = NULL;
 		try {
-			$db = new SQLite3($pfb[$key], SQLITE3_OPEN_READWRITE);
+			$db = pfb_stats_db_attach($pfb[$key], SQLITE3_OPEN_READWRITE, min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
 			$db->enableExceptions(TRUE);
 			$db->busyTimeout(min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
 			$db->exec('BEGIN IMMEDIATE');
-			if (!$rotate && $db->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='dns_metric_settings'")
+			if (!$rotate && pfb_stats_db_has_table($db, 'dns_metric_settings')
 			    && $db->querySingle('SELECT client_ip FROM dns_metric_settings WHERE row=0') === 1) {
 				$db->exec('COMMIT');
 				continue;
 			}
-			if (!$enabled && $db->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='{$table}'")) {
+			if (!$enabled && pfb_stats_db_has_table($db, $table)) {
 				$columns = array();
 				$result = $db->query("PRAGMA table_info({$table})");
 				while ($column = $result->fetchArray(SQLITE3_ASSOC)) {
@@ -13475,7 +13478,7 @@ function pfb_metrics_client_reconcile(bool $enabled, bool $rotate = TRUE): ?stri
 					$db->exec('DROP TABLE pfb_private_details');
 				}
 			}
-			$db->exec('CREATE TABLE IF NOT EXISTS dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL)');
+			$db->exec('CREATE TABLE IF NOT EXISTS pfb.dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL)');
 			$mode = $enabled ? 1 : 0;
 			$db->exec("INSERT OR REPLACE INTO dns_metric_settings VALUES (0,{$mode},lower(hex(randomblob(16))))");
 			$db->exec('COMMIT');
@@ -13585,7 +13588,7 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 			foreach ($client_policy_epochs as $path => $epoch) {
 				$db = NULL;
 				try {
-					$db = new SQLite3($path, SQLITE3_OPEN_READONLY);
+					$db = pfb_stats_db_attach($path, SQLITE3_OPEN_READONLY, min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
 					$db->enableExceptions(TRUE);
 					$db->busyTimeout(min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
 					$policy = $db->query('SELECT client_ip, epoch FROM dns_metric_settings WHERE row=0')->fetchArray(SQLITE3_ASSOC);
@@ -16105,8 +16108,8 @@ function dnsbl_save_stats(): bool {
 			}
 		};
 		$exec('BEGIN IMMEDIATE');
-		$exec('CREATE TABLE IF NOT EXISTS dnsbl_group_epochs (owner TEXT, origin TEXT, epoch TEXT NOT NULL, PRIMARY KEY(owner,origin))');
-		$exec('CREATE TABLE IF NOT EXISTS dns_metric_totals (owner TEXT, origin TEXT, groupname TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname))');
+		$exec('CREATE TABLE IF NOT EXISTS pfb.dnsbl_group_epochs (owner TEXT, origin TEXT, epoch TEXT NOT NULL, PRIMARY KEY(owner,origin))');
+		$exec('CREATE TABLE IF NOT EXISTS pfb.dns_metric_totals (owner TEXT, origin TEXT, groupname TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname))');
 		$existing = array();
 		$result = $db_handle->query('SELECT groupname FROM dnsbl');
 		if (!$result) {
@@ -16119,7 +16122,7 @@ function dnsbl_save_stats(): bool {
 			'DNSBL_Homoglyph_Suspect', 'DNSBL_TLD_Allow', 'DNSBL_Regex', 'DNSBL_TLD'), TRUE);
 		$configured = $pfb['alias_dnsbl_configured'] ?? NULL;
 		$keep = is_array($configured) ? array_fill_keys($configured, TRUE) + $builtin : NULL;
-		$details = $db_handle->querySingle("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'dns_metric_blocks'");
+		$details = pfb_stats_db_has_table($db_handle, 'dns_metric_blocks');
 		if (is_array($configured)) {
 			$result = $db_handle->query("SELECT owner FROM dnsbl_group_epochs WHERE origin = 'custom'");
 			$deleted = array();
@@ -30839,6 +30842,237 @@ function pfb_daemon_dnsbl_index() {
 }
 
 
+// The lstat() result, or FALSE when no file has this name.
+function pfb_stats_db_stat(string $path): array|false {
+	clearstatcache(TRUE, $path);
+	if (!is_link($path) && !file_exists($path)) {
+		return FALSE;
+	}
+	return @lstat($path);
+}
+
+// The handle, or FALSE. The wait is the SQLite busy timeout in seconds, and at most 10.
+function pfb_stats_db_lock() {
+	global $g, $pfb;
+
+	$lock = pfb_lock_open("{$g['varrun_path']}/pfb_stats_db.lock", 'ce');
+	if ($lock === FALSE) {
+		return FALSE;
+	}
+	if (!pfb_flock_bounded($lock, LOCK_EX, min(10.0, ((int) ($pfb['sqlite_timeout'] ?? 5000)) / 1000))) {
+		fclose($lock);
+		return FALSE;
+	}
+	return $lock;
+}
+
+// Rename to .invalid and report it. The caller holds pfb_stats_db_lock().
+function pfb_stats_db_set_aside_held(string $path): void {
+	$invalid = "{$path}.invalid";
+	if (@rename($path, $invalid)) {
+		logger(LOG_WARNING, localize_text('DNSBL SQLite3 database [ %s ] cannot be used. It is kept as [ %s ] and a new one is made.', $path, $invalid), LOG_PREFIX_PKG_PFBLOCKERNG);
+	}
+}
+
+// When the file still has this inode, rename it to .invalid. Nothing is done when another process already replaced it.
+function pfb_stats_db_set_aside(string $path, int $inode): void {
+	$lock = pfb_stats_db_lock();
+	if ($lock === FALSE) {
+		return;
+	}
+	try {
+		$st = pfb_stats_db_stat($path);
+		if ($st !== FALSE && (int) $st['ino'] === $inode) {
+			pfb_stats_db_set_aside_held($path);
+		}
+	} finally {
+		flock($lock, LOCK_UN);
+		fclose($lock);
+	}
+}
+
+// An empty file, mode 0600. With $from, that file's bytes; FALSE when the read, the copy or the close fails.
+function pfb_stats_db_new_file(string $dir, ?string $from): string|false {
+	$new = $dir . '/.pfbstats_' . bin2hex(random_bytes(6));
+	$umask = umask(0077);
+	$out = @fopen($new, 'x');
+	umask($umask);
+	if ($out === FALSE) {
+		return FALSE;
+	}
+	if ($from === NULL) {
+		if (!@fclose($out)) {
+			@unlink($new);
+			return FALSE;
+		}
+		return $new;
+	}
+	$in = @fopen($from, 'rb');
+	if ($in === FALSE) {
+		@fclose($out);
+		@unlink($new);
+		return FALSE;
+	}
+	$copied = @stream_copy_to_stream($in, $out);
+	$in_ok = @fclose($in);
+	$out_ok = @fclose($out);
+	clearstatcache(TRUE, $from);
+	$size = @filesize($from);
+	if ($copied === FALSE || $size === FALSE || $copied !== $size || !$in_ok || !$out_ok) {
+		@unlink($new);
+		return FALSE;
+	}
+	return $new;
+}
+
+// An empty regular file of this process, whatever its link count, is an interrupted creation and is removed.
+// A non-empty regular file of root's with one name is kept as .invalid when the account unbound exists.
+// Anything else already there is left as it is. TRUE when the database is in place.
+function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
+	// 'keep' is left as it is. 'empty' and 'root' are replaced. 'new' is not there yet.
+	$kind = static function (string $file): string {
+		$st = pfb_stats_db_stat($file);
+		if ($st === FALSE) {
+			return 'new';
+		}
+		if (($st['mode'] & 0170000) !== 0100000) {
+			return 'keep';
+		}
+		if ($st['size'] === 0 && $st['uid'] === posix_geteuid()) {
+			return 'empty';
+		}
+		if ($st['nlink'] === 1 && $st['uid'] === 0 && $st['size'] > 0 && posix_getpwnam('unbound') !== FALSE) {
+			return 'root';
+		}
+		return 'keep';
+	};
+	// An existing database does not take the lock.
+	if ($kind($path) === 'keep') {
+		return TRUE;
+	}
+	$lock = pfb_stats_db_lock();
+	if ($lock === FALSE) {
+		return FALSE;
+	}
+	try {
+		$what = $kind($path);
+		if ($what === 'keep') {
+			return TRUE;
+		}
+		if ($what === 'root') {
+			pfb_stats_db_set_aside_held($path);
+		} elseif ($what === 'empty') {
+			@unlink($path);
+		}
+		$dir = dirname($path);
+		if (!is_dir($dir)) {
+			return FALSE;
+		}
+		foreach (glob($dir . '/.pfbstats_*') ?: array() as $left) {
+			@unlink($left);
+		}
+		$new = pfb_stats_db_new_file($dir, $from);
+		if ($new === FALSE) {
+			return FALSE;
+		}
+		$linked = @link($new, $path);
+		@unlink($new);
+		if (!$linked) {
+			return pfb_stats_db_stat($path) !== FALSE;
+		}
+		foreach (array('-wal', '-shm', '-journal') as $suffix) {
+			$side = $path . $suffix;
+			@unlink($side);
+			if (pfb_stats_db_stat($side) !== FALSE) {
+				@unlink($path);
+				return FALSE;
+			}
+		}
+		// The module, which runs as unbound, writes the database.
+		@lchown($path, 'unbound');
+		@lchgrp($path, 'unbound');
+		return TRUE;
+	} finally {
+		flock($lock, LOCK_UN);
+		fclose($lock);
+	}
+}
+
+function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3 {
+	$dir = realpath(dirname($path));
+	if ($dir === FALSE) {
+		throw new RuntimeException('the database folder is not there');
+	}
+	$path = $dir . '/' . basename($path);
+
+	// A journal is removed when its transaction ends. One still present after the wait is left over.
+	$journal = $path . '-journal';
+	$limit_ms = min(5000, $timeout_ms);
+	$started = microtime(TRUE);
+	while (pfb_stats_db_stat($journal) !== FALSE) {
+		if ((microtime(TRUE) - $started) * 1000 >= $limit_ms) {
+			@unlink($journal);
+			break;
+		}
+		usleep(20000);
+	}
+
+	foreach (array($path, $path . '-wal', $path . '-shm', $path . '-journal') as $file) {
+		$st = pfb_stats_db_stat($file);
+		if ($st === FALSE) {
+			continue;
+		}
+		if ((($st['mode'] & 0170000) !== 0100000) || $st['nlink'] !== 1) {
+			throw new RuntimeException("{$file} is not a plain file");
+		}
+	}
+
+	$db = new SQLite3(':memory:', $flags | PFB_SQLITE_OPEN_NOFOLLOW);
+	$db->busyTimeout($timeout_ms);
+	$stmt = @$db->prepare('ATTACH ? AS pfb');
+	if ($stmt === FALSE) {
+		$reason = $db->lastErrorMsg();
+		$code = $db->lastErrorCode();
+		$db->close();
+		throw new RuntimeException($reason, $code);
+	}
+	$stmt->bindValue(1, $path, SQLITE3_TEXT);
+	$executed = @$stmt->execute();
+	if ($executed === FALSE) {
+		$reason = $db->lastErrorMsg();
+		$code = $db->lastErrorCode();
+		$stmt->close();
+		$db->close();
+		throw new RuntimeException($reason, $code);
+	}
+	if ($executed instanceof SQLite3Result) {
+		$executed->finalize();
+	}
+	$stmt->close();
+	return $db;
+}
+
+function pfb_stats_db_has_table(SQLite3 $db, string $table): bool {
+	$count = $db->querySingle("SELECT count(*) FROM pragma_table_info('" . SQLite3::escapeString($table) . "')");
+	return $count !== FALSE && (int) $count > 0;
+}
+
+function pfb_stats_db_remove(string $path): void {
+	$lock = pfb_stats_db_lock();
+	if ($lock === FALSE) {
+		return;
+	}
+	try {
+		foreach (array($path, "{$path}-wal", "{$path}-shm", "{$path}-journal") as $file) {
+			@unlink($file);
+		}
+	} finally {
+		flock($lock, LOCK_UN);
+		fclose($lock);
+	}
+}
+
+
 // Map a numeric SQLite3 handle index (1-7, see pfb_open_sqlite() callers) to its
 // table name + CREATE statement. Extracted as a pure function so the index->table
 // mapping is unit-testable without a live SQLite3 file (issue #713 bug 10: table 6
@@ -30847,23 +31081,23 @@ function pfb_daemon_dnsbl_index() {
 // dropped the wrong/nonexistent table and aborted before 'lastclear' was rebuilt).
 // Unknown $table returns empty strings (behaviour-preserving default; callers only
 // ever pass 1-7).
-function pfb_sqlite_table_spec(int $table): array {
+function pfb_sqlite_table_spec(int $table, string $schema = ''): array {
 	switch ($table) {
 		case 1:
-			return [ 'db_table' => 'dnsbl', 'db_create' => "CREATE TABLE IF NOT EXISTS dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER );" ];
+			return [ 'db_table' => 'dnsbl', 'db_create' => "CREATE TABLE IF NOT EXISTS {$schema}dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER );" ];
 		case 2:
-			return [ 'db_table' => 'lastevent', 'db_create' => "CREATE TABLE IF NOT EXISTS lastevent ( row INTEGER, groupname TEXT, entry TEXT, details TEXT );" ];
+			return [ 'db_table' => 'lastevent', 'db_create' => "CREATE TABLE IF NOT EXISTS {$schema}lastevent ( row INTEGER, groupname TEXT, entry TEXT, details TEXT );" ];
 		case 3:
-			return [ 'db_table' => 'resolver', 'db_create' => "CREATE TABLE IF NOT EXISTS resolver ( row INTEGER, totalqueries INTEGER, queries INTEGER );" ];
+			return [ 'db_table' => 'resolver', 'db_create' => "CREATE TABLE IF NOT EXISTS {$schema}resolver ( row INTEGER, totalqueries INTEGER, queries INTEGER );" ];
 		case 4:
 			// Issue #1349: reserved retired reports-cache slot; keep IDs 5-7 stable.
 			return [ 'db_table' => '', 'db_create' => '' ];
 		case 5:
-			return [ 'db_table' => 'asncache', 'db_create' => "CREATE TABLE IF NOT EXISTS asncache ( asn TEXT, host TEXT, timestamp TEXT );" ];
+			return [ 'db_table' => 'asncache', 'db_create' => "CREATE TABLE IF NOT EXISTS {$schema}asncache ( asn TEXT, host TEXT, timestamp TEXT );" ];
 		case 6:
-			return [ 'db_table' => 'lastclear', 'db_create' => "CREATE TABLE IF NOT EXISTS lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT );" ];
+			return [ 'db_table' => 'lastclear', 'db_create' => "CREATE TABLE IF NOT EXISTS {$schema}lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT );" ];
 		case 7:
-			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, alias TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT );" ];
+			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS {$schema}ipcache ( host TEXT, alias TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT );" ];
 		default:
 			return [ 'db_table' => '', 'db_create' => '' ];
 	}
@@ -30892,7 +31126,9 @@ function pfb_open_sqlite($table, $message) {
 		$database	= $pfb['ip_cache'];
 	}
 
-	$table_spec	= pfb_sqlite_table_spec((int) $table);
+	$stats		= in_array($table, array(1, 2, 3, 6));
+	$schema		= $stats ? 'pfb.' : 'main.';
+	$table_spec	= pfb_sqlite_table_spec((int) $table, $schema);
 	$db_table	= $table_spec['db_table'];
 	$db_create	= $table_spec['db_create'];
 	if ($database === '' || $db_table === '' || $db_create === '') {
@@ -30918,7 +31154,13 @@ function pfb_open_sqlite($table, $message) {
 	}
 
 	// SQLite creates a missing database with the umask, and its -wal and -shm with the database's mode.
-	$open = static function () use ($database): SQLite3 {
+	$open = static function () use ($database, $pfb, $stats): SQLite3 {
+		if ($stats) {
+			if (!pfb_stats_db_create($database)) {
+				throw new RuntimeException('could not be created');
+			}
+			return pfb_stats_db_attach($database, SQLITE3_OPEN_READWRITE, (int) $pfb['sqlite_timeout']);
+		}
 		$umask = umask(0077);
 		try {
 			return new SQLite3($database);
@@ -30927,19 +31169,39 @@ function pfb_open_sqlite($table, $message) {
 		}
 	};
 
+	$aside_inode = FALSE;
+	if ($stats) {
+		$aside_stat = pfb_stats_db_stat($database);
+		if ($aside_stat !== FALSE) {
+			$aside_inode = (int) $aside_stat['ino'];
+		}
+	}
+
 	try {
 		$db_handle = $open();
 		$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
 	}
 	catch (Exception $e) {
-		pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB - {$message}");
+		if ($stats) {
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB ({$e->getMessage()}) - {$message}");
+			$code = $e->getCode() & 0xFF;
+			if ($aside_inode !== FALSE && ($code === 11 || $code === 26)) {
+				pfb_stats_db_set_aside($database, $aside_inode);
+			}
+		} else {
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB - {$message}");
+		}
 
 		try {
 			$db_handle = $open();
 			$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
 		}
 		catch (Exception $e) {
-			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB 2nd attempt - {$message}");
+			if ($stats) {
+				pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB 2nd attempt ({$e->getMessage()}) - {$message}");
+			} else {
+				pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB 2nd attempt - {$message}");
+			}
 		}
 	}
 
@@ -30953,7 +31215,7 @@ function pfb_open_sqlite($table, $message) {
 		// returns: FALSE is a failure, and lastErrorMsg() says why.
 		// querySingle both sets and returns the effective journal mode, so we
 		// can confirm WAL stuck (exec() returns only success, not the mode).
-		$journal_mode = $db_handle->querySingle('PRAGMA journal_mode = WAL;');
+		$journal_mode = $db_handle->querySingle("PRAGMA {$schema}journal_mode = WAL;");
 		if ($journal_mode === FALSE) {
 			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL ({$db_handle->lastErrorMsg()}) - {$message}");
 		} elseif (($journal_mode = strtolower((string) $journal_mode)) !== 'wal') {
@@ -30962,7 +31224,7 @@ function pfb_open_sqlite($table, $message) {
 
 		// Validate database integrity
 		$pfb_validate = FALSE;
-		$validate = $db_handle->query("PRAGMA integrity_check;");
+		$validate = $db_handle->query("PRAGMA {$schema}integrity_check;");
 		if ($validate === FALSE) {
 			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to validate database ({$db_handle->lastErrorMsg()}) - {$message}");
 		}
@@ -30976,13 +31238,21 @@ function pfb_open_sqlite($table, $message) {
 		}
 
 		if (!$pfb_validate) {
-			@copy("{$database}", "{$database}.invalid");
+			if ($stats) {
+				$copied = pfb_stats_db_new_file(dirname($database), $database);
+				if (is_string($copied)) {
+					@chmod($copied, 0600);
+					@rename($copied, "{$database}.invalid");
+				}
+			} else {
+				@copy("{$database}", "{$database}.invalid");
+			}
 			// IF EXISTS: the table may already be absent (e.g. a fresh/never-created
 			// DB, or exactly the table-6 'stats'/'lastclear' name mismatch this fix
 			// resolves) -- a bare DROP TABLE on a missing table errors and aborts the
 			// whole BEGIN/END TRANSACTION below, so 'lastclear' (etc.) never gets
 			// rebuilt and recovery silently fails (issue #713 bug 10).
-			$db_create = "DROP TABLE IF EXISTS {$db_table}; {$db_create}";
+			$db_create = "DROP TABLE IF EXISTS {$schema}{$db_table}; {$db_create}";
 		}
 
 		if (!$db_handle->exec("BEGIN TRANSACTION;"
@@ -30999,10 +31269,6 @@ function pfb_open_sqlite($table, $message) {
 			logger(LOG_WARNING, localize_text("DNSBL SQLite3 database [ %s ] corrupt. Table deletion/re-creation completed.", $db_table), LOG_PREFIX_PKG_PFBLOCKERNG);
 		}
 
-		if ($table <= 4 && file_exists($database)) {
-			@chown($database, 'unbound');
-			@chgrp($database, 'unbound');
-		}
 		return $db_handle;
 	}
 	return FALSE;
@@ -31762,11 +32028,11 @@ function pfBlockerNG_clearsqlite($mode, $totalqueries = 0) {
 							throw new RuntimeException($db_handle->lastErrorMsg());
 						}
 						$detail = $data[0] === 1 ? 'dns_metric_blocks' : ($data[0] === 3 ? 'dns_metric_queries' : NULL);
-						if ($detail !== NULL && $db_handle->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='{$detail}'")
+						if ($detail !== NULL && pfb_stats_db_has_table($db_handle, $detail)
 						    && !@$db_handle->exec("DELETE FROM {$detail}")) {
 							throw new RuntimeException($db_handle->lastErrorMsg());
 						}
-						if ($data[0] === 1 && $db_handle->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='dns_metric_totals'")
+						if ($data[0] === 1 && pfb_stats_db_has_table($db_handle, 'dns_metric_totals')
 						    && !@$db_handle->exec('DELETE FROM dns_metric_totals')) {
 							throw new RuntimeException($db_handle->lastErrorMsg());
 						}
@@ -31948,8 +32214,8 @@ function pfb_clear_contents() {
 	unlink_if_exists("{$pfb['supptxt']}");
 	unlink_if_exists("{$pfb['supptxt_v6']}");
 	unlink_if_exists("{$pfb['dnsbl_supptxt']}");
-	unlink_if_exists("{$pfb['dnsbl_info']}");
-	unlink_if_exists("{$pfb['dnsbl_resolver']}");
+	pfb_stats_db_remove($pfb['dnsbl_info']);
+	pfb_stats_db_remove($pfb['dnsbl_resolver']);
 	foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 		unlink_if_exists($legacy_cache);
 	}
@@ -32539,8 +32805,8 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	unlink_if_exists("{$pfb['dnsbl_conf']}");
 	unlink_if_exists("{$pfb['dnsbl_cert']}");
 	// aliasarchive (every suffix) already removed above (co-located with the aliastables boot-hook teardown).
-	unlink_if_exists("{$pfb['dnsbl_info']}");
-	unlink_if_exists("{$pfb['dnsbl_resolver']}");
+	pfb_stats_db_remove($pfb['dnsbl_info']);
+	pfb_stats_db_remove($pfb['dnsbl_resolver']);
 	pfb_metrics_configure_cron(FALSE);
 	// Outside dbdir like the pending-changes marker, so the keep=off sweep below never reaches them.
 	unlink_if_exists($pfb['metrics_lock']);

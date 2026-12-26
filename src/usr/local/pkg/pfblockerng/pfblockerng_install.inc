@@ -791,18 +791,14 @@ pfb_install_probe_cleanup();
 $ufound = FALSE;
 if (file_exists('/var/db/pfblockerng/dnsbl_levent.sqlite') && !file_exists($pfb['dnsbl_resolver'])) {
 	$ufound = TRUE;
-	@copy('/var/db/pfblockerng/dnsbl_levent.sqlite', $pfb['dnsbl_resolver']);
-	@chown($pfb['dnsbl_resolver'], 'unbound');
-	@chgrp($pfb['dnsbl_resolver'], 'unbound');
+	pfb_stats_db_create($pfb['dnsbl_resolver'], '/var/db/pfblockerng/dnsbl_levent.sqlite');
 }
 unlink_if_exists('/var/db/pfblockerng/dnsbl_levent.sqlite');
 
 // Move dnsbl.sqlite -> /var/unbound folder
 if (file_exists('/var/db/pfblockerng/dnsbl.sqlite') && !file_exists($pfb['dnsbl_info'])) {
 	$ufound = TRUE;
-	@copy('/var/db/pfblockerng/dnsbl.sqlite', $pfb['dnsbl_info']);
-	@chown($pfb['dnsbl_info'], 'unbound');
-	@chgrp($pfb['dnsbl_info'], 'unbound');
+	pfb_stats_db_create($pfb['dnsbl_info'], '/var/db/pfblockerng/dnsbl.sqlite');
 }
 unlink_if_exists('/var/db/pfblockerng/dnsbl.sqlite');
 

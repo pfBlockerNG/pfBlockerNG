@@ -2772,7 +2772,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}
 				else {
 					pfb_logger(" FAILED", 1);
-					unlink_if_exists("{$pfb['dnsbl_info']}");
+					pfb_stats_db_remove($pfb['dnsbl_info']);
 					$dnsbl_missing = TRUE;
 				}
 
