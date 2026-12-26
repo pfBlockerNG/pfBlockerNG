@@ -2737,6 +2737,7 @@ function convert_dnsbl_log($mode, $fields) {
 		$supp_dom   = '';
 		$ex_dom     = '';
 	}
+	$alert_dom .= '&nbsp;' . pfb_simulator_link($fields[2], $fields[3], array('qtype' => $fields[10] ?? ''));
 
 	if ($mode != 'Unified') {
 		print ("<tr>
@@ -2906,6 +2907,9 @@ function convert_dns_reply_log($mode, $fields) {
 
 		if (!empty($ex_dom)) {
 			$icons .= "&nbsp;{$ex_dom}";
+		}
+		if ($fields[3] !== 'PTR') { // the name of an address: no client connects to it
+			$icons .= '&nbsp;' . pfb_simulator_link($fields[6], $fields[7], array('qtype' => $fields[3]));
 		}
 	}
 
@@ -3428,6 +3432,12 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		} elseif ($rtype == 'Match') {
 			$dst_icons	= "{$alert_ip}";
 		}
+	}
+	$sim_icon = pfb_simulator_link($fields[8], $fields[7], array('direction' => $fields[11], 'proto' => $fields[6], 'port' => $fields[10], 'interface' => $fields[1]));
+	if ($fields[11] == 'in') {
+		$src_icons .= $sim_icon;
+	} else {
+		$dst_icons .= $sim_icon;
 	}
 
 	// Add []'s to IPv6 addresses and add a zero-width space as soft-break opportunity after each colon if we have an IPv6 address (from Snort)
@@ -4965,6 +4975,8 @@ if (!$alert_summary):
 			<dd><?=gettext('Legend')?></dd>
 		<dt><i class="fa-solid fa-info">&nbsp;</i></dt>
 			<dd><?=gettext('Links to Threat Source lookups');?></dd>
+		<dt><i class="fa-solid fa-route"></i></dt>
+			<dd><?=gettext('Opens the <strong>Traffic Simulator</strong> with the values of the row');?></dd>
 		<dt><i class="fa-solid fa-plus"></i></dt>
 			<dd><?=gettext('Whitelist an IP/Domain');?></dd>
 		<dt><i class="fa-solid fa-plus-circle"></i></dt>

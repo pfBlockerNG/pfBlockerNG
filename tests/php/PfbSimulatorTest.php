@@ -16,6 +16,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_simulator_html')]
 #[CoversFunction('pfb_simulator_report')]
 #[CoversFunction('pfb_simulator_rules')]
+#[CoversFunction('pfb_simulator_link')]
+#[CoversFunction('pfb_simulator_prefill')]
 final class PfbSimulatorTest extends TestCase
 {
 	private const DOCS = __DIR__ . '/../../docs/misc';
@@ -362,6 +364,133 @@ final class PfbSimulatorTest extends TestCase
 				'fieldErrors' => [['field' => 'client', 'message' => 'must be an address']]]], 'error' => NULL], 'Client must be an address'],
 			'another error' => [['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'busy']], 'error' => NULL], 'unavailable: busy'],
 		];
+	}
+
+	// ---- a connection that comes in, and the links of Reports ------------------------------------
+
+	/** The lists look at the remote client, and the firewall is asked for the connection to the target. */
+	public function testAConnectionThatComesIn(): void
+	{
+		$core = self::answer([self::lists(['203.0.113.50' => ['blocked', 'blocked']], 'blocked', 'blocked')], [['layer' => 'ip', 'code' => 'blocked']]);
+		$core['input'] = ['kind' => 'address', 'target' => '192.0.2.8', 'client' => '203.0.113.50', 'direction' => 'ingress'] + $core['input'];
+		$sim = $this->simulate($core, [self::firewall(2)], ['sim_direction' => 'in', 'sim_target' => '192.0.2.8', 'sim_client' => '203.0.113.50', 'sim_port' => '22']);
+		$this->assertSame('ingress', $this->asked[0][1]['direction']);
+		$this->assertCount(2, $this->asked);
+		$this->assertSame([['Addr' => '203.0.113.50'], ['Addr' => '192.0.2.8', 'Port' => ['First' => 22, 'Last' => 22]]], [$this->asked[1][1]['Src'], $this->asked[1][1]['Dst']]);
+		$this->assertSame('blocked', $this->step($sim, 'Firewall: 192.0.2.8')['status']);
+		$this->assertContains('Direction: Incoming', $sim['input']);
+	}
+
+	public function testADirectionOfItsOwnIsRefused(): void
+	{
+		$input = static fn (string $direction): array => pfb_simulator_input(['sim_direction' => $direction] + self::FORM, static fn (): bool => FALSE, ['lan' => 'LAN']);
+		$this->assertSame(['Direction: choose one of the list.'], $input('up')[2]);
+		$this->assertSame([], $input('out')[2]);
+		$this->assertArrayNotHasKey('direction', $input('out')[0], 'outgoing is what Core takes without one');
+	}
+
+	/** What a link of Reports carries is in the form again; nothing else gets there. */
+	#[DataProvider('links')]
+	public function testALinkFillsInTheForm(array $row, ?array $want): void
+	{
+		$link = pfb_simulator_link(...$row);
+		if ($want === NULL) {
+			$this->assertSame('', $link);
+			return;
+		}
+		$this->assertSame(1, preg_match('~^<a class="[^"]*" title="[^"]+" target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_diagnostics\.php\?([^"]+)"></a>$~', $link, $m), $link);
+		parse_str(html_entity_decode($m[1]), $query);
+		$GLOBALS['pfb_test_real_interface'] = ['wan' => 'igb0', 'lan' => 'igb1'];
+		$this->assertSame($want, pfb_simulator_prefill($query, ['wan' => 'WAN', 'lan' => 'LAN']));
+	}
+
+	public static function links(): array
+	{
+		$ip = ['sim_target' => '192.0.2.8', 'sim_client' => '203.0.113.50'];
+		return [
+			'a name' => [['a.example', '192.0.2.8', ['qtype' => 'AAAA']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8', 'sim_qtype' => 'AAAA']],
+			'a type that the form does not have' => [['a.example', '192.0.2.8', ['qtype' => 'HTTPS']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8']],
+			'a hostile name' => [['a"><b>&sim_client=x.example', '192.0.2.8'], ['sim_target' => 'a"><b>&sim_client=x.example', 'sim_client' => '192.0.2.8']],
+			'a TCP connection that came in' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'TCP-S', 'port' => '22', 'interface' => 'igb0']],
+				$ip + ['sim_direction' => 'in', 'sim_proto' => 'tcp', 'sim_port' => '22', 'sim_interface' => 'wan']],
+			'on an interface that is gone' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'UDP', 'port' => '53', 'interface' => 'igb7']],
+				$ip + ['sim_direction' => 'in', 'sim_proto' => 'udp', 'sim_port' => '53']],
+			'one that went out, on what can be the way out' => [['192.0.2.8', '203.0.113.50', ['direction' => 'out', 'proto' => 'TCP-', 'port' => '443', 'interface' => 'igb0']],
+				$ip + ['sim_direction' => 'out', 'sim_proto' => 'tcp', 'sim_port' => '443']],
+			'a ping has no port' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'ICMP', 'port' => 'request', 'interface' => '']],
+				$ip + ['sim_direction' => 'in', 'sim_proto' => 'icmp']],
+			'an IPv6 ping' => [['2001:db8::8', '2001:db8::5', ['direction' => 'out', 'proto' => 'ICMPV6', 'port' => '']],
+				['sim_target' => '2001:db8::8', 'sim_client' => '2001:db8::5', 'sim_direction' => 'out', 'sim_proto' => 'icmp']],
+			'a protocol that is not simulated' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'GRE', 'port' => '']], NULL],
+		];
+	}
+
+	/** Each row of Reports and Unified has the link, with who connects as the client, whichever end the list holds. */
+	#[DataProvider('rows')]
+	public function testEachRowOfReportsHasTheLink(string $function, array $row, ?string $query): void
+	{
+		require_once __DIR__ . '/AlertsPageLoader.php';
+		pfb_test_load_alerts_page_functions();
+		$saved = $GLOBALS;
+		try {
+			foreach (['Reports' => [], 'Unified' => ['+']] as $mode => $mark) {
+				$GLOBALS['pfb'] = ['filterlogentries' => FALSE, 'asn_reporting' => 'disabled', 'supp' => ''] + array_fill_keys(['unidnsbl', 'unidnsbl2', 'uniupstream', 'uniupstream2', 'unireply', 'unireply2',
+					'uniblock', 'uniblock2', 'unipermit', 'unipermit2', 'unimatch', 'unimatch2'], 'none');
+				$GLOBALS['clists'] = ['dnsbl' => ['options' => []], 'dnsblwhitelist' => ['data' => []], 'ipwhitelist4' => [], 'ipwhitelist6' => []];
+				foreach (['local_hosts', 'dnsbl_int', 'filterfieldsarray', 'dnsbl_unlock', 'ip_unlock', 'continents'] as $name) {
+					$GLOBALS[$name] = [];
+				}
+				$GLOBALS['dup'] = $GLOBALS['counter'] = array_fill_keys(['DNSBL', 'DNS', 'Block', 'Permit', 'Match', 'Unified'], 0);
+				$GLOBALS['pfbentries'] = 1000;
+				$GLOBALS['skipcount'] = 0;
+				$GLOBALS['ipfilterlimit'] = $GLOBALS['dnsblfilterlimit'] = $GLOBALS['dnsfilterlimit'] = FALSE;
+				ob_start();
+				if ($function === 'convert_ip_log') {
+					convert_ip_log($mode, [...$row, ...$mark], '', ['block' => 'Block', 'pass' => 'Permit', 'match' => 'Match'][$row[4]]);
+				} else {
+					$function($mode, $row);
+				}
+				$html = (string) ob_get_clean();
+				$this->assertStringContainsString('<tr', $html);
+				preg_match_all('~href="/pfblockerng/pfblockerng_diagnostics\.php\?([^"]+)"~', $html, $found);
+				$this->assertSame($query === NULL ? [] : [$query], array_map('html_entity_decode', $found[1]), $mode);
+			}
+		} finally {
+			foreach (array_diff_key($GLOBALS, $saved) as $name => $_) {
+				unset($GLOBALS[$name]);
+			}
+			foreach ($saved as $name => $value) {
+				$GLOBALS[$name] = $value;
+			}
+		}
+	}
+
+	public static function rows(): array
+	{
+		// CrowdSec's table: a row that is shown as it was logged, so Core is not asked
+		$ip = static fn (string $action, string $dir): array => ['2026-11-21 10:00:00', '177400401', 'igb0', 'WAN', $action, 4, '6', 'TCP-S', '203.0.113.50', '192.0.2.8',
+			'51234', '22', $dir, 'Unk', 'crowdsec_v4', 'Unknown', 'CrowdSec', 'Unknown', 'Unknown', 'Unknown', '', ''];
+		$in = 'sim_target=192.0.2.8&sim_client=203.0.113.50&sim_direction=in&sim_proto=tcp&sim_port=22&sim_interface=igb0';
+		$dnsbl = ['DNSBL-python', '2026-01-01 00:00:00', 'www.a.example', '192.0.2.8', 'Python', 'DNSBL_TLD', 'Group', 'a.example', 'Feed', '0', 'AAAA'];
+		$reply = static fn (string $type, string $name): array => ['DNS-reply', '2026-01-01 00:00:00', 'reply', $type, 'A', '60', $name, '192.0.2.8', '198.51.100.7', 'US'];
+		return [
+			'a block of what came in' => ['convert_ip_log', $ip('block', 'in'), $in],
+			'a permit' => ['convert_ip_log', $ip('pass', 'in'), $in],
+			'a match' => ['convert_ip_log', $ip('match', 'in'), $in],
+			'a block of what went out' => ['convert_ip_log', $ip('block', 'out'), 'sim_target=192.0.2.8&sim_client=203.0.113.50&sim_direction=out&sim_proto=tcp&sim_port=22'],
+			'DNSBL: the name asked, not the one listed' => ['convert_dnsbl_log', $dnsbl, 'sim_target=www.a.example&sim_client=192.0.2.8&sim_qtype=AAAA'],
+			'an upstream block' => ['convert_dnsbl_log', array_replace($dnsbl, [5 => 'Upstream_Block', 10 => 'A']), 'sim_target=www.a.example&sim_client=192.0.2.8&sim_qtype=A'],
+			'a DNS reply' => ['convert_dns_reply_log', $reply('A', 'a.example'), 'sim_target=a.example&sim_client=192.0.2.8&sim_qtype=A'],
+			'an address looked up' => ['convert_dns_reply_log', $reply('PTR', '7.100.51.198.in-addr.arpa'), NULL],
+			'a control command' => ['convert_dns_reply_log', $reply('TXT', 'python_control.disable'), NULL],
+		];
+	}
+
+	/** The address bar can hold anything: no list, and no other field. */
+	public function testOnlyTheFieldsOfTheFormAreFilledIn(): void
+	{
+		$this->assertSame(['sim_target' => 'a.example'], pfb_simulator_prefill(['sim_target' => 'a.example', 'sim_client' => ['x'], 'sim_interface' => 'lan; id', 'export' => '1', 'simulate' => '1'], ['lan' => 'LAN']));
+		$this->assertSame([], pfb_simulator_prefill([], ['lan' => 'LAN']));
 	}
 
 	// ---- the verdict -----------------------------------------------------------------------------

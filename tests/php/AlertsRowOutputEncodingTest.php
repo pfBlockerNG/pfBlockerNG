@@ -174,6 +174,7 @@ final class AlertsRowOutputEncodingTest extends TestCase
         $this->assertStringContainsString('CleanGroup', $html, 'a benign group name must render verbatim');
         // And it must not have been mangled into entities.
         $this->assertStringNotContainsString('&lt;', $html, 'benign input must not produce stray entities');
+        $html = preg_replace('/href="[^"]*"/', '', $html); // a link has a & between its parameters
         $this->assertStringNotContainsString('&amp;', $html, 'benign input has no & to encode');
     }
 
