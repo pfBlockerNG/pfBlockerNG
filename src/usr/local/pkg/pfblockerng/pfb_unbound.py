@@ -9139,8 +9139,9 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         ):
             validate.append(q_name_original)
 
-            # One CNAME here is DNS64's IPv6 reverse or a validating client's alias, and a
-            # block is remembered for every type of the name, SafeSearch included (issue #6071).
+            # A lone CNAME is left alone for reverse lookups, for DS and DNSKEY, which a validating
+            # client needs, and for a SafeSearch name: a block is remembered for every type of a
+            # name and would end its redirect (issue #6071).
             an_numrrsets = qstate.return_msg.rep.an_numrrsets if qstate.return_msg else 0
             if pfb["python_cname"] and (
                 an_numrrsets > 1

@@ -2994,8 +2994,8 @@ class TestOperateDnsbl:
         ids=["DS", "DNSKEY", "validators-DS", "reverse-lookup-IPv6", "safesearch-TXT", "safesearch-CNAME"],
     )
     def test_a_lone_cname_that_is_left_alone(self, monkeypatch: Any, qname: str, qtype: int, is_valrec: int) -> None:
-        # issue #6071: a validating client needs DS and DNSKEY; DNS64 answers an IPv6 reverse lookup with one CNAME;
-        # a verdict on another type of a SafeSearch name would end the redirect of its addresses.
+        # issue #6071: a validating client needs DS and DNSKEY, reverse lookups stay as they were, and a verdict on
+        # another type of a SafeSearch name would end the redirect of its addresses.
         self._enable(monkeypatch)
         pfb_unbound.pfb["python_cname"] = True
         monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
@@ -3018,6 +3018,28 @@ class TestOperateDnsbl:
 
         assert qstate.return_msg is reply, "the answer was replaced"
         assert not _is_block(pfb_unbound.decisionDB.get(qname)), "a later question of any type would be blocked"
+
+    @pytest.mark.parametrize(
+        ("qname", "qtype"),
+        [("orig.com", 43), ("orig.com", 48), ("1.2.0.0.2.0.c.ip6.arpa", 12), ("duck.example", RR_TXT)],
+        ids=["DS", "DNSKEY", "reverse-lookup-IPv6", "safesearch-TXT"],
+    )
+    def test_a_cname_with_records_is_judged_for_every_question(self, monkeypatch: Any, qname: str, qtype: int) -> None:
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: "evil-cname.com")
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        monkeypatch.setitem(pfb_unbound.pfb, "safeSearchDB", True)
+        monkeypatch.setitem(pfb_unbound.safeSearchDB, "duck.example", {"A": "cname", "AAAA": "safe.duck.example"})
+        add_data("evil-cname.com", log="1", index=0)
+        set_feed_group(0, "F", "G")
+        reply = self._cname_reply(f"{qname}.")
+        reply.rep.flags = 0
+        qstate = make_qstate(f"{qname}.", qtype=qtype, q_ip="1.2.3.4", return_msg=reply)
+
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+
+        assert qstate.return_msg is not reply, "the answer was not judged"
 
     def test_cname_memoized_target_block_uses_original_qname(self, monkeypatch: Any) -> None:
         # Issue #3222: when the CNAME *target* is already memoized,
