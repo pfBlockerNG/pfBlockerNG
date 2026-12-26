@@ -170,6 +170,27 @@ func TestARenamedExemptAliasStaysExemptBeforeAnUpdate(t *testing.T) {
 	exempts("after the rename")
 }
 
+// Scenario (#6100): the first exempt alias waits like any other change.
+//
+// GIVEN the last Update applied Enforce without an exempt alias
+// WHEN one is saved and Core reads the settings
+// THEN Enforce exempts nothing.
+func TestTheFirstExemptAliasWaitsForAnUpdate(t *testing.T) {
+	zta := func(mode, alias string) map[string]any {
+		return map[string]any{"ztaMode": mode, "ztaInterfaces": "lan", "ztaExempt": alias}
+	}
+	r := newClientsRigOf(t, loadedAliases(consoles), loadedSchedules(map[string][]platform.ScheduleRange{}), zta("tag", ""))
+	recordApplied(t, r.state, map[string]map[string]any{"pfbdns": zta("enforce", "")})
+	rereadOwn(r, 100, zta("enforce", "Consoles"))
+	waitFor(t, func() bool { // Enforce shows that the settings read with the alias are in force
+		c := r.replaced.Load()
+		return c != nil && len(c.Enforce) > 0
+	})
+	if c := r.replaced.Load(); len(c.ExemptTo) != 0 {
+		t.Errorf("the saved alias exempts %v", c.ExemptTo)
+	}
+}
+
 // Scenario (#6100): a platform whose settings file has pfB-DNS on from the first start does not wait for an Update.
 //
 // GIVEN an empty state directory but for the platform's data, and a settings file with pfB-DNS on

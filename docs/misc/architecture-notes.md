@@ -2419,7 +2419,8 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
   limits, DNS servers, Transport, reply cache and decision cache size; DNSBL Control; the DNS Reply and other log settings; the SPOA switch
   with its alias filter;
 - CrowdSec, which is independent of Updates: its save applies it, marks nothing pending, and with a manual XMLRPC sync of scope `policy`
-  sends its section alone to the peers, within the page request (a peer that does not answer delays the page by up to the sync timeout);
+  sends the policy to the peers, within the page request (a peer that does not answer delays the page by up to the sync timeout). It is
+  the whole policy, as in pfSense's own HA sync: a peer empties each section a payload lacks. So changes that still wait here go along;
 - the end of the metrics export: turning it off stops Core's runs at once, and the Update removes what it exported; turning it on waits;
 - temporary unlocks, locks and bypasses.
 

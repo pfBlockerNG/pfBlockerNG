@@ -325,7 +325,8 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 		var missing []string
 		h.mode = pfbSettings(in.pfbdns).text("ztaMode")
 		aliases := h.held.Load().aliases.Aliases
-		if _, found := aliases[pfbSettings(in.pfbdns).text("ztaExempt")]; !found { // a renamed alias has its new name in the saved settings only
+		exempt := pfbSettings(in.pfbdns).text("ztaExempt")
+		if _, found := aliases[exempt]; !found && exempt != "" { // a renamed alias has its new name in the saved settings only
 			if saved, err := h.settings.GetClear("pfbdns"); err == nil {
 				in.pfbdns["ztaExempt"] = saved["ztaExempt"]
 			}

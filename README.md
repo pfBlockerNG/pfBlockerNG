@@ -166,7 +166,8 @@ the result to pfSense. What changes for you:
 - **How a service runs applies when you save:** the ports, certificate, addresses,
   DNS servers and limits of pfB-DNS, DNS Reply Logging, DNSBL Control and SPOA.
 - **CrowdSec** is independent of Updates. Its page applies a change when you save
-  and, with a manual XMLRPC sync of scope "Policy", sends it to the other nodes.
+  and, with a manual XMLRPC sync of scope "Policy", sends the whole policy to the
+  other nodes, with the changes that still wait here.
 - **Temporary DNSBL unlocks** from the Alerts page are held by Core and take
   effect within about 10 seconds, when pfB-DNS next reads them.
 - **Removed command-line verbs:** `pfblockerng.php dc`, `dcc`, `bu`, `al`,

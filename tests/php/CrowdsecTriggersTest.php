@@ -238,8 +238,10 @@ final class CrowdsecTriggersTest extends TestCase
 		if ($sent) {
 			$payload = $GLOBALS['pfb_test_xmlrpc_calls'][0][1];
 			$this->assertSame('http://192.0.2.7:8080', $payload['installedpackages']['pfblockerngcrowdsec']['config'][0]['lapi_url']);
-			$this->assertSame(['pfblockerngsync', 'pfblockerngcrowdsec'], array_keys($payload['installedpackages']), 'what waits on other pages stays here');
-			$this->assertArrayNotHasKey('digest', pfb_sync_send_state_read($GLOBALS['pfb']['outpostdir'])['attempts'][0], 'the policy was not sent');
+
+			$GLOBALS['config'] = self::node('on', 'on');
+			$this->assertSame(['installedpackages/pfblockerngcrowdsec'], array_keys(pfblockerng_plugin_xmlrpc_recv($payload)),
+				'a peer keeps the rest of its policy: a section that the payload does not have would be emptied there');
 		}
 	}
 

@@ -20129,8 +20129,8 @@ function pfb_remove_config_settings() {
 }
 
 
-/* Uses XMLRPC to synchronize the changes to a remote node; $only: these sections of the policy alone (NULL: all of it) */
-function pfblockerng_sync_on_changes(?array $only = NULL) {
+/* Uses XMLRPC to synchronize the changes to a remote node */
+function pfblockerng_sync_on_changes() {
 	global $pfb;
 
 	// Create array of sync settings and exit if sync is disabled.
@@ -20175,9 +20175,9 @@ function pfblockerng_sync_on_changes(?array $only = NULL) {
 				break;
 		}
 		if (isset($rs)) {
-			// Every entry carries the digest of the payload this pass sent; the legacy scopes and a part of the policy have none.
+			// Every entry carries the digest of the payload this pass sent; the legacy scopes have none.
 			$attempts = array();
-			$digest   = $scope === 'policy' && $only === NULL ? pfb_sync_policy_current_digest() : NULL;
+			$digest   = $scope === 'policy' ? pfb_sync_policy_current_digest() : NULL;
 			foreach ($rs as $sh) {
 				// Only sync enabled replication targets
 				if ($sh['varsyncdestinenable']) {
@@ -20225,7 +20225,7 @@ function pfblockerng_sync_on_changes(?array $only = NULL) {
 					if ($validate) {
 						pfb_logger("\n Sync with [ {$protocol}://{$sync_to_ip_display}:{$port} ] ...", 1);
 						$client_error = NULL;
-						$success = pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, $client_error, $only);
+						$success = pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, $client_error);
 						$attempt = array('target' => "{$sync_to_ip_display}:{$port}", 'time' => time(), 'outcome' => $success ? 'sent' : 'failed');
 						if (!$success) {
 							$attempt['error'] = (string) $client_error;
@@ -20866,7 +20866,7 @@ function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, 
 }
 
 /* Do the actual XMLRPC sync */
-function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, &$error = NULL, ?array $only = NULL) {
+function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, &$error = NULL) {
 	global $g;
 	$success = TRUE;
 
@@ -20884,7 +20884,7 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 	if ($scope === 'policy') {
 		$method = 'restore_config_section';
 
-		$stored = pfb_sync_stored_sections($only);
+		$stored = pfb_sync_stored_sections();
 
 		// Normalize each leaf as write_config persists it, then build the payload with core's
 		// own expression so both transports put the same array on the wire (#3452).
