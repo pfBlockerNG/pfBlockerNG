@@ -2865,7 +2865,7 @@ class TestOperateDnsbl:
     @staticmethod
     def _cname_reply(orig_qname: str = "orig.com.") -> types.SimpleNamespace:
         # A resolved answer carrying a CNAME chain: a CNAME rrset + an A rrset
-        # (an_numrrsets > 1) -- the exact shape operate()'s CNAME walk reads. The
+        # -- the exact shape operate()'s CNAME walk reads. The
         # CNAME target string comes from convert_other(rr_data) (monkeypatched in the
         # tests to the blocked target). Mirrors a real "orig -> CNAME -> target -> A".
         cname_rrset = types.SimpleNamespace(
@@ -2909,6 +2909,137 @@ class TestOperateDnsbl:
         )
         answers = DNSMessage.instances[-1].answer
         assert any(a.startswith("orig.com. ") for a in answers), f"expected a match in {answers!r}"
+
+    @pytest.mark.parametrize(
+        ("target", "listed", "validation", "blocked"),
+        [
+            ("evil-cname.com", True, True, True),
+            ("fine-cname.com", False, True, False),
+            ("evil-cname.com", True, False, False),
+        ],
+        ids=["listed-target", "target-not-listed", "validation-off"],
+    )
+    @pytest.mark.parametrize("qtype", [RR_A, RR_AAAA, RR_TXT])
+    def test_answer_that_is_one_cname(
+        self, monkeypatch: Any, qtype: int, target: str, listed: bool, validation: bool, blocked: bool
+    ) -> None:
+        # issue #6071: a target without a record of the asked type leaves an answer of the CNAME alone.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = validation
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        if listed:
+            add_data(target, log="1", index=0)
+            set_feed_group(0, "F", "G")
+        cname = types.SimpleNamespace(
+            rk=types.SimpleNamespace(type_str="CNAME"),
+            entry=types.SimpleNamespace(data=types.SimpleNamespace(count=1, rr_data=[_rr_dname(target)])),
+        )
+        reply = types.SimpleNamespace(
+            rep=types.SimpleNamespace(security=0, an_numrrsets=1, rrsets=[cname], flags=0, ttl=300),
+            qinfo=types.SimpleNamespace(qname_str="orig.com.", qname_list=["orig", "com"]),
+        )
+        qstate = make_qstate("orig.com.", qtype=qtype, q_ip="1.2.3.4", return_msg=reply)
+
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+
+        assert (qstate.return_msg is not reply) is blocked, f"answer replaced: {qstate.return_msg is not reply!r}"
+        entry = pfb_unbound.decisionDB.get("orig.com")
+        assert _is_block(entry) is blocked, f"expected block={blocked!r}, got {entry!r}"
+        if blocked:
+            assert entry.dnsbl.b_type == "DNSBL_CNAME", f"expected 'DNSBL_CNAME', got {entry.dnsbl.b_type!r}"
+
+    @pytest.mark.parametrize(
+        ("qname", "qtype", "whitelisted", "blocked"),
+        [
+            ("orig.com", 5, False, True),
+            ("orig.com", RR_A, True, False),
+            ("1.2.0.192.in-addr.arpa", 12, False, False),
+        ],
+        ids=["question-of-type-CNAME", "whitelisted-alias", "reverse-lookup"],
+    )
+    def test_who_is_judged_by_a_lone_cname(
+        self, monkeypatch: Any, qname: str, qtype: int, whitelisted: bool, blocked: bool
+    ) -> None:
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        add_data("evil-cname.com", log="1", index=0)
+        set_feed_group(0, "F", "G")
+        if whitelisted:
+            add_white(qname)
+        cname = types.SimpleNamespace(
+            rk=types.SimpleNamespace(type_str="CNAME"),
+            entry=types.SimpleNamespace(data=types.SimpleNamespace(count=1, rr_data=[_rr_dname("evil-cname.com")])),
+        )
+        reply = types.SimpleNamespace(
+            rep=types.SimpleNamespace(security=0, an_numrrsets=1, rrsets=[cname], flags=0, ttl=300),
+            qinfo=types.SimpleNamespace(qname_str=f"{qname}.", qname_list=qname.split(".")),
+        )
+        qstate = make_qstate(f"{qname}.", qtype=qtype, q_ip="1.2.3.4", return_msg=reply)
+
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+
+        assert (qstate.return_msg is not reply) is blocked, f"answer replaced: {qstate.return_msg is not reply!r}"
+
+    @pytest.mark.parametrize(
+        ("qname", "qtype", "is_valrec"),
+        [
+            ("orig.com", 43, 0),
+            ("orig.com", 48, 0),
+            ("orig.com", 43, 1),
+            ("1.2.0.0.2.0.c.ip6.arpa", 12, 0),
+            ("duck.example", RR_TXT, 0),
+            ("duck.example", 5, 0),
+        ],
+        ids=["DS", "DNSKEY", "validators-DS", "reverse-lookup-IPv6", "safesearch-TXT", "safesearch-CNAME"],
+    )
+    def test_a_lone_cname_that_is_left_alone(self, monkeypatch: Any, qname: str, qtype: int, is_valrec: int) -> None:
+        # issue #6071: a validating client needs DS and DNSKEY, reverse lookups stay as they were, and a verdict on
+        # another type of a SafeSearch name would end the redirect of its addresses.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        monkeypatch.setitem(pfb_unbound.pfb, "safeSearchDB", True)
+        monkeypatch.setitem(pfb_unbound.safeSearchDB, "duck.example", {"A": "cname", "AAAA": "safe.duck.example"})
+        add_data("evil-cname.com", log="1", index=0)
+        set_feed_group(0, "F", "G")
+        cname = types.SimpleNamespace(
+            rk=types.SimpleNamespace(type_str="CNAME"),
+            entry=types.SimpleNamespace(data=types.SimpleNamespace(count=1, rr_data=[_rr_dname("evil-cname.com")])),
+        )
+        reply = types.SimpleNamespace(
+            rep=types.SimpleNamespace(security=0, an_numrrsets=1, rrsets=[cname], flags=0, ttl=300),
+            qinfo=types.SimpleNamespace(qname_str=f"{qname}.", qname_list=qname.split(".")),
+        )
+        client = None if is_valrec else "1.2.3.4"
+        qstate = make_qstate(f"{qname}.", qtype=qtype, q_ip=client, return_msg=reply, is_valrec=is_valrec)
+
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+
+        assert qstate.return_msg is reply, "the answer was replaced"
+        assert not _is_block(pfb_unbound.decisionDB.get(qname)), "a later question of any type would be blocked"
+
+    @pytest.mark.parametrize(
+        ("qname", "qtype"),
+        [("orig.com", 43), ("orig.com", 48), ("1.2.0.0.2.0.c.ip6.arpa", 12), ("duck.example", RR_TXT)],
+        ids=["DS", "DNSKEY", "reverse-lookup-IPv6", "safesearch-TXT"],
+    )
+    def test_a_cname_with_records_is_judged_for_every_question(self, monkeypatch: Any, qname: str, qtype: int) -> None:
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: "evil-cname.com")
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        monkeypatch.setitem(pfb_unbound.pfb, "safeSearchDB", True)
+        monkeypatch.setitem(pfb_unbound.safeSearchDB, "duck.example", {"A": "cname", "AAAA": "safe.duck.example"})
+        add_data("evil-cname.com", log="1", index=0)
+        set_feed_group(0, "F", "G")
+        reply = self._cname_reply(f"{qname}.")
+        reply.rep.flags = 0
+        qstate = make_qstate(f"{qname}.", qtype=qtype, q_ip="1.2.3.4", return_msg=reply)
+
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+
+        assert qstate.return_msg is not reply, "the answer was not judged"
 
     def test_cname_memoized_target_block_uses_original_qname(self, monkeypatch: Any) -> None:
         # Issue #3222: when the CNAME *target* is already memoized,

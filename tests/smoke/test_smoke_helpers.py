@@ -309,7 +309,7 @@ def test_abp_inject_snippet_emits_custom_list() -> None:
 # 7) Stub CNAME chain (issue #41) — PURE, no VM
 #    Pin the stub's CNAME-chain answer so a regression goes RED without a booted
 #    VM: a registered name must answer with a 2-rrset chain (CNAME + the target's
-#    sentinel) so a forwarding Unbound surfaces an_numrrsets > 1; an UNregistered
+#    sentinel) that a forwarding Unbound hands to the module whole; an UNregistered
 #    name still gets the plain single-rrset sentinel.
 # --------------------------------------------------------------------------- #
 
@@ -328,9 +328,8 @@ def _stub_answer(server: _StubDnsServer, name: str, rtype: str) -> object:
 def test_stub_cname_chain_is_two_rrsets_and_consistent() -> None:
     """A CNAME chain answers ``src CNAME tgt`` + the TARGET's own A/AAAA (2 rrsets).
 
-    That 2-rrset answer is what makes a forwarding Unbound expose ``an_numrrsets > 1``
-    to pfb_unbound.py's CNAME walk (a raw Unbound ``local-data`` CNAME would yield a
-    single rrset — Unbound does not chase it). And it must be CONSISTENT: the A query
+    A forwarding Unbound hands that answer to pfb_unbound.py's CNAME walk (it answers a
+    raw ``local-data`` CNAME without asking the module). And it must be CONSISTENT: the A query
     chains to the target's IPv4, the AAAA query to the target's IPv6 — the target's
     OWN registered addresses, not a generic sentinel.
     """

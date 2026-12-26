@@ -292,7 +292,7 @@ class DnsblCase:
     custom_domains: list[str] = field(default_factory=list)
     # cname_validation -> the "CNAME Validation" toggle (CFG_DNSBL_SETTINGS/pfb_cname
     # 'on', inc:852 -> ini python_cname). When on, pfb_unbound.py walks a resolved
-    # answer's CNAME chain (operate(), gated on python_cname + an_numrrsets>1) and
+    # answer's CNAME chain (operate(), gated on python_cname) and
     # blocks the ORIGINAL name if any CNAME target is on the blocklist (re-attributed
     # to the queried name, b_type '_CNAME'). Off (default): only the queried name is
     # checked, so a name whose CNAME target is blocked still resolves.
