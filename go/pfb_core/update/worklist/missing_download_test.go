@@ -2,6 +2,7 @@ package worklist
 
 import (
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -71,16 +72,13 @@ func TestAQuarterHourLeavesAFeedItCannotDownload(t *testing.T) {
 				in.SkipFeed, in.Failures = 2, map[string]int{"A_v4": 2}
 				return in
 			}},
-		"its last download made no list": {in: func(in Input) Input {
+		"tried today without a list": {in: func(in Input) Input {
 			in.Unmade = []string{"ipv4:A_v4"}
 			return in
 		}},
 	} {
 		for kept, keep := range scheduledOrKept {
 			for when, in := range quarterHours {
-				if in.Feeds != nil {
-					continue // it always walks
-				}
 				f, hits, _ := keptFixture(t, keep)
 				f.lost(t)
 				if tc.set != nil {
@@ -92,7 +90,8 @@ func TestAQuarterHourLeavesAFeedItCannotDownload(t *testing.T) {
 				if DownloadMissing(f.input(in)) {
 					t.Errorf("%s, %s: a download is missing", name, kept)
 				}
-				if plan, _ := f.update(t, in); plan.Decision != Nothing || len(plan.Items) != 0 || hits.Load() != 0 {
+				idle := map[bool]Decision{true: Now, false: Nothing}[in.Feeds != nil] // a feed that is due always walks
+				if plan, _ := f.update(t, in); plan.Decision != idle || len(plan.Items) != 0 || hits.Load() != 0 {
 					t.Errorf("%s, %s, %s: expected no work, actual %+v after %d requests", name, kept, when, plan.Items, hits.Load())
 				}
 			}
@@ -113,9 +112,46 @@ func TestAMissingDownloadWaitsForItsCredential(t *testing.T) {
 	}
 }
 
-// Scenario: such a feed is due though its last download made no list
+// Scenario: scheduled updates are off, and a quarter hour runs an Update for an Extra that is due
+// THEN it asks no source for the missing download.
+func TestAnExtrasUpdateDownloadsNoFeedWithScheduledUpdatesOff(t *testing.T) {
+	t.Parallel()
+	for on, want := range map[bool]int32{false: 0, true: 1} {
+		f, hits, _ := keptFixture(t, keptBy["Never"])
+		f.lost(t)
+		in := f.input(Input{Trigger: "scheduled"})
+		in.Settings["schedule"] = map[string]any{"scheduledUpdates": on}
+		for _, item := range build(t, in).Items {
+			f.stage.Run(t.Context(), item.Feed, item.Change)
+		}
+		if hits.Load() != want {
+			t.Errorf("scheduled updates on: %v: %d requests, want %d", on, hits.Load(), want)
+		}
+	}
+}
+
+// Scenario: an Extra changed its data at a quarter hour at which a download is missing
+// THEN the Update passes over every feed, as it does without the loss: the Custom List is made again too, and the feed is downloaded.
+func TestAChangedExtraStillPassesOverEveryFeed(t *testing.T) {
+	t.Parallel()
+	for kept, keep := range scheduledOrKept {
+		f, hits, _ := keptFixture(t, keep)
+		f.lost(t)
+		f.group["customList"] = "198.51.100.9"
+		var ran []string
+		plan, _ := f.update(t, Input{Trigger: "scheduled", ExtrasChanged: true})
+		for _, item := range plan.Items {
+			ran = append(ran, item.Feed.ID)
+		}
+		if want := []string{"ipv4:A_v4", "custom:ipv4:G4"}; !slices.Equal(ran, want) || hits.Load() != 1 {
+			t.Errorf("%s: ran %q with %d requests, want %q with one", kept, ran, hits.Load(), want)
+		}
+	}
+}
+
+// Scenario: such a feed is due though it was tried today
 // WHEN the scheduled Update that names it runs THEN it asks the source: only the quarter hours in between leave it.
-func TestADueFeedIsDownloadedThoughItsLastDownloadMadeNoList(t *testing.T) {
+func TestADueFeedIsDownloadedThoughItWasTriedToday(t *testing.T) {
 	t.Parallel()
 	f, hits, _ := keptFixture(t, func(*fixture) {})
 	f.lost(t)

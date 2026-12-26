@@ -76,38 +76,37 @@ func TestAQuarterHourDownloadsWhatIsMissing(t *testing.T) {
 }
 
 // Scenario Outline: the source does not give the feed a list
-// GIVEN the same feed, nothing else due, and a limit of two failed downloads a day
+// GIVEN the same feed set to Never, nothing else due, and a limit of two failed downloads a day
 // WHEN its server answers 404 THEN two quarter hours ask it, and no later one;
-// WHEN its server answers with a download that has no entry THEN one quarter hour asks it: a download that made no list is not saved, and
-// would be missing each time.
+// WHEN its server answers with a download that has no entry THEN one quarter hour of the day asks it: a download that made no list is
+// not saved, and would be missing each time.
 // The list of the feed stays in use.
 func TestQuarterHoursStopAskingASourceThatGivesNoList(t *testing.T) {
-	for kept, keep := range goodKept {
-		for name, tc := range map[string]struct {
-			answer func(w *waitingCore)
-			want   int
-		}{
-			"404":               {func(w *waitingCore) { delete(w.source, "/good") }, 2},
-			"no entry":          {func(w *waitingCore) { w.source["/good"] = "nothing that is an address\n" }, 1},
-			"scheduled is off":  {func(w *waitingCore) { w.ingest["scheduledWorkDisabled"] = true; w.place("tok-A") }, 0},
-			"the package's off": {func(w *waitingCore) { w.ingest["packageDisabled"] = true; w.place("tok-A") }, 0},
-		} {
-			t.Run(kept+", "+name, func(t *testing.T) {
-				w := newWaitingCore(t, false, func(w *waitingCore) { keep(w); w.ingest["skipFeedLimit"] = 2 })
-				tc.answer(w)
-				w.loseGood(false)
-				var asked []bool
-				for range 4 {
-					asked = append(asked, len(w.asksAt()) != 0)
-				}
-				want := []bool{tc.want > 0, tc.want > 1, false, false}
-				if !slices.Equal(asked, want) {
-					t.Errorf("the quarter hours that asked = %v, want %v", asked, want)
-				}
-				if got := w.ipSet("Abuse"); got != "93.184.216.0/22" {
-					t.Errorf("the set is %q, want the last one", got)
-				}
-			})
-		}
+	for name, tc := range map[string]struct {
+		answer func(w *waitingCore)
+		want   []bool // the quarter hours that ask, and that run an Update
+	}{
+		"404":               {func(w *waitingCore) { delete(w.source, "/good") }, []bool{true, true, false, false}},
+		"no entry":          {func(w *waitingCore) { w.source["/good"] = "nothing that is an address\n" }, []bool{true, false, false, false}},
+		"scheduled is off":  {func(w *waitingCore) { w.ingest["scheduledWorkDisabled"] = true; w.place("tok-A") }, make([]bool, 4)},
+		"the package's off": {func(w *waitingCore) { w.ingest["packageDisabled"] = true; w.place("tok-A") }, make([]bool, 4)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWaitingCore(t, false, func(w *waitingCore) { goodKept["Never"](w); w.ingest["skipFeedLimit"] = 2 })
+			tc.answer(w)
+			w.loseGood(false)
+			var asked, ran []bool
+			for range 4 {
+				runs := w.apply.runs()
+				asked = append(asked, len(w.asksAt()) != 0)
+				ran = append(ran, w.apply.runs() != runs)
+			}
+			if !slices.Equal(asked, tc.want) || !slices.Equal(ran, tc.want) {
+				t.Errorf("the quarter hours that asked = %v and that applied = %v, want %v", asked, ran, tc.want)
+			}
+			if got := w.ipSet("Abuse"); got != "93.184.216.0/22" {
+				t.Errorf("the set is %q, want the last one", got)
+			}
+		})
 	}
 }
