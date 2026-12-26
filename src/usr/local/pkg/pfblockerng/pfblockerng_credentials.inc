@@ -155,12 +155,12 @@ function pfb_feed_row_identify(array $row, array $feeds): array {
  * it is the same, so it downloads what it did. Any other is a variant of the feed, with the source it has.
  */
 function pfb_feed_row_link(array $row, array $feed): array {
-	$row = ['catalog_feed' => $feed['id']] + array_diff_key($row, ['catalog_source' => '', 'catalog_script' => '']);
+	$row = ['catalog_feed' => $feed['id']] + $row;
 	if (($row['url'] ?? NULL) !== $feed['url'] || !pfb_catalog_source_usable($row, $feed)
 	    || pfb_feed_source_cells($row) != pfb_feed_source_cells(pfb_catalog_feed_row($feed))) {
 		return $row;
 	}
-	return $row + ['catalog_source' => 'on'] + (($row['script_pre'] ?? '') === ($feed['script'] ?? '') ? ['catalog_script' => 'on'] : []);
+	return ['catalog_source' => 'on'] + (($row['script_pre'] ?? '') === ($feed['script'] ?? '') ? ['catalog_script' => 'on'] : []) + $row;
 }
 
 /**
@@ -349,7 +349,7 @@ function pfb_feed_credentials_convert(array $sections): array {
 				if (is_array($row) && is_string($row['url'] ?? NULL) && ($row['credential'] ?? '') === '' && ($row['state'] ?? '') !== 'Flex'
 				    && is_string($row['format'] ?? '') && !in_array(strtolower($row['format'] ?? ''), PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)) {
 					$rows[] = [$path, $g, $r, $row, "{$kind} | " . $text($group['aliasname'] ?? '') . ' | ' . $text($row['header'] ?? ''),
-						in_array('Disabled', [$group['action'] ?? '', $row['state'] ?? ''], TRUE)];
+						in_array('Disabled', [$group['action'] ?? '', $row['state'] ?? ''], TRUE), strtolower($kind)];
 				}
 			}
 		}
@@ -358,7 +358,7 @@ function pfb_feed_credentials_convert(array $sections): array {
 
 	$held = pfb_credential_sets();
 	$new = $changed = $moved = $kept = [];
-	foreach ($rows as [$path, $g, $r, $row, $name]) {
+	foreach ($rows as [$path, $g, $r, $row, $name, , $gtype]) {
 		foreach ($feeds as $feed) {
 			$values = pfb_catalog_feed_values($row['url'], $feed);
 			if ($values === NULL) {
@@ -372,7 +372,8 @@ function pfb_feed_credentials_convert(array $sections): array {
 				$new[$set] = ($new[$set] ?? []) + array_diff_key($values, $has);
 				$held[$set] = $values + $has;
 				$row = pfb_feed_source_cells(pfb_catalog_feed_row($feed)) + $row;
-				$sections[$path][$g]['row'][$r] = isset($row['id'], $feed['id']) ? pfb_feed_row_link($row, $feed) : $row;
+				$own = is_string($row['catalog_feed'] ?? NULL) ? pfb_catalog_feeds($gtype)[$row['catalog_feed']] ?? NULL : NULL;
+				$sections[$path][$g]['row'][$r] = $own === NULL ? $row : pfb_feed_row_link($row, $own);
 				$changed[$path] = $sections[$path];
 				$moved[] = [$name, $set];
 			}
