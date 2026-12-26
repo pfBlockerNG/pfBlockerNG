@@ -78,7 +78,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->savedGlobals = [];
 		unset(
 			$GLOBALS['pfb_test_service_calls'], $GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_write_config_calls'],
-			$GLOBALS['pfb_test_service_hook'], $GLOBALS['pfb_test_write_config_hook'], $GLOBALS['pfb_test_process_running'],
+			$GLOBALS['pfb_test_cert_create'], $GLOBALS['pfb_test_service_running'], $GLOBALS['pfb_test_service_hook'], $GLOBALS['pfb_test_write_config_hook'], $GLOBALS['pfb_test_process_running'],
 			$GLOBALS['pfb_test_xmlrpc_connection'], $GLOBALS['pfb_test_xmlrpc_connections'], $GLOBALS['pfb_test_xmlrpc_calls']
 		);
 		rmdir_recursive($this->dir);
@@ -447,6 +447,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 	public function testAccountingRecoveryReloadsAnIdenticalPublicationOnce(): void
 	{
 		$db = $this->arrangeAccountingFailure(FALSE);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '0');	// no web server serves, so the prior generation answers with no VIP
 		$this->runPass();
 		$published = pfb_dnsbl_reload_fingerprint($GLOBALS['pfb']);
 		$this->assertTrue($db->exec('DROP TRIGGER refuse'));
@@ -1102,6 +1103,241 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertStringContainsString('Sync terminated during boot process.', $this->passLog());
 		$this->assertServedStateIntact();
 		$this->assertSame([], $this->events('stop_service'));
+		$this->assertSame([], $this->lifecycleWrites());
+	}
+
+	/**
+	 * pfSense empties /var/etc at every boot, so the conf is gone although the on-disk generation still answers with the VIP. The record
+	 * of the published generation says so: conf and certificate are made again, and the VIP and the NAT stay.
+	 */
+	public function testBootResyncMakesTheConfAgainWhileThePublishedGenerationAnswersWithTheVip(): void
+	{
+		$this->arrange(['install' => TRUE, 'served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		unlink($GLOBALS['pfb']['dnsbl_conf']);
+		unlink($GLOBALS['pfb']['dnsbl_cert']);
+		$GLOBALS['pfb_test_cert_create'] = ['prv' => "KEY\n", 'crt' => "CERT\n"];
+
+		$this->runPass();
+
+		$this->assertStringContainsString('Sync terminated during boot process.', $this->passLog());
+		$this->assertServedStateIntact();
+		$this->assertSame(pfb_create_lighttpd(), file_get_contents($GLOBALS['pfb']['dnsbl_conf']));
+		$this->assertSame("KEY\nCERT\n", file_get_contents($GLOBALS['pfb']['dnsbl_cert']));
+		$this->assertSame([], $this->events('stop_service'));
+		$this->assertSame([], $this->lifecycleWrites());
+	}
+
+	/** @return array<string,array{bool}> */
+	public static function bootPasses(): array
+	{
+		return ['the pass of an installation' => [TRUE], 'the pass of a normal boot and of an upgrade' => [FALSE]];
+	}
+
+	/** pfSense ends its boot before it starts the packages, so the pass of a normal boot is a save pass like any other. */
+	#[DataProvider('bootPasses')]
+	public function testTheWebServerIsHeldWithoutAConfWhileThePublishedGenerationAnswersWithTheVip(bool $install): void
+	{
+		$this->arrange(['install' => $install, 'served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		unlink($GLOBALS['pfb']['dnsbl_conf']);
+		unlink($GLOBALS['pfb']['dnsbl_cert']);
+
+		$this->runPass();
+
+		$this->assertServedStateIntact();
+		$this->assertSame([], $this->events('stop_service'));
+		$this->assertCount(1, $this->events('restart_service'), 'the web server runs on the new files');
+		$this->assertSame([], $this->lifecycleWrites());
+	}
+
+	/** An update of the package stops the web server and leaves /var/etc alone: the files are there, the server is not. */
+	#[DataProvider('bootPasses')]
+	public function testAStoppedWebServerIsStartedAgainWhileThePublishedGenerationAnswersWithTheVip(bool $install): void
+	{
+		$this->arrange(['install' => $install, 'served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => FALSE];
+
+		$this->runPass();
+
+		$this->assertServedStateIntact();
+		$this->assertSame("serving\n", file_get_contents($GLOBALS['pfb']['dnsbl_conf']), 'the conf that is there stays');
+		$this->assertCount(1, $this->events('restart_service'));
+		$this->assertSame([], $this->lifecycleWrites());
+	}
+
+	/** The web server reads its certificate only when it starts. */
+	public function testAMissingCertificateIsMadeAndTheRunningWebServerRestarted(): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		unlink($GLOBALS['pfb']['dnsbl_cert']);
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => TRUE];
+
+		$this->runPass();
+
+		$this->assertServedStateIntact();
+		$this->assertCount(1, $this->events('restart_service'));
+	}
+
+	/** @return array<string,array{bool,bool}> the certificate can be made; the web server runs */
+	public static function heldRestarts(): array
+	{
+		return ['only the conf is missing' => [TRUE, TRUE], 'no certificate, and the server does not run' => [FALSE, FALSE]];
+	}
+
+	#[DataProvider('heldRestarts')]
+	public function testAHeldWebServerIsRestartedOnceFor(bool $certificate, bool $running): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		unlink($GLOBALS['pfb'][$certificate ? 'dnsbl_conf' : 'dnsbl_cert']);
+		$GLOBALS['pfb_test_cert_create'] = $certificate ? ['prv' => 'KEY', 'crt' => 'CERT'] : FALSE;
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => $running];
+
+		$this->runPass();
+
+		$this->assertCount(1, $this->events('restart_service'));
+	}
+
+	/** Without its certificate a restart would only end the web server that runs. */
+	public function testARunningHeldWebServerIsLeftAloneWhenItsCertificateCannotBeMade(): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		unlink($GLOBALS['pfb']['dnsbl_conf']);
+		unlink($GLOBALS['pfb']['dnsbl_cert']);
+		$GLOBALS['pfb_test_cert_create'] = FALSE;
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => TRUE];
+
+		$this->runPass();
+
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf']);
+		$this->assertSame([], $this->events('restart_service'));
+	}
+
+	/** @return array<string,array{?string}> */
+	public static function recordsWithoutTheVip(): array
+	{
+		return ['the last published lists answer with no VIP' => ['0'], 'no record' => [NULL]];
+	}
+
+	/** While the VIP is held its web server runs, whatever the record says: an update of the package stopped it. */
+	#[DataProvider('recordsWithoutTheVip')]
+	public function testAHeldWebServerThatStoppedIsStartedAgainWithoutTheRecordToo(?string $record): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE, 'up' => FALSE]);	// the Resolver has not loaded the new lists
+		if ($record !== NULL) {
+			file_put_contents($GLOBALS['pfb']['unbound_py_vip'], $record);
+		}
+		unlink($GLOBALS['pfb']['dnsbl_cert']);
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => FALSE];
+
+		$this->runPass();
+
+		$this->assertServedStateIntact();
+		$this->assertSame("serving\n", file_get_contents($GLOBALS['pfb']['dnsbl_conf']), 'the conf that is there stays');
+		$this->assertCount(1, $this->events('restart_service'));
+		$this->assertSame([], $this->events('stop_service'));
+	}
+
+	/** The start script ends the running server first and starts nothing without a configuration. */
+	public function testARunningHeldWebServerIsLeftAloneWhenItsConfCannotBeSaved(): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		$GLOBALS['pfb']['dnsbl_conf'] = "{$this->dir}/missing/lighty.conf";
+		unlink($GLOBALS['pfb']['dnsbl_cert']);
+		$GLOBALS['pfb_test_cert_create'] = ['prv' => 'KEY', 'crt' => 'CERT'];
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => TRUE];
+
+		$this->runPass();
+
+		$this->assertSame('KEYCERT', file_get_contents($GLOBALS['pfb']['dnsbl_cert']));
+		$this->assertSame([], $this->events('restart_service'));
+	}
+
+	#[DataProvider('bootPasses')]
+	public function testARunningHeldWebServerIsNotRestarted(bool $install): void
+	{
+		$this->arrange(['install' => $install, 'served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => TRUE];
+
+		$this->runPass();
+
+		$this->assertServedStateIntact();
+		$this->assertSame([], $this->events('restart_service'));
+	}
+
+	/** @return array<string,array{string,string}> the DNSBL setting that is gone */
+	public static function missingWebServerSettings(): array
+	{
+		return ['no VIP' => ['pfb_dnsvip4'], 'no HTTP port' => ['pfb_dnsport'], 'no HTTPS port' => ['pfb_dnsport_ssl']];
+	}
+
+	/** The configuration needs the address and both ports: without one of them the web server is taken down. */
+	#[DataProvider('missingWebServerSettings')]
+	public function testTheWebServerIsNotMadeAgainWithoutItsAddressAndPorts(string $key): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE]);
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', '');
+		config_set_path(self::DNSBL . "/{$key}", '');
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		unlink($GLOBALS['pfb']['dnsbl_conf']);
+
+		$this->runPass();
+
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_conf']);
+		$this->assertSame([], $this->events('restart_service'));
+	}
+
+	public function testAHeldWebServerWhoseFilesCannotBeMadeIsReported(): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '1');
+		$GLOBALS['pfb']['dnsbl_conf'] = "{$this->dir}/missing/lighty.conf";
+		$GLOBALS['pfb']['dnsbl_cert'] = "{$this->dir}/missing/cert.pem";
+
+		$this->runPass();
+
+		$log = (string) file_get_contents($GLOBALS['pfb']['errlog']);
+		$this->assertStringContainsString('DNSBL web server configuration could not be saved', $log);
+		$this->assertStringContainsString('DNSBL certificate could not be created', $log);
+	}
+
+	/** A published generation recorded as answering with no VIP needs no web server: the boot tears down as without a record. */
+	public function testBootResyncWithoutAConfTearsDownWhenThePublishedGenerationAnswersWithNoVip(): void
+	{
+		$this->arrange(['install' => TRUE, 'served' => TRUE, 'demand' => FALSE]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_vip'], '0');
+		unlink($GLOBALS['pfb']['dnsbl_conf']);
+
+		$this->runPass();
+
+		$this->assertSame([], $this->dnsblNat());
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_conf']);
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_cert']);
+	}
+
+	/** The boot makes conf and certificate again every time; config.xml, which has not changed, is not written for that. */
+	#[DataProvider('bootPasses')]
+	public function testTheConfMadeAgainAtBootWritesNoConfig(bool $install): void
+	{
+		$this->arrange(['install' => $install, 'demand' => TRUE]);
+		$this->runPass();
+		$this->assertCount(1, array_filter($this->lifecycleWrites(), static fn (array $w): bool => $w[0] === self::NAT_WRITE), 'before-state: the first pass writes the NAT rules');
+		unlink($GLOBALS['pfb']['dnsbl_conf']);
+		unlink($GLOBALS['pfb']['dnsbl_cert']);
+		$this->configWrites = [];
+		$this->serviceEvents = [];
+
+		$this->runPass();
+
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf']);
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_cert']);
+		$this->assertCount(1, $this->events('restart_service'), 'the web server is restarted on the new conf');
 		$this->assertSame([], $this->lifecycleWrites());
 	}
 

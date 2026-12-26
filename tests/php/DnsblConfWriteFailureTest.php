@@ -119,6 +119,18 @@ final class DnsblConfWriteFailureTest extends TestCase
 		return implode('', $GLOBALS['pfb_test_status_updates']);
 	}
 
+	/** The start script ends the running server first and starts nothing without a configuration. */
+	public function testARunningWebServerIsLeftAloneWhenItsConfigurationIsMissingAndCannotBeSaved(): void
+	{
+		$GLOBALS['pfb']['dnsbl_conf'] = "{$this->dir}/missing/lighty.conf";
+		unlink($GLOBALS['pfb']['dnsbl_cert']);	// a new certificate alone would restart the server
+
+		$this->applyDnsblEnabled();
+
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_cert']);
+		$this->assertSame([], $this->restarts());
+	}
+
 	/** @return array<string,array{?string}> */
 	public static function previousStates(): array
 	{
@@ -150,10 +162,10 @@ final class DnsblConfWriteFailureTest extends TestCase
 		// WHEN Update applies DNSBL
 		$this->applyDnsblEnabled();
 
-		// THEN the new one is in place, readable as before, reported once as saved, and the web server restarted with it
+		// THEN the new one is in place with mode 0600, reported once as saved, and the web server restarted with it
 		$this->assertSame(['lighty.conf'], $this->files());
 		$this->assertSame(pfb_create_lighttpd(), file_get_contents($GLOBALS['pfb']['dnsbl_conf']));
-		$this->assertSame(0666 & ~umask(), fileperms($GLOBALS['pfb']['dnsbl_conf']) & 0777);
+		$this->assertSame(0600, fileperms($GLOBALS['pfb']['dnsbl_conf']) & 0777);
 		$this->assertStringContainsString(self::SAVED, $this->logged('log'));
 		$this->assertStringNotContainsString(self::NOT_SAVED, $this->logged('log') . $this->logged('errlog'));
 		$this->assertSame(['pfb_dnsbl'], $this->restarts());

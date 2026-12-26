@@ -231,6 +231,9 @@ unlink_if_exists('/usr/local/www/pfblockerng/chart_stats.csv');
 // issue #1541: the pre-PSL chroot oracle copy is unowned after upgrade and its
 // basename matches the pfb_py_* cache-save glob -- remove it once here.
 unlink_if_exists('/var/unbound/pfb_py_tld.txt');
+// The web server conf and certificate are in /var/etc. These copies are not read.
+unlink_if_exists('/var/unbound/pfb_dnsbl_lighty.conf');
+unlink_if_exists('/var/unbound/dnsbl_cert.pem');
 
 // issue #4843: 3.x wrote this file as root, and the Python module, which runs as unbound, cannot
 // write its count over it. lchown(): unbound could plant a link in its folder.

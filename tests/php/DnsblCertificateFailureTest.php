@@ -54,7 +54,7 @@ final class DnsblCertificateFailureTest extends TestCase
 		}
 		unset(
 			$GLOBALS['pfb_test_cert_create'], $GLOBALS['pfb_test_service_calls'], $GLOBALS['pfb_test_status_updates'],
-			$GLOBALS['pfb_test_logger_calls'], $GLOBALS['pfb_test_vip_list']
+			$GLOBALS['pfb_test_logger_calls'], $GLOBALS['pfb_test_vip_list'], $GLOBALS['pfb_test_service_running']
 		);
 	}
 
@@ -127,6 +127,52 @@ final class DnsblCertificateFailureTest extends TestCase
 		$this->assertStringContainsString(self::NOT_CREATED, $this->logged('errlog'));
 	}
 
+	/** A restart without a certificate would only end a web server that works. It gets the new configuration with the new certificate. */
+	#[DataProvider('failures')]
+	public function testARunningWebServerIsLeftAloneUntilThereIsACertificateAgain(string $failure): void
+	{
+		// GIVEN a running web server, no certificate file, a configuration that changed, and a creation that fails
+		$cert = $GLOBALS['pfb']['dnsbl_cert'];
+		$this->arrangeFailure($failure);
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => TRUE];
+
+		// WHEN Update applies DNSBL
+		$this->applyDnsblEnabled();
+
+		// THEN the new configuration is saved and the web server is not restarted
+		$this->assertSame(pfb_create_lighttpd(), file_get_contents($GLOBALS['pfb']['dnsbl_conf']));
+		$this->assertSame(0, $this->restarts());
+
+		// WHEN the next Update can create the certificate, with nothing else changed
+		$GLOBALS['pfb_test_cert_create'] = self::PAIR;
+		$GLOBALS['pfb']['dnsbl_cert'] = $cert;
+		$this->applyDnsblEnabled();
+
+		// THEN the web server is restarted, once
+		$this->assertFileExists($cert);
+		$this->assertSame(1, $this->restarts());
+		$this->applyDnsblEnabled();
+		$this->assertSame(1, $this->restarts());
+	}
+
+	#[DataProvider('failures')]
+	public function testAWebServerThatDoesNotRunIsStartedAsBefore(string $failure): void
+	{
+		$this->arrangeFailure($failure);
+		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => FALSE];
+
+		$this->applyDnsblEnabled();
+		$this->assertSame(1, $this->restarts());
+
+		$this->applyDnsblEnabled();
+		$this->assertSame(2, $this->restarts(), 'and again by the next Update, with nothing changed');
+	}
+
+	private function restarts(): int
+	{
+		return count(array_filter($GLOBALS['pfb_test_service_calls'], static fn (array $call): bool => $call === ['restart_service', 'pfb_dnsbl']));
+	}
+
 	public function testTheFunctionReportsSuccess(): void
 	{
 		$this->assertTrue(pfb_create_dnsbl_cert());
@@ -139,19 +185,41 @@ final class DnsblCertificateFailureTest extends TestCase
 		$this->assertFalse(pfb_create_dnsbl_cert());
 	}
 
-	public function testACertificateWrittenInPartIsAFailureAndIsRemoved(): void
+	public function testACertificateWrittenInPartIsAFailureAndNothingStays(): void
 	{
-		// GIVEN a certificate path that opens but takes no data, as on a full disk
-		$cert = $GLOBALS['pfb']['dnsbl_cert'];
-		symlink('/dev/full', $cert);
-		$this->assertTrue(is_link($cert), 'before-state: the path can be opened');
+		// GIVEN a disk that takes only a part of the file
+		$limits  = posix_getrlimit(POSIX_RLIMIT_FSIZE);
+		$hard    = $limits[1] === 'unlimited' ? POSIX_RLIMIT_INFINITY : $limits[1];
+		$soft    = $limits[0] === 'unlimited' ? POSIX_RLIMIT_INFINITY : $limits[0];
+		$handler = pcntl_signal_get_handler(SIGXFSZ);
+		pcntl_signal(SIGXFSZ, SIG_IGN);
+		$this->assertTrue(posix_setrlimit(POSIX_RLIMIT_FSIZE, 5, $hard));
 
 		// WHEN the certificate is created
-		$created = pfb_create_dnsbl_cert();
+		try {
+			$created = pfb_create_dnsbl_cert();
+		} finally {
+			posix_setrlimit(POSIX_RLIMIT_FSIZE, $soft, $hard);
+			pcntl_signal(SIGXFSZ, $handler);
+		}
 
 		// THEN it is a failure and nothing stays that a later Update would take for a certificate
 		$this->assertFalse($created);
-		$this->assertFalse(is_link($cert), 'the partial file must be removed');
+		$this->assertSame([], glob(dirname($GLOBALS['pfb']['dnsbl_cert']) . '/' . basename($GLOBALS['pfb']['dnsbl_cert']) . '*'));
+	}
+
+	/** The web server never reads a part of the file: it is written beside it and renamed. */
+	public function testACertificateReplacesTheFileAsAWhole(): void
+	{
+		$cert = $GLOBALS['pfb']['dnsbl_cert'];
+		file_put_contents($cert, 'OLD');
+		$old = fopen($cert, 'r');
+
+		$this->assertTrue(pfb_create_dnsbl_cert());
+
+		$this->assertSame('OLD', stream_get_contents($old), 'the former file is not written to');
+		fclose($old);
+		$this->assertSame(self::PAIR['prv'] . self::PAIR['crt'], file_get_contents($cert));
 	}
 
 	public function testTheInstallerReportsACreatedCertificateAsDone(): void
