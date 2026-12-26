@@ -464,9 +464,9 @@ func DownloadMissing(in Input) bool {
 }
 
 // downloadMissing reports whether c is downloaded at a quarter hour, though it is not due, as its saved download is missing: not with
-// scheduled updates off, though an Extra starts an Update then too, and not past the retry cap, which here holds for country data as well.
+// scheduled updates or scheduled work off, though an Extra starts an Update then too, and not past the retry cap, which here holds for country data as well.
 func (b *builder) downloadMissing(c candidate) bool {
-	if on, known := b.in.Settings["schedule"]["scheduledUpdates"].(bool); known && !on {
+	if on, known := b.in.Settings["schedule"]["scheduledUpdates"].(bool); known && !on || b.in.Settings["ingest"]["scheduledWorkDisabled"] == true {
 		return false
 	}
 	if c.feed.Custom || c.marker != "" || c.stop != "" || b.capPassed(c.feed.Name) || slices.Contains(b.in.Unmade, c.feed.ID) ||

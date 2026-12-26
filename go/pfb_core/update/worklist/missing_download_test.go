@@ -130,6 +130,24 @@ func TestAnExtrasUpdateDownloadsNoFeedWithScheduledUpdatesOff(t *testing.T) {
 	}
 }
 
+// Scenario: scheduled work is disabled after the scheduler asked for the retry, or by a caller that asks for one all the same
+// THEN the Update asks no source for the missing download.
+func TestARetryDownloadsNoFeedWithScheduledWorkDisabled(t *testing.T) {
+	t.Parallel()
+	for off, want := range map[bool]int32{true: 0, false: 1} {
+		f, hits, _ := keptFixture(t, keptBy["Never"])
+		f.lost(t)
+		in := f.input(Input{Trigger: "retry"})
+		in.Settings["ingest"] = map[string]any{"scheduledWorkDisabled": off}
+		for _, item := range build(t, in).Items {
+			f.stage.Run(t.Context(), item.Feed, item.Change)
+		}
+		if hits.Load() != want {
+			t.Errorf("scheduled work disabled: %v: %d requests, want %d", off, hits.Load(), want)
+		}
+	}
+}
+
 // Scenario: an Extra changed its data at a quarter hour at which a download is missing
 // THEN the Update passes over every feed, as it does without the loss: the Custom List is made again too, and the feed is downloaded.
 func TestAChangedExtraStillPassesOverEveryFeed(t *testing.T) {
