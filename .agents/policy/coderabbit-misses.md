@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `397a4cbc5`  dnsbl: the user's rules outrank a feed of any Group Policy (#6096)  (#6107) — not requested (owner); Leveret triaged, Codex clean
 - `519d1387a`  dnsbl: what the user defines outranks every feed (#5943)  (#6083) — not requested (owner); Leveret triaged, Codex clean
 - `11b3f3d9d`  core, tests: refuse a feed whose DNS does not answer in time, and keep live DNS out of the tests  (#6060) — quota notice twice
 - `359baae4d`  core, outpost, www: remove shared lookups from Zero Trust (#5744)  (#6080) — not requested; an exact revert of #6061
