@@ -67,6 +67,35 @@ final class DnsblManifestMissingTest extends TestCase
 		$this->assertTrue(pfb_dnsbl_manifest_missing($this->makePfb()), 'an absent manifest is missing even with agreeing markers');
 	}
 
+	/** @return array<string,array{callable(string):mixed}> */
+	public static function noFilesOfThisProcess(): array
+	{
+		return [
+			'a second name' => [static fn (string $path) => file_put_contents($path, '{}') && link($path, "{$path}.second")],
+			'a link'        => [static fn (string $path) => file_put_contents("{$path}.other", '{}') && symlink("{$path}.other", $path)],
+		];
+	}
+
+	/** Only a file the package wrote counts. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('noFilesOfThisProcess')]
+	public function testAManifestThatIsNoFileOfThisProcessIsMissing(callable $make): void
+	{
+		$make("{$this->dir}/pfb_py_sources.json");
+		$this->assertTrue(pfb_dnsbl_manifest_missing($this->makePfb()));
+	}
+
+	/** The manifest names the TOP1M list: without it the module cannot load any list. */
+	public function testAManifestWhoseTop1mListIsGoneIsMissing(): void
+	{
+		$pfb = $this->makePfb() + ['unbound_py_top1m' => "{$this->dir}/pfb_py_top1m.txt"];
+		foreach ([[FALSE, FALSE], [TRUE, TRUE]] as [$enabled, $missing]) {
+			file_put_contents("{$this->dir}/pfb_py_sources.json", json_encode(['version' => 1, 'config' => ['top1m_enabled' => $enabled], 'feeds' => []]));
+			$this->assertSame($missing, pfb_dnsbl_manifest_missing($pfb));
+		}
+		file_put_contents($pfb['unbound_py_top1m'], "top.example.com\n");
+		$this->assertFalse(pfb_dnsbl_manifest_missing($pfb));
+	}
+
 	public function testManifestPresentZeroByteWithAgreeingMarkersIsNotMissing(): void
 	{
 		// Presence-only by design -- content validity is the ADR-61 parse

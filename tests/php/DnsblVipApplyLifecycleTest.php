@@ -314,12 +314,304 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 	private function arrangeUnrecordedAccountingFailure(): SQLite3
 	{
 		$db = $this->arrangeAccountingFailure(TRUE);
-		$this->assertTrue(mkdir("{$GLOBALS['pfb']['dnsbl_file']}.reload"));
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/missing/pfb_dnsbl";	// its folder is not there: the marker cannot be written
 		$this->assertFalse($this->runPass());
 		$this->assertServedStateIntact();
 		$this->assertSame('1', file_get_contents($GLOBALS['pfb']['unbound_py_vip']));
 		$this->assertTrue($db->exec('DROP TRIGGER refuse'));
 		return $db;
+	}
+
+	/** A full pass with one group whose list is disabled, SafeSearch on with one address row and one refused name. */
+	private function arrangeSafeSearch(): void
+	{
+		$this->arrange(['save' => FALSE, 'served' => TRUE, 'rowState' => 'Disabled']);
+		$this->publishTo(TRUE);
+		$this->modelMountedModule();
+		$GLOBALS['pfb']['filter_configure_sync'] = '/bin/true';
+		$GLOBALS['pfb']['unbound_py_ss'] = "{$this->dir}/pfb_py_ss.txt";
+		$GLOBALS['pfb']['dnsbl_safesearch'] = "{$this->dir}/safesearch.conf";
+		file_put_contents($GLOBALS['pfb']['dnsbl_safesearch'],
+			"local-data: \"www.example.com A 192.0.2.1\"\nlocal-data: \"www.example.com AAAA 2001:db8::1\"\nlocal-zone: \"example.net\" always_nxdomain\n");
+		$this->accountingDatabase()->close();
+		file_put_contents("{$this->dir}/pfb_py_reload", "7\n");
+		file_put_contents("{$this->dir}/pfb_py_reload.applied", "7\n");
+		PfbConfig::write('ss/safesearch_enable', 'Enable');
+	}
+
+	/** @return array<string,array{int,int,int}> what a write changes, for the files a pass keeps for the module */
+	private function dataFiles(): array
+	{
+		clearstatcache();
+		$files = [];
+		foreach (['pfb_py_ss.txt', 'whitelist.txt', 'module.ini', 'pfb_py_vip', 'pfb_py_reload'] as $name) {
+			$stat = stat("{$this->dir}/{$name}");
+			$files[$name] = [$stat['ino'], $stat['mtime'], $stat['ctime']];
+		}
+		return $files;
+	}
+
+	private const SAFESEARCH_ROWS = "example.com,192.0.2.1,2001:db8::1\nwww.example.com,192.0.2.1,2001:db8::1\nexample.net,nxdomain,nxdomain\n";
+
+	/** What one more pass did to the Resolver: "restarted", "reloaded" (it goes on with the new lists) or "left alone". */
+	private function nextPass(): string
+	{
+		file_put_contents($GLOBALS['pfb']['log'], '');
+		$this->assertTrue($this->runPass());
+		if (!$this->reloadFinished()) {
+			return 'left alone';
+		}
+		return str_contains($this->passLog(), 'Reloading Unbound Resolver') ? 'reloaded' : 'restarted';
+	}
+
+	public function testTheSafeSearchListIsWrittenAsANewFile(): void
+	{
+		$this->arrangeSafeSearch();
+		$other = "{$this->dir}/other";
+		file_put_contents($other, "old\n");
+		link($other, $GLOBALS['pfb']['unbound_py_ss']);
+		// The work file of an earlier version, left by a pass that was stopped, is no part of the list.
+		file_put_contents("{$this->dir}/pfb_py_ss.raw", "example.org,nxdomain,nxdomain\n");
+
+		$this->assertTrue($this->runPass());
+
+		$this->assertSame(self::SAFESEARCH_ROWS, file_get_contents($GLOBALS['pfb']['unbound_py_ss']));
+		$this->assertSame("old\n", file_get_contents($other), 'the list is a new file');
+		$this->assertTrue(pfb_own_file($GLOBALS['pfb']['unbound_py_ss']));
+	}
+
+	/** SafeSearch on and off: each change restarts the Resolver once, and a pass without a change writes nothing. */
+	public function testASafeSearchChangeRestartsTheResolverOnce(): void
+	{
+		$this->arrangeSafeSearch();
+		PfbConfig::write('ss/safesearch_enable', 'Disable');
+		$this->runPass();
+		$this->runPass();
+		$this->assertSame('left alone', $this->nextPass(), 'before: nothing changes');
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_ss']);
+
+		PfbConfig::write('ss/safesearch_enable', 'Enable');
+		$this->assertSame('restarted', $this->nextPass());
+		$this->assertSame(self::SAFESEARCH_ROWS, file_get_contents($GLOBALS['pfb']['unbound_py_ss']));
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbl_file']}.reload");
+		$before = $this->dataFiles();
+		$this->assertSame('left alone', $this->nextPass());
+		$this->assertSame($before, $this->dataFiles(), 'a pass without a change writes nothing');
+
+		PfbConfig::write('ss/safesearch_enable', 'Disable');
+		$this->assertSame('restarted', $this->nextPass());
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_ss']);
+		$this->assertSame('left alone', $this->nextPass());
+	}
+
+	/** The request for a reload is a file of its own, also when a link has that name. */
+	public function testTheReloadMarkerIsAFileOfItsOwn(): void
+	{
+		$this->arrangeSafeSearch();
+		symlink("{$this->dir}/absent", "{$GLOBALS['pfb']['dnsbl_file']}.reload");
+
+		$this->assertTrue($this->runPass());
+
+		$this->assertFileDoesNotExist("{$this->dir}/absent");
+		$this->assertTrue($this->reloadFinished());
+	}
+
+	/** The record of what the published lists answer with is a new file too. */
+	public function testTheVipRecordIsWrittenAsANewFile(): void
+	{
+		$this->arrangeFullPass(TRUE, TRUE);
+		$other = "{$this->dir}/other";
+		file_put_contents($other, '1');
+		link($other, $GLOBALS['pfb']['unbound_py_vip']);
+
+		$this->runPass();
+
+		$this->assertSame('0', file_get_contents($GLOBALS['pfb']['unbound_py_vip']));
+		$this->assertSame('1', file_get_contents($other));
+		$this->assertSame(0640, fileperms($GLOBALS['pfb']['unbound_py_vip']) & 07777);
+	}
+
+	/** Every data file of the module is in use: a Custom List, a whitelisted name and SafeSearch. */
+	private function arrangeEveryDataFile(): void
+	{
+		$this->arrangeSafeSearch();
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [[
+			'aliasname' => 'T1', 'action' => 'unbound', 'order' => 'default', 'logging' => 'disabled_log', 'custom' => base64_encode("blocked.example\n"),
+		]]);
+		config_set_path(self::DNSBL . '/whitelist', base64_encode('allowed.example.org'));
+		foreach (range(1, 3) as $pass) {
+			$this->runPass();
+		}
+		$this->assertSame('left alone', $this->nextPass(), 'before: nothing changes');
+		$this->assertFalse(pfb_pending_changes());
+		foreach (self::DATA_FILES as $key) {
+			$this->assertTrue(pfb_own_file($GLOBALS['pfb'][$key]), "before: {$key}");
+		}
+	}
+
+	private const DATA_FILES = ['unbound_py_conf', 'unbound_py_wh', 'unbound_py_ss', 'unbound_py_sources'];
+
+	/** @return array<string,string> */
+	private function dataContents(): array
+	{
+		$contents = [];
+		foreach (self::DATA_FILES as $key) {
+			$contents[$key] = preg_replace('/File created: [^\]]*/', '', (string) file_get_contents($GLOBALS['pfb'][$key]));
+		}
+		return $contents;
+	}
+
+	/** Another program writes to each pipe that is still there after a while, so that a reader goes on and the test can tell. */
+	private function releasePipes(string $pipe): mixed
+	{
+		$script = 'while sleep 5; do if [ -p "$1" ]; then echo waited > "$2"; echo waited > "$1"; fi; done';
+		$process = proc_open(['/bin/sh', '-c', $script, 'sh', $pipe, "{$this->dir}/waited"], [], $pipes);
+		$this->assertIsResource($process);
+		return $process;
+	}
+
+	/** @return array<string,array{string,string}> */
+	public static function otherKindsOfDataFiles(): array
+	{
+		$cases = [];
+		foreach (['the settings' => 'unbound_py_conf', 'the Whitelist' => 'unbound_py_wh', 'the SafeSearch list' => 'unbound_py_ss',
+		    'the manifest' => 'unbound_py_sources'] as $file => $key) {
+			foreach (['a second name', 'a folder', 'a pipe', 'a link'] as $kind) {
+				$cases["{$file}: {$kind}"] = [$key, $kind];
+			}
+		}
+		return $cases;
+	}
+
+	/** One Update without a change in the lists puts the file back: this process's, with one name and the same content. */
+	#[DataProvider('otherKindsOfDataFiles')]
+	public function testOnePassPutsADataFileBack(string $key, string $kind): void
+	{
+		$this->arrangeEveryDataFile();
+		$before = $this->dataContents();
+		$path = $GLOBALS['pfb'][$key];
+		$process = NULL;
+		if ($kind === 'a second name') {
+			link($path, "{$this->dir}/second");
+		} else {
+			unlink($path);
+			match ($kind) {
+				'a folder' => mkdir("{$path}/in", 0755, TRUE),
+				'a pipe'   => posix_mkfifo($path, 0600),
+				'a link'   => symlink("{$this->dir}/absent", $path),
+			};
+		}
+		if ($kind === 'a pipe') {
+			$process = $this->releasePipes($path);
+		}
+
+		try {
+			$ok = $this->runPass();
+		} finally {
+			if ($process !== NULL) {
+				proc_terminate($process);
+				proc_close($process);
+			}
+		}
+
+		$this->assertFileDoesNotExist("{$this->dir}/waited", 'the pass does not wait for a pipe');
+		$this->assertTrue($ok);
+		foreach (self::DATA_FILES as $file) {
+			$this->assertTrue(pfb_own_file($GLOBALS['pfb'][$file]), $file);
+		}
+		$this->assertSame($before, $this->dataContents());
+		$this->assertFileDoesNotExist("{$this->dir}/absent");
+		$this->assertFalse(pfb_pending_changes());
+	}
+
+	/** The record of what the lists answer with counts only as the package's own file. */
+	public function testAVipRecordThatIsNoFileOfThisProcessIsAMissingOne(): void
+	{
+		$this->arrange(['served' => FALSE]);
+		pfb_global();
+		$record = $GLOBALS['pfb']['unbound_py_vip'];
+		$GLOBALS['pfb'] = ['dnsbl_vip_demand' => FALSE, 'dnsbl_vip4' => '172.16.53.1', 'dnsbl_port' => '8081', 'dnsbl_port_ssl' => '8443'] + $GLOBALS['pfb'];
+		file_put_contents($record, '1');
+		link($record, "{$this->dir}/second");
+
+		$this->assertFalse(pfb_dnsbl_web_hold());
+
+		unlink("{$this->dir}/second");
+		$this->assertTrue(pfb_dnsbl_web_hold(), 'the same record as a file of its own');
+	}
+
+	/** While the web server is kept for the earlier lists, the Update reads the record. */
+	public function testAPassDoesNotWaitForAPipeAtTheVipRecord(): void
+	{
+		$this->arrangeFullPass(TRUE, TRUE);
+		$record = $GLOBALS['pfb']['unbound_py_vip'];
+		@unlink($record);
+		posix_mkfifo($record, 0600);
+		$process = $this->releasePipes($record);
+
+		try {
+			$this->runPass();
+		} finally {
+			proc_terminate($process);
+			proc_close($process);
+		}
+
+		$this->assertFileDoesNotExist("{$this->dir}/waited");
+		$this->assertTrue(pfb_own_file($record));
+	}
+
+	/** @return array<string,array{string}> */
+	public static function writtenByEveryPass(): array
+	{
+		return ['the settings' => ['unbound_py_conf'], 'the Whitelist' => ['unbound_py_wh'], 'the SafeSearch list' => ['unbound_py_ss']];
+	}
+
+	/** The Update does not report a change as applied when its file could not be written, and the next one writes it. */
+	#[DataProvider('writtenByEveryPass')]
+	public function testAPassThatCannotWriteADataFileKeepsTheChangePending(string $key): void
+	{
+		$this->arrangeEveryDataFile();
+		$path = $GLOBALS['pfb'][$key];
+		$GLOBALS['pfb'][$key] = "{$this->dir}/missing/" . basename($path);	// its folder is not there
+		pfb_mark_pending_changes();	// as after a Save
+
+		$this->assertFalse($this->runPass());
+		$this->assertTrue(pfb_pending_changes());
+
+		$GLOBALS['pfb'][$key] = $path;
+		unlink($path);
+		$this->assertTrue($this->runPass());
+		$this->assertTrue(pfb_own_file($path));
+		$this->assertFalse(pfb_pending_changes());
+	}
+
+	/** The generation of the lists goes on after its marker was lost: an earlier number would load nothing. */
+	public function testALostReloadGenerationGoesOnFromTheOneInUse(): void
+	{
+		$this->arrangeEveryDataFile();
+		$marker = "{$this->dir}/pfb_py_reload";
+		unlink($marker);
+		mkdir("{$marker}/in", 0755, TRUE);
+
+		$this->runPass();
+
+		$this->assertTrue(pfb_own_file($marker));
+		$this->assertGreaterThanOrEqual(7, pfb_unbound_py_marker_generation($marker));
+		$this->runPass();
+		$this->assertSame('left alone', $this->nextPass());
+	}
+
+	/** A folder with the name of the marker does not keep an Update from noting its retry. */
+	public function testAnAccountingRetryIsNotedWhereAFolderWas(): void
+	{
+		$db = $this->arrangeAccountingFailure(TRUE);
+		mkdir("{$GLOBALS['pfb']['dnsbl_file']}.reload/in", 0755, TRUE);
+
+		$this->assertFalse($this->runPass());
+
+		$this->assertSame('accounting', file_get_contents("{$GLOBALS['pfb']['dnsbl_file']}.reload"));
+		$this->assertStringNotContainsString('DNSBL accounting retry could not be recorded', $this->passLog());
+		$db->close();
 	}
 
 	public static function accountingMembershipSources(): array
@@ -501,7 +793,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 	public function testAccountingRetryWriteFailureIsVisibleAndKeepsTheVip(): void
 	{
 		$db = $this->arrangeAccountingFailure(TRUE);
-		$this->assertTrue(mkdir("{$GLOBALS['pfb']['dnsbl_file']}.reload"));
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/missing/pfb_dnsbl";
 		$ok = $this->runPass();
 		$this->assertStringContainsString('DNSBL accounting retry could not be recorded', $this->passLog());
 		$this->assertStringContainsString('DNSBL accounting retry could not be recorded', json_encode($GLOBALS['pfb_test_file_notices']));
@@ -534,7 +826,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 	public function testRepairedAccountingRetryActivatesBeforeEndingVipIntent(): void
 	{
 		$db = $this->arrangeUnrecordedAccountingFailure();
-		$this->assertTrue(rmdir("{$GLOBALS['pfb']['dnsbl_file']}.reload"));
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/pfb_dnsbl";
 		$published = pfb_dnsbl_reload_fingerprint($GLOBALS['pfb']);
 		file_put_contents($GLOBALS['pfb']['log'], '');
 
@@ -576,7 +868,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 	public function testRepairedAccountingRetryRetainsIntentDuringUnconfirmedActivation(): void
 	{
 		$db = $this->arrangeUnrecordedAccountingFailure();
-		$this->assertTrue(rmdir("{$GLOBALS['pfb']['dnsbl_file']}.reload"));
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/pfb_dnsbl";
 		$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(FALSE);
 		file_put_contents($GLOBALS['pfb']['log'], '');
 
@@ -715,7 +1007,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		foreach (['dnsbl', 'dns_metric_blocks', 'dnsbl_group_epochs'] as $table) {
 			$before[$table] = $db->querySingle("SELECT json_group_array(json_object('row', rowid, 'value', " . ($table === 'dnsbl_group_epochs' ? 'owner' : 'groupname') . ")) FROM {$table}");
 		}
-		mkdir($GLOBALS['pfb']['unbound_py_sources']);
+		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/missing/pfb_py_sources.json";	// its folder is not there
 		$this->runPass();
 		$this->assertTrue($GLOBALS['pfb']['dnsbl_publish_failed'], 'real manifest publication must fail');
 		$this->assertFalse($this->reloadFinished(), 'failed publication cannot activate generation');

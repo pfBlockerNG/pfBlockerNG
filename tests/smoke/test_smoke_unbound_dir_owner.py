@@ -18,6 +18,7 @@ import pytest
 from . import helpers as h
 from .conftest import SmokeVM, _StubDnsServer
 from .test_smoke_dns_proxy import PROXY_LOG, PROXY_PID_FILE, _force_stop_proxy, _proxy_log, _set_proxy_toggle
+from .test_top1m_fixed_file import _stage_top1m_source
 
 pytestmark = pytest.mark.reboot
 
@@ -43,7 +44,20 @@ SHIPPED = tuple(
         "pfb_upstream_observer.py",
     )
 )
-WHILE_ON = (*ALWAYS, *SHIPPED)
+# What PHP writes for the module, and the module only reads
+DATA = tuple(
+    f"{ROOT}/{name}"
+    for name in (
+        "pfb_unbound.ini",
+        "pfb_py_whitelist.txt",
+        "pfb_py_vip",
+        "pfb_py_sources.json",
+        "pfb_py_ss.txt",
+        "pfb_py_reload",
+    )
+)
+TOP1M = f"{ROOT}/pfb_py_top1m.txt"  # only while the TOP1M list is on
+WHILE_ON = (*ALWAYS, *SHIPPED, *DATA)
 # What the module, running as Unbound's user, writes there
 MODULE_FILES = ("pfb_py_count", "pfb_py_module.applied", "pfb_py_dnsbl.sqlite", "pfb_py_resolver.sqlite")
 
@@ -129,6 +143,79 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         write_feed(first)  # its folder is on the RAM disk too, which each boot empties
         h.reload(vm, kind)
         return serving()
+
+    def quiet() -> str:
+        """Two passes without a change: what the second one wrote, and whether Unbound or pfB-DNS was started again."""
+        update()
+        state = (
+            f"cat /var/run/unbound.pid {ROOT}/pfb_py_reload {ROOT}/pfb_py_reload.applied; echo;"
+            f" cat {PROXY_PID_FILE} 2>/dev/null; echo; stat -f '%i %m %c %N' {' '.join(DATA)}"
+        )
+        before = _sh(vm, state)
+        log = _sh(vm, "wc -l < /var/log/pfblockerng/pfblockerng.log")
+        update()
+        after = _sh(vm, state)
+        said = _sh(
+            vm,
+            f"tail -n +$(({log.split()[0]} + 1)) /var/log/pfblockerng/pfblockerng.log"
+            " | grep -E 'Stopping Unbound|Starting Unbound|Reloading Unbound|UPDATE PROCESS ENDED'",
+        )
+        return f"{'unchanged' if before == after else 'CHANGED'}\n{before}\n{after}\n{said}"
+
+    def lists_with_every_data_file() -> str:
+        """A whitelisted name, SafeSearch with its fixed addresses, and the TOP1M list."""
+        _stage_top1m_source(vm, "1,top.example.com\n")
+        _sh(vm, f"echo stale.example.com,nxdomain,nxdomain > {ROOT}/pfb_py_ss.raw")  # an earlier version's work file
+        set_up = _php(
+            vm,
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc');"
+            "PfbConfig::writeSystem('dnsbl/whitelist', base64_encode('allowed.example.org'));"
+            "PfbConfig::writeSystem('dnsbl/top1m_enable', 'on'); PfbConfig::writeSystem('dnsbl/top1m_count', '1');"
+            "PfbConfig::writeSystem('dnsbl/top1m_inclusion', 'com');"
+            "config_set_path('installedpackages/pfblockerngsafesearch/safesearch_youtube', 'Strict');"
+            "write_config('smoke: whitelist, SafeSearch and TOP1M');",
+        )
+        return (
+            f"{set_up}\n{update('updatednsbl')}\n"
+            + _sh(
+                vm,
+                f"grep -c , {ROOT}/pfb_py_ss.txt; cat {ROOT}/pfb_py_whitelist.txt; grep . {TOP1M};"
+                f"grep -c stale {ROOT}/pfb_py_ss.txt",
+            )
+            + str(h.dns_probe(vm, "www.youtube.com", "A").records)
+        )
+
+    def top1m_off() -> str:
+        return _php(
+            vm,
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc');"
+            "PfbConfig::writeSystem('dnsbl/top1m_enable', ''); write_config('smoke: TOP1M off');",
+        ) + update("updatednsbl")
+
+    def after(change: str, step: Callable[[], str]) -> str:
+        """No plain files where the module's data files belong, then step, then a restart of the Resolver."""
+        update()
+        changed = _sh(
+            vm, f"cd {ROOT} && {change}; echo changed=$?; ls -la {ROOT} | grep -E 'ini|sources|_ss|_vip|white'"
+        )
+        done = step()
+        now = _sh(vm, f"stat -f '%Su:%Sg %HT %l %N' {' '.join(DATA)}")
+        return f"{changed}\n{done}\n{now}\n{restart()}"
+
+    def second_names(step: Callable[[], str]) -> str:
+        names = " ".join(path.rsplit("/", 1)[1] for path in DATA)
+        try:
+            return after(f"mkdir .second && for f in {names}; do ln $f .second/$f; done", step)
+        finally:
+            _sh(vm, f"rm -rf {ROOT}/.second")
+
+    def folders_and_a_link() -> str:
+        change = (
+            "for f in pfb_unbound.ini pfb_py_whitelist.txt pfb_py_ss.txt pfb_py_sources.json; do"
+            " rm $f && mkdir -p $f/in; done;"
+            "echo other > /root/pfb_other; rm pfb_py_vip; ln -s /root/pfb_other pfb_py_vip; [ -d pfb_unbound.ini ]"
+        )
+        return after(change, update) + _sh(vm, "cat /root/pfb_other; rm /root/pfb_other")
 
     def restart() -> str:
         php = _php(vm, "require_once('unbound.inc'); services_unbound_configure(false);")
@@ -216,9 +303,12 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
     feed = write_feed(first)
     h.inject(vm, h.DnsblCase(aliasname="smokefolder", feed_url=feed, header="smokefolder", mode=h.DnsblMode.NULL))
     record("serving", update)
+    record("swap", swap)  # the first one makes the reload marker
+    record("every data file", lists_with_every_data_file)
+    record("pass without a change", quiet)
+    record("data files", lambda: _sh(vm, f"stat -f '%Su:%Sg %Mp%Lp %N' {' '.join(DATA)} {TOP1M}"))
     record("folder", listing)
     record("read-only", read_only)
-    record("swap", swap)
     record("databases", databases)
     record("folder with databases", listing)
     # What an earlier version leaves. The upgrade's install runs the stage.
@@ -227,8 +317,11 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         lambda: (
             _sh(
                 vm,
-                f"{OLD_OWNERS}; rm -f {NO_SCRIPT_HOOK};"
-                f"/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage; ls -la {ROOT}",
+                f"{OLD_OWNERS}; rm -f {NO_SCRIPT_HOOK}; chmod 0644 {' '.join(DATA)};"
+                f"sums=$(cksum {' '.join(DATA)} {TOP1M});"
+                f"/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage; ls -la {ROOT};"
+                f'[ "$sums" = "$(cksum {" ".join(DATA)} {TOP1M})" ] && echo content-kept;'
+                f"stat -f '%Su:%Sg %Mp%Lp %N' {' '.join(DATA)} {TOP1M}",
             )
             + restart()
         ),
@@ -236,6 +329,8 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
     record("update after the upgrade", update)
     record("folder after the upgrade", listing)
     record("read-only after the upgrade", read_only)
+    record("pass without a change after the upgrade", quiet)
+    record("TOP1M off", top1m_off)  # its source is a file of this test, which a RAM disk would lose
     record(
         "dnssec",
         lambda: (
@@ -312,6 +407,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
     record("read-only after the reboot", read_only)
     record("pfB-DNS on", lambda: pfb_dns(True))
     record("read-only with pfB-DNS on", read_only)
+    record("pass without a change with pfB-DNS on", quiet)
     record("pfB-DNS reboot", reboot)
     record("folder with pfB-DNS on", listing)
     record("RAM-disk reboot", lambda: reboot(ramdisk=True))
@@ -328,6 +424,10 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
     record("folder with DNSBL off", listing)
     record("DNSBL on again", lambda: dnsbl(True) + serving())
     record("read-only with DNSBL on again", read_only)
+    stage = "/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage"  # as the boot and the installer run it
+    record("second names, stage", lambda: second_names(lambda: _sh(vm, stage)))
+    record("second names, Update", lambda: second_names(update))
+    record("folders, Update", folders_and_a_link)
     record("logs", lambda: _sh(vm, "grep -iE 'permission|not permitted|could not|cannot|fatal' /var/log/resolver.log"))
     record("proxy log", lambda: _proxy_log(vm, 40))
     record("undeploy", undeploy)
@@ -357,9 +457,14 @@ READ_ONLY_STEPS = (
 )
 SERVING = (
     "serving",
+    "every data file",
     "swap",
     "upgrade",
     "update after the upgrade",
+    "second names, stage",
+    "second names, Update",
+    "folders, Update",
+    "TOP1M off",
     "dnssec",
     "control keys",
     "conf empty",
@@ -374,6 +479,11 @@ SERVING = (
     "update on the RAM disk",
     "disk reboot",
     "DNSBL on again",
+)
+QUIET = (
+    "pass without a change",
+    "pass without a change after the upgrade",
+    "pass without a change with pfB-DNS on",
 )
 FOLDERS = (
     "folder",
@@ -396,6 +506,42 @@ def test_the_installed_files_are_read_only_for_unbound(seen: dict[str, str], nam
 @pytest.mark.parametrize("name", SERVING)
 def test_the_resolver_and_dnsbl_serve(seen: dict[str, str], name: str) -> None:
     assert "RAISED" not in seen[name] and "serving" in seen[name], seen[name]
+
+
+@pytest.mark.parametrize("name", QUIET)
+def test_a_pass_without_a_change_writes_nothing_and_restarts_nothing(seen: dict[str, str], name: str) -> None:
+    got = seen[name]
+    assert got.startswith("unchanged\n") and got.count("pfb_unbound.ini") == 2, got
+    assert "UPDATE PROCESS ENDED" in got and "ing Unbound" not in got, got
+
+
+@pytest.mark.parametrize("name", ("data files", "upgrade"))
+def test_the_data_files_are_roots_and_readable_for_the_module(seen: dict[str, str], name: str) -> None:
+    for path in (*DATA, TOP1M):
+        assert f"root:unbound 0640 {path}\n" in seen[name], f"{path}: {seen[name]}"
+
+
+def test_the_module_reads_the_data_files(seen: dict[str, str]) -> None:
+    got = seen["every data file"]
+    assert "allowed.example.org,0\n" in got and "top.example.com" in got and "216.239.38.120" in got, got
+
+
+def test_an_earlier_work_file_is_no_part_of_the_safesearch_list(seen: dict[str, str]) -> None:
+    assert "\n0\nrc=1" in seen["every data file"], seen["every data file"]
+
+
+def test_an_upgrade_keeps_the_content_of_the_data_files(seen: dict[str, str]) -> None:
+    assert "content-kept\n" in seen["upgrade"], seen["upgrade"]
+
+
+@pytest.mark.parametrize("name", ("second names, stage", "second names, Update", "folders, Update"))
+def test_plain_files_are_put_back_in_one_step(seen: dict[str, str], name: str) -> None:
+    got = seen[name]
+    assert "changed=0\n" in got, got
+    for path in DATA:
+        if name != "folders, Update" or not path.endswith("_vip"):  # the record is written with the lists
+            assert f"root:unbound Regular File 1 {path}\n" in got, f"{path}: {got}"
+    assert name != "folders, Update" or got.endswith("other\nrc=0"), got
 
 
 @pytest.mark.parametrize("name", FOLDERS)

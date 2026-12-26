@@ -172,6 +172,13 @@ final class DnsblPublishRefusalHoldsInputsTest extends TestCase
 		// Then the manifest, the module ini and the applied whitelist are the ones of the published set
 		$this->assertSame($applied, $this->inputsOnDisk(), 'nothing of the refused pass is written');
 
+		// And a folder where the settings belong is replaced also then: without the file the module would load no list
+		$settings = $GLOBALS['pfb']['unbound_py_conf'];
+		unlink($settings);
+		mkdir("{$settings}/in", 0755, TRUE);
+		pfb_unbound_python('enabled');
+		$this->assertTrue(pfb_own_file($settings));
+
 		// And a later update that fits applies them
 		pfb_global();
 		$this->ramFor(1000000);

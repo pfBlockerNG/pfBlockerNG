@@ -295,6 +295,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'noModule'  => str_contains($rc, '--no-module'),
 		'iniSameAsBaseline' => $ini !== '' && $stripStamp($ini) === $stripStamp((string) ($baseline['ini'] ?? '')),
 		'ini'       => $stripStamp($ini),
+		'iniMode'   => sprintf('%04o', @fileperms("{$state}/pfb_unbound.ini") & 07777),
 		'running'   => array_values(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: [])),
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
 		'lockHeld'  => !empty($GLOBALS['pfb_test_lock_held']),
@@ -478,6 +479,11 @@ if (!is_file("{$state}/baseline.json")) {
 if (!empty($scenario['iniGone'])) {
 	// The module's ini is not there when the hook starts (a RAM-disk /var that was rebuilt, say)
 	@unlink($pfb['unbound_py_conf']);
+}
+
+if (!empty($scenario['iniFolderGone'])) {
+	// The folder of the module's ini is not there, so it cannot be written
+	$pfb['unbound_py_conf'] = "{$state}/missing/pfb_unbound.ini";
 }
 
 // The removal's core prelude has run when the hook starts

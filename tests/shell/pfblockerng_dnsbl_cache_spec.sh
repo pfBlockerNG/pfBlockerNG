@@ -714,6 +714,204 @@ teardown:1'
 1'
   End
 
+  # The files PHP writes for the module. $1: whose they are (root, other); $2: what is at the names (file, second, private, link, folder).
+  # Prints for each file whether it is a new one, its content and its mode, and what else changed.
+  data_files() (
+    setup_sandbox
+    umask 022
+    mkdir -p "${pfbchroot}" "${sandbox}/outside"
+    make_includes
+    echo 'CONF' > "${pfbchroot}/unbound.conf"
+    _names='pfb_unbound.ini pfb_py_whitelist.txt pfb_py_vip pfb_py_sources.json pfb_py_ss.txt pfb_py_top1m.txt pfb_py_reload pfb_py_control'
+    for _n in ${_names}; do
+      case "$2" in
+        link) echo 'OTHER' > "${sandbox}/outside/${_n}"; ln -s "${sandbox}/outside/${_n}" "${pfbchroot}/${_n}" ;;
+        folder) mkdir -p "${pfbchroot}/${_n}/in" ;;
+        second) echo "${_n}" > "${pfbchroot}/${_n}"; chmod 0644 "${pfbchroot}/${_n}" ;;
+        *) echo "${_n}" > "${pfbchroot}/${_n}"; chmod 0600 "${pfbchroot}/${_n}" ;;
+      esac
+      if [ "$2" = second ] || [ "$2" = private ]; then ln "${pfbchroot}/${_n}" "${sandbox}/outside/${_n}"; fi
+      inode "${pfbchroot}/${_n}" > "${sandbox}/${_n}.inode"
+    done
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chgrp() { echo "${2##*/}" >> "${sandbox}/$1"; }
+    # A file gets its name with its mode.
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    mv() {
+      command mv "$@"
+      case " ${_names} " in *" ${3##*/} "*) command find "$3" -prune ! -perm 0640 >> "${sandbox}/other-mode" ;; esac
+    }
+    if [ "$1" = other ]; then
+      # Only root can give a file another owner: find reports none of these files as root's until it is a new one.
+      # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+      find() {
+        case "$*" in *' -user '*) if [ "$(inode "$1")" = "$(cat "${sandbox}/${1##*/}.inode" 2>/dev/null)" ]; then return 0; fi ;; esac
+        command find "$@"
+      }
+    fi
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)" pfbgroup="$(id -gn)"
+    dc own
+    unset -f mv
+    for _n in ${_names}; do
+      if [ ! -e "${pfbchroot}/${_n}" ] && [ ! -L "${pfbchroot}/${_n}" ]; then echo "${_n}:none"; continue; fi
+      if [ "$(inode "${pfbchroot}/${_n}")" = "$(cat "${sandbox}/${_n}.inode")" ]; then _s='same'; else _s='new'; fi
+      echo "${_n}:${_s}:$(cat "${pfbchroot}/${_n}" 2>/dev/null):$(find "${pfbchroot}/${_n}" -prune -perm 0640 | wc -l | tr -d ' ')"
+    done
+    echo "group unbound before it has its name:$(grep -c '^[.]' "${sandbox}/unbound" 2>/dev/null)"
+    echo "named with another mode:$(cat "${sandbox}/other-mode" 2>/dev/null | wc -l | tr -d ' ')"
+    echo "outside:$(cat "${sandbox}"/outside/* 2>/dev/null | tr '\n' ' ')"
+    echo "conf:$(conf_state)"
+    echo "leftovers:$(find "${pfbchroot}" -mindepth 1 -maxdepth 1 -name '.*' | wc -l | tr -d ' ')"
+    cleanup_sandbox
+  )
+
+  DATA_KEPT='pfb_unbound.ini:new:pfb_unbound.ini:1
+pfb_py_whitelist.txt:new:pfb_py_whitelist.txt:1
+pfb_py_vip:new:pfb_py_vip:1
+pfb_py_sources.json:new:pfb_py_sources.json:1
+pfb_py_ss.txt:new:pfb_py_ss.txt:1
+pfb_py_top1m.txt:new:pfb_py_top1m.txt:1
+pfb_py_reload:new:pfb_py_reload:1
+pfb_py_control:new:pfb_py_control:1'
+  DATA_OTHER='OTHER OTHER OTHER OTHER OTHER OTHER OTHER OTHER '
+  DATA_NAMES='pfb_py_control pfb_py_reload pfb_py_sources.json pfb_py_ss.txt pfb_py_top1m.txt pfb_py_vip pfb_py_whitelist.txt pfb_unbound.ini '
+
+  # An earlier version gave these files to unbound, or wrote them in place and left them so.
+  It "own keeps the content of the module's data files in new files, readable by their group"
+    When call data_files other file
+    The output should equal "${DATA_KEPT}
+group unbound before it has its name:8
+named with another mode:0
+outside:
+conf:CONF
+leftovers:0"
+  End
+
+  It "own leaves data files that are root's as they are"
+    When call data_files root file
+    The output should equal "$(echo "${DATA_KEPT}" | sed -e 's/:new:/:same:/' -e 's/:1$/:0/')
+group unbound before it has its name:
+named with another mode:0
+outside:
+conf:CONF
+leftovers:0"
+  End
+
+  # The module can load it at any time, also before the next Update: a file of the package stays in use.
+  It "own keeps the content of data files that have a second name"
+    When call data_files root second
+    The output should equal "${DATA_KEPT}
+group unbound before it has its name:8
+named with another mode:0
+outside:${DATA_NAMES}
+conf:CONF
+leftovers:0"
+  End
+
+  # The next pass writes the file. pfSense's files are not affected.
+  Describe 'a data file that is not a file of its own'
+    Parameters
+      private "${DATA_NAMES}"
+      link "${DATA_OTHER}"
+      folder ''
+    End
+
+    It "own removes it ($1)"
+      When call data_files root "$1"
+      The output should equal "$(echo "${DATA_KEPT}" | sed 's/:.*/:none/')
+group unbound before it has its name:
+named with another mode:0
+outside:$2
+conf:CONF
+leftovers:0"
+    End
+  End
+
+  # Without room for a new file the earlier one stays as it is, and the script says so.
+  data_file_without_room() (
+    setup_sandbox
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() { :; }
+    dc own
+    [ "$1" = missing ] || echo 'EARLIER' > "${pfbchroot}/pfb_unbound.ini"
+    chmod 0600 "${pfbchroot}/pfb_unbound.ini" 2>/dev/null
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    mktemp() { return 1; }
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chgrp() { echo 'CHGRP'; }
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)"
+    # Only the settings have another owner.
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    find() { case "$1:$*" in */pfb_unbound.ini:*-user*) ;; *) command find "$@" ;; esac; }
+    dnsbl_cache own 2>/dev/null
+    echo "status:$?"
+    command find "${pfbchroot}/pfb_unbound.ini" -perm 0600 -exec cat {} + 2>/dev/null
+    cleanup_sandbox
+  )
+
+  It "own leaves a data file as it is when no new one can be made"
+    When call data_file_without_room earlier
+    The output should equal 'status:1
+EARLIER'
+  End
+
+  # Without the group the module could not read the new file: the earlier one stays.
+  data_file_without_group() (
+    setup_sandbox
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() { :; }
+    dc own
+    echo 'EARLIER' > "${pfbchroot}/pfb_unbound.ini"
+    chmod 0644 "${pfbchroot}/pfb_unbound.ini"
+    ln "${pfbchroot}/pfb_unbound.ini" "${sandbox}/second"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chgrp() { return 1; }
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)" pfbgroup="$(id -gn)"
+    dnsbl_cache own 2>/dev/null
+    echo "status:$?"
+    find "${pfbchroot}/pfb_unbound.ini" -links 2 -exec cat {} +
+    find "${pfbchroot}" -name '.*' ! -path "${pfbchroot}" | wc -l | tr -d ' '
+    cleanup_sandbox
+  )
+
+  It "own leaves a data file as it is when its group cannot be set"
+    When call data_file_without_group
+    The output should equal 'status:1
+EARLIER
+0'
+  End
+
+  It "own reports success when there is no data file to write again"
+    When call data_file_without_room missing
+    The output should equal 'status:0'
+  End
+
+  # A publication keeps the earlier TOP1M list under a second name until it is done. own can run beside it.
+  top1m_backup_left() (
+    setup_sandbox
+    mkdir -p "${pfbchroot}"
+    echo 'TOP1M' > "${pfbchroot}/pfb_py_top1m.txt"
+    ln "${pfbchroot}/pfb_py_top1m.txt" "${pfbchroot}/.pfbtop1m_prev_x1"
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)"
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbgroup="$(id -gn)"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chgrp() { :; }
+    dc own
+    cat "${pfbchroot}/pfb_py_top1m.txt" "${pfbchroot}/.pfbtop1m_prev_x1"
+    cleanup_sandbox
+  )
+
+  It "own keeps the TOP1M list and its backup"
+    When call top1m_backup_left
+    The output should equal 'TOP1M
+TOP1M'
+  End
+
   # Links and folders at the names of files.
   stage_over_other_names() {
     mkdir -p "${pfbchroot}/_include.inc/in" "${pfbchroot}/pfb_unbound.py" "${sandbox}/outside"
@@ -954,42 +1152,48 @@ unbound.conf'
   End
 
   # issue #4843: an archive saved by an earlier build holds the count as root's, and the Python module
-  # (user unbound) cannot write a root-owned file. Only root may change an owner, so chown is a double.
-  restore_count_owner() (
+  # (user unbound) cannot write a root-owned file. $1: root's user id here; $2: "second" gives the count a second name.
+  restore_count_of() (
     setup_sandbox
     mkdir -p "${pfbchroot}"
     echo '26813' > "${pfbchroot}/pfb_py_count"
+    if [ "${2:-}" = second ]; then ln "${pfbchroot}/pfb_py_count" "${pfbchroot}/pfb_py_count2"; fi
     dc save
     rm -rf "${pfbchroot}"
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$1"
     # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
-    chown() {
-      if [ "$3" = "${pfbchroot}/pfb_py_count" ]; then
-        printf '%s %s %s\n' "$1" "$2" "$(cat "$3")"
-      fi
-    }
+    chown() { case "$3" in */pfb_py_count) echo 'CHOWN-COUNT' ;; esac; }
     dnsbl_cache restore
+    cat "${pfbchroot}/pfb_py_count" 2>/dev/null || echo 'no count'
     cleanup_sandbox
   )
 
-  It 'restore gives unbound the count from the archive, without following a link (issue #4843)'
-    When call restore_count_owner
-    The output should equal '-hf unbound 26813'
+  It "restore removes a count that is root's, and the module writes a new one (issue #4843)"
+    When call restore_count_of "$(id -u)"
+    The output should equal 'no count'
   End
 
-  # FreeBSD's chown reports a missing file even with -f, which would print an error at every such boot.
+  It "restore removes a count that is root's when it has a second name too"
+    When call restore_count_of "$(id -u)" second
+    The output should equal 'no count'
+  End
+
+  It "restore keeps the module's own count"
+    When call restore_count_of "$(( $(id -u) + 1 ))"
+    The output should equal '26813'
+  End
+
   restore_without_count() (
     setup_sandbox
-    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
-    chown() {
-      case "$3" in */pfb_py_count) echo 'CHOWN-ON-MISSING-COUNT' ;; esac
-    }
-    dnsbl_cache restore
+    dc restore
+    ls "${pfbchroot}/pfb_py_count" 2>/dev/null || echo 'no count'
     cleanup_sandbox
   )
 
   It 'restore leaves a missing count alone (issue #4843)'
     When call restore_without_count
-    The output should equal ''
+    The output should equal 'no count'
   End
 
   It 'restore with no archive still stages the shipped files (first boot / no prior save)'

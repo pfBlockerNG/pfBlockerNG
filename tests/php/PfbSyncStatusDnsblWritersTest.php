@@ -89,7 +89,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 			}
 		}
 		$this->savedG = [];
-		unset($GLOBALS['pfb_test_process_running'], $GLOBALS['pfb_test_swap_wait_s'],
+		unset($GLOBALS['pfb_test_unbound_py_sentinel_published'], $GLOBALS['pfb_test_process_running'], $GLOBALS['pfb_test_swap_wait_s'],
 			$GLOBALS['pfb_test_valid_pids'], $GLOBALS['pfb_test_sigkillbypid_calls'],
 			$GLOBALS['pfb_test_sigkillbypid_effect'], $GLOBALS['pfb_test_sigkillbyname_calls'],
 			$GLOBALS['pfb_test_sigkillbyname_effect']);
@@ -736,9 +736,10 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
 		$GLOBALS['config']['unbound']            = ['python' => 'on', 'python_script' => 'pfb_unbound'];
 
-		// No sentinel written yet -> flip_sentinel()'s cur=0 -> next=1; pre-write the
-		// applied marker to 1 so wait_applied(1) confirms on its FIRST read, never sleeping.
-		file_put_contents("{$this->dir}/pfb_py_reload.applied", "1\n");
+		// The module applies each generation at once, so wait_applied() confirms on its FIRST read, never sleeping.
+		$GLOBALS['pfb_test_unbound_py_sentinel_published'] = static function (string $path, int $generation): void {
+			file_put_contents("{$path}.applied", "{$generation}\n");	// the module has loaded it
+		};
 
 		// TRUE only for the two expected success-path calls -- if a regression falls
 		// through to the restart path instead, is_process_running() resolves FALSE
@@ -762,8 +763,6 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 			'the zero-downtime success must write apply status exactly once before returning');
 		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'),
 			'a converged zero-downtime swap must close the dnsbl apply entry via its own early return');
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbl_file']}.sync",
-			'the success early-return must clear its own daemon-suppression marker before returning');
 	}
 
 	/**
@@ -801,8 +800,6 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 
 		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
 		$this->assertFalse($swapped, 'an unconfirmed swap must read as not-swapped so the caller skips its cache flushes');
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbl_file']}.sync",
-			'the in-flight return must still clear its own daemon-suppression marker before returning');
 		$this->assertStringNotContainsString('falling back to Unbound restart', $log,
 			'slowness must never restart the resolver -- the previous snapshot keeps serving');
 		$this->assertStringContainsString('swap still in flight', $log,
@@ -850,8 +847,6 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 
 		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
 		$this->assertFalse($swapped, 'the restart fallback keeps the FALSE contract');
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbl_file']}.sync",
-			'the restart fall-through must clear the daemon-suppression marker before the shared tail');
 		$this->assertStringContainsString('recovering via restart', $log,
 			'a dead resolver during a swap must be named as the restart trigger');
 		$this->assertLessThan(2.0, $elapsed,
@@ -868,7 +863,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$GLOBALS['config']['unbound']            = ['python' => 'on', 'python_script' => 'pfb_unbound'];
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
 		$this->publishEmptyManifest();
-		$this->writeApplied(1);
+		$GLOBALS['pfb_test_unbound_py_sentinel_published'] = fn (string $path, int $generation) => $this->writeApplied($generation);	// the module has loaded it
 
 		$commands = "{$this->dir}/control-commands.log";
 		$marker = escapeshellarg("{$this->dir}/pfb_py_reload.applied");

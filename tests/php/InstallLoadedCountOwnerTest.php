@@ -7,7 +7,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #4843 — 3.x wrote pfb_py_count as root, and the Python module, which runs as unbound, cannot
  * write a root-owned file: the "loaded entries" of every DNSBL update stayed at the count 3.x left.
- * The installer gives the file to unbound. It leaves the boot archive alone: its restore corrects the owner itself.
+ * The installer removes such a file, and the module writes a new one when it loads the lists. It leaves the boot archive alone:
+ * its restore does the same.
  */
 final class InstallLoadedCountOwnerTest extends TestCase
 {
@@ -41,9 +42,8 @@ final class InstallLoadedCountOwnerTest extends TestCase
 
 	/**
 	 * Run the installer's real cleanup block in its own process, its fixed path rebased to the test folder, and return
-	 * what its doubles printed: one line per ownership change and per file removed from the test folder. Only root may
-	 * change an owner, so the owner is a double too (the namespace resolves the calls to the doubles). A call to chown()
-	 * is refused: it would follow a link that the unbound user can plant in its own folder.
+	 * what its doubles printed: one line per file removed from the test folder. Only root may change an owner, so the owner is a
+	 * double too (the namespace resolves the calls to the doubles). The installer changes no owner here.
 	 */
 	private function runCleanup(int $owner): string
 	{
@@ -58,8 +58,8 @@ final class InstallLoadedCountOwnerTest extends TestCase
 			. ' \unlink($file); echo "removed ", basename($file), "\n"; } }'
 			. ' function rmdir_recursive($path) {}'
 			. ' function fileowner($file) { return \file_exists($file) ? ' . $owner . ' : \fileowner($file); }'
-			. ' function chown($file, $owner) { throw new \Exception("chown() follows links"); }'
-			. ' function lchown($file, $owner) { echo basename($file), " -> ", $owner, "\n"; return TRUE; }'
+			. ' function chown($file, $owner) { throw new \Exception("no owner is changed"); }'
+			. ' function lchown($file, $owner) { throw new \Exception("no owner is changed"); }'
 			. ' $pfb = ' . var_export(['asn_cache' => '', 'ip_cache' => '', 'dnsbl_cache' => '', 'dbdir' => '',
 				'dnsblarchive' => "{$this->dir}/pfb_dnsbl_cache.tar"], TRUE) . '; '
 			. $block;
@@ -76,11 +76,10 @@ final class InstallLoadedCountOwnerTest extends TestCase
 		return $output;
 	}
 
-	public function testTheCountLeftBy3xIsGivenToUnboundWithItsValueKept(): void
+	public function testTheCountLeftBy3xIsRemoved(): void
 	{
 		file_put_contents("{$this->dir}/pfb_py_count", "26813\n");
-		$this->assertSame("pfb_py_count -> unbound\n", $this->runCleanup(0));
-		$this->assertSame("26813\n", file_get_contents("{$this->dir}/pfb_py_count"));
+		$this->assertSame("removed pfb_py_count\n", $this->runCleanup(0));
 	}
 
 	/** With /var on a RAM disk the archive is the only copy that survives a power loss. */
@@ -89,7 +88,7 @@ final class InstallLoadedCountOwnerTest extends TestCase
 		file_put_contents("{$this->dir}/pfb_py_count", "26813\n");
 		touch("{$this->dir}/pfb_dnsbl_cache.tar.zst");
 		touch("{$this->dir}/pfb_dnsbl_cache.tar.bz2");
-		$this->assertSame("pfb_py_count -> unbound\n", $this->runCleanup(0));
+		$this->assertSame("removed pfb_py_count\n", $this->runCleanup(0));
 	}
 
 	public function testACountThatUnboundOwnsIsLeftAlone(): void

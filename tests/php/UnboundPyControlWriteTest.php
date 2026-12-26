@@ -107,6 +107,30 @@ final class UnboundPyControlWriteTest extends TestCase
 
 	// --- the four valid commands (record shape) -----------------------------
 
+	/** The module applies a command only when its number is higher than the last one it applied. */
+	public function testTheNumberGoesOnFromTheAppliedOneWhenTheChannelIsGone(): void
+	{
+		file_put_contents("{$this->tmp}/pfb_py_control.applied", "7\n");
+		$this->assertFileDoesNotExist($this->channel());
+
+		$this->assertSame(8, pfb_unbound_py_write_control('disable', '', '', 0));
+	}
+
+	/** @return array<string,array{string}> */
+	public static function numbersTheModuleNeverWrites(): array
+	{
+		return ['the highest integer' => ['9223372036854775807'], 'one below it' => ['9223372036854775806'], 'a longer number' => [str_repeat('9', 40)]];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('numbersTheModuleNeverWrites')]
+	public function testAnAppliedNumberThatIsTooHighIsIgnored(string $applied): void
+	{
+		file_put_contents("{$this->tmp}/pfb_py_control.applied", "{$applied}\n");
+
+		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '', 0));
+		$this->assertSame(2, pfb_unbound_py_write_control('enable', '', '', 0));
+	}
+
 	public function testDisableWritesRecordSeqOne(): void
 	{
 		// Given: no channel yet (BEFORE).

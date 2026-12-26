@@ -374,6 +374,62 @@ final class Top1mFixedFileManifestTest extends TestCase
 		$this->assertSame([], glob("{$this->tmp}/.pfbtop1m_prev_*") ?: []);
 	}
 
+	/** @return array<string,array{callable(string):mixed}> */
+	public static function otherKindsOfTargets(): array
+	{
+		return [
+			'a second name' => [static fn (string $path) => file_put_contents($path, "old.example\n") && link($path, "{$path}.second")],
+			'a folder'      => [static fn (string $path) => mkdir("{$path}/in", 0755, TRUE)],
+			'a pipe'        => [static fn (string $path) => posix_mkfifo($path, 0600)],
+			'a link'        => [static fn (string $path) => symlink("{$path}.absent", $path)],
+		];
+	}
+
+	#[DataProvider('otherKindsOfTargets')]
+	public function testThePublicationPutsAPlainFileInPlace(callable $make): void
+	{
+		$target = $GLOBALS['pfb']['unbound_py_top1m'];
+		$make($target);
+		file_put_contents("{$this->tmp}/db/pfbalexawhitelist.txt", "new.example\n");
+
+		$this->assertIsArray($this->publishTop1m());
+
+		$this->assertTrue(pfb_own_file($target));
+		$this->assertSame("new.example\n", file_get_contents($target));
+		$this->assertFileDoesNotExist("{$target}.absent");
+		$this->assertSame([], glob("{$this->tmp}/.pfbtop1m_*") ?: []);
+	}
+
+	/** A backup of a publication that was stopped goes with the next one. */
+	public function testABackupThatWasLeftIsRemoved(): void
+	{
+		$this->seedPreviousPublication();
+		file_put_contents("{$this->tmp}/db/pfbalexawhitelist.txt", "new.example\n");
+		link($GLOBALS['pfb']['unbound_py_top1m'], "{$this->tmp}/.pfbtop1m_prev_left");
+
+		$this->assertIsArray($this->publishTop1m());
+
+		$this->assertSame("new.example\n", file_get_contents($GLOBALS['pfb']['unbound_py_top1m']));
+		$this->assertSame([], glob("{$this->tmp}/.pfbtop1m_*") ?: []);
+	}
+
+	/** What had the name was no list of the package: the new list stays when the manifest cannot be written. */
+	public function testManifestFailureKeepsTheNewListWhereAFolderWas(): void
+	{
+		$target = $GLOBALS['pfb']['unbound_py_top1m'];
+		mkdir("{$target}/in", 0755, TRUE);
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"old":true}');
+		file_put_contents("{$this->tmp}/db/pfbalexawhitelist.txt", "new.example\n");
+		$GLOBALS['pfb']['dnsbl_top1m'] = PfbToggle::On;
+
+		$this->assertFalse(pfb_unbound_python_sources([], [
+			'top1m_atomic' => $this->successfulOwnershipOps(),
+			'manifest_atomic' => ['rename' => static fn(string $from, string $to): bool => FALSE],
+		]));
+
+		$this->assertSame("new.example\n", file_get_contents($target));
+	}
+
 	public function testManifestFailureRollsBackTop1mViaAtomicRename(): void
 	{
 		$target = $GLOBALS['pfb']['unbound_py_top1m'];

@@ -63,7 +63,7 @@ final class PfbReloadCachePolicyTest extends TestCase
 		} else {
 			unset($GLOBALS['config']['unbound']);
 		}
-		unset($GLOBALS['pfb_test_process_running']);
+		unset($GLOBALS['pfb_test_process_running'], $GLOBALS['pfb_test_unbound_py_sentinel_published']);
 		foreach (glob("{$this->dir}/*") ?: [] as $file) {
 			@unlink($file);
 		}
@@ -75,7 +75,9 @@ final class PfbReloadCachePolicyTest extends TestCase
 		file_put_contents("{$this->dir}/unbound.conf", "python-script: pfb_unbound.py\n");
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"feeds":[]}');
-		file_put_contents("{$this->dir}/pfb_py_reload.applied", "1\n");
+		$GLOBALS['pfb_test_unbound_py_sentinel_published'] = static function (string $path, int $generation): void {
+			file_put_contents("{$path}.applied", "{$generation}\n");	// the module has loaded it
+		};
 
 		$commands = "{$this->dir}/control-commands.log";
 		$marker = escapeshellarg("{$this->dir}/pfb_py_reload.applied");

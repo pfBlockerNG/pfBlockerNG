@@ -82,6 +82,20 @@ final class PfbUnboundClearWorkFilesTest extends TestCase
 		$this->assertSame([], array_values(array_filter($files, 'file_exists')));
 	}
 
+	/** Work files of earlier versions in the Resolver's folder. */
+	public function testTheFormerWorkFilesAreRemoved(): void
+	{
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->workdir}/dnsbldir/pfb_dnsbl";
+		$files = array_map(fn (string $name): string => "{$this->workdir}/dnsbldir/{$name}", ['check.conf', 'pfb_py_ss.raw', 'pfb_dnsbl.sync']);
+		foreach ($files as $file) {
+			file_put_contents($file, 'old');
+		}
+
+		pfb_unbound_clear_work_files();
+
+		$this->assertSame([], array_values(array_filter($files, 'file_exists')));
+	}
+
 	public function testAbsentLegacyDnsblTldTxtIsANoOp(): void
 	{
 		$legacy = "{$this->workdir}/dnsdir/DNSBL_TLD.txt";

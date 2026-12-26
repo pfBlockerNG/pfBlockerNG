@@ -147,6 +147,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertTrue($removal['rcSameAsBaseline'], 'its rc script is the one the last apply wrote');
 		$this->assertTrue($removal['iniSameAsBaseline'], 'and the module\'s ini is the one the last apply wrote: VIP and client logging as they were');
 		$this->assertStringContainsString("dnsbl_ipv4\t= 10.10.10.1", $removal['ini'], 'the DNSBL VIP');
+		$this->assertSame('0640', $removal['iniMode'], 'written as a new file, readable by its group');
 		$this->assertStringContainsString("python_reply\t= on", $removal['ini'], 'DNS reply logging');
 	}
 
@@ -177,6 +178,15 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertStringContainsString("python_enable\t= on", $removal['ini'], 'with the module enabled, not the removal\'s disabled view');
 		$this->assertStringContainsString("dnsbl_ipv4\t= 10.10.10.1", $removal['ini']);
 		$this->assertStringContainsString("decisiondb_max\t= 777", $removal['ini'], 'and the recovery writes that cap, not the default');
+	}
+
+	public function testAbortSaysThatTheModulesIniCouldNotBeWritten(): void
+	{
+		$removal = $this->removal('lock', 'on', ['iniFolderGone' => TRUE]);
+
+		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
+		$this->assertNotSame([], array_filter($removal['notices'], static fn (string $notice): bool => str_contains($notice, 'the recovery did not complete')
+			&& str_contains($notice, "the DNSBL module's settings could not be written")), json_encode($removal['notices']));
 	}
 
 	#[DataProvider('unrestorableResolver')]

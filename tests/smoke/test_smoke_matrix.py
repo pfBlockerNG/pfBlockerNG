@@ -1135,26 +1135,11 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
 # The ADR-10 sentinel PHP flips to wake the reload-watcher (pfblockerng.inc:6001);
 # fixed host path (dnsbldir='/var/unbound').
 _ADR10_SENTINEL = "/var/unbound/pfb_py_reload"
-# The daemon-suppression marker pfb_reload_unbound() touches at the top of the fast
-# path -- $pfb['dnsbl_file'] . '.sync' (pfblockerng.inc:153 dnsbl_file + inc:~7466).
-_ADR10_SYNC_MARKER = "/var/unbound/pfb_dnsbl.sync"
 
 
 @pytest.mark.timeout(180)  # ADR-10: this forces the restart FALLBACK (a full Unbound restart).
-def test_dnsbl_sentinel_flip_failure_clears_sync_marker(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-10 fallback: a failed sentinel flip must NOT leak the '.sync' daemon-suppression
-    marker (issue #713 bug 3).
-
-    ``pfb_reload_unbound()``'s zero-downtime fast path touches ``<dnsbl_file>.sync`` (to
-    suppress the DNSBL Queries daemon's control-socket use during the swap) BEFORE
-    attempting the sentinel flip. On a successful swap it clears that marker itself before
-    returning -- the #51 alerts-page caller (``pfblockerng_alerts.php``) has NO later
-    ``clear_work_files`` call (unlike the CLI ``update``/``updatednsbl`` verbs, whose
-    ``pfb_update_unbound()`` always clears it at the end regardless of which branch ran),
-    so the marker must be cleared on every exit from the fast path, not just the happy
-    one. Before this fix, BOTH fallback branches ("sentinel flip failed" and "swap not
-    confirmed in time") fell through to the restart WITHOUT clearing it, leaking a
-    suppressed DNSBL Queries daemon until the next full update.
+def test_dnsbl_sentinel_flip_failure_restarts_unbound(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
+    """ADR-10 fallback: a failed sentinel flip restarts Unbound, so that the new lists still load.
 
     This pins the "sentinel flip failed" branch specifically: it fails SYNCHRONOUSLY
     (no 30s wait) and never touches the DNSBL manifest, so it is safe to induce on the
@@ -1170,8 +1155,7 @@ def test_dnsbl_sentinel_flip_failure_clears_sync_marker(deployed_vm: SmokeVM, mo
     When the ADR-10 sentinel is corrupted and a #51 temporary Unlock fires -- taking the
       fast path, which fails to flip and falls back to a full Unbound restart --
     Then the "sentinel flip failed" fallback log line appears (proving the branch under
-      test actually ran), Unbound genuinely restarted (pid changed), and the '.sync'
-      marker is ABSENT afterward -- the regression this fix guards.
+      test actually ran), and Unbound genuinely restarted (pid changed).
 
     Teardown restores the sentinel to its ORIGINAL content (captured before corruption --
     never a fresh '1': the in-module watcher tracks a monotonically non-decreasing
@@ -1195,12 +1179,6 @@ def test_dnsbl_sentinel_flip_failure_clears_sync_marker(deployed_vm: SmokeVM, mo
 
         pid_before = h.unbound_pid(deployed_vm)
         fail_log_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "ADR-10: sentinel flip failed")
-        # Pre-condition, not the regression under test: a marker already present here
-        # would mean an EARLIER case/module leaked it, not this one.
-        assert not h.hook_marker_exists(deployed_vm, _ADR10_SYNC_MARKER), (
-            f"'.sync' marker unexpectedly present BEFORE this test runs: {_ADR10_SYNC_MARKER} "
-            f"-- an earlier case/module leaked it (not this test's regression)"
-        )
 
         # Capture the sentinel's PRIOR content (for restoration), then corrupt it.
         capture = h.php_eval(
@@ -1264,14 +1242,6 @@ def test_dnsbl_sentinel_flip_failure_clears_sync_marker(deployed_vm: SmokeVM, mo
             assert pid_after != pid_before, (
                 f"expected the sentinel-flip-failure fallback to RESTART Unbound, but pid was "
                 f"unchanged ({pid_before}) -- the restart fallback did not run"
-            )
-
-            # Then: the '.sync' daemon-suppression marker touched at the top of the fast
-            # path must NOT be left behind -- this IS the regression (issue #713 bug 3).
-            leaked = h.hook_marker_exists(deployed_vm, _ADR10_SYNC_MARKER)
-            assert not leaked, (
-                f"'.sync' marker leaked after the sentinel-flip-failure fallback: {_ADR10_SYNC_MARKER} "
-                f"-- the DNSBL Queries daemon stays suppressed until the next full update"
             )
         finally:
             # Restore the sentinel to its ORIGINAL content -- never a fresh value (see
@@ -1631,8 +1601,6 @@ def test_dnsbl_fail_closed_broken_manifest(
 
 _RET_OPEN = "<<<RET>>>"
 _RET_CLOSE = "<<<ENDRET>>>"
-_SYNC_OPEN = "<<<SYNC>>>"
-_SYNC_CLOSE = "<<<ENDSYNC>>>"
 _INFLIGHT_LINE = "swap still in flight"
 
 
@@ -1685,7 +1653,7 @@ def test_datapath_swap_budget_expiry_keeps_resolver_serving(
     * BEFORE: the name is BLOCKED (VIP). Capture the pid, the fast-path / in-flight /
       stop / fallback log baselines, and the open apply-ledger count.
     * TRIGGER: corrupt the manifest, then run the reload with the 1 s seam budget.
-    * AFTER: the reload returned FALSE, ``.sync`` is cleared, the fast-path AND
+    * AFTER: the reload returned FALSE, the fast-path AND
       in-flight lines were logged, ``Stopping Unbound Resolver`` and
       ``falling back to Unbound restart`` were NOT, the ADR-61 apply-ledger entry is
       OPEN, the name STILL blocks on the old snapshot, and Unbound's pid is UNCHANGED.
@@ -1725,18 +1693,11 @@ def test_datapath_swap_budget_expiry_keeps_resolver_serving(
             "$GLOBALS['pfb_test_swap_wait_s'] = 1;\n"
             "$ret = pfb_reload_unbound('enabled', FALSE, TRUE);\n"
             f"echo '{_RET_OPEN}' . var_export($ret, TRUE) . '{_RET_CLOSE}';\n"
-            f"echo '{_SYNC_OPEN}' . var_export("
-            "file_exists($GLOBALS['pfb']['dnsbl_file'] . '.sync'), TRUE) . "
-            f"'{_SYNC_CLOSE}';\n"
         )
         res = h.php_eval(deployed_vm, reload_snippet, timeout=120)
         ret = _delimited(res.stdout, _RET_OPEN, _RET_CLOSE)
-        sync_left = _delimited(res.stdout, _SYNC_OPEN, _SYNC_CLOSE)
         assert ret == "false", (
             f"an unconfirmed swap must return FALSE (callers skip flushes on not-live data), got {ret!r}"
-        )
-        assert sync_left == "false", (
-            "the in-flight return must clear the .sync daemon-suppression marker (issue #713 bug 3)"
         )
 
         # The in-flight line is the row's core signal: wait for it while confirming the

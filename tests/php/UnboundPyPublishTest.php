@@ -185,6 +185,34 @@ final class UnboundPyPublishTest extends TestCase
 		$this->assertSame('9', trim(file_get_contents($this->sentinel())));
 	}
 
+	/** The module loads a generation only when it is higher than the one it has. */
+	public function testFlipGoesOnFromTheAppliedGenerationWhenTheSentinelIsGone(): void
+	{
+		file_put_contents($this->applied(), "7\n");
+		$this->assertFileDoesNotExist($this->sentinel());
+
+		$this->assertSame(8, pfb_unbound_py_flip_sentinel());
+		$this->assertSame("8\n", file_get_contents($this->sentinel()));
+	}
+
+	/** @return array<string,array{string}> */
+	public static function numbersTheModuleNeverWrites(): array
+	{
+		return ['the highest integer' => ['9223372036854775807'], 'one below it' => ['9223372036854775806'], 'a longer number' => [str_repeat('9', 40)]];
+	}
+
+	/** Such a marker is not counted on from: the next number stays a plain integer that the module can load. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('numbersTheModuleNeverWrites')]
+	public function testFlipIgnoresAnAppliedNumberThatIsTooHigh(string $applied): void
+	{
+		file_put_contents($this->sentinel(), "7\n");
+		file_put_contents($this->applied(), "{$applied}\n");
+
+		$this->assertSame(8, pfb_unbound_py_flip_sentinel());
+		$this->assertSame(9, pfb_unbound_py_flip_sentinel());
+		$this->assertSame("9\n", file_get_contents($this->sentinel()));
+	}
+
 	public function testFlipUsesOnlyFirstLine(): void
 	{
 		// Any lines after the first are ignored (Phase-4 reader contract).
