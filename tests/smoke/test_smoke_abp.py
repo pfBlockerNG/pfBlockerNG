@@ -611,6 +611,47 @@ def test_cname_validation_on_off(
         stub_dns.clear_cname()
 
 
+def test_listed_names_without_records_stay_blocked_after_an_alias_of_them_resolved(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer, stub_dns: _StubDnsServer
+) -> None:
+    """Unbound keeps the empty answer it found for a listed CNAME target out of its cache (#6089).
+
+    Given a listed name for which the upstream has no A record, another that does not exist there,
+    and CNAME validation OFF, When a client resolves an alias of each, Then the alias gets the
+    upstream's empty answer and a query for the listed name itself, with no cache flush in between,
+    gets the VIP.
+    """
+    names = {rcode: (h.unique_domain("emptysrc"), h.unique_domain("emptytgt")) for rcode in ("NOERROR", "NXDOMAIN")}
+    for rcode, (src, tgt) in names.items():
+        stub_dns.register_empty(tgt, nxdomain=rcode == "NXDOMAIN")
+        stub_dns.register_cname(src, tgt)
+    listed = "".join(f"{tgt}\n" for _, tgt in names.values())
+    feed_url = h.write_local_feed(deployed_vm, "smoke_cname_empty.txt", listed)
+    try:
+        spec = h.DnsblCase(
+            aliasname="smokecnameempty",
+            feed_url=feed_url,
+            header="smokecnameempty",
+            mode=h.DnsblMode.VIP,
+            cname_validation=False,
+        )
+        with h.CaseContext(deployed_vm, spec):
+            stub_dns.reset_queries()
+            got = {}
+            for rcode, (src, tgt) in names.items():
+                ans_src = h.dns_probe_client(client_vm, src, "A")
+                assert (ans_src.rcode, ans_src.records) == (rcode, []), (
+                    f"{src} should get the empty answer of its CNAME target {tgt}, got {ans_src}"
+                )
+                assert stub_dns.received(tgt), f"Unbound never asked the upstream for the CNAME target {tgt}"
+                got[rcode] = h.dns_probe_client(client_vm, tgt, "A")
+            assert all(h.is_vip(answer) for answer in got.values()), (
+                f"the listed names expected the VIP after their aliases resolved, got {got}"
+            )
+    finally:
+        stub_dns.clear_cname()
+
+
 def test_cname_deep_target_long_interior_label_blocks(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer, stub_dns: _StubDnsServer
 ) -> None:

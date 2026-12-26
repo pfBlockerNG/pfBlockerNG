@@ -1445,6 +1445,7 @@ class _StubDnsServer:
         unregistered). A raw Unbound ``local-data`` CNAME can't stand in: Unbound
         answers it without asking ``pfb_unbound.py``.
       * :meth:`register_nxdomain` — deny the name exists.
+      * :meth:`register_empty` — an empty answer that Unbound may cache.
       * :meth:`register_txt` — serve raw TXT character-strings (CVE-2026-78902 reply log).
       * :meth:`register_rdata` — serve any qtype from presentation-format rdata.
 
@@ -1582,6 +1583,11 @@ class _StubDnsServer:
         own A/AAAA (or the sentinel if the target is unregistered)."""
         with self._lock:
             self._records[self._fqdn(src)] = {"cname": self._fqdn(target)}
+
+    def register_empty(self, name: str, *, nxdomain: bool = False) -> None:
+        """Answer every type for ``name`` with no record and an SOA, so that Unbound may cache the answer."""
+        with self._lock:
+            self._records[self._fqdn(name)] = {"empty_rcode": 3 if nxdomain else 0}
 
     def register_nxdomain(
         self,
