@@ -4498,6 +4498,24 @@ class TestSafeSearchCnameRedirect:
         pfb_unbound.inplace_cb_query_response(make_qstate("duckduckgo.com.", qtype=RR_A), response)
         assert (response.rep is not real) is swapped
 
+    @pytest.mark.parametrize("name", ["forcesafe.com", "duckduckgo.com", "nx.com"])
+    @pytest.mark.parametrize("rcode", [0, 3], ids=["nodata", "nxdomain"])
+    def test_only_the_empty_reply_of_the_name_is_kept_back_while_a_name_below_it_is_resolved(
+        self, rcode: int, name: str
+    ) -> None:
+        # Issue #6089: Unbound asks for the parent names first, and serves a stored answer without operate().
+        self._enable()
+        pfb_unbound.safeSearchDB["forcesafe.com"] = {"A": "1.2.3.4", "AAAA": ""}
+        pfb_unbound.safeSearchDB["nx.com"] = {"A": "nxdomain", "AAAA": ""}
+        response = self._upstream_reply(f"{name}.", RR_A)
+        response.rep.flags = rcode
+        qstate = make_qstate(f"below.{name}.", qtype=RR_A)
+        qstate.no_cache_lookup = 0
+        pfb_unbound.inplace_cb_query_response(qstate, response)
+        assert response.rep.ttl == 0, f"got {response.rep.ttl!r}"
+        flags = (qstate.no_cache_lookup, qstate.no_cache_store)
+        assert flags == (0, 0), f"the name below is not cached either: {flags!r}"
+
     def test_phase1_still_reports_an_upstream_block_of_the_name(self, monkeypatch: Any) -> None:
         self._enable()
         pfb_unbound.pfb["forwarding"] = True

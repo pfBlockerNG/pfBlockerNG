@@ -13,10 +13,11 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import socket
 import threading
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import dnswire
@@ -32,7 +33,7 @@ from frontend_constants import (
     SAFESEARCH_CSV,
     write_module_dir,
 )
-from frontend_helpers import FakeAuthoritative, FakeUnbound, UpstreamVerdict, build_query, udp_exchange
+from frontend_helpers import WATCHDOG, FakeAuthoritative, FakeUnbound, UpstreamVerdict, build_query, udp_exchange
 from test_integration_unbound import LogTail, _docker, _launch_unbound, _require_image
 
 OTHER_CLIENT = "127.0.0.7"
@@ -42,6 +43,18 @@ A, AAAA, HTTPS = dnswire.TYPE_A, dnswire.TYPE_AAAA, 65
 PTR, DS, DNSKEY = 12, 43, 48
 LET_THROUGH = {DS: "ds-blocked.example.", DNSKEY: "dnskey-blocked.example.", PTR: f"9.{REVERSE_ZONE}"}  # listed too
 IPV4_ONLY = "ipv4-only.example."  # listed too
+# Listed too. The upstream has no record of the asked type for them (RCODE 0), or no such name (3).
+EMPTY = {
+    (rtype, rcode, soa): f"empty-{rtype}-{rcode}-{int(soa)}.example."
+    for rtype in (A, AAAA)
+    for rcode in (0, 3)
+    for soa in (True, False)
+}
+EMPTY_FOR_BYPASSED = {0: "bypassed-nodata.example.", 3: "bypassed-nxdomain.example."}  # listed too
+PARENT, DELEGATED = "parent.example.", "delegated.example."  # listed too, but no name below them is
+SAFESEARCH_PARENTS = """parent-fixed.example,198.51.100.21,2001:db8::21
+parent-cname.example,cname,parent-target.example,198.51.100.14,2001:db8::14
+"""
 REAL = {A: "192.0.2.99", AAAA: "2001:db8::99"}
 SINKHOLE = {A: DNSBL_IPV4, AAAA: DNSBL_IPV6}
 
@@ -98,7 +111,7 @@ def _blocked(name: str, rtype: int) -> list[tuple[str, int, bytes]]:
     ids=["dnssec", "no-dnssec", "dns64", "recursion-serve-expired"],
 )
 def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[DnsblUnbound]:
-    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED, IPV4_ONLY and the LET_THROUGH names
+    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED and the names marked above
     listed, WHITELISTED_ALIAS whitelisted and BYPASSED_CLIENT bypassed."""
     _require_image()
     modules, clause, serve_expired = request.param
@@ -108,9 +121,10 @@ def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
     write_module_dir(shaped)
     with (shaped / "pfb_unbound.ini").open("a", encoding="utf-8") as ini:
         ini.write(GP_BYPASS_INI)
-    (shaped / "pfb_py_ss.txt").write_text(SAFESEARCH_CSV, encoding="utf-8")
+    (shaped / "pfb_py_ss.txt").write_text(SAFESEARCH_CSV + SAFESEARCH_PARENTS, encoding="utf-8")
+    listed = (*LET_THROUGH.values(), IPV4_ONLY, *EMPTY.values(), *EMPTY_FOR_BYPASSED.values(), PARENT, DELEGATED)
     with (shaped / "pfb_py_raw" / "feed.txt").open("a", encoding="utf-8") as feed:
-        feed.writelines(f"{name.rstrip('.')}\n" for name in (*LET_THROUGH.values(), IPV4_ONLY))
+        feed.writelines(f"{name.rstrip('.')}\n" for name in listed)
     sources = json.loads((shaped / "pfb_py_sources.json").read_text(encoding="utf-8"))
     sources["config"]["user_whitelist"] = [WHITELISTED_ALIAS.rstrip(".")]
     (shaped / "pfb_py_sources.json").write_text(json.dumps(sources), encoding="utf-8")
@@ -123,7 +137,7 @@ def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
         (conf_dir / "unbound.conf").write_text(
             f"""server:
     interface: 127.0.0.1@{port}
-    access-control: 127.0.0.0/8 allow
+    access-control: 127.0.0.0/8 allow_snoop
     do-ip6: no
     do-not-query-localhost: no
     directory: "/module"
@@ -349,6 +363,105 @@ def test_a_chain_that_reaches_no_listed_name_is_answered_from_the_cache(dnsbl: D
     again = [dnsbl.ask(client, name, A) for client in (FILTERED_CLIENT, OTHER_CLIENT) for name in (alias, target)]
     assert again == [first, first[1:]] * 2, f"repeat queries: {again!r}"
     assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
+
+
+@pytest.mark.parametrize("soa", [True, False], ids=["soa", "no-soa"])
+@pytest.mark.parametrize("rcode", [0, 3], ids=["nodata", "nxdomain"])
+@pytest.mark.parametrize("rtype", [A, AAAA], ids=["A", "AAAA"])
+def test_a_listed_name_stays_blocked_after_an_alias_of_it_led_to_an_empty_answer(
+    dnsbl: DnsblUnbound, monkeypatch: pytest.MonkeyPatch, rtype: int, rcode: int, soa: bool
+) -> None:
+    """Issue #6089: Unbound follows the alias and stores the empty answer for the listed name."""
+    listed = EMPTY[(rtype, rcode, soa)]
+    verdict = UpstreamVerdict(rcode)
+    monkeypatch.setitem(dnsbl.upstream.verdicts, listed, verdict if soa else replace(verdict, authority=()))
+    for alias in (f"alias-of-{listed}", WHITELISTED_ALIAS):
+        cname = f"{alias} 300 IN CNAME {listed}"
+        dnsbl.upstream.zone |= {(alias, asked): [cname] for asked in (A, AAAA)}  # a recursing Unbound asks A first
+        first = dnsbl.ask(FILTERED_CLIENT, alias, rtype, cd=dnsbl.validates)
+        expected = _records(cname) if alias == WHITELISTED_ALIAS else _blocked(alias, rtype)
+        assert first == expected, f"the alias: {first!r}"
+        answers = {cd: dnsbl.ask(OTHER_CLIENT, listed, rtype, cd=cd) for cd in (dnsbl.validates, False)}
+        assert answers == dict.fromkeys(answers, _blocked(listed, rtype)), f"the listed name, by CD: {answers!r}"
+
+
+@pytest.mark.parametrize("rcode", [0, 3], ids=["nodata", "nxdomain"])
+def test_a_bypassed_clients_empty_answer_reaches_nobody_else(
+    dnsbl: DnsblUnbound, monkeypatch: pytest.MonkeyPatch, rcode: int
+) -> None:
+    name = EMPTY_FOR_BYPASSED[rcode]
+    monkeypatch.setitem(dnsbl.upstream.verdicts, name, UpstreamVerdict(rcode))
+    asked = [dnsbl.ask(client, name, A, cd=dnsbl.validates) for client in (BYPASSED_CLIENT, FILTERED_CLIENT)]
+    assert asked == [[], _blocked(name, A)], f"in order: {asked!r}"
+
+
+@pytest.mark.parametrize(
+    ("name", "answer"),
+    [
+        (PARENT, _blocked(PARENT, A)),
+        ("parent-fixed.example.", _records(_rr("parent-fixed.example.", A, "198.51.100.21"))),
+        (
+            "parent-cname.example.",
+            _records(*_chain("parent-cname.example.", "parent-target.example.", A)),
+        ),
+    ],
+    ids=["listed", "safesearch-fixed-address", "safesearch-cname"],
+)
+def test_a_lookup_of_a_name_below_leaves_the_answer_of_the_name_itself(
+    dnsbl: DnsblUnbound, monkeypatch: pytest.MonkeyPatch, name: str, answer: list[tuple[str, int, bytes]]
+) -> None:
+    """Issue #6089: a recursing Unbound asks for each name above the asked one first, and stores those answers."""
+    monkeypatch.setitem(dnsbl.upstream.verdicts, name, UpstreamVerdict(0))
+    below = [f"{label}.{name}" for label in ("first", "second")]
+    dnsbl.upstream.zone |= {(host, A): [_rr(host, A, REAL[A])] for host in (*below, "parent-target.example.")}
+    asked = [dnsbl.ask(FILTERED_CLIENT, host, A) for host in (below[0], name, below[1])]
+    real = [_records(_rr(host, A, REAL[A])) for host in below]
+    assert asked == [real[0], answer, real[1]], f"in order: {asked!r}"
+    asked_upstream = len(dnsbl.upstream.queries)
+    again = [dnsbl.ask(FILTERED_CLIENT, host, A) for host in below]
+    assert again == real, f"repeat queries: {again!r}"
+    assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
+
+
+@pytest.mark.parametrize(
+    ("name", "rtype"),
+    [(LET_THROUGH[DS], DS), (LET_THROUGH[DNSKEY], DNSKEY), (LET_THROUGH[PTR], PTR), ("unlisted.example.", A)],
+    ids=["DS", "DNSKEY", "PTR", "unlisted"],
+)
+def test_an_empty_answer_that_is_let_through_comes_from_the_cache(
+    dnsbl: DnsblUnbound, monkeypatch: pytest.MonkeyPatch, name: str, rtype: int
+) -> None:
+    monkeypatch.setitem(dnsbl.upstream.verdicts, name, UpstreamVerdict(0))
+    first = dnsbl.ask(FILTERED_CLIENT, name, rtype)
+    asked_upstream = len(dnsbl.upstream.queries)
+    again = dnsbl.ask(OTHER_CLIENT, name, rtype)
+    assert (first, again) == ([], []), f"in order: {(first, again)!r}"
+    assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
+
+
+@pytest.mark.parametrize("dnsbl", [SERVE_EXPIRED], ids=["recursion-serve-expired"], indirect=True)
+def test_unbound_remembers_the_servers_of_a_listed_zone(dnsbl: DnsblUnbound, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parent zone names them in a reply without an answer, and the names below are not listed."""
+    server = "ns.elsewhere.example."
+    delegation = replace(dnswire.rr_from_text(f"{DELEGATED} 300 IN CNAME {server}"), rtype=2)  # NS
+    monkeypatch.setitem(dnsbl.upstream.verdicts, DELEGATED, UpstreamVerdict(0, ra=False, authority=(delegation,)))
+    dnsbl.upstream.zone[(server, A)] = [f"{server} 300 IN A 127.0.0.250"]  # nothing answers there
+    followed, answer = threading.Event(), dnsbl.upstream.answer
+
+    def watch(wire: bytes) -> bytes:
+        if dnswire.parse(wire).questions[0].name.lower() == server:
+            followed.set()
+        return answer(wire)
+
+    monkeypatch.setattr(dnsbl.upstream, "answer", watch)
+    unbound = ("127.0.0.1", dnsbl.port)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+        client.sendto(build_query(f"below.{DELEGATED}", A), unbound)
+        assert followed.wait(WATCHDOG), "STUCK/ENVIRONMENT: Unbound never looked for the server"
+    # Without RD, Unbound names the servers it knows. When it knows none, it gives no answer in time.
+    reply = asyncio.run(udp_exchange(unbound, build_query(f"below.{DELEGATED}", A, rd=False)))[0]
+    known = [(rr.name, rr.rtype, rr.rdata) for rr in dnswire.parse(reply).authority]
+    assert known[:1] == [(DELEGATED, delegation.rtype, delegation.rdata)], f"got {dnswire.parse(reply)!r}"
 
 
 DUCK, SAFE_DUCK = "duck.example.", "safe.duck.example."

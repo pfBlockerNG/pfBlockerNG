@@ -134,6 +134,14 @@ class TestStubResolvingBranches:
         assert resp.flags == 0x8180
         assert len(resp.answer) == 0
 
+    @pytest.mark.parametrize(("rcode", "flags"), [(0, 0x8180), (3, 0x8183)], ids=["nodata", "nxdomain"])
+    def test_an_empty_answer_carries_an_soa(self, rcode: int, flags: int) -> None:
+        resp = _response({"empty-6089.example.": {"empty_rcode": rcode}}, "empty-6089.example.")
+        assert (resp.flags, len(resp.answer)) == (flags, 0)
+        assert [(str(rrset.name), rrset.rdtype, rrset.ttl) for rrset in resp.authority] == [
+            ("empty-6089.example.", dns.rdatatype.SOA, 300)
+        ]
+
     def test_cname_chain_resolves_to_target(self) -> None:
         records: dict[str, dict[str, object]] = {
             "alias-267.example.": {"cname": "canon-267.example."},

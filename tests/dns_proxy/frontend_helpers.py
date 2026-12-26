@@ -84,14 +84,15 @@ UPSTREAM_SOA = "example. 60 IN SOA ns.example. hostmaster.example. 1 2 3 4 60"
 @dataclass(frozen=True)
 class UpstreamVerdict:
     """The raw reply an upstream resolver gives for one name, whatever Unbound makes of it on the way to its client:
-    RCODE, the RA and AA header bits, RFC 8914 (info code, extra text) pairs and answer records (`{name}` is the
-    queried name)."""
+    RCODE, the RA and AA header bits, RFC 8914 (info code, extra text) pairs, answer records (`{name}` is the
+    queried name) and the authority section of a reply without any."""
 
     rcode: int
     ra: bool = True
     aa: bool = False
     ede: tuple[tuple[int, str], ...] = ()
     answers: tuple[str, ...] = ()
+    authority: tuple[dnswire.RR, ...] = (dnswire.rr_from_text(UPSTREAM_SOA),)
 
 
 def _upstream_reply(query: dnswire.Message, verdict: UpstreamVerdict) -> bytes:
@@ -102,7 +103,7 @@ def _upstream_reply(query: dnswire.Message, verdict: UpstreamVerdict) -> bytes:
     )
     has_opt = any(rr.rtype == dnswire.TYPE_OPT for rr in query.additional)
     additional = [dnswire.RR(".", dnswire.TYPE_OPT, 1232, 0, options)] if options or has_opt else []
-    authority = [] if verdict.answers else [dnswire.rr_from_text(UPSTREAM_SOA)]
+    authority = [] if verdict.answers else list(verdict.authority)
     answers = [dnswire.rr_from_text(text.replace("{name}", query.questions[0].name)) for text in verdict.answers]
     return dnswire.encode(dnswire.Message(query.id, flags, query.questions, answers, authority, additional))
 

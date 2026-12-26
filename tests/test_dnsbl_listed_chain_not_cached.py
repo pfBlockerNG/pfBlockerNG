@@ -77,6 +77,49 @@ def test_the_listed_names_own_reply_is_not_cached() -> None:
     assert _kept_out_of_the_cache(_reply(question="LISTED.com", address=True))
 
 
+def _empty_reply(question: str, *authority: str, rcode: int = 0, qtype: int = 1) -> types.SimpleNamespace:
+    reply = _reply(question=question, qtype=qtype)
+    reply.rep.flags, reply.rep.ns_numrrsets = rcode, len(authority)
+    reply.rep.rrsets = [_rrset(kind, b"") for kind in authority]
+    return reply
+
+
+def _stored(reply: types.SimpleNamespace) -> bool:
+    """Whether Unbound stores this empty reply: it goes by the reply's own TTL."""
+    assert pfb_unbound.inplace_cb_query_response(make_qstate("alias.com."), reply) is True
+    assert reply.rep.ttl in (0, 300), f"got {reply.rep.ttl!r}"
+    return bool(reply.rep.ttl)
+
+
+@pytest.mark.parametrize("rcode", [0, 3], ids=["nodata", "nxdomain"])
+@pytest.mark.parametrize("authority", [["SOA"], ["SOA", "NSEC"], []], ids=["soa", "signed", "none"])
+def test_an_empty_reply_for_a_listed_name_is_not_cached(authority: list[str], rcode: int) -> None:
+    # Issue #6089: Unbound follows an alias to it, and a direct query later must reach operate().
+    assert not _stored(_empty_reply("listed.com", *authority, rcode=rcode))
+
+
+def test_an_empty_reply_for_a_name_that_is_let_through_stays_cached() -> None:
+    add_data("allowed.com", log="1", index=0)
+    add_white("allowed.com", wildcard=False)
+    add_data("1.2.0.192.in-addr.arpa", log="1", index=0)
+    replies = {
+        "unlisted": _empty_reply("fine.net", "SOA"),
+        "below": _empty_reply("www.listed.com", "SOA", rcode=3),
+        "whitelisted": _empty_reply("allowed.com", "SOA"),
+        "reverse-lookup": _empty_reply("1.2.0.192.in-addr.arpa", "SOA", rcode=3, qtype=12),
+        "ds": _empty_reply("listed.com", "SOA", qtype=43),
+        "dnskey": _empty_reply("listed.com", "SOA", qtype=48),
+    }
+    assert {name: _stored(reply) for name, reply in replies.items()} == dict.fromkeys(replies, True)
+
+
+def test_the_servers_of_a_listed_zone_stay_cached() -> None:
+    # The names below it are not listed. Unbound stores these records by their own TTL.
+    delegation = _empty_reply("listed.com", "NS")
+    assert not _stored(delegation)
+    assert [rrset.entry.data.ttl for rrset in delegation.rep.rrsets] == [300]
+
+
 @pytest.mark.parametrize("allowed_by", ["cname-validation-off", "whitelisted-alias"])
 def test_an_allowed_chain_through_a_listed_name_is_not_cached_either(allowed_by: str) -> None:
     if allowed_by == "whitelisted-alias":
