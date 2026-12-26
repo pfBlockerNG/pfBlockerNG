@@ -30844,12 +30844,17 @@ function pfb_daemon_dnsbl_index() {
 
 
 // The lstat() result, or FALSE when no file has this name.
+// A link count of 0 is a file SQLite is removing: it is as good as gone.
 function pfb_stats_db_stat(string $path): array|false {
 	clearstatcache(TRUE, $path);
 	if (!is_link($path) && !file_exists($path)) {
 		return FALSE;
 	}
-	return @lstat($path);
+	$st = @lstat($path);
+	if ($st === FALSE || $st['nlink'] === 0) {
+		return FALSE;
+	}
+	return $st;
 }
 
 // The handle, or FALSE. The wait is the SQLite busy timeout in seconds, and at most 10.
@@ -31009,25 +31014,14 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 		if ($new === FALSE) {
 			return FALSE;
 		}
-		// The module has made its own database meanwhile, and these files can be its own.
-		if (pfb_stats_db_stat($path) !== FALSE) {
-			@unlink($new);
-			return $from === NULL;
-		}
-		// Leftovers go before the name exists. One that is there once the file has its name is removed with it.
-		foreach (array('-wal', '-shm', '-journal') as $suffix) {
-			@unlink($path . $suffix);
-		}
-		foreach (array('-wal', '-shm', '-journal') as $suffix) {
-			if (pfb_stats_db_stat($path . $suffix) !== FALSE) {
-				@unlink($new);
-				return FALSE;
-			}
-		}
 		$linked = @link($new, $path);
 		@unlink($new);
 		if (!$linked) {
 			return $from === NULL && pfb_stats_db_stat($path) !== FALSE;
+		}
+		// Until lchown(), this file is ours at mode 0600, so a side file here is an old one.
+		foreach (array('-wal', '-shm', '-journal') as $suffix) {
+			@unlink($path . $suffix);
 		}
 		foreach (array('-wal', '-shm', '-journal') as $suffix) {
 			if (pfb_stats_db_stat($path . $suffix) !== FALSE) {
@@ -31052,22 +31046,69 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 	}
 }
 
-// The stat of a one-name journal that is still here after the wait, or FALSE.
+// The stat of a one-name journal whose writer is gone, or that is still here when the wait ends, or FALSE.
 // A folder, a link or a second name is not waited for, and nothing is removed.
 function pfb_stats_db_journal(string $path, int $timeout_ms): array|false {
 	$journal = $path . '-journal';
 	$limit_ms = min(5000, $timeout_ms);
 	$started = hrtime(TRUE);
+	$asked = 0;
 	while (TRUE) {
 		$st = pfb_stats_db_stat($journal);
 		if ($st === FALSE || ($st['mode'] & 0170000) !== 0100000 || $st['nlink'] !== 1) {
 			return FALSE;
 		}
-		if ((hrtime(TRUE) - $started) / 1e6 >= $limit_ms) {
-			return $st;
+		$elapsed = (hrtime(TRUE) - $started) / 1e6;
+		if ($elapsed >= $limit_ms) {
+			if ($st['size'] === 0) {
+				return $st;
+			}
+			$now = hrtime(TRUE);
+			if ($asked === 0 || ($now - $asked) >= 1000000000) {
+				$asked = $now;
+				try {
+					$db = pfb_stats_db_connect($path, SQLITE3_OPEN_READONLY, 0);
+					$db->close();
+				} catch (RuntimeException $e) {
+					// 776 is SQLITE_READONLY_ROLLBACK: the writer is gone.
+					if ($e->getCode() === 776) {
+						return $st;
+					}
+				}
+			}
+			if ($elapsed >= $timeout_ms) {
+				return $st;
+			}
 		}
 		usleep(20000);
 	}
+}
+
+// A memory connection with $path attached as pfb. The exception code is SQLite's extended code.
+function pfb_stats_db_connect(string $path, int $flags, int $timeout_ms): SQLite3 {
+	$db = new SQLite3(':memory:', $flags | PFB_SQLITE_OPEN_NOFOLLOW);
+	$db->busyTimeout($timeout_ms);
+	$stmt = @$db->prepare('ATTACH ? AS pfb');
+	if ($stmt === FALSE) {
+		$reason = $db->lastErrorMsg();
+		$code = $db->lastExtendedErrorCode();
+		$db->close();
+		throw new RuntimeException($reason, $code);
+	}
+	$stmt->bindValue(1, $path, SQLITE3_TEXT);
+	$executed = @$stmt->execute();
+	if ($executed === FALSE) {
+		$reason = $db->lastErrorMsg();
+		$code = $db->lastExtendedErrorCode();
+		$stmt->close();
+		$db->close();
+		throw new RuntimeException($reason, $code);
+	}
+	if ($executed instanceof SQLite3Result) {
+		$executed->finalize();
+	}
+	$stmt->close();
+	return $db;
 }
 
 function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3 {
@@ -31094,30 +31135,14 @@ function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3
 		throw new RuntimeException("{$path}-journal was left behind");
 	}
 	$plain();
-
-	$db = new SQLite3(':memory:', $flags | PFB_SQLITE_OPEN_NOFOLLOW);
-	$db->busyTimeout($timeout_ms);
-	$stmt = @$db->prepare('ATTACH ? AS pfb');
-	if ($stmt === FALSE) {
-		$reason = $db->lastErrorMsg();
-		$code = $db->lastErrorCode();
-		$db->close();
-		throw new RuntimeException($reason, $code);
+	// A reader has nothing to read in a database that is just being made.
+	if (($flags & SQLITE3_OPEN_READONLY) !== 0) {
+		$st = pfb_stats_db_stat($path);
+		if ($st !== FALSE && $st['size'] === 0) {
+			throw new RuntimeException("{$path} is empty");
+		}
 	}
-	$stmt->bindValue(1, $path, SQLITE3_TEXT);
-	$executed = @$stmt->execute();
-	if ($executed === FALSE) {
-		$reason = $db->lastErrorMsg();
-		$code = $db->lastErrorCode();
-		$stmt->close();
-		$db->close();
-		throw new RuntimeException($reason, $code);
-	}
-	if ($executed instanceof SQLite3Result) {
-		$executed->finalize();
-	}
-	$stmt->close();
-	return $db;
+	return pfb_stats_db_connect($path, $flags, $timeout_ms);
 }
 
 function pfb_stats_db_has_table(SQLite3 $db, string $table): bool {
@@ -31132,7 +31157,8 @@ function pfb_stats_db_remove(string $path): void {
 		return;
 	}
 	try {
-		foreach (array($path, "{$path}-wal", "{$path}-shm", "{$path}-journal") as $file) {
+		// These go while the name is still here: the module can make a new database as soon as it is free.
+		foreach (array("{$path}-wal", "{$path}-shm", "{$path}-journal", $path) as $file) {
 			@unlink($file);
 		}
 	} finally {
@@ -31149,7 +31175,8 @@ function pfb_stats_db_purge(): void {
 	try {
 		$dirs = array();
 		foreach (array($pfb['dnsbl_info'], $pfb['dnsbl_resolver']) as $path) {
-			foreach (array($path, "{$path}-wal", "{$path}-shm", "{$path}-journal") as $file) {
+			// These go while the name is still here: the module can make a new database as soon as it is free.
+			foreach (array("{$path}-wal", "{$path}-shm", "{$path}-journal", $path) as $file) {
 				@unlink($file);
 			}
 			pfb_stats_db_make_way($path);
