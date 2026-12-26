@@ -25,7 +25,6 @@ reason and the access note for Phase 5, NOT silently dropped.
 
 from __future__ import annotations
 
-import html
 import json
 import os
 import re
@@ -2284,19 +2283,26 @@ def test_feeds_non_contiguous_alternate_bucket_renders_every_row(
         _del_rowid(smoke_vm, CFG_IPV4, rowid)
 
 
-QFEEDS_URL = "https://api.qfeeds.com/api?feed_type={}&api_token={{api_token}}"
+def _feed_row(body: str, header: str) -> str:
+    """The Feeds tab's row of the catalog feed ``header``, by its download link's text.
+
+    Not by its address, which a new feeds.bundle can change (#6105).
+    """
+    link = re.search(rf">\s*{re.escape(header)}\s*</a>", body)
+    assert link, f"the Feeds tab has no download link for {header}"
+    return row_containing(body, link[0])
 
 
 @pytest.mark.parametrize(
-    ("ftype", "group", "url", "header"),
+    ("ftype", "group", "header"),
     [
-        ("ipv4", "PRI1", QFEEDS_URL.format("malware_ip"), "QFeeds_Malware_IP"),
-        ("ipv6", "PRI1_6", QFEEDS_URL.format("malware_ip"), "QFeeds_Malware_IP6"),
-        ("dnsbl", "Malicious", QFEEDS_URL.format("malware_domains"), "QFeeds_Malware_Domains"),
+        ("ipv4", "PRI1", "QFeeds_Malware_IP"),
+        ("ipv6", "PRI1_6", "QFeeds_Malware_IP6"),
+        ("dnsbl", "Malicious", "QFeeds_Malware_Domains"),
     ],
 )
 def test_feeds_tab_lists_qfeeds_under_its_group(
-    ftype: str, group: str, url: str, header: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+    ftype: str, group: str, header: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
     """Each Feeds sub-tab offers its Q-Feeds row under the matrix group (issue #3595).
 
@@ -2307,11 +2313,10 @@ def test_feeds_tab_lists_qfeeds_under_its_group(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    row = row_containing(resp.text, f'href="{html.escape(url)}"')
+    row = _feed_row(resp.text, header)
     assert re.search(rf">\s*{re.escape(group)}\s*<", row), f"{header} row is not under {group}: {row}"
     assert 'href="https://qfeeds.com/">Q-Feeds</a>' in row, f"{header} row lacks the provider link: {row}"
     assert 'href="https://tip.qfeeds.com/"' in row, f"{header} row lacks the registration link: {row}"
-    assert re.search(rf">\s*{re.escape(header)}\s*</a>", row), f"{header} row lacks its feed link: {row}"
 
 
 def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
@@ -2326,8 +2331,8 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    # By its header: the page shows the catalog that Core downloads, where an address can change
-    assert "Abuse_ThreatFox" in resp.text, "Malicious2 group did not render"
+    row = _feed_row(resp.text, "Abuse_ThreatFox")
+    assert re.search(r">\s*Malicious2\s*<", row), f"Abuse_ThreatFox is not under Malicious2: {row}"
     assert "AntiSocial_UK_BD" not in resp.text, "DNSBL Feeds tab still offers the decommissioned AntiSocial_UK_BD feed"
 
 
