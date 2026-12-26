@@ -614,7 +614,7 @@ func ListsPublished(dir string, f Feed) bool {
 
 // KeepsList reports whether only a forced download of all feeds fetches f again (issue #5857): a feed on Hold, or of a group updated
 // Never, that has its list and its saved download. Without the download it is treated as one that was just added, until it has been
-// downloaded and its list made (issue #6055): a download whose script or parse fails is not saved, so the feed is asked again. Not so a
+// downloaded and its list made (issue #6055): a download whose pre-script or parse fails is not saved, so the feed is asked again. Not so a
 // whois, asn or geoip feed, which downloads no list and needs its list alone. A Custom List keeps what its text was resolved to: one
 // with another text, or typed before, is resolved again, and a typed one has nothing to keep.
 func KeepsList(dir string, f Feed) bool {

@@ -1536,7 +1536,7 @@ A feed set to `Never` or on `hold` that has its list and its saved download is d
 download fails, the feed keeps its list and nothing retries it. A feed that has no list yet is downloaded once, by an `apply`, by a
 `manual` Update of its scope, forced or not, or, on `hold`, when its schedule comes to it. So is one whose saved download is gone, as after a power loss with
 `/var` on a RAM disk: the same Updates download it and retry it as one that was just added, and its list stays in use until the feed
-has been downloaded and its new list made (issue #6055). A download whose script or parse fails is not saved, so each Update that comes to the feed asks for it again, as for one that was just added.
+has been downloaded and its new list made (issue #6055). A download whose pre-script or parse fails is not saved, so each Update that comes to the feed asks for it again, as for one that was just added.
 A `whois` or `asn` feed set to `Never` or on `hold` that has its list is resolved again by `feeds` and `all` alone, also without its stored answer:
 `forceParse` then leaves its list as it is. A `geoip` feed set to `Never` reads the country data
 and asks no source, so it is still built when that data changes.
@@ -1789,7 +1789,7 @@ the later of its last successful check and the slot it completed last. When the 
 
 Privileged; mutating (`requestId`). Issue #4257 (owner, 2026-11-26, decision 3 on #3977, which amends the "no API change"
 constraint for this method): the Core Updater counts each feed's failed downloads for the local day in `updater.json` in the
-state directory, and stops retrying a feed whose count reaches the retry cap (`ingest.skipFeedLimit`) until the day ends. The
+state directory, and stops retrying a feed whose count reaches the retry cap (`ingest.skipFeedLimit`) until the day ends, but for a `geoip` feed when there is new country data. The
 widget's "Clear Failed Downloads" calls this method, beside what it clears in the Outpost, so the next Update that comes to a
 cleared feed (its next scheduled run, or a manual Update) fetches it instead of skipping it; the reset itself starts none.
 
