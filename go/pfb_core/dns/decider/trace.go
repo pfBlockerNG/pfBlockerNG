@@ -30,7 +30,7 @@ const (
 	BypassControl = "control"
 )
 
-// Decided is what ended the evaluation, or permitted an alias: noaaaa, block, safesearch, permit or bypass. All is "" where nothing did.
+// Decided is what decided the answer, or permitted an alias: noaaaa, block, safesearch, permit or bypass. All is "" where nothing did.
 type Decided struct {
 	Policy string `json:"policy"`           // "" is Baseline
 	Action string `json:"action,omitempty"` // "" is nothing
@@ -198,7 +198,7 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, name string, d *dns
 	if a := d.idnAlert; a != nil && blocking && !t.Blocked {
 		t.Alert = &Match{a.bEval, a.feed, a.group}
 	}
-	if d.inWhitelist && t.Permit == "" { // a Permit is a policy's own: here is what else allows it, an unlock included
+	if d.inWhitelist && t.Permit == "" { // not by the layer's own Permits: here is what else allows it, an unlock included
 		cfg, tables := m.config(l), l.snap.containers()
 		tables.ownWhiteDB, tables.top1m = l.snap.whiteDB, nil // TOP1M permits in a policy only
 		if _, t.Permit = layerPermit(name, cfg, tables); t.Permit == "" && alias {

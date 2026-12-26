@@ -155,9 +155,13 @@ if ($act === '') {
 <?php
 	print_info_box('<p>A Group Policy adds rules for the clients of its User Groups to those of the DNSBL settings.</p>'
 		. '<ul>'
-		. '<li>The strongest rule for a domain decides, whichever policy has it: first <strong>what you permit or block yourself</strong> (the domains and regular expressions of a policy, Custom Lists, the DNSBL Whitelist and the Regex List), then <strong>what your settings block</strong> (TLD Blacklist, TLD Allow and IDN Blocking), then <strong>feeds and TOP1M</strong>.</li>'
+		. '<li>The strongest rule for a domain decides, whichever policy has it:<ol>'
+		. '<li>What you permit or block yourself: the domains and regular expressions of a policy, <strong>Custom Lists</strong>, the <strong>DNSBL Whitelist</strong> and the <strong>Regex List</strong>.</li>'
+		. '<li>What your settings block: <strong>TLD Blacklist</strong>, <strong>TLD Allow</strong> and <strong>IDN Blocking</strong>.</li>'
+		. '<li>Feeds and <strong>TOP1M</strong>.</li>'
+		. '</ol></li>'
 		. '<li>Between rules of the same strength, the first policy of the client decides.</li>'
-		. '<li>SafeSearch and No AAAA apply unless an earlier policy blocks the domain, or you permit it there. Your own blocks win over SafeSearch in any policy.</li>'
+		. '<li><strong>SafeSearch</strong> and <strong>No AAAA</strong> apply unless an earlier policy blocks the domain and no other rule lifts that block, or you permit the domain in an earlier policy. Your own blocks win over <strong>SafeSearch</strong> in any policy.</li>'
 		. '<li>Within one policy, a block wins over SafeSearch, and SafeSearch wins over a permit.</li>'
 		. '<li><strong>Baseline</strong> is always last and applies to every client. It is what the <strong>DNSBL</strong>, <strong>DNSBL Groups</strong>, <strong>DNSBL Category</strong> and <strong>DNSBL SafeSearch</strong> pages say.</li>'
 		. '<li>The first policy of a client that sets a <strong>Zero Trust Mode</strong> decides it. <strong>Bypass all</strong> counts as <strong>Off</strong>. Without one, the <strong>Mode</strong> on the <strong>DNS General</strong> page applies.</li>'
@@ -262,7 +266,7 @@ $section->addInput($feature('tldWildcard'))
 $section->addInput($lines('tldExclusions'))->setHelp('One domain or TLD per line that <strong>' . $label('tldWildcard') . '</strong> leaves alone.');
 $section->addInput($feature('tldAllow'))->setHelp('Block every TLD that is not in the list. Names under shared-hosting suffixes such as <code>github.io</code> are allowed as Baseline allows them, by <strong>Allow Shared-Hosting Suffixes (PSL PRIVATE)</strong> on the DNSBL page.');
 $section->addInput($lines('tldAllowList'))->setHelp('One TLD per line, for example <code>com</code>.');
-$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains: no DNSBL group of this policy, and no feed of a later policy or of Baseline, blocks them. What you block yourself, and what <strong>' . $label('tldAllow') . '</strong>, <strong>' . $label('idnMode') . '</strong> or the TLD Blacklist blocks, stays blocked in every policy.');
+$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains: no DNSBL group of this policy, and no feed of a later policy or of Baseline, blocks them. What you block yourself, and what <strong>' . $label('tldAllow') . '</strong>, <strong>' . $label('idnMode') . '</strong> or the <strong>TLD Blacklist</strong> blocks, stays blocked in every policy.');
 $section->addInput(new Form_Input('top1mCount', $label('top1mCount'), 'number', $value('top1mCount'), array('min' => '1', 'max' => '1000000')));
 $section->addInput($lines('top1mInclusions'))->setHelp('One TLD per line. Only domains of these TLDs are permitted.');
 $section->addInput($feature('idnMode'))->setHelp('Block internationalized domain names.');

@@ -355,9 +355,9 @@ that has one for the name applies it, unless what the earlier layers say togethe
 layer) or the user permits it in an earlier layer. `Bypass all` ends the layers
 with the upstream's answer: no block, SafeSearch or No AAAA, and so does a temporary bypass. A feature a layer has off is off in every
 layer after it, except Wildcard Blocking, whose Off is for that layer's groups alone. A client without policies asks Baseline alone. A layer's answer is
-remembered per name and policies asked so far. A name of a CNAME chain is merged the same way, and what permits the name asked covers it
-against blocks that are no stronger; its
-block is not remembered: the chain of every answer is judged anew, so the block ends with the CNAME (issue #5932). An
+remembered per name and policies asked so far. A name of a CNAME chain is merged the same way. Only the layers with CNAME Validation on block it, but
+what the user permits in any layer lifts a feed's or a setting's block of it. What permits the name asked covers it against the blocks of
+other layers that are no stronger; in its own layer only the user's permit does. Its block is not remembered: the chain of every answer is judged anew, so the block ends with the CNAME (issue #5932). An
 answer that is one CNAME alone is not judged (issue #5147). Temporary unlocks and locks count in every
 layer. `dnsbl.log` and `dns_reply.log` name the policy that decided ([alerts-reports-pipeline.md](alerts-reports-pipeline.md)).
 `evaluate` only says what is decided; `act` answers, logs and counts. A trace (issue #4299, [dns-trace.md](dns-trace.md)) resolves a

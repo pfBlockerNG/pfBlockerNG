@@ -315,7 +315,7 @@ function pfb_simulator_layer(array $layer): string {
 	if ($action !== '') {
 		$parts[] = $did[$action] ?? $action;
 	} elseif (isset($layer['name'])) {
-		$parts[] = $layer['name'] . ' ' . (empty($layer['blocked']) ? gettext('is not blocked') : gettext('is blocked'));
+		$parts[] = sprintf(empty($layer['blocked']) ? gettext('does not block %s') : gettext('blocks %s'), $layer['name']);	// another rule can decide
 	} else {
 		$parts[] = match (TRUE) {
 			!empty($layer['blocked']) => gettext('blocks the name, but a stronger or an earlier rule decides'),

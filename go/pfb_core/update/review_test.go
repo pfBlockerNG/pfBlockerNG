@@ -13,7 +13,7 @@ import (
 )
 
 // Scenario (#1617): a Group Policy denies a name that Baseline's whitelist allows, and Alerts unlocked it. An Update keeps the
-// unlock until its expiry: Baseline's whitelist does not reach the policy.
+// unlock until its expiry: Baseline's whitelist does not lift the policy's Deny.
 func TestABuildKeepsTheUnlockOfANameAPolicyMayDeny(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)

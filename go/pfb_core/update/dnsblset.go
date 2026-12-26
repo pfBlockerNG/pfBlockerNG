@@ -180,7 +180,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			}
 		}
 		covered, locked := decider.WhitelistCovers(set.Whitelist), decider.LockCovers(locks) // an unlock below a lock stays needed
-		// Baseline's whitelist does not reach a Group Policy, which may deny what it allows
+		// a Group Policy may deny what Baseline's whitelist allows
 		policies := slices.ContainsFunc(rows(in.Settings["policy/clients"]["policies"]), func(p map[string]any) bool { return settingBool(p, "enabled") })
 		set.Unlock = slices.DeleteFunc(live, func(u dnsbl.Unlock) bool { return !u.Lock && !policies && covered(u.Domain) && !locked(u.Domain) })
 		res, err := publishDNSBL(s.Store, set)

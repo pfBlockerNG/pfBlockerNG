@@ -264,6 +264,18 @@ func TestATraceNamesTheLayerThatDecidesBeforeOthers(t *testing.T) {
 	}
 }
 
+// What permits the name asked covers its CNAME targets, so it is the rule by which a listed one passes.
+func TestATraceNamesWhatCoversAListedCNAMETarget(t *testing.T) {
+	r := newTraceRig(t, func(r *traceRig) {
+		r.layers[0].Set.Feeds = []dnsbl.Feed{{Name: "Kids", Group: "DNSBL_Kids", LogFlag: "1", Rows: []string{"tracker.example"}}}
+		r.set.Whitelist = []string{"shop.example"}
+	})
+	got := steps(r.trace(TraceQuery{Name: "shop.example", Client: netip.MustParseAddr(tracedKid)}))
+	if want := "cname pass listed policy=p.kid rule=shop.example"; !strings.Contains(got, want) {
+		t.Errorf("got %s, want %s in it", got, want)
+	}
+}
+
 // Scenario (#4299): the steps say what they saw: the policies, the layers, the servers asked, the chain of CNAMEs, and what decided the answer.
 func TestATraceGivesTheDetailsOfItsSteps(t *testing.T) {
 	r := newTraceRig(t, nil)

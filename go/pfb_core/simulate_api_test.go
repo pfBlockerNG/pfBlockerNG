@@ -306,6 +306,12 @@ func TestSimulateTrafficsDNSSolutionsWork(t *testing.T) {
 			t.Errorf("%s: %s, want %s", params, got, want)
 		}
 	}
+	r.build(nil, nil) // SafeSearch of a policy: a Permit in Baseline does not change it
+	r.layers[0].Set.SafeSearch = r.set.SafeSearch
+	r.publish()
+	if got, want := r.simulate(kidAsks("doh.example")).short(), "turn_off feature=safeSearchDoh policy=p.kids !other_policies_no_effect:p.lan !later_permit_no_effect:"+clientpolicy.Baseline; !strings.Contains(got, want) {
+		t.Errorf("SafeSearch of p.kids: %s, want %s", got, want)
+	}
 	r.build([]string{".wpad"}, nil)
 	r.layers[0].Policy["regex"], r.layers[0].Policy["regexList"] = true, []any{map[string]any{"pattern": "^wpad$"}}
 	r.publish()
@@ -410,6 +416,13 @@ func TestSimulateTrafficNamesTheLockToEnd(t *testing.T) {
 		{"p.kids permits, Baseline's feed lists", "end_lock domain=tracker.example", func() { r.layers[0].Set.Whitelist = []string{"alias.example"} }},
 		{"Baseline permits, p.kids lists", "end_lock domain=tracker.example", func() {
 			r.set.Whitelist, r.layers[0].Set.Feeds[0].Rows = []string{"alias.example"}, []string{"tracker.example"}
+		}},
+		{"p.kids permits, the user blocks in Baseline", "end_lock domain=tracker.example", func() {
+			r.layers[0].Set.Whitelist = []string{"alias.example"} // it ends the layers for the name asked
+			r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"tracker.example"}})
+		}},
+		{"the user blocks in p.kids and permits in Baseline", "allow_domain domain=alias.example policy=p.kids", func() {
+			r.layers[0].Deny, r.set.Whitelist = []string{"tracker.example"}, []string{"tracker.example"}
 		}},
 		{"p.kids has a feed's exception, the user blocks in Baseline", "allow_domain domain=alias.example policy=" + clientpolicy.Baseline, func() {
 			r.layers[0].Set.Feeds[0].Rows = []string{"@@||alias.example^"}

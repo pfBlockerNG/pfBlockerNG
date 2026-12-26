@@ -225,7 +225,7 @@ type snapshot struct {
 	policyID string
 	off      Features
 	// ownWhiteDB is whiteDB without the temporary unlocks. It and permitExact, the administrator's Permits of one name alone, which do
-	// not cover its www. name, are the Permits of a policy's layer.
+	// not cover its www. name, are the layer's Permits.
 	ownWhiteDB  map[string]whiteEntry
 	permitExact map[string]bool
 	top1m       map[string]struct{}    // the build's TOP1M set: in a policy's layer, names it permits

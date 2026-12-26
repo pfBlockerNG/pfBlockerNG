@@ -467,6 +467,9 @@ func (t *tracer) aliases(tr decider.Trace, res Resolution, chainEnd string) {
 		tr.Aliases[i].Policy = policyID(a.Policy)
 	}
 	status, code, params := decided(d, tr.Aliases)
+	if code == "listed" && params["rule"] == "" && before.Action == "permit" {
+		params["rule"] = before.Rule // what permits the name covers its targets
+	}
 	switch {
 	case status != Blocked && chainEnd != "":
 		status, code, params = Alert, chainEnd, nil

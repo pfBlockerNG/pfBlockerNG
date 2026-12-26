@@ -394,8 +394,11 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 func decidedBy(t dns.Trace, a dns.Answer) (by decider.LayerTrace, name, lock string) {
 	var layers []decider.LayerTrace // of t's own name
 	var target []decider.AliasTrace // the layers that judged the target it is by, the last one judged
+	var order []string              // the client's policies and Baseline
 	for _, s := range t.Segments {
 		switch d := s.Details.(type) {
+		case dns.TracedClient:
+			order = d.Policies
 		case []decider.LayerTrace:
 			layers = d
 		case []decider.AliasTrace:
@@ -404,11 +407,11 @@ func decidedBy(t dns.Trace, a dns.Answer) (by decider.LayerTrace, name, lock str
 			}
 		}
 	}
-	at := func(policy string) int {
-		return slices.IndexFunc(layers, func(l decider.LayerTrace) bool { return l.Policy == policy })
+	wins := func(policy string, strength int) bool { // over the block: it is stronger, or as strong and no later
+		return strength > by.Strength || strength == by.Strength && slices.Index(order, policy) <= slices.Index(order, a.Policy)
 	}
-	note := func(policy string, n decider.NameTrace) { // what the lock took away decides once it ends where it is stronger than the block, or as strong and no later
-		if lock == "" && n.Temporary == "lock" && (n.Strength > by.Strength || n.Strength == by.Strength && at(policy) <= at(a.Policy)) {
+	note := func(policy string, n decider.NameTrace) { // what the lock took away decides once it ends
+		if lock == "" && n.Temporary == "lock" && wins(policy, n.Strength) {
 			lock = n.Lock
 		}
 	}
@@ -421,7 +424,7 @@ func decidedBy(t dns.Trace, a dns.Answer) (by decider.LayerTrace, name, lock str
 			if l.Policy != a.Policy { // what allows t's own name there need not cover its targets: the target's lock above says
 				note(l.Policy, l.NameTrace)
 			}
-			if lock == "" && l.Permit != "" && (l.Strength > by.Strength || l.Strength == by.Strength && at(l.Policy) <= at(a.Policy)) {
+			if lock == "" && l.Permit != "" && wins(l.Policy, l.Strength) {
 				lock = by.Lock // it takes away what l's permit of t's own name covers
 			}
 		}

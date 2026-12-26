@@ -123,7 +123,7 @@ final class AlertsTransportTest extends TestCase
 		}
 	}
 
-	/** Issue #1617: Baseline's whitelist does nothing for what a policy blocked. The row offers the temporary Unlock, which does, and no whitelist action. */
+	/** Issue #1617: Baseline's whitelist does nothing for what a policy denies, and the row does not say what blocked. It offers the temporary Unlock, which always works, and no whitelist action. */
 	public function testARowThatAPolicyBlockedOffersTheUnlockAlone(): void
 	{
 		$GLOBALS['config'] = [];

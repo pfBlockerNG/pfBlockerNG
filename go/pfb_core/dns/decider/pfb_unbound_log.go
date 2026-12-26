@@ -429,7 +429,7 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	var by decidedBy
 	noAAAA := qType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
 	if qstate != nil && qstate.snap != nil {
-		by, noAAAA = qstate.by, noAAAA && qstate.noAAAA // a layer before Baseline may have turned it off, or ended the evaluation
+		by, noAAAA = qstate.by, noAAAA && qstate.noAAAA // a layer before Baseline may have turned it off, or decided
 	}
 	// Collect 'python_control' and 'noAAAA' events from inplace_cb_reply.
 	if mType == "reply-x" {

@@ -3,6 +3,7 @@ package decider
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -254,6 +255,8 @@ func TestTheMergeOfSeveralLayers(t *testing.T) {
 		{"SafeSearch after a feed's block that did not decide", []func(l *Layer){rows("@@||search.example^"), rows("search.example"), searches}, tldAllow, "", "search.example", RR_TYPE_A, safe},
 		{"SafeSearch after a feed's block that Baseline lifts", []func(l *Layer){rows("search.example"), searches}, func(b *layered) { b.set.Whitelist = []string{"search.example"} }, "", "search.example", RR_TYPE_A, safe},
 		{"SafeSearch in two layers", []func(l *Layer){searches, otherSearch}, nothing, "", "search.example", RR_TYPE_A, safe},
+		{"SafeSearch before No AAAA", []func(l *Layer){searches, func(l *Layer) { l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "search.example") }}, nothing, "", "search.example", RR_TYPE_AAAA, "2001:db8::80"},
+		{"a redirect whose target a later feed lists", []func(l *Layer){searches}, func(b *layered) { feedRow(&b.set, "strict.example") }, "", "redirect.example", RR_TYPE_A, redirect},
 		{"No AAAA after a feed's block, before a setting's", []func(l *Layer){rows("v4.example"), noAAAA}, tldAllow, "", "v4.example", RR_TYPE_AAAA, "block"},
 		{"No AAAA after a feed's block that did not decide", []func(l *Layer){rows("@@||v4.example^"), rows("v4.example"), noAAAA}, tldAllow, "", "v4.example", RR_TYPE_AAAA, "nodata"},
 
@@ -310,5 +313,72 @@ func TestAPolicysPermitOfACNAMETargetIsNamedBeforeBaselines(t *testing.T) {
 	got := tracesIn(t, f, kid, "start.example", RR_TYPE_A, chain, func(_ []byte, a netip.Addr) []string { return b.of[a.String()] })
 	if want := (Decided{"p.kid", "permit", "first.example"}); got.Decided != want {
 		t.Errorf("%+v decided, want %+v: %s", got.Decided, want, said(got))
+	}
+}
+
+// Scenario (#6096): a layer with CNAME Validation off blocks no target, but what the user permits in it still lifts another layer's block.
+func TestAUsersPermitOfACNAMETargetCountsWithoutCNAMEValidation(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		base func(b *layered)
+		lock string
+		want string
+	}{
+		{"whitelisted", func(b *layered) { b.set.Whitelist = []string{"tracker.example"} }, "", "tracker.example " + real},
+		{"whitelisted and locked", func(b *layered) { b.set.Whitelist = []string{"tracker.example"} }, "tracker.example", "block"},
+		{"allowed by a feed", func(b *layered) { feedRow(&b.set, "@@||tracker.example^") }, "", "block"},
+		{"not mentioned", func(*layered) {}, "", "block"},
+	} {
+		b := baseline() // CNAME Validation is off in Baseline
+		c.base(b)
+		b.with(kid, layer("p.kid", []string{"tracker.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
+		f := b.open(t)
+		if c.lock != "" {
+			f.SetUnlocks([]dnsbl.Unlock{{Domain: c.lock, Lock: true}})
+		}
+		if got := asks(t, f, kid, "shop.example", RR_TYPE_A); got != c.want {
+			t.Errorf("%s in Baseline: %s, want %s", c.what, got, c.want)
+		}
+	}
+}
+
+// The reply's row names the policy that permits a CNAME target, whatever Baseline permits of the chain, before it or after it.
+func TestTheReplyNamesThePolicyThatPermitsACNAMETarget(t *testing.T) {
+	for _, whitelisted := range []string{"start.example", "first.example"} {
+		b := baseline()
+		b.dns["cnameValidation"], b.set.Whitelist = true, []string{whitelisted}
+		b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["cnameValidation"], l.Set.Whitelist = true, []string{"last.example"} }))
+		f := b.open(t)
+		chain := func(wire []byte) []byte {
+			return replyTo(t, wire, 0, opRR(t, "start.example. 300 IN CNAME first.example."), opRR(t, "first.example. 300 IN CNAME last.example."), opRR(t, "last.example. 300 IN A "+real))
+		}
+		got := tracesIn(t, f, kid, "start.example", RR_TYPE_A, chain, func(_ []byte, a netip.Addr) []string { return b.of[a.String()] })
+		if want := (Decided{"p.kid", "permit", "last.example"}); got.Decided != want {
+			t.Errorf("%s in Baseline: %+v decided, want %+v", whitelisted, got.Decided, want)
+		}
+		f.Resolve(qtypeWire(t, "start.example.", RR_TYPE_A), kid, chain, "UDP", "192.0.2.1", "em0")
+		b.rowsMu.Lock()
+		if !slices.ContainsFunc(b.rows, func(row string) bool { return strings.Contains(row, "p.kid") && strings.Contains(row, "last.example") }) {
+			t.Errorf("%s in Baseline: no row names the policy: %q", whitelisted, b.rows)
+		}
+		b.rowsMu.Unlock()
+	}
+}
+
+// An alert of a layer before the one that blocks stays beside the block, as the layer said it before.
+func TestAnAlertBeforeTheBlockStays(t *testing.T) {
+	const name = "xn--pple-43d.example" // a Cyrillic letter among Latin ones
+	b := baseline(name)
+	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["idnMode"], l.DNS["idnBlockMalicious"] = "confusable", false }))
+	f := b.open(t)
+	if got := asks(t, f, kid, name, RR_TYPE_A); got != "block" {
+		t.Errorf("%s, want a block", got)
+	}
+	b.rowsMu.Lock()
+	defer b.rowsMu.Unlock()
+	if !slices.ContainsFunc(b.rows, func(row string) bool {
+		return strings.Contains(row, "Homoglyph_Alert") && strings.HasSuffix(row, ",p.kid")
+	}) {
+		t.Errorf("no alert of the policy in %q", b.rows)
 	}
 }

@@ -999,7 +999,7 @@ func noData(msg *DNSMessage, name string) *DNSMessage {
 	return msg
 }
 
-// decided records that a policy's layer ended the evaluation, for the reply's log row, which names no policy where Baseline ended it.
+// decided records what l decided, for the reply's log row, which names no policy where it was Baseline.
 func (q *layerQuery) decided(l *queryLayer, action, rule string) {
 	q.qstate.by = decidedBy{} // a policy that permitted an alias
 	if l.snap.policyID != "" {
@@ -1069,11 +1069,9 @@ func (n *mergedName) add(layer, band int, blocked bool, dnsbl *dnsblDecision) {
 	}
 }
 
-// evaluate merges what the layers say, Baseline last. The strongest rule for a name decides, and of equal ones the first (mergedName).
-// noAAAA and SafeSearch neither block nor permit but change the answer, so they keep their place among the layers: the first that applies
-// does, unless the name is blocked by what the layers before it say, or the user permits it there. In one layer the order is noAAAA, a
-// block, SafeSearch, a permit. A block of the user stands before the SafeSearch of any layer.
-// The names asked while Unbound resolves are judged again with its answer, so a decision must come out the same both times.
+// evaluate merges what the layers say of the name and of its CNAME targets, Baseline last (mergedName; Group Policies in
+// docs/misc/architecture-notes.md, also for noAAAA and SafeSearch, which keep their place among the layers).
+// The name is judged again with Unbound's answer, so a decision must come out the same both times.
 func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 	layers := q.qstate.layers
 	name := mergedName{blocker: -1}
@@ -1125,23 +1123,36 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 		return block(q.name, name)
 	}
 
-	for _, alias := range m.aliases(q) {
+	aliases := m.aliases(q)
+	validates := make([]bool, len(layers))
+	for i := range layers {
+		validates[i] = len(aliases) > 0 && m.validates(q, &layers[i])
+	}
+	if !slices.Contains(validates, true) {
+		aliases = nil // no layer blocks one
+	}
+	for _, alias := range aliases {
 		target := mergedName{blocker: -1}
 		for i := range layers {
 			var dnsbl *dnsblDecision
-			band, blocked := permits[i], false
-			if lockedDomain(alias, layers[i].snap.lockDB) {
+			band, blocked, snap := permits[i], false, layers[i].snap
+			locked := lockedDomain(alias, snap.lockDB)
+			if locked {
 				band = 0 // the lock beats what permits the name asked too
 			}
-			if m.validates(q, &layers[i]) {
+			if validates[i] {
 				dnsbl = m.judge(q, i, alias, &v)
 				if m.trace != nil {
 					m.trace.alias(m, q, i, alias, dnsbl)
 				}
 				if blocked = m.blocks(q, &layers[i]) && dnsbl.isFound && !dnsbl.inWhitelist; blocked {
 					band = dnsbl.band
-				} else if dnsbl.permit != "" && !lockedDomain(q.name, layers[i].snap.lockDB) {
+				} else if dnsbl.permit != "" && !lockedDomain(q.name, snap.lockDB) {
 					band = max(band, dnsbl.band)
+				}
+			} else if !locked && !lockedDomain(q.name, snap.lockDB) { // it blocks no target, but what the user permits in it counts
+				if allowed, rule := userPermit(alias, m.config(&layers[i]), snap.containers()); allowed > 0 {
+					band, dnsbl = max(band, allowed), &dnsblDecision{permit: rule, band: allowed, policyID: snap.policyID}
 				}
 			}
 			if target.add(i, band, blocked, dnsbl); target.strength == StrengthUser {
@@ -1156,7 +1167,8 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 		}
 	}
 
-	if v.action == "" && name.strength > 0 && !name.blocked {
+	byPolicy := v.aliasRule != "" && layers[v.alias].snap.policyID != "" // the reply's row names it rather than Baseline
+	if v.action == "" && name.strength > 0 && !name.blocked && !(byPolicy && layers[name.layer].snap.policyID == "") {
 		v.layer, v.action, v.rule = name.layer, "permit", name.dnsbl.permit
 	}
 	return v
@@ -1251,8 +1263,8 @@ func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 	return true
 }
 
-// config is what the layer l evaluates names by. A Baseline after policies says what the user permits in it and how strong its blocks are
-// (issue #6096); one that is alone needs neither.
+// config is what the layer l evaluates names by. A layer that is merged with others, so any but a Baseline that is alone, says what is
+// permitted in it and how strong its blocks are (issue #6096).
 func (m *pfbUnbound) config(l *queryLayer) evaluateConfig {
 	cfg := m.evaluateCfg(l.snap).turnOff(l.off)
 	if l.key != "" {

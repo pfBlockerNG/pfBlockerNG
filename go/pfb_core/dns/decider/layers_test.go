@@ -308,7 +308,7 @@ func TestAPolicyBlocksEverythingExceptWhatItPermits(t *testing.T) {
 	}
 }
 
-// TOP1M permits in a policy: above every feed, below the administrator's own rules, and it ends the evaluation; also as the only
+// TOP1M permits in a policy: above every feed of the policy, below the administrator's own rules; also as the only
 // feature of a policy. In Baseline it spares a name of the groups it is on for, but no more one that the administrator blocked.
 func TestTOP1M(t *testing.T) {
 	b := baseline("popular.example", "||zone.example^", "rare.example")
@@ -451,13 +451,13 @@ func TestAFeatureAPolicyTurnsOff(t *testing.T) {
 	}
 }
 
-// CNAME Validation is each layer's own: a layer with it on judges the aliases of an answer, and a layer that permits one settles it
-// for those after it. The permit of the name asked covers its aliases.
+// CNAME Validation is each layer's own: only a layer with it on blocks the aliases of an answer. What the user permits in any layer lifts
+// a feed's block of one (issue #6096), and the permit of the name asked covers its aliases.
 func TestTheAliasesOfAnAnswer(t *testing.T) {
 	cname := func(l *Layer) { l.DNS["cnameValidation"] = true }
 	b := baseline("tracker.example")
 	b.dns["cnameValidation"] = true
-	b.with(kid, layer("p.blind", []string{"tracker.example"}, nil)) // off: it says nothing of the alias, and Baseline blocks it
+	b.with(kid, layer("p.blind", []string{"tracker.example"}, nil)) // off: it does not block the alias, and Baseline does
 	b.with(parent, layer("p.alias", nil, func(l *Layer) { cname(l); l.Set.Whitelist = []string{"tracker.example"} }))
 	const asked, denied, unseen = "192.0.2.20", "192.0.2.21", "192.0.2.22"
 	b.with(asked, layer("p.asked", nil, func(l *Layer) { l.Set.Whitelist = []string{"shop.example"} }))
@@ -471,14 +471,14 @@ func TestTheAliasesOfAnAnswer(t *testing.T) {
 		cname(l)
 		l.Deny, l.PermitRegex = []string{"tracker.example"}, []string{`^news\.example$`}
 	}))
-	b.with(unseen, layer("p.unseen", nil, func(l *Layer) { l.Set.Whitelist = []string{"tracker.example"} })) // off: no word on the alias
+	b.with(unseen, layer("p.unseen", nil, func(l *Layer) { l.Set.Whitelist = []string{"tracker.example"} })) // off: its Permit counts all the same
 	f := b.open(t)
 	through := "tracker.example " + real
 	for _, round := range []string{"", " again"} {
 		for _, c := range []struct{ client, name, want string }{
 			{other, "shop.example", "block"}, {kid, "shop.example", "block"}, {parent, "shop.example", through}, {asked, "shop.example", through},
 			{asked, "news.example", "block"}, {denied, "shop.example", "nxdomain"}, {denied, "news.example", through},
-			{pattern, "shop.example", "nxdomain"}, {pattern, "news.example", through}, {unseen, "shop.example", "block"},
+			{pattern, "shop.example", "nxdomain"}, {pattern, "news.example", through}, {unseen, "shop.example", through},
 			{unseen, "tracker.example", real}, {other, "tracker.example", "block"},
 		} {
 			if got := asks(t, f, c.client, c.name, RR_TYPE_A); got != c.want {
