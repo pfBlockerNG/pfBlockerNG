@@ -2288,7 +2288,7 @@ def _feed_row(body: str, header: str) -> str:
 
     Not by its address, which a new feeds.bundle can change (#6105).
     """
-    link = re.search(rf">\s*{re.escape(header)}\s*</a>", body)
+    link = re.search(rf'\)">{re.escape(header)}\s*</a>', body)  # past its confirm(), which no other link of a row has
     assert link, f"the Feeds tab has no download link for {header}"
     return row_containing(body, link[0])
 

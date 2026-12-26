@@ -20,6 +20,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -304,7 +305,8 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
         fake_dns.reset_queries()
         _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **row))
-        assert fake_dns.received("api.qfeeds.com"), f"the save's lookup missed the fake DNS: {fake_dns.queries()}"
+        host = str(urlsplit(qfeeds["url"]).hostname)
+        assert fake_dns.received(host), f"the save's lookup missed the fake DNS: {fake_dns.queries()}"
         stored = _read_json(vm, f"{CFG_IPV4}/{rowid}/row")
         assert isinstance(stored, list) and stored[0]["credential"] == "qfeeds" and marker not in stored[0]["url"]
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
