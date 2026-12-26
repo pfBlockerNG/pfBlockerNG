@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 /**
  * Shared off-appliance loader for the pfblockerng_feeds.php predefined-feeds render
- * block: url_compare() and pfb_feeds_render_predefined_type() (issue #1330).
+ * block: pfb_feeds_render_predefined_type() and the functions it calls (issue #1330).
  *
  * pfblockerng_feeds.php carries top-level execution (require_once + POST handling +
- * head.inc) and cannot be require()d off-appliance. Both target functions are
+ * head.inc) and cannot be require()d off-appliance. They are
  * self-contained top-level `function` declarations with no pfSense-runtime calls in
  * their bodies, so — same pattern as AlertsPageLoader.php — the source is read, its
  * top-of-file require_once() lines are stripped, and everything from the first
@@ -17,7 +17,7 @@ declare(strict_types=1);
  */
 function pfb_test_load_feeds_predefined_type_functions(): void
 {
-	if (function_exists('url_compare')) {
+	if (function_exists('pfb_feeds_render_predefined_type')) {
 		return;
 	}
 	$src = file_get_contents(

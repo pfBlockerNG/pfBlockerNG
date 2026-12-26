@@ -123,35 +123,21 @@ if ($_POST) {
 			}
 		}
 
-		// Save all 'selected' Alternate URL feeds.
-		if (isset($_POST['alt_selected'])) {
-
-			$selected = explode(',', $_POST['alt_selected']);
-			foreach ($selected as $value) {
-
-				if (!empty($value)) {
-					// issue #1076: the token becomes a config_set_path() KEY below -- vet
-					// it like the alt_ value, or a crafted request splices path separators
-					// into the config tree (feed_alt_a/b writes a nested node).
-					$value = pfb_filter($value, PFB_FILTER_WORD, 'feeds');
-					if (empty($value)) {
-						$input_errors[] = 'Invalid Alternative Alias Name';
-						continue;
-					}
-					// Save Alternative Aliasnames to pfblockerngglobal in config.xml
-					$post = pfb_filter($_POST['alt_' . $value] ?? '', PFB_FILTER_WORD, 'feeds');
-					if (!empty($post)) {
-						$value					= strtolower($value);		// config XML tag needs to be lowercase
-						${"feed_alt_$value"}			= $post;
-						$fconfig['feed_alt_' . $value]		= ${"feed_alt_$value"};
-						// foreign key: pfblockerngglobal/feed_alt_* are dynamic alternate-URL keys, not in registry
-						config_set_path("installedpackages/pfblockerngglobal/feed_alt_{$value}", $fconfig['feed_alt_' . $value]);
-					}
-					else {
-						$input_errors[] = 'Invalid Alternative Alias Name';
-					}
-				}
+		// The alternate chosen for each feed of the catalog that has some, by ID (issue #6119)
+		foreach (pfb_catalog_feeds($gtype) as $id => $feed) {
+			if (!isset($feed['alternate'], $_POST["alt_{$id}"])) {
+				continue;
 			}
+			if (!in_array($_POST["alt_{$id}"], [$id, ...array_column($feed['alternate'], 'id')], TRUE)) {
+				$input_errors[] = 'Invalid alternate feed';
+				continue;
+			}
+			if ($_POST["alt_{$id}"] === pfb_catalog_feed_chosen($feed, $fconfig)['id']) {
+				continue;
+			}
+			$fconfig["feed_alt_{$id}"] = $_POST["alt_{$id}"];
+			// foreign key: pfblockerngglobal/feed_alt_* are dynamic alternate-feed keys, not in registry
+			config_set_path("installedpackages/pfblockerngglobal/feed_alt_{$id}", $_POST["alt_{$id}"]);
 			$config_mod = TRUE;
 		}
 
@@ -165,16 +151,6 @@ if ($_POST) {
 				$input_errors[] = 'Feeds: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 				$pconfig = array_replace($pconfig, array_intersect_key($fconfig, $pconfig));	// the form as it was posted
 			}
-		}
-	}
-}
-
-// Collect all 'selected' Alternative URL selections: the posted ones after a refused save.
-$feed_alt_selected = array();
-if (is_array($fconfig)) {
-	foreach ($fconfig as $key => $line) {
-		if (str_starts_with($key, 'feed_alt_')) {
-			$feed_alt_selected[] = str_replace('alt_', '', $line);
 		}
 	}
 }
@@ -214,127 +190,39 @@ function pfb_feeds_render_aliasname_inputs($section, $type, $feeds_list, $pconfi
 	}
 }
 
-// Returns the matched-feed icon markup for the ($alternate = FALSE) primary-URL
-// comparison (issue #1330); the caller appends it to $icon, so that each list with the
-// feed has its icon. Empty string means "no match".
-function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url, $feed_url, $row_state,
-	    $feed_header, $a_key, $alternate=FALSE, $alt_header='', $alt_info='', $alt_register='', $link_id='') {
+// The links to the groups that have the catalog's feed $id, or a variant of it (issue #6119): '' when none has. Such a row is no custom feed.
+function pfb_feeds_group_icons(string $ftype, string $aliasname, string $id): string {
+	global $ex_feeds;
 
-	global $ex_feeds, $alt_feeds;
-	$x_icon = '';
-	$row_alias_html = htmlspecialchars((string) $row_aliasname);
-
-	// A source with a key or login of its own is compared as the catalog writes it (issue #4983)
-	$row_url = pfb_catalog_feed_url((string) $row_url, $feed_url);
-
-	// Check for http/https Feed mismatch
-	$x_url_mismatch = '';
-	if (strpos($feed_url, 'https:') !== FALSE && strpos($row_url, 'http:') !== FALSE) {
-		$x_url_mismatch = str_replace('http:', 'https:', $row_url);
-	}
-	elseif (strpos($feed_url, 'http:') !== FALSE && strpos($row_url, 'https:') !== FALSE) {
-		$x_url_mismatch = str_replace('https:', 'http:', $row_url);
-	}
-
-	if ($feed_url == $row_url || $feed_url == $x_url_mismatch) {
-
-		// Set found flag
+	$icons = '';
+	foreach ($ex_feeds[$ftype] ?? [] as $key => $row) {
+		if ($id === '' || ($row['catalog_feed'] ?? '') !== $id) {
+			continue;
+		}
 		$ex_feeds[$ftype][$key]['found'] = TRUE;
-
-		$fa_type = 'fa-solid fa-check';
-		if ($aliasname != $row_aliasname) {
-			$fa_type = 'fa-regular fa-circle-check';
-		}
-
-		if ($row_state == 'Disabled') {
-			$x_icon .= "&emsp;"
-				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-				. "&rowid={$rowid}\""
-				. "<span class=\"text-danger\""
-				. "title=\"Feed exists in [ {$row_alias_html} ] but is Disabled.\">"
-				. "<i class=\"{$fa_type}\"></i>"
-				. "</span>"
-				. "</a>";
-		} else {
-			$x_icon .= "&emsp;"
-				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-				. "&rowid={$rowid}\""
-				. "title=\"Feed exists in [ {$row_alias_html} ]\">"
-				. "<i class=\"{$fa_type}\"></i>"
-				. "</a>";
-		}
-
-		// Add http/https protocol mismatch indicator
-		if ($feed_url != $row_url) {
-			$x_icon .= "&emsp;"
-				. "<span class=\"text-danger\">"
-				. "<i title=\"http/https protocol mismatch\" class=\"fa-solid fa-key\"></i>"
-				. "</span>";
-		}
-
-		// issue #5692: the feed can take its source from the catalog
-		if ($link_id !== '') {
-			$x_icon .= "&emsp;"
-				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-				. "&rowid={$rowid}&act=link&atype=" . urlencode($link_id) . "\""
-				. " title=\"The feed in [ {$row_alias_html} ] keeps the address it was added with. Click to take the address and credentials from the feeds catalog from now on.\">"
-				. "<i class=\"fa-solid fa-link\"></i>"
-				. "</a>";
-		}
+		$title = "Feed exists in [ {$row['aliasname']} ]" . (($row['catalog_source'] ?? '') === 'on' ? '' : ' with its own source')
+			. ($row['state'] == 'Disabled' ? ' but is Disabled.' : '');
+		$icons .= "&emsp;<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}&rowid={$row['rowid']}\""
+			. ' title="' . htmlspecialchars($title) . '">'
+			. '<i class="' . ($aliasname == $row['aliasname'] ? 'fa-solid fa-check' : 'fa-regular fa-circle-check')
+			. ($row['state'] == 'Disabled' ? ' text-danger' : '') . '"></i></a>';
 	}
-
-	if (!empty($x_icon)) {
-		if ($alternate) {
-			if (!isset($alt_feeds[$ftype][$aliasname][$alt_header])) {
-				$alt_feeds[$ftype][$aliasname][$feed_header][$a_key] = array(	'icon' => $x_icon, 'url' => $feed_url, 'header' => $alt_header,
-												'info' => $alt_info, 'register' => $alt_register);
-				$alt_feeds[$ftype][$aliasname][$alt_header] = TRUE;
-			} else {
-				if (isset($alt_feeds[$ftype][$aliasname][$feed_header])) {
-					$a_icon = $alt_feeds[$ftype][$aliasname][$feed_header][$a_key]['icon'];
-					$alt_feeds[$ftype][$aliasname][$feed_header][$a_key]['icon'] = $a_icon . $x_icon;
-				}
-			}
-		}
-	}
-	else {
-		if ($alternate && isset($alt_feeds[$ftype]) && isset($alt_feeds[$ftype][$aliasname]) && empty($alt_feeds[$ftype][$aliasname][$alt_header])) {
-			$alt_feeds[$ftype][$aliasname][$feed_header][$a_key] = array(	'icon' => $x_icon, 'url' => $feed_url, 'header' => $alt_header,
-											'info' => $alt_info, 'register' => $alt_register );
-		}
-	}
-
-	return $x_icon;
+	return $icons;
 }
 
-// The address to look for a stored $row by, as the catalog's $feed: a feed linked to the catalog is found by its ID alone (issue #5692), and
-// a source that the catalog has since moved is still this feed (issue #5136)
-function pfb_feeds_row_url(array $row, array $feed): string {
-	if (($row['catalog_feed'] ?? '') !== '' && isset($feed['id'])) {
-		return $row['catalog_feed'] === $feed['id'] ? $feed['url'] : '';
-	}
-	return in_array($row['url'], $feed['past_urls'] ?? [], TRUE) ? $feed['url'] : (string) $row['url'];
+// The link that adds the catalog's $feed to its group
+function pfb_feeds_add_icon(string $ftype, array $feed): string {
+	return "&emsp;<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}&act=add&atype=" . urlencode($feed['id'] ?? '') . '"'
+		. ' title="Add feed: [ ' . htmlspecialchars($feed['header']) . ' ]"><i class="fa-solid fa-plus-circle"></i></a>';
 }
 
-// The link that adds the catalog's feed $header to its group
-function pfb_feeds_add_icon(string $ftype, string $header): string {
-	return "&emsp;<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}&act=add&atype=" . urlencode($header) . '"'
-		. ' title="Add feed: [ ' . htmlspecialchars($header) . ' ]"><i class="fa-solid fa-plus-circle"></i></a>';
-}
-
-// Render the predefined-feeds table rows for a single $type ('ipv4'|'ipv6'|'dnsbl'),
-// given $info = $feed_info[$type]. Emits that type's <tr> rows (incl. the alt-URL radio
-// group + the hidden alt_<header> input + the per-row icons), identical to the inline
-// per-type block it replaces. The cross-type accumulators ($alt_selected CSV,
-// $feed_info_row separator counter, $aliasname_found) and the state shared with
-// url_compare() ($ex_feeds, $alt_feeds) live at page (global) scope and are bound via
-// `global`; $icon is assigned here from url_compare()'s return value (issue #1330 --
-// no longer a cross-function global mutation). The page calls it once, for the active
-// (?type=) tab only (ADR-16 type-scoped UI).
+// Render the predefined-feeds table rows for a single $type ('ipv4'|'ipv6'|'dnsbl'), given $info = $feed_info[$type]: a row for each feed
+// and for each alternate of it, which has a radio button that chooses it. The state shared with the rest of the page ($ex_feeds, $fconfig,
+// the $feed_info_row separator counter, $aliasname_found) lives at page (global) scope and is bound via `global`. The page calls it once,
+// for the active (?type=) tab only (ADR-16 type-scoped UI).
 function pfb_feeds_render_predefined_type($ftype, $info) {
 
-	global $ex_feeds, $alt_feeds, $icon, $fconfig, $feed_alt_selected;
-	global $alt_selected, $feed_info_row, $aliasname_found;
+	global $ex_feeds, $fconfig, $feed_info_row, $aliasname_found;
 
 	if (empty($info)) {
 		print ("<td class=\"bg-danger\"><br /><strong>No feeds definitions found!</strong><br /><br /></td>");
@@ -355,10 +243,10 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 		$aliasname_html = htmlspecialchars($aliasname);
 
 		foreach ($data['feeds'] as $feed):
-			$status = $icon = '';
+			$status = '';
 
 			if (!empty($ex_feeds[$ftype])) {
-				foreach ($ex_feeds[$ftype] as $key => $row) {
+				foreach ($ex_feeds[$ftype] as $row) {
 
 					if (empty($row)) {
 						continue;
@@ -383,20 +271,6 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 								. "</a>";
 						}
 					}
-
-					// Determine all Aliases that reference the Feed URL
-					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], pfb_feeds_row_url($row, $feed), $feed['url'],
-							$row['state'], $feed['header'], 0, link_id: pfb_catalog_row_offer($row, $feed) ? $feed['id'] : '');
-					$icon .= $row_icon;
-
-					// Determine all Aliases that reference the 'Alternate' Feed URLs
-					if (isset($feed['alternate'])) {
-						foreach ($feed['alternate'] as $a_key => $alt) {
-							url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], pfb_feeds_row_url($row, $alt),
-								$alt['url'], $row['state'], $feed['header'], $a_key, TRUE, $alt['header'],
-								isset($alt['info']) ? $alt['info'] : '', $alt['register'] ?? '', pfb_catalog_row_offer($row, $alt) ? $alt['id'] : '');
-						}
-					}
 				}
 
 				if (!isset($aliasname_found[$aliasname])) {
@@ -411,19 +285,12 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 			}
 
 			if (isset($feed['feed'])):
-				$header_html = htmlspecialchars($feed['header']);
+				$chosen = pfb_catalog_feed_chosen($feed, $fconfig);
+				$alternates = array_values($feed['alternate'] ?? []);
 
-				// Print table/row of Feeds and consecutive rows for all 'Alternate' URLs available.
-				$counter = 0;
-				$alt_feed_rows = array();
-				if (isset($alt_feeds[$ftype][$aliasname][$feed['header']])) {
-					$alt_feed_rows = $alt_feeds[$ftype][$aliasname][$feed['header']];
-					ksort($alt_feed_rows, SORT_NUMERIC);
-					$alt_feed_rows = array_values($alt_feed_rows);
-					$counter = count($alt_feed_rows);
-				}
-
-				for ($i=0; $i <= $counter; $i++):
+				// A row for the feed, then one for each alternate, which shares what the catalog says once for all of them
+				foreach ([$feed, ...$alternates] as $i => $one):
+					$one += array_intersect_key($feed, ['feed' => '', 'website' => '', 'donate' => '']);
 
 					// Print blank seperator line between Categories (skip first row)
 					if ($feed_info_row > 0 && $ftype != $p_type) {
@@ -482,79 +349,15 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 							print ("<i title=\"" . htmlspecialchars($data['info'] ?? '') . "\" class=\"fa-solid fa-info-circle\"></i>{$status}");
 						}
 
-						if ($i == 0) {
-
-							// If alternative URLs are available, print radio checkbox options. Default to first radio.
-							if (isset($alt_feeds[$ftype][$aliasname][$feed['header']])) {
-
-								// Add first radio option as default if not previously saved
-								if (!isset($fconfig['feed_alt_' . strtolower($feed['header']) ])) {
-									$feed_alt_selected[] = $feed['header'];
-								}
-
-								// Collect all 'Alternative' Feed Header names. (POST/save)
-								$alt_selected .= "{$header_html},";
-
-								if (in_array($feed['header'], $feed_alt_selected) && $icon === '') {
-									$icon = pfb_feeds_add_icon($ftype, $feed['header']);
-								}
-								elseif ($icon === '') {
-									$pfb_found = FALSE;
-									foreach ($alt_feeds[$ftype][$aliasname][$feed['header']] as $a_header) {
-										if (!empty($a_header['icon']) ||
-										    in_array($a_header['header'], $feed_alt_selected)) {
-											$pfb_found = TRUE;
-											break;
-										}
-									}
-
-									if (!$pfb_found) {
-										$icon = pfb_feeds_add_icon($ftype, $feed['header']);
-									}
-								}
-
-								$feed_alternate	= '';
-								$feed_header	= $feed['header'];
-								$feed_radio	= "&emsp;<input type=\"radio\" name=\"alt_{$header_html}\""
-										. " value=\"alt_{$header_html}\" checked=\"checked\" />&emsp;";
-
-								print ("<input type=\"hidden\" name=\"alt_{$header_html}\" id=\"alt_"
-									. "{$header_html}\" value=\"\" />");
-							}
-							else {
-								if ($icon === '') {
-									$icon = pfb_feeds_add_icon($ftype, $feed['header']);
-								}
-
-								$feed_alternate	= '';
-								$feed_header	= $feed['header'];
-								$feed_radio	= '';
-							}
+						$is_chosen = ($one['id'] ?? '') === ($chosen['id'] ?? '');
+						$icon = pfb_feeds_group_icons($ftype, $aliasname, $one['id'] ?? '');
+						if ($icon === '' && $is_chosen) {
+							$icon = pfb_feeds_add_icon($ftype, $one);
 						}
-
-						// Extract 'Alternate Feed' details from alt_feed array.
-						else {
-							$status = '';
-							$alt_feed	= $alt_feed_rows[$i -1];
-							$icon 		= $alt_feed['icon'];
-
-							if (in_array($alt_feed['header'], $feed_alt_selected)) {
-								$checked = 'checked=\"checked\"';
-								if (empty($icon)) {
-									$icon = pfb_feeds_add_icon($ftype, $alt_feed['header']);
-								}
-							}
-							else {
-								$checked = '';
-							}
-
-							$feed['url']	= $alt_feed['url'];
-							$feed_alternate = "&emsp;<i class=\"fa-solid fa-angle-right\" style=\"cursor: default\""
-									. " title=\"Alternate Feed option\"></i>&emsp;";
-							$feed_header	= $alt_feed['header'];
-							$feed_radio	= "&emsp;<input type=\"radio\" name=\"alt_{$header_html}\""
-									. " value=\"alt_" . htmlspecialchars($alt_feed['header']) . "\" {$checked} />&emsp;";
-						}
+						$feed_alternate = $i === 0 ? '' : "&emsp;<i class=\"fa-solid fa-angle-right\" style=\"cursor: default\""
+								. " title=\"Alternate Feed option\"></i>&emsp;";
+						$feed_radio = $alternates === [] ? '' : '&emsp;<input type="radio" name="alt_' . htmlspecialchars($feed['id'] ?? '')
+								. '" value="' . htmlspecialchars($one['id'] ?? '') . '"' . ($is_chosen ? ' checked="checked"' : '') . ' />&emsp;';
 					?>
 			</td>
 
@@ -570,25 +373,11 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 
 			<td>
 				<?=$feed_alternate;?>
-				<a target="_blank" rel="noopener noreferrer" href="<?=htmlspecialchars($feed['website'] ?? '');?>"><?=htmlspecialchars($feed['feed']);?></a>
+				<a target="_blank" rel="noopener noreferrer" href="<?=htmlspecialchars($one['website'] ?? '');?>"><?=htmlspecialchars($one['feed']);?></a>
 					<?php
-						// Add any Alternate Feed icons
-						if (!empty($feed_alternate)) {
-							if (isset($alt_feed['status'])) {
-								$feed['status']		= $alt_feed['status'];
-							}
-							if (isset($alt_feed['info'])) {
-								$feed['info']		= $alt_feed['info'];
-							}
-							if (isset($alt_feed['register'])) {
-								$feed['register']	= $alt_feed['register'];
-							}
-						}
-
-						// issue #5136: the pre-script that reads a feed that is no plain text; an alternate names its own or none
-						$script = $i === 0 ? ($feed['script'] ?? '')
-							: (array_column($feed['alternate'] ?? [], 'script', 'header')[$feed_header] ?? '');
-						$info_text = $feed['info'] ?? '';
+						// issue #5136: the pre-script that reads a feed that is no plain text
+						$script = $one['script'] ?? '';
+						$info_text = $one['info'] ?? '';
 						if ($script !== '') {
 							$info_text = ltrim($info_text . ' ' . sprintf(gettext('This feed needs the Pre-process Script %s. Adding the feed selects it.'), $script));
 						}
@@ -599,19 +388,19 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 						}
 
 						// Print Feed offline status
-						if (isset($feed['status'])) {
-							print ("&emsp;<i class=\"fa-solid fa-bug text-danger\" title=\"Feed " . strtolower(htmlspecialchars($feed['status'])) . "\"></i>");
+						if (isset($one['status'])) {
+							print ("&emsp;<i class=\"fa-solid fa-bug text-danger\" title=\"Feed " . strtolower(htmlspecialchars($one['status'])) . "\"></i>");
 						}
 
 						// Add link to Donate/support link
-						if (isset($feed['donate'])) {
-							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"" . htmlspecialchars($feed['donate']) . "\" title=\"Open the donation page.\">
+						if (isset($one['donate'])) {
+							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"" . htmlspecialchars($one['donate']) . "\" title=\"Open the donation page.\">
 							<i class=\"fa-solid fa-cart-plus\"></i></a>");
 						}
 
 						// Add link to Feed registration
-						if (!empty($feed['register'])) {
-							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"" . htmlspecialchars($feed['register']) . "\" title=\"Click to register\">
+						if (!empty($one['register'])) {
+							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"" . htmlspecialchars($one['register']) . "\" title=\"Click to register\">
 								<i class=\"fa-solid fa-right-to-bracket\"></i></a>");
 						}
 					?>
@@ -619,8 +408,8 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 
 			<td>
 				<?=$feed_radio;?>
-				<a target="_blank" rel="noopener noreferrer" href="<?=htmlspecialchars($feed['url']);?>"
-					onclick="return confirm(<?=htmlspecialchars((string) json_encode("Download feed [ {$feed['url']} ] ?"));?>)"><?=htmlspecialchars($feed_header);?>
+				<a target="_blank" rel="noopener noreferrer" href="<?=htmlspecialchars($one['url']);?>"
+					onclick="return confirm(<?=htmlspecialchars((string) json_encode("Download feed [ {$one['url']} ] ?"));?>)"><?=htmlspecialchars($one['header']);?>
 				</a>
 			</td>
 
@@ -632,7 +421,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 						$p_aliasname	= $aliasname;
 						$p_tr_style	= $tr_style;
 						$feed_info_row++;
-					endfor;
+					endforeach;
 				endif;
 			endforeach;
 		endforeach;
@@ -780,10 +569,6 @@ print ($section);
 						<dd><?=gettext('Item exists in a different IP alias or DNSBL group');?></dd>
 					<dt><i class="fa-solid fa-plus-circle"></i></dt>
 						<dd><?=gettext('Add Item');?></dd>
-					<dt><span class="text-danger"><i class="fa-solid fa-key"></i></span></dt>
-						<dd><?=gettext('Feed URL - http/https protocol mismatch');?></dd>
-					<dt><i class="fa-solid fa-link"></i></dt>
-						<dd><?=gettext('Take the address of this feed from the feeds catalog from now on');?></dd>
 					<dt><i class="fa-solid fa-angle-right"></i></dt>
 						<dd><?=gettext('Alternate Feed URL options');?></dd>
 					<dt><span class="text-danger"><i class="fa-solid fa-bug"></i></span></dt>
@@ -819,17 +604,19 @@ print ($section);
 			$feedtype  = $gtype;
 
 			// foreign structure: pfblockernglistsv4/v6/dnsbl list sections are not in registry
+			$catalog_feeds = pfb_catalog_feeds($gtype);
 			foreach (config_get_path("installedpackages/{$conf_type}/config", []) as $rowid => $list) {
 				if (isset($list['row'])) {
 					foreach ($list['row'] as $row) {
 						if (!empty($row['url']) && !empty($row['header'])) {
+							$row = pfb_feed_row_identify($row, $catalog_feeds);	// issue #6119: one that a sync from an earlier version stored
 
 							$ex_feeds[$feedtype][] = array(	'aliasname'	=>	$list['aliasname'],
 											'action'	=>	$list['action'],
 											'state'		=>	$row['state'],
 											'url'		=>	$row['url'],
-											'format'	=>	$row['format'] ?? '',
 											'catalog_feed'	=>	$row['catalog_feed'] ?? '',
+											'catalog_source'=>	$row['catalog_source'] ?? '',
 											'header'	=>	$row['header'],
 											'rowid'		=>	$rowid
 											);
@@ -842,7 +629,6 @@ print ($section);
 				$ex_feeds[$feedtype][] = array();
 			}
 
-			$alt_selected = '';		// CSV list of all Feeds which have 'Alternate URLs' (Used in POST/save)
 			$feed_info_row = 0;
 			$aliasname_found = array();
 
@@ -858,8 +644,6 @@ print ($section);
 	</div>
 </div>
 
-<?php $alt_selected = rtrim($alt_selected, ',');?>
-<input type="hidden" name="alt_selected" id="alt_selected" value="<?=$alt_selected;?>">
 </form>
 
 <!-- Print table of Custom Feeds (user-defined, not in the predefined catalog) -->

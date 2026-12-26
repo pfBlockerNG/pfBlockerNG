@@ -283,7 +283,7 @@ def test_alerts_dnsbl_stat_substitutes_invalid_utf8_byte(
 # Feeds page: the Custom Feeds table URL column echoes the raw feed URL
 # (issue #1069 defect #4). Seeded directly via the config API -- a row need
 # not match a real predefined feed URL to appear in the Custom Feeds table
-# (``url_compare`` only marks a row ``found`` on an exact URL match).
+# (only a row with the ID of a catalog feed is ``found``).
 # --------------------------------------------------------------------------- #
 
 CFG_IPV4_FEEDS = "installedpackages/pfblockernglistsv4/config"
@@ -444,8 +444,8 @@ def test_feeds_custom_url_escapes_hostile_input(webui: WebUI, smoke_vm: helpers.
       Given a custom (non-predefined) IPv4 feed alias whose source URL is
             ``http://a"><script>xss</script>.evil.example/list.txt``.
       When  GET the Feeds page (IPv4 tab), which lists it in the "Custom
-            Feeds" table (its URL matches no predefined feed, so
-            ``url_compare`` never marks it ``found``).
+            Feeds" table (it is no feed of the catalog, so
+            nothing marks it ``found``).
       Then  the Tier-A render oracle passes AND the FULLY-encoded URL
             (``http://a&quot;&gt;&lt;script&gt;xss&lt;/script&gt;.evil.example/list.txt``)
             and header appear in the body AND their raw markup never appears,

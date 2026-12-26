@@ -11,7 +11,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * issue #3955 -- the group editor's form carries the name of the group it loaded (aliasname_loaded), and the save refuses a form
  * whose row holds another group by then (GroupsPageSaveTest). The Feeds tab and the Reports tab open the editor through two
  * add flows that fill the page's in-memory group before the form is built: `act=addgroup&atype=<alias>` (a new group from a catalog
- * alias, or an IP whitelist) and `act=add&atype=<feed>` (a feed into the group of its alias, or into a new one). That in-memory
+ * alias, or an IP whitelist) and `act=add&atype=<ID of a feed>` (a feed into the group of its alias, or into a new one). That in-memory
  * group carries the catalog's name for a group that is not stored yet, so the loaded name must be read from config.xml, the
  * way the save reads it, never from the in-memory group: else every new group made from the Feeds or Reports tab is refused.
  *
@@ -47,21 +47,21 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 			'description' => ['i18n' => 'ads'],
 			'cron' => 'EveryDay',
 			'feeds' => [
-				['header' => 'Feed_One', 'url' => 'https://example.invalid/one.txt'],
-				['header' => 'Feed_Two', 'url' => 'https://example.invalid/two.txt'],
+				['id' => 'feed_one', 'header' => 'Feed_One', 'url' => 'https://example.invalid/one.txt'],
+				['id' => 'feed_two', 'header' => 'Feed_Two', 'url' => 'https://example.invalid/two.txt'],
 			],
 		]], 'ipv4' => ['Mixed' => [
 			'description' => 'A list and a document',
 			'cron' => 'EveryDay',
 			'feeds' => [
-				['header' => 'Plain', 'url' => 'https://example.invalid/plain.txt'],
-				['header' => 'Document', 'url' => 'https://example.invalid/document.xml', 'script' => 'ip_pre_document.star'],
-				['header' => 'Document_Two', 'url' => 'https://example.invalid/document2.xml', 'script' => 'ip_pre_document.star'],
+				['id' => 'plain', 'header' => 'Plain', 'url' => 'https://example.invalid/plain.txt'],
+				['id' => 'document', 'header' => 'Document', 'url' => 'https://example.invalid/document.xml', 'script' => 'ip_pre_document.star'],
+				['id' => 'document_two', 'header' => 'Document_Two', 'url' => 'https://example.invalid/document2.xml', 'script' => 'ip_pre_document.star'],
 			],
 		], 'Other' => [
 			'description' => 'Another document',
 			'cron' => 'EveryDay',
-			'feeds' => [['header' => 'Other', 'url' => 'https://example.invalid/other.json', 'script' => 'ip_pre_pfB_Other.star']],
+			'feeds' => [['id' => 'other', 'header' => 'Other', 'url' => 'https://example.invalid/other.json', 'script' => 'ip_pre_pfB_Other.star']],
 		]]], ['en' => ['ads' => 'Ad servers']]));
 		$pfb['feeds'] = $this->catalog;
 	}
@@ -134,7 +134,7 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 
 	public function testAFeedAddedToAnAliasThatIsNotStoredYetCarriesNoLoadedName(): void
 	{
-		$form = $this->addFlow('dnsbl', self::DNSBL, ['Alpha', 'Bravo'], 'add', 'Feed_One');
+		$form = $this->addFlow('dnsbl', self::DNSBL, ['Alpha', 'Bravo'], 'add', 'feed_one');
 
 		$this->assertSame(2, $form['rowid'], 'before-state: the new group is the third row');
 		$this->assertSame('ADs', $form['rowdata'][2]['aliasname'] ?? NULL, 'before-state: the page\'s in-memory group already carries the alias\'s name');
@@ -144,7 +144,7 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 	/** @return array<string, array{string}> a feed of the stored group's alias */
 	public static function feedsOfTheStoredAlias(): array
 	{
-		return ['its first feed' => ['Feed_One'], 'its second feed' => ['Feed_Two']];
+		return ['its first feed' => ['feed_one'], 'its second feed' => ['feed_two']];
 	}
 
 	#[DataProvider('feedsOfTheStoredAlias')]
@@ -163,12 +163,12 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 		$own = ['aliasname' => 'Mixed', 'row' => [['header' => 'Old', 'script_pre' => 'ip_pre_mine.sh']]];
 		return [
 			'the whole group' => ['addgroup', 'Mixed', [], ['', 'ip_pre_document.star', 'ip_pre_document.star']],
-			'the feed into a new group' => ['add', 'Document', [], ['ip_pre_document.star']],
-			'the feed into a stored group' => ['add', 'Document', [$old], ['', 'ip_pre_document.star']],
-			'the feed beside one with its own' => ['add', 'Document', [$own], ['ip_pre_mine.sh', 'ip_pre_document.star']],
-			'the feed into a group that an earlier release gave one' => ['add', 'Document', [$old + ['script_pre' => 'ip_pre_mine.sh']], ['ip_pre_mine.sh', 'ip_pre_document.star']],
-			'a feed without one' => ['add', 'Plain', [$old], ['', '']],
-			'a feed without one into a group that an earlier release gave one' => ['add', 'Plain', [$old + ['script_pre' => 'ip_pre_mine.sh']], ['ip_pre_mine.sh', '']],
+			'the feed into a new group' => ['add', 'document', [], ['ip_pre_document.star']],
+			'the feed into a stored group' => ['add', 'document', [$old], ['', 'ip_pre_document.star']],
+			'the feed beside one with its own' => ['add', 'document', [$own], ['ip_pre_mine.sh', 'ip_pre_document.star']],
+			'the feed into a group that an earlier release gave one' => ['add', 'document', [$old + ['script_pre' => 'ip_pre_mine.sh']], ['ip_pre_mine.sh', 'ip_pre_document.star']],
+			'a feed without one' => ['add', 'plain', [$old], ['', '']],
+			'a feed without one into a group that an earlier release gave one' => ['add', 'plain', [$old + ['script_pre' => 'ip_pre_mine.sh']], ['ip_pre_mine.sh', '']],
 		];
 	}
 
@@ -190,7 +190,7 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 	/** WHEN Core does not list its scripts THEN the page still offers the one its add flow selected, and takes it back from the form. */
 	public function testTheSelectedScriptIsOnOfferWhileCoreDoesNotAnswer(): void
 	{
-		$form = $this->addFlow('ipv4', self::IPV4, [], 'add', 'Other');
+		$form = $this->addFlow('ipv4', self::IPV4, [], 'add', 'other');
 		$region = pfb_test_page_region(self::PAGE, '// issue #4454: the scripts Core keeps', "\$options_format\t\t\t= ''");
 		$region = str_replace('pfb_list_scripts_core()', 'NULL', $region, $calls);
 		$this->assertSame(1, $calls, 'before-state: the page asks Core here, and only here');

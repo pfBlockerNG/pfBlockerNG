@@ -12,7 +12,7 @@ import (
 // pre-process script are the catalog's. The feed's own source and script stay beside them, for a catalog without that ID.
 func catalogFields() []Field {
 	return []Field{
-		{Name: "catalogFeed", Type: TypeString, Default: "", Pattern: `^[a-z0-9_]{0,64}$`},
+		{Name: "catalogFeed", Type: TypeString, Default: "", Pattern: `^[a-z0-9_-]{0,64}$`},
 		{Name: "catalogSource", Type: TypeBool, Default: false},
 		{Name: "catalogScript", Type: TypeBool, Default: false},
 	}

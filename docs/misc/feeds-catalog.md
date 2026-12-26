@@ -47,23 +47,26 @@ fails without one while **Require Converter Scripts** is on:
   none. An administrator's own script is a file of one firewall and is never sent.
 - A script comes with the catalog, in the feeds bundle (above). A new one is named `<type>_pre_pfB_<Name>.star`.
 
-When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as
-present and does not offer it again. A row that does not take its source from the catalog (below) keeps the URL it has, until an administrator changes it.
+When a feed moves, its former URL goes into `past_urls`, so that an upgrade still finds the feed of a list that has the old one (below). A row that does not
+take its source from the catalog keeps the URL it has, until an administrator changes it.
 
 ## A feed's ID
 
-Every feed and alternate of the catalog has an `id`, unique within its type (IPv4, IPv6 or DNSBL) and permanent: never change one or give it to another feed.
-A feed of a list can hold that ID (issue #5692), in these cells of its row:
+Every feed and alternate of the catalog has an `id`, a random UUID of version 4 that never changes and never goes to another feed (issue #6119). So a feed can get
+another name, header or address at any time. pfBlockerNG takes the ID as it is and does not require a UUID.
+
+Every feed of a list has an ID of its own too, and names the catalog's feed that it is or is a variant of (issue #5692), in these cells of its row:
 
 | Cell | Meaning |
 |---|---|
-| `catalog_feed` | The ID |
+| `id` | The row's own ID, a UUID of version 4. A feed that the user adds gets a new one, and it stays when the feed is renamed. Core does not read it yet |
+| `catalog_feed` | The ID of the catalog's feed; none for a feed that is only the user's |
 | `catalog_source` | `on`: Core takes the address and the way the credentials are sent from the catalog whenever it checks or downloads the feed |
 | `catalog_script` | `on`: Core takes the Pre-process Script from the catalog whenever it builds the list |
 
 - So a feed that moves needs only a new `url` in the catalog, and nobody edits a list. No part of pfBlockerNG writes a new address into the configuration by itself.
 - The row keeps its own `url`, credential cells and `script_pre` beside them. Core uses those when the catalog in use has no feed with that
-  ID, and so does an older version of pfBlockerNG, which ignores the three cells.
+  ID, and so does an older version of pfBlockerNG, which ignores the cells.
 - A row with the format GeoIP, Whois, ASN or RSync always has its own source, and so has a feed whose catalog URL holds `_API_KEY_`, which the user
   fills in.
 - Everything else of the row, such as its name, state, format and action, is the user's. The catalog only fills it in when the feed is added.
@@ -77,20 +80,27 @@ A feed of a list can hold that ID (issue #5692), in these cells of its row:
 
 How a row gets the cells (`pfblockerng_credentials.inc`):
 
-- **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all three, but no
+- **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all, but no
   `catalog_source` for a feed whose address holds `_API_KEY_`, which the user fills in.
-- **Upgraded** (`pfb_catalog_feeds_link()`): a row with exactly the source of one catalog feed is linked to it, so the upgrade changes no
-  download. Where two feeds share an address, the name decides. The script is the catalog's only if the row had that one already.
-  The step reads the catalog of the package, which is the one an installation has at hand: if Core uses a newer one that has moved the feed
-  since, the list follows it at the next check. The step runs at each installation, so it also links such a row that was added by hand since;
-  a row with **Use my own source** has an ID already and stays as it is.
-- **Offered:** the Feeds page has a link icon at a feed that a list has by its address, or by one of its `past_urls`, without the ID. It opens the
-  group with the feed linked (`act=link`), and the user's Save stores it. A feed without a script takes the catalog's too
-  if its address changes, because the new one may need it.
+- **Saved** on the Groups page (`pfb_catalog_feed_post()`): a row that posts no valid `id`, or that of a row before it, gets a new one.
+- **Upgraded** (`pfb_feed_row_identify()`): only a row without an `id`, from pfBlockerNG 3.x, a 4.0 beta up to b10 or a sync from one. This is the only place
+  where an address or a name says which feed of the catalog a row is:
+  1. The feed with exactly the row's address.
+  2. Otherwise the feed with that address when a former address (`past_urls`), `http` for `https`, a key and a login do not count.
+  3. Otherwise the feed whose `legacy_id` is the row's header in lower case. A feed has a `legacy_id` if it was in the catalog before the UUIDs.
 
-On the Groups page a feed with an ID has a selection of its own. **Use the catalog's source** shows the source and locks it; **Use my own source**
-replaces the source as a whole. The row keeps the ID either way, so one click goes back. The pages show such a row through `pfb_catalog_row_now()`, by the same rules
-as Core (`settings.Store.UseCatalog`): change both together. The Feeds page finds a feed with an ID by that ID alone, whatever its address.
+  Where several feeds have the address, the name decides. A row with exactly the source of its feed takes it from the catalog from then on, so the upgrade changes no
+  download, and the script too if the row had that one already. Any other row gets only `catalog_feed`: it is a variant with its own source.
+  The step reads the catalog of the package, which is the one an installation has at hand: if Core uses a newer one that has moved the feed
+  since, the list follows it at the next check.
+
+The alternate that the user chose on the Feeds page is stored as `pfblockerngglobal/feed_alt_<ID of the feed>` with the ID of the alternate. The upgrade
+(`pfb_feed_alternates_migrate()`) converts the choices stored by header.
+
+On the Groups page a feed with a `catalog_feed` has a selection of its own. **Use the catalog's source** shows the source and locks it; **Use my own source**
+replaces the source as a whole. The row keeps its `catalog_feed` either way, so one click goes back. The pages show such a row through `pfb_catalog_row_now()`, by the same rules
+as Core (`settings.Store.UseCatalog`): change both together. The Feeds page finds the lists that have a feed by that ID alone,
+whatever the address, and shows a variant as one with its own source.
 
 ## Credential sets
 

@@ -247,25 +247,11 @@ def test_the_pickers_select_the_stored_set_alone_when_two_names_are_equal_number
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
-ALT_PHISHTANK = "installedpackages/pfblockerngglobal/feed_alt_phishtank"
-
-
-@pytest.fixture
-def phishtank_alternate(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
-    """The Feeds page's choice of PhishTank's alternate, which needs a key its main feed does not."""
-    path = helpers._php_str(ALT_PHISHTANK)
-    write = "write_config('pfBlockerNG smoke: the PhishTank alternate');\necho 'OK';"
-    result = helpers.php_eval(smoke_vm, f"config_set_path({path}, 'alt_PhishTank_R');\n{write}")
-    assert result.returncode == 0 and "OK" in result.stdout, result.stderr
-    try:
-        yield
-    finally:
-        helpers.php_eval(smoke_vm, f"config_del_path({path});\n{write}")
-
-
-def _added_row(webui: WebUI, ftype: str, header: str) -> tuple[str, dict[str, str]]:
-    """The page that the Feeds page's Add of ``header`` opens, and the row it fills in, by column."""
-    response = webui.get(f"{CATEGORY_PAGE}?type={ftype}&act=add&atype={header}")
+def _added_row(webui: WebUI, ftype: str, legacy_id: str) -> tuple[str, dict[str, str]]:
+    """The page that the Feeds page's Add of this feed opens, and the row it fills in, by column."""
+    feed = catalog_feed(ftype, legacy_id)
+    header = feed["header"]
+    response = webui.get(f"{CATEGORY_PAGE}?type={ftype}&act=add&atype={feed['id']}")
     assert response.status_code == 200 and not looks_like_login_page(response.text)
     fields = {k: v for k, v in scrape_form_fields(response.text).items() if isinstance(v, str)}
     index = next(k.removeprefix("header-") for k, v in fields.items() if k.startswith("header-") and v == header)
@@ -273,17 +259,17 @@ def _added_row(webui: WebUI, ftype: str, header: str) -> tuple[str, dict[str, st
 
 
 def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
-    webui: WebUI, credentials: helpers.SmokeVM, phishtank_alternate: None, fake_dns: _StubDnsServer
+    webui: WebUI, credentials: helpers.SmokeVM, fake_dns: _StubDnsServer
 ) -> None:
     vm = credentials
-    _, basic = _added_row(webui, "ipv4", "BBC_C2")
+    _, basic = _added_row(webui, "ipv4", "bbc_c2")
     assert basic["url"] == catalog_feed("ipv4", "bbc_c2")["url"]
     assert [basic[k] for k in ("credential", "basic_user", "basic_password")] == ["bambenek", "username", "password"]
-    _, alternate = _added_row(webui, "dnsbl", "PhishTank_R")
+    _, alternate = _added_row(webui, "dnsbl", "phishtank_r")
     assert alternate["url"] == catalog_feed("dnsbl", "phishtank_r")["url"]
     assert alternate["credential"] == "phishtank"
 
-    page, qfeeds = _added_row(webui, "ipv4", "QFeeds_Malware_IP")
+    page, qfeeds = _added_row(webui, "ipv4", "qfeeds_malware_ip")
     assert qfeeds["state"] == "Disabled" and qfeeds["credential"] == "qfeeds"
     edit = f"{PAGE}?act=edit&id=qfeeds"
     assert "credentials are not on this firewall" in page and f'href="{edit.replace("&", "&amp;")}">Q-Feeds</a>' in page
@@ -319,9 +305,12 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
         # as a feed added before the catalog had credential sets holds its key
         old = {"format": "auto", "state": "Disabled", "credential": "", "header": "QFeeds_Malware_IP"}
         old["url"] = qfeeds["url"].replace("{api_token}", "0ldkey")
-        _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **{f"{k}-0": v for k, v in old.items()}))
+        path = helpers._php_str(f"{CFG_IPV4}/{rowid}/row")
+        store = f"config_set_path({path}, [json_decode({helpers._php_str(json.dumps(old))}, TRUE)]);\n"
+        result = helpers.php_eval(vm, store + "write_config('pfBlockerNG smoke: a feed without an ID');\necho 'OK';")
+        assert result.returncode == 0 and "OK" in result.stdout, result.stderr
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
-        assert "Feed exists in [ smokecatalog ] but is Disabled" in row_containing(feeds, link)
+        assert "Feed exists in [ smokecatalog ] with its own source but is Disabled" in row_containing(feeds, link)
         assert "0ldkey" not in feeds
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)
@@ -343,7 +332,9 @@ def test_a_key_in_a_feeds_source_is_moved_to_its_providers_set(webui: WebUI, cre
     path = f"{CFG_IPV4}/{rowid}/row"
     try:
         _post_form(webui, _ipv4_payload(rowid, "smokemove", **{f"{k}-0": v for k, v in feed.items()}))
-        assert _read_json(vm, path) == [feed]
+        stored = _read_json(vm, path)
+        assert isinstance(stored, list) and stored == [feed | {"id": stored[0].get("id")}]
+        assert uuid.UUID(stored[0]["id"]).version == 4
 
         page = webui.get(PAGE).text
         assert "IPv4 | smokemove | QFeeds_Malware_IP" in page and marker not in page
@@ -353,7 +344,7 @@ def test_a_key_in_a_feeds_source_is_moved_to_its_providers_set(webui: WebUI, cre
         assert "The keys were moved to credential sets." in response.text
         assert 'id="movekeys"' not in response.text and marker not in response.text
         assert _sets(vm) == {"qfeeds": {"api_token": marker}}
-        assert _read_json(vm, path) == [feed | {"url": source, "credential": "qfeeds"}]
+        assert _read_json(vm, path) == [stored[0] | {"url": source, "credential": "qfeeds"}]
 
         response = webui.post(PAGE, {}, submit=("move", "1"), timeout=120.0)
         assert "No feed has a key or login" in (input_errors_block(response.text) or "")

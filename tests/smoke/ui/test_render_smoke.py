@@ -2255,7 +2255,8 @@ def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     assert f"needs the Pre-process Script {script}." in resp.text
 
-    path = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=HoneyPot_IPs"
+    feed_id = catalog_feed("ipv4", "honeypot_ips")["id"]
+    path = f"/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype={feed_id}"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-process Script",))
     assert result.ok, f"group editor render oracle failed: {result.detail}"
@@ -2268,12 +2269,12 @@ def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
 def test_feeds_non_contiguous_alternate_bucket_renders_every_row(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:  # noqa: ARG001
-    """A configured non-first SFS alternate renders it and every later alternate (#1702)."""
+    """Each SFS alternate has its row, in the catalog's order, and the group that has one of them is found (#1702)."""
     path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
     rowid = _free_rowid(smoke_vm, CFG_IPV4)
     base = f"{CFG_IPV4}/{rowid}"
     matched_url = catalog_feed("ipv4", "sfs_7d")["url"]
-    headers = ("SFS_7d", "SFS_30d", "SFS_90d", "SFS_180d", "SFS_365d")
+    former = ("sfs_7d", "sfs_30d", "sfs_90d", "sfs_180d", "sfs_365d")
     try:
         seed = helpers.php_eval(
             smoke_vm,
@@ -2296,13 +2297,13 @@ def test_feeds_non_contiguous_alternate_bucket_renders_every_row(
         result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
         assert result.ok, f"Feeds render oracle failed: {result.detail}"
 
-        markers = [f'value="alt_{header}"' for header in headers]
+        markers = [f'value="{catalog_feed("ipv4", name)["id"]}"' for name in former]
         positions = [resp.text.find(marker) for marker in markers]
         assert all(position >= 0 for position in positions), (
-            f"configured alternate and later rows did not all render: {dict(zip(headers, positions, strict=True))}"
+            f"configured alternate and later rows did not all render: {dict(zip(former, positions, strict=True))}"
         )
         assert positions == sorted(positions), (
-            f"alternate rows did not preserve source order: {dict(zip(headers, positions, strict=True))}"
+            f"alternate rows did not preserve source order: {dict(zip(former, positions, strict=True))}"
         )
     finally:
         _del_rowid(smoke_vm, CFG_IPV4, rowid)

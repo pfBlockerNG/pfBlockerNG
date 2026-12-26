@@ -829,6 +829,9 @@ group's scripts, until it is upgraded. The same holds for the scopes that send w
 
 ## Amendment 2026-12-25 — a feed's place in the feeds catalog (#5692)
 
+A feed row's own `id` is policy (#6119): a feed has the same ID on both firewalls, and a sync from a sender without IDs
+removes them until the receiver's next upgrade or save gives the rows new ones.
+
 A feed row's `catalog_feed`, `catalog_source` and `catalog_script` are policy. `catalog_script` chooses the script of the feeds
 catalog, so it follows the rule of the scripts that pfBlockerNG ships: the merge keeps the receiver's own value, and lists the incoming `on` under the ignored
 paths, where the receiver has another script for that feed and does not take the catalog's. An older receiver

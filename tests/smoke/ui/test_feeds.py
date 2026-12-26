@@ -24,16 +24,7 @@ The Feeds save handler (read END TO END):
   ``installedpackages/pfblockerngglobal/feed_<lower(aliasname)>``. An empty value
   is the "default name" state (no override).
 
-ALT-URL save is intentionally NOT covered here -- it is deferred to the browser
-tier (Batch 4). The handler iterates EVERY header in the hidden ``alt_selected``
-CSV and, for each, requires a non-empty ``alt_<header>`` POST value, else it sets
-``$input_errors`` and the whole save aborts before ``write_config``. The page
-emits, per header, a same-named ``<input type=hidden value="">`` alongside the
-checked base radio; reproducing the browser's multi-value same-name POST (hidden
-"" + checked radio value) is exactly what :func:`scrape_form_fields` cannot do
-faithfully -- it resolves the collision to the empty value, so every alt header
-POSTs empty and the save errors. Driving the actual radio click (Playwright)
-sends the right values, so this flow belongs in the browser tier, not here.
+The choice of an alternate feed is covered by ``test_feeds_alt_selected.py``.
 
 Every flow is a TRUE transition test (CLAUDE.md): it asserts the BEFORE value,
 drives the CSRF form POST, asserts the AFTER value via the config oracle, then

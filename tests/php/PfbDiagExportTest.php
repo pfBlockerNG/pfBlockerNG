@@ -494,12 +494,12 @@ final class PfbDiagExportTest extends TestCase
 		$this->export(TRUE, FALSE, '<pfsense><installedpackages>');
 	}
 
-	/** @return array<string, array{0: string, 1: string, 2: int, 3: list<string>}> a file, what names its settings in it, at least how many, and those it does not store */
+	/** @return array<string, array{0: string, 1: string, 2: int, 3: list<string>, 4?: string}> a file, what names its settings in it, at least how many, those it does not store, and their parent */
 	public static function pages(): array
 	{
 		$www = 'src/usr/local/www/pfblockerng/pfblockerng_';
 		return ['groups' => ["{$www}category_edit.php", "~\\\$pconfig\\['(\\w+)'\\]~", 35, ['aliasname_loaded']],
-			'feeds' => ["{$www}category_edit.php", "~\\\$row\\['(\\w+)'\\]~", 3, []],
+			'feeds' => ["{$www}category_edit.php", "~\\\$row\\['(\\w+)'\\]~", 3, [], 'row'],
 			'GeoIP and Reputation' => ['src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', "~config'\\]\\['(\\w+)'\\]~", 30, ['config']],
 			'DNSBL Category' => ["{$www}blacklist.php", "~bconfig'\\]\\['(\\w+)'\\]~", 5, ['item']],
 			'Reports' => ["{$www}alerts.php", "~aglobal'\\]\\['(\\w+)'\\]~", 20, []],
@@ -508,11 +508,11 @@ final class PfbDiagExportTest extends TestCase
 	}
 
 	#[DataProvider('pages')]
-	public function testEverySettingThatAPageStoresOutsideTheRegistryHasAClass(string $file, string $pattern, int $least, array $notStored): void
+	public function testEverySettingThatAPageStoresOutsideTheRegistryHasAClass(string $file, string $pattern, int $least, array $notStored, string $parent = ''): void
 	{
 		$found = preg_match_all($pattern, (string) file_get_contents(dirname(__DIR__, 2) . "/{$file}"), $m) > 0 ? array_unique($m[1]) : [];
 		$this->assertGreaterThanOrEqual($least, count($found), 'vacuity guard');
-		$this->assertSame([], array_values(array_filter(array_diff($found, $notStored), static fn(string $name): bool => PfbDiagExport::classOf(['', $name]) === NULL)));
+		$this->assertSame([], array_values(array_filter(array_diff($found, $notStored), static fn(string $name): bool => PfbDiagExport::classOf([$parent, $name]) === NULL)));
 	}
 
 	/** Every setting has a class: a new one fails here until PfbDiagExport::CLASSES names it. */

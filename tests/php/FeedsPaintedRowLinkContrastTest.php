@@ -43,10 +43,7 @@ final class FeedsPaintedRowLinkContrastTest extends TestCase
 	private function renderPredefinedRows(): string
 	{
 		$GLOBALS['ex_feeds']          = [];
-		$GLOBALS['alt_feeds']         = [];
 		$GLOBALS['fconfig']           = [];
-		$GLOBALS['feed_alt_selected'] = [];
-		$GLOBALS['alt_selected']      = '';
 		$GLOBALS['feed_info_row']     = 0;
 		$GLOBALS['aliasname_found']   = [];
 

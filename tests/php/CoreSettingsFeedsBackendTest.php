@@ -352,7 +352,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 			'feed preScript'                     => [[], 'feeds.0.preScript', 'pfb_pre.sh', 'row/0/script_pre', 'pfb_pre.sh'],
 			'feed postScript: to none'           => [$feedA(['script_post' => 'pfb_post.sh']), 'feeds.0.postScript', '', 'row/0/script_post', ''],
 			'feed preScript: none in a group an earlier release gave one' => [['script_pre' => 'pfb_pre.sh'], 'feeds.0.preScript', '', 'row/0/script_pre', ''],
-			'feed catalogFeed'                   => [[], 'feeds.0.catalogFeed', 'spamhaus_drop', 'row/0/catalog_feed', 'spamhaus_drop'],
+			'feed catalogFeed'                   => [[], 'feeds.0.catalogFeed', '0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e', 'row/0/catalog_feed', '0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e'],
 			'feed catalogSource: its own to the catalog\'s' => [$feedA(['catalog_feed' => 'x']), 'feeds.0.catalogSource', TRUE, 'row/0/catalog_source', 'on'],
 			'feed catalogSource: the catalog\'s to its own' => [$feedA(['catalog_source' => 'on']), 'feeds.0.catalogSource', FALSE, 'row/0/catalog_source', ''],
 			'feed catalogScript: its own to the catalog\'s' => [$feedA(['catalog_feed' => 'x']), 'feeds.0.catalogScript', TRUE, 'row/0/catalog_script', 'on'],
