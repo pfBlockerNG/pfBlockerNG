@@ -56,7 +56,7 @@ function pfb_simulator_link(string $target, string $client, array $row = []): st
 		$fields['qtype'] = $row['qtype'];
 	}
 	if (isset($row['proto'])) {
-		if (preg_match('/^(TCP|UDP|ICMP)(?:-(?!SA).*|V6)?$/D', $row['proto'], $proto) !== 1
+		if (preg_match('/^(TCP|UDP|ICMP)(?:-(?!.*R|S.*A).*|V6)?$/D', $row['proto'], $proto) !== 1
 		    || ($proto[1] === 'ICMP' ? !in_array($row['detail'] ?? '', ['', 'request'], TRUE) : !ctype_digit($row['port']))) {
 			return '';
 		}

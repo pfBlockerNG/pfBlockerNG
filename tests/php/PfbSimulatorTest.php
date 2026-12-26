@@ -431,6 +431,9 @@ final class PfbSimulatorTest extends TestCase
 				['sim_target' => '2001:db8::8', 'sim_client' => '2001:db8::5', 'sim_direction' => 'out', 'sim_proto' => 'icmp']],
 			'the answer to a ping' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'ICMP', 'port' => '77', 'detail' => 'reply']], NULL],
 			'the answer to a connection' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'TCP-SA', 'port' => '51234']], NULL],
+			'a refused connection' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'TCP-RA', 'port' => '51234']], NULL],
+			'a connection with ECN' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'TCP-SEW', 'port' => '22']],
+				$ip + ['sim_direction' => 'in', 'sim_proto' => 'tcp', 'sim_port' => '22']],
 			'a later fragment, whose port is not known' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'UDP', 'port' => '']], NULL],
 			'a protocol that is not simulated' => [['192.0.2.8', '203.0.113.50', ['direction' => 'in', 'proto' => 'GRE', 'port' => '']], NULL],
 		];
