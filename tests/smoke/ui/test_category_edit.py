@@ -467,6 +467,10 @@ def test_a_header_of_another_group_is_refused_by_that_groups_name(webui: WebUI, 
         _post_form(webui, _dnsbl_payload(rowids[1], "smokeduptwo", **feed("SmokeSharedB")))
         assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowids[1]}/row/0/header") == "SmokeSharedB"
         _post_form(webui, _dnsbl_payload(rowids[0], "smokedupone", **feed("SmokeShared")))
+
+        # a form opened before its group moved to another row: its own header is not another group's
+        moved = _dnsbl_payload(rowids[0], "smokeduptwo", aliasname_loaded="smokeduptwo", **feed("SmokeSharedB"))
+        _post_form(webui, moved, expect_rejection="this group was changed by another save")
     finally:
         for rowid in reversed(rowids):
             _del_rowid(vm, CFG_DNSBL, rowid)

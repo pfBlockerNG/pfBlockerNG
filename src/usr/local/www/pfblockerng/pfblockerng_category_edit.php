@@ -537,7 +537,7 @@ if ($_POST && isset($_POST['save'])) {
 					);
 
 	$input_errors = array_merge($input_errors, pfb_feed_script_errors($_POST, $pfb_script_options));	// issue #5976
-	$pfb_headers_seen = pfb_feed_headers_elsewhere($conf_type, (int) $rowid);	// issue #5832
+	$pfb_headers_seen = pfb_feed_headers_elsewhere($conf_type, $_POST['aliasname_loaded'] ?? '');	// issue #5832: by name, as the row may be another group's by now (issue #3955)
 
 	foreach ($select_options as $s_option => $s_default) {
 		if (!isset($_POST[$s_option])) {
