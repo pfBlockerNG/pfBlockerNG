@@ -2981,6 +2981,44 @@ class TestOperateDnsbl:
 
         assert (qstate.return_msg is not reply) is blocked, f"answer replaced: {qstate.return_msg is not reply!r}"
 
+    @pytest.mark.parametrize(
+        ("qname", "qtype", "is_valrec"),
+        [
+            ("orig.com", 43, 0),
+            ("orig.com", 48, 0),
+            ("orig.com", 43, 1),
+            ("1.2.0.0.2.0.c.ip6.arpa", 12, 0),
+            ("duck.example", RR_TXT, 0),
+            ("duck.example", 5, 0),
+        ],
+        ids=["DS", "DNSKEY", "validators-DS", "reverse-lookup-IPv6", "safesearch-TXT", "safesearch-CNAME"],
+    )
+    def test_a_lone_cname_that_is_left_alone(self, monkeypatch: Any, qname: str, qtype: int, is_valrec: int) -> None:
+        # issue #6071: a validating client needs DS and DNSKEY; DNS64 answers an IPv6 reverse lookup with one CNAME;
+        # a verdict on another type of a SafeSearch name would end the redirect of its addresses.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        monkeypatch.setitem(pfb_unbound.pfb, "safeSearchDB", True)
+        monkeypatch.setitem(pfb_unbound.safeSearchDB, "duck.example", {"A": "cname", "AAAA": "safe.duck.example"})
+        add_data("evil-cname.com", log="1", index=0)
+        set_feed_group(0, "F", "G")
+        cname = types.SimpleNamespace(
+            rk=types.SimpleNamespace(type_str="CNAME"),
+            entry=types.SimpleNamespace(data=types.SimpleNamespace(count=1, rr_data=[_rr_dname("evil-cname.com")])),
+        )
+        reply = types.SimpleNamespace(
+            rep=types.SimpleNamespace(security=0, an_numrrsets=1, rrsets=[cname], flags=0, ttl=300),
+            qinfo=types.SimpleNamespace(qname_str=f"{qname}.", qname_list=qname.split(".")),
+        )
+        client = None if is_valrec else "1.2.3.4"
+        qstate = make_qstate(f"{qname}.", qtype=qtype, q_ip=client, return_msg=reply, is_valrec=is_valrec)
+
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+
+        assert qstate.return_msg is reply, "the answer was replaced"
+        assert not _is_block(pfb_unbound.decisionDB.get(qname)), "a later question of any type would be blocked"
+
     def test_cname_memoized_target_block_uses_original_qname(self, monkeypatch: Any) -> None:
         # Issue #3222: when the CNAME *target* is already memoized,
         # operate() used to keep q_name as the target, so A/SOA owners were
