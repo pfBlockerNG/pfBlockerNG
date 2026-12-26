@@ -383,6 +383,10 @@ from configparser import ConfigParser
 rcodeDB: dict[int, str]
 gpListDB: defaultdict[str, Any]
 gpNetDB: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
+# issue #6070: bypassed AAAA name -> deadline. DNS64's own A has no client and arrives only at MODDONE.
+# A second bypassed AAAA of that name, or a pop from another thread, can drop the deadline early: that A
+# is then blocked. The answer is not cached, so a filtered client cannot read the mapped address.
+_dns64_aaaa: dict[str, float] = {}
 noAAAADB: defaultdict[str, Any]
 decisionDB: _LruCache
 _dnsbl_last_event: Any = None
@@ -1574,14 +1578,50 @@ def _gp_net_match(q_ip: str) -> bool:
     return any(addr in net for net in gpNetDB)
 
 
+def _dns64_uncache(qstate: module_qstate) -> None:
+    """Stop DNS64 caching the AAAA it maps from this A. The wire TTL stays in ``rr_ttl``."""
+    msg = getattr(qstate, "return_msg", None)
+    rep = getattr(msg, "rep", None) if msg is not None else None
+    if rep is None:
+        return
+    rep.ttl = 0
+    for i in range(0, getattr(rep, "an_numrrsets", 0) or 0):
+        rep.rrsets[i].entry.data.ttl = 0
+
+
 def _gp_bypassed(qstate: module_qstate) -> bool:
-    """True when the query's client is on the Group Policy bypass list (exact IP or CIDR)."""
+    """True when every mesh client is on the Group Policy bypass list (exact IP or CIDR)."""
     if not pfb["gpListDB"]:
         return False
-    q_ip = get_q_ip(qstate)
-    if q_ip == "Unknown":
+    # One answer reaches every client Unbound joined onto this query (issue #6074).
+    # No query_reply, or an empty or unreadable address, cannot be confirmed bypassed.
+    try:
+        node, seen = qstate.mesh_info.reply_list, False
+        checked: set[str] = set()  # one gpNetDB scan per distinct bypassed address
+        while node:
+            try:
+                reply = node.query_reply
+            except Exception:
+                return False
+            node = node.next
+            if not reply:
+                return False
+            try:
+                q_ip = reply.addr
+            except Exception:
+                return False
+            if not q_ip:
+                return False
+            if q_ip in checked:
+                seen = True
+                continue
+            if not (gpListDB.get(q_ip) is not None or (bool(gpNetDB) and _gp_net_match(q_ip))):
+                return False
+            checked.add(q_ip)
+            seen = True
+        return seen
+    except Exception:
         return False
-    return gpListDB.get(q_ip) is not None or (bool(gpNetDB) and _gp_net_match(q_ip))
 
 
 def _load_user_regex_entries(config: ConfigParser) -> list[tuple[str, str]]:
@@ -1802,6 +1842,11 @@ def init_standard(id: int, env: module_env) -> bool:
     pfb["control_watcher"] = False
     pfb["query_watcher"] = False
     pfb["forwarding"] = False
+    # Above this module the mapped answer never comes back here to be judged.
+    _module_conf = getattr(getattr(env, "cfg", None), "module_conf", "")
+    _module_words = _module_conf.split() if isinstance(_module_conf, str) else ()
+    pfb["dns64"] = "python" in _module_words and "dns64" in _module_words[_module_words.index("python") + 1 :]
+    _dns64_aaaa.clear()
 
     # DNSBL Python files
     pfb["pfb_unbound.ini"] = "pfb_unbound.ini"
@@ -4612,6 +4657,8 @@ def python_control_addbypass(duration: int, b_ip: str | None, owner: tuple[objec
         with _gp_bypass_timer_lock:
             if _gp_bypass_timer.get(key) is token and db is gpListDB and gpListDB.get(b_ip) is not None:
                 gpListDB.pop(b_ip)
+                if _dns64_aaaa:
+                    _dns64_aaaa.clear()
                 return True
     except Exception as e:
         sys.stderr.write("[pfBlockerNG] python_control_addbypass: {}".format(e))
@@ -4623,6 +4670,9 @@ def _gp_bypass_release(token: object, key: str) -> None:
     with _gp_bypass_timer_lock:
         if _gp_bypass_timer.get(key) is token:
             _gp_bypass_timer.pop(key, None)
+    # The name a bypassed client was waiting on must not outlive the bypass.
+    if _dns64_aaaa:
+        _dns64_aaaa.clear()
 
 
 def _gp_bypass_timer_target(token: object, key: str, db: Any) -> Callable[[int, str | None], bool]:
@@ -4766,6 +4816,8 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                         if gpListDB.get(key) is not None:
                             control_msg = "Python_control: Remove bypass for IP: [ {} ]".format(b_ip)
                             gpListDB.pop(key)
+                            if _dns64_aaaa:
+                                _dns64_aaaa.clear()
                         else:
                             control_msg = "Python_control: IP not in Group Policy: [ {} ]".format(b_ip)
 
@@ -4996,6 +5048,8 @@ def deinit(id: int) -> bool:
         pfb_control_stop, \
         pfb_query_watcher_thread, \
         pfb_query_stop
+
+    _dns64_aaaa.clear()
 
     if pfb["python_maxmind"]:
         maxmindReader.close()
@@ -9039,11 +9093,32 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
     if qstate_valid and pfb["python_blacklist"]:
         # Group Policy - Bypass DNSBL Validation
         bypass_dnsbl = _gp_bypassed(qstate)
+        if pfb.get("dns64"):
+            if q_type == RR_TYPE_AAAA and event in (MODULE_EVENT_NEW, MODULE_EVENT_PASS) and bypass_dnsbl:
+                if len(_dns64_aaaa) >= 1000:
+                    now = time.monotonic()
+                    for stale in [n for n, deadline in _dns64_aaaa.copy().items() if deadline <= now]:
+                        _dns64_aaaa.pop(stale, None)
+                if len(_dns64_aaaa) < 1000:
+                    _dns64_aaaa[q_name_original] = time.monotonic() + 30
+            elif _dns64_aaaa and event == MODULE_EVENT_MODDONE and q_type == RR_TYPE_AAAA:
+                _dns64_aaaa.pop(q_name_original, None)
+            elif _dns64_aaaa and event == MODULE_EVENT_MODDONE and q_type == RR_TYPE_A:
+                # A mesh with no client is DNS64's own A. Any node, even one with no readable address, is a real client.
+                try:
+                    no_client = qstate.mesh_info.reply_list is None
+                except Exception:
+                    no_client = False
+                if no_client and _dns64_aaaa.get(q_name_original, 0.0) > time.monotonic():
+                    bypass_dnsbl = True
 
         # Cache hits are served before operate() runs: a bypassed answer must never reach
         # other clients through the shared cache (issue #3508).
         if bypass_dnsbl:
             qstate.no_cache_store = 1
+            # no_cache_store does not bind DNS64. A zero cache TTL does; each record keeps its wire TTL.
+            if pfb.get("dns64") and q_type == RR_TYPE_A:
+                _dns64_uncache(qstate)
 
         # ADR-10: capture the ONE live matcher snapshot ref for this query. Every
         # name in this query (the original + any CNAME-chain targets) is evaluated
@@ -9179,6 +9254,9 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                     )
                     qstate.return_rcode = RCODE_NXDOMAIN
                     qstate.no_cache_store = 1
+                    # issue #6070: DNS64 can map and cache the real A this branch leaves in return_msg.
+                    if pfb.get("dns64") and q_type == RR_TYPE_A:
+                        _dns64_uncache(qstate)
                     qstate.ext_state[id] = MODULE_FINISHED
                     return True
 
@@ -9226,6 +9304,10 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # decisionDB memo still short-circuits re-evaluation), never an upstream
                 # round-trip.
                 qstate.no_cache_store = 1
+                # issue #6070: DNS64 maps a blocked A into an AAAA and can store that. A cache TTL of 0
+                # stops it for a clientless subquery and for a filtered client that joined one.
+                if pfb.get("dns64") and q_type == RR_TYPE_A:
+                    _dns64_uncache(qstate)
                 qstate.ext_state[id] = MODULE_FINISHED
                 return True
 
