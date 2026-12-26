@@ -2326,7 +2326,8 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    assert 'href="https://threatfox.abuse.ch/downloads/hostfile/"' in resp.text, "Malicious2 group did not render"
+    # By its header: the page shows the catalog that Core downloads, where an address can change
+    assert "Abuse_ThreatFox" in resp.text, "Malicious2 group did not render"
     assert "AntiSocial_UK_BD" not in resp.text, "DNSBL Feeds tab still offers the decommissioned AntiSocial_UK_BD feed"
 
 
