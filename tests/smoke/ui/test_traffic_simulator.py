@@ -194,10 +194,11 @@ class Rows(NamedTuple):
 def rows(smoke_vm: SmokeVM) -> Iterator[Rows]:
     """Two rows as Core logs them: a name that DNSBL blocked, and a connection from BLOCKED_IP to the WAN."""
     vm = smoke_vm
-    wan = helpers.php_eval(
-        vm, "require_once('interfaces.inc'); echo get_real_interface('wan') . ' ' . get_interface_ip('wan');"
+    wan, wan_ip = (
+        helpers._php_read_scalar(vm, "", f"{read}('wan')").strip()
+        for read in ("get_real_interface", "get_interface_ip")
     )
-    rows = Rows(*wan.stdout.split(), helpers.unique_domain("sim4301row"))
+    rows = Rows(wan, wan_ip, helpers.unique_domain("sim4301row"))
     dnsbl = (
         f"DNSBL-python,2026-12-26 10:00:00,{rows.asked},{CLIENT_LAN_IP},Python,DNSBL,smoke4301,{rows.asked},"
         "smoke4301dns,+,AAAA"
