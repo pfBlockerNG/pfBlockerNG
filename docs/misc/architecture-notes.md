@@ -921,8 +921,13 @@ file it would, on its defaults), and pfB-DNS reads it as not loaded. A configura
 installer has staged the files; `pfb_stop_start_unbound()` leaves a running Unbound alone; and no backup is made or put back. The patched
 `unbound.conf` and its backup wait in `/var/db/pfblockerng/resolver`. `/var/db` and `/var/unbound` can be different file systems, so both
 are copied with `pfb_unbound_py_atomic_write()`, never renamed across. A patch that cannot be saved is reported, and the next pass builds
-it again. The configuration and the certificate of the DNSBL web server are in `/var/etc`. As before: files the package writes in place
-(`pfb_unbound.ini`, the whitelist, the `.sync` marker), the mount points, and pfSense's `openvpn.*.conf` and `sslcert.*`.
+it again. The configuration and the certificate of the DNSBL web server are in `/var/etc`. The files PHP writes for the module (settings,
+Whitelist, VIP record, manifest, SafeSearch, TOP1M, reload and control) are root's too, written as a whole and only on a change. A write
+that replaces one is mode 0640. One that was root's already keeps its mode until its content changes. An Update puts back
+what is no plain file of root's. `stage` keeps the content of a second-named file of the package. A file that cannot be
+written keeps the change pending. `stage`, `own` and `teardown` write an older version's file again with the same content.
+A `pfb_py_count` that is root's (from 3.x) is removed and the module writes a new one. As before: the mount points, and
+pfSense's `openvpn.*.conf` and `sslcert.*`.
 
 The named recovery component waits total 400 s before the upstream socket inventory. A readiness check (`pfb_dns_proxy_serving_ready()`)
 runs two bounded probes in order: `ps` for the running gateway's command line, then `sockstat` for its owner. Each has a one-second budget
