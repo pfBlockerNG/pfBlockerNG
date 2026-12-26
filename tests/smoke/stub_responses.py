@@ -104,6 +104,14 @@ def build_response(
             resp.use_edns(edns=0, options=[ede_opt])
         return resp.to_wire(), qlog
 
+    if rec is not None and "empty_rcode" in rec:
+        # The SOA is what gives an empty answer its lifetime in Unbound's cache (RFC 2308).
+        resp.set_rcode(dns.rcode.Rcode(cast(int, rec["empty_rcode"])))
+        resp.flags |= dns.flags.RA
+        soa = f"ns.{name} hostmaster.{name} 1 3600 600 86400 300"
+        resp.authority.append(dns.rrset.from_text(q.name, 300, "IN", "SOA", soa))
+        return resp.to_wire(), qlog
+
     # Non-NXDOMAIN (normal) answers come from a RECURSIVE upstream (Quad9-style), RA=1.
     resp.flags |= dns.flags.RA
     if q.rdtype == dns.rdatatype.TXT and rec is not None and "txt" in rec:
