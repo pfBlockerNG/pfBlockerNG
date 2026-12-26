@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
@@ -129,10 +128,10 @@ type Gateway struct {
 	applied uint64  // the latest reconfigure generation whose step ended: the status reports it (#4303)
 	outcome Outcome // what the latest step for a generation came to (#4459)
 
-	overlay sync.Mutex              // the decider's overlay calls, and the worker's stop of the server that holds the decider
-	held    decider.Held            // what DNSBL Control commands set (#4584): every server's decider takes it before its first query
-	control atomic.Pointer[overlay] // the decider commands and settings go to, from before it answers its first query until its stop; under overlay, but for Served
-	given   [2]map[string]any       // the dns and policy/dnsbl projections control last took; none after one it refused; under overlay
+	overlay sync.Mutex        // the decider's overlay calls, and the worker's stop of the server that holds the decider
+	held    decider.Held      // what DNSBL Control commands set (#4584): every server's decider takes it before its first query
+	control overlay           // the decider commands and settings go to, from before it answers its first query until its stop; under overlay
+	given   [2]map[string]any // the dns and policy/dnsbl projections control last took; none after one it refused; under overlay
 	kick    chan struct{}
 	done    chan struct{}
 }
@@ -296,7 +295,7 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 			g.outcome.State = "starting"
 		}
 		g.mu.Unlock()
-		g.control.Store(nil)
+		g.control = nil
 		cur.shutdown()
 		g.overlay.Unlock()
 		g.awaitClose(cur)
@@ -345,7 +344,7 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 	}
 	if stale {
 		g.overlay.Lock()
-		g.control.Store(nil)
+		g.control = nil
 		srv.shutdown()
 		g.overlay.Unlock()
 		g.awaitClose(srv)
@@ -481,8 +480,7 @@ func (g *Gateway) hold(fe frontend) {
 	defer g.overlay.Unlock()
 	if d, ok := fe.(overlay); ok {
 		dns, policy := g.settings()
-		g.given = [2]map[string]any{dns, policy}
-		g.control.Store(&d)
+		g.control, g.given = d, [2]map[string]any{dns, policy}
 		if d.Hold(&g.held, dns, policy) != nil {
 			g.given = [2]map[string]any{}
 		}
@@ -494,12 +492,12 @@ func (g *Gateway) hold(fe frontend) {
 func (g *Gateway) SetSettings(dns, policy map[string]any) (bool, error) {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
-	if control := g.control.Load(); control != nil {
+	if g.control != nil {
 		given := [2]map[string]any{dns, policy}
 		if reflect.DeepEqual(given, g.given) { // taking them again would empty the decision cache for nothing
 			return true, nil
 		}
-		err := (*control).SetSettings(dns, policy)
+		err := g.control.SetSettings(dns, policy)
 		if g.given = given; err != nil {
 			g.given = [2]map[string]any{}
 		}
@@ -533,19 +531,11 @@ func (g *Gateway) SetPinholes(p Pinholes) {
 func (g *Gateway) Bypass() (decider.Bypass, bool) {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
-	if control := g.control.Load(); control != nil { // it has the timers of what is held: looking there would end a bypass without it
-		return (*control).Bypass(), true
+	if g.control != nil { // it has the timers of what is held: looking there would end a bypass without it
+		return g.control.Bypass(), true
 	}
 	list, _ := g.held.Bypassed(g.settings()) // no settings, no list
 	return decider.Bypass{List: list}, false
-}
-
-// Served is Bypass while pfB-DNS serves, else nothing. It waits for no reload, which holds overlay: the replies ask it.
-func (g *Gateway) Served() (b decider.Bypass) {
-	if control := g.control.Load(); control != nil {
-		b = (*control).Bypass()
-	}
-	return b
 }
 
 // Failed is whether the last start failed, also while it is tried again.
@@ -633,8 +623,8 @@ func (g *Gateway) Status() (Status, error) {
 func (g *Gateway) Control(command ...string) (applied, live bool, message string, err error) {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
-	if control := g.control.Load(); control != nil {
-		applied, message, err = (*control).Control(command...)
+	if g.control != nil {
+		applied, message, err = g.control.Control(command...)
 		return applied, true, message, err
 	}
 	dns, policy := g.settings()

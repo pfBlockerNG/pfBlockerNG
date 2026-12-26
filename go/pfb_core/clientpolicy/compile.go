@@ -36,12 +36,11 @@ type compiled struct {
 	zta      ZTA
 }
 
-// ZTA is what a policy says of Zero Trust (#5744): Mode as Policy.ZTAMode, the destinations never denied to its clients, whether a lookup by
-// one of them counts for all, and whether a Schedule decides when it applies.
+// ZTA is what a policy says of Zero Trust (#5744): Mode as Policy.ZTAMode, the destinations never denied to its clients, and whether a Schedule
+// decides when it applies.
 type ZTA struct {
 	Policy, Mode string
 	ExemptTo     []netip.Prefix
-	Shared       bool
 	Timed        bool
 }
 
@@ -106,7 +105,7 @@ func Compile(c Config, p Platform, loc *time.Location) (*Generation, []Problem) 
 		} else if len(missing) > 0 {
 			policy.never, policy.missing = NotThere, missing
 		}
-		policy.zta = ZTA{Policy: cp.ID, Mode: cp.ZTAMode, Shared: cp.ZTAShared, Timed: policy.schedule != nil}
+		policy.zta = ZTA{Policy: cp.ID, Mode: cp.ZTAMode, Timed: policy.schedule != nil}
 		if cp.ZTAExempt != "" {
 			members, found := p.Aliases[cp.ZTAExempt]
 			if !found {

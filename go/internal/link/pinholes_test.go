@@ -23,11 +23,6 @@ func networks(all ...string) (out []netip.Prefix) {
 	return out
 }
 
-// shared is a pinhole of the clients that share by the ID 0a1b2c3d.
-func shared(destination string, seconds int) Pinhole {
-	return Pinhole{Shared: "0a1b2c3d", Destination: netip.MustParseAddr(destination), Seconds: seconds}
-}
-
 // asked is a pinholes request as the Outpost read it.
 type asked struct {
 	op     string
@@ -58,14 +53,13 @@ func TestAPinholesRequestCarriesItsChangeAndGetsItsAnswer(t *testing.T) {
 	}
 	for op, change := range map[string]PinholeChange{
 		PinholesReplace: {Interfaces: []string{"vtnet1", "igb0.20"}, Monitor: networks("10.0.0.0/8"), Enforce: networks("192.0.2.0/24", "::/0"), Open: many, Internal: []string{"vtnet1", "vtnet2"},
-			Shared:   []PinholeShare{{ID: "0a1b2c3d", From: networks("10.2.0.0/16", "2001:db8:2::/64")}},
 			Exempt:   []PinholeExemption{{From: networks("10.1.0.0/16"), To: networks("198.51.100.0/24")}},
 			ExemptTo: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}, ExemptFrom: []netip.Prefix{netip.MustParsePrefix("2001:db8::7/128")}},
-		PinholesPatch: {Open: append(many[:2:2], shared("198.51.100.8", 60)), Close: []Pinhole{hole("2001:db8::1", "2001:db8:1::1", 0)}},
+		PinholesPatch: {Open: many[:2], Close: []Pinhole{hole("2001:db8::1", "2001:db8:1::1", 0)}},
 		PinholesList:  {},
 	} {
 		outpost, core := coreEnd(t)
-		want := []Pinhole{hole("10.0.0.1", "198.51.100.7", 600), shared("2001:db8:1::1", 60)}
+		want := []Pinhole{hole("10.0.0.1", "198.51.100.7", 600)}
 		var got asked
 		done := outpostPinholes(t, outpost, func(op string, c PinholeChange) ([]Pinhole, error) {
 			got = asked{op, c}
@@ -119,15 +113,6 @@ func TestAPinholesRequestThatIsNoneIsRefused(t *testing.T) {
 		"a mapped address":                  {PinholesPatch, PinholeChange{Open: []Pinhole{hole("::ffff:10.0.0.1", "2001:db8::1", 60)}}},
 		"an address with a zone":            {PinholesPatch, PinholeChange{Close: []Pinhole{hole("fe80::1%vtnet1", "2001:db8::1", 0)}}},
 		"no address":                        {PinholesPatch, PinholeChange{Open: []Pinhole{{Client: good.Client, Seconds: 60}}}},
-		"clients that share, in a patch":    {PinholesPatch, PinholeChange{Shared: []PinholeShare{{ID: "0a1b2c3d", From: networks("10.0.0.0/8")}}}},
-		"nobody who shares":                 {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Shared: []PinholeShare{{ID: "0a1b2c3d"}}}},
-		"sharing clients with host bits":    {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Shared: []PinholeShare{{ID: "0a1b2c3d", From: networks("10.0.0.1/8")}}}},
-		"a share whose ID is rule text":     {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Shared: []PinholeShare{{ID: "x> {}", From: networks("10.0.0.0/8")}}}},
-		"two shares with one ID":            {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Shared: []PinholeShare{{ID: "0a1b2c3d", From: networks("10.0.0.0/8")}, {ID: "0a1b2c3d", From: networks("10.0.0.0/8")}}}},
-		"a pinhole of an unknown share":     {PinholesReplace, PinholeChange{Interfaces: []string{"vtnet1"}, Open: []Pinhole{shared("192.0.2.1", 60)}}},
-		"a shared pinhole of rule text":     {PinholesPatch, PinholeChange{Close: []Pinhole{{Shared: "x> {}", Destination: good.Destination}}}},
-		"a pinhole of a client and a share": {PinholesPatch, PinholeChange{Open: []Pinhole{{Client: good.Client, Shared: "0a1b2c3d", Destination: good.Destination, Seconds: 60}}}},
-		"a mapped shared destination":       {PinholesPatch, PinholeChange{Open: []Pinhole{shared("::ffff:192.0.2.1", 60)}}},
 		"no time left":                      {PinholesPatch, PinholeChange{Open: []Pinhole{hole("10.0.0.1", "198.51.100.7", 0)}}},
 	} {
 		outpost, core := coreEnd(t)

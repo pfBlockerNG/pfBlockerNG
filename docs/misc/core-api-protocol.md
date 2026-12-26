@@ -181,11 +181,10 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
 While pfB-ZTA protects an interface (`ztaInterfaces` of the `pfbdns` projection, with its `ztaMode` or that of a Group Policy on; issue #5744), Core sends the `pinholes` job on the job link.
 When it protects none, Core sends one `replace` without interfaces, which turns it off, also after a start. The
 arguments are the operation, `replace`, `patch` or `list`, and the length of the change; descriptor 0 holds the change as JSON,
-`{"interfaces", "monitor", "enforce", "internal", "exemptTo", "exemptFrom", "exempt": [{"from", "to"}], "shared": [{"id", "from"}], "open": [{"client", "destination", "seconds"}], "close": [...]}`
+`{"interfaces", "monitor", "enforce", "internal", "exemptTo", "exemptFrom", "exempt": [{"from", "to"}], "open": [{"client", "destination", "seconds"}], "close": [...]}`
 (`go/internal/link/pinholes.go`). `monitor` and `enforce`, which count in a `replace` only, are the networks of the clients of that mode: the firewall logs each new
 connection of the first that it tags as denied, and rejects and logs those of the second. All clients are `0.0.0.0/0` and `::/0`; one in neither is only tagged. `exempt`, in a `replace` too, has
-the destinations that are never denied to some clients only. `shared`, the same, has the clients that share pinholes, each time with an ID of 8 hexadecimal digits: a pinhole
-in `open`, `close` or `pinholes` with that ID as `shared`, in place of a `client`, is open to all of them.
+the destinations that are never denied to some clients only.
 Only a `replace` takes what is never tagged as denied: connections to the networks of the interfaces `internal`, to the networks
 `exemptTo`, and from the networks `exemptFrom`. Any change of these is another `replace`. The Outpost
 answers `{"pinholes": [...], "err"}` on the control channel. It carries out one such request at a time, in a queue of their own,
@@ -1412,7 +1411,6 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | `logging` | how the policy's own rules and features answer and log, as in `policy/dnsbl`; a group keeps its own |
   | `ztaMode` | enum `fallthrough`, `off`, `tag`, `monitor`, `enforce`; `fallthrough` (#5744): pfB-ZTA's mode for the client, by the first policy that does not fall through, else `ztaMode` of `pfbdns`. `bypassAll` is `off` at its place in the order. The interfaces are `ztaInterfaces` of `pfbdns` for all |
   | `ztaExempt` | string, `""` (#5744): the alias of destinations that are never denied to the client, beside `ztaExempt` of `pfbdns` and of its other policies. While it does not exist the policy exempts nothing, and applies |
-  | `ztaShared` | bool, `false` (#5744): an address that pfB-DNS gives one client of the policy is open to all of them. Every policy that applies to the client and has it counts, not the first alone |
 
   A policy needs something that can decide, also while it is off; `tldWildcard`, and `cnameValidation` on, alone cannot. One that bypasses
   all holds nothing else that decides. A rule cannot be permitted and denied by one policy.

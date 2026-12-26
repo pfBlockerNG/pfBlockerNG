@@ -105,15 +105,15 @@ logs. An Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
 
 ## Pinholes
 
-pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave that address to the client's device, or to a client that
-shares with it. The Outpost keeps the pairs of client and address in a table of its own, `inet pfb_zta`, which the platform's reload of its own table leaves alone. It holds the
+pfB-ZTA (#5744) marks each new connection of a protected client by whether pfB-DNS gave the client's device that address. The Outpost keeps
+the pairs of client and address in a table of its own, `inet pfb_zta`, which the platform's reload of its own table leaves alone. It holds the
 sets `open_v4` and `open_v6`, whose elements have a timeout, and the chain `forward`, which runs before the platform's filter chains
 (priority `filter - 10`). The chain sees forwarded packets only, so a connection to this host itself is never marked; nor is
 broadcast or multicast.
 
 | Packet mark bit | Meaning |
 | --------------- | ------- |
-| `0x40000000` | Allowed: pfB-DNS gave this address to the device or to a client that shares with it, or the connection is exempt. |
+| `0x40000000` | Allowed: pfB-DNS gave the device this address, or the connection is exempt. |
 | `0x80000000` | Denied: neither. |
 
 One of the two is set on each packet of a new connection from a protected interface, and the other mark bits stay as they are. Without `enforce` the table blocks nothing: a rule of the
@@ -124,9 +124,6 @@ A `replace` also names what is exempt. The Outpost looks up the networks of the 
 Core sends another one when the platform document has other addresses for them. They and the networks `exemptTo` and `exemptFrom` are in the sets `exempt_to_v4`, `exempt_to_v6`, `exempt_from_v4` and
 `exempt_from_v6`, each of which is there only with something in it. A pair of `exempt` is in sets of its own, `exempt_from_0_v4` with `exempt_to_0_v4` and so on:
 those destinations are exempt for those clients only.
-
-Clients that share pinholes (`shared`) are in `shared_from_<ID>_v4` and `shared_from_<ID>_v6`, and the addresses that are open to each of them in `shared_to_<ID>_v4` and `shared_to_<ID>_v6`, whose
-elements have a timeout as those of `open_v4` have. A `patch` changes those two sets as it does `open_v4` and `open_v6`.
 
 With clients in `monitor`, which are in the sets `monitor_v4` and `monitor_v6`, the chain also sends the first packet of each connection of theirs that it marks as denied to the NFLOG group of `--log-group`,
 and Core gets it as a [firewall event](#firewall-events). A connection that another rule drops from its first packet on is logged at
@@ -145,7 +142,7 @@ Without `--log-group` neither logs anything. The Outpost writes the log rule whe
 
 | Operation | What it does |
 | --------- | ------------ |
-| `replace` | Makes the table again with the interfaces, exemptions, clients that share and pinholes of the request, in one transaction. Without an interface it deletes the table. |
+| `replace` | Makes the table again with the interfaces, exemptions and pinholes of the request, in one transaction. Without an interface it deletes the table. |
 | `patch` | Closes and opens the pinholes of the request, in one transaction. It fails without the table: Core then sends a `replace`. |
 | `list` | Answers every open pinhole with the seconds it has left; none without the table. |
 

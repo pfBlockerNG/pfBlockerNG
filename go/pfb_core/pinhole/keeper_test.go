@@ -52,7 +52,7 @@ func (o *outpost) ask(ctx context.Context, op string, c link.PinholeChange) ([]l
 	case link.PinholesList:
 		var all []link.Pinhole
 		for k, until := range o.open {
-			all = append(all, link.Pinhole{Client: k.client, Shared: k.shared, Destination: k.destination, Seconds: int(time.Until(until) / time.Second)})
+			all = append(all, link.Pinhole{Client: k.client, Destination: k.destination, Seconds: int(time.Until(until) / time.Second)})
 		}
 		return all, nil
 	case link.PinholesReplace:
@@ -64,10 +64,10 @@ func (o *outpost) ask(ctx context.Context, op string, c link.PinholeChange) ([]l
 		}
 	}
 	for _, p := range c.Close {
-		delete(o.open, key{p.Shared, p.Client, p.Destination})
+		delete(o.open, key{p.Client, p.Destination})
 	}
 	for _, p := range c.Open {
-		o.open[key{p.Shared, p.Client, p.Destination}] = time.Now().Add(time.Duration(p.Seconds) * time.Second)
+		o.open[key{p.Client, p.Destination}] = time.Now().Add(time.Duration(p.Seconds) * time.Second)
 	}
 	return nil, nil
 }
@@ -92,11 +92,7 @@ func (o *outpost) pairs() []string {
 	defer o.mu.Unlock()
 	out := []string{}
 	for k := range o.open {
-		who := k.shared
-		if k.client.IsValid() {
-			who += k.client.String()
-		}
-		out = append(out, who+">"+k.destination.String())
+		out = append(out, k.client.String()+">"+k.destination.String())
 	}
 	slices.Sort(out)
 	return out
@@ -112,10 +108,8 @@ type kept struct {
 	mu   sync.Mutex
 	// the neighbour table: the MAC address of each address
 	macs map[netip.Addr]string
-	on   map[string]string // the interface of each MAC address
-	// the IDs of those who share with each address
-	shares map[netip.Addr][]string
-	wait   func(client netip.Addr) // what a look at it waits for; nil: nothing
+	on   map[string]string       // the interface of each MAC address
+	wait func(client netip.Addr) // what a look at it waits for; nil: nothing
 }
 
 // keeping runs test with a Keeper over a fresh outpost, in a bubble of its own where time is not real.
@@ -161,7 +155,7 @@ func (k *kept) look(client netip.Addr) func() Device {
 			k.order.Unlock()
 			k.t.Error("a device is told out of order: an older look can undo a newer one")
 		}
-		d := Device{MAC: k.macs[client], Interface: k.on[k.macs[client]], Addresses: []netip.Addr{client}, Shares: k.shares[client]}
+		d := Device{MAC: k.macs[client], Interface: k.on[k.macs[client]], Addresses: []netip.Addr{client}}
 		for a, mac := range k.macs {
 			if mac == d.MAC && a != client {
 				d.Addresses = append(d.Addresses, a)
@@ -362,7 +356,7 @@ func TestPinholesOutliveCore(t *testing.T) {
 		k.wantOpen("its time is over")
 
 		k.stop()
-		k.o.set(func(o *outpost) { o.open[key{client: clientB, destination: dest1}] = time.Now().Add(time.Second / 2) }) // lists 0 seconds, as pf does
+		k.o.set(func(o *outpost) { o.open[key{clientB, dest1}] = time.Now().Add(time.Second / 2) }) // lists 0 seconds, as pf does
 		k.start()
 		k.Protect(lan, false)
 		time.Sleep(24 * time.Hour)
@@ -376,7 +370,7 @@ func TestPinholesOutliveCore(t *testing.T) {
 func TestPinholesAreReadBeforeTheyAreReplaced(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.o.set(func(o *outpost) {
-			o.open[key{client: clientA, destination: dest1}] = time.Now().Add(time.Hour)
+			o.open[key{clientA, dest1}] = time.Now().Add(time.Hour)
 			o.err = errors.New("not yet")
 		})
 		k.Protect(lan, false)
@@ -664,7 +658,7 @@ func TestALookupAsCoreStartsDoesNotShortenAPinhole(t *testing.T) {
 func TestTurnedOffWhileThePinholesAreRead(t *testing.T) {
 	keeping(t, func(k *kept) {
 		k.o.set(func(o *outpost) {
-			o.open[key{client: clientA, destination: dest1}], o.delay = time.Now().Add(time.Hour), 100*time.Millisecond
+			o.open[key{clientA, dest1}], o.delay = time.Now().Add(time.Hour), 100*time.Millisecond
 		})
 		k.Protect(lan, false)
 		time.Sleep(50 * time.Millisecond)
@@ -960,7 +954,7 @@ func TestAPinholeThatLastsLongerByAnotherAddress(t *testing.T) {
 		k.reply(clientB, 60, dest2)
 		k.settle()
 		k.o.set(func(o *outpost) {
-			if left := time.Until(o.open[key{client: clientA, destination: dest1}]); left < 2*time.Hour {
+			if left := time.Until(o.open[key{clientA, dest1}]); left < 2*time.Hour {
 				t.Errorf("the firewall closes it in %v, want as late as the other address's, in over 2 hours", left)
 			}
 		})
@@ -1147,68 +1141,4 @@ func TestTheStrongestModeIsNamed(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Scenario (#5744): clients share what each of them looks up. A lookup by one opens the address to it and to all of them, and the reply waits for
-// both; one that does not share opens it to itself alone. One on an interface that is not protected opens it to those who share.
-func TestALookupOpensToAllWhoShare(t *testing.T) {
-	keeping(t, func(k *kept) {
-		kids := link.PinholeShare{ID: "kids", From: []netip.Prefix{netip.MustParsePrefix("10.0.2.3/32"), netip.MustParsePrefix("10.7.0.0/16")}}
-		lab := link.PinholeShare{ID: "lab", From: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}
-		on := Protection{Interfaces: lan, Shared: []link.PinholeShare{kids}, Unprotected: []string{"igb9"}}
-		server, local, other := netip.MustParseAddr("10.7.0.53"), netip.MustParseAddr("fe80::1"), netip.MustParseAddr("2001:db8:1::3")
-		k.shares = map[netip.Addr][]string{clientA: {"kids", "lab"}, clientB: {"lab"}, server: {"kids"}, local: {"gone", "lab"}}
-		k.Keeper.Protect(on)
-		k.settle()
-		if !reflect.DeepEqual(k.o.replaced.Shared, on.Shared) {
-			t.Errorf("the firewall got the clients that share as %v; want %v", k.o.replaced.Shared, on.Shared)
-		}
-		k.o.set(func(o *outpost) { o.delay = 40 * time.Millisecond })
-		if held := k.reply(clientA, 60, dest1); held != 40*time.Millisecond {
-			t.Errorf("the reply was held back %v; want the 40ms that the Outpost took", held)
-		}
-		k.o.set(func(o *outpost) { o.delay = 0 })
-		k.wantOpen("one that shares", pairA1, "kids>192.0.2.1")
-		k.reply(clientB, 60, dest2)
-		k.wantOpen("one that does not", pairA1, "kids>192.0.2.1", "10.0.2.4>192.0.2.2")
-		k.o.asked()
-		k.reply(clientA, 60, dest1)
-		k.wantAsked("a repeated lookup", "")
-
-		k.macs, k.on = map[netip.Addr]string{server: laptop}, map[string]string{laptop: "igb9"}
-		k.o.set(func(o *outpost) { o.delay = 40 * time.Millisecond })
-		if held := k.reply(server, 60, dest2); held != 40*time.Millisecond {
-			t.Errorf("the reply that opens to others alone was held back %v; want the 40ms that the Outpost took", held)
-		}
-		k.o.set(func(o *outpost) { o.delay = 0 })
-		k.wantOpen("one that is not protected", pairA1, "kids>192.0.2.1", "10.0.2.4>192.0.2.2", "kids>192.0.2.2")
-
-		on.Shared = []link.PinholeShare{lab}
-		k.Keeper.Protect(on)
-		k.wantOpen("others share", pairA1, "10.0.2.4>192.0.2.2")
-		k.reply(clientB, 60, dest1)
-		k.wantOpen("and look up", pairA1, pairB1, "10.0.2.4>192.0.2.2", "lab>192.0.2.1")
-
-		k.on, k.macs = nil, map[netip.Addr]string{clientA: laptop, local: laptop, other: laptop}
-		k.reply(local, 60, dest2)
-		k.wantOpen("over a link-local address", pairA1, pairA2, pairB1, "10.0.2.4>192.0.2.2", "lab>192.0.2.1", "lab>192.0.2.2")
-		k.reply(other, 60, netip.MustParseAddr("192.0.2.3"))
-		k.wantOpen("over an address that does not share", pairA1, pairA2, pairB1, "10.0.2.3>192.0.2.3", "10.0.2.4>192.0.2.2", "lab>192.0.2.1", "lab>192.0.2.2")
-
-		// the next Core takes over what is shared, once it knows who shares
-		k.stop()
-		k.settle()
-		k.start()
-		k.Keeper.Protect(Protection{Interfaces: lan, Unsettled: true})
-		k.settle()
-		on.Shared = []link.PinholeShare{kids, lab}
-		k.Keeper.Protect(on)
-		k.wantOpen("after a restart", pairA1, pairA2, pairB1, "10.0.2.3>192.0.2.3", "10.0.2.4>192.0.2.2", "lab>192.0.2.1", "lab>192.0.2.2")
-		time.Sleep(time.Second)
-		k.o.asked()
-		time.Sleep(10 * time.Minute)
-		k.wantAsked("nothing is over yet, as the firewall kept its own time", "")
-		time.Sleep(2 * time.Minute)
-		k.wantOpen("what is shared expires as the rest does")
-	})
 }

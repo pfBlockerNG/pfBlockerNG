@@ -54,8 +54,6 @@ func TestCheckSettingsAnswersACodeWithEachRefusalOfAGroupPolicy(t *testing.T) {
 			"Bypass all permits every domain: the policy can hold nothing else that decides"},
 		{rules(`"bypassAll":true,"ztaMode":"enforce"`), "policies[0].bypassAll", "bypass_all_alone", "",
 			"Bypass all permits every domain: the policy can hold nothing else that decides"},
-		{rules(`"bypassAll":true,"ztaShared":true`), "policies[0].bypassAll", "bypass_all_alone", "",
-			"Bypass all permits every domain: the policy can hold nothing else that decides"},
 		{rules(`"bypassAll":true,"ztaExempt":"Cameras"`), "policies[0].bypassAll", "bypass_all_alone", "",
 			"Bypass all permits every domain: the policy can hold nothing else that decides"},
 		{rules(`"ztaExempt":"pfB_Top_v4"`), "policies[0].ztaExempt", "reserved_alias", "", "must be an alias that pfBlockerNG does not make"},

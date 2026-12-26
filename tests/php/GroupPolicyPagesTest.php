@@ -183,7 +183,7 @@ final class GroupPolicyPagesTest extends TestCase
 			'permit' => "Example.COM\n.Example.org.\nbücher.example\nexample.com", 'deny' => '.games.example', 'denyRegex' => " ^ads\\. # adverts \n\n", 'permitRegex' => '',
 			'regex' => 'on', 'tldWildcard' => 'on', 'tldExclusions' => 'Example.net', 'tldAllow' => 'on', 'tldAllowList' => ".COM\norg", 'top1m' => 'on', 'top1mCount' => '5000', 'top1mInclusions' => 'com',
 			'idnMode' => 'confusable', 'idnBlockMalicious' => 'on', 'noAaaa' => 'on', 'noAaaaList' => ".Example.com", 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict',
-			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras', 'ztaShared' => 'on']));
+			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras']));
 		$stored = self::stored()['policies'][0];
 		$this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', $stored['id']);
 		$list = static fn(string $key, string ...$values): array => array_map(static fn(string $v): array => [$key => $v], $values);
@@ -194,7 +194,7 @@ final class GroupPolicyPagesTest extends TestCase
 			'tldExclusions' => $list('domain', 'example.net'), 'tldAllow' => 'on', 'tldAllowList' => $list('tld', 'com', 'org'), 'top1m' => 'on', 'top1mCount' => 5000,
 			'top1mInclusions' => $list('tld', 'com'), 'idnMode' => 'confusable', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE,
 			'cnameValidation' => 'fallthrough', 'noAaaa' => 'on', 'noAaaaList' => $list('domain', '.example.com'), 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict', 'safeSearchDoh' => 'on',
-			'safeSearchDohList' => $list('host', 'dns.google'), 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras', 'ztaShared' => TRUE], $stored);
+			'safeSearchDohList' => $list('host', 'dns.google'), 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras'], $stored);
 	}
 
 	/** @return array<string, array{0: array<string, mixed>, 1: list<string>}> what a policy is posted with, words of the refusal */
@@ -472,14 +472,6 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame(['Bypass All'], pfb_policy_summary($all));
 		$this->assertSame(['DNSBL Groups: Ads', 'Permitted Domains: 1', 'Denied Domains: 2', 'TOP1M: On', 'IDN Blocking: Confusable names only', 'SafeSearch: Off',
 			'YouTube Restrictions: Off'], pfb_policy_summary($evening));
-	}
-
-	/** Issue #5744: a policy that only shares lookups decides something, and the list says it. */
-	public function testAPolicyCanShareLookupsAlone(): void
-	{
-		$this->group('Kids');
-		$this->assertSame([], $this->policy('Behind a router', ['dnsblGroups' => [], 'ztaShared' => 'on']));
-		$this->assertSame(['Zero Trust Shared Lookups: On'], pfb_policy_summary(self::stored()['policies'][0]));
 	}
 
 	/** Issue #5744: a policy exempts an alias that is there. One that goes later stays stored, and the policy applies without it, as the list says. */

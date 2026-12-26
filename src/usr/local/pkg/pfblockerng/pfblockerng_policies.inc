@@ -67,7 +67,6 @@ const PFB_POLICY_LABELS = [
 	'logging'               => 'Block Response and Logging',
 	'ztaMode'               => 'Zero Trust Mode',
 	'ztaExempt'             => 'Zero Trust Exempt Destinations',
-	'ztaShared'             => 'Zero Trust Shared Lookups',
 	'policyOnlyGroups'      => 'DNSBL Groups for Policies Only',
 ];
 
@@ -630,9 +629,6 @@ function pfb_policy_summary(array $policy): array {
 	if ($policy['ztaExempt'] !== '') { // the policy applies without it too, so pfb_policy_missing() does not name it
 		$parts[] = PFB_POLICY_LABELS['ztaExempt'] . ': ' . (in_array($policy['ztaExempt'], pfb_policy_alias_names(), TRUE) ? $policy['ztaExempt']
 			: sprintf(gettext('%s (does not exist)'), $policy['ztaExempt']));
-	}
-	if ($policy['ztaShared']) {
-		$parts[] = PFB_POLICY_LABELS['ztaShared'] . ': ' . gettext('On');
 	}
 	return $parts;
 }

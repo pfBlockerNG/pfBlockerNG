@@ -122,7 +122,7 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 			return []byte("   " + strings.NewReplacer("/32", "", "/128", "", " ", "\n   ").Replace(networks) + "\n"), nil
 		}
 		table := f.tables[anchor][args[1]]
-		if table == nil && args[3] != "add" && args[3] != "replace" {
+		if table == nil && args[3] != "add" {
 			return nil, errors.New("exit status 255: pfctl: Table does not exist.")
 		}
 		switch args[3] {
@@ -135,20 +135,13 @@ func (f *anchorPf) run(_ context.Context, args ...string) ([]byte, error) {
 		case "kill":
 			delete(f.tables[anchor], args[1])
 			return nil, nil
-		case "add", "delete", "replace":
-			if args[3] == "replace" { // it makes a table that is not there
-				table = map[netip.Addr]bool{}
-				if f.tables[anchor] == nil {
-					f.tables[anchor] = map[string]map[netip.Addr]bool{}
-				}
-				f.tables[anchor][args[1]] = table
-			}
+		case "add", "delete":
 			text, err := content()
 			if err != nil {
 				return nil, err
 			}
 			for _, a := range strings.Fields(text) {
-				if args[3] != "delete" {
+				if args[3] == "add" {
 					table[netip.MustParseAddr(a)] = true
 				} else {
 					delete(table, netip.MustParseAddr(a))
@@ -523,83 +516,6 @@ func TestClientsHaveModesAndExemptionsOfTheirOwn(t *testing.T) {
 	carryOut(t, p, f, link.PinholesReplace, link.PinholeChange{})
 	if len(f.sets[ztaAnchor]) != 0 {
 		t.Errorf("turned off, the tables are %q", f.sets[ztaAnchor])
-	}
-}
-
-// The clients of a Group Policy that share have one table of what is open to all of them, beside the rules of the tagging. A patch changes that
-// table without a new rule, a listing tells of it, and a replace that does not name the policy takes it away.
-func TestClientsThatShareHaveATableOfDestinations(t *testing.T) {
-	p, f := newAnchorTables(t)
-	shared := func(destinations ...string) (all []link.Pinhole) {
-		for _, d := range destinations {
-			all = append(all, link.Pinhole{Shared: "0a1b2c3d", Destination: netip.MustParseAddr(d), Seconds: 60})
-		}
-		return all
-	}
-	const from, to = "pfb_zta_shared_from_0a1b2c3d", "pfb_zta_shared_to_0a1b2c3d"
-	has := func(when string, want ...string) {
-		t.Helper()
-		var got []string
-		for a := range f.tables[ztaAnchor][to] {
-			got = append(got, a.String())
-		}
-		if slices.Sort(got); !slices.Equal(got, want) {
-			t.Errorf("%s: open to those who share are %q; want %q", when, got, want)
-		}
-	}
-	change := link.PinholeChange{Interfaces: []string{"vtnet0"}, Enforce: link.Everyone(), Open: append(shared("192.0.2.1", "2001:db8:1::1"), holes("10.0.0.1 192.0.2.7")...),
-		Shared: []link.PinholeShare{{ID: "0a1b2c3d", From: []netip.Prefix{netip.MustParsePrefix("10.0.2.0/24"), netip.MustParsePrefix("2001:db8::/64")}}}}
-	if got := carryOut(t, p, f, link.PinholesReplace, change); !slices.Equal(got, []string{"10.0.0.1 192.0.2.7"}) {
-		t.Errorf("open to one client are %q", got)
-	}
-	has("a replace", "192.0.2.1", "2001:db8:1::1")
-	rule := `match in on { vtnet0 } from <` + from + `> to <` + to + `> tag "pfb_zta_allowed"`
-	if at := slices.Index(f.rules[ztaAnchor], rule); at < 1 || f.sets[ztaAnchor][from] != "10.0.2.0/24 2001:db8::/64" {
-		t.Errorf("no rule %q after the tagging, or it is not for its clients: %q in\n%s", rule, f.sets[ztaAnchor], strings.Join(f.rules[ztaAnchor], "\n"))
-	}
-
-	loads := len(f.loads)
-	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Close: append(shared("192.0.2.1", "192.0.2.3"), holes("10.0.0.1 192.0.2.7")...), Open: shared("192.0.2.2", "192.0.2.3")})
-	has("a patch", "192.0.2.2", "192.0.2.3", "2001:db8:1::1")
-	if slices.Contains(f.loads[loads:], ztaAnchor) {
-		t.Error("the patch loaded the rules of the tagging again")
-	}
-	held, err := p.pinholes(t.Context(), link.PinholesList, link.PinholeChange{})
-	if err != nil || len(held) != 3 || slices.ContainsFunc(held, func(h link.Pinhole) bool { return h.Shared != "0a1b2c3d" || h.Client.IsValid() }) {
-		t.Errorf("list = %v, %v; want the three that are shared", held, err)
-	}
-	change.Open = nil
-	carryOut(t, p, f, link.PinholesReplace, change)
-	has("a replace without a pinhole")
-	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Open: shared("192.0.2.2")})
-	carryOut(t, p, f, link.PinholesPatch, link.PinholeChange{Close: shared("192.0.2.2")})
-	has("a patch that closes the last")
-	if !slices.Contains(f.rules[ztaAnchor], rule) {
-		t.Error("the rule went with the last pinhole: the next patch opens nothing")
-	}
-
-	// what pf has no room for holds up no exemption
-	change.Open, change.Internal = shared("192.0.2.4"), []string{"vtnet9"}
-	f.fail = func(args []string) bool { return slices.Contains(args, to) }
-	if _, err := p.pinholes(t.Context(), link.PinholesReplace, change); err == nil || !strings.Contains(strings.Join(f.rules[ztaAnchor], "\n"), "(vtnet9:network)") {
-		t.Errorf("what is shared is refused = %v; want an error, and the exemption all the same:\n%s", err, strings.Join(f.rules[ztaAnchor], "\n"))
-	}
-	if _, err := p.pinholes(t.Context(), link.PinholesPatch, link.PinholeChange{Open: shared("192.0.2.5")}); err == nil {
-		t.Error("a patch of what is shared that pf refuses is told as done")
-	}
-	change.Enforce = nil
-	_, _ = p.pinholes(t.Context(), link.PinholesReplace, change)
-	change.Enforce = link.Everyone()
-	if _, err := p.pinholes(t.Context(), link.PinholesReplace, change); err == nil || len(f.rules[enforceAnchor]) > 0 {
-		t.Errorf("Enforce starts although what is shared is refused (%v): %q", err, f.rules[enforceAnchor])
-	}
-	f.fail = nil
-	carryOut(t, p, f, link.PinholesReplace, change)
-	has("and the replace after it", "192.0.2.4")
-	change.Shared, change.Open = nil, nil
-	carryOut(t, p, f, link.PinholesReplace, change)
-	if f.tables[ztaAnchor][to] != nil || len(f.sets[ztaAnchor]) != 0 {
-		t.Errorf("without the policy the tables %v and %v are left", f.tables[ztaAnchor], f.sets[ztaAnchor])
 	}
 }
 
