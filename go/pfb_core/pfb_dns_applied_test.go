@@ -2,7 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"net/netip"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -18,6 +21,16 @@ func recordApplied(t *testing.T, state string, values map[string]map[string]any)
 		t.Fatal(err)
 	}
 	replaceFile(t, filepath.Join(state, "dns.applied.json"), string(b), 0o600)
+}
+
+// rereadOwn stores own as the settings at revision, and has Core read them and the platform again.
+func rereadOwn(r *clientsRig, revision int, own map[string]any) {
+	r.t.Helper()
+	storeOwnSettings(r.t, r.state, revision, own)
+	if _, err := r.store.Reload(r.t.Context()); err != nil {
+		r.t.Fatal(err)
+	}
+	r.changed()
 }
 
 func noAAAA(domain string) map[string]any {
@@ -103,17 +116,9 @@ func TestSavedZeroTrustSettingsWaitForAnUpdate(t *testing.T) {
 			return c != nil && len(c.Interfaces) == protected && len(c.Enforce) == enforced
 		})
 	}
-	reread := func(revision int, own map[string]any) {
-		t.Helper()
-		storeOwnSettings(t, r.state, revision, own)
-		if _, err := r.store.Reload(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		r.changed()
-	}
 	is("a first start", 0, 1)
 	recordApplied(t, r.state, map[string]map[string]any{"pfbdns": zta("tag", "lan")})
-	reread(100, zta("enforce", ""))
+	rereadOwn(r, 100, zta("enforce", ""))
 	if in := r.h.inputs().pfbdns; in["ztaMode"] != "tag" || in["ztaInterfaces"] != "lan" { // the firewall gets them later than this test could see
 		t.Errorf("saved: pfB-DNS takes the Mode %v on %v", in["ztaMode"], in["ztaInterfaces"])
 	}
@@ -133,5 +138,57 @@ func TestAMigratedBypassListIsOver(t *testing.T) {
 	h := startDNSCore(t, dir, nil)
 	if !h.blocked("blocked-a.example") {
 		t.Error("the list that Core has migrated still bypasses the DNSBL")
+	}
+}
+
+// Scenario (#6100): a rename of the exempt alias is no change of the settings, so it does not wait: the platform renames it in the saved
+// settings too, and knows it by the new name alone from then on.
+func TestARenamedExemptAliasStaysExemptBeforeAnUpdate(t *testing.T) {
+	exempt := func(alias string) map[string]any {
+		return map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lan", "ztaExempt": alias}
+	}
+	members := []netip.Prefix{netip.MustParsePrefix("203.0.113.8/30")}
+	r := newClientsRigOf(t, loadedAliases(map[string][]netip.Prefix{"Old": members, "Other": {netip.MustParsePrefix("198.51.100.0/24")}}),
+		loadedSchedules(map[string][]platform.ScheduleRange{}), exempt("Old"))
+	exempts := func(when string) {
+		t.Helper()
+		t.Log(when)
+		waitFor(t, func() bool {
+			c := r.replaced.Load()
+			return c != nil && slices.Equal(c.ExemptTo, members)
+		})
+	}
+	recordApplied(t, r.state, map[string]map[string]any{"pfbdns": exempt("Old")})
+	r.changed()
+	exempts("before the rename")
+
+	rereadOwn(r, 100, exempt("Other"))
+	exempts("another alias is saved: it waits")
+
+	r.document(loadedAliases(map[string][]netip.Prefix{"New": members}), loadedSchedules(map[string][]platform.ScheduleRange{}))
+	rereadOwn(r, 101, exempt("New"))
+	exempts("after the rename")
+}
+
+// Scenario (#6100): a platform whose settings file has pfB-DNS on from the first start does not wait for an Update.
+//
+// GIVEN an empty state directory but for the platform's data, and a settings file with pfB-DNS on
+// WHEN Core starts
+// THEN pfB-DNS answers.
+func TestAFirstStartOnASettingsFileServesWithoutAnUpdate(t *testing.T) {
+	dir := scratchDir(t)
+	if err := os.MkdirAll(filepath.Join(dir, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	storeOwnPlatform(t, filepath.Join(dir, "state"), freeDNSPort(t), fakeResolver(t))
+	file := filepath.Join(scratchDir(t), "pfblockerng.json")
+	replaceFile(t, file, settingsDocument(t, 1, map[string]any{"dns": map[string]any{"pfbDnsEnabled": true}, "maintenance": map[string]any{"enabled": true},
+		"pfbdns": map[string]any{"interfaces": "lo0"}}), 0o600)
+
+	h := &dnsHost{runningCore: startCore(t, dir, append(dnsPaths(t, dir), "--settings-file", file)...)}
+	waitFor(t, h.ready)
+	h.addr = lastListener(t, h.runningCore)
+	if got := h.ask("other.example", dnsmessage.TypeA); !slices.Equal(got, []netip.Addr{upstreamA}) {
+		t.Errorf("other.example = %v, want the upstream's %v", got, upstreamA)
 	}
 }

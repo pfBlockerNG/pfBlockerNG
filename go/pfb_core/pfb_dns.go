@@ -324,7 +324,13 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 		h.noDNSBL = cfg.NoModule
 		var missing []string
 		h.mode = pfbSettings(in.pfbdns).text("ztaMode")
-		*h.protects, missing = facts.protection(in.pfbdns, h.held.Load().aliases.Aliases)
+		aliases := h.held.Load().aliases.Aliases
+		if _, found := aliases[pfbSettings(in.pfbdns).text("ztaExempt")]; !found { // a renamed alias has its new name in the saved settings only
+			if saved, err := h.settings.GetClear("pfbdns"); err == nil {
+				in.pfbdns["ztaExempt"] = saved["ztaExempt"]
+			}
+		}
+		*h.protects, missing = facts.protection(in.pfbdns, aliases)
 		warnings = append(warnings, missing...)
 	}
 	h.protect()

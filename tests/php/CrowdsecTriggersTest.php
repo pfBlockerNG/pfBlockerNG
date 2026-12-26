@@ -42,6 +42,8 @@ final class CrowdsecTriggersTest extends TestCase
 	private string $dir = '';
 	/** @var list<string> the Core methods called */
 	private array $core = [];
+	/** How often Core was told of a pending change, which has it start an Update. */
+	private int $updates = 0;
 	private mixed $savedConfig;
 	private mixed $savedPfb;
 
@@ -62,6 +64,8 @@ final class CrowdsecTriggersTest extends TestCase
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			if ($params !== ['pendingApply' => TRUE]) {	// issue #4599: a changed receive tells Core of its pending change, bouncer or not
 				$this->core[] = $method;
+			} else {
+				$this->updates++;
 			}
 			return ['status' => 200, 'body' => ['initialized' => TRUE, 'revision' => 1, 'projections' => []], 'error' => NULL];
 		};
@@ -184,6 +188,29 @@ final class CrowdsecTriggersTest extends TestCase
 		$this->assertStringContainsString("pfb_crowdsec_save(\$checked['values'])", $page, 'before: the page saves through pfb_crowdsec_save()');
 		$this->assertStringNotContainsString('pfb_apply_update_start', $page);
 		$this->assertStringNotContainsString('sync_package_pfblockerng()', $page);
+	}
+
+	/** @return iterable<string, array{array<string, string>, bool}> what else of the General settings is received, whether it needs an Update */
+	public static function crowdsecReceives(): iterable
+	{
+		yield 'the CrowdSec settings alone' => [[], FALSE];
+		yield 'the CrowdSec settings and another one' => [['skipfeed' => '5'], TRUE];
+	}
+
+	/** Issue #6100: a received CrowdSec change is applied in the receive, and only another change beside it starts an Update. */
+	#[DataProvider('crowdsecReceives')]
+	public function testAReceivedCrowdsecChangeAloneStartsNoUpdate(array $general, bool $update): void
+	{
+		$this->settle(self::node('on', ''));
+		$after = self::node('on', 'on');
+		$after['installedpackages']['pfblockerng']['config'][0] += $general;
+
+		$this->receive(self::node('on', ''), $after);
+
+		$this->assertTrue($this->bouncerApplied(), 'the receive applies the CrowdSec settings');
+		$this->assertSame($update, pfb_pending_changes());
+		$this->assertSame((int) $update, $this->updates);
+		$this->assertSame($update ? 'waiting' : NULL, pfb_sync_receive_state_read($this->dir)['apply']['outcome'] ?? NULL);
 	}
 
 	/** @return iterable<string, array{array<string, string>, bool}> the Sync section, whether the save sends to the peer */

@@ -161,8 +161,8 @@ if ($_POST && isset($_POST['save'])) {
 			// only what the form changed, so that a save leaves a setting it did not change as stored
 			$pfb_dns_values = ['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
 			    'dns/pfb_dns_custom_servers' => pfb_dns_custom_rows_stored($pfb_dns_rows), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
-			    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']];
-			$pfb_dns_values += ['dns/pfb_zta_interfaces' => implode(',', $_POST['pfb_zta_interfaces'] ?? [])];
+			    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size'],
+			    'dns/pfb_zta_interfaces' => implode(',', $_POST['pfb_zta_interfaces'] ?? [])];
 			foreach (array_keys(pfb_dns_limits()) as $pfb_dns_field) {
 				$pfb_dns_values["dns/{$pfb_dns_field}"] = (string) (int) $_POST[$pfb_dns_field];
 			}

@@ -425,7 +425,7 @@ function pfb_dns_held_file(): string {
  * @return array{pfb_dns_mode: string, pfb_dns_interface: string}
  */
 function pfb_dns_served(): array {
-	$held = is_file(pfb_dns_held_file()) ? json_decode((string) @file_get_contents(pfb_dns_held_file()), TRUE) : NULL;
+	$held = json_decode((string) @file_get_contents(pfb_dns_held_file()), TRUE);
 	return is_array($held) && is_string($held['pfb_dns_mode'] ?? NULL) && is_string($held['pfb_dns_interface'] ?? NULL) ? $held : pfb_dns_stored();
 }
 
@@ -447,11 +447,8 @@ function pfb_dns_hold(?array $serve): void {
 	}
 }
 
-/** The apply's step for a held Mode or interface list: pfB-DNS serves with those of the Update's start now, and Core is told. */
+/** The apply's step for the Mode and the plain DNS interfaces: pfB-DNS serves with those of the Update's start, and Core is told of a change. */
 function pfb_dns_hold_release(): void {
-	if (!is_file(pfb_dns_held_file())) {
-		return;
-	}
 	$served = pfb_dns_served();
 	pfb_dns_hold(pfb_update_settings_with('pfb_dns_stored'));
 	if (pfb_dns_served() !== $served) {
@@ -5966,11 +5963,12 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 	} elseif ($state === 'on' && $rank[$used] > $general) {
 		$says[] = gettext('Only clients of a Group Policy have this mode.');
 	}
-	if ($rank[$stored] > $general && ($state === 'off' || $state === 'on' && $rank[$stored] > $rank[$used])) {
-		$says[] = sprintf(gettext('A Group Policy sets %s, which no client has at the moment. A change of a Group Policy applies with the next Update.'), $modes[$stored]);
-	}
-	if ($rank[$stored] <= $general && ($state === 'off' || $state === 'on' && $general > $rank[$used]) && pfb_pending_changes()) {
-		$says[] = gettext('The saved <strong>Mode</strong> applies with the next Update.');
+	if ($state === 'off' || $state === 'on' && $rank[$stored] > $rank[$used]) {
+		if ($rank[$stored] > $general) {
+			$says[] = sprintf(gettext('A Group Policy sets %s, which no client has at the moment. A change of a Group Policy applies with the next Update.'), $modes[$stored]);
+		} elseif (pfb_pending_changes()) {
+			$says[] = gettext('The saved <strong>Mode</strong> applies with the next Update.');
+		}
 	}
 	return implode(' ', $says);
 }
@@ -11648,7 +11646,7 @@ function pfb_pending_page_name(string $script, string $type): string {
 	$page = preg_replace('/\Apfblockerng_|\.php\z/', '', $script);
 	if ($page === 'category' || $page === 'category_edit') {
 		$page = $type === 'dnsbl' ? 'dnsbl_groups' : $type;
-	} elseif (in_array($page, array_map(static fn (string $name): string => str_replace(' ', '_', $name), array_keys($pfb['continents'] ?? [])), TRUE)) {
+	} elseif (in_array(str_replace('_', ' ', $page), array_keys($pfb['continents'] ?? []), TRUE)) {
 		$page = 'geoip';
 	}
 	return ['general' => 'General', 'ip' => 'IP', 'ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'geoip' => 'GeoIP', 'reputation' => 'Reputation',
@@ -14961,7 +14959,7 @@ function pfb_dns_status(): array {
 	$applied = pfb_dns_proxy_applied_status();
 	$ready = pfb_dns_proxy_ready();
 	$service = pfb_dns_status_service($applied, $ready);
-	$dnsbl = pfb_dnsbl_active();
+	$dnsbl = isset($applied['no_module']) ? !$applied['no_module'] : pfb_dnsbl_active();	// issue #6100: a saved switch waits for an Update
 	$off = ['active' => FALSE, 'dnsbl' => $dnsbl, 'name' => '', 'cache' => NULL];
 	if (!pfb_dns_proxy_unbound_serves() && !pfb_dns_proxy_standalone_serves()) {
 		if (($pfb['pfb_dns'] ?? NULL) !== PfbToggle::On) {
@@ -14980,7 +14978,7 @@ function pfb_dns_status(): array {
 
 	$degraded = $applied['degraded'] ?? [];
 	$reasons = array_column($degraded, 'reason', 'part');
-	if (pfb_dnsbl_active()) {
+	if ($dnsbl) {
 		$mode = isset($reasons['dnsbl'])
 		    ? 'On, with DNSBL: ' . pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']]) . '; pfB-DNS forwards every query'
 		    : 'On, with DNSBL: pfB-DNS answers blocked names and forwards everything else';
@@ -21928,7 +21926,8 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 	}
 
-	if ($changed !== array()) {
+	// issue #6100: CrowdSec is independent of Updates: pfb_crowdsec_resync() applies its settings at the end of the receive
+	if (array_diff_key($changed, array('installedpackages/pfblockerngcrowdsec' => TRUE)) !== array()) {
 		pfb_sync_receive_changed(TRUE);
 	}
 	pfb_crowdsec_receive_note($changed);

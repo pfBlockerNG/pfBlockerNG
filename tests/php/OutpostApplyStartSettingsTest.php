@@ -295,6 +295,16 @@ final class OutpostApplyStartSettingsTest extends TestCase
 		$this->assertSame(['SettingsChanged'], $r['settingsNotices']);
 	}
 
+	/** WHEN the Mode and the interfaces are saved back meanwhile, so that nothing is held any more, THEN pfB-DNS serves with those of the start all the same. */
+	public function testAModeAndInterfacesSavedBackMeanwhileStillGiveWayToThoseOfTheStart(): void
+	{
+		[$config] = self::heldDns();
+		$r = $this->applyAfterASave([self::DNS . '/pfb_dns_mode' => 'unbound', self::DNS . '/pfb_dns_interface' => 'lo0'], $config, ['scope' => 'both']);
+
+		$this->assertSame(['pfb_dns_mode' => 'standalone', 'pfb_dns_interface' => 'lan'], $r['dnsHeld']);
+		$this->assertSame(['SettingsChanged'], $r['settingsNotices']);
+	}
+
 	/** WHEN an Update applies only the IP side THEN what waits for the DNS step still waits. */
 	public function testAnUpdateOfTheIpSideReleasesNothing(): void
 	{

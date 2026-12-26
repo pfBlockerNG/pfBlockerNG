@@ -265,7 +265,9 @@ final class SyncPolicyApplyRecordTest extends TestCase
 			public $context;
 			public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
 			{
-				self::$outcomes[] = pfb_sync_receive_state_read(self::$dir)['apply']['outcome'] ?? NULL;
+				if ($path === 'pfbmark://marker' && $mode[0] === 'w') {	// not the reads, nor the list of pages beside it
+					self::$outcomes[] = pfb_sync_receive_state_read(self::$dir)['apply']['outcome'] ?? NULL;
+				}
 				return TRUE;
 			}
 			public function stream_write(string $data): int { return strlen($data); }

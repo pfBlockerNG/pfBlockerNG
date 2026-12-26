@@ -295,6 +295,22 @@ final class PfbDnsStatusTest extends TestCase
 		], $status);
 	}
 
+	/** Issue #6100: a saved DNSBL switch waits for an Update, so the status says what pfB-DNS serves, not what is saved. */
+	public function testTheStatusSaysWhetherPfbDnsServesWithDnsblNotWhetherItIsSaved(): void
+	{
+		$this->box();
+		$this->gatewayServes(self::PLAIN);
+
+		$this->gatewayStatus(['no_module' => TRUE]);
+		$status = pfb_dns_status();
+		$this->assertSame(['On, without DNSBL: pfB-DNS forwards every query', FALSE], [$status['mode'], $status['dnsbl']], 'turned on, not applied yet');
+
+		$this->gatewayStatus(['no_module' => FALSE]);
+		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
+		$status = pfb_dns_status();
+		$this->assertSame(['On, with DNSBL: pfB-DNS answers blocked names and forwards everything else', TRUE], [$status['mode'], $status['dnsbl']], 'turned off, not applied yet');
+	}
+
 	public function testATransportWithNoActiveListenersAndItsToggleOffIsOff(): void
 	{
 		// Given DoT on, DoH and DoQ off, and a gateway that serves only plain DNS and DoT
@@ -899,8 +915,9 @@ final class PfbDnsStatusTest extends TestCase
 		$status = pfb_dns_status();
 		$this->assertSame([TRUE, TRUE, 'fw.example.lan'], [$status['active'], $status['dnsbl'], $status['name']]);
 
-		// When DNSBL turns off and the saved name changes without Core applying it
+		// When Core serves without DNSBL and the saved name changes without Core applying it
 		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
+		$this->gatewayStatus(['dns_name' => 'fw.example.lan', 'no_module' => TRUE]);
 		PfbConfig::write('dns/pfb_dns_name', 'pending.example.lan');
 		$status = pfb_dns_status();
 
