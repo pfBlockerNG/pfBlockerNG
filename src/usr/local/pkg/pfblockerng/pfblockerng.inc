@@ -13454,7 +13454,6 @@ function pfb_metrics_client_reconcile(bool $enabled, bool $rotate = TRUE): ?stri
 		try {
 			$db = pfb_stats_db_attach($pfb[$key], SQLITE3_OPEN_READWRITE, min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
 			$db->enableExceptions(TRUE);
-			$db->busyTimeout(min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
 			$db->exec('BEGIN IMMEDIATE');
 			if (!$rotate && pfb_stats_db_has_table($db, 'dns_metric_settings')
 			    && $db->querySingle('SELECT client_ip FROM dns_metric_settings WHERE row=0') === 1) {
@@ -13590,7 +13589,6 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 				try {
 					$db = pfb_stats_db_attach($path, SQLITE3_OPEN_READONLY, min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
 					$db->enableExceptions(TRUE);
-					$db->busyTimeout(min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
 					$policy = $db->query('SELECT client_ip, epoch FROM dns_metric_settings WHERE row=0')->fetchArray(SQLITE3_ASSOC);
 					$valid = $valid && is_array($policy) && $policy['client_ip'] === 1 && $policy['epoch'] === $epoch;
 				} catch (Throwable) {
@@ -30907,18 +30905,24 @@ function pfb_stats_db_new_file(string $dir, ?string $from): string|false {
 		}
 		return $new;
 	}
-	$in = @fopen($from, 'rb');
+	$in = pfb_log_open_regular($from);
 	if ($in === FALSE) {
 		@fclose($out);
 		@unlink($new);
 		return FALSE;
 	}
-	$copied = @stream_copy_to_stream($in, $out);
+	$st = @fstat($in);
+	if ($st === FALSE) {
+		@fclose($in);
+		@fclose($out);
+		@unlink($new);
+		return FALSE;
+	}
+	$size = $st['size'];
+	$copied = @stream_copy_to_stream($in, $out, $size);
 	$in_ok = @fclose($in);
 	$out_ok = @fclose($out);
-	clearstatcache(TRUE, $from);
-	$size = @filesize($from);
-	if ($copied === FALSE || $size === FALSE || $copied !== $size || !$in_ok || !$out_ok) {
+	if ($copied !== $size || !$in_ok || !$out_ok) {
 		@unlink($new);
 		return FALSE;
 	}
@@ -30988,9 +30992,13 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 				return FALSE;
 			}
 		}
-		// The module, which runs as unbound, writes the database.
-		@lchown($path, 'unbound');
-		@lchgrp($path, 'unbound');
+		// The module, which runs as unbound, writes the database. A system without that account goes on.
+		$owner = @lchown($path, 'unbound');
+		$group = @lchgrp($path, 'unbound');
+		if (posix_geteuid() === 0 && posix_getpwnam('unbound') !== FALSE && (!$owner || !$group)) {
+			@unlink($path);
+			return FALSE;
+		}
 		return TRUE;
 	} finally {
 		flock($lock, LOCK_UN);
@@ -31005,16 +31013,19 @@ function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3
 	}
 	$path = $dir . '/' . basename($path);
 
-	// A journal is removed when its transaction ends. One still present after the wait is left over.
+	// A transaction that runs longer than the wait loses its journal, which matters
+	// only for a database that is not in WAL mode yet.
 	$journal = $path . '-journal';
 	$limit_ms = min(5000, $timeout_ms);
 	$started = microtime(TRUE);
-	while (pfb_stats_db_stat($journal) !== FALSE) {
+	$st = pfb_stats_db_stat($journal);
+	while ($st !== FALSE && ($st['mode'] & 0170000) === 0100000) {
 		if ((microtime(TRUE) - $started) * 1000 >= $limit_ms) {
 			@unlink($journal);
 			break;
 		}
 		usleep(20000);
+		$st = pfb_stats_db_stat($journal);
 	}
 
 	foreach (array($path, $path . '-wal', $path . '-shm', $path . '-journal') as $file) {
@@ -31060,6 +31071,7 @@ function pfb_stats_db_has_table(SQLite3 $db, string $table): bool {
 function pfb_stats_db_remove(string $path): void {
 	$lock = pfb_stats_db_lock();
 	if ($lock === FALSE) {
+		pfb_logger("\n[ " . basename($path) . " ] is in use and was not removed", 2);
 		return;
 	}
 	try {
@@ -31127,7 +31139,7 @@ function pfb_open_sqlite($table, $message) {
 	}
 
 	$stats		= in_array($table, array(1, 2, 3, 6));
-	$schema		= $stats ? 'pfb.' : 'main.';
+	$schema		= $stats ? 'pfb.' : '';
 	$table_spec	= pfb_sqlite_table_spec((int) $table, $schema);
 	$db_table	= $table_spec['db_table'];
 	$db_create	= $table_spec['db_create'];
@@ -31240,9 +31252,8 @@ function pfb_open_sqlite($table, $message) {
 		if (!$pfb_validate) {
 			if ($stats) {
 				$copied = pfb_stats_db_new_file(dirname($database), $database);
-				if (is_string($copied)) {
-					@chmod($copied, 0600);
-					@rename($copied, "{$database}.invalid");
+				if (is_string($copied) && !@rename($copied, "{$database}.invalid")) {
+					@unlink($copied);
 				}
 			} else {
 				@copy("{$database}", "{$database}.invalid");
