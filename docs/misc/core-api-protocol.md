@@ -1304,10 +1304,10 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   `/var` on a RAM disk. The Update of the next quarter hour downloads each enabled feed that lacks it, also one on `hold` or set to `Never`, and
   its list stays in use until the new one is made. With nothing due that is a `retry` Update; with something due the `scheduled` one does it. A
   feed is left alone when it lacks a value of its credential set or has a source that Core refuses, and for the rest of the day once its
-  downloads failed as often as [`skipFeedLimit`](#projection-ingest) allows, or once it failed in a way that this limit does not count: an
+  downloads failed as often as [`skipFeedLimit`](#projection-ingest) allows, or once it failed in a way that this limit does not count, such as an
   unanswered `whois` or `asn` lookup, or a download whose script or parse failed, which is not saved. Until the next day, or a
   [`ResetFeedFailures`](#resetfeedfailures), only an Update that comes to the feed for another reason tries it again. With `scheduledUpdates` off or
-  `scheduledWorkDisabled` on, no quarter hour does any of this.
+  `scheduledWorkDisabled` on, a missing download starts no Update, and is made only by one that comes to every feed, as after a changed Extra.
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
   the Outpost's maintenance run that tells Core is up to 15 minutes away. A failed read keeps the values in Core's memory, is logged

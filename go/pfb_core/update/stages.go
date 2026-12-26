@@ -762,11 +762,17 @@ func (u *updater) runFeeds(kinds ...string) error {
 			if err := u.countFailure(item.Feed.Name); err != nil {
 				return err
 			}
-		} else if id := item.Feed.ID; r.Disposition == "failed" && r.Reason != "cancelled" && !slices.Contains(u.state.Unmade, id) &&
-			!exists(filepath.Join(u.stages[item.Feed.Kind].Paths.FeedDir, item.Feed.Name+".orig")) {
-			u.state.Unmade = append(u.state.Unmade, id)
-			if err := u.saveState(); err != nil {
-				return err
+		} else if id := item.Feed.ID; r.Reason != "cancelled" {
+			was := slices.Contains(u.state.Unmade, id)
+			unmade := r.Disposition == "failed" && !exists(filepath.Join(u.stages[item.Feed.Kind].Paths.FeedDir, item.Feed.Name+".orig"))
+			if unmade != was {
+				u.state.Unmade = slices.DeleteFunc(u.state.Unmade, func(tried string) bool { return tried == id })
+				if unmade {
+					u.state.Unmade = append(u.state.Unmade, id)
+				}
+				if err := u.saveState(); err != nil {
+					return err
+				}
 			}
 		}
 		if item.Marker != "" {

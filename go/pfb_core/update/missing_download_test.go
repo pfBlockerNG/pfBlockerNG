@@ -128,6 +128,25 @@ func TestAFailureFromBeforeTheLossHoldsNothingBack(t *testing.T) {
 	}
 }
 
+// Scenario: such a feed was tried without a list, then downloaded by a manual Update, and lost its saved download again on the same day
+// THEN it is missing: its last try was good.
+func TestALaterDownloadEndsTheWaitOfTheDay(t *testing.T) {
+	days(t)
+	fx := newLoopFixture(t)
+	touch(t, filepath.Join(fx.src, "A.txt"), "Down for maintenance\n")
+	fx.answer(t, "tok-A", false)
+	fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
+	if fx.missing(t) {
+		t.Fatal("before: the download is missing though it was tried today")
+	}
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n")
+	fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
+	fx.lose(t, "original/A_v4.orig")
+	if !fx.missing(t) {
+		t.Error("no download is missing")
+	}
+}
+
 // Scenario: the failed downloads are cleared while an Update runs that read a feed as tried today
 // THEN no later save of that Update brings that back.
 func TestAResetDuringAnUpdateStandsForAFeedTriedToday(t *testing.T) {
