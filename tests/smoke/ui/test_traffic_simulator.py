@@ -227,8 +227,8 @@ def rows(smoke_vm: SmokeVM) -> Iterator[Rows]:
             assert added.returncode == 0, added.stderr
         yield rows
     finally:
-        for path, before in sizes.items():
-            vm.ssh("/usr/bin/truncate", "-s", before, path)
+        restored = [vm.ssh("/usr/bin/truncate", "-s", before, path) for path, before in sizes.items()]
+        assert all(done.returncode == 0 for done in restored), restored
 
 
 def _value(page: str, field: str) -> str:
@@ -297,6 +297,7 @@ def test_the_icon_of_a_row_opens_the_simulator(
     report.wait_for(timeout=JS_TIMEOUT_MS * 6)
     _shot(form, screenshot_dir, "traffic_simulator_incoming")
     assert f"Client: {BLOCKED_IP}\nDirection: Incoming" in report.input_value()
+    form.close()
 
 
 @pytest.mark.ui_browser

@@ -42,7 +42,7 @@ const PFB_SIMULATOR_LINKED = ['target', 'client', 'direction', 'qtype', 'proto',
 
 /**
  * The icon of a row of Reports that opens the simulator with the row's values, or '' for traffic that it does not simulate: what opens no
- * connection, or a packet whose port is not known.
+ * connection, a packet whose port is not known, or a name that the form would read as another target.
  *
  * @param array{qtype?: string, direction?: string, proto?: string, port?: string, interface?: string, detail?: string} $row as logged: the query
  *   type, or the direction, the protocol, the target's port and the device of a connection, and what the firewall says of an ICMP message
@@ -55,9 +55,14 @@ function pfb_simulator_link(string $target, string $client, array $row = []): st
 	if (in_array($row['qtype'] ?? '', PFB_SIMULATOR_QTYPES, TRUE)) {
 		$fields['qtype'] = $row['qtype'];
 	}
+	// A client can ask for any bytes as a name, also `allowed.example/x.blocked.example`, and the form takes a URL
+	if (!isset($row['proto']) && (preg_match('/^[a-z0-9_.-]+$/iD', $target) !== 1 || filter_var($target, FILTER_VALIDATE_IP) !== FALSE)) {
+		return '';
+	}
 	if (isset($row['proto'])) {
-		if (preg_match('/^(TCP|UDP|ICMP)(?:-(?!.*R|S.*A).*|V6)?$/D', $row['proto'], $proto) !== 1
-		    || ($proto[1] === 'ICMP' ? !in_array($row['detail'] ?? '', ['', 'request'], TRUE) : !ctype_digit($row['port']))) {
+		// Only a SYN opens a connection. The rows of IPv6 have no flags, and so all get the icon.
+		if (preg_match('/^(TCP(?=-(?:S[^AR]*)?$)|UDP|ICMP)(?:-.*|V6)?$/D', $row['proto'], $proto) !== 1
+		    || ($proto[1] === 'ICMP' ? !in_array($row['detail'] ?? '', ['', 'request'], TRUE) : preg_match('/^[1-9][0-9]*$/D', $row['port']) !== 1)) {
 			return '';
 		}
 		$fields += ['direction' => $row['direction'], 'proto' => strtolower($proto[1])];

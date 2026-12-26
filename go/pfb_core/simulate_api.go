@@ -117,6 +117,8 @@ func (l *lister) simulator() method {
 			return nil, newError(codeInvalidArgument, "no address", fieldError{Field: "target", Message: "must be an IPv4 or IPv6 address when the connection comes in"})
 		case incoming && !client.IsValid():
 			return nil, newError(codeInvalidArgument, "no client", fieldError{Field: "client", Message: "must be the address that the connection comes in from"})
+		case incoming && client.Is4() != address.Is4():
+			return nil, newError(codeInvalidArgument, "not one IP version", fieldError{Field: "client", Message: "must be of the same IP version as the target"})
 		}
 		out := simulation{Input: simulatedInput{Kind: "domain", Target: name, Client: client, Direction: p.Direction, Time: at.Unix(), Qtype: dnswire.TypeStr(qtype),
 			Transport: p.Transport, Listener: listener, ResolveUpstream: p.ResolveUpstream}}

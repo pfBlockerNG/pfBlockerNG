@@ -687,9 +687,10 @@ func TestSimulateTrafficNeedsBothEndsOfAConnectionThatComesIn(t *testing.T) {
 	methods := map[string]method{}
 	r.wrap(methods)
 	for params, field := range map[string]string{
-		`{"target": "192.0.2.9", "direction": "ingress"}`:                        "client",
-		`{"target": "a.example", "client": "192.0.2.9", "direction": "ingress"}`: "target",
-		`{"target": "192.0.2.9", "client": "192.0.2.9", "direction": "in"}`:      "direction",
+		`{"target": "192.0.2.9", "direction": "ingress"}`:                          "client",
+		`{"target": "a.example", "client": "192.0.2.9", "direction": "ingress"}`:   "target",
+		`{"target": "192.0.2.9", "client": "192.0.2.9", "direction": "in"}`:        "direction",
+		`{"target": "2001:db8::9", "client": "192.0.2.9", "direction": "ingress"}`: "client",
 	} {
 		_, err := methods["SimulateTraffic"].call(t.Context(), []byte(params))
 		var e *apiError

@@ -2173,7 +2173,7 @@ let it through, as codes with their arguments. It changes nothing, and Core eval
 |---|---|
 | `target` | a URL, with or without its scheme, a domain or an address. Of a URL the host alone counts: its scheme, port, path and credentials are not in the answer. An IDN may be given as text. A network and a name that ends in a number, such as a mistyped address, are refused |
 | `client` | the client's address, which decides the Group Policies and the Resolver ACL. Without it Baseline alone applies |
-| `direction` | `egress` (default): the client is behind the firewall, and the lists judge the target. `ingress`: the connection comes in from `client`, which the lists judge instead, by their rules for that direction. Both ends are then needed and `target` is an address, as such a client does not ask pfB-DNS |
+| `direction` | `egress` (default): the client is behind the firewall, and the lists judge the target. `ingress`: the connection comes in from `client`, which the lists judge instead, by their rules for that direction. Both ends are then needed, of the same IP version, and `target` is an address, as such a client does not ask pfB-DNS |
 | `time` | Unix seconds, default now: the moment the Schedules of the policies are read at. Everything else is as it is now |
 | `qtype` | a DNS record type, `TYPE<number>` for one without a name, default `A`. Only the addresses of this type are looked up in the IP lists: ask again with `AAAA` for IPv6. For a type that has no address nothing is looked up |
 | `transport`, `listener` | `UDP` (default), `TCP`, `DoT`, `DoH` or `DoQ`, and the address of pfB-DNS that is asked |

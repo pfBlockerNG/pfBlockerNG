@@ -97,12 +97,12 @@ $section->addInput(new Form_StaticText(
 	. '<li>The query type decides which addresses are tried: simulate again with <strong>AAAA</strong> for IPv6.</li></ul></div>'
 ));
 if ($pfb_sim_linked) {
-	$section->addInput(new Form_StaticText(NULL, '<div id="pfb-sim-linked">Opened from a row of Reports. That row shows what happened then, and a simulation what would happen now.</div>'));
+	$section->addInput(new Form_StaticText(NULL, '<div id="pfb-sim-linked">Opened from a row of Reports. That row shows what happened then, and a simulation what would happen now. If a port forward applies, the row has the target after it: enter the address and port that the client connects to.</div>'));
 }
 $section->addInput(new Form_Input('sim_target', 'Target', 'text', $pfb_sim_value('target'), ['aria-label' => 'Target', 'placeholder' => 'https://www.example.com/']))
 	->setHelp('A URL, a domain or an IP address.');
 $section->addInput(new Form_Input('sim_client', 'Client', 'text', $pfb_sim_value('client'), ['aria-label' => 'Client', 'placeholder' => 'IPv4 or IPv6 address']))
-	->setHelp('The address of the device. Without it, the DNS answer is that of Baseline alone, and the firewall rules are not simulated.');
+	->setHelp('The address of the device. Without it, the DNS answer is that of Baseline alone, and the firewall rules are not simulated. An incoming connection needs it.');
 $section->addInput(new Form_Select('sim_direction', 'Direction', $pfb_sim_value('direction', 'out'), PFB_SIMULATOR_DIRECTIONS))
 	->setAttribute('aria-label', 'Direction')
 	->setHelp('Outgoing: the client is behind this firewall. Incoming: it is outside, and the target is an address of yours, such as the WAN address for a forwarded port.');
