@@ -421,6 +421,9 @@ func decidedBy(t dns.Trace, a dns.Answer) (by decider.LayerTrace, name, lock str
 			if l.Policy != a.Policy { // what allows t's own name there need not cover its targets: the target's lock above says
 				note(l.Policy, l.NameTrace)
 			}
+			if lock == "" && l.Permit != "" && (l.Strength > by.Strength || l.Strength == by.Strength && at(l.Policy) <= at(a.Policy)) {
+				lock = by.Lock // it takes away what l's permit of t's own name covers
+			}
 		}
 		return by, name, lock
 	}

@@ -297,3 +297,18 @@ func TestATraceNamesTheBaselinePermitOfACNAMETarget(t *testing.T) {
 		t.Errorf("%+v decided, want %+v: %s", got.Decided, want, said(got))
 	}
 }
+
+// Of two targets of a chain, one permitted by a policy and the next by Baseline, the trace names the policy's permit, as the log row does.
+func TestAPolicysPermitOfACNAMETargetIsNamedBeforeBaselines(t *testing.T) {
+	b := baseline()
+	b.dns["cnameValidation"], b.set.Whitelist = true, []string{"last.example"}
+	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["cnameValidation"], l.Set.Whitelist = true, []string{"first.example"} }))
+	f := b.open(t)
+	chain := func(wire []byte) []byte {
+		return replyTo(t, wire, 0, opRR(t, "start.example. 300 IN CNAME first.example."), opRR(t, "first.example. 300 IN CNAME last.example."), opRR(t, "last.example. 300 IN A "+real))
+	}
+	got := tracesIn(t, f, kid, "start.example", RR_TYPE_A, chain, func(_ []byte, a netip.Addr) []string { return b.of[a.String()] })
+	if want := (Decided{"p.kid", "permit", "first.example"}); got.Decided != want {
+		t.Errorf("%+v decided, want %+v: %s", got.Decided, want, said(got))
+	}
+}
