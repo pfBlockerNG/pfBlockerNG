@@ -260,8 +260,11 @@ if ($pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && $pfb[
     !empty($pfb['dnsbl_vip_demand']) && !empty($pfb['dnsbl_port']) && !empty($pfb['dnsbl_port_ssl'])) {
 
 	update_status("Creating DNSBL web server config ...");
-	@file_put_contents($pfb['dnsbl_conf'], pfb_create_lighttpd(), LOCK_EX);
-	update_status(" done.\n");
+	if (pfb_dnsbl_conf_write(pfb_create_lighttpd())) {
+		update_status(" done.\n");
+	} else {
+		update_status(" failed.\n");
+	}
 
 	unlink_if_exists($pfb['dnsbl_cert']);
 	update_status("Creating DNSBL Certificate...");
