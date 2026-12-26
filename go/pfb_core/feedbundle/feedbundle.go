@@ -26,7 +26,7 @@ const maxFormat = 1
 
 // signingKey is signing-key.pub.pem of the feeds repository.
 var signingKey = func() ed25519.PublicKey {
-	der, _ := base64.StdEncoding.DecodeString("MCowBQYDK2VwAyEA7ti3/82as5PTFEwfot9we/o17LqM+NX30GztJVe49Wg=")
+	der, _ := base64.StdEncoding.DecodeString("MCowBQYDK2VwAyEAjBR7mOPV+Xh/5+HMpqvJEL7mol8iEVZgqojbJOT5TAo=")
 	key, err := x509.ParsePKIXPublicKey(der)
 	if err != nil {
 		panic(err)
