@@ -531,6 +531,8 @@ tricks (for example a Cyrillic letter that looks like a Latin `a`).
 In Confusable mode, two extra checkboxes decide whether “clearly malicious”
 and “suspicious mixed-script” names are blocked or only alerted.
 
+A feed's exception does not open a blocked look-alike name, and the DNSBL Whitelist does.
+
 - [ ] Set IDN Blocking to **Confusable**, save, DNSBL update
 - [ ] A normal ASCII name you already block still blocks
 - [ ] Optional: skip a look-alike probe unless you already have a test
