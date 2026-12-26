@@ -525,7 +525,7 @@ def test_cname_validation_on_off(
     """A→CNAME→B with B blocklisted: A blocks IFF CNAME validation is ON; B always blocks.
 
     Proves a REAL Unbound populates ``qstate.return_msg.rep`` with the CNAME chain
-    ``pfb_unbound.py``'s validation walk reads (``an_numrrsets > 1``, the CNAME rrset
+    ``pfb_unbound.py``'s validation walk reads (the CNAME rrset
     carrying the blocked target) — the one thing the pure unit oracle
     (`tests/test_pfb_unbound.py::TestOperateDnsbl::test_cname_*`) cannot, since it
     hand-builds that ``return_msg``.
@@ -533,8 +533,7 @@ def test_cname_validation_on_off(
     Controlled-chain delivery (issue #41). The chain MUST come from the resolver's
     answer, and a pfSense Host Override only expresses A/AAAA — never a CNAME. A raw
     Unbound ``local-data`` CNAME does NOT work either: Unbound returns the bare CNAME
-    without chasing it (a single rrset, so ``an_numrrsets`` stays 1 and the walk never
-    runs). So the mock — pfSense's upstream via its System-DNS path
+    without chasing it, before the module is asked. So the mock — pfSense's upstream via its System-DNS path
     (``use_system_dns_upstream``: forward to 192.168.89.2 → libslirp host-alias NAT → mock) — crafts
     the 2-rrset chain: ``stub_dns.register_cname(A, B)`` answers a forwarded query for A
     with ``A CNAME B`` + ``B A <addr>``, which Unbound forwards whole.

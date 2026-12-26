@@ -2865,7 +2865,7 @@ class TestOperateDnsbl:
     @staticmethod
     def _cname_reply(orig_qname: str = "orig.com.") -> types.SimpleNamespace:
         # A resolved answer carrying a CNAME chain: a CNAME rrset + an A rrset
-        # (an_numrrsets > 1) -- the exact shape operate()'s CNAME walk reads. The
+        # -- the exact shape operate()'s CNAME walk reads. The
         # CNAME target string comes from convert_other(rr_data) (monkeypatched in the
         # tests to the blocked target). Mirrors a real "orig -> CNAME -> target -> A".
         cname_rrset = types.SimpleNamespace(

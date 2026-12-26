@@ -42,7 +42,7 @@ VIP4 = bytes(int(octet) for octet in DNSBL_IPV4.split("."))
 T = TypeVar("T")
 
 # What the zone's "authoritative server" says. Unbound answers a local-data CNAME as a lone CNAME (the target is
-# not chased), which CNAME validation never looks at; a forwarded zone gives the real CNAME + target reply.
+# not chased) before the module is asked; a forwarded zone gives the real CNAME + target reply.
 AUTHORITATIVE = {
     (ALLOWED, 1): [f"{ALLOWED} 300 IN A 192.0.2.77"],
     ("alias.example.", 1): ["alias.example. 300 IN CNAME blocked.example.", "blocked.example. 300 IN A 192.0.2.99"],
