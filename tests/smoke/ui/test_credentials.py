@@ -344,7 +344,13 @@ def test_a_key_in_a_feeds_source_is_moved_to_its_providers_set(webui: WebUI, cre
         assert "The keys were moved to credential sets." in response.text
         assert 'id="movekeys"' not in response.text and marker not in response.text
         assert _sets(vm) == {"qfeeds": {"api_token": marker}}
-        assert _read_json(vm, path) == [stored[0] | {"url": source, "credential": "qfeeds"}]
+        # with exactly the catalog's source now, the feed takes it from there
+        linked = {
+            "catalog_feed": catalog_feed("ipv4", "qfeeds_malware_ip")["id"],
+            "catalog_source": "on",
+            "catalog_script": "on",
+        }
+        assert _read_json(vm, path) == [stored[0] | {"url": source, "credential": "qfeeds"} | linked]
 
         response = webui.post(PAGE, {}, submit=("move", "1"), timeout=120.0)
         assert "No feed has a key or login" in (input_errors_block(response.text) or "")

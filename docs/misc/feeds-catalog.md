@@ -59,7 +59,7 @@ Every feed of a list has an ID of its own too, and names the catalog's feed that
 
 | Cell | Meaning |
 |---|---|
-| `id` | The row's own ID, a UUID of version 4. A feed that the user adds gets a new one, and it stays when the feed is renamed. Core does not read it yet |
+| `id` | The row's own ID, a UUID of version 4. A feed that the user adds gets a new one, and it stays when the feed is renamed on the Groups page. Core does not read it yet: its settings write takes a renamed feed for a new one |
 | `catalog_feed` | The ID of the catalog's feed; none for a feed that is only the user's |
 | `catalog_source` | `on`: Core takes the address and the way the credentials are sent from the catalog whenever it checks or downloads the feed |
 | `catalog_script` | `on`: Core takes the Pre-process Script from the catalog whenever it builds the list |
@@ -83,6 +83,7 @@ How a row gets the cells (`pfblockerng_credentials.inc`):
 - **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all, but no
   `catalog_source` for a feed whose address holds `_API_KEY_`, which the user fills in.
 - **Saved** on the Groups page (`pfb_catalog_feed_post()`): a row that posts no valid `id`, or that of a row before it, gets a new one.
+- **Moved to a credential set** by the button of the Credentials page (`pfb_feed_credentials_convert()`): the feed whose source the row then has.
 - **Upgraded** (`pfb_feed_row_identify()`): only a row without an `id`, from pfBlockerNG 3.x, a 4.0 beta up to b10 or a sync from one. This is the only place
   where an address or a name says which feed of the catalog a row is:
   1. The feed with exactly the row's address.
@@ -95,7 +96,7 @@ How a row gets the cells (`pfblockerng_credentials.inc`):
   since, the list follows it at the next check.
 
 The alternate that the user chose on the Feeds page is stored as `pfblockerngglobal/feed_alt_<ID of the feed>` with the ID of the alternate. The upgrade
-(`pfb_feed_alternates_migrate()`) converts the choices stored by header.
+(`pfb_feed_alternates_migrate()`) converts the choices stored by header, and until then `pfb_catalog_feed_chosen()` reads them where there is no choice by ID.
 
 On the Groups page a feed with a `catalog_feed` has a selection of its own. **Use the catalog's source** shows the source and locks it; **Use my own source**
 replaces the source as a whole. The row keeps its `catalog_feed` either way, so one click goes back. The pages show such a row through `pfb_catalog_row_now()`, by the same rules

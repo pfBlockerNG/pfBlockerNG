@@ -465,7 +465,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertWritten($reply);
 		$rows = config_get_path(self::V4 . '/0/row');
 		$this->assertSame(array_slice($before['installedpackages']['pfblockernglistsv4']['config'][0]['row'], 0, 3), array_slice($rows, 0, 3), 'the rows before it are untouched');
-		$this->assertSame(self::sorted(['format' => 'regex', 'state' => 'Hold', 'url' => 'https://u:p@example.org/c.html', 'header' => 'C']), self::sorted($rows[3]));
+		$this->assertSame(self::sorted(['format' => 'regex', 'state' => 'Hold', 'url' => 'https://u:p@example.org/c.html', 'header' => 'C']), self::sorted(self::withoutItsId($rows[3])));
 		$this->assertCount(4, $rows);
 		$this->assertSame($settings, $this->read()['settings']);
 	}
@@ -481,7 +481,14 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 		$this->assertWritten($reply);
 		$this->assertSame(self::sorted(['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.com/more', 'header' => 'More', 'action' => 'Deny']),
-			self::sorted(config_get_path(self::DNSBL . '/0/row/1')));
+			self::sorted(self::withoutItsId(config_get_path(self::DNSBL . '/0/row/1'))));
+	}
+
+	/** A new row's cells beside the ID that it gets (issue #6119). @param array<string, mixed> $row @return array<string, mixed> */
+	private static function withoutItsId(array $row): array
+	{
+		self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $row['id'] ?? '');
+		return array_diff_key($row, ['id' => '']);
 	}
 
 	public function testAFeedMissingFromCoresListIsDeletedAndTheRowThatDoesNotProjectStays(): void
@@ -536,7 +543,9 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 		$this->assertWritten($reply);
 		$this->assertSame($first, config_get_path("{$path}/0"), 'the group before it is untouched');
-		$this->assertSame(self::sorted($stored), self::sorted(config_get_path("{$path}/1")));
+		$now = config_get_path("{$path}/1");
+		$now['row'][0] = self::withoutItsId($now['row'][0]);
+		$this->assertSame(self::sorted($stored), self::sorted($now));
 		$settings['schedule']['groups'][] = ['id' => substr($projection, 6) . '/' . $group['name'], 'override' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0];
 		usort($settings['schedule']['groups'], static fn(array $a, array $b): int => array_search(explode('/', $a['id'])[0], ['ipv4', 'ipv6', 'dnsbl'], TRUE)
 			<=> array_search(explode('/', $b['id'])[0], ['ipv4', 'ipv6', 'dnsbl'], TRUE));

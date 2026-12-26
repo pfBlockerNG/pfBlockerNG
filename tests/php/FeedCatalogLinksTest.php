@@ -58,7 +58,7 @@ final class FeedCatalogLinksTest extends TestCase
 				$plain('keyed', 'Keyed', 'https://keyed.example/{token}', ['credential' => 'paid', 'headers' => ['X-B' => 'b'], 'legacy_id' => 'former_keyed',
 					'alternate' => [$plain('alt', 'Alt', 'https://alt.example/', ['past_urls' => ['https://alt.example/old'], 'legacy_id' => 'former_alt'])]]),
 				$plain('day', 'Renamed Day', 'https://twice.example/', ['legacy_id' => 'day']), $plain('year', 'Renamed Year', 'https://twice.example/', ['legacy_id' => 'year']),
-				$plain('ask', 'Ask', 'https://ask.example/?k=_API_KEY_', ['status' => 'discontinued']))],
+				$plain('ask', 'Ask', 'https://ask.example/?k=_API_KEY_', ['status' => 'discontinued']), $plain('heir', 'Heir', 'https://alt.example/old'))],
 			'ipv6' => ['G6' => $group($plain('open6', 'Open', 'https://open.example/new', ['legacy_id' => 'former_open']))],
 			'dnsbl' => []], ['en' => ['d' => 'D']]));
 	}
@@ -78,7 +78,7 @@ final class FeedCatalogLinksTest extends TestCase
 
 	public function testTheCatalogsFeedsAreFoundByTheirIdAlternatesAndDiscontinuedOnesIncluded(): void
 	{
-		$this->assertSame(['open', 'moved', 'page', 'keyed', 'alt', 'day', 'year', 'ask'], array_keys(pfb_catalog_feeds('ipv4')));
+		$this->assertSame(['open', 'moved', 'page', 'keyed', 'alt', 'day', 'year', 'ask', 'heir'], array_keys(pfb_catalog_feeds('ipv4')));
 		$this->assertSame('https://alt.example/', pfb_catalog_feeds('ipv4')['alt']['url']);
 		$this->assertSame([], pfb_catalog_feeds('dnsbl'));
 	}
@@ -202,6 +202,7 @@ final class FeedCatalogLinksTest extends TestCase
 			'two feeds with that address, by the name of today' => [['header' => 'renamed year'] + self::row('https://twice.example/'), $link('year', 'on')],
 			'two feeds with that address, another name' => [self::row('https://twice.example/'), $link('day', 'on')],
 			'a former address'                   => [self::row('https://open.example/old'), $variant('open')],
+			'an address that another feed had'   => [self::row('https://alt.example/old'), $link('heir', 'on')],
 			'http instead of https'              => [self::row('http://open.example/new'), $variant('open')],
 			'http, and a former address'         => [self::row('http://alt.example/old'), $variant('alt')],
 			'a login in the source'              => [self::row('https://me:pw@open.example/new'), $variant('open')],
@@ -215,9 +216,9 @@ final class FeedCatalogLinksTest extends TestCase
 			'the name of today says nothing'     => [['header' => 'Open'] + self::row('https://mirror.example/'), []],
 			'a feed of the user'                 => [self::row('https://mirror.example/'), []],
 			'a feed without address and name'    => [['header' => '', 'url' => '', 'format' => 'auto', 'state' => 'Disabled'], []],
-			'an ID the catalog lacks'            => [self::row('https://open.example/new', ['catalog_feed' => 'gone', 'catalog_script' => 'on', 'script_pre' => 'ip_pre_a.star']), $link('open', '')],
+			'an ID that is no UUID'              => [self::row('https://open.example/new', ['id' => 'x']), $link('open', 'on')],
 			'its place in the catalog'           => [self::row('https://mirror.example/', ['catalog_feed' => 'day', 'catalog_script' => 'on']), $variant('day') + ['catalog_script' => 'on']],
-			'cells that are no text'             => [['header' => ['x'], 'url' => ['y'], 'id' => ['z'], 'catalog_feed' => ['w']], []],
+			'cells that are no text'             => [['header' => ['x'], 'url' => ['y'], 'id' => ['z']], []],
 		];
 	}
 
@@ -234,7 +235,7 @@ final class FeedCatalogLinksTest extends TestCase
 		$catalog = ['catalog_feed' => '', 'catalog_source' => '', 'catalog_script' => ''];
 		$this->assertEquals(['id' => $now['id']] + array_diff_key($row, $catalog) + $cells, $now);
 		if (($cells['catalog_source'] ?? '') === 'on') {
-			$this->assertEquals(array_diff_key($row, $catalog), array_diff_key(pfb_catalog_row_now($now, pfb_catalog_feeds('ipv4')) + $row, $catalog + ['id' => '']), 'it runs what it ran');
+			$this->assertEquals(array_diff_key($row, $catalog + ['id' => '']), array_diff_key(pfb_catalog_row_now($now, pfb_catalog_feeds('ipv4')) + $row, $catalog + ['id' => '']), 'it runs what it ran');
 		}
 		$this->assertNull(pfb_feed_ids_migrate($got), 'a second run changes nothing');
 	}
@@ -263,6 +264,7 @@ final class FeedCatalogLinksTest extends TestCase
 			'a value that is no text'        => [['feed_alt_former_keyed' => ['x']], []],
 			'a feed that the catalog lacks'  => [['feed_alt_other' => 'alt_Other'], NULL],
 			'a choice by ID'                 => [['feed_alt_keyed' => 'alt'], NULL],
+			'a former choice beside a newer one' => [['feed_alt_former_keyed' => 'alt_Former_Alt', 'feed_alt_keyed' => 'keyed'], ['feed_alt_keyed' => 'keyed']],
 			'none'                           => [['feed_g' => 'Mine'], NULL],
 		];
 	}
@@ -274,11 +276,15 @@ final class FeedCatalogLinksTest extends TestCase
 		$this->assertNull(pfb_feed_alternates_migrate($want ?? $stored), 'a second run changes nothing');
 	}
 
+	/** By ID; by the former names too, which a restored backup or a sync from an older version brings. */
 	#[TestWith([['feed_alt_keyed' => 'alt'], 'alt'])]
 	#[TestWith([['feed_alt_keyed' => 'keyed'], 'keyed'])]
 	#[TestWith([['feed_alt_keyed' => 'gone'], 'keyed'])]
 	#[TestWith([['feed_alt_keyed' => ''], 'keyed'])]
 	#[TestWith([['feed_alt_open' => 'alt'], 'keyed'])]
+	#[TestWith([['feed_alt_former_keyed' => 'alt_Former_Alt'], 'alt'])]
+	#[TestWith([['feed_alt_former_keyed' => 'alt_Former_Alt', 'feed_alt_keyed' => 'keyed'], 'keyed'])]
+	#[TestWith([['feed_alt_former_keyed' => ['x']], 'keyed'])]
 	#[TestWith([[], 'keyed'])]
 	public function testTheChosenAlternateStandsForItsFeed(array $choices, string $id): void
 	{
@@ -329,7 +335,7 @@ final class FeedCatalogLinksTest extends TestCase
 			'a feed'                                => ['add', 'open', ['open']],
 			'a feed with an alternate chosen'       => ['add', 'keyed', ['keyed']],
 			'an alternate'                          => ['add', 'alt', ['alt']],
-			'a group has the alternate chosen'      => ['addgroup', 'G', ['open', 'moved', 'page', 'alt', 'day', 'year']],
+			'a group has the alternate chosen'      => ['addgroup', 'G', ['open', 'moved', 'page', 'alt', 'day', 'year', 'heir']],
 			'the name of a feed names none'         => ['add', 'Open', []],
 		];
 	}

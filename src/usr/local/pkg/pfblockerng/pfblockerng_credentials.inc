@@ -124,21 +124,20 @@ function pfb_feed_id_new(): string {
 }
 
 /**
- * A stored feed's $row with an ID of its own and, when it has none yet (an earlier version, or a sync from one), its place in the catalog
- * (issue #6119). Only here does an address or a name say which of $feeds (pfb_catalog_feeds()) a row is: the feed that has its address,
- * now or formerly, whatever http or https, key or login, else the one with its name as the former ID. Of several with the address, the
- * name decides, that of today too. A row with exactly the catalog's source takes it from there from now on, so it downloads what it did; any other is a
- * variant of the feed, with the source it has.
+ * A stored feed's $row with an ID of its own and, when it had none (an earlier version, or a sync from one), its place in the catalog
+ * (issue #6119). Only here does an address or a name say which of $feeds (pfb_catalog_feeds()) a row is, in this order:
+ * 1. the feed that has its address, or that has it when a former address, http for https, a key and a login do not count;
+ * 2. of several such feeds, the one with its name, former or of today;
+ * 3. without one, the feed whose former ID (`legacy_id`) is its name.
  */
 function pfb_feed_row_identify(array $row, array $feeds): array {
-	if (is_string($row['id'] ?? NULL) && $row['id'] !== '') {
+	if (is_string($row['id'] ?? NULL) && preg_match(PFB_FEED_ID, $row['id']) === 1) {
 		return $row;
 	}
-	$id = ['id' => pfb_feed_id_new()];
-	if (is_string($row['catalog_feed'] ?? NULL) && isset($feeds[$row['catalog_feed']])) {
-		return $id + $row;
+	$row = ['id' => pfb_feed_id_new()] + $row;
+	if (isset($row['catalog_feed'])) {
+		return $row;	// just added from the Feeds page
 	}
-	$row = $id + array_diff_key($row, array_flip(PFB_FEED_CATALOG_CELLS));
 	$url = is_string($row['url'] ?? NULL) ? $row['url'] : '';
 	$name = is_string($row['header'] ?? NULL) ? strtolower($row['header']) : '';
 	$bare = static fn(string $url): string => preg_replace('~^https?://~', '', $url);
@@ -148,25 +147,35 @@ function pfb_feed_row_identify(array $row, array $feeds): array {
 	$named = array_filter($found ?: $feeds, static fn(array $feed): bool => $name !== ''
 		&& in_array($name, [$feed['legacy_id'] ?? '', $found === [] ? '' : strtolower($feed['header'])], TRUE));
 	$feed = reset($named) ?: reset($found);
-	if ($feed === FALSE) {
+	return $feed === FALSE ? $row : pfb_feed_row_link($row, $feed);
+}
+
+/**
+ * A stored feed's $row as the catalog's $feed: with exactly its source, it takes that one from the catalog from now on, and the script too if
+ * it is the same, so it downloads what it did. Any other is a variant of the feed, with the source it has.
+ */
+function pfb_feed_row_link(array $row, array $feed): array {
+	$row = ['catalog_feed' => $feed['id']] + array_diff_key($row, ['catalog_source' => '', 'catalog_script' => '']);
+	if (($row['url'] ?? NULL) !== $feed['url'] || !pfb_catalog_source_usable($row, $feed)
+	    || pfb_feed_source_cells($row) != pfb_feed_source_cells(pfb_catalog_feed_row($feed))) {
 		return $row;
 	}
-	$same = $url === $feed['url'] && pfb_catalog_source_usable($row, $feed)
-		&& pfb_feed_source_cells($row) == pfb_feed_source_cells(pfb_catalog_feed_row($feed));
-	return $row + ['catalog_feed' => $feed['id']] + ($same ? ['catalog_source' => 'on'] : [])
-		+ ($same && ($row['script_pre'] ?? '') === ($feed['script'] ?? '') ? ['catalog_script' => 'on'] : []);
+	return $row + ['catalog_source' => 'on'] + (($row['script_pre'] ?? '') === ($feed['script'] ?? '') ? ['catalog_script' => 'on'] : []);
 }
 
 /**
  * The catalog's $feed, or the alternate of it that the user chose on the Feeds page.
  *
- * @param array<string, mixed> $choices the section pfblockerngglobal, which has each choice as `feed_alt_<ID of the feed>`
+ * @param array<string, mixed> $choices the section pfblockerngglobal, which has each choice as `feed_alt_<ID of the feed>`, or from an
+ *   earlier version `feed_alt_<name>` with `alt_<name>`
  * @return array<string, mixed>
  */
 function pfb_catalog_feed_chosen(array $feed, array $choices): array {
-	$chosen = $choices['feed_alt_' . ($feed['id'] ?? '')] ?? '';
+	$chosen = $choices['feed_alt_' . ($feed['id'] ?? '')] ?? NULL;
+	$former = $chosen === NULL ? $choices['feed_alt_' . ($feed['legacy_id'] ?? '')] ?? NULL : NULL;
 	foreach ($feed['alternate'] ?? [] as $alternate) {
-		if (($alternate['id'] ?? '') === $chosen && $chosen !== '') {
+		if (isset($alternate['id']) && $alternate['id'] === $chosen
+		    || isset($alternate['legacy_id']) && is_string($former) && strtolower($former) === "alt_{$alternate['legacy_id']}") {
 			return $alternate;
 		}
 	}
@@ -188,16 +197,16 @@ function pfb_catalog_feed_post(array $post, array $feeds): array {
 	foreach (array_unique(preg_filter('/^\w+-(\d+)$/D', '$1', array_keys($post))) as $n) {
 		$text = static fn(string $column): string => is_string($post["{$column}-{$n}"] ?? NULL) ? $post["{$column}-{$n}"] : '';
 		$own = str_starts_with($text('catalog_source'), 'own:');
-		$id = substr($text('catalog_source'), $own ? 4 : 0);
-		$id = preg_match(PFB_CATALOG_FEED_ID, $id) === 1 ? $id : '';
-		$feed = $feeds[$id] ?? NULL;
-		$source = $id !== '' && !$own && pfb_catalog_source_usable(['format' => $text('format')], $feed ?? ['url' => '']);
-		$own_id = $text('id');
-		$own_id = preg_match(PFB_FEED_ID, $own_id) === 1 && !isset($ids[$own_id]) ? $own_id : pfb_feed_id_new();
-		$ids[$own_id] = TRUE;
-		$row = ['id' => $own_id, 'catalog_feed' => $id, 'catalog_source' => $source ? 'on' : '', 'catalog_script' => ''];
+		$catalog_id = substr($text('catalog_source'), $own ? 4 : 0);
+		$catalog_id = preg_match(PFB_CATALOG_FEED_ID, $catalog_id) === 1 ? $catalog_id : '';
+		$feed = $feeds[$catalog_id] ?? NULL;
+		$source = $catalog_id !== '' && !$own && pfb_catalog_source_usable(['format' => $text('format')], $feed ?? ['url' => '']);
+		$id = $text('id');
+		$id = preg_match(PFB_FEED_ID, $id) === 1 && !isset($ids[$id]) ? $id : pfb_feed_id_new();
+		$ids[$id] = TRUE;
+		$row = ['id' => $id, 'catalog_feed' => $catalog_id, 'catalog_source' => $source ? 'on' : '', 'catalog_script' => ''];
 		if (str_starts_with($text('script_pre'), 'catalog:')) {
-			$row['catalog_script'] = $id === '' ? '' : 'on';
+			$row['catalog_script'] = $catalog_id === '' ? '' : 'on';
 			$row['script_pre'] = $feed === NULL ? substr($text('script_pre'), strlen('catalog:')) : $feed['script'] ?? '';
 		}
 		if ($source && $feed !== NULL) {
@@ -256,10 +265,9 @@ function pfb_feed_alternates_migrate(array $global): ?array {
 				continue;
 			}
 			unset($now[$key]);
-			$chosen = is_string($global[$key]) ? strtolower(preg_replace('/^alt_/', '', $global[$key])) : '';
-			$alternate = array_column($feed['alternate'], 'id', 'legacy_id')[$chosen] ?? NULL;
-			if ($alternate !== NULL) {
-				$now["feed_alt_{$feed['id']}"] = $alternate;
+			$chosen = pfb_catalog_feed_chosen($feed, $global)['id'];
+			if ($chosen !== $feed['id']) {
+				$now["feed_alt_{$feed['id']}"] = $chosen;
 			}
 		}
 	}
@@ -363,7 +371,8 @@ function pfb_feed_credentials_convert(array $sections): array {
 			} else {
 				$new[$set] = ($new[$set] ?? []) + array_diff_key($values, $has);
 				$held[$set] = $values + $has;
-				$sections[$path][$g]['row'][$r] = pfb_feed_source_cells(pfb_catalog_feed_row($feed)) + $row;
+				$row = pfb_feed_source_cells(pfb_catalog_feed_row($feed)) + $row;
+				$sections[$path][$g]['row'][$r] = isset($row['id'], $feed['id']) ? pfb_feed_row_link($row, $feed) : $row;
 				$changed[$path] = $sections[$path];
 				$moved[] = [$name, $set];
 			}
