@@ -844,8 +844,8 @@ if ($_POST && isset($_POST['save'])) {
 			$input_errors[] = 'Info: Name field cannot exceed 128 characters.';
 		} else {	// issue #5237: a feed and a group's Custom List must not get the same name
 			$pfb_headers_posted = array_values(array_filter($_POST, static fn($pfb_key): bool => str_starts_with((string) $pfb_key, 'header-'), ARRAY_FILTER_USE_KEY));
-			$input_errors = pfb_custom_list_header_errors(PfbConfig::readSection("installedpackages/{$conf_type}/config"), $rowid,
-				$_POST['aliasname'], $_POST['custom'] !== '', $pfb_headers_posted);
+			$input_errors = array_merge($input_errors, pfb_custom_list_header_errors(PfbConfig::readSection("installedpackages/{$conf_type}/config"),
+				$rowid, $_POST['aliasname'], $_POST['custom'] !== '', $pfb_headers_posted));
 		}
 	}
 

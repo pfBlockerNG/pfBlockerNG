@@ -144,7 +144,7 @@ final class CategoryEditCustomListHeaderTest extends TestCase
 	/** The group that a form was opened for can be another one by now: the form is told to reload, not of a Header (issue #3955). */
 	public function testAFormThatIsOutOfDateIsToldToReload(): void
 	{
-		$stored = [self::group('Renamed', ['Ads_custom']), self::group('Ads', [], 'own')];
+		$stored = [self::group('Renamed'), self::group('Ads', [], 'own')];
 		$errors = $this->saveErrors($stored, 0, 'Other', ['Ads_custom'], '', 'ipv4', 'Enabled', 'Other');
 		$this->assertCount(1, $errors);
 		$this->assertStringContainsString('Reload the Groups page', $errors[0]);
