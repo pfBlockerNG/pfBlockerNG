@@ -17,7 +17,8 @@ declare(strict_types=1);
  * the plain DNS interface options (value => label).
  * `core.socket` is the Core API socket the page's validation and notice talk to (default: none listens, so Core is down); the result's
  * "settingsFailed" is the record of a failed notice to Core the save left (the reason), or NULL. `config` maps a config.xml path to the
- * value it holds before the save (`{"unbound/enable": ""}`), and `coreRuns` has Core's pidfile name a live process.
+ * value it holds before the save (`{"unbound/enable": ""}`), `held` is the Mode and interface list an earlier save left served (issue
+ * #6100; the result's "held" is the one this save leaves, "served" what pfB-DNS serves with after it), and `coreRuns` has Core's pidfile name a live process.
  *
  * Scenarios: `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `advert_write_fails` (DNS General selects a
  * listener VIP whose advertisement write_config answers FALSE while every other write succeeds), `page_write_refused_with_vip` and
@@ -62,6 +63,8 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 		'headers'       => $GLOBALS['pfb_test_headers'] ?? [],
 		'rcfiles'       => array_keys($GLOBALS['pfb_test_rcfile_writes'] ?? []),
 		'savemsg'       => $GLOBALS['savemsg'] ?? NULL,
+		'held'          => is_file(pfb_dns_held_file()) ? json_decode((string) file_get_contents(pfb_dns_held_file()), TRUE) : NULL,
+		'served'        => pfb_dns_served(),
 	], JSON_THROW_ON_ERROR));
 });
 
@@ -118,6 +121,10 @@ global $pfb;
 pfb_global();
 $tmp = $GLOBALS['pfb_test_tmp'];
 $pfb['pending_marker'] = "{$tmp}/pending";
+$pfb['outpostdir'] = $tmp;
+if (isset($case['held'])) {
+	file_put_contents(pfb_dns_held_file(), json_encode($case['held'], JSON_THROW_ON_ERROR));
+}
 // Core: the case's socket, else one nothing listens on (Core down); the failure record stays in the sandbox either way
 $pfb['core_socket'] = $case['core']['socket'] ?? "{$tmp}/core.sock";
 $pfb['core_settings_failed'] = "{$tmp}/core_settings_failed";

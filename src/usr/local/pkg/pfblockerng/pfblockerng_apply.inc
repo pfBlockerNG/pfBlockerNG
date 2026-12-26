@@ -482,6 +482,7 @@ function pfb_apply_dns(): array {
 	if (isset($pfb['update_settings'])) {
 		pfb_global();
 	}
+	pfb_dns_hold_release();	// issue #6100: before the redirect rules, whose IPv6 target follows what pfB-DNS serves
 
 	$pfbupdate = $pfbpython = FALSE;
 	// $mode must be a defined string for the consumers below; the if/elseif does not cover every state

@@ -299,19 +299,21 @@ final class CoreSettingsPageSavesTest extends TestCase
 	}
 
 	/**
-	 * Settings of DNS > General that something only the Update builds reads, each changed alone (issue #4798): the pfB-DNS switch
-	 * (DNSBL, the Unbound integration, the DNS-redirect NAT rules and the DoT/DoQ block rules follow it), and what the redirect
-	 * rules' IPv6 target is chosen from (pfb_dns_redirect_target6(): the mode, the plain DNS interfaces and the Resolver VIPs).
+	 * Settings of DNS > General that wait for an Update, each changed alone (issues #4798, #6100): Mode, DNS Interfaces, Protected
+	 * interfaces, and the Resolver VIPs, which the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6()). Only the
+	 * pfB-DNS switch starts that Update.
 	 *
-	 * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> [stored, posted]
+	 * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2?: bool}> [stored, posted, whether the Update starts]
 	 */
 	public static function updateInputChanges(): array
 	{
 		return [
-			'pfB-DNS turned On'          => [['dns/pfb_dns' => ''], []],
-			'pfB-DNS turned Off'         => [[], ['pfb_dns' => NULL]],
+			'pfB-DNS turned On'          => [['dns/pfb_dns' => ''], [], TRUE],
+			'pfB-DNS turned Off'         => [[], ['pfb_dns' => NULL], TRUE],
+			'pfB-DNS turned Off with another change' => [['dns/pfb_dns_mode' => 'standalone'], ['pfb_dns' => NULL], TRUE],
 			'mode'                       => [['dns/pfb_dns_mode' => 'standalone'], []],
 			'plain DNS interfaces'       => [['dns/pfb_dns_interface' => 'lan'], []],
+			'Protected interfaces'       => [['dns/pfb_zta_interfaces' => 'lan'], []],
 			'Resolver addresses'         => [[], ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip4' => 'auto']],
 			'Resolver IPv6 address'      => [['gen/pfb_dns_listen_vip' => 'on'], ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip6' => 'auto']],
 			'VIP-only mode'              => [['gen/pfb_dns_listen_vip' => 'on', 'gen/pfb_dns_listen_vip4' => 'auto'],
@@ -320,7 +322,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	}
 
 	#[DataProvider('updateInputChanges')]
-	public function testADnsGeneralSaveOfASettingTheUpdateBuildsFromStartsTheApplyUpdate(array $stored, array $posted): void
+	public function testADnsGeneralSaveOfASettingThatWaitsStartsTheUpdateOnlyForTheSwitch(array $stored, array $posted, bool $starts = FALSE): void
 	{
 		// Given pfB-DNS stored On unless the case says otherwise, and the form as stored but for one setting the Update reads
 		$socket = $this->core(self::accepting());
@@ -329,29 +331,63 @@ final class CoreSettingsPageSavesTest extends TestCase
 		// When DNS > General is saved
 		$result = $this->save('DnsSaveWorker', 'plain', $case);
 
-		// Then the save serves the change at once and starts the apply Update, as the General page's save does
+		// Then Core is told, the change is pending, and only the switch starts the apply Update
 		$this->assertSame([self::DNS_SAVE], array_values(array_filter($result['writes'], static fn (string $write): bool => $write === self::DNS_SAVE)),
 		    'before: the save was written: ' . json_encode($result['inputErrors']));
 		$methods = $this->methods();
 		$this->assertContains('SettingsChanged', $methods, 'Core is told');
-		$starts = $this->updateStarts();
-		$this->assertCount(1, $starts, 'one apply Update: ' . json_encode($methods));
-		$this->assertSame('apply', $starts[0]['body']['trigger'] ?? NULL);
-		$this->assertGreaterThan(array_search('SettingsChanged', $methods, TRUE), array_search('StartUpdate', $methods, TRUE), 'served before the Update starts');
-		$this->assertTrue($result['pendingMarked'], 'marked pending, as pfb_apply_update_start() marks it for the General page');
+		$this->assertSame($starts ? ['apply'] : [], array_column(array_column($this->updateStarts(), 'body'), 'trigger'), json_encode($methods));
+		if ($starts) {
+			$this->assertGreaterThan(array_search('SettingsChanged', $methods, TRUE), array_search('StartUpdate', $methods, TRUE), 'served before the Update starts');
+		}
+		$this->assertTrue($result['pendingMarked'], 'the change waits for an Update');
 		$this->assertNull($result['savemsg']);
 		$this->assertFalse($result['returned'], 'the save ends in its redirect');
 	}
 
 	/**
+	 * Mode and DNS Interfaces wait (issue #6100): until an Update applies them, pfB-DNS serves with the ones it has.
+	 *
+	 * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2: ?array<string, mixed>, 3: ?array<string, string>}>
+	 *   [stored, posted, what an earlier save left waiting, what still waits after this one: the values served]
+	 */
+	public static function heldChanges(): array
+	{
+		$old = ['pfb_dns_mode' => 'unbound', 'pfb_dns_interface' => 'lo0'];
+		return [
+			'the mode'                             => [[], ['pfb_dns_mode' => 'standalone'], NULL, $old],
+			'the interfaces'                       => [[], ['pfb_dns_interface' => ['lan']], NULL, $old],
+			'a second change keeps what is served' => [['dns/pfb_dns_mode' => 'standalone'], ['pfb_dns_mode' => 'standalone', 'pfb_dns_interface' => ['lan']], $old, $old],
+			'changed back'                         => [['dns/pfb_dns_mode' => 'standalone'], [], $old, NULL],
+			'neither changed'                      => [[], ['pfb_dns_cache_max' => '7200'], NULL, NULL],
+			'pfB-DNS turned on'                    => [['dns/pfb_dns' => ''], ['pfb_dns_mode' => 'standalone'], NULL, NULL],
+			'pfB-DNS turned off'                   => [[], ['pfb_dns_mode' => 'standalone', 'pfb_dns' => NULL], $old, NULL],
+		];
+	}
+
+	#[DataProvider('heldChanges')]
+	public function testAChangedModeOrInterfaceListIsHeldUntilAnUpdate(array $stored, array $posted, ?array $held, ?array $serves): void
+	{
+		$result = $this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $this->core(self::accepting())], 'held' => $held,
+			'interfaceOptions' => ['lan' => 'LAN', 'lo0' => 'Localhost'], 'config' => ['unbound/enable' => ''],
+			'stored' => $stored + ['gen/enable_cb' => 'on', 'dns/pfb_dns' => 'on', 'dns/pfb_dns_mode' => 'unbound', 'dns/pfb_dns_interface' => 'lo0', 'dns/pfb_dns_servers' => 'custom'],
+			'post' => $posted + ['pfb_dns_servers' => 'custom', 'pfb_dns_server_transport-0' => 'normal', 'pfb_dns_server_address-0' => '192.0.2.53']]);
+
+		$this->assertContains(self::DNS_SAVE, $result['writes'], 'before: the save was written: ' . json_encode($result['inputErrors']));
+		$this->assertSame($serves, $result['held']);
+		$disk = $result['disk']['installedpackages']['pfblockerngdns']['config'][0];
+		$this->assertSame($serves ?? ['pfb_dns_mode' => $disk['pfb_dns_mode'], 'pfb_dns_interface' => $disk['pfb_dns_interface']], $result['served'], 'what Core is told to serve');
+	}
+
+	/**
 	 * GIVEN pfB-DNS On, the form as stored, and an HA sync the apply sends under a stored scope, or does not send (issue #4798) WHEN a
-	 * DNS > General save changes one field no Update input is built from THEN an Update starts only when the apply sends that field.
+	 * DNS > General save changes one field no Update input is built from THEN it waits for an Update only when the apply sends that field.
 	 *
 	 * @param array<string, string> $sync the stored Sync section
 	 * @param array<string, string|null> $posted
 	 */
 	#[DataProvider('dnsHaSyncSaves')]
-	public function testADnsGeneralSaveOfASettingSentToThePeersStartsTheApplyUpdateOnlyWhenTheApplySendsIt(array $sync, array $posted, bool $starts): void
+	public function testADnsGeneralSaveOfASettingSentToThePeersWaitsOnlyWhenTheApplySendsIt(array $sync, array $posted, bool $waits): void
 	{
 		$socket = $this->core(self::accepting());
 		// the settings as the worker's form posts them, so $posted is the only change
@@ -365,12 +401,12 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 		$this->assertContains(self::DNS_SAVE, $result['writes'], 'the save was written: ' . json_encode($result['inputErrors']));
 		$this->assertContains('SettingsChanged', $this->methods(), 'Core is told');
-		$this->assertSame($starts ? ['apply'] : [], array_column(array_column($this->updateStarts(), 'body'), 'trigger'));
-		$this->assertSame($starts, $result['pendingMarked'], 'the change waits for an Update only when one was asked for');
+		$this->assertSame([], $this->updateStarts(), 'only the switch starts an Update');
+		$this->assertSame($waits, $result['pendingMarked']);
 		$this->assertFalse($result['returned'], 'the save ends in its redirect');
 	}
 
-	/** @return array<string, array{array<string, string>, array<string, string|null>, bool}> the Sync section, the POST, whether an Update starts */
+	/** @return array<string, array{array<string, string>, array<string, string|null>, bool}> the Sync section, the POST, whether the change waits for an Update */
 	public static function dnsHaSyncSaves(): array
 	{
 		$policy = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];
@@ -776,34 +812,32 @@ final class CoreSettingsPageSavesTest extends TestCase
 	private const APPLY_READ_STORED = ['enable_cb' => 'on', 'pfb_keep' => 'on', 'pfb_metrics_export' => ''];
 
 	/**
-	 * Issue #4800: a General save starts the apply Update only when it changes a field the Update's Outpost apply reads (the master
-	 * enable, Keep Settings, the metrics export). Scenario: GIVEN those fields stored, WHEN the save changes one of them THEN one apply
-	 * Update is started and the change is marked pending.
+	 * Issues #4800, #6100: a General save that changes a field the Update's Outpost apply reads (the master enable, Keep Settings, the
+	 * metrics export) waits for an Update, and only the master enable starts it. Scenario: GIVEN those fields stored, WHEN the save
+	 * changes one of them THEN the change is marked pending, and an apply Update starts for the master enable.
 	 *
 	 * @param array<string, string> $stored
 	 * @param array<string, string> $post
 	 */
 	#[DataProvider('applyReadChanges')]
-	public function testAGeneralSaveThatChangesAFieldTheApplyReadsStartsTheApplyUpdate(array $stored, array $post): void
+	public function testAGeneralSaveThatChangesAFieldTheApplyReadsWaitsAndOnlyTheSwitchStartsTheUpdate(array $stored, array $post, bool $starts = FALSE): void
 	{
 		$socket = $this->core(self::accepting());
 
 		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => $stored, 'post' => $post]);
 
 		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
-		$starts = array_values(array_filter($this->requests(), static fn (array $r): bool => $r['method'] === 'StartUpdate'));
-		$this->assertCount(1, $starts, 'the change is applied by one Update');
-		$this->assertSame('apply', $starts[0]['body']['trigger']);
-		$this->assertTrue($result['pending'], 'the change is pending until that Update applies it');
+		$this->assertSame($starts ? ['apply'] : [], array_column(array_column($this->updateStarts(), 'body'), 'trigger'));
+		$this->assertTrue($result['pending'], 'the change is pending until an Update applies it');
 		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
 	}
 
-	/** @return array<string, array{array<string, string>, array<string, string>}> the stored section, and a POST that changes one field the apply reads */
+	/** @return array<string, array{0: array<string, string>, 1: array<string, string>, 2?: bool}> the stored section, a POST that changes one field the apply reads, whether an Update starts */
 	public static function applyReadChanges(): array
 	{
 		$asStored = self::APPLY_READ_STORED;
 		return [
-			'master enable turned off'  => [self::APPLY_READ_STORED, ['enable_cb' => ''] + $asStored],
+			'master enable turned off'  => [self::APPLY_READ_STORED, ['enable_cb' => ''] + $asStored, TRUE],
 			'Keep Settings turned off'  => [self::APPLY_READ_STORED, ['pfb_keep' => ''] + $asStored],
 			'metrics export turned off' => [['pfb_metrics_export' => 'on'] + self::APPLY_READ_STORED, $asStored],
 		];
@@ -839,7 +873,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	 * @param array<string, string> $post
 	 */
 	#[DataProvider('haSyncSaves')]
-	public function testAGeneralSaveOfASyncedFieldStartsTheApplyUpdateOnlyWhenTheApplySendsItToThePeers(array $sync, array $post, bool $starts): void
+	public function testAGeneralSaveOfASyncedFieldWaitsOnlyWhenTheApplySendsItToThePeers(array $sync, array $post, bool $waits): void
 	{
 		$socket = $this->core(self::accepting());
 		// the rest of the section as the worker's blank POST stores it, so $post is the only change
@@ -850,13 +884,12 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'post' => $post + self::APPLY_READ_STORED]);
 
 		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
-		$triggers = array_column(array_column(array_filter($this->requests(), static fn (array $r): bool => $r['method'] === 'StartUpdate'), 'body'), 'trigger');
-		$this->assertSame($starts ? ['apply'] : [], $triggers);
-		$this->assertSame($starts, $result['pending'], 'the change waits for an Update only when one was asked for');
+		$this->assertSame([], $this->updateStarts(), 'only the switch starts an Update');
+		$this->assertSame($waits, $result['pending']);
 		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
 	}
 
-	/** @return array<string, array{array<string, string>, array<string, string>, bool}> the Sync section, the POST, whether an Update starts */
+	/** @return array<string, array{array<string, string>, array<string, string>, bool}> the Sync section, the POST, whether the change waits for an Update */
 	public static function haSyncSaves(): array
 	{
 		$policy = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];

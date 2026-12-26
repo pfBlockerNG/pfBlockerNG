@@ -476,7 +476,12 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	// Core saves the DNSBL statistics (SaveDNSBLStats, issue #4449): this one acknowledges them, or refuses them on statsFail, and
 	// keeps the rows of the save it acknowledged; any other method goes to the socket
 	$stats = NULL;
+	$GLOBALS['corpus_settings_notices'] = [];
 	$core = static function (string $method, array $params) use (&$core, &$stats, $apply): array {
+		if ($method === 'SettingsChanged') {	// issue #6100: the DNS step tells Core what pfB-DNS serves with now
+			$GLOBALS['corpus_settings_notices'][] = $method;
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		}
 		if ($method !== 'SaveDNSBLStats') {
 			unset($GLOBALS['pfb_test_core_call']);
 			try {
@@ -764,6 +769,8 @@ foreach ($sc['steps'] as $step) {
 		'services'     => $GLOBALS['pfb_test_service_calls'],
 		'hook'         => $ctx,
 		'pending'      => pfb_pending_changes(),
+		'dnsHeld'      => is_file("{$pfb['outpostdir']}/pfb_dns_held.json") ? json_decode((string) file_get_contents("{$pfb['outpostdir']}/pfb_dns_held.json"), TRUE) : NULL,
+		'settingsNotices' => $GLOBALS['corpus_settings_notices'],
 		'ledgerPending' => pfb_due_ledger_is_pending('cron', $pfb['outpostdir']),
 		// issue #4599: whether the install lifecycle the resync recorded (#3977) is still waiting for an apply
 		'lifecycleRecorded' => is_file(pfb_resync_lifecycle_file()),
