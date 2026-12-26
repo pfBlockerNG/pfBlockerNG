@@ -8,7 +8,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Statistics databases are mode 0600 once opened, on a new file and on one left at 0644 (issue #5364).
- * A path that is a symbolic link does not change the target file's mode.
+ * A path that is a symbolic link does not change the target file's mode; StatsDatabaseFilesTest has the DNSBL statistics,
+ * which are not opened through one.
  */
 #[CoversFunction('pfb_open_sqlite')]
 final class StatsDatabaseModeTest extends TestCase
@@ -110,6 +111,12 @@ final class StatsDatabaseModeTest extends TestCase
 		];
 	}
 
+	/** @return array<string, array{int}> the databases in the package's own folder */
+	public static function caches(): array
+	{
+		return array_filter(self::tables(), static fn (array $case): bool => $case[0] === 5 || $case[0] === 7);
+	}
+
 	#[DataProvider('tables')]
 	public function testANewDatabaseAndItsJournalFilesArePrivate(int $table): void
 	{
@@ -162,7 +169,7 @@ final class StatsDatabaseModeTest extends TestCase
 		$this->assertUmaskUnchanged();
 	}
 
-	#[DataProvider('tables')]
+	#[DataProvider('caches')]
 	public function testASymbolicLinkDatabasePathLeavesTheTargetModeAlone(int $table): void
 	{
 		// When the database path is a symbolic link, opening it leaves the target file's mode alone.
@@ -187,7 +194,7 @@ final class StatsDatabaseModeTest extends TestCase
 		$this->assertSame($before, $after, sprintf('expected the link target mode %s, actual %s', $before, $after));
 	}
 
-	#[DataProvider('tables')]
+	#[DataProvider('caches')]
 	public function testTheModeIsLeftAloneWhenTheFileHasASecondName(int $table): void
 	{
 		$first = "{$this->dir}/first{$table}.sqlite";

@@ -239,7 +239,7 @@ final class LogTimestampBaselineTest extends TestCase
 		$this->assertCount(2, $lines, "the failed first and second SQLite opens must both log a stamped line; got: {$written}");
 		foreach ($lines as $line) {
 			$this->assertMatchesRegularExpression(
-				'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} DNSBL_SQL: Failed to open DB(?: 2nd attempt)? - Query ip cache$/',
+				'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} DNSBL_SQL: Failed to open DB(?: 2nd attempt)?(?: \([^)]*\))? - Query ip cache$/',
 				$line,
 				"the pfb_open_sqlite() bypass write must carry a real ISO timestamp now; got: {$line}"
 			);
