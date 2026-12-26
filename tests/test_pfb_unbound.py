@@ -3438,6 +3438,274 @@ class TestGroupPolicyBypassCidr:
         assert bypassed.no_cache_store == 1, f"bypassed: expected 1, got {bypassed.no_cache_store!r}"
         assert other.ext_state[0] == MODULE_FINISHED, f"other: expected {MODULE_FINISHED!r}, got {other.ext_state[0]!r}"
 
+    @pytest.mark.parametrize(
+        ("clients", "verdict"),
+        [
+            (["10.0.0.77"], "kept"),
+            (["10.0.0.77", "10.0.0.5"], "kept"),
+            (["10.0.0.77", "10.0.0.77"], "kept"),
+            (["10.0.0.77", "10.0.0.77", "10.0.1.1"], "blocked"),
+            (["10.0.1.1", "10.0.0.77"], "blocked"),
+            (["10.0.0.77", "10.0.1.1"], "blocked"),
+            (["10.0.0.77", None, "10.0.1.1"], "blocked"),
+            ([None, "10.0.0.77"], "blocked"),
+            (["10.0.0.77", ""], "blocked"),
+            ([None], "blocked"),
+        ],
+        ids=[
+            "one",
+            "all",
+            "same-ip-twice",
+            "dup-then-filtered",
+            "head-filtered",
+            "tail-filtered",
+            "gap",
+            "head-fails-closed",
+            "tail-empty-addr",
+            "no-address",
+        ],
+    )
+    def test_group_policy_covers_a_shared_query_only_when_it_covers_every_client(
+        self, monkeypatch: Any, clients: list[str | None], verdict: str
+    ) -> None:
+        """Issue #6074: Unbound joins equal queries; every client must be bypassed, and a client whose
+        address cannot be read is treated as filtered (fail closed)."""
+        self._load("10.0.0.0/24")
+        pfb_unbound.pfb["python_blacklist"] = True
+        pfb_unbound.pfb["python_blocking"] = True
+        monkeypatch.setattr(pfb_unbound, "pfb_log", lambda *a: None)
+        monkeypatch.setattr(pfb_unbound, "pfb_db_enqueue", lambda *a: None)
+        add_data("evil.com", log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        answer = types.SimpleNamespace(rep=types.SimpleNamespace(an_numrrsets=1, rrsets=[], security=0, flags=0))
+        qstate = make_qstate("evil.com.", qtype=RR_A, return_msg=answer)
+        node = None
+        for client in reversed(clients):
+            reply = None if client is None else types.SimpleNamespace(addr=client)
+            node = types.SimpleNamespace(query_reply=reply, next=node)
+        qstate.mesh_info.reply_list = node
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+        assert ("kept" if qstate.return_msg is answer else "blocked") == verdict
+
+    BYPASSED, FILTERED = "10.0.0.77", "10.0.0.78"
+
+    def _dns64_ask(self, monkeypatch: Any, dns64: bool = True) -> Callable[..., str]:
+        """operate() on a listed name for (event, qtype, client). DNS64 asks for A below this module: that query comes
+        only with its answer and without a client."""
+        monkeypatch.setitem(pfb_unbound.pfb, "dns64", dns64)
+        monkeypatch.setattr(pfb_unbound, "_dns64_aaaa", {}, raising=False)
+        monkeypatch.setattr(pfb_unbound, "pfb_log", lambda *a: None)
+        monkeypatch.setattr(pfb_unbound, "pfb_db_enqueue", lambda *a: None)
+        self._load(self.BYPASSED)
+        pfb_unbound.pfb["python_blacklist"] = True
+        pfb_unbound.pfb["python_blocking"] = True
+        for name in ("evil.com", "evil2.com"):
+            add_data(name, log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+
+        last: dict[str, Any] = {}
+
+        def ask(
+            event: int,
+            qtype: int,
+            client: str | None,
+            name: str = "evil.com.",
+            *,
+            reply_list: Any = "default",
+            rrset_ttl: int | None = None,
+            rrsets_ttl: tuple[int, ...] | None = None,
+        ) -> str:
+            ttls = rrsets_ttl if rrsets_ttl is not None else ((rrset_ttl,) if rrset_ttl is not None else ())
+            rrsets = [
+                types.SimpleNamespace(entry=types.SimpleNamespace(data=types.SimpleNamespace(ttl=t))) for t in ttls
+            ]
+            rep = types.SimpleNamespace(
+                an_numrrsets=len(rrsets), rrsets=rrsets, security=0, flags=0, ttl=ttls[0] if ttls else None
+            )
+            answer = types.SimpleNamespace(rep=rep)
+            qstate = make_qstate(name, qtype=qtype, q_ip=client, return_msg=answer)
+            if reply_list != "default":
+                qstate.mesh_info.reply_list = reply_list
+            pfb_unbound.operate(0, event, qstate, None)
+            last["qstate"], last["kept"] = qstate, qstate.return_msg is answer
+            if not last["kept"]:
+                return "blocked"
+            assert qstate.no_cache_store == 1, "the cache is shared by every client"
+            return "kept"
+
+        ask.last = last  # type: ignore[attr-defined]
+        return ask
+
+    @staticmethod
+    def _node(*addrs: str | None) -> Any:
+        node = None
+        for addr in reversed(addrs):
+            reply = None if addr is None else types.SimpleNamespace(addr=addr)
+            node = types.SimpleNamespace(query_reply=reply, next=node)
+        return node
+
+    def test_dns64s_own_answer_is_kept_only_while_a_bypassed_client_waits_for_it(self, monkeypatch: Any) -> None:
+        """Issue #6070."""
+        ask = self._dns64_ask(monkeypatch)
+        new, done = MODULE_EVENT_NEW, MODULE_EVENT_MODDONE
+        assert ask(done, RR_A, None) == "blocked", "nobody waits"
+        assert ask(new, RR_AAAA, self.BYPASSED) == "kept"
+        assert ask(done, RR_A, None) == "kept"
+        assert ask(done, RR_A, self.FILTERED) == "blocked", "a filtered client joined it"
+        # the entry for evil.com is still open here (only a MODDONE AAAA removes it); these pin the A clause:
+        assert ask(done, 257, None) == "blocked", "only an A answer passes, not another type"
+        assert ask(new, RR_A, None) == "blocked", "only a MODDONE answer passes, not a NEW event"
+        assert ask(done, RR_A, None, "evil2.com.") == "blocked", "only the name that is waited on"
+        assert ask(done, RR_A, None) == "kept", "the A answer, entry still open"
+        assert ask(done, RR_AAAA, None) == "blocked", "a MODDONE AAAA is judged and removes the entry"
+        assert ask(done, RR_A, None) == "blocked", "the entry is gone"
+        assert ask(new, RR_AAAA, self.BYPASSED) == "kept"
+        assert ask(done, RR_AAAA, self.BYPASSED) == "kept", "the bypassed client's own answer"
+        assert ask(done, RR_A, None) == "blocked", "answered and removed"
+
+    @pytest.mark.parametrize(
+        ("dns64", "qtype", "client"),
+        [(True, 28, "10.0.0.78"), (True, 1, "10.0.0.77"), (False, 28, "10.0.0.77")],
+        ids=["filtered-client", "a-query", "no-dns64"],
+    )
+    def test_no_other_query_keeps_an_answer_without_a_client(
+        self, monkeypatch: Any, dns64: bool, qtype: int, client: str
+    ) -> None:
+        ask = self._dns64_ask(monkeypatch, dns64)
+        ask(MODULE_EVENT_NEW, qtype, client)
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None) == "blocked"
+
+    def test_a_bypassed_query_that_never_ends_keeps_no_answer_for_long(self, monkeypatch: Any) -> None:
+        # Unbound can drop a query without another event.
+        ask = self._dns64_ask(monkeypatch)
+        ask(MODULE_EVENT_NEW, RR_AAAA, self.BYPASSED)
+        now = pfb_unbound.time.monotonic()
+        monkeypatch.setattr(pfb_unbound.time, "monotonic", lambda: now + 120)
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None) == "blocked"
+
+    def test_the_names_bypassed_clients_wait_for_are_bounded(self, monkeypatch: Any) -> None:
+        ask = self._dns64_ask(monkeypatch)
+        now = pfb_unbound.time.monotonic()
+        clock = [now]
+        monkeypatch.setattr(pfb_unbound.time, "monotonic", lambda: clock[0])
+        for i in range(1500):  # queries that never end
+            ask(MODULE_EVENT_NEW, RR_AAAA, self.BYPASSED, f"host{i}.net.")
+        assert len(pfb_unbound._dns64_aaaa) <= 1000
+        ask(MODULE_EVENT_NEW, RR_AAAA, self.BYPASSED)
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None) == "blocked", "no room: the safe answer"
+        clock[0] = now + 120
+        ask(MODULE_EVENT_NEW, RR_AAAA, self.BYPASSED)
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None) == "kept", "room again once they are stale"
+
+    def test_a_clientless_a_answer_dns64_would_cache_is_given_a_zero_cache_ttl(self, monkeypatch: Any) -> None:
+        """Issue #6070: DNS64 maps and caches the A answer of its own subquery as an AAAA. A zero cache TTL keeps it
+        from other clients, whether it is let through for a bypassed client or blocked."""
+        ask = self._dns64_ask(monkeypatch)
+        # let through: a bypassed client waits, the clientless A keeps its real answer -- which must not be cached
+        ask(MODULE_EVENT_NEW, RR_AAAA, self.BYPASSED)
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None, rrset_ttl=300) == "kept"
+        rep = ask.last["qstate"].return_msg.rep  # type: ignore[attr-defined]
+        assert rep.ttl == 0 and rep.rrsets[0].entry.data.ttl == 0, "the kept answer was left cacheable"
+        # blocked, with a filtered client on the joined query: the synthesized block must not be cached either
+        assert ask(MODULE_EVENT_MODDONE, RR_A, self.FILTERED, rrset_ttl=300) == "blocked"
+        assert ask.last["qstate"].return_msg.rep.ttl == 0, "the block was left cacheable"  # type: ignore[attr-defined]
+        # a bypassed client's own A answer (a real client, not the clientless subquery) is kept but, under DNS64,
+        # must not be left for its mapped AAAA to be cached and read by a filtered client (issue #3508)
+        assert ask(MODULE_EVENT_MODDONE, RR_A, self.BYPASSED, rrsets_ttl=(300, 300)) == "kept"
+        rep = ask.last["qstate"].return_msg.rep  # type: ignore[attr-defined]
+        assert rep.ttl == 0 and [r.entry.data.ttl for r in rep.rrsets] == [0, 0], "every record stayed cacheable"
+
+    def test_a_client_whose_address_cannot_be_read_is_not_taken_for_the_clientless_subquery(
+        self, monkeypatch: Any
+    ) -> None:
+        """Issue #6070 (F2): only a query with no client at all is DNS64's own; a client with an unreadable address is
+        a real, filtered client."""
+        ask = self._dns64_ask(monkeypatch)
+        ask(MODULE_EVENT_NEW, RR_AAAA, self.BYPASSED)
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None, reply_list=self._node("")) == "blocked", "an empty address"
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None, reply_list=self._node(None)) == "blocked", "no query_reply"
+
+        class _Raises:
+            next = None
+
+            @property
+            def query_reply(self) -> Any:
+                raise RuntimeError("unreadable mesh node")
+
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None, reply_list=_Raises()) == "blocked", "a node that cannot be read"
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None, reply_list=None) == "kept", "the real clientless subquery"
+
+    def test_removing_a_bypass_drops_what_its_client_was_waiting_for(self, monkeypatch: Any) -> None:
+        """Issue #6070 (F5): a bypass that is taken away must not keep letting the clientless A through."""
+        ask = self._dns64_ask(monkeypatch)
+        ask(MODULE_EVENT_NEW, RR_AAAA, self.BYPASSED)
+        applied, _ = pfb_unbound.pfb_apply_control_command(
+            ["python_control", "removebypass", self.BYPASSED.replace(".", "-")]
+        )
+        assert applied
+        assert ask(MODULE_EVENT_MODDONE, RR_A, None) == "blocked"
+
+    def test_the_waited_on_names_are_cleared_by_lifecycle_events(self, monkeypatch: Any) -> None:
+        """Issue #6070: a dropped bypass or a module restart must not keep letting the clientless A through."""
+        ask = self._dns64_ask(monkeypatch)
+        # MODULE_EVENT_PASS opens an entry too, not only NEW
+        assert ask(MODULE_EVENT_PASS, RR_AAAA, self.BYPASSED) == "kept"
+        assert pfb_unbound._dns64_aaaa, "a PASS event did not record the waited-on name"
+        pfb_unbound._gp_bypass_release(object(), "unused")
+        assert not pfb_unbound._dns64_aaaa, "a timed bypass release left the name"
+        pfb_unbound._dns64_aaaa["x.net"] = pfb_unbound.time.monotonic() + 30
+        pfb_unbound.deinit(0)
+        assert not pfb_unbound._dns64_aaaa, "deinit left the name"
+
+    def test_uncaching_an_answer_that_never_came_does_not_raise(self) -> None:
+        pfb_unbound._dns64_uncache(types.SimpleNamespace(return_msg=None))
+        pfb_unbound._dns64_uncache(types.SimpleNamespace())
+
+    @pytest.mark.parametrize("client", [None, "10.0.0.78"], ids=["clientless", "filtered"])
+    def test_an_nxdomain_block_of_a_dns64_a_query_is_not_left_cacheable(
+        self, monkeypatch: Any, client: str | None
+    ) -> None:
+        """Issue #6070: a feed that blocks with NXDOMAIN keeps qstate.return_msg (it only sets the rcode); under DNS64
+        its real A answer must still be given a zero cache TTL, like every other blocked A."""
+        monkeypatch.setitem(pfb_unbound.pfb, "dns64", True)
+        monkeypatch.setattr(pfb_unbound, "_dns64_aaaa", {}, raising=False)  # not waited on: this A is judged, not kept
+        monkeypatch.setattr(pfb_unbound, "pfb_log", lambda *a: None)
+        monkeypatch.setattr(pfb_unbound, "pfb_db_enqueue", lambda *a: None)
+        monkeypatch.setattr(pfb_unbound, "get_details_dnsbl", lambda *a, **k: None)
+        self._load("10.0.0.77")
+        pfb_unbound.pfb["python_blacklist"] = True
+        pfb_unbound.pfb["python_blocking"] = True
+        add_data("nxd.com", log="3", index=0)  # NXDOMAIN block shape
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rr = types.SimpleNamespace(entry=types.SimpleNamespace(data=types.SimpleNamespace(ttl=300)))
+        rep = types.SimpleNamespace(an_numrrsets=1, rrsets=[rr], security=0, flags=0, ttl=300)
+        qstate = make_qstate("nxd.com.", qtype=RR_A, q_ip=client, return_msg=types.SimpleNamespace(rep=rep))
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+        assert qstate.return_rcode == RCODE_NXDOMAIN, "not the NXDOMAIN block"
+        assert rep.ttl == 0 and rep.rrsets[0].entry.data.ttl == 0, "the real A was left cacheable for DNS64 to map"
+
+    @pytest.mark.parametrize(
+        ("modules", "expected"),
+        [
+            ("python dns64 validator iterator", True),
+            ("python respip dns64 iterator", True),
+            ("python validator iterator", False),
+            ("dns64 validator python iterator", False),
+            ("dns64 python iterator", False),
+            (None, False),
+        ],
+    )
+    def test_dns64_counts_only_below_this_module(
+        self, tmp_path: Any, monkeypatch: Any, modules: str | None, expected: bool
+    ) -> None:
+        # Above it, the mapped answer never comes back here to be judged.
+        env = types.SimpleNamespace(cfg=types.SimpleNamespace(**({} if modules is None else {"module_conf": modules})))
+        monkeypatch.setattr(unboundmodule, "module_env", lambda: env)
+        pfb_unbound._dns64_aaaa["stale.net"] = pfb_unbound.time.monotonic() + 30
+        with self._booted_from_ini(tmp_path, monkeypatch, [self.BYPASSED]):
+            assert pfb_unbound.pfb.get("dns64", False) is expected
+            assert "stale.net" not in pfb_unbound._dns64_aaaa, "a fresh load did not clear the waited-on names"
+
     def test_group_policy_client_outside_the_bypass_list_stays_cacheable(self) -> None:
         # Only bypassed answers are kept out of the cache: a configured list must not turn
         # caching off for every other client.

@@ -41,6 +41,7 @@ REVERSE_ZONE = "8.8.8.in-addr.arpa."
 A, AAAA, HTTPS = dnswire.TYPE_A, dnswire.TYPE_AAAA, 65
 PTR, DS, DNSKEY = 12, 43, 48
 LET_THROUGH = {DS: "ds-blocked.example.", DNSKEY: "dnskey-blocked.example.", PTR: f"9.{REVERSE_ZONE}"}  # listed too
+IPV4_ONLY = "ipv4-only.example."  # listed too
 REAL = {A: "192.0.2.99", AAAA: "2001:db8::99"}
 SINKHOLE = {A: DNSBL_IPV4, AAAA: DNSBL_IPV6}
 
@@ -59,6 +60,7 @@ SERVE_EXPIRED = ("python iterator", "stub", "yes")  # modules, the zone's clause
 @dataclass
 class DnsblUnbound:
     validates: bool
+    maps: bool  # DNS64
     port: int
     upstream: FakeUnbound
     authoritative: FakeAuthoritative
@@ -96,17 +98,19 @@ def _blocked(name: str, rtype: int) -> list[tuple[str, int, bytes]]:
     ids=["dnssec", "no-dnssec", "dns64", "recursion-serve-expired"],
 )
 def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[DnsblUnbound]:
-    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED and the LET_THROUGH names listed,
-    WHITELISTED_ALIAS whitelisted and BYPASSED_CLIENT bypassed."""
+    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED, IPV4_ONLY and the LET_THROUGH names
+    listed, WHITELISTED_ALIAS whitelisted and BYPASSED_CLIENT bypassed."""
     _require_image()
     modules, clause, serve_expired = request.param
+    # A query joins one under way only in the same thread.
+    threads = 4 if "validator" in modules and "dns64" not in modules else 1
     shaped: Path = tmp_path_factory.mktemp("dnsbl-module")
     write_module_dir(shaped)
     with (shaped / "pfb_unbound.ini").open("a", encoding="utf-8") as ini:
         ini.write(GP_BYPASS_INI)
     (shaped / "pfb_py_ss.txt").write_text(SAFESEARCH_CSV, encoding="utf-8")
     with (shaped / "pfb_py_raw" / "feed.txt").open("a", encoding="utf-8") as feed:
-        feed.writelines(f"{name.rstrip('.')}\n" for name in LET_THROUGH.values())
+        feed.writelines(f"{name.rstrip('.')}\n" for name in (*LET_THROUGH.values(), IPV4_ONLY))
     sources = json.loads((shaped / "pfb_py_sources.json").read_text(encoding="utf-8"))
     sources["config"]["user_whitelist"] = [WHITELISTED_ALIAS.rstrip(".")]
     (shaped / "pfb_py_sources.json").write_text(json.dumps(sources), encoding="utf-8")
@@ -129,7 +133,7 @@ def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
     use-syslog: no
     logfile: ""
     verbosity: 1
-    num-threads: 4
+    num-threads: {threads}
     serve-expired: {serve_expired}
     serve-expired-client-timeout: 1800
     module-config: "{modules}"
@@ -151,7 +155,7 @@ python:
     try:
         port, name, tail = retry_on_taken_port(start)
         try:
-            yield DnsblUnbound("validator" in modules, port, upstream, authoritative)
+            yield DnsblUnbound("validator" in modules, "dns64" in modules, port, upstream, authoritative)
         finally:
             _docker("rm", "-f", name)
             tail.close()
@@ -220,6 +224,122 @@ def test_the_cname_of_a_type_that_is_let_through_decides_no_other_query(dnsbl: D
     assert let_through[:1] == _records(cname), f"the first query: {let_through!r}"
     real, sinkhole = _records(*_chain(name, target, A)), _blocked(name, A)
     assert asked == [sinkhole, real, sinkhole, sinkhole], f"in order: {asked!r}"
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        "filtered bypassed",
+        "bypassed filtered",
+        "filtered bypassed filtered",
+        "bypassed filtered bypassed",
+    ],
+)
+@pytest.mark.parametrize("rtype", [A, AAAA], ids=["A", "AAAA"])
+def test_a_filtered_client_that_shares_a_query_is_blocked(
+    dnsbl: DnsblUnbound, monkeypatch: pytest.MonkeyPatch, order: str, rtype: int
+) -> None:
+    """Issue #6074: Unbound joins a query to an equal one that is under way, and all its clients get one answer."""
+    target = IPV4_ONLY if rtype == AAAA and dnsbl.maps else BLOCKED
+    held = A if rtype == AAAA and dnsbl.maps else rtype  # DNS64 asks for A itself
+    alias = f"shared-{order.replace(' ', '-')}-{rtype}.example."
+    chain = _chain(alias, target, held)
+    dnsbl.upstream.zone |= {(alias, held): chain, (target, held): chain[1:]}
+    if held != rtype:
+        dnsbl.upstream.zone |= {(alias, rtype): chain[:1], (target, rtype): []}
+    asked, release = threading.Event(), threading.Event()
+    answer = dnsbl.upstream.answer
+
+    def hold(wire: bytes) -> bytes:
+        if [(q.name.lower(), q.qtype) for q in dnswire.parse(wire).questions] == [(alias, held)]:
+            asked.set()
+            release.wait(5)
+        return answer(wire)
+
+    monkeypatch.setattr(dnsbl.upstream, "answer", hold)
+    got: list[tuple[str, list[tuple[str, int, bytes]]]] = []
+
+    def ask(client: str) -> None:
+        got.append(
+            (client, dnsbl.ask({"filtered": FILTERED_CLIENT, "bypassed": BYPASSED_CLIENT}[client], alias, rtype))
+        )
+
+    threads = [threading.Thread(target=ask, args=(client,)) for client in order.split()]
+    try:
+        for thread in threads:
+            thread.start()
+            assert asked.wait(5), "the first query never reached the upstream"
+            time.sleep(0.1)  # lets it join; one that comes later is judged alone
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(20)
+    assert len(got) == len(threads), f"no answer: {got!r}"
+    real = {_records(chain[-1])[0][2]} | (
+        {_records(_rr(target, AAAA, "64:ff9b::192.0.2.99"))[0][2]} if dnsbl.maps else set()
+    )
+    leaked = [(client, rrs) for client, rrs in got if client == "filtered" and real & {rr[2] for rr in rrs}]
+    assert leaked == [], f"in order {order}: {got!r}"
+
+
+@pytest.mark.parametrize("filtered_first", [False, True], ids=["bypassed-first", "filtered-first"])
+@pytest.mark.parametrize("alias", [None, "ipv4-only-alias"], ids=["itself", "alias"])
+def test_dns64_maps_a_listed_name_for_a_bypassed_client_only(
+    dnsbl: DnsblUnbound, alias: str | None, filtered_first: bool
+) -> None:
+    """Issue #6070: DNS64 asks for the A record itself, in a query that has no client."""
+    name = f"{alias}-{int(filtered_first)}.example." if alias else IPV4_ONLY
+    cname = [f"{name} 300 IN CNAME {IPV4_ONLY}"] if alias else []
+    address = _rr(IPV4_ONLY, A, REAL[A])
+    dnsbl.upstream.zone |= {(IPV4_ONLY, A): [address], (IPV4_ONLY, AAAA): []}
+    dnsbl.upstream.zone |= {(name, A): [*cname, address], (name, AAAA): cname}
+    order = [BYPASSED_CLIENT, FILTERED_CLIENT, OTHER_CLIENT, BYPASSED_CLIENT]
+    if filtered_first:
+        order = [FILTERED_CLIENT, *order]
+    answers = [(client, dnsbl.ask(client, name, AAAA)) for client in order]
+    mapped = [_rr(IPV4_ONLY, AAAA, "64:ff9b::192.0.2.99")] if dnsbl.maps else []  # REAL[A] in the prefix of DNS64
+    real, sinkhole = _records(*cname, *mapped), _blocked(name, AAAA)
+    if alias and not dnsbl.maps:
+        sinkhole = real  # a lone CNAME is not judged (issue #6071)
+    assert answers == [(c, real if c == BYPASSED_CLIENT else sinkhole) for c in order], f"in order: {answers!r}"
+    assert dnsbl.ask(FILTERED_CLIENT, name, A) == _blocked(name, A), "an A query afterwards"
+
+
+def test_a_filtered_client_that_joins_dns64s_own_query_is_blocked(
+    dnsbl: DnsblUnbound, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The A query DNS64 makes for a bypassed client's AAAA query is one a client's A query can join."""
+    alias = "joins-dns64.example."
+    chain = _chain(alias, IPV4_ONLY, A)
+    dnsbl.upstream.zone |= {
+        (alias, A): chain,
+        (IPV4_ONLY, A): chain[1:],
+        (alias, AAAA): chain[:1],
+        (IPV4_ONLY, AAAA): [],
+    }
+    asked, release = threading.Event(), threading.Event()
+    answer = dnsbl.upstream.answer
+
+    def hold(wire: bytes) -> bytes:
+        if [(q.name.lower(), q.qtype) for q in dnswire.parse(wire).questions] == [(alias, A)]:
+            asked.set()
+            release.wait(5)
+        return answer(wire)
+
+    monkeypatch.setattr(dnsbl.upstream, "answer", hold)
+    first = threading.Thread(target=dnsbl.ask, args=(BYPASSED_CLIENT, alias, AAAA if dnsbl.maps else A))
+    got: list[list[tuple[str, int, bytes]]] = []
+    second = threading.Thread(target=lambda: got.append(dnsbl.ask(FILTERED_CLIENT, alias, A)))
+    first.start()
+    try:
+        assert asked.wait(5), "the A query for the bypassed client never reached the upstream"
+        second.start()
+        time.sleep(0.1)  # lets it join; one that comes later is judged alone
+    finally:
+        release.set()
+        first.join(20)
+        second.join(20)
+    assert got == [_blocked(alias, A)]
 
 
 def test_a_chain_that_reaches_no_listed_name_is_answered_from_the_cache(dnsbl: DnsblUnbound) -> None:
