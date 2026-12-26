@@ -168,14 +168,14 @@ var wantBoundaries = []string{"snapshot", "work-list", "extras", "change-detecti
 	"dnsblip", "publish-dnsbl", "geoip-sets", "ip", "recompute", "suppression", "uber", "publish-ip", "apply", "post-hook",
 	"settle", "kill-states", "end"}
 
-// WHEN the loop takes its snapshot THEN it reads the adapter once, holds that revision's settings and, for a walk of every
-// feed alone (an apply Update, or a manual Update of both scopes), keeps the pending token as the adapter wrote it, in
-// memory: a retry, scheduled or one-scope walk never builds all a pending change added, so it may not settle it (issue #4621).
+// WHEN the loop takes its snapshot THEN it reads the adapter once, holds that revision's settings and, for an Update of both
+// scopes, which builds all that a pending change asks for (issue #6095), keeps the pending token as the adapter wrote it, in
+// memory: a one-scope Update does not build all of it, so it may not settle it (issue #4621).
 func TestTheSnapshotReadsTheAdapterOnceAndKeepsTheTokenInMemory(t *testing.T) {
 	for _, tc := range []struct {
 		trigger, scope, want string // want: the token kept, as JSON ("" for none)
 	}{{"apply", "both", `"tok-of-the-snapshot"`}, {"manual", "both", `"tok-of-the-snapshot"`}, {"manual", "ip", ""},
-		{"manual", "dnsbl", ""}, {"retry", "both", ""}, {"scheduled", "both", ""}} {
+		{"manual", "dnsbl", ""}, {"retry", "both", `"tok-of-the-snapshot"`}, {"scheduled", "both", `"tok-of-the-snapshot"`}} {
 		t.Run(tc.trigger+"/"+tc.scope, func(t *testing.T) {
 			fx := loopAnswering(t, plainReply)
 			u := fx.updater(t, Request{Trigger: tc.trigger, Scope: tc.scope, Force: "none"})

@@ -223,10 +223,9 @@ func (u *updater) snapshot() error {
 	if u.service != nil {
 		u.service.Hide(secrets(st))
 	}
-	// Only a walk of every feed of this snapshot, an apply Update or a manual Update of both scopes, builds all a pending
-	// change added, so only its apply may settle the change (issue #4621): a retry, scheduled or one-scope Update leaves it
-	// pending, for the apply Update it asks for. changeDetection takes the token back from a Reload that may not build it all.
-	if u.req.Trigger == "apply" || u.req.Trigger == "manual" && u.scope() == "both" {
+	// Every Update of both scopes builds all that a pending change of this snapshot asks for (issue #6095), so its apply settles the change; a
+	// one-scope Update leaves it pending (issue #4621). changeDetection takes the token back from a Reload that may not build it all.
+	if u.scope() == "both" {
 		u.token, u.fileToken = st.PendingToken(), st.FileToken()
 	}
 	u.sinks.Line(false, "Core Updater: settings revision %d\n", snap.Revision)

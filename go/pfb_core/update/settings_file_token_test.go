@@ -213,9 +213,9 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 	}
 }
 
-// WHEN an Update other than a walk of every feed applies THEN the change still waits (issue #4621); a manual Update of both scopes settles it, and so does the apply of a switched-off package. The file
+// WHEN an Update of one scope applies THEN the change still waits (issue #4621); any of both scopes settles it (issue #6095), and so does the apply of a switched-off package. The file
 // before it, placed again, waits after each of them.
-func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
+func TestOnlyAnUpdateOfBothScopesSettlesASettingsFilesToken(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		req   Request
@@ -226,8 +226,8 @@ func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
 		{name: "apply with the package off", req: Request{Trigger: "apply"}, off: true},
 		{name: "manual, ip", req: Request{Trigger: "manual", Scope: "ip", Force: "parse"}, waits: true},
 		{name: "manual, dnsbl", req: Request{Trigger: "manual", Scope: "dnsbl", Force: "parse"}, waits: true},
-		{name: "scheduled", req: Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, waits: true},
-		{name: "retry", req: Request{Trigger: "retry", Feeds: []string{"ipv4:A_v4"}}, waits: true},
+		{name: "scheduled", req: Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}},
+		{name: "retry", req: Request{Trigger: "retry", Feeds: []string{"ipv4:A_v4"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newFileFixture(t)

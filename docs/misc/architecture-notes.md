@@ -2689,7 +2689,8 @@ cadence, their pending occurrences and outcomes live in Core (`schedule_state.js
 entries an earlier version wrote stay and are ignored since issue #3996). Core's scheduler starts an `apply` (pending change,
 which it reads as the adapter's `platform.pendingApply`, as a settings file's `pendingToken` that is not the
 one Core applied last (issue #5713)) or a `retry` (a `*.fail` marker of an enabled feed, or a
-missing DNSBL manifest) at a quarter hour with nothing else due (issue #4599; the PHP tick asked for these before). A waiting
+missing DNSBL manifest) at a quarter hour with nothing else due (issue #4599; the PHP tick asked for these before). With something due, the
+`scheduled` Update applies the pending change itself (issue #6095). A waiting
 apply comes first, since it builds the DNSBL data too; the scheduled-work switch holds all of them back (issue #5029).
 Every install and upgrade drops the PHP state file and the retired ledger entries once (`pfb_core_service()`).
 
@@ -2714,8 +2715,8 @@ Because ADR-40/ADR-10 make apply cheap, a due Update applies a detected change *
 starts it (nothing forced), the ADR-42 detector gates reparse, and ADR-40 (the v2 apply's mirror compare and
 `pfb_apply_alias_delta_files()`) / ADR-10 (pfB-DNS's zero-downtime swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone, and so is the
 optional quiet-hours window that could hold a change back (`pfb_quiet_hours`, the Automatic Apply Window; removed with issue #5991):
-a detected change is applied by the Update that finds it, and a saved one by **Run Now** or by the
-apply Update Core starts at the next quarter hour with nothing else due and scheduled work on (an HA receive's notice starts it at once,
+a detected change is applied by the Update that finds it, and a saved one by **Run Now** or by the one
+Update of the next quarter hour with scheduled work on, whatever else is due (an HA receive's notice starts it at once,
 or when it ends, if an Update runs).
 
 ### Operator surface — the Update page & the knobs

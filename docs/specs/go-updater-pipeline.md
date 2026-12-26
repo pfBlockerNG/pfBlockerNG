@@ -274,26 +274,34 @@ data changed (`go/pfb_core/update/worklist/worklist.go` `walk`, `go/pfb_core/upd
 selected Blacklist category that has its list and its download and whose parse settings are not those the list was made with. The record
 beside the lists (`<name>.parsed.src.xxhash128`), a digest of the normalized download and of the settings the parse reads, says so. Two
 settings are not part of it, so that an `apply` alone does not follow them: `requireConverterScripts` and the ET IQRisk categories. It
-now also covers the list scripts that ran, where a list made with a script had an empty record; such a list is still never reused. A
-script counts with its name and its content, and a Starlark script with every `.star` file of the list-script folders, as it can `load`
-each of them: the digest of those files is made once for the IP feeds and once for the DNSBL feeds of an Update. So the
-first `apply` after the upgrade parses each feed with a list script once. A list without a record file is left alone. So is a feed whose
-saved download came from another source than the feed has now, as a changed source waits for the feed's next check: `<name>.orig.src`
+now also says whether a list script made the list, where such a list had an empty record, but not which script (issue #6095). So the
+first `apply` after the upgrade parses each feed with a list script once, and no other feed. A list without a record file is left alone. A changed source
+waits for the feed's next check and is no reason to parse, while another changed setting is followed from the saved download of the former source (issue #6095), as long as the same
+parser reads it: the second line of `<name>.parsed.src.xxhash128` names what read the download last (`reader`). When that differs, or is missing as after the upgrade,
+every changed setting waits with the source. `<name>.orig.src`
 names the source of the download, by a digest, and is published with it. Without that file, as after the upgrade, the download counts as the feed's present
 source, and the first `apply` or check that comes to the feed writes it. A DNSBL list is left alone while no ICANN suffixes are
 loaded, as a parse would leave out the hostnames of its Adblock rules. A feed on Hold that
-has its list and no list script is compared too, in every Update that comes to it, and is parsed again when they differ; it stays held when
+has its list is compared too, in every Update that comes to it, and is parsed again when they differ; it stays held when
 its pre-script cannot run. A feed whose folder cannot be recovered is reported, as nothing of it can be compared, and is not left
-pending for it: the next `apply` compares it. A feed of which only a list script cannot run is reported and not parsed. That does not
-hold for a script that the list was made with and whose file is then deleted, as the list no longer matches. For a post-script the feed is parsed
-once. For a pre-script each `apply` runs the feed, which keeps its list, without a request and without being left pending, until the
+pending for it: the next `apply` compares it. A feed of which only a list script cannot run is reported and not parsed. When a setting changed
+too and it is the pre-script that cannot run, each `apply` runs the feed, which keeps its list, without a request and without being left pending, until the
 script is back or no longer selected: on Hold it is held, else it fails (`script_failed`). The feeds that an `apply` parses again are not left pending while it runs either, as a pending feed is downloaded. The
 apply is recorded as owed (`applyOwed` in `updater.json`) before the first parse instead: when it fails, defers, is refused or is killed, the
-scheduler asks for another one, which builds and loads the sets from the lists that are there and parses only what still differs. A
-scheduled, retry or manual Update that succeeds before it leaves the apply owed when a list differed from its feed's settings as that Update began, as it
-may have left that feed out (`Plan.Differs`). A manual Update of both scopes, which settles every saved change, records the apply as owed itself
-when it does not run a feed whose settings differ, as a forced download leaves out one set to Never that has its list
+scheduler asks for another one, which builds and loads the sets from the lists that are there and parses only what still differs
 (`go/pfb_core/update/feedstage/feedstage.go` `SettingsChanged`, `go/pfb_core/update/worklist/worklist.go` `Build`).*
+
+*Amendment 2026-12-26 (issue #6095, owner decisions): a `scheduled` or `retry` Update that finds a change waiting or an apply owed also does all
+that an `apply` does, applies once and settles both, also when a due feed fails. Its work list is that of an `apply` and that of what
+is due. A feed in both runs once, as the due one. In any Update, when the run of a feed whose parse settings changed makes no new list, as its download fails or holds no entry,
+it parses the saved download with them, unless the run did just that, and its result stays that of the download, unless only this parse fails: then the feed fails with it (`Run`). A download without an entry does not replace the saved one then.
+None of the three asks the source of a feed that is past the retry cap, nor does their pass after a changed Extra; the file of a Blacklist
+category, which the provider's folder holds, is read whatever the cap. A `manual` Update, forced or not, also parses the saved
+download of each feed of its scope whose settings changed and that it does not run (`followSettings`). An `apply` Update still runs when a change waits and nothing is due.
+A list script is no parse setting: another one, a removed one or an edited one waits for the feed's own time, as a changed source does. The check of a feed that is due
+runs the script also when the source is unchanged (`Change.Checked`), and an Update that comes to the feed without a check of it, such as a
+manual one without a force, reuses the list. A feed on Hold or of a group updated `Never` that has its list and its saved download takes another script only when it is
+parsed for a force or for a changed setting (`go/pfb_core/update/worklist/worklist.go` `buildBoth`, `go/pfb_core/update/feedstage/feedstage.go` `Run`).*
 
 *Amendment 2026-12-25 (issue #5907): MaxMind requires current data, so nothing keeps an older copy of it. There is no switch for the CSV
 download, a stored `hold` of a `geoip` feed reads as `enabled`, and a new country database makes the Update that builds the IP lists
@@ -661,9 +669,9 @@ in the apply request:
 {"version": 1, "revision": 123, "settings": {...}, "platform": {"pendingToken": "..."}}
 ```
 
-The apply settles exactly that token (`apply.inc:5617`), so a change marked while the Update ran stays pending. Only an
-`apply` Update or a `manual` Update of scope `both` hands it back: a `retry`, `scheduled` or one-scope walk never builds all a
-pending change added, so it hands no token and settles nothing (issue #4621). Nor does a Reload of both scopes while a change waits
+The apply settles exactly that token (`apply.inc:5617`), so a change marked while the Update ran stays pending. Every
+Update of scope `both` hands it back (issue #6095): a one-scope Update does not build all of a
+pending change, so it hands no token and settles nothing (issue #4621). Nor does a Reload of both scopes while a change waits
 and an enabled group has a Domain/AS list, which it does not resolve again (issue #5831).
 
 *Amendment 2026-12-23 (issue #5713): a platform that renders its settings into a file (`--settings-file`) has no marker for an

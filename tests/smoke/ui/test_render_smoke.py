@@ -577,6 +577,20 @@ def test_edit_list_scripts_says_which_names_are_reserved(webui: WebUI) -> None:
     assert "<code>pfB_</code> (in any letter case)" in resp.text, "the editor does not say that pfB_ names are reserved"
 
 
+def test_the_pages_say_when_a_list_script_runs_and_what_a_scheduled_update_applies(webui: WebUI) -> None:
+    """Issue #6095: a changed list script waits for its feed's time, and a scheduled Update applies saved settings."""
+    for path, wanted in (
+        (
+            "/pfblockerng/pfblockerng_edit_list_scripts.php",
+            "runs when that list is downloaded, when it is checked at its scheduled time",
+        ),
+        ("/pfblockerng/pfblockerng_hooks.php", "cron: scheduled update, which also applies saved settings that wait"),
+        ("/pfblockerng/pfblockerng_hooks.php", "update: automatic update that only applies saved settings"),
+    ):
+        text = " ".join(re.sub(r"<[^>]+>", "", webui.get(path).text).split())
+        assert wanted in text, f"{path}: expected {wanted!r}"
+
+
 def test_edit_list_scripts_says_a_script_runs_as_cores_account(webui: WebUI) -> None:
     """Issue #4229: the Update worker runs a list script with Core's credentials, so the page's warning names Core's
     account, not root."""

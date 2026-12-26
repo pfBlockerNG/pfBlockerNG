@@ -87,8 +87,8 @@ func readUpdaterState(dir string) updaterState {
 }
 
 // ApplyOwed reports whether the Updater's state in dir records an apply as owed: one failed (a firewall reload it did not launch
-// included) or began to parse feeds again after a changed setting, or a manual Update left out a feed with one (issue #5909), and none
-// has made that good since. Core's scheduler then asks for an apply Update.
+// included), or an Update began to parse saved downloads again after a changed setting (issue #5909), and none of both scopes
+// has made that good since. The next quarter hour's Update then does what an apply does (issue #6095).
 func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
 }
@@ -524,7 +524,7 @@ func (u *updater) changeDetection() error {
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
 		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
-		ExtrasChanged: u.extrasOut.Changed, ApplyOwed: u.state.ApplyOwed,
+		ExtrasChanged: u.extrasOut.Changed, ApplyOwed: u.state.ApplyOwed, ChangeWaits: PendingApply(u.stateDir, u.settings),
 		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
@@ -539,9 +539,8 @@ func (u *updater) changeDetection() error {
 		u.token, u.fileToken = nil, ""
 	}
 	// Until the settle succeeds, the earlier pending feeds and every feed this Update runs stay pending: an apply that
-	// defers or fails, or a stage that fails, leaves them to the next Update. For a feed that an apply only parses again
+	// defers or fails, or a stage that fails, leaves them to the next Update. For a feed that is only parsed again
 	// (worklist.Item.Reparse) an apply is owed from here on instead.
-	u.state.ApplyOwed = u.state.ApplyOwed || plan.Differs
 	held := slices.Concat(u.pending, plan.PendingFeeds)
 	for _, item := range plan.Items {
 		if item.Reparse {
@@ -692,9 +691,13 @@ func (u *updater) runFeeds(kinds ...string) error {
 		case "changed", "reparsed":
 			u.changed[item.Feed.Name] = true
 		case "failed":
+			outcome := "its last list stays"
+			if r.Followed {
+				outcome = "its saved download was processed again with the changed settings"
+			}
 			stage := map[string]string{"script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage]
 			failed = &apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
-				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; its last list stays"+refusedAccess(item.Feed, r.Reason))}
+				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; "+outcome+refusedAccess(item.Feed, r.Reason))}
 			switch r.Reason {
 			case "no_usable_entry":
 				failed.Params = map[string]any{"lines": r.UnreadLines, "skipped": r.SchemeSkipped}
@@ -707,6 +710,10 @@ func (u *updater) runFeeds(kinds ...string) error {
 			}
 		}
 		u.didFeed(item, r, failed)
+		if r.Followed { // the copy that Core has was parsed too, and nothing failed on it
+			u.changed[item.Feed.Name] = true
+			u.did("reload/" + item.Feed.ID)
+		}
 		if failedTransfer(r) {
 			if err := u.countFailure(item.Feed.Name); err != nil {
 				return err
@@ -1017,8 +1024,8 @@ func (u *updater) applyPrefixes() []string {
 // request is the apply's version 2 request: every ip-set, ip-aggregate and the geo-catalog the store holds, and every
 // removal, within the scope (applyPrefixes). Taken from the store, it also hands
 // the apply what an earlier Update published and no apply took. While the package is off it lists none of them: the
-// apply takes the package's aliases down. The token is the Updater's own snapshot's, and only an apply Update or a manual
-// Update of both scopes has one (issue #4621), but not a Reload that may not build all of the change (issue #5831).
+// apply takes the package's aliases down. The token is the Updater's own snapshot's, and only an Update of both scopes
+// has one (issue #4621), but not a Reload that may not build all of the change (issue #5831).
 func (u *updater) request() (apply.Request, error) {
 	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), Issues: u.issues,
 		PendingToken: u.token, Settings: u.applySettings, Reload: u.state.ReloadOwed}
@@ -1161,11 +1168,10 @@ func emptyFile(f *os.File) bool {
 	return err != nil || fi.Size() == 0
 }
 
-// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded, but
-// for that of an Update that may have left out a feed with changed settings (worklist.Plan.Differs), an owed firewall
+// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded, an owed firewall
 // reload by any apply that launched one. It reports whether the state changed.
 func (u *updater) owe(res apply.Result) bool {
-	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both" && !u.plan.Differs
+	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
 	if paid {
 		u.state.ApplyOwed = false

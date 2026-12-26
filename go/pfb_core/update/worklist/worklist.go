@@ -61,9 +61,9 @@ type Input struct {
 	Stages map[string]*feedstage.Stage
 	// ExtrasChanged: an Extra of this Update changed its data (today's $dcc_changed).
 	ExtrasChanged bool
-	// ApplyOwed: an apply is owed (issue #4598, issue #5909), until one of both scopes succeeds, but in an Update whose plan Differs; a
-	// scheduled Update with nothing changed runs the pass, which applies it.
-	ApplyOwed bool
+	// ApplyOwed: an apply is owed (issue #4598, issue #5909), until one of both scopes succeeds.
+	// ChangeWaits: a saved change waits for one. With either, a scheduled or retry Update also does what an apply does (issue #6095).
+	ApplyOwed, ChangeWaits bool
 	// GeoIPChanged: this Update's GeoIP conversion changed the country lists (the Extras stage, sub-slice 9f; today's
 	// geoip.update).
 	GeoIPChanged bool
@@ -94,7 +94,7 @@ type Item struct {
 	// Stopped is why the feed is not run this Update (its folder could not be recovered, or a kept probe or a fail marker
 	// could not be handled): no change and no outcome, so the occurrence stays pending.
 	Stopped string
-	// Reparse: an apply runs the feed only because a changed setting makes another list of its saved download (issue #5909). The
+	// Reparse: the item is there only because a changed setting makes another list of the feed's saved download (issue #5909). The
 	// caller leaves it out of the pending feeds, which are downloaded, and records an apply owed instead.
 	Reparse bool
 	// Marker is a Blacklist category's provider update marker, when it exists: the caller removes it once every category
@@ -108,10 +108,6 @@ type Plan struct {
 	Decision Decision
 	// Refused are the feeds an apply does not run, of which a list script cannot run: the caller reports that (RefusedListScripts).
 	Refused []feedstage.Feed
-	// Differs: this Update, which is no apply, leaves an apply owed (issue #5909), as a feed's list was made with other settings than
-	// its own when the Update began: any such feed while an apply is owed already, else, in a manual Update of both scopes, which
-	// settles every saved change, one that the Update does not run.
-	Differs bool
 	// PendingFeeds are the feeds still pending once this plan is run: the caller's next state (Input.PendingFeeds). A plan
 	// that builds hands every pending feed it can to the stage: as changed, unless the walk checked it, whose verdict stands;
 	// a feed that keeps its list (keepsList) is held, and counts as built, as does a feed its check found unchanged or past the retry
@@ -149,6 +145,9 @@ type builder struct {
 // Build decides the work of one Update, after the lifetime lock and the snapshot. It writes only the record of a kept
 // probe body's source, by a rename, and it drops a kept probe body whose source is not the feed's now (issue #4038).
 func Build(ctx context.Context, in Input) (Plan, error) {
+	if (in.Trigger == "scheduled" || in.Trigger == "retry") && (in.ApplyOwed || in.ChangeWaits) {
+		return buildBoth(ctx, in)
+	}
 	b := &builder{ctx: ctx, in: in, recovered: map[string]error{}}
 	scope := "both"
 	if in.Trigger == "manual" {
@@ -186,31 +185,28 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	reparse := map[string]bool{} // the feeds an apply parses again from their saved download
-	var refused []feedstage.Feed
-	if in.Trigger == "apply" {
-		kept := cands[:0]
+	if in.Trigger != "manual" {
 		for _, c := range cands {
-			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) {
+			if c.capped() { // only a manual Update asks its source again today; it leaves pending, as a feed that its check finds so does
+				delete(b.pending, c.feed.ID)
+			}
+		}
+	}
+	all := cands
+	if in.Trigger == "apply" {
+		cands = nil // those of all that it runs whatever their settings
+		for _, c := range all {
+			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) && !c.capped() {
 				b.pending[c.feed.ID] = true
 			}
 			if source, ok := probeIdentity(c); ok && c.stop == "" && fetched(c) && !present(c.path(feedstage.CopySource)) {
 				_ = dropStaleValidators(c, source) // a download of before the record gets one; without it the next apply tries again
 			}
-			switch {
-			case b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)):
-			case c.stop == "feed_folder_unrecoverable": // nothing can be compared: reported, and a later apply compares
-			case c.stop == "" && fetched(c) && c.stage.SettingsChanged(c.feed):
-				reparse[c.feed.ID] = true
-			default:
-				if c.stop == "" && len(c.stage.RefusedListScripts(c.feed)) > 0 {
-					refused = append(refused, c.feed)
-				}
-				continue
+			if b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)) ||
+				c.stop == "feed_folder_unrecoverable" { // nothing can be compared: reported, and a later apply compares
+				cands = append(cands, c)
 			}
-			kept = append(kept, c)
 		}
-		cands = kept
 	}
 	var plan Plan
 	switch {
@@ -218,20 +214,13 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		plan = b.scheduled(cands)
 	case in.Trigger == "apply":
 		// the pending feeds, which settle adds, the custom lists, as a pass runs them, and the categories of a new download, as
-		// the walk runs them (a stopped one carries the marker, which keeps it), or never published, and the feeds to parse again, for
-		// which the stage asks no source: no probe, no outcome, no Extras
-		plan = Plan{Decision: Now, Refused: refused}
+		// the walk runs them (a stopped one carries the marker, which keeps it), or never published: no probe, no outcome, no
+		// Extras
+		plan = Plan{Decision: Now}
 		for _, c := range cands {
 			switch {
 			case c.stop == "feed_folder_unrecoverable":
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{}))
-			case reparse[c.feed.ID]:
-				item := b.prepare(c, feedstage.Change{Force: "parse"})
-				if keepsList(c) { // the stage follows the change, or holds one whose pre-script cannot run
-					item = b.hold(c, "none")
-				}
-				item.Reparse = item.Stopped == ""
-				plan.Items = append(plan.Items, item)
 			case c.feed.Custom:
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Force: "none"}))
 			case c.marker != "":
@@ -247,15 +236,71 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		plan = b.walk(cands, true, nil)
 	}
 	plan = b.settle(plan, cands)
-	runs := map[string]bool{}
-	for _, item := range plan.Items {
-		runs[item.Feed.ID] = true
+	if in.Trigger == "apply" || in.Trigger == "manual" {
+		plan = b.followSettings(plan, all)
 	}
-	settles := in.Trigger == "manual" && scope == "both"
-	plan.Differs = in.Trigger != "apply" && (in.ApplyOwed || settles) && slices.ContainsFunc(cands, func(c candidate) bool {
-		return (in.ApplyOwed || !runs[c.feed.ID]) && (c.stop == "" || c.stop == "credential_missing") && !c.feed.Custom && fetched(c) &&
-			c.stage.SettingsChanged(c.feed)
+	return plan, nil
+}
+
+// followSettings has the plan of an apply or a manual Update parse the saved download of each of cands whose settings changed and that it does
+// not run, or stopped (issues #5909, #6095). The run of any other follows its settings, also when its download fails (feedstage.Stage.Run). Of the feeds that an apply does not run it reports those of which a list script cannot run.
+func (b *builder) followSettings(plan Plan, cands []candidate) Plan {
+	items := map[string]Item{}
+	for _, item := range plan.Items {
+		items[item.Feed.ID] = item
+	}
+	var again []Item
+	for _, c := range cands {
+		item, runs := items[c.feed.ID]
+		switch {
+		case runs && item.Stopped == "":
+		case c.settingsChanged():
+			c.stop = "" // the saved download needs no credential
+			parse := b.prepare(c, feedstage.Change{Force: "parse"})
+			if keepsList(c) { // the stage follows the change, or holds one whose pre-script cannot run
+				parse = b.hold(c, "none")
+			}
+			if parse.Reparse = parse.Stopped == ""; parse.Reparse || !runs {
+				again = append(again, parse)
+			}
+		case b.in.Trigger == "apply" && !runs && c.stop == "" && len(c.stage.RefusedListScripts(c.feed)) > 0:
+			plan.Refused = append(plan.Refused, c.feed)
+		}
+	}
+	plan.Items = append(again, plan.Items...)
+	return plan
+}
+
+// buildBoth decides the work of a scheduled or retry Update while a change waits or an apply is owed (issue #6095): what an apply does with
+// the settings, then what is due. A feed that both name runs as the due one, whose check stands and whose run follows its settings whatever the
+// source answers; for one that is stopped, such as without its credential, the saved download is parsed too.
+func buildBoth(ctx context.Context, in Input) (Plan, error) {
+	in.ApplyOwed, in.ChangeWaits = false, false
+	change := in
+	change.Trigger = "apply"
+	plan, err := Build(ctx, change)
+	if err != nil {
+		return Plan{}, err
+	}
+	due, err := Build(ctx, in)
+	if err != nil {
+		return Plan{}, err
+	}
+	runs := map[string]Item{}
+	for _, item := range due.Items {
+		runs[item.Feed.ID] = item
+	}
+	plan.Items = slices.DeleteFunc(plan.Items, func(item Item) bool {
+		again, ok := runs[item.Feed.ID]
+		return ok && (!item.Reparse || again.Stopped == "")
 	})
+	plan.Items = append(plan.Items, due.Items...)
+	plan.Refused = slices.DeleteFunc(plan.Refused, func(f feedstage.Feed) bool { _, ok := runs[f.ID]; return ok })
+	for _, id := range due.PendingFeeds {
+		if !slices.Contains(plan.PendingFeeds, id) {
+			plan.PendingFeeds = append(plan.PendingFeeds, id)
+		}
+	}
 	return plan, nil
 }
 
@@ -381,7 +426,7 @@ func (b *builder) consumeFail(c candidate, item Item) Item {
 }
 
 // scheduled is pfb_core_update_scheduled(): a walk when a feed is named, a fail marker or the missing DNSBL manifest asks
-// for one, else the pass of a changed Extra, or of an owed apply (issue #4598).
+// for one, else the pass of a changed Extra.
 func (b *builder) scheduled(cands []candidate) Plan {
 	due := len(b.in.Feeds) > 0 || b.in.ManifestMissing || b.buildable(cands) || slices.ContainsFunc(cands, func(c candidate) bool {
 		return c.walked && c.stop == "" && present(c.path(".fail")) || c.downloaded()
@@ -393,7 +438,7 @@ func (b *builder) scheduled(cands []candidate) Plan {
 			pending[id] = true
 		}
 		return b.walk(cands, false, pending)
-	case !b.in.ExtrasChanged && !b.in.ApplyOwed:
+	case !b.in.ExtrasChanged:
 		return Plan{Decision: Nothing}
 	}
 	return b.pass(cands, "none")
@@ -402,6 +447,16 @@ func (b *builder) scheduled(cands []candidate) Plan {
 // fetched reports whether c's lists and the download they came from are there: lists put back after a reboot have none (#5002).
 func fetched(c candidate) bool {
 	return feedstage.ListsPublished(c.dir, c.feed) && present(c.path(".orig"))
+}
+
+// settingsChanged reports whether the list of c, which is no Custom List, was made of its saved download with other settings than its own.
+func (c candidate) settingsChanged() bool {
+	return (c.stop == "" || c.stop == "credential_missing") && !c.feed.Custom && fetched(c) && c.stage.SettingsChanged(c.feed)
+}
+
+// capped reports whether the source of c is not asked again today: a transferred feed past the retry cap. A geoip feed asks no source.
+func (c candidate) capped() bool {
+	return c.feed.SkipFeedPassed && transfers(c.feed) && c.feed.Format != "geoip"
 }
 
 // unpublished reports whether c is a Blacklist category that can run and was never published, whose file the provider's
@@ -416,7 +471,10 @@ func unpublished(c candidate) bool {
 func (b *builder) pass(cands []candidate, force string) Plan {
 	plan := Plan{Decision: Now}
 	for _, c := range cands {
+		capped := b.in.Trigger != "manual" && c.capped() // the source is not asked again today
 		switch {
+		case capped && !present(c.path(".orig")):
+			continue
 		case force != "parse" && c.stop == "" && keepsList(c):
 			plan.Items = append(plan.Items, b.hold(c, force)) // as the walk holds it; a Reload holds none
 			continue
@@ -433,7 +491,7 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 		// A custom list compares its own text, and a Reload reads no verdict (feedstage).
 		if !c.feed.Custom && force == "none" {
 			change.Verdict = feedstage.VerdictUnchanged
-			if c.stop == "" && (present(c.path(".fail")) || !fetched(c) || c.downloaded()) {
+			if c.stop == "" && !capped && (present(c.path(".fail")) || !fetched(c) || c.downloaded()) {
 				change.Verdict = feedstage.VerdictChanged
 			}
 		}
@@ -483,7 +541,7 @@ func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool
 		if item.Stopped == "" && !forceAll {
 			v := b.check(c)
 			item.Change.Verdict, item.Change.Reason, item.Outcome, item.Stopped = v.verdict, v.reason, v.outcome, v.stop
-			item.Checked, item.Probed = v.stop == "", v.probed
+			item.Checked, item.Change.Checked, item.Probed = v.stop == "", v.stop == "", v.probed
 			if v.stop != "" {
 				item.Change = feedstage.Change{}
 			}

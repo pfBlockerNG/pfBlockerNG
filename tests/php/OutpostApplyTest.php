@@ -348,29 +348,37 @@ final class OutpostApplyTest extends TestCase
 	public static function triggersThatSettle(): array
 	{
 		return [
-			'a retry walks its failed feeds alone'   => ['retry', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
-			'a scheduled walk takes its due feeds'   => ['scheduled', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
-			'a manual Update walks every feed'       => ['manual', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
+			// issue #6095: these two build all of a change that waits, as an apply does
+			'a retry with the change it read'        => ['retry', ['pendingToken' => 'tok-7', 'due' => TRUE], 'tok-7', 'applied', FALSE, 'both'],
+			'a scheduled Update with the change it read' => ['scheduled', ['pendingToken' => 'tok-7', 'due' => TRUE], 'tok-7', 'applied', FALSE, 'both'],
+			// a change marked after they read the settings
+			'a retry that hands no token'            => ['retry', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
+			'a scheduled Update that hands no token' => ['scheduled', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
+			// a change marked after they read the token of the one before
+			'a retry with an older token'            => ['retry', ['pendingToken' => 'tok-8', 'due' => TRUE], 'tok-7', 'waiting', TRUE, 'both'],
+			'a scheduled Update with an older token' => ['scheduled', ['pendingToken' => 'tok-8', 'due' => TRUE], 'tok-7', 'waiting', TRUE, 'both'],
+			'a manual Update with an older token'    => ['manual', ['pendingToken' => 'tok-8', 'due' => TRUE], 'tok-7', 'waiting', TRUE, 'both'],
+			'an apply Update with an older token'    => ['apply', ['pendingToken' => 'tok-8', 'due' => TRUE], 'tok-7', 'waiting', TRUE, 'both'],
+			'a manual Update walks every feed'       => ['manual', ['pendingToken' => 'tok-7', 'due' => TRUE], 'tok-7', 'applied', FALSE, 'both'],
 			'a manual Update of one scope'           => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'ip'],
 			// issue #5831: a Reload beside a Domain/AS list, which it does not resolve
 			'a manual Update that hands no token'    => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
-			// the due flag alone, so that the trigger and the scope decide, not the change that waits
-			'a retry with nothing marked'            => ['retry', ['due' => TRUE], NULL, 'waiting', FALSE, 'both'],
-			'a scheduled walk with nothing marked'   => ['scheduled', ['due' => TRUE], NULL, 'waiting', FALSE, 'both'],
+			// the due flag alone, so that the scope decides, not the change that waits
+			'a retry with nothing marked'            => ['retry', ['due' => TRUE], NULL, 'applied', FALSE, 'both'],
+			'a scheduled Update with nothing marked' => ['scheduled', ['due' => TRUE], NULL, 'applied', FALSE, 'both'],
 			'one scope with nothing marked'          => ['manual', ['due' => TRUE], NULL, 'waiting', FALSE, 'ip'],
 			'both scopes with nothing marked'        => ['manual', ['due' => TRUE], NULL, 'applied', FALSE, 'both'],
-			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
+			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7', 'due' => TRUE], 'tok-7', 'applied', FALSE, 'both'],
 		];
 	}
 
 	/**
-	 * issue #4621 (owner, 2026-12-11): only a walk of every feed of its snapshot, an apply or a manual Update of both scopes,
-	 * settles a pending change. WHEN an HA receive waits for its apply and a retry, scheduled or one-scope manual Update's apply,
-	 * or that of a manual Update that hands no token for it (issue #5831), completes THEN the receive's apply record stays waiting and the change stays pending, the due flag included: that walk
-	 * never built all the receive added.
+	 * issues #4621 and #6095: only an Update of both scopes builds all of a pending change, so only that one settles it. WHEN an HA receive
+	 * waits for its apply and that of a one-scope manual Update, or of an Update that does not hand its token (issue #5831), completes THEN the
+	 * receive's apply record stays waiting and the change stays pending, the due flag included.
 	 */
 	#[DataProvider('triggersThatSettle')]
-	public function testOnlyAWalkOfEveryFeedSettlesAReceivesPendingChange(string $trigger, array $pending, ?string $token, string $record, bool $still,
+	public function testOnlyAnUpdateOfBothScopesSettlesAReceivesPendingChange(string $trigger, array $pending, ?string $token, string $record, bool $still,
 	    string $scope = 'ip'): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['openRecord' => TRUE] + $pending + ['apply' => [
@@ -382,7 +390,8 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(0, $r['exit'], $r['log']);
 		$this->assertSame($record, $r['applyRecord']['outcome'] ?? NULL, "a {$trigger} Update's apply record");
 		$this->assertSame($still, $r['pending'], "after a {$trigger} Update, the change is pending");
-		$this->assertSame($record === 'waiting', $r['ledgerPending'], "the due flag after a {$trigger} Update");
+		$this->assertSame($record === 'waiting' && $trigger !== 'apply', $r['ledgerPending'],
+			"the due flag after a {$trigger} Update: an apply takes it as it starts");
 	}
 
 	/**

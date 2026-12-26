@@ -90,7 +90,7 @@ the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-l
   [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached, unless it has ended by then. An Update a caller asked for
   fails, with the reason in its log, which `GetUpdate` answers, and is the caller's to ask for again: a platform that asked for an
   `apply` Update and sees it end as failed has to ask again, unless its [settings file](#settings-backends) carries the
-  `pendingToken` of the change, for which Core asks again itself, but only on its schedule: at a quarter hour with nothing else due, and
+  `pendingToken` of the change, for which Core asks again itself, but only on its schedule: at a quarter hour, and
   not while scheduled work is off. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
 - **Who may reach the socket:** the platform must give access to the socket's folder to nobody but the Outpost's and Core's users. Whoever can
   listen at `PATH` receives the jobs with their data (settings with their secrets, and the descriptors that go with them), and
@@ -394,13 +394,14 @@ The document may carry one member more, `pendingToken` (issue #5713), so that a 
 restart of Core and of the platform: a string of 1 to 64 printable ASCII characters (`0x21` to `0x7e`), which the platform makes
 new for each change that needs an apply and otherwise leaves as it was. Core records the token it applied last (`appliedToken` in
 `updater.json`), and the change waits for an apply while the file holds another one. It then counts as `platform.pendingApply`
-does for the adapter: Core starts the `apply` Update at the next quarter hour with nothing else due and scheduled work on, or
+does for the adapter: with scheduled work on, the one Update of the next quarter hour applies the change, a `scheduled` one when something
+is due and else an `apply` ([a waiting change](#a-waiting-change)); or Core starts the `apply` Update
 at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` ([when it ends](#update-and-schedule), if an Update runs).
 
-- **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
+- **What settles it:** any Update of scope `both` (every one but a `manual` Update of one scope) whose apply succeeded, and only the token that
   Update read at its start: one placed while it runs still waits. A Reload (`forceParse` alone) does not settle it while an enabled group has a
   Domain/AS list (`whoisConvert`), which it does not resolve again (issue #5831). An Update whose apply fails, or that is skipped or ends before its record,
-  leaves the change waiting, and so does a `retry`, `scheduled` or one-scope Update (as issue #4621).
+  leaves the change waiting, and so does a one-scope Update (as issue #4621).
 - **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last, as after
   a rollback before any Update took up the change. Once an Update began to build the lists of another file, or an
   `apply` Update began to take the package down for one that switches it off, the earlier file waits when it is placed again,
@@ -1293,6 +1294,12 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   Nothing due starts nothing. Core reads `settings/ingest` again first. While `packageDisabled` is true (issue #4563) it plans
   and reserves nothing and starts only the `apply` of a change that waits for one (see
   [the Core Updater loop](#the-core-updater-loop)). While `scheduledWorkDisabled` is true it starts nothing at all (issue #5029).
+- <a id="a-waiting-change"></a>**A waiting change (issue #6095).** A quarter hour starts one Update at most, which runs with the settings as they are when it
+  starts. With something due it is the `scheduled` one. While a change waits for an apply, or an apply is owed, that Update also does what an
+  `apply` does ([StartUpdate](#startupdate)), applies once and settles the change, whether or not a due feed fails. It asks the sources
+  of the feeds that are due and of those that an `apply` downloads, and of no other. With nothing due the quarter hour starts the `apply`
+  Update. When the apply fails, the change goes on waiting and the next quarter hour's Update tries again. A change saved while an
+  Update runs waits for the next one, unless the running one has yet to read the settings.
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
   the Outpost's maintenance run that tells Core is up to 15 minutes away. A failed read keeps the values in Core's memory, is logged
@@ -1501,7 +1508,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 |---|---|---|
 | `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
 | `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) or whose saved download is gone, every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
-| `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope`, `forceParse` and `forceDownload` are refused |
+| `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due; while a change waits or an apply is owed, also what `apply` runs | none: `scope`, `forceParse` and `forceDownload` are refused |
 
 What `forceDownload` downloads again, whether it is due or not and without asking the source whether it changed (issue #5906):
 
@@ -1514,25 +1521,33 @@ What `forceDownload` downloads again, whether it is due or not and without askin
 
 A feed whose body turns out unchanged is not parsed again without `forceParse`, but for one with a list script, one whose parse settings changed (below) and a typed Custom
 List. With it every feed of the scope is parsed again, whatever `forceDownload` is, one that `scheduled` leaves out from its saved
-download, without a request. Only a feed that `forceDownload` downloads while its credential set lacks a value is not run.
+download, without a request. Only a feed that `forceDownload` downloads while its credential set lacks a value is not run, unless its parse settings changed (below).
 
-An `apply` parses a feed or a Blacklist category again, without asking its source, when a setting that its parse reads is not the one its list was made with: a
-list script, a CIDR limit, the format or another one, but not `requireConverterScripts` or the ET IQRisk categories. An edited script counts as another one, and for a Starlark script so does a
-change of any `.star` file in the script folders, as it can `load` each of them. A feed that was never downloaded is downloaded. A changed
-source waits for the feed's next check: while the saved download came from another source than the feed has, an `apply` leaves the feed
-alone, whatever else changed. A DNSBL feed is not parsed again for a changed setting while the ICANN suffix list cannot be read. A pending feed whose credential set lacks a
-value is not parsed: the Update that runs it once the value is there follows its settings too.
+An `apply` parses a feed or a Blacklist category again, without asking its source, when a setting that its parse reads is not the one its list was made with: Suppression,
+a CIDR limit, the format or another one, but not `requireConverterScripts`, the ET IQRisk categories or a list script. When an Update that comes to such
+a feed downloads it and that makes no new list, as the source does not answer or the download cannot be used, the saved download is parsed with the setting in its place; a download that failed
+is still reported, and so is a saved download that cannot be parsed when the new one has no entry. A download without any entry does not replace the saved one then; the next check asks for it again. A feed that was never downloaded is downloaded, but for one past the retry cap, whose source only a
+`manual` Update asks again that day.
 
-An `apply` also reports a feed whose list script cannot run (`list_script_refused`), and does not parse it for that alone, unless that script
-was there when the list was made: a feed whose post-script was deleted is parsed once more, and for a deleted pre-script each `apply`
-runs the feed, which keeps its list and fails (`script_failed`), or on `hold` is held.
+A changed list script (another one selected, one removed, or its file or one that it loads edited) waits for the feed's own time, as a changed source does (issue #6095).
+The Update whose check finds the feed due runs the script, on the saved download when the source is unchanged. So does each Update that parses the feed for another
+reason: a new download, a changed parse setting, `forceParse` or `forceDownload`. A feed set to `Never` or on `hold` that has its list and its saved download has no such time, so
+only those other reasons give it the new script. A script that waits leaves no change pending and no apply owed.
 
-A `manual` Update without a force follows a changed parse setting too, and so for a feed on `hold`. One of both scopes that leaves out a feed with such a change, as
-`forceDownload` alone does for one set to `Never`, leaves an apply owed ([below](#update-command-version-2)), which follows it.
+A changed
+source waits for the feed's next check: an `apply` does not parse the feed for it. When another setting changes too, or later, the saved download of the former source is parsed
+with it (issue #6095), but only while what reads that download is what read it last: the parser that the format and the URL of an IP feed choose, that of a `geoip` feed, and the
+split of an ET IQRisk file. Otherwise every changed setting waits with the source, and so it does for a list of an earlier version, which does not say what read its download. A forced parse does not wait. When nothing can be read of the saved download, the feed fails
+(`no_usable_entry`) and keeps its list. A DNSBL feed is not parsed again for a changed setting while the ICANN suffix list cannot be read.
+
+An `apply` also reports a feed whose list script cannot run (`list_script_refused`), and does not parse it for that alone.
+
+A `manual` Update follows a changed parse setting too, in every feed of its scope, whatever it forces (issue #6095). Of a feed that it does not download, such as one set to `Never` with `forceDownload` alone, or one whose credential set lacks a value, it parses
+the saved download.
 
 A feed set to `Never` or on `hold` that has its list and its saved download is downloaded again by `feeds` and `all` alone. When that
 download fails, the feed keeps its list and nothing retries it. A feed that has no list yet is downloaded once, by an `apply`, by a
-`manual` Update of its scope, forced or not, by a scheduled Update that comes to every feed because an apply is owed or an Extra changed,
+`manual` Update of its scope, forced or not, by a scheduled Update while an apply is owed or a change waits, or that comes to every feed because an Extra changed,
 or, on `hold`, when its schedule comes to it. So is one whose saved download is gone, as after a power loss with
 `/var` on a RAM disk: the same Updates download it and retry it as one that was just added, and its list stays in use until the feed
 has been downloaded and its new list made (issue #6055). A download whose pre-script or parse fails is not saved, so each Update that comes to the feed asks for it again, as for one that was just added;
@@ -2685,12 +2700,12 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   What its apply was requested to load is recorded beside what the other applies were. The `pre` hook fires
   only when a pass runs. Exit status 75 of the apply makes the Update `skipped`, 2 fails it; what an apply that failed
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
-  snapshot's, as the settings read gave it, and only an `apply` Update or a `manual` Update of scope `both` hands one:
-  only a walk of every feed of that snapshot builds all a pending change added. A Reload (`forceParse` alone) of scope `both` hands none
+  snapshot's, as the settings read gave it, and only an Update of scope `both` hands one:
+  only that builds all of a pending change of that snapshot. A Reload (`forceParse` alone) of scope `both` hands none
   while a change waits and an enabled group has a Domain/AS list (issue #5831): it does not resolve the list, so the
-  change may be a new text of that list, which only another Update takes. A `retry`, `scheduled` or one-scope
-  `manual` Update hands none, and the apply of an Update that hands none for these reasons settles nothing and moves no HA apply record (of a Reload's, only while a change waits); the change stays pending for the
-  `apply` Update it asks for (issue #4621). The apply replaces a pending-changes marker that holds no valid token with a
+  change may be a new text of that list, which only another Update takes. A one-scope
+  `manual` Update hands none, and its apply settles nothing and moves no HA apply record (issue #4621); nor does that of an Update of scope `both` that hands none, or the token of an earlier change, while
+  a change waits. The change stays pending for the next Update that takes it. The apply replaces a pending-changes marker that holds no valid token with a
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
@@ -2744,7 +2759,7 @@ writes no result and exits 2. A field that is `null` is absent; an unknown field
 | `scope` | `ip`, `dnsbl` or `both`; `both` when absent |
 | `pendingToken` | 1 to 64 printable ASCII characters other than the space; compared and stored, never parsed |
 | `settings` | a string of base64 characters: `platform.applySettings` of the settings read the Update began with, which the apply uses in place of the current settings (issue #5990); without it the apply uses the current ones. pfSense's alone: the nftables Outpost ignores it |
-| `lifecycle` | `{"lifecycle": "install", "pkgOp": ...}` with `pkgOp` absent or one of `install`, `upgrade`, `reinstall`, `delete`; absent by default. The install lifecycle a package resync recorded, which an `apply` Update carries (issue #4599): the apply removes the record it equals |
+| `lifecycle` | `{"lifecycle": "install", "pkgOp": ...}` with `pkgOp` absent or one of `install`, `upgrade`, `reinstall`, `delete`; absent by default. The install lifecycle a package resync recorded, which any Update but a `manual` one carries (issue #4599): the apply removes the record it equals |
 | `reload` | a boolean; `false` when absent. `true` asks for the firewall reload an earlier apply reported not launched: the apply takes the path with a rule change and launches the reload, though config.xml's rules compare equal (issue #4598) |
 | `resources` | a list of resources (below) |
 | `removed` | a list of the ids whose resources left the configuration |
@@ -2757,7 +2772,7 @@ checks the request's shape, and the apply honours `scope` when it acts: `dnsbl` 
 (`ip-set/DNSBLIP/*`) alone (issue #4564). Each of `resources` and `removed` is still
 refused over 4,096 entries with `<list> holds more than 4096 entries`, a check that runs before the combined bound.
 
-For an `apply` Update or a `manual` Update of scope `both`, Core writes `pendingToken` as the settings read gave it (`platform.pendingToken`) and does not validate it. It leaves the token out of a Reload that may not have built the change ([above](#the-core-updater-loop), issue #5831): pfSense's apply of a `manual` Update without a token settles nothing while its marker is pending. The apply reads
+For every Update of scope `both`, whatever its trigger, Core writes `pendingToken` as the settings read gave it (`platform.pendingToken`) and does not validate it. It leaves the token out of a Reload that may not have built the change ([above](#the-core-updater-loop), issue #5831): pfSense's apply of a `manual` Update without a token settles nothing while its marker is pending. The apply reads
 a value outside the rule above as no token, so the request is not refused for it (issue #4263, owner 2026-11-23). When the pending-changes
 marker still holds such a token, the apply replaces it by a fresh mark (what was pending stays pending, for the next apply
 to settle) and files the issue `pending-marker` `apply`
@@ -2845,14 +2860,11 @@ table it could not remove or re-block, and keeps no retry state: a failed apply 
 Core records an apply owed after any apply that failed (a non-zero exit other than 2 and 75, a signal or an unreadable
 result), and while one is owed its scheduler asks for an `apply` Update on a quarter hour with nothing due and
 scheduled work on; that Update builds the DNSBL data and applies the store again under the Update lock. A
-scheduled Update with feeds or Extras due but nothing changed runs its pass for the same reason. An
-`apply` that parses feeds again after a changed setting (issue #5909) records the debt before it parses the first: whatever then ends
+scheduled or retry Update does so too, beside the work that is due ([a waiting change](#a-waiting-change)). An
+`apply` that parses feeds again after a changed setting (issue #5909) records the debt before it parses the first, and so does any other Update that does: whatever then ends
 it, a crash, a deferral and a refused request included, a later apply loads their new lists. In an
 apply an unchanged table whose `ip/<alias>/apply` ledger entry is open is replaced from its mirror. The debt is paid by an
-apply of both scopes that succeeded, but not by that of a scheduled, retry or manual Update at whose start the list of a feed was made
-with other settings than the feed has now: such an Update may leave that feed out, so the `apply` Update is still asked for
-(issue #5909). A manual Update of both scopes, which settles every saved change, records the debt itself when it leaves out a feed whose
-settings changed since its list was made. An owed reload is paid by any apply that launched one. A failed apply that
+apply of both scopes that succeeded, so after a one-scope Update that recorded it the `apply` Update is still asked for. An owed reload is paid by any apply that launched one. A failed apply that
 wrote no result line, or one Core cannot read whole, owes the firewall reload too: it may have needed one it did not launch.
 
 Besides the pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is
@@ -3478,7 +3490,7 @@ move of 4.0's list scripts into Core when the resync could not make it (issue #4
 `GetUpdateFailures` lists as old (`pfb_country_data_notice()`, issue #5907), the DNSBL apply entry's reading, and log
 maintenance unless Core reports an Update running or a pass runs. Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
-`platform.pendingApply`), and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
+`platform.pendingApply`; with something due, the `scheduled` Update applies it), and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
 feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds). The apply comes before any
 retry. While `scheduledWorkDisabled` is set, the quarter hour starts none of it: no apply for a change that waits, no retry for a
 missing DNSBL manifest or a failed feed, and no feed that is due. Pinned by `CoreMaintenanceTest`,

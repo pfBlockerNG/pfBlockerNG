@@ -53,7 +53,7 @@ func testFeed(kind, state, format, source string) Feed {
 // detect is stage 6 for the tests: sub-slice 9d probes a transferred feed before the stage runs and hands Run its verdict.
 // A forced run, a custom list and a whois feed get none: Run reads no verdict there.
 func detect(s *Stage, f Feed, force string) Change {
-	change := Change{Verdict: VerdictChanged, Force: force}
+	change := Change{Verdict: VerdictChanged, Force: force, Checked: true}
 	if force != "none" || s.validate(f, change) != "" || f.Custom || f.WhoisConvert || f.Format == "whois" || f.Format == "asn" {
 		return Change{Force: force}
 	}
@@ -189,8 +189,7 @@ func TestProxyUnusableRefusesWithoutDialingAndKeepsLastGood(t *testing.T) {
 }
 
 // Hold is "download once" (spec §3 stage 3, "Hold with a published list"): a Hold feed is held while its published list
-// exists, unless a resolved script asks for its download to be parsed again; without a list it parses its download, or
-// downloads once when it has none.
+// exists, a resolved script or not (issue #6095); without a list it parses its download, or downloads once when it has none.
 func TestHoldsDisabledBaselineAndWithoutBaseline(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, preScript, postScript, want string
@@ -200,8 +199,8 @@ func TestHoldsDisabledBaselineAndWithoutBaseline(t *testing.T) {
 	}{
 		{name: "hold with a list and without its download downloads once", state: "hold", verdict: VerdictChanged, hasList: true, want: "changed", requests: 1},
 		{name: "held with a list and a download", state: "hold", hasList: true, hasOrig: true, want: "held"},
-		{name: "held baseline with a pre-script", state: "hold", preScript: "ip_pre_test.sh", hasOrig: true, hasList: true, want: "reparsed"},
-		{name: "held baseline with a post-script", state: "hold", postScript: "ip_post_test.sh", hasOrig: true, hasList: true, want: "reparsed"},
+		{name: "held baseline with a pre-script", state: "hold", preScript: "ip_pre_test.sh", hasOrig: true, hasList: true, want: "held"},
+		{name: "held baseline with a post-script", state: "hold", postScript: "ip_post_test.sh", hasOrig: true, hasList: true, want: "held"},
 		{name: "held with a list and a pre-script that is gone", state: "hold", preScript: "ip_pre_gone.sh", hasOrig: true, hasList: true, want: "held"},
 		{name: "hold without a list parses its download", state: "hold", hasOrig: true, want: "reparsed"},
 		{name: "hold never downloaded downloads once", state: "hold", verdict: VerdictChanged, want: "changed", requests: 1},
