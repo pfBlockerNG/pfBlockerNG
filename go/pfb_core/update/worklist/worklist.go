@@ -74,6 +74,9 @@ type Input struct {
 	// its name, before this Update, as the Core Updater's state counts them (today's pfb_failures() greps the error log).
 	SkipFeed int
 	Failures map[string]int
+	// Unmade are the feeds whose source last answered with a download that then failed at its script or its parse, which is not saved: a
+	// quarter hour does not ask for it again because it is missing (issue #6116).
+	Unmade []string
 	// BlacklistDir is the database folder ($pfb['dbdir']) the Extras stage publishes each Blacklist provider into: the
 	// category <id>/<id>_<category> and, after a new download, the provider's update marker <id>/<id>.update. Each
 	// selected category of schedule's categoryProviders (Settings["schedule"], categoryUpdates on) is a DNSBL feed
@@ -189,6 +192,8 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		for _, c := range cands {
 			if c.capped() { // only a manual Update asks its source again today; it leaves pending, as a feed that its check finds so does
 				delete(b.pending, c.feed.ID)
+			} else if in.Trigger != "apply" && b.downloadMissing(c) { // an apply has its own rule, below
+				b.pending[c.feed.ID] = true
 			}
 		}
 	}
@@ -444,6 +449,39 @@ func (b *builder) scheduled(cands []candidate) Plan {
 	return b.pass(cands, "none")
 }
 
+// DownloadMissing reports whether a scheduled Update of in downloads a feed because its saved download is missing (issue #6116). It writes
+// nothing, and it reads of in only Settings, Stages, SkipFeed, Failures and Unmade.
+func DownloadMissing(in Input) bool {
+	b := &builder{in: in}
+	return slices.ContainsFunc(b.feeds("both"), func(f listed) bool {
+		stage := in.Stages[f.Kind]
+		if stage == nil || !feedstage.ValidName(f.Name) {
+			return false
+		}
+		f.SkipFeedPassed = b.capPassed(f.Name)
+		return b.downloadMissing(candidate{feed: f.Feed, stage: stage, dir: stage.Paths.FeedDir, marker: f.marker})
+	})
+}
+
+// downloadMissing reports whether c is downloaded at a quarter hour, though it is not due, as its saved download is missing: not past the
+// retry cap, country data included, which no Update would find there either, and not when its last download made no list (Unmade).
+func (b *builder) downloadMissing(c candidate) bool {
+	if c.feed.Custom || c.marker != "" || c.stop != "" || c.feed.SkipFeedPassed || slices.Contains(b.in.Unmade, c.feed.ID) ||
+		present(c.path(".orig")) || keepsList(c) {
+		return false
+	}
+	if c.feed.Format == "whois" || c.feed.Format == "asn" {
+		return validListSource(c.feed)
+	}
+	_, refused := c.stage.Request(c.feed)
+	return refused == ""
+}
+
+// capPassed reports whether the feed so named failed as often today as the skipfeed limit allows.
+func (b *builder) capPassed(name string) bool {
+	return b.in.SkipFeed != 0 && b.in.Failures[name] >= b.in.SkipFeed
+}
+
 // fetched reports whether c's lists and the download they came from are there: lists put back after a reboot have none (#5002).
 func fetched(c candidate) bool {
 	return feedstage.ListsPublished(c.dir, c.feed) && present(c.path(".orig"))
@@ -611,7 +649,7 @@ func (b *builder) check(c candidate) verdict {
 		// Read on this machine, so the cap spares no source; past it the stage leaves no fail marker, and nothing retries the feed.
 		return changed(OutcomeSuccess)
 	}
-	if b.in.SkipFeed != 0 && b.in.Failures[f.Name] >= b.in.SkipFeed {
+	if b.capPassed(f.Name) {
 		// Not downloaded, so no stage run removes the marker: consumed here, as the former PHP pfb_update_check() did.
 		if removeIfExists(c.path(".fail")) != nil {
 			return verdict{stop: "fail_marker_remove_failed"}
@@ -777,7 +815,7 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 		if stage == nil || stage.Fetcher == nil {
 			return nil, fmt.Errorf("no feed stage for %s feeds", f.Kind)
 		}
-		f.SkipFeedPassed = b.in.SkipFeed != 0 && b.in.Failures[f.Name] >= b.in.SkipFeed
+		f.SkipFeedPassed = b.capPassed(f.Name)
 		c := candidate{feed: f.Feed, stage: stage, dir: stage.Paths.FeedDir, walked: f.walked, marker: f.marker}
 		err, done := b.recovered[c.dir]
 		if !done {

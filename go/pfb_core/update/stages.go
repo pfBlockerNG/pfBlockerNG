@@ -490,17 +490,68 @@ func (u *updater) top1mWhitelist() {
 	}
 }
 
+// zone is the zone the days are counted in.
+func (l *Loop) zone() (*time.Location, error) {
+	if l.Zoneinfo == "" {
+		return time.Local, nil
+	}
+	b, err := os.ReadFile(l.Zoneinfo)
+	var zone *time.Location
+	if err == nil {
+		zone, err = time.LoadLocationFromTZData("", b)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the zone file cannot be read: %w", err)
+	}
+	return zone, nil
+}
+
+// unmade are the feeds whose last download failed at its script or its parse (worklist.Input.Unmade).
+func (st updaterState) unmade() (ids []string) {
+	for _, w := range st.OpenWork {
+		if id, ok := strings.CutPrefix(w.Work, "feed/"); ok && w.Stage != "download" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// DownloadMissing reports whether a scheduled Update that loop starts now, with the Updater's state in dir, downloads a feed because its saved
+// download is missing (worklist.DownloadMissing). What cannot be read reports none.
+func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
+	snap := map[string]map[string]any{}
+	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "credentials", "ingest"} {
+		v, err := st.GetClear(id)
+		if err != nil {
+			return false
+		}
+		snap[id] = v
+	}
+	state, err := loadUpdaterState(dir)
+	if err != nil {
+		return false
+	}
+	zone, err := loop.zone()
+	if err != nil {
+		return false
+	}
+	if state.FailuresDay != loopNow().In(zone).Format(time.DateOnly) {
+		state.Failures = nil
+	}
+	stage := func(folder string) *feedstage.Stage {
+		return &feedstage.Stage{Paths: feedstage.Paths{FeedDir: filepath.Join(loop.DBDir, folder), GeoIPDir: loop.ccDir()},
+			Fetcher: &feedfetch.Fetcher{RsyncBin: loop.RsyncBin}}
+	}
+	ip := stage("original")
+	return worklist.DownloadMissing(worklist.Input{Settings: snap, Stages: map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage("dnsbl")},
+		SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.unmade()})
+}
+
 // changeDetection is stages 6 and 7: the work list, its change detection and the decision whether anything is due.
 func (u *updater) changeDetection() error {
-	zone := time.Local
-	if u.loop.Zoneinfo != "" {
-		b, err := os.ReadFile(u.loop.Zoneinfo)
-		if err == nil {
-			zone, err = time.LoadLocationFromTZData("", b)
-		}
-		if err != nil {
-			return fmt.Errorf("the zone file cannot be read: %w", err)
-		}
+	zone, err := u.loop.zone()
+	if err != nil {
+		return err
 	}
 	_, manifestErr := u.store.Get(dnsbl.ManifestID, nil)
 	// A manual request without a force is none, as the update program reads it.
@@ -525,7 +576,7 @@ func (u *updater) changeDetection() error {
 		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		ExtrasChanged: u.extrasOut.Changed, ApplyOwed: u.state.ApplyOwed, ChangeWaits: PendingApply(u.stateDir, u.settings),
-		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
+		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.unmade(),
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
 	if err != nil {

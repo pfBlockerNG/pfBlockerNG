@@ -33,18 +33,10 @@ func (f *fixture) added(t *testing.T) {
 	}
 }
 
-// asks are the requests that the Update named so makes for a feed that was just added: a scheduled check names no feed of a list set to
-// Never, a retry finds nothing due.
-func asks(keep, when string) int32 {
-	if when == "a retry" || keep == "Never" && when == "a scheduled check" {
-		return 0
-	}
-	return 1
-}
-
 // Scenario Outline: the saved download of a feed set to Never or on Hold is gone
 // GIVEN such a feed with its list, and one that was just added
-// WHEN an Update runs THEN it asks the source of both alike, and the list is replaced by the new one;
+// WHEN any Update runs THEN it asks the source of both once, and the list is replaced by the new one: a scheduled Update and a retry too, though
+// they name no feed set to Never, or none (issue #6116);
 // WHEN any other Update but a forced download of all feeds follows THEN neither source is asked again.
 func TestAKeptFeedWithoutItsDownloadIsAsJustAdded(t *testing.T) {
 	t.Parallel()
@@ -55,21 +47,14 @@ func TestAKeptFeedWithoutItsDownloadIsAsJustAdded(t *testing.T) {
 				for what, take := range map[string]func(*fixture, *testing.T){"lost": (*fixture).lost, "added": (*fixture).added} {
 					f, hits, _ := keptFixture(t, keep)
 					take(f, t)
-					want := asks(name, when)
 					plan, results := f.update(t, in)
-					if hits.Load() != want || len(plan.PendingFeeds) != 0 {
-						t.Fatalf("%s: expected %d requests and nothing pending, actual %d, %q, %+v", what, want, hits.Load(), plan.PendingFeeds, results)
-					}
-					if want == 0 {
-						if what == "lost" {
-							f.wantList(t, when, "1.2.3.4\n")
-						}
-						continue
+					if hits.Load() != 1 || len(plan.PendingFeeds) != 0 {
+						t.Fatalf("%s: expected one request and nothing pending, actual %d, %q, %+v", what, hits.Load(), plan.PendingFeeds, results)
 					}
 					f.wantList(t, what, "5.6.7.8\n")
 					for next, in := range quiet {
-						if f.update(t, in); hits.Load() != want {
-							t.Fatalf("%s, then %s: expected no further request, actual %d", what, next, hits.Load()-want)
+						if f.update(t, in); hits.Load() != 1 {
+							t.Fatalf("%s, then %s: expected no further request, actual %d", what, next, hits.Load()-1)
 						}
 					}
 				}
@@ -148,7 +133,8 @@ func failedTransfer(results []feedstage.Result) bool {
 // GIVEN such a feed with its list, a retry cap of 2 and a server that is down
 // WHEN Updates run, one after the other
 // THEN each asks the source, until the second failure; from then on a check of a feed on Hold asks nothing, holds it and removes its marker,
-// and a manual Update, which has no cap, still asks. A feed set to Never is never checked, so its marker stays until a failure past the cap.
+// and a manual Update, which has no cap, still asks. A feed set to Never is never checked, so its marker stays until a failure past the cap;
+// a scheduled Update asks its source all the same while its download is missing (issue #6116).
 func TestTheRetryCapStopsTheChecksOfAFeedWithoutItsDownload(t *testing.T) {
 	t.Parallel()
 	type step struct {
@@ -160,7 +146,7 @@ func TestTheRetryCapStopsTheChecksOfAFeedWithoutItsDownload(t *testing.T) {
 	for name, steps := range map[string][]step{
 		"Hold": {{"an apply", 1, true, "failed"}, {"a scheduled check", 2, true, "failed"}, {"a scheduled check", 2, false, "held"},
 			{"a retry", 2, false, ""}, {"a plain Update", 3, false, "failed"}},
-		"Never": {{"an apply", 1, true, "failed"}, {"a scheduled check", 1, true, ""}, {"a plain Update", 2, true, "failed"},
+		"Never": {{"an apply", 1, true, "failed"}, {"a scheduled check", 2, true, "failed"}, {"a scheduled check", 2, true, ""},
 			{"a retry", 2, true, ""}, {"a plain Update", 3, false, "failed"}},
 	} {
 		t.Run(name, func(t *testing.T) {

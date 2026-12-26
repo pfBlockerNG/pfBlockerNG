@@ -1300,6 +1300,13 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   of the feeds that are due and of those that an `apply` downloads, and of no other. With nothing due the quarter hour starts the `apply`
   Update. When the apply fails, the change goes on waiting and the next quarter hour's Update tries again. A change saved while an
   Update runs waits for the next one, unless the running one has yet to read the settings.
+- <a id="a-missing-download"></a>**A missing download (issue #6116).** The saved download of a feed can go missing, as after a power loss with
+  `/var` on a RAM disk. The Update of the next quarter hour downloads each enabled feed that lacks it, also one on `hold` or set to `Never`, and
+  its list stays in use until the new one is made. With nothing due that is a `retry` Update; with something due the `scheduled` one does it. A
+  feed is left alone while it has failed as often that day as [`skipFeedLimit`](#projection-ingest) allows, lacks a value of its credential
+  set, or has a source or a format that Core refuses, and while the last failure of its source's download was at its script or its parse: such a
+  download is not saved, and only an Update that comes to the feed for another reason asks for it again. `scheduledUpdates` off and
+  `scheduledWorkDisabled` start none of this.
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
   the Outpost's maintenance run that tells Core is up to 15 minutes away. A failed read keeps the values in Core's memory, is logged
@@ -1546,10 +1553,9 @@ A `manual` Update follows a changed parse setting too, in every feed of its scop
 the saved download.
 
 A feed set to `Never` or on `hold` that has its list and its saved download is downloaded again by `feeds` and `all` alone. When that
-download fails, the feed keeps its list and nothing retries it. A feed that has no list yet is downloaded once, by an `apply`, by a
-`manual` Update of its scope, forced or not, by a scheduled Update while an apply is owed or a change waits, or that comes to every feed because an Extra changed,
-or, on `hold`, when its schedule comes to it. So is one whose saved download is gone, as after a power loss with
-`/var` on a RAM disk: the same Updates download it and retry it as one that was just added, and its list stays in use until the feed
+download fails, the feed keeps its list and nothing retries it. A feed that has no saved download is downloaded once, by an `apply`, by a
+`manual` Update of its scope, forced or not, or by the Update of the next quarter hour ([a missing download](#a-missing-download)). That is a feed that
+was just added, and one whose saved download is gone: the same Updates download it and retry it, and its list stays in use until the feed
 has been downloaded and its new list made (issue #6055). A download whose pre-script or parse fails is not saved, so each Update that comes to the feed asks for it again, as for one that was just added;
 but the schedule of a feed on `hold` comes to it again at its next time, not each quarter hour, as its list is still in use.
 A `whois` or `asn` feed set to `Never` or on `hold` that has its list is resolved again by `feeds` and `all` alone, also without its stored answer:
@@ -3491,9 +3497,9 @@ move of 4.0's list scripts into Core when the resync could not make it (issue #4
 maintenance unless Core reports an Update running or a pass runs. Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
 `platform.pendingApply`; with something due, the `scheduled` Update applies it), and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
-feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds). The apply comes before any
+feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), or for [a missing download](#a-missing-download). The apply comes before any
 retry. While `scheduledWorkDisabled` is set, the quarter hour starts none of it: no apply for a change that waits, no retry for a
-missing DNSBL manifest or a failed feed, and no feed that is due. Pinned by `CoreMaintenanceTest`,
+missing DNSBL manifest, a failed feed or a missing download, and no feed that is due. Pinned by `CoreMaintenanceTest`,
 `MaintenanceLogTest` and the Go scheduler tests.
 
 **Page saves and the package resync** (#3977). The General and CrowdSec saves send `StartUpdate` of `apply`
