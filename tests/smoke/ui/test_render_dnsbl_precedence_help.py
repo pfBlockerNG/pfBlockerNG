@@ -1,4 +1,4 @@
-"""The DNSBL page says which rule wins, and a DNSBL group says what Permit never opens (issue #5943).
+"""The DNSBL page says which rule wins, and a DNSBL group says what outranks Permit (issue #5943).
 
 Tier A (``ui_render``): both pages are rendered and the help text is read. ``tests/php/DnsblPrecedenceHelpTest.php``
 pins the same words off the box.
@@ -32,7 +32,10 @@ _FIELDS = (
     "An allow of a feed does not open them; the DNSBL Whitelist does.",
     "An allow of a feed does not open such a name; the DNSBL Whitelist does.",
 )
-_PERMIT = "It never opens what you block yourself, in a list or by a setting, nor what a rule marked $important blocks."
+_PERMIT = (
+    "Custom List entries, DNSBL Whitelist, Regex List, blocks from your settings and rules marked $important "
+    "still take precedence."
+)
 
 
 def _text(webui: WebUI, path: str, marker: str) -> str:
@@ -53,5 +56,5 @@ def test_the_dnsbl_page_shows_which_rule_wins(webui: WebUI) -> None:
         assert sentence in text, f"the DNSBL page does not show {sentence!r}"
 
 
-def test_the_dnsbl_group_editor_shows_what_permit_never_opens(webui: WebUI) -> None:
+def test_the_dnsbl_group_editor_shows_what_outranks_permit(webui: WebUI) -> None:
     assert _PERMIT in _text(webui, _GROUP, "Permit"), f"the DNSBL group editor does not show {_PERMIT!r}"

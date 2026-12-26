@@ -467,8 +467,8 @@ func TestEvaluateDomainUserRegexSovereign(t *testing.T) {
 		want  bool
 	}{
 		{"blocks with no allow", nil, nil, false},
-		{"beats a feed allow-regex ", nil, evRegexDB(evRx("r", "evil", PRIO_FEED_ALLOW)), false},
-		{"beats a feed important allow ", nil, evRegexDB(evRule{name: "r", pattern: "evil", band: PRIO_FEED_ALLOW_IMPORTANT, important: true}), false},
+		{"beats a feed allow-regex", nil, evRegexDB(evRx("r", "evil", PRIO_FEED_ALLOW)), false},
+		{"beats a feed important allow", nil, evRegexDB(evRule{name: "r", pattern: "evil", band: PRIO_FEED_ALLOW_IMPORTANT, important: true}), false},
 		{"beats a feed domain allow (whiteDB band 2)", map[string]whiteEntry{"evil.com": evWhite(false, false, 2)}, nil, false},
 		{"loses to the user whitelist", map[string]whiteEntry{"evil.com": evWhite(false, true, 0)}, nil, true},
 	} {
@@ -511,7 +511,7 @@ func TestEvaluateDomainWinningEntryAttribution(t *testing.T) {
 		whiteDB:          map[string]whiteEntry{"evil.com": evWhite(false, true, 0)},
 		feedGroupIndexDB: map[int]feedGroup{7: {"FeedA", "GroupA"}}})
 	if !got.inWhitelist {
-		t.Errorf("the winning regex still loses to the user whitelist (6 > 5): inWhitelist = false")
+		t.Errorf("the winning regex still loses to the user whitelist (8 > 7): inWhitelist = false")
 	}
 }
 

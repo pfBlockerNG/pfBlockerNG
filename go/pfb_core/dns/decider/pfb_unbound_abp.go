@@ -623,7 +623,7 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 
 	// --- Steps 2-4: reduce, classify, band
 	for _, r := range survivors {
-		// A surviving rule engages the numeric 6-band branch (vs today's fast path)
+		// A surviving rule engages the numeric branch (vs today's fast path)
 		// whenever it is $important, or a feed ALLOW (@@), or a feed regex.
 		if r.important || r.provenance == RULE_PROV_FEED && r.kind == DNSBL_KIND_ALLOW {
 			result.importantRules = true

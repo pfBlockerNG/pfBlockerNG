@@ -260,7 +260,7 @@ $section->addInput($feature('tldWildcard'))
 $section->addInput($lines('tldExclusions'))->setHelp('One domain or TLD per line that <strong>' . $label('tldWildcard') . '</strong> leaves alone.');
 $section->addInput($feature('tldAllow'))->setHelp('Block every TLD that is not in the list. Names under shared-hosting suffixes such as <code>github.io</code> are allowed as Baseline allows them, by <strong>Allow Shared-Hosting Suffixes (PSL PRIVATE)</strong> on the DNSBL page.');
 $section->addInput($lines('tldAllowList'))->setHelp('One TLD per line, for example <code>com</code>.');
-$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains: no DNSBL group of this policy, no later policy and not Baseline blocks them. The domains that this policy denies, and those in the Custom List of its groups, stay blocked.');
+$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains: no DNSBL group of this policy, no later policy and not Baseline blocks them. The domains that this policy denies, those in the Custom List of its groups, and those that <strong>' . $label('tldAllow') . '</strong> or <strong>' . $label('idnMode') . '</strong> of this policy blocks stay blocked.');
 $section->addInput(new Form_Input('top1mCount', $label('top1mCount'), 'number', $value('top1mCount'), array('min' => '1', 'max' => '1000000')));
 $section->addInput($lines('top1mInclusions'))->setHelp('One TLD per line. Only domains of these TLDs are permitted.');
 $section->addInput($feature('idnMode'))->setHelp('Block internationalized domain names.');

@@ -42,7 +42,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	{
 		$source = self::page('pfblockerng_dnsbl.php');
 		foreach ([
-			"block every IDN/\\'xn--\\' domain (blunt).</li></ul>'\n\t\t. 'An allow of a feed does not open a name blocked here; the <strong>DNSBL Whitelist</strong> does.",
+			"An allow of a feed does not open a name blocked here; the <strong>DNSBL Whitelist</strong> does.",
 			'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; the <strong>DNSBL Whitelist</strong> does. ',
 			'Requires <strong>Wildcard Blocking</strong>. An allow of a feed does not open such a name; the <strong>DNSBL Whitelist</strong> does.',
 		] as $text) {
@@ -50,11 +50,17 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		}
 	}
 
-	public function testPermitSaysWhatItNeverOpens(): void
+	public function testPermitSaysWhatStillTakesPrecedence(): void
 	{
 		$source = self::page('pfblockerng_category_edit.php');
-		$text = '<strong>Permit</strong> allows matching domains over ordinary feed blocks. It never opens what you block yourself, in a list or by a setting, nor what a rule marked <code>$important</code> blocks.';
-		$this->assertStringContainsString($text, $source);
-		$this->assertStringContainsString('<strong>Permit</strong> allows them over ordinary feed blocks. It never opens what you block yourself, in a list or by a setting, nor what a rule marked <code>\\$important</code> blocks.', $source);
+		$precedence = 'over ordinary feed blocks. <strong>Custom List</strong> entries, <strong>DNSBL Whitelist</strong>, <strong>Regex List</strong>, blocks from your settings and rules marked <code>%s</code> still take precedence.';
+		$this->assertStringContainsString('allows matching domains ' . sprintf($precedence, '$important'), $source);
+		$this->assertStringContainsString('allows them ' . sprintf($precedence, '\\$important'), $source);
+	}
+
+	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void
+	{
+		$this->assertStringContainsString("and those that <strong>' . \$label('tldAllow') . '</strong> or <strong>' . \$label('idnMode') . '</strong> of this policy blocks stay blocked.",
+			self::page('pfblockerng_group_policies.php'));
 	}
 }

@@ -211,9 +211,11 @@ whole-TLD entries of the TLD Blacklist belong to no row and have a band of their
 Blacklist, TLD Allow, IDN Always and IDN Confusable) have a band of their own (`PRIO_SETTING_BLOCK`),
 below the user's Custom List and Regex List and above every feed rule, `$important` included. Only the
 user's own allows lift them. When a feed's list holds the name too, they are asked again on the numeric
-path; without a feed's allow or regex loaded, the first match is still the one logged. A snapshot file
-from before has the user's rules at 5 and 6, which still outrank the settings, so it needs no new
-version; its TLD Blacklist entries keep the feed's band until the next Update.
+path; without a feed's allow or regex loaded, the first match is still the one logged. The TOP1M list
+of a Group Policy is a downloaded list, so it does not open such a name either, as in Baseline. A
+snapshot file from before has the user's rules at 5 and 6. It needs no new version: the user's allows
+still lift the settings, and a user's block ties with them, so the name stays blocked and only the rule
+logged can differ. Its TLD Blacklist entries keep the feed's band until the next Update.
 
 **Amended by issue #4286 (ported to devel by #4287): a `$badfilter` prunes only a rule of its own
 type.** `reconcile()` prunes a feed rule whose kind (block or allow) and signature both match a feed

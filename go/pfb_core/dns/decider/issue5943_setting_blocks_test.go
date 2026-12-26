@@ -2,6 +2,7 @@ package decider
 
 import (
 	"iter"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -40,7 +41,7 @@ func (c settingCase) decide(t *testing.T) *dnsblDecision {
 		if c.feeds[name] == nil {
 			continue
 		}
-		feed := manifestFeed{raw: strings.Join(c.feeds[name], "\n"), feed: name, group: name, logFlag: "1"}
+		feed := manifestFeed{raw: strings.Join(c.feeds[name], "\n"), feed: name, group: name, logFlag: "3"}
 		switch name {
 		case "CUSTOM":
 			feed.provenance = "user"
@@ -85,6 +86,9 @@ func (c settingCase) check(t *testing.T) {
 	} else if c.reported != "" && d.group != c.reported {
 		t.Errorf("%s: reported by %s, want %s", c.name, d.group, c.reported)
 	}
+	if got != "alert" && d.idnAlert != nil {
+		t.Errorf("%s: an alert for a name that a list holds", c.name)
+	}
 }
 
 func TestSettingBlocksOutrankFeedsAndYieldToTheUsersRules(t *testing.T) {
@@ -122,6 +126,19 @@ func TestSettingBlocksOutrankFeedsAndYieldToTheUsersRules(t *testing.T) {
 	}
 }
 
+// A feed's list holds the name too, but nothing of the feed is left in what is reported: the setting answers as it does alone.
+func TestASettingBlockIsReportedAsTheSettingsAlsoWhenAFeedHoldsTheName(t *testing.T) {
+	for setting, name := range map[string]string{"TLD Allow": "shop.ru", "IDN Always": "xn--mnchen-3ya.de", "IDN Confusable": "xn--pple-43d.com"} {
+		alone := settingCase{setting: setting, name: name}.decide(t)
+		for _, block := range []string{"||" + name + "^", name} {
+			both := settingCase{setting: setting, name: name, feeds: map[string][]string{"BLOCKS": {block}, "ALLOWS": {"@@||" + name + "^"}}}.decide(t)
+			if !reflect.DeepEqual(both, alone) {
+				t.Errorf("%s, a feed blocks %s: %+v, want %+v", setting, block, both, alone)
+			}
+		}
+	}
+}
+
 func TestSettingBlocksLeaveOtherNamesToTheFeeds(t *testing.T) {
 	type lists = map[string][]string
 	for label, c := range map[string]settingCase{
@@ -143,7 +160,7 @@ func TestSettingBlocksLeaveOtherNamesToTheFeeds(t *testing.T) {
 	}
 }
 
-// A snapshot file of an older version has the user's rules at bands 5 and 6. They keep outranking the settings.
+// A snapshot file of an older version has the user's rules at bands 5 and 6. Its allows open what a setting blocks, and its blocks hold.
 func TestUserRulesOfAnOlderSnapshotFileOutrankTheSettings(t *testing.T) {
 	cfg := evCfg()
 	cfg.tldAllow, cfg.tldAllowList, cfg.importantRules, cfg.whiteDB, cfg.dataDB = true, []string{"com"}, true, true, true

@@ -490,43 +490,42 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 		}
 	}
 
-	// blockedBySetting has the block of a setting decide.
-	blockedBySetting := func(b *settingBlock) {
-		isFound, blockBand = true, PRIO_SETTING_BLOCK
-		feed, group, groupOwner, groupOrigin = b.feed, b.group, b.group, "builtin"
-		bType, bEval = "Python", b.bEval
-		logType = cfg.builtinLogFlag // issue #3291: built-ins inherit the global mechanism
+	// The settings judge a name that no list holds, and on the numeric path also one that only a feed's list holds (issue #5943).
+	if !isFound || cfg.importantRules && blockBand < PRIO_SETTING_BLOCK {
+		setting, reported := blockOfSetting(qName, tld, cfg, containers)
+		if !isFound { // an alert is only for a name that no list holds
+			alert = reported
+		}
+		if setting != nil {
+			isFound, blockBand = true, PRIO_SETTING_BLOCK
+			feed, group, groupOwner, groupOrigin = setting.feed, setting.group, setting.group, "builtin"
+			bType, bEval = "Python", setting.bEval
+			logType = cfg.builtinLogFlag // issue #3291: built-ins inherit the global mechanism
+		}
 	}
 
-	if !isFound {
-		var setting *settingBlock
-		if setting, alert = blockOfSetting(qName, tld, cfg, containers); setting != nil {
-			blockedBySetting(setting)
-		}
-
-		if !isFound && qName != "" {
-			// User block-regex first, then the feed list. Each match is TIMED; a pattern over the warn ceiling logs once,
-			// and so does a list over it in total. A slow measurement is reported and never acted on.
-			for _, l := range [2]struct {
-				db             *regexDB
-				loaded, isUser bool
-			}{{containers.userRegexDB, cfg.userRegexDB, true}, {containers.regexDB, cfg.regexDB, false}} {
-				if !l.loaded {
-					continue
-				}
-				scan := newRegexScan(cfg.regex, "DNSBL_Regex", l.isUser)
-				scan.listOff = cfg.regexListOff
-				if name, rule := firstRegexMatch(l.db, qName, &scan); rule != nil {
-					isFound = true
-					feed = name
-					group = "DNSBL_Regex"
-					blockBand = rule.band
-					groupOwner = rule.groupOwner
-					groupOrigin = rule.groupOrigin
-					bEval = qName
-					logType = cfg.builtinLogFlag // issue #3291
-					break
-				}
+	if !isFound && qName != "" {
+		// User block-regex first, then the feed list. Each match is TIMED; a pattern over the warn ceiling logs once,
+		// and so does a list over it in total. A slow measurement is reported and never acted on.
+		for _, l := range [2]struct {
+			db             *regexDB
+			loaded, isUser bool
+		}{{containers.userRegexDB, cfg.userRegexDB, true}, {containers.regexDB, cfg.regexDB, false}} {
+			if !l.loaded {
+				continue
+			}
+			scan := newRegexScan(cfg.regex, "DNSBL_Regex", l.isUser)
+			scan.listOff = cfg.regexListOff
+			if name, rule := firstRegexMatch(l.db, qName, &scan); rule != nil {
+				isFound = true
+				feed = name
+				group = "DNSBL_Regex"
+				blockBand = rule.band
+				groupOwner = rule.groupOwner
+				groupOrigin = rule.groupOrigin
+				bEval = qName
+				logType = cfg.builtinLogFlag // issue #3291
+				break
 			}
 		}
 	}
@@ -577,11 +576,6 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 						bType = "DNSBL"
 						bEval = qName
 					}
-				}
-			}
-			if blockBand < PRIO_SETTING_BLOCK { // a feed's list was found first (issue #5943); an alert is only for a name no list holds
-				if setting, _ := blockOfSetting(qName, tld, cfg, containers); setting != nil {
-					blockedBySetting(setting)
 				}
 			}
 			inWhitelist = resolveNumericAllow(qName, qNameOriginal, isCname, cfg, containers.whiteDB, containers.allowRegexDB, containers.userAllowRegexDB, blockBand)

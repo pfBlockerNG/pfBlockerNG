@@ -12,7 +12,7 @@ ABP feed-regex (``$important``/``@@``) is deliberately NOT loaded here even
 though it reaches the same ``evaluate_domain`` call sites as user-regex: any
 ABP grammar flips ``important_rules`` True for the WHOLE snapshot, which
 reroutes every row in this module (regex/IDN/TLD Blacklist/TLD Allow) onto the
-numeric 6-band re-attribution site (``pfb_unbound.py`` ~6966) instead of the
+numeric re-attribution site (``pfb_unbound.py`` ~6966) instead of the
 fast-path site (~6929) this module actually puts under live proof. That numeric
 path is already pinned off-appliance by
 ``TestBuiltinLogFlagCoverageMatrix::test_numeric_reattribution_to_higher_band_regex``;
