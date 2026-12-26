@@ -659,7 +659,7 @@ func TestEvaluateDomainOracleRows(t *testing.T) {
 		dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "F#0", group: "DNSBL_Regex", bEval: "evil.example", groupOwner: "GrpX", groupOrigin: "custom"})
 	evCheck(t, "R1b a user regex rule", evEval("evil.example", "example", false,
 		cfgOf(func(c *evaluateConfig) { c.userRegexDB = true }),
-		matcherContainers{userRegexDB: evRegexDB(evRule{name: "U#0", pattern: "evil", band: 5, owner: "DNSBL_Regex", origin: "builtin"})}),
+		matcherContainers{userRegexDB: evRegexDB(evRule{name: "U#0", pattern: "evil", band: PRIO_USER_BLOCK, owner: "DNSBL_Regex", origin: "builtin"})}),
 		dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "U#0", group: "DNSBL_Regex", bEval: "evil.example", groupOwner: "DNSBL_Regex", groupOrigin: "builtin"})
 
 	zone := evBlk("1", 1, PRIO_FEED_BLOCK)

@@ -634,11 +634,11 @@ func TestReconcilePrecedence(t *testing.T) {
 	}
 	rules := append(abpRules([]string{"||z.example.com^$important"}, RULE_PROV_FEED), abpRules([]string{"@@||z.example.com^"}, RULE_PROV_USER)...)
 	if got := abpResolve(t, reconcile(rules, abpTlds, abpNoExclusion, nil), "z.example.com"); got != "resolve" {
-		t.Errorf("user allow (6) beats feed important block (3): %s", got)
+		t.Errorf("user allow beats feed important block (3): %s", got)
 	}
 	rules = append(abpRules([]string{"@@||w.example.com^$important"}, RULE_PROV_FEED), abpRules([]string{"||w.example.com^"}, RULE_PROV_USER)...)
 	if got := abpResolve(t, reconcile(rules, abpTlds, abpNoExclusion, nil), "w.example.com"); got != "block" {
-		t.Errorf("user block (5) beats feed important allow (4): %s", got)
+		t.Errorf("user block beats feed important allow (4): %s", got)
 	}
 	// test_matches_oracle_decide: outcomes of the Python oracle decide()
 	for _, row := range abpOracle(t).Decide {

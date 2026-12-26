@@ -408,9 +408,9 @@ are unchanged.
 There is no **DNSBL Mode** switch on this page. Python in Unbound is the only path.
 
 Click the blue help icon next to **Enable DNSBL** for the evaluation order
-(first match wins: feed exact name → wildcard → TLD Allow → IDN → regex,
-then whitelist / list-allow overrides). Use that before filing a “why did
-this name block?” report.
+and for which rule wins when several match: your allows, your blocks, blocks
+from your settings, allows of a feed, blocks of a feed. Use that before filing
+a “why did this name block?” report.
 
 ### How a blocked name is answered
 

@@ -462,9 +462,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	// never reads it.
 	blockBand := 0
 
-	// STEP A/B/C strata (ADR.md SS2): user-allow / user-block / feed rules. Provenance is not tagged on loaded entries
-	// yet, so today's discovery is structurally the feed stratum: data (exact), zone (wildcard), tld-allow, idn,
-	// block-regex.
+	// Discovery: data (exact), zone (wildcard), tld-allow, idn, block-regex. The first match is the block found; its band ranks it.
 	if cfg.dataDB {
 		if dataEntry := cfg.dataEntry(qName, containers.dataDB); dataEntry != nil {
 			isFound = true
@@ -493,7 +491,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	// The settings judge a name that no list holds, and on the numeric path also one that only a feed's list holds (issue #5943).
 	if !isFound || cfg.importantRules && blockBand < PRIO_SETTING_BLOCK {
 		setting, reported := blockOfSetting(qName, tld, cfg, containers)
-		if !isFound { // an alert is only for a name that no list holds
+		if !isFound { // an alert is only for a name that no exact or wildcard entry holds
 			alert = reported
 		}
 		if setting != nil {

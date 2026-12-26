@@ -36,6 +36,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 			$this->assertGreaterThan($last, $pos, "out of order: {$level}");
 			$last = $pos;
 		}
+		$this->assertStringContainsString('A temporary lock on the <strong>Alerts</strong> tab blocks a name over all of these until it ends.', $source);
 	}
 
 	public function testEachSettingSaysAFeedDoesNotOpenItsNames(): void

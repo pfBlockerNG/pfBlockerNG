@@ -257,7 +257,7 @@ class DnsblCase:
                        field). pfBlockerNG auto-generates a synthetic
                        '{aliasname}_custom' row from it (inc:7752) which the manifest
                        tags provenance='user' -> the Python build bands those domains
-                       as a SOVEREIGN user block (5), beating any feed allow (the user
+                       as a SOVEREIGN user block (7), beating any feed allow (the user
                        is the sovereign; lists are automated). This is the GUI
                        Custom_List / the alerts "add to DNSBL customlist" button.
     """
