@@ -471,6 +471,7 @@ def _build_with_allows(
     permit: bool = False,
     provenance: str = "feed",
     whitelist: tuple[str, ...] = (),
+    psl_wildcard_enabled: bool = True,
 ) -> P.BuildResult:
     """One feed blocks names at and below two suffixes; a second one holds the allows."""
     raw = {
@@ -498,6 +499,7 @@ def _build_with_allows(
         "psl_feed_private_policy": private,
         "psl_feed_icann_policy": icann,
         "user_whitelist": list(whitelist),
+        "psl_wildcard_enabled": psl_wildcard_enabled,
     }
     return P.build({"feeds": [block_row, allow_row]}, config, line_reader=lambda key: list(raw[key]))
 
@@ -607,6 +609,19 @@ class TestAllowAtSuffix:
         assert not _is_blocked(result, "www.github.io")
         assert _is_blocked(result, "one.github.io")
         assert _reject_row(result, "ALLOW") == {}
+
+    @pytest.mark.parametrize("policy", ["ignore", "apex"])
+    @pytest.mark.parametrize(("shape", "permit"), ALLOW_SHAPES)
+    def test_the_settings_work_with_wildcard_blocking_off(self, shape: str, permit: bool, policy: str) -> None:
+        allows = [shape.format("github.io")]
+        result = _build_with_allows(allows, permit=permit, private=policy, psl_wildcard_enabled=False)
+        assert _is_blocked(result, "one.github.io")
+        assert sum(_reject_row(result, "ALLOW").values()) == 1
+
+    @pytest.mark.parametrize(("allow", "blocked"), [("@@||github.io^$important", False), ("@@||github.io^", True)])
+    def test_apex_keeps_the_rank_of_an_important_allow(self, allow: str, blocked: bool) -> None:
+        result = _build_with_allows([allow, "||github.io^$important"], private="apex")
+        assert _is_blocked(result, "github.io") is blocked
 
     def test_an_exact_allow_at_a_suffix_is_kept_by_apex_and_not_counted(self) -> None:
         result = _build_with_allows([r"@@/^github\.io$/"], private="apex")

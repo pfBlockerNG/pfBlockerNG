@@ -72,6 +72,8 @@ final class DnsblPslPolicyUiTest extends TestCase
 			// issue #6085: a feed's allow at a suffix follows the setting too.
 			'the exact suffix name is blocked or allowed',
 			'Allows of a feed',
+			'the <strong>DNSBL Whitelist</strong>',
+			'narrowed entry is counted',
 			// User-defined lists are never affected by this feed-only policy.
 			'Custom List',
 			'never affected',
