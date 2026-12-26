@@ -177,6 +177,88 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertOnlyDatabaseNames();
 	}
 
+	/** A slow transaction is not one that was cut off: its journal goes away when it ends, and nothing of it is lost. */
+	public function testATransactionThatTakesLongIsWaitedFor(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$inode = fileinode($path);
+		$GLOBALS['pfb']['sqlite_timeout'] = 60000;
+		$writer = $this->writer($path, 6500000);
+
+		$handle = @pfb_open_sqlite(1, 'slow transaction');
+
+		$this->assertSame("saved\n", stream_get_contents($writer['pipes'][1]));
+		proc_close($writer['process']);
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$this->assertSame(8, $handle->querySingle('SELECT n FROM kept'));
+		$handle->close();
+		clearstatcache();
+		$this->assertSame($inode, fileinode($path));
+		$this->assertFileDoesNotExist("{$path}.invalid");
+	}
+
+	/** Nobody ends the transaction of a process that is gone: a page does not wait for it until the busy timeout of 100 seconds. */
+	public function testATransactionThatWasCutOffIsNotWaitedForUntilTheTimeout(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		$this->interruptedTransaction($path);
+		$settings = array_intersect_key($GLOBALS['pfb'], array_flip(['dnsbl_info', 'dnsbl_resolver', 'errlog', 'log']));
+		$code = 'require ' . var_export(__DIR__ . '/bootstrap.php', TRUE) . ';'
+			. '$GLOBALS["g"]["varrun_path"] = ' . var_export("{$this->dir}/run", TRUE) . ';'
+			. '$GLOBALS["pfb"] = array_merge($GLOBALS["pfb"], ' . var_export($settings, TRUE) . ', ["sqlite_timeout" => 100000]);'
+			. 'echo pfb_open_sqlite(1, "page") ? "opened\n" : "refused\n";';
+		$page = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+		$this->assertIsResource($page);
+		$ready = [$pipes[1]];
+		$none = NULL;
+		if (stream_select($ready, $none, $none, 60) !== 1) {
+			proc_terminate($page, SIGKILL);
+			proc_close($page);
+			$this->fail('the page still waits for a transaction that nobody ends');
+		}
+		$this->assertSame("opened\n", stream_get_contents($pipes[1]));
+		proc_close($page);
+		$this->assertFileExists("{$path}.invalid");
+	}
+
+	/** SQLite removes -wal and -shm when the last connection closes. Another process can look at them in that moment. */
+	public function testManyPagesAtOnceOpenAHealthyDatabase(): void
+	{
+		$this->database($GLOBALS['pfb']['dnsbl_info']);
+		$settings = array_intersect_key($GLOBALS['pfb'], array_flip(['dnsbl_info', 'dnsbl_resolver', 'errlog', 'log']));
+		$code = 'require ' . var_export(__DIR__ . '/bootstrap.php', TRUE) . ';'
+			. '$GLOBALS["g"]["varrun_path"] = ' . var_export("{$this->dir}/run", TRUE) . ';'
+			. '$GLOBALS["pfb"] = array_merge($GLOBALS["pfb"], ' . var_export($settings, TRUE) . ', ["sqlite_timeout" => 60000]);'
+			. 'for ($i = 0; $i < 400; $i++) { $d = pfb_open_sqlite(1, "page"); echo $d ? "" : "refused\n"; if ($d) { $d->close(); } } echo "done\n";';
+		$pages = [];
+		for ($i = 0; $i < 8; $i++) {
+			$page = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+			$this->assertIsResource($page);
+			$pages[] = [$page, $pipes[1]];
+		}
+		$output = '';
+		foreach ($pages as [$page, $pipe]) {
+			$output .= stream_get_contents($pipe);
+			proc_close($page);
+		}
+
+		$this->assertSame(str_repeat("done\n", 8), $output);
+		$this->assertSame('', $this->errors());
+	}
+
+	/** The connection opens no file through a link, whatever a later statement asks for. */
+	public function testTheConnectionItselfOpensNoLink(): void
+	{
+		$other = $this->database("{$this->dir}/elsewhere");
+		$this->assertTrue(symlink($other, "{$this->dir}/linked"));
+		$handle = pfb_open_sqlite(1, 'connection');
+		$this->assertInstanceOf(SQLite3::class, $handle);
+
+		$this->assertTrue($handle->exec("ATTACH '{$other}' AS plain"));
+		$this->assertFalse(@$handle->exec("ATTACH '{$this->dir}/linked' AS linked"));
+		$handle->close();
+	}
+
 	/** The metrics only read: what they find stays as it is, for the next open that writes. */
 	public function testAReaderLeavesADatabaseWithAJournalAsItIs(): void
 	{
@@ -255,16 +337,12 @@ final class StatsDatabaseFilesTest extends TestCase
 	{
 		$path = $this->database($GLOBALS['pfb'][$key]);
 		$GLOBALS['pfb']['sqlite_timeout'] = 30000;
-		$code = '$d = new SQLite3($argv[1]); $d->exec("BEGIN IMMEDIATE; UPDATE kept SET n = 8;"); echo file_exists("$argv[1]-journal") ? "writing\n" : "no journal\n";'
-			. ' fflush(STDOUT); usleep(300000); echo $d->exec("COMMIT") ? "saved\n" : $d->lastErrorMsg();';
-		$writer = proc_open([PHP_BINARY, '-r', $code, $path], [1 => ['pipe', 'w']], $pipes);
-		$this->assertIsResource($writer);
-		$this->assertSame("writing\n", fgets($pipes[1]));
+		$writer = $this->writer($path, 300000);
 
 		$handle = pfb_open_sqlite($table, 'running transaction');
 
-		$this->assertSame("saved\n", stream_get_contents($pipes[1]));
-		proc_close($writer);
+		$this->assertSame("saved\n", stream_get_contents($writer['pipes'][1]));
+		proc_close($writer['process']);
 		$this->assertInstanceOf(SQLite3::class, $handle);
 		$this->assertSame(8, $handle->querySingle('SELECT n FROM kept'));
 		$handle->close();
@@ -857,19 +935,27 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertSame(['DROP TABLE pfb_private_details'],
 			$this->found('/(?:CREATE|DROP|ALTER) (?:UNIQUE )?(?:TABLE|INDEX|TRIGGER|VIEW)(?: IF (?:NOT )?EXISTS)?+ (?!pfb\.|\{\$)\w+/', $all), 'a table; that one is temporary');
 		$this->assertSame(['new SQLite3($database', "new SQLite3(':memory:'"], $this->found('/new SQLite3\([^,)]*/', $all), 'an open');
+		$this->assertSame(2, preg_match_all('/pfb_stats_db_attach\(\$path, SQLITE3_OPEN_READONLY,/', $main), 'the metrics only read');
+		$this->assertStringContainsString("pfb_stats_db_new_file(dirname(\$database), \$database, '.pfbinvalid_')", $main);
 		$this->assertSame([], $this->found('/(?<!l)ch(?:own|grp)\([^,]*(?:database|dnsbl_info|dnsbl_resolver).{0,20}/', $all), 'an owner');
 		$this->assertSame([], $this->found('/unlink_if_exists\([^)]*dnsbl_(?:info|resolver)\'\]\}?"?\)/', $all), 'a removal');
 	}
 
-	/** Once the file is unbound's, nothing more is done to it by its name. */
-	public function testTheOwnerIsTheLastThingThatChanges(): void
+	/** What was left beside the name goes before the module can open the new file; the group and the owner come last. */
+	public function testANewDatabaseIsFinishedInOrder(): void
 	{
 		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
 		$this->assertSame(1, preg_match('/function pfb_stats_db_create\(.*?(?=function pfb_)/s', $source, $function));
+		$name = strpos($function[0], '@link(');
+		$leftovers = strpos($function[0], '@unlink($path . $suffix)');
+		$this->assertIsInt($name);
+		$this->assertIsInt($leftovers);
 		$group = strpos($function[0], 'lchgrp(');
 		$owner = strpos($function[0], 'lchown(');
 		$this->assertIsInt($group);
 		$this->assertIsInt($owner);
+		$this->assertLessThan($leftovers, $name);
+		$this->assertLessThan($group, $leftovers);
 		$this->assertLessThan($owner, $group);
 		$this->assertSame(1, substr_count($function[0], 'lchown('));
 	}
@@ -956,6 +1042,17 @@ final class StatsDatabaseFilesTest extends TestCase
 		$check = new SQLite3($path);
 		$this->assertNotSame('ok', $check->querySingle('PRAGMA integrity_check'), 'fixture: the integrity check must fail');
 		$check->close();
+	}
+
+	/** @return array{process: resource, pipes: array<int, resource>} a process within a transaction, which it ends after $hold microseconds */
+	private function writer(string $path, int $hold): array
+	{
+		$code = '$d = new SQLite3($argv[1]); $d->exec("BEGIN IMMEDIATE; UPDATE kept SET n = 8;"); echo file_exists("$argv[1]-journal") ? "writing\n" : "no journal\n";'
+			. ' fflush(STDOUT); usleep((int) $argv[2]); echo $d->exec("COMMIT") ? "saved\n" : $d->lastErrorMsg();';
+		$process = proc_open([PHP_BINARY, '-r', $code, $path, (string) $hold], [1 => ['pipe', 'w']], $pipes);
+		$this->assertIsResource($process);
+		$this->assertSame("writing\n", fgets($pipes[1]));
+		return ['process' => $process, 'pipes' => $pipes];
 	}
 
 	/** A process that ended within a transaction leaves its journal. */
