@@ -119,16 +119,70 @@ final class UnboundPyControlWriteTest extends TestCase
 	/** @return array<string,array{string}> */
 	public static function numbersTheModuleNeverWrites(): array
 	{
-		return ['the highest integer' => ['9223372036854775807'], 'one below it' => ['9223372036854775806'], 'a longer number' => [str_repeat('9', 40)]];
+		return ['the highest integer' => ['9223372036854775807'], 'one above the limit' => ['1000000000001'], 'a longer number' => [str_repeat('9', 40)]];
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('numbersTheModuleNeverWrites')]
-	public function testAnAppliedNumberThatIsTooHighIsIgnored(string $applied): void
+	public function testAnAppliedNumberThatIsTooHighCountsAsZero(string $applied): void
 	{
 		file_put_contents("{$this->tmp}/pfb_py_control.applied", "{$applied}\n");
 
 		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '', 0));
 		$this->assertSame(2, pfb_unbound_py_write_control('enable', '', '', 0));
+		$this->assertFalse(pfb_unbound_py_wait_control_applied(2, 0));
+	}
+
+	/** @return array<string,array{callable(string):mixed}> */
+	public static function noChannels(): array
+	{
+		return [
+			'a number that is too high' => [static fn (string $path) => file_put_contents($path, '{"seq":9223372036854775807,"cmd":"disable"}')],
+			'a folder'                  => [static fn (string $path) => mkdir("{$path}/in", 0755, TRUE)],
+			'a link'                    => [static fn (string $path) => file_put_contents("{$path}.other", '{"seq":50}') && symlink("{$path}.other", $path)],
+			'a pipe'                    => [static fn (string $path) => posix_mkfifo($path, 0600)],
+		];
+	}
+
+	/** The command is written with a plain number whatever had the name. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('noChannels')]
+	public function testACommandIsWrittenWhateverHadTheName(callable $make): void
+	{
+		file_put_contents("{$this->tmp}/pfb_py_control.applied", "7\n");
+		$make($this->channel());
+		$process = proc_open(['/bin/sh', '-c', 'while sleep 5; do if [ -p "$1" ]; then echo waited > "$2"; echo "{}" > "$1"; fi; done', 'sh', $this->channel(), "{$this->tmp}/waited"], [], $pipes);
+		$this->assertIsResource($process);
+
+		try {
+			$seq = pfb_unbound_py_write_control('disable', '', '', 0);
+		} finally {
+			proc_terminate($process);
+			proc_close($process);
+		}
+
+		$this->assertFileDoesNotExist("{$this->tmp}/waited", 'a pipe is not read');
+		$this->assertSame(8, $seq);
+		$this->assertTrue(pfb_own_file($this->channel()));
+		$this->assertSame(8, $this->readRecord()['seq']);
+	}
+
+	/** The module took such a number from the file at its start: the command is not reported as given. */
+	public function testTheCountStartsAgainWhenBothNumbersAreTooHigh(): void
+	{
+		$high = 5 * PFB_UNBOUND_PY_APPLIED_MAX;
+		file_put_contents("{$this->tmp}/pfb_py_control.applied", "{$high}\n");
+		file_put_contents($this->channel(), json_encode(['seq' => $high, 'cmd' => 'disable']));
+
+		$this->assertFalse(pfb_unbound_py_write_control('disable', '', '', 0));
+		$this->assertSame(1, $this->readRecord()['seq']);
+	}
+
+	/** At the limit the count starts again: the command is not reported as given, and the module goes on from there after its next start. */
+	public function testTheCountStartsAgainAtTheLimit(): void
+	{
+		file_put_contents("{$this->tmp}/pfb_py_control.applied", PFB_UNBOUND_PY_APPLIED_MAX . "\n");
+
+		$this->assertFalse(pfb_unbound_py_write_control('disable', '', '', 0));
+		$this->assertSame(1, $this->readRecord()['seq']);
 	}
 
 	public function testDisableWritesRecordSeqOne(): void

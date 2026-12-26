@@ -41,6 +41,7 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     dnsblarchive="${sandbox}/pfb_dnsbl_cache.tar"   # extension-less BASE
     pathtar="/usr/bin/tar"
     mkdir -p "${pfbpkgdir}" "${pfbdb}"
+    pfbunbound="$(id -u)"   # who unbound is here
     # The shipped files (current code in /usr/local).
     echo 'PY-CODE-v1' > "${pfbpkgdir}/pfb_unbound.py"
     echo 'RULES-CODE-v1' > "${pfbpkgdir}/pfb_dnsbl_regex_rules.py"
@@ -714,7 +715,8 @@ teardown:1'
 1'
   End
 
-  # The files PHP writes for the module. $1: whose they are (root, other); $2: what is at the names (file, second, private, link, folder).
+  # The files PHP writes for the module. $1: whose they are (root, unbound, another); $2: what is at the names (file, second,
+  # world: a second name with another group, private, link, folder).
   # Prints for each file whether it is a new one, its content and its mode, and what else changed.
   data_files() (
     setup_sandbox
@@ -727,10 +729,10 @@ teardown:1'
       case "$2" in
         link) echo 'OTHER' > "${sandbox}/outside/${_n}"; ln -s "${sandbox}/outside/${_n}" "${pfbchroot}/${_n}" ;;
         folder) mkdir -p "${pfbchroot}/${_n}/in" ;;
-        second) echo "${_n}" > "${pfbchroot}/${_n}"; chmod 0644 "${pfbchroot}/${_n}" ;;
+        second|world) echo "${_n}" > "${pfbchroot}/${_n}"; chmod 0644 "${pfbchroot}/${_n}" ;;
         *) echo "${_n}" > "${pfbchroot}/${_n}"; chmod 0600 "${pfbchroot}/${_n}" ;;
       esac
-      if [ "$2" = second ] || [ "$2" = private ]; then ln "${pfbchroot}/${_n}" "${sandbox}/outside/${_n}"; fi
+      if [ "$2" = second ] || [ "$2" = world ] || [ "$2" = private ]; then ln "${pfbchroot}/${_n}" "${sandbox}/outside/${_n}"; fi
       inode "${pfbchroot}/${_n}" > "${sandbox}/${_n}.inode"
     done
     # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
@@ -741,16 +743,15 @@ teardown:1'
       command mv "$@"
       case " ${_names} " in *" ${3##*/} "*) command find "$3" -prune ! -perm 0640 >> "${sandbox}/other-mode" ;; esac
     }
-    if [ "$1" = other ]; then
-      # Only root can give a file another owner: find reports none of these files as root's until it is a new one.
-      # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
-      find() {
-        case "$*" in *' -user '*) if [ "$(inode "$1")" = "$(cat "${sandbox}/${1##*/}.inode" 2>/dev/null)" ]; then return 0; fi ;; esac
-        command find "$@"
-      }
-    fi
+    # Only root can give a file another owner, so root and unbound get this user's number, or one that is not.
     # shellcheck disable=SC2034  # read by dnsbl_cache
-    pfbowner="$(id -u)" pfbgroup="$(id -gn)"
+    case "$1" in
+      root) pfbowner="$(id -u)" pfbunbound="$(( $(id -u) + 1 ))" ;;
+      unbound) pfbowner="$(( $(id -u) + 1 ))" pfbunbound="$(id -u)" ;;
+      *) pfbowner="$(( $(id -u) + 1 ))" pfbunbound="$(( $(id -u) + 2 ))" ;;
+    esac
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    if [ "$2" = world ]; then pfbgroup="$(( $(id -g) + 1 ))"; else pfbgroup="$(id -gn)"; fi
     dc own
     unset -f mv
     for _n in ${_names}; do
@@ -779,7 +780,7 @@ pfb_py_control:new:pfb_py_control:1'
 
   # An earlier version gave these files to unbound, or wrote them in place and left them so.
   It "own keeps the content of the module's data files in new files, readable by their group"
-    When call data_files other file
+    When call data_files unbound file
     The output should equal "${DATA_KEPT}
 group unbound before it has its name:8
 named with another mode:0
@@ -799,30 +800,36 @@ leftovers:0"
   End
 
   # The module can load it at any time, also before the next Update: a file of the package stays in use.
-  It "own keeps the content of data files that have a second name"
-    When call data_files root second
-    The output should equal "${DATA_KEPT}
+  Describe 'a data file with a second name'
+    Parameters:value second world
+
+    It "own keeps the content of data files that have a second name ($1)"
+      When call data_files root "$1"
+      The output should equal "${DATA_KEPT}
 group unbound before it has its name:8
 named with another mode:0
 outside:${DATA_NAMES}
 conf:CONF
 leftovers:0"
+    End
   End
 
   # The next pass writes the file. pfSense's files are not affected.
   Describe 'a data file that is not a file of its own'
     Parameters
-      private "${DATA_NAMES}"
-      link "${DATA_OTHER}"
-      folder ''
+      root private "${DATA_NAMES}"
+      root link "${DATA_OTHER}"
+      root folder ''
+      another file ''
+      another second "${DATA_NAMES}"
     End
 
-    It "own removes it ($1)"
-      When call data_files root "$1"
+    It "own removes it ($1: $2)"
+      When call data_files "$1" "$2"
       The output should equal "$(echo "${DATA_KEPT}" | sed 's/:.*/:none/')
 group unbound before it has its name:
 named with another mode:0
-outside:$2
+outside:$3
 conf:CONF
 leftovers:0"
     End
@@ -842,7 +849,7 @@ leftovers:0"
     chgrp() { echo 'CHGRP'; }
     # shellcheck disable=SC2034  # read by dnsbl_cache
     pfbowner="$(id -u)"
-    # Only the settings have another owner.
+    # Only the settings are not root's yet.
     # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
     find() { case "$1:$*" in */pfb_unbound.ini:*-user*) ;; *) command find "$@" ;; esac; }
     dnsbl_cache own 2>/dev/null
@@ -887,6 +894,66 @@ EARLIER
   It "own reports success when there is no data file to write again"
     When call data_file_without_room missing
     The output should equal 'status:0'
+  End
+
+  # own checks a file and copies that same file, also when the name is given to something else in between.
+  data_name_changes() (
+    setup_sandbox
+    dc own
+    _ss="${pfbchroot}/pfb_py_ss.txt"
+    echo 'ROWS' > "${_ss}"
+    chmod 0644 "${_ss}"
+    ln "${_ss}" "${sandbox}/second"
+    echo 'OTHER' > "${sandbox}/other"
+    chmod 0600 "${sandbox}/other"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chgrp() { :; }
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    find() {
+      command find "$@"
+      case "$*" in *pfb_py_ss.txt*-perm*) command rm -f "${_ss}"; ln -s "${sandbox}/other" "${_ss}" ;; esac
+    }
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)" pfbgroup="$(id -gn)"
+    dc own
+    unset -f find
+    grep -l OTHER "${pfbchroot}"/* "${pfbchroot}"/.[!.]* 2>/dev/null | while read -r _g; do [ -L "${_g}" ] || echo "copied:${_g##*/}"; done
+    find "${sandbox}/other" -perm 0600 -exec cat {} +
+    cleanup_sandbox
+  )
+
+  It "own copies only the file it has checked"
+    When call data_name_changes
+    The output should equal 'OTHER'
+  End
+
+  # The module can start at any time: the name is in use while its file is copied. The earlier file's mode is not changed.
+  data_file_in_use() (
+    setup_sandbox
+    dc own
+    echo 'EARLIER' > "${pfbchroot}/pfb_unbound.ini"
+    chmod 0750 "${pfbchroot}/pfb_unbound.ini"
+    ln "${pfbchroot}/pfb_unbound.ini" "${sandbox}/second"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chgrp() { :; }
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    cat() {
+      case "$1" in */pfb_unbound.ini) [ -e "${pfbchroot}/pfb_unbound.ini" ] || echo 'no name' >> "${sandbox}/gone" ;; esac
+      command cat "$@"
+    }
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(( $(id -u) + 1 ))" pfbgroup="$(id -gn)"
+    dc own
+    unset -f cat
+    cat "${pfbchroot}/pfb_unbound.ini" "${sandbox}/gone" 2>/dev/null
+    find "${sandbox}/second" -perm 0750 | wc -l | tr -d ' '
+    cleanup_sandbox
+  )
+
+  It "own leaves the name in use and the earlier file's mode as it was"
+    When call data_file_in_use
+    The output should equal 'EARLIER
+1'
   End
 
   # A publication keeps the earlier TOP1M list under a second name until it is done. own can run beside it.

@@ -94,6 +94,7 @@ final class DnsblManifestMissingTest extends TestCase
 		}
 		file_put_contents($pfb['unbound_py_top1m'], "top.example.com\n");
 		$this->assertFalse(pfb_dnsbl_manifest_missing($pfb));
+		$this->assertFalse(pfb_dnsbl_manifest_missing($this->makePfb()), 'without a path of its own the list is the one beside the manifest');
 	}
 
 	public function testManifestPresentZeroByteWithAgreeingMarkersIsNotMissing(): void

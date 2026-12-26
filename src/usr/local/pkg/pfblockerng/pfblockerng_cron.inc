@@ -475,6 +475,8 @@ function pfblockerng_sync_cron(
 	}
 
 	// If no lists require updates, check if Continents are configured and update accordingly.
+	// A missing file of the module starts a whole Update only while dnsbl_files is due.
+	// noupdates only saves.
 	if (!$pfb['update_cron']) {
 		foreach ($pfb['continents'] as $continent => $pfb_alias) {
 			$continent_config = config_get_path('installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config/0');
@@ -485,6 +487,10 @@ function pfblockerng_sync_cron(
 				$pfb['update_cron'] = TRUE;
 				break;
 			}
+		}
+		if (!$pfb['update_cron'] && !$force_all && pfb_dnsbl_module_file_gone($pfb)
+			&& pfb_due_ledger_is_due('dnsbl_files', 3600, time(), pfb_tick_seed(), 0, $pfb['dbdir'])) {
+			$pfb['update_cron'] = TRUE;
 		}
 	}
 

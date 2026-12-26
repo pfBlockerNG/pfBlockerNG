@@ -2793,7 +2793,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				pfb_logger("{$log}", 1);
 				$pfb['reuse_dnsbl'] = 'on';
 				$pfb_reload_sentinel = "{$pfb['dnsbldir']}/pfb_py_reload";
-				$pfb_reload_applied = pfb_unbound_py_applied_number("{$pfb_reload_sentinel}.applied");
+				$pfb_reload_applied = pfb_unbound_py_marker_generation("{$pfb_reload_sentinel}.applied");
 				if (!pfb_own_file($pfb_reload_sentinel) && $pfb_reload_applied > 0) {
 					pfb_unbound_py_replace($pfb_reload_sentinel, "{$pfb_reload_applied}\n");
 				}

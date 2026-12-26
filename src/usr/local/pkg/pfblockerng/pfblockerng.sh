@@ -436,9 +436,8 @@ dnsbl_cache() {
 		[ -n "$(find "${1}" -prune -type f -links 1 -user "${pfbowner:-0}" 2>/dev/null)" ]
 	}
 
-	# A regular file of root's with one name stays. Another with one name is copied to a new file.
-	# A data file with a second name is copied when its group matches and the group can read it.
-	# The file is moved aside and checked there. The rest is removed, and pfSense (its files) or the next Update (data files) writes it again.
+	# A regular file of this user with one name stays. Any other regular file with one name is copied to a new one.
+	# It is moved to a new folder first and checked there. The rest is dropped, and pfSense writes it again.
 	dnsbl_cache_regular() {
 		if { [ ! -e "$1" ] && [ ! -L "$1" ]; } || dnsbl_cache_roots "$1"; then
 			return 0
@@ -449,14 +448,8 @@ dnsbl_cache() {
 			rm -rf "${_hold}"
 			return 1
 		fi
-		if [ "${2:-}" = data ]; then
-			_kept="$(find "${_hold}/${_base}" -prune -type f \( -links 1 -o \( -group "${pfbgroup:-unbound}" -perm -0040 \) \) 2>/dev/null)" \
-				|| _kept="$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)"
-		else
-			_kept="$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)"
-		fi
-		if [ -n "${_kept}" ]; then
-			if ! chmod a-x "${_hold}/${_base}" || ! dnsbl_cache_put "${_hold}/${_base}" "$1" "${2:-}"; then
+		if [ -n "$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)" ]; then
+			if ! chmod a-x "${_hold}/${_base}" || ! dnsbl_cache_put "${_hold}/${_base}" "$1"; then
 				if ! mv "${_hold}/${_base}" "$1"; then
 					return 1
 				fi
@@ -469,17 +462,34 @@ dnsbl_cache() {
 		rm -rf "${_hold}"
 	}
 
-	# A plain file of root's with one name stays. A second name of root's that the group can read is copied in place.
-	# Anything else becomes a new file, group unbound and mode 0640, or is removed.
+	# A file of root's with one name stays. A file of unbound's, or of root's that others or the group can read, is copied.
+	# The name stays in use while it is copied. Anything else at the name is removed.
 	dnsbl_cache_data() {
 		if { [ ! -e "$1" ] && [ ! -L "$1" ]; } || dnsbl_cache_roots "$1"; then
 			return 0
 		fi
-		if [ -n "$(find "$1" -prune -type f -user "${pfbowner:-0}" -group "${pfbgroup:-unbound}" -perm -0040 2>/dev/null)" ]; then
-			dnsbl_cache_put "$1" "$1" data
-			return
+		_hold="$(mktemp -d "${pfbchroot}/.XXXXXX")" || return 1
+		_base="${1##*/}"
+		_status=0
+		if ! ln -P "$1" "${_hold}/${_base}"; then
+			if [ -d "$1" ] && [ ! -L "$1" ]; then
+				rm -rf "$1" || _status=1
+			else
+				_status=1
+			fi
+		else
+			_kept="$(find "${_hold}/${_base}" -prune -type f -user "${pfbunbound:-unbound}" 2>/dev/null)" || _kept=''
+			if [ -z "${_kept}" ]; then
+				_kept="$(find "${_hold}/${_base}" -prune -type f -user "${pfbowner:-0}" \( -perm -0004 -o \( -group "${pfbgroup:-unbound}" -perm -0040 \) \) 2>/dev/null)" || _kept=''
+			fi
+			if [ -n "${_kept}" ]; then
+				dnsbl_cache_put "${_hold}/${_base}" "$1" data || _status=1
+			else
+				rm -rf "$1" || _status=1
+			fi
 		fi
-		dnsbl_cache_regular "$1" data
+		rm -rf "${_hold}" || _status=1
+		return "${_status}"
 	}
 
 	# The folder is root:unbound mode 1775. unbound.conf, its includes and an empty _include.inc stay root's.

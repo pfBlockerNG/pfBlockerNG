@@ -923,9 +923,11 @@ installer has staged the files; `pfb_stop_start_unbound()` leaves a running Unbo
 are copied with `pfb_unbound_py_atomic_write()`, never renamed across. A patch that cannot be saved is reported, and the next pass builds
 it again. The configuration and the certificate of the DNSBL web server are in `/var/etc`. The files PHP writes for the module (settings,
 Whitelist, VIP record, manifest, SafeSearch, TOP1M, reload and control) are root's too, written as a whole and only on a change. A write
-that replaces one is mode 0640. One that was root's already keeps its mode until its content changes. An Update puts back
-what is no plain file of root's. `stage` keeps the content of a second-named file of the package. A file that cannot be
-written keeps the change pending. `stage`, `own` and `teardown` write an older version's file again with the same content.
+that replaces one is mode 0640. One that was root's already, under one name, keeps its mode until its content changes.
+`stage` and `own` keep a file of unbound's, and a file of root's when others or the group can read it. The copy runs
+while the name stays in use. Anything else at the name is removed. The scheduled check starts an Update when the
+manifest, its TOP1M list, or the settings are gone. `stage` keeps the content of a second-named file of the package.
+A file that cannot be written keeps the change pending. `stage`, `own` and `teardown` write an older version's file again with the same content.
 A `pfb_py_count` that is root's (from 3.x) is removed and the module writes a new one. As before: the mount points, and
 pfSense's `openvpn.*.conf` and `sslcert.*`.
 

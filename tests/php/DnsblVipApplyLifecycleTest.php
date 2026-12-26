@@ -524,6 +524,67 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertFalse(pfb_pending_changes());
 	}
 
+	private function scheduledRunWithNothingDue(): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsbl/config/0/row', []);
+		config_set_path('installedpackages/pfblockerngdnsbl/config/0/cron', 'EveryDay');
+		foreach (['pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '1', 'pfb_schedule_hour' => '1', 'pfb_schedule_minute' => '0'] as $key => $value) {
+			config_set_path("installedpackages/pfblockerng/config/0/{$key}", $value);
+		}
+		$GLOBALS['pfb_test_logger_calls'] = [];
+		file_put_contents($GLOBALS['pfb']['log'], '');
+		$this->assertTrue(pfblockerng_sync_cron(), $this->passLog() . json_encode($GLOBALS['pfb_test_logger_calls']));
+	}
+
+	/** Nothing is due, and a file of the module is gone: the scheduled check runs a whole Update, not only a save. */
+	public function testAScheduledCheckWritesAMissingFileAgain(): void
+	{
+		$this->arrangeEveryDataFile();
+		$before = $this->dataContents();
+		unlink($GLOBALS['pfb']['unbound_py_sources']);
+
+		$this->scheduledRunWithNothingDue();
+
+		$this->assertTrue(pfb_own_file($GLOBALS['pfb']['unbound_py_sources']), $this->passLog());
+		$this->assertSame($before, $this->dataContents());
+	}
+
+	/** An Update that did not help is not repeated within the hour, whatever starts the scheduled run. */
+	public function testAScheduledCheckWaitsAfterAnUpdateThatDidNotHelp(): void
+	{
+		$this->arrangeEveryDataFile();
+		unlink($GLOBALS['pfb']['unbound_py_sources']);
+		$this->assertTrue(pfb_due_ledger_write_entry('dnsbl_files', ['last_run' => time(), 'next_due' => time() + 3600, 'jitter' => 0], $this->dir));
+
+		$this->scheduledRunWithNothingDue();
+
+		$this->assertStringContainsString('No Updates required', $this->passLog());
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_sources']);
+	}
+
+	/** @return array<string,array{bool}> */
+	public static function dnsblStates(): array
+	{
+		return ['DNSBL is on and every file is there' => [TRUE], 'DNSBL is off and no file is there' => [FALSE]];
+	}
+
+	#[DataProvider('dnsblStates')]
+	public function testAScheduledCheckOnlySavesWhenNoFileIsNeeded(bool $on): void
+	{
+		$this->arrangeEveryDataFile();
+		if (!$on) {
+			PfbConfig::write('dnsbl/pfb_dnsbl', '');
+			$this->runPass();
+			foreach (self::DATA_FILES as $key) {
+				@unlink($GLOBALS['pfb'][$key]);
+			}
+		}
+
+		$this->scheduledRunWithNothingDue();
+
+		$this->assertStringContainsString('No Updates required', $this->passLog());
+	}
+
 	/** The record of what the lists answer with counts only as the package's own file. */
 	public function testAVipRecordThatIsNoFileOfThisProcessIsAMissingOne(): void
 	{

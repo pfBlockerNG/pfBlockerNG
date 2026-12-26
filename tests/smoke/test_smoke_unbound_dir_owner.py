@@ -192,6 +192,8 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
             "PfbConfig::writeSystem('dnsbl/top1m_enable', ''); write_config('smoke: TOP1M off');",
         ) + update("updatednsbl")
 
+    stage = "/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage"  # as the boot and the installer run it
+
     def after(change: str, step: Callable[[], str]) -> str:
         """No plain files where the module's data files belong, then step, then a restart of the Resolver."""
         update()
@@ -208,6 +210,27 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
             return after(f"mkdir .second && for f in {names}; do ln $f .second/$f; done", step)
         finally:
             _sh(vm, f"rm -rf {ROOT}/.second")
+
+    def removed_at_boot() -> str:
+        """The stage, as at a boot, removes what is no plain file; the scheduled check brings the lists back."""
+        _php(
+            vm,
+            "config_set_path('installedpackages/pfblockerng/config/0/pfb_scheduled_feed_updates', 'on');"
+            "write_config('smoke: scheduled updates');",
+        )
+        update()
+        h.reload(vm, "tick")  # whatever else is due runs now
+        gone = _sh(
+            vm,
+            f"cd {ROOT} && for f in pfb_unbound.ini pfb_py_sources.json; do rm $f && mkdir -p $f/in; done;"
+            f"{stage}; ls -d pfb_unbound.ini pfb_py_sources.json 2>/dev/null; echo removed",
+        )
+        _php(vm, "require_once('unbound.inc'); services_unbound_configure(false);")
+        h.wait_unbound_ready(vm)
+        without = h.dns_probe(vm, first, "A").records
+        h.reload(vm, "tick")
+        back = _sh(vm, f"stat -f '%Su:%Sg %HT %l %N' {ROOT}/pfb_unbound.ini {ROOT}/pfb_py_sources.json")
+        return f"{gone}\nwithout={without}\n{back}\n{serving()}"
 
     def folders_and_a_link() -> str:
         change = (
@@ -424,10 +447,10 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
     record("folder with DNSBL off", listing)
     record("DNSBL on again", lambda: dnsbl(True) + serving())
     record("read-only with DNSBL on again", read_only)
-    stage = "/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage"  # as the boot and the installer run it
     record("second names, stage", lambda: second_names(lambda: _sh(vm, stage)))
     record("second names, Update", lambda: second_names(update))
     record("folders, Update", folders_and_a_link)
+    record("removed at boot", removed_at_boot)
     record("logs", lambda: _sh(vm, "grep -iE 'permission|not permitted|could not|cannot|fatal' /var/log/resolver.log"))
     record("proxy log", lambda: _proxy_log(vm, 40))
     record("undeploy", undeploy)
@@ -464,6 +487,7 @@ SERVING = (
     "second names, stage",
     "second names, Update",
     "folders, Update",
+    "removed at boot",
     "TOP1M off",
     "dnssec",
     "control keys",
@@ -582,6 +606,13 @@ def test_pfsense_writes_its_files_again(seen: dict[str, str], name: str) -> None
 def test_a_file_that_cannot_be_written_is_logged_and_written_by_the_next_pass(seen: dict[str, str]) -> None:
     got = seen["file cannot be written"]
     assert "schg" in got and re.search(r"told=[1-9]", got) and got.endswith("same\nrc=0"), got
+
+
+def test_the_scheduled_check_brings_removed_files_back(seen: dict[str, str]) -> None:
+    got = seen["removed at boot"]
+    assert got.startswith("removed\n") and h.NULL_IP4 not in got.split("without=")[1].split("\n")[0], got
+    for name in ("pfb_unbound.ini", "pfb_py_sources.json"):
+        assert f"root:unbound Regular File 1 {ROOT}/{name}\n" in got, got
 
 
 def test_a_new_file_has_the_group_unbound(seen: dict[str, str]) -> None:

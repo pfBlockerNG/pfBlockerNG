@@ -1143,9 +1143,9 @@ def test_dnsbl_sentinel_flip_failure_restarts_unbound(deployed_vm: SmokeVM, mock
 
     This pins the "sentinel flip failed" branch specifically: it fails SYNCHRONOUSLY
     (no 30s wait) and never touches the DNSBL manifest, so it is safe to induce on the
-    shared session VM. The ADR-10 sentinel (``/var/unbound/pfb_py_reload``) is replaced
-    with a DIRECTORY, so ``pfb_unbound_py_atomic_write()``'s publishing ``rename()`` fails
-    deterministically (EISDIR) -- the manifest itself is untouched, so the restart's
+    shared session VM. The ADR-10 sentinel (``/var/unbound/pfb_py_reload``) is made
+    immutable, so ``pfb_unbound_py_atomic_write()``'s publishing ``rename()`` fails
+    deterministically (EPERM) -- the manifest itself is untouched, so the restart's
     cold-start rebuild that follows is unaffected. The #51 sequence is replayed via
     ``pfSsh.php`` exactly as ``pfblockerng_alerts.php``'s ``dnsbl_remove`` handler does
     (mirroring ``helpers.dnsbl_alert_lock_toggle``, minus its trailing swap-applied wait --
@@ -1187,10 +1187,9 @@ def test_dnsbl_sentinel_flip_failure_restarts_unbound(deployed_vm: SmokeVM, mock
             "$prior = @file_get_contents($s);\n"
             f"echo ($prior === FALSE) ? 'ABSENT' : "
             f"({h._php_str(h._CFG_VAL_OPEN)} . $prior . {h._php_str(h._CFG_VAL_CLOSE)});\n"
-            "@unlink($s);\n"
-            "@mkdir($s, 0755);\n"
-            "@chown($s, 'unbound'); @chgrp($s, 'unbound');\n"
-            "echo '|CORRUPTED';",
+            "if ($prior === FALSE) { file_put_contents($s, ''); }\n"
+            "exec('/bin/chflags schg ' . escapeshellarg($s), $o, $rc);\n"
+            "echo $rc === 0 ? '|CORRUPTED' : '|FAILED';",
             timeout=30.0,
         )
         assert "CORRUPTED" in capture.stdout, (
@@ -1246,13 +1245,12 @@ def test_dnsbl_sentinel_flip_failure_restarts_unbound(deployed_vm: SmokeVM, mock
         finally:
             # Restore the sentinel to its ORIGINAL content -- never a fresh value (see
             # docstring: a lower/absent generation would desync the in-memory watcher).
-            restore_snippet = f"$s = {h._php_str(_ADR10_SENTINEL)};\nif (is_dir($s)) {{ @rmdir($s); }}\n"
-            if prior_sentinel_content is not None:
-                restore_snippet += (
-                    f"if (!file_exists($s)) {{ file_put_contents($s, {h._php_str(prior_sentinel_content)}); "
-                    "@chown($s, 'unbound'); @chgrp($s, 'unbound'); }\n"
-                )
-            restore_snippet += "echo (is_dir($s) ? 'STILL_DIR' : 'RESTORED');"
+            restore_snippet = (
+                f"$s = {h._php_str(_ADR10_SENTINEL)};\nexec('/bin/chflags noschg ' . escapeshellarg($s), $o, $rc);\n"
+            )
+            if prior_sentinel_content is None:
+                restore_snippet += "unlink($s);\n"
+            restore_snippet += "echo ($rc === 0 ? 'RESTORED' : 'STILL_IMMUTABLE');"
             restore = h.php_eval(deployed_vm, restore_snippet, timeout=30.0)
             assert "RESTORED" in restore.stdout, (
                 f"failed to restore the ADR-10 sentinel after corrupting it: "

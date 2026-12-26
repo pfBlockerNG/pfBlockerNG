@@ -195,22 +195,76 @@ final class UnboundPyPublishTest extends TestCase
 		$this->assertSame("8\n", file_get_contents($this->sentinel()));
 	}
 
-	/** @return array<string,array{string}> */
-	public static function numbersTheModuleNeverWrites(): array
+	/** @return array<string,array{callable(string):mixed}> what is no number of the module */
+	public static function noNumbers(): array
 	{
-		return ['the highest integer' => ['9223372036854775807'], 'one below it' => ['9223372036854775806'], 'a longer number' => [str_repeat('9', 40)]];
+		return [
+			'the highest integer' => [static fn (string $path) => file_put_contents($path, "9223372036854775807\n")],
+			'one above the limit' => [static fn (string $path) => file_put_contents($path, (PFB_UNBOUND_PY_APPLIED_MAX + 1) . "\n")],
+			'a longer number'     => [static fn (string $path) => file_put_contents($path, str_repeat('9', 40) . "\n")],
+			'text'                => [static fn (string $path) => file_put_contents($path, "ready\n")],
+			'a folder'            => [static fn (string $path) => mkdir("{$path}/in", 0755, TRUE)],
+			'a link'              => [static fn (string $path) => file_put_contents("{$path}.other", "50\n") && symlink("{$path}.other", $path)],
+			'a pipe'              => [static fn (string $path) => posix_mkfifo($path, 0600)],
+		];
 	}
 
-	/** Such a marker is not counted on from: the next number stays a plain integer that the module can load. */
-	#[\PHPUnit\Framework\Attributes\DataProvider('numbersTheModuleNeverWrites')]
-	public function testFlipIgnoresAnAppliedNumberThatIsTooHigh(string $applied): void
+	/** Another program writes to a pipe that is still there after a while, so that a reader goes on and the test can tell. */
+	private function withoutWaiting(string $path, callable $run): mixed
+	{
+		$process = proc_open(['/bin/sh', '-c', 'while sleep 5; do if [ -p "$1" ]; then echo waited > "$2"; echo 50 > "$1"; fi; done', 'sh', $path, "{$this->tmp}/waited"], [], $pipes);
+		$this->assertIsResource($process);
+		try {
+			return $run();
+		} finally {
+			proc_terminate($process);
+			proc_close($process);
+			$this->assertFileDoesNotExist("{$this->tmp}/waited", 'a pipe is not read');
+		}
+	}
+
+	/** Such a marker is not counted on from, and it does not say that the lists are loaded. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('noNumbers')]
+	public function testAnAppliedMarkerThatIsNoNumberCountsAsZero(callable $make): void
 	{
 		file_put_contents($this->sentinel(), "7\n");
-		file_put_contents($this->applied(), "{$applied}\n");
+		$make($this->applied());
 
-		$this->assertSame(8, pfb_unbound_py_flip_sentinel());
-		$this->assertSame(9, pfb_unbound_py_flip_sentinel());
-		$this->assertSame("9\n", file_get_contents($this->sentinel()));
+		$this->assertSame(8, $this->withoutWaiting($this->applied(), static fn () => pfb_unbound_py_flip_sentinel()));
+		$this->assertFalse($this->withoutWaiting($this->applied(), static fn () => pfb_unbound_py_wait_applied(8, 0, static fn (): bool => FALSE)));
+		$this->assertSame(0, $this->withoutWaiting($this->applied(), fn () => pfb_unbound_py_marker_generation($this->applied())));
+	}
+
+	/** Also the package's own marker: the next number is a plain integer in a plain file. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('noNumbers')]
+	public function testFlipWritesAPlainNumberWhateverTheMarkerWas(callable $make): void
+	{
+		$make($this->sentinel());
+		file_put_contents($this->applied(), "7\n");
+
+		$this->assertSame(8, $this->withoutWaiting($this->sentinel(), static fn () => pfb_unbound_py_flip_sentinel()));
+		$this->assertTrue(pfb_own_file($this->sentinel()));
+		$this->assertSame("8\n", file_get_contents($this->sentinel()));
+	}
+
+	/** The module took such a number from the file at its start, and no lower one counts for it until it starts again. */
+	public function testFlipStartsAgainWhenBothMarkersAreTooHigh(): void
+	{
+		foreach ([$this->sentinel(), $this->applied()] as $marker) {
+			file_put_contents($marker, (5 * PFB_UNBOUND_PY_APPLIED_MAX) . "\n");
+		}
+
+		$this->assertFalse(pfb_unbound_py_flip_sentinel());
+		$this->assertSame("1\n", file_get_contents($this->sentinel()));
+	}
+
+	/** At the limit the count starts again. FALSE has the caller restart the module, which takes the new number from the file. */
+	public function testFlipStartsAgainAtTheLimit(): void
+	{
+		file_put_contents($this->applied(), PFB_UNBOUND_PY_APPLIED_MAX . "\n");
+
+		$this->assertFalse(pfb_unbound_py_flip_sentinel());
+		$this->assertSame("1\n", file_get_contents($this->sentinel()));
 	}
 
 	public function testFlipUsesOnlyFirstLine(): void
