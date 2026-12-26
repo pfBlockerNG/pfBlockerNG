@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4111: a group's name is its identifier within its type. Core gets the first of two groups of one name alone, so
+ * Issue #4111: a group's name is its identifier within its type. Core uses only one of two groups of one name, so
  * the lists of the other are not used, and nothing says so. The group editor refuses a name that another group of the
  * type has. It refuses it for a group that is already stored under such a name too, until one of the two is renamed.
  *
@@ -104,7 +104,7 @@ final class CategoryEditUniqueGroupNameTest extends TestCase
 	/** Each type has its own aliases, and a pf alias name is case-sensitive. */
 	public function testTheNameOfAGroupOfAnotherTypeOrInAnotherCaseIsFree(): void
 	{
-		$this->assertSame([], $this->saveErrors(['Threats'], 0, 'Threats', 'ipv6', 'ipv4', ''), 'another type');
+		$this->assertSame([], $this->saveErrors(['Threats'], 1, 'Threats', 'ipv6', 'ipv4'), 'another type');
 		$this->assertSame([], $this->saveErrors(['Threats'], 1, 'threats'), 'another case');
 	}
 

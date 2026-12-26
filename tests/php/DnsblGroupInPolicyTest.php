@@ -42,7 +42,7 @@ final class DnsblGroupInPolicyTest extends TestCase
 		$case['config'] = ($case['config'] ?? []) + [self::CLIENTS => base64_encode((string) json_encode(['users' => [], 'userGroups' => [['id' => 'g', 'name' => 'Kids',
 			'description' => '', 'users' => [], 'networks' => [['network' => '192.0.2.0/24']], 'aliases' => []]], 'policies' => [$policy],
 			'policyOnlyGroups' => $groups($only)]))];
-		$result = "{$this->dir}/result.json";
+		$result = "{$this->dir}/" . bin2hex(random_bytes(6)) . '.json';	// one per run: a run that reports nothing is not taken for the last one
 		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/GroupsPageWorker.php', $page, 'plain', $result, json_encode($case, JSON_THROW_ON_ERROR)], 60.0);
 		$this->assertFileExists($result, "the worker reported nothing (exit {$process['exit']}): {$process['stderr']}{$process['stdout']}");
 		return json_decode((string) file_get_contents($result), TRUE, 512, JSON_THROW_ON_ERROR);
@@ -120,7 +120,7 @@ final class DnsblGroupInPolicyTest extends TestCase
 
 	/**
 	 * Issue #4111: two stored groups can share a name, which the editor refuses now. The name stands for the first, the one that Core uses:
-	 * the policies and its open failure follow a rename of the first, and stay when the second is renamed.
+	 * the policies follow a rename of the first, which closes its open failure, and both stay when the second is renamed.
 	 */
 	public function testRenamingOneOfTwoGroupsOfANameMovesThePoliciesOnlyWithTheFirst(): void
 	{
@@ -140,10 +140,10 @@ final class DnsblGroupInPolicyTest extends TestCase
 	/** Issue #4111: deleting either of the two leaves a group of that name, which goes on serving policies only and keeps its open failure. */
 	public function testDeletingOneOfTwoGroupsOfANameForgetsNothing(): void
 	{
-		foreach (['0', '1'] as $row) {
-			$result = $this->worker('list', 'Bravo', ['bravoName' => 'Alpha', 'ledger' => ['Alpha'],
-				'post' => ['act' => 'del', 'type' => 'dnsbl', 'rowid' => $row, 'aliasname' => 'Alpha']], NULL, ['Alpha']);
-			$this->assertSame(['Alpha'], array_column($result['disk']['installedpackages']['pfblockerngdnsbl']['config'], 'aliasname'));
+		foreach (['0' => 'second', '1' => 'Alpha group'] as $row => $left) {
+			$result = $this->worker('list', 'Bravo', ['bravoName' => 'Alpha', 'bravo' => ['description' => 'second'], 'ledger' => ['Alpha'],
+				'post' => ['act' => 'del', 'type' => 'dnsbl', 'rowid' => (string) $row, 'aliasname' => 'Alpha']], NULL, ['Alpha']);
+			$this->assertSame([$left => 'Alpha'], array_column($result['disk']['installedpackages']['pfblockerngdnsbl']['config'], 'aliasname', 'description'), "row {$row}");
 			$this->assertSame([['Bravo'], ['Alpha']], self::references($result['disk']), "row {$row}");
 			$this->assertSame(['DNSBL_Alpha/download'], $result['ledger'], "row {$row}");
 		}
@@ -152,7 +152,9 @@ final class DnsblGroupInPolicyTest extends TestCase
 	/** An IP group may have the name of a DNSBL group: no policy uses it. */
 	public function testAnIpGroupOfThatNameIsDeleted(): void
 	{
-		$this->assertCount(1, $this->worker('list', 'Bravo', ['type' => 'ipv4', 'post' => ['act' => 'del', 'type' => 'ipv4', 'rowid' => '1', 'aliasname' => 'Bravo']])['writes']);
+		$result = $this->worker('list', 'Bravo', ['type' => 'ipv4', 'post' => ['act' => 'del', 'type' => 'ipv4', 'rowid' => '1', 'aliasname' => 'Bravo']]);
+		$this->assertCount(1, $result['writes']);
+		$this->assertSame([['Bravo'], ['Alpha', 'Bravo']], self::references($result['disk']));
 		$result = $this->worker('edit', 'Bravo', ['type' => 'ipv4', 'post' => ['aliasname' => 'Delta', 'action' => 'Disabled']]);
 		$this->assertCount(1, $result['writes']);
 		$this->assertSame([['Bravo'], ['Alpha', 'Bravo']], self::references($result['disk']));

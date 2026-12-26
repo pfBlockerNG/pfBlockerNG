@@ -835,7 +835,7 @@ if ($_POST && isset($_POST['save'])) {
 		// issue #3955: the row at this index must still be the group this form loaded ('' for a new one: a row that is still free).
 		// Compared as posted, never sanitized: it names a stored value.
 		$pfb_loaded_name = $_POST['aliasname_loaded'] ?? NULL;
-		// issue #4111: the names of the other groups as Core reads them. Core takes only the first group of a name.
+		// issue #4111: the names of the other groups as Core reads them. Core takes only one group of a name.
 		$pfb_other_names = preg_replace('/\W/', '',
 			array_column(array_diff_key(PfbConfig::readSection("installedpackages/{$conf_type}/config"), [$rowid => TRUE]), 'aliasname'));
 		if (!is_string($pfb_loaded_name) || $pfb_loaded_name !== config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '')) {
