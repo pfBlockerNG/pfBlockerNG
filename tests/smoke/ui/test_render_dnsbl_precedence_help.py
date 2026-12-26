@@ -24,7 +24,7 @@ _LEVELS = (
     "Your DNSBL Whitelist always opens a site. So do a temporary unlock on the Alerts tab and your own @@ line "
     "in a Custom List.",
     "Your own blocks: Custom List, Regex List, TLD Blacklist, Allow Only Selected Domain Suffixes, "
-    "and IDN Blocking set to Always.",
+    "and IDN Blocking (Always, and the names Confusable blocks).",
     "Exceptions of a feed (@@), and the domains of a source set to Permit.",
     "Blocks of a feed.",
 )
@@ -33,20 +33,21 @@ _EXAMPLE = (
     "The site stays blocked; add it to the DNSBL Whitelist to open it."
 )
 _CONFUSABLE = (
-    "IDN Blocking set to Confusable judges a name by its look and can be wrong, "
-    "so an exception of a feed can still open such a name."
+    "IDN Blocking set to Confusable judges a name by its look and can be wrong. "
+    "An exception of a feed does not open a name it blocks; add the name to the DNSBL Whitelist to open it."
 )
 _FIELDS = (
     "Only the DNSBL Whitelist, a temporary unlock on the Alerts tab or your own @@ line opens such a name, "
     "not an exception of a feed.",
     "This will block all TLDs that are not specifically selected. An exception of a feed does not open them; "
     "the DNSBL Whitelist does.",
+    "An exception of a feed does not open the names it blocks; the DNSBL Whitelist does.",
     "block every IDN/'xn--' domain (blunt). An exception of a feed does not open them; the DNSBL Whitelist does.",
 )
 _CUSTOM_LIST = "An exception of a feed does not open these domains; the DNSBL Whitelist does."
 _PERMIT = (
     "Permit never opens what you block yourself: Custom List, Regex List, TLD Blacklist, "
-    "Allow Only Selected Domain Suffixes and IDN Blocking set to Always. "
+    "Allow Only Selected Domain Suffixes and IDN Blocking (Always, and the names Confusable blocks). "
     "Rules marked $important and the DNSBL Whitelist also take precedence."
 )
 

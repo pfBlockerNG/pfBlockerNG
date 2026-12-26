@@ -46,10 +46,19 @@ final class DnsblFeedExceptionHelpTest extends TestCase
 		);
 	}
 
+	public function testIdnConfusableSaysAFeedExceptionDoesNotOpenThoseNames(): void
+	{
+		$source = self::page('pfblockerng_dnsbl.php');
+		$this->assertStringContainsString(
+			'Does not catch whole-script confusables or pure-ASCII typosquats. An exception of a feed does not open the names it blocks; the <strong>DNSBL Whitelist</strong> does.</li>',
+			$source
+		);
+	}
+
 	public function testPermitNeverOpensWhatYouBlockYourself(): void
 	{
 		$source = self::page('pfblockerng_category_edit.php');
-		$sentence = '<strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> set to <strong>Always</strong>. Rules marked <code>$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.';
+		$sentence = '<strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> (<strong>Always</strong>, and the names <strong>Confusable</strong> blocks). Rules marked <code>$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.';
 		$this->assertStringContainsString($sentence, $source);
 		$this->assertStringContainsString(str_replace('$important', '\\$important', $sentence), $source);
 	}

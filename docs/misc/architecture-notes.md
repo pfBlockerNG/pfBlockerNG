@@ -157,6 +157,9 @@ exception of a feed and a Permit source stay below it. IDN Confusable stays at t
 because it is a guess that a feed can correct. With a feed exception or regex loaded, the strongest
 rule is also the one that is logged; without one, the first match is logged, as before.
 
+**Amended by issue #6099: a name IDN Confusable blocks is at the user band too.** A feed exception
+and a Permit source stay below it. A name it only reports is unchanged.
+
 **Amended by issue #4286: a `$badfilter` prunes only a rule of its own type.** `reconcile()`
 prunes a feed rule whose kind (block or allow) and signature both match a feed `$badfilter`.
 A regex's signature key is `/pattern/`, so `||host^$badfilter` never prunes the regex

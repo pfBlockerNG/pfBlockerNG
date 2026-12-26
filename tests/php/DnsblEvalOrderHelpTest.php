@@ -123,7 +123,7 @@ final class DnsblEvalOrderHelpTest extends TestCase
 		$this->assertStringContainsString('Feed lists, exact name', $lists[1][0]);
 		$levels = [
 			'Your <strong>DNSBL Whitelist</strong> always opens a site. So do a temporary unlock on the <strong>Alerts</strong> tab and your own <code>@@</code> line in a <strong>Custom List</strong>.',
-			'Your own blocks: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong>, and <strong>IDN Blocking</strong> set to <strong>Always</strong>.',
+			'Your own blocks: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong>, and <strong>IDN Blocking</strong> (<strong>Always</strong>, and the names <strong>Confusable</strong> blocks).',
 			'Exceptions of a feed (<code>@@</code>), and the domains of a source set to <strong>Permit</strong>.',
 			'Blocks of a feed.',
 		];
@@ -147,7 +147,7 @@ final class DnsblEvalOrderHelpTest extends TestCase
 			$block
 		);
 		$this->assertStringContainsString(
-			'<strong>IDN Blocking</strong> set to <strong>Confusable</strong> judges a name by its look and can be wrong, so an exception of a feed can still open such a name.',
+			'<strong>IDN Blocking</strong> set to <strong>Confusable</strong> judges a name by its look and can be wrong. An exception of a feed does not open a name it blocks; add the name to the <strong>DNSBL Whitelist</strong> to open it.',
 			$block
 		);
 		$this->assertStringContainsString('Between feeds, a rule marked <code>$important</code> counts more than one without.', $block);

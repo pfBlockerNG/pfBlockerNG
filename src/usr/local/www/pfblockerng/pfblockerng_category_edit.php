@@ -1441,7 +1441,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 if ($gtype == 'dnsbl') {
 	$infotxt .= '<dt>Action:</dt>
 			<dd>Default: <strong>Deny</strong> — blocks matched domains (standard block feed).<br />
-				<strong>Permit</strong> allows matching domains over ordinary feed blocks. <strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> set to <strong>Always</strong>. Rules marked <code>$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.
+				<strong>Permit</strong> allows matching domains over ordinary feed blocks. <strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> (<strong>Always</strong>, and the names <strong>Confusable</strong> blocks). Rules marked <code>$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.
 			</dd>';
 }
 
@@ -1499,7 +1499,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 			</div>";
 }
 else {
-	$action_txt = "Default: <strong>Disabled</strong><br />Select <strong>Enable</strong> to activate this DNSBL group. Each feed's <strong>Action</strong> then decides how its domains are used: <strong>Deny</strong> blocks them; <strong>Permit</strong> allows them over ordinary feed blocks. <strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> set to <strong>Always</strong>. Rules marked <code>\$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.";
+	$action_txt = "Default: <strong>Disabled</strong><br />Select <strong>Enable</strong> to activate this DNSBL group. Each feed's <strong>Action</strong> then decides how its domains are used: <strong>Deny</strong> blocks them; <strong>Permit</strong> allows them over ordinary feed blocks. <strong>Permit</strong> never opens what you block yourself: <strong>Custom List</strong>, <strong>Regex List</strong>, <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong> (<strong>Always</strong>, and the names <strong>Confusable</strong> blocks). Rules marked <code>\$important</code> and the <strong>DNSBL Whitelist</strong> also take precedence.";
 }
 
 $form->add($section);
