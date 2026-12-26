@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .feeds_catalog import catalog_feed
 from .render_oracle import evaluate_render
 from .webui import scrape_form_fields
 
@@ -18,8 +19,8 @@ if TYPE_CHECKING:
     from .webui import WebUI
 
 _ADDGROUP_ADS_PAGE = "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&act=addgroup&atype=ADs"
-_ADGUARD_DNS_URL = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"
-_FIREBOG_ADGUARD_URL = "https://v.firebog.net/hosts/AdguardDNS.txt"
+_ADGUARD_DNS_URL = catalog_feed("dnsbl", "adguard_dns_filter")["url"]
+_FIREBOG_ADGUARD_URL = catalog_feed("dnsbl", "adguard_dns")["url"]
 
 
 @pytest.mark.ui_render

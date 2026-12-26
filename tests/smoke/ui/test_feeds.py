@@ -72,14 +72,14 @@ same validator the IPv4/IPv6 fields use.
 from __future__ import annotations
 
 import html
-import json
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
 from .. import helpers
 from ..test_smoke_core_api import await_core_up
+from .feeds_catalog import BUNDLE
 from .webui import looks_like_login_page
 
 if TYPE_CHECKING:
@@ -445,9 +445,6 @@ def test_the_catalog_updates_setting_reaches_core(webui: WebUI, smoke_vm: helper
         _config_del(smoke_vm, CATALOG_UPDATES_CFG)
 
 
-BUNDLE = "src/usr/local/pkg/pfblockerng/core/share/feeds.bundle"
-
-
 def _feeds_table(webui: WebUI, page: str) -> str:
     """The rows of the pre-defined feeds, as rendered."""
     body = webui.get(page).text
@@ -465,9 +462,7 @@ def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: 
     When the Feeds page renders a type, and again with Core stopped,
     Then both show the notes of every group and the name and links of every feed on offer, and no key of a text.
     """
-    file = (helpers.SMOKE_DIR.parent.parent / BUNDLE).read_text(encoding="utf-8")
-    bundle: dict[str, Any] = json.loads(file.split("\n", 1)[1])  # line 1: signature
-    english = bundle["texts"]["en"]
+    english = BUNDLE["texts"]["en"]
     page = f"{FEEDS_PAGE}?type={section}"
     await_core_up(smoke_vm)
     assert helpers.core_calls(smoke_vm, [("GetFeedCatalog", {})])[0]["status"] == 200, "Core must serve the catalog"
@@ -476,7 +471,7 @@ def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: 
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n$pfb['feeds'] = '/nonexistent';\n"
         f"echo 'GROUPS:' . count(pfb_feeds_catalog()['{section}'] ?? []) . ':END';",
     )
-    groups = len(bundle["catalog"][section])
+    groups = len(BUNDLE["catalog"][section])
     assert f"GROUPS:{groups}:END" in asked.stdout, f"the pages do not get Core's catalog: {asked.stdout}{asked.stderr}"
     served = _feeds_table(webui, page)
 
@@ -484,7 +479,7 @@ def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: 
         return html.escape(text).replace("&#x27;", "&#039;")  # as PHP writes an apostrophe
 
     checked = 0
-    for name, group in bundle["catalog"][section].items():
+    for name, group in BUNDLE["catalog"][section].items():
         feeds = [feed for feed in group["feeds"] if feed.get("status") != "discontinued"]
         if not feeds:
             continue

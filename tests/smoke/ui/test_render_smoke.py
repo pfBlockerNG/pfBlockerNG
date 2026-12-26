@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from .. import helpers, pkg_identity
+from .feeds_catalog import catalog_feed, registration_page
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .test_category import _snapshot_node
 from .test_category_edit import CFG_DNSBL, CFG_IPV4, _del_rowid, _free_rowid
@@ -502,7 +503,7 @@ def test_page_renders_clean(page: Page, webui: WebUI, php_error_log_guard: PhpEr
 # reverse-tabnabbing rel. Scoped to specific pfBlockerNG hrefs on purpose -- the
 # pfSense framework chrome (head.inc menu/footer, on every page) carries its own
 # out-of-scope target="_blank" links, so a whole-body sweep would false-positive.
-# Each url is a stable href in the named page's source.
+# Each url is a stable href in the named page's source, or one of the shipped feeds catalog.
 _NOOPENER_RENDER_CASES: tuple[tuple[str, str], ...] = (
     ("/pfblockerng/pfblockerng_general.php", "https://pfblockerng.com"),
     ("/pfblockerng/pfblockerng_general.php", "https://github.com/BBcan177"),
@@ -515,12 +516,9 @@ _NOOPENER_RENDER_CASES: tuple[tuple[str, str], ...] = (
     # attribute-order assertion can match. href-first siblings (blacklist.php)
     # stay unpinned until that assertion is order-tolerant.
     ("/pfblockerng/pfblockerng_dnsbl.php", "/firewall_aliases.php?tab=port"),
-    ("/pfblockerng/pfblockerng_feeds.php", "https://botscout.com/donate.htm"),
-    ("/pfblockerng/pfblockerng_feeds.php", "https://pulsedive.com/premium/purchase.php"),
-    (
-        "/pfblockerng/pfblockerng_feeds.php",
-        "mailto:sales@bambenekconsulting.com?Subject=Access%20Request%20(pfBlockerNG)",
-    ),
+    ("/pfblockerng/pfblockerng_feeds.php", catalog_feed("ipv4", "botscout")["donate"]),
+    ("/pfblockerng/pfblockerng_feeds.php", registration_page("pulsedive")),
+    ("/pfblockerng/pfblockerng_feeds.php", registration_page("bambenek")),
 )
 
 
@@ -2248,7 +2246,7 @@ def test_feeds_non_contiguous_alternate_bucket_renders_every_row(
     path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
     rowid = _free_rowid(smoke_vm, CFG_IPV4)
     base = f"{CFG_IPV4}/{rowid}"
-    matched_url = "https://www.stopforumspam.com/downloads/listed_ip_7.zip"
+    matched_url = catalog_feed("ipv4", "sfs_7d")["url"]
     headers = ("SFS_7d", "SFS_30d", "SFS_90d", "SFS_180d", "SFS_365d")
     try:
         seed = helpers.php_eval(
@@ -2284,33 +2282,33 @@ def test_feeds_non_contiguous_alternate_bucket_renders_every_row(
         _del_rowid(smoke_vm, CFG_IPV4, rowid)
 
 
-QFEEDS_URL = "https://api.qfeeds.com/api?feed_type={}&api_token={{api_token}}"
-
-
 @pytest.mark.parametrize(
-    ("ftype", "group", "url", "header"),
+    ("ftype", "group", "feed_id", "header"),
     [
-        ("ipv4", "PRI1", QFEEDS_URL.format("malware_ip"), "QFeeds_Malware_IP"),
-        ("ipv6", "PRI1_6", QFEEDS_URL.format("malware_ip"), "QFeeds_Malware_IP6"),
-        ("dnsbl", "Malicious", QFEEDS_URL.format("malware_domains"), "QFeeds_Malware_Domains"),
+        ("ipv4", "PRI1", "qfeeds_malware_ip", "QFeeds_Malware_IP"),
+        ("ipv6", "PRI1_6", "qfeeds_malware_ip6", "QFeeds_Malware_IP6"),
+        ("dnsbl", "Malicious", "qfeeds_malware_domains", "QFeeds_Malware_Domains"),
     ],
 )
 def test_feeds_tab_lists_qfeeds_under_its_group(
-    ftype: str, group: str, url: str, header: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+    ftype: str, group: str, feed_id: str, header: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
     """Each Feeds sub-tab offers its Q-Feeds row under the matrix group (issue #3595).
 
     One row carries the group, the provider link, the registration link that issues
     the API token, and the feed link with the catalog header.
     """
+    feed = catalog_feed(ftype, feed_id)
     path = f"/pfblockerng/pfblockerng_feeds.php?type={ftype}"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    row = row_containing(resp.text, f'href="{html.escape(url)}"')
+    row = row_containing(resp.text, f'href="{html.escape(feed["url"])}"')
     assert re.search(rf">\s*{re.escape(group)}\s*<", row), f"{header} row is not under {group}: {row}"
-    assert 'href="https://qfeeds.com/">Q-Feeds</a>' in row, f"{header} row lacks the provider link: {row}"
-    assert 'href="https://tip.qfeeds.com/"' in row, f"{header} row lacks the registration link: {row}"
+    assert f'href="{html.escape(feed["website"])}">Q-Feeds</a>' in row, f"{header} row lacks the provider link: {row}"
+    assert f'href="{html.escape(registration_page("qfeeds"))}"' in row, (
+        f"{header} row lacks the registration link: {row}"
+    )
     assert re.search(rf">\s*{re.escape(header)}\s*</a>", row), f"{header} row lacks its feed link: {row}"
 
 
@@ -2326,7 +2324,7 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    # By its header: the page shows the catalog that Core downloads, where an address can change
+    # By its header: a new release of the feeds catalog can change an address
     assert "Abuse_ThreatFox" in resp.text, "Malicious2 group did not render"
     assert "AntiSocial_UK_BD" not in resp.text, "DNSBL Feeds tab still offers the decommissioned AntiSocial_UK_BD feed"
 

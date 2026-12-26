@@ -15,15 +15,18 @@ read back.
 from __future__ import annotations
 
 import base64
+import html
 import json
 import re
 import uuid
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pytest
 
 from .. import helpers
+from .feeds_catalog import catalog_feed, registration_page
 from .render_oracle import input_errors_block
 from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _del_rowid, _free_rowid, _ipv4_payload, _post_form
 from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
@@ -274,10 +277,10 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
 ) -> None:
     vm = credentials
     _, basic = _added_row(webui, "ipv4", "BBC_C2")
-    assert basic["url"] == "https://faf.bambenekconsulting.com/feeds/dga/c2-ipmasterlist-high.txt"
+    assert basic["url"] == catalog_feed("ipv4", "bbc_c2")["url"]
     assert [basic[k] for k in ("credential", "basic_user", "basic_password")] == ["bambenek", "username", "password"]
     _, alternate = _added_row(webui, "dnsbl", "PhishTank_R")
-    assert alternate["url"] == "https://data.phishtank.com/data/{app_key}/online-valid.csv.bz2"
+    assert alternate["url"] == catalog_feed("dnsbl", "phishtank_r")["url"]
     assert alternate["credential"] == "phishtank"
 
     page, qfeeds = _added_row(webui, "ipv4", "QFeeds_Malware_IP")
@@ -286,7 +289,8 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     assert "credentials are not on this firewall" in page and f'href="{edit.replace("&", "&amp;")}">Q-Feeds</a>' in page
 
     listed = row_containing(webui.get(PAGE).text, "<code>qfeeds</code>")
-    assert "Q-Feeds" in listed and "API token" in listed and 'href="https://tip.qfeeds.com/"' in listed, listed
+    assert "Q-Feeds" in listed and "API token" in listed, listed
+    assert f'href="{html.escape(registration_page("qfeeds"))}"' in listed, listed
     form = scrape_form_fields(webui.get(edit).text)
     assert (form["loaded"], form["id"], form["name-0"], form["value-0"]) == ("", "qfeeds", "api_token", "")
 
@@ -304,7 +308,9 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
         fake_dns.reset_queries()
         _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **row))
-        assert fake_dns.received("api.qfeeds.com"), f"the save's lookup missed the fake DNS: {fake_dns.queries()}"
+        assert fake_dns.received(urlsplit(qfeeds["url"]).hostname), (
+            f"the save's lookup missed the fake DNS: {fake_dns.queries()}"
+        )
         stored = _read_json(vm, f"{CFG_IPV4}/{rowid}/row")
         assert isinstance(stored, list) and stored[0]["credential"] == "qfeeds" and marker not in stored[0]["url"]
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
@@ -325,8 +331,13 @@ def test_a_key_in_a_feeds_source_is_moved_to_its_providers_set(webui: WebUI, cre
     """The button, on a feed stored with its key in its source."""
     vm = credentials
     marker = uuid.uuid4().hex
-    source = "https://api.qfeeds.com/api?feed_type=malware_ip&api_token="
-    feed = {"format": "auto", "state": "Disabled", "url": source + marker, "header": "QFeeds_Malware_IP"}
+    source = catalog_feed("ipv4", "qfeeds_malware_ip")["url"]
+    feed = {
+        "format": "auto",
+        "state": "Disabled",
+        "url": source.replace("{api_token}", marker),
+        "header": "QFeeds_Malware_IP",
+    }
     assert 'id="movekeys"' not in webui.get(PAGE).text, "nothing to move, nothing offered"
     rowid = _free_rowid(vm, CFG_IPV4)
     path = f"{CFG_IPV4}/{rowid}/row"
@@ -342,7 +353,7 @@ def test_a_key_in_a_feeds_source_is_moved_to_its_providers_set(webui: WebUI, cre
         assert "The keys were moved to credential sets." in response.text
         assert 'id="movekeys"' not in response.text and marker not in response.text
         assert _sets(vm) == {"qfeeds": {"api_token": marker}}
-        assert _read_json(vm, path) == [feed | {"url": source + "{api_token}", "credential": "qfeeds"}]
+        assert _read_json(vm, path) == [feed | {"url": source, "credential": "qfeeds"}]
 
         response = webui.post(PAGE, {}, submit=("move", "1"), timeout=120.0)
         assert "No feed has a key or login" in (input_errors_block(response.text) or "")

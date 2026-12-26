@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .feeds_catalog import catalog_feed
 from .test_browser_category_edit import _CFG_IPV4, _del_rowid_ipv4, _free_rowid_ipv4, _save_via_ui
 from .test_browser_feeds import _open, _shot
 
@@ -30,8 +31,8 @@ pytestmark = pytest.mark.ui_browser
 
 EDITOR = "/pfblockerng/pfblockerng_category_edit.php"
 FEED = "honeypot_ips"
-FORMER = "https://www.projecthoneypot.org/list_of_ips.php"
-CURRENT = "https://www.projecthoneypot.org/list_of_ips.php?rss=1"
+FORMER = catalog_feed("ipv4", FEED)["past_urls"][0]
+CURRENT = catalog_feed("ipv4", FEED)["url"]
 SCRIPT = "ip_pre_pfB_ProjectHoneyPot.star"
 MIRROR = "https://mirror.example.com/honeypot.txt"
 
