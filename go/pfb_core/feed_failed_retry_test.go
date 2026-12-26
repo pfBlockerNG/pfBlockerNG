@@ -57,6 +57,11 @@ func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(folder, tc.marker), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
+			original := filepath.Join(paths["dbDir"].(string), "original")
+			if err := os.MkdirAll(original, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			replaceFile(t, filepath.Join(original, "Feed1_v4.orig"), "192.0.2.1\n", 0o644) // a missing one starts a retry too (issue #6116)
 			dir := scratchDir(t)
 			state := filepath.Join(dir, "state")
 			if err := os.Mkdir(state, 0o700); err != nil {

@@ -64,7 +64,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st),
+		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), DownloadMissing: downloadMissing(stateDir, loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st),
 		NoticeApply: applyDue(stateDir, st, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
@@ -166,6 +166,18 @@ func feedFailed(loop *update.Loop, st *settings.Store) func(schedule.Model) bool
 			}
 		}
 		return false
+	}
+}
+
+// downloadMissing is the scheduler's test of issue #6116 for a loop with a database folder (nil otherwise): an Update downloads a feed whose
+// saved download is missing, and scheduled work is on.
+func downloadMissing(stateDir string, loop *update.Loop, st *settings.Store) func() bool {
+	if loop == nil || loop.DBDir == "" {
+		return nil
+	}
+	return func() bool {
+		snap, err := st.Get([]string{"ingest"})
+		return err == nil && snap.Initialized && snap.Projections[0].Value["scheduledWorkDisabled"] != true && update.DownloadMissing(stateDir, loop, st)
 	}
 }
 

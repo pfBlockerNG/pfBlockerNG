@@ -58,6 +58,9 @@ type Config struct {
 	// FeedFailed reports that a feed m schedules (an enabled entry) has the fail marker its feed stage left after a failed
 	// download (nil: never; issue #4599). It is called without the scheduler's lock, as Model is.
 	FeedFailed func(m schedule.Model) bool
+	// DownloadMissing reports that a feed's saved download is missing and that an Update downloads it now, whether or not a schedule names the
+	// feed (nil: never; issue #6116). It is called without the scheduler's lock, as Model is.
+	DownloadMissing func() bool
 	// Recorded (may be nil) runs once a recovery has recorded an Update's result, and before its receipt is settled: GetUpdate reports
 	// the Update's end, and another recovery returns, only once it has returned (issue #4850). The recovery holds the receipt's lifetime
 	// lock meanwhile, so Recorded must neither recover nor start an Update. It runs again when the settling fails.
@@ -208,6 +211,8 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	manifest := trigger == "scheduled" && m.Scheduled && cfg.ManifestMissing != nil && cfg.ManifestMissing()
 	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked
 	failed := trigger == "scheduled" && m.Scheduled && !manifest && cfg.FeedFailed != nil && cfg.FeedFailed(m)
+	// issue #6116: a feed whose saved download is missing does not wait for its schedule, which one set to Never lacks
+	missing := trigger == "scheduled" && m.Scheduled && !manifest && !failed && cfg.DownloadMissing != nil && cfg.DownloadMissing()
 	owed := trigger == "scheduled" && cfg.ApplyOwed != nil && cfg.ApplyOwed()
 	loc := s.zone()
 	s.mu.Lock()
@@ -251,6 +256,9 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		case failed:
 			trigger, req.Trigger = "retry", "retry"
 			cfg.Logf("scheduler: a feed failed: asking for a retry Update that fetches it again")
+		case missing:
+			trigger, req.Trigger = "retry", "retry"
+			cfg.Logf("scheduler: the saved download of a feed is missing: asking for a retry Update that downloads it")
 		default:
 			return nil
 		}
