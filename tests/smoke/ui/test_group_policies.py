@@ -12,7 +12,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * A User Group that is gone stays selected in the form of a policy, so that a save cannot drop it unseen.
 * A policy whose Schedule is gone says that it does not apply.
 * Baseline stores the DNSBL groups that only Group Policies use.
-* A policy with nothing but a Zero Trust mode and an exempt alias is stored and shown; DNS > General names its mode.
+* A policy with nothing but a Zero Trust mode and an exempt alias is stored and shown; DNS > DNSBL names its mode.
 * The pickers of Users, Schedules and DNSBL groups select the stored names alone when two names are equal numbers.
 """
 
@@ -340,14 +340,14 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
     html = webui.get(f"{POLICY}&id={policy['id']}").text
     assert selected_options(html, "ztaMode") == ["enforce"] and selected_options(html, "ztaExempt") == ["smoke1621"]
 
-    # DNS > General says what becomes of it although its own mode is off, while DNSBL is on
+    # DNS > DNSBL says what becomes of it although Baseline's mode is off, while DNSBL is on
     mode, dnsbl = helpers.dns_config_path("pfb_zta_mode"), f"{helpers.CFG_DNSBL_SETTINGS}/pfb_dnsbl"
     before = {path: helpers.config_get_state(vm, path) for path in (mode, dnsbl)}
     try:
         for on in ("on", ""):
             helpers.config_set(vm, mode, "off")
             helpers.config_set(vm, dnsbl, on)
-            shown = 'id="pfb_zta_status"' in webui.get("/pfblockerng/pfblockerng_dns_general.php").text
+            shown = 'id="pfb_zta_status"' in webui.get("/pfblockerng/pfblockerng_dnsbl.php").text
             assert shown == (on == "on"), f"DNSBL {on!r}: a status is shown: {shown}"
     finally:
         for path, state in before.items():

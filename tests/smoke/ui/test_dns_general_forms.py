@@ -18,7 +18,7 @@ import pytest
 from .. import helpers
 from .render_oracle import NO_INPUT_ERRORS
 from .test_category_edit import _mk_alias, _rm_alias
-from .test_dnsbl_follows_pfb_dns import PFB_DNS_SIBLINGS, _errors_text
+from .test_dnsbl_follows_pfb_dns import DNSBL_PAGE, PFB_DNS_SIBLINGS, _errors_text
 from .test_render_smoke import _read_config_paths, _write_config_paths
 
 if TYPE_CHECKING:
@@ -115,63 +115,69 @@ def test_one_post_with_a_changed_pfb_dns_field_and_a_changed_reply_logging_saves
 
 
 def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: WebUI, smoke_vm: SmokeVM) -> None:
-    """Issue #5744: Given pfB-ZTA off, When Monitor is saved without an interface, Then the save is refused and changes
-    nothing; When it is saved with the LAN, Then both are stored and the page shows them again.
+    """Issues #5744, #6100: the protected interfaces are on DNS > General, Baseline's Mode and exempt alias on DNSBL.
+
+    Given pfB-ZTA off, When Monitor is saved without an interface, Then the save is refused and changes nothing; When
+    the LAN is saved first, Then both are stored, and each page shows its own again.
     """
     vm = smoke_vm
     mode, interfaces = helpers.dns_config_path("pfb_zta_mode"), helpers.dns_config_path("pfb_zta_interfaces")
     exempt = helpers.dns_config_path("pfb_zta_exempt")
     priors = _read_config_paths(vm, [mode, interfaces, exempt])
+
+    def dnsbl(posted: dict[str, str]) -> str:
+        return _errors_text(webui.post(DNSBL_PAGE, posted, timeout=SAVE_TIMEOUT).text)
+
+    def section(page: str, title: str) -> str:
+        return webui.get(page).text.split(title, 1)[1]
+
     _mk_alias(vm, "smoke5744", "network", "198.51.100.0/24")
     try:
         with _both_parts_seeded(vm):
             _write_config_paths(vm, {mode: "off", interfaces: ""})
-            refused = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "monitor"}, timeout=SAVE_TIMEOUT)
-            assert "Zero Trust: select at least one interface" in _errors_text(refused.text), _errors_text(refused.text)
+            refused = dnsbl({"pfb_zta_mode": "monitor"})
+            assert "Zero Trust: select Protected interfaces in DNS > General first" in refused, refused
             assert _stored(vm, [mode, interfaces]) == {mode: "off", interfaces: ""}, "a refused save changed config.xml"
 
-            saved = webui.post(
-                DNS_GENERAL_PAGE, {"pfb_zta_mode": "monitor", "pfb_zta_interfaces[]": "lan"}, timeout=SAVE_TIMEOUT
-            )
+            saved = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_interfaces[]": "lan"}, timeout=SAVE_TIMEOUT)
             assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
+            assert dnsbl({"pfb_zta_mode": "monitor"}) == NO_INPUT_ERRORS
             assert _stored(vm, [mode, interfaces]) == {mode: "monitor", interfaces: "lan"}
-            section = webui.get(DNS_GENERAL_PAGE).text.split("Zero Trust (pfB-ZTA)", 1)[1]
-            for value in ("monitor", "lan"):
-                assert re.search(rf'<option value="{value}" selected', section), f"{value} is not shown as selected"
-            assert 'value="wan"' not in section.split("Advanced Settings", 1)[0], "the WAN is offered for protection"
+            shown = section(DNS_GENERAL_PAGE, "Zero Trust (pfB-ZTA)")
+            assert re.search(r'<option value="lan" selected', shown), "the LAN is not shown as selected"
+            assert 'value="wan"' not in shown.split("Advanced Settings", 1)[0], "the WAN is offered for protection"
+            shown = section(DNSBL_PAGE, "Baseline Zero Trust (pfB-ZTA)")
+            assert re.search(r'<option value="monitor" selected', shown), "Monitor is not shown as selected"
 
             # Enforce is stored too, and the page says what became of its rules, here with pfB-DNS off. Turned off, it
             # says nothing
-            enforced = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "enforce"}, timeout=SAVE_TIMEOUT)
-            assert _errors_text(enforced.text) == NO_INPUT_ERRORS, _errors_text(enforced.text)
+            assert dnsbl({"pfb_zta_mode": "enforce"}) == NO_INPUT_ERRORS
             assert _stored(vm, [mode, interfaces]) == {mode: "enforce", interfaces: "lan"}
             helpers.wait_until(
-                lambda: 'id="pfb_zta_status">Not active' in webui.get(DNS_GENERAL_PAGE).text,
+                lambda: 'id="pfb_zta_status">Not active' in webui.get(DNSBL_PAGE).text,
                 timeout=60,
                 interval=2,
                 what="the page does not say that Enforce is not active",
             )
-            off = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "off"}, timeout=SAVE_TIMEOUT)
-            assert _errors_text(off.text) == NO_INPUT_ERRORS, _errors_text(off.text)
-            assert "pfb_zta_status" not in webui.get(DNS_GENERAL_PAGE).text, "a status with pfB-ZTA off"
+            assert dnsbl({"pfb_zta_mode": "off"}) == NO_INPUT_ERRORS
+            assert "pfb_zta_status" not in webui.get(DNSBL_PAGE).text, "a status with pfB-ZTA off"
             _write_config_paths(vm, {mode: "monitor"})
 
             # an interface that is disabled now is still offered, so that another save does not end its protection
             _write_config_paths(vm, {interfaces: "lan,opt99"})
-            section = webui.get(DNS_GENERAL_PAGE).text.split("Zero Trust (pfB-ZTA)", 1)[1]
-            assert re.search(r'<option value="opt99" selected', section), "the disabled interface is not on offer"
-            kept = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_mode": "monitor"}, timeout=SAVE_TIMEOUT)
+            shown = section(DNS_GENERAL_PAGE, "Zero Trust (pfB-ZTA)")
+            assert re.search(r'<option value="opt99" selected', shown), "the disabled interface is not on offer"
+            kept = webui.post(DNS_GENERAL_PAGE, {}, timeout=SAVE_TIMEOUT)
             assert _errors_text(kept.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(kept.text)}"
             assert _stored(vm, [interfaces]) == {interfaces: "lan,opt99"}
 
             # the alias of exempt destinations is stored, shown again, and refused when the page does not offer it
-            offered = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_exempt": "smoke5744"}, timeout=SAVE_TIMEOUT)
-            assert _errors_text(offered.text) == NO_INPUT_ERRORS, _errors_text(offered.text)
+            assert dnsbl({"pfb_zta_exempt": "smoke5744"}) == NO_INPUT_ERRORS
             assert _stored(vm, [exempt]) == {exempt: "smoke5744"}
-            section = webui.get(DNS_GENERAL_PAGE).text.split("Zero Trust (pfB-ZTA)", 1)[1]
-            assert re.search(r'<option value="smoke5744" selected', section), "the alias is not shown as selected"
-            unknown = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_exempt": "no_such_alias"}, timeout=SAVE_TIMEOUT)
-            assert "Zero Trust: select an alias from the list" in _errors_text(unknown.text), _errors_text(unknown.text)
+            shown = section(DNSBL_PAGE, "Baseline Zero Trust (pfB-ZTA)")
+            assert re.search(r'<option value="smoke5744" selected', shown), "the alias is not shown as selected"
+            unknown = dnsbl({"pfb_zta_exempt": "no_such_alias"})
+            assert "Zero Trust: select an alias from the list" in unknown, unknown
             assert _stored(vm, [exempt]) == {exempt: "smoke5744"}, "a refused save changed config.xml"
     finally:
         _write_config_paths(vm, priors)
@@ -187,7 +193,7 @@ def _pending_marker(vm: SmokeVM) -> object:
 
 def test_a_saved_dns_general_change_takes_effect_with_no_update_left_pending(webui: WebUI, smoke_vm: SmokeVM) -> None:
     """Given both parts stored, When one post changes the reply logging, Then the save is written and leaves the
-    pending-changes marker as it was: pfB-DNS's settings take effect when saved, not at an Update (issue #4798).
+    pending-changes marker as it was: how pfB-DNS logs takes effect when saved, not at an Update (issues #4798, #6100).
     """
     vm = smoke_vm
     with _both_parts_seeded(vm):

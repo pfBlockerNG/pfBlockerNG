@@ -15,6 +15,7 @@
   never denied, and are again once that ends;
 * the pinholes outlive a filter reload and a restart of Core;
 * a client that a Captive Portal lets through still gets through it: our tag does not take the place of pfSense's;
+* a saved mode, interface or exempt alias waits for an Update (issue #6100);
 * turned off, or with the package removed, nothing is tagged and nothing is left in pf.
 
 Run it on the pool::
@@ -299,11 +300,20 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         assert "OK" in done.stdout, done.stdout + done.stderr
 
 
+def apply(vm: SmokeVM) -> None:
+    """What the settings say applies with an Update (issue #6100): run one, and wait until pfB-DNS serves it."""
+    h.apply_update(vm)
+    h.await_pfb_dns_settings(vm)
+
+
 def test_what_is_exempt_is_never_denied(net: Net) -> None:
     # Given the administrator's rules in pf, the LAN protected, and no lookup of anybody
     h.apply_filter_sync(net.box)
+    apply(net.box)
     h.config_set(net.box, ZTA, "lan")
     h.await_pfb_dns_settings(net.box)
+    assert net.pf().strip() == "", f"the saved interface did not wait for the Update:\n{net.pf()}"
+    apply(net.box)
     h.wait_until(lambda: ":network" in net.pf(), timeout=20, interval=1, what="no internal networks in pf")
     assert not net.reaches(CLIENT_LAN_IP, net.two), f"a connection without a lookup is not denied:\n{net.pf()}"
 
@@ -323,7 +333,7 @@ def test_what_is_exempt_is_never_denied(net: Net) -> None:
     # When an alias is exempt: its address is reached, by every client, and no other is; a filter reload keeps that
     h.config_set(net.box, EXEMPT, ALIAS)
     h.apply_filter_sync(net.box)
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: "pfb_zta_exempt_to" in net.pf(), timeout=20, interval=1, what="no exempt alias in pf")
     for src in (CLIENT_LAN_IP, SECOND):
         assert net.reaches(src, net.two), f"{src} does not reach the exempt alias:\n{net.pf()}"
@@ -332,7 +342,7 @@ def test_what_is_exempt_is_never_denied(net: Net) -> None:
     h.apply_filter_sync(net.box)
     assert net.reaches(CLIENT_LAN_IP, net.two), f"the reload lost the exemption:\n{net.pf()}"
     h.config_set(net.box, EXEMPT, "")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: "pfb_zta_exempt_to" not in net.pf(), timeout=20, interval=1, what="the alias stays in pf")
     for src in (CLIENT_LAN_IP, SECOND):
         assert not net.reaches(src, net.two), f"the alias is still exempt for {src}:\n{net.pf()}"
@@ -356,7 +366,7 @@ def test_what_is_exempt_is_never_denied(net: Net) -> None:
         h.reload(net.box, "update")
 
     h.config_set(net.box, ZTA, "")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1, what="pfB-ZTA stays in pf")
 
 
@@ -378,7 +388,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     # When the LAN is protected, before any lookup: nothing outside can be reached, and what is on the network can.
     # No filter reload is needed: pfSense's own ruleset has the anchor's place
     h.config_set(net.box, ZTA, "lan")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1)
     held = net.pf()
     assert "pfb_zta_denied" in held, f"Core set up no tagging:\n{held}"
@@ -414,7 +424,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     # When Monitor is on: each connection that is tagged as denied is in the log of the reports once, and no other is
     assert " log " not in net.pf(), f"a rule logs without Monitor:\n{net.pf()}"
     h.config_set(net.box, MODE, "monitor")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: " log " in net.pf(), timeout=20, interval=1, what="no Monitor rule in pf")
     assert net.reaches(CLIENT_LAN_IP, net.one), f"Monitor lost the pinhole:\n{net.pf()}"
     assert not net.reaches(CLIENT_LAN_IP, net.two) and not net.reaches(SECOND, net.one)
@@ -447,7 +457,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     assert not net.reaches(THIRD, net.two), f"the client's new address has more than the client:\n{net.pf()}"
     assert not net.reaches(SECOND, net.one), f"another device has it too:\n{net.pf()}"
     h.config_set(net.box, MODE, "tag")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: " log " not in net.pf(), timeout=20, interval=1, what="the Monitor rule stays in pf")
     assert "pfb_zta_denied" in net.pf(), net.pf()
 
@@ -474,7 +484,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     h.config_set(net.box, ZTA, "")
     net.box.ssh(f"{h.PFB_CORE_RC} start")
     h.wait_core_api(net.box)
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
 
     # Given a Captive Portal that knows one client: it lets that one through by a tag of its own
     done = h.php_eval(net.box, PORTAL % CLIENT_LAN_IP)
@@ -485,7 +495,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
 
     # When the LAN is protected again: the portal still lets it through, to the address from the reply only
     h.config_set(net.box, ZTA, "lan")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1)
     said = net.on_client(asked + net.curl(CLIENT_LAN_IP, net.one, net.port))
     assert said.split() == [net.one, "rc=0"], f"{said}\n{net.portal()}\n{net.pf()}"
@@ -493,7 +503,7 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
 
     # When it is turned off: nothing is tagged, and pf holds no rule and no table of it
     h.config_set(net.box, ZTA, "")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1)
     assert net.pf().strip() == ""
     assert net.reaches(CLIENT_LAN_IP, net.two), "a connection is denied with pfB-ZTA off"
@@ -503,13 +513,13 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
     net.without_a_rule_on_the_tag()
     h.config_set(net.box, ZTA, "lan")
     h.config_set(net.box, MODE, "tag")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: "pfb_zta_denied" in net.pf(), timeout=20, interval=1, what="no tagging in pf")
     assert net.reaches(CLIENT_LAN_IP, net.two), f"something blocks without Enforce:\n{net.pf()}"
 
     # When Enforce is on: a connection without a lookup is rejected, at once, and logged as blocked
     h.config_set(net.box, MODE, "enforce")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(net.enforced, timeout=20, interval=1, what="no Enforce rule in pf")
     refused = net.on_client(net.curl(CLIENT_LAN_IP, net.two, net.port))
     assert refused.endswith("rc=7"), f"not rejected (curl 7) but {refused}:\n{net.pf()}"
@@ -567,20 +577,20 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
 
     # When it is turned off: pf holds no rule and no table of it
     h.config_set(net.box, ZTA, "")
-    h.await_pfb_dns_settings(net.box)
+    apply(net.box)
     h.wait_until(lambda: net.pf().strip() == "", timeout=20, interval=1, what="pfB-ZTA stays in pf")
     assert net.reaches(CLIENT_LAN_IP, net.two), "a connection is blocked with pfB-ZTA off"
 
 
 def test_a_group_policy_sets_the_mode_of_its_clients(net: Net) -> None:
-    """What a policy says applies with the Update; the mode on DNS > General, that of everybody else, at once."""
+    """A policy decides for its clients; Baseline's mode, on DNS > DNSBL, for everybody else."""
 
     def policy(mode: str, exempt: str) -> None:
         done = h.php_eval(net.box, POLICY % {"second": SECOND, "mode": mode, "exempt": exempt})
         assert "OK" in done.stdout, done.stdout + done.stderr
         h.reload(net.box, "update")
 
-    # Given pfB-ZTA off on DNS > General, but with an interface, and DNSBL on
+    # Given Baseline's mode off, but with an interface, and DNSBL on
     net.without_a_rule_on_the_tag()
     h.config_set(net.box, MODE, "off")
     h.config_set(net.box, ZTA, "lan")
@@ -608,7 +618,7 @@ def test_a_group_policy_sets_the_mode_of_its_clients(net: Net) -> None:
         policy("off", "")
         h.wait_until(lambda: net.pf().strip() == "", timeout=30, interval=1, what="the policy's rules stay in pf")
         h.config_set(net.box, MODE, "enforce")
-        h.await_pfb_dns_settings(net.box)
+        apply(net.box)
         h.wait_until(net.enforced, timeout=30, interval=1, what="no Enforce rule in pf")
         assert net.rejects(CLIENT_LAN_IP, net.two), f"a client without a policy is not rejected:\n{net.pf()}"
         assert net.reaches(SECOND, net.two), f"a client of a policy that is off is rejected:\n{net.pf()}"

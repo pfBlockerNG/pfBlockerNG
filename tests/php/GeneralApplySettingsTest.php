@@ -5,11 +5,11 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4800: the General fields the Update's Outpost apply reads, so a save that changes one starts that Update: the master enable
- * (the apply adds or removes everything), Keep Settings (with pfBlockerNG off, the apply's Resolver step keeps or deletes the DNSBL
- * lists) and the metrics export (the apply sets up or tears down the export). Every other General field takes effect without an
- * Update: Core reads it through the settings notice, a schedule or maintenance run reads it when it runs, or only the page uses it.
- * The policy-synced fields count too while the apply sends them to the HA peers (owner, 2026-12-17).
+ * Issues #4800, #6100: the General fields the Update's Outpost apply reads. A save that changes one waits for that Update, or starts it
+ * when it is the master enable (the apply adds or removes everything). The others are Keep Settings (with pfBlockerNG off, the apply's
+ * Resolver step keeps or deletes the DNSBL lists) and the metrics export (the apply sets up or tears down the export). Every other
+ * General field takes effect without an Update: Core reads it through the settings notice, a schedule or maintenance run reads it when
+ * it runs, or only the page uses it. The policy-synced fields count too while the apply sends them to the HA peers (owner, 2026-12-17).
  */
 final class GeneralApplySettingsTest extends TestCase
 {
@@ -60,7 +60,7 @@ final class GeneralApplySettingsTest extends TestCase
 		};
 		$before = pfb_general_apply_settings($read($values));
 		foreach ($counted as $key) {
-			$this->assertNotSame($before, pfb_general_apply_settings($read([$key => 'b'] + $values)), "{$key} starts the Update");
+			$this->assertNotSame($before, pfb_general_apply_settings($read([$key => 'b'] + $values)), "{$key} needs the Update");
 		}
 		foreach ($ignored as $key) {
 			$this->assertSame($before, pfb_general_apply_settings($read([$key => 'b'] + $values)), "{$key} needs no Update");

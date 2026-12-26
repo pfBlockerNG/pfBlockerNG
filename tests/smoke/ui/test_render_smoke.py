@@ -120,6 +120,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_dnsbl.php",
         (
             "Clients That Bypass DNSBL",
+            "Baseline Zero Trust (pfB-ZTA)",  # issue #6100: Baseline's Mode and exempt destinations
             "Decision cache max entries",
             "Public-suffix handling",
             "TLD Allow list",
