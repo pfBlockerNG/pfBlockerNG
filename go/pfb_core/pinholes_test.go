@@ -11,13 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -236,36 +232,6 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 		return len(c.Interfaces) > 0 && len(c.Enforce)+len(c.Monitor) == 0 && len(c.ExemptFrom) == 33 && !slices.Contains(c.ExemptFrom, netip.MustParsePrefix("198.51.100.5/32"))
 	})
 
-	shares := func(when string, want ...string) {
-		t.Helper()
-		defer func() {
-			if t.Failed() {
-				t.Logf("%s: the firewall got %+v", when, r.replaced.Load())
-			}
-		}()
-		waitFor(t, func() bool {
-			var got []string
-			if slices.ContainsFunc(r.replaced.Load().Exempt, func(e link.PinholeExemption) bool { return len(e.To) == 0 }) {
-				return false // the Outpost refuses it
-			}
-			for _, s := range r.replaced.Load().Shared {
-				got = append(got, s.ID+" "+text(s.From))
-			}
-			return slices.Equal(got, want)
-		})
-	}
-	netShares := policy("net", "net", `"ztaShared":true`)
-	serve(all, one, bypass, netShares)
-	shares("who shares, but for those that bypass all first", "5c44ce53 198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25")
-	serve(nil, one, netShares, policy("some", "some", `"ztaShared":true,"schedule":"Work"`))
-	shares("each policy has its own", "5c44ce53 198.51.100.0/24", "f27fadd0 198.51.100.0/28")
-	at(17*time.Hour - 200*time.Millisecond)
-	r.h.tell(func(w *wants) { w.exempt = true })
-	shares("one that is outside its Schedule has none", "5c44ce53 198.51.100.0/24")
-	at(12 * time.Hour)
-	serve(nil, one, policy("net", "net", `"ztaExempt":"Cameras","ztaShared":false`)) // a save keeps what it does not name
-	is("one that only exempts", "", "198.51.100.5/32", "198.51.100.0/24 to 203.0.113.0/24")
-	shares("does not share")
 	storeOwnSettings(t, r.state, 100, map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lan"})
 	if _, err := r.store.Reload(t.Context()); err != nil {
 		t.Fatal(err)
@@ -312,96 +278,6 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 	}
 	exempt("no policy applies with DNSBL off", "")
 	is("so the mode is that of DNS > General", "0.0.0.0/0 ::/0", "")
-}
-
-// Scenario (#5744): a lookup counts for all clients of the policies that share and apply to the address that asks, by what is known when it is answered, and for none
-// once a bypass applies to it, wherever Bypass all is in the order: its blocked names are answered too.
-func TestALookupIsSharedByThePoliciesOfWhoAsks(t *testing.T) {
-	r := newClientsRigOf(t, loadedAliases(nil), loadedSchedules(nil), map[string]any{"ztaMode": "enforce", "ztaInterfaces": "lan"})
-	if err := r.save(`{"dns":{"control":true},"policy/clients":{
-		"users":[{"name":"Box","identifiers":[{"identifier":"02:00:00:00:00:07"}]}],
-		"userGroups":[{"id":"g.net","name":"Net","users":[{"user":"Box"}],"networks":[{"network":"198.51.100.0/24"},{"network":"fe80::9"},{"network":"fe80::b"}]},
-			{"id":"g.all","name":"All","networks":[{"network":"198.51.100.64/28"},{"network":"fe80::8"}]}],
-		"policies":[{"id":"p.net","name":"net","enabled":true,"userGroups":[{"group":"g.net"}],"ztaShared":true},
-			{"id":"p.all","name":"all","enabled":true,"userGroups":[{"group":"g.all"}],"bypassAll":true}]}}`); err != nil {
-		t.Fatal(err)
-	}
-	r.layers = []decider.Layer{{ID: "p.all", Bypass: true}}
-	held, release := make(chan struct{}), make(chan struct{})
-	hold := sync.OnceFunc(func() { close(held); <-release })
-	for mac, addresses := range map[string][]string{"02:00:00:00:00:08": {"fe80::8", "198.51.100.30"}, "02:00:00:00:00:0a": {"fe80::a", "198.51.100.40", "192.0.2.40"},
-		"02:00:00:00:00:0b": {"fe80::b", "198.51.100.41", "198.51.100.66"}} {
-		for _, a := range addresses {
-			r.macs[netip.MustParseAddr(a)] = mac
-		}
-	}
-	r.update()
-	waitFor(t, func() bool { c := r.replaced.Load(); return c != nil && len(c.Shared) == 1 })
-	r.settled()
-	n := 0
-	asks := func(when, client string, want bool) {
-		t.Helper()
-		n++
-		found := netip.AddrFrom4([4]byte{203, 0, 113, byte(n)})
-		m := dnsmessage.Message{Header: dnsmessage.Header{Response: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("a.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
-		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: found.As4()}}}
-		wire, err := m.Pack()
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.h.pinholes.Reply(netip.MustParseAddr(client), wire)
-		shared := func() bool { _, ok := r.opened.Load(found.String() + " 5c44ce53"); return ok }
-		if want {
-			waitFor(t, shared)
-			return
-		}
-		waitFor(t, func() bool { _, ok := r.opened.Load(found.String()); return ok })
-		if shared() {
-			t.Errorf("%s: what %s looks up is shared; want it for the client alone", when, client)
-		}
-	}
-	asks("a client of the policy", "198.51.100.5", true)
-	asks("a link-local address in the group", "fe80::9", true)
-	asks("a link-local address of a device in the group", "fe80::a", true)
-	asks("a client of no policy", "192.0.2.5", false)
-	asks("another address of a device in the group", "192.0.2.40", false)
-	asks("a client of the policy with Bypass all on its other address", "198.51.100.41", true)
-	asks("a link-local address in the group with Bypass all on its device's other", "fe80::b", false)
-	asks("Bypass all after the policy that shares", "198.51.100.65", false)
-	asks("Bypass all on the link-local address that asks", "fe80::8", false)
-
-	r.read.Store(&hold) // the worker is busy from here on
-	r.h.platformChanged()
-	<-held
-	defer close(release)
-	r.macs[netip.MustParseAddr("192.0.2.7")] = "02:00:00:00:00:07"
-	asks("a new address of a device in the group", "192.0.2.7", true)
-	if applied, live, text, err := r.h.gateway.Control("addbypass", "198.51.100.5", "600"); !applied || !live || err != nil {
-		t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
-	}
-	asks("a temporary bypass that has just begun", "198.51.100.5", false)
-
-	served := filepath.Join(r.state, snapshotFile) // the reload that an Update brings waits to open it, and no reply waits for that
-	if err := errors.Join(os.Remove(served), syscall.Mkfifo(served, 0o600)); err != nil {
-		t.Fatal(err)
-	}
-	reloaded := make(chan struct{})
-	go func() { r.h.gateway.Reload(nil); close(reloaded) }()
-	defer func() {
-		if writer, err := os.OpenFile(served, os.O_WRONLY, 0); err != nil {
-			t.Error(err)
-		} else {
-			_ = writer.Close()
-			<-reloaded
-		}
-	}()
-	time.Sleep(100 * time.Millisecond)
-	asks("a reload that runs", "198.51.100.6", true)
-	select {
-	case <-reloaded:
-		t.Error("the reload waited for nothing")
-	default:
-	}
 }
 
 // replaces is a clientsPlatform that tells every replace.
@@ -478,7 +354,7 @@ func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
 
 	logger := log.New(&r.log, "", 0)
 	again := func(b dns.Binder) chan link.PinholeChange {
-		p := replaces{clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, nil, nil, new(sync.Map)}, make(chan link.PinholeChange, 8)}
+		p := replaces{clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, nil, nil}, make(chan link.PinholeChange, 8)}
 		r.h = newPfbDNS(t.Context(), dns.Paths{StatsDir: r.state, LogDir: r.state}, r.state, p, b, r.store, nil, nil, nil, r.location, logger)
 		t.Cleanup(r.h.stop)
 		return p.asked

@@ -27,11 +27,10 @@ const (
 	PinholesList = "list"
 )
 
-// Pinhole lets Client connect to Destination, of the same family, for Seconds more; or, without a Client, all that the PinholeShare Shared names. A pf table keeps no time: the pfSense Outpost
+// Pinhole lets Client connect to Destination, of the same family, for Seconds more. A pf table keeps no time: the pfSense Outpost
 // lists 0, and takes a pinhole away only when Core closes it.
 type Pinhole struct {
-	Client      netip.Addr `json:"client,omitzero"`
-	Shared      string     `json:"shared,omitempty"`
+	Client      netip.Addr `json:"client"`
 	Destination netip.Addr `json:"destination"`
 	Seconds     int        `json:"seconds,omitempty"`
 }
@@ -48,7 +47,6 @@ type PinholeChange struct {
 	ExemptTo   []netip.Prefix     `json:"exemptTo,omitempty"`
 	ExemptFrom []netip.Prefix     `json:"exemptFrom,omitempty"`
 	Exempt     []PinholeExemption `json:"exempt,omitempty"`
-	Shared     []PinholeShare     `json:"shared,omitempty"` // a replace names all; a patch changes what is open to them
 	Open       []Pinhole          `json:"open,omitempty"`
 	Close      []Pinhole          `json:"close,omitempty"`
 }
@@ -57,12 +55,6 @@ type PinholeChange struct {
 type PinholeExemption struct {
 	From []netip.Prefix `json:"from"`
 	To   []netip.Prefix `json:"to"`
-}
-
-// PinholeShare is clients that share pinholes: what is open to its ID is open to each of From, which is not empty.
-type PinholeShare struct {
-	ID   string         `json:"id"`
-	From []netip.Prefix `json:"from"`
 }
 
 // Everyone is the networks that hold every client.
@@ -85,9 +77,6 @@ type PinholesAnswer struct {
 
 // interfaceName is an interface's name that stands in a rule as it is.
 var interfaceName = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,15}$`)
-
-// shareID is a PinholeShare's ID, which stands in the name of a table.
-var shareID = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 // AskPinholes sends the pinholes operation op with c on Core's job link l and returns what a list answers, waiting until ctx ends
 // at the latest. The Outpost carries out a request that Core gave up on all the same. A refused or failed request is an error.
@@ -137,7 +126,7 @@ func readPinholes(j Job, files []*os.File) (PinholeChange, error) {
 		return c, fmt.Errorf("the change does not read: %w", err)
 	}
 	var takes bool
-	rules := len(c.Monitor)+len(c.Enforce)+len(c.Internal)+len(c.ExemptTo)+len(c.ExemptFrom)+len(c.Exempt)+len(c.Shared) > 0
+	rules := len(c.Monitor)+len(c.Enforce)+len(c.Internal)+len(c.ExemptTo)+len(c.ExemptFrom)+len(c.Exempt) > 0
 	switch j.Args[0] {
 	case PinholesReplace:
 		takes = len(c.Close) == 0 && (len(c.Interfaces) > 0 || len(c.Open) == 0 && !rules)
@@ -163,28 +152,17 @@ func readPinholes(j Job, files []*os.File) (PinholeChange, error) {
 		}
 		networks = slices.Concat(networks, e.From, e.To)
 	}
-	shares := map[string]bool{}
-	for _, s := range c.Shared {
-		if !shareID.MatchString(s.ID) || shares[s.ID] || len(s.From) == 0 {
-			return c, fmt.Errorf("%q is no ID of its own with clients that share", s.ID)
-		}
-		shares[s.ID], networks = true, append(networks, s.From...)
-	}
 	for _, p := range networks {
 		if !plain(p.Addr()) || p != p.Masked() {
 			return c, fmt.Errorf("%v is no network", p)
 		}
 	}
 	for i, p := range append(c.Open[:len(c.Open):len(c.Open)], c.Close...) {
-		if p.Shared != "" {
-			if !shareID.MatchString(p.Shared) || j.Args[0] == PinholesReplace && !shares[p.Shared] || p.Client.IsValid() || !plain(p.Destination) {
-				return c, fmt.Errorf("%q to %v is no shared pinhole", p.Shared, p.Destination)
-			}
-		} else if !plain(p.Client) || !plain(p.Destination) || p.Client.Is4() != p.Destination.Is4() {
+		if !plain(p.Client) || !plain(p.Destination) || p.Client.Is4() != p.Destination.Is4() {
 			return c, fmt.Errorf("%v to %v is no pinhole", p.Client, p.Destination)
 		}
 		if i < len(c.Open) && p.Seconds < 1 {
-			return c, fmt.Errorf("the pinhole to %v has no time left", p.Destination)
+			return c, fmt.Errorf("the pinhole from %v to %v has no time left", p.Client, p.Destination)
 		}
 	}
 	return c, nil

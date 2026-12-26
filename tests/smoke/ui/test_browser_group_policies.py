@@ -34,7 +34,7 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "users[]": ["Alice"], "networks": "198.51.100.0/24"})
     group = stored(policies_vm)["userGroups"][0]["id"]
     rules = {"userGroups[]": [group], "dnsblGroups[]": ["Smoke1621"], "deny": ".example.com", "safeSearch": "on"}
-    zero_trust = {"ztaMode": "monitor", "ztaExempt": "smoke1621", "ztaShared": "on"}
+    zero_trust = {"ztaMode": "monitor", "ztaExempt": "smoke1621"}
     _post(webui, POLICY, {"name": "Evening", "schedule": "smoke1621"} | rules | zero_trust)
     policy = stored(policies_vm)["policies"][0]["id"]
 
@@ -67,18 +67,6 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     expect(page.locator("#safeSearch")).to_have_value("fallthrough")
     expect(page.locator("#ztaMode")).to_have_value("fallthrough")
     expect(page.locator("#ztaExempt")).to_have_value("")
-    expect(page.locator("#ztaShared")).not_to_be_checked()
-    page.locator("#ztaShared").check()  # that alone is something to clear
-
-    def agree(dialog: Dialog) -> None:
-        asked.append(dialog.message)
-        dialog.accept()
-
-    page.once("dialog", agree)
-    page.locator("#bypassAll").click()
-    assert len(asked) == 2, asked
-    page.locator("#bypassAll").click()
-    expect(page.locator("#ztaShared")).not_to_be_checked()
     page.locator("#bypassAll").click()  # nothing is left to clear, so it asks nothing
 
     page.locator("#save").click()

@@ -66,8 +66,7 @@ func ClientPolicies(values map[string]any) clientpolicy.Config {
 		}
 		c.Policies = append(c.Policies, clientpolicy.Policy{ID: p["id"].(string), Name: p["name"].(string), Enabled: p["enabled"].(bool),
 			Groups: texts(p, "userGroups", "group"), Schedule: p["schedule"].(string), ScheduleLabel: p["scheduleLabel"].(string),
-			DNSBLGroups: texts(p, "dnsblGroups", "group"), ZTAMode: mode, ZTAExempt: p["ztaExempt"].(string),
-			ZTAShared: p["ztaShared"].(bool)})
+			DNSBLGroups: texts(p, "dnsblGroups", "group"), ZTAMode: mode, ZTAExempt: p["ztaExempt"].(string)})
 	}
 	return c
 }

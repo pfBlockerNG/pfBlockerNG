@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
@@ -333,16 +332,13 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
     base = {"name": "Evening", "userGroups[]": [stored(vm)["userGroups"][0]["id"]]}
     _post(webui, POLICY, base | {"ztaExempt": "no_such_alias"}, "no_such_alias", "does not exist")
-    page = _post(webui, POLICY, base | {"ztaMode": "enforce", "ztaExempt": "smoke1621", "ztaShared": "on"})
+    page = _post(webui, POLICY, base | {"ztaMode": "enforce", "ztaExempt": "smoke1621"})
     row = row_containing(page, "<td>Evening")
     assert "Zero Trust Mode: Enforce" in row and "Zero Trust Exempt Destinations: smoke1621" in row, row
-    assert "Zero Trust Shared Lookups: On" in row, row
     policy = stored(vm)["policies"][0]
-    assert (policy["ztaMode"], policy["ztaExempt"], policy["ztaShared"]) == ("enforce", "smoke1621", True)
+    assert (policy["ztaMode"], policy["ztaExempt"]) == ("enforce", "smoke1621")
     html = webui.get(f"{POLICY}&id={policy['id']}").text
     assert selected_options(html, "ztaMode") == ["enforce"] and selected_options(html, "ztaExempt") == ["smoke1621"]
-    box = re.search(r'<input[^>]*name="ztaShared"[^>]*>', html)
-    assert box and "checked" in box[0], box
 
     # DNS > General says what becomes of it although its own mode is off, while DNSBL is on
     mode, dnsbl = helpers.dns_config_path("pfb_zta_mode"), f"{helpers.CFG_DNSBL_SETTINGS}/pfb_dnsbl"

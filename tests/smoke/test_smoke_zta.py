@@ -10,8 +10,7 @@
 * Monitor logs the connections that are tagged as denied, and no others, for the reports;
 * Enforce rejects and logs them without a rule of the administrator, also in safe mode, until Core
   cannot run or the service stops;
-* a Group Policy has a mode and exempt destinations of its own for its clients, and can have a lookup by one of
-  them open the address to all of them;
+* a Group Policy has a mode and exempt destinations of its own for its clients;
 * a network of an interface without a gateway, the alias of exempt destinations and a bypassed client are
   never denied, and are again once that ends;
 * the pinholes outlive a filter reload and a restart of Core;
@@ -110,15 +109,14 @@ if (config_get_path("captiveportal/{$cpzone}") !== NULL) {
     captiveportal_configure_zone(config_get_path("captiveportal/{$cpzone}"));
 }
 """
-# What the editors of the User Group and the Group Policy post for clients, as the page's administrator
+# What the Group Policy editor posts for the second device, as the page's administrator
 POLICY = """
 require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 if (!function_exists('isAllowedPage')) { function isAllowedPage($page) { return TRUE; } }
 $of = fn(string $kind): string => pfb_core_policy_clients_settings()[$kind][0]['id'] ?? '';
-$no = pfb_policy_user_group_save(['name' => 'Second', 'networks' => "%(clients)s", 'loaded' => $of('userGroups')]);
-$post = ['ztaMode' => '%(mode)s', 'ztaExempt' => '%(exempt)s', 'ztaShared' => '%(shared)s',
-    'loaded' => $of('policies'), 'name' => 'Second', 'enabled' => 'on', 'userGroups' => [$of('userGroups')],
-    'top1mCount' => '1000', 'logging' => 'disabled_log'];
+$no = $of('userGroups') === '' ? pfb_policy_user_group_save(['name' => 'Second', 'networks' => '%(second)s']) : [];
+$post = ['ztaMode' => '%(mode)s', 'ztaExempt' => '%(exempt)s', 'loaded' => $of('policies'), 'name' => 'Second',
+    'enabled' => 'on', 'userGroups' => [$of('userGroups')], 'top1mCount' => '1000', 'logging' => 'disabled_log'];
 $no = array_merge($no, pfb_policy_save($post + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough')));
 echo $no ? implode('; ', $no) : 'OK';
 """
@@ -377,16 +375,6 @@ def test_only_an_address_from_a_dns_reply_can_be_connected_to(net: Net) -> None:
     )
     assert (listed.returncode, listed.stdout) == (0, ""), listed.stdout + listed.stderr
 
-    # and pfctl fills a table that no rule names yet, and empties it by an empty list; rules that name it change nothing
-    kept = net.box.ssh(
-        f"for list in 192.0.2.1 ''; do echo $list > /tmp/smoke5744; "
-        f"/sbin/pfctl -q -a {anchor} -t smoke -T replace -f /tmp/smoke5744; "
-        f"echo 'table <smoke> persist' | /sbin/pfctl -q -a {anchor} -f -; "
-        f'echo "[$(/sbin/pfctl -q -a {anchor} -t smoke -T show)]"; done; '
-        f"/sbin/pfctl -q -a {anchor} -t smoke -T kill; rm /tmp/smoke5744"
-    )
-    assert kept.stdout.replace(" ", "").split() == ["[192.0.2.1]", "[]"], kept.stdout + kept.stderr
-
     # When the LAN is protected, before any lookup: nothing outside can be reached, and what is on the network can.
     # No filter reload is needed: pfSense's own ruleset has the anchor's place
     h.config_set(net.box, ZTA, "lan")
@@ -587,9 +575,8 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
 def test_a_group_policy_sets_the_mode_of_its_clients(net: Net) -> None:
     """What a policy says applies with the Update; the mode on DNS > General, that of everybody else, at once."""
 
-    def policy(mode: str, exempt: str, clients: str = SECOND, shared: str = "") -> None:
-        values = {"clients": clients, "mode": mode, "exempt": exempt, "shared": shared}
-        done = h.php_eval(net.box, POLICY % values)
+    def policy(mode: str, exempt: str) -> None:
+        done = h.php_eval(net.box, POLICY % {"second": SECOND, "mode": mode, "exempt": exempt})
         assert "OK" in done.stdout, done.stdout + done.stderr
         h.reload(net.box, "update")
 
@@ -641,33 +628,6 @@ def test_a_group_policy_sets_the_mode_of_its_clients(net: Net) -> None:
         )
         new = net.monitored()[len(seen) :]
         assert CLIENT_LAN_IP not in {client for client, _ in new}, f"a client without a policy is logged: {new}"
-
-        # When the policy is for both and they share: what one looks up is open to the other too, and nothing else is
-        both = f"{SECOND}\\n{CLIENT_LAN_IP}"
-        policy("enforce", "", both, "on")
-        h.wait_until(lambda: "pfb_zta_shared_to_" in net.pf(), timeout=30, interval=1, what="nothing is shared in pf")
-        h.wait_until(net.enforced, timeout=30, interval=1, what="no Enforce rule in pf")
-        assert net.rejects(CLIENT_LAN_IP, net.one), f"an address that nobody looked up is open:\n{net.pf()}"
-        assert net.asks(SECOND) == "rc=0", net.pf()
-        assert net.reaches(CLIENT_LAN_IP, net.one), f"the lookup did not count for the other client:\n{net.pf()}"
-        assert net.rejects(CLIENT_LAN_IP, net.two), f"another address is open:\n{net.pf()}"
-
-        # and it is after a filter reload, and with the next Core, which reads it back from pf
-        h.apply_filter_sync(net.box)
-        assert net.reaches(CLIENT_LAN_IP, net.one), f"the reload lost what is shared:\n{net.pf()}"
-        pid = h.pfb_core_pid(net.box)
-        net.box.ssh(f"kill {pid}")
-        h.wait_until(lambda: h.pfb_core_pid(net.box) not in ("", pid), timeout=60, interval=1, what="no new Core")
-        h.wait_core_api(net.box)
-        h.await_pfb_dns_settings(net.box)
-        h.wait_until(lambda: "Active: rejects" in net.status(), timeout=60, interval=2, what="no Enforce after it")
-        assert net.reaches(CLIENT_LAN_IP, net.one), f"the new Core lost what is shared:\n{net.pf()}"
-
-        # When they no longer share: each has its own lookups again
-        policy("enforce", "", both)
-        h.wait_until(lambda: "pfb_zta_shared_" not in net.pf(), timeout=30, interval=1, what="it stays shared in pf")
-        assert net.rejects(CLIENT_LAN_IP, net.one), f"what was shared is still open:\n{net.pf()}"
-        assert net.reaches(SECOND, net.one), f"the client that asked lost its own:\n{net.pf()}"
     finally:
         h.clear_dnsbl_settings(net.box)
         h.reload(net.box, "update")

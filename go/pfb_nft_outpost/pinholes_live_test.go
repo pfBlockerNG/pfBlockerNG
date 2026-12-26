@@ -181,18 +181,6 @@ table inet admin {
 	wants("with exempt networks", map[[2]string]string{
 		{"10.9.0.10", "198.18.0.8"}: "allowed", {"10.9.0.10", "198.18.0.7"}: "denied", {"10.9.0.11", "198.18.0.7"}: "allowed",
 		{"2001:db8:9::10", "2001:db8:8::8"}: "allowed", {"2001:db8:9::10", "2001:db8:8::7"}: "denied", {"2001:db8:9::11", "2001:db8:8::7"}: "allowed"})
-	// clients that share: what a patch opens for them is open to each, and to nobody else, and a listing tells of it with its time
-	shared := func(destination string, seconds int) link.Pinhole {
-		return link.Pinhole{Shared: "0a1b2c3d", Destination: netip.MustParseAddr(destination), Seconds: seconds}
-	}
-	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Open: []link.Pinhole{shared("198.18.0.7", 600)}, Shared: []link.PinholeShare{{ID: "0a1b2c3d", From: networks("10.9.0.10/31", "2001:db8:9::10/128")}}})
-	must(link.PinholesPatch, link.PinholeChange{Close: []link.Pinhole{shared("198.18.0.7", 0), shared("198.18.0.9", 0)}, Open: []link.Pinhole{shared("198.18.0.8", 600), shared("2001:db8:8::7", 600)}})
-	wants("shared", map[[2]string]string{
-		{"10.9.0.10", "198.18.0.8"}: "allowed", {"10.9.0.11", "198.18.0.8"}: "allowed", {"10.9.0.10", "198.18.0.7"}: "denied",
-		{"2001:db8:9::10", "2001:db8:8::7"}: "allowed", {"2001:db8:9::11", "2001:db8:8::7"}: "denied"})
-	if held := must(link.PinholesList, link.PinholeChange{}); len(held) != 2 || slices.ContainsFunc(held, func(h link.Pinhole) bool { return h.Shared != "0a1b2c3d" || h.Client.IsValid() || h.Seconds < 500 }) {
-		t.Errorf("list = %+v; want the two that are shared", held)
-	}
 	must(link.PinholesReplace, link.PinholeChange{Interfaces: lan0, Internal: []string{"not-there", "wan0"}})
 	if out, err := exec.Command("ip", "route", "add", "10.8.0.0/24", "via", "198.18.0.7").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)

@@ -36,9 +36,6 @@ const (
 	// enforceAnchor holds the rules that reject, so that they can go alone. pf evaluates userrules/* in the order of the names: after ztaAnchor.
 	enforceAnchor = ztaAnchor + "_enforce"
 	enforceTable  = zta + "_enforce" // its clients
-	// the tables in ztaAnchor of clients that share, and of what is open to all of them; each name ends in their ID
-	sharedFrom = zta + "_shared_from_"
-	sharedTo   = zta + "_shared_to_"
 )
 
 // pinholesTurn queues the pinholes requests: one at a time, in arrival order. A DNS reply waits for its own, so it waits for no
@@ -97,24 +94,10 @@ func bucketOf(client netip.Addr) string {
 	return fmt.Sprintf("%s/b%d", ztaAnchor, b[15]%ztaBuckets)
 }
 
-// byShare is the destinations of those of holes that are shared, by ID.
-func byShare(holes []link.Pinhole) map[string][]netip.Addr {
-	all := map[string][]netip.Addr{}
-	for _, h := range holes {
-		if h.Shared != "" {
-			all[h.Shared] = append(all[h.Shared], h.Destination)
-		}
-	}
-	return all
-}
-
-// byClient is the destinations of the others, by anchor and client.
+// byClient is the destinations of holes by anchor and client.
 func byClient(holes []link.Pinhole) map[string]map[netip.Addr][]netip.Addr {
 	all := map[string]map[netip.Addr][]netip.Addr{}
 	for _, h := range holes {
-		if h.Shared != "" {
-			continue
-		}
 		b := bucketOf(h.Client)
 		if all[b] == nil {
 			all[b] = map[netip.Addr][]netip.Addr{}
@@ -184,7 +167,7 @@ func (p *pfTables) suspendEnforce(ctx context.Context, announced bool) error {
 
 // replacePinholes makes c all there is. The tagging comes after the pinholes, so that none is missing once connections are tagged, and
 // Enforce after that. Turned off, the tagging goes first, and Enforce goes before anything that can fail. A client's anchor that pf
-// refuses, or what clients share, holds up no other and no exemption, as Enforce can be on already, and what does not open is rejected. Only Enforce does not start then.
+// refuses holds up no other and no exemption, as Enforce can be on already, and what does not open is rejected. Only Enforce does not start then.
 func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) error {
 	var off error
 	if len(c.Interfaces) == 0 {
@@ -247,13 +230,6 @@ func (p *pfTables) replacePinholes(ctx context.Context, c link.PinholeChange) er
 	for i, e := range c.Exempt {
 		exempt += fmt.Sprintf("%s from %s to %s tag \"%s\"\n", on, table(fmt.Sprintf("%s_exempt_from_%d", zta, i), e.From),
 			table(fmt.Sprintf("%s_exempt_to_%d", zta, i), e.To), ztaAllowed)
-	}
-	shared := byShare(c.Open)
-	for _, s := range c.Shared {
-		to := sharedTo + s.ID // filled on its own, as pf may have no room for all; the rules keep what it holds
-		refused = cmp.Or(refused, p.loadIn(ctx, ztaAnchor, to, "replace", shared[s.ID]))
-		tables, used = tables+fmt.Sprintf("table <%s> persist\n", to), append(used, to)
-		exempt += fmt.Sprintf("%s from %s to <%s> tag \"%s\"\n", on, table(sharedFrom+s.ID, s.From), to, ztaAllowed)
 	}
 	if len(c.Internal) > 0 { // pf follows the interfaces' networks itself
 		exempt += fmt.Sprintf("%s to { (%s:network) } tag \"%s\"\n", on, strings.Join(c.Internal, ":network) ("), ztaAllowed)
@@ -329,16 +305,6 @@ func (p *pfTables) patchPinholes(ctx context.Context, c link.PinholeChange) erro
 	if on, err := p.tagging(ctx); err != nil || !on {
 		return errors.Join(err, errors.New("the pinholes are not set up: a replace has to come first"))
 	}
-	for _, change := range []struct {
-		op    string
-		holes []link.Pinhole
-	}{{"delete", c.Close}, {"add", c.Open}} {
-		for id, addresses := range byShare(change.holes) {
-			if err := p.loadIn(ctx, ztaAnchor, sharedTo+id, change.op, addresses); err != nil {
-				return err
-			}
-		}
-	}
 	closing, opening := byClient(c.Close), byClient(c.Open)
 	buckets := maps.Clone(closing)
 	maps.Copy(buckets, opening)
@@ -367,7 +333,7 @@ func (p *pfTables) patchBucket(ctx context.Context, bucket string, closing, open
 		if len(opening[client]) > 0 {
 			continue
 		}
-		left, err := p.addressesOf(ctx, bucket, clientTable(client))
+		left, err := p.addressesOf(ctx, bucket, client)
 		if err != nil {
 			return err
 		}
@@ -398,9 +364,9 @@ func (p *pfTables) patchBucket(ctx context.Context, bucket string, closing, open
 	return nil
 }
 
-// loadIn adds addresses to a table of anchor, deletes them from it, or replaces what it holds: that one makes a table that is not there.
-func (p *pfTables) loadIn(ctx context.Context, anchor, table, op string, addresses []netip.Addr) error {
-	return p.withFile(ctx, strings.ReplaceAll(spaced(addresses), " ", "\n")+"\n", "-q", "-a", anchor, "-t", table, "-T", op)
+// loadIn adds addresses to, or deletes them from, a table of the anchor bucket.
+func (p *pfTables) loadIn(ctx context.Context, bucket, table, op string, addresses []netip.Addr) error {
+	return p.withFile(ctx, strings.ReplaceAll(spaced(addresses), " ", "\n")+"\n", "-q", "-a", bucket, "-t", table, "-T", op)
 }
 
 // tagging is whether a replace set up the anchor ztaAnchor, and it is still there.
@@ -450,9 +416,9 @@ func (p *pfTables) clientTables(ctx context.Context) (held map[string][]netip.Ad
 	return held, others, nil
 }
 
-// addressesOf are the addresses in a table of anchor.
-func (p *pfTables) addressesOf(ctx context.Context, anchor, table string) ([]netip.Addr, error) {
-	out, err := p.run(ctx, "-a", anchor, "-t", table, "-T", "show")
+// addressesOf are the addresses in a client's table.
+func (p *pfTables) addressesOf(ctx context.Context, bucket string, client netip.Addr) ([]netip.Addr, error) {
+	out, err := p.run(ctx, "-a", bucket, "-t", clientTable(client), "-T", "show")
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +426,7 @@ func (p *pfTables) addressesOf(ctx context.Context, anchor, table string) ([]net
 	for _, f := range strings.Fields(string(out)) {
 		a, err := netip.ParseAddr(f)
 		if err != nil {
-			return nil, fmt.Errorf("the table %s holds %s, which is no address", table, quote([]byte(f)))
+			return nil, fmt.Errorf("the table of %v holds %s, which is no address", client, quote([]byte(f)))
 		}
 		all = append(all, a)
 	}
@@ -472,29 +438,19 @@ func (p *pfTables) listPinholes(ctx context.Context) ([]link.Pinhole, error) {
 	if on, err := p.tagging(ctx); err != nil || !on {
 		return nil, err
 	}
-	held, others, err := p.clientTables(ctx)
+	held, _, err := p.clientTables(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var all []link.Pinhole
-	list := func(anchor, table string, h link.Pinhole) error {
-		addresses, err := p.addressesOf(ctx, anchor, table)
-		for _, h.Destination = range addresses {
-			all = append(all, h)
-		}
-		return err
-	}
-	for _, table := range others {
-		if id, ok := strings.CutPrefix(table, sharedTo); ok {
-			if err := list(ztaAnchor, table, link.Pinhole{Shared: id}); err != nil {
-				return nil, err
-			}
-		}
-	}
 	for _, bucket := range slices.Sorted(maps.Keys(held)) {
 		for _, client := range held[bucket] {
-			if err := list(bucket, clientTable(client), link.Pinhole{Client: client}); err != nil {
+			addresses, err := p.addressesOf(ctx, bucket, client)
+			if err != nil {
 				return nil, err
+			}
+			for _, a := range addresses {
+				all = append(all, link.Pinhole{Client: client, Destination: a})
 			}
 		}
 	}

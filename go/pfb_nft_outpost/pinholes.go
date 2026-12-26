@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -26,9 +25,8 @@ const zta = "inet pfb_zta"
 // them from its first packet's forward chains on, and its other mark bits stay as they are.
 const markAllowed, markDenied = 0x40000000, 0x80000000
 
-// The sets of zta that hold what is open, by family: open the pairs of client and destination, and sharedTo, which the ID follows, the
-// destinations of clients that share.
-const open, sharedTo = "open_", "shared_to_"
+// openSets are the sets of zta: the pairs of client and destination that are open, by family.
+var openSets = map[bool]string{true: "open_v4", false: "open_v6"}
 
 // setFamilies are the address families as a rule and a set name them.
 var setFamilies = []struct {
@@ -122,15 +120,6 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 			set(to, e.To)
 			exempt += match("", from, to, allowed)
 		}
-		for _, s := range c.Shared {
-			from := "shared_from_" + s.ID
-			set(from, s.From)
-			for _, f := range setFamilies {
-				made[sharedTo+s.ID+"_"+f.suffix] = true
-				sets += fmt.Sprintf("\n\tset %s%s_%s { type %s; flags timeout; }", sharedTo, s.ID, f.suffix, f.kind)
-			}
-			exempt += match("", from, sharedTo+s.ID, allowed)
-		}
 		if len(c.Enforce) > 0 {
 			// A chain of its own: the platform empties it to suspend Enforce when Core cannot keep running. For TCP only what opens a
 			// connection is logged: a late packet of one that is over is denied too.
@@ -170,10 +159,10 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 	// closes or opens is added, then deleted.
 	var gone []link.Pinhole
 	if op == link.PinholesPatch {
-		seen := map[link.Pinhole]bool{} // one command cannot delete an element twice
+		seen := map[[2]netip.Addr]bool{} // one command cannot delete an element twice
 		for _, h := range slices.Concat(c.Close, c.Open) {
-			if h.Seconds = 0; !seen[h] {
-				seen[h] = true
+			if pair := [2]netip.Addr{h.Client, h.Destination}; !seen[pair] {
+				seen[pair] = true
 				gone = append(gone, h)
 			}
 		}
@@ -184,29 +173,31 @@ func pinholeScript(op string, c link.PinholeChange, logGroup string) string {
 	return b.String()
 }
 
-// elements writes the commands that add or delete holes in their sets, with the time to live timeout:
+// elements writes the command that adds or deletes the pairs of holes in the set of each family, with the time to live timeout:
 // "own" is each pinhole's.
 func elements(b *strings.Builder, verb string, holes []link.Pinhole, timeout string) {
-	of := map[string][]string{} // the elements of each set
-	for _, h := range holes {
-		set, element := open, fmt.Sprintf("%s . %s", h.Client, h.Destination)
-		if h.Shared != "" {
-			set, element = sharedTo+h.Shared+"_", h.Destination.String()
+	for v4, set := range openSets {
+		first := true
+		for _, h := range holes {
+			if h.Client.Is4() != v4 {
+				continue
+			}
+			if first {
+				fmt.Fprintf(b, "%s element %s %s { ", verb, zta, set)
+			} else {
+				b.WriteString(", ")
+			}
+			first = false
+			fmt.Fprintf(b, "%s . %s", h.Client, h.Destination)
+			if timeout == "own" {
+				fmt.Fprintf(b, " timeout %ds", h.Seconds)
+			} else if timeout != "" {
+				fmt.Fprintf(b, " timeout %s", timeout)
+			}
 		}
-		if h.Destination.Is4() {
-			set += "v4"
-		} else {
-			set += "v6"
+		if !first {
+			b.WriteString(" }\n")
 		}
-		if timeout == "own" {
-			element += fmt.Sprintf(" timeout %ds", h.Seconds)
-		} else if timeout != "" {
-			element += " timeout " + timeout
-		}
-		of[set] = append(of[set], element)
-	}
-	for _, set := range slices.Sorted(maps.Keys(of)) {
-		fmt.Fprintf(b, "%s element %s %s { %s }\n", verb, zta, set, strings.Join(of[set], ", "))
 	}
 }
 
@@ -231,57 +222,38 @@ func (s *server) runScript(ctx context.Context, script string) error {
 
 // listPinholes is every open pinhole with the time it has left: none without the table.
 func (s *server) listPinholes(ctx context.Context) ([]link.Pinhole, error) {
-	out, err := s.runNft(ctx, append([]string{"-j", "list", "table"}, strings.Fields(zta)...)...)
-	if err != nil {
-		if missing(out) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
-	}
-	var doc struct {
-		Nftables []struct {
-			Set struct {
-				Name string            `json:"name"`
-				Elem []json.RawMessage `json:"elem"` // the other sets have elements of other forms
-			} `json:"set"`
-		} `json:"nftables"`
-	}
-	err = json.Unmarshal(out, &doc)
 	var all []link.Pinhole
-	for _, o := range doc.Nftables {
-		id, shared := strings.CutPrefix(o.Set.Name, sharedTo)
-		if !shared && !strings.HasPrefix(o.Set.Name, open) {
-			continue
+	for _, set := range openSets {
+		out, err := s.runNft(ctx, append([]string{"-j", "list", "set"}, append(strings.Fields(zta), set)...)...)
+		if err != nil {
+			if missing(out) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
 		}
-		for _, element := range o.Set.Elem {
-			var e struct {
-				Elem struct {
-					Val     json.RawMessage `json:"val"`
-					Expires int             `json:"expires"`
-				} `json:"elem"`
-			}
-			if err == nil {
-				err = json.Unmarshal(element, &e)
-			}
-			if err != nil {
-				return nil, fmt.Errorf("nft's list of the pinholes does not read: %w", err)
-			}
-			h := link.Pinhole{Seconds: max(e.Elem.Expires, 1)} // nft cuts a last part of a second to 0
-			if shared {
-				h.Shared, _, _ = strings.Cut(id, "_")
-				err = json.Unmarshal(e.Elem.Val, &h.Destination)
-			} else {
-				var pair struct {
-					Concat [2]netip.Addr `json:"concat"`
-				}
-				err = json.Unmarshal(e.Elem.Val, &pair)
-				h.Client, h.Destination = pair.Concat[0], pair.Concat[1]
-			}
-			all = append(all, h)
+		var doc struct {
+			Nftables []struct {
+				Set struct {
+					Elem []struct {
+						Elem struct {
+							Val struct {
+								Concat [2]netip.Addr `json:"concat"`
+							} `json:"val"`
+							Expires int `json:"expires"`
+						} `json:"elem"`
+					} `json:"elem"`
+				} `json:"set"`
+			} `json:"nftables"`
 		}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("nft's list of the pinholes does not read: %w", err)
+		if err := json.Unmarshal(out, &doc); err != nil {
+			return nil, fmt.Errorf("nft's list of the pinholes does not read: %w", err)
+		}
+		for _, o := range doc.Nftables {
+			for _, e := range o.Set.Elem {
+				pair := e.Elem.Val.Concat
+				all = append(all, link.Pinhole{Client: pair[0], Destination: pair[1], Seconds: max(e.Elem.Expires, 1)}) // nft cuts a last part of a second to 0
+			}
+		}
 	}
 	return all, nil
 }
