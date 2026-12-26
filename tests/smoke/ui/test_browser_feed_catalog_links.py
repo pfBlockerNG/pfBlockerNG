@@ -77,7 +77,7 @@ def test_a_stored_feed_is_linked_from_the_feeds_page_and_keeps_its_place_in_the_
     offer = page.locator(f"a[href*='rowid={stored_group}&act=link&atype={FEED}']")
     expect(offer).to_have_count(1)
     _shot(page, screenshot_dir, "feeds_catalog_link_offer")
-    page.goto(webui.url(offer.get_attribute("href")), wait_until="networkidle")
+    page.goto(webui.url(offer.get_attribute("href") or ""), wait_until="networkidle")
 
     # The group opens with the feed linked: the catalog's source, shown and locked, and its script by default.
     source, url, script = (page.locator(f"#{column}-1") for column in ("catalog_source", "url", "script_pre"))
@@ -144,7 +144,7 @@ def test_the_credentials_of_a_catalog_feed_are_locked_with_its_source(
     page = browser_page
     _open(page, webui, f"{EDITOR}?type=ipv4&act=add&atype=QFeeds_Malware_IP")
     source = page.locator("[id^=catalog_source-]").last
-    row = source.get_attribute("id").removeprefix("catalog_source-")
+    row = (source.get_attribute("id") or "").removeprefix("catalog_source-")
     credential = page.locator(f"#credential-{row}")
     expect(source).to_have_value("qfeeds_malware_ip")
     expect(credential).to_have_value("qfeeds")

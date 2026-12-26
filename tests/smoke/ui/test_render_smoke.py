@@ -503,7 +503,7 @@ def test_page_renders_clean(page: Page, webui: WebUI, php_error_log_guard: PhpEr
 # reverse-tabnabbing rel. Scoped to specific pfBlockerNG hrefs on purpose -- the
 # pfSense framework chrome (head.inc menu/footer, on every page) carries its own
 # out-of-scope target="_blank" links, so a whole-body sweep would false-positive.
-# Each url is a stable href in the named page's source, or one of the shipped feeds catalog.
+# Each url is a stable href in the named page's source.
 _NOOPENER_RENDER_CASES: tuple[tuple[str, str], ...] = (
     ("/pfblockerng/pfblockerng_general.php", "https://pfblockerng.com"),
     ("/pfblockerng/pfblockerng_general.php", "https://github.com/BBcan177"),
@@ -516,9 +516,6 @@ _NOOPENER_RENDER_CASES: tuple[tuple[str, str], ...] = (
     # attribute-order assertion can match. href-first siblings (blacklist.php)
     # stay unpinned until that assertion is order-tolerant.
     ("/pfblockerng/pfblockerng_dnsbl.php", "/firewall_aliases.php?tab=port"),
-    ("/pfblockerng/pfblockerng_feeds.php", catalog_feed("ipv4", "botscout")["donate"]),
-    ("/pfblockerng/pfblockerng_feeds.php", registration_page("pulsedive")),
-    ("/pfblockerng/pfblockerng_feeds.php", registration_page("bambenek")),
 )
 
 
@@ -536,6 +533,17 @@ def test_pfblockerng_new_tab_link_renders_with_noopener_rel(path: str, url: str,
     assert f'target="_blank" rel="noopener noreferrer" href="{url}"' in body, (
         f'link {url} on {path} renders without the adjacent rel="noopener noreferrer"'
     )
+
+
+def test_feeds_page_provider_links_render_with_noopener_rel(webui: WebUI) -> None:
+    """The donation and registration links of the feeds catalog open a new tab with the same rel (#1217)."""
+    body = webui.get("/pfblockerng/pfblockerng_feeds.php").text
+    for url in (
+        catalog_feed("ipv4", "botscout")["donate"],
+        registration_page("pulsedive"),
+        registration_page("bambenek"),
+    ):
+        assert f'target="_blank" rel="noopener noreferrer" href="{html.escape(url)}"' in body, url
 
 
 # issue #1845: every page that ships pfBlockerNG.js must render the include with an
