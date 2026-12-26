@@ -8,8 +8,9 @@ Marker ``ui_e2e``: a new page, driven through the real webConfigurator form (CSR
   settings when the save returns (never the key) and runs the bouncer with pfBlockerNG on, the CrowdSec enable on and a
   key; turning it off has Core stop it, and an empty key field keeps the stored key. pfBlockerNG's master enable off
   keeps it off.
-* Issues #4139, #3977: the save starts the Update that applies it, which leaves nothing pending, and the General save of
-  pfBlockerNG's master enable has Core stop the bouncer at once, not through the Update it starts.
+* Issue #6100: CrowdSec is independent of Updates: the save starts none and leaves nothing pending.
+* Issue #4139: the General save of pfBlockerNG's master enable has Core stop the bouncer at once, not through the Update
+  it starts.
 """
 
 from __future__ import annotations
@@ -28,15 +29,13 @@ from ..test_smoke_core_api import await_core_up
 from .render_oracle import input_errors_block
 from .test_dns_readonly_save import _grant_readonly, _operator_ui, _write_state
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
-from .test_update_core_progress import HELD_SALVAGE_S, _wait_no_update_running, held_update, package_enabled
+from .test_update_core_progress import _wait_no_update_running
 from .webui import looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
-
-__all__ = ["held_update", "package_enabled"]  # fixtures this module uses, imported so pytest finds them
 
 PAGE = "/pfblockerng/pfblockerng_crowdsec.php"
 SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
@@ -231,21 +230,19 @@ def test_with_pfblockerng_off_the_save_stores_the_settings_but_starts_nothing(
 
 
 def test_a_policy_save_leaves_nothing_pending(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
-    """The save starts an ``apply`` Update (#3977), and once that has ended no change waits for another one."""
+    """#6100: the save applies the settings itself. It starts no Update, and no change waits for one."""
     vm = crowdsec
     helpers.set_package_enabled(vm, True)
-    _wait_no_update_running(webui)  # the save of the test before this one starts an Update too
+    _wait_no_update_running(webui)
+    pending = php_json(vm, emit("pfb_pending_changes()"))
     before = helpers.core_update_view(vm)["update"]
 
     _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4139-{uuid.uuid4().hex}"})
 
     assert helpers.config_get(vm, f"{SECTION}/enable") == "on", "vacuity guard: a policy setting changed"
-    update = helpers.await_core_update_end(vm, before=before)["update"]
-    assert (update["trigger"], update["result"]) == ("apply", "success"), f"the save's Update is {update}"
-    # The marker file stays after an apply (#3481): only the package's own check says whether a change waits
-    assert php_json(vm, emit("pfb_pending_changes()")) is False, (
-        "the save's own Update applied it: nothing waits for another"
-    )
+    helpers.wait_until(lambda: _running(vm), timeout=30.0, what="Core runs the bouncer")
+    assert helpers.core_update_view(vm)["update"] == before, "the save started an Update"
+    assert php_json(vm, emit("pfb_pending_changes()")) == pending, "the save marked a change as waiting"
 
 
 def test_turning_pfblockerng_off_on_the_general_page_stops_the_bouncer_at_once(
@@ -352,48 +349,6 @@ def test_the_captcha_settings_reach_core_and_the_secret_is_never_rendered(
     _save(webui, {"captcha_provider": "", "captcha_site_key": "", "captcha_secret": ""})
     assert helpers.config_get(vm, f"{SECTION}/captcha_secret") == "", "another provider never gets the old one's secret"
     assert "No secret is stored" in webui.get(PAGE).text
-
-
-def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
-    webui: WebUI, crowdsec: helpers.SmokeVM, held_update: tuple[str, str]
-) -> None:
-    """#4788: a save that does not redirect (an Update runs, so its apply Update waits) renders what it stored."""
-    vm = crowdsec
-    entered, release = held_update
-    key = f"smoke4788-{uuid.uuid4().hex}"
-    secret = f"smoke4788-{uuid.uuid4().hex}"
-    await_core_up(vm)
-    start = helpers.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "dnsbl"})
-    assert start["status"] == 200, f"the held Update was not started: {start}"
-    helpers.wait_until(lambda: helpers.hook_marker_exists(vm, entered), timeout=HELD_SALVAGE_S, interval=1.0)
-
-    html = _save(
-        webui,
-        {
-            "api_key": key,
-            "captcha_provider": "turnstile",
-            "captcha_site_key": "0x4AAAAAAAsmoke",
-            "captcha_secret": secret,
-        },
-    )
-
-    assert "An Update is already running" in html, "vacuity guard: the save did not redirect"
-    assert helpers.config_get(vm, f"{SECTION}/api_key") == key, "vacuity guard: the key was stored"
-    assert helpers.config_get(vm, f"{SECTION}/captcha_secret") == secret, "vacuity guard: the secret was stored"
-    assert key not in html and secret not in html, "the page renders the key or the secret"
-    assert "A key is stored" in html and "No key is stored" not in html, "the page says no key is stored"
-    assert "A secret is stored" in html and "No secret is stored" not in html, "the page says no secret is stored"
-
-    # #5868: Core starts the refused apply seconds after the held Update's end. Unwaited, it runs in the next test.
-    vm.ssh("/usr/bin/touch", release)
-    view: dict[str, Any] = {}
-
-    def applied() -> bool:
-        view.update(helpers.core_update_view(vm))
-        return not view["running"] and view["update"]["trigger"] == "apply"
-
-    helpers.wait_until(applied, timeout=120.0, interval=1.0, what="the refused apply Update ends")
-    assert view["update"]["result"] == "success", f"the refused apply is {view['update']}"
 
 
 def test_a_read_only_users_save_is_refused_and_shows_the_stored_settings(

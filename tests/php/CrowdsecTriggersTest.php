@@ -21,8 +21,8 @@ use PHPUnit\Framework\TestCase;
  * registration. Each trigger but boot also writes that registration (pfSense's install loses it) and reloads the filter when it wrote
  * it while the bouncer should run.
  *
- * A CrowdSec save marks no pending changes: its page ends like the General save, with a save-mode pass that sends the change to the
- * peers (manual XMLRPC sync) and a write_config() whose HA sync carries it in the automatic mode.
+ * A CrowdSec save starts no Update and marks no pending changes (issue #6100): it sends the change to the peers of a manual XMLRPC sync
+ * itself, and its write_config() has pfSense's HA sync carry it in the automatic mode.
  *
  * The pass, the pages, the wizard and the installer cannot run off-appliance, so their wiring is read from source. The receive and
  * pfb_crowdsec_resync() run for real; the bouncer's state is its rules mark, which exists exactly while the bouncer is applied on, and
@@ -78,7 +78,7 @@ final class CrowdsecTriggersTest extends TestCase
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb'] = $this->savedPfb;
 		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_filter_configure_calls'], $GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_mwexec_bg'],
-			$GLOBALS['pfb_test_logger_calls']);
+			$GLOBALS['pfb_test_logger_calls'], $GLOBALS['pfb_test_xmlrpc_calls']);
 		pfb_sync_receive_changed(FALSE);
 	}
 
@@ -176,17 +176,41 @@ final class CrowdsecTriggersTest extends TestCase
 		$this->assertGreaterThan(strpos($text, $after), strpos($text, $call), "{$file}: {$call} comes after {$after}");
 	}
 
-	public function testTheCrowdsecSaveAsksCoreForAnApplyUpdateLikeTheGeneralSave(): void
+	// Issue #6100 (owner, 2026-12-26): CrowdSec is independent of Updates
+	public function testTheCrowdsecPageStartsNoUpdate(): void
 	{
 		$page = self::source('www/pfblockerng/pfblockerng_crowdsec.php');
 
-		// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the new rule settings
-		$this->assertMatchesRegularExpression(
-			'~pfb_crowdsec_save\(\$checked\[\'values\'\]\).*?\$savemsg = pfb_apply_update_start\(\'pfb_core_call\'\);\s*if \(\$savemsg === NULL\) \{\s*header\(~s',
-			$page,
-			'after its own apply, the save asks Core for an apply Update, and redirects once Core started it'
-		);
+		$this->assertStringContainsString("pfb_crowdsec_save(\$checked['values'])", $page, 'before: the page saves through pfb_crowdsec_save()');
+		$this->assertStringNotContainsString('pfb_apply_update_start', $page);
 		$this->assertStringNotContainsString('sync_package_pfblockerng()', $page);
+	}
+
+	/** @return iterable<string, array{array<string, string>, bool}> the Sync section, whether the save sends to the peer */
+	public static function syncs(): iterable
+	{
+		yield 'manual, scope policy' => [['varsynconchanges' => 'manual', 'syncscope' => 'policy'], TRUE];
+		yield 'manual, scope all, which carries no CrowdSec setting'   => [['varsynconchanges' => 'manual', 'syncscope' => 'all'], FALSE];
+		yield 'manual, scope lists, which carries none either' => [['varsynconchanges' => 'manual', 'syncscope' => 'lists'], FALSE];
+		yield 'auto, which pfSense sends itself' => [['varsynconchanges' => 'auto', 'syncscope' => 'policy'], FALSE];
+		yield 'off'                  => [['varsynconchanges' => 'disabled', 'syncscope' => 'policy'], FALSE];
+	}
+
+	/** Issue #6100: no Update carries the CrowdSec settings to the peers of a manual sync, so the save sends them. */
+	#[DataProvider('syncs')]
+	public function testTheCrowdsecSaveSendsItsSettingsToThePeersOfAManualSync(array $sync, bool $sent): void
+	{
+		$GLOBALS['config'] = self::node('on', 'on');
+		config_set_path('installedpackages/pfblockerngsync/config/0', $sync + ['row' => [['varsyncdestinenable' => 'on', 'varsyncprotocol' => 'https',
+			'varsyncipaddress' => '192.0.2.2', 'varsyncport' => '443', 'varsyncusername' => 'admin', 'varsyncpassword' => 'password']]]);
+		$GLOBALS['pfb_test_xmlrpc_calls'] = [];
+
+		$this->assertTrue(pfb_crowdsec_save(['lapi_url' => 'http://192.0.2.7:8080'] + self::crowdsec('on')));
+
+		$this->assertCount($sent ? 1 : 0, $GLOBALS['pfb_test_xmlrpc_calls']);
+		if ($sent) {
+			$this->assertStringContainsString('192.0.2.7:8080', serialize($GLOBALS['pfb_test_xmlrpc_calls']), 'the saved LAPI address is sent');
+		}
 	}
 
 	public function testTheCrowdsecSaveMarksNoPendingChangesForAPolicySetting(): void
