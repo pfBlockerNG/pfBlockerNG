@@ -884,6 +884,6 @@ emptied hold the full set again by the bouncer's next pull.
 ## Amendment 2026-12-26 — a CrowdSec save starts no Update (#6100, #4361)
 
 Owner decision: CrowdSec is independent of Updates, feeds and everything else. The Settings save applies the bouncer at once, starts no
-Update and marks no pending change. With a manual XMLRPC sync of scope `policy`, the save sends the settings to the peers itself
+Update and marks no pending change. With a manual XMLRPC sync of scope `policy`, the save sends the whole policy to the peers itself
 (`pfblockerng_sync_on_changes()`); the legacy scopes carry no CrowdSec section. This replaces the 2026-11-20 amendment's "Sync" and every later
 statement that the save starts an Update.

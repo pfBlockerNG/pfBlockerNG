@@ -300,7 +300,7 @@ function pfb_crowdsec_save(array $values): bool {
 	}
 	pfb_crowdsec_resync($before !== pfb_crowdsec_rule_state());
 	if (pfb_sync_manual_scope() === 'policy') {	// the legacy scopes carry no CrowdSec section
-		pfblockerng_sync_on_changes();	// all of the policy: a peer empties each section that a payload does not have
+		pfblockerng_sync_on_changes();	// all of the policy: a peer empties most sections that a payload does not have
 	}
 	return TRUE;
 }
