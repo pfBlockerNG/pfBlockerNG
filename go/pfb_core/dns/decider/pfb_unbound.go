@@ -914,7 +914,7 @@ func safesearchCnameRedirect(id int, qstate *moduleQstate, qType uint16, isSafeS
 // re-reads the module's _snapshot per event, the owner's 2026-11-09 rule makes one query one generation. Every reader below (noAAAA,
 // SafeSearch, Group Policy, evaluate_domain, the settings) reads that snapshot, never a field of m a swap could change.
 //
-// The layers are evaluated in order, Baseline last, and the first that decides ends it (issue #1617): evaluateLayer says what a layer decides, and act does it.
+// evaluate says what the layers decide, and act does it.
 func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any) bool {
 	q := &layerQuery{qstate: qstate, id: id, event: event, qType: qstate.qinfo.qtype, name: pysem.Lower(getQNameQstate(qstate)), client: getQIp(qstate)}
 	if qstate.snap == nil {
@@ -937,18 +937,12 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 	if m.trace != nil {
 		m.trace.begin(q)
 	}
-	for i := range qstate.layers {
-		v := m.evaluateLayer(q, &qstate.layers[i])
-		if m.trace != nil {
-			m.trace.layer(m, q, i, v)
-		}
-		answered, decided := m.act(q, &qstate.layers[i], v)
-		if answered {
-			return true
-		}
-		if decided {
-			break
-		}
+	v := m.evaluate(q)
+	if m.trace != nil {
+		m.trace.verdict(q, v)
+	}
+	if m.act(q, v) {
+		return true
 	}
 
 	switch {
@@ -975,7 +969,6 @@ type layerQuery struct {
 	id, event    int
 	qType        uint16
 	name, client string
-	settled      []string // the CNAME targets a policy permitted: no layer after it judges them
 }
 
 // unresolved is whether Unbound has not been asked yet.
@@ -1014,100 +1007,226 @@ func (q *layerQuery) decided(l *queryLayer, action, rule string) {
 	}
 }
 
-// layerVerdict is what one layer says of a query: evaluateLayer works it out and act does it.
-type layerVerdict struct {
-	// action ends the evaluation: noaaaa, block, safesearch or permit. "" is a layer that falls through to the next one.
-	action string
-	rule   string          // what the action is by: the name asked, or the Permit that matched; a block's is in dnsbl
-	dnsbl  *dnsblDecision  // of the name asked, or of the alias that a block is by; nil when it was not validated
-	safe   safeSearchEntry // of safesearch
-	alias  string          // the Permit of an alias, which no later layer judges
-	alerts []nameAlert     // those of verdicts that were not memoized yet
-	names  []judgedName    // for a trace alone: every name judged, the one asked first
-}
-
-// judgedName is one name with what a layer says of it.
-type judgedName struct {
-	name  string
-	dnsbl *dnsblDecision
+// verdict is what the layers decide of a query: evaluate works it out and act does it.
+type verdict struct {
+	layer     int             // the index of the one that decides, where action is not ""
+	action    string          // noaaaa, block, safesearch or permit; "" is nothing
+	rule      string          // what the action is by: the name asked, or the Permit that matched; a block's is in dnsbl
+	dnsbl     *dnsblDecision  // of a block: of the name asked, or of the alias that it is by
+	safe      safeSearchEntry // of safesearch
+	alias     int             // the index of the policy that permits an alias by aliasRule, where that is not ""
+	aliasRule string
+	alerts    []nameAlert // those of verdicts that were not memoized yet
 }
 
 // nameAlert is an IDN alert for a name that is not blocked.
 type nameAlert struct {
-	name string
+	name  string
+	layer int
 	idnAlert
 }
 
-// evaluateLayer evaluates one layer: noAAAA, then a block that stands, then SafeSearch, then, in a policy, a Permit. act does what it says.
+// The strengths of what a layer says of a name. The strongest of all layers decides, and of equals the first (issue #6096): whatever the
+// user wrote, then the blocks of the settings, then the feeds and TOP1M.
+const (
+	StrengthFeed = 1 + iota
+	StrengthSetting
+	StrengthUser
+)
+
+func strengthOf(band int) int {
+	switch {
+	case band > PRIO_SETTING_BLOCK:
+		return StrengthUser
+	case band == PRIO_SETTING_BLOCK:
+		return StrengthSetting
+	case band > 0:
+		return StrengthFeed
+	}
+	return 0
+}
+
+// mergedName is what the layers added so far say of one name.
+type mergedName struct {
+	strength int
+	layer    int  // the one that decides, where strength is not 0
+	blocked  bool // what it decides
+	dnsbl    *dnsblDecision
+	blocker  int // the first layer that blocks the name, whether it decides or not; -1 for none
+}
+
+// add takes what the next layer says: a block or a permit of a band, or nothing with band 0.
+func (n *mergedName) add(layer, band int, blocked bool, dnsbl *dnsblDecision) {
+	strength := strengthOf(band)
+	if blocked {
+		strength = max(strength, StrengthFeed) // a rule without a band blocks as a feed's
+		if n.blocker < 0 {
+			n.blocker = layer
+		}
+	}
+	if strength > n.strength {
+		n.strength, n.layer, n.blocked, n.dnsbl = strength, layer, blocked, dnsbl
+	}
+}
+
+// evaluate merges what the layers say, Baseline last. The strongest rule for a name decides, and of equal ones the first (mergedName).
+// noAAAA and SafeSearch neither block nor permit but change the answer, so they keep their place among the layers: the first that applies
+// does, unless a layer before it blocks the name or the user permits it there. In one layer the order is noAAAA, a block, SafeSearch, a
+// permit. A block of the user stands before the SafeSearch of any layer.
 // The names asked while Unbound resolves are judged again with its answer, so a decision must come out the same both times.
-func (m *pfbUnbound) evaluateLayer(q *layerQuery, l *queryLayer) layerVerdict {
-	snap := l.snap
-	v := layerVerdict{}
-	// The verdict is memoized on the name's Decision (noaaaa axis): UNSET = not yet evaluated, true = block, false = allow.
-	if q.unresolved() && q.qType == RR_TYPE_AAAA && snap.settings.noAAAADB && l.off&FeatureNoAAAA == 0 {
-		dec := decisionFor(m.decisionDB, l.key+q.name, snap.gen)
-		if dec.getNoaaaa() == UNSET {
-			dec.setNoaaaa(evaluateNoaaaa(q.name, snap.noAAAADB))
+func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
+	layers := q.qstate.layers
+	name := mergedName{blocker: -1}
+	permits := make([]int, len(layers)) // the band by which each layer permits the name asked, which covers its aliases
+	changed := false                    // v has what changes the answer
+	stands := func(n mergedName) bool { // whether the block n does
+		switch {
+		case !n.blocked:
+			return false
+		case !changed:
+			return true
+		case v.action == "noaaaa":
+			return n.blocker < v.layer
 		}
-		if blocked, _ := dec.getNoaaaa().(bool); blocked {
-			v.action, v.rule = "noaaaa", q.name
-			if wild, exact := snap.noAAAADB[q.name]; exact && wild {
-				v.rule = "." + q.name
-			} else if parent, found := findNoaaaaWildcardParent(q.name, snap.noAAAADB); !exact && found {
-				v.rule = "." + parent
+		return n.blocker <= v.layer || n.strength == StrengthUser
+	}
+	block := func(qName string, n mergedName) verdict {
+		alerts := slices.DeleteFunc(v.alerts, func(a nameAlert) bool { return a.name == qName && a.layer > n.layer })
+		return verdict{layer: n.layer, action: "block", dnsbl: n.dnsbl, alerts: alerts}
+	}
+
+	for i := range layers {
+		l := &layers[i]
+		if !changed {
+			if rule := m.noAAAARule(q, l); rule != "" {
+				v.layer, v.action, v.rule, changed = i, "noaaaa", rule, true
+				if name.blocker < 0 {
+					if m.trace != nil {
+						m.trace.layer(m, q, i, nil)
+					}
+					return v
+				}
 			}
-			return v
+		}
+		dnsbl := m.judge(q, i, q.name, &v)
+		if m.trace != nil {
+			m.trace.layer(m, q, i, dnsbl)
+		}
+		if dnsbl != nil {
+			blocked := m.blocks(q, l) && dnsbl.isFound && !dnsbl.inWhitelist
+			if !blocked && dnsbl.permit != "" {
+				permits[i] = dnsbl.band
+			}
+			if blocked || dnsbl.permit != "" {
+				name.add(i, dnsbl.band, blocked, dnsbl)
+			}
+		}
+		if !changed && !(name.blocked && i == len(layers)-1) { // no later layer lifts that block
+			if entry, applies := m.safeSearch(q, l); applies {
+				v.layer, v.action, v.rule, v.safe, changed = i, "safesearch", q.name, entry, true
+			}
+		}
+		if name.strength == StrengthUser {
+			break // no layer after it changes that
+		}
+	}
+	if stands(name) {
+		return block(q.name, name)
+	}
+
+	for _, alias := range m.aliases(q) {
+		target := mergedName{blocker: -1}
+		for i := range layers {
+			var dnsbl *dnsblDecision
+			band, blocked := permits[i], false
+			if m.validates(q, &layers[i]) {
+				dnsbl = m.judge(q, i, alias, &v)
+				if m.trace != nil {
+					m.trace.alias(m, q, i, alias, dnsbl)
+				}
+				if blocked = m.blocks(q, &layers[i]) && dnsbl.isFound && !dnsbl.inWhitelist; blocked {
+					band = dnsbl.band
+				} else if dnsbl.permit != "" && !lockedDomain(q.name, layers[i].snap.lockDB) {
+					band = max(band, dnsbl.band)
+				}
+			}
+			if target.add(i, band, blocked, dnsbl); target.strength == StrengthUser {
+				break
+			}
+		}
+		if stands(target) {
+			return block(alias, target)
+		}
+		if d := target.dnsbl; !target.blocked && d != nil && d.permit != "" && d.policyID != "" {
+			v.alias, v.aliasRule = target.layer, d.permit
 		}
 	}
 
-	permit := m.evaluateNames(q, l, &v)
-	if v.action != "" {
-		return v
-	}
-
-	if entry, found := safesearchEntry(m.decisionDB, l, q.name); found {
-		address := q.qType == RR_TYPE_A || q.qType == RR_TYPE_AAAA
-		applies := address && q.unresolved() && (q.qType == RR_TYPE_AAAA || entry.a != "")
-		switch entry.a {
-		case "nxdomain":
-			applies = true
-		case "cname":
-			applies = address && entry.aaaa != ""
-		}
-		if applies {
-			v.action, v.rule, v.safe = "safesearch", q.name, entry
-			return v
-		}
-	}
-
-	if permit != "" {
-		v.action, v.rule = "permit", permit
+	if !changed && name.strength > 0 && !name.blocked {
+		v.layer, v.action, v.rule = name.layer, "permit", name.dnsbl.permit
 	}
 	return v
 }
 
-// act does what a layer says: the answer, the log rows and the counters. answered is whether the query is over with it, decided whether the
-// layers after it are not asked.
-func (m *pfbUnbound) act(q *layerQuery, l *queryLayer, v layerVerdict) (answered, decided bool) {
+// noAAAARule is the rule by which l has no IPv6 address for the name asked, "" for none. The verdict is memoized on the name's Decision
+// (noaaaa axis): UNSET = not yet evaluated, true = block, false = allow.
+func (m *pfbUnbound) noAAAARule(q *layerQuery, l *queryLayer) string {
+	snap := l.snap
+	if !q.unresolved() || q.qType != RR_TYPE_AAAA || !snap.settings.noAAAADB || l.off&FeatureNoAAAA != 0 {
+		return ""
+	}
+	dec := decisionFor(m.decisionDB, l.key+q.name, snap.gen)
+	if dec.getNoaaaa() == UNSET {
+		dec.setNoaaaa(evaluateNoaaaa(q.name, snap.noAAAADB))
+	}
+	if blocked, _ := dec.getNoaaaa().(bool); !blocked {
+		return ""
+	}
+	if wild, exact := snap.noAAAADB[q.name]; exact && wild {
+		return "." + q.name
+	} else if parent, found := findNoaaaaWildcardParent(q.name, snap.noAAAADB); !exact && found {
+		return "." + parent
+	}
+	return q.name
+}
+
+// safeSearch is the SafeSearch entry by which l answers the query, and whether there is one.
+func (m *pfbUnbound) safeSearch(q *layerQuery, l *queryLayer) (entry safeSearchEntry, applies bool) {
+	entry, found := safesearchEntry(m.decisionDB, l, q.name)
+	if !found {
+		return entry, false
+	}
+	address := q.qType == RR_TYPE_A || q.qType == RR_TYPE_AAAA
+	switch entry.a {
+	case "nxdomain":
+		return entry, true
+	case "cname":
+		return entry, address && entry.aaaa != ""
+	}
+	return entry, address && q.unresolved() && (q.qType == RR_TYPE_AAAA || entry.a != "")
+}
+
+// act does what the layers decide: the answer, the log rows and the counters. It returns whether the query is over with it.
+func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 	qstate := q.qstate
 	for _, a := range v.alerts {
 		listenerIP, listenerInterface := getQListener(qstate, nil)
 		m.logIdnAlert(a.name, q.client, a.idnAlert, getQType(qstate, nil), getQTransport(qstate, nil), listenerIP, listenerInterface)
 	}
-	if v.alias != "" && qstate.by.action != "bypass" {
-		q.decided(l, "permit", v.alias)
+	if v.aliasRule != "" && qstate.by.action != "bypass" {
+		q.decided(&qstate.layers[v.alias], "permit", v.aliasRule)
 	}
-	if v.action == "block" {
+	switch v.action {
+	case "block":
 		m.block(q, v.dnsbl)
-		return true, true
+		return true
+	case "":
+		return false
 	}
-	if v.action == "" {
-		return false, false
-	}
-	q.decided(l, v.action, v.rule)
+	q.decided(&qstate.layers[v.layer], v.action, v.rule)
 	switch {
 	case v.action == "permit":
-		return false, true
+		return false
 	case v.action == "noaaaa":
 		qstate.noAAAA = true
 		q.answer(noData(newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA), q.name))
@@ -1120,7 +1239,7 @@ func (m *pfbUnbound) act(q *layerQuery, l *queryLayer, v layerVerdict) (answered
 	// The first pass (plant + restart) and the second pass (fix DNSSEC + finish) are distinguished inside
 	// safesearchCnameRedirect by the resolved answer.
 	case v.safe.a == "cname":
-		return q.event == MODULE_EVENT_MODDONE && safesearchCnameRedirect(q.id, qstate, q.qType, v.safe), true
+		return q.event == MODULE_EVENT_MODDONE && safesearchCnameRedirect(q.id, qstate, q.qType, v.safe)
 
 	default:
 		rrType, rewrite := "A", v.safe.a
@@ -1135,12 +1254,17 @@ func (m *pfbUnbound) act(q *layerQuery, l *queryLayer, v layerVerdict) (answered
 		}
 		q.answer(msg)
 	}
-	return true, true
+	return true
 }
 
-// config is what the layer l evaluates names by.
+// config is what the layer l evaluates names by. A Baseline after policies says what the user permits in it and how strong its blocks are
+// (issue #6096); one that is alone needs neither.
 func (m *pfbUnbound) config(l *queryLayer) evaluateConfig {
-	return m.evaluateCfg(l.snap).turnOff(l.off)
+	cfg := m.evaluateCfg(l.snap).turnOff(l.off)
+	if l.key != "" {
+		cfg.merged, cfg.importantRules = true, true
+	}
+	return cfg
 }
 
 // legacyControl is Python_control: TXT commands from pfSense's local IP; whether it answered the query.
@@ -1170,111 +1294,103 @@ func (m *pfbUnbound) legacyControl(q *layerQuery) bool {
 	return true
 }
 
-// evaluateNames is DNSBL Validation in one layer, for every query type, of the name asked and, where the layer's CNAME Validation is on,
-// of the CNAME targets of its answer: a blocked name asked for a non-address type gets NODATA, or NXDOMAIN in the NXDOMAIN modes.
-// v gets the block and the alerts; permit is the rule of a policy that permits the name asked.
-func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict) (permit string) {
-	snap, qstate, qNameOriginal := l.snap, q.qstate, q.name
-	blocks := snap.settings.pythonBlacklist
-	if snap.policyID != "" {
-		blocks = !qstate.snap.settings.dnsblDisabled
-	} else if !blocks {
-		return ""
+// blocks is whether l blocks names at all.
+func (m *pfbUnbound) blocks(q *layerQuery, l *queryLayer) bool {
+	if l.snap.policyID != "" {
+		return !q.qstate.snap.settings.dnsblDisabled
+	}
+	return l.snap.settings.pythonBlacklist
+}
+
+// judged is whether l judges the name asked and its aliases. Not an 'in-addr.arpa' name, nor any by a Baseline that has nothing to say.
+func (m *pfbUnbound) judged(q *layerQuery, l *queryLayer) bool {
+	return !strings.HasSuffix(q.name, ".in-addr.arpa") && (m.blocks(q, l) || l.snap.policyID != "" || l.key != "" && !l.snap.settings.dnsblDisabled)
+}
+
+// exactOnly is whether the query is for DS or DNSKEY of a name only an exact-match entry of l lists: those go to Unbound (issue #4606).
+func (m *pfbUnbound) exactOnly(q *layerQuery, l *queryLayer) bool {
+	return (q.qType == RR_TYPE_DS || q.qType == RR_TYPE_DNSKEY) && onlyExactEntryBlocks(q.name, getTld(q.qstate), l.snap, m.config(l))
+}
+
+// validates is whether l judges the aliases of the answer.
+func (m *pfbUnbound) validates(q *layerQuery, l *queryLayer) bool {
+	return l.snap.settings.pythonCname && l.off&FeatureCNAME == 0 && m.judged(q, l) && !m.exactOnly(q, l)
+}
+
+// aliases are the CNAME targets of the answer, none before there is one.
+func (m *pfbUnbound) aliases(q *layerQuery) (names []string) {
+	if q.qstate.returnMsg == nil {
+		return nil
+	}
+	r := q.qstate.returnMsg.rep
+	if r.anNumrrsets <= 1 {
+		return nil
+	}
+	for i := range r.anNumrrsets {
+		rr := r.rrsets[i]
+		if rr.rk.typeStr != "CNAME" {
+			continue
+		}
+		for j := range rr.entry.data.count {
+			// #714 FIX #3: compare the is_unknown() sentinel BEFORE lowering it: convert_other returns the
+			// literal "Unknown" on a decode failure, which lowered never equals it.
+			if domain := convertOther(rr.entry.data.rrData[j]); domain != "Unknown" {
+				names = append(names, pysem.Lower(domain))
+			}
+		}
+	}
+	return names
+}
+
+// judge is DNSBL Validation of one name by the layer at index, for every query type: the name asked, or an alias of its answer. A blocked
+// name asked for a non-address type gets NODATA, or NXDOMAIN in the NXDOMAIN modes. v gets the alert. It is nil for a layer that does not
+// judge the name.
+func (m *pfbUnbound) judge(q *layerQuery, index int, qName string, v *verdict) *dnsblDecision {
+	qstate, l := q.qstate, &q.qstate.layers[index]
+	snap, isCNAME, blocks := l.snap, qName != q.name, m.blocks(q, l)
+	if !m.judged(q, l) {
+		return nil
 	}
 	cfg := m.config(l)
-	// Not evaluated, nor the CNAMES of its answer: an 'in-addr.arpa' name, and DS or DNSKEY of a name only an exact-match entry
-	// lists: those go to Unbound (issue #4606).
-	if strings.HasSuffix(qNameOriginal, ".in-addr.arpa") {
-		return ""
-	}
-	if (q.qType == RR_TYPE_DS || q.qType == RR_TYPE_DNSKEY) && onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap, cfg) {
-		return evaluateDomain(qNameOriginal, qNameOriginal, getTld(qstate), false, cfg, snap.containers()).permit
-	}
-	// Create list of Domain/CNAMES to be evaluated
-	validate := []string{qNameOriginal}
-	if snap.settings.pythonCname && l.off&FeatureCNAME == 0 && qstate.returnMsg != nil {
-		if r := qstate.returnMsg.rep; r.anNumrrsets > 1 {
-			for i := range r.anNumrrsets {
-				rr := r.rrsets[i]
-				if rr.rk.typeStr != "CNAME" {
-					continue
-				}
-				for j := range rr.entry.data.count {
-					// #714 FIX #3: compare the is_unknown() sentinel BEFORE lowering it: convert_other returns the
-					// literal "Unknown" on a decode failure, which lowered never equals it.
-					if domain := convertOther(rr.entry.data.rrData[j]); domain != "Unknown" && !slices.Contains(q.settled, pysem.Lower(domain)) {
-						validate = append(validate, pysem.Lower(domain))
-					}
-				}
-			}
-		}
+	if !isCNAME && m.exactOnly(q, l) {
+		d := evaluateDomain(qName, qName, getTld(qstate), false, cfg, snap.containers())
+		return &dnsblDecision{permit: d.permit, band: d.band, policyID: d.policyID}
 	}
 
-	for valCounter, qName := range validate {
-		isCNAME := valCounter > 0
-
-		// One coherent verdict per name in decisionDB: a block, OR an allow ("let Unbound resolve it" / whitelisted),
-		// both memoized. issue #1074: a foreign-generation memo is stale, so the stamp, not mere presence, decides
-		// validity.
-		var memo any = UNSET
-		if dec, ok := m.decisionDB.get(l.key + qName); ok && dec.snapGen == snap.gen {
-			memo = dec.getDnsbl()
+	// One coherent verdict per name in decisionDB: a block, OR an allow ("let Unbound resolve it" / whitelisted),
+	// both memoized. issue #1074: a foreign-generation memo is stale, so the stamp, not mere presence, decides
+	// validity.
+	if dec, ok := m.decisionDB.get(l.key + qName); ok && dec.snapGen == snap.gen && dec.getDnsbl() != UNSET {
+		dnsbl := dec.getDnsbl().(*dnsblDecision)
+		if isCNAME && dnsbl.isFound && (!dnsbl.inWhitelist || lockedDomain(q.name, snap.lockDB)) {
+			// Memo hit on the CNAME *target*: re-evaluate in the original QNAME's CNAME-chain context so the
+			// original's whitelist (issue #3222) and temporary lock (issue #1508) still apply.
+			return evaluateDomain(qName, q.name, getTldFromName(qName), true, cfg, snap.containers())
 		}
-		var dnsbl *dnsblDecision
-		if memo == UNSET {
-			// The original query's TLD comes from qstate; a CNAME target has its own TLD, so derive it from the target
-			// being evaluated.
-			var tld string
-			if isCNAME {
-				tld = getTldFromName(qName)
-			} else {
-				tld = getTld(qstate)
-			}
-			dnsbl = evaluateDomain(qName, qNameOriginal, tld, isCNAME, cfg, snap.containers())
-
-			// Memoize the verdict on the name's Decision, stamped with this query's generation. Not that of a listed CNAME target:
-			// under its own name an allow would hold for whoever asks for it (bug #3775), under the name asked a block would
-			// outlive the CNAME (issue #5932). Nor one with an alert that is not raised now, as DNSBL Control has DNSBL off.
-			if !(isCNAME && dnsbl.isFound) && (blocks || dnsbl.idnAlert == nil) {
-				decisionFor(m.decisionDB, l.key+qName, snap.gen).setDnsbl(dnsbl)
-			}
-
-			// ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with block disabled) does NOT block but is
-			// surfaced once, here, on the fresh evaluation, in the same dnsbl.log shape as a block; a repeat query reuses the
-			// cached decision and is not re-logged (issue #1349: block and alert stay exclusive after cache retirement).
-			if blocks && dnsbl.idnAlert != nil && !(dnsbl.isFound && !dnsbl.inWhitelist) {
-				v.alerts = append(v.alerts, nameAlert{qName, *dnsbl.idnAlert})
-			}
-		} else {
-			dnsbl = memo.(*dnsblDecision)
-			if isCNAME && dnsbl.isFound && (!dnsbl.inWhitelist || lockedDomain(qNameOriginal, snap.lockDB)) {
-				// Memo hit on the CNAME *target*: re-evaluate in the original QNAME's CNAME-chain context so the
-				// original's whitelist (issue #3222) and temporary lock (issue #1508) still apply.
-				dnsbl = evaluateDomain(qName, qNameOriginal, getTldFromName(qName), true, cfg, snap.containers())
-			}
-		}
-
-		if m.trace != nil {
-			v.names = append(v.names, judgedName{qName, dnsbl})
-		}
-		// Block iff found and not whitelisted; an allow decision falls through to the resolver.
-		if blocks && dnsbl.isFound && !dnsbl.inWhitelist {
-			v.action, v.dnsbl = "block", dnsbl
-			return ""
-		}
-		if !isCNAME {
-			v.dnsbl = dnsbl
-		}
-		switch {
-		case dnsbl.permit == "":
-		case isCNAME && lockedDomain(qNameOriginal, snap.lockDB):
-		case isCNAME:
-			q.settled, v.alias = append(q.settled, qName), dnsbl.permit
-		default:
-			permit = dnsbl.permit
-		}
+		return dnsbl
 	}
-	return permit
+	// The original query's TLD comes from qstate; a CNAME target has its own TLD, so derive it from the target
+	// being evaluated.
+	tld := getTld(qstate)
+	if isCNAME {
+		tld = getTldFromName(qName)
+	}
+	dnsbl := evaluateDomain(qName, q.name, tld, isCNAME, cfg, snap.containers())
+
+	// Memoize the verdict on the name's Decision, stamped with this query's generation. Not that of a listed CNAME target:
+	// under its own name an allow would hold for whoever asks for it (bug #3775), under the name asked a block would
+	// outlive the CNAME (issue #5932). Nor one with an alert that is not raised now, as DNSBL Control has DNSBL off.
+	if !(isCNAME && dnsbl.isFound) && (blocks || dnsbl.idnAlert == nil) {
+		decisionFor(m.decisionDB, l.key+qName, snap.gen).setDnsbl(dnsbl)
+	}
+
+	// ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with block disabled) does NOT block but is
+	// surfaced once, here, on the fresh evaluation, in the same dnsbl.log shape as a block; a repeat query reuses the
+	// cached decision and is not re-logged (issue #1349: block and alert stay exclusive after cache retirement).
+	if blocks && dnsbl.idnAlert != nil && !(dnsbl.isFound && !dnsbl.inWhitelist) {
+		v.alerts = append(v.alerts, nameAlert{qName, index, *dnsbl.idnAlert})
+	}
+	return dnsbl
 }
 
 // block answers the query with the block dnsbl, for the name asked also where a CNAME target is listed, and logs it.

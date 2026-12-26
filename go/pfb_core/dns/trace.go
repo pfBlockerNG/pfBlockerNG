@@ -379,8 +379,8 @@ func (t *tracer) layers(tr decider.Trace) {
 
 // nameDecided is what decided before anything was asked upstream.
 func nameDecided(tr decider.Trace) decider.Decided {
-	if n := len(tr.Layers); n > 0 && tr.Layers[n-1].Action != "" {
-		return tr.Layers[n-1].Decided
+	if i := slices.IndexFunc(tr.Layers, func(l decider.LayerTrace) bool { return l.Action != "" }); i >= 0 {
+		return tr.Layers[i].Decided
 	}
 	return tr.Bypassed
 }

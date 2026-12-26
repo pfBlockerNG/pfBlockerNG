@@ -37,8 +37,8 @@ type Decided struct {
 	Rule   string `json:"rule,omitempty"`
 }
 
-// LayerTrace is what one layer says of the name asked, before Unbound is asked. With an Action it ends the evaluation; without, the next
-// layer follows.
+// LayerTrace is what one layer says of the name asked, before Unbound is asked. The one with an Action decided: a stronger rule of a later
+// layer beats Blocked and Permit of one before it (evaluate).
 type LayerTrace struct {
 	Decided
 	NameTrace
@@ -59,6 +59,7 @@ type NameTrace struct {
 	Match     *Match `json:"match,omitempty"` // the block entry that lists it, whether it is blocked or not
 	Blocked   bool   `json:"blocked,omitempty"`
 	Permit    string `json:"permit,omitempty"`    // the rule that allows it
+	Strength  int    `json:"strength,omitempty"`  // of its block or its permit without the administrator's temporary ones: StrengthFeed to StrengthUser
 	Temporary string `json:"temporary,omitempty"` // "unlock" or "lock": without the administrator's, the layer would say otherwise
 	Lock      string `json:"lock,omitempty"`      // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
 	Alert     *Match `json:"alert,omitempty"`     // an IDN alert, which blocks nothing: Entry is the name with what it looks like
@@ -122,33 +123,24 @@ func (t *Trace) begin(q *layerQuery) {
 	t.Decided, t.Aliases = t.Bypassed, nil
 }
 
-// layer writes down what q's layer i says, v, as act does it.
-func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, v layerVerdict) {
-	l := &q.qstate.layers[i]
-	policyID := l.snap.policyID
-	if v.alias != "" && t.Decided.Action != "bypass" {
-		t.Decided = Decided{policyID, "permit", v.alias}
+// verdict writes down what decided.
+func (t *Trace) verdict(q *layerQuery, v verdict) {
+	layers := q.qstate.layers
+	if v.aliasRule != "" && t.Decided.Action != "bypass" {
+		t.Decided = Decided{layers[v.alias].snap.policyID, "permit", v.aliasRule}
 	}
-	if v.action != "" {
-		t.Decided = Decided{policyID, v.action, v.rule}
-		if v.action == "block" {
-			t.Decided.Rule = v.dnsbl.bEval
-		}
-	}
-	if !q.unresolved() {
-		t.Validated = t.Validated || l.snap.settings.pythonCname && l.off&FeatureCNAME == 0
-		for _, n := range v.names[min(1, len(v.names)):] {
-			t.Aliases = append(t.Aliases, AliasTrace{policyID, n.name, m.nameTrace(q, l, n)})
-		}
+	if v.action == "" {
 		return
 	}
-	lt := LayerTrace{Decided: Decided{Policy: policyID}}
-	if v.action != "" {
-		lt.Decided = t.Decided
+	t.Decided = Decided{layers[v.layer].snap.policyID, v.action, v.rule}
+	if v.action == "block" {
+		t.Decided.Rule = v.dnsbl.bEval
 	}
-	if len(v.names) > 0 {
-		lt.NameTrace = m.nameTrace(q, l, v.names[0])
+	if !q.unresolved() {
+		return
 	}
+	lt := &t.Layers[v.layer]
+	lt.Decided = t.Decided
 	if v.action == "safesearch" {
 		switch lt.Redirect = v.safe.a; {
 		case v.safe.a == "nxdomain":
@@ -162,6 +154,25 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, v layerVerdict) {
 			}
 		}
 	}
+}
+
+// alias writes down what q's layer i says of a CNAME target.
+func (t *Trace) alias(m *pfbUnbound, q *layerQuery, i int, name string, d *dnsblDecision) {
+	l := &q.qstate.layers[i]
+	t.Aliases = append(t.Aliases, AliasTrace{l.snap.policyID, name, m.nameTrace(q, l, name, d)})
+}
+
+// layer writes down what q's layer i says of the name asked: d, or nil where it does not judge it.
+func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, d *dnsblDecision) {
+	l := &q.qstate.layers[i]
+	if !q.unresolved() {
+		t.Validated = t.Validated || l.snap.settings.pythonCname && l.off&FeatureCNAME == 0
+		return
+	}
+	lt := LayerTrace{Decided: Decided{Policy: l.snap.policyID}}
+	if d != nil && !m.exactOnly(q, l) {
+		lt.NameTrace = m.nameTrace(q, l, q.name, d)
+	}
 	off := l.off & l.snap.has()
 	for _, f := range featureNames {
 		if off&f.bit == 0 {
@@ -173,9 +184,9 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, v layerVerdict) {
 	t.Layers = append(t.Layers, lt)
 }
 
-// nameTrace is n, which layer l said of a name of q: the one asked, or an alias.
-func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameTrace {
-	d, alias := n.dnsbl, n.name != q.name
+// nameTrace is d, which layer l said of a name of q: the one asked, or an alias.
+func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, name string, d *dnsblDecision) NameTrace {
+	alias := name != q.name
 	blocking := !q.qstate.snap.settings.dnsblDisabled
 	t := NameTrace{Blocked: blocking && d.isFound && !d.inWhitelist, Permit: d.permit}
 	if d.isFound {
@@ -190,7 +201,7 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 	if d.inWhitelist && t.Permit == "" { // a Permit is a policy's own: here is what else allows it, an unlock included
 		cfg, tables := m.config(l), l.snap.containers()
 		tables.ownWhiteDB, tables.top1m = l.snap.whiteDB, nil // TOP1M permits in a policy only
-		if _, t.Permit = layerPermit(n.name, cfg, tables); t.Permit == "" && alias {
+		if _, t.Permit = layerPermit(name, cfg, tables); t.Permit == "" && alias {
 			_, t.Permit = layerPermit(q.name, cfg, tables)
 		}
 	}
@@ -199,9 +210,10 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 	lasting.whiteDB, lasting.lockDB = lasting.ownWhiteDB, nil
 	tld := getTld(q.qstate)
 	if alias {
-		tld = getTldFromName(n.name)
+		tld = getTldFromName(name)
 	}
-	was := evaluateDomain(n.name, q.name, tld, alias, m.config(&queryLayer{snap: &lasting, off: l.off}), lasting.containers())
+	was := evaluateDomain(name, q.name, tld, alias, m.config(&queryLayer{snap: &lasting, off: l.off, key: l.key}), lasting.containers())
+	t.Strength = strengthOf(was.band)
 	switch {
 	case d.inWhitelist && !was.inWhitelist:
 		t.Temporary = "unlock"
@@ -209,7 +221,7 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, n judgedName) NameT
 		t.Temporary = "lock"
 	}
 	if t.Blocked || t.Temporary == "lock" {
-		if t.Lock = lockOf(n.name, l.snap.lockDB); t.Lock == "" && alias {
+		if t.Lock = lockOf(name, l.snap.lockDB); t.Lock == "" && alias {
 			t.Lock = lockOf(q.name, l.snap.lockDB)
 		}
 	}

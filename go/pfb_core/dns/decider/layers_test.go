@@ -218,8 +218,8 @@ func TestTheOrderWithinALayer(t *testing.T) {
 	}
 }
 
-// The first layer that decides ends the evaluation; only one in which nothing matches hands over to the next, Baseline last.
-func TestTheFirstLayerThatDecidesEndsTheEvaluation(t *testing.T) {
+// Of rules of one strength the first layer's decides, Baseline last; a stronger one of a later layer beats it (issue #6096).
+func TestTheFirstOfEqualRulesDecides(t *testing.T) {
 	b := baseline("ads.example", "games.example", "shared.example", "video.example")
 	b.set.SafeSearch = search
 	b.set.Whitelist = []string{"denied.example"}
@@ -244,7 +244,7 @@ func TestTheFirstLayerThatDecidesEndsTheEvaluation(t *testing.T) {
 		{"v4.example", RR_TYPE_AAAA, real6, "nodata"},
 		{"video.example", RR_TYPE_A, "block", "block"}, // nothing in the policies
 		{"denied.example", RR_TYPE_A, "nxdomain", real},
-		{"shared.example", RR_TYPE_A, "block", "block"}, // the second permits what the first blocks: too late
+		{"shared.example", RR_TYPE_A, real, "block"}, // the user permits in the second what a feed of the first blocks
 		{"later.example", RR_TYPE_A, "nxdomain", real},
 		{"second.example", RR_TYPE_A, "block", real},
 		{"x.sub.example", RR_TYPE_A, real, real},
@@ -495,7 +495,7 @@ func TestNoClientGetsAnothersVerdict(t *testing.T) {
 		b := baseline("ads.example", "tracker.example")
 		b.dns["cnameValidation"] = true
 		b.set.SafeSearch = search
-		b.with(kid, layer("p.kid", []string{"games.example", "order.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
+		b.with(kid, layer("p.kid", []string{"games.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Deny = []string{"order.example"} }))
 		b.with(parent, layer("p.parent", nil, func(l *Layer) {
 			l.DNS["cnameValidation"] = true
 			l.Set.Whitelist = []string{"ads.example", "tracker.example", "order.example"}
@@ -509,7 +509,7 @@ func TestNoClientGetsAnothersVerdict(t *testing.T) {
 	want := map[string]map[string]string{
 		"ads.example":    {kid: "block", parent: real, other: "block", "192.0.2.13": real, "192.0.2.14": real},
 		"games.example":  {kid: "block", parent: real, other: real, "192.0.2.13": "block", "192.0.2.14": "block"},
-		"order.example":  {kid: "block", parent: real, other: real, "192.0.2.13": "block", "192.0.2.14": real}, // the first policy decides
+		"order.example":  {kid: "nxdomain", parent: real, other: real, "192.0.2.13": "nxdomain", "192.0.2.14": real}, // the first policy decides
 		"shop.example":   {kid: "block", parent: through, other: "block", "192.0.2.13": through, "192.0.2.14": through},
 		"search.example": {kid: safe, parent: real, other: safe, "192.0.2.13": real, "192.0.2.14": real},
 	}

@@ -351,6 +351,7 @@ type evaluateConfig struct {
 	builtinLogFlag              string
 	regex                       *regexRuntime
 	policyID                    string // the Group Policy whose layer it is, "" for Baseline: a policy permits too, and its TOP1M list does
+	merged                      bool   // Baseline after policies, whose verdicts are merged with its own: what the user permits in it is asked too
 	// top1mOff: a policy before this layer turned TOP1M off, so what its list took out of dataDB, top1mSpared, blocks again.
 	top1mOff     bool
 	top1mSpared  map[string]*blockEntry
@@ -530,8 +531,11 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 
 	var permitBand int
 	var permit string
-	if cfg.policyID != "" {
+	if cfg.policyID != "" || cfg.merged {
 		permitBand, permit = layerPermit(qName, cfg, containers)
+		if cfg.policyID == "" && permitBand <= PRIO_SETTING_BLOCK {
+			permitBand, permit = 0, "" // of Baseline, the last layer, only what the user permits can change what one before it says
+		}
 	}
 
 	// Resolution stratum. FAST PATH (important_rules False): the historical "a block is found, then an allow overrides
@@ -605,7 +609,16 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 		}
 	}
 
+	band := 0
+	switch {
+	case isFound && !inWhitelist:
+		band = blockBand
+	case permit != "":
+		band = permitBand
+	}
+
 	return &dnsblDecision{
+		band:         band,
 		isFound:      isFound,
 		inWhitelist:  inWhitelist,
 		nullBlocking: nullBlocking,

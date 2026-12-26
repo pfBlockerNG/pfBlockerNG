@@ -355,7 +355,9 @@ type dnsblDecision struct {
 	idnAlert    *idnAlert
 	groupOwner  string
 	groupOrigin string
-	// permit is what permits the name in a policy's layer, "" for nothing: such a layer ends the evaluation (issue #1617).
+	// band is that of the block or the permit which the layer decides by, 0 where it says nothing.
+	band int
+	// permit is what permits the name in a policy's layer, or by a rule of the user in a Baseline after policies, "" for nothing.
 	permit string
 	// policyID is the policy whose layer it is, "" for Baseline.
 	policyID string

@@ -196,7 +196,11 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page("user_groups", "/pfblockerng/pfblockerng_user_groups.php", ("A whole network needs no User",)),
     Page("user_edit", "/pfblockerng/pfblockerng_user_groups.php?act=user", ("MAC address per line",)),
     Page("user_group_edit", "/pfblockerng/pfblockerng_user_groups.php?act=group", ("Addresses and Networks",)),
-    Page("group_policies", "/pfblockerng/pfblockerng_group_policies.php", ("The policies of a client are asked",)),
+    Page(
+        "group_policies",
+        "/pfblockerng/pfblockerng_group_policies.php",
+        ("The strongest rule for a domain decides", "Between rules of the same strength"),
+    ),
     Page("group_policy_edit", "/pfblockerng/pfblockerng_group_policies.php?act=policy", ("DNSBL Groups and Rules",)),
     Page("baseline_edit", "/pfblockerng/pfblockerng_group_policies.php?act=baseline", ("Baseline does not block by",)),
     Page("credentials_edit", "/pfblockerng/pfblockerng_credentials.php?act=edit", ("Credential Set", "Add field")),
