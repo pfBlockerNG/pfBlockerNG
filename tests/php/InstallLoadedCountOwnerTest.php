@@ -25,6 +25,20 @@ final class InstallLoadedCountOwnerTest extends TestCase
 		rmdir($this->dir);
 	}
 
+	/** Earlier versions kept both files in the Resolver's folder. */
+	public function testTheWebServersFormerFilesAreRemoved(): void
+	{
+		file_put_contents("{$this->dir}/pfb_dnsbl_lighty.conf", 'old');
+		file_put_contents("{$this->dir}/dnsbl_cert.pem", 'old');
+
+		$output = $this->runCleanup(0);
+
+		$this->assertStringContainsString("removed pfb_dnsbl_lighty.conf
+", $output);
+		$this->assertStringContainsString("removed dnsbl_cert.pem
+", $output);
+	}
+
 	/**
 	 * Run the installer's real cleanup block in its own process, its fixed path rebased to the test folder, and return
 	 * what its doubles printed: one line per ownership change and per file removed from the test folder. Only root may
