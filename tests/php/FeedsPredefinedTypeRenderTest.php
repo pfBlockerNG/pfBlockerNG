@@ -51,7 +51,7 @@ final class FeedsPredefinedTypeRenderTest extends TestCase
 	{
 		$info = ['ScriptAlias' => ['action' => 'block', 'info' => 'x', 'feeds' => [
 			$this->buildFeed('Primary', 'https://example.test/primary', 'https://example.test/', [
-				'info' => 'A "quoted" <text>', 'script' => 'ip_pre_primary.star', 'alternate' => [
+				'donate' => 'https://example.test/donate', 'info' => 'A "quoted" <text>', 'script' => 'ip_pre_primary.star', 'alternate' => [
 					['url' => 'https://example.test/plain', 'header' => 'Plain'],
 					['url' => 'https://example.test/other', 'header' => 'Other', 'info' => 'Other info.', 'script' => 'ip_pre_other.star'],
 				]]),
@@ -62,6 +62,8 @@ final class FeedsPredefinedTypeRenderTest extends TestCase
 		[$primary, $plain, $other] = $rows[0];
 		$this->assertStringContainsString('title="A &quot;quoted&quot; &lt;text&gt; This feed needs the Pre-process Script ip_pre_primary.star.', $primary);
 		$this->assertStringNotContainsString('Pre-process Script', $plain);
+		$this->assertStringContainsString('href="https://example.test/"', $plain, 'the website of its feed');
+		$this->assertStringContainsString('href="https://example.test/donate"', $plain);
 		$this->assertStringContainsString('title="Other info. This feed needs the Pre-process Script ip_pre_other.star.', $other);
 		$this->assertStringNotContainsString('ip_pre_primary.star', $other);
 	}

@@ -190,9 +190,9 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 				foreach ($data['feeds'] as $feed) {
 
 					// issue #6119: a feed or an alternate is added by its ID, a group with the alternates that the user chose
-					$a_same = $action == 'add' ? array_column([$feed, ...$feed['alternate'] ?? []], NULL, 'id')[$atype] ?? NULL : NULL;
-					if ($a_same !== NULL) {
-						$feed = $a_same;
+					$added = $action == 'add' ? array_column([$feed, ...$feed['alternate'] ?? []], NULL, 'id')[$atype] ?? NULL : NULL;
+					if ($added !== NULL) {
+						$feed = $added;
 
 						// Find rowid
 						if (!empty($rowdata)) {
@@ -226,7 +226,8 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 
 	// issue #5692: the Feeds page may have been drawn from another catalog than the one in use now
 	if (!$pfb_found && $a_aliasname === '' && !str_starts_with($atype, 'Whitelist')) {
-		$input_errors[] = sprintf(gettext('[ %s ] is no longer in the feeds catalog, so nothing is filled in. Open the Feeds page again.'), htmlspecialchars($atype));
+		$input_errors[] = $action == 'add' ? gettext('This feed is no longer in the feeds catalog, so nothing is filled in. Open the Feeds page again.')
+			: sprintf(gettext('[ %s ] is no longer in the feeds catalog, so nothing is filled in. Open the Feeds page again.'), htmlspecialchars($atype));
 		$rowid = max(count($rowdata) - 1, 0);	// so that the empty form is a new group's, not a stored one's
 	}
 

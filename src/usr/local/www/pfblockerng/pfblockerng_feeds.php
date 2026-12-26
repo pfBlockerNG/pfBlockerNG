@@ -286,7 +286,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 
 			if (isset($feed['feed'])):
 				$chosen = pfb_catalog_feed_chosen($feed, $fconfig);
-				$alternates = array_values($feed['alternate'] ?? []);
+				$alternates = $feed['alternate'] ?? [];
 
 				// A row for the feed, then one for each alternate, which shares what the catalog says once for all of them
 				foreach ([$feed, ...$alternates] as $i => $one):

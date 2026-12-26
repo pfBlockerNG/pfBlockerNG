@@ -178,7 +178,7 @@ final class FeedsCatalogUpdatesTest extends TestCase
 	{
 		config_set_path('installedpackages/pfblockerngglobal', ['feed_pri1' => 'Mine', 'feed_new' => 'Kept']);
 		$_POST = ['save' => 'Save', 'feed_pri1' => ''];
-		$loop = pfb_test_page_region(self::FEEDS, "		foreach (\$type_data as ", "		// Save all 'selected' Alternate URL feeds.");
+		$loop = pfb_test_page_region(self::FEEDS, "		foreach (\$type_data as ", "		foreach (pfb_catalog_feeds(\$gtype) as \$id => \$feed) {");
 		$scope = pfb_test_page_eval($loop, ['type_data' => ['PRI1' => 'Mine', 'New' => 'Kept'], 'pconfig' => [], 'input_errors' => [], 'config_mod' => FALSE,
 			'fconfig' => ['feed_pri1' => 'Mine', 'feed_new' => 'Kept'], 'feeds_list' => ['dnsbl' => []]]);
 		$this->assertSame([], $scope['input_errors']);
@@ -188,7 +188,7 @@ final class FeedsCatalogUpdatesTest extends TestCase
 	/** @return array<string, array{0: string, 1: string, 2: bool}> the action, its feed or group, whether the catalog has it */
 	public static function links(): array
 	{
-		return ['a feed' => ['add', 'A', TRUE], 'a group' => ['addgroup', 'PRI1', TRUE], 'a feed that is gone' => ['add', 'Gone', FALSE],
+		return ['a feed' => ['add', 'id_a', TRUE], 'a group' => ['addgroup', 'PRI1', TRUE], 'a feed that is gone' => ['add', 'id_gone', FALSE],
 			'a group that is gone' => ['addgroup', 'Gone', FALSE], 'the whitelist' => ['addgroup', 'Whitelist|192.0.2.1|x', TRUE]];
 	}
 
@@ -197,13 +197,13 @@ final class FeedsCatalogUpdatesTest extends TestCase
 	public function testAddingAFeedThatIsNotInTheCatalogSaysSo(string $action, string $atype, bool $known): void
 	{
 		$this->core(['version' => self::OLD, 'texts' => ['d' => 'D'], 'catalog' => ['ipv4' => ['PRI1' => ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay',
-			'feeds' => [['header' => 'A', 'url' => 'https://a.example/']]]]]]);
+			'feeds' => [['id' => 'id_a', 'header' => 'A', 'url' => 'https://a.example/']]]]]]);
 		$code = pfb_test_page_region(self::EDIT, "if ((\$action == 'add' || \$action == 'addgroup')", "// Catalog links prepopulate \$rowdata;");
 		$scope = pfb_test_page_eval($code, ['action' => $action, 'atype' => $atype, 'gtype' => 'ipv4', 'conf_type' => 'pfblockernglistsv4', 'rowid' => 0,
 			'input_errors' => []]);
 		$this->assertCount($known ? 0 : 1, $scope['input_errors']);
 		if (!$known) {
-			$this->assertStringContainsString('Gone', $scope['input_errors'][0]);
+			$this->assertStringContainsString($action === 'add' ? 'This feed is' : '[ Gone ] is', $scope['input_errors'][0], 'the ID of a feed says nothing to the user');
 		}
 	}
 

@@ -455,7 +455,7 @@ PHP;
 		// issue #3770: the pfB-DNS enable migration's run-once marker, for the same reason.
 		config_set_path('installedpackages/pfblockerngdns/config/0', ['pfb_dns_dnsbl_migrated' => 'on']);
 		foreach ([self::V4, self::V6, self::DNS] as $section) {
-			config_set_path($section, [['action' => 'Deny_Inbound', 'cron' => 'Weekly', 'row' => $GLOBALS['pfb_test_rows'] ?? [['url' => 'https://example.test', 'state' => 'Enabled']], 'schedule_override' => 'on', 'schedule_weekday' => '3', 'schedule_hour' => '2', 'schedule_minute' => '30', 'logging' => 'default']]);
+			config_set_path($section, [['action' => 'Deny_Inbound', 'cron' => 'Weekly', 'row' => $GLOBALS['pfb_test_rows'] ?? [['id' => '0b9c5e6e-7d3f-4c55-9d0e-6a1f2b3c4d5e', 'url' => 'https://example.test', 'state' => 'Enabled']], 'schedule_override' => 'on', 'schedule_weekday' => '3', 'schedule_hour' => '2', 'schedule_minute' => '30', 'logging' => 'default']]);
 		}
 		pfb_run_migrations();
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);

@@ -7001,7 +7001,7 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 	$rows = is_array($stored['row'] ?? NULL) ? $stored['row'] : [];
 	$was = $current['feeds'] ?? [];
 	$merged = pfb_core_merge_keyed($rows, $was, $wanted['feeds'], 'header', 'header', static function (?int $r, array $feed) use ($rows, $was, $scripts): array {
-		$row = $r === NULL ? [] : $rows[$r];
+		$row = $r === NULL ? ['id' => pfb_feed_id_new()] : $rows[$r];
 		// A new row stores no key for a credential or catalog field left at its default
 		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'catalogFeed' => '',
 			'catalogSource' => FALSE, 'catalogScript' => FALSE, ...$scripts] : $was[$r];
