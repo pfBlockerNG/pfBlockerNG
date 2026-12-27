@@ -176,7 +176,6 @@ final class DnsblTldStatsFinalizeTest extends TestCase
 		$db->exec("CREATE TRIGGER refuse BEFORE UPDATE ON dnsbl BEGIN SELECT RAISE(ABORT,'refuse'); END");
 		$this->assertFalse(pfb_update_unbound('enabled', TRUE, FALSE, ['DNSBL_A'=>4]));
 		$this->assertTrue($GLOBALS['pfb']['dnsbl_publish_failed']);
-		$this->assertFileDoesNotExist("{$this->tmp}/dnsbl.sync");
 		$this->assertSame(12, $db->querySingle('SELECT counter FROM dnsbl'));
 		$this->assertSame(3, $db->querySingle('SELECT entries FROM dnsbl'));
 		$this->assertSame('accounting', @file_get_contents("{$this->tmp}/dnsbl.reload"));

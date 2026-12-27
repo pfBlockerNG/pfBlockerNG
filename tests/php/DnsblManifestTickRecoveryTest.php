@@ -25,6 +25,14 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 	private mixed $originalConfig = NULL;
 	private mixed $originalG = NULL;
 	private int $feedRuns = 0;
+	/** @var list<mixed> what the last scheduled run was told */
+	private array $feedArguments = [];
+
+	/** One DNSBL group. Its feed is on Hold, so it is never due. */
+	private const DNSBL_GROUPS = [[
+		'aliasname' => 'T1', 'action' => 'unbound', 'cron' => 'EveryDay', 'schedule_override' => '',
+		'row' => [['header' => 'held', 'url' => 'https://example.test/held', 'state' => 'Hold']],
+	]];
 
 	protected function setUp(): void
 	{
@@ -51,13 +59,14 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 			mkdir($GLOBALS['pfb'][$dir], 0755, TRUE);
 		}
 		$GLOBALS['pfb']['enable'] = PfbToggle::On;
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$GLOBALS['pfb']['blconfig'] = [];
 		$GLOBALS['pfb']['php'] = $this->recorder();
 		$GLOBALS['pfb']['unbound_py_sources'] = $this->dir . '/pfb_py_sources.json';
 		$GLOBALS['config'] = [];
 
 		// Live Python mode: the manifest is the resolver's only blocklist source.
-		$GLOBALS['config']['unbound'] = ['python' => 'on', 'python_script' => 'pfb_unbound'];
+		$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => 'on', 'python_script' => 'pfb_unbound'];
 
 		// A schedule whose next occurrence is a day out: nothing is due this tick, so a
 		// dispatch can only have come from the missing manifest.
@@ -85,6 +94,7 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 			config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/' . $key, $value);
 		}
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
+		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);
 		PfbConfig::writeSystem('dnsbl/pfb_dnsbl', PfbToggle::On);
 		// ADR-13 auto-VIP: without it, pfb_global()'s manual-mode VIP validation force-disables
 		// DNSBL at runtime for these VIP-less fixtures, so the box under test would not be one
@@ -98,7 +108,7 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 			'row' => [['header' => 'runtime', 'url' => 'https://example.test/feed', 'state' => 'Enabled']],
 		]]);
 		config_set_path('installedpackages/pfblockernglistsv6/config', []);
-		config_set_path('installedpackages/pfblockerngdnsbl/config', []);
+		config_set_path('installedpackages/pfblockerngdnsbl/config', self::DNSBL_GROUPS);
 
 		$model = pfb_schedule_runtime_model(
 			[
@@ -110,7 +120,7 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 			[
 				'ipv4' => config_get_path('installedpackages/pfblockernglistsv4/config', []),
 				'ipv6' => [],
-				'dnsbl' => [],
+				'dnsbl' => self::DNSBL_GROUPS,
 			]
 		);
 		$this->assertIsArray($model);
@@ -123,7 +133,11 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 			'apply_reconcile' => ['last_run' => $future - 1, 'next_due' => $future, 'jitter' => 0],
 		], $model['config_hash'], $this->dir));
 
-		// A published manifest is the healthy baseline every test starts from.
+		// Published lists and settings are the healthy baseline every test starts from.
+		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
+		$GLOBALS['pfb']['unbound_py_top1m'] = $this->dir . '/pfb_py_top1m.txt';
+		$GLOBALS['pfb']['unbound_py_conf'] = $this->dir . '/pfb_unbound.ini';
+		file_put_contents($GLOBALS['pfb']['unbound_py_conf'], "[MAIN]\n");
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
 
 		// Settle the schedule: a feed that has never run counts its current occurrence as
@@ -186,15 +200,22 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 		@unlink($path);
 	}
 
-	private function tick(): void
+	/** The list of the fixture is due: its last download failed. */
+	private function leaveAFailedDownload(): void
+	{
+		touch("{$GLOBALS['pfb']['denydir']}/runtime_v4.fail");
+	}
+
+	private function tick(?callable $manual = NULL): void
 	{
 		pfblockerng_tick(
 			[], NULL, NULL, 5.0, static fn (): bool => TRUE, NULL, 5.0,
 			static fn (string $_job, string $_argument = ''): bool => TRUE,
-			function (): void {
+			function (mixed ...$arguments): void {
 				$this->feedRuns++;
+				$this->feedArguments = $arguments;
 			},
-			static fn (): bool => TRUE
+			$manual ?? static fn (): bool => TRUE
 		);
 	}
 
@@ -228,6 +249,164 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 			'a pass that nothing was due for needs its reason on the record, or the operator sees only '
 			. 'an update that ran when they asked for none to'
 		);
+	}
+
+	/** @return array<string,array{callable():mixed}> */
+	public static function goneFiles(): array
+	{
+		$pfb = static fn (string $key): string => $GLOBALS['pfb'][$key];
+		return [
+			'the manifest is a folder'          => [static fn () => unlink($pfb('unbound_py_sources')) && mkdir($pfb('unbound_py_sources') . '/in', 0755, TRUE)],
+			'the manifest has a second name'    => [static fn () => link($pfb('unbound_py_sources'), $pfb('unbound_py_sources') . '.second')],
+			'the TOP1M list it names is gone'   => [static fn () => file_put_contents($pfb('unbound_py_sources'), '{"version":1,"config":{"top1m_enabled":true},"feeds":[]}')],
+			'the settings are gone'             => [static fn () => unlink($pfb('unbound_py_conf'))],
+			'the settings are a folder'         => [static fn () => unlink($pfb('unbound_py_conf')) && mkdir($pfb('unbound_py_conf') . '/in', 0755, TRUE)],
+		];
+	}
+
+	/** What the boot or an installation removes is written again without anyone asking for it. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('goneFiles')]
+	public function testAFileOfTheModuleThatIsGoneStartsAnUpdate(callable $remove): void
+	{
+		$this->tick();
+		$this->assertSame(0, $this->feedRuns, 'before: nothing is due');
+		$remove();
+
+		$this->tick();
+
+		$this->assertSame(1, $this->feedRuns);
+		$this->assertSame([TRUE], $this->feedArguments, 'the scheduled run is told why');
+	}
+
+	/** @return array<string,array{string}> */
+	public static function switches(): array
+	{
+		return ['pfBlockerNG is off' => ['enable'], 'the DNS Resolver is off' => ['unbound_state'], 'DNSBL is off' => ['dnsbl']];
+	}
+
+	/** An Update writes none of these files then, although config.xml still names the module for the Resolver. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('switches')]
+	public function testNoUpdateIsStartedWhileSomethingIsOff(string $switch): void
+	{
+		unlink($GLOBALS['pfb']['unbound_py_sources']);
+		unlink($GLOBALS['pfb']['unbound_py_conf']);
+		$GLOBALS['pfb'][$switch] = PfbToggle::Off;
+
+		$this->tick();
+
+		$this->assertSame(0, $this->feedRuns);
+	}
+
+	/** Saved changes are applied first. When that did not bring the file back, a second Update right after it would not either. */
+	public function testAnAppliedChangeThatDidNotHelpIsNotFollowedByASecondUpdate(): void
+	{
+		unlink($GLOBALS['pfb']['unbound_py_sources']);
+		pfb_mark_pending_changes();
+		$applied = 0;
+
+		$this->tick(static function () use (&$applied): bool {
+			$applied++;
+			return TRUE;
+		});
+
+		$this->assertSame([1, 0], [$applied, $this->feedRuns]);
+		$this->assertEqualsWithDelta(time() + 3600, pfb_due_ledger_read_entry('dnsbl_files', $this->dir)['next_due'], 30);
+	}
+
+	/** A list that failed to download is due: that run is told that no file is gone, or it would rebuild everything. */
+	public function testARunForAnotherReasonIsNotToldOfAMissingFile(): void
+	{
+		$this->leaveAFailedDownload();
+
+		$this->tick();
+
+		$this->assertSame([1, [FALSE]], [$this->feedRuns, $this->feedArguments]);
+	}
+
+	/** Only the reason of the missing file is dropped after the saved changes. */
+	public function testAnAppliedChangeThatDidNotHelpKeepsADueListDue(): void
+	{
+		unlink($GLOBALS['pfb']['unbound_py_sources']);
+		$this->leaveAFailedDownload();
+		pfb_mark_pending_changes();
+
+		$this->tick();
+
+		$this->assertSame([1, [FALSE]], [$this->feedRuns, $this->feedArguments]);
+	}
+
+	/** Saved changes that are applied while the hour runs do not make it longer. */
+	public function testAnAppliedChangeDoesNotMakeTheHourLonger(): void
+	{
+		unlink($GLOBALS['pfb']['unbound_py_sources']);
+		$due = time() + 600;
+		$this->assertTrue(pfb_due_ledger_write_entry('dnsbl_files', ['last_run' => time() - 3000, 'next_due' => $due, 'jitter' => 0], $this->dir));
+		pfb_mark_pending_changes();
+
+		$this->tick();
+
+		$this->assertSame($due, pfb_due_ledger_read_entry('dnsbl_files', $this->dir)['next_due']);
+	}
+
+	/** When it did bring the file back, the next loss is not kept waiting. */
+	public function testAnAppliedChangeThatHelpedLeavesNothingToWaitFor(): void
+	{
+		$manifest = $GLOBALS['pfb']['unbound_py_sources'];
+		unlink($manifest);
+		pfb_mark_pending_changes();
+
+		$this->tick(static fn (): bool => file_put_contents($manifest, '{"version":1,"config":{},"feeds":[]}') !== FALSE);
+		$this->assertSame(0, $this->feedRuns);
+
+		pfb_clear_pending_changes();
+		unlink($manifest);
+		$this->tick();
+		$this->assertSame(1, $this->feedRuns);
+	}
+
+	/** A new box: DNSBL is on, and there is no list to publish yet. */
+	public function testWithoutAListNoUpdateIsStarted(): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsbl/config', []);
+		$this->warmUp();
+		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
+
+		$this->tick();
+
+		$this->assertSame(0, $this->feedRuns);
+	}
+
+	/** An Update that cannot write the files is not started again in every check, but once an hour. */
+	public function testAnUpdateThatDoesNotHelpIsRepeatedOnceAnHour(): void
+	{
+		unlink($GLOBALS['pfb']['unbound_py_sources']);
+		$this->tick();
+		$this->tick();
+		$this->tick();
+		$this->assertSame(1, $this->feedRuns, 'the files are still missing');
+
+		$entry = pfb_due_ledger_read_entry('dnsbl_files', $this->dir);
+		$this->assertEqualsWithDelta(time() + 3600, $entry['next_due'], 30);
+		$this->assertTrue(pfb_due_ledger_write_entry('dnsbl_files', ['next_due' => time()] + $entry, $this->dir));
+		$this->tick();
+		$this->assertSame(2, $this->feedRuns, 'an hour later');
+	}
+
+	/** Once the files were there again, the next loss is not kept waiting. */
+	public function testANewLossStartsAnUpdateAtOnce(): void
+	{
+		$manifest = $GLOBALS['pfb']['unbound_py_sources'];
+		unlink($manifest);
+		$this->tick();
+		$this->assertSame(1, $this->feedRuns);
+		file_put_contents($manifest, '{"version":1,"config":{},"feeds":[]}');
+		$this->tick();
+		$this->assertSame(1, $this->feedRuns, 'nothing is missing');
+
+		unlink($manifest);
+		$this->tick();
+
+		$this->assertSame(2, $this->feedRuns);
 	}
 
 	/**
@@ -310,7 +489,7 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 	 */
 	public function testMissingManifestIsIgnoredWhenPythonModeIsNotLive(): void
 	{
-		$GLOBALS['config']['unbound'] = ['python' => '', 'python_script' => ''];
+		$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => '', 'python_script' => ''];
 		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
 
 		$this->tick();
@@ -330,7 +509,7 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 		PfbConfig::writeSystem('dnsbl/pfb_dnsbl', PfbToggle::On);
 		PfbConfig::writeSystem('dnsbl/pfb_dnsvip_auto', PfbToggle::On);
 		$GLOBALS['pfb']['dnsbl'] = PfbToggle::On;
-		$GLOBALS['config']['unbound'] = ['python' => '', 'python_script' => ''];
+		$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => '', 'python_script' => ''];
 		$keys = [];
 		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
 			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];

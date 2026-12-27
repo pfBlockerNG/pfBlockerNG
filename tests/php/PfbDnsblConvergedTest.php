@@ -104,6 +104,30 @@ final class PfbDnsblConvergedTest extends TestCase
 		$this->assertTrue(pfb_dnsbl_converged(), 'a never-flipped sentinel/applied pair (both absent) must read as converged');
 	}
 
+	/** @return array<string,array{?int,?int}> */
+	public static function tooHighMarkers(): array
+	{
+		return ['both, the same' => [5000000000000, 5000000000000], 'both' => [1000000000001, 1000000000099],
+			"only the package's" => [1000000000001, NULL], "only the module's" => [NULL, 1000000000001]];
+	}
+
+	/** Such a number is none that a swap has reached: 0 and 0 would look the same. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('tooHighMarkers')]
+	public function testAMarkerThatIsTooHighIsNotConverged(?int $sentinel, ?int $applied): void
+	{
+		if ($sentinel !== NULL) {
+			$this->writeSentinel($sentinel);
+		}
+		if ($applied !== NULL) {
+			$this->writeApplied($applied);
+		}
+		$this->writeUnboundConf(TRUE);
+		file_put_contents("{$this->dir}/pfb_py_sources.json", '{}');
+
+		$this->assertFalse(pfb_dnsbl_converged());
+		$this->assertTrue(pfb_dnsbl_manifest_missing(['dnsbldir' => $this->dir, 'unbound_py_sources' => "{$this->dir}/pfb_py_sources.json"]));
+	}
+
 	public function testSentinelNotEqualApplied_returnsFalseRegardlessOfOtherConditions(): void
 	{
 		$this->writeSentinel(5);

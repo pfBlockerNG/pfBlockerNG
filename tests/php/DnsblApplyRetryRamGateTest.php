@@ -116,6 +116,30 @@ final class DnsblApplyRetryRamGateTest extends TestCase
 		$this->assertSame(0, $this->declineLines(), 'and logs no decline');
 	}
 
+	/** @return array<string,array{string,string}> the package's number, the module's */
+	public static function tooHighNumbers(): array
+	{
+		return ["the package's" => ['5000000000000', '1'], "the module's" => ['1', '5000000000000'], 'both' => ['5000000000000', '5000000000000']];
+	}
+
+	/** Only a restart starts the count again. The retry restarts nothing, so the lists still wait after it. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('tooHighNumbers')]
+	public function testTheRetryChangesNothingWhenANumberIsTooHigh(string $package, string $module): void
+	{
+		file_put_contents("{$this->dir}/pfb_py_reload", "{$package}\n");
+		file_put_contents("{$this->dir}/pfb_py_reload.applied", "{$module}\n");
+		pfb_dnsbl_apply_ledger_update();
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'), 'before: the apply is open');
+		$this->ramFor(2000);
+
+		pfb_dnsbl_apply_retry();
+		pfb_dnsbl_apply_retry();
+
+		$this->assertSame("{$package}\n", file_get_contents("{$this->dir}/pfb_py_reload"));
+		$this->assertSame("{$module}\n", file_get_contents("{$this->dir}/pfb_py_reload.applied"));
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'));
+	}
+
 	public function testTheRetryLeavesTheSentinelAloneWhenTheBuildDoesNotFit(): void
 	{
 		$this->ramFor(1999);

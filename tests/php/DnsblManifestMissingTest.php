@@ -67,6 +67,36 @@ final class DnsblManifestMissingTest extends TestCase
 		$this->assertTrue(pfb_dnsbl_manifest_missing($this->makePfb()), 'an absent manifest is missing even with agreeing markers');
 	}
 
+	/** @return array<string,array{callable(string):mixed}> */
+	public static function noFilesOfThisProcess(): array
+	{
+		return [
+			'a second name' => [static fn (string $path) => file_put_contents($path, '{}') && link($path, "{$path}.second")],
+			'a link'        => [static fn (string $path) => file_put_contents("{$path}.other", '{}') && symlink("{$path}.other", $path)],
+		];
+	}
+
+	/** Only a file the package wrote counts. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('noFilesOfThisProcess')]
+	public function testAManifestThatIsNoFileOfThisProcessIsMissing(callable $make): void
+	{
+		$make("{$this->dir}/pfb_py_sources.json");
+		$this->assertTrue(pfb_dnsbl_manifest_missing($this->makePfb()));
+	}
+
+	/** The manifest names the TOP1M list: without it the module cannot load any list. */
+	public function testAManifestWhoseTop1mListIsGoneIsMissing(): void
+	{
+		$pfb = $this->makePfb() + ['unbound_py_top1m' => "{$this->dir}/pfb_py_top1m.txt"];
+		foreach ([[FALSE, FALSE], [TRUE, TRUE]] as [$enabled, $missing]) {
+			file_put_contents("{$this->dir}/pfb_py_sources.json", json_encode(['version' => 1, 'config' => ['top1m_enabled' => $enabled], 'feeds' => []]));
+			$this->assertSame($missing, pfb_dnsbl_manifest_missing($pfb));
+		}
+		file_put_contents($pfb['unbound_py_top1m'], "top.example.com\n");
+		$this->assertFalse(pfb_dnsbl_manifest_missing($pfb));
+		$this->assertFalse(pfb_dnsbl_manifest_missing($this->makePfb()), 'without a path of its own the list is the one beside the manifest');
+	}
+
 	public function testManifestPresentZeroByteWithAgreeingMarkersIsNotMissing(): void
 	{
 		// Presence-only by design -- content validity is the ADR-61 parse
@@ -151,17 +181,15 @@ final class DnsblManifestMissingTest extends TestCase
 		}
 	}
 
-	public function testOversizedDigitStringMarkersCompareEqual(): void
+	/** Numbers above the limit say nothing about what is loaded, also when they are the same. */
+	public function testOversizedDigitStringMarkersAreMissing(): void
 	{
 		$this->writeManifest();
 		$huge = str_repeat('9', 25);
 		$this->writeSentinel("{$huge}\n");
 		$this->writeApplied("{$huge}\n");
 
-		$this->assertFalse(
-			pfb_dnsbl_manifest_missing($this->makePfb()),
-			'identical oversized digit-string markers must compare equal regardless of int-cast overflow behaviour'
-		);
+		$this->assertTrue(pfb_dnsbl_manifest_missing($this->makePfb()));
 	}
 
 	/** Paired twin of testStuckApplyWithMismatchedGenerationsIsMissing -- proves the FALSE assertions above can fail. */

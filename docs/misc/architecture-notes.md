@@ -401,7 +401,8 @@ daemon thread (`kqueue` `EVFILT_VNODE`, mtime-poll fallback) wakes on a generati
 single ref (GIL-atomic → visible to every query thread, no torn read, no dropped queries).
 PHP writes and `fsync`s the raw set in a sibling staging directory, renames it to immutable
 `pfb_py_raw.<xxh128>`, then **atomically replaces the manifest as the sole visibility commit**.
-The sentinel flip (next integer) then notifies the watcher. The module reads its starting generation
+The sentinel flip (next integer) then notifies the watcher. Only a restart of the module's
+host starts the count again. The module reads its starting generation
 **before** it loads the lists, so a flip during its start is built too (#5498). After flipping, PHP **waits
 (bounded — `PFB_DNSBL_SWAP_WAIT`, 1800 s) for the watcher's applied-generation marker**, so a
 **confirmed** swap returns with the new lists LIVE (queries keep flowing on the old snapshot
@@ -921,8 +922,16 @@ file it would, on its defaults), and pfB-DNS reads it as not loaded. A configura
 installer has staged the files; `pfb_stop_start_unbound()` leaves a running Unbound alone; and no backup is made or put back. The patched
 `unbound.conf` and its backup wait in `/var/db/pfblockerng/resolver`. `/var/db` and `/var/unbound` can be different file systems, so both
 are copied with `pfb_unbound_py_atomic_write()`, never renamed across. A patch that cannot be saved is reported, and the next pass builds
-it again. The configuration and the certificate of the DNSBL web server are in `/var/etc`. As before: files the package writes in place
-(`pfb_unbound.ini`, the whitelist, the `.sync` marker), the mount points, and pfSense's `openvpn.*.conf` and `sslcert.*`.
+it again. The configuration and the certificate of the DNSBL web server are in `/var/etc`. The files PHP writes for the module (settings,
+Whitelist, VIP record, manifest, SafeSearch, TOP1M, reload and control) are root's too, written as a whole and only on a change. A write
+that replaces one is mode 0640. One that was root's already, under one name, keeps its mode until its content changes.
+`stage` and `own` keep a file of unbound's, and a file of root's when others or the group can read it. The copy runs
+while the name stays in use. Anything else at the name is removed. Only the scheduled check starts an Update when the
+manifest, its TOP1M list, or the settings are gone. When it does not help, the next try is an hour later.
+`stage` keeps the content of a second-named file of the package.
+A file that cannot be written keeps the change pending. `stage`, `own` and `teardown` write an older version's file again with the same content.
+A `pfb_py_count` that is root's (from 3.x) is removed and the module writes a new one. As before: the mount points, and
+pfSense's `openvpn.*.conf` and `sslcert.*`.
 
 The named recovery component waits total 400 s before the upstream socket inventory. A readiness check (`pfb_dns_proxy_serving_ready()`)
 runs two bounded probes in order: `ps` for the running gateway's command line, then `sockstat` for its owner. Each has a one-second budget

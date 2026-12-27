@@ -29,10 +29,8 @@ use PHPUnit\Framework\TestCase;
  * Run against a temp $pfb sandbox (no live box, no chroot). chown('root') is a no-op
  * for a non-root test runner; mode 0640 is asserted because it does not need privilege.
  *
- * The applied marker is pre-seeded to PHP_INT_MAX in setUp() so the default-timeout
- * wait path returns immediately for all existing tests (simulates the watcher having
- * already applied any seq). New tests that exercise the wait directly use an explicit
- * $wait_timeout argument.
+ * No module applies the commands here, so a test that is not about the wait passes a
+ * $wait_timeout of 0. The tests about the wait write the applied marker themselves.
  */
 #[CoversFunction('pfb_unbound_py_write_control')]
 #[CoversFunction('pfb_unbound_py_wait_control_applied')]
@@ -54,11 +52,6 @@ final class UnboundPyControlWriteTest extends TestCase
 			'dnsbldir' => $this->tmp,
 			'supp'     => 'off',	// pfb_filter()'s private/reserved IP exclusion off for the test
 		]);
-
-		// Pre-seed the applied marker to PHP_INT_MAX so the default-timeout wait in
-		// write_control returns immediately -- simulates the watcher having already applied
-		// any seq. Tests that probe the wait directly overwrite this before calling.
-		file_put_contents("{$this->tmp}/pfb_py_control.applied", (string) PHP_INT_MAX . "\n");
 	}
 
 	protected function tearDown(): void
@@ -107,13 +100,99 @@ final class UnboundPyControlWriteTest extends TestCase
 
 	// --- the four valid commands (record shape) -----------------------------
 
+	/** The module applies a command only when its number is higher than the last one it applied. */
+	public function testTheNumberGoesOnFromTheAppliedOneWhenTheChannelIsGone(): void
+	{
+		file_put_contents("{$this->tmp}/pfb_py_control.applied", "7\n");
+		$this->assertFileDoesNotExist($this->channel());
+
+		$this->assertSame(8, pfb_unbound_py_write_control('disable', '', '', 0));
+	}
+
+	/** @return array<string,array{?string,?string}> the number in the channel, the module's */
+	public static function tooHighNumbers(): array
+	{
+		return [
+			'both'                               => ['5000000000000', '5000000000000'],
+			"the module's"                       => ['7', '1000000000001'],
+			"only the module's"                  => [NULL, '9223372036854775807'],
+			"only the module's, a longer number" => [NULL, str_repeat('9', 40)],
+			"the channel's"                      => ['9223372036854775807', '7'],
+			"only the channel's"                 => ['1000000000001', NULL],
+			"the channel's, a longer number"     => [str_repeat('9', 40), '7'],
+		];
+	}
+
+	/** The module may have taken such a number: no command is reported as given until it has started again. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('tooHighNumbers')]
+	public function testTheCountStartsAgainWhenANumberIsTooHigh(?string $channel, ?string $applied): void
+	{
+		$marker = "{$this->tmp}/pfb_py_control.applied";
+		if ($applied !== NULL) {
+			file_put_contents($marker, "{$applied}\n");
+		}
+		if ($channel !== NULL) {
+			file_put_contents($this->channel(), "{\"seq\":{$channel},\"cmd\":\"disable\"}");
+		}
+
+		$this->assertFalse(pfb_unbound_py_write_control('disable', '', '', 0));
+		$this->assertSame(1, $this->readRecord()['seq']);
+
+		if ($applied !== NULL && $applied !== '7') {
+			$this->assertFalse(pfb_unbound_py_write_control('enable', '', '', 0), 'also the next one, while the module has not started again');
+		}
+		file_put_contents($marker, "1\n");	// what the module writes at its start
+		$this->assertSame(2, pfb_unbound_py_write_control('enable', '', '', 0));
+	}
+
+	/** @return array<string,array{callable(string):mixed}> */
+	public static function noChannels(): array
+	{
+		return [
+			'a folder'                  => [static fn (string $path) => mkdir("{$path}/in", 0755, TRUE)],
+			'a link'                    => [static fn (string $path) => file_put_contents("{$path}.other", '{"seq":50}') && symlink("{$path}.other", $path)],
+			'a pipe'                    => [static fn (string $path) => posix_mkfifo($path, 0600)],
+		];
+	}
+
+	/** The command is written with a plain number whatever had the name. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('noChannels')]
+	public function testACommandIsWrittenWhateverHadTheName(callable $make): void
+	{
+		file_put_contents("{$this->tmp}/pfb_py_control.applied", "7\n");
+		$make($this->channel());
+		$process = proc_open(['/bin/sh', '-c', 'while sleep 5; do if [ -p "$1" ]; then echo waited > "$2"; echo "{}" > "$1"; fi; done', 'sh', $this->channel(), "{$this->tmp}/waited"], [], $pipes);
+		$this->assertIsResource($process);
+
+		try {
+			$seq = pfb_unbound_py_write_control('disable', '', '', 0);
+		} finally {
+			proc_terminate($process);
+			proc_close($process);
+		}
+
+		$this->assertFileDoesNotExist("{$this->tmp}/waited", 'a pipe is not read');
+		$this->assertSame(8, $seq);
+		$this->assertTrue(pfb_own_file($this->channel()));
+		$this->assertSame(8, $this->readRecord()['seq']);
+	}
+
+	/** At the limit the count starts again: the command is not reported as given, and the module goes on from there after its next start. */
+	public function testTheCountStartsAgainAtTheLimit(): void
+	{
+		file_put_contents("{$this->tmp}/pfb_py_control.applied", PFB_UNBOUND_PY_APPLIED_MAX . "\n");
+
+		$this->assertFalse(pfb_unbound_py_write_control('disable', '', '', 0));
+		$this->assertSame(1, $this->readRecord()['seq']);
+	}
+
 	public function testDisableWritesRecordSeqOne(): void
 	{
 		// Given: no channel yet (BEFORE).
 		$this->assertFileDoesNotExist($this->channel());
 
 		// When: a root-issued disable is written.
-		$this->assertSame(1, pfb_unbound_py_write_control('disable'));
+		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '', 0));
 
 		// Then: a fresh record, seq 1, no ip/duration.
 		$rec = $this->readRecord();
@@ -126,7 +205,7 @@ final class UnboundPyControlWriteTest extends TestCase
 
 	public function testDisableWithValidDurationCarriesIt(): void
 	{
-		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '60'));
+		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '60', 0));
 		$rec = $this->readRecord();
 		$this->assertSame('disable', $rec['cmd']);
 		$this->assertSame(60, $rec['duration']);
@@ -134,7 +213,7 @@ final class UnboundPyControlWriteTest extends TestCase
 
 	public function testEnableWritesRecord(): void
 	{
-		$this->assertSame(1, pfb_unbound_py_write_control('enable'));
+		$this->assertSame(1, pfb_unbound_py_write_control('enable', '', '', 0));
 		$rec = $this->readRecord();
 		$this->assertSame('enable', $rec['cmd']);
 		$this->assertArrayNotHasKey('ip', $rec);
@@ -142,7 +221,7 @@ final class UnboundPyControlWriteTest extends TestCase
 
 	public function testAddbypassCarriesIpAndDuration(): void
 	{
-		$this->assertSame(1, pfb_unbound_py_write_control('addbypass', '192.0.2.10', '120'));
+		$this->assertSame(1, pfb_unbound_py_write_control('addbypass', '192.0.2.10', '120', 0));
 		$rec = $this->readRecord();
 		$this->assertSame('addbypass', $rec['cmd']);
 		$this->assertSame('192.0.2.10', $rec['ip']);
@@ -151,7 +230,7 @@ final class UnboundPyControlWriteTest extends TestCase
 
 	public function testAddbypassWithoutDurationOmitsIt(): void
 	{
-		$this->assertSame(1, pfb_unbound_py_write_control('addbypass', '2001:db8::1'));
+		$this->assertSame(1, pfb_unbound_py_write_control('addbypass', '2001:db8::1', '', 0));
 		$rec = $this->readRecord();
 		$this->assertSame('addbypass', $rec['cmd']);
 		$this->assertSame('2001:db8::1', $rec['ip']);
@@ -161,7 +240,7 @@ final class UnboundPyControlWriteTest extends TestCase
 	public function testRemovebypassCarriesIpIgnoresDuration(): void
 	{
 		// removebypass takes no duration; a 4th arg must be ignored (no 'duration' key).
-		$this->assertSame(1, pfb_unbound_py_write_control('removebypass', '192.0.2.10', '60'));
+		$this->assertSame(1, pfb_unbound_py_write_control('removebypass', '192.0.2.10', '60', 0));
 		$rec = $this->readRecord();
 		$this->assertSame('removebypass', $rec['cmd']);
 		$this->assertSame('192.0.2.10', $rec['ip']);
@@ -173,10 +252,10 @@ final class UnboundPyControlWriteTest extends TestCase
 	public function testSequenceAdvancesAcrossCalls(): void
 	{
 		// BEFORE: first write -> seq 1.
-		$this->assertSame(1, pfb_unbound_py_write_control('disable'));
+		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '', 0));
 		// AFTER each subsequent write the seq strictly advances, read from the prior record.
-		$this->assertSame(2, pfb_unbound_py_write_control('enable'));
-		$this->assertSame(3, pfb_unbound_py_write_control('disable'));
+		$this->assertSame(2, pfb_unbound_py_write_control('enable', '', '', 0));
+		$this->assertSame(3, pfb_unbound_py_write_control('disable', '', '', 0));
 		$this->assertSame(3, $this->readRecord()['seq']);
 	}
 
@@ -184,7 +263,7 @@ final class UnboundPyControlWriteTest extends TestCase
 	{
 		// A non-JSON / seq-less channel is treated as seq 0 -> next write is 1 (fail-safe).
 		file_put_contents($this->channel(), "garbage not json\n");
-		$this->assertSame(1, pfb_unbound_py_write_control('enable'));
+		$this->assertSame(1, pfb_unbound_py_write_control('enable', '', '', 0));
 		$this->assertSame(1, $this->readRecord()['seq']);
 	}
 
@@ -193,59 +272,59 @@ final class UnboundPyControlWriteTest extends TestCase
 	public function testInvalidCommandRejectedNoFileWritten(): void
 	{
 		$this->assertFileDoesNotExist($this->channel());
-		$this->assertFalse(pfb_unbound_py_write_control('nuke-everything'));
+		$this->assertFalse(pfb_unbound_py_write_control('nuke-everything', '', '', 0));
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
 	public function testEmptyCommandRejected(): void
 	{
-		$this->assertFalse(pfb_unbound_py_write_control(''));
+		$this->assertFalse(pfb_unbound_py_write_control('', '', '', 0));
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
 	public function testAddbypassWithInvalidIpRejectedNoFileWritten(): void
 	{
-		$this->assertFalse(pfb_unbound_py_write_control('addbypass', '999.1.1.1'));
+		$this->assertFalse(pfb_unbound_py_write_control('addbypass', '999.1.1.1', '', 0));
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
 	public function testAddbypassWithEmptyIpRejected(): void
 	{
-		$this->assertFalse(pfb_unbound_py_write_control('addbypass', ''));
+		$this->assertFalse(pfb_unbound_py_write_control('addbypass', '', '', 0));
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
 	public function testRemovebypassWithInvalidIpRejected(): void
 	{
-		$this->assertFalse(pfb_unbound_py_write_control('removebypass', 'not-an-ip'));
+		$this->assertFalse(pfb_unbound_py_write_control('removebypass', 'not-an-ip', '', 0));
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
 	public function testDurationZeroRejected(): void
 	{
-		$this->assertFalse(pfb_unbound_py_write_control('disable', '', '0'));
+		$this->assertFalse(pfb_unbound_py_write_control('disable', '', '0', 0));
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
 	public function testDurationAboveMaxRejected(): void
 	{
-		$this->assertFalse(pfb_unbound_py_write_control('disable', '', '3601'));
+		$this->assertFalse(pfb_unbound_py_write_control('disable', '', '3601', 0));
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
 	public function testDurationBoundariesAccepted(): void
 	{
 		// 1 and 3600 are the inclusive valid bounds.
-		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '1'));
+		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '1', 0));
 		$this->assertSame(1, $this->readRecord()['duration']);
 
-		$this->assertSame(2, pfb_unbound_py_write_control('disable', '', '3600'));
+		$this->assertSame(2, pfb_unbound_py_write_control('disable', '', '3600', 0));
 		$this->assertSame(3600, $this->readRecord()['duration']);
 	}
 
 	public function testNonNumericDurationRejected(): void
 	{
-		$this->assertFalse(pfb_unbound_py_write_control('addbypass', '192.0.2.10', 'abc'));
+		$this->assertFalse(pfb_unbound_py_write_control('addbypass', '192.0.2.10', 'abc', 0));
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
@@ -253,7 +332,7 @@ final class UnboundPyControlWriteTest extends TestCase
 
 	public function testPublishedChannelIsMode0640(): void
 	{
-		$this->assertSame(1, pfb_unbound_py_write_control('disable'));
+		$this->assertSame(1, pfb_unbound_py_write_control('disable', '', '', 0));
 		clearstatcache();
 		// Owner read/write, group read, no other access (the command-channel model).
 		$this->assertSame('0640', substr(sprintf('%o', fileperms($this->channel())), -4));
@@ -355,7 +434,7 @@ final class UnboundPyControlWriteTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->tmp}/pfb_py_control.lock");
 
 		// When: a write succeeds (assert the seq so a FALSE return can't pass this test).
-		$this->assertSame(1, pfb_unbound_py_write_control('enable'));
+		$this->assertSame(1, pfb_unbound_py_write_control('enable', '', '', 0));
 
 		// Then: the lock file was created.
 		$this->assertFileExists("{$this->tmp}/pfb_py_control.lock");
@@ -370,13 +449,13 @@ final class UnboundPyControlWriteTest extends TestCase
 		// this test proves the sequential case (lock does not break the normal advance).
 
 		// When: first write.
-		$seq1 = pfb_unbound_py_write_control('disable');
+		$seq1 = pfb_unbound_py_write_control('disable', '', '', 0);
 
 		// Then: seq is 1.
 		$this->assertSame(1, $seq1);
 
 		// When: second write.
-		$seq2 = pfb_unbound_py_write_control('enable');
+		$seq2 = pfb_unbound_py_write_control('enable', '', '', 0);
 
 		// Then: seq strictly advances to 2, and the on-disk record reflects it.
 		$this->assertSame(2, $seq2);

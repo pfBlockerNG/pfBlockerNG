@@ -58,7 +58,7 @@ final class UnlockReblockMarkerTest extends TestCase
 			$GLOBALS['g'] = $this->originalG;
 		}
 		unset($GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_service_calls'], $GLOBALS['pfb_test_write_config_calls'],
-			$GLOBALS['pfb_test_process_running']);
+			$GLOBALS['pfb_test_process_running'], $GLOBALS['pfb_test_unbound_py_sentinel_published']);
 		pfb_sync_receive_changed(FALSE);
 		rmdir_recursive($this->dir);
 	}
@@ -270,7 +270,9 @@ final class UnlockReblockMarkerTest extends TestCase
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "1\n");
 		file_put_contents($GLOBALS['pfb']['unbound_py_reject_stats'], '[]');
 		file_put_contents("{$this->dir}/unbound.conf", "python-script: pfb_unbound.py\n");
-		file_put_contents("{$this->dir}/pfb_py_reload.applied", "1\n");
+		$GLOBALS['pfb_test_unbound_py_sentinel_published'] = static function (string $path, int $generation): void {
+			file_put_contents("{$path}.applied", "{$generation}\n");	// the module has loaded it
+		};
 	}
 
 	// The reload re-locks: the domain an earlier store unlocked leaves the resolver's allow list, and the marker goes.

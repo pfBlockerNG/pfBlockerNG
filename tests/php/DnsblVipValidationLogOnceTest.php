@@ -69,6 +69,8 @@ final class DnsblVipValidationLogOnceTest extends TestCase
 		file_put_contents($this->log, '');
 		$GLOBALS['pfb']['log'] = $this->log;
 		$GLOBALS['pfb']['schedule_state_dir'] = $this->root;
+		$GLOBALS['pfb']['unbound_py_conf'] = "{$this->root}/pfb_unbound.ini";
+		$GLOBALS['pfb']['unbound_py_wh'] = "{$this->root}/pfb_py_whitelist.txt";
 		$GLOBALS['pfb']['save'] = TRUE;
 		$GLOBALS['pfb']['install'] = FALSE;
 		$GLOBALS['pfb']['domain_clear'] = FALSE;

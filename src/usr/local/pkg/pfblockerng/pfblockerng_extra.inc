@@ -7386,6 +7386,17 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir): bool
 	return $entry !== NULL && !empty($entry['pending_apply']);
 }
 
+// When the entry is there and still ahead, the next check of a missing file is due now.
+function pfb_dnsbl_files_allow_again(int $now, string $ledger_dir): void
+{
+	$entry = pfb_due_ledger_read_entry('dnsbl_files', $ledger_dir);
+	if ($entry === NULL || $entry['next_due'] <= $now) {
+		return;
+	}
+	$entry['next_due'] = $now;
+	pfb_due_ledger_write_entry('dnsbl_files', $entry, $ledger_dir);
+}
+
 /**
  * pfblockerng_tick — ADR-43: apply-on-change due-ledger tick dispatcher.
  *
@@ -7559,18 +7570,18 @@ function pfblockerng_tick(
 			}
 		}
 	}
-	// issue #2607: an absent manifest means the Python resolver is matching nothing
-	// (ADR-65), so it dispatches like a *.fail marker, behind the same scheduled-updates gate.
+	// A missing manifest, its TOP1M list, or the module settings dispatches like a *.fail
+	// marker, behind the same scheduled-updates gate (issue #2607). The hour ledger keeps
+	// a pass that does not put the files back from running on every check.
 	$manifest_path = (string) ($pfb['unbound_py_sources'] ?? '');
-	// Only a pass that can publish a manifest may be dispatched for a missing one: DNSBL off
-	// takes the disable branch and publishes nothing, and an empty path is a broken setting,
-	// so either would retry every tick forever without repairing anything. The DNSBL state
-	// read here is the EFFECTIVE one -- a manual-mode VIP failure disables it at runtime
-	// (issue #331) while the stored setting still says enabled.
+	// An empty path is a broken setting, not a missing file, and would retry every tick forever.
+	$module_gone = pfb_dnsbl_module_file_gone($pfb);
+	if (!$module_gone) {
+		pfb_dnsbl_files_allow_again($now, $dbdir);
+	}
 	$manifest_due = $runtime_ready && $runtime_model !== NULL && $runtime_model['scheduled']
-		&& ($pfb['dnsbl'] ?? PfbToggle::Off) === PfbToggle::On
-		&& pfb_unbound_py_mode_active()
-		&& $manifest_path !== '' && !file_exists($manifest_path);
+		&& $manifest_path !== '' && $module_gone
+		&& pfb_due_ledger_is_due('dnsbl_files', 3600, $now, $seed, 0, $dbdir);
 	$scheduled_due = $runtime_ready && $cache_ready && $runtime_model !== NULL
 		&& $runtime_model['scheduled'] && $cron_due;
 	$scheduled_due = $scheduled_due || ($runtime_ready && $runtime_model !== NULL
@@ -7745,6 +7756,14 @@ function pfblockerng_tick(
 						break;
 					}
 				}
+				if ($manifest_due && ($cron_pending || !pfb_dnsbl_module_file_gone($pfb))) {
+					if ($cron_pending && pfb_dnsbl_module_file_gone($pfb)) {
+						pfb_due_ledger_mark_ran('dnsbl_files', 3600, $now, $seed, 0, $dbdir);
+					} else {
+						pfb_dnsbl_files_allow_again($now, $dbdir);
+					}
+					$manifest_due = FALSE;
+				}
 
 				$runtime_state = pfb_schedule_state_read($state_dir);
 				$feed_due = FALSE;
@@ -7759,14 +7778,26 @@ function pfblockerng_tick(
 				$feed_due = $feed_due || $fail_due || $manifest_due;
 				if ($feed_due) {
 					if ($manifest_due) {
-						logger(LOG_NOTICE, localize_text('Tick: DNSBL manifest absent - this pass rebuilds it.'),
-							LOG_PREFIX_PKG_PFBLOCKERNG);
+						if (pfb_dnsbl_lists_configured() && pfb_dnsbl_lists_missing($pfb)) {
+							logger(LOG_NOTICE, localize_text('Tick: DNSBL manifest absent - this pass rebuilds it.'),
+								LOG_PREFIX_PKG_PFBLOCKERNG);
+						} else {
+							logger(LOG_NOTICE, localize_text("Tick: the module's settings are gone and are written again."),
+								LOG_PREFIX_PKG_PFBLOCKERNG);
+						}
 					}
 					logger(LOG_NOTICE, localize_text('Tick: running scheduled feed pass.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 					try {
-						($feed_runner ?? static fn (): bool => pfblockerng_sync_cron())();
+						($feed_runner ?? static fn (bool $module_file_gone = FALSE): bool => pfblockerng_sync_cron(module_file_gone: $module_file_gone))($manifest_due);
 					} catch (Throwable $error) {
 						logger(LOG_WARNING, localize_text("Scheduled feed pass failed: {$error->getMessage()}"), LOG_PREFIX_PKG_PFBLOCKERNG);
+					}
+					if ($manifest_due) {
+						if (pfb_dnsbl_module_file_gone($pfb)) {
+							pfb_due_ledger_mark_ran('dnsbl_files', 3600, $now, $seed, 0, $dbdir);
+						} else {
+							pfb_dnsbl_files_allow_again($now, $dbdir);
+						}
 					}
 				}
 				if ($dcc_changed && !$feed_due && !$cron_pending) {
