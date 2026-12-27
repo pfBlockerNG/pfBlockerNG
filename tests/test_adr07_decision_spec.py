@@ -552,6 +552,19 @@ def test_block_plain_domain() -> None:
     assert decide(rs, "good.example").outcome == "pass"
 
 
+def test_block_name_with_a_hyphen_at_a_label_edge() -> None:
+    rs = rules_from(["login-.shop.example", "---.shop.example"])
+    assert decide(rs, "login-.shop.example").outcome == "block"
+    assert decide(rs, "---.shop.example").outcome == "pass"
+
+
+def test_block_regex_with_an_optional_www_covers_both_names() -> None:
+    rs = rules_from([r"/^(www\.)?shop\.example$/"])
+    assert decide(rs, "shop.example").outcome == "block"
+    assert decide(rs, "www.shop.example").outcome == "block"
+    assert decide(rs, "cdn.shop.example").outcome == "pass"
+
+
 # --- 2. ALLOW: @@||domain^ globally un-blocks ------------------------------ #
 def test_allow_exception_unblocks_global() -> None:
     rs = rules_from(["||example.com^", "@@||cdn.example.com^"])
