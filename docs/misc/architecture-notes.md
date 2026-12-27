@@ -919,7 +919,7 @@ root's is kept as `.invalid` and a new one is made. SQLite reads a journal only 
 other, or an empty one, the database opens and nothing more is done about it. PHP never rolls such a journal back and never
 deletes it: it waits at most 5 seconds for one open, then fails as for a busy database, with nothing on disk changed, and the
 module undoes the transaction at its next access. Only a journal that nobody has touched for an hour is a leftover: the
-database and the journal are kept and a new database is made, and a read-only open leaves both as they are. The lock is
+database and the journal are kept and a new database is made, and a read-only open leaves both as they are. SQLite does not read a journal under that name. The lock is
 `/var/run/pfb_stats_db.lock`. The installed files, `unbound.conf`, the files it includes by name and `leases/` are
 root's. `dnsbl_cache stage`, `own` (RAM-disk boot) and `teardown` (DNSBL and pfB-DNS off) see to that; pfSense sets the owner of the
 folder only when it creates it. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes

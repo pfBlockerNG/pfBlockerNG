@@ -2772,7 +2772,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}
 				else {
 					pfb_logger(" FAILED", 1);
-					pfb_stats_db_remove($pfb['dnsbl_info']);
+					// A plain file stays: it is busy, or a transaction in it was cut off.
+					if (!pfb_stats_db_is_plain($pfb['dnsbl_info'])) {
+						pfb_stats_db_remove($pfb['dnsbl_info']);
+					}
 					$dnsbl_missing = TRUE;
 				}
 

@@ -31015,7 +31015,15 @@ function pfb_stats_db_create(string $path, ?string $from = NULL, array $ops = ar
 			$named = pfb_stats_db_set_aside_held($path, $from, $ops);
 		} else {
 			// -wal, -shm and -journal go before the name: afterwards they would be the module's.
+			// A -journal beside .invalid, with no .invalid.journal yet, belongs to that kept database.
+			$beside = pfb_stats_db_stat($path . '-journal');
+			$keep_journal = $beside !== FALSE && $beside['size'] > 0
+				&& pfb_stats_db_stat($path . '.invalid') !== FALSE
+				&& pfb_stats_db_stat($path . '.invalid.journal') === FALSE;
 			if ($what === 'empty') {
+				if ($keep_journal) {
+					@rename($path . '-journal', $path . '.invalid.journal');
+				}
 				foreach (array('-wal', '-shm', '-journal', '') as $suffix) {
 					@unlink($path . $suffix);
 				}
@@ -31024,7 +31032,7 @@ function pfb_stats_db_create(string $path, ?string $from = NULL, array $ops = ar
 			if ($new === FALSE) {
 				return FALSE;
 			}
-			$named = pfb_stats_db_name($new, $path, FALSE, $ops);
+			$named = pfb_stats_db_name($new, $path, $what === 'new' && $keep_journal, $ops);
 		}
 		return $named === TRUE || ($from === NULL && $named === NULL);
 	} finally {
@@ -31053,6 +31061,16 @@ function pfb_stats_db_plain(string $path): void {
 			throw new RuntimeException("{$file} is not a plain file");
 		}
 	}
+}
+
+// TRUE when every name is absent or a plain file.
+function pfb_stats_db_is_plain(string $path): bool {
+	try {
+		pfb_stats_db_plain($path);
+	} catch (RuntimeException) {
+		return FALSE;
+	}
+	return TRUE;
 }
 
 // Stat of a journal whose first byte is not 0, or FALSE. Unreadable but still there counts.
@@ -31109,7 +31127,8 @@ function pfb_stats_db_name(string $new, string $path, bool $keep_journal, array 
 	return TRUE;
 }
 
-// A memory connection with $path attached as pfb. The exception code is SQLite's extended code.
+// A memory connection with $path attached as pfb. The exception code is SQLite's extended code;
+// a journal that is still hot uses 5, SQLite's busy.
 // $deadline is hrtime(TRUE); NULL waits at most 5 seconds and at most $timeout_ms.
 function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms, ?int $deadline = NULL): SQLite3 {
 	$path = pfb_stats_db_real($path);
@@ -31122,7 +31141,7 @@ function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms, ?int $de
 			break;
 		}
 		if (hrtime(TRUE) >= $deadline) {
-			throw new RuntimeException("{$path}-journal: a transaction was not finished");
+			throw new RuntimeException("{$path}-journal: a transaction was not finished", 5);
 		}
 		usleep(20000);
 	}
@@ -31296,9 +31315,18 @@ function pfb_open_sqlite($table, $message) {
 
 	// SQLite creates a missing database with the umask, and its -wal and -shm with the database's mode.
 	// $deadline covers both tries, so a hot journal is waited for 5 seconds in all.
+	// One that refused this process is not waited for again until a minute after that first refusal.
+	static $refused_hot = array();
 	$aside_inode = FALSE;
-	$deadline = (int) hrtime(TRUE) + min(5000, (int) $pfb['sqlite_timeout']) * 1000000;
-	$open = static function () use ($database, $pfb, $stats, &$aside_inode, $deadline): SQLite3 {
+	$aside_once = FALSE;
+	$mark = (int) hrtime(TRUE);
+	$refused_at = $refused_hot[$database] ?? 0;
+	if ($stats && $refused_at !== 0 && ($mark - $refused_at) < 60 * 1000000000) {
+		$deadline = $mark;
+	} else {
+		$deadline = $mark + min(5000, (int) $pfb['sqlite_timeout']) * 1000000;
+	}
+	$open = static function () use ($database, $pfb, $stats, &$aside_inode, &$aside_once, $deadline): SQLite3 {
 		if ($stats) {
 			if (!pfb_stats_db_create($database)) {
 				throw new RuntimeException('could not be created');
@@ -31306,7 +31334,9 @@ function pfb_open_sqlite($table, $message) {
 			pfb_stats_db_plain($database);
 			$hot = pfb_stats_db_hot($database);
 			$st = pfb_stats_db_stat($database);
-			if ($hot !== FALSE && $st !== FALSE && (int) $hot['mtime'] < time() - 3600) {
+			// Once in this call, also when this process will not wait. The second try does not take the lock again.
+			if (!$aside_once && $hot !== FALSE && $st !== FALSE && (int) $hot['mtime'] < time() - 3600) {
+				$aside_once = TRUE;
 				pfb_stats_db_set_aside($database, (int) $st['ino'], (int) $hot['ino']);
 			}
 			$st = pfb_stats_db_stat($database);
@@ -31323,6 +31353,7 @@ function pfb_open_sqlite($table, $message) {
 
 	try {
 		$db_handle = $open();
+		unset($refused_hot[$database]);
 		$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
 	}
 	catch (Exception $e) {
@@ -31332,12 +31363,21 @@ function pfb_open_sqlite($table, $message) {
 			if ($aside_inode !== FALSE && ($code === 11 || $code === 26)) {
 				pfb_stats_db_set_aside($database, $aside_inode);
 			}
+			// Code 5 is also a busy database; only a journal that is still hot is this refusal.
+			// A younger entry stays, so the minute runs from the first refusal.
+			if ($code === 5 && pfb_stats_db_hot($database) !== FALSE) {
+				$refused_now = (int) hrtime(TRUE);
+				if ($refused_at === 0 || ($refused_now - $refused_at) >= 60 * 1000000000) {
+					$refused_hot[$database] = $refused_now;
+				}
+			}
 		} else {
 			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB - {$message}");
 		}
 
 		try {
 			$db_handle = $open();
+			unset($refused_hot[$database]);
 			$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
 		}
 		catch (Exception $e) {
@@ -31387,8 +31427,13 @@ function pfb_open_sqlite($table, $message) {
 				pfb_stats_db_make_way($database);
 				// .pfbinvalid_ is not taken by the clean-up before a new database, which removes .pfbstats_* only.
 				$copied = pfb_stats_db_new_file(dirname($database), $database, '.pfbinvalid_');
-				if (is_string($copied) && !@rename($copied, $invalid)) {
-					@unlink($copied);
+				if (is_string($copied)) {
+					if (@rename($copied, $invalid)) {
+						// The journal beside .invalid belongs to the copy this one replaces.
+						@unlink("{$invalid}.journal");
+					} else {
+						@unlink($copied);
+					}
 				}
 			} else {
 				@copy("{$database}", "{$database}.invalid");
