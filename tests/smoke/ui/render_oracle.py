@@ -516,7 +516,8 @@ class PhpErrorLogGuard:
             # would push the first new one out of those (#6172).
             read = self._vm.ssh("/usr/bin/tail", "-c", f"+{offset + 1}", path)
             if read.returncode != 0:
-                raise AssertionError(f"could not read what {path} gained: {(read.stderr or read.stdout).strip()!r}")
+                offending.append(f"could not read what {path} gained: {(read.stderr or read.stdout).strip()!r}")
+                continue
             gating = gating_log_lines(read.stdout, record=True)
             if gating:
                 # A raised E_ALL can append thousands of lines; report the distinct ones

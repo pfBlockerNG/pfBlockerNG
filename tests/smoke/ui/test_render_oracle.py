@@ -359,18 +359,23 @@ def test_a_line_logged_while_the_guard_reads_does_not_hide_ours() -> None:
 
 
 def test_a_log_that_cannot_be_read_fails_the_sweep() -> None:
-    """(d) a log that grew and whose new part cannot be read is no clean log (#6172)."""
+    """(d) a log that grew and whose new part cannot be read is no clean log, and hides no other's lines (#6172)."""
+    other = "/tmp/other.log"
 
     class _UnreadableVM(_FakeVM):
         def ssh(self, *argv: str, timeout: float = 30.0) -> _FakeSSHResult:
-            return _FakeSSHResult(255, "") if argv[0] == "/usr/bin/tail" else super().ssh(*argv, timeout=timeout)
+            if argv[0] == "/usr/bin/tail" and argv[-1] == other:
+                return _FakeSSHResult(255, "")
+            return super().ssh(*argv, timeout=timeout)
 
-    vm = _UnreadableVM({_LOG: _SEEDED})
-    guard = PhpErrorLogGuard(cast("SmokeVM", vm), candidates=(_LOG,))
+    vm = _UnreadableVM({_LOG: _SEEDED, other: _SEEDED})
+    guard = PhpErrorLogGuard(cast("SmokeVM", vm), candidates=(_LOG, other))
     guard.snapshot()
-    vm.files[_LOG] += CORE_WARNING
-    with pytest.raises(AssertionError, match="could not read"):
+    vm.files[_LOG] += PFB_PAGE_UNDEF_VAR
+    vm.files[other] += CORE_WARNING
+    with pytest.raises(AssertionError, match="could not read") as caught:
         guard.assert_no_growth()
+    assert PFB_PAGE_UNDEF_VAR.strip() in str(caught.value)
 
 
 def test_pfblockerng_null_to_string_parameter_gates_the_sweep() -> None:
