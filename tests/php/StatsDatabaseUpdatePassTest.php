@@ -76,6 +76,16 @@ final class StatsDatabaseUpdatePassTest extends TestCase
 		$db->close();
 	}
 
+	/** A process is stopped within a transaction that it has begun to write. */
+	private function cutOffTransaction(): void
+	{
+		$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA cache_size = 2; BEGIN IMMEDIATE; UPDATE dnsbl SET counter = 999");'
+			. ' for ($i = 0; $i < 3000; $i++) { $d->exec("INSERT INTO dnsbl VALUES (hex(randomblob(200)), \'\', 0, 0)"); } posix_kill(getmypid(), SIGKILL);';
+		$process = proc_open([PHP_BINARY, '-r', $code, $this->database], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+		$this->assertIsResource($process);
+		proc_close($process);
+	}
+
 	private function pass(): string
 	{
 		@unlink($GLOBALS['pfb']['log']);
@@ -98,11 +108,7 @@ final class StatsDatabaseUpdatePassTest extends TestCase
 	public function testADatabaseWithACutOffTransactionKeepsItsPlaceAndItsCounts(): void
 	{
 		$this->makeDatabase();
-		$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA cache_size = 2; BEGIN IMMEDIATE; UPDATE dnsbl SET counter = 999");'
-			. ' for ($i = 0; $i < 3000; $i++) { $d->exec("INSERT INTO dnsbl VALUES (hex(randomblob(200)), \'\', 0, 0)"); } posix_kill(getmypid(), SIGKILL);';
-		$process = proc_open([PHP_BINARY, '-r', $code, $this->database], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-		$this->assertIsResource($process);
-		proc_close($process);
+		$this->cutOffTransaction();
 		$before = [md5_file($this->database), md5_file("{$this->database}-journal")];
 
 		$log = $this->pass();
@@ -110,7 +116,32 @@ final class StatsDatabaseUpdatePassTest extends TestCase
 		$this->assertStringContainsString('Loading DNSBL Statistics... FAILED', $log);
 		clearstatcache();
 		$this->assertSame($before, [@md5_file($this->database), @md5_file("{$this->database}-journal")], 'expected both files as they were');
+		$this->assertSame('accounting', @file_get_contents("{$GLOBALS['pfb']['dnsbl_file']}.reload"), 'expected the lists to wait for the statistics');
+		$this->assertTrue(pfb_pending_changes(), 'expected the next Update to try again');
+
+		// The module has undone the transaction: the next Update saves the statistics, and nothing is held back.
 		$this->assertSame(41, $this->counter(), 'expected the count from before the transaction');
+		$log = $this->pass();
+		$this->assertStringContainsString('Loading DNSBL Statistics... completed', $log);
+		$this->assertFalse($GLOBALS['pfb']['dnsbl_accounting_failed']);
+		$this->assertSame(41, $this->counter());
+		$this->assertFileDoesNotExist("{$this->database}.invalid");
+	}
+
+	/** Also when nobody undoes it: after an hour the Update makes a new database and goes on. */
+	public function testAnUpdateGoesOnOnceTheJournalIsOld(): void
+	{
+		$this->makeDatabase();
+		$this->cutOffTransaction();
+		$this->assertStringContainsString('FAILED', $this->pass());
+		$this->assertTrue($GLOBALS['pfb']['dnsbl_accounting_failed']);
+		$this->assertTrue(touch("{$this->database}-journal", time() - 3700));
+
+		$log = $this->pass();
+
+		$this->assertStringContainsString('Loading DNSBL Statistics... completed', $log);
+		$this->assertFalse($GLOBALS['pfb']['dnsbl_accounting_failed']);
+		$this->assertFileExists("{$this->database}.invalid.journal");
 	}
 
 	/** What has the name but is no database file is taken away, and the Update makes a database. */

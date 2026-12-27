@@ -767,6 +767,21 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertSame($journal, @md5_file("{$path}.invalid.journal"));
 	}
 
+	/** A journal that is newer than the kept database is of another one. */
+	public function testAJournalThatIsNewerThanTheKeptDatabaseIsNotTakenForItsOwn(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		$this->database("{$path}.invalid");
+		file_put_contents("{$path}-journal", 'of another database');
+		$this->assertTrue(touch("{$path}-journal", time() + 10));
+
+		$handle = pfb_open_sqlite(1, 'new');
+
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$handle->close();
+		$this->assertSame(['', '.invalid'], array_keys($this->names($path)));
+	}
+
 	/** A copy of a damaged database has no journal; the one of an earlier copy does not belong to it. */
 	public function testANewCopyTakesThePlaceOfAnEarlierOneAndItsJournal(): void
 	{
