@@ -298,7 +298,7 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 	if ($incoming) {
 		$items[] = ['label' => pfb_text('diagnostics.simulator.field.direction'), 'value' => $directions['in']];
 	}
-	$items[] = ['label' => pfb_text('diagnostics.simulator.field.time'), 'value' => date('Y-m-d H:i T', $input['time'])];
+	$items[] = ['label' => pfb_text('diagnostics.simulator.input.time'), 'value' => date('Y-m-d H:i T', $input['time'])];
 	if (!$isAddress) {
 		$items[] = ['label' => pfb_text('diagnostics.simulator.field.qtype'), 'value' => (string) $input['qtype']];
 	}

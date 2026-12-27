@@ -414,6 +414,8 @@ final class PfbSimulatorTest extends TestCase
 			'an address looked up' => [['8.2.0.192.in-addr.arpa', '192.0.2.8', ['qtype' => 'PTR']], NULL],
 			'the time it was asked, to the minute' => [['a.example', '192.0.2.8', ['qtype' => 'A', 'time' => '2026-12-27 14:37:40']],
 				['sim_target' => 'a.example', 'sim_client' => '192.0.2.8', 'sim_qtype' => 'A', 'sim_time' => '2026-12-27T14:37']],
+			'a time with more behind it' => [['a.example', '192.0.2.8', ['qtype' => 'A', 'time' => '2026-12-27 14:37:40x']],
+				['sim_target' => 'a.example', 'sim_client' => '192.0.2.8', 'sim_qtype' => 'A']],
 			'a time that is none' => [['a.example', '192.0.2.8', ['qtype' => 'A', 'time' => 'Dec 27 14:37:40']],
 				['sim_target' => 'a.example', 'sim_client' => '192.0.2.8', 'sim_qtype' => 'A']],
 			'an old row without a type' => [['a.example', '192.0.2.8', ['qtype' => '']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8']],
@@ -965,7 +967,7 @@ final class PfbSimulatorTest extends TestCase
 			pfBlockerNG traffic simulation
 			Target: ads.example
 			Client: 192.0.2.8
-			Time: {$at}
+			Time (Group Policy Schedules): {$at}
 			Query Type: A
 			Connection: TCP 443, in on LAN
 
