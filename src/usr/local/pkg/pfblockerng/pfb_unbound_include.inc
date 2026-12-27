@@ -96,6 +96,24 @@ function pfb_python_mount($python_mode, $verbose, $type_mount, $type_umount, $ty
 				safe_mkdir("{$unbound_chroot_path}/{$folder}");
 			}
 
+			// A link on the way puts the mount on another folder. The Resolver starts without dev, the log folder and GeoIP.
+			// Without lib the module does not load and the Resolver does not start, so lib is mounted there all the same.
+			clearstatcache(TRUE);
+			$root = realpath($unbound_chroot_path);
+			$place = realpath("{$unbound_chroot_path}/{$folder}");
+			if ($root !== FALSE && $place !== FALSE && $place !== "{$root}/{$folder}") {
+				$required = $folder == 'lib';
+				$log_err = ($required ? 'Mounted all the same: ' : 'Not mounted: ')
+				    . "{$unbound_chroot_path}/{$folder} is not at its own place, it is {$place}";
+				log_error("[Unbound-pymod]: {$log_err}");
+				if ($verbose) {
+					pfb_logger("\n   {$log_err}", 1);
+				}
+				if (!$required) {
+					return $found;
+				}
+			}
+
 			$output = $retval = '';
 			if ($type_mount == 'nullfs') {
 				exec("/sbin/mount_nullfs -o {$type_perms} '/{$folder}' '{$unbound_chroot_path}/{$folder}' 2>&1", $output, $retval);

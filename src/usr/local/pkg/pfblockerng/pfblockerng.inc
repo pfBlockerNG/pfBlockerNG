@@ -18393,10 +18393,24 @@ function pfb_unbound_py_raw_artifacts(array $pfb): array {
 }
 
 /**
- * Remove $path. A link is removed as a link. rmdir_recursive() would remove the folder it names.
+ * Remove $path. A link is removed as a link. rmdir_recursive() would remove the folder it names. What a mount at or below
+ * $path shows stays, and with it $path. For a mount below it FreeBSD's rm has -x, GNU's has not. One at $path itself has
+ * another device than the folder it is in.
  */
 function pfb_remove_nofollow(string $path): void {
-	exec('/bin/rm -rf ' . escapeshellarg($path) . ' 2>/dev/null');
+	clearstatcache(TRUE, $path);
+	$stat = @lstat($path);
+	$parent = @stat(dirname($path));
+	if ($stat !== FALSE && $parent !== FALSE && $stat['dev'] !== $parent['dev']) {
+		pfb_logger("\n[ {$path} ] was not removed, because something is mounted there", 2);
+		return;
+	}
+	static $options = NULL;
+	if ($options === NULL) {
+		exec('/bin/rm -fx 2>/dev/null', $output, $status);
+		$options = $status === 0 ? '-rfx' : '-rf';
+	}
+	exec("/bin/rm {$options} " . escapeshellarg($path) . ' 2>/dev/null');
 	clearstatcache(TRUE, $path);
 }
 
@@ -21599,23 +21613,34 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	}
 
 	// Mount lib and bin folders
-	$base_py = '/usr/local';
-
+	// Unbound does not start without the Python folders, nor without /lib when it loads the DNSBL module.
 	$log = '';
-	foreach (array('/bin', '/lib') as $dir) {
-		$validate = exec("/sbin/mount | {$pfb['grep']} " . escapeshellarg("{$pfb['dnsbldir']}{$base_py}{$dir}") . " 2>&1");
+	$prepared = FALSE;
+	foreach (array_merge(array('/usr/local/bin', '/usr/local/lib'), $module ? array('/lib') : array()) as $dir) {
+		$target = "{$pfb['dnsbldir']}{$dir}";
+		$validate = exec("/sbin/mount | {$pfb['grep']} " . escapeshellarg($target) . " 2>&1");
 
 		if (($module || $observer) && empty($validate)) {
-			if (!is_dir("{$pfb['dnsbldir']}{$base_py}{$dir}")) {
-				$log .= "\n  Creating: {$pfb['dnsbldir']}{$base_py}{$dir}";
-				safe_mkdir("{$pfb['dnsbldir']}{$base_py}{$dir}");
+			if (!$prepared) {
+				// Only here a link or a file at these folders is replaced, so that the mounts follow. The stage leaves it.
+				exec(escapeshellarg($pfb['script']) . ' dnsbl_cache mounts >/dev/null 2>&1');
+				clearstatcache(TRUE);
+				$prepared = TRUE;
+			}
+			if (!is_dir($target)) {
+				$log .= "\n  Creating: {$target}";
+				safe_mkdir($target);
+			}
+			// Mounted in every case, also when the folder is at another place
+			$place = realpath($target);
+			if ($place !== FALSE && $place !== realpath($pfb['dnsbldir']) . $dir) {
+				$log .= "\n  [ {$target} ] is not at its own place";
 			}
 			$pfbpython = TRUE;
-			$log .= "\n  Mounting: /usr/local{$dir}";
-			exec("/sbin/mount_nullfs -o ro " . escapeshellarg("/usr/local{$dir}") . ' '
-				. escapeshellarg("{$pfb['dnsbldir']}{$base_py}{$dir}") . " 2>&1", $output, $retval);
+			$log .= "\n  Mounting: {$dir}";
+			exec('/sbin/mount_nullfs -o ro ' . escapeshellarg($dir) . ' ' . escapeshellarg($target) . ' 2>&1', $output, $retval);
 			if ($retval != 0) {
-				$log .= "\n  Failed to mount [ /usr/local{$dir} ] to [ {$pfb['dnsbldir']}{$base_py}{$dir} ]!";
+				$log .= "\n  Failed to mount [ {$dir} ] to [ {$target} ]!";
 			}
 		}
 	}
