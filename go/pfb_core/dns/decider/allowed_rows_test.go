@@ -15,6 +15,8 @@ func TestTheRowOfAnAllowedNameSaysWhichBlockTheAllowOutranked(t *testing.T) {
 	plain.set.Whitelist = []string{"ads.example", ".wide.example", "nothing.example", "tracker.example"}
 	plain.dns["cnameValidation"] = true
 
+	tie := baseline("||chat.example^", "@@||chat.example^").with(kid, layer("p.kid", []string{"@@||chat.example^"}, nil))
+
 	covers := baseline("tracker.example")
 	covers.set.Whitelist = []string{"news.example"}
 	covers.dns["cnameValidation"] = true
@@ -37,7 +39,7 @@ func TestTheRowOfAnAllowedNameSaysWhichBlockTheAllowOutranked(t *testing.T) {
 	policies.with(last, layer("p.toys", []string{"toys.example"}, func(l *Layer) { l.Set.Whitelist = []string{"toys.example"} }))
 	policies.with(last, Layer{ID: "p.bypass", Bypass: true})
 
-	for _, b := range []*layered{plain, covers, ranked, policies} {
+	for _, b := range []*layered{plain, tie, covers, ranked, policies} {
 		b.path = filepath.Join(t.TempDir(), "dnsbl.snapshot") // not a subtest's folder, which goes with it
 	}
 	for _, c := range []struct {
@@ -60,6 +62,8 @@ func TestTheRowOfAnAllowedNameSaysWhichBlockTheAllowOutranked(t *testing.T) {
 		{"a policy's allow of a feed", policies, kid, "a.club.example", "", ",p.kid,permit,.club.example,Kids,DNSBL_Kids,club.example"},
 		{"a permit of a policy, before Baseline is asked", policies, kid, "ads.example", "", ",p.kid,permit,ads.example"},
 		{"a policy's allow of a feed over Baseline's list", policies, kid, "chat.example", "", ",p.kid,permit,.chat.example,Base,DNSBL_Base,chat.example"},
+		{"a policy's allow, before Baseline's allow of the same strength", tie, kid, "chat.example", "", ",p.kid,permit,.chat.example,Base,DNSBL_Base,chat.example"},
+		{"a policy's allow, before an unlock in Baseline", policies, kid, "chat.example", "chat.example", ",p.kid,permit,.chat.example,Base,DNSBL_Base,chat.example"},
 		{"an unlock in a policy", policies, kid, "puzzle.example", "puzzle.example", ",p.kid,unlock,puzzle.example,Kids,DNSBL_Kids,puzzle.example"},
 		{"a permit of Baseline after a policy", policies, kid, "games.example", "", ",,permit,games.example,Base,DNSBL_Base,games.example"},
 		{"a permit of a policy for a CNAME target", policies, parent, "shop.example", "", ",p.alias,permit,tracker.example,Own,DNSBL_Own,tracker.example"},

@@ -2430,7 +2430,7 @@ A `dns_reply` entry, with the columns of `dns_reply.log`:
 | `PFB_TTL` | 5 | seconds |
 | `PFB_COUNTRY` | 9 | the ISO code of the address answered |
 | `PFB_TRANSPORT`, `PFB_LISTENER`, `PFB_LISTENER_INTERFACE` | 10, 11, 12 | as above |
-| `PFB_POLICY`, `PFB_POLICY_ACTION`, `PFB_POLICY_RULE` | 13, 14, 15 | the ID of the Group Policy that decided, what it did (`permit`, `unlock`, `safesearch`, `noaaaa`, `bypass`) and by which rule. A row that Baseline decided has none of them, or the last two when it has the next fields |
+| `PFB_POLICY`, `PFB_POLICY_ACTION`, `PFB_POLICY_RULE` | 13, 14, 15 | the ID of the Group Policy that decided, what it did (`permit`, `unlock`, `safesearch`, `noaaaa`, `bypass`) and by which rule. A row that Baseline decided has none of them, or the last two when it has the next fields. With the next fields, all three are of the allow that beat that block |
 | `PFB_FEED`, `PFB_GROUP`, `PFB_EVALUATED` | 16, 17, 18 | the feed, the group and the entry of the block that an allow or a temporary unlock outranked; only in the row of such a name |
 
 - **Text:** every value is one line of UTF-8. A control character is written as `\x0a`, a byte that is no UTF-8 as U+FFFD, so no value makes a field or an

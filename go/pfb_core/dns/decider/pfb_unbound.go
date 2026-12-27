@@ -1057,6 +1057,7 @@ type mergedName struct {
 	dnsbl    *dnsblDecision
 	blocker  int            // the first layer whose block decided when it was added; -1 for none
 	listed   *dnsblDecision // the strongest block found, also one that its own layer lifts; nil for none
+	listedBy int            // the layer that found it
 }
 
 // add takes what the next layer says: a block or a permit with its band and its rule, or nothing with band 0.
@@ -1074,21 +1075,21 @@ func (n *mergedName) add(layer int, by allowRule, blocked bool, dnsbl *dnsblDeci
 }
 
 // lists takes the block that the next layer found.
-func (n *mergedName) lists(dnsbl *dnsblDecision) {
+func (n *mergedName) lists(layer int, dnsbl *dnsblDecision) {
 	if n.listed == nil || strengthOf(dnsbl.blockBand) > strengthOf(n.listed.blockBand) {
-		n.listed = dnsbl
+		n.listed, n.listedBy = dnsbl, layer
 	}
 }
 
-// outranked is the block found for a name whose block does not stand, with the allow that beat it: that of the layer which decided, or
-// of the block's own layer where the one that decided is not stronger than the block. It is nil where no layer found a block.
+// outranked is the block found for a name whose block does not stand, with the allow that beat it: that of the layer which decided, or of the
+// block's own layer where the other is weaker than the block, or as strong and of a later layer. It is nil where no layer found a block.
 func (n *mergedName) outranked(layers []queryLayer) *outranked {
 	d := n.listed
 	if d == nil {
 		return nil
 	}
 	by := decidedBy{layers[n.layer].snap.policyID, "permit", n.rule}
-	if d.inWhitelist && n.strength <= max(strengthOf(d.blockBand), StrengthFeed) {
+	if block := max(strengthOf(d.blockBand), StrengthFeed); d.inWhitelist && (n.strength < block || n.strength == block && n.layer > n.listedBy) {
 		by = decidedBy{d.policyID, "permit", cmp.Or(d.permit, d.allow.rule)}
 		if d.temporary == "unlock" {
 			by.action = "unlock"
@@ -1132,7 +1133,7 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 		if dnsbl != nil {
 			listed := m.blocks(q, l) && dnsbl.isFound
 			if listed {
-				name.lists(dnsbl)
+				name.lists(i, dnsbl)
 			}
 			blocked := listed && !dnsbl.inWhitelist
 			if !blocked && dnsbl.permit != "" {
@@ -1180,7 +1181,7 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 				}
 				listed := m.blocks(q, &layers[i]) && dnsbl.isFound
 				if listed {
-					target.lists(dnsbl)
+					target.lists(i, dnsbl)
 				}
 				if blocked = listed && !dnsbl.inWhitelist; blocked {
 					allow.band = dnsbl.band
