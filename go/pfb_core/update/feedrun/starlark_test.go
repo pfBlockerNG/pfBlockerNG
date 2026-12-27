@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 )
 
 // A .star pre-script is run by Core's own child, not executed as a program: it needs no execute bit, and the rows its
@@ -42,5 +44,34 @@ func TestRunsAStarlarkPreScriptInCore(t *testing.T) {
 	}
 	if data := readFile(t, parsed); data != "203.0.113.6\n" {
 		t.Fatalf("a failed Starlark pre-script changed the parsed list: %q", data)
+	}
+}
+
+// Core looks for no CSV format in the rows of a shipped pre-script, which has read the list's columns already (issue #6138). So no
+// address of the list, which its provider or a phisher writes, can make Core drop the rows after it. The rows of a user's own script
+// can still be CSV.
+func TestAShippedPreScriptsRowsAreNoCSV(t *testing.T) {
+	const otx = "Indicator type,Indicator,Description\ndomain,b.example.com,x\n"
+	for name, tc := range map[string]struct{ script, feed, want string }{
+		"an address like the header of a format": {"dnsbl_pre_pfB_Test.star", "https://a.example.com/timestamp,,\nb.example.com\n", "[\"d\",\"a.example.com\"]\n[\"d\",\"b.example.com\"]\n"},
+		"one without a scheme":                   {"dnsbl_pre_pfB_Test.star", "a.example.com?key=timestamp,1,2\nb.example.com\n", "[\"d\",\"a.example.com\"]\n[\"d\",\"b.example.com\"]\n"},
+		"the comment that names a format":        {"dnsbl_pre_pfB_Test.star", "#family,type,url,status,first_seen,first_active,last_active,last_update\nb.example.com\n", "[\"d\",\"b.example.com\"]\n"},
+		"a user's own script":                    {"dnsbl_pre_own.star", otx, "[\"d\",\"b.example.com\"]\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stage, _, source := localStage(t)
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, tc.script), "def transform(text, family):\n    return text.splitlines()\n")
+			stage.ScriptDirs, stage.ParseMode = []string{dir}, feedparse.ParseLenient
+			feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
+			feed.PreScript = tc.script
+			writeFile(t, source, tc.feed)
+			if got := runs(stage, feed, "none"); got.Outcome != "changed" {
+				t.Fatalf("Run = %+v", got)
+			}
+			if got := readFile(t, filepath.Join(stage.Dirs["ipv4"], feed.Stem+".parsed.ndjson")); got != tc.want {
+				t.Errorf("rows = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

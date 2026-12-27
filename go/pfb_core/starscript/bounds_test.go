@@ -130,8 +130,8 @@ func TestTheChildTakesItsMemoryCeilingFromThePhysicalMemory(t *testing.T) {
 	}
 }
 
-// A CSV list of 200,000 rows (27 MB) goes through a script under a ceiling of 3.5 times its size. That was not enough while each row left
-// a buffer of its own and garbage could take as much as the list, so the largest list of the catalog failed on a box of 1 GB (issue #6138).
+// A CSV list of 200,000 rows (26 MB) goes through a script under a ceiling of 3.5 times its size. That was not enough while each row left
+// a buffer of its own and garbage could take as much as the list, so the largest list of the catalog, of 80 MB, needed more than a box of 1 GB allows (issue #6138).
 func TestACSVListFitsInThreeAndAHalfTimesItsSize(t *testing.T) {
 	dir := t.TempDir()
 	script, in, out := filepath.Join(dir, "x.star"), filepath.Join(dir, "in"), filepath.Join(dir, "out")

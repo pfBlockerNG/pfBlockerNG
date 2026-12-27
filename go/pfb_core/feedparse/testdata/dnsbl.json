@@ -586,51 +586,6 @@
    ]
   },
   {
-   "id": "issue6138_url_with_commas_first",
-   "description": "A web address that holds commas is no row of CSV, also as the first line, where a list script puts it (issue #6138)",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "https://a.example.com/x?y=1,2,\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "https://b.example.com/\n", "expect": {"rows": [["d", "b.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "issue6138_url_names_a_csv_header",
-   "description": "A web address does not select a CSV format by a word in its path (issue #6138)",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "https://a.example.com/timestamp,,\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "b.example.com\n", "expect": {"rows": [["d", "b.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "issue6138_url_without_scheme_names_a_csv_header",
-   "description": "Nor does an address without a scheme (issue #6138)",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "a.example.com/timestamp,,\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "b.example.com\n", "expect": {"rows": [["d", "b.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "issue6138_csv_that_begins_with_a_date",
-   "description": "A row of unknown columns that begins with a date is no web address: no word of its text is a domain name to block (issue #6138)",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "2026/12/25,spoofs google.com pages,malware\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "2026/12/26,spoofs google.com pages,malware\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "issue6138_csv_that_begins_with_a_url",
-   "description": "A row that is only a web address does not end the search for CSV, so the text of the next row is not read as a line of a hosts file (issue #6138)",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "https://a.example.com/x,b,c\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "https://a.example.com/,spoofs google.com pages,malware\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
    "id": "csv_one_comma_not_csv",
    "description": "One comma is not CSV; the line is plain text",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},

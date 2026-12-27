@@ -1044,7 +1044,7 @@ func (s *Stage) ipConfig(f Feed) feedparse.IPConfig {
 
 func (s *Stage) dnsblConfig(f Feed) feedparse.DNSBLConfig {
 	return feedparse.DNSBLConfig{DNSBLIP: s.Config.DNSBLIP, ParseMode: s.Config.ParseMode, Custom: f.Custom, Suppression: s.Config.Suppression,
-		ICANN: s.Config.ICANN}
+		ICANN: s.Config.ICANN, ShippedScript: feedparse.ShippedDNSBLPreScript(f.PreScript)}
 }
 
 func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input io.Reader, probePath string,

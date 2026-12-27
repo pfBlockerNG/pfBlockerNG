@@ -160,7 +160,8 @@ func (s *Stage) ipConfig(l *feedset.List) feedparse.IPConfig {
 }
 
 func (s *Stage) dnsblConfig(l *feedset.List) feedparse.DNSBLConfig {
-	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, Suppression: s.Suppression, ICANN: s.ICANN}
+	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, Suppression: s.Suppression, ICANN: s.ICANN,
+		ShippedScript: feedparse.ShippedDNSBLPreScript(l.PreScript)}
 }
 
 func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feedparse.PostScript) Result {

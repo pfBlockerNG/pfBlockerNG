@@ -329,21 +329,20 @@ func writeRows(path, call string, v starlark.Value) error {
 	if !ok {
 		return fmt.Errorf("%s returned the wrong type of value, %s; want a list of strings", call, v.Type())
 	}
-	file, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	out := bufio.NewWriter(file) // its first error stays, and Flush returns it
+	size := 0
 	for i := range list.Len() {
 		row, ok := starlark.AsString(list.Index(i))
 		if !ok {
 			return fmt.Errorf("%s returned the wrong type of value, %s at row %d; want a list of strings", call, list.Index(i).Type(), i)
 		}
-		out.WriteString(row)
-		out.WriteByte('\n')
+		size += len(row) + 1
 	}
-	return errors.Join(out.Flush(), file.Close())
+	out := make([]byte, 0, size) // grown step by step, it would take several times its size of the child's memory
+	for i := range list.Len() {
+		row, _ := starlark.AsString(list.Index(i))
+		out = append(append(out, row...), '\n')
+	}
+	return os.WriteFile(path, out, 0o644)
 }
 
 // maxInput is the most input a script reads: 128 MiB, which is 1.6 times the largest feed the package's catalogue lists once

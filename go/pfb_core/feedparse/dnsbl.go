@@ -7,12 +7,14 @@ import (
 
 // DNSBLConfig is what the DNSBL feed parse depends on besides the feed: whether IPs in a domain feed are collected
 // (dnsbl_ip), the Feed Line Parsing mode, a user list, the global Suppression setting, whether the feed is an Adblock feed
-// (DNSBLFeedIsABP(), issue #4272) and the ICANN TLDs an Adblock feed's hostnames need.
+// (DNSBLFeedIsABP(), issue #4272), the ICANN TLDs an Adblock feed's hostnames need and whether the lines are the rows of a shipped
+// pre-script (ShippedDNSBLPreScript()), which are no CSV.
 type DNSBLConfig struct {
 	DNSBLIP, Custom, Suppression bool
 	ParseMode                    ParseMode
 	ABPFeed                      bool
 	ICANN                        *ICANNTLDs
+	ShippedScript                bool
 }
 
 // DNSBLRow is a row of the staged feed: a domain, or an ABP rule for the decider, verbatim but for a Unicode host.
@@ -177,7 +179,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		if h.csvType != "" {
 			p.csvType = h.csvType
 		}
-		if h.csvParser {
+		if h.csvParser && !p.cfg.ShippedScript {
 			p.csvParser = true
 		}
 		return out
@@ -190,15 +192,10 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	line = strBefore(line, " #")
 
 	var csvline []string
-	columns := strings.Count(line, ",") >= 2
-	switch {
-	case p.csvParser:
+	if p.csvParser {
 		csvline = phpStrGetCSV(line)
-	case p.runOnce:
-	case columns && !strings.Contains(line, " ") && strings.Contains(strBefore(line, ","), "/"):
-		// a web address that holds commas, as a list script may return (issue #6138): it does not tell whether the feed is CSV
-	default:
-		if columns {
+	} else if !p.runOnce && !p.cfg.ShippedScript {
+		if strings.Count(line, ",") >= 2 {
 			csvline = phpStrGetCSV(line)
 			p.csvParser = true
 		}
