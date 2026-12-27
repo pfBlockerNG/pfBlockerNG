@@ -2514,22 +2514,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 			$results = array_diff($pfb['actual'][$pftype], $pfb['existing'][$pftype]);
 
-			// Remove any DNSBL Orig files that are not referenced
+			// Remove the DNSBL Orig files of feeds that are not configured. A configured feed keeps its last download, also when
+			// its list is not staged (issue #6195).
 			if ($pftype == 'dnsbl') {
-				$orig_list = glob("{$pfb['dnsorigdir']}/*.orig");
-				if (!empty($orig_list) && is_array($orig_list)) {
-					$orig_list_final = array();
-					foreach ($orig_list as $pfb_orig) {
-						$orig_list_final[] = basename($pfb_orig, '.orig');
-					}
-
-					$results_flip = array_flip($pfb['actual'][$pftype]);
-					if (!empty($results_flip) && is_array($results_flip)) {
-						foreach ($orig_list_final as $orig) {
-							if (!isset($results_flip[$orig])) {
-								unlink_if_exists("{$pfb['dnsorigdir']}/{$orig}.*");
-							}
-						}
+				$orig_keep = array_flip($pfb['existing'][$pftype]);
+				foreach (glob("{$pfb['dnsorigdir']}/*.orig") ?: array() as $pfb_orig) {
+					$orig = basename($pfb_orig, '.orig');
+					if (!isset($orig_keep[$orig])) {
+						unlink_if_exists("{$pfb['dnsorigdir']}/{$orig}.*");
 					}
 				}
 			}
@@ -2612,7 +2604,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// above): a removed feed has no config entry, so its <header>.orig (+ change-detect probe
 		// + sidecars) is deleted -- otherwise it lingers forever in the IPv4/6 "Last Updated List
 		// Summary" (pfb_list_orig_by_mtime lists every *.orig). Sibling of the DNSBL dnsorigdir
-		// prune above, keyed on config (the removed-feed signal) rather than on .txt presence.
+		// prune above.
 		$ip_orig_keep = array_flip(array_merge(
 			$pfb['existing']['deny']   ?? [], $pfb['existing']['permit'] ?? [],
 			$pfb['existing']['match']  ?? [], $pfb['existing']['native'] ?? []
