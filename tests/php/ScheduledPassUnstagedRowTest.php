@@ -57,7 +57,7 @@ final class ScheduledPassUnstagedRowTest extends TestCase
 	}
 
 	/** @return array{reached: bool, rebuilt: bool, script: bool} what the pass does with one row */
-	private function selectRow(string $loop, string $header, bool $staged): array
+	private function selectRow(string $loop, string $header, bool $staged, string $pfbreuse = ''): array
 	{
 		$pfbfolder = $pfborig = $GLOBALS['pfb']['dbdir'] = $this->dir;
 		$pfb = $GLOBALS['pfb'];
@@ -65,7 +65,6 @@ final class ScheduledPassUnstagedRowTest extends TestCase
 		if ($staged) {
 			file_put_contents("{$pfbfolder}/{$header}.txt", "example.com\n");
 		}
-		$pfbreuse = '';
 		$pfb_row_script_pre = $pfb_script_pre = '/usr/local/pkg/pfblockerng/list_scripts/pre.sh';
 		$pfb_row_script_post = $pfb_script_post = FALSE;
 		$list = ['vtype' => '_v4'];
@@ -99,6 +98,13 @@ final class ScheduledPassUnstagedRowTest extends TestCase
 	public function testLimitedPassRebuildsEveryRowWithNothingStaged(string $loop, string $header, bool $staged, array $expected): void
 	{
 		$this->assertSame($expected, $this->selectRow($loop, $header, $staged));
+	}
+
+	/** When the pass builds all DNSBL lists again, it parses the feeds that are not due too, and with their scripts. */
+	public function testARebuildOfAllListsRunsTheScriptsOfAFeedThatIsNotDue(): void
+	{
+		$this->assertSame(['reached' => TRUE, 'rebuilt' => FALSE, 'script' => FALSE], $this->selectRow('dnsbl', 'later', TRUE), 'given: reused as staged');
+		$this->assertSame(['reached' => TRUE, 'rebuilt' => FALSE, 'script' => TRUE], $this->selectRow('dnsbl', 'later', TRUE, 'on'));
 	}
 
 	public function testFullPassRebuildsEveryRow(): void

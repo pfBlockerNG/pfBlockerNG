@@ -3324,7 +3324,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								pfb_dnsbl_staging_first_line("{$pfbfolder}/{$header}.txt"),
 								"{$pfborig}/{$header}.rules");
 							if (!$scheduled_selected) {
-								$pfb_row_script_pre = $pfb_row_script_post = FALSE;
+								if ($reuse_unset) {	// a rebuild of all lists parses this row, so its scripts run (issue #6196)
+									$pfb_row_script_pre = $pfb_row_script_post = FALSE;
+								}
 								$staging_current_generation = TRUE;
 							}
 
