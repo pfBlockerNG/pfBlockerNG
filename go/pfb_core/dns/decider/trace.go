@@ -64,14 +64,14 @@ type AliasTrace struct {
 
 // NameTrace is what the lists of a layer say of a name.
 type NameTrace struct {
-	Match     *Match `json:"match,omitempty"` // the block entry that lists it, whether it is blocked or not
-	Blocked   bool   `json:"blocked,omitempty"`
+	Match        *Match `json:"match,omitempty"` // the block entry that lists it, whether it is blocked or not
+	Blocked      bool   `json:"blocked,omitempty"`
 	Permit       string `json:"permit,omitempty"`       // the rule that allows it
 	Strength     int    `json:"strength,omitempty"`     // of its block or its permit without the administrator's temporary ones: StrengthFeed to StrengthUser
 	StrengthName string `json:"strengthName,omitempty"` // "feed" or "user"
 	Temporary    string `json:"temporary,omitempty"`    // "unlock" or "lock": without the administrator's, the layer would say otherwise
-	Lock      string `json:"lock,omitempty"`      // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
-	Alert     *Match `json:"alert,omitempty"`     // an IDN alert, which blocks nothing: Entry is the name with what it looks like
+	Lock         string `json:"lock,omitempty"`         // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
+	Alert        *Match `json:"alert,omitempty"`        // an IDN alert, which blocks nothing: Entry is the name with what it looks like
 }
 
 // Match is one entry of a DNSBL group.
