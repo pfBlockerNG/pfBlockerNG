@@ -1943,6 +1943,44 @@ else {
 
 ?>
 <?php $pfb_category_editor = pfb_category_editor_render($pfb_syntaxhl_on, (string) ($rowdata[$rowid]['sort'] ?? '')); ?>
+<style>
+/*
+ * Issue #6131: a feed's fields take as many lines as they need. A selection is as wide as its longest choice, and Source and
+ * Header/Label share what is left of the first line. Their basis keeps the fields of the next line from moving up into it.
+ */
+@media (min-width: 768px) {
+	#sourcedefinitions .form-group.repeatable {
+		display: flex;
+		flex-wrap: wrap;
+		row-gap: 6px;
+		padding-right: 9px;
+		padding-left: 9px;
+	}
+	#sourcedefinitions .form-group.repeatable::before,
+	#sourcedefinitions .form-group.repeatable::after {
+		content: none;
+	}
+	#sourcedefinitions .form-group.repeatable > div {
+		max-width: 100%;
+		padding: 0 6px;
+	}
+	#sourcedefinitions .form-group.repeatable > div.col-sm-1,
+	#sourcedefinitions .form-group.repeatable > div:has(> select) {
+		width: auto;
+	}
+	#sourcedefinitions .form-group.repeatable > div:has(> [id^="url-"]) {
+		flex: 5 1 calc(54% - 155px);
+		min-width: 185px;
+	}
+	#sourcedefinitions .form-group.repeatable > div:has(> [id^="header-"]) {
+		flex: 3 1 calc(33% - 88px);
+		min-width: 120px;
+	}
+	#sourcedefinitions .form-group.repeatable .help-block {
+		margin: 2px 0 0;
+	}
+}
+</style>
 <?=$pfb_category_editor['asset']?>
 <script type="text/javascript">
 //<![CDATA[
