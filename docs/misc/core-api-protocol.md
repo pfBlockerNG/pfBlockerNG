@@ -1754,7 +1754,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 |---|---|---|
 | `archive_not_publishable` | download | a download of the Extras is no archive Core can publish |
 | `asn_data_missing` | download | Core has no ASN data to take the AS number from; the last list stays |
-| `asn_not_in_data` | download | the ASN data does not have the AS number; the last list stays. One that it has with ranges of the other family alone is no failure: its list is empty |
+| `asn_not_in_data` | download | the ASN data does not have the AS number; the last list stays. One that it has with networks of the other family alone is no failure: its list is empty |
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |

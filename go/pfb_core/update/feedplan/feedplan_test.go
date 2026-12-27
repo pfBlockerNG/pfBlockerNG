@@ -312,7 +312,7 @@ func TestNewDataReachesTheCountriesAndASNumbers(t *testing.T) {
 		at := time.Unix(1_700_000_000+int64(i), 0)
 		nlData := filepath.Join(w.CountryDir, "NL_v4.txt")
 		w.write(nlData, data)
-		geoiptest.WriteASN(t, w.Fetcher.ASNDB, fmt.Sprintf("198.51.100.0,198.51.100.%d,AS64500,Example,example.net\n", 255>>i))
+		geoiptest.WriteASN(t, w.Fetcher.ASNDB, fmt.Sprintf("198.51.100.0,198.51.100.%d,AS64500,Example\n", 255>>i))
 		for _, path := range []string{nlData, w.Fetcher.ASNDB} {
 			if err := os.Chtimes(path, at, at); err != nil {
 				t.Fatal(err)

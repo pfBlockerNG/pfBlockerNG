@@ -37,7 +37,7 @@ func (fx *loopFixture) group(kind string) map[string]any {
 	return fx.settings["feeds/"+kind]["groups"].([]any)[0].(map[string]any)
 }
 
-// asns writes the ranges of AS64500 and AS64501, public addresses that end in the octet last.
+// asns writes the networks of AS64500 and AS64501, public addresses that end in the octet last.
 func (fx *loopFixture) asns(t *testing.T, last string) {
 	t.Helper()
 	geoiptest.WriteASN(t, filepath.Join(fx.geoip, "asn.mmdb"), "93.184.230."+last+",93.184.230."+last+",AS64500\n"+

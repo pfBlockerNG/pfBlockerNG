@@ -1,6 +1,6 @@
 {
 	"schema": 1,
-	"description": "A gzip body on the asn.mmdb row: IPinfo serves the database as it is, so Core refuses an archive before the update marker, and the database stays.",
+	"description": "A gzip body on the asn.mmdb row: IPinfo serves the database as it is, so Core refuses an archive before the update marker, and the database stays (owner, #4058). PHP gunzipped it over asn.mmdb and rebuilt the ASN table (old_expect).",
 	"hosts": {
 		"ipinfo.io": [
 			"127.0.0.1",
@@ -56,6 +56,21 @@
 				],
 				"reason": "archive_not_publishable",
 				"stage": "extract"
+			},
+			"old_expect": {
+				"ok": true,
+				"files": {
+					"share/asn.mmdb": "<html><body>maintenance window</body></html>\n",
+					"db/asn.update": "",
+					"db/script.calls": "asn_table\n"
+				},
+				"requests": [
+					{
+						"server": "origin",
+						"path": "/data/free/asn.mmdb",
+						"query": "token=tok123"
+					}
+				]
 			}
 		}
 	]

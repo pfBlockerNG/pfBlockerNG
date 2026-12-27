@@ -33,7 +33,7 @@ func TestOnlyForcingAllFeedsResolvesAKeptFeedAgain(t *testing.T) {
 					f.stage.Fetcher.ASNDB = db
 					asked := 0
 					answer := func(address string) {
-						geoiptest.WriteASN(t, db, address+","+address+",AS64500,Example,example.net\n")
+						geoiptest.WriteASN(t, db, address+","+address+",AS64500,Example\n")
 						f.stage.Fetcher.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 							asked++
 							return []netip.Addr{netip.MustParseAddr(address)}, nil

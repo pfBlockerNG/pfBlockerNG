@@ -219,10 +219,10 @@ func TestWhoisTreatsADirectoryAsAMissingASNDB(t *testing.T) {
 	}
 }
 
-// Scenario (issue #4473): an AS that asn.mmdb knows has no range of the list's family.
-// Given an IPv6 list of one AS whose asn.mmdb rows are all IPv4, and the range a previous run published, when the batch
+// Scenario (issue #4473): an AS that asn.mmdb knows has no network of the list's family.
+// Given an IPv6 list of one AS whose asn.mmdb rows are all IPv4, and the network a previous run published, when the batch
 // runs, then the AS publishes an empty list for the family: the entry resolved, nothing failed, no ".fail" marker is left
-// and the previous range is gone, as the AS no longer holds it.
+// and the previous network is gone, as the AS no longer holds it.
 func TestWhoisPublishesAnEmptyListForAKnownASWithNoPrefixOfTheFamily(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
 	geoiptest.WriteASN(t, f.ASNDB, "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet\n")

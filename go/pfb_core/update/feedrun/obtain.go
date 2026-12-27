@@ -176,21 +176,21 @@ func (r *run) localFile() *Result {
 	return r.newCopy(before)
 }
 
-// asn takes the ranges of an AS number from the ASN data. One without a range of the list's family is an empty list.
+// asn takes the networks of an AS number from the ASN data. One without a network of the list's family is an empty list.
 func (r *run) asn() *Result {
 	before, _ := regularFile(feedPath(r.files, ".orig"))
-	ranges := r.Fetcher.Whois(r.ctx, r.files, feedfetch.WhoisRequest{List: r.list.Ref, IPv6: r.list.Kind == "ipv6"})
+	networks := r.Fetcher.Whois(r.ctx, r.files, feedfetch.WhoisRequest{List: r.list.Ref, IPv6: r.list.Kind == "ipv6"})
 	switch {
 	case r.ctx.Err() != nil:
 		return refuse("data", "cancelled")
 	case !regularExists(r.Fetcher.ASNDB):
 		return refuse("data", "asn_data_missing")
-	case ranges.Reason != "":
+	case networks.Reason != "":
 		return refuse("data", "feed_fetch_failed")
-	case !ranges.Found:
+	case !networks.Found:
 		return refuse("data", "asn_not_in_data")
 	}
-	r.exact = ranges.NoPrefixesOnly
+	r.exact = networks.NoPrefixesOnly
 	return r.newCopy(before)
 }
 

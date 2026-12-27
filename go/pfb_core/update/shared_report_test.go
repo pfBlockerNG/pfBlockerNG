@@ -221,7 +221,7 @@ func TestAFailureNamesWhatTheDownloadIs(t *testing.T) {
 	}
 }
 
-// GIVEN an AS number in a group WHEN the ASN data is new and nothing is due THEN the quarter hour takes its ranges.
+// GIVEN an AS number in a group WHEN the ASN data is new and nothing is due THEN the quarter hour takes its networks.
 func TestTheQuarterHourTakesNewASNData(t *testing.T) {
 	fx := newLoopFixture(t)
 	fx.asns(t, "7")

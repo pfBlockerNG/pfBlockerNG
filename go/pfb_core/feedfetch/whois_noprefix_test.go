@@ -62,7 +62,7 @@ func TestWhoisFailsAnASOfAnASNDatabaseThatCannotBeReadWhole(t *testing.T) {
 		"no database": func(_ *testing.T, db string) error {
 			return os.WriteFile(db, []byte("<html>maintenance</html>"), 0o600)
 		},
-		"a record that is no map": func(_ *testing.T, db string) error {
+		"a record whose map is damaged": func(_ *testing.T, db string) error {
 			b, err := os.ReadFile(db)
 			return cmp.Or(err, os.WriteFile(db, bytes.Replace(b, []byte("\xe3Casn"), []byte("\xffCasn"), 1), 0o600))
 		},
