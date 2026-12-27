@@ -89,7 +89,7 @@ def handover(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Ite
 
         # When the branch package is installed over it, with the box asking for the name until pfB-DNS serves
         ask = f"/usr/bin/drill -Q @127.0.0.1 {name} A 2>/dev/null"
-        loop = f"while [ -e {WATCH} ]; do {ask}; /bin/sleep 0.2; done >> {WATCH}.answers"
+        loop = f"while [ -e {WATCH} ]; do {ask}; /bin/sleep 0.2; done >> {WATCH}.answers; /usr/bin/touch {WATCH}.over"
         started = vm.ssh(f"/usr/bin/touch {WATCH}; /usr/sbin/daemon -f timeout 900 /bin/sh -c '{loop}'")
         assert started.returncode == 0, started.stderr
         _await_answers(vm, 0)
@@ -101,6 +101,12 @@ def handover(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Ite
         _await_answers(vm, _answers(vm))  # the watch ran all along: it still does
         after = _state(vm, name)
         vm.ssh("/bin/rm", "-f", WATCH)
+        h.wait_until(
+            lambda: vm.ssh("/bin/test", "-f", f"{WATCH}.over").returncode == 0,
+            timeout=20.0,
+            interval=0.5,
+            what="the end of the watch",
+        )
         answers = vm.ssh(f"/usr/bin/sort -u {WATCH}.answers").stdout.split()
         errors = vm.ssh(f"/usr/bin/tail -c +{logged + 1} {ERROR_LOG} 2>/dev/null").stdout
         standing = php_json(vm, "array_column(get_notices() ?: [], 'id')")
@@ -109,7 +115,7 @@ def handover(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Ite
         yield Handover(answers, install, errors, after, notices)
     finally:
         h.collect_host_diagnostics(vm)
-        vm.ssh("/bin/rm", "-f", WATCH, f"{WATCH}.answers")
+        vm.ssh("/bin/rm", "-f", WATCH, f"{WATCH}.answers", f"{WATCH}.over")
         if not upgraded:  # a later module finds the branch package
             _force_install(vm, branch)
 

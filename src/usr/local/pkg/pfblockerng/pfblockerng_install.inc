@@ -568,8 +568,7 @@ pfb_dns_resolver_hook_write();
 if (pfb_dns_proxy_unbound_serves()) {
 	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
 	pfb_core_service();
-	mwexec(PFB_DNS_PROXY_RCFILE . ' restart');
-	if (pfb_unbound_python_ours()) {
+	if (mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0 && pfb_unbound_python_ours()) {
 		// issue #6181: the Resolver keeps port 53 until the Update after this install has the DNSBL data and removes the script
 		update_status(" pfB-DNS takes over with the Update that follows;");
 	} elseif (!pfb_dns_proxy_confirm_ready()) {

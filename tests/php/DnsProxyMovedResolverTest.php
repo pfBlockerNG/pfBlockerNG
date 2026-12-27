@@ -102,6 +102,26 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame(!$waits, str_contains($said, 'pfB-DNS takes over with the Update that follows'), $said);
 	}
 
+	/** issue #6181: the Update hands DNS over only to a Core that runs */
+	public function testAnUpgradeInstallReportsACoreThatDoesNotStartWithTheOldModuleStillOn(): void
+	{
+		// Given an upgrade with the module of an earlier version in the DNS Resolver, and a Core that does not start
+		$this->activate(TRUE);
+		$GLOBALS['config']['unbound'] = array_merge($GLOBALS['config']['unbound'], ['python' => '', 'python_script' => 'pfb_unbound']);
+		$this->upgradeInstallState();
+		$GLOBALS['pfb_test_update_status'] = [];
+		$hook = $GLOBALS['pfb_test_mwexec_hook'];
+		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => $command === PFB_DNS_PROXY_RCFILE . ' restart' ? 1 : $hook($command);
+
+		// When the installer's DNS proxy block runs
+		$this->runInstallProxyBlock();
+
+		// Then the install says so
+		$said = implode('', (array) $GLOBALS['pfb_test_update_status']);
+		$this->assertStringContainsString('did not become ready', $said);
+		$this->assertStringNotContainsString('pfB-DNS takes over with the Update that follows', $said);
+	}
+
 	#[DataProvider('refusedWrites')]
 	public function testAnUpgradeInstallWhoseRegistrationIsNotWrittenStillRestartsTheProxyAndSaysSo(mixed $answer): void
 	{
