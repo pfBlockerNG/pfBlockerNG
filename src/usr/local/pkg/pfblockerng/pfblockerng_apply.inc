@@ -2211,6 +2211,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// Configure auto rule suffix.
 	$pfb_filter_rules = config_get_path('filter/rule', []);
 
+	// issue #4105: pfB rules that no group or DNSBL setting makes any more still have to be removed.
+	$pfb['autorules_leftover'] = !$pfb['autorules'] && array_filter($pfb_filter_rules, 'pfb_rule_is_pfb_owned') !== [];
+	if ($pfb['autorules_leftover']) {
+		$pfb['autorules'] = TRUE;
+	}
+
 	// Collect any pre-existing suffix from an already-deployed pfB_ rule
 	// (issue #713 — 'found' must reflect a real match, not stay permanently FALSE).
 	$pfb_autorule_suffix = pfb_collect_autorule_suffix($pfb_filter_rules);
@@ -6599,6 +6605,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				$pfb['inbound_interfaces']  ?? [],
 				$pfb['outbound_interfaces'] ?? []
 			);
+			// With no pfB rule to place, the Rule Order moves no user rule.
+			if (!empty($pfb['autorules_leftover'])) {
+				$new_rules = array_values(array_filter($rules, static fn(mixed $rule): bool => !pfb_rule_is_pfb_owned($rule)));
+			}
 
 			// Copied-object detector: only the pfB-owned rules, before the write decision below.
 			$pfb_rules_current  = array_values(array_filter($rules, 'pfb_rule_is_pfb_owned'));
