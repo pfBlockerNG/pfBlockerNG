@@ -137,7 +137,7 @@ final class StarlarkHookEditorTest extends TestCase
 	{
 		$tpl = pfb_hook_editor_template('pre', 'star');
 		foreach (['when', 'trigger', 'post_install', 'pre_uninstall', 'pkg_op', 'ip_changed', 'dnsbl_changed', 'status',
-			'changed_ip_aliases', 'changed_dnsbl_groups', 'http.get(', 'http.post(', 'follow_redirects = True', 'csv.read_row(', 'print('] as $name) {
+			'changed_ip_aliases', 'changed_dnsbl_groups', 'http.get(', 'http.post(', 'follow_redirects = True', 'csv.read_row(', '[] for an empty line', 'print('] as $name) {
 			$this->assertStringContainsString($name, $tpl);
 		}
 	}

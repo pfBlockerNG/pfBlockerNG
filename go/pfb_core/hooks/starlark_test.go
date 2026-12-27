@@ -104,7 +104,7 @@ def hook(ctx):
 	}
 }
 
-// http.get and http.post reach a web service with the given headers and body and return the status and body.
+// http.get and http.post reach a web service with the given headers and body and return the status and body. json and csv are there too.
 func TestAStarlarkHookCallsWebServices(t *testing.T) {
 	if hookstest.AsUser(t) {
 		return
@@ -121,8 +121,9 @@ def hook(ctx):
     print("get %%d %%s" %% (r["status"], r["body"]))
     r = http.post("%[1]s/notify", json.encode({"trigger": ctx["trigger"]}), headers = {"X-Token": "t2"})
     print("post %%d %%s" %% (r["status"], r["body"]))
+    print("row", csv.read_row('1,"a,b"'))
 `, srv.URL), 0, hooks.Context{Vars: map[string]string{"TRIGGER": "cron"}})
-	for _, want := range []string{"get 202 GET /status token=t1 body=", `post 202 POST /notify token=t2 body={"trigger":"cron"}`} {
+	for _, want := range []string{"get 202 GET /status token=t1 body=", `post 202 POST /notify token=t2 body={"trigger":"cron"}`, `row ["1", "a,b"]`} {
 		if !strings.Contains(log, want) {
 			t.Errorf("log:\n%s\nwant %q", log, want)
 		}

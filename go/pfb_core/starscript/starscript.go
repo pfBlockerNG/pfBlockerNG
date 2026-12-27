@@ -165,23 +165,16 @@ func jsonRefusal(text string) error {
 	return nil
 }
 
-// maxCSVFields is the most fields csv.read_row() reads: a row takes some 40 bytes for each, so one long row of commas would
-// pass the child's memory ceiling between two looks at it.
-const maxCSVFields = 100000
-
 // csvModule is csv.read_row(line), the fields of one CSV row as a list of strings, none for an empty one (issue #6138). It reads
-// a row and not a document, so that a quote without its end costs a feed one row. A quote inside a field is text.
+// a row and not a document, so that a quote without its end costs a feed one row, which can then have fewer fields.
 var csvModule = &starlarkstruct.Module{Name: "csv", Members: starlark.StringDict{
 	"read_row": starlark.NewBuiltin("csv.read_row", func(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		var line string
 		if err := starlark.UnpackArgs(b.Name(), args, kwargs, "line", &line); err != nil {
 			return nil, err
 		}
-		if strings.Count(line, ",") >= maxCSVFields {
-			return nil, fmt.Errorf("%s: more than %d fields", b.Name(), maxCSVFields)
-		}
 		r := csv.NewReader(strings.NewReader(line))
-		r.LazyQuotes, r.FieldsPerRecord = true, -1
+		r.LazyQuotes = true
 		fields, err := r.Read()
 		if err != nil && err != io.EOF { // io.EOF is an empty line
 			return nil, fmt.Errorf("%s: %w", b.Name(), err)

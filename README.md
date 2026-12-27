@@ -200,7 +200,7 @@ the update.
 A Starlark hook (`.star`) needs no interpreter on the box: pfBlockerNG Core
 calls its `hook(ctx)`, where `ctx` holds the values below, keyed in lower case
 without `PFB_` (`ctx["trigger"]`); the flags are booleans and the changed
-aliases and groups are lists. Besides `print()`, `json` and `load()`, a hook
+aliases and groups are lists. Besides `print()`, `json`, `csv` and `load()`, a hook
 gets `http.get(url, headers = {}, timeout = 30, follow_redirects = False)` and
 `http.post(url, body, headers = {}, timeout = 30, follow_redirects = False)`, which
 return `{"status", "body"}`. A redirect fails the request unless the hook gives
@@ -220,6 +220,8 @@ every few milliseconds, so one large allocation can pass it before the child sto
 reads at most 128 MiB of input, and `json.decode()` refuses a document of more than 2,000,000 arrays
 and objects or 20,000,000 values (and one nested more than 100 levels). That refusal is an error even when `json.decode()` is given a
 `default=`: the default stands only for text that is not valid JSON.
+`csv.read_row(line)` returns the fields of one CSV row as a list of strings, `[]` for an empty line. Text of more
+than one row is an error. A damaged row, such as one with a quote that has no end, can have fewer fields than the others.
 
 A Starlark hook can use credential sets (**Feeds > Credentials**): select them
 in the hook's **Credential sets** column on the **Hooks** tab. The hook reads a

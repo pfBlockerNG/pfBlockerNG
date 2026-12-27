@@ -9939,7 +9939,7 @@ function pfb_hook_editor_star_template(string $when_label): string {
 		"#\n" .
 		"# Builtins, besides json and load() of .star files in the hook folder:\n" .
 		"#   print(...)                             a line in the pfBlockerNG log\n" .
-		"#   csv.read_row(line)                     the list of fields of one CSV row\n" .
+		"#   csv.read_row(line)                     the list of fields of one CSV row, [] for an empty line\n" .
 		"#   http.get(url, headers = {}, timeout = 30, follow_redirects = False)\n" .
 		"#   http.post(url, body, headers = {}, timeout = 30, follow_redirects = False)\n" .
 		"#                                          {\"status\", \"body\"}\n" .

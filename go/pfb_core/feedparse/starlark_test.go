@@ -138,14 +138,13 @@ func TestStarPreScriptReadsCSVRows(t *testing.T) {
 	}
 }
 
-// csv.read_row() reads one row of up to 100,000 fields; more than that fails the script before it is read.
-func TestStarPreScriptCSVRowIsBounded(t *testing.T) {
+// csv.read_row() returns a list, empty for an empty line, and refuses what is no row: the rows after the first are not dropped unseen.
+func TestStarPreScriptReadsOneCSVRow(t *testing.T) {
 	for name, tc := range map[string]struct{ feed, call, want, logged string }{
-		"100000 fields":  {strings.Repeat(",", 99999), "len(csv.read_row(text))", "100000\n", ""},
-		"100001 fields":  {strings.Repeat(",", 100000), "len(csv.read_row(text))", "", "more than 100000 fields"},
-		"an empty row":   {"", "len(csv.read_row(text))", "0\n", ""},
-		"two rows":       {"a,b\nc,d\n", "len(csv.read_row(text))", "", "more than one row"},
-		"not a row":      {"a,b", "csv.read_row(1)", "", "csv.read_row"},
+		"a row":          {"a,b", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
+		"an empty row":   {"", "csv.read_row(text)", "[]\n", ""},
+		"two rows":       {"a,b\nc\n", "csv.read_row(text)", "", "more than one row"},
+		"not a row":      {"a,b", "csv.read_row(1)", "", "got int, want string"},
 		"a quoted break": {"a,\"b\nc\"\n", "len(csv.read_row(text))", "2\n", ""},
 	} {
 		dir, norm, staged := starFixture(t, tc.feed, map[string]string{"dnsbl_pre_csv.star": "def transform(text, family):\n    return [str(" + tc.call + ")]\n"})
