@@ -425,6 +425,11 @@ dnsbl_cache() {
 	else
 		_mvopt=-fh
 	fi
+	# FreeBSD's rm -x does not go into a mount, and fails when it meets one. GNU's has no -x.
+	_rmopt=-rf
+	if rm -fx 2>/dev/null; then
+		_rmopt=-rfx
+	fi
 
 	# Rename the file $1, a name mktemp made, to $2. FreeBSD's mv puts it into a folder at $2, also with -h, and reports
 	# success. It is moved back then, and this fails.
@@ -455,7 +460,7 @@ dnsbl_cache() {
 				_aside="$(mktemp -d "${2%/*}/.${2##*/}.XXXXXX")" && mv "${2}" "${_aside}/${_aside##*/}"
 			fi
 			if dnsbl_cache_move "${_new}" "${2}"; then
-				[ -z "${_aside}" ] || rm -rf "${_aside}"
+				[ -z "${_aside}" ] || rm "${_rmopt}" "${_aside}"
 				return 0
 			fi
 			if [ -n "${_aside}" ]; then
@@ -481,7 +486,7 @@ dnsbl_cache() {
 		_hold="$(mktemp -d "${pfbchroot}/.XXXXXX")" || return 1
 		_base="${_hold##*/}"
 		if ! mv "$1" "${_hold}/${_base}"; then
-			rm -rf "${_hold}"
+			rm "${_rmopt}" "${_hold}"
 			return 1
 		fi
 		if [ -n "$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)" ]; then
@@ -489,13 +494,13 @@ dnsbl_cache() {
 				if ! dnsbl_cache_move "${_hold}/${_base}" "$1"; then
 					return 1
 				fi
-				rm -rf "${_hold}"
+				rm "${_rmopt}" "${_hold}"
 				return 1
 			fi
 		else
 			_drop=1
 		fi
-		rm -rf "${_hold}"
+		rm "${_rmopt}" "${_hold}"
 	}
 
 	# A file of root's with one name stays. A file of unbound's, or of root's that others or the group can read, is copied.
@@ -509,7 +514,7 @@ dnsbl_cache() {
 		_status=0
 		if ! ln -P "$1" "${_hold}/${_base}"; then
 			if [ -d "$1" ] && [ ! -L "$1" ]; then
-				rm -rf "$1" || _status=1
+				rm "${_rmopt}" "$1" || _status=1
 			else
 				_status=1
 			fi
@@ -521,10 +526,10 @@ dnsbl_cache() {
 			if [ -n "${_kept}" ]; then
 				dnsbl_cache_put "${_hold}/${_base}" "$1" data || _status=1
 			else
-				rm -rf "$1" || _status=1
+				rm "${_rmopt}" "$1" || _status=1
 			fi
 		fi
-		rm -rf "${_hold}" || _status=1
+		rm "${_rmopt}" "${_hold}" || _status=1
 		return "${_status}"
 	}
 
@@ -577,7 +582,7 @@ dnsbl_cache() {
 		fi
 		_f="${pfbchroot}/leases"
 		if [ -z "$(find "${_f}" -prune -type d -user "${pfbowner:-0}" 2>/dev/null)" ]; then
-			rm -rf "${_f}"
+			rm "${_rmopt}" "${_f}"
 			if ! mkdir "${_f}"; then
 				_failed=1
 				_f=''

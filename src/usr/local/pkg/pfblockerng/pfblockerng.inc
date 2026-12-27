@@ -18393,10 +18393,16 @@ function pfb_unbound_py_raw_artifacts(array $pfb): array {
 }
 
 /**
- * Remove $path. A link is removed as a link. rmdir_recursive() would remove the folder it names.
+ * Remove $path. A link is removed as a link. rmdir_recursive() would remove the folder it names. What a mount below $path
+ * shows stays, and with it $path: FreeBSD's rm has -x for that, GNU's has not.
  */
 function pfb_remove_nofollow(string $path): void {
-	exec('/bin/rm -rf ' . escapeshellarg($path) . ' 2>/dev/null');
+	static $options = NULL;
+	if ($options === NULL) {
+		exec('/bin/rm -fx 2>/dev/null', $output, $status);
+		$options = $status === 0 ? '-rfx' : '-rf';
+	}
+	exec("/bin/rm {$options} " . escapeshellarg($path) . ' 2>/dev/null');
 	clearstatcache(TRUE, $path);
 }
 
