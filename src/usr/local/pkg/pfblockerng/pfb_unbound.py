@@ -1538,7 +1538,8 @@ def _load_ini_config() -> ConfigParser | None:
     if not os.path.isfile(pfb["pfb_unbound.ini"]):
         pfb_py_status_close("dnsbl", pfb["pfb_unbound.ini"], "parse")
         return None
-    config = ConfigParser()
+    # issue #4108: the writer copies stored values as they are, so a '%' in one is only a character.
+    config = ConfigParser(interpolation=None)
     try:
         config.read(pfb["pfb_unbound.ini"], encoding="utf-8")
         pfb_py_status_close("dnsbl", pfb["pfb_unbound.ini"], "parse")

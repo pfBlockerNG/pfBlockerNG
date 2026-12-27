@@ -3419,7 +3419,7 @@ class TestGroupPolicyBypassCidr:
 
     @staticmethod
     def _config(*rows: str) -> ConfigParser:
-        # Same parser as _load_ini_config(), default interpolation included.
+        # The default interpolation, which _load_ini_config() has off: the loader copes with both.
         config = ConfigParser()
         config.read_string("[GP_Bypass_List]\n" + "".join(f"{i} = {row}\n" for i, row in enumerate(rows)))
         return config
