@@ -361,7 +361,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         (
             "Advanced Users Only",
             "Load an Existing List Script",
-            "The scripts pfBlockerNG ships are not shown here",
+            "The scripts pfBlockerNG ships open to read only",
             '<option value="star"',
             "vendor/codemirror/cm-hooks.min.js",
         ),

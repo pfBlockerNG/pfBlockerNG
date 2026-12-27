@@ -52,6 +52,7 @@ if ($pfb_els_state['redirect'] !== NULL) {
 	exit;
 }
 $pfb_els_groups = pfb_list_script_groups();
+$pfb_els_shipped = $pfb_els_state['scripts'][$pfb_els_state['sel_script']] ?? FALSE;	// issue #6132: open to read only
 $pfb_els_lang = pfb_hook_editor_lang_for($pfb_els_state['sel_script'], $pfb_els_state['new_lang']);
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Update'), gettext('Edit List Scripts'));
@@ -97,12 +98,15 @@ $form = new Form(FALSE);
 $section = new Form_Section('Load an Existing List Script');
 $section->addInput(new Form_StaticText(
 	'About',
-	'<small>' . gettext('Use the pencil to load a script into the editor, or the trash can to delete it. Select a '
-		. 'script for a list on the edit page of that list. The scripts pfBlockerNG ships are not shown here.') . '</small>'
+	'<small>' . gettext('Use the pencil to load a script into the editor, the eye to view it, or the trash can to delete it. Select a '
+		. 'script for a list on the edit page of that list. The scripts pfBlockerNG ships open to read only.'
+		. ' To change one, copy its text into a script of your own.') . '</small>'
 ));
 foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 	$pfb_els_rows = '';
-	foreach (pfb_list_scripts($pfb_els_group, $pfb_els_state['scripts']) as $pfb_els_name) {
+	foreach (pfb_list_scripts($pfb_els_group, $pfb_els_state['scripts'])
+	    + pfb_list_scripts($pfb_els_group, $pfb_els_state['scripts'], TRUE) as $pfb_els_name) {
+		$pfb_els_row_shipped = $pfb_els_state['scripts'][$pfb_els_name];
 		$pfb_els_href = '/pfblockerng/pfblockerng_edit_list_scripts.php?' .
 			http_build_query(array('group' => $pfb_els_group, 'script' => $pfb_els_name));
 		$pfb_els_active = ($pfb_els_state['sel_group'] === $pfb_els_group && $pfb_els_state['sel_script'] === $pfb_els_name);
@@ -111,14 +115,16 @@ foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 		};
 		$pfb_els_safe = htmlspecialchars($pfb_els_name, ENT_QUOTES);
 		$pfb_els_rows .= '<tr data-pfb-list-script="' . $pfb_els_safe . '">'
-			. '<td' . ($pfb_els_active ? ' class="text-bold"' : '') . '>' . $pfb_els_safe . '</td>'
+			. '<td' . ($pfb_els_active ? ' class="text-bold"' : '') . '>' . $pfb_els_safe
+			. ($pfb_els_row_shipped ? ' <small class="text-muted">' . gettext('(shipped by pfBlockerNG)') . '</small>' : '') . '</td>'
 			. '<td>' . htmlspecialchars($pfb_els_lang_label) . '</td>'
-			. '<td><a href="' . htmlspecialchars($pfb_els_href) . '" title="' . gettext('Load this script into the editor') . '">'
-			. '<i class="fa-solid fa-pencil" alt="edit"></i></a>&emsp;'
-			. '<button type="button" class="btn btn-link btn-xs no-confirm" title="' . gettext('Delete this list script') . '"'
+			. '<td><a href="' . htmlspecialchars($pfb_els_href) . '" title="'
+			. ($pfb_els_row_shipped ? gettext('View this script') : gettext('Load this script into the editor')) . '">'
+			. '<i class="fa-solid ' . ($pfb_els_row_shipped ? 'fa-eye" alt="view' : 'fa-pencil" alt="edit') . '"></i></a>'
+			. ($pfb_els_row_shipped ? '' : '&emsp;<button type="button" class="btn btn-link btn-xs no-confirm" title="' . gettext('Delete this list script') . '"'
 			. ' aria-label="' . gettext('Delete this list script') . '"'
 			. ' onclick="pfb_els_delete_script(\'' . $pfb_els_group . '\', \''
-			. htmlspecialchars(addslashes($pfb_els_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button></td></tr>';
+			. htmlspecialchars(addslashes($pfb_els_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button>') . '</td></tr>';
 	}
 	if ($pfb_els_rows === '') {
 		$pfb_els_rows = '<tr><td colspan="3"><em>' . gettext('(none yet)') . '</em></td></tr>';
@@ -159,7 +165,8 @@ $form->add($section);
 
 $section = new Form_Section('Editor');
 $section->addInput(new Form_StaticText('Now editing', ($pfb_els_state['sel_script'] !== '')
-	? sprintf(gettext('Editing <code>%1$s</code> (<strong>%2$s</strong>)'), htmlspecialchars($pfb_els_state['sel_script']),
+	? sprintf($pfb_els_shipped ? gettext('Viewing <code>%1$s</code> (<strong>%2$s</strong>), which pfBlockerNG ships')
+		: gettext('Editing <code>%1$s</code> (<strong>%2$s</strong>)'), htmlspecialchars($pfb_els_state['sel_script']),
 		htmlspecialchars($pfb_els_groups[$pfb_els_state['sel_group']] ?? ''))
 	: gettext('Load an existing script above, or create a new one, to start editing.')));
 $form->addGlobal(new Form_Input('pfb_els_cur_group', 'pfb_els_cur_group', 'hidden', $pfb_els_state['sel_group']));
@@ -173,18 +180,23 @@ $pfb_els_textarea->removeClass('form-control')
 	->setAttribute('wrap', 'off')
 	->setAttribute('spellcheck', 'false')
 	->setAttribute('style', 'width: 100%; font-family: monospace;')
-	->setHelp(gettext('Saved as typed, except line endings are normalized to LF, trailing whitespace is stripped from '
+	->setHelp($pfb_els_shipped ? NULL : gettext('Saved as typed, except line endings are normalized to LF, trailing whitespace is stripped from '
 		. 'each line, and control characters other than tab are removed.'));
+if ($pfb_els_shipped) {
+	$pfb_els_textarea->setAttribute('readonly', 'readonly');
+}
 $section->addInput($pfb_els_textarea);
-$pfb_els_btn = new Form_Button('pfb_els_save', gettext('Save'), NULL, 'fa-solid fa-floppy-disk');
-$pfb_els_btn->removeClass('btn-primary')->addClass('btn-primary btn-xs');
-$group = new Form_Group(NULL);
-$group->add(new Form_StaticText(NULL, $pfb_els_btn));
-$section->add($group);
+if (!$pfb_els_shipped) {
+	$pfb_els_btn = new Form_Button('pfb_els_save', gettext('Save'), NULL, 'fa-solid fa-floppy-disk');
+	$pfb_els_btn->removeClass('btn-primary')->addClass('btn-primary btn-xs');
+	$group = new Form_Group(NULL);
+	$group->add(new Form_StaticText(NULL, $pfb_els_btn));
+	$section->add($group);
+}
 $form->add($section);
 
 print($form);
-$pfb_els_editor = pfb_hooks_editor_render($pfb_syntaxhl_on, $pfb_els_lang);
+$pfb_els_editor = pfb_hooks_editor_render($pfb_syntaxhl_on && !$pfb_els_shipped, $pfb_els_lang);	// the highlighting editor has no read-only mode
 ?>
 <?=$pfb_els_editor['asset']?>
 <script type="text/javascript">

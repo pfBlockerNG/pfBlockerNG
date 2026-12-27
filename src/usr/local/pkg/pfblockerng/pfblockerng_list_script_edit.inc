@@ -24,7 +24,7 @@
 // pfblockerng_hook_edit.inc is by Edit Hooks (containment: tests/php/HookEditFileContainmentTest.php). A list script
 // runs in every Update, so authoring one is the same root-equivalent trust class as a hook: the page and the delete
 // both require isAllowedPage('diag_command.php'). Issue #4454: Core keeps the scripts; every operation is a Core call
-// ($call, pfb_core_call() on the box), and the built-ins Core ships are never shown or changed here.
+// ($call, pfb_core_call() on the box), and the built-ins Core ships are shown here but never changed (issue #6132).
 
 /** The list-script groups the editor offers: the file-name prefix and its label. */
 function pfb_list_script_groups(): array
@@ -33,19 +33,19 @@ function pfb_list_script_groups(): array
 		'dnsbl_post' => gettext('DNSBL Post')];
 }
 
-/** The admin's scripts of $group among $scripts (pfb_list_scripts_core(): name => built-in), name => name. */
-function pfb_list_scripts(string $group, array $scripts): array
+/** The admin's scripts of $group, or with $shipped those pfBlockerNG ships, among $scripts (pfb_list_scripts_core(): name => built-in), name => name. */
+function pfb_list_scripts(string $group, array $scripts, bool $shipped = FALSE): array
 {
 	$out = [];
 	foreach ($scripts as $name => $builtin) {
-		if (!$builtin && array_key_exists($group, pfb_list_script_groups()) && str_starts_with((string) $name, "{$group}_")) {
+		if ($builtin === $shipped && array_key_exists($group, pfb_list_script_groups()) && str_starts_with((string) $name, "{$group}_")) {
 			$out[(string) $name] = (string) $name;
 		}
 	}
 	return $out;
 }
 
-/** TRUE when $script is a bare name pfb_list_scripts($group, $scripts) lists. */
+/** TRUE when $script is a bare name pfb_list_scripts($group, $scripts) lists: one the page may change. */
 function pfb_list_script_valid(string $script, string $group, array $scripts): bool
 {
 	return $script !== '' && array_key_exists($script, pfb_list_scripts($group, $scripts));
@@ -138,7 +138,8 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 		if (isset($get['group'], $get['script'])) {
 			$group = (string) $get['group'];
 			$script = (string) $get['script'];
-			$answer = pfb_list_script_valid($script, $group, $scripts) ? $call('ReadListScript', ['name' => $script], NULL, PFB_CORE_PAGE_TIMEOUT) : NULL;
+			$known = pfb_list_script_valid($script, $group, $scripts) || isset(pfb_list_scripts($group, $scripts, TRUE)[$script]);
+			$answer = $known ? $call('ReadListScript', ['name' => $script], NULL, PFB_CORE_PAGE_TIMEOUT) : NULL;
 			if ($answer === NULL) {
 				$state['errors'][] = gettext('That script is not a list script of the selected group.');
 			} elseif (($failure = pfb_update_core_failure($answer)) !== NULL) {
