@@ -236,6 +236,39 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame([['1', NULL]], $atRestart);
 	}
 
+	/** @return array<string,array{bool,bool}> our block is in the Resolver, the proxy runs */
+	public static function hostsThatRestart(): array
+	{
+		return [
+			'the Resolver hosts the module'                       => [FALSE, FALSE],
+			'the Resolver hosts it, and a proxy runs beside it'   => [FALSE, TRUE],
+			'a proxy that is down hosts it, and has no snapshot' => [TRUE, FALSE],
+		];
+	}
+
+	/** The module takes the number when its host starts, so the count starts again before Unbound is even stopped. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('hostsThatRestart')]
+	public function testTheCountStartsAgainBeforeTheResolverIsRestarted(bool $block, bool $running): void
+	{
+		if ($block) {
+			config_set_path('unbound/custom_options', base64_encode(PFB_DNS_PROXY_MARKER . "\n"));
+		}
+		$this->seedSwapFixture();
+		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = $running;
+		$this->writeNumbers('5000000000000', '5000000000000');
+		$atStop = NULL;
+		$GLOBALS['pfb_test_process_running']['unbound'] = function () use (&$atStop): bool {
+			if (in_array('pfb_stop_start_unbound', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE)) {
+				$atStop ??= $this->numbers();
+			}
+			return FALSE;
+		};
+
+		pfb_reload_unbound('enabled', TRUE);
+
+		$this->assertSame(['1', NULL], $atStop);
+	}
+
 	/** @return array<string,array{bool}> */
 	public static function reloads(): array
 	{
