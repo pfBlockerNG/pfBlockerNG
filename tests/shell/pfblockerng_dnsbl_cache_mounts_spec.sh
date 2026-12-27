@@ -248,7 +248,7 @@ leftovers:0
   no_table() (
     setup_mounts
     mkdir -m 0777 "${pfbchroot}/usr"
-    if [ "$1" = fails ]; then printf '#!/bin/sh\nexit 1\n' > "${pathmount}"; else : > "${sandbox}/table"; fi
+    if [ "$1" = fails ]; then printf '#!/bin/sh\nexit 1\n' > "${pathmount}"; else true > "${sandbox}/table"; fi
     run mounts
     [ -e "${sandbox}/taken-over" ] || echo 'no owner changed'
     command find "${pfbchroot}/usr" -prune -perm 0777 | wc -l | tr -d ' '
