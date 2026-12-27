@@ -6,17 +6,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 delta review (issue #4473), controls N1, N3 and N4 of the exclusive no-prefix outcome.
 
 // Scenario (N1): a whois feed, not a custom list, whose only AS has no prefix of the family and whose pre-script writes
-// nothing. Given an IPv4 whois feed of AS64500 whose list holds its IPv4 range, when asn.csv later lists only an IPv6 row
+// nothing. Given an IPv4 whois feed of AS64500 whose list holds its IPv4 range, when asn.mmdb later lists only an IPv6 row
 // for the AS and the feed's pre-script empties its copy to zero bytes and exits 0, then the run publishes the list empty.
 func TestAnOnlyNoPrefixWhoisFeedWhoseScriptWritesNothingPublishesItsListEmpty(t *testing.T) {
 	stage, _, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 	feed := testFeed("ipv4", "enabled", "whois", "AS64500")
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := run(stage, feed, "none"); got.Disposition != "changed" {
@@ -25,7 +27,7 @@ func TestAnOnlyNoPrefixWhoisFeedWhoseScriptWritesNothingPublishesItsListEmpty(t 
 	if before := readFile(t, list); before != "198.51.100.0/24\n" {
 		t.Fatalf("the list = %q, want the AS's range", before)
 	}
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 	writePreScript(t, stage, &feed, ": > \"$1\"\n")
 	got := run(stage, feed, "none")
 	if got.Disposition != "changed" || got.Reason != "" {
@@ -37,15 +39,15 @@ func TestAnOnlyNoPrefixWhoisFeedWhoseScriptWritesNothingPublishesItsListEmpty(t 
 }
 
 // Scenario (N3): a partial batch, an AS with no prefix of the family beside a populated AS and a failure.
-// Given an IPv4 whois feed of AS64500 (IPv6 rows only), AS64501 (an IPv4 range) and AS64599 (not in asn.csv), when it
+// Given an IPv4 whois feed of AS64500 (IPv6 rows only), AS64501 (an IPv4 range) and AS64599 (not in asn.mmdb), when it
 // runs, then the batch is partial (whois_partial) and its list holds the populated AS's range, and the update log says
 // nothing of AS64500 is in it, never that the last list stays.
 func TestAPartialBatchReportsTheASWithNoPrefixAsAbsentFromTheList(t *testing.T) {
 	stage := testStage(t)
 	var log bytes.Buffer
 	stage.Log = &log
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,V6Only,v6.example\n"+
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,V6Only,v6.example\n"+
 		"198.51.100.0,198.51.100.255,AS64501,V4Net,v4.example\n")
 	got := run(stage, testFeed("ipv4", "enabled", "whois", "AS64500,AS64501,AS64599"), "none")
 	if got.Reason != "whois_partial" {
@@ -64,22 +66,22 @@ func TestAPartialBatchReportsTheASWithNoPrefixAsAbsentFromTheList(t *testing.T) 
 }
 
 // Scenario (N4): a custom Domain/AS list with a live marker succeeds with a populated AS beside an AS with no prefix.
-// Given a custom IPv4 Domain/AS list of AS64500 and AS64501 whose run failed for AS64500 (not in asn.csv) and left the
-// live marker, when asn.csv later lists AS64500 with IPv6 rows only and the list runs again, then every entry resolved
+// Given a custom IPv4 Domain/AS list of AS64500 and AS64501 whose run failed for AS64500 (not in asn.mmdb) and left the
+// live marker, when asn.mmdb later lists AS64500 with IPv6 rows only and the list runs again, then every entry resolved
 // and the copy is AS64501's range as before (normalized_unchanged), but it is not the exclusive outcome: the custom
 // list's marker stands, as for any populated success.
 func TestACustomListsMarkerSurvivesAMixedNoPrefixSuccess(t *testing.T) {
 	stage, feed, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
 	v4 := "198.51.100.0,198.51.100.255,AS64501,V4Net,v4.example\n"
-	writeFile(t, stage.Fetcher.ASNCSV, v4)
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, v4)
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\nAS64501\n", ""
 	marker := filepath.Join(stage.Paths.FeedDir, "feed_v4.fail")
 	stage.Run(context.Background(), feed, Change{Force: "none"})
 	if !regularExists(marker) {
-		t.Fatal("no live marker after the run with AS64500 missing from asn.csv")
+		t.Fatal("no live marker after the run with AS64500 missing from asn.mmdb")
 	}
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,V6Only,v6.example\n"+v4)
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,V6Only,v6.example\n"+v4)
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "unchanged" || got.Reason != "normalized_unchanged" {
 		t.Fatalf("the mixed run = %+v, want unchanged with the same range", got)

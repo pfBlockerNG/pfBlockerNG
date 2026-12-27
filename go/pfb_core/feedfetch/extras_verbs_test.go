@@ -37,7 +37,6 @@ func TestAnExtrasVerbLogsEachFailureWithoutASecret(t *testing.T) {
 			"\nFailed to Download GeoLite2-Country-CSV.zip [ stage=fetch ",
 			"\nFailed to Download top-1m.csv [ stage=fetch ",
 			"\nFailed to Download asn.mmdb [ stage=fetch ",
-			"\nFailed to Download asn.csv [ stage=fetch ",
 			"Download Process Ended\n\n",
 		}},
 		{"bls", []string{"scheduled", "ex"}, []string{

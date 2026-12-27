@@ -169,7 +169,7 @@ func (u *updater) listStage(fetcher *feedfetch.Fetcher, cfg feedstage.Config) *f
 func (l *Loop) listsOwed(s *sharedLists, snap map[string]map[string]any, state updaterState) bool {
 	return feedplan.Owed(feedplan.Input{Trigger: "scheduled", Set: s.set, ScheduledOff: scheduledOff(snap), SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade,
 		Stage: &feedrun.Stage{Dirs: l.listDirs(), CountryDir: l.ccDir(),
-			Fetcher: &feedfetch.Fetcher{RsyncBin: l.RsyncBin, ASNCSV: filepath.Join(l.GeoIPDir, "asn.csv")}}})
+			Fetcher: &feedfetch.Fetcher{RsyncBin: l.RsyncBin, ASNDB: filepath.Join(l.GeoIPDir, "asn.mmdb")}}})
 }
 
 // planLists is changeDetection with shared feeds. An Update that builds owes its apply from here on: one that is cut off, or whose apply

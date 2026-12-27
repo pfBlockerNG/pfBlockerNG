@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Issue #4473: a run whose AS has no prefix of the feed's family says so in the update log, as information, and the run
@@ -22,9 +24,9 @@ func TestAnASWithNoPrefixIsReportedInTheUpdateLog(t *testing.T) {
 			stage := testStage(t)
 			var log bytes.Buffer
 			stage.Log = &log
-			csv := filepath.Join(t.TempDir(), "asn.csv")
-			writeFile(t, csv, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4only.net\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n")
-			stage.Fetcher.ASNCSV = csv
+			db := filepath.Join(t.TempDir(), "asn.mmdb")
+			geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4only.net\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n")
+			stage.Fetcher.ASNDB = db
 			got := run(stage, testFeed("ipv6", "enabled", "asn", tc.source), "none")
 			if got.Disposition != "changed" || got.Reason != "" {
 				t.Fatalf("the run = %+v, want changed and no failure reason", got)

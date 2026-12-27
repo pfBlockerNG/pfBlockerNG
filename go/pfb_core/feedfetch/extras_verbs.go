@@ -46,7 +46,7 @@ type ExtrasVerb struct {
 	Force             bool      // dcc: ExtrasConfig.Force
 	Log               io.Writer // what PHP's pfb_logger() writes to extraslog, whatever its log type; nil discards it
 	Errors            io.Writer // a failure's lines; nil: Log
-	ASNTable          func(ctx context.Context)
+	ASNTable          func(ctx context.Context, db string) bool
 	// Convert is the former PHP pfblockerng_uc_countries(), which dc and dcc run after their download (#4034); nil converts nothing.
 	Convert func(ctx context.Context) bool
 }
@@ -107,8 +107,6 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 			File: "top-1m.csv", Provider: s.Top1MProvider},
 		{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: v.GeoIPShare, Download: "asn.mmdb",
 			File: "asn.mmdb"},
-		{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.csv.gz?token=", Dir: v.GeoIPShare, Download: "asn.csv.gz",
-			File: "asn.csv"},
 	}
 	maxmind := s.MaxMindAccount != "" && s.MaxMindKey != ""
 	var keep []bool
@@ -116,7 +114,7 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 	case "dc":
 		return table[:2]
 	case "dcc":
-		keep = []bool{maxmind, maxmind, s.Top1M, s.ASNToken != "", s.ASNToken != ""}
+		keep = []bool{maxmind, maxmind, s.Top1M, s.ASNToken != ""}
 	case "bu":
 		if !maxmind {
 			log("\nTerminating MaxMind download due to invalid Account or Key")
@@ -130,7 +128,7 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 			log("\n  ASN Token not defined. Terminating Download. ")
 			return nil
 		}
-		return table[3:5]
+		return table[3:]
 	case "bl", "bls":
 		return v.blacklist(log)
 	}

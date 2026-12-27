@@ -16,7 +16,8 @@
 	"seed": {
 		"share/asn.mmdb": {
 			"b64": "AAFPTEQtTU1EQgCrze9NYXhNaW5kLmNvbQAAAAAAAAAA"
-		}
+		},
+		"share/asn.csv": "start_ip,end_ip,asn,name,domain\n"
 	},
 	"routes": {
 		"origin": {
@@ -45,7 +46,8 @@
 						"b64": "AAFPTEQtTU1EQgCrze9NYXhNaW5kLmNvbQAAAAAAAAAA"
 					},
 					"share/asn.mmdb.raw": null,
-					"db/asn.update": null
+					"db/asn.update": null,
+					"share/asn.csv": "start_ip,end_ip,asn,name,domain\n"
 				},
 				"requests": [
 					{

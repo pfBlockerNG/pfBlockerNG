@@ -21,7 +21,7 @@ func writePostScript(t *testing.T, stage *Stage, feed *Feed, body string) {
 }
 
 // Scenario: a pre-script leaves only a comment and the post-script removes its copy.
-// Given a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range, when asn.csv later lists only an IPv6 row
+// Given a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range, when asn.mmdb later lists only an IPv6 row
 // for the AS, the pre-script writes only a comment and the post-script removes its copy and exits 0, then the run is empty
 // and the last list stays, as it does when the post-script alone removes its copy.
 func TestAnOnlyNoPrefixBatchWhosePostScriptRemovesItsCopyAfterAPreScriptKeepsTheLastList(t *testing.T) {

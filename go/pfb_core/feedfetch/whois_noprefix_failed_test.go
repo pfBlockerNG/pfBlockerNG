@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Scenario (issue #4473): an AS with no prefix of the family is the only entry left once every other entry failed.
-// Given an IPv6 list of an AS that asn.csv lists with IPv4 rows only, beside a domain that does not resolve, an AS that
-// asn.csv does not list, or a batch that runs out of time after the AS, and the copy a previous run published, when the
+// Given an IPv6 list of an AS that asn.mmdb lists with IPv4 rows only, beside a domain that does not resolve, an AS that
+// asn.mmdb does not list, or a batch that runs out of time after the AS, and the copy a previous run published, when the
 // batch runs, then nothing resolved: the previous copy stays, the entry failure leaves the marker, and the AS with no
 // prefix never stands for a resolved list.
 func TestWhoisWithOnlyANoPrefixASLeftBesideFailuresResolvesNothing(t *testing.T) {
@@ -23,14 +24,12 @@ func TestWhoisWithOnlyANoPrefixASLeftBesideFailuresResolvesNothing(t *testing.T)
 		timeout    bool
 	}{
 		{"a domain that does not resolve", "AS64500,bad.invalid", false},
-		{"an AS asn.csv does not list", "AS64500,AS64599", false},
+		{"an AS asn.mmdb does not list", "AS64500,AS64599", false},
 		{"a batch that runs out of time after the AS", "AS64500,AS64501", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, feed, orig := whoisFixture(t)
-			if err := os.WriteFile(f.ASNCSV, []byte(noPrefixCSV), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			geoiptest.WriteASN(t, f.ASNDB, noPrefixRows)
 			f.Lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, errors.New("lookup failed") }
 			req := feedfetch.WhoisRequest{List: tc.list, IPv6: true}
 			if tc.timeout {

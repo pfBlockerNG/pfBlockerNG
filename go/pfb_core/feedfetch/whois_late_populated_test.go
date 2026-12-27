@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 review F3 (issue #4473): only an AS with no prefix of the family that is itself read past the whole-batch
@@ -21,9 +22,7 @@ import (
 // address is published, AS64500 is named as an AS with no IPv6 prefix, and no timeout is logged.
 func TestWhoisPublishesALatePopulatedEntryAfterANoPrefixASReadInTime(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	if err := os.WriteFile(f.ASNCSV, []byte(noPrefixCSV), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	geoiptest.WriteASN(t, f.ASNDB, noPrefixRows)
 	base, late := time.Unix(1_000_000, 0), false
 	f.Now = func() time.Time {
 		if late {

@@ -1,8 +1,0 @@
-{
-    "description": "An empty file gives no row, so it is a bad file: the previous table stays and nothing is logged as updated.",
-    "csv": "",
-    "expect": {
-        "table": "AS0 [ previous ]\n",
-        "log": ""
-    }
-}

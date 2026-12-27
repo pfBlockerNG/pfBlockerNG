@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Issue #5909: which lists were made with other settings than those of now.
@@ -13,8 +14,8 @@ import (
 // WHEN the list of a feed is empty because its AS has no prefix of the family THEN it counts as changed only once a setting has changed.
 func TestAListWithNoPrefixOfTheFamilyIsNoChangedSetting(t *testing.T) {
 	stage := testStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,V6Only,v6.example\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,V6Only,v6.example\n")
 	feed := testFeed("ipv4", "enabled", "whois", "AS64500")
 	if got := run(stage, feed, "none"); got.Disposition != "changed" {
 		t.Fatalf("the first run = %+v, want changed", got)

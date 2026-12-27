@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 review (issue #4473): only a batch whose every resolved entry is an AS with no prefix of the family publishes
@@ -27,8 +29,8 @@ func writePreScript(t *testing.T, stage *Stage, feed *Feed, body string) {
 // empty, as for any custom list whose script leaves no content, and the last list stays.
 func TestAPopulatedBatchWhoseScriptLeavesNoContentKeepsItsLastList(t *testing.T) {
 	stage, feed, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,V4Net,v4.example\n"+
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,V4Net,v4.example\n"+
 		"2001:db8::,2001:db8::ffff,AS64501,V6Only,v6.example\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\nAS64501\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
@@ -48,13 +50,13 @@ func TestAPopulatedBatchWhoseScriptLeavesNoContentKeepsItsLastList(t *testing.T)
 }
 
 // Scenario: the only AS has no prefix of the family, and a pre-script that succeeds and writes nothing.
-// Given a custom IPv4 Domain/AS list of AS64500, whose list holds its IPv4 range, when asn.csv later lists only an IPv6
+// Given a custom IPv4 Domain/AS list of AS64500, whose list holds its IPv4 range, when asn.mmdb later lists only an IPv6
 // row for the AS and the list's pre-script empties its copy to zero bytes and exits 0, then the batch resolved only an AS
 // with no IPv4 prefix and the script added nothing: the run publishes the list empty, not the stale range.
 func TestAnOnlyNoPrefixBatchWhoseScriptWritesNothingPublishesItsListEmpty(t *testing.T) {
 	stage, feed, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
@@ -63,7 +65,7 @@ func TestAnOnlyNoPrefixBatchWhoseScriptWritesNothingPublishesItsListEmpty(t *tes
 	if before := readFile(t, list); before != "198.51.100.0/24\n" {
 		t.Fatalf("the list = %q, want the AS's range", before)
 	}
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 	writePreScript(t, stage, &feed, ": > \"$1\"\n")
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "changed" || got.Reason != "" {
@@ -75,22 +77,22 @@ func TestAnOnlyNoPrefixBatchWhoseScriptWritesNothingPublishesItsListEmpty(t *tes
 }
 
 // Scenario: a custom Domain/AS list recovers from a failed run to an AS with no prefix of the family.
-// Given a custom IPv4 Domain/AS list of AS64500 that asn.csv did not list, so its run failed and left the live marker,
-// when asn.csv later lists only an IPv6 row for the AS and the list runs again, then the run succeeds and publishes the
+// Given a custom IPv4 Domain/AS list of AS64500 that asn.mmdb did not list, so its run failed and left the live marker,
+// when asn.mmdb later lists only an IPv6 row for the AS and the list runs again, then the run succeeds and publishes the
 // list empty, and the marker of the failure it recovered from is gone with it.
 func TestACustomListRecoveringToAnASWithNoPrefixClearsItsMarker(t *testing.T) {
 	stage, feed, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "203.0.113.0,203.0.113.255,AS64599,Other,other.example\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "203.0.113.0,203.0.113.255,AS64599,Other,other.example\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\n", ""
 	marker := filepath.Join(stage.Paths.FeedDir, "feed_v4.fail")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Reason != "whois_failed" {
-		t.Fatalf("the run of an AS asn.csv does not list = %+v, want whois_failed", got)
+		t.Fatalf("the run of an AS asn.mmdb does not list = %+v, want whois_failed", got)
 	}
 	if !regularExists(marker) {
 		t.Fatal("no live marker after the failed run")
 	}
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "changed" || got.Reason != "" {
 		t.Fatalf("the recovering run = %+v, want changed and no failure reason", got)
@@ -105,12 +107,12 @@ func TestACustomListRecoveringToAnASWithNoPrefixClearsItsMarker(t *testing.T) {
 
 // Scenario: a plain custom list emptied to a blank line is switched to a Domain/AS list of an AS with no prefix.
 // Given a custom IPv4 list whose address stays in its list after its text became a blank line (an emptied custom list
-// keeps its last list), when the list is switched to Domain/AS resolution of AS64500, which asn.csv lists with IPv6 rows
+// keeps its last list), when the list is switched to Domain/AS resolution of AS64500, which asn.mmdb lists with IPv6 rows
 // only, then the run is not reused for the same normalized newline: it publishes the list empty, not the stale address.
 func TestAnEmptiedCustomListSwitchedToAnASWithNoPrefixIsNotReused(t *testing.T) {
 	stage, feed, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 	feed.Custom, feed.CustomText, feed.Source = true, "198.51.100.1\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
@@ -134,15 +136,15 @@ func TestAnEmptiedCustomListSwitchedToAnASWithNoPrefixIsNotReused(t *testing.T) 
 }
 
 // Scenario: a batch of an AS with no prefix of the family beside failures only.
-// Given an IPv4 whois feed of AS64500, which asn.csv lists with IPv6 rows only, and a domain that never resolves, when it
+// Given an IPv4 whois feed of AS64500, which asn.mmdb lists with IPv6 rows only, and a domain that never resolves, when it
 // runs, then the batch fails and the last list stays, and the update log still says the AS has no IPv4 prefix, without
 // claiming the list was replaced.
 func TestAnASWithNoPrefixBesideFailuresIsStillReported(t *testing.T) {
 	stage := testStage(t)
 	var log bytes.Buffer
 	stage.Log = &log
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 	got := run(stage, testFeed("ipv4", "enabled", "whois", "AS64500,AS64599"), "none")
 	if got.Disposition != "failed" || got.Reason != "whois_failed" {
 		t.Fatalf("the run = %+v, want whois_failed", got)

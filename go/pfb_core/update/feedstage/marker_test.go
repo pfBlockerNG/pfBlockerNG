@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Scenario: a whois list resolves only in part, and its run then fails.
@@ -14,8 +16,8 @@ import (
 // whois left, as whoisconvert() leaves it whatever the run does next; the resolved copy is not published.
 func TestAPartialWhoisKeepsItsMarkerWhenTheRunFailsLater(t *testing.T) {
 	stage, feed, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_test.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

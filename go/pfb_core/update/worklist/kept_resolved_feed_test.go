@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Scenario Outline: a whois or asn feed set to Never or on Hold is resolved once (issue #5857)
@@ -27,11 +29,11 @@ func TestOnlyForcingAllFeedsResolvesAKeptFeedAgain(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					csv := filepath.Join(t.TempDir(), "asn.csv")
-					f.stage.Fetcher.ASNCSV = csv
+					db := filepath.Join(t.TempDir(), "asn.mmdb")
+					f.stage.Fetcher.ASNDB = db
 					asked := 0
 					answer := func(address string) {
-						writeFile(t, csv, address+","+address+",AS64500,Example,example.net\n")
+						geoiptest.WriteASN(t, db, address+","+address+",AS64500,Example,example.net\n")
 						f.stage.Fetcher.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 							asked++
 							return []netip.Addr{netip.MustParseAddr(address)}, nil

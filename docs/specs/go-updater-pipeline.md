@@ -487,6 +487,13 @@ unchanged. The read is strict (owner decision, 2026-12-13): a quote that is not 
 inside a quoted one, a quote still open at the end of the file, a read error, or a file with no row keeps the previous
 table and is written to the error log.*
 
+*Amendment 2026-12-27 (issue #291, to the two amendments above): `asn.mmdb` is the only ASN database that Core downloads, and
+the ASN table is made of its records, `asn` and `name`, instead of `asn.csv`. An AS keeps the first name the database gives it, in
+address order; a comma of a name stays, a quote is deleted, and a control character becomes a space. A record whose `asn` is not
+`AS<number>` adds no line. The table is made before the downloaded database is published: a database that cannot be read or names no
+AS, or a table that cannot be written, keeps both the database and the table in service and is written to the error log. The AS
+entries of lists take the networks of their AS from the same database.*
+
 *Amendment 2026-11-21 (issue #4149, owner decision): the `reputation` rows leave out a country's proxy and satellite
 lists (`A1_<ISO>`, `A2_<ISO>`), which today's PHP conversion never writes, so today's tab never offers them: the
 Reputation stage compares an offender's plain ISO code with the country list, now entry by entry rather than as a

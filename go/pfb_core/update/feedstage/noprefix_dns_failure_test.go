@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 review L6 (issue #4473): an AS with no prefix of the family beside a domain whose lookup fails keeps the
@@ -15,15 +17,15 @@ import (
 
 // Scenario: a whois feed whose domain stops resolving while its AS stops holding prefixes of the family.
 // Given an IPv4 whois feed of AS64500 and host.example whose list holds the AS's IPv4 range and the host's address, when
-// asn.csv later lists only an IPv6 row for the AS and the host's lookup fails, then the batch fails (whois_failed), the
+// asn.mmdb later lists only an IPv6 row for the AS and the host's lookup fails, then the batch fails (whois_failed), the
 // lookup ran for the host, the list's bytes are unchanged, and the update log names the AS with no IPv4 prefix and says the
 // last list stays.
 func TestAnASWithNoPrefixBesideAFailedLookupKeepsThePublishedList(t *testing.T) {
 	stage := testStage(t)
 	var log bytes.Buffer
 	stage.Log = &log
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 	lookups, fail := 0, false
 	stage.Fetcher.Lookup = func(_ context.Context, network, host string) ([]netip.Addr, error) {
 		lookups++
@@ -41,7 +43,7 @@ func TestAnASWithNoPrefixBesideAFailedLookupKeepsThePublishedList(t *testing.T) 
 	if !strings.Contains(before, "198.51.100.0/24") || !strings.Contains(before, "203.0.113.7") {
 		t.Fatalf("the list = %q, want the AS's range and the host's address", before)
 	}
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 	fail, lookups = true, 0
 	log.Reset()
 	got := run(stage, feed, "none")

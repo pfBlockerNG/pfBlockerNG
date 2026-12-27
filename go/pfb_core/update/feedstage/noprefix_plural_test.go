@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 review N2 (issue #4473): the no_prefixes line of two ASes with no prefix of the family says they have none.
@@ -12,8 +14,8 @@ func TestTheNoPrefixesLineOfTwoASesUsesThePlural(t *testing.T) {
 	stage := testStage(t)
 	var log bytes.Buffer
 	stage.Log = &log
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4.example\n"+
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4.example\n"+
 		"203.0.113.0,203.0.113.255,AS64502,V4Only,v4.example\n")
 	got := run(stage, testFeed("ipv6", "enabled", "whois", "AS64500,AS64502"), "none")
 	if got.Disposition != "changed" || got.Reason != "" {

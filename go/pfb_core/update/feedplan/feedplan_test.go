@@ -16,6 +16,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
@@ -46,7 +47,7 @@ func newWorld(t *testing.T) *world {
 	w.url = strings.Replace(server.URL, "127.0.0.1", "feed.example", 1) + "/list"
 	ip, data := t.TempDir(), t.TempDir()
 	w.Stage = &feedrun.Stage{Dirs: map[string]string{"ipv4": ip, "ipv6": ip, "dnsbl": t.TempDir()}, CountryDir: data, ScriptDirs: []string{t.TempDir()},
-		Fetcher: &feedfetch.Fetcher{RetryDelay: time.Nanosecond, ASNCSV: filepath.Join(data, "asn.csv"), Policy: feedfetch.Policy{LocalDirs: []string{data},
+		Fetcher: &feedfetch.Fetcher{RetryDelay: time.Nanosecond, ASNDB: filepath.Join(data, "asn.mmdb"), Policy: feedfetch.Policy{LocalDirs: []string{data},
 			Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")},
 			Resolve: func(context.Context, string) ([]netip.Addr, error) {
 				return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("1.1.1.1")}, nil
@@ -309,9 +310,10 @@ func TestNewDataReachesTheCountriesAndASNumbers(t *testing.T) {
 	}
 	for i, data := range []string{"192.0.2.0/24\n", "192.0.2.0/25\n", "192.0.2.0/25\n"} {
 		at := time.Unix(1_700_000_000+int64(i), 0)
-		for path, content := range map[string]string{filepath.Join(w.CountryDir, "NL_v4.txt"): data,
-			w.Fetcher.ASNCSV: fmt.Sprintf("198.51.100.0,198.51.100.%d,AS64500,Example,example.net\n", 255>>i)} {
-			w.write(path, content)
+		nlData := filepath.Join(w.CountryDir, "NL_v4.txt")
+		w.write(nlData, data)
+		geoiptest.WriteASN(t, w.Fetcher.ASNDB, fmt.Sprintf("198.51.100.0,198.51.100.%d,AS64500,Example,example.net\n", 255>>i))
+		for _, path := range []string{nlData, w.Fetcher.ASNDB} {
 			if err := os.Chtimes(path, at, at); err != nil {
 				t.Fatal(err)
 			}

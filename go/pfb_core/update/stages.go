@@ -303,10 +303,8 @@ func (u *updater) workList() error {
 		Locale: locale,
 		Convert: geoip.Conversion{Share: u.loop.GeoIPDir, CCDir: u.ccDir(), LogDir: cmp.Or(u.loop.LogDir, u.loop.GeoIPDir),
 			Locale: locale, Now: now, Log: u.extrasLog, Errors: extrasErrors}.Run,
-		ASNTable: func(ctx context.Context) {
-			u.asnConversion(now).Run(ctx)
-		},
-		Log: u.extrasLog, Errors: extrasErrors,
+		ASNTable: u.asnConversion(now).Run,
+		Log:      u.extrasLog, Errors: extrasErrors,
 	}
 	if u.req.Reach == "all" {
 		u.extras.Redownload = u.scope()
@@ -314,9 +312,9 @@ func (u *updater) workList() error {
 	return nil
 }
 
-// asnConversion is the ASN table conversion: asn.csv in the GeoIP share to the ASN choices file, logging to the Extras and error logs.
+// asnConversion makes the ASN choices file of an ASN database, logging to the Extras and error logs.
 func (u *updater) asnConversion(now time.Time) geoip.ASNTable {
-	return geoip.ASNTable{CSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), Table: u.loop.ASNTable, Now: now, Log: u.extrasLog, ErrLog: u.errors}
+	return geoip.ASNTable{Table: u.loop.ASNTable, Now: now, Log: u.extrasLog, ErrLog: u.errors}
 }
 
 // lineWriter is the main log and the transcript, as one writer.
@@ -383,7 +381,7 @@ func (u *updater) fetcher() (*feedfetch.Fetcher, error) {
 	ingest, policy := u.snap["ingest"], u.snap["policy/ip"]
 	f := &feedfetch.Fetcher{Policy: u.loop.FeedPolicy(ingest, u.snap["schedule"]), Lookup: loopLookup,
 		UserAgent: u.loop.UserAgent, RsyncBin: u.loop.RsyncBin, ProxyUnusable: flag(ingest, "proxyUnusable"), Sanity: flag(ingest, "feedSanity"),
-		ASNCSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), ETDir: u.db("ET"), ETMatchFile: u.db("match", "generated", "pfB_Match_ET_v4.txt")}
+		ASNDB: filepath.Join(u.loop.GeoIPDir, "asn.mmdb"), ETDir: u.db("ET"), ETMatchFile: u.db("match", "generated", "pfB_Match_ET_v4.txt")}
 	var err error
 	if f.Proxy, err = Proxy(ingest); err != nil {
 		return nil, err

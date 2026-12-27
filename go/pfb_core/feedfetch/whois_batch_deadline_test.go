@@ -9,21 +9,20 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 review L3 (issue #4473): a batch whose last AS with no prefix of the family finishes past the whole-batch
 // budget ran out of time; it never publishes the empty copy.
 
 // Scenario: the only entry, an AS with no prefix of the family, is read past the budget.
-// Given an IPv6 list of AS64500, which asn.csv lists with IPv4 rows only, a one-minute budget, a clock that reads the
+// Given an IPv6 list of AS64500, which asn.mmdb lists with IPv4 rows only, a one-minute budget, a clock that reads the
 // start for the batch's start and the entry's budget check and an hour on after the entry, and the copy a previous run
 // published, when the batch runs, then the batch timed out: it fails, the previous copy stays, the marker is left, and
 // the update and error logs record the timeout.
 func TestWhoisWhoseLastNoPrefixASEndsPastTheBudgetTimesOut(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	if err := os.WriteFile(f.ASNCSV, []byte(noPrefixCSV), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	geoiptest.WriteASN(t, f.ASNDB, noPrefixRows)
 	base, calls := time.Unix(1_000_000, 0), 0
 	f.Now = func() time.Time {
 		calls++

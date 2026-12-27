@@ -81,10 +81,11 @@ type Fetcher struct {
 	// Whois only.
 	Lookup    func(ctx context.Context, network, host string) ([]netip.Addr, error) // one family's addresses ("ip4" or "ip6"); nil is the system resolver
 	Now       func() time.Time                                                      // the batch clock; nil is time.Now
-	ASNCSV    string                                                                // the IPinfo asn.csv the AS entries are read from
-	EnsureASN func(ctx context.Context)                                             // the first-use asn.csv download; nil leaves a missing file missing
+	ASNDB     string                                                                // IPinfo's asn.mmdb, which the AS entries are read from
+	EnsureASN func(ctx context.Context)                                             // the first-use asn.mmdb download; nil leaves a missing file missing
 
-	extractMax int64 // test seam: the per-file ceiling of an extraction; zero is maxExtract
+	asns       asnMap // made of ASNDB at the first AS entry
+	extractMax int64  // test seam: the per-file ceiling of an extraction; zero is maxExtract
 }
 
 // Request is one feed's source as the Outpost translated it.

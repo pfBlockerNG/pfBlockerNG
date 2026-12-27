@@ -14,8 +14,8 @@ package feedfetch_test
 //	                      kind - "nxdomain" (the lookup fails), "nxdomain-exit0" (the shell stand-in prints the failure
 //	                      text and exits 0; the lookup fails), "blocks" (never returns on its own: only the batch deadline
 //	                      ends it) - or {addresses, takes}: answers after taking that many seconds of the batch clock.
-//	asn_csv               optional string: the file's content (absent: the file does not exist).
-//	asn_csv_after_download optional string: what the first-use download writes (absent: it writes nothing).
+//	asn_rows              optional string: what asn.mmdb holds, as geoiptest.WriteASN takes it (absent: the file does not exist).
+//	asn_rows_after_download optional string: what the first-use download writes (absent: it writes nothing).
 //	seed, seed_bk         optional strings: the published copy ".orig" and an earlier backup ".bk" before the run.
 //	expect                orig (the published bytes), found (at least one entry resolved), fail (".fail" present),
 //	                      lookups ["A name" | "AAAA name"] in order, error_log [lines], and optionally
@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 const (
@@ -62,17 +63,17 @@ type whoisExpect struct {
 }
 
 type whoisCase struct {
-	Schema              int                        `json:"schema"`
-	Description         string                     `json:"description"`
-	VType               string                     `json:"vtype"`
-	List                string                     `json:"list"`
-	WhoisBatchTimeout   *string                    `json:"whoisbatchtimeout"`
-	Hosts               map[string]json.RawMessage `json:"hosts"`
-	ASNCSV              *string                    `json:"asn_csv"`
-	ASNCSVAfterDownload *string                    `json:"asn_csv_after_download"`
-	Seed                *string                    `json:"seed"`
-	SeedBk              *string                    `json:"seed_bk"`
-	Expect              whoisExpect                `json:"expect"`
+	Schema               int                        `json:"schema"`
+	Description          string                     `json:"description"`
+	VType                string                     `json:"vtype"`
+	List                 string                     `json:"list"`
+	WhoisBatchTimeout    *string                    `json:"whoisbatchtimeout"`
+	Hosts                map[string]json.RawMessage `json:"hosts"`
+	ASNRows              *string                    `json:"asn_rows"`
+	ASNRowsAfterDownload *string                    `json:"asn_rows_after_download"`
+	Seed                 *string                    `json:"seed"`
+	SeedBk               *string                    `json:"seed_bk"`
+	Expect               whoisExpect                `json:"expect"`
 }
 
 // whoisHost is one hosts value, decoded.
@@ -127,7 +128,7 @@ func TestWhoisCorpus(t *testing.T) {
 func TestWhoisCorpusCoversTheMatrix(t *testing.T) {
 	for _, name := range []string{
 		"domain-v4", "domain-v6", "domain-unresolvable-no-seed", "domain-unresolvable-seed-restored", "as-v4", "as-v6",
-		"as-spellings", "as-invalid", "as-no-rows", "asn-csv-missing", "mixed-partial-success", "blank-entries-skipped",
+		"as-spellings", "as-invalid", "as-no-rows", "asn-database-missing", "mixed-partial-success", "blank-entries-skipped",
 		"budget-expiry-after-first-entry", "budget-override-abc", "budget-override-zero", "budget-override-padded",
 		"domain-nxdomain-text-exit-zero", "hostile-shell-metacharacters", "hostile-as-regex-metacharacters",
 		"hostile-long-list", "hostile-unicode-domain",
@@ -157,7 +158,7 @@ func runWhoisCase(t *testing.T, file string) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	asnPath := filepath.Join(base, "asn.csv")
+	asnPath := filepath.Join(base, "asn.mmdb")
 	write := func(path string, content *string) {
 		if content == nil {
 			return
@@ -168,7 +169,12 @@ func runWhoisCase(t *testing.T, file string) {
 	}
 	write(filepath.Join(dir, name+".orig"), sc.Seed)
 	write(filepath.Join(dir, name+".bk"), sc.SeedBk)
-	write(asnPath, sc.ASNCSV)
+	asns := func(rows *string) {
+		if rows != nil {
+			geoiptest.WriteASN(t, asnPath, *rows)
+		}
+	}
+	asns(sc.ASNRows)
 
 	hosts := map[string]whoisHost{}
 	for host, rawHost := range sc.Hosts {
@@ -179,11 +185,11 @@ func runWhoisCase(t *testing.T, file string) {
 	first := -1
 	downloads := 0
 	f := &feedfetch.Fetcher{
-		Now:    func() time.Time { return clock },
-		ASNCSV: asnPath,
+		Now:   func() time.Time { return clock },
+		ASNDB: asnPath,
 		EnsureASN: func(context.Context) {
 			downloads++
-			write(asnPath, sc.ASNCSVAfterDownload)
+			asns(sc.ASNRowsAfterDownload)
 		},
 		Lookup: func(ctx context.Context, network, host string) ([]netip.Addr, error) {
 			kind := map[string]string{"ip4": "A", "ip6": "AAAA"}[network]
@@ -261,7 +267,7 @@ func runWhoisCase(t *testing.T, file string) {
 		t.Errorf("lookups\n got %q\nwant %q", lookups, exp.Lookups)
 	}
 	if downloads != exp.Downloads {
-		t.Errorf("asn.csv downloads = %d, want %d", downloads, exp.Downloads)
+		t.Errorf("asn.mmdb downloads = %d, want %d", downloads, exp.Downloads)
 	}
 	if !slices.Equal(res.ErrorLog, exp.ErrorLog) {
 		t.Errorf("error log\n got %q\nwant %q", res.ErrorLog, exp.ErrorLog)

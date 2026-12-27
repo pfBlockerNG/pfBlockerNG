@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // A caller's cancellation while the IP post-script runs fails the feed as cancelled and publishes nothing.
@@ -123,14 +125,14 @@ func TestDownloadThatIsNoRegularFileIsRefused(t *testing.T) {
 }
 
 // Scenario (issue #4473): an ASN feed's AS stops holding prefixes of the feed's family.
-// Given an IPv6 ASN feed whose AS had an IPv6 range, when asn.csv later lists only IPv4 rows for that AS and the feed runs
+// Given an IPv6 ASN feed whose AS had an IPv6 range, when asn.mmdb later lists only IPv4 rows for that AS and the feed runs
 // again, then the run is no failure: it publishes the feed's list empty, as the AS holds no IPv6 prefix, and leaves no
 // failure marker.
 func TestAnASNFeedWithNoPrefixOfItsFamilyPublishesAnEmptyList(t *testing.T) {
 	stage := testStage(t)
-	csv := filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, csv, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
-	stage.Fetcher.ASNCSV = csv
+	db := filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, db, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = db
 	feed := testFeed("ipv6", "enabled", "asn", "AS64500")
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v6.parsed.ip")
 	if got := run(stage, feed, "none"); got.Disposition != "changed" || got.Entries != 1 {
@@ -139,7 +141,7 @@ func TestAnASNFeedWithNoPrefixOfItsFamilyPublishesAnEmptyList(t *testing.T) {
 	if before := readFile(t, list); before == "" {
 		t.Fatal("the list is empty while the AS holds an IPv6 range")
 	}
-	writeFile(t, csv, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 	got := run(stage, feed, "none")
 	if got.Disposition != "changed" || got.Reason != "" {
 		t.Fatalf("the run of an AS with no IPv6 prefix = %+v, want changed and no failure reason", got)
@@ -157,9 +159,9 @@ func TestAnASNFeedWithNoPrefixOfItsFamilyPublishesAnEmptyList(t *testing.T) {
 // not whois_partial: it is changed and publishes the populated AS's prefix.
 func TestAnASWithNoPrefixBesideAPopulatedOneIsNotAPartialWhois(t *testing.T) {
 	stage := testStage(t)
-	csv := filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, csv, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4only.net\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n")
-	stage.Fetcher.ASNCSV = csv
+	db := filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4only.net\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n")
+	stage.Fetcher.ASNDB = db
 	got := run(stage, testFeed("ipv6", "enabled", "whois", "AS64500,AS64501"), "none")
 	if got.Disposition != "changed" || got.Reason != "" || got.Entries != 1 {
 		t.Fatalf("the run = %+v, want changed with the populated AS's one entry, not whois_partial", got)

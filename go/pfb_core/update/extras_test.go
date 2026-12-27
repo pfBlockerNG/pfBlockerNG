@@ -306,23 +306,23 @@ func TestTheCountryConversionRunsWhenItsSourceChanged(t *testing.T) {
 	}
 }
 
-// Scenario: the ASN conversion is handed to the download, which runs it after a new asn.csv only.
+// Scenario: the ASN conversion is handed to the download, which runs it of a new database.
 func TestTheASNConversionIsHandedToTheDownload(t *testing.T) {
 	t.Parallel()
 	x := extrasBox(t)
-	ran := false
-	x.ASNTable = func(context.Context) { ran = true }
+	of := ""
+	x.ASNTable = func(_ context.Context, db string) bool { of = db; return true }
 	x.RunVerb = func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if v.ASNTable == nil {
 			t.Error("the verb carries no ASN conversion")
 		} else {
-			v.ASNTable(ctx)
+			v.ASNTable(ctx, "/share/new")
 		}
 		return 0, feedfetch.ExtrasResult{OK: true}
 	}
 	x.Stage(context.Background(), []string{"extra:dcc"})
-	if !ran {
-		t.Error("the ASN conversion did not reach the download")
+	if of != "/share/new" {
+		t.Errorf("the ASN conversion ran of %q, want the database the download gave it", of)
 	}
 }
 

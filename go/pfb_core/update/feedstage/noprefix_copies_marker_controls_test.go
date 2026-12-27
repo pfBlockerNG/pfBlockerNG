@@ -4,6 +4,8 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 review L1 and L4 (issue #4473), controls: devel's placeholder rule still decides every result but the exclusive
@@ -31,7 +33,7 @@ func TestAFeedThatIsNotAnOnlyNoPrefixWhoisKeepsTheDevelPlaceholderRule(t *testin
 	}
 }
 
-// Given an IPv4 whois feed of AS64500 whose list holds its IPv4 range, when asn.csv later lists only an IPv6 row for the AS,
+// Given an IPv4 whois feed of AS64500 whose list holds its IPv4 range, when asn.mmdb later lists only an IPv6 row for the AS,
 // the pre-script writes only a comment and the post-script leaves its copy or empties it, then every copy holds nothing:
 // the list is published empty.
 func TestAnOnlyNoPrefixWhoisFeedWhoseCopiesHoldNothingPublishesItsListEmpty(t *testing.T) {
@@ -41,14 +43,14 @@ func TestAnOnlyNoPrefixWhoisFeedWhoseCopiesHoldNothingPublishesItsListEmpty(t *t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stage, _, _ := localStage(t)
-			stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-			writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+			stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+			geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 			feed := testFeed("ipv4", "enabled", "whois", "AS64500")
 			list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 			if got := run(stage, feed, "none"); got.Disposition != "changed" {
 				t.Fatalf("the run while the AS holds an IPv4 range = %+v, want changed", got)
 			}
-			writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+			geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 			writePreScript(t, stage, &feed, "printf '# nothing left\\n' > \"$1\"\n")
 			writePostScript(t, stage, &feed, tc.post)
 			got := stage.Run(context.Background(), feed, Change{Force: "none"})
@@ -62,7 +64,7 @@ func TestAnOnlyNoPrefixWhoisFeedWhoseCopiesHoldNothingPublishesItsListEmpty(t *t
 	}
 }
 
-// Given a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range and whose marker stands, when asn.csv later
+// Given a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range and whose marker stands, when asn.mmdb later
 // lists only an IPv6 row for the AS, then: the list published empty clears the marker; a post-script that removes its copy
 // keeps the last list and the marker.
 func TestACustomListsMarkerClearsOnlyWithItsPublishedNoPrefixList(t *testing.T) {
@@ -95,19 +97,19 @@ func TestACustomListsMarkerClearsOnlyWithItsPublishedNoPrefixList(t *testing.T) 
 }
 
 // Given an IPv4 whois feed, not a custom list, of AS64500 whose list holds its IPv4 range and whose marker stands, when
-// asn.csv later lists only an IPv6 row for the AS and its pre-script exits 1, then the run fails at the script and the
+// asn.mmdb later lists only an IPv6 row for the AS and its pre-script exits 1, then the run fails at the script and the
 // marker is cleared, as on devel: a whois feed's resolved batch removes it whatever a later step does.
 func TestAWhoisFeedsMarkerClearsAsOnDevelWhenItsPreScriptFails(t *testing.T) {
 	stage, _, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 	feed := testFeed("ipv4", "enabled", "whois", "AS64500")
 	if got := run(stage, feed, "none"); got.Disposition != "changed" {
 		t.Fatalf("the run while the AS holds an IPv4 range = %+v, want changed", got)
 	}
 	marker := filepath.Join(stage.Paths.FeedDir, "feed_v4.fail")
 	writeFile(t, marker, "")
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 	writePreScript(t, stage, &feed, "exit 1\n")
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "failed" || got.Reason != "script_failed" {
@@ -118,7 +120,7 @@ func TestAWhoisFeedsMarkerClearsAsOnDevelWhenItsPreScriptFails(t *testing.T) {
 	}
 }
 
-// Given a custom IPv4 Domain/AS list of AS64500 whose list was published empty once asn.csv listed only an IPv6 row for the
+// Given a custom IPv4 Domain/AS list of AS64500 whose list was published empty once asn.mmdb listed only an IPv6 row for the
 // AS, when a marker is left again and the list runs once more with the same input, then the run reuses the normalized
 // result (unchanged), which is the published exclusive outcome: the marker is cleared.
 func TestACustomListsMarkerClearsWhenItsNoPrefixListIsReusedUnchanged(t *testing.T) {

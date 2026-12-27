@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
@@ -81,7 +82,7 @@ func TestACountryWithoutDataFollowsTheSettings(t *testing.T) {
 // all, keeps the last list and says which it was.
 func TestAnASNumberIsTakenFromTheASNData(t *testing.T) {
 	stage := testStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
 	l := &feedset.List{Kind: "ipv4", Stem: "asn-AS64500", Name: "AS64500", Origin: feedset.ASN, Ref: "AS64500", State: "enabled", Format: "auto"}
 	run := func(want, reason string) {
 		t.Helper()
@@ -93,10 +94,10 @@ func TestAnASNumberIsTakenFromTheASNData(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(stage.Dirs["ipv4"], l.Stem+".parsed.ip")); !os.IsNotExist(err) {
 		t.Fatalf("a run without data left a list (%v)", err)
 	}
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 	run(Changed, "")
 	run(Unchanged, "")
-	writeFile(t, stage.Fetcher.ASNCSV, "203.0.113.0,203.0.113.255,AS64501,Other,other.example\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "203.0.113.0,203.0.113.255,AS64501,Other,other.example\n")
 	run(Failed, "asn_not_in_data")
 	if list := parsedList(t, stage, l); list != "198.51.100.0/24\n" {
 		t.Errorf("the list = %q, want the last ranges", list)

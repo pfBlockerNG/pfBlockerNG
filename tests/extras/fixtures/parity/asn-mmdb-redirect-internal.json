@@ -1,0 +1,71 @@
+{
+	"schema": 1,
+	"description": "A redirect to a host with an internal address is refused before it is fetched: asn.mmdb stays.",
+	"hosts": {
+		"ipinfo.io": [
+			"127.0.0.1",
+			"203.0.113.5"
+		],
+		"internal.example": [
+			"127.0.0.1",
+			"10.1.2.3"
+		]
+	},
+	"servers": [
+		"origin",
+		"target"
+	],
+	"settings": {
+		"asn_token": "tok123"
+	},
+	"seed": {
+		"share/asn.mmdb": {
+			"b64": "AAFPTEQtTU1EQgCrze9NYXhNaW5kLmNvbQAAAAAAAAAA"
+		}
+	},
+	"routes": {
+		"origin": {
+			"/data/free/asn.mmdb": {
+				"status": 302,
+				"location": "http://internal.example:{port:target}/hop"
+			}
+		},
+		"target": {
+			"/hop": {
+				"body": "PWNED\n"
+			}
+		}
+	},
+	"steps": [
+		{
+			"run": "download",
+			"extras": [
+				{
+					"url": "http://ipinfo.io:{port:origin}/data/free/asn.mmdb?token=",
+					"file_dwn": "asn.mmdb",
+					"file": "asn.mmdb",
+					"folder": "share",
+					"type": "asn"
+				}
+			],
+			"expect": {
+				"ok": false,
+				"files": {
+					"share/asn.mmdb": {
+						"b64": "AAFPTEQtTU1EQgCrze9NYXhNaW5kLmNvbQAAAAAAAAAA"
+					},
+					"db/asn.update": null
+				},
+				"requests": [
+					{
+						"server": "origin",
+						"path": "/data/free/asn.mmdb",
+						"query": "token=tok123"
+					}
+				],
+				"reason": "feed host resolves to a non-permitted address",
+				"stage": "fetch"
+			}
+		}
+	]
+}

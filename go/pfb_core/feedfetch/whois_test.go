@@ -4,7 +4,6 @@ package feedfetch_test
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"net/netip"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 func TestWhoisBudgetReadsTheOverrideAsTheShellDoes(t *testing.T) {
@@ -48,7 +48,7 @@ func whoisFixture(t *testing.T) (*feedfetch.Fetcher, feedfetch.Feed, string) {
 	t.Helper()
 	dir := t.TempDir()
 	f := &feedfetch.Fetcher{
-		ASNCSV: filepath.Join(t.TempDir(), "asn.csv"),
+		ASNDB: filepath.Join(t.TempDir(), "asn.mmdb"),
 		Lookup: func(_ context.Context, network, _ string) ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("203.0.113.5"), netip.MustParseAddr("2001:db8::5")}, nil
 		},
@@ -89,7 +89,7 @@ func TestWhoisRefusesAFeedNameThatIsNotAWord(t *testing.T) {
 			t.Errorf("feed name %q accepted", name)
 		}
 	}
-	if entries, _ := os.ReadDir(filepath.Dir(feed.Dir)); len(entries) != 2 { // the feed and asn.csv directories only
+	if entries, _ := os.ReadDir(filepath.Dir(feed.Dir)); len(entries) != 2 { // the feed and asn.mmdb directories only
 		t.Errorf("a refused name left files behind: %v", entries)
 	}
 	if entries, _ := os.ReadDir(feed.Dir); len(entries) != 0 {
@@ -97,13 +97,13 @@ func TestWhoisRefusesAFeedNameThatIsNotAWord(t *testing.T) {
 	}
 }
 
-func TestWhoisWithoutADownloadHookLeavesASNCSVMissing(t *testing.T) {
+func TestWhoisWithoutADownloadHookLeavesASNDBMissing(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
 	if err := os.WriteFile(orig, []byte("198.51.100.7\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500"})
-	want := []string{"Database ASN [ asn.csv ] not found. Register for IPinfo Token."}
+	want := []string{"Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."}
 	if !reflect.DeepEqual(res.ErrorLog, want) {
 		t.Errorf("error log = %q, want %q", res.ErrorLog, want)
 	}
@@ -203,64 +203,29 @@ func TestWhoisCancelsALookupInFlightWithTheBatch(t *testing.T) {
 	}
 }
 
-// asn.csv is a regular file or it is missing: a directory of that name sends the entry down the missing path.
-func TestWhoisTreatsADirectoryAsAMissingASNCSV(t *testing.T) {
+// asn.mmdb is a regular file or it is missing: a directory of that name sends the entry down the missing path.
+func TestWhoisTreatsADirectoryAsAMissingASNDB(t *testing.T) {
 	f, feed, _ := whoisFixture(t)
-	if err := os.Mkdir(f.ASNCSV, 0o700); err != nil {
+	if err := os.Mkdir(f.ASNDB, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	downloads := 0
 	f.EnsureASN = func(context.Context) { downloads++ }
 	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500"})
-	want := []string{"Database ASN [ asn.csv ] not found. Register for IPinfo Token."}
+	want := []string{"Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."}
 	if downloads != 1 || !reflect.DeepEqual(res.ErrorLog, want) || !res.Failed || res.Found {
 		t.Errorf("downloads=%d error log=%q Failed=%v Found=%v, want one download, the missing-database error, the entry failed",
 			downloads, res.ErrorLog, res.Failed, res.Found)
 	}
 }
 
-// Every AS entry reads asn.csv whole, and the real file has hundreds of thousands of rows: the scan allocates nothing
-// per row.
-func TestWhoisScansASNCSVWithoutAllocatingPerRow(t *testing.T) {
-	f, feed, _ := whoisFixture(t)
-	var csv strings.Builder
-	for i := range 50_000 {
-		fmt.Fprintf(&csv, "10.%d.%d.0,10.%d.%d.255,AS%d,Net%d,net%d.example\n", i/256%256, i%256, i/256%256, i%256, 100_000+i, i, i)
-	}
-	if err := os.WriteFile(f.ASNCSV, []byte(csv.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	allocs := testing.AllocsPerRun(3, func() {
-		f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500"})
-	})
-	if allocs > 1000 {
-		t.Errorf("a scan of 50000 rows made %.0f allocations, want a few, not one per row", allocs)
-	}
-}
-
-// A row longer than any buffer a scanner starts with is still read, as grep reads it.
-func TestWhoisReadsAnASNCSVRowLongerThanAScannerBuffer(t *testing.T) {
-	f, feed, orig := whoisFixture(t)
-	long := "203.0.113.64,203.0.113.127,AS64500," + strings.Repeat("x", 300_000) + ",example.net\n"
-	if err := os.WriteFile(f.ASNCSV, []byte(long+"203.0.113.200,203.0.113.255,AS64500,Net,net.example\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500"})
-	want := "203.0.113.64-203.0.113.127\n203.0.113.200-203.0.113.255\n"
-	if got, _ := os.ReadFile(orig); string(got) != want || !res.Found {
-		t.Errorf("published %q (found %v), want %q", got, res.Found, want)
-	}
-}
-
-// Scenario (issue #4473): an AS that asn.csv knows has no range of the list's family.
-// Given an IPv6 list of one AS whose asn.csv rows are all IPv4, and the range a previous run published, when the batch
+// Scenario (issue #4473): an AS that asn.mmdb knows has no range of the list's family.
+// Given an IPv6 list of one AS whose asn.mmdb rows are all IPv4, and the range a previous run published, when the batch
 // runs, then the AS publishes an empty list for the family: the entry resolved, nothing failed, no ".fail" marker is left
 // and the previous range is gone, as the AS no longer holds it.
 func TestWhoisPublishesAnEmptyListForAKnownASWithNoPrefixOfTheFamily(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	if err := os.WriteFile(f.ASNCSV, []byte("start_ip,end_ip,asn,name,domain\n203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	geoiptest.WriteASN(t, f.ASNDB, "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n")
 	if err := os.WriteFile(orig, []byte("2001:db8::-2001:db8::ffff\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -285,11 +250,9 @@ func TestWhoisPublishesAnEmptyListForAKnownASWithNoPrefixOfTheFamily(t *testing.
 // range is published and the batch is not partial: nothing failed and no marker is left.
 func TestWhoisKeepsAPopulatedASBesideAnASWithNoPrefixOfTheFamily(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	csv := "start_ip,end_ip,asn,name,domain\n203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n" +
+	rows := "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n" +
 		"2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n"
-	if err := os.WriteFile(f.ASNCSV, []byte(csv), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	geoiptest.WriteASN(t, f.ASNDB, rows)
 	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500,AS64501", IPv6: true})
 	if res.Failed || !res.Found {
 		t.Errorf("Failed=%v Found=%v, want the batch whole: an AS with no prefix of the family is no failed entry",
@@ -298,7 +261,7 @@ func TestWhoisKeepsAPopulatedASBesideAnASWithNoPrefixOfTheFamily(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(feed.Dir, feed.Name+".fail")); !os.IsNotExist(err) {
 		t.Errorf("the failure marker stands (%v), want none", err)
 	}
-	if got, _ := os.ReadFile(orig); string(got) != "2001:db8:1::-2001:db8:1::ffff\n" {
+	if got, _ := os.ReadFile(orig); string(got) != "2001:db8:1::/112\n" {
 		t.Errorf("published copy = %q, want the populated AS's range", got)
 	}
 }

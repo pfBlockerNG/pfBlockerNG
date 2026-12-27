@@ -2,86 +2,95 @@ package geoip
 
 import (
 	"bytes"
-	"cmp"
 	"context"
-	"encoding/csv"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
-// ASNTable ports the former `pfblockerng.sh asn_table`: IPinfo's asn.csv becomes pfblockerng_asn.txt, the AS choices the IP page's ASN
-// field offers, one "AS<number> [ <name> ]" line per AS number.
-type ASNTable struct {
-	CSV    string    // asn.csv ($pathasncsv)
-	Table  string    // pfblockerng_asn.txt ($pathasntable)
-	Now    time.Time // the Extras log line's time
-	Log    io.Writer // the Extras log
-	ErrLog io.Writer // the error log: a file that cannot be read as CSV is reported here
+// EachASNetwork calls each for every network of the ASN database db (IPinfo's asn.mmdb), IPv4 before IPv6 and in address order, with its AS
+// ("AS64500") and the name of that AS, either of them "" when the database has none. The error is a database that cannot be read whole: each
+// was then called for a part of the networks, or for none.
+func EachASNetwork(db string, each func(asn, name string, network netip.Prefix)) error {
+	if info, err := os.Stat(db); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	reader, err := maxminddb.Open(db)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	type record struct {
+		ASN  string `maxminddb:"asn"`
+		Name string `maxminddb:"name"`
+	}
+	seen := map[uintptr]record{} // networks share records: each is decoded once
+	for res := range reader.Networks() {
+		rec, ok := seen[res.Offset()]
+		if !ok {
+			if err := res.Decode(&rec); err != nil {
+				return err
+			}
+			seen[res.Offset()] = rec
+		}
+		each(rec.ASN, rec.Name, res.Prefix())
+	}
+	return nil
 }
 
-// Run converts asn.csv when it is a file, and publishes the table whole: false leaves the previous table in place, where
-// today's shell truncates it first. It is release/4.0's asn_table over every record after the first: the asn and name columns
-// of each record read as CSV, then
-//
-//	sort -nu | tr -d '"' | sed -e 's/,/ [ /' -e 's/$/ ]/' -e 's/^/AS/'
-//
-// read byte by byte, as the C locale reads it: the first two bytes of the asn field come off, not the first two characters,
-// and a number has no thousands separator. The table is a new file of mode 0644 renamed over the path, where the shell's >
-// keeps the old file's mode and writes through a symbolic link.
-//
-// The read is strict CSV: a quote opens a field only at its start, and inside it "" is a quote. Any other quote, a field still
-// open at the end of the file, or a read error is a bad file: the previous table stays and the failure is logged. IPinfo's
-// CSV writer never emits a bare quote. A file that gives no row at all is a bad download too: the previous table stays.
-func (a ASNTable) Run(ctx context.Context) bool {
-	if info, err := os.Stat(a.CSV); err != nil || !info.Mode().IsRegular() {
+// ASNTable writes pfblockerng_asn.txt, the AS choices the IP page's ASN field offers: one "AS<number> [ <name> ]" line per AS number.
+type ASNTable struct {
+	Table  string    // pfblockerng_asn.txt ($pathasntable)
+	Now    time.Time // the time of the log lines
+	Log    io.Writer // the Extras log
+	ErrLog io.Writer // the error log: says why the table was not updated
+}
+
+// Run makes the table of the ASN database db and publishes it whole: a new file of mode 0644, renamed over the path. False leaves the
+// previous table in place: the database cannot be read or names no AS, the table cannot be written, or ctx has ended. The lines are in the
+// order of the AS numbers. An AS has the first name that the database gives it, less its quotes, as release/4.0's asn_table had it.
+func (a ASNTable) Run(ctx context.Context, db string) bool {
+	names := map[uint64]string{}
+	err := EachASNetwork(db, func(asn, name string, _ netip.Prefix) {
+		digits, as := strings.CutPrefix(asn, "AS")
+		number, err := strconv.ParseUint(digits, 10, 32)
+		if as && err == nil && names[number] == "" {
+			names[number] = name
+		}
+	})
+	if err != nil || len(names) == 0 {
+		a.notUpdated(db + " could not be read as an ASN database")
 		return false
 	}
-	f, err := os.Open(a.CSV)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	first := map[sortNumber][]byte{} // sort -nu keeps the first line of each value, in file order
-	r := csv.NewReader(f)
-	r.FieldsPerRecord, r.ReuseRecord = -1, true
-	for n := 0; ; n++ {
-		if n%4096 == 0 && ctx.Err() != nil {
-			return false
-		}
-		rec, err := r.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			a.logUnreadable()
-			return false
-		}
-		if n == 0 || len(rec) < 3 || len(rec[2]) == 0 {
-			continue
-		}
-		row := asnRow(rec)
-		if key := readNumber(row); first[key] == nil {
-			first[key] = row
-		}
-	}
-	if len(first) == 0 { // no row gives a line: an empty or header-only file is a bad download, not an empty table
-		a.logUnreadable()
-		return false
-	}
-	keys := slices.SortedFunc(maps.Keys(first), sortNumber.cmp)
 	var out bytes.Buffer
-	for _, k := range keys {
-		out.WriteString("AS")
-		out.Write(bytes.Replace(bytes.ReplaceAll(first[k], []byte(`"`), nil), []byte(","), []byte(" [ "), 1))
-		out.WriteString(" ]\n")
+	for _, number := range slices.Sorted(maps.Keys(names)) {
+		fmt.Fprintf(&out, "AS%d [ %s ]\n", number, strings.Map(func(r rune) rune {
+			switch {
+			case r == '"':
+				return -1
+			case unicode.IsControl(r):
+				return ' '
+			}
+			return r
+		}, names[number]))
 	}
-	if !a.publish(ctx, out.Bytes()) {
+	if err := a.publish(ctx, out.Bytes()); err != nil {
+		if ctx.Err() == nil {
+			a.notUpdated("it could not be written")
+		}
 		return false
 	}
 	if a.Log != nil {
@@ -90,18 +99,17 @@ func (a ASNTable) Run(ctx context.Context) bool {
 	return true
 }
 
-// logUnreadable reports a file that cannot be used to the error log, as release/4.0's asn_table does.
-func (a ASNTable) logUnreadable() {
+func (a ASNTable) notUpdated(why string) {
 	if a.ErrLog != nil {
-		io.WriteString(a.ErrLog, "ASN Lookup Table not updated, "+a.CSV+" could not be read as CSV [ "+a.Now.Format(time.DateTime)+" ]\n")
+		io.WriteString(a.ErrLog, "ASN Lookup Table not updated, "+why+" [ "+a.Now.Format(time.DateTime)+" ]\n")
 	}
 }
 
 // publish writes the table beside the live one and renames it over it.
-func (a ASNTable) publish(ctx context.Context, body []byte) bool {
+func (a ASNTable) publish(ctx context.Context, body []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(a.Table), "."+filepath.Base(a.Table)+".*")
 	if err != nil {
-		return false
+		return err
 	}
 	_, werr := tmp.Write(body)
 	err = errors.Join(werr, tmp.Chmod(0o644), tmp.Sync(), tmp.Close(), ctx.Err())
@@ -110,63 +118,6 @@ func (a ASNTable) publish(ctx context.Context, body []byte) bool {
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
-		return false
 	}
-	return true
-}
-
-// asnRow is the table row of a record: the asn field (the third) without its first two bytes, a comma, and the name (the
-// fourth, empty when the record has none). A quoted field over several lines is joined with a space.
-func asnRow(rec []string) []byte {
-	asn, name := strings.ReplaceAll(rec[2], "\n", " "), ""
-	if len(rec) > 3 {
-		name = strings.ReplaceAll(rec[3], "\n", " ")
-	}
-	return []byte(asn[min(2, len(asn)):] + "," + name)
-}
-
-// sortNumber is the value `sort -n` reads at the start of a line: blanks, a minus sign, digits, then a point and digits.
-// The digits are kept as text, so a value of any length compares exactly; zero is never negative.
-type sortNumber struct {
-	neg         bool
-	whole, frac string // whole without its leading zeros, frac without its trailing ones
-}
-
-func readNumber(b []byte) sortNumber {
-	digits := func(i int) int {
-		for i < len(b) && '0' <= b[i] && b[i] <= '9' {
-			i++
-		}
-		return i
-	}
-	i := 0
-	for i < len(b) && (b[i] == ' ' || b[i] == '\t') {
-		i++
-	}
-	var n sortNumber
-	if i < len(b) && b[i] == '-' {
-		n.neg = true
-		i++
-	}
-	end := digits(i)
-	n.whole = strings.TrimLeft(string(b[i:end]), "0")
-	if end < len(b) && b[end] == '.' {
-		n.frac = strings.TrimRight(string(b[end+1:digits(end+1)]), "0")
-	}
-	n.neg = n.neg && (n.whole != "" || n.frac != "")
-	return n
-}
-
-func (x sortNumber) cmp(y sortNumber) int {
-	if x.neg != y.neg {
-		if x.neg {
-			return -1
-		}
-		return 1
-	}
-	c := cmp.Or(cmp.Compare(len(x.whole), len(y.whole)), strings.Compare(x.whole, y.whole), strings.Compare(x.frac, y.frac))
-	if x.neg {
-		return -c
-	}
-	return c
+	return err
 }

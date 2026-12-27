@@ -50,9 +50,9 @@ type ExtrasConfig struct {
 	ASNToken                   string
 	Top1MToken                 string        // Cloudflare Radar's Bearer token
 	Timeout                    time.Duration // per transfer; zero is the verbs' 600 s
-	// ASNTable writes the ASN table (the GeoIP and ASN conversion's, #4034), run after a gzipped body is published on an asn row,
-	// where the former PHP pfb_download() ran `pfblockerng.sh asn_table`; nil runs nothing.
-	ASNTable func(ctx context.Context)
+	// ASNTable makes the ASN table (geoip.ASNTable) of the database db that an asn row downloaded, before the row publishes it; false
+	// refuses the row, which keeps the database in service. Nil makes none.
+	ASNTable func(ctx context.Context, db string) bool
 	// Detect is the dcc verb: the TOP1M row runs its change detector first and is downloaded only when it changed.
 	Detect bool
 	// Force downloads the TOP1M list and the category archives without asking their source whether they changed (issue #5906); the other
@@ -206,7 +206,6 @@ func transferRefused(status int) Result {
 
 // extrasExtraction is the former PHP pfb_download()'s text for each Extra's extraction: its name and the tool that runs it.
 var extrasExtraction = map[string]string{
-	"asn":        "asn extraction failed (gunzip exit %d)",
 	"top1m gzip": "top1m extraction failed (gunzip exit %d)",
 	"top1m tar":  "top1m extraction failed (tar exit %d)",
 	"top1m zip":  "top1m zip extraction failed (tar exit %d)",
@@ -274,12 +273,11 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	if !ok {
 		return refused("mime", "mime_not_allowed", detected)
 	}
-	// A type the row cannot publish is refused before the update marker: PHP reports an asn bzip2 or zip a success
-	// with only "<download>.orig" written, which nothing reads, and fails a geoip bzip2 after the marker.
-	if mime == mimeBzip2 || mime == mimeZip && x.Kind == "asn" {
+	// A type the row cannot publish is refused before the update marker: any archive on an asn row, as IPinfo serves the database itself.
+	archive := mime == mimeGzip || mime == mimeZip || mime == mimeTar
+	if mime == mimeBzip2 || archive && x.Kind == "asn" {
 		return refused("extract", "archive_not_publishable", mime)
 	}
-	archive := mime == mimeGzip || mime == mimeZip || mime == mimeTar
 	if isDatabase(target) {
 		// A database row takes a MaxMind DB and nothing else: a text page is not one, and a database is never scanned as
 		// text (owner, #4058; PHP renames any text body over it, and its sanity scan refuses the binary asn.mmdb).
@@ -311,7 +309,7 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		}
 		return r
 	}
-	return f.publishASN(ctx, cfg, mime, raw, target)
+	return publishASN(ctx, cfg, raw, target)
 }
 
 // extraVerdict is pfb_filter(FILE_MIME) with its host exception: an octet stream from ipinfo.io (the binary asn.mmdb)
@@ -345,35 +343,14 @@ func (f *Fetcher) extractShort(raw string, dirs ...string) bool {
 	return false
 }
 
-// publishASN is the asn branch: a gzip's stream or a tar's members replace the published file whole (pfb_stage_publish),
-// any other body is renamed over it.
-func (f *Fetcher) publishASN(ctx context.Context, cfg ExtrasConfig, mime, raw, target string) Result {
-	switch mime {
-	case mimeGzip, mimeTar:
-		staged, err := f.stage(ctx, Feed{Dir: filepath.Dir(target)}, mime, raw, false)
-		if err != nil {
-			what := mime
-			if mime == mimeGzip {
-				what = "asn"
-			}
-			return extractRefused(what, err, filepath.Base(raw))
-		}
-		// A database row takes a MaxMind DB: what an archive holds is checked as a bare body is (owner, #4058).
-		if isDatabase(target) && !maxMindDB(staged) {
-			os.Remove(staged)
-			return refused("structural", "not_a_maxmind_db", filepath.Base(raw))
-		}
-		if os.Rename(staged, target) != nil {
-			os.Remove(staged)
-			return publishRefused
-		}
-		if mime == mimeGzip && cfg.ASNTable != nil {
-			cfg.ASNTable(ctx)
-		}
-		return accepted
-	}
-	if os.Rename(raw, target) != nil {
+// publishASN puts the database raw in service as target. The ASN table is made of it first, which reads it whole, so a damaged database never
+// replaces a good one.
+func publishASN(ctx context.Context, cfg ExtrasConfig, raw, target string) Result {
+	if cfg.ASNTable != nil && !cfg.ASNTable(ctx, raw) || os.Rename(raw, target) != nil {
 		return publishRefused
+	}
+	for _, old := range []string{"asn.csv", "asn.csv.gz", "asn.csv.gz.orig"} { // the same data, which earlier versions kept beside it (issue #291)
+		os.Remove(filepath.Join(filepath.Dir(target), old))
 	}
 	return accepted
 }

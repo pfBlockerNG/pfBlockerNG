@@ -7,18 +7,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 review B1 (issue #4473): the update log's no_prefixes line states the run's real outcome. A run whose list
 // scripts keep the last list must not say that nothing of the AS is in the list.
 
-// noPrefixScriptStage is a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range, after which asn.csv lists
+// noPrefixScriptStage is a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range, after which asn.mmdb lists
 // only an IPv6 row for the AS, so the next whois resolves only an AS with no IPv4 prefix.
 func noPrefixScriptStage(t *testing.T) (*Stage, Feed, *bytes.Buffer, string) {
 	t.Helper()
 	stage, feed, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
@@ -27,7 +29,7 @@ func noPrefixScriptStage(t *testing.T) (*Stage, Feed, *bytes.Buffer, string) {
 	if before := readFile(t, list); before != "198.51.100.0/24\n" {
 		t.Fatalf("the list = %q, want the AS's range", before)
 	}
-	writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
 	var log bytes.Buffer
 	stage.Log = &log
 	return stage, feed, &log, list

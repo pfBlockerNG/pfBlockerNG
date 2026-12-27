@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
@@ -21,14 +22,14 @@ const (
 	reservedV6 = "fd00::1\nfe80::1\n2001:db8::1\nff02::1\n"
 )
 
-// resolver is a stage of kind whose domains resolve to answers, and whose AS64500 has the ranges of asn, as asn.csv has them.
+// resolver is a stage of kind whose domains resolve to answers, and whose AS64500 has the ranges of asn, as asn.mmdb has them.
 func resolver(t *testing.T, kind, answers, asn string) *feedstage.Stage {
 	t.Helper()
 	dir := t.TempDir()
-	csv := filepath.Join(dir, "asn.csv")
-	writeFile(t, csv, asn)
+	db := filepath.Join(dir, "asn.mmdb")
+	geoiptest.WriteASN(t, db, asn)
 	stage := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: t.TempDir()}, Config: feedstage.Config{Suppression: true}}
-	stage.Fetcher = &feedfetch.Fetcher{ASNCSV: csv, Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+	stage.Fetcher = &feedfetch.Fetcher{ASNDB: db, Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
 		var out []netip.Addr
 		for _, a := range strings.Fields(answers) {
 			out = append(out, netip.MustParseAddr(a))

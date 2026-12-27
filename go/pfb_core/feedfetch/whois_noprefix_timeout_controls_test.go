@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // PR #4481 review L3 and L5 (issue #4473), controls of the whole-batch budget beside an AS with no prefix of the family.
@@ -33,9 +34,7 @@ func batchClock(n int) func() time.Time {
 // was the budget, not the second entry, that ended the batch: the timeout is in the update log and in error.log.
 func TestWhoisTimingOutAfterTheNoPrefixASNamesItAndLogsTheTimeout(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	if err := os.WriteFile(f.ASNCSV, []byte(noPrefixCSV), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	geoiptest.WriteASN(t, f.ASNDB, noPrefixRows)
 	f.Lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, errors.New("lookup failed") }
 	f.Now = batchClock(2)
 	if err := os.WriteFile(orig, []byte("2001:db8::-2001:db8::ffff\n"), 0o600); err != nil {
@@ -63,16 +62,14 @@ func TestWhoisTimingOutAfterTheNoPrefixASNamesItAndLogsTheTimeout(t *testing.T) 
 // counts as a timeout, as whoisconvert() failed it whenever it ended.
 func TestWhoisPublishesAPopulatedASReadPastTheBudget(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	if err := os.WriteFile(f.ASNCSV, []byte(noPrefixCSV), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	geoiptest.WriteASN(t, f.ASNDB, noPrefixRows)
 	f.Now = batchClock(2)
 	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500", Budget: time.Minute})
 	if !res.Found || res.Failed || len(res.ErrorLog) != 0 {
 		t.Errorf("Found=%v Failed=%v ErrorLog=%q, want the range published and no timeout; log:\n%s", res.Found, res.Failed,
 			res.ErrorLog, res.Log)
 	}
-	if got, _ := os.ReadFile(orig); string(got) != "203.0.113.0-203.0.113.255\n" {
+	if got, _ := os.ReadFile(orig); string(got) != "203.0.113.0/24\n" {
 		t.Errorf("published copy = %q, want the AS's range", got)
 	}
 }
@@ -82,9 +79,7 @@ func TestWhoisPublishesAPopulatedASReadPastTheBudget(t *testing.T) {
 // runs, then the AS resolved to nothing within the budget: the empty copy is published and nothing times out.
 func TestWhoisPublishesANoPrefixASReadWithinTheBudget(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	if err := os.WriteFile(f.ASNCSV, []byte(noPrefixCSV), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	geoiptest.WriteASN(t, f.ASNDB, noPrefixRows)
 	f.Now = batchClock(1 << 30)
 	if err := os.WriteFile(orig, []byte("2001:db8::-2001:db8::ffff\n"), 0o600); err != nil {
 		t.Fatal(err)

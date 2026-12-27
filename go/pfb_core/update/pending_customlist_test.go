@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Issue #5831: an Update that settles a pending change has built all of it.
@@ -38,7 +40,7 @@ func (fx *loopFixture) group(kind string) map[string]any {
 // asns writes the ranges of AS64500 and AS64501, public addresses that end in the octet last.
 func (fx *loopFixture) asns(t *testing.T, last string) {
 	t.Helper()
-	touch(t, filepath.Join(fx.geoip, "asn.csv"), "start_ip,end_ip,asn\n93.184.230."+last+",93.184.230."+last+",AS64500\n"+
+	geoiptest.WriteASN(t, filepath.Join(fx.geoip, "asn.mmdb"), "93.184.230."+last+",93.184.230."+last+",AS64500\n"+
 		"93.184.231."+last+",93.184.231."+last+",AS64501\n")
 }
 

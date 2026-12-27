@@ -23,14 +23,8 @@ import (
 // #2658 on the Extras: an archive no directory of the publication has room for is refused before extraction, and the
 // published file stays (pfb_extract_space_shortfall). PHP asks the real file system, so the shared corpus cannot pin it.
 func TestAnExtrasArchiveWithoutRoomIsRefusedAndKeepsThePublishedFile(t *testing.T) {
-	var body bytes.Buffer
-	zw := gzip.NewWriter(&body)
-	if _, err := zw.Write([]byte("new\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
+	const database = "new \xab\xcd\xefMaxMind.com"
+	body := bytes.NewBuffer(gzipOf(t, tarNamed(t, "GeoLite2-Country_1/GeoLite2-Country.mmdb", []byte(database))))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +34,7 @@ func TestAnExtrasArchiveWithoutRoomIsRefusedAndKeepsThePublishedFile(t *testing.
 	t.Cleanup(func() { srv.Close() })
 
 	share := t.TempDir()
-	target := filepath.Join(share, "asn.csv")
+	target := filepath.Join(share, "GeoLite2-Country.mmdb")
 	if err := os.WriteFile(target, []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +42,7 @@ func TestAnExtrasArchiveWithoutRoomIsRefusedAndKeepsThePublishedFile(t *testing.
 		name string
 		free uint64
 		want string
-	}{{"room for the archive", uint64(body.Len()), "new\n"}, {"one byte short", uint64(body.Len() - 1), "old\n"}} {
+	}{{"room for the archive", uint64(body.Len()), database}, {"one byte short", uint64(body.Len() - 1), "old\n"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(target, []byte("old\n"), 0o644); err != nil {
 				t.Fatal(err)
@@ -58,12 +52,12 @@ func TestAnExtrasArchiveWithoutRoomIsRefusedAndKeepsThePublishedFile(t *testing.
 				return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.5")}, nil
 			}
 			f.FreeBytes = func(string) (uint64, bool) { return tc.free, true }
-			url := "http://ipinfo.io:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port) + "/data/free/asn.csv.gz?token="
+			url := "http://download.maxmind.com:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port) + "/db"
 			res := f.DownloadExtras(context.Background(), feedfetch.ExtrasConfig{DBDir: t.TempDir()},
-				[]feedfetch.Extra{{Kind: "asn", URL: url, Dir: share, Download: "asn.csv.gz", File: "asn.csv"}})
+				[]feedfetch.Extra{{Kind: "geoip", URL: url, Dir: share, Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"}})
 			got, _ := os.ReadFile(target)
-			if string(got) != tc.want || res.OK != (tc.want == "new\n") {
-				t.Errorf("(ok, asn.csv) = (%v, %q), want asn.csv %q", res.OK, got, tc.want)
+			if string(got) != tc.want || res.OK != (tc.want == database) {
+				t.Errorf("(ok, database) = (%v, %q), want %q", res.OK, got, tc.want)
 			}
 			if r := res.Rows[0]; !res.OK && (r.Stage != "size" || r.Reason != "staging_space_low") {
 				t.Errorf("refusal (stage, reason) = (%q, %q), want (size, staging_space_low)", r.Stage, r.Reason)

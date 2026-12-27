@@ -1,6 +1,6 @@
 {
 	"schema": 1,
-	"description": "A new binary asn.mmdb: what today's MIME gate makes of it.",
+	"description": "A new asn.mmdb replaces the one in service, the ASN table is made of it, and the asn.csv that an earlier version kept beside it is removed (issue #291).",
 	"hosts": {
 		"ipinfo.io": [
 			"127.0.0.1",
@@ -16,7 +16,10 @@
 	"seed": {
 		"share/asn.mmdb": {
 			"b64": "AAFPTEQtTU1EQgCrze9NYXhNaW5kLmNvbQAAAAAAAAAA"
-		}
+		},
+		"share/asn.csv": "start_ip,end_ip,asn,name,domain\n",
+		"share/asn.csv.gz": "x\n",
+		"share/asn.csv.gz.orig": "x\n"
 	},
 	"routes": {
 		"origin": {
@@ -44,7 +47,11 @@
 						"b64": "AAJORVctTU1EQgCrze9NYXhNaW5kLmNvbQAAAAAAAAAA"
 					},
 					"share/asn.mmdb.raw": null,
-					"db/asn.update": ""
+					"db/asn.update": "",
+					"share/asn.csv": null,
+					"share/asn.csv.gz": null,
+					"share/asn.csv.gz.orig": null,
+					"db/script.calls": "asn_table\n"
 				},
 				"requests": [
 					{

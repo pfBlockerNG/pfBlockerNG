@@ -1,6 +1,6 @@
 {
 	"schema": 1,
-	"description": "The same asn.mmdb is renamed over itself again.",
+	"description": "The same asn.mmdb is renamed over itself again, and the ASN table is made again.",
 	"hosts": {
 		"ipinfo.io": [
 			"127.0.0.1",
@@ -45,7 +45,7 @@
 					},
 					"share/asn.mmdb.raw": null,
 					"db/asn.update": "",
-					"db/script.calls": null
+					"db/script.calls": "asn_table\n"
 				},
 				"requests": [
 					{

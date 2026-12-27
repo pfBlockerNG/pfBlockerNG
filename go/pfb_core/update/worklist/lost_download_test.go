@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
@@ -342,9 +343,9 @@ func TestAResolvedCustomListWithoutASavedCopyIsNotResolvedAgain(t *testing.T) {
 func (f *fixture) countLookups(t *testing.T) *atomic.Int32 {
 	t.Helper()
 	looked := new(atomic.Int32)
-	csv := filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, csv, "93.184.216.2,93.184.216.2,AS64500,Example,example.net\n")
-	f.stage.Fetcher.ASNCSV = csv
+	db := filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, db, "93.184.216.2,93.184.216.2,AS64500,Example,example.net\n")
+	f.stage.Fetcher.ASNDB = db
 	f.stage.Fetcher.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 		looked.Add(1)
 		return []netip.Addr{netip.MustParseAddr("93.184.216.2")}, nil

@@ -214,13 +214,14 @@ func runExtrasScenario(t *testing.T, file string) {
 		MaxMindKey:     sc.Settings.MaxMindKey,
 		ASNToken:       sc.Settings.ASNToken,
 		Top1MToken:     sc.Settings.Top1MToken,
-		ASNTable: func(context.Context) {
+		ASNTable: func(context.Context, string) bool {
 			out, err := os.OpenFile(calls, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
 			if err != nil {
 				t.Fatal(err)
 			}
 			out.WriteString("asn_table\n")
 			out.Close()
+			return true
 		},
 	}
 

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Scenario: the fail marker follows today's PHP (pfb_download_failure(), apply.inc:2859 and :4276).
@@ -231,8 +233,8 @@ func TestAFirstDownloadFailureWhoseMarkerCommitFailsNamesTheMarker(t *testing.T)
 // succeeds and whose parse fails keeps the parse stage and reason when the commit of the marker's removal fails too.
 func TestAParseFailureAfterWhoisKeepsItsOwnReasonWhenTheCommitFails(t *testing.T) {
 	stage, feed, _ := localStage(t)
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example\n")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	feed.Format, feed.Source = "asn", "AS64500"
 	marker := filepath.Join(stage.Paths.FeedDir, "feed_v4.fail")
 	writeFile(t, marker, "")

@@ -11,7 +11,7 @@ import (
 
 // Scenario: a custom list with a live marker resolves only an AS with no prefix, and its pre-script fails.
 // Given a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range and whose failure marker stands, when
-// asn.csv later lists only an IPv6 row for the AS and the list's pre-script exits 1, then the run fails at the script,
+// asn.mmdb later lists only an IPv6 row for the AS and the list's pre-script exits 1, then the run fails at the script,
 // the last list stays, and so does the marker: the outcome that would retire it was never published.
 func TestACustomListsMarkerStaysWhenItsNoPrefixOutcomeIsNotPublished(t *testing.T) {
 	stage, feed, _, list := noPrefixScriptStage(t)

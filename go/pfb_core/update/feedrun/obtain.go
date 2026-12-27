@@ -131,7 +131,7 @@ func (s *Stage) data(l *feedset.List) string {
 	case feedset.Country:
 		return filepath.Join(s.CountryDir, l.Ref+familySuffix(l.Kind)+".txt")
 	case feedset.ASN:
-		return s.Fetcher.ASNCSV
+		return s.Fetcher.ASNDB
 	case feedset.Category:
 		return l.Source
 	}
@@ -183,7 +183,7 @@ func (r *run) asn() *Result {
 	switch {
 	case r.ctx.Err() != nil:
 		return refuse("data", "cancelled")
-	case !regularExists(r.Fetcher.ASNCSV):
+	case !regularExists(r.Fetcher.ASNDB):
 		return refuse("data", "asn_data_missing")
 	case ranges.Reason != "":
 		return refuse("data", "feed_fetch_failed")

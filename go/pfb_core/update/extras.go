@@ -45,10 +45,10 @@ type Extras struct {
 	// GeoIPShare and DBDir are $pfb['geoipshare'] and $pfb['dbdir']; CCDir is the country folder ($pfb['ccdir']).
 	GeoIPShare, DBDir, CCDir string
 	Settings                 feedfetch.ExtrasSettings
-	Locale                   string                     // the configured MaxMind locale (extras.maxmindLocale)
-	Enabled                  bool                       // pfBlockerNG is on ($pfb['enable']); off, extra:bl runs nothing
-	Convert                  func(context.Context) bool // the country conversion: geoip.Conversion.Run
-	ASNTable                 func(context.Context)      // the ASN conversion the download runs after a new asn.csv: geoip.ASNTable.Run
+	Locale                   string                                    // the configured MaxMind locale (extras.maxmindLocale)
+	Enabled                  bool                                      // pfBlockerNG is on ($pfb['enable']); off, extra:bl runs nothing
+	Convert                  func(context.Context) bool                // the country conversion: geoip.Conversion.Run
+	ASNTable                 func(ctx context.Context, db string) bool // makes the AS choices of a new ASN database: geoip.ASNTable.Run
 	// Redownload is the scope whose Extras a manual Update downloads again, whether they are due or not (a forced download of all
 	// data, issue #5906): MaxMind and ASN of the IP side, TOP1M and the Blacklist of the DNSBL side; "" none.
 	Redownload string

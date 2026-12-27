@@ -8,7 +8,7 @@ import (
 // PR #4481 review CR-b/CR-c (issue #4473), controls: a copy the list scripts left that reads whole and holds no content
 // still publishes the exclusive no-prefix outcome's list empty; a copy with content keeps the last list.
 
-// Given a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range, when asn.csv later lists only an IPv6 row
+// Given a custom IPv4 Domain/AS list of AS64500 whose list holds its IPv4 range, when asn.mmdb later lists only an IPv6 row
 // for the AS and the list scripts run as each case names, then the list is published empty or the last list stays.
 func TestTheExclusiveNoPrefixOutcomeReadsEveryCopyTheListScriptsLeave(t *testing.T) {
 	const kept = "198.51.100.0/24\n"

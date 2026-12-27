@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
@@ -73,14 +74,14 @@ func TestDownloadThatIsNoRegularFileIsRefused(t *testing.T) {
 }
 
 // Scenario (issue #4473): an ASN feed's AS stops holding prefixes of the feed's family.
-// Given an IPv6 ASN feed whose AS had an IPv6 range, when asn.csv later lists only IPv4 rows for that AS and the feed runs
+// Given an IPv6 ASN feed whose AS had an IPv6 range, when asn.mmdb later lists only IPv4 rows for that AS and the feed runs
 // again, then the run is no failure: it publishes the feed's list empty, as the AS holds no IPv6 prefix, and leaves no
 // failure marker.
 func TestAnASNFeedWithNoPrefixOfItsFamilyPublishesAnEmptyList(t *testing.T) {
 	stage := testStage(t)
-	csv := filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, csv, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
-	stage.Fetcher.ASNCSV = csv
+	db := filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, db, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNDB = db
 	feed := testFeed("ipv6", "enabled", "auto", "")
 	feed.Origin, feed.Ref = feedset.ASN, "AS64500"
 	list := filepath.Join(stage.Dirs["ipv4"], "feed_v6.parsed.ip")
@@ -90,7 +91,7 @@ func TestAnASNFeedWithNoPrefixOfItsFamilyPublishesAnEmptyList(t *testing.T) {
 	if before := readFile(t, list); before == "" {
 		t.Fatal("the list is empty while the AS holds an IPv6 range")
 	}
-	writeFile(t, csv, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
 	got := runs(stage, feed, "none")
 	if got.Outcome != "changed" || got.Reason != "" {
 		t.Fatalf("the run of an AS with no IPv6 prefix = %+v, want changed and no failure reason", got)

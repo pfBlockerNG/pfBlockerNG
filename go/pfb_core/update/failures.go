@@ -341,8 +341,8 @@ func (u *updater) configured() func(work string) bool {
 				return x.Settings.BlacklistEnabled && slices.Contains(x.selected(), name)
 			case "top1m":
 				return x.Settings.Top1M
-			case "asn":
-				return x.Settings.ASNToken != ""
+			case "asn": // a failure of the asn.csv.gz that an earlier version downloaded closes (issue #291)
+				return name == "asn.mmdb" && x.Settings.ASNToken != ""
 			}
 			return x.Settings.MaxMindAccount != "" && x.Settings.MaxMindKey != ""
 		}

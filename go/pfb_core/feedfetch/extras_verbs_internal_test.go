@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// The Extras table of pfblockerng.php:166-212, rows 0 to 4, with the GeoIP share /share and the database folder /db.
+// The Extras table of pfblockerng.php:166-212, with IPinfo's asn.mmdb alone for the ASN data (issue #291), with the GeoIP share /share and the database folder /db.
 var (
 	verbGeoIP = Extra{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
 		Dir: "/share", Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"}
@@ -19,8 +19,7 @@ var (
 		Dir: "/share", Download: "GeoLite2-Country-CSV.zip"}
 	verbTop1M = Extra{Kind: "top1m", URL: "https://tranco-list.eu/top-1m.csv.zip", Dir: "/db", Download: "top-1m.csv.zip",
 		File: "top-1m.csv", Provider: "tranco"}
-	verbASNDB  = Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb"}
-	verbASNCSV = Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.csv.gz?token=", Dir: "/share", Download: "asn.csv.gz", File: "asn.csv"}
+	verbASN = Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb"}
 )
 
 // verbSettings is a box with every Extra configured: a MaxMind account and key, an IPinfo token, TOP1M on, and three
@@ -51,15 +50,15 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 	}{
 		// dcc (:346-363, :371-373): every row, less MaxMind without both its account and key, TOP1M when it is off, ASN
 		// without a token.
-		{name: "dcc", verb: "dcc", want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M, verbASNDB, verbASNCSV}},
+		{name: "dcc", verb: "dcc", want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M, verbASN}},
 		{name: "dcc scheduled", verb: "dcc", args: []string{"scheduled"},
-			want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M, verbASNDB, verbASNCSV}},
+			want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M, verbASN}},
 		{name: "dcc without a MaxMind key", verb: "dcc", edit: func(s *ExtrasSettings) { s.MaxMindKey = "" },
-			want: []Extra{verbTop1M, verbASNDB, verbASNCSV}},
+			want: []Extra{verbTop1M, verbASN}},
 		{name: "dcc without a MaxMind account", verb: "dcc", edit: func(s *ExtrasSettings) { s.MaxMindAccount = "" },
-			want: []Extra{verbTop1M, verbASNDB, verbASNCSV}},
+			want: []Extra{verbTop1M, verbASN}},
 		{name: "dcc with TOP1M off", verb: "dcc", edit: func(s *ExtrasSettings) { s.Top1M = false },
-			want: []Extra{verbGeoIP, verbGeoIPCSV, verbASNDB, verbASNCSV}},
+			want: []Extra{verbGeoIP, verbGeoIPCSV, verbASN}},
 		{name: "dcc without an IPinfo token", verb: "dcc", edit: func(s *ExtrasSettings) { s.ASNToken = "" },
 			want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M}},
 		// dc (:365-368, :371-373): the MaxMind rows only, kept without a key.
@@ -74,8 +73,8 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 		{name: "al", verb: "al", want: []Extra{verbTop1M}},
 		{name: "al with TOP1M off", verb: "al", edit: func(s *ExtrasSettings) { s.Top1M = false }, want: []Extra{verbTop1M}},
 		// asn and asn_shell (:397-414): the ASN rows only; nothing without a token.
-		{name: "asn", verb: "asn", want: []Extra{verbASNDB, verbASNCSV}},
-		{name: "asn_shell", verb: "asn_shell", want: []Extra{verbASNDB, verbASNCSV}},
+		{name: "asn", verb: "asn", want: []Extra{verbASN}},
+		{name: "asn_shell", verb: "asn_shell", want: []Extra{verbASN}},
 		{name: "asn without a token", verb: "asn", edit: func(s *ExtrasSettings) { s.ASNToken = "" },
 			log: "\n  ASN Token not defined. Terminating Download. "},
 		{name: "asn_shell without a token", verb: "asn_shell", edit: func(s *ExtrasSettings) { s.ASNToken = "" },
@@ -239,13 +238,13 @@ func TestAVerbsConfigurationCarriesItsSettings(t *testing.T) {
 	for verb, detect := range map[string]bool{"dcc": true, "dc": false, "al": false, "bl": false} {
 		ran := false
 		c := ExtrasVerb{Name: verb, GeoIPShare: "/share", DBDir: "/db", Settings: s, Force: detect,
-			ASNTable: func(context.Context) { ran = true }}.config()
+			ASNTable: func(context.Context, string) bool { ran = true; return true }}.config()
 		if c.DBDir != "/db" || c.MaxMindAccount != "1" || c.MaxMindKey != "mk" || c.ASNToken != "it" || c.Top1MToken != "tt" ||
 			c.Detect != detect || c.Force != detect || c.ASNTable == nil {
 			t.Errorf("%s: config = %+v, want every setting, and detect and force %v", verb, c, detect)
 			continue
 		}
-		if c.ASNTable(context.Background()); !ran {
+		if c.ASNTable(context.Background(), ""); !ran {
 			t.Errorf("%s: the ASN table hook is not the verb's", verb)
 		}
 	}

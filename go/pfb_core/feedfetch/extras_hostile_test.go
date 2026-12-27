@@ -71,10 +71,6 @@ func TestAnExtrasMemberPastTheCeilingKeepsWhatWasPublished(t *testing.T) {
 			"top1m zip extraction failed (tar exit 153)" + past, "top-1m.csv.zip.raw"},
 		{"top1m gzip member", "top1m", "tranco-list.eu", "top-1m.csv.gz", "top-1m.csv", "top-1m.csv",
 			list, gzipOf(t, list), "top1m extraction failed (gunzip exit 153)" + past, "top-1m.csv.gz.raw"},
-		{"asn gzip member", "asn", "ipinfo.io", "asn.csv.gz", "asn.csv", "asn.csv",
-			list, gzipOf(t, list), "asn extraction failed (gunzip exit 153)" + past, "asn.csv.gz.raw"},
-		{"asn tar member", "asn", "ipinfo.io", "asn.csv.tar", "asn.csv", "asn.csv",
-			list, tarNamed(t, "asn.csv", list), "tar extraction failed (tar exit 153)" + past, "asn.csv.tar.raw"},
 		{"top1m tar member", "top1m", "tranco-list.eu", "top-1m.csv.tar", "top-1m.csv", "top-1m.csv",
 			list, tarNamed(t, "top-1m.csv", list), "top1m extraction failed (tar exit 153)" + past, "top-1m.csv.tar.raw"},
 		{"geoip zip of several members", "geoip", "download.maxmind.com", "GeoLite2-Country-CSV.zip",
@@ -147,7 +143,7 @@ func zipMembersNamed(t *testing.T, pairs ...any) []byte {
 func TestAnUnusableProxyRefusesEveryExtraBeforeItIsFetched(t *testing.T) {
 	port, hits := extrasPort(t, []byte("body\n"), time.Time{})
 	for _, x := range []feedfetch.Extra{
-		{Kind: "asn", URL: "http://ipinfo.io:" + port + "/asn.csv.gz?token=", Download: "asn.csv.gz", File: "asn.csv"},
+		{Kind: "asn", URL: "http://ipinfo.io:" + port + "/asn.mmdb?token=", Download: "asn.mmdb", File: "asn.mmdb"},
 		{Kind: "geoip", URL: "http://download.maxmind.com:" + port + "/db", Download: "GeoLite2-Country.tar.gz",
 			File: "GeoLite2-Country.mmdb"},
 		{Kind: "top1m", URL: "http://tranco-list.eu:" + port + "/top-1m.csv.zip", Download: "top-1m.csv.zip",

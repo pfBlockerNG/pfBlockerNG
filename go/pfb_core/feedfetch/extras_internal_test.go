@@ -251,8 +251,6 @@ func TestAnExtrasExtractionFailureIsWordedAsPHPWordsIt(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"asn", failed, "asn extraction failed (gunzip exit 1)"},
-		{"asn", errCeiling, "asn extraction failed (gunzip exit 153) -- output exceeded the extraction size ceiling"},
 		{"top1m gzip", failed, "top1m extraction failed (gunzip exit 1)"},
 		{"top1m tar", failed, "top1m extraction failed (tar exit 1)"},
 		{"top1m zip", failed, "top1m zip extraction failed (tar exit 1)"},
@@ -279,7 +277,7 @@ func TestRedactHidesALongerSecretWhole(t *testing.T) {
 // The ipinfo token Core puts in an asn row's URL is hidden there whatever its length: the URL a failure names is the
 // row's own, the token [redacted] (#5492).
 func TestRedactNamesAnASNRowsURLWithoutItsToken(t *testing.T) {
-	const asn = "https://ipinfo.io/data/free/asn.csv.gz?token="
+	const asn = "https://ipinfo.io/data/free/asn.mmdb?token="
 	for token, sent := range map[string]string{"ab1": "ab1", "a b+1": "a%20b%2B1", "LongToken1234": "LongToken1234"} {
 		in := `Get "` + asn + sent + `": dial tcp: refused`
 		got := ExtrasConfig{ASNToken: token}.redact(in, Extra{Kind: "asn", URL: asn})

@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"os"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Scenario Outline: a Reload resolves nothing for a feed that keeps its list (issue #5857)
@@ -23,9 +25,9 @@ func TestAReloadFetchesNothingForAKeptFeed(t *testing.T) {
 					f, hits, _ := keptFixture(t, keep)
 					f.row()["format"] = c.format
 					f.setURL(c.source)
-					csv := f.path(".asn.csv")
-					writeFile(t, csv, "93.184.216.2,93.184.216.2,AS64500,Example,example.net\n")
-					f.stage.Fetcher.ASNCSV = csv
+					db := f.path(".asn.mmdb")
+					geoiptest.WriteASN(t, db, "93.184.216.2,93.184.216.2,AS64500,Example,example.net\n")
+					f.stage.Fetcher.ASNDB = db
 					f.stage.Fetcher.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 						hits.Add(1)
 						return []netip.Addr{netip.MustParseAddr("93.184.216.2")}, nil

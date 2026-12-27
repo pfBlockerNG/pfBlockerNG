@@ -4,6 +4,8 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // Scenario: a GeoIP feed is parsed as today parses it.
@@ -31,9 +33,9 @@ func TestGeoIPFeedIsParsedAsItsCountryList(t *testing.T) {
 // when it runs, then the AS number alone is looked up, as today's feed block cuts an asn source at its first space.
 func TestASNFeedSourceIsCutAtItsFirstSpace(t *testing.T) {
 	stage := testStage(t)
-	csv := filepath.Join(t.TempDir(), "asn.csv")
-	writeFile(t, csv, "198.51.100.0,198.51.100.255,AS64500,Example Network,example.net\n")
-	stage.Fetcher.ASNCSV = csv
+	db := filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example Network,example.net\n")
+	stage.Fetcher.ASNDB = db
 	got := stage.Run(context.Background(), testFeed("ipv4", "enabled", "asn", "AS64500 Example Network"), Change{Force: "none"})
 	if got.Disposition != "changed" {
 		t.Fatalf("an ASN feed with its description = %+v, want changed", got)

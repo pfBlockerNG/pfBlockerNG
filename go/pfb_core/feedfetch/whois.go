@@ -1,7 +1,6 @@
 package feedfetch
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -12,13 +11,16 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
 const (
 	whoisBudget = 1800 * time.Second // the whole batch, whoisbatchtimeout's default
 	whoisLookup = 30 * time.Second   // one lookup at most
-	asnMissing  = "Database ASN [ asn.csv ] not found. Register for IPinfo Token."
+	asnMissing  = "Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."
 )
 
 // WhoisRequest is one Domain/AS list as whoisconvert() receives it.
@@ -35,7 +37,7 @@ type WhoisResult struct {
 	Log      string   // what whoisconvert() prints to the update log
 	ErrorLog []string // the lines it also appends to error.log
 	Reason   string   // set when the run was abandoned or a file could not be written; the published copy is not half-written
-	// NoPrefixes are the AS entries ("AS<n>") asn.csv lists with no range of the list's family: each resolved to nothing,
+	// NoPrefixes are the AS entries ("AS<n>") asn.mmdb lists with no range of the list's family: each resolved to nothing,
 	// which is information, never a failure (issue #4473).
 	NoPrefixes []string
 	// NoPrefixesOnly is true when every entry resolved and each was such an AS: the published copy is then the empty one
@@ -60,7 +62,7 @@ func WhoisBudget(override string) time.Duration {
 // Whois is whoisconvert() in Core: it resolves a feed's Domain/AS list into the published copy ".orig". Every entry that
 // resolves is kept, in order, whatever fails around it; a copy is never left half-built. Nothing resolving keeps the
 // previous copy, or writes an empty one (one newline) when there is none. A failed entry, or a batch that ran out of
-// time, leaves the ".fail" marker. An AS that asn.csv lists with no range of the family resolves to nothing and never
+// time, leaves the ".fail" marker. An AS that asn.mmdb lists with no range of the family resolves to nothing and never
 // fails, where whoisconvert() failed it (issue #4473). A write over a copy drops its digest sidecars, which whoisconvert()
 // leaves behind (a deliberate divergence: they would describe bytes the copy no longer holds). A cancelled ctx abandons
 // the run with every file untouched.
@@ -156,15 +158,15 @@ func (b *whoisBatch) domain(host string, limit time.Duration) {
 	b.log.WriteString("... completed\n")
 }
 
-// asn reads the AS's ranges of the batch's family from asn.csv, trying the first-use download when it is missing.
+// asn takes the AS's networks of the batch's family from asn.mmdb, trying the first-use download when it is missing.
 func (b *whoisBatch) asn(entry string) {
 	ok := false
-	if !regularFile(b.f.ASNCSV) && b.f.EnsureASN != nil {
+	if !regularFile(b.f.ASNDB) && b.f.EnsureASN != nil {
 		fmt.Fprintf(&b.log, "Downloading [ IPinfo databases ] [ %s ]", b.started.Format("2006-01-02 15:04:05"))
 		b.f.EnsureASN(b.ctx)
 		b.log.WriteString("... completed")
 	}
-	if !regularFile(b.f.ASNCSV) {
+	if !regularFile(b.f.ASNDB) {
 		b.errorLine(asnMissing)
 	} else {
 		// whoisconvert() deletes every A and S, wherever they stand (tr -d), before it asks for digits.
@@ -180,8 +182,8 @@ func (b *whoisBatch) asn(entry string) {
 			b.failed = true
 			return
 		}
-		ranges, known := asnRanges(b.f.ASNCSV, number, b.ipv6)
-		if len(ranges) == 0 && known {
+		networks, known := b.f.asnNetworks("AS"+number, b.ipv6)
+		if len(networks) == 0 && known {
 			family := "IPv4"
 			if b.ipv6 {
 				family = "IPv6"
@@ -197,10 +199,8 @@ func (b *whoisBatch) asn(entry string) {
 			}
 			return
 		}
-		for _, r := range ranges {
-			b.collected.WriteString(r + "\n")
-		}
-		ok = len(ranges) > 0
+		b.collected.Write(networks)
+		ok = len(networks) > 0
 	}
 	if !ok {
 		b.log.WriteString("... Failed to collect ASN")
@@ -208,98 +208,49 @@ func (b *whoisBatch) asn(entry string) {
 	}
 }
 
-// asnRanges gives, as "start-end", the first two fields of each record whose asn column (start_ip,end_ip,asn,name,domain)
-// is "AS<n>", quoted or bare, ending the line or not (a row of three fields, which the ASN table takes too); IPv4 keeps
-// those without a colon, IPv6 those without a dot. The AS in any other column, a name included, selects nothing (issue
-// #4605), nor does a line inside a quoted name that runs past a line end. known is whether any record names the AS in its
-// asn column, whatever its family. A file that cannot be read whole knows nothing.
-func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
-	in, err := os.Open(path)
+// asnMap is the networks of every AS of an ASN database, kept while it is the same file. A run asks for many ASes, and a database answers
+// for one only by being read whole.
+type asnMap struct {
+	mu       sync.Mutex
+	file     os.FileInfo           // the database it was made of; nil: none yet
+	networks map[string]*[2][]byte // by AS ("AS64500"), its IPv4 and its IPv6 networks, one a line
+}
+
+// asnNetworks are the networks of asn ("AS64500") and of one family, one a line, in the ASN database. known is whether the database has the
+// AS at all, whatever the family. A database that cannot be read whole knows nothing.
+func (f *Fetcher) asnNetworks(asn string, ipv6 bool) (networks []byte, known bool) {
+	m := &f.asns
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now, err := os.Stat(f.ASNDB)
 	if err != nil {
 		return nil, false
 	}
-	defer in.Close()
-	asn := "AS" + number
-	needle := []byte(asn) // in every line whose asn field, quoted or bare, is the AS
-	// The real file has hundreds of thousands of rows: scan them as bytes and build a string only for a match.
-	// shortcut: a row past 16 MiB ends the scan with no ranges, where grep reads any length; nothing asn.csv holds is near.
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
-	open := false // a quoted field (a name) runs past the line's end: the next line continues its record
-	for sc.Scan() {
-		line := sc.Bytes()
-		record := !open // the line starts a record, which alone has an asn column
-		open = quoteOpen(line, open)
-		if !record || !bytes.Contains(line, needle) {
-			continue
-		}
-		first := bytes.IndexByte(line, ',')
-		next := bytes.IndexByte(line[first+1:], ',')
-		second := first + 1 + next
-		if next < 0 || !asnFieldIs(line[second+1:], asn) {
-			continue
-		}
-		known = true
-		span := strings.ReplaceAll(string(line[:second]), ",", "-")
-		if (ipv6 && !strings.Contains(span, ".")) || (!ipv6 && !strings.Contains(span, ":")) {
-			ranges = append(ranges, span)
+	if m.file == nil || !os.SameFile(now, m.file) || !now.ModTime().Equal(m.file.ModTime()) || now.Size() != m.file.Size() {
+		m.file, m.networks = now, map[string]*[2][]byte{}
+		if geoip.EachASNetwork(f.ASNDB, func(asn, _ string, network netip.Prefix) {
+			of := m.networks[asn]
+			if of == nil {
+				of = &[2][]byte{}
+				m.networks[asn] = of
+			}
+			lines := &of[0]
+			if network.Addr().Is6() {
+				lines = &of[1]
+			}
+			*lines = append(network.AppendTo(*lines), '\n')
+		}) != nil {
+			m.networks = nil
 		}
 	}
-	if sc.Err() != nil {
+	of := m.networks[asn]
+	if of == nil {
 		return nil, false
 	}
-	if open {
-		known = false // the last record's quoted field never closed: the file was not read whole, so no AS is known
+	if ipv6 {
+		return of[1], true
 	}
-	return ranges, known
-}
-
-// quoteOpen reports whether a quoted field is still open at the end of line, an asn.csv line, given whether one was open at
-// its start. A quote opens a field only where the field starts and closes it only before a comma or the line's end; a
-// doubled quote inside it is its text, and so is any other quote, as a lenient CSV reader takes it, so a bare quote inside
-// an unquoted name opens nothing.
-func quoteOpen(line []byte, open bool) bool {
-	if !open && bytes.IndexByte(line, '"') < 0 {
-		return false
-	}
-	start := !open // at the start of a field
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case open:
-			if c != '"' {
-				continue
-			}
-			if i+1 < len(line) && line[i+1] == '"' {
-				i++ // a doubled quote
-				continue
-			}
-			rest := line[i+1:]
-			open = len(rest) > 0 && rest[0] != ',' // a closing quote ends the field (the scanner drops a CR before the line end)
-		case c == ',':
-			start = true
-		case c == '"' && start:
-			open, start = true, false
-		default:
-			start = false
-		}
-	}
-	return open
-}
-
-// asnFieldIs reports whether rest, an asn.csv line from its asn field on, starts with that field equal to asn, bare or
-// quoted. The field must end there (a comma or the line's end, the scanner having dropped the line end), so neither
-// AS645001 nor "AS64500\r1" is AS64500; the name after it is never parsed, so a bare quote inside it does not hide the AS.
-func asnFieldIs(rest []byte, asn string) bool {
-	for _, field := range []string{asn, `"` + asn + `"`} {
-		if !bytes.HasPrefix(rest, []byte(field)) {
-			continue
-		}
-		if tail := rest[len(field):]; len(tail) == 0 || tail[0] == ',' {
-			return true
-		}
-	}
-	return false
+	return of[0], true
 }
 
 // publish writes the batch's outcome: the failure marker, then the published copy (or the previous one back).

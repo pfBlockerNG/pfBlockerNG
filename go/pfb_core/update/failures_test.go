@@ -664,7 +664,7 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 			"policy/clients": {"policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true}}},
 		}
 	}
-	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "scripts/ipv4:A_v4", "extra/top1m", "extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country.tar.gz",
+	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "scripts/ipv4:A_v4", "extra/top1m", "extra/asn/asn.mmdb", "extra/geoip/GeoLite2-Country.tar.gz",
 		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/blacklist:ut1:ads", "dnsbl/top1m", "policy/p1",
 		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "scripts/dnsbl:UT1_ads"}
 	for name, tc := range map[string]struct {
@@ -689,6 +689,9 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		configured := (&updater{snap: s}).configured()
 		if configured("group/ipv4:Abuse") {
 			t.Errorf("%s: a failure an earlier version filed for a group's scripts stays open", name)
+		}
+		if configured("extra/asn/asn.csv.gz") {
+			t.Errorf("%s: a failure an earlier version filed for IPinfo's asn.csv.gz stays open", name)
 		}
 		for _, work := range all {
 			if got, want := configured(work), !slices.Contains(tc.gone, work); got != want {
@@ -804,7 +807,7 @@ func TestTheWordsOfADownloadHaveTheirCodes(t *testing.T) {
 		"local_feed_failed": {"local feed answered with ", "local feed body incomplete (%d of %d bytes)", "local feed changed during the check",
 			"local feed could not be saved", "local feed could not be saved", "local feed could not be saved", "local feed read timed out",
 			"local feed read timed out", "local feed read timed out"},
-		"extraction_failed": {"asn extraction failed (gunzip exit %d)", "blacklist extraction failed (tar exit %d)", "bzip2 extraction failed (bzip2 exit %d)",
+		"extraction_failed": {"blacklist extraction failed (tar exit %d)", "bzip2 extraction failed (bzip2 exit %d)",
 			"et processing failed (script exit 1)", "geoip extraction failed (tar exit %d)", "geoip zip extraction failed (tar exit %d)",
 			"gzip extraction failed (gunzip exit %d)", "tar extraction failed (tar exit %d)", "top1m extraction failed (gunzip exit %d)",
 			"top1m extraction failed (tar exit %d)", "top1m zip extraction failed (tar exit %d)", "xlsx extraction failed (script exit %d)"},

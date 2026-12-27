@@ -1,8 +1,0 @@
-{
-    "description": "A quoted name that runs over two lines is one field, joined with a space; its continuation adds no line.",
-    "csv": "start_ip,end_ip,asn,name,domain\na,b,AS64502,\"Multi\nLine Name\",d\na,b,ASfoo,Name,d\n",
-    "expect": {
-        "table": "ASfoo [ Name ]\nAS64502 [ Multi Line Name ]\n",
-        "log": "ASN Lookup Table has been updated [ {now} ]\n"
-    }
-}
