@@ -4701,7 +4701,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// path (pfb_update_unbound) then drops the store and clears the manifest's
 	// user_unlock. Captured BEFORE the reload: pfb_update_unbound() unlinks the file,
 	// so a post-reload file_exists() would always return false (issue #517).
-	$pfb_dnsbl_unlock_forced = pfb_unlock_pending($pfb['dnsbl_unlock']);
+	$pfb_dnsbl_unlock_forced = pfb_dnsbl_unlock_pending();
 	if ($pfb_reload_count_high) {
 		// The module reads the number when the Resolver starts, and a swap cannot move it down.
 		$pfbpython = TRUE;

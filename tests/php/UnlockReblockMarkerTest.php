@@ -301,6 +301,6 @@ final class UnlockReblockMarkerTest extends TestCase
 	{
 		// The pass decides whether to reload Unbound before pfb_update_unbound() runs; a full DNSBL pass is not run here
 		$source = (string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
-		$this->assertStringContainsString("\$pfb_dnsbl_unlock_forced = pfb_unlock_pending(\$pfb['dnsbl_unlock']);", $source);
+		$this->assertStringContainsString("\$pfb_dnsbl_unlock_forced = pfb_dnsbl_unlock_pending();", $source);
 	}
 }
