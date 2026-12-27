@@ -2677,7 +2677,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// or the publication failed. They are published and loaded in this pass.
 	$pfb_dnsbl_unapplied		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
 	$pfb_dnsbl_held		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_held");	// tried again each Update; an unchanged set does not reload
-	$pfb_dnsblip_skip		= NULL;		// Address files of Permit feeds; NULL: this pass reads no DNSBL row
+	$pfb_dnsblip_permit		= NULL;		// Header => TRUE when only Permit rows use it; NULL: this pass reads no DNSBL row
 	$pfb['unapplied_write_failed']	= FALSE;	// pfb_unapplied_write() has logged in this pass
 	$pfb_py_feeds			= array();	// ADR-06: per-feed manifest rows [header,group,log] for pfb_unbound_python_sources()
 	$pfb_dnsbl_rows			= 0;		// configured feeds, those this pass has no list of included
@@ -2696,7 +2696,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	}
 
 	if ($pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && !$pfb['save'] && !$dnsbl_error) {
-		$pfb_dnsblip_skip = array();
+		$pfb_dnsblip_permit = array();
 		$configured = array();
 		$config_complete = TRUE;
 		$source_groups = config_get_path('installedpackages/pfblockerngdnsbl/config', array());
@@ -3300,10 +3300,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// Config storage freeze (ADR-28): only 'Permit'/'Deny' are stored;
 							// absent is treated as 'Deny'.
 							$mode = (($row['action'] ?? '') === 'Permit') ? 'permit' : 'deny';
-							if ($mode === 'permit') {
-								// issue #4109: the files stay for a switch back to Deny; the deny table is made without them.
-								array_push($pfb_dnsblip_skip, "{$pfb['dnsdir']}/{$header}_v4.ip", "{$pfb['dnsdir']}/{$header}_v6.ip");
-							}
+							// issue #4109: the address files of a Permit row stay for a switch back to Deny; the deny table is made
+							// without them, unless a Deny row has the same Header and so the same files.
+							$pfb_dnsblip_permit[$header] = $mode === 'permit' && ($pfb_dnsblip_permit[$header] ?? TRUE);
 
 							// issue #3288: resolve the group's effective mechanism ONCE --
 							// Default/group-Default live-inherits the global mechanism,
@@ -4190,10 +4189,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// style) gates the rebuild, the '.update' reprocess marker, and the ip_cache flush, so an
 	// unchanged source is left alone (the feed loop then logs "exists" instead of reprocessing).
 	// Every pass that reads the DNSBL rows checks it: a set that only lost addresses changed too (issue #4100).
-	if ($pfb['dnsbl_ip'] != 'Disabled' && ($pfb_dnsblip_skip !== NULL || !file_exists("{$pfb['dbdir']}/DNSBLIP_v4.txt"))) {
+	if ($pfb['dnsbl_ip'] != 'Disabled' && ($pfb_dnsblip_permit !== NULL || !file_exists("{$pfb['dbdir']}/DNSBLIP_v4.txt"))) {
 
 		$dnsblip_v4 = "{$pfb['dbdir']}/DNSBLIP_v4.txt";
-		$dnsbl_ip   = array_values(array_diff(glob("{$pfb['dnsdir']}/*_v4.ip") ?: array(), $pfb_dnsblip_skip ?? array()));
+		$dnsbl_ip   = array_values(array_filter(glob("{$pfb['dnsdir']}/*_v4.ip") ?: array(),
+			static fn(string $file): bool => empty($pfb_dnsblip_permit[basename($file, '_v4.ip')])));
 		list($pfb_dnsblip_rebuild, $pfb_dnsblip_fp) = pfb_dnsblip_rebuild_check($dnsblip_v4, $dnsbl_ip, "{$dnsblip_v4}.fp");
 
 		if ($pfb_dnsblip_rebuild) {
@@ -4221,10 +4221,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// Collect all DNSBL IP feeds (IPv6 only) into DNSBLIP_v6.txt -- gated on the *_v6.ip source
 	// set changing, identical to the v4 path above (issue #653).
-	if ($pfb['dnsbl_ip'] != 'Disabled' && ($pfb_dnsblip_skip !== NULL || !file_exists("{$pfb['dbdir']}/DNSBLIP_v6.txt"))) {
+	if ($pfb['dnsbl_ip'] != 'Disabled' && ($pfb_dnsblip_permit !== NULL || !file_exists("{$pfb['dbdir']}/DNSBLIP_v6.txt"))) {
 
 		$dnsblip_v6 = "{$pfb['dbdir']}/DNSBLIP_v6.txt";
-		$dnsbl_ip   = array_values(array_diff(glob("{$pfb['dnsdir']}/*_v6.ip") ?: array(), $pfb_dnsblip_skip ?? array()));
+		$dnsbl_ip   = array_values(array_filter(glob("{$pfb['dnsdir']}/*_v6.ip") ?: array(),
+			static fn(string $file): bool => empty($pfb_dnsblip_permit[basename($file, '_v6.ip')])));
 		list($pfb_dnsblip_rebuild, $pfb_dnsblip_fp) = pfb_dnsblip_rebuild_check($dnsblip_v6, $dnsbl_ip, "{$dnsblip_v6}.fp");
 
 		if ($pfb_dnsblip_rebuild) {

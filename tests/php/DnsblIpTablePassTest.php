@@ -215,4 +215,43 @@ final class DnsblIpTablePassTest extends TestCase
 		$this->assertMatchesRegularExpression('/\[ Mixed \]\s+exists/', $log, 'given: the feed is not read again');
 		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), $log);
 	}
+
+	/** @return array<string, array{list<string>}> the Action of the row in the first and in the second group */
+	public static function sharedHeader(): array
+	{
+		return ['the Permit row first' => [['Permit', 'Deny']], 'the Deny row first' => [['Deny', 'Permit']]];
+	}
+
+	/** Two groups have a row with the same Header, so both rows share one address file: what the Deny row blocks stays blocked. */
+	#[DataProvider('sharedHeader')]
+	public function testAHeaderThatADenyRowUsesTooKeepsItsAddresses(array $actions): void
+	{
+		$this->given('on');
+		$rows = [];
+		foreach ($actions as $action) {
+			$rows[] = ['aliasname' => "Group{$action}"] + $this->feedGroup('Mixed', ['action' => $action]);
+		}
+		$this->saveGroups($this->feedGroup('Ads'), ...$rows);
+
+		$log = $this->pass();
+
+		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), $log);
+	}
+
+	/** The Deny row of that Header is turned off: only the Permit row uses the file. */
+	#[DataProvider('sharedHeader')]
+	public function testADenyRowTurnedOffDoesNotKeepTheAddressesOfAPermitRow(array $actions): void
+	{
+		$this->given('on');
+		$rows = [];
+		foreach ($actions as $action) {
+			$rows[] = ['aliasname' => "Group{$action}"]
+				+ $this->feedGroup('Mixed', ['action' => $action, 'state' => $action === 'Deny' ? 'Disabled' : 'Enabled']);
+		}
+		$this->saveGroups($this->feedGroup('Ads'), ...$rows);
+
+		$log = $this->pass();
+
+		$this->assertSame(self::PLACEHOLDERS, $this->tables(), $log);
+	}
 }
