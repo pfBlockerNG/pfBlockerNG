@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -96,8 +97,9 @@ type Resolution struct {
 type Exchange struct {
 	Name string `json:"name"`
 	forward.Hop
-	Rcode   string   `json:"rcode,omitempty"`
-	Records []Record `json:"records,omitempty"`
+	DurationMs int64    `json:"durationMs"`
+	Rcode      string   `json:"rcode,omitempty"`
+	Records    []Record `json:"records,omitempty"`
 }
 
 // Record is one record of an answer; Data is an address or a CNAME target, "" for another type.
@@ -105,6 +107,7 @@ type Record struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
 	Data string `json:"data,omitempty"`
+	TTL  uint32 `json:"ttl,omitempty"`
 }
 
 // Answer is what the client gets, and which policy decided it.
@@ -246,11 +249,13 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	asked := false
 	last, reads := Answer{}, false // of the last exchange, and whether its reply could be read
 	exchange := func(w []byte) []byte {
+		start := time.Now()
 		reply, hop := router.Exchange(ctx, w, func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) })
+		elapsed := time.Since(start).Milliseconds()
 		last = answerOf(reply)
 		_, err := dnswire.Parse(reply)
 		reads = err == nil
-		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, last.Rcode, last.Records})
+		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, elapsed, last.Rcode, last.Records})
 		return reply
 	}
 	tr := srv.frontend.(*decider.Frontend).Trace(t.wire, clientIP, func(w []byte) []byte {
@@ -354,6 +359,9 @@ func (t *tracer) layers(tr decider.Trace) {
 	said := make([]decider.AliasTrace, len(tr.Layers))
 	for i, l := range tr.Layers {
 		tr.Layers[i].Policy = policyID(l.Policy)
+		if l.OverriddenBy != nil {
+			tr.Layers[i].OverriddenBy.Policy = policyID(l.OverriddenBy.Policy)
+		}
 		said[i] = decider.AliasTrace{Policy: l.Policy, NameTrace: l.NameTrace}
 	}
 	switch {
@@ -397,6 +405,15 @@ func decided(d decider.Decided, said []decider.AliasTrace) (status StepStatus, c
 			return Pass, "no_match", nil
 		}
 		code, d.Policy, d.Rule = "listed", said[i].Policy, said[i].Permit
+		params = map[string]string{"policy": policyID(d.Policy), "match": said[i].Match.Entry}
+		if said[i].Match.Feed != "" {
+			params["feed"] = said[i].Match.Feed
+		}
+		if d.Rule != "" {
+			params["rule"] = d.Rule
+			params["permit"] = d.Rule
+		}
+		return Pass, code, params
 	}
 	if d.Action == "block" || d.Action == "noaaaa" {
 		status = Blocked
@@ -469,6 +486,7 @@ func (t *tracer) aliases(tr decider.Trace, res Resolution, chainEnd string) {
 	status, code, params := decided(d, tr.Aliases)
 	if code == "listed" && params["rule"] == "" && before.Action == "permit" {
 		params["rule"] = before.Rule // what permits the name covers its targets
+		params["permit"] = before.Rule
 	}
 	switch {
 	case status != Blocked && chainEnd != "":
@@ -535,7 +553,7 @@ func answerOf(reply []byte) (a Answer) {
 		return a
 	}
 	for _, rr := range m.Answers {
-		r := Record{Name: plainName(rr.Name), Type: dnswire.TypeStr(rr.Rtype)}
+		r := Record{Name: plainName(rr.Name), Type: dnswire.TypeStr(rr.Rtype), TTL: rr.TTL}
 		switch dnsmessage.Type(rr.Rtype) {
 		case dnsmessage.TypeCNAME:
 			target, _ := dnswire.NameFromRdata(rr.Rdata)

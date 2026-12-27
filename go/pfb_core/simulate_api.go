@@ -31,10 +31,10 @@ type simulatedInput struct {
 	Client          netip.Addr `json:"client,omitzero"`
 	Direction       string     `json:"direction"` // egress, or ingress for a connection that comes in from Client
 	Time            int64      `json:"time"`
-	Qtype           string     `json:"qtype"`
-	Transport       string     `json:"transport"`
+	Qtype           string     `json:"qtype,omitempty"`
+	Transport       string     `json:"transport,omitempty"`
 	Listener        netip.Addr `json:"listener,omitzero"`
-	ResolveUpstream bool       `json:"resolveUpstream"`
+	ResolveUpstream *bool      `json:"resolveUpstream,omitempty"`
 }
 
 // simulatedAddress is what the lists say of an address, and what comes of it for a connection to it, or from it.
@@ -120,13 +120,15 @@ func (l *lister) simulator() method {
 		case incoming && client.Is4() != address.Is4():
 			return nil, newError(codeInvalidArgument, "not one IP version", fieldError{Field: "client", Message: "must be of the same IP version as the target"})
 		}
+		resolveUpstream := p.ResolveUpstream
 		out := simulation{Input: simulatedInput{Kind: "domain", Target: name, Client: client, Direction: p.Direction, Time: at.Unix(), Qtype: dnswire.TypeStr(qtype),
-			Transport: p.Transport, Listener: listener, ResolveUpstream: p.ResolveUpstream}}
+			Transport: p.Transport, Listener: listener, ResolveUpstream: &resolveUpstream}}
 
 		var trace *dns.Trace
 		addrs, known := []netip.Addr{address}, true
 		if address.IsValid() {
 			out.Input.Kind, out.Input.Target = "address", address.String()
+			out.Input.Qtype, out.Input.Transport, out.Input.ResolveUpstream = "", "", nil
 			if incoming { // the rules for what comes in match its source
 				addrs[0] = client
 			}
@@ -246,6 +248,10 @@ func ipSegment(listed []listedAddress, known bool, direction string) (dns.Segmen
 	}
 	judged := make([]simulatedAddress, len(listed))
 	for i, a := range listed {
+		a.Sets = slices.Clone(a.Sets)
+		for j := range a.Sets {
+			a.Sets[j].Effect = setEffect(a.Sets[j], direction)
+		}
 		status, code := judge(a, direction)
 		judged[i] = simulatedAddress{a, status, code}
 	}
@@ -270,6 +276,28 @@ func ipSegment(listed []listedAddress, known bool, direction string) (dns.Segmen
 // blocks is whether pfBlockerNG's own rules for s block a connection of this direction with an address that it holds. CrowdSec's do so in both.
 func blocks(s listedSet, direction string) bool {
 	return s.Class == crowdSecClass || s.Action == "deny" && slices.Contains(s.Direction, direction)
+}
+
+// setEffect is how s bears on a connection of direction.
+func setEffect(s listedSet, direction string) string {
+	switch {
+	case s.State == update.SetUnknown:
+		return "unknown"
+	case s.State != update.SetHeld:
+		return "inactive"
+	case blocks(s, direction):
+		return "blocks"
+	case s.Action == "permit" && slices.Contains(s.Direction, direction):
+		return "permits"
+	case s.Action == "match" && slices.Contains(s.Direction, direction):
+		return "matches"
+	case s.Action == "alias_only":
+		return "alias_only"
+	case s.Action == "":
+		return "unknown"
+	default:
+		return "other_direction"
+	}
 }
 
 // judge is what the sets that say something of a do with a connection of this direction.

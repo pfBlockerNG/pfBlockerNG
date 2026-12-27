@@ -192,21 +192,29 @@ func (g *Generation) Covered(is func(policies []string) bool, known map[netip.Ad
 // Explain is Resolve with why the other policies do not apply (issue #4299).
 func (g *Generation) Explain(addr netip.Addr, mac string, now time.Time) Explanation {
 	e := Explanation{MACUnknown: mac == "" && g.NeedsMAC()}
-	e.Client = g.resolve(full(addr), mac, now, &e.Skipped)
+	e.Client = g.resolve(full(addr), mac, now, &e)
 	return e
 }
 
-// resolve is Resolve for the clients in a network that no smaller one is in; skipped, unless it is nil, gets each policy that does not apply.
-func (g *Generation) resolve(at netip.Prefix, mac string, now time.Time, skipped *[]Skipped) Client {
+// resolve is Resolve for the clients in a network that no smaller one is in; explain, unless it is nil, gets skipped policies and match attribution.
+func (g *Generation) resolve(at netip.Prefix, mac string, now time.Time, explain *Explanation) Client {
 	user := -1
+	matchedBy := ""
 	if i, found := g.macs[mac]; found {
-		user = i
+		user, matchedBy = i, "mac"
 	}
 	var in []int
 	if at.IsValid() {
-		for _, h := range g.nets.Supernets(at) { // the smallest first
-			if user < 0 {
-				user = h.user
+		for p, h := range g.nets.Supernets(at) { // the smallest first
+			kind := "cidr"
+			if p.IsSingleIP() {
+				kind = "ip"
+			}
+			if user < 0 && h.user >= 0 {
+				user, matchedBy = h.user, kind
+			}
+			if matchedBy == "" && len(h.groups) > 0 {
+				matchedBy = kind
 			}
 			in = append(in, h.groups...)
 		}
@@ -221,12 +229,29 @@ func (g *Generation) resolve(at netip.Prefix, mac string, now time.Time, skipped
 	for _, i := range in {
 		c.Groups = append(c.Groups, g.groups[i])
 	}
+	if explain != nil {
+		explain.MatchedBy = matchedBy
+	}
 	for i := range g.policies {
 		p := &g.policies[i]
 		if why := g.whyNot(p, in, now); why == "" {
 			c.Policies = append(c.Policies, p.id)
-		} else if skipped != nil {
-			*skipped = append(*skipped, Skipped{p.id, why, p.missing})
+			if explain != nil {
+				var matched []string
+				for _, gid := range p.groups {
+					if slices.Contains(in, gid) {
+						matched = append(matched, g.groups[gid])
+					}
+				}
+				if len(matched) > 0 {
+					if explain.PolicyGroups == nil {
+						explain.PolicyGroups = map[string][]string{}
+					}
+					explain.PolicyGroups[p.id] = matched
+				}
+			}
+		} else if explain != nil {
+			explain.Skipped = append(explain.Skipped, Skipped{p.id, why, p.missing})
 		}
 	}
 	c.Policies = append(c.Policies, Baseline)

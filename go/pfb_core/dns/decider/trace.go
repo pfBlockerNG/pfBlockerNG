@@ -37,14 +37,22 @@ type Decided struct {
 	Rule   string `json:"rule,omitempty"`
 }
 
+// Override names the winning layer that beat a non-deciding blocked layer, and why ("strength" or "order").
+type Override struct {
+	Policy string `json:"policy"`
+	Rule   string `json:"rule,omitempty"`
+	Reason string `json:"reason"`
+}
+
 // LayerTrace is what one layer says of the name asked, before Unbound is asked. The one with an Action decided: a stronger rule of a later
 // layer beats Blocked and Permit of one before it (evaluate).
 type LayerTrace struct {
 	Decided
 	NameTrace
-	Redirect string       `json:"redirect,omitempty"` // of safesearch: the address or the name that the client is sent to
-	Feature  string       `json:"feature,omitempty"`  // of safesearch: the setting that is on, as OffFeature names it
-	Off      []OffFeature `json:"off,omitempty"`      // what this layer has on and skipped, as a policy before it turned it off
+	OverriddenBy *Override    `json:"overriddenBy,omitempty"` // set when Blocked && Action == "" and another layer decided
+	Redirect     string       `json:"redirect,omitempty"`     // of safesearch: the address or the name that the client is sent to
+	Feature      string       `json:"feature,omitempty"`      // of safesearch: the setting that is on, as OffFeature names it
+	Off          []OffFeature `json:"off,omitempty"`          // what this layer has on and skipped, as a policy before it turned it off
 }
 
 // AliasTrace is what one layer says of a CNAME target.
@@ -56,13 +64,14 @@ type AliasTrace struct {
 
 // NameTrace is what the lists of a layer say of a name.
 type NameTrace struct {
-	Match     *Match `json:"match,omitempty"` // the block entry that lists it, whether it is blocked or not
-	Blocked   bool   `json:"blocked,omitempty"`
-	Permit    string `json:"permit,omitempty"`    // the rule that allows it
-	Strength  int    `json:"strength,omitempty"`  // of its block or its permit without the administrator's temporary ones: StrengthFeed to StrengthUser
-	Temporary string `json:"temporary,omitempty"` // "unlock" or "lock": without the administrator's, the layer would say otherwise
-	Lock      string `json:"lock,omitempty"`      // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
-	Alert     *Match `json:"alert,omitempty"`     // an IDN alert, which blocks nothing: Entry is the name with what it looks like
+	Match        *Match `json:"match,omitempty"` // the block entry that lists it, whether it is blocked or not
+	Blocked      bool   `json:"blocked,omitempty"`
+	Permit       string `json:"permit,omitempty"`       // the rule that allows it
+	Strength     int    `json:"strength,omitempty"`     // of its block or its permit without the administrator's temporary ones: StrengthFeed to StrengthUser
+	StrengthName string `json:"strengthName,omitempty"` // "feed", "setting", or "user"
+	Temporary    string `json:"temporary,omitempty"`    // "unlock" or "lock": without the administrator's, the layer would say otherwise
+	Lock         string `json:"lock,omitempty"`         // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
+	Alert        *Match `json:"alert,omitempty"`        // an IDN alert, which blocks nothing: Entry is the name with what it looks like
 }
 
 // Match is one entry of a DNSBL group.
@@ -141,6 +150,16 @@ func (t *Trace) verdict(q *layerQuery, v verdict) {
 	}
 	lt := &t.Layers[v.layer]
 	lt.Decided = t.Decided
+	for i := range t.Layers {
+		if i == v.layer || !t.Layers[i].Blocked || t.Layers[i].Action != "" {
+			continue
+		}
+		reason := "order"
+		if i < v.layer || lt.Strength > t.Layers[i].Strength {
+			reason = "strength"
+		}
+		t.Layers[i].OverriddenBy = &Override{Policy: t.Decided.Policy, Rule: t.Decided.Rule, Reason: reason}
+	}
 	if v.action == "safesearch" {
 		switch lt.Redirect = v.safe.a; {
 		case v.safe.a == "nxdomain":
@@ -214,6 +233,14 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, name string, d *dns
 	}
 	was := evaluateDomain(name, q.name, tld, alias, m.config(&queryLayer{snap: &lasting, off: l.off, key: l.key}), lasting.containers())
 	t.Strength = strengthOf(was.band)
+	switch t.Strength {
+	case StrengthFeed:
+		t.StrengthName = "feed"
+	case StrengthSetting:
+		t.StrengthName = "setting"
+	case StrengthUser:
+		t.StrengthName = "user"
+	}
 	switch {
 	case d.inWhitelist && !was.inWhitelist:
 		t.Temporary = "unlock"

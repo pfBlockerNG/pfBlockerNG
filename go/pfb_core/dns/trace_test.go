@@ -226,7 +226,7 @@ func TestATraceNamesEachStepAndEndsInTheLiveAnswer(t *testing.T) {
 		{tracedOther, "alias.example", dnsmessage.TypeAAAA, "", from("unbound") + "; cname skipped not_judged; answer pass nodata"}, // one record is not judged
 		{tracedOther, "alias.example", dnsmessage.TypeCNAME, "", from("unbound") + "; cname skipped not_judged; answer pass answered"},
 		{tracedOther, "search.example", dnsmessage.TypeAAAA, "", "layers pass safesearch " + base + " rule=search.example; answer pass nodata"},
-		{tracedOther, "spared.example", 0, "", "layers pass listed " + base + " rule=spared.example; " + from("unbound") + "; answer pass answered"},
+		{tracedOther, "spared.example", 0, "", "layers pass listed feed=Base match=spared.example permit=spared.example " + base + " rule=spared.example; " + from("unbound") + "; answer pass answered"},
 		{tracedOther, "xn--pple-43d.example", 0, "", "layers alert idn_alert; " + from("unbound") + "; answer pass answered"},
 		{tracedOther, "idn.example", 0, "", from("unbound") + "; cname alert idn_alert; answer pass answered"},
 		{tracedKid, "ads.example", 0, "", "layers pass permit policy=p.kid rule=ads.example; " + from("unbound") + "; answer pass answered"},
@@ -271,7 +271,7 @@ func TestATraceNamesWhatCoversAListedCNAMETarget(t *testing.T) {
 		r.set.Whitelist = []string{"shop.example"}
 	})
 	got := steps(r.trace(TraceQuery{Name: "shop.example", Client: netip.MustParseAddr(tracedKid)}))
-	if want := "cname pass listed policy=p.kid rule=shop.example"; !strings.Contains(got, want) {
+	if want := "cname pass listed feed=Kids match=tracker.example permit=shop.example policy=p.kid rule=shop.example"; !strings.Contains(got, want) {
 		t.Errorf("got %s, want %s in it", got, want)
 	}
 }

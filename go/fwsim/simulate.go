@@ -238,6 +238,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		}
 		if rule != nil {
 			s.Rule = rule.ID
+			s.Label = rule.Label
 			s.assume(rule)
 		}
 		return r.step(s)
@@ -327,7 +328,7 @@ func (r *run) routing() (done bool) {
 	s := Step{Point: Routing, Kind: StepRoute}
 	switch {
 	case r.gateway != nil:
-		s.Rule, s.Routes = r.gateway.ID, slices.Clone(r.gateway.Gateways)
+		s.Rule, s.Label, s.Routes = r.gateway.ID, r.gateway.Label, slices.Clone(r.gateway.Gateways)
 	case !r.p.Dst.Addr.IsValid():
 		s.Why = WhyAddress
 		return r.step(s)
