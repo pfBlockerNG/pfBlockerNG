@@ -83,7 +83,7 @@ type ACL struct {
 
 // NewACL loads the config at path immediately; one Unbound could not load is logged and forwards everything.
 func NewACL(path string, logf func(format string, args ...any)) *ACL {
-	a := &ACL{path: path, logf: logf, open: func(path string) (fs.File, error) { return os.Open(path) }}
+	a := &ACL{path: path, logf: logf, open: func(path string) (fs.File, error) { return openNoWait(path) }}
 	a.Refresh()
 	return a
 }
