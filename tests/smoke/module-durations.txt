@@ -596,6 +596,8 @@ test_smoke_reply_log_escape.py::TestDnsReplyLogEscape::test_hostile_query_name_i
 test_smoke_reply_log_escape.py::TestDnsReplyLogEscape::test_txt_payload_is_delivered_and_logged_escaped 13.06
 test_smoke_resolver_off_sync.py 18.91
 test_smoke_resolver_off_sync.py::test_sync_with_resolver_disabled_completes_without_typeerror 18.91
+test_smoke_resolver_page_save.py 98.46
+test_smoke_resolver_page_save.py::test_a_save_on_the_resolver_page_leaves_dnsbl_loaded 98.46
 test_smoke_safesearch.py 55.88
 test_smoke_safesearch.py::test_safesearch_cname_chase_reaches_target[forwarding] 0.36
 test_smoke_safesearch.py::test_safesearch_cname_chase_reaches_target[recursive] 0.37
