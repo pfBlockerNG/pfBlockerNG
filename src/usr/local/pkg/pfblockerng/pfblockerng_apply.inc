@@ -2677,7 +2677,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// or the publication failed. They are published and loaded in this pass.
 	$pfb_dnsbl_unapplied		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
 	$pfb_dnsbl_held		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_held");	// tried again each Update; an unchanged set does not reload
-	$pfb['updateip']		= $pfb_dnsbl_unapplied;	// Flag to signal updates to DNSBL IP lists
+	$pfb_dnsblip_skip		= NULL;		// Address files of Permit feeds; NULL: this pass reads no DNSBL row
 	$pfb['unapplied_write_failed']	= FALSE;	// pfb_unapplied_write() has logged in this pass
 	$pfb_py_feeds			= array();	// ADR-06: per-feed manifest rows [header,group,log] for pfb_unbound_python_sources()
 	$pfb_dnsbl_rows			= 0;		// configured feeds, those this pass has no list of included
@@ -2696,6 +2696,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	}
 
 	if ($pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && !$pfb['save'] && !$dnsbl_error) {
+		$pfb_dnsblip_skip = array();
 		$configured = array();
 		$config_complete = TRUE;
 		$source_groups = config_get_path('installedpackages/pfblockerngdnsbl/config', array());
@@ -3295,6 +3296,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// Config storage freeze (ADR-28): only 'Permit'/'Deny' are stored;
 							// absent is treated as 'Deny'.
 							$mode = (($row['action'] ?? '') === 'Permit') ? 'permit' : 'deny';
+							if ($mode === 'permit') {
+								// issue #4109: the files stay for a switch back to Deny; the deny table is made without them.
+								array_push($pfb_dnsblip_skip, "{$pfb['dnsdir']}/{$header}_v4.ip", "{$pfb['dnsdir']}/{$header}_v6.ip");
+							}
 
 							// issue #3288: resolve the group's effective mechanism ONCE --
 							// Default/group-Default live-inherits the global mechanism,
@@ -3631,7 +3636,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 														pfb_log_feed_notice("\n  IP literal decoded: [ {$line} ] -> [ {$abp_ip} ]");
 													}
 													if (pfb_dnsbl_collect_feed_ip(explode('/', $abp_ip, 2)[0], $abp_ip, $custom, $domain_data_ip, $domain_data_ip6)) {
-														$pfb['updateip'] = TRUE;
 														$ipcount++;
 													}
 													continue;
@@ -3644,7 +3648,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												}
 												foreach ($abp_cidrs as $abp_cidr) {
 													if (pfb_dnsbl_collect_feed_ip(explode('/', $abp_cidr, 2)[0], $abp_cidr, $custom, $domain_data_ip, $domain_data_ip6)) {
-														$pfb['updateip'] = TRUE;
 														$ipcount++;
 													}
 												}
@@ -3778,7 +3781,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											$csv_parser	= $csv_result['csv_parser'];
 											$run_once	= $csv_result['run_once'];
 											if ($csv_result['ip_collected']) {
-												$pfb['updateip'] = TRUE;
 												$ipcount++;
 											}
 											if ($csv_result['action'] === 'skip') {
@@ -3835,7 +3837,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 													foreach (ip_range_to_subnet_array($pfb_range[1], $pfb_range[2]) as $pfb_net) {
 														$pfb_net_host = explode('/', $pfb_net, 2)[0];
 														if (pfb_dnsbl_collect_feed_ip($pfb_net_host, $pfb_net, $custom, $domain_data_ip, $domain_data_ip6)) {
-															$pfb['updateip'] = TRUE;
 															$ipcount++;
 														}
 													}
@@ -3864,7 +3865,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											if (is_ipaddrv4($pfb_ip_host) || (is_ipaddrv6($pfb_ip_host) && !str_contains($pfb_ip_host, '%'))) {
 												if ($pfb['dnsbl_ip'] != 'Disabled' &&
 												    pfb_dnsbl_collect_feed_ip($pfb_ip_host, $line, $custom, $domain_data_ip, $domain_data_ip6)) {
-													$pfb['updateip'] = TRUE;
 													$ipcount++;
 												}
 												continue;
@@ -4185,10 +4185,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// on every IP update churned it needlessly (issue #653); the content fingerprint (ADR-42
 	// style) gates the rebuild, the '.update' reprocess marker, and the ip_cache flush, so an
 	// unchanged source is left alone (the feed loop then logs "exists" instead of reprocessing).
-	if ($pfb['dnsbl_ip'] != 'Disabled' && ($pfb['updateip'] || !file_exists("{$pfb['dbdir']}/DNSBLIP_v4.txt"))) {
+	// Every pass that reads the DNSBL rows checks it: a set that only lost addresses changed too (issue #4100).
+	if ($pfb['dnsbl_ip'] != 'Disabled' && ($pfb_dnsblip_skip !== NULL || !file_exists("{$pfb['dbdir']}/DNSBLIP_v4.txt"))) {
 
 		$dnsblip_v4 = "{$pfb['dbdir']}/DNSBLIP_v4.txt";
-		$dnsbl_ip   = glob("{$pfb['dnsdir']}/*_v4.ip") ?: array();
+		$dnsbl_ip   = array_values(array_diff(glob("{$pfb['dnsdir']}/*_v4.ip") ?: array(), $pfb_dnsblip_skip ?? array()));
 		list($pfb_dnsblip_rebuild, $pfb_dnsblip_fp) = pfb_dnsblip_rebuild_check($dnsblip_v4, $dnsbl_ip, "{$dnsblip_v4}.fp");
 
 		if ($pfb_dnsblip_rebuild) {
@@ -4216,10 +4217,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// Collect all DNSBL IP feeds (IPv6 only) into DNSBLIP_v6.txt -- gated on the *_v6.ip source
 	// set changing, identical to the v4 path above (issue #653).
-	if ($pfb['dnsbl_ip'] != 'Disabled' && ($pfb['updateip'] || !file_exists("{$pfb['dbdir']}/DNSBLIP_v6.txt"))) {
+	if ($pfb['dnsbl_ip'] != 'Disabled' && ($pfb_dnsblip_skip !== NULL || !file_exists("{$pfb['dbdir']}/DNSBLIP_v6.txt"))) {
 
 		$dnsblip_v6 = "{$pfb['dbdir']}/DNSBLIP_v6.txt";
-		$dnsbl_ip   = glob("{$pfb['dnsdir']}/*_v6.ip") ?: array();
+		$dnsbl_ip   = array_values(array_diff(glob("{$pfb['dnsdir']}/*_v6.ip") ?: array(), $pfb_dnsblip_skip ?? array()));
 		list($pfb_dnsblip_rebuild, $pfb_dnsblip_fp) = pfb_dnsblip_rebuild_check($dnsblip_v6, $dnsbl_ip, "{$dnsblip_v6}.fp");
 
 		if ($pfb_dnsblip_rebuild) {
@@ -5763,7 +5764,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// All parsed IPv6 entries, or all the addresses a Deny Domain/AS Custom List resolved
 							// (issue #5317; an IPv4 entry sets $ip_suppressed only for such a list), were suppressed;
 							// replace the list with the placeholder so stale (previously-loaded) entries are not left in the alias.
-							if (empty($ip_data) && $ip_suppressed) {
+							// The same for the addresses of the DNSBL feeds when none is left (issue #4100): Suppression takes the placeholder too.
+							if (empty($ip_data) && ($ip_suppressed || (isset($list['dnsblip']) && $fhandle !== FALSE))) {
 								$p_ip     = $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}" : $pfb['ip_ph'];
 								$ip_data  = "{$p_ip}\n";
 								$p_family = $list['vtype'] == '_v6' ? 'IPv6' : 'IPv4';

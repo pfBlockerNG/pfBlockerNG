@@ -17644,7 +17644,7 @@ function pfb_dnsbl_hash_line_classify(string $line): array {
 // collected as its IPv4 range, any other v6 CIDR is sanitized, and a bare v6 stays raw.
 // $guard_value is the family-check target (equal to
 // $candidate_value at two sites; a distinct CSV column at the pon-feed CSV site).
-// $pfb['updateip']/$ipcount and any 'continue' differ per call site and stay there;
+// $ipcount and any 'continue' differ per call site and stay there;
 // this returns TRUE iff an IP was appended.
 function pfb_dnsbl_collect_feed_ip(string $guard_value, string $candidate_value, bool $custom, array &$domain_data_ip, array &$domain_data_ip6, int $cap = PFB_DNSBL_IP_MAX_ROWS): bool {
 	if (pfb_dnsbl_ip_rows_over_cap($domain_data_ip, $domain_data_ip6, $cap)) {
