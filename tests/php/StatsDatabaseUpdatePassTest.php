@@ -33,6 +33,11 @@ final class StatsDatabaseUpdatePassTest extends TestCase
 				$GLOBALS['pfb'][$key] = "{$this->dir}/" . basename($value);
 			}
 		}
+		// Set here whatever an earlier test left: the shared settings are not always the ones of a fresh process.
+		$GLOBALS['pfb']['dnsbl_info'] = "{$this->dir}/pfb_py_dnsbl.sqlite";
+		$GLOBALS['pfb']['dnsbl_resolver'] = "{$this->dir}/pfb_py_resolver.sqlite";
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/pfb_dnsbl";
+		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/pfb_py_sources.json";
 		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
 		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
 		$GLOBALS['g']['varrun_path'] = $this->dir;
