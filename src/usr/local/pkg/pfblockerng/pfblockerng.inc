@@ -19563,16 +19563,14 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 	$generation_dir = "{$raw_parent}/{$generation_base}";
 	$generation_created = FALSE;
 	$generation_there = file_exists($generation_dir) || is_link($generation_dir);
-	if ($generation_there && !pfb_unbound_py_generation_own($generation_dir, $raw_lstat)) {
+	if ($generation_there && (!pfb_unbound_py_generation_own($generation_dir, $raw_lstat)
+	    || !pfb_unbound_py_generation_matches($generation_dir, $raw_metadata))) {
 		// Not changed, because the manifest in use can name it: these lists get a free name, and the cleanup removes it.
 		$generation_base = "{$raw_base}.{$stage_digest}";
 		$generation_dir = "{$raw_parent}/{$generation_base}";
 		$generation_there = FALSE;
 	}
 	if ($generation_there) {
-		if (!pfb_unbound_py_generation_matches($generation_dir, $raw_metadata)) {
-			return $abort_generation('generation collision');
-		}
 		rmdir_recursive($stage_dir);
 		if (file_exists($stage_dir)) {
 			return $abort_generation('duplicate stage cleanup');
