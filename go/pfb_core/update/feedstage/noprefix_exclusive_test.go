@@ -30,8 +30,8 @@ func writePreScript(t *testing.T, stage *Stage, feed *Feed, body string) {
 func TestAPopulatedBatchWhoseScriptLeavesNoContentKeepsItsLastList(t *testing.T) {
 	stage, feed, _ := localStage(t)
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,V4Net,v4.example\n"+
-		"2001:db8::,2001:db8::ffff,AS64501,V6Only,v6.example\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,V4Net\n"+
+		"2001:db8::,2001:db8::ffff,AS64501,V6Only\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\nAS64501\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
@@ -56,7 +56,7 @@ func TestAPopulatedBatchWhoseScriptLeavesNoContentKeepsItsLastList(t *testing.T)
 func TestAnOnlyNoPrefixBatchWhoseScriptWritesNothingPublishesItsListEmpty(t *testing.T) {
 	stage, feed, _ := localStage(t)
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
@@ -65,7 +65,7 @@ func TestAnOnlyNoPrefixBatchWhoseScriptWritesNothingPublishesItsListEmpty(t *tes
 	if before := readFile(t, list); before != "198.51.100.0/24\n" {
 		t.Fatalf("the list = %q, want the AS's range", before)
 	}
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	writePreScript(t, stage, &feed, ": > \"$1\"\n")
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "changed" || got.Reason != "" {
@@ -83,7 +83,7 @@ func TestAnOnlyNoPrefixBatchWhoseScriptWritesNothingPublishesItsListEmpty(t *tes
 func TestACustomListRecoveringToAnASWithNoPrefixClearsItsMarker(t *testing.T) {
 	stage, feed, _ := localStage(t)
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "203.0.113.0,203.0.113.255,AS64599,Other,other.example\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "203.0.113.0,203.0.113.255,AS64599,Other\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\n", ""
 	marker := filepath.Join(stage.Paths.FeedDir, "feed_v4.fail")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Reason != "whois_failed" {
@@ -92,7 +92,7 @@ func TestACustomListRecoveringToAnASWithNoPrefixClearsItsMarker(t *testing.T) {
 	if !regularExists(marker) {
 		t.Fatal("no live marker after the failed run")
 	}
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "changed" || got.Reason != "" {
 		t.Fatalf("the recovering run = %+v, want changed and no failure reason", got)
@@ -112,7 +112,7 @@ func TestACustomListRecoveringToAnASWithNoPrefixClearsItsMarker(t *testing.T) {
 func TestAnEmptiedCustomListSwitchedToAnASWithNoPrefixIsNotReused(t *testing.T) {
 	stage, feed, _ := localStage(t)
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	feed.Custom, feed.CustomText, feed.Source = true, "198.51.100.1\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
@@ -144,7 +144,7 @@ func TestAnASWithNoPrefixBesideFailuresIsStillReported(t *testing.T) {
 	var log bytes.Buffer
 	stage.Log = &log
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	got := run(stage, testFeed("ipv4", "enabled", "whois", "AS64500,AS64599"), "none")
 	if got.Disposition != "failed" || got.Reason != "whois_failed" {
 		t.Fatalf("the run = %+v, want whois_failed", got)

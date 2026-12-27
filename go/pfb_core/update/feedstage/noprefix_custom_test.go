@@ -19,7 +19,7 @@ func TestACustomListWhoseOnlyASHasNoPrefixPublishesItsListEmpty(t *testing.T) {
 	var log bytes.Buffer
 	stage.Log = &log
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
@@ -28,7 +28,7 @@ func TestACustomListWhoseOnlyASHasNoPrefixPublishesItsListEmpty(t *testing.T) {
 	if before := readFile(t, list); before != "198.51.100.0/24\n" {
 		t.Fatalf("the list while the AS holds an IPv4 range = %q, want its range", before)
 	}
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "changed" || got.Reason != "" {
 		t.Fatalf("the run of an AS with no IPv4 prefix = %+v, want changed and no failure reason", got)

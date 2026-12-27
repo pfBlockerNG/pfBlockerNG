@@ -94,10 +94,10 @@ func TestAnASNumberIsTakenFromTheASNData(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(stage.Dirs["ipv4"], l.Stem+".parsed.ip")); !os.IsNotExist(err) {
 		t.Fatalf("a run without data left a list (%v)", err)
 	}
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	run(Changed, "")
 	run(Unchanged, "")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "203.0.113.0,203.0.113.255,AS64501,Other,other.example\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "203.0.113.0,203.0.113.255,AS64501,Other\n")
 	run(Failed, "asn_not_in_data")
 	if list := parsedList(t, stage, l); list != "198.51.100.0/24\n" {
 		t.Errorf("the list = %q, want the last ranges", list)

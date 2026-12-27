@@ -15,7 +15,7 @@ import (
 func TestAListWithNoPrefixOfTheFamilyIsNoChangedSetting(t *testing.T) {
 	stage := testStage(t)
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,V6Only,v6.example\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,V6Only\n")
 	feed := testFeed("ipv4", "enabled", "whois", "AS64500")
 	if got := run(stage, feed, "none"); got.Disposition != "changed" {
 		t.Fatalf("the first run = %+v, want changed", got)

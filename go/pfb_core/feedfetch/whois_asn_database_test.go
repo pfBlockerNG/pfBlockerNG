@@ -3,6 +3,7 @@ package feedfetch_test
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
@@ -31,6 +32,9 @@ func TestWhoisReadsANewASNDatabase(t *testing.T) {
 		{"203.0.113.0,203.0.113.255,AS64500\n", "203.0.113.0/24\n"},
 	} {
 		geoiptest.WriteASN(t, f.ASNDB, tc.rows)
+		if err := os.Chtimes(f.ASNDB, time.Unix(1, 0), time.Unix(1, 0)); err != nil { // of the same size and time: only the file is another
+			t.Fatal(err)
+		}
 		f.Whois(t.Context(), feed, feedfetch.WhoisRequest{List: "AS64500"})
 		if got, _ := os.ReadFile(orig); string(got) != tc.want {
 			t.Errorf("the copy is %q, want %q", got, tc.want)

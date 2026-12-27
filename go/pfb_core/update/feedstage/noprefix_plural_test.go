@@ -15,8 +15,8 @@ func TestTheNoPrefixesLineOfTwoASesUsesThePlural(t *testing.T) {
 	var log bytes.Buffer
 	stage.Log = &log
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4.example\n"+
-		"203.0.113.0,203.0.113.255,AS64502,V4Only,v4.example\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,V4Only\n"+
+		"203.0.113.0,203.0.113.255,AS64502,V4Only\n")
 	got := run(stage, testFeed("ipv6", "enabled", "whois", "AS64500,AS64502"), "none")
 	if got.Disposition != "changed" || got.Reason != "" {
 		t.Fatalf("the run = %+v, want changed and no failure reason", got)

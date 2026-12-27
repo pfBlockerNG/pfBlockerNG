@@ -2,6 +2,7 @@ package feedfetch_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -16,8 +17,8 @@ import (
 // Issue #4473: only an AS that asn.mmdb lists counts as having no prefix of the family; everything else an AS entry can
 // meet stays a failure.
 
-const noPrefixRows = "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n" +
-	"2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n"
+const noPrefixRows = "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet\n" +
+	"2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net\n"
 
 // The batch names each AS with no prefix of the family, and none that has one.
 func TestWhoisNamesTheASesWithNoPrefixOfTheFamily(t *testing.T) {
@@ -57,9 +58,15 @@ func TestWhoisStillFailsAnUnknownASBesideOneWithNoPrefix(t *testing.T) {
 // Scenario: asn.mmdb is damaged, or an AS of it is read before the damage.
 // Then the AS is a failure, never an AS with no prefix: a file read in part says nothing of what it lists.
 func TestWhoisFailsAnASOfAnASNDatabaseThatCannotBeReadWhole(t *testing.T) {
-	for name, damage := range map[string]func(b []byte) []byte{
-		"no database":             func([]byte) []byte { return []byte("<html>maintenance</html>") },
-		"a record that is no map": func(b []byte) []byte { return bytes.Replace(b, []byte("\xe3Casn"), []byte("\xffCasn"), 1) },
+	for name, damage := range map[string]func(t *testing.T, db string) error{
+		"no database": func(_ *testing.T, db string) error {
+			return os.WriteFile(db, []byte("<html>maintenance</html>"), 0o600)
+		},
+		"a record that is no map": func(_ *testing.T, db string) error {
+			b, err := os.ReadFile(db)
+			return cmp.Or(err, os.WriteFile(db, bytes.Replace(b, []byte("\xe3Casn"), []byte("\xffCasn"), 1), 0o600))
+		},
+		"a tree damaged after the AS": func(t *testing.T, db string) error { geoiptest.DamageTree(t, db); return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, feed, orig := whoisFixture(t)
@@ -68,12 +75,11 @@ func TestWhoisFailsAnASOfAnASNDatabaseThatCannotBeReadWhole(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			damaged := damage(whole)
-			if bytes.Equal(damaged, whole) {
-				t.Fatal("the database was not damaged")
-			}
-			if err := os.WriteFile(f.ASNDB, damaged, 0o600); err != nil {
+			if err := damage(t, f.ASNDB); err != nil {
 				t.Fatal(err)
+			}
+			if damaged, err := os.ReadFile(f.ASNDB); err != nil || bytes.Equal(damaged, whole) {
+				t.Fatalf("the database was not damaged (%v)", err)
 			}
 			if err := os.WriteFile(orig, []byte("2001:db8::/112\n"), 0o600); err != nil {
 				t.Fatal(err)

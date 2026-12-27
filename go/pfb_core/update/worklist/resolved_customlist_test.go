@@ -101,8 +101,8 @@ func TestAResolvedDenyCustomListKeepsPublicRangesWhole(t *testing.T) {
 	for _, tc := range []struct {
 		kind, asn, want string
 	}{
-		{"ipv4", "100.64.0.0,100.127.255.255,AS64500,Example,example.org\n12.0.0.0,12.255.255.255,AS64500,Example,example.org\n", "12.0.0.0/8"},
-		{"ipv6", "fd00::,fd00:0:0:ffff:ffff:ffff:ffff:ffff,AS64500,Example,example.org\n2620:fe::,2620:fe:0:ffff:ffff:ffff:ffff:ffff,AS64500,Example,example.org\n",
+		{"ipv4", "100.64.0.0,100.127.255.255,AS64500,Example\n12.0.0.0,12.255.255.255,AS64500,Example\n", "12.0.0.0/8"},
+		{"ipv6", "fd00::,fd00:0:0:ffff:ffff:ffff:ffff:ffff,AS64500,Example\n2620:fe::,2620:fe:0:ffff:ffff:ffff:ffff:ffff,AS64500,Example\n",
 			"2620:fe::/48"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -121,7 +121,7 @@ func TestAResolvedDenyCustomListKeepsPublicRangesWhole(t *testing.T) {
 // WHEN its domain, or its AS, resolves to private addresses alone
 // THEN the list is empty, and the Update reports no failure.
 func TestAResolvedDenyCustomListLeftEmptyIsPublishedEmpty(t *testing.T) {
-	const private = "10.0.0.0,10.255.255.255,AS64500,Example,example.org\nfd00::,fd00::ffff,AS64500,Example,example.org\n"
+	const private = "10.0.0.0,10.255.255.255,AS64500,Example\nfd00::,fd00::ffff,AS64500,Example\n"
 	for kind, addrs := range map[string][2]string{"ipv4": {"9.9.9.9", reservedV4}, "ipv6": {"2620:fe::fe", reservedV6}} {
 		for _, entry := range []string{"host.example\n", "AS64500\n"} {
 			t.Run(kind+", "+strings.TrimSpace(entry), func(t *testing.T) {

@@ -225,7 +225,7 @@ func TestWhoisTreatsADirectoryAsAMissingASNDB(t *testing.T) {
 // and the previous range is gone, as the AS no longer holds it.
 func TestWhoisPublishesAnEmptyListForAKnownASWithNoPrefixOfTheFamily(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	geoiptest.WriteASN(t, f.ASNDB, "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n")
+	geoiptest.WriteASN(t, f.ASNDB, "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet\n")
 	if err := os.WriteFile(orig, []byte("2001:db8::-2001:db8::ffff\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -250,8 +250,8 @@ func TestWhoisPublishesAnEmptyListForAKnownASWithNoPrefixOfTheFamily(t *testing.
 // range is published and the batch is not partial: nothing failed and no marker is left.
 func TestWhoisKeepsAPopulatedASBesideAnASWithNoPrefixOfTheFamily(t *testing.T) {
 	f, feed, orig := whoisFixture(t)
-	rows := "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n" +
-		"2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n"
+	rows := "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet\n" +
+		"2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net\n"
 	geoiptest.WriteASN(t, f.ASNDB, rows)
 	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500,AS64501", IPv6: true})
 	if res.Failed || !res.Found {

@@ -19,11 +19,11 @@ import (
 func TestACustomListsMixedNoPrefixSuccessReportsTheAS(t *testing.T) {
 	stage, feed, _ := localStage(t)
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	v4 := "198.51.100.0,198.51.100.255,AS64501,V4Net,v4.example\n"
+	v4 := "198.51.100.0,198.51.100.255,AS64501,V4Net\n"
 	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, v4)
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\nAS64501\n", ""
 	stage.Run(context.Background(), feed, Change{Force: "none"})
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,V6Only,v6.example\n"+v4)
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,V6Only\n"+v4)
 	var log bytes.Buffer
 	stage.Log = &log
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})

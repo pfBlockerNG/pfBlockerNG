@@ -39,6 +39,9 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 	}
 	seen := map[uintptr]record{} // networks share records: each is decoded once
 	for res := range reader.Networks() {
+		if err := res.Err(); err != nil { // a damaged tree: such a result has offset 0, which is a record's too
+			return err
+		}
 		rec, ok := seen[res.Offset()]
 		if !ok {
 			if err := res.Decode(&rec); err != nil {
@@ -53,7 +56,7 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 
 // ASNTable writes pfblockerng_asn.txt, the AS choices the IP page's ASN field offers: one "AS<number> [ <name> ]" line per AS number.
 type ASNTable struct {
-	Table  string    // pfblockerng_asn.txt ($pathasntable)
+	Table  string    // pfblockerng_asn.txt ($pathasntable); "": the database is only read, to know whether it is whole
 	Now    time.Time // the time of the log lines
 	Log    io.Writer // the Extras log
 	ErrLog io.Writer // the error log: says why the table was not updated
@@ -74,6 +77,9 @@ func (a ASNTable) Run(ctx context.Context, db string) bool {
 	if err != nil || len(names) == 0 {
 		a.notUpdated(db + " could not be read as an ASN database")
 		return false
+	}
+	if a.Table == "" {
+		return ctx.Err() == nil
 	}
 	var out bytes.Buffer
 	for _, number := range slices.Sorted(maps.Keys(names)) {

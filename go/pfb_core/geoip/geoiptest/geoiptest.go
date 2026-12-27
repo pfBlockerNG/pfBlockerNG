@@ -94,6 +94,30 @@ func WriteASN(t testing.TB, path, rows string) {
 	}
 }
 
+// DamageTree points the last network, in address order, of the ASN database at path at a record outside the file. path has a network.
+func DamageTree(t testing.TB, path string) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := uint32((bytes.Index(body, []byte("\xe3Casn")) - 16) / 8) // the first record is after the tree and 16 bytes of zero
+	for node := uint32(0); ; {
+		at := node*8 + 4
+		if node = binary.BigEndian.Uint32(body[at:]); node == nodes { // nothing on the right
+			at -= 4
+			node = binary.BigEndian.Uint32(body[at:])
+		}
+		if node > nodes {
+			binary.BigEndian.PutUint32(body[at:], 1<<31-1)
+			break
+		}
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // bits is the length of p in the tree, which holds the IPv4 addresses as ::/96.
 func bits(p netip.Prefix) int { return p.Bits() + 128 - p.Addr().BitLen() }
 

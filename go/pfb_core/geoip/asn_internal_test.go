@@ -46,7 +46,7 @@ func TestTheASNTableListsEachASOnce(t *testing.T) {
 			"1.0.0.0,1.0.0.255,AS1\n2.0.0.0,2.0.0.255,AS1,Named\n", "AS1 [ Named ]\n"},
 		"an AS without a name": {"1.0.0.0,1.0.0.255,AS1\n", "AS1 [  ]\n"},
 		"a network without an AS number": {
-			"1.0.0.0,1.0.0.255,,None\n2.0.0.0,2.0.0.255,ASx,Word\n3.0.0.0,3.0.0.255,AS99999999999,Long\n4.0.0.0,4.0.0.255,AS4294967295,Last\n",
+			"1.0.0.0,1.0.0.255,,None\n2.0.0.0,2.0.0.255,ASx,Word\n2.0.1.0,2.0.1.255,64500,Digits\n3.0.0.0,3.0.0.255,AS99999999999,Long\n4.0.0.0,4.0.0.255,AS4294967295,Last\n",
 			"AS4294967295 [ Last ]\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -79,6 +79,10 @@ func TestAFailedASNTableKeepsThePreviousOne(t *testing.T) {
 	}{
 		"no database": {func(t *testing.T, db string) { os.WriteFile(db, []byte("start_ip,end_ip,asn\n"), 0o644) },
 			"could not be read as an ASN database"},
+		"a tree damaged after its first network": {func(t *testing.T, db string) {
+			geoiptest.WriteASN(t, db, "1.0.0.0,1.0.0.255,AS1,One\n2.0.0.0,2.0.0.255,AS2,Two\n")
+			geoiptest.DamageTree(t, db)
+		}, "could not be read as an ASN database"},
 		"no AS in it": {func(t *testing.T, db string) { geoiptest.WriteASN(t, db, "1.0.0.0,1.0.0.255,,None\n") },
 			"could not be read as an ASN database"},
 		"a FIFO, which would wait for a writer that never comes": {func(t *testing.T, db string) {
@@ -109,6 +113,28 @@ func TestAFailedASNTableKeepsThePreviousOne(t *testing.T) {
 				t.Errorf("the folder holds %d entries, want the database and the table only", len(entries))
 			}
 		})
+	}
+}
+
+// Scenario: Core has no place for the AS choices (--asn-table is optional)
+// GIVEN no table path
+// WHEN a downloaded database is read
+// THEN a whole one is good to publish and a damaged one is not.
+func TestAnASNDatabaseIsCheckedWithoutATable(t *testing.T) {
+	a, db, _, errlog := asnRoot(t)
+	a.Table = ""
+	if !a.Run(t.Context(), db) || errlog.Len() != 0 {
+		t.Errorf("Run = false for a whole database, or an error line %q", errlog)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if a.Run(ended, db) {
+		t.Error("Run = true though ctx has ended")
+	}
+	geoiptest.WriteASN(t, db, "1.0.0.0,1.0.0.255,AS1,One\n2.0.0.0,2.0.0.255,AS2,Two\n")
+	geoiptest.DamageTree(t, db)
+	if a.Run(t.Context(), db) {
+		t.Error("Run = true for a damaged database")
 	}
 }
 

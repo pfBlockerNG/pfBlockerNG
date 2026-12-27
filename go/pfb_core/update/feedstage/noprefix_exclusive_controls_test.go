@@ -18,13 +18,13 @@ import (
 func TestAnOnlyNoPrefixBatchWhoseProbeReadsNothingKeepsItsLastList(t *testing.T) {
 	stage, feed, _ := localStage(t)
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
 		t.Fatalf("the run while the AS holds an IPv4 range = %+v, want changed", got)
 	}
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_post_test.sh"), []byte("#!/bin/sh\nrm -f \"$1\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

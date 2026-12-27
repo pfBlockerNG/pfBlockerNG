@@ -452,7 +452,7 @@ type foreignMember string
 func (m foreignMember) Error() string { return "archive member MaxMind does not ship: " + string(m) }
 
 // maxMindMembers refuses an extraction (err already nil) whose top level holds anything but plain files under MaxMind's
-// names. The share also holds IPinfo's ASN files and other downloads' scratch and change-check files, so a foreign
+// names. The share also holds IPinfo's ASN database and other downloads' scratch and change-check files, so a foreign
 // name, or a folder at any name, would replace or block them.
 func maxMindMembers(dir string, allowed map[string]bool, err error) error {
 	if err != nil {

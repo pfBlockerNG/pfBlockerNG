@@ -25,7 +25,7 @@ func TestAnASWithNoPrefixIsReportedInTheUpdateLog(t *testing.T) {
 			var log bytes.Buffer
 			stage.Log = &log
 			db := filepath.Join(t.TempDir(), "asn.mmdb")
-			geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4only.net\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n")
+			geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,V4Only\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net\n")
 			stage.Fetcher.ASNDB = db
 			got := run(stage, testFeed("ipv6", "enabled", "asn", tc.source), "none")
 			if got.Disposition != "changed" || got.Reason != "" {

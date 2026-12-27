@@ -26,7 +26,7 @@ const (
 // WhoisRequest is one Domain/AS list as whoisconvert() receives it.
 type WhoisRequest struct {
 	List   string        // entries separated by a comma or a newline: a domain (it has a dot) or an AS number; blank entries are skipped
-	IPv6   bool          // the list's family (vtype _v6): AAAA lookups and IPv6 ranges, else A and IPv4
+	IPv6   bool          // the list's family (vtype _v6): AAAA lookups and IPv6 networks, else A and IPv4
 	Budget time.Duration // the whole batch; zero is 1800 s (see WhoisBudget)
 }
 
@@ -37,7 +37,7 @@ type WhoisResult struct {
 	Log      string   // what whoisconvert() prints to the update log
 	ErrorLog []string // the lines it also appends to error.log
 	Reason   string   // set when the run was abandoned or a file could not be written; the published copy is not half-written
-	// NoPrefixes are the AS entries ("AS<n>") asn.mmdb lists with no range of the list's family: each resolved to nothing,
+	// NoPrefixes are the AS entries ("AS<n>") asn.mmdb lists with no network of the list's family: each resolved to nothing,
 	// which is information, never a failure (issue #4473).
 	NoPrefixes []string
 	// NoPrefixesOnly is true when every entry resolved and each was such an AS: the published copy is then the empty one
@@ -62,7 +62,7 @@ func WhoisBudget(override string) time.Duration {
 // Whois is whoisconvert() in Core: it resolves a feed's Domain/AS list into the published copy ".orig". Every entry that
 // resolves is kept, in order, whatever fails around it; a copy is never left half-built. Nothing resolving keeps the
 // previous copy, or writes an empty one (one newline) when there is none. A failed entry, or a batch that ran out of
-// time, leaves the ".fail" marker. An AS that asn.mmdb lists with no range of the family resolves to nothing and never
+// time, leaves the ".fail" marker. An AS that asn.mmdb lists with no network of the family resolves to nothing and never
 // fails, where whoisconvert() failed it (issue #4473). A write over a copy drops its digest sidecars, which whoisconvert()
 // leaves behind (a deliberate divergence: they would describe bytes the copy no longer holds). A cancelled ctx abandons
 // the run with every file untouched.
@@ -255,7 +255,7 @@ func (f *Fetcher) asnNetworks(asn string, ipv6 bool) (networks []byte, known boo
 
 // publish writes the batch's outcome: the failure marker, then the published copy (or the previous one back).
 func (b *whoisBatch) publish(feed Feed) WhoisResult {
-	// Every resolved address or range is in the copy. ASes with no prefix of the family resolve the list empty only when no
+	// Every resolved address or network is in the copy. ASes with no prefix of the family resolve the list empty only when no
 	// entry failed; beside failures alone they resolve nothing, so the previous copy stays (issue #4473).
 	onlyNoPrefixes := b.collected.Len() == 0 && len(b.noPrefixes) > 0 && !b.failed
 	found := b.collected.Len() > 0 || onlyNoPrefixes

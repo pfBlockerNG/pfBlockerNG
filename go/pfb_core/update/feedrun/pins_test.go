@@ -80,7 +80,7 @@ func TestDownloadThatIsNoRegularFileIsRefused(t *testing.T) {
 func TestAnASNFeedWithNoPrefixOfItsFamilyPublishesAnEmptyList(t *testing.T) {
 	stage := testStage(t)
 	db := filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, db, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, db, "2001:db8::,2001:db8::ffff,AS64500,Example\n198.51.100.0,198.51.100.255,AS64500,Example\n")
 	stage.Fetcher.ASNDB = db
 	feed := testFeed("ipv6", "enabled", "auto", "")
 	feed.Origin, feed.Ref = feedset.ASN, "AS64500"
@@ -91,7 +91,7 @@ func TestAnASNFeedWithNoPrefixOfItsFamilyPublishesAnEmptyList(t *testing.T) {
 	if before := readFile(t, list); before == "" {
 		t.Fatal("the list is empty while the AS holds an IPv6 range")
 	}
-	geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	got := runs(stage, feed, "none")
 	if got.Outcome != "changed" || got.Reason != "" {
 		t.Fatalf("the run of an AS with no IPv6 prefix = %+v, want changed and no failure reason", got)

@@ -34,7 +34,7 @@ func TestGeoIPFeedIsParsedAsItsCountryList(t *testing.T) {
 func TestASNFeedSourceIsCutAtItsFirstSpace(t *testing.T) {
 	stage := testStage(t)
 	db := filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example Network,example.net\n")
+	geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example Network\n")
 	stage.Fetcher.ASNDB = db
 	got := stage.Run(context.Background(), testFeed("ipv4", "enabled", "asn", "AS64500 Example Network"), Change{Force: "none"})
 	if got.Disposition != "changed" {

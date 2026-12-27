@@ -20,7 +20,7 @@ func noPrefixScriptStage(t *testing.T) (*Stage, Feed, *bytes.Buffer, string) {
 	t.Helper()
 	stage, feed, _ := localStage(t)
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
@@ -29,7 +29,7 @@ func noPrefixScriptStage(t *testing.T) (*Stage, Feed, *bytes.Buffer, string) {
 	if before := readFile(t, list); before != "198.51.100.0/24\n" {
 		t.Fatalf("the list = %q, want the AS's range", before)
 	}
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	var log bytes.Buffer
 	stage.Log = &log
 	return stage, feed, &log, list

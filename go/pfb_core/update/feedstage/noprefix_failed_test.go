@@ -27,7 +27,7 @@ func TestARowWhoseOnlyResolvedASHasNoPrefixFailsAndKeepsItsList(t *testing.T) {
 				return nil, errors.New("lookup failed")
 			}
 			db := filepath.Join(t.TempDir(), "asn.mmdb")
-			geoiptest.WriteASN(t, db, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+			geoiptest.WriteASN(t, db, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 			stage.Fetcher.ASNDB = db
 			feed := testFeed("ipv6", "enabled", "whois", tc.source)
 			list := filepath.Join(stage.Paths.FeedDir, "feed_v6.parsed.ip")
@@ -38,7 +38,7 @@ func TestARowWhoseOnlyResolvedASHasNoPrefixFailsAndKeepsItsList(t *testing.T) {
 			if before == "" {
 				t.Fatal("the list is empty while the AS holds an IPv6 range")
 			}
-			geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+			geoiptest.WriteASN(t, db, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 			got := run(stage, feed, "none")
 			if got.Disposition != "failed" || got.Stage != "whois" || got.Reason != "whois_failed" {
 				t.Fatalf("the run = %+v, want failed/whois/whois_failed", got)
@@ -60,7 +60,7 @@ func TestACustomRowWhoseOnlyResolvedASHasNoPrefixFailsAndKeepsItsList(t *testing
 		return nil, errors.New("lookup failed")
 	}
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source = true, true, "AS64500\nbad.invalid\n", ""
 	list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Reason != "whois_partial" {
@@ -69,7 +69,7 @@ func TestACustomRowWhoseOnlyResolvedASHasNoPrefixFailsAndKeepsItsList(t *testing
 	if before := readFile(t, list); before != "198.51.100.0/24\n" {
 		t.Fatalf("the list = %q, want the AS's range", before)
 	}
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "failed" || got.Stage != "whois" || got.Reason != "whois_failed" {
 		t.Fatalf("the run = %+v, want failed/whois/whois_failed", got)

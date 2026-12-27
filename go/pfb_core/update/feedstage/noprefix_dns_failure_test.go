@@ -25,7 +25,7 @@ func TestAnASWithNoPrefixBesideAFailedLookupKeepsThePublishedList(t *testing.T) 
 	var log bytes.Buffer
 	stage.Log = &log
 	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 	lookups, fail := 0, false
 	stage.Fetcher.Lookup = func(_ context.Context, network, host string) ([]netip.Addr, error) {
 		lookups++
@@ -43,7 +43,7 @@ func TestAnASWithNoPrefixBesideAFailedLookupKeepsThePublishedList(t *testing.T) 
 	if !strings.Contains(before, "198.51.100.0/24") || !strings.Contains(before, "203.0.113.7") {
 		t.Fatalf("the list = %q, want the AS's range and the host's address", before)
 	}
-	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+	geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 	fail, lookups = true, 0
 	log.Reset()
 	got := run(stage, feed, "none")

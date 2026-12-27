@@ -24,7 +24,7 @@ func TestAnOnlyNoPrefixWhoisFeedReadsThePostScriptsCopyBesideAPreScript(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			stage, _, _ := localStage(t)
 			stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
-			geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+			geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "198.51.100.0,198.51.100.255,AS64500,Example\n")
 			feed := testFeed("ipv4", "enabled", "whois", "AS64500")
 			list := filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 			if got := run(stage, feed, "none"); got.Disposition != "changed" {
@@ -33,7 +33,7 @@ func TestAnOnlyNoPrefixWhoisFeedReadsThePostScriptsCopyBesideAPreScript(t *testi
 			if before := readFile(t, list); before != "198.51.100.0/24\n" {
 				t.Fatalf("the list = %q, want the AS's range", before)
 			}
-			geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+			geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 			writePreScript(t, stage, &feed, "printf '# nothing left\\n' > \"$1\"\n")
 			writePostScript(t, stage, &feed, tc.post)
 			got := stage.Run(context.Background(), feed, Change{Force: "none"})

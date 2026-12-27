@@ -13,7 +13,7 @@ func TestTheASNConversionLogsAnUnreadableFileToTheErrorLog(t *testing.T) {
 	root := t.TempDir()
 	db := filepath.Join(root, "asn.mmdb")
 	var errlog strings.Builder
-	u := &updater{loop: Loop{GeoIPDir: root, ASNTable: filepath.Join(root, "pfblockerng_asn.txt")}, errors: &errlog}
+	u := &updater{loop: Loop{ASNTable: filepath.Join(root, "pfblockerng_asn.txt")}, errors: &errlog}
 	os.WriteFile(db, []byte("no database"), 0o644)
 	if u.asnConversion(time.Date(2026, 12, 13, 9, 30, 5, 0, time.UTC)).Run(t.Context(), db) {
 		t.Error("the conversion of an unreadable file succeeded")

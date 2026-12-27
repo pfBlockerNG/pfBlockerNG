@@ -10,10 +10,10 @@ import (
 )
 
 // Issue #4473 (PR #4481 review): NoPrefixesOnly is the batch's exclusive outcome, true only when every entry resolved and
-// each was an AS with no prefix of the family; an AS whose quoted name holds commas is still read from its asn column.
+// each was an AS with no prefix of the family.
 func TestWhoisReportsWhetherOnlyASesWithNoPrefixResolved(t *testing.T) {
-	rows := "203.0.113.0,203.0.113.255,AS64500,\"V4 Only, Inc.\",v4only.net\n" +
-		"2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n"
+	rows := "203.0.113.0,203.0.113.255,AS64500,V4OnlyNet\n" +
+		"2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net\n"
 	for _, tc := range []struct {
 		name, list          string
 		found, only, failed bool

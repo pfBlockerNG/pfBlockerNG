@@ -11,7 +11,8 @@ import (
 	"testing"
 )
 
-// The Extras table of pfblockerng.php:166-212, with IPinfo's asn.mmdb alone for the ASN data (issue #291), with the GeoIP share /share and the database folder /db.
+// The Extras table of pfblockerng.php:166-212, and IPinfo's asn.mmdb alone for the ASN data (issue #291). The
+// GeoIP share is /share and the database folder /db.
 var (
 	verbGeoIP = Extra{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
 		Dir: "/share", Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"}
@@ -72,7 +73,7 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 		// al (:390-396): the TOP1M row only, whether TOP1M is on or not.
 		{name: "al", verb: "al", want: []Extra{verbTop1M}},
 		{name: "al with TOP1M off", verb: "al", edit: func(s *ExtrasSettings) { s.Top1M = false }, want: []Extra{verbTop1M}},
-		// asn and asn_shell (:397-414): the ASN rows only; nothing without a token.
+		// asn and asn_shell (:397-414): the ASN row only; nothing without a token.
 		{name: "asn", verb: "asn", want: []Extra{verbASN}},
 		{name: "asn_shell", verb: "asn_shell", want: []Extra{verbASN}},
 		{name: "asn without a token", verb: "asn", edit: func(s *ExtrasSettings) { s.ASNToken = "" },

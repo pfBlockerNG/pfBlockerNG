@@ -26,7 +26,7 @@ func TestAReloadFetchesNothingForAKeptFeed(t *testing.T) {
 					f.row()["format"] = c.format
 					f.setURL(c.source)
 					db := f.path(".asn.mmdb")
-					geoiptest.WriteASN(t, db, "93.184.216.2,93.184.216.2,AS64500,Example,example.net\n")
+					geoiptest.WriteASN(t, db, "93.184.216.2,93.184.216.2,AS64500,Example\n")
 					f.stage.Fetcher.ASNDB = db
 					f.stage.Fetcher.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 						hits.Add(1)

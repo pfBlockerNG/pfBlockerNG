@@ -1,9 +1,8 @@
 package feedfetch_test
 
 // The whois/asn source-resolution corpus (#3974), schema 1: language-neutral JSON cases in
-// tests/feedfetch/fixtures/whois that today's shell passes (tests/shell/pfblockerng_whoisconvert_corpus_spec.sh runs the
-// real whoisconvert() on each) and Fetcher.Whois passes. Expectations are frozen literals read from whoisconvert() and
-// confirmed by the shell run. The feed's name is always CorpusList. A case (unknown keys are refused):
+// tests/feedfetch/fixtures/whois that Fetcher.Whois passes. Expectations are frozen literals read from release/4.0's whoisconvert(),
+// but for the networks of an AS, which are those of asn.mmdb (issue #291). The feed's name is always CorpusList. A case (unknown keys are refused):
 //
 //	schema, description   1, and what the case pins.
 //	vtype                 "_v4" or "_v6".

@@ -4,7 +4,7 @@
  "vtype": "_v6",
  "list": "AS64500,AS64501",
  "hosts": {},
- "asn_rows_after_download": "203.0.113.64,203.0.113.127,AS64500,ExampleNet,example.net\n2001:db8::,2001:db8::ffff,AS64500,ExampleNet,example.net\n198.51.100.0,198.51.100.255,AS645001,PrefixNet,prefix.net\n198.51.100.0,198.51.100.63,AS6450,ShortNet,short.net\n203.0.113.200,203.0.113.255,AS64500,ExampleNet,example.net\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6OnlyNet,v6only.net\n203.0.113.0,203.0.113.255,AS1,OneNet,one.net\n",
+ "asn_rows_after_download": "203.0.113.64,203.0.113.127,AS64500,ExampleNet\n2001:db8::,2001:db8::ffff,AS64500,ExampleNet\n198.51.100.0,198.51.100.255,AS645001,PrefixNet\n198.51.100.0,198.51.100.63,AS6450,ShortNet\n203.0.113.200,203.0.113.255,AS64500,ExampleNet\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6OnlyNet\n203.0.113.0,203.0.113.255,AS1,OneNet\n",
  "seed": "198.51.100.7\n",
  "expect": {
   "orig": "2001:db8::/112\n2001:db8:1::/112\n",
