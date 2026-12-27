@@ -4622,11 +4622,22 @@ function pfb_ip_group_name_reserved_error(string $name): string
 }
 
 /**
+ * pfb_ip_group_name_becomes_reserved — whether a stored IP group name becomes a reserved one without its special
+ * characters (issue #4608). It comes from a restore or a hand edit. An Update leaves such a group out and keeps its name,
+ * so the policy sync takes it too.
+ */
+function pfb_ip_group_name_becomes_reserved(mixed $name): bool
+{
+	$plain = is_string($name) ? preg_replace('/\W/', '', $name) : $name;
+	return $plain !== $name && pfb_ip_group_name_reserved_error($plain) !== '';
+}
+
+/**
  * pfb_ip_group_left_out — whether an Update leaves a stored IP group out because of its name. The settings stay as they
  * are, and the Update reports the group. A group stored under a reserved name otherwise works and is kept.
  *
- * A name that becomes a reserved one without its special characters (issue #4608): it comes from a restore or a hand edit,
- * and storing it as the reserved name would make the group share an alias or a rule marker with the package.
+ * A name that becomes a reserved one (pfb_ip_group_name_becomes_reserved()): storing it as the reserved name would make the
+ * group share an alias or a rule marker with the package.
  *
  * <Type>_Aggregated (issue #4602): while that aggregate is not selected, every Update removes the alias file and the table
  * of its name, so the group's own alias is always empty. It is kept when that aggregate is selected, or the one of its
@@ -4637,8 +4648,7 @@ function pfb_ip_group_name_reserved_error(string $name): string
 function pfb_ip_group_left_out(array $list): bool
 {
 	$name = is_string($list['aliasname'] ?? NULL) ? $list['aliasname'] : '';
-	$plain = preg_replace('/\W/', '', $name);
-	if ($plain !== $name && pfb_ip_group_name_reserved_error($plain) !== '') {
+	if (pfb_ip_group_name_becomes_reserved($name)) {
 		return TRUE;
 	}
 	$types = implode('|', PFB_AGGREGATE_TYPES);

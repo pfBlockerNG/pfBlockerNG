@@ -211,7 +211,8 @@ The checkbox becomes a select stored as the registered field `sync/syncscope`
 > unclassifiable, because core lower-cases element names on reload and writes them unescaped, and is
 > ignored at every depth under the step 3 rule for a leaf the receiver cannot classify. Step 1 identity
 > rules: an aliasname follows the category editor (not `0`, no `\W`, at most 24 characters for IPv4 and
-> IPv6), and a Blacklist `xml` passes `pfb_blacklist_identity_valid()`, is not `0` and has no comma.
+> IPv6; an IPv4 or IPv6 name that becomes a reserved one without its `\W` characters is accepted, with
+> its headers, because an Update leaves such a group out and keeps it as it is stored), and a Blacklist `xml` passes `pfb_blacklist_identity_valid()`, is not `0` and has no comma.
 
 ### Policy projection
 
