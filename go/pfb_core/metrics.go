@@ -19,6 +19,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // The bounds of GetMetrics (#4974): a source's read, and the check of the client epochs after the reads. Together they stay under
@@ -315,6 +316,7 @@ func (c *coreMetrics) clientsStand(ctx context.Context, epochs map[string]string
 }
 
 // feedSuccess is the last success of each feed that is configured and enabled: the schedule's state keeps those of others too.
+// A feed is named by its type and its name, which is unique in the type, as before it had an ID (issue #6119).
 func (c *coreMetrics) feedSuccess(context.Context) (func(*scrape), error) {
 	if c.sched == nil {
 		return nil, errors.New("Core schedules no Updates")
@@ -323,10 +325,20 @@ func (c *coreMetrics) feedSuccess(context.Context) (func(*scrape), error) {
 	if err != nil {
 		return nil, err
 	}
+	feeds := map[string]map[string]any{}
+	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl"} {
+		if feeds[id], err = c.settings.GetClear(id); err != nil {
+			return nil, err
+		}
+	}
+	names := map[string]string{}
+	for _, l := range feedset.Read(feeds, "").Lists {
+		names[l.ID()] = l.Kind + ":" + l.LogName()
+	}
 	success := map[string]int64{}
 	for _, e := range view.Model.Entries {
-		if at, ok := view.LastSuccessfulCheck[e.ID]; ok && e.Enabled && !strings.HasPrefix(e.ID, "extra:") {
-			success[e.ID] = at
+		if at, ok := view.LastSuccessfulCheck[e.ID]; ok && e.Enabled && names[e.ID] != "" { // an Extra has no name
+			success[names[e.ID]] = at
 		}
 	}
 	return func(s *scrape) { s.FeedSuccess = success }, nil

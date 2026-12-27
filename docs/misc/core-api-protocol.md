@@ -1797,7 +1797,7 @@ Takes no parameters; the reply is computed from the settings and the scheduler's
 updates are off or no feed is or will be due. `extras` holds the Extras that are enabled and will be due. A time is Unix seconds,
 `lastRun` 0 when never run. `lastSuccessfulCheck` is always an object: the time of the last successful check of every item (a feed
 id or an Extra) that has had one, `{}` when none has; its feeds are the metrics export's
-`pfblockerng_feed_last_success_timestamp_seconds`, but for those that the export leaves out, such as those set to `Never`. The time is the one at which the Update ended,
+`pfblockerng_feed_last_success_timestamp_seconds`, which names them by type and name, but for those that it leaves out, such as those set to `Never`. The time is the one at which the Update ended,
 or, for an Update that was interrupted, at which Core recorded it. A feed's is that of the last Update, of any trigger, that downloaded it or was told that its file is unchanged, also when the apply of that
 Update deferred, and for a feed set to `Never` too (issue #5886). An Update that asks the feed's source for
 nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, but for the schedule of a feed on `hold` that has its list and its saved download. So does a
