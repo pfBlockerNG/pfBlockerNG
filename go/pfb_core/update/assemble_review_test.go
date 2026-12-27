@@ -69,7 +69,7 @@ func TestAnApplyThatDefersOrFailsLeavesItsFeedsPending(t *testing.T) {
 			if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}); err == nil {
 				t.Fatal("run = nil, want the apply's deferral or failure")
 			}
-			if got := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(got, "ipv4:A_v4") {
+			if got := fx.record().PendingFeeds; !slices.Contains(got, "ipv4:A_v4") {
 				t.Errorf("pending = %q, want ipv4:A_v4 left for the next Update", got)
 			}
 		})

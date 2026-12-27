@@ -154,20 +154,12 @@ func regexRefusal(line string, capped bool) *reason.Reason {
 	return invalidRegex.With(err.Error())
 }
 
-// DNSBLGroups are the DNSBL groups that are on, as a Group Policy names them: those of feeds/dnsbl and the selected Blacklist category
-// providers of schedule.
-func DNSBLGroups(feeds, schedule map[string]any) map[string]bool {
+// DNSBLGroups are the DNSBL groups that are on, as a Group Policy names them.
+func DNSBLGroups(feeds map[string]any) map[string]bool {
 	on := map[string]bool{}
 	for _, g := range items(feeds, "groups") {
 		if g["action"] == "unbound" {
 			on[g["name"].(string)] = true
-		}
-	}
-	if schedule["categoryUpdates"] == true {
-		for _, p := range items(schedule, "categoryProviders") {
-			if p["selected"] == true {
-				on[p["title"].(string)] = true
-			}
 		}
 	}
 	return on
@@ -216,13 +208,13 @@ func refusedRegexes(before, after map[string]any, list, prefix string) []FieldEr
 func checkGroupReferences(before, after map[string]map[string]any) []FieldError {
 	type reference struct{ policy, group string }
 	broken := map[reference]bool{}
-	on := DNSBLGroups(before["feeds/dnsbl"], before["schedule"])
+	on := DNSBLGroups(before["feeds/dnsbl"])
 	for _, p := range items(before["policy/clients"], "policies") {
 		for _, g := range texts(p, "dnsblGroups", "group") {
 			broken[reference{p["id"].(string), g}] = !on[g]
 		}
 	}
-	on = DNSBLGroups(after["feeds/dnsbl"], after["schedule"])
+	on = DNSBLGroups(after["feeds/dnsbl"])
 	var errs []FieldError
 	for i, p := range items(after["policy/clients"], "policies") {
 		for j, g := range texts(p, "dnsblGroups", "group") {
@@ -233,7 +225,7 @@ func checkGroupReferences(before, after map[string]map[string]any) []FieldError 
 		}
 	}
 	there := func(values map[string]map[string]any) []string {
-		return slices.Concat(texts(values["feeds/dnsbl"], "groups", "name"), texts(values["schedule"], "categoryProviders", "title"))
+		return texts(values["feeds/dnsbl"], "groups", "name")
 	}
 	was, now, held := there(before), there(after), texts(before["policy/clients"], "policyOnlyGroups", "group")
 	for i, g := range texts(after["policy/clients"], "policyOnlyGroups", "group") {

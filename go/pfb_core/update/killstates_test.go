@@ -184,7 +184,7 @@ func TestOnlyWhatThePermitSetHoldsIsExempt(t *testing.T) {
 	if err := u.run(); err != nil {
 		t.Fatal(err)
 	}
-	touch(t, filepath.Join(fx.db, "original", "Good_custom_v4.parsed.ip"), "0.0.0.0/0\nexample.org\n2001:db8::1\n93.184.218.9\n")
+	touch(t, fx.file("original", "Good_custom_v4.parsed.ip"), "0.0.0.0/0\nexample.org\n2001:db8::1\n93.184.218.9\n")
 	if err := u.killStates(); err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 		"a custom list that does not read": {func(t *testing.T, fx *loopFixture, _ *killer) {
 			fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Good", "action": "Permit_Both",
 				"listClass": "permit", "updateFrequency": "01hour", "customList": "93.184.218.9"})
-			mkdirs(t, filepath.Join(fx.db, "original", "Good_custom_v4.parsed.ip")) // a folder in its place
+			mkdirs(t, fx.file("original", "Good_custom_v4.parsed.ip")) // a folder in its place
 		}, "Kill States failed, ended 0 connections of listed addresses: "},
 	} {
 		t.Run(name, func(t *testing.T) {

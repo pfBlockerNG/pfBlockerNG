@@ -250,7 +250,7 @@ func (r *clientsRig) update() {
 func (r *clientsRig) updateTo(values map[string]any) {
 	r.t.Helper()
 	config := settings.ClientPolicies(values)
-	config.DNSBLGroups = settings.DNSBLGroups(r.h.projection("feeds/dnsbl"), r.h.projection("schedule"))
+	config.DNSBLGroups = settings.DNSBLGroups(r.h.projection("feeds/dnsbl"))
 	clients, err := json.Marshal(config)
 	if err != nil {
 		r.t.Fatal(err)

@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
@@ -23,9 +22,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
-
-// loopSchema is the schema of the settings an Update reads: a test's seam for shared feeds, until Production has them (issue #6119).
-var loopSchema = settings.Production
 
 // loopLookup looks up the domain names of a Custom Source, a test's seam: nil is the system resolver.
 var loopLookup func(ctx context.Context, network, host string) ([]netip.Addr, error)

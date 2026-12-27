@@ -48,13 +48,13 @@ func TestNewCountryDataReachesAGeoIPFeedPastTheRetryCap(t *testing.T) {
 					if err != nil || res.Outcomes["ipv4:GeoNL_v4"] != "retry-cap-reached" || res.Checked != nil {
 						t.Errorf("%s: outcomes %v, checked %q, %v; want the check completed without an answer", when, res.Outcomes, res.Checked, err)
 					}
-					if _, err := os.Stat(filepath.Join(fx.db, "original", "GeoNL_v4.fail")); !os.IsNotExist(err) {
+					if _, err := os.Stat(fx.file("original", "GeoNL_v4.fail")); !os.IsNotExist(err) {
 						t.Errorf("%s: the fail marker: %v, want none, as it asks for a retry", when, err)
 					}
 					wantOpen(t, fx, when, failed...)
 				}
 				if given == ", with a fail marker" {
-					touch(t, filepath.Join(fx.db, "original", "GeoNL_v4.fail"), "")
+					touch(t, fx.file("original", "GeoNL_v4.fail"), "")
 				}
 				settles("past the cap, without new data")
 

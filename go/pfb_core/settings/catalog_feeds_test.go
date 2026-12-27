@@ -109,7 +109,7 @@ func TestACatalogFeedIsNamedByAnID(t *testing.T) {
 // keeps that.
 func TestASharedFeedFollowsTheCatalogByItsID(t *testing.T) {
 	id := func(n string) string { return strings.Repeat(n, 8) + "-1111-4111-8111-111111111111" }
-	st, err := Open(t.TempDir(), SharedFeeds())
+	st, err := Open(t.TempDir(), Production())
 	if err != nil {
 		t.Fatal(err)
 	}

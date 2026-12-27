@@ -55,11 +55,8 @@ type Config struct {
 	// ManifestMissing reports that DNSBL is on and the resource store holds no dnsbl/manifest (nil: never). It is called
 	// without the scheduler's lock, as Model is.
 	ManifestMissing func() bool
-	// FeedFailed reports that a feed m schedules (an enabled entry) has the fail marker its feed stage left after a failed
-	// download (nil: never; issue #4599). It is called without the scheduler's lock, as Model is.
-	FeedFailed func(m schedule.Model) bool
-	// DownloadMissing reports that a feed's saved download is missing and that an Update downloads it now, whether or not a schedule names the
-	// feed (nil: never; issue #6116). It is called without the scheduler's lock, as Model is.
+	// DownloadMissing reports that a feed's saved download is missing or its last download failed (issue #4599), and that an Update downloads
+	// it now, whether or not a schedule names the feed (nil: never; issue #6116). It is called without the scheduler's lock, as Model is.
 	DownloadMissing func() bool
 	// Recorded (may be nil) runs once a recovery has recorded an Update's result, and before its receipt is settled: GetUpdate reports
 	// the Update's end, and another recovery returns, only once it has returned (issue #4850). The recovery holds the receipt's lifetime
@@ -209,10 +206,8 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	// issue #2607: a missing manifest leaves pfB-DNS matching nothing, so a quarter hour asks for a retry Update even when
 	// nothing is due, as the PHP tick did (scheduled updates on).
 	manifest := trigger == "scheduled" && m.Scheduled && cfg.ManifestMissing != nil && cfg.ManifestMissing()
-	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked
-	failed := trigger == "scheduled" && m.Scheduled && !manifest && cfg.FeedFailed != nil && cfg.FeedFailed(m)
 	// issue #6116: a feed whose saved download is missing does not wait for its schedule, which one set to Never lacks
-	missing := trigger == "scheduled" && m.Scheduled && !manifest && !failed && cfg.DownloadMissing != nil && cfg.DownloadMissing()
+	missing := trigger == "scheduled" && m.Scheduled && !manifest && cfg.DownloadMissing != nil && cfg.DownloadMissing()
 	owed := trigger == "scheduled" && cfg.ApplyOwed != nil && cfg.ApplyOwed()
 	loc := s.zone()
 	s.mu.Lock()
@@ -254,12 +249,9 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		case manifest:
 			trigger, req.Trigger = "retry", "retry"
 			cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
-		case failed:
-			trigger, req.Trigger = "retry", "retry"
-			cfg.Logf("scheduler: a feed failed: asking for a retry Update that fetches it again")
 		case missing:
 			trigger, req.Trigger = "retry", "retry"
-			cfg.Logf("scheduler: the saved download of a feed is missing: asking for a retry Update that downloads it")
+			cfg.Logf("scheduler: the saved download of a feed is missing, or its last download failed: asking for a retry Update that downloads it")
 		default:
 			return nil
 		}

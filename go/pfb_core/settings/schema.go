@@ -87,8 +87,8 @@ type Schema struct {
 }
 
 // Production is Core's schema. dns: the DNSBL resolver settings pfB-DNS reads, each with
-// the default and range today's PHP gives (tests/core/fixtures/settings_dns_parity.json). feeds/<type>: the IP and
-// DNSBL groups and their feeds, as far as downloading and parsing them needs (tests/core/fixtures/settings_feeds_parity.json).
+// the default and range today's PHP gives (tests/core/fixtures/settings_dns_parity.json). feeds/<type>: the feeds of
+// a type, each once, and the groups that refer to them (tests/core/fixtures/settings_feeds_parity.json).
 // ingest: what the feed phase reads of the package settings and the platform (tests/core/fixtures/settings_ingest_parity.json).
 // maintenance: what the timed lanes decide from (tests/core/fixtures/settings_maintenance_parity.json).
 // policy/ip: the IP policy the Update loop applies (tests/core/fixtures/settings_policy_ip_parity.json).
@@ -99,12 +99,13 @@ type Schema struct {
 // credentials: the credential sets feeds name (tests/core/fixtures/settings_credentials_parity.json).
 // policy/clients: who is who, and which DNS policies apply to whom (tests/core/fixtures/settings_policy_clients_parity.json).
 func Production() Schema {
-	return Schema{Version: 1, Check: checkChange, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
+	return Schema{Version: 1, Check: checkChange, Projections: []Projection{dnsProjection(), sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
 }
 
-// checkChange is the schema's check of a change: the feed headers, the Regex Lists, and the Group Policies against the other projections.
+// checkChange is the schema's check of a change: the typed text of Custom Sources, the Regex Lists, and the Group Policies against the other
+// projections.
 func checkChange(before, after map[string]map[string]any) []FieldError {
-	return slices.Concat(checkCustomHeaders(before, after), checkRegexes(before, after), checkGroupReferences(before, after)) // in schema order
+	return slices.Concat(checkTypedText(before, after), checkRegexes(before, after), checkGroupReferences(before, after)) // in schema order
 }
 
 func dnsProjection() Projection {
@@ -204,54 +205,6 @@ var reservedHeaders = []string{"DNSBLIP", "pfB_Top", "pfB_Africa", "pfB_Antarcti
 var ipActions = []string{"Disabled", "Deny_Inbound", "Deny_Outbound", "Deny_Both", "Permit_Inbound", "Permit_Outbound",
 	"Permit_Both", "Match_Inbound", "Match_Outbound", "Match_Both", "Alias_Deny", "Alias_Permit", "Alias_Match", "Alias_Native"}
 
-// feeds is the projection feeds/<kind>: the groups of one Groups editor tab (IPv4, IPv6, DNSBL) with their feeds. The
-// Outpost translates what is local to it: the source interface is the IPv4 and the IPv6 address to bind, a local file a
-// file:// URL, and a URL's userinfo the write-only credentials.
-func feeds(kind string) Projection {
-	ip := kind != "dnsbl"
-	name, actions, formats := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}
-	if ip {
-		name = `^[A-Za-z0-9_]{1,24}$` // pfB_<name>_v4 within PF's 31 characters
-		actions = ipActions
-		formats = []string{"auto", "geoip", "regex", "whois", "asn", "rsync"}
-	}
-	feed := []Field{
-		{Name: "header", Type: TypeString, Default: "", Pattern: word, Reserved: reservedHeaders, Sanitize: stripWord},
-		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "disabled", "hold", "flex"}},
-		{Name: "format", Type: TypeEnum, Default: "auto", Enum: formats},
-		{Name: "url", Type: TypeString, Default: "", Pattern: printable},
-		{Name: "credentials", Type: TypeString, Default: "", Pattern: `^[^\p{C}<>"/?#]*$`, Secret: true}, // / ? # end a userinfo
-		{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
-		{Name: "postScript", Type: TypeString, Default: "", Pattern: script},
-	}
-	feed = append(feed, credentialFields()...)
-	feed = append(feed, catalogFields()...)
-	if !ip {
-		feed = append(feed, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
-	}
-	group := []Field{
-		{Name: "name", Type: TypeString, Default: "", Pattern: name, Sanitize: stripWord},
-		{Name: "action", Type: TypeEnum, Default: "Disabled", Enum: actions},
-		{Name: "updateFrequency", Type: TypeEnum, Default: "Never",
-			Enum: []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"}},
-		{Name: "bindAddress", Type: TypeString, Default: ""},
-		{Name: "bindAddressV6", Type: TypeString, Default: ""},
-		{Name: "customList", Type: TypeString, Default: ""},
-	}
-	if kind == "ipv4" {
-		group = append(group, Field{Name: "suppressionCidr", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(32))}) // 0: Disabled
-	}
-	if ip {
-		group = append(group, Field{Name: "whoisConvert", Type: TypeBool, Default: false}, listClass(), statesRemoval())
-	}
-	group = append(group, Field{Name: "feeds", Type: TypeList, Default: []any{}, Key: "header", Items: feed, Check: checkFeed, Upgrade: upgradeFeed})
-	groups := Field{Name: "groups", Type: TypeList, Default: []any{}, Key: "name", Items: group, Check: checkGroup, CheckList: uniqueHeaders}
-	if ip {
-		groups.Admit = admitIPGroup
-	}
-	return Projection{ID: "feeds/" + kind, Fields: []Field{groups}}
-}
-
 var (
 	schemeURL   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 	userinfoURL = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*@`)
@@ -260,91 +213,26 @@ var (
 // apiKeyMark stands in a catalog URL where the user types a key.
 const apiKeyMark = "_API_KEY_"
 
-// upgradeFeed reads a GeoIP feed stored on hold as enabled (#5907): on hold it would keep old country data.
-func upgradeFeed(item, stored map[string]json.RawMessage) {
-	onHold := func(f map[string]json.RawMessage) bool {
-		return holds(f["format"], "geoip") && holds(f["state"], "hold")
-	}
-	if onHold(item) && onHold(stored) {
-		item["state"] = json.RawMessage(`"enabled"`)
-	}
-}
-
-// checkFeed refuses a GeoIP feed on hold and a source the Outpost could not store as given (credentials go into a scheme:// URL's userinfo, a
-// local file is a file:// URL), then applies the Groups editor's rule for a feed that is not disabled: it needs a
-// source, and not the placeholder of an API key the user has not filled in.
+// checkFeed refuses a source the Outpost could not store as given (credentials go into a scheme:// URL's userinfo, a
+// local file is a file:// URL), and none at all, or one with the placeholder of an API key the user has not filled in.
 func checkFeed(item map[string]any) []FieldError {
 	url := item["url"].(string)
 	if why := checkCredential(item); why != nil {
 		return []FieldError{at("credential", why)}
 	}
 	switch {
-	case item["format"] == "geoip" && item["state"] == "hold":
-		return []FieldError{at("state", geoipHold.With())}
 	case item["credentials"] != "" && !schemeURL.MatchString(url):
 		return []FieldError{at("credentials", credentialsNeedScheme.With())}
 	case userinfoURL.MatchString(url):
 		return []FieldError{at("url", credentialsInURL.With())}
 	case strings.HasPrefix(url, "/"):
 		return []FieldError{at("url", localPath.With())}
-	case item["state"] == "disabled":
 	case url == "":
 		return []FieldError{at("url", urlRequired.With())}
 	case strings.Contains(url, apiKeyMark):
 		return []FieldError{at("url", apiKeyPlaceholder.With())}
 	}
 	return nil
-}
-
-// uniqueHeaders holds a feed header to one group of the type: it names one file in the type's directory.
-func uniqueHeaders(groups []any) []FieldError {
-	seen := map[any]bool{}
-	var errs []FieldError
-	for i, g := range groups {
-		for j, f := range g.(map[string]any)["feeds"].([]any) {
-			header := f.(map[string]any)["header"]
-			if seen[header] {
-				errs = append(errs, at(fmt.Sprintf("[%d].feeds[%d].header", i, j), duplicateHeader.With()))
-			}
-			seen[header] = true
-		}
-	}
-	return errs
-}
-
-// checkCustomHeaders refuses a change after which a feed has the header of a group's own entries, "<group>_custom", beside them: both would
-// be one file of the type. A pair that was there before, the feed in the same group and the entries the same group's, is no reason to refuse.
-func checkCustomHeaders(before, after map[string]map[string]any) []FieldError {
-	type pair struct{ feedGroup, header, owner string }
-	var errs []FieldError
-	for _, kind := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl"} {
-		had, owners := map[pair]bool{}, customHeaders(before[kind])
-		for _, g := range items(before[kind], "groups") {
-			for _, header := range texts(g, "feeds", "header") {
-				had[pair{g["name"].(string), header, owners[header]}] = true
-			}
-		}
-		owners = customHeaders(after[kind])
-		for i, g := range items(after[kind], "groups") {
-			for j, header := range texts(g, "feeds", "header") {
-				if owner := owners[header]; owner != "" && !had[pair{g["name"].(string), header, owner}] {
-					errs = append(errs, at(fmt.Sprintf("%s.groups[%d].feeds[%d].header", kind, i, j), customListHeader.With(owner)))
-				}
-			}
-		}
-	}
-	return errs
-}
-
-// customHeaders are the headers of the groups' own entries, "<group>_custom", each with its group's name.
-func customHeaders(feeds map[string]any) map[string]string {
-	headers := map[string]string{}
-	for _, g := range items(feeds, "groups") {
-		if name := g["name"].(string); g["customList"] != "" {
-			headers[name+"_custom"] = name
-		}
-	}
-	return headers
 }
 
 // admitIPGroup refuses an IP group a write adds under a name whose alias pfB_<name>_v4/_v6 pfBlockerNG builds itself, DNSBL-IP's

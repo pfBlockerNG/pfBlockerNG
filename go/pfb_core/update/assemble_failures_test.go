@@ -22,7 +22,7 @@ func TestAFailedDownloadIsCountedThoughTheUpdateFailsLater(t *testing.T) {
 	if _, err := fx.run(t, manual()); err == nil {
 		t.Fatal("the Update succeeded, want the apply's refusal")
 	}
-	if got := readUpdaterState(fx.state).Failures["A_v4"]; got != 1 {
+	if got := fx.record().Failures["A_v4"]; got != 1 {
 		t.Errorf("A_v4's failed downloads = %d, want 1", got)
 	}
 }
@@ -43,7 +43,7 @@ func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
 	if _, err := fx.runLoop(t, loop, manual()); err != nil {
 		t.Fatal(err)
 	}
-	if got := readUpdaterState(fx.state).Failures; len(got) != 0 {
+	if got := fx.record().Failures; len(got) != 0 {
 		t.Errorf("failed downloads %v, want none: every transfer succeeded", got)
 	}
 }

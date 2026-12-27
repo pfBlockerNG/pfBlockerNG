@@ -36,7 +36,7 @@ func TestACategorySelectedLaterIsBuiltByTheApplyUpdate(t *testing.T) {
 	fx.settings["schedule"]["categoryProviders"].([]any)[0].(map[string]any)["categories"] = "ads,porn-x,games,absent"
 	fx.reply(t)
 	failed := func() []string {
-		failures, err := ReadFailures(fx.state)
+		failures, err := fx.failures()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +65,7 @@ func TestACategorySelectedLaterIsBuiltByTheApplyUpdate(t *testing.T) {
 	if got := failed(); len(got) != 0 {
 		t.Errorf("after a second apply and a scheduled Update: failures %q, want none", got)
 	}
-	if _, err := os.Stat(filepath.Join(fx.db, "dnsbl", "UT1_absent.fail")); err == nil {
+	if _, err := os.Stat(fx.file("dnsbl", "UT1_absent.fail")); err == nil {
 		t.Error("UT1_absent has a fail marker, want none: the apply does not run it")
 	}
 }

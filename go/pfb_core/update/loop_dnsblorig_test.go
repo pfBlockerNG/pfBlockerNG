@@ -33,7 +33,7 @@ func TestAnUpdateMovesPHPsDNSBLDownloadsBeforeItDecidesItsWork(t *testing.T) {
 
 func TestAMoveThatFailsFailsTheUpdateBeforeAnyFeedWorkAndSaysWhy(t *testing.T) {
 	fx := newLoopFixture(t)
-	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), filepath.Join(fx.db, "dnsbl", "Z.orig.etag"))
+	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), fx.file("dnsbl", "Z.orig.etag"))
 	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
 	// a directory at a sidecar name is never cleared by a retry (issue #4258)
 	touch(t, filepath.Join(fx.db, "dnsbl", "Z.orig.etag", "x"), "")
@@ -45,7 +45,7 @@ func TestAMoveThatFailsFailsTheUpdateBeforeAnyFeedWorkAndSaysWhy(t *testing.T) {
 	if n := fx.applyRuns(t); n != 0 {
 		t.Errorf("the apply ran %d times, want none: nothing is published over a half-moved feed", n)
 	}
-	if _, err := os.Stat(filepath.Join(fx.db, "dnsbl", "D.orig")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(fx.file("dnsbl", "D.orig")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("dnsbl/D.orig exists (%v): no feed work runs after a failed move", err)
 	}
 	if text := logText(t, fx.log); !strings.Contains(text, "dnsblorig") {
@@ -73,13 +73,13 @@ func TestAFeedFolderThatCannotBeRecoveredStopsTheMoveAndTheUpdate(t *testing.T) 
 // An Update that a failed move ends is recorded as one that ran, and its failure stays open (issue #4038's record).
 func TestAFailedMoveLeavesARecordOfTheUpdate(t *testing.T) {
 	fx := newLoopFixture(t)
-	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), filepath.Join(fx.db, "dnsbl", "Z.orig.etag"))
+	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), fx.file("dnsbl", "Z.orig.etag"))
 	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
 	touch(t, filepath.Join(fx.db, "dnsbl", "Z.orig.etag", "x"), "")
 	if _, err := fx.run(t, manual()); err == nil {
 		t.Fatal("the Update did not fail: this test shows nothing")
 	}
-	if st := readUpdaterState(fx.state); st.LastEnd == 0 {
+	if st := fx.record(); st.LastEnd == 0 {
 		t.Error("its end is not recorded")
 	}
 }

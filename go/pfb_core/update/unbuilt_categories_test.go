@@ -77,7 +77,7 @@ func TestACategoryThatFailsKeepsItsMarker(t *testing.T) {
 	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
 		t.Fatal(err)
 	}
-	failures, err := ReadFailures(fx.state)
+	failures, err := fx.failures()
 	if err != nil || !slices.ContainsFunc(failures, func(f Failure) bool { return f.Feed == "UT1_ads" }) {
 		t.Errorf("after the apply Update: failures %+v, %v; want UT1_ads reported as failed: the apply ran it", failures, err)
 	}

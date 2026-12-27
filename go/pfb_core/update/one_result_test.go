@@ -95,7 +95,7 @@ func TestAChangedSettingLeavesNoMarkerOfABuiltCategory(t *testing.T) {
 func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
 	const refused = "feed/ipv4:A_v4 parse converter_script_needed 600"
 	fx := newLoopFixture(t)
-	file, list := filepath.Join(fx.src, "A.txt"), filepath.Join(fx.db, "original", "A_v4.parsed.ip")
+	file, list := filepath.Join(fx.src, "A.txt"), fx.file("original", "A_v4.parsed.ip")
 	touch(t, file, "<html>\n<body>\n93.184.216.0/22\n</body>\n</html>\n")
 	fx.settings["ingest"]["requireConverterScripts"] = false
 	fx.reply(t)
@@ -113,7 +113,7 @@ func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOpen(t, fx, "after the empty download", refused)
-	if n := readUpdaterState(fx.state).Failures["A_v4"]; !slices.Contains(result.Checked, "ipv4:A_v4") || n != 0 || readOr(t, list) != made {
+	if n := fx.record().Failures["A_v4"]; !slices.Contains(result.Checked, "ipv4:A_v4") || n != 0 || readOr(t, list) != made {
 		t.Errorf("checked %q, %d failed downloads, the list %q; want the feed checked, none and %q", result.Checked, n, readOr(t, list), made)
 	}
 }
@@ -138,7 +138,7 @@ func TestAFailureSaysWhatBecameOfTheList(t *testing.T) {
 					lose(t, file)
 				}
 				must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "download"}, 1000, false)
-				open, _ := ReadFailures(fx.state)
+				open, _ := fx.failures()
 				if len(open) != 1 {
 					t.Fatalf("the open failures are %+v, want one", open)
 				}

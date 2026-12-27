@@ -211,7 +211,7 @@ func (u *updater) snapshot() error {
 	case u.loop.SettingsFile != "":
 		backend = &settings.PlatformFile{Path: u.loop.SettingsFile}
 	}
-	st, err := settings.Load(backend, loopSchema())
+	st, err := settings.Load(backend, settings.Production())
 	if err != nil {
 		return fmt.Errorf("the settings cannot be read: %w", err)
 	}

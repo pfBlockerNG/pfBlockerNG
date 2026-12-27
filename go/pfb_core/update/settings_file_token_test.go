@@ -130,7 +130,7 @@ func TestTheFileAppliedLastWaitsForNoFurtherApply(t *testing.T) {
 func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 	noApply := func(t *testing.T, fx *fileFixture) {
 		atStage(t, "pre-hook", func() {
-			if token := readUpdaterState(fx.state).AppliedToken; token != "" {
+			if token := fx.record().AppliedToken; token != "" {
 				t.Errorf("the state still names the token %q once the Update has decided to build", token)
 			}
 		})

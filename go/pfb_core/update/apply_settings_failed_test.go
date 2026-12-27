@@ -45,7 +45,7 @@ func TestAFailedApplyOfAChangedSettingAsksNoSource(t *testing.T) {
 
 			failApply(t, fx, "", tc.exit)
 			must(t, fx, Request{Trigger: "apply"}, 1000, true)
-			if left := readUpdaterState(fx.state).PendingFeeds; len(left) != 0 || !owed(t, fx) {
+			if left := fx.record().PendingFeeds; len(left) != 0 || !owed(t, fx) {
 				t.Errorf("after the first apply: pending %q (want none), owed %v (want true)", left, owed(t, fx))
 			}
 
@@ -65,7 +65,7 @@ func TestAFailedApplyOfAChangedSettingAsksNoSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if st := readUpdaterState(fx.state); st.Requested["ip-set/Abuse/ipv4"] != g || st.ApplyOwed || len(st.PendingFeeds) != 0 {
+			if st := fx.record(); st.Requested["ip-set/Abuse/ipv4"] != g || st.ApplyOwed || len(st.PendingFeeds) != 0 {
 				t.Errorf("after the second apply: requested %v (want generation %d), owed %v, pending %q", st.Requested, g, st.ApplyOwed, st.PendingFeeds)
 			}
 		})

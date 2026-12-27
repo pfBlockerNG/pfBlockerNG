@@ -124,7 +124,7 @@ func TestAFeedPastTheRetryCapIsFetchedAgainOnceItsServerIsBack(t *testing.T) {
 	fx.update(t, manual())
 	fx.reboot(t)
 	fx.down("A", "D")
-	marker := filepath.Join(fx.db, "original", "A_v4.fail")
+	marker := fx.file("original", "A_v4.fail")
 	fx.update(t, manual())
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("A's fail marker after its first failure: %v, want it there", err)

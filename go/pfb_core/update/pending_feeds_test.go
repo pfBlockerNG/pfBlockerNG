@@ -23,7 +23,7 @@ func leavePending(t *testing.T, fx *loopFixture) {
 		t.Fatalf("the scheduled Update = %v, want it deferred", err)
 	}
 	succeedApply(t, fx)
-	if pending := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
+	if pending := fx.record().PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
 		t.Fatalf("after the deferred Update: pending %q, want A", pending)
 	}
 }
@@ -88,7 +88,7 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if err == nil || errors.Is(err, ErrDeferred) != tc.deferred {
 				t.Fatalf("the apply Update = %v, want an error (deferred %t)", err, tc.deferred)
 			}
-			if pending := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
+			if pending := fx.record().PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
 				t.Fatalf("after %s: pending %q, want A", tc.name, pending)
 			}
 			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); slices.Contains(got, "93.184.216.6") == tc.unbuilt {
@@ -102,7 +102,7 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(got, "93.184.216.7") {
 				t.Errorf("after the next apply Update: %q, want A's change built", got)
 			}
-			if pending := readUpdaterState(fx.state).PendingFeeds; len(pending) != 0 {
+			if pending := fx.record().PendingFeeds; len(pending) != 0 {
 				t.Errorf("after the next apply Update: pending %q, want none", pending)
 			}
 		})
@@ -133,7 +133,7 @@ func TestAnUpdateThatDoesNotBuildThePendingFeedLeavesItPending(t *testing.T) {
 			if _, err := fx.run(t, tc.req); err != nil {
 				t.Fatal(err)
 			}
-			if pending := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
+			if pending := fx.record().PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
 				t.Errorf("after %s: pending %q, want A", tc.name, pending)
 			}
 		})
@@ -155,7 +155,7 @@ func TestAScheduledUpdateBuildsThePendingFeed(t *testing.T) {
 	if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(got, "93.184.216.7") {
 		t.Errorf("after the scheduled Update: %q, want A built", got)
 	}
-	if pending := readUpdaterState(fx.state).PendingFeeds; len(pending) != 0 {
+	if pending := fx.record().PendingFeeds; len(pending) != 0 {
 		t.Errorf("after the scheduled Update: pending %q, want none", pending)
 	}
 }

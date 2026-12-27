@@ -18,7 +18,7 @@ import (
 // pfb_core_update_scheduled() runs them (pfblockerng_extra.inc), each as the scheduled Extras verb. An Extra whose data
 // is missing runs though the schedule did not name it, which folds in today's on-demand fetches: MaxMind
 // (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
-// (apply.inc:2466-2520: the Blacklist enabled, the provider selected with a category, its folder missing or empty; only
+// (apply.inc:2466-2520: the Blacklist enabled, a category of the provider in use, its folder missing or empty; only
 // those providers are fetched). A manual Update can also ask for the data again (Redownload, issue #5906). Of a run for missing
 // data only what is a check is reported, as the scheduler did not capture its id: MaxMind downloads that all succeeded, of the country
 // data (#5863), and the archives of all selected Blacklist providers (#5886). The country conversion runs only when its source changed: after a
@@ -261,11 +261,11 @@ func (x Extras) blMissing() []string {
 	return ids
 }
 
-// selected is the ids of the Blacklist providers selected with a category (not empty to PHP), in settings order.
+// selected is the ids of the Blacklist providers that are on and have a category in use, in settings order.
 func (x Extras) selected() []string {
 	var ids []string
 	for _, p := range x.Settings.Providers {
-		if p.Selected && p.Categories != "" && p.Categories != "0" {
+		if p.Selected {
 			ids = append(ids, p.ID)
 		}
 	}

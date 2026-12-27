@@ -370,7 +370,7 @@ func (fx *loopFixture) serveHook(j link.Job, _ *net.UnixConn, files []*os.File) 
 // reply writes the adapter's answer from fx.settings and fx.token.
 func (fx *loopFixture) reply(t *testing.T) {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": fx.settings, "platform": map[string]any{"pendingToken": fx.token, "applySettings": "c3RhcnQ="}})
+	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": converted(t, fx.settings), "platform": map[string]any{"pendingToken": fx.token, "applySettings": "c3RhcnQ="}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func (fx *loopFixture) runLoop(t *testing.T, loop *Loop, req Request) (Result, e
 		t.Fatal(err)
 	}
 	defer result.Close()
-	u := &updater{loop: *loop, req: req, stateDir: fx.state, sinks: output.Sinks{Transcript: fx.log}, program: filepath.Join(fx.applyDir, "apply.sh"),
+	u := &updater{loop: *loop, req: fx.asked(req), stateDir: fx.state, sinks: output.Sinks{Transcript: fx.log}, program: filepath.Join(fx.applyDir, "apply.sh"),
 		logPath: fx.log.Name(), lock: lock, result: result, log: fx.log}
 	runErr := u.run()
 	res, err := readResult(result)
@@ -412,7 +412,7 @@ func (fx *loopFixture) runLoop(t *testing.T, loop *Loop, req Request) (Result, e
 		t.Fatalf("the outcome lines cannot be read as version 1: %v", err)
 	}
 	os.Remove(fx.log.Name() + ".result") // as a settled worker leaves it for the next admission: no result without a status
-	return res, runErr
+	return fx.renamed(res), runErr
 }
 
 func (fx *loopFixture) applyRuns(t *testing.T) int {
@@ -705,7 +705,7 @@ func TestAFailedFeedIsAddedThoughNotNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	touch(t, filepath.Join(fx.src, "B.txt"), "93.184.217.9\n")
-	touch(t, filepath.Join(fx.db, "original", "B_v4.fail"), "")
+	touch(t, fx.file("original", "B_v4.fail"), "")
 	if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -748,7 +748,7 @@ func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "ip", Force: "none"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := readUpdaterState(fx.state).PendingFeeds; !slices.Equal(got, []string{"dnsbl:D"}) {
+	if got := fx.record().PendingFeeds; !slices.Equal(got, []string{"dnsbl:D"}) {
 		t.Errorf("pending = %q, want dnsbl:D still pending", got)
 	}
 	req := fx.request(t)

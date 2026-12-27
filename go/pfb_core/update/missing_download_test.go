@@ -116,7 +116,7 @@ func TestAFailureFromBeforeTheLossHoldsNothingBack(t *testing.T) {
 	fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
 	touch(t, filepath.Join(fx.src, "A.txt"), "Down for maintenance\n")
 	fx.mustRun(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
-	if failures, err := ReadFailures(fx.state); err != nil || len(failures) == 0 {
+	if failures, err := fx.failures(); err != nil || len(failures) == 0 {
 		t.Fatalf("before: the download did not fail: %v, %v", failures, err)
 	}
 	if fx.missing(t) {

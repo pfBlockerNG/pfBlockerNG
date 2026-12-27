@@ -19,7 +19,7 @@ const (
 
 func sharedStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(t.TempDir(), SharedFeeds())
+	st, err := Open(t.TempDir(), Production())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestSharedFeedsTypedLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	feed := map[string]any{}
-	for _, f := range SharedFeeds().Projections[0].Fields[0].Items {
+	for _, f := range Production().Projections[0].Fields[0].Items {
 		feed[f.Name] = f.Default
 	}
 	feed["id"], feed["name"], feed["typed"], feed["text"] = typed, "Mine", true, "nonsense"
@@ -250,7 +250,7 @@ func TestTheReferencesOfSharedFeedsAreChecked(t *testing.T) {
 				{"ref": "22222222-2222-4222-8222-222222222222", "enabled": false}, {"kind": "country", "ref": "NL", "name": "NL", "postScript": "ip_post_gone.sh"}]},
 			{"name": "Two", "action": "Deny_Both", "entries": [{"ref": "11111111-1111-4111-8111-111111111111"}]},
 			{"name": "Three", "action": "Disabled", "entries": [{"ref": "22222222-2222-4222-8222-222222222222"}]}]}}`)
-	schema := SharedFeeds()
+	schema := Production()
 	for _, p := range Production().Projections {
 		if p.ID == "credentials" {
 			schema.Projections = append(schema.Projections, p)

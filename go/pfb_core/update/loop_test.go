@@ -153,7 +153,7 @@ func (fx *loopFixture) updater(t *testing.T, req Request) *updater {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { result.Close() })
-	return &updater{loop: *fx.loop(), req: req, stateDir: fx.state, sinks: output.Sinks{Transcript: fx.log},
+	return &updater{loop: *fx.loop(), req: fx.asked(req), stateDir: fx.state, sinks: output.Sinks{Transcript: fx.log},
 		program: filepath.Join(fx.applyDir, "apply.sh"), logPath: fx.log.Name(), lock: lock, result: result, log: fx.log}
 }
 

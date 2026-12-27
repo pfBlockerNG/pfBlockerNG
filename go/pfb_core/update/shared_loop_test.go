@@ -16,23 +16,9 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
 // Whole Updates with shared feeds (issue #6119), each compared with the Update that today's settings make of the same data.
-
-// sharedProduction is Production with the feeds of settings.SharedFeeds.
-func sharedProduction() settings.Schema {
-	s := settings.Production()
-	for i, p := range s.Projections {
-		for _, shared := range settings.SharedFeeds().Projections {
-			if p.ID == shared.ID {
-				s.Projections[i] = shared
-			}
-		}
-	}
-	return s
-}
 
 // feedID is the id the conversion gives the feed or Custom Source name of a type.
 func feedID(kind, name string) string {
@@ -58,6 +44,9 @@ func copied[T any](t *testing.T, v T) T {
 func converted(t *testing.T, conf map[string]map[string]any) map[string]map[string]any {
 	t.Helper()
 	out := copied(t, conf)
+	if _, shared := out["feeds/ipv4"]["feeds"]; shared {
+		return out
+	}
 	move := func(from, to map[string]any, fields ...string) {
 		for _, f := range fields {
 			if v, ok := from[f]; ok {
@@ -71,6 +60,7 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 			for _, r := range rows(p["categoryProviders"]) {
 				entries := []any{}
 				for _, c := range strings.Split(str(r, "categories"), ",") {
+					named("dnsbl:category-"+str(r, "id")+"-"+strings.ReplaceAll(c, "-", "_"), "blacklist:"+str(r, "id")+":"+c)
 					entries = append(entries, map[string]any{"kind": "category", "ref": str(r, "id") + "/" + c})
 				}
 				groups = append(groups, map[string]any{"name": str(r, "title"), "action": "unbound", "entries": entries})
@@ -79,28 +69,35 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 		for _, g := range rows(out["feeds/"+kind]["groups"]) {
 			entries := []any{}
 			for _, row := range rows(g["feeds"]) {
+				earlier := kind + ":" + str(row, "header")
+				if kind != "dnsbl" {
+					earlier += "_" + short(kind)
+				}
 				if own := map[string]string{"geoip": "country", "asn": "asn"}[str(row, "format")]; own != "" {
 					ref, _, _ := strings.Cut(str(row, "url"), " ")
+					named(kind+":"+own+"-"+ref, earlier)
 					entries = append(entries, map[string]any{"kind": own, "ref": ref, "name": str(row, "header")})
 					continue
 				}
 				feed := map[string]any{"id": feedID(kind, str(row, "header")), "name": str(row, "header")}
+				named(kind+":"+str(feed, "id"), earlier)
 				if str(row, "format") == "whois" {
 					feed["typed"], feed["text"], feed["updateFrequency"] = true, str(row, "url"), "Weekly"
 					feeds, entries = append(feeds, feed), append(entries, map[string]any{"ref": feed["id"]})
 					continue
 				}
-				move(row, feed, "format", "url", "credentials", "credential", "preScript", "postScript")
+				move(row, feed, "format", "url", "credentials", "credential", "basicUser", "basicPassword", "headers", "preScript", "postScript")
 				if s := str(row, "state"); s != "disabled" {
 					feed["state"] = s
 				}
-				move(g, feed, "updateFrequency", "preScript", "postScript")
+				move(g, feed, "updateFrequency", "bindAddress", "bindAddressV6")
 				entry := map[string]any{"ref": feed["id"], "enabled": str(row, "state") != "disabled"}
 				move(row, entry, "action")
 				feeds, entries = append(feeds, feed), append(entries, entry)
 			}
 			if text := str(g, "customList"); text != "" {
 				name := str(g, "name") + "_custom"
+				named(kind+":"+feedID(kind, name), "custom:"+kind+":"+str(g, "name"))
 				feeds = append(feeds, map[string]any{"id": feedID(kind, name), "name": name, "typed": true, "text": text, "updateFrequency": "Weekly"})
 				entries = append(entries, map[string]any{"ref": feedID(kind, name)})
 			}
@@ -110,15 +107,17 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 		}
 		out["feeds/"+kind] = map[string]any{"feeds": feeds, "groups": groups}
 	}
+	delete(out["schedule"], "groups")
+	for _, p := range rows(out["schedule"]["categoryProviders"]) {
+		delete(p, "categories")
+	}
+	delete(out["policy/dnsbl"], "blacklistLogging")
 	return out
 }
 
 // useShared has the loop of fx read the settings of fx as shared feeds from here on.
 func (fx *loopFixture) useShared(t *testing.T) {
 	t.Helper()
-	old := loopSchema
-	loopSchema = sharedProduction
-	t.Cleanup(func() { loopSchema = old })
 	fx.settings = converted(t, fx.settings)
 	fx.reply(t)
 }

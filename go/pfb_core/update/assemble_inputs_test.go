@@ -16,7 +16,7 @@ import (
 // replyPending writes the adapter's answer from fx.settings and fx.token, with platform.pendingApply.
 func (fx *loopFixture) replyPending(t *testing.T, pending bool) {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": fx.settings,
+	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": converted(t, fx.settings),
 		"platform": map[string]any{"pendingToken": fx.token, "pendingApply": pending}})
 	if err != nil {
 		t.Fatal(err)

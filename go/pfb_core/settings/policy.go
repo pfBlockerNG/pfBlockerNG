@@ -100,14 +100,13 @@ func policyDNSBLProjection() Projection {
 		stringList("safeSearchDohList", "host", listToken),
 		{Name: "dnsblIpAction", Type: TypeEnum, Default: "Disabled", Enum: ipActions},
 		logging("logging"),
-		logging("blacklistLogging"),
 		{Name: "groups", Type: TypeList, Default: []any{}, Key: "name", Items: []Field{
 			{Name: "name", Type: TypeString, Default: "", Pattern: word},
 			logging("logging"),
 			{Name: "primary", Type: TypeBool, Default: false},
 			{Name: "top1mFilter", Type: TypeBool, Default: false},
 		}},
-	}}
+	}, Retired: []string{"blacklistLogging"}} // #6119
 }
 
 // regexList is the Regex List: a pattern a change adds is one the decider serves.

@@ -9,12 +9,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 )
 
-// SharedFeeds is the schema of feeds that exist once and of groups that refer to them (issue #6119), which takes the place of
-// feeds/<type> in Production once the Update reads it.
-func SharedFeeds() Schema {
-	return Schema{Version: 1, Check: checkTypedText, Projections: []Projection{sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl")}}
-}
-
 const uuid = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 
 // entryRefs are the forms of what an entry of each kind refers to. No text has the form of two kinds, so ref alone identifies an entry.
@@ -26,7 +20,9 @@ var entryRefs = map[string]*regexp.Regexp{
 }
 
 // sharedFeeds is the projection feeds/<kind>: the feeds of the type, each once, and its groups, whose entries name feeds and data
-// that Core has already. A feed is downloaded, or typed: a Custom Source (issue #6130).
+// that Core has already (issue #6119). A feed is downloaded, or typed: a Custom Source (issue #6130). The Outpost translates what is local
+// to it: the source interface is the IPv4 and the IPv6 address to bind, a local file a file:// URL, and a URL's userinfo the write-only
+// credentials.
 func sharedFeeds(kind string) Projection {
 	ip := kind != "dnsbl"
 	name, actions, formats, kinds := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}, []string{"feed", "category"}

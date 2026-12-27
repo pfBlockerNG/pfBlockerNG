@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
@@ -376,24 +375,6 @@ func TestASharedFeedWithARefusedScriptSaysSo(t *testing.T) {
 		}
 	}
 	fx.wantMembers(t, "with a refused script", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
-}
-
-// The settings that shared feeds have are not Production's yet: an Update reads them only where a test says so.
-func TestProductionHasNoSharedFeeds(t *testing.T) {
-	shared := func(s settings.Schema) (ids []string) {
-		for _, p := range s.Projections {
-			if slices.ContainsFunc(p.Fields, func(f settings.Field) bool { return f.Name == "feeds" }) {
-				ids = append(ids, p.ID)
-			}
-		}
-		return ids
-	}
-	if got := shared(settings.Production()); len(got) != 0 {
-		t.Errorf("Production has the shared feeds in %q", got)
-	}
-	if got := shared(sharedProduction()); len(got) != 3 {
-		t.Errorf("the settings of these tests have them in %q alone: this test shows nothing", got)
-	}
 }
 
 // GIVEN a feed whose saved copy is gone, and scheduled updates or scheduled work off

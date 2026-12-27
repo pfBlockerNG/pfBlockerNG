@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
@@ -319,14 +318,7 @@ func (u *updater) configured() func(work string) bool {
 	return func(work string) bool {
 		kind, rest, _ := strings.Cut(work, "/")
 		switch kind {
-		case "feed", "reload":
-			id, _ := strings.CutPrefix(rest, "blacklist:") // a category another feed's name stops is still selected
-			provider, category, _ := strings.Cut(id, ":")
-			return feeds[work] || id != rest && x.Settings.BlacklistEnabled && slices.ContainsFunc(x.Settings.Providers,
-				func(p feedfetch.BlacklistProvider) bool {
-					return p.ID == provider && p.Selected && slices.Contains(strings.Split(p.Categories, ","), category)
-				})
-		case "scripts", "group": // an earlier version's group/<kind>:<group> is no work any more, so it closes
+		case "feed", "reload", "scripts", "group": // an earlier version's group/<kind>:<group> is no work any more, so it closes
 			return feeds[work]
 		case "policy":
 			return policies[rest]

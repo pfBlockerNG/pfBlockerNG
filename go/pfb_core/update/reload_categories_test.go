@@ -14,7 +14,7 @@ import (
 // adsBuilt reports whether UT1_ads was built from the new download of unbuiltCategories, which adds more-ads.example.
 func adsBuilt(t *testing.T, fx *loopFixture) bool {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(fx.db, "dnsbl", "UT1_ads.orig"))
+	b, err := os.ReadFile(fx.file("dnsbl", "UT1_ads.orig"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,13 +52,13 @@ func TestAReloadKeepsTheMarkerOfANewDownload(t *testing.T) {
 func TestAReloadThatParsedOneSavedDownloadKeepsTheMarker(t *testing.T) {
 	fx := newLoopFixture(t)
 	marker := unbuiltCategories(t, fx)
-	if err := os.Remove(filepath.Join(fx.db, "dnsbl", "UT1_porn_x.orig")); err != nil {
+	if err := os.Remove(fx.file("dnsbl", "UT1_porn_x.orig")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "dnsbl", Force: "parse"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(fx.db, "dnsbl", "UT1_porn_x.orig")); err != nil {
+	if _, err := os.Stat(fx.file("dnsbl", "UT1_porn_x.orig")); err != nil {
 		t.Errorf("after the Reload: UT1_porn_x.orig %v, want it downloaded again", err)
 	}
 	if _, err := os.Stat(marker); err != nil || adsBuilt(t, fx) {
@@ -75,13 +75,13 @@ func TestAReloadThatParsedOneSavedDownloadKeepsTheMarker(t *testing.T) {
 func TestAReloadThatFailsOnTheSavedDownloadKeepsTheMarker(t *testing.T) {
 	fx := newLoopFixture(t)
 	marker := unbuiltCategories(t, fx)
-	touch(t, filepath.Join(fx.db, "dnsbl", "UT1_ads.orig"), "This list has been discontinued\n")
+	touch(t, fx.file("dnsbl", "UT1_ads.orig"), "This list has been discontinued\n")
 	fx.settings["schedule"]["categoryProviders"].([]any)[0].(map[string]any)["categories"] = "ads"
 	fx.reply(t)
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "both", Force: "parse"}); err != nil {
 		t.Fatal(err)
 	}
-	failures, err := ReadFailures(fx.state)
+	failures, err := fx.failures()
 	if err != nil || !slices.ContainsFunc(failures, func(f Failure) bool { return f.Feed == "UT1_ads" }) {
 		t.Fatalf("after the Reload: failures %+v, %v; want UT1_ads", failures, err)
 	}

@@ -39,7 +39,7 @@ func TestTheRetryCapEndsAFeedWithoutItsDownloadBeforeItsParse(t *testing.T) {
 			}
 			fx.reply(t)
 			if !tc.added {
-				lose(t, filepath.Join(fx.db, "original", "A_v4.orig"), filepath.Join(fx.db, "dnsbl", "D.orig"))
+				lose(t, fx.file("original", "A_v4.orig"), fx.file("dnsbl", "D.orig"))
 			}
 			fx.down("A", "D")
 			before := fx.requestsFor("A") + fx.requestsFor("D")
