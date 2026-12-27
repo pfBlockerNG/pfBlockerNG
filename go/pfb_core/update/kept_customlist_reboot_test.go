@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Scenario: the record of what a Custom List was resolved from goes with its list (issue #5857): one beside another list would keep that list
+// Scenario: the record of what a Custom Source was resolved from goes with its list (issue #5857): one beside another list would keep that list
 // from being resolved.
 // GIVEN a new list that cannot be kept WHEN the lists are kept THEN neither is its record;
 // GIVEN a record that cannot be kept WHEN its new list is THEN the record of the list before it goes;

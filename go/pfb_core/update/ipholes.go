@@ -27,7 +27,7 @@ const denyClass = "deny"
 
 // IPHole is one temporary IP unlock: an address left out of every Deny set that holds it through a feed, and of the set of Table,
 // the one whose alert it was unlocked from, until its expiry, in Unix seconds, at the latest (issue #4716). Table matters for a
-// Native one: what a Native table does is up to the user's rules, so only the unlock's own is changed. GeoIP and Custom List rows
+// Native one: what a Native table does is up to the user's rules, so only the unlock's own is changed. GeoIP and Custom Source rows
 // keep blocking (setMeta.Kept).
 type IPHole struct {
 	Address string `json:"address"`
@@ -69,7 +69,7 @@ type setMeta struct {
 	Action    string   `json:"action"`
 	Direction []string `json:"direction"`
 	Unlocked  []string `json:"unlocked"` // the addresses its build left out as unlocks
-	Kept      []string `json:"kept"`     // the files of its GeoIP and Custom Lists, whose rows no unlock lifts
+	Kept      []string `json:"kept"`     // the files of its GeoIP and Custom Sources, whose rows no unlock lifts
 }
 
 func metaOf(raw json.RawMessage) (m setMeta) {
@@ -100,7 +100,7 @@ func Covers(store *resources.Store, table, address string) (bool, error) {
 	return len(held) > 0, err
 }
 
-// Kept reports whether GeoIP or a Custom List of table's set holds address, so that an unlock does not lift its block there.
+// Kept reports whether GeoIP or a Custom Source of table's set holds address, so that an unlock does not lift its block there.
 func Kept(store *resources.Store, table, address string) (bool, error) {
 	id, ok := TableID(table)
 	addr, err := netip.ParseAddr(address)
@@ -139,7 +139,7 @@ func heldBy(r io.Reader, family string, addrs []netip.Addr) (map[netip.Addr]neti
 	return held, rows.Err()
 }
 
-// keptOf are those of addrs that a row of lists, the files of a set's GeoIP and Custom Lists, holds. A list that is gone has none.
+// keptOf are those of addrs that a row of lists, the files of a set's GeoIP and Custom Sources, holds. A list that is gone has none.
 func keptOf(lists []string, family string, addrs []netip.Addr) (map[netip.Addr]netip.Prefix, error) {
 	kept := map[netip.Addr]netip.Prefix{}
 	for _, path := range lists {
@@ -186,7 +186,7 @@ func DenyTables(store *resources.Store) ([]string, error) {
 
 // HoleTables are the tables h lifts the block of: its own and each Deny table whose set covers its address (Covers) through feeds
 // alone (Kept), without those an unlock of others lifts too. With end, the tables its end puts the address back into: also those
-// GeoIP or a Custom List holds it in, since a list that got the address during the unlock may not have reached pf. A table whose
+// GeoIP or a Custom Source holds it in, since a list that got the address during the unlock may not have reached pf. A table whose
 // set cannot be read is left out and named by err; the rest are given.
 func HoleTables(store *resources.Store, h IPHole, end bool, others ...IPHole) ([]string, error) {
 	deny, err := DenyTables(store)
@@ -224,7 +224,7 @@ func HoleTables(store *resources.Store, h IPHole, end bool, others ...IPHole) ([
 	return tables, errors.Join(errs...)
 }
 
-// Lapsed reports whether h lifts nothing any more because GeoIP or a Custom List blocks its address (issue #5811): a table h covers
+// Lapsed reports whether h lifts nothing any more because GeoIP or a Custom Source blocks its address (issue #5811): a table h covers
 // holds the address, and none of them holds it through feeds alone. An address no table holds is no such case: a feed can bring it back.
 func Lapsed(store *resources.Store, h IPHole) (bool, error) {
 	lifts, err := HoleTables(store, h, false)
@@ -309,7 +309,7 @@ func punch(body []string, family string, holes []netip.Addr) (out []string, carv
 	return out, carved
 }
 
-// punched is body without the holes of id's set that none of kept, the files of its GeoIP and Custom Lists, holds. meta, its
+// punched is body without the holes of id's set that none of kept, the files of its GeoIP and Custom Sources, holds. meta, its
 // metadata, names kept and the holes left out (setMeta).
 func punched(body []string, family, id string, holes []IPHole, kept []string, meta map[string]any) ([]string, error) {
 	if kept != nil {

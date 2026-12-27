@@ -114,11 +114,11 @@ func TestSettingBlocksOutrankFeedsAndYieldToTheUsersRules(t *testing.T) {
 			{"both feeds are important", settingCase{feeds: lists{"BLOCKS": {block + "$important"}, "ALLOWS": {allow + "$important"}}, want: "blocked", reported: s.group}},
 			{"the Whitelist", settingCase{feeds: lists{"BLOCKS": {block}, "ALLOWS": {allow}}, white: []string{s.name}, want: "opened"}},
 			{"an unlock on the Alerts tab", settingCase{feeds: lists{"ALLOWS": {allow}}, unlock: []string{s.name}, want: "opened"}},
-			{"a Custom List's exception", settingCase{feeds: lists{"BLOCKS": {block}, "CUSTOM": {allow}}, want: "opened"}},
-			{"a Custom List's regex exception", settingCase{feeds: lists{"CUSTOM": {"@@" + regex}}, want: "opened"}},
+			{"a Custom Source's exception", settingCase{feeds: lists{"BLOCKS": {block}, "CUSTOM": {allow}}, want: "opened"}},
+			{"a Custom Source's regex exception", settingCase{feeds: lists{"CUSTOM": {"@@" + regex}}, want: "opened"}},
 			// the user's explicit block is the stronger one, so it is the one reported
 			{"the Regex List", settingCase{feeds: lists{"ALLOWS": {allow}}, regex: []string{`^` + s.name[:3]}, want: "blocked", reported: "DNSBL_Regex"}},
-			{"a Custom List entry", settingCase{feeds: lists{"CUSTOM": {block}, "ALLOWS": {allow}}, want: "blocked", reported: "CUSTOM"}},
+			{"a Custom Source entry", settingCase{feeds: lists{"CUSTOM": {block}, "ALLOWS": {allow}}, want: "blocked", reported: "CUSTOM"}},
 		} {
 			c.setting, c.name = s.setting, s.name
 			t.Run(s.setting+"/"+c.label, func(t *testing.T) { c.check(t) })

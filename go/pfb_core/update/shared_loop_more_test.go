@@ -614,7 +614,7 @@ func TestTheUpgradeTakesPHPsCopies(t *testing.T) {
 	}
 }
 
-// GIVEN a Custom List with an open failure WHEN the upgrade makes a Custom Source of it THEN the failure is that source's, open since it began.
+// GIVEN a Custom Source with an open failure WHEN the upgrade makes a Custom Source of it THEN the failure is that source's, open since it began.
 func TestTheFailureOfACustomListMovesToItsCustomSource(t *testing.T) {
 	const id = "0f5e2c1a-1111-4111-8111-111111111111"
 	for kind, header := range map[string]string{"ipv4": "G_custom", "ipv6": "G_custom", "dnsbl": "G_custom"} {

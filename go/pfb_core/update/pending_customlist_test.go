@@ -52,8 +52,8 @@ func (fx *loopFixture) published(t *testing.T, folder, name string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// Scenario Outline: a Reload takes a changed typed Custom List
-// GIVEN a Custom List that an Update built
+// Scenario Outline: a Reload takes a changed typed Custom Source
+// GIVEN a Custom Source that an Update built
 // WHEN its text changes, or it is no longer a Domain/AS list, and a Reload of both scopes runs
 // THEN its published entries are those of the new text, and the apply carries the token of the change.
 func TestAReloadBuildsAChangedTypedCustomList(t *testing.T) {

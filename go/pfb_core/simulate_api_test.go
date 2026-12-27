@@ -765,7 +765,7 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 		"198.51.100.7": "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7",
 	} {
 		if got := short(addr); got != want {
-			t.Errorf("%s, of a Custom List with Reputation:\n got %s\nwant %s", addr, got, want)
+			t.Errorf("%s, of a Custom Source with Reputation:\n got %s\nwant %s", addr, got, want)
 		}
 	}
 	r.lists(map[string]string{"deny/Abuse.Abuse_custom_v4": "198.51.100.0/29 198.51.100.9 198.51.100.10/31 198.51.100.12/30 " +
@@ -795,7 +795,7 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 	}
 	r.lists(map[string]string{"deny/Abuse.A1_v4": "", "deny/Abuse.Abuse_custom_v4": "198.51.100.0/24"},
 		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
-	if got := short("198.51.100.7"); got != want { // De-Duplication left the /24 to the Custom List
+	if got := short("198.51.100.7"); got != want { // De-Duplication left the /24 to the Custom Source
 		t.Errorf("a typed network in a list that has the /24 itself:\n got %s\nwant %s", got, want)
 	}
 }

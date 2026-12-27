@@ -30,7 +30,7 @@ var colShapes = []colShape{
 
 type colRow struct {
 	colShape
-	user, filtered bool // a Custom List row; a TOP1M-filtered group
+	user, filtered bool // a Custom Source row; a TOP1M-filtered group
 }
 
 // colEachRows calls do with every list of 1 to 3 rows.

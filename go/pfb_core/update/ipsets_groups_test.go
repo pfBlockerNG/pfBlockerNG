@@ -100,7 +100,7 @@ func TestAMovedFeedIsNamedUnderItsNewGroupAfterTheNextUpdate(t *testing.T) {
 }
 
 // WHEN an Update publishes groups of feeds and the sets the loop builds itself THEN the lists of each alias are written: a group's feeds
-// and Custom List, a continent's and DNSBLIP's own one. A combined list, or a group whose alias another set has, has none.
+// and Custom Source, a continent's and DNSBLIP's own one. A combined list, or a group whose alias another set has, has none.
 func TestTheListsOfEachPublishedAliasAreWritten(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)

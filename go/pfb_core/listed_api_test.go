@@ -262,7 +262,7 @@ func TestLookupListedNamesEverySetOfAnAddress(t *testing.T) {
 }
 
 // Scenario (#4300): an address that a temporary unlock took out of a set is said to be unlocked there, whether an Update has built the set
-// without it since or not; GeoIP and Custom Lists hold on to theirs, and an unlock that ended counts no more.
+// without it since or not; GeoIP and Custom Sources hold on to theirs, and an unlock that ended counts no more.
 func TestLookupListedSaysWhatAnUnlockTookOut(t *testing.T) {
 	r := newListedRig(t)
 	unlock := func(address, table string, ends time.Duration) update.IPHole {
@@ -277,7 +277,7 @@ func TestLookupListedSaysWhatAnUnlockTookOut(t *testing.T) {
 		t.Errorf("the unlock ends at %d", got)
 	}
 	if got := r.said("192.0.2.5"); !strings.HasPrefix(got[0], "pfB_Abuse_v4 held ") || !strings.HasPrefix(got[2], "pfB_Good_v4 held ") || !strings.HasPrefix(got[3], "pfB_Spam_v4 unlocked ") {
-		t.Errorf("an address of a Custom List too: %q", got)
+		t.Errorf("an address of a Custom Source too: %q", got)
 	}
 	if got := r.said("192.0.2.77"); !strings.HasPrefix(got[0], "pfB_Abuse_v4 held ") {
 		t.Errorf("after the unlock ended: %q", got)

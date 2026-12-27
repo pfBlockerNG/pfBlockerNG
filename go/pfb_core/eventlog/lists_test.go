@@ -264,7 +264,7 @@ func TestTheAliasOfTheListThatHoldsAnAddressNowIsNamed(t *testing.T) {
 	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
 	for _, c := range []struct{ what, list, feed, addr, want string }{
 		{"a feed's group", "pfB_X_v4", "Was_v4", "192.0.2.1", "pfB_A_v4"},
-		{"a Custom List's group", "pfB_X_v4", "Was_v4", "192.0.2.2", "pfB_A_v4"},
+		{"a Custom Source's group", "pfB_X_v4", "Was_v4", "192.0.2.2", "pfB_A_v4"},
 		{"a feed named like a continent's list", "pfB_X_v4", "Was_v4", "192.0.2.3", "pfB_Z_v4"},
 		{"DNSBLIP", "pfB_X_v4", "Was_v4", "192.0.2.4", "pfB_DNSBLIP_v4"},
 		{"a list no alias was published from", "pfB_X_v4", "Was_v4", "192.0.2.5", ""},

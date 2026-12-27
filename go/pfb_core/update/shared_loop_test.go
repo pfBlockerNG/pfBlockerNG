@@ -40,7 +40,7 @@ func copied[T any](t *testing.T, v T) T {
 }
 
 // converted is conf, settings with the feeds in their groups, as the shared feeds that the upgrade makes of them: a feed for each row and
-// each Custom List, a Whois feed as a Custom Source, an entry for each country, and for the categories of a provider a group of its title.
+// each Custom Source, a Whois feed as a Custom Source, an entry for each country, and for the categories of a provider a group of its title.
 func converted(t *testing.T, conf map[string]map[string]any) map[string]map[string]any {
 	t.Helper()
 	out := copied(t, conf)
@@ -173,7 +173,7 @@ func (fx *loopFixture) result(t *testing.T) map[string]any {
 }
 
 // Scenario: the upgrade changes no list
-// GIVEN feeds, Custom Lists, a Whois feed, countries, continents and categories in groups of every action, a feed that fails, and De-Duplication,
+// GIVEN feeds, Custom Sources, a Whois feed, countries, continents and categories in groups of every action, a feed that fails, and De-Duplication,
 // Suppression, DNSBLIP and the combined lists on
 // WHEN Updates run on the shared feeds made of those settings: the first one, one after a source changed, and one after a group left
 // THEN the store, the DNSBL feeds, the lists and the failures are the same each time as those that the version before shared feeds made of the

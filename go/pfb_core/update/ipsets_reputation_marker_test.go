@@ -111,16 +111,16 @@ func TestASlash24OfAnotherOriginHasNoMarker(t *testing.T) {
 		fmt.Fprintf(&nearlyAll, "192.0.2.%d\n", i+1)
 	}
 	for reason, c := range map[string]struct{ first, second, feed, entry string }{
-		"the feed lists it":                                 {repNet + "\n", "198.51.100.1\n", "A1_v4", repNet},
-		"the feed lists it beside addresses of it":          {hosts + repNet + "\n", "198.51.100.1\n", "A1_v4", repNet},
-		"CIDR Aggregation merged it":                        {"192.0.2.0/25\n192.0.2.128/25\n", "198.51.100.1\n", "A1_v4", repNet},
-		"the feed holds nearly all addresses of it":         {nearlyAll.String(), "198.51.100.1\n", "A1_v4", repNet},
-		"such a /24 that Suppression opened a part of":      {strings.ReplaceAll(nearlyAll.String(), "192.0.2.", "203.0.113."), "198.51.100.1\n", "A1_v4", ""},
-		"another feed of the group lists it":                {hosts, repNet + "\n", "A1_v4", repNet},
-		"another feed of the group lists a wider network":   {hosts, "192.0.0.0/16\n", "A1_v4", repNet},
-		"Reputation is on, but no /24 is over its limit":    {"192.0.2.0/26\n", "192.0.2.77\n", "A1_v4", "192.0.2.0/26"},
-		"the /24 is one that a suppressed network leaves":   {"203.0.112.0/23\n192.0.2.0/24\n", "198.51.100.1\n", "A1_v4", repNet},
-		"the group's own Custom List or another holds rest": {"192.0.2.0/25\n192.0.2.128/26\n", "192.0.2.192/26\n", "A1_v4", ""},
+		"the feed lists it":                                   {repNet + "\n", "198.51.100.1\n", "A1_v4", repNet},
+		"the feed lists it beside addresses of it":            {hosts + repNet + "\n", "198.51.100.1\n", "A1_v4", repNet},
+		"CIDR Aggregation merged it":                          {"192.0.2.0/25\n192.0.2.128/25\n", "198.51.100.1\n", "A1_v4", repNet},
+		"the feed holds nearly all addresses of it":           {nearlyAll.String(), "198.51.100.1\n", "A1_v4", repNet},
+		"such a /24 that Suppression opened a part of":        {strings.ReplaceAll(nearlyAll.String(), "192.0.2.", "203.0.113."), "198.51.100.1\n", "A1_v4", ""},
+		"another feed of the group lists it":                  {hosts, repNet + "\n", "A1_v4", repNet},
+		"another feed of the group lists a wider network":     {hosts, "192.0.0.0/16\n", "A1_v4", repNet},
+		"Reputation is on, but no /24 is over its limit":      {"192.0.2.0/26\n", "192.0.2.77\n", "A1_v4", "192.0.2.0/26"},
+		"the /24 is one that a suppressed network leaves":     {"203.0.112.0/23\n192.0.2.0/24\n", "198.51.100.1\n", "A1_v4", repNet},
+		"the group's own Custom Source or another holds rest": {"192.0.2.0/25\n192.0.2.128/26\n", "192.0.2.192/26\n", "A1_v4", ""},
 	} {
 		for kind, reputation := range reputations {
 			t.Run(reason+", "+kind, func(t *testing.T) {
@@ -216,9 +216,9 @@ func TestSlash24sOfReputationThatSuppressionMergedKeepTheirMarkers(t *testing.T)
 }
 
 // Scenario Outline: whether a Suppression could open the address
-// GIVEN the group A with a Custom List and the feed A1, and a /24 that Reputation put in the list of <one or both>
+// GIVEN the group A with a Custom Source and the feed A1, and a /24 that Reputation put in the list of <one or both>
 // WHEN a row of an address of it is checked
-// THEN the answer says whether the Custom List, as it is published, holds the address, whichever feed the row names.
+// THEN the answer says whether the Custom Source, as it is published, holds the address, whichever feed the row names.
 func TestARowSaysThatTheCustomListHoldsTheAddress(t *testing.T) {
 	t.Parallel()
 	const three = "192.0.2.9\n192.0.2.20\n192.0.2.40\n"
@@ -227,11 +227,11 @@ func TestARowSaysThatTheCustomListHoldsTheAddress(t *testing.T) {
 		addr         string
 		want         bool
 	}{
-		"the /24 is in the Custom List":                               {three, "198.51.100.1\n", "192.0.2.77", true},
-		"and the Custom List has the address itself":                  {three, "192.0.2.9\n", "192.0.2.9", true},
-		"and the feed has the address itself":                         {three, "192.0.2.50\n", "192.0.2.50", true},
-		"the /24 is in the feed's list":                               {"198.51.100.1\n", three, "192.0.2.9", false},
-		"and the Custom List has the address itself, beside the feed": {"192.0.2.9\n", three, "192.0.2.9", true},
+		"the /24 is in the Custom Source":                               {three, "198.51.100.1\n", "192.0.2.77", true},
+		"and the Custom Source has the address itself":                  {three, "192.0.2.9\n", "192.0.2.9", true},
+		"and the feed has the address itself":                           {three, "192.0.2.50\n", "192.0.2.50", true},
+		"the /24 is in the feed's list":                                 {"198.51.100.1\n", three, "192.0.2.9", false},
+		"and the Custom Source has the address itself, beside the feed": {"192.0.2.9\n", three, "192.0.2.9", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -247,7 +247,7 @@ func TestARowSaysThatTheCustomListHoldsTheAddress(t *testing.T) {
 				for _, row := range []eventlog.Logged{{Feed: "Was_v4", Entry: c.addr}, {Feed: repOnly, Entry: repNet}, {Feed: "A_custom_v4", Entry: c.addr}, {Feed: "A1_v4", Entry: c.addr}} {
 					row.Action, row.List, row.Address = firewall.Block, list, netip.MustParseAddr(c.addr)
 					if got := l.Check(row); got.Reputation != repNet || got.Custom != c.want {
-						t.Errorf("%+v: expected the Custom List to hold it: %t, actual %+v", row, c.want, got)
+						t.Errorf("%+v: expected the Custom Source to hold it: %t, actual %+v", row, c.want, got)
 					}
 				}
 			}
@@ -257,8 +257,8 @@ func TestARowSaysThatTheCustomListHoldsTheAddress(t *testing.T) {
 
 // Scenario Outline: an address that Suppression took out of the /24
 // GIVEN a feed whose /24 Reputation blocks, less a suppressed address
-// WHEN the group's Custom List holds that address by <an entry of its own>
-// THEN it is blocked by the Custom List alone, and the addresses beside it by Reputation still.
+// WHEN the group's Custom Source holds that address by <an entry of its own>
+// THEN it is blocked by the Custom Source alone, and the addresses beside it by Reputation still.
 func TestASuppressedAddressOfACustomListIsNotBlockedByReputation(t *testing.T) {
 	t.Parallel()
 	for _, own := range []string{"192.0.2.77", "192.0.2.76/30"} {
@@ -269,7 +269,7 @@ func TestASuppressedAddressOfACustomListIsNotBlockedByReputation(t *testing.T) {
 			parsed(t, s, "A_custom_v4", own+"\n")
 			g := group("A", "Deny_Both", "deny", "A1")
 			g["customList"] = own
-			// not pMax, which would put the /24 in the Custom List too
+			// not pMax, which would put the /24 in the Custom Source too
 			policy := with(reputations["for each feed"], map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.76/30"}}})
 			s.Geo = func(string) string { return "US" }
 			build(t, s, IPInput{Settings: policySettings(policy, g)})

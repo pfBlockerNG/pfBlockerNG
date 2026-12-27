@@ -606,7 +606,7 @@ func (u *updater) changeDetection() error {
 		return err
 	}
 	u.plan = plan
-	// A Reload resolves no Domain/AS list that has an answer: a change that waits may be a new text of one, so it is left to the apply Update
+	// A Reload resolves no Custom Source whose names have an answer: a change that waits may be a new text of one, so it is left to the apply Update
 	// it asks for (issue #5831).
 	if u.req.Force == "parse" && PendingApply(u.stateDir, u.settings) &&
 		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {

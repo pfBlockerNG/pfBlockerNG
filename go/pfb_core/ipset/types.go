@@ -10,7 +10,7 @@ const (
 
 // Feed is one named member list as the raw text of its file. CRLF, a missing final newline, blank lines and order are
 // significant. Scope is what the list blocks. Country is whether its rows are the networks of countries, which Reputation neither counts nor
-// replaces. Covered, which only PMax reads, is a Custom List's rows that an earlier list covers
+// replaces. Covered, which only PMax reads, is a Custom Source's rows that an earlier list covers
 // (RecomputeOut.Covered).
 type Feed struct {
 	Name, Text string
@@ -20,14 +20,14 @@ type Feed struct {
 	Covered    []string
 }
 
-// Kind tells a group's Custom List from every other list, in the order in which they get the /24 of dMax or pMax (share24). What each
-// stage does with a kind: "Custom Lists" in docs/misc/architecture-notes.md.
+// Kind tells a Custom Source from every other list, in the order in which they get the /24 of dMax or pMax (share24). What each
+// stage does with a kind: "Custom Sources" in docs/misc/architecture-notes.md.
 type Kind int
 
 const (
 	FeedList       Kind = iota // a feed, a continent or DNSBLIP
-	ResolvedCustom             // a Custom List with Enable Domain/AS: what its domains and AS numbers resolve to
-	TypedCustom                // a Custom List of addresses the user typed
+	ResolvedCustom             // a Custom Source of domain names: what they resolve to
+	TypedCustom                // a Custom Source of addresses the user typed
 )
 
 // Scope is what a deny list blocks, which decides the lists it stands in for: connections that come in, that go out, or both.

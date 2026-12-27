@@ -17,9 +17,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
-// issue #5811: an unlock ends when an Update leaves it nothing to lift, because GeoIP or a Custom List holds the address.
+// issue #5811: an unlock ends when an Update leaves it nothing to lift, because GeoIP or a Custom Source holds the address.
 
-// lapse republishes, as an Update would, the Deny sets of tablesStore so that Spam's Custom List alone blocks 192.0.2.1.
+// lapse republishes, as an Update would, the Deny sets of tablesStore so that Spam's Custom Source alone blocks 192.0.2.1.
 func lapse(t *testing.T, store *resources.Store) {
 	t.Helper()
 	keepIn(t, store, "ip-set/Spam/ipv4", "deny")
@@ -38,7 +38,7 @@ func dropFrom(t *testing.T, store *resources.Store, id string) {
 // Scenario: the end of an Update ends the unlock that lifts nothing any more, as a Lock does, and leaves the others.
 //
 // GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4, and 198.51.100.7 from pfB_Clean_v4
-// WHEN an Update leaves 192.0.2.1 to Spam's Custom List alone, and ends
+// WHEN an Update leaves 192.0.2.1 to Spam's Custom Source alone, and ends
 // THEN Core holds the unlock of 198.51.100.7 alone, and the Outpost restored 192.0.2.1 in the tables that hold it.
 func TestAnUpdateThatBlocksAnUnlockedAddressAgainEndsItsUnlock(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
@@ -120,7 +120,7 @@ func TestOfTwoUnlocksOfAnAddressOnlyTheOneThatLiftsNothingEnds(t *testing.T) {
 //
 // GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4, and an Update running
 // WHEN the page sends that unlock until later, 192.0.2.1 from pfB_Own_v4 and 198.51.100.7 from pfB_Clean_v4, and the Update then
-// leaves 192.0.2.1 to Custom Lists alone and ends
+// leaves 192.0.2.1 to Custom Sources alone and ends
 // THEN 198.51.100.7 alone is unlocked.
 func TestASetQueuedBehindTheUpdateDoesNotKeepAnUnlockThatLiftsNothing(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
@@ -207,7 +207,7 @@ func TestTheEndOfAnUpdateTakesNoHoldWithoutAnUnlock(t *testing.T) {
 	}
 }
 
-// Scenario: an unlock cannot be made longer once GeoIP or a Custom List of its table holds the address; sent back as it is, or
+// Scenario: an unlock cannot be made longer once GeoIP or a Custom Source of its table holds the address; sent back as it is, or
 // with an earlier end, it is taken.
 func TestAnUnlockItsCustomListBlocksCannotBeExtended(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
@@ -226,7 +226,7 @@ func TestAnUnlockItsCustomListBlocksCannotBeExtended(t *testing.T) {
 	}
 	keepIn(t, store, "ip-set/Abuse/ipv4", "deny") // Spam and the aggregate still list it through a feed alone
 	if err := set(end.Add(time.Minute)); !errors.Is(err, errIPKept) {
-		t.Errorf("a later end = %v, want it refused for the Custom List", err)
+		t.Errorf("a later end = %v, want it refused for the Custom Source", err)
 	}
 	if got := storedHoles(t, store); !slices.Equal(got, append(fromTables(end, "pfB_Abuse_v4"), other)) {
 		t.Errorf("Core holds %v, want the unlocks as they were", got)
@@ -287,7 +287,7 @@ func TestAQueuedExtensionSentBackIsTaken(t *testing.T) {
 func TestAQueuedUnlockSentBackDoesNotRefuseASet(t *testing.T) {
 	for name, held := range map[string]bool{"a new unlock": false, "a held one, to be punched again": true} {
 		for change, publish := range map[string]func(*testing.T, *resources.Store){
-			"its Custom List": func(t *testing.T, store *resources.Store) { keepIn(t, store, "ip-set/Abuse/ipv4", "deny") },
+			"its Custom Source": func(t *testing.T, store *resources.Store) { keepIn(t, store, "ip-set/Abuse/ipv4", "deny") },
 			"no table": func(t *testing.T, store *resources.Store) {
 				for _, id := range []string{"ip-set/Abuse/ipv4", "ip-set/Spam/ipv4", "ip-aggregate/deny/ipv4"} {
 					dropFrom(t, store, id)
@@ -348,7 +348,7 @@ func TestCoreEndsAnUnlockThatLiftsNothingWhenItsUpdateEnds(t *testing.T) {
 
 // Scenario: a Set that names an unlock while the check after an Update ends it does not bring it back.
 //
-// GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4, which an Update left to Spam's Custom List alone, and the check's put-back running
+// GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4, which an Update left to Spam's Custom Source alone, and the check's put-back running
 // WHEN the page sends back the unlock it read, with a new one of 198.51.100.7, and the put-back then ends
 // THEN Core carries the Set out and holds the unlock of 198.51.100.7 alone, and 192.0.2.1 is not punched again.
 func TestASetSentWhileTheCheckEndsAnUnlockDoesNotBringItBack(t *testing.T) {
@@ -427,7 +427,7 @@ func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
 	h.job = (&fakeTables{}).job
 	err := setWithTheCheck(t, h, store, ipUnlockRequest{Unlocks: fromTables(now.Add(2*time.Hour), "pfB_Abuse_v4")}, func() { lapse(t, store) })
 	if !errors.Is(err, errIPKept) {
-		t.Errorf("set = %v, want it refused for the Custom List", err)
+		t.Errorf("set = %v, want it refused for the Custom Source", err)
 	}
 	if got := storedHoles(t, store); len(got) != 0 {
 		t.Errorf("Core holds %v, want nothing", got)

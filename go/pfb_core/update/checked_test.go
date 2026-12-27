@@ -16,7 +16,7 @@ import (
 //
 // Scenario: each kind of Update of the feeds A, B and D, one after the other
 //
-//	Given a group that also has a Custom List, which is no item of the schedule
+//	Given a group that also has a Custom Source, which is no item of the schedule
 //	When an Update downloads a feed, or asks its source and finds it unchanged, whatever its trigger
 //	Then it reports the feed as checked, as a forced one does a Custom Source, and not one whose download failed or whose source it did not ask
 func TestAnUpdateReportsTheFeedsWhoseSourceAnswered(t *testing.T) {
@@ -125,7 +125,7 @@ func TestASalvagedCheckIsRecorded(t *testing.T) {
 	}
 }
 
-// WHEN the source of a Custom List or of a Blacklist category answers THEN no check is reported: neither is a feed of the schedule.
+// WHEN the source of a Custom Source or of a Blacklist category answers THEN no check is reported: neither is a feed of the schedule.
 func TestOnlyAFeedOfTheScheduleIsReportedAsChecked(t *testing.T) {
 	for id, want := range map[string]bool{"ipv4:A_v4": true, "custom:ipv4:Alpha": false, "blacklist:p:c": false} {
 		item := worklist.Item{Feed: feedstage.Feed{ID: id, Custom: id == "custom:ipv4:Alpha"}}
