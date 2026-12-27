@@ -363,7 +363,7 @@ layer after it, except Wildcard Blocking, whose Off is for that layer's groups a
 remembered per name and policies asked so far. A name of a CNAME chain is merged the same way. Only the layers with CNAME Validation on block it, but
 what the user permits in any layer lifts a feed's or a setting's block of it. What permits the name asked covers it against the blocks of
 every layer that are no stronger, those of its own layer included: a feed's `@@||name^`, `@@/regex/` or Permit row lifts a feed's ordinary block of the target.
-Only TOP1M does not count in its own layer. Its block is not remembered: the chain of every answer is judged anew, so the block ends with the CNAME (issue #5932). An
+Only TOP1M does not count in its own layer, and Baseline's TOP1M counts in none. Its block is not remembered: the chain of every answer is judged anew, so the block ends with the CNAME (issue #5932). An
 answer that is one CNAME alone is not judged (issue #5147). Temporary unlocks and locks count in every
 layer. `dnsbl.log` and `dns_reply.log` name the policy that decided ([alerts-reports-pipeline.md](alerts-reports-pipeline.md)).
 `evaluate` only says what is decided; `act` answers, logs and counts. A trace (issue #4299, [dns-trace.md](dns-trace.md)) resolves a
