@@ -87,7 +87,7 @@ final class CredentialSetPickerTest extends TestCase
 		$scope = pfb_test_page_eval(pfb_test_page_region(self::GROUP, "\$pfb_credential_options = array('' =>", '$pfb_show_credentials = '),
 			['rowdata' => [['row' => [$row]]], 'rowid' => 0]);
 		pfb_test_page_eval(pfb_test_page_statement(self::GROUP, '/\$group->add\([^;]*?\'credential-\' \. \$r_id/'),
-			['row' => $row, 'r_id' => 0, 'numrows' => 0, 'group' => $group] + $scope);
+			['row' => $row, 'r_id' => 0, 'group' => $group] + $scope);
 		$this->assertPicker('credential-0', [$want], ['', '1', '01', '10', '1e1', 'telegram'], (string) $group->input);
 	}
 

@@ -74,6 +74,7 @@ from .test_category_edit import (
     _loaded_name,
     _post_form,
 )
+from .test_credentials import SECTION as CREDENTIAL_SECTION
 from .webui import extract_csrf_token, looks_like_login_page
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
@@ -226,64 +227,80 @@ def test_geoip_feeds_are_not_offered_hold_or_never(
     _shot(page, screenshot_dir, "geoip_choices_mixed")
 
 
-@pytest.fixture
-def two_feed_group(smoke_vm: helpers.SmokeVM) -> Iterator[int]:
-    """The rowid of a stored IPv4 group with the feeds PfbLabelA and PfbLabelB."""
+@pytest.fixture(params=["ipv4", "dnsbl"])
+def two_feed_group(request: pytest.FixtureRequest, smoke_vm: helpers.SmokeVM) -> Iterator[tuple[str, int]]:
+    """A stored group sorted by hand, as type and rowid: PfbLabelA is a feed of the catalog, PfbLabelB the user's own.
+
+    The firewall has a credential set, so each feed has the choice of one.
+    """
     vm = smoke_vm
-    rowid = _free_rowid_ipv4(vm)
+    gtype: str = request.param
+    root = {"ipv4": CFG_IPV4, "dnsbl": CFG_DNSBL}[gtype]
+    rowid = _free_rowid(vm, root)
     group = {"aliasname": "pfbfeedlabels", "action": "Disabled", "cron": "Never", "sort": "no-sort", "custom": ""}
+    feed = {"format": "auto", "state": "Disabled", "url": "https://lists.example/a"}
     rows = ", ".join(
-        helpers._php_kv_array(
-            {"format": "auto", "state": "Disabled", "url": f"https://lists.example/{name}", "header": f"PfbLabel{name}"}
+        helpers._php_kv_array(row)
+        for row in (
+            feed | {"header": "PfbLabelA", "catalog_feed": "abuse_feodo_c2"},
+            feed | {"header": "PfbLabelB"},
         )
-        for name in ("A", "B")
     )
-    seeded = helpers.php_eval(
-        vm,
-        f"config_set_path({helpers._php_str(f'{_CFG_IPV4}/{rowid}')}, "
-        f"{helpers._php_kv_array(group)} + array('row' => array({rows})));\n"
-        "write_config('pfBlockerNG smoke: feed labels test group');\n"
-        "echo 'OK';",
-        timeout=_SAVE_TIMEOUT,
-    )
+    credentials = helpers._php_str(CREDENTIAL_SECTION)
     try:
+        seeded = helpers.php_eval(
+            vm,
+            f"config_set_path({helpers._php_str(f'{root}/{rowid}')}, "
+            f"{helpers._php_kv_array(group)} + array('row' => array({rows})));\n"
+            f"config_set_path({credentials}, "
+            "['config' => [['id' => 'smokeset', 'item' => [['name' => 'token', 'value' => 't0ken']]]]]);\n"
+            "write_config('pfBlockerNG smoke: feed labels test group');\n"
+            "echo 'OK';",
+            timeout=_SAVE_TIMEOUT,
+        )
         assert seeded.returncode == 0 and "OK" in seeded.stdout, f"seeding failed: {seeded.stdout!r} {seeded.stderr!r}"
-        yield rowid
+        yield gtype, rowid
     finally:
-        _del_rowid_ipv4(vm, rowid)
+        helpers.php_eval(vm, f"config_del_path({credentials});\nwrite_config('pfBlockerNG smoke: no credential sets');")
+        _del_rowid(vm, root, rowid)
 
 
 def test_every_feed_of_a_group_shows_its_field_labels(
     browser_page: Page,
     webui: WebUI,
-    two_feed_group: int,
+    two_feed_group: tuple[str, int],
     screenshot_dir: Path,
 ) -> None:
     """Each feed shows the labels of its fields, not only the last one (issue #6131).
 
-    Given a stored IPv4 group with two feeds, then both show the same labels, each once;
+    Given a stored group with a feed of the catalog and one of the user's own, then both show their labels;
     When a feed is added, then all three show them;
     When the last feed and then the first is deleted, then the feed that is left still shows them, each once.
     """
     page = browser_page
-    _open(page, webui, _edit_page_url("ipv4", two_feed_group))
+    gtype, rowid = two_feed_group
+    _open(page, webui, _edit_page_url(gtype, rowid))
     feeds = _rows(page)
+    first = ["Format", "State", "Source", "Header/Label"] + (["Action"] if gtype == "dnsbl" else [])
+    own = [*first, "Credentials", "Pre-process Script", "Post-process Script"]
+    of_the_catalog = [*first, "Feeds catalog", "Credentials", "Pre-process Script", "Post-process Script"]
 
-    def assert_labels(count: int) -> None:
-        expect(feeds).to_have_count(count, timeout=JS_TIMEOUT_MS)
-        shown = [feeds.nth(i).locator(".help-block").all_text_contents() for i in range(count)]
-        labels = [text.strip() for text in shown[-1]]
-        assert labels[:4] == ["Format", "State", "Source", "Header/Label"], f"labels of the last feed: {labels}"
-        assert [[text.strip() for text in row] for row in shown] == [labels] * count, f"labels by feed: {shown}"
+    def assert_labels(*expected: list[str]) -> None:
+        expect(feeds).to_have_count(len(expected), timeout=JS_TIMEOUT_MS)
+        shown = [
+            [text.strip() for text in feeds.nth(i).locator(".help-block").filter(visible=True).all_text_contents()]
+            for i in range(len(expected))
+        ]
+        assert shown == list(expected), f"labels by feed: {shown}, expected {list(expected)}"
 
-    _shot(page, screenshot_dir, "feed_labels")
-    assert_labels(2)
+    _shot(page, screenshot_dir, f"feed_labels_{gtype}")
+    assert_labels(of_the_catalog, own)
     page.locator("#addrow").click()
-    assert_labels(3)
+    assert_labels(of_the_catalog, own, own)
     feeds.last.locator("button[id^='deleterow']").click()
-    assert_labels(2)
+    assert_labels(of_the_catalog, own)
     feeds.first.locator("button[id^='deleterow']").click()
-    assert_labels(1)
+    assert_labels(own)
     expect(page.locator("#header-0")).to_have_value("PfbLabelB", timeout=JS_TIMEOUT_MS)
 
 
@@ -291,22 +308,33 @@ def test_every_feed_of_a_group_shows_its_field_labels(
 def test_the_fields_of_a_feed_do_not_cover_each_other(
     browser_page: Page,
     webui: WebUI,
-    two_feed_group: int,
+    two_feed_group: tuple[str, int],
     screenshot_dir: Path,
     width: int,
 ) -> None:
-    """On a phone held sideways (870) and wider, no field of a feed covers another or cuts its choice off (#6131)."""
+    """On a phone held sideways (870) and wider, no field of a feed covers another or cuts its choice off (#6131).
+
+    The fields up to Delete share the first line, and the others go below it.
+    """
     page = browser_page
+    gtype, rowid = two_feed_group
     page.set_viewport_size({"width": width, "height": 900})
-    _open(page, webui, _edit_page_url("ipv4", two_feed_group))
-    _shot(page, screenshot_dir, f"feed_fields_{width}")
-    faults = _rows(page).first.evaluate(
-        """row => {
+    _open(page, webui, _edit_page_url(gtype, rowid))
+    page.locator("#credential-1").select_option("smokeset")
+    page.locator("#auth-1").select_option("basic")
+    _shot(page, screenshot_dir, f"feed_fields_{gtype}_{width}")
+    faults = _rows(page).evaluate_all(
+        """rows => rows.flatMap(row => {
             const fields = [...row.querySelectorAll('input[type=text], select, button[id^=deleterow]')]
                 .filter(field => field.offsetParent !== null);
             const boxes = fields.map(field => field.getBoundingClientRect());
-            const faults = [];
+            const last = fields.findIndex(field => field.id.startsWith('deleterow'));
+            const faults = last < 0 || last === fields.length - 1 ? ['no Delete, or no field after it'] : [];
+            const firstLine = boxes[fields.findIndex(field => field.id.startsWith('url-'))].bottom;
             fields.forEach((field, i) => {
+                if ((boxes[i].top < firstLine) !== (i <= last)) {
+                    faults.push(`${field.id} is on the wrong line`);
+                }
                 for (let j = i + 1; j < fields.length; j++) {
                     const [a, b] = [boxes[i], boxes[j]];
                     if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1
@@ -324,10 +352,10 @@ def test_the_fields_of_a_feed_do_not_cover_each_other(
                     copy.remove();
                 }
             });
-            return faults.concat(fields.length < 6 ? [`only ${fields.length} fields`] : []);
-        }"""
+            return faults;
+        })"""
     )
-    assert faults == [], f"at {width}px: {faults}"
+    assert faults == [], f"{gtype} at {width}px: {faults}"
 
 
 def test_a_stored_geoip_group_is_offered_what_its_feeds_allow(

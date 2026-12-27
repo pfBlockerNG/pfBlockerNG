@@ -1945,8 +1945,8 @@ else {
 <?php $pfb_category_editor = pfb_category_editor_render($pfb_syntaxhl_on, (string) ($rowdata[$rowid]['sort'] ?? '')); ?>
 <style>
 /*
- * Issue #6131: a feed's fields take as many lines as they need. A selection is as wide as its longest choice, and Source and
- * Header/Label share what is left of the first line. Their basis keeps the fields of the next line from moving up into it.
+ * Issue #6131: no field of a feed covers another. A selection is as wide as its longest choice, and Source and Header/Label share
+ * what is left of the first line, which ends after Delete: ::after is the line break, and what follows Delete goes below it.
  */
 @media (min-width: 768px) {
 	#sourcedefinitions .form-group.repeatable {
@@ -1956,9 +1956,15 @@ else {
 		padding-right: 14px;
 		padding-left: 14px;
 	}
-	#sourcedefinitions .form-group.repeatable::before,
-	#sourcedefinitions .form-group.repeatable::after {
+	#sourcedefinitions .form-group.repeatable::before {
 		content: none;
+	}
+	#sourcedefinitions .form-group.repeatable::after {
+		flex-basis: 100%;
+		order: 1;
+	}
+	#sourcedefinitions .form-group.repeatable > div:has(> [id^="deleterow"]) ~ * {
+		order: 2;
 	}
 	#sourcedefinitions .form-group.repeatable > div {
 		max-width: 100%;
@@ -1969,12 +1975,10 @@ else {
 		width: auto;
 	}
 	#sourcedefinitions .form-group.repeatable > div:has(> [id^="url-"]) {
-		flex: 5 1 calc(54% - 155px);
-		min-width: 185px;
+		flex: 5 1 185px;
 	}
 	#sourcedefinitions .form-group.repeatable > div:has(> [id^="header-"]) {
-		flex: 3 1 calc(33% - 88px);
-		min-width: 120px;
+		flex: 3 1 120px;
 	}
 	#sourcedefinitions .form-group.repeatable .help-block {
 		margin: 2px 0 0;

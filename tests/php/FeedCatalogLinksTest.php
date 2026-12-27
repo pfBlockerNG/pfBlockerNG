@@ -361,7 +361,7 @@ final class FeedCatalogLinksTest extends TestCase
 				return $this->inputs[] = $input;
 			}
 		};
-		$scope = ['row' => $row, 'r_id' => 0, 'numrows' => 0, 'group' => $group, 'pfb_catalog_feeds' => pfb_catalog_feeds('ipv4'), 'pfb_show_scripts' => TRUE,
+		$scope = ['row' => $row, 'r_id' => 0, 'group' => $group, 'pfb_catalog_feeds' => pfb_catalog_feeds('ipv4'), 'pfb_show_scripts' => TRUE,
 			'pfb_script_options' => ['pre' => [self::SCRIPT => self::SCRIPT], 'post' => []]];
 		$scope = pfb_test_page_eval(pfb_test_page_region(self::EDITOR, '$pfb_catalog_id = is_string(', "\n\t\tif (\$pfb_show_credentials) {"), $scope);
 		pfb_test_page_eval(pfb_test_page_region(self::EDITOR, 'if ($pfb_show_scripts) {' . "\n\t\t\tforeach", '$rowcounter++;'), $scope);
