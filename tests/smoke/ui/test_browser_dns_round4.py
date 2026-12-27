@@ -17,7 +17,7 @@ from .test_browser_dns import CUSTOM_ROWS_CFG, DNS_GENERAL_PAGE, DNS_STATUS_PAGE
 from .test_browser_feeds import JS_TIMEOUT_MS, _open
 from .test_render_smoke import _read_config_paths, _write_config_paths
 
-pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
+sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -137,12 +137,10 @@ def test_the_rows_labels_follow_their_numbers_after_a_delete_alone(
     page = browser_page
     _open(page, webui, DNS_GENERAL_PAGE)
     page.locator("#deleterow0").click()
+    page.wait_for_function("() => document.querySelectorAll('.repeatable').length === 1", timeout=JS_TIMEOUT_MS)
     # The page numbers the rows again after pfSense removed one, the Delete button last (#6172).
-    page.wait_for_function(
-        """() => document.querySelectorAll('.repeatable').length === 1 &&
-            document.querySelector('.repeatable [id^="deleterow"]').getAttribute('aria-label') === 'Delete server 1'""",
-        timeout=JS_TIMEOUT_MS,
-    )
+    delete = page.locator(".repeatable [id^='deleterow']")
+    sync_api.expect(delete).to_have_attribute("aria-label", "Delete server 1", timeout=JS_TIMEOUT_MS)
     labels = page.evaluate(
         """() => Array.from(document.querySelector('.repeatable').querySelectorAll('[aria-label]'))
             .map(el => el.getAttribute('aria-label'))"""

@@ -514,8 +514,10 @@ class PhpErrorLogGuard:
                 continue
             # From the offset on, not the last N bytes: a line logged since the size was read
             # would push the first new one out of those (#6172).
-            appended = self._vm.ssh("/usr/bin/tail", "-c", f"+{offset + 1}", path).stdout
-            gating = gating_log_lines(appended, record=True)
+            read = self._vm.ssh("/usr/bin/tail", "-c", f"+{offset + 1}", path)
+            if read.returncode != 0:
+                raise AssertionError(f"could not read what {path} gained: {(read.stderr or read.stdout).strip()!r}")
+            gating = gating_log_lines(read.stdout, record=True)
             if gating:
                 # A raised E_ALL can append thousands of lines; report the distinct ones
                 # (capped) rather than a wall of repeats -- the full log is in the

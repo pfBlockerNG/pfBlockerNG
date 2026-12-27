@@ -358,13 +358,18 @@ def test_a_line_logged_while_the_guard_reads_does_not_hide_ours() -> None:
         guard.assert_no_growth()
 
 
-def test_a_log_rotated_during_the_sweep_is_read_from_its_start() -> None:
-    """(d) a log smaller than at the snapshot is a new one: all of it counts."""
-    vm = _FakeVM({_LOG: _SEEDED + "x" * 5000})
+def test_a_log_that_cannot_be_read_fails_the_sweep() -> None:
+    """(d) a log that grew and whose new part cannot be read is no clean log (#6172)."""
+
+    class _UnreadableVM(_FakeVM):
+        def ssh(self, *argv: str, timeout: float = 30.0) -> _FakeSSHResult:
+            return _FakeSSHResult(255, "") if argv[0] == "/usr/bin/tail" else super().ssh(*argv, timeout=timeout)
+
+    vm = _UnreadableVM({_LOG: _SEEDED})
     guard = PhpErrorLogGuard(cast("SmokeVM", vm), candidates=(_LOG,))
     guard.snapshot()
-    vm.files[_LOG] = PFB_PAGE_UNDEF_VAR
-    with pytest.raises(AssertionError, match="Undefined variable"):
+    vm.files[_LOG] += CORE_WARNING
+    with pytest.raises(AssertionError, match="could not read"):
         guard.assert_no_growth()
 
 
