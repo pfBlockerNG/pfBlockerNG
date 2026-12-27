@@ -1,7 +1,6 @@
 package geoip
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -12,9 +11,8 @@ import (
 	"github.com/oschwald/maxminddb-golang/v2"
 )
 
-// Country is what `mmdblookup -f <db> -i <ip> country iso_code` prints (#4322): the ISO code of the
-// country the database holds for ip, "" when ip is not an address, the database holds no record for it, or the record
-// has no country code. The error is a database that cannot be read or looked up in.
+// Country is the ISO code of the country the database holds for ip, as CountryCode reads it (#4322), "" when ip is not
+// an address, the database holds no record for it, or the record has no country code. The error is a database that cannot be read or looked up in.
 func Country(db, ip string) (string, error) {
 	d := Database{Path: db}
 	defer d.Close()
@@ -65,11 +63,11 @@ func (d *Database) ASN(ip string) (string, error) {
 		return "", err
 	}
 	if _, lite := rec["country_code"]; lite {
-		if rec["asn"] == nil {
+		text := func(key string) string { s, _ := rec[key].(string); return s } // Lite leaves an empty field out, where asn.mmdb has it empty
+		if text("asn") == "" {
 			return "", nil
 		}
-		// Lite leaves an empty field out, where asn.mmdb has it empty
-		rec = map[string]any{"asn": rec["asn"], "domain": cmp.Or(rec["as_domain"], any("")), "name": cmp.Or(rec["as_name"], any(""))}
+		rec = map[string]any{"asn": text("asn"), "domain": text("as_domain"), "name": text("as_name")}
 	}
 	var blob strings.Builder
 	for _, key := range slices.Sorted(maps.Keys(rec)) {

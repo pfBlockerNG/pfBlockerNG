@@ -987,7 +987,7 @@ func flag(m map[string]any, k string) bool { v, _ := m[k].(bool); return v }
 func num(m map[string]any, k string) int { v, _ := m[k].(int64); return int(v) }
 
 // CountryLookup opens the country database at path as the lookup dMax and a feed's reputation stage take: the ISO
-// code of the address "<octets>.1", as today's mmdblookup of "country iso_code" prints it, "" when the database has none.
+// code of the address "<octets>.1", as geoip.CountryCode reads it, "" when the database has none.
 // The caller closes the reader after the IP sets are built.
 func CountryLookup(path string) (ipset.GeoLookup, *maxminddb.Reader, error) {
 	db, err := maxminddb.Open(path)

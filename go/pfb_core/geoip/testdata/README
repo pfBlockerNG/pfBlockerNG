@@ -5,5 +5,5 @@ with the mmdb-writer Python package. It holds three networks: 192.0.2.0/24 {"asn
 
 ipinfo-lite-test.mmdb is a database shaped like IPinfo Lite's ipinfo_lite.mmdb (issue #291), made the same way: flat string keys country (a
 name), country_code, continent, continent_code, asn, as_name and as_domain, where a key without a value is left out. It holds 2.125.160.0/24
-{GB, "AS64500", "Example, Inc.", "example.com"}, 2.125.161.0/24 {DE, no AS}, 2.125.162.0/24 {FR, "AS64502", "No Domain", no as_domain} and
-2001:218::/32 {JP, "AS64501", "Exämple   Net", "example.net"}.
+{GB, "AS64500", "Example, Inc.", "example.com"}, 2.125.161.0/24 {DE, no AS}, 2.125.162.0/24 {FR, "AS64502", "No Domain", no as_domain}, 2.125.163.0/24
+{IT, "AS64503", no as_name, no as_domain} and 2001:218::/32 {JP, "AS64501", "Exämple   Net", "example.net"}.

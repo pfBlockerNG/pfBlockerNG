@@ -37,13 +37,14 @@ func TestASNIsTheBlobIptoasnPrinted(t *testing.T) {
 }
 
 // Issue #291: IPinfo Lite answers as the database it takes the place of: the country's code, not its name, and the ASN blob of asn.mmdb,
-// without Lite's country fields, with the domain that Lite leaves out as an empty one, and "" for a network of no AS.
+// without Lite's country fields, with a domain or a name that Lite leaves out as an empty one, and "" for a network of no AS.
 func TestIPinfoLiteAnswersAsTheOtherDatabases(t *testing.T) {
 	const db = "testdata/ipinfo-lite-test.mmdb"
 	for ip, want := range map[string][2]string{
 		"2.125.160.216": {"GB", "  ASN:  AS64500 | domain:  example.com | name:  Example Inc. |"},
 		"2.125.161.1":   {"DE", ""},
 		"2.125.162.1":   {"FR", "  ASN:  AS64502 | domain:  | name:  No Domain |"},
+		"2.125.163.1":   {"IT", "  ASN:  AS64503 | domain:  | name:  |"},
 		"2001:218::1":   {"JP", "  ASN:  AS64501 | domain:  example.net | name:  Exämple Net |"},
 		"10.0.0.1":      {"", ""},
 		"bogus":         {"", ""},
