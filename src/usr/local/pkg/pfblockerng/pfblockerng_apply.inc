@@ -2341,6 +2341,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 		$pfb_invalid = FALSE;
 		$pfb_reserved_skips = array();	// issue #1270: headers skipped as reserved (batched into one notice below)
+		$pfb_left_out_groups = array();	// issue #4602: IP groups left out for their name (the same)
 		foreach ($list_types as $ltype => $vtype) {
 			$lists = array();
 			$dnsblip_lists_key = NULL;	// issue #1270: exempts the package's OWN synthesized DNSBLIP row below
@@ -2379,6 +2380,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 			if (!empty($lists)) {
 				foreach ($lists as $key => $list) {
+
+					if ($ltype != 'pfblockerngdnsbl' && pfb_ip_group_left_out($list)) {
+						if ($list['action'] != 'Disabled') {
+							$pfb_left_out_groups[] = "{$list['aliasname']} ({$ltype})";
+						}
+						continue;
+					}
 
 					// Remove any spaces or special characters in existing Aliasnames
 					if (preg_match("/\W/", $list['aliasname'])) {
@@ -2462,6 +2470,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$pfb_reserved_msg = 'pfBlockerNG: skipped reserved header(s) (collides with a package-owned name): ' . implode(', ', $pfb_reserved_skips);
 			pfb_logger("\n\nURGENT:\n    {$pfb_reserved_msg}\n", 1);
 			file_notice('pfBlockerNG Header', $pfb_reserved_msg, 'pfBlockerNG', '/pfblockerng/pfblockerng_category_edit.php', 2);
+		}
+
+		if (!empty($pfb_left_out_groups)) {
+			$pfb_left_out_msg = 'pfBlockerNG: IP group(s) left out, the name is reserved by pfBlockerNG: ' . implode(', ', $pfb_left_out_groups) . '. Rename them to use them.';
+			pfb_logger("\n\nURGENT:\n    {$pfb_left_out_msg}\n", 1);
+			file_notice('pfBlockerNG IP Group', $pfb_left_out_msg, 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
 		}
 
 		// If 'TLD' enabled and TLD Blacklists are defined, add to enabled DNSBL lists
@@ -5108,7 +5122,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			}
 
 			foreach (config_get_path("installedpackages/{$ip_type}/config", []) as $key => $list) {
-				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, 'ipv4')) {
+				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || pfb_ip_group_left_out($list)) {
 					continue;
 				}
 				if (!is_array($list['row'])) {
@@ -6139,7 +6153,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		if (!empty($lists) && $pfb['enable'] === PfbToggle::On) {
 			$pfbrunonce = TRUE;
 			foreach ($lists as $key => $list) {
-				if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4')) {
+				if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || pfb_ip_group_left_out($list)) {
 					continue;
 				}
 				$alias = "pfB_{$list['aliasname']}{$vtype}";

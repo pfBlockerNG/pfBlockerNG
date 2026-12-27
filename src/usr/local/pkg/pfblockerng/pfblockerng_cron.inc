@@ -382,7 +382,7 @@ function pfblockerng_sync_cron(
 		if ($scope === 'dnsbl' && !$is_dnsbl) { continue; }
 
 		foreach (config_get_path("installedpackages/{$ltype}/config", []) as $list) {
-			if (!pfb_group_action_valid($list['action'] ?? NULL, $is_dnsbl ? 'dnsbl' : 'ipv4')) {
+			if (!pfb_group_action_valid($list['action'] ?? NULL, $is_dnsbl ? 'dnsbl' : 'ipv4') || (!$is_dnsbl && pfb_ip_group_left_out($list))) {
 				continue;
 			}
 			if (isset($list['row']) && $list['action'] != 'Disabled' && $list['cron'] != 'Never') {

@@ -4597,7 +4597,8 @@ function pfb_header_reserved_error(string $header): string
  * (pfB_DNSBLIP_v4) or a GeoIP continent (pfB_Africa_v4). Such a group would share
  * that alias and its alias file. Also reject a name that gives the group's rule,
  * described pfB_<name>_v4/_v6, the marker of the DoT/DoQ Block or DNS Redirect
- * rules (issue #5414): DoT_Block and DoT_Block_x, but not DoT_Blocked. A DNSBL
+ * rules (issue #5414): DoT_Block and DoT_Block_x, but not DoT_Blocked. And reject
+ * the aggregate aliases, <Type>_Aggregated (issue #4602). A DNSBL
  * group's alias is DNSBL_<name>, so this applies to IP groups only. The match is
  * case-sensitive, as pf alias names are.
  *
@@ -4614,7 +4615,32 @@ function pfb_ip_group_name_reserved_error(string $name): string
 	if (str_starts_with($rule_descr, PFB_DOT_BLOCK_DESCR_PFX) || str_starts_with($rule_descr, PFB_DNS_REDIR_DESCR_V4_PFX)) {
 		return "Name '{$name}' is reserved by pfBlockerNG (DoT/DoQ Block and DNS Redirect rules) and cannot be used for an IP group.";
 	}
+	if (preg_match('/^(' . implode('|', PFB_AGGREGATE_TYPES) . ')_Aggregated$/D', $name) === 1) {
+		return "Name '{$name}' is reserved by pfBlockerNG (Aggregated Aliases) and cannot be used for an IP group.";
+	}
 	return '';
+}
+
+/**
+ * pfb_ip_group_left_out — whether an Update leaves a stored IP group out because of its name. The settings stay as they
+ * are, and the Update reports the group. A group stored under a reserved name otherwise works and is kept.
+ *
+ * <Type>_Aggregated (issue #4602): while that aggregate is not selected, every Update removes the alias file and the table
+ * of its name, so the group's own alias is always empty. It is kept when that aggregate is selected, or the one of its
+ * List Action, which holds its addresses.
+ *
+ * @param array<string,mixed> $list  The stored group.
+ */
+function pfb_ip_group_left_out(array $list): bool
+{
+	$name = is_string($list['aliasname'] ?? NULL) ? $list['aliasname'] : '';
+	$types = implode('|', PFB_AGGREGATE_TYPES);
+	if (preg_match("/^({$types})_Aggregated$/D", $name, $named) !== 1) {
+		return FALSE;
+	}
+	$invert = pfb_dnsbl_toggle_enabled($list['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($list['autoaddrnot_out'] ?? '');
+	preg_match("/{$types}/", $invert ? 'Native' : (string) ($list['action'] ?? ''), $own);
+	return array_intersect([$named[1], $own[0] ?? ''], explode(',', PfbConfig::read('gen/pfb_agg_types'))) === [];
 }
 
 /**
@@ -6553,9 +6579,11 @@ function pfb_schedule_runtime_config(): ?array
 		'pfb_schedule_hour'          => PfbConfig::read('gen/pfb_schedule_hour'),
 		'pfb_schedule_minute'        => PfbConfig::read('gen/pfb_schedule_minute'),
 	];
+	// A group an Update leaves out has no feed to schedule. Anything that is not a group is for the model to refuse.
+	$used = static fn(array $groups): array => array_filter($groups, static fn(mixed $group): bool => !is_array($group) || !pfb_ip_group_left_out($group));
 	$sections = [
-		'ipv4'  => PfbConfig::readSection('installedpackages/pfblockernglistsv4/config'),
-		'ipv6'  => PfbConfig::readSection('installedpackages/pfblockernglistsv6/config'),
+		'ipv4'  => $used(PfbConfig::readSection('installedpackages/pfblockernglistsv4/config')),
+		'ipv6'  => $used(PfbConfig::readSection('installedpackages/pfblockernglistsv6/config')),
 		'dnsbl' => PfbConfig::readSection('installedpackages/pfblockerngdnsbl/config'),
 	];
 	$blacklist = PfbConfig::readSection('installedpackages/pfblockerngblacklist');

@@ -1,0 +1,180 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/UpdatePassTrait.php';
+
+/**
+ * issue #4602: a stored IP group named after an aggregate alias (`<Type>_Aggregated`).
+ *
+ * While that aggregate is not selected on the IP page, every Update removes the alias file and the table of its name, so
+ * the group blocks nothing and nothing says so. An Update leaves such a group out, as it does a reserved Header, and
+ * reports it once. A group whose addresses are in use is not left out: the aggregate of its name or of its List Action is
+ * selected.
+ *
+ * Real update passes on a temp tree (UpdatePassTrait).
+ */
+#[CoversFunction('sync_package_pfblockerng')]
+#[CoversFunction('pfblockerng_sync_cron')]
+#[CoversFunction('pfb_ip_group_left_out')]
+#[CoversFunction('pfb_schedule_runtime_config')]
+final class AggregateNamedGroupUpdateTest extends TestCase
+{
+	use UpdatePassTrait;
+
+	private const V4 = 'installedpackages/pfblockernglistsv4/config';
+
+	private static function selected(string $types): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_agg_types', $types);
+	}
+
+	/** The rules, aliases and list files of the group $name. @return array{rules: int, alias: bool, table_removed: bool, member: bool} */
+	private function made(string $name, string $folder = 'denydir'): array
+	{
+		$calls = (string) @file_get_contents("{$this->dir}/pfctl.log");
+		return [
+			'rules'         => count(array_filter(config_get_path('filter/rule', []), static fn(array $rule): bool => str_starts_with($rule['descr'], "pfB_{$name}_v4"))),
+			'alias'         => in_array("pfB_{$name}_v4", array_column(config_get_path('aliases/alias', []), 'name'), TRUE),
+			'table_removed' => str_contains($calls, "-t pfB_{$name}_v4 -T kill"),
+			'member'        => is_file("{$GLOBALS['pfb'][$folder]}/{$name}_custom_v4.txt"),
+		];
+	}
+
+	/** @return list<string> the notices about groups that were left out */
+	private static function notices(): array
+	{
+		return array_values(array_filter(array_map(static fn(mixed $notice): string => implode(' ', array_filter((array) $notice, 'is_string')),
+			$GLOBALS['pfb_test_file_notices']), static fn(string $text): bool => str_contains($text, 'left out')));
+	}
+
+	/** @return array<string, array{string, string, string}> name, List Action, selected aggregates */
+	public static function unusedProvider(): array
+	{
+		return [
+			'Deny'                              => ['Deny_Aggregated', 'Deny_Both', ''],
+			'Permit'                            => ['Permit_Aggregated', 'Permit_Outbound', ''],
+			'Match'                             => ['Match_Aggregated', 'Match_Both', ''],
+			'Native'                            => ['Native_Aggregated', 'Alias_Native', ''],
+			'only an unrelated one is selected' => ['Deny_Aggregated', 'Deny_Both', 'Permit,Match'],
+		];
+	}
+
+	#[DataProvider('unusedProvider')]
+	public function testAGroupWhoseTableEveryUpdateRemovesIsLeftOutAndReportedOnce(string $name, string $action, string $selected): void
+	{
+		self::selected($selected);
+		$groups = [self::group($name, $action), self::group('Watch', 'Deny_Outbound', '198.51.100.7')];
+
+		$this->updatePass(TRUE, ...$groups);
+
+		$this->assertSame(['rules' => 0, 'alias' => FALSE, 'table_removed' => FALSE, 'member' => FALSE], $this->made($name));
+		$this->assertSame($groups, config_get_path(self::V4), 'its settings are kept');
+		$this->assertCount(1, self::notices(), implode("\n", self::notices()));
+		$this->assertStringContainsString("{$name} (pfblockernglistsv4)", self::notices()[0]);
+		$this->assertSame(1, substr_count((string) file_get_contents($GLOBALS['pfb']['log']), $name), 'one line in the log');
+		$this->assertSame(['rules' => 1, 'alias' => TRUE, 'table_removed' => FALSE, 'member' => TRUE], $this->made('Watch'), 'the group next to it works');
+
+		$GLOBALS['pfb_test_file_notices'] = $GLOBALS['pfb_test_write_config_calls'] = [];
+		$this->assertSame(0, $this->updatePass(TRUE, ...$groups), 'the next Update does not reload the filter');
+		$this->assertCount(1, self::notices(), 'and reports it again');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'and does not write the configuration');
+	}
+
+	public function testADisabledOneIsNotReported(): void
+	{
+		$this->updatePass(TRUE, self::group('Deny_Aggregated', 'Disabled'));
+
+		$this->assertSame([], self::notices());
+	}
+
+	/** @return array<string, array{string, string, string, string}> name, List Action, selected aggregates, folder of its list */
+	public static function inUseProvider(): array
+	{
+		return [
+			'the aggregate of its name is selected'                 => ['Deny_Aggregated', 'Deny_Both', 'Deny', 'denydir'],
+			'the same, with another List Action'                    => ['Permit_Aggregated', 'Deny_Both', 'Permit', 'denydir'],
+			'the aggregate of its List Action holds its addresses'  => ['Permit_Aggregated', 'Deny_Both', 'Deny', 'denydir'],
+			'the same for an Alias List Action'                     => ['Permit_Aggregated', 'Alias_Deny', 'Deny', 'denydir'],
+			'the same for a Native one'                             => ['Deny_Aggregated', 'Alias_Native', 'Native', 'nativedir'],
+		];
+	}
+
+	#[DataProvider('inUseProvider')]
+	public function testAGroupWhoseAddressesAreInUseIsNotLeftOut(string $name, string $action, string $selected, string $folder): void
+	{
+		self::selected($selected);
+
+		$this->updatePass(TRUE, self::group($name, $action));
+
+		$this->assertTrue($this->made($name, $folder)['member'], 'its list is there for the aggregate');
+		$this->assertTrue($this->made($name, $folder)['alias']);
+		$this->assertSame([], self::notices());
+	}
+
+	public function testAnInvertedGroupCountsAsNative(): void
+	{
+		// Advanced Invert turns the List Action into Alias Native, so its addresses are in that aggregate.
+		$group = ['autoaddrnot_in' => 'on'] + self::group('Permit_Aggregated', 'Deny_Both');
+
+		self::selected('Native');
+		$this->updatePass(TRUE, $group);
+		$this->assertSame([], self::notices());
+
+		self::selected('Deny');
+		$this->updatePass(TRUE, $group);
+		$this->assertCount(1, self::notices());
+	}
+
+	/** @return array<string, array{string}> */
+	public static function workingNameProvider(): array
+	{
+		return array_map(static fn(string $name): array => [$name], array_combine(
+			$names = ['Asia', 'DNSBLIP', 'DoT_Block', 'DNS_Redirect', 'DNS_Redirect_lan', 'Aggregated', 'My_Deny_Aggregated', 'Deny_Aggregated_2'], $names));
+	}
+
+	/** A group stored under one of the other reserved names, or next to an aggregate name, works and goes on working. */
+	#[DataProvider('workingNameProvider')]
+	public function testAGroupThatWorksIsNotLeftOut(string $name): void
+	{
+		$this->updatePass(TRUE, self::group($name, 'Deny_Outbound'));
+
+		$this->assertSame(['rules' => 1, 'alias' => TRUE, 'table_removed' => FALSE, 'member' => TRUE], $this->made($name));
+		$this->assertSame("192.0.2.1\n", file_get_contents("{$GLOBALS['pfb']['aliasdir']}/pfB_{$name}_v4.txt"));
+		$this->assertSame([], self::notices());
+	}
+
+	/** @return array<string, mixed> a group with one feed, a file of this firewall that is not there */
+	private static function feedGroup(string $name, string $header): array
+	{
+		return ['cron' => 'EveryDay', 'custom' => '', 'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => '/var/db/pfblockerng/none.txt', 'header' => $header]]]
+			+ self::group($name, 'Deny_Outbound');
+	}
+
+	public function testItsFeedsAreNotScheduled(): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_scheduled_feed_updates', 'on');
+		config_set_path(self::V4, [self::feedGroup('Deny_Aggregated', 'Out'), self::feedGroup('Watch', 'In')]);
+
+		$entries = array_keys(pfb_schedule_runtime_config()['entries'] ?? []);
+
+		$this->assertContains('ipv4:In_v4', $entries);
+		$this->assertNotContains('ipv4:Out_v4', $entries);
+	}
+
+	public function testACheckOfAllFeedsPassesItsFeedsBy(): void
+	{
+		config_set_path(self::V4, [self::feedGroup('Deny_Aggregated', 'Out'), self::feedGroup('Watch', 'In')]);
+
+		$GLOBALS['pfb']['reuse'] = '';
+		pfblockerng_sync_cron(TRUE, 'ip');
+
+		$log = (string) file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertStringContainsString('In_v4', $log);
+		$this->assertStringNotContainsString('Out_v4', $log);
+	}
+}

@@ -15,6 +15,9 @@ use PHPUnit\Framework\TestCase;
  * Issue #5414: a group's auto rule is described pfB_<name>_v4 or _v6, so a name that starts with DoT_Block or
  * DNS_Redirect as a whole word would give it the marker of the DoT/DoQ Block or DNS Redirect rules. Refused the same way.
  *
+ * Issue #4602: a group named <Type>_Aggregated would own the aggregate alias of that type, which pfBlockerNG builds or
+ * removes itself. Refused the same way.
+ *
  * The page runs at top level and cannot be require()d off-appliance, so its save region is eval-extracted from the real
  * source, as CategoryEditPostGuardTest does.
  */
@@ -72,6 +75,10 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 		}
 		yield 'ipv6 DoT_Block' => ['ipv6', 'DoT_Block'];
 		yield 'ipv6 DNS_Redirect' => ['ipv6', 'DNS_Redirect'];
+		foreach (['Deny', 'Permit', 'Match', 'Native'] as $type) {
+			yield "ipv4 {$type}_Aggregated" => ['ipv4', "{$type}_Aggregated"];
+			yield "ipv6 {$type}_Aggregated" => ['ipv6', "{$type}_Aggregated"];
+		}
 	}
 
 	/** @param array<int, string> $errors */
@@ -104,6 +111,7 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 	public function testTheEditorStillSavesAGroupStoredUnderAReservedName(): void
 	{
 		$this->assertSame([], $this->editorErrors('ipv4', 'Asia', ['Asia']), 'a group saved before the rule keeps being editable');
+		$this->assertSame([], $this->editorErrors('ipv4', 'Deny_Aggregated', ['Deny_Aggregated']), 'an aggregate name too');
 	}
 
 	public function testTheEditorRefusesASecondGroupUnderAStoredReservedName(): void
@@ -119,6 +127,14 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 	public function testTheEditorMatchesTheReservedNamesExactly(): void
 	{
 		$this->assertSame([], $this->editorErrors('ipv4', 'dnsblip'), 'alias names are case-sensitive: pfB_dnsblip_v4 is not pfB_DNSBLIP_v4');
+	}
+
+	public function testTheEditorAcceptsNamesNextToAnAggregateAlias(): void
+	{
+		foreach (['Aggregated', 'My_Deny_Aggregated', 'Deny_Aggregated_2', 'deny_aggregated', 'Block_Aggregated'] as $name) {
+			$this->assertSame([], $this->editorErrors('ipv4', $name), $name);
+		}
+		$this->assertSame([], self::reservedErrors($this->editorErrors('dnsbl', 'Deny_Aggregated')), 'a DNSBL group builds DNSBL_<name>');
 	}
 
 	/** @return iterable<string, array{string}> */
