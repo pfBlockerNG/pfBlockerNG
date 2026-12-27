@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `05241e915`  core: a DNS trace goes the way of a client's query, and names what decided (#6177)  (#6185) — not requested (owner); Leveret triaged, Codex clean on b89d8309e
 - `5726945e2`  smoke: read the PHP log from the saved offset, and wait for the server labels  (#6174) — reviewed e6873f07e; only a rebase after
 - `69aaae596`  core: a regex allow covers the CNAME target of its name  (#6175) — not requested (owner); Leveret triaged, Codex clean on 32cde3565; only docs after
 - `882f9efde`  core: names with an edge hyphen and both names of an optional www prefix  (#6158) — not requested (owner); Leveret triaged, Codex clean on 633a5973b
