@@ -182,7 +182,7 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertSame([$ours], $this->notices('local_only'));
 		$this->assertSame([$ours ? '/pfblockerng/pfblockerng_update.php' : '/services_unbound.php'], $this->notices('url'));
 		foreach (['the next Update removes' => $ours, 'pfB-DNS may not serve and DNSBL may not block' => $ours,
-		    'If this notice stays, run an Update in Firewall > pfBlockerNG > Update' => $ours, 'turn the Python Module off' => !$ours,
+		    'If this notice stays, run an Update with Run Scope DNSBL or Both in Firewall > pfBlockerNG > Update' => $ours, 'turn the Python Module off' => !$ours,
 		    'Services > DNS Resolver' => !$ours] as $text => $said) {
 			$this->assertSame($said, str_contains($notice, $text), "{$text}: {$notice}");
 		}

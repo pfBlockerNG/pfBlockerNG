@@ -540,7 +540,9 @@ the Resolver disabled; the Python Module on (pfSense then loads that script's ho
 see below); a quote or a backslash left open at a line's end. Each regeneration and each Up checks again, so a line the admin saves
 while pfB-DNS serves is refused at once. The notice `pfBlockerNG DNS Resolver move` says why, filed by whichever check finds it first, the
 boot's included (there it is not sent to the remote notification services, which nothing resolves yet), and closed once the Resolver can
-be moved or pfB-DNS is off. In Unbound mode the Outpost then binds no DNS listener, reports each as refused with that reason (pfB-DNS's
+be moved or pfB-DNS is off. A script that an earlier pfBlockerNG version stored (`pfb_unbound_python_ours()`) also refuses the move, until
+the next Update that includes DNSBL removes it and closes the notice; as every such upgrade passes through this, the notice then stays local and links to
+the Update page (issue #6181). In Unbound mode the Outpost then binds no DNS listener, reports each as refused with that reason (pfB-DNS's
 status lists them) and asks `start`; DNSBL does not block until the cause is corrected. In Standalone pfB-DNS serves all the same, and
 the notice says that Unbound answers at each boot until pfB-DNS starts.
 
@@ -750,7 +752,9 @@ check before `daemon(8)` has written a pidfile and both launch. A start that can
 
 Every caller that starts or restarts the proxy waits for serving readiness (`pfb_dns_proxy_await_ready()`, on
 `pfb_dns_proxy_serving_ready()`: 60 s, never under a lock): `pfb_dns_proxy_restart()`
-(the reload and installer), and `pfb_dns_proxy_ensure_running()` only when it started or restarted the gateway.
+(the reload and installer), and `pfb_dns_proxy_ensure_running()` only when it started or restarted the gateway. The installer does not
+wait while the Resolver still runs a script of an earlier pfBlockerNG version, unless Core's restart failed: only the Update after the
+install can hand pfB-DNS the port (issue #6181).
 The quarter-hour maintenance only keeps the certificate in step (`pfb_dns_proxy_certificate_sync()`).
 A proxy that is not serving within the budget changes nothing (owner decision, 2026-11-11; issue #3848): pfB-DNS never
 fails to start, and the Outpost gives Unbound its port back only when the gateway stops serving (pfB-DNS turned off, pfBlockerNG

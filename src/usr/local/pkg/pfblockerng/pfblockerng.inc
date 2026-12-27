@@ -15700,7 +15700,7 @@ function pfb_dns_resolver_move_notice(string $why): void {
 	if ($ours) {
 		// issue #6181: as each upgrade leaves it until its Update, so it is not mailed; only an Update that did not come is the admin's to correct
 		$text = "pfB-DNS: {$why}. Until then pfB-DNS may not serve" . ($dnsbl ? ' and DNSBL may not block' : '') .
-		    '. If this notice stays, run an Update in Firewall > pfBlockerNG > Update.';
+		    '. If this notice stays, run an Update with Run Scope DNSBL or Both in Firewall > pfBlockerNG > Update.';
 		$url = '/pfblockerng/pfblockerng_update.php';
 	}
 	// one row: a reason or a mode that changed replaces the standing text

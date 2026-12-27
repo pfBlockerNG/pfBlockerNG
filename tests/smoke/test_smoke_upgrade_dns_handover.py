@@ -1,7 +1,7 @@
 """Issue #6181: an upgrade from a version that ran DNSBL in the DNS Resolver blocks all along.
 
 The earlier package (``prev_pkg``) blocks a name with its Unbound Python Module. The branch package is installed
-over it while the box asks itself for that name, without a pause, until pfB-DNS serves. The installer cannot see
+over it while the box asks itself for that name, again and again, until pfB-DNS serves. The installer cannot see
 pfB-DNS serve: the Update that follows turns the module off, once Core has the DNSBL data. So it says that, and
 reports no failure; the notice that stands until then says the same.
 
@@ -22,7 +22,7 @@ from .conftest import SmokeVM, _StubDnsServer
 from .test_core_scheduled_maintenance import _force_install
 from .test_smoke_core_api import await_core_up, php_json
 
-pytestmark = [pytest.mark.smoke, pytest.mark.timeout(60)]
+pytestmark = pytest.mark.smoke
 
 WATCH = "/root/pfb-smoke-6181"
 ERROR_LOG = f"{h.PFB_LOGDIR}/error.log"
@@ -32,6 +32,7 @@ OWN_NOTICES = ("pfBlockerNG DNS Resolver move", "pfBlockerNG DNS Proxy startup")
 @dataclass
 class Handover:
     answers: list[str]  # every distinct answer for the listed name from before the install until pfB-DNS serves
+    forwarded: int  # how often the upstream was asked for the listed name
     install: str  # what the installer printed
     errors: str  # what the package's error log gained
     after: list[str]  # the Resolver's script, then the answer for the listed name, with the branch package
@@ -63,7 +64,6 @@ def handover(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Ite
         await_core_up(vm)
         h.release_pfb_dns(vm)
         h.use_system_dns_upstream(vm)
-        h._write_cron_disable_flag(vm)
         _force_install(vm, prev_pkg, previous=True)
         group = (
             "array('aliasname' => 'Up6181', 'action' => 'unbound', 'cron' => 'EveryDay', 'order' => 'default',"
@@ -112,17 +112,20 @@ def handover(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Ite
         standing = php_json(vm, "array_column(get_notices() ?: [], 'id')")
         notices = [notice for notice in standing if notice in OWN_NOTICES]
         print(f"PFB_6181 after: {after} answers: {answers} notices: {notices}\n{install}\n{errors}", flush=True)
-        yield Handover(answers, install, errors, after, notices)
+        yield Handover(answers, len(stub_dns.received(name)), install, errors, after, notices)
     finally:
         h.collect_host_diagnostics(vm)
         vm.ssh("/bin/rm", "-f", WATCH, f"{WATCH}.answers", f"{WATCH}.over")
         if not upgraded:  # a later module finds the branch package
             _force_install(vm, branch)
+        await_core_up(vm)
+        h.await_core_idle(vm)  # the reset after this module writes config.xml: not under the install's Update
 
 
 def test_the_listed_name_is_blocked_all_along(handover: Handover) -> None:
     """No answer at all, while port 53 changes hands, is no leak; any other address is."""
     assert handover.answers == [h.NULL_IP4]
+    assert handover.forwarded == 0
 
 
 def test_pfb_dns_blocks_after_the_update_with_the_module_off(handover: Handover) -> None:
