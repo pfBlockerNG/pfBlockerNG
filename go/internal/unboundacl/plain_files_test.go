@@ -219,3 +219,21 @@ func TestAReadStopsOneByteOverTheLimit(t *testing.T) {
 		t.Errorf("read %d bytes with 10 left, want 11", read)
 	}
 }
+
+// Without its check, a pipe that a process holds open for writing would be waited on, and a device read up to the limit.
+func TestReadConfTakesOnlyAPlainFile(t *testing.T) {
+	pipe := filepath.Join(t.TempDir(), "pipe")
+	makePipe(t, pipe)
+	writer, err := os.OpenFile(pipe, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	for _, path := range []string{pipe, "/dev/zero"} {
+		atOnce(t, func() {
+			if _, err := ReadConf(path); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+				t.Errorf("%s: error %v, want one that says what it is", path, err)
+			}
+		})
+	}
+}
