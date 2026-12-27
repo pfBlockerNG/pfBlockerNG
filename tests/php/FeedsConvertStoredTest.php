@@ -140,4 +140,16 @@ final class FeedsConvertStoredTest extends TestCase
 		$this->assertSame(['UT1', 'UT1_Category', 'Other'], array_column($stored['policies'][0]['dnsblGroups'], 'group'));
 		$this->assertSame(['UT1', 'UT1_Category'], array_column($stored['policyOnlyGroups'], 'group'));
 	}
+
+	/** A catalog feed whose key the user never filled in is off today, and so it is after the upgrade, for Core too. */
+	public function testARowWithAKeyToFillInStaysAndStaysOff(): void
+	{
+		$url = 'https://ask.example/?k=_API_KEY_';
+		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'G', 'action' => 'Deny_Both', 'cron' => 'EveryDay',
+			'row' => [['format' => 'auto', 'state' => 'Disabled', 'url' => $url, 'header' => 'Ask']]]]);
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$read = pfb_core_shared_feeds('feeds/ipv4', static fn(): array => []);
+		$this->assertSame([['Ask', $url]], array_map(static fn(array $f): array => [$f['name'], $f['url']], $read['feeds']));
+		$this->assertSame([[$read['feeds'][0]['id'], FALSE]], array_map(static fn(array $e): array => [$e['ref'], $e['enabled']], $read['groups'][0]['entries']));
+	}
 }

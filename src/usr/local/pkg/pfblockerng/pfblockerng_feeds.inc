@@ -606,13 +606,20 @@ function pfb_shared_name_check(): callable {
 	return static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1 && pfb_header_reserved_error($v) === '' ? NULL : 'not a word, or reserved';
 }
 
+/** @return array<string, TRUE> the IDs of the feeds that the native $entries have on: only those need an address */
+function pfb_shared_feeds_on(array $entries): array {
+	return array_fill_keys(array_column(array_filter($entries, static fn(mixed $e): bool => is_array($e) && ($e['kind'] ?? NULL) === 'feed'
+		&& ($e['enabled'] ?? NULL) === TRUE && is_string($e['ref'] ?? NULL)), 'ref'), TRUE);
+}
+
 /**
  * The faults of one native feed of $gtype, as Core's own checks have them: Core refuses its whole settings over one feed that breaks a rule.
  *
+ * @param array<string, TRUE> $on pfb_shared_feeds_on()
  * @param callable(): array<string, array{string, string}> $interfaces
  * @return list<array{field: string, message: string}>
  */
-function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, callable $interfaces): array {
+function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, callable $interfaces, array $on): array {
 	$of = static fn(callable $valid, string $not): callable => static fn(mixed $v): ?string => $valid($v) ? NULL : $not;
 	$string = $of('is_string', 'not a string');
 	$bool = $of('is_bool', 'not a bool');
@@ -647,7 +654,8 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 		$feed['text'] !== ''                => $fault('text', 'a feed that is downloaded has none'),
 		$feed['catalogFeed'] === $feed['id'] => $fault('catalogFeed', 'a feed is no variant of itself'),
 		$credential !== NULL                => $fault('credential', $credential),
-		$feed['url'] === '' || str_contains($feed['url'], '_API_KEY_') => $fault('url', 'needs an address without the _API_KEY_ placeholder'),
+		isset($on[$feed['id']]) && ($feed['url'] === '' || str_contains($feed['url'], '_API_KEY_'))
+			=> $fault('url', 'needs an address without the _API_KEY_ placeholder while a group has it on'),
 		pfb_core_feed_url_read(pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']), $feed['format']) !== [$feed['url'], $feed['credentials']]
 			=> $fault('url', 'does not read back as written: credentials need a scheme:// url without userinfo, a local path is a file:/// url, and &amp; is &'),
 		pfb_core_bind_interface([$feed['bindAddress'], $feed['bindAddressV6']], $interfaces) === NULL
@@ -709,10 +717,16 @@ function pfb_shared_feeds_stored(string $projection, int $what): array {
  */
 function pfb_core_shared_feeds(string $projection, callable $interfaces): array {
 	$gtype = substr($projection, 6);
-	$feeds = $names = $groups = $taken = [];
+	$feeds = $names = $groups = $taken = $entries = [];
+	foreach (pfb_shared_feeds_stored($projection, 1) as $stored) {
+		foreach (is_array($stored) && is_array($stored['item'] ?? NULL) ? $stored['item'] : [] as $item) {
+			$entries[] = pfb_shared_entry_native($item, $gtype);
+		}
+	}
+	$on = pfb_shared_feeds_on($entries);
 	foreach (pfb_shared_feeds_stored($projection, 0) as $n => $stored) {
 		$feed = pfb_shared_feed_native(is_array($stored) ? $stored : [], $gtype, $interfaces);
-		if (pfb_shared_feed_faults($feed, $gtype, '', $interfaces) === [] && !isset($names[$feed['id']]) && !in_array($feed['name'], $names, TRUE)) {
+		if (pfb_shared_feed_faults($feed, $gtype, '', $interfaces, $on) === [] && !isset($names[$feed['id']]) && !in_array($feed['name'], $names, TRUE)) {
 			$feeds[$n] = $feed;
 			$names[$feed['id']] = $feed['name'];
 		}
@@ -759,10 +773,11 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 		return $faults;
 	}
 	$hidden = array_filter(array_diff_key(pfb_shared_feeds_stored($projection, 0), pfb_core_shared_feeds($projection, $interfaces)['feeds']), 'is_array');
+	$on = pfb_shared_feeds_on(array_merge([], ...array_map(static fn(mixed $g): array => is_array($g) && is_array($g['entries'] ?? NULL) ? array_values($g['entries']) : [], $value['groups'])));
 	$names = $taken = [];
 	foreach ($value['feeds'] as $i => $feed) {
 		$prefix = "{$projection}.feeds[{$i}]";
-		$own = pfb_shared_feed_faults($feed, $gtype, $prefix, $interfaces);
+		$own = pfb_shared_feed_faults($feed, $gtype, $prefix, $interfaces, $on);
 		if ($own !== []) {
 			$faults = [...$faults, ...$own];
 			continue;

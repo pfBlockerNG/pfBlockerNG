@@ -19,6 +19,7 @@ final class SharedFeedsAdapterTest extends TestCase
 	private const A = 'aaaaaaaa-1111-4111-8111-111111111111';
 	private const B = 'bbbbbbbb-2222-4222-8222-222222222222';
 	private const C = 'cccccccc-3333-4333-8333-333333333333';
+	private const D = 'dddddddd-4444-4444-8444-444444444444';
 	private const SECTIONS = ['ipv4' => ['pfblockerngfeedsv4', 'pfblockernggroupsv4'], 'ipv6' => ['pfblockerngfeedsv6', 'pfblockernggroupsv6'],
 		'dnsbl' => ['pfblockerngfeedsdnsbl', 'pfblockernggroupsdnsbl']];
 
@@ -189,6 +190,27 @@ final class SharedFeedsAdapterTest extends TestCase
 		$this->assertSame([2 => self::C], array_map(static fn(array $e): string => $e['ref'], $read['groups'][0]['entries']));
 	}
 
+	/** The user can prepare a feed, or leave its key out: Core needs the address of one that is on. */
+	#[TestWith(['ipv4', ''])]
+	#[TestWith(['ipv4', 'https://a.example/?k=_API_KEY_'])]
+	#[TestWith(['dnsbl', ''])]
+	#[TestWith(['dnsbl', 'https://a.example/?k=_API_KEY_'])]
+	public function testAFeedThatIsOnNowhereNeedsNoAddress(string $gtype, string $url): void
+	{
+		$off = self::ref(self::A, ['state' => 'Disabled']);
+		$groups = static fn(array ...$items): array => array_map(static fn(array $i, int $n): array => self::group("G{$n}", $i, $gtype === 'dnsbl' ? ['action' => 'unbound'] : []), $items, array_keys($items));
+		$feed = self::feed(self::A, 'A', ['url' => $url]);
+		foreach (['in no group' => [], 'off in each' => $groups([$off], [$off])] as $case => $stored) {
+			self::store($gtype, [$feed], $stored);
+			$read = self::read($gtype);
+			$this->assertSame([$url], array_column($read['feeds'], 'url'), $case);
+			$this->assertSame(count($stored), count(array_merge([], ...array_column($read['groups'], 'entries'))), $case);
+			$this->assertNull($this->save($gtype, self::wire($read)), $case);
+		}
+		self::store($gtype, [$feed], $groups([$off], [self::ref(self::A)]));
+		$this->assertSame([], self::read($gtype)['feeds'], 'on in one of them');
+	}
+
 	/** @return array<string, array{0: array<string, mixed>}> */
 	public static function unusableEntries(): array
 	{
@@ -277,7 +299,7 @@ final class SharedFeedsAdapterTest extends TestCase
 	/** Core's order is taken, and what it was not told of keeps its place. */
 	public function testAReorderedAndShortenedGroup(): void
 	{
-		$gone = self::ref('dddddddd-4444-4444-8444-444444444444');
+		$gone = self::ref(self::D);
 		self::store('ipv4', [self::feed(self::A, 'A'), self::feed(self::B, 'B'), self::feed(self::C, 'C')], [self::group('G', [self::ref(self::A), $gone, self::ref(self::B), self::ref(self::C)])]);
 		$wanted = self::wire(self::read('ipv4'));
 		$entries = $wanted['groups'][0]['entries'];
@@ -325,6 +347,10 @@ final class SharedFeedsAdapterTest extends TestCase
 			'a format that is gone'          => ['feeds[0].format', $feed(['format' => 'whois'])],
 			'an address no interface has'    => ['feeds[0].bindAddress', $feed(['bindAddress' => '198.51.100.1'])],
 			'an address with a key to fill in' => ['feeds[0].url', $feed(['url' => 'https://a.example/_API_KEY_'])],
+			'turned on without an address'   => ['feeds[1].url', static function (array $w): array {
+				$w['groups'][0]['entries'][1]['enabled'] = TRUE;
+				return $w;
+			}],
 			'an address that is stored otherwise' => ['feeds[0].url', $feed(['url' => 'https://me@a.example/'])],
 			'a text of a download'           => ['feeds[0].text', $feed(['text' => 'x'])],
 			'a typed feed with an address'   => ['feeds[0].url', $feed(['typed' => TRUE])],
@@ -345,7 +371,8 @@ final class SharedFeedsAdapterTest extends TestCase
 	#[DataProvider('refusals')]
 	public function testASaveThatIsRefused(string $field, Closure $change): void
 	{
-		self::store('ipv4', [self::feed(self::A, 'A'), self::feed(self::B, 'Hidden', ['url' => ''])], [self::group('G', [self::ref(self::A)]), self::group('Hidden group', [])]);
+		self::store('ipv4', [self::feed(self::A, 'A'), self::feed(self::D, 'Draft', ['url' => '']), self::feed(self::B, 'Hidden', ['srcint' => 'em9'])],
+			[self::group('G', [self::ref(self::A), self::ref(self::D, ['state' => 'Disabled'])]), self::group('Hidden group', [])]);
 		$wanted = self::wire(self::read('ipv4'));
 		$this->assertSame([], pfb_core_shared_feeds_faults($wanted, 'feeds/ipv4', self::interfaces()));
 		$this->assertContains("feeds/ipv4.{$field}", array_column(pfb_core_shared_feeds_faults($change($wanted), 'feeds/ipv4', self::interfaces()), 'field'));
