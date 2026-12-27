@@ -1,0 +1,362 @@
+package update
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// The behavior of an Update with shared feeds (issue #6119) that an Update with today's settings does not have, or has of other parts.
+
+func scheduled(due ...string) Request { return Request{Trigger: "scheduled", Feeds: due} }
+
+// sharedFixture is a loop fixture whose feeds are shared, after one manual Update.
+func sharedFixture(t *testing.T) *loopFixture {
+	t.Helper()
+	fx := newLoopFixture(t)
+	fx.useShared(t)
+	fx.mustRun(t, manual())
+	return fx
+}
+
+func (fx *loopFixture) owed(t *testing.T) bool {
+	t.Helper()
+	state, err := loadUpdaterState(fx.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state.ApplyOwed
+}
+
+func (fx *loopFixture) wantMembers(t *testing.T, when, id string, want ...string) {
+	t.Helper()
+	if got := storeMembers(t, fx.storeOf(), id); !slices.Equal(got, want) {
+		t.Errorf("%s: %s = %q, want %q", when, id, got, want)
+	}
+}
+
+// Scenario Outline: an Update that was cut off is finished
+// GIVEN a feed that is due and has new content
+// WHEN its Update ends after the download and before its apply is done, however it ends
+// THEN the next quarter hour's Update, for which a feed is due only when it was not run, publishes and applies the content, and the one after it has nothing to do.
+func TestACutOffUpdateIsFinishedByTheNextQuarterHour(t *testing.T) {
+	for _, tc := range []struct {
+		name, at, exit string
+		due            bool // nothing was told of the feed: it is still due
+	}{
+		{name: "it is killed before the download", at: "ip", due: true},
+		{name: "it is killed after the download", at: "recompute"},
+		{name: "it is killed before its apply", at: "publish-ip"},
+		{name: "its apply is deferred", exit: "75"},
+		{name: "its apply fails", exit: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := sharedFixture(t)
+			if fx.owed(t) {
+				t.Fatal("an Update that applied its lists owes an apply")
+			}
+			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.9\n")
+			due := scheduled("ipv4:" + feedID("ipv4", "A"))
+			if tc.exit != "" {
+				touch(t, filepath.Join(fx.applyDir, "exit"), tc.exit)
+				if _, err := fx.run(t, due); err == nil {
+					t.Fatal("the Update did not fail")
+				}
+				lose(t, filepath.Join(fx.applyDir, "exit"))
+			} else {
+				fx.cut(t, due, tc.at)
+			}
+			if !fx.owed(t) {
+				t.Fatal("the apply is not owed")
+			}
+			runs := fx.applyRuns(t)
+			next := scheduled()
+			if tc.due {
+				next = due
+			}
+			fx.mustRun(t, next)
+			fx.wantMembers(t, "after the next Update", "ip-set/Abuse/ipv4", "93.184.216.9", "93.184.217.1")
+			if fx.applyRuns(t) != runs+1 || fx.owed(t) {
+				t.Errorf("%d applies ran, owed %t; want one, that pays the debt", fx.applyRuns(t)-runs, fx.owed(t))
+			}
+			fx.mustRun(t, scheduled())
+			if fx.applyRuns(t) != runs+1 {
+				t.Error("an Update with nothing to do applied")
+			}
+		})
+	}
+}
+
+// cut runs req and ends it at the stage boundary at, as a kill does: nothing after it is done.
+func (fx *loopFixture) cut(t *testing.T, req Request, at string) {
+	t.Helper()
+	u, old, killed := fx.updater(t, req), boundary, errors.New("killed")
+	defer func() {
+		boundary = old
+		u.lock.Close()
+		os.Remove(fx.log.Name() + ".result")
+		if got := recover(); got != killed {
+			t.Fatalf("the Update was not cut off at %s: %v", at, got)
+		}
+	}()
+	boundary = func(name string) {
+		if name == at {
+			panic(killed)
+		}
+	}
+	err := u.run()
+	t.Errorf("the Update ended by itself: %v", err)
+}
+
+// Scenario Outline: a manual Update of one scope pays for itself alone
+// GIVEN an Update of the IP lists alone
+// THEN it leaves no apply owed when nothing was before it, and an apply that was owed stays so: the DNSBL may have a part in it.
+func TestAnUpdateOfOneScopePaysItsOwnApply(t *testing.T) {
+	fx := sharedFixture(t)
+	ip := Request{Trigger: "manual", Scope: "ip", Force: "none"}
+	fx.mustRun(t, ip)
+	if fx.owed(t) {
+		t.Error("an Update of the IP lists that applied owes an apply")
+	}
+	touch(t, filepath.Join(fx.src, "D.txt"), "other.example\n")
+	fx.cut(t, scheduled("dnsbl:"+feedID("dnsbl", "D")), "publish-dnsbl")
+	fx.mustRun(t, ip)
+	if !fx.owed(t) {
+		t.Error("an Update of the IP lists paid the apply that the DNSBL's owes")
+	}
+	fx.mustRun(t, scheduled())
+	if fx.owed(t) {
+		t.Error("the scheduled Update left it owed")
+	}
+}
+
+// Scenario: a Custom Source with domain names follows their addresses (issue #6130)
+// GIVEN a Custom Source with an address and two domain names
+// WHEN it is due THEN an Update that finds the same addresses builds and applies nothing, one that finds others publishes them, and one that
+// gets no answer for a name keeps its last addresses, and says so until the name answers again.
+func TestADueCustomSourceFollowsItsDomainNames(t *testing.T) {
+	answers := map[string]string{"one.example": "93.184.220.1", "two.example": "93.184.220.2"}
+	old := loopLookup
+	t.Cleanup(func() { loopLookup = old })
+	loopLookup = func(_ context.Context, network, host string) ([]netip.Addr, error) {
+		if a := answers[host]; a != "" && network == "ip4" {
+			return []netip.Addr{netip.MustParseAddr(a)}, nil
+		}
+		return nil, errors.New("no answer")
+	}
+	fx := newLoopFixture(t)
+	fx.group("ipv4")["customList"] = "93.184.219.1\none.example\ntwo.example"
+	fx.group("ipv4")["feeds"] = []any{}
+	fx.useShared(t)
+	fx.mustRun(t, manual())
+	id := "ipv4:" + feedID("ipv4", "Abuse_custom")
+	set := func(when string, want ...string) {
+		t.Helper()
+		fx.wantMembers(t, when, "ip-set/Abuse/ipv4", want...)
+	}
+	set("at first", "93.184.219.1", "93.184.220.1", "93.184.220.2")
+	due := func(when string, applies int) {
+		t.Helper()
+		runs := fx.applyRuns(t)
+		res, err := fx.run(t, scheduled(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Outcomes[id] == "" {
+			t.Errorf("%s: outcomes = %v, want one of %s", when, res.Outcomes, id)
+		}
+		if got := fx.applyRuns(t) - runs; got != applies {
+			t.Errorf("%s: %d applies, want %d", when, got, applies)
+		}
+	}
+	due("the same addresses", 0)
+	wantOpen(t, fx, "the same addresses")
+	answers["two.example"] = "93.184.220.3"
+	due("another address", 1)
+	set("another address", "93.184.219.1", "93.184.220.1", "93.184.220.3")
+	answers["two.example"] = ""
+	due("no answer", 0)
+	set("no answer", "93.184.219.1", "93.184.220.1", "93.184.220.3")
+	if got := openCodes(t, fx); !slices.Equal(got, []string{"whois_partial"}) {
+		t.Errorf("no answer: open = %q", got)
+	}
+	answers["one.example"], answers["two.example"] = "93.184.220.4", ""
+	due("no answer beside another address", 1)
+	set("no answer beside another address", "93.184.219.1", "93.184.220.3", "93.184.220.4")
+	answers["two.example"] = "93.184.220.3"
+	due("it answers again", 0)
+	wantOpen(t, fx, "it answers again")
+}
+
+func openCodes(t *testing.T, fx *loopFixture) []string {
+	t.Helper()
+	failures, err := ReadFailures(fx.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, f := range failures {
+		out = append(out, f.Code)
+	}
+	return out
+}
+
+// Scenario: a feed whose download fails is tried again at each quarter hour until the day's limit
+// GIVEN a feed that two groups use, a limit of three failed downloads a day, and a source that is gone
+// THEN each Update tries it once, its one failure names both groups, the lists of before stay in both, and after the third failure the feed
+// is asked no more that day, whether its saved copy is there or not; the source is asked again the next day.
+func TestAFailedDownloadIsTriedUntilTheLimit(t *testing.T) {
+	next := days(t)
+	fx := newLoopFixture(t)
+	fx.settings["ingest"]["skipFeedLimit"] = 3
+	fx.settings["policy/ip"]["dedup"] = false // else the addresses are the first group's alone
+	fx.useShared(t)
+	groups := fx.settings["feeds/ipv4"]["groups"].([]any)
+	other := copied(t, groups[0].(map[string]any))
+	other["name"] = "Second"
+	fx.settings["feeds/ipv4"]["groups"] = append(groups, other)
+	fx.reply(t)
+	fx.mustRun(t, manual())
+	id := "ipv4:" + feedID("ipv4", "A")
+	lose(t, filepath.Join(fx.src, "A.txt"))
+	res, err := fx.run(t, scheduled(id))
+	if err != nil || res.Outcomes[id] != "retry-cap-reached" || slices.Contains(res.Checked, id) {
+		t.Fatalf("the Update = %+v, %v; want the feed not due again and not checked", res, err)
+	}
+	failures, err := ReadFailures(fx.state)
+	if err != nil || len(failures) != 1 || failures[0].Feed != "A" || failures[0].Group != "Abuse, Second" {
+		t.Errorf("open = %+v, %v; want one of the feed A in both groups", failures, err)
+	}
+	for _, set := range []string{"Abuse", "Second"} {
+		fx.wantMembers(t, "after a failure", "ip-set/"+set+"/ipv4", "93.184.216.1", "93.184.217.1")
+	}
+	for try := 2; try <= 3; try++ {
+		if !fx.missing(t) {
+			t.Fatalf("try %d: no download is owed", try)
+		}
+		fx.mustRun(t, Request{Trigger: "retry"})
+	}
+	if fx.missing(t) {
+		t.Error("a download is owed after three failures")
+	}
+	fx.lose(t, "original/"+feedID("ipv4", "A")+".orig")
+	if fx.missing(t) {
+		t.Error("the lost copy of a feed that failed three times is owed")
+	}
+	next()
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.7\n")
+	if !fx.missing(t) {
+		t.Fatal("no download is owed the next day")
+	}
+	fx.mustRun(t, Request{Trigger: "retry"})
+	fx.wantMembers(t, "the next day", "ip-set/Second/ipv4", "93.184.216.7", "93.184.217.1")
+	wantOpen(t, fx, "the next day")
+	if fx.missing(t) {
+		t.Error("a download is still owed")
+	}
+}
+
+// Scenario: a country that the data does not have is tried once for each data
+// GIVEN a group with a country that the GeoIP data lacks
+// THEN the first Update says so, no quarter hour tries it again.
+func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"] = []any{map[string]any{"header": "ZZ", "state": "enabled", "format": "geoip", "url": "ZZ"}}
+	fx.useShared(t)
+	fx.mustRun(t, manual())
+	if got := openCodes(t, fx); !slices.Equal(got, []string{"country_not_in_data"}) {
+		t.Fatalf("open = %q", got)
+	}
+	if fx.missing(t) {
+		t.Error("the quarter hour tries it again")
+	}
+}
+
+// Scenario: the lists of a restart come back without an answer of the source
+// GIVEN lists that an Update made, the RAM disk's folders gone and no source that answers
+// THEN the Update after the restart publishes the same sets, and the downloads are owed.
+func TestAfterARestartTheKeptListsServeTheGroups(t *testing.T) {
+	fx := sharedFixture(t)
+	want := fx.result(t)
+	for _, dir := range []string{"original", "dnsbl", "deny"} {
+		if err := os.RemoveAll(filepath.Join(fx.db, dir)); err != nil {
+			t.Fatal(err)
+		}
+		mkdirs(t, filepath.Join(fx.db, dir))
+	}
+	for _, f := range []string{"A", "B", "D"} {
+		lose(t, filepath.Join(fx.src, f+".txt"))
+	}
+	if !fx.missing(t) {
+		t.Error("no download is owed")
+	}
+	fx.mustRun(t, Request{Trigger: "retry"})
+	got := fx.result(t)
+	for key := range got {
+		if strings.HasPrefix(key, "failure ") {
+			delete(got, key)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after the restart:\n got  %v\n want %v", got, want)
+	}
+	if n := len(openCodes(t, fx)); n != 3 {
+		t.Errorf("%d failures are open, want one of each feed", n)
+	}
+}
+
+// GIVEN a feed that names a credential set that does not exist THEN no Update asks its source, and each says what is missing.
+func TestASharedFeedWithoutItsCredentialSetSaysSo(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.useShared(t)
+	feed := rows(fx.settings["feeds/ipv4"]["feeds"])[0]
+	feed["url"], feed["credential"] = "https://example.org/{key}", "Gone"
+	fx.reply(t)
+	fx.mustRun(t, manual())
+	failures, err := ReadFailures(fx.state)
+	if err != nil || len(failures) != 1 || failures[0].Code != "credential_missing" || !strings.Contains(failures[0].Message, "the credential set Gone does not exist") {
+		t.Errorf("open = %+v, %v; want the missing set", failures, err)
+	}
+	if fx.missing(t) {
+		t.Error("the quarter hour tries it again")
+	}
+	fx.wantMembers(t, "without A", "ip-set/Abuse/ipv4", "93.184.217.1")
+}
+
+// GIVEN a feed whose pre-script is no list script THEN the one failure of it names the slot and the script, on each kind of Update.
+func TestASharedFeedWithARefusedScriptSaysSo(t *testing.T) {
+	fx := sharedFixture(t)
+	rows(fx.settings["feeds/ipv4"]["feeds"])[0]["preScript"] = "gone.sh"
+	fx.reply(t)
+	for _, req := range []Request{{Trigger: "apply"}, manual()} {
+		fx.mustRun(t, req)
+		failures, err := ReadFailures(fx.state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(failures, func(f Failure) bool { return f.Code == "list_script_refused" })
+		if i < 0 || !reflect.DeepEqual(failures[i].Params, map[string]any{"slot": "pre", "script": "gone.sh"}) {
+			t.Errorf("%s: open = %+v, want the refused script", req.Trigger, failures)
+		}
+	}
+	fx.wantMembers(t, "with a refused script", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
+}
+
+// The settings that shared feeds have are not Production's yet: an Update reads them only where a test says so.
+func TestProductionHasNoSharedFeeds(t *testing.T) {
+	for _, p := range settings.Production().Projections {
+		for _, shared := range settings.SharedFeeds().Projections {
+			if p.ID == shared.ID && reflect.DeepEqual(p, shared) {
+				t.Errorf("%s has the shared feeds", p.ID)
+			}
+		}
+	}
+}

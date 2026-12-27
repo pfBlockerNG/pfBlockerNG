@@ -159,7 +159,8 @@ type updater struct {
 	stages                                       map[string]*feedstage.Stage
 	extras                                       Extras
 	extrasOut                                    ExtrasOutcome
-	plan                                         worklist.Plan
+	plan                                         worklist.Plan   // with shared, its Decision alone
+	shared                                       *sharedLists    // the lists of shared feeds, nil without them
 	changed                                      map[string]bool // the feeds (names) parsed this Update
 	markers                                      map[string]bool // Blacklist provider markers: whether the marker stays
 	issues                                       []apply.Issue
@@ -210,7 +211,7 @@ func (u *updater) snapshot() error {
 	case u.loop.SettingsFile != "":
 		backend = &settings.PlatformFile{Path: u.loop.SettingsFile}
 	}
-	st, err := settings.Load(backend, settings.Production())
+	st, err := settings.Load(backend, loopSchema())
 	if err != nil {
 		return fmt.Errorf("the settings cannot be read: %w", err)
 	}

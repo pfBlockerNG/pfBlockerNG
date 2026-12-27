@@ -1742,6 +1742,8 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `code` | `stage` | Meaning |
 |---|---|---|
 | `archive_not_publishable` | download | a download of the Extras is no archive Core can publish |
+| `asn_data_missing` | download | Core has no ASN data to take the AS number from; the last list stays |
+| `asn_not_in_data` | download | the ASN data has no range of the AS number for the group's type; the last list stays |
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
@@ -1750,6 +1752,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
 | `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays as it is; `message` says why |
 | `cancelled` | download, script, parse | the run was cancelled |
+| `category_not_in_data` | download | the DNSBL Category provider's download does not have the category; the last list stays |
 | `compressed_mime_not_allowed` | download | the compressed body holds no list, but a file of another type |
 | `continent_set_failed` | parse | a GeoIP continent set was not built |
 | `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
@@ -1758,6 +1761,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `country_data_old` | download | the MaxMind country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or `updates_off` while `scheduledWorkDisabled` is true, which stops the daily check (Scheduled Feed Updates off does not); none when no reason is known |
 | `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |
+| `country_not_in_data` | download | the GeoIP data has no list of the country for the group's type; the last list stays |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
 | `custom_source_unavailable` | download | the text of a custom list could not be stored |
@@ -1805,6 +1809,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
 | `mime_not_allowed` | download | the body is a file of a type that is no list |
+| `names_unanswered` | download | a domain name of the Custom Source has no answer, and Core has only the parsed list of before a restart, which does not say which addresses are those of the name; that list stays |
 | `no_database` | download | the GeoIP archive holds no database |
 | `no_usable_entry` | parse | the list has content, and none of it is an entry Core can use, such as a changed format, or a web page while `requireConverterScripts` is off; the last list stays; params: `lines`, the lines that Core could not read (no comment, no header that opens the list, no line without a letter or digit), and `skipped`, those of them that the Feed Line Parsing setting skipped |
 | `normalized_feed_unavailable` | parse | the downloaded list could not be read again for its parse |

@@ -219,6 +219,7 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
+	u.shared = readShared(u.snap, u.loop.DBDir)
 	u.did("bypass-list")
 	switch clients, _, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
 	case err != nil:
@@ -276,6 +277,9 @@ func (u *updater) workList() error {
 	}
 	ip := stage(u.db("original"), u.ipParseLog)
 	u.stages = map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage(u.db("dnsbl"), u.dnsblParseLog)}
+	if u.shared != nil {
+		u.shared.stage = u.listStage(fetcher, cfg)
+	}
 	now, locale := time.Now(), settingText(u.snap["extras"], "maxmindLocale")
 	u.extras = Extras{
 		RunVerb: func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
@@ -363,7 +367,7 @@ func localFeed(ctx context.Context, url string, w io.Writer) error {
 // fetcherFor on the #3977 branch).
 func (u *updater) fetcher() (*feedfetch.Fetcher, error) {
 	ingest, policy := u.snap["ingest"], u.snap["policy/ip"]
-	f := &feedfetch.Fetcher{Policy: u.loop.FeedPolicy(ingest, u.snap["schedule"]),
+	f := &feedfetch.Fetcher{Policy: u.loop.FeedPolicy(ingest, u.snap["schedule"]), Lookup: loopLookup,
 		UserAgent: u.loop.UserAgent, RsyncBin: u.loop.RsyncBin, ProxyUnusable: flag(ingest, "proxyUnusable"), Sanity: flag(ingest, "feedSanity"),
 		ASNCSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), ETDir: u.db("ET"), ETMatchFile: u.db("match", "generated", "pfB_Match_ET_v4.txt")}
 	var err error
@@ -512,7 +516,7 @@ func (l *Loop) zone() (*time.Location, error) {
 // download is missing (worklist.DownloadMissing). What cannot be read reports none.
 func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
 	snap := map[string]map[string]any{}
-	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "credentials", "ingest"} {
+	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "credentials", "ingest", "schedule"} {
 		v, err := st.GetClear(id)
 		if err != nil {
 			return false
@@ -529,6 +533,9 @@ func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
 	}
 	if state.FailuresDay != loopNow().In(zone).Format(time.DateOnly) {
 		state.Failures, state.Unmade = nil, nil
+	}
+	if shared := readShared(snap, loop.DBDir); shared != nil {
+		return loop.listsOwed(shared, snap["ingest"], state)
 	}
 	stage := func(folder string) *feedstage.Stage {
 		return &feedstage.Stage{Paths: feedstage.Paths{FeedDir: filepath.Join(loop.DBDir, folder), GeoIPDir: loop.ccDir()},
@@ -564,13 +571,17 @@ func (u *updater) changeDetection() error {
 		}
 		return nil
 	}
+	manifestMissing := dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)
+	if u.shared != nil {
+		return u.planLists(manifestMissing)
+	}
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
 		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		ExtrasChanged: u.extrasOut.Changed, ApplyOwed: u.state.ApplyOwed, ChangeWaits: PendingApply(u.stateDir, u.settings),
 		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
-		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
+		ManifestMissing: manifestMissing})
 	if err != nil {
 		return err
 	}
@@ -636,14 +647,18 @@ func (u *updater) supersede() bool {
 
 // stoppedMessage names the credential set to fill in for a feed that waits for one.
 func stoppedMessage(item worklist.Item) string {
-	f := item.Feed
-	switch {
-	case item.Stopped != "credential_missing" || f.Missing == nil:
+	if item.Stopped != "credential_missing" || item.Feed.Missing == nil {
 		return "the feed is not run this Update"
-	case len(f.Missing) == 0:
-		return fmt.Sprintf("the feed is not run: the credential set %s does not exist", f.Credential)
 	}
-	return fmt.Sprintf("the feed is not run: the credential set %s has no usable value for %s", f.Credential, strings.Join(f.Missing, ", "))
+	return missingCredential(item.Feed.Credential, item.Feed.Missing)
+}
+
+// missingCredential says what the credential set of a feed lacks: a value for each of fields, or the set itself.
+func missingCredential(set string, fields []string) string {
+	if len(fields) == 0 {
+		return fmt.Sprintf("the feed is not run: the credential set %s does not exist", set)
+	}
+	return fmt.Sprintf("the feed is not run: the credential set %s has no usable value for %s", set, strings.Join(fields, ", "))
 }
 
 // building is whether this Update builds and publishes: stages 8 to 16.
@@ -717,6 +732,9 @@ func (u *updater) countFailure(name string) error {
 
 // runFeeds is the per-feed stage of every item of kinds, in work-list order, each outcome written once its feed ends.
 func (u *updater) runFeeds(kinds ...string) error {
+	if u.shared != nil {
+		return u.runLists(kinds...)
+	}
 	for _, item := range u.plan.Items {
 		if !slices.Contains(kinds, item.Feed.Kind) {
 			continue
@@ -742,7 +760,7 @@ func (u *updater) runFeeds(kinds ...string) error {
 			}
 			stage := map[string]string{"script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage]
 			failed = &apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
-				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; "+outcome+refusedAccess(item.Feed, r.Reason))}
+				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; "+outcome+refusedAccess(item.Feed.Credential, r.Reason))}
 			switch r.Reason {
 			case "no_usable_entry":
 				failed.Params = map[string]any{"lines": r.UnreadLines, "skipped": r.SchemeSkipped}
@@ -811,12 +829,12 @@ func checkedSource(item worklist.Item, r feedstage.Result) bool {
 	return r.Answered || item.Probed && (r.SourceChanged || item.Change.Verdict == feedstage.VerdictUnchanged)
 }
 
-// refusedAccess names the credential set to check when the server answered a feed that uses one with 401 or 403.
-func refusedAccess(f feedstage.Feed, reason string) string {
-	if f.Credential == "" || !strings.HasPrefix(reason, "401 ") && !strings.HasPrefix(reason, "403 ") {
+// refusedAccess names the credential set to check when the server answered a feed that uses one, set, with 401 or 403.
+func refusedAccess(set, reason string) string {
+	if set == "" || !strings.HasPrefix(reason, "401 ") && !strings.HasPrefix(reason, "403 ") {
 		return ""
 	}
-	return "; the server refused access: check the credential set " + f.Credential
+	return "; the server refused access: check the credential set " + set
 }
 
 // failedTransfer is whether r counts against the retry cap: a failed transfer, as pfb_download_failure() logs its FAIL line;
@@ -1230,10 +1248,11 @@ func emptyFile(f *os.File) bool {
 	return err != nil || fi.Size() == 0
 }
 
-// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded, an owed firewall
+// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded, or by that of the
+// Update that alone owed it, an owed firewall
 // reload by any apply that launched one. It reports whether the state changed.
 func (u *updater) owe(res apply.Result) bool {
-	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
+	paid := u.state.ApplyOwed && u.requested != nil && (u.requested.Scope == "both" || u.shared != nil && u.shared.owes)
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
 	if paid {
 		u.state.ApplyOwed = false

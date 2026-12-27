@@ -62,8 +62,8 @@ type List struct {
 	Denies bool   // a group uses it to deny, so the caps on regex rules hold
 }
 
-// ID names l beside the lists of the other types.
-func (l *List) ID() string { return l.Kind + ":" + l.Stem }
+// ID names l beside the lists of the other types: <type>:<stem>, without the -v6 of an IPv6 list's files.
+func (l *List) ID() string { return l.Kind + ":" + strings.TrimSuffix(l.Stem, "-v6") }
 
 // Group is one group that is on.
 type Group struct {

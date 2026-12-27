@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
 // KeptListsDir is the folder of Core's state with a gzip copy of each configured feed's parsed lists and of DNSBLIP's lists
@@ -41,7 +41,7 @@ func (u *updater) keptLists() []keptLists {
 	ip := keptLists{resource: keptIP, live: u.db("original"), kept: filepath.Join(kept, "ip")}
 	names := keptLists{resource: keptDNSBL, live: u.db("dnsbl"), kept: filepath.Join(kept, "dnsbl")}
 	dnsblip := keptLists{resource: keptDNSBL, live: u.loop.DBDir, kept: filepath.Join(kept, "dnsblip")}
-	for _, f := range worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, "both") {
+	for _, f := range u.enabledFeeds() {
 		k := &ip
 		if f.Kind == "dnsbl" {
 			k = &names
@@ -52,6 +52,15 @@ func (u *updater) keptLists() []keptLists {
 				files = append(files, f.Name+feedstage.ResolvedSource) // else a list set to Never is resolved again (issue #5857)
 			}
 			k.files = append(k.files, files)
+		}
+	}
+	if u.shared != nil {
+		for _, l := range u.shared.set.Lists {
+			k := &ip
+			if l.Kind == "dnsbl" {
+				k = &names
+			}
+			k.files = append(k.files, feedrun.ListFiles(l))
 		}
 	}
 	for _, s := range dnsblipSets(u.snap) { // the DNSBL build writes them, and an ip Update reads them

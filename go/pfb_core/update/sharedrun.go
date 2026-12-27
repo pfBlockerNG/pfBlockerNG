@@ -1,0 +1,330 @@
+package update
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"io"
+	"maps"
+	"net/netip"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
+)
+
+// loopSchema is the schema of the settings an Update reads: a test's seam for shared feeds, until Production has them (issue #6119).
+var loopSchema = settings.Production
+
+// loopLookup looks up the domain names of a Custom Source, a test's seam: nil is the system resolver.
+var loopLookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
+
+// sharedLists is what an Update knows of shared feeds (issue #6119): nil in an updater whose settings have the feeds in their groups.
+type sharedLists struct {
+	set   feedset.Set
+	stage *feedrun.Stage
+	plan  feedplan.Plan
+	owes  bool // this Update recorded the apply that it owes until it has applied its lists
+}
+
+// readShared is the lists of the snapshot, nil when its feeds are in their groups.
+func readShared(snap map[string]map[string]any, dbDir string) *sharedLists {
+	if _, shared := snap["feeds/ipv4"]["feeds"]; !shared {
+		return nil
+	}
+	return &sharedLists{set: feedset.Read(snap, dbDir)}
+}
+
+// listDirs is the folder of the lists of each type.
+func (l *Loop) listDirs() map[string]string {
+	ip := filepath.Join(l.DBDir, "original")
+	return map[string]string{"ipv4": ip, "ipv6": ip, "dnsbl": filepath.Join(l.DBDir, "dnsbl")}
+}
+
+// listStage is the stage that runs the lists, with what cfg says of the parse.
+func (u *updater) listStage(fetcher *feedfetch.Fetcher, cfg feedstage.Config) *feedrun.Stage {
+	s := &feedrun.Stage{Dirs: u.loop.listDirs(), ScriptDirs: u.loop.ScriptDirs, CountryDir: u.ccDir(), Fetcher: fetcher,
+		Suppression: cfg.Suppression, DNSBLIP: cfg.DNSBLIP, ParseMode: cfg.ParseMode, ICANN: cfg.ICANN, RegexCap: cfg.RegexCap,
+		ConverterScripts: cfg.ConverterScripts, Log: u.lineWriter(), Errors: u.errors, Transcript: u.sinks.Transcript,
+		ParseErrors: map[string]io.Writer{"ipv4": u.ipParseLog, "ipv6": u.ipParseLog, "dnsbl": u.dnsblParseLog}}
+	if u.service != nil {
+		s.Redact = u.service.Redact
+	}
+	return s
+}
+
+// listsOwed is DownloadMissing with shared feeds.
+func (l *Loop) listsOwed(s *sharedLists, ingest map[string]any, state updaterState) bool {
+	return feedplan.Owed(feedplan.Input{Trigger: "scheduled", Set: s.set, SkipFeed: num(ingest, "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade,
+		Stage: &feedrun.Stage{Dirs: l.listDirs(), CountryDir: l.ccDir(),
+			Fetcher: &feedfetch.Fetcher{RsyncBin: l.RsyncBin, ASNCSV: filepath.Join(l.GeoIPDir, "asn.csv")}}})
+}
+
+// planLists is changeDetection with shared feeds. An Update that builds owes its apply from here on: one that is cut off, or whose apply
+// is deferred or fails, is finished by the next quarter hour.
+func (u *updater) planLists(manifestMissing bool) error {
+	s := u.shared
+	if u.extrasOut.Changed { // a list that failed on Core's own data of before is tried on the new
+		u.state.Unmade = slices.DeleteFunc(u.state.Unmade, func(id string) bool {
+			return slices.ContainsFunc(s.set.Lists, func(l *feedset.List) bool { return l.ID() == id && ownData(l) })
+		})
+	}
+	in := feedplan.Input{Trigger: u.req.Trigger, Scope: u.scope(), Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
+		Due: u.req.Feeds, Set: s.set, Stage: s.stage, Follow: u.state.ApplyOwed || PendingApply(u.stateDir, u.settings),
+		Needed: u.extrasOut.Changed || manifestMissing, SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
+	var err error
+	if s.plan, err = feedplan.Build(in); err != nil {
+		return err
+	}
+	line := Result{Outcomes: map[string]string{}}
+	maps.Copy(line.Outcomes, s.plan.Settled)
+	if s.plan.Run && (in.Trigger == "scheduled" || in.Trigger == "retry") && !in.Follow {
+		u.namesUnchanged(&line)
+		s.plan.Run = in.Needed || len(s.plan.Items) > 0
+	}
+	u.plan = worklist.Plan{Decision: worklist.Nothing}
+	if s.plan.Run {
+		u.plan.Decision = worklist.Now
+		u.supersede()
+		if !u.state.ApplyOwed {
+			u.state.ApplyOwed, s.owes = true, true
+		}
+	}
+	if err := u.pendingAfter(nil); err != nil {
+		return err
+	}
+	for _, l := range s.plan.Refused {
+		u.refusedListScripts(l)
+	}
+	for _, l := range s.plan.Stopped {
+		issue := apply.Issue{Resource: u.listResource(l), Stage: "download", Code: "feed_folder_unrecoverable", Message: "the feed is not run this Update"}
+		u.issues = append(u.issues, issue)
+		u.did("feed/"+l.ID(), listFailure(s.set, l, issue))
+	}
+	if len(line.Outcomes) > 0 {
+		if err := u.outcome(line); err != nil {
+			return err
+		}
+	}
+	if !u.building() {
+		u.sinks.Line(false, "Core Updater: nothing is due\n")
+	}
+	return nil
+}
+
+// namesUnchanged takes the Custom Sources that are due out of the plan whose domain names still have the addresses of their saved copy: they
+// need no Update (issue #6130). line is given what the schedule is told of them.
+func (u *updater) namesUnchanged(line *Result) {
+	s := u.shared
+	s.plan.Items = slices.DeleteFunc(s.plan.Items, func(item feedplan.Item) bool {
+		l := item.List
+		if !item.Due || l.Origin != feedset.Typed || !s.stage.Complete(l) || s.stage.SettingsChanged(l) {
+			return false
+		}
+		changed, failed := s.stage.NamesChanged(context.Background(), l)
+		if changed {
+			return false
+		}
+		r := feedrun.Result{Outcome: feedrun.Unchanged, Answered: len(failed) == 0, FailedNames: failed}
+		u.ranList(item, r, line)
+		return true
+	})
+}
+
+// ownData reports whether l is made of data that Core has: it has no source to ask.
+func ownData(l *feedset.List) bool { return l.Origin != feedset.Download && l.Origin != feedset.Typed }
+
+// runLists is runFeeds with shared feeds.
+func (u *updater) runLists(kinds ...string) error {
+	s := u.shared
+	for _, item := range s.plan.Items {
+		l := item.List
+		if !slices.Contains(kinds, l.Kind) {
+			continue
+		}
+		u.refusedListScripts(l)
+		r := s.stage.Run(context.Background(), l, item.Job)
+		if r.Outcome == feedrun.Changed || r.Outcome == feedrun.Reparsed || r.Followed {
+			u.changed[l.Stem] = true
+		}
+		line := Result{Outcomes: map[string]string{}}
+		u.ranList(item, r, &line)
+		if len(line.Outcomes) > 0 || line.Checked != nil {
+			if err := u.outcome(line); err != nil {
+				return err
+			}
+		}
+		id := l.ID()
+		if l.Origin == feedset.Download && r.Outcome == feedrun.Failed && r.Stage == "fetch" && !slices.Contains([]string{"cancelled", "baseline_unavailable", "run_folder_failed"}, r.Reason) {
+			if err := u.countFailure(id); err != nil {
+				return err
+			}
+		} else if r.Reason != "cancelled" {
+			was := slices.Contains(u.state.Unmade, id)
+			unmade := (r.Outcome == feedrun.Failed || r.Outcome == feedrun.Empty) && (!s.stage.HasCopy(l) || s.stage.Stale(l))
+			if unmade != was {
+				u.state.Unmade = slices.DeleteFunc(u.state.Unmade, func(tried string) bool { return tried == id })
+				if unmade {
+					u.state.Unmade = append(u.state.Unmade, id)
+				}
+				if err := u.saveState(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ranList records what the run of item, whose result is r, left open and its issue, and gives line what the schedule is told of it.
+func (u *updater) ranList(item feedplan.Item, r feedrun.Result, line *Result) {
+	l := item.List
+	if issue := u.listIssue(l, r); issue != nil {
+		u.issues = append(u.issues, *issue)
+		u.didList(item, r, []Failure{listFailure(u.shared.set, l, *issue)})
+	} else {
+		u.didList(item, r, nil)
+	}
+	if outcome := item.Outcome(r); outcome != "" {
+		line.Outcomes[l.ID()] = outcome
+	}
+	if r.Answered && !ownData(l) {
+		line.Checked = append(line.Checked, l.ID())
+	}
+}
+
+// listIssue is the issue of the run of l whose result is r, nil for none.
+func (u *updater) listIssue(l *feedset.List, r feedrun.Result) *apply.Issue {
+	issue := &apply.Issue{Resource: u.listResource(l), Code: r.Reason, Message: r.Detail,
+		Stage: cmp.Or(map[string]string{"script": "script", "post-script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage], "download")}
+	switch {
+	case r.Outcome != feedrun.Failed && len(r.FailedNames) == 0:
+		return nil
+	case len(r.FailedNames) > 0 && (r.Outcome != feedrun.Failed || r.Stage == "names"):
+		issue.Code = cmp.Or(r.Reason, "whois_partial")
+		issue.Message = "no answer for " + strings.Join(r.FailedNames, ", ") + ": the last addresses, if any, stay"
+	case r.Reason == "credential_missing" && l.Missing != nil:
+		issue.Message = missingCredential(l.Credential, l.Missing)
+		issue.Credential = apply.MissingCredential{Set: l.Credential, Fields: l.Missing}
+	case issue.Message == "":
+		outcome := "its last list stays"
+		if r.Followed {
+			outcome = "its saved download was processed again with the changed settings"
+		}
+		issue.Message = "the feed failed at its " + r.Stage + " stage; " + outcome + refusedAccess(l.Credential, r.Reason)
+	}
+	switch r.Reason {
+	case "no_usable_entry":
+		issue.Params = map[string]any{"lines": r.UnreadLines, "skipped": r.SchemeSkipped}
+	case "converter_script_needed":
+		issue.Params = map[string]any{"kind": r.NotPlainText}
+	}
+	return issue
+}
+
+// didList records the run of item, whose result is r and whose failures are found, as didFeed does: what was asked of the source is one work,
+// and what was made of the copy that Core has another.
+func (u *updater) didList(item feedplan.Item, r feedrun.Result, found []Failure) {
+	id := item.List.ID()
+	if r.Outcome == feedrun.Held {
+		return
+	}
+	if item.Job.Ask != feedrun.Saved || r.SourceChanged || len(r.FailedNames) > 0 {
+		if len(found) > 0 && found[0].Stage == "download" && !r.SourceChanged { // the run ended before its script and its parse
+			u.checked(id, found...)
+			return
+		}
+		var download []Failure
+		if r.SourceChanged && !r.SameCopy || len(r.FailedNames) > 0 {
+			download, found = found, nil
+		}
+		u.did("feed/"+id, download...)
+	}
+	u.did("reload/"+id, found...)
+	if r.Followed { // the copy that Core has was parsed too, and nothing failed on it
+		u.did("reload/" + id)
+	}
+}
+
+// refusedListScripts is noteRefusedScripts with shared feeds: one issue for each list, slot and script.
+func (u *updater) refusedListScripts(l *feedset.List) {
+	work := "scripts/" + l.ID()
+	u.did(work)
+	for _, slot := range u.shared.stage.RefusedListScripts(l) {
+		name, outcome := l.PreScript, "the list is not updated and its last one stays"
+		if slot == "post" {
+			name, outcome = l.PostScript, "it was skipped"
+		}
+		issue := apply.Issue{Resource: u.listResource(l), Stage: "script", Code: "list_script_refused",
+			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s", l.Name, slot, name, outcome)}
+		failure := listFailure(u.shared.set, l, issue)
+		failure.Params = map[string]any{"slot": slot, "script": name}
+		u.did(work, failure)
+		u.issues = append(u.issues, issue)
+	}
+}
+
+// usedBy are the names of the groups that use l.
+func usedBy(set feedset.Set, l *feedset.List) []string {
+	var names []string
+	for _, g := range set.Groups {
+		if slices.ContainsFunc(g.Uses, func(u feedset.Use) bool { return u.List == l }) {
+			names = append(names, g.Name)
+		}
+	}
+	return names
+}
+
+// listResource is what an issue of l names: the set of an IP list's first group, whose table the notices name, else the list.
+func (u *updater) listResource(l *feedset.List) string {
+	if groups := usedBy(u.shared.set, l); l.Kind != "dnsbl" && len(groups) > 0 {
+		if id, ok := apply.SetID(groups[0], l.Kind); ok {
+			return id
+		}
+	}
+	return "feed/" + l.ID()
+}
+
+// listFailure is issue as the list's own.
+func listFailure(set feedset.Set, l *feedset.List, issue apply.Issue) Failure {
+	f := feedFailure(feedstage.Feed{ID: l.ID(), Kind: l.Kind, Name: l.Name, Group: strings.Join(usedBy(set, l), ", ")}, issue)
+	f.Feed = l.Name // a feed's own name may end as a family's lists do
+	if l.Origin == feedset.Category {
+		f.Provider, _, _ = strings.Cut(l.Ref, "/")
+	}
+	return f
+}
+
+// find is the list that resource, "feed/<type>:<id or name>", names, or nil.
+func (s *sharedLists) find(resource string) *feedset.List {
+	id, feed := strings.CutPrefix(resource, "feed/")
+	i := slices.IndexFunc(s.set.Lists, func(l *feedset.List) bool { return feed && (l.ID() == id || l.Kind+":"+l.Name == id) })
+	if i < 0 {
+		return nil
+	}
+	return s.set.Lists[i]
+}
+
+// summary are the lists of the closing report's Last Updated List Summaries: the IP ones, or the DNSBL ones.
+func (s *sharedLists) summary(dnsbl bool) []summaryFeed {
+	var out []summaryFeed
+	for _, l := range s.set.Lists {
+		if (l.Kind == "dnsbl") != dnsbl {
+			continue
+		}
+		name := l.Name
+		if !dnsbl {
+			name += "_" + short(l.Kind)
+		}
+		out = append(out, summaryFeed{name, l.Stem})
+	}
+	return out
+}

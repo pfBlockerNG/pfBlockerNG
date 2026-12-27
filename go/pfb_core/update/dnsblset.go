@@ -129,7 +129,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		set.SafeSearch, ssRefused = s.safeSearch(settingBool(policy, "safeSearch"), settingBool(policy, "safeSearchDoh"), policy)
 		read := map[string]bool{}
 		for _, f := range feeds {
-			if !feedset.ValidStem(f.stem) {
+			if !feedstage.ValidName(f.Name) || !feedset.ValidStem(f.stem) {
 				refused[f.Name] = true // never joined into a path
 				continue
 			}
@@ -545,7 +545,7 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsblSource, sets []GeoSet) ([]dnsblipLis
 		var files []ipset.Feed
 		read := map[string]bool{}
 		for _, f := range feeds {
-			if !feedset.ValidStem(f.stem) || read[f.stem] {
+			if !feedstage.ValidName(f.Name) || !feedset.ValidStem(f.stem) || read[f.stem] {
 				continue
 			}
 			read[f.stem] = true
