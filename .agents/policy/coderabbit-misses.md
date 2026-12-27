@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `287335540`  core: download a feed whose saved download is missing at the next quarter hour  (#6129) — reviewed 4b8dc736c; one check for disabled work after
 - `efe12fd72`  core: let the one Update of a quarter hour apply a waiting change  (#6121) — reviewed 151f15f3a; only two test fixes after
 - `397a4cbc5`  dnsbl: the user's rules outrank a feed of any Group Policy (#6096)  (#6107) — not requested (owner); Leveret triaged, Codex clean
 - `519d1387a`  dnsbl: what the user defines outranks every feed (#5943)  (#6083) — not requested (owner); Leveret triaged, Codex clean
