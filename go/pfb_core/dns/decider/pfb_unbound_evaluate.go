@@ -270,6 +270,9 @@ func resolveNumericAllow(qName, qNameOriginal string, isCname bool, cfg evaluate
 	}
 	if cfg.userAllowRegexDB || cfg.allowRegexDB {
 		allowBand = max(allowBand, scanAllowRegexBand(cfg.regex, qName, allowRegexDB, userAllowRegexDB))
+		if isCname && allowBand < blockBand {
+			allowBand = max(allowBand, scanAllowRegexBand(cfg.regex, qNameOriginal, allowRegexDB, userAllowRegexDB))
+		}
 	}
 	return allowBand >= blockBand
 }
