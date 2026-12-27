@@ -62,6 +62,21 @@ final class AliasRenameFollowupTest extends TestCase
 	// pfb_alias_rename_followup() — rename-follow tests
 	// -----------------------------------------------------------------------
 
+	/** Issue #6119: pfSense's alias page includes the hook with no other file of the package loaded, so the hook must find all it needs itself. */
+	public function testTheHookOfPfsenseRenamesWithNothingElseOfThePackageLoaded(): void
+	{
+		$source = dirname(__DIR__, 2) . '/src/usr/local/pkg/';
+		$hook   = str_replace('/usr/local/pkg/', $source, (string) file_get_contents("{$source}firewall_aliases_edit/pre_write_config/pfblockerng.php"));
+		$path   = 'installedpackages/pfblockernggroupsv4/config/0/aliasaddr_in';
+		$code   = 'require ' . var_export(__DIR__ . '/pfsense_doubles.php', TRUE) . ';'
+			. '$config = [];' . "config_set_path('{$path}', 'OldAlias');"
+			. '$origname = "OldAlias"; $post = ["name" => "NewAlias"];'
+			. "?>{$hook}"
+			. "echo config_get_path('{$path}');";
+		$out = shell_exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=1 -r ' . escapeshellarg($code) . ' 2>&1');
+		$this->assertSame('NewAlias', trim((string) $out));
+	}
+
 	/** Issue #5744: the exempt destinations of pfB-ZTA follow the rename of their alias, and of no other. */
 	public function testTheAliasOfExemptDestinationsIsRenamed(): void
 	{

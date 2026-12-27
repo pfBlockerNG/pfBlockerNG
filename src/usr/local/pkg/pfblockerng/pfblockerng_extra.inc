@@ -970,6 +970,9 @@ function pfb_cfg_reentry_timeout_adapter(mixed $stored): string
 // Tests: tests/php/CfgGatewayTest.php (round-trip, default, inventory).
 // ---------------------------------------------------------------------------
 
+/** The sections of the stored groups, by type (issue #6119); here because pfSense's alias page loads this file alone. */
+const PFB_GROUPS_SECTIONS = ['ipv4' => 'pfblockernggroupsv4', 'ipv6' => 'pfblockernggroupsv6', 'dnsbl' => 'pfblockernggroupsdnsbl'];
+
 // issue #1931: the one greppable home of every real config.xml section path. Registry
 // keys below are '<alias>/<bare-key>'; PfbConfig resolves the alias through this map.
 const PFB_SECTIONS = [

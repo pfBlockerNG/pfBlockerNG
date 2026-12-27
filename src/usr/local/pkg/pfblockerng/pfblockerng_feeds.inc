@@ -23,7 +23,6 @@
 // entries, each a feed, a country, an AS number or a category: pfSense reads an element as a list only by its name, and `item` is one.
 
 const PFB_FEEDS_SECTIONS = ['ipv4' => 'pfblockerngfeedsv4', 'ipv6' => 'pfblockerngfeedsv6', 'dnsbl' => 'pfblockerngfeedsdnsbl'];
-const PFB_GROUPS_SECTIONS = ['ipv4' => 'pfblockernggroupsv4', 'ipv6' => 'pfblockernggroupsv6', 'dnsbl' => 'pfblockernggroupsdnsbl'];
 /** The sections of earlier versions, whose groups have their feeds as rows. Only pfb_feeds_convert() reads them. */
 const PFB_FEEDS_FORMER_SECTIONS = ['ipv4' => 'pfblockernglistsv4', 'ipv6' => 'pfblockernglistsv6', 'dnsbl' => 'pfblockerngdnsbl'];
 /** The cells of a feed that say when it is downloaded, which a group had. */
