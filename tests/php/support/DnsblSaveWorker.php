@@ -48,6 +48,7 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 	file_put_contents($resultFile, json_encode([
 		'disk'        => $disk,
 		'before'      => $before,
+		'copy'        => $GLOBALS['config'],	// what the rest of the page reads
 		'inputErrors' => $input_errors,
 		'pendingMarked' => is_file($GLOBALS['pfb']['pending_marker'] ?? ''),
 		'returned'      => $returned,

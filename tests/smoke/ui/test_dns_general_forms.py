@@ -131,6 +131,11 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
     def section(page: str, title: str) -> str:
         return webui.get(page).text.split(title, 1)[1]
 
+    def opened(page: str) -> bool:
+        body = re.search(r'id="dnsbl_zta_panel-body" class="([^"]*)"', page)
+        assert body, "the page has no Zero Trust section"
+        return "in" in body[1].split()
+
     _mk_alias(vm, "smoke5744", "network", "198.51.100.0/24")
     try:
         with _both_parts_seeded(vm):
@@ -148,6 +153,7 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
             assert 'value="wan"' not in shown.split("Advanced Settings", 1)[0], "the WAN is offered for protection"
             shown = section(DNSBL_PAGE, "Baseline Zero Trust (pfB-ZTA)")
             assert re.search(r'<option value="monitor" selected', shown), "Monitor is not shown as selected"
+            assert opened(webui.get(DNSBL_PAGE).text), "the section with the status is closed while the Mode is on"
 
             # Enforce is stored too, and the page says what became of its rules, here with pfB-DNS off. Turned off, it
             # says nothing
@@ -160,7 +166,9 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
                 what="the page does not say that Enforce is not active",
             )
             assert dnsbl({"pfb_zta_mode": "off"}) == NO_INPUT_ERRORS
-            assert "pfb_zta_status" not in webui.get(DNSBL_PAGE).text, "a status with pfB-ZTA off"
+            page = webui.get(DNSBL_PAGE).text
+            assert "pfb_zta_status" not in page, "a status with pfB-ZTA off"
+            assert not opened(page), "the section is open with pfB-ZTA off"
             _write_config_paths(vm, {mode: "monitor"})
 
             # an interface that is disabled now is still offered, so that another save does not end its protection
