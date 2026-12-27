@@ -409,9 +409,27 @@ dnsbl_cache() {
 	# Names that stay while DNSBL and pfB-DNS are off: pfSense loads the hook of the script the Resolver names.
 	PFB_PY_HOOKS='pfb_unbound_include.inc pfb_upstream_observer_include.inc'
 
+	# FreeBSD's mv -h does not follow a link to a folder. GNU's -T (the tests) does not either.
+	if stat --version >/dev/null 2>&1; then
+		_mvopt=-fT
+	else
+		_mvopt=-fh
+	fi
+
+	# Rename the file $1, a name mktemp made, to $2. FreeBSD's mv puts it into a folder at $2, also with -h, and reports
+	# success. It is moved back then, and this fails.
+	dnsbl_cache_move() {
+		mv "${_mvopt}" "${1}" "${2}" || return 1
+		if [ ! -f "${2}" ] || [ -L "${2}" ]; then
+			mv "${_mvopt}" "${2}/${1##*/}" "${1}" || rm -f "${2}/${1##*/}"
+			return 1
+		fi
+	}
+
 	# Put a copy of $1 at $2, written as a whole: root's file, mode 0644, or 0755 when $1 is executable.
 	# When $3 is data the copy is group unbound, mode 0640, before it is renamed. A failure removes the copy.
-	# A folder at $2 is removed first. A leading dot keeps a leftover out of a pfb_unbound* or pfb_py_* save.
+	# A folder at $2 is moved aside, and back when the copy does not get the name.
+	# A leading dot keeps a leftover out of a pfb_unbound* or pfb_py_* save.
 	dnsbl_cache_put() {
 		_new="$(mktemp "${2%/*}/.${2##*/}.XXXXXX")" || return
 		_mode=0644
@@ -422,10 +440,18 @@ dnsbl_cache() {
 			_mode=0640
 		fi
 		if cat "${1}" > "${_new}" && chmod "${_mode}" "${_new}" && { [ "${3:-}" != data ] || chgrp unbound "${_new}"; }; then
-			if [ -d "${2}" ]; then
-				rm -rf "${2}"
+			_aside=''
+			if [ -d "${2}" ] && [ ! -L "${2}" ]; then
+				_aside="$(mktemp -d "${2%/*}/.${2##*/}.XXXXXX")" && mv "${2}" "${_aside}/${_aside##*/}"
 			fi
-			mv -f "${_new}" "${2}" && return
+			if dnsbl_cache_move "${_new}" "${2}"; then
+				[ -z "${_aside}" ] || rm -rf "${_aside}"
+				return 0
+			fi
+			if [ -n "${_aside}" ]; then
+				mv "${_mvopt}" "${_aside}/${_aside##*/}" "${2}"
+				rmdir "${_aside}"
+			fi
 		fi
 		rm -f "${_new}"
 		return 1
@@ -443,14 +469,14 @@ dnsbl_cache() {
 			return 0
 		fi
 		_hold="$(mktemp -d "${pfbchroot}/.XXXXXX")" || return 1
-		_base="${1##*/}"
+		_base="${_hold##*/}"
 		if ! mv "$1" "${_hold}/${_base}"; then
 			rm -rf "${_hold}"
 			return 1
 		fi
 		if [ -n "$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)" ]; then
 			if ! chmod a-x "${_hold}/${_base}" || ! dnsbl_cache_put "${_hold}/${_base}" "$1"; then
-				if ! mv "${_hold}/${_base}" "$1"; then
+				if ! dnsbl_cache_move "${_hold}/${_base}" "$1"; then
 					return 1
 				fi
 				rm -rf "${_hold}"
@@ -529,9 +555,6 @@ dnsbl_cache() {
 		done
 		# pfSense runs this when the Resolver names no script. It is root's, and empty.
 		_f="${pfbchroot}/_include.inc"
-		if [ -L "${_f}" ] || { [ -e "${_f}" ] && [ ! -f "${_f}" ]; }; then
-			rm -rf "${_f}"
-		fi
 		if ! dnsbl_cache_roots "${_f}" || [ -s "${_f}" ]; then
 			dnsbl_cache_put /dev/null "${_f}" || _failed=1
 		fi
