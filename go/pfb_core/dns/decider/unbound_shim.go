@@ -320,9 +320,9 @@ type moduleQstate struct {
 // decidedBy is the Group Policy that decided a query whose reply is not a block's, what it did and by which of its rules.
 type decidedBy struct{ policyID, action, rule string }
 
-// outranked is the block that an allow outranked, and what allowed the name asked.
+// outranked is a block and the allow that beat it.
 type outranked struct {
-	Match
+	*Match
 	by decidedBy // its action is permit, or unlock for a temporary unlock
 }
 

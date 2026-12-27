@@ -1017,8 +1017,8 @@ type verdict struct {
 	safe      safeSearchEntry // of safesearch
 	alias     int             // the index of the layer that permits an alias by aliasRule, where that is not "": a policy rather than Baseline
 	aliasRule string
-	listed    *dnsblDecision // the first block found, of the name asked before those of its aliases, whether it stands or not
-	alerts    []nameAlert    // those of verdicts that were not memoized yet
+	over      *outranked  // the block that an allow outranked, of the name asked before those of its aliases; nil for none
+	alerts    []nameAlert // those of verdicts that were not memoized yet
 }
 
 // nameAlert is an IDN alert for a name that is not blocked.
@@ -1051,24 +1051,50 @@ func strengthOf(band int) int {
 // mergedName is what the layers added so far say of one name.
 type mergedName struct {
 	strength int
-	layer    int  // the one that decides, where strength is not 0
-	blocked  bool // what it decides
+	layer    int    // the one that decides, where strength is not 0
+	blocked  bool   // what it decides
+	rule     string // by which it permits the name
 	dnsbl    *dnsblDecision
-	blocker  int // the first layer whose block decided when it was added; -1 for none
+	blocker  int            // the first layer whose block decided when it was added; -1 for none
+	listed   *dnsblDecision // the strongest block found, also one that its own layer lifts; nil for none
 }
 
-// add takes what the next layer says: a block or a permit of a band, or nothing with band 0.
-func (n *mergedName) add(layer, band int, blocked bool, dnsbl *dnsblDecision) {
-	strength := strengthOf(band)
+// add takes what the next layer says: a block or a permit with its band and its rule, or nothing with band 0.
+func (n *mergedName) add(layer int, by allowRule, blocked bool, dnsbl *dnsblDecision) {
+	strength := strengthOf(by.band)
 	if blocked {
 		strength = max(strength, StrengthFeed) // a rule without a band blocks as a feed's
 	}
 	if strength > n.strength {
-		n.strength, n.layer, n.blocked, n.dnsbl = strength, layer, blocked, dnsbl
+		n.strength, n.layer, n.blocked, n.dnsbl, n.rule = strength, layer, blocked, dnsbl, by.rule
 		if blocked && n.blocker < 0 {
 			n.blocker = layer
 		}
 	}
+}
+
+// lists takes the block that the next layer found.
+func (n *mergedName) lists(dnsbl *dnsblDecision) {
+	if n.listed == nil || strengthOf(dnsbl.blockBand) > strengthOf(n.listed.blockBand) {
+		n.listed = dnsbl
+	}
+}
+
+// outranked is the block found for a name whose block does not stand, with the allow that beat it: that of the layer which decided, or
+// of the block's own layer where the one that decided is not stronger than the block. It is nil where no layer found a block.
+func (n *mergedName) outranked(layers []queryLayer) *outranked {
+	d := n.listed
+	if d == nil {
+		return nil
+	}
+	by := decidedBy{layers[n.layer].snap.policyID, "permit", n.rule}
+	if d.inWhitelist && n.strength <= max(strengthOf(d.blockBand), StrengthFeed) {
+		by = decidedBy{d.policyID, "permit", cmp.Or(d.permit, d.allow.rule)}
+		if d.temporary == "unlock" {
+			by.action = "unlock"
+		}
+	}
+	return &outranked{d.match(), by}
 }
 
 // evaluate merges what the layers say of the name and of its CNAME targets, Baseline last (mergedName; Group Policies in
@@ -1077,8 +1103,8 @@ func (n *mergedName) add(layer, band int, blocked bool, dnsbl *dnsblDecision) {
 func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 	layers := q.qstate.layers
 	name := mergedName{blocker: -1}
-	permits := make([]int, len(layers)) // the band by which each layer permits the name asked, which covers its aliases
-	stands := func(n mergedName) bool { // whether the block n does, against what changes the answer
+	permits := make([]allowRule, len(layers)) // what permits the name asked in each layer, which covers its aliases
+	stands := func(n mergedName) bool {       // whether the block n does, against what changes the answer
 		return n.blocked && (v.action == "" || n.blocker <= v.layer || n.strength == StrengthUser)
 	}
 	block := func(qName string, n mergedName) verdict {
@@ -1105,15 +1131,15 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 		}
 		if dnsbl != nil {
 			listed := m.blocks(q, l) && dnsbl.isFound
-			if listed && v.listed == nil {
-				v.listed = dnsbl
+			if listed {
+				name.lists(dnsbl)
 			}
 			blocked := listed && !dnsbl.inWhitelist
 			if !blocked && dnsbl.permit != "" {
-				permits[i] = dnsbl.band
+				permits[i] = allowRule{band: dnsbl.band, rule: dnsbl.permit}
 			}
 			if blocked || dnsbl.permit != "" {
-				name.add(i, dnsbl.band, blocked, dnsbl)
+				name.add(i, allowRule{band: dnsbl.band, rule: dnsbl.permit}, blocked, dnsbl)
 			}
 		}
 		if v.action == "" && !(name.blocked && i == len(layers)-1) { // no later layer lifts that block
@@ -1128,6 +1154,7 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 	if stands(name) {
 		return block(q.name, name)
 	}
+	v.over = name.outranked(layers)
 
 	aliases := m.aliases(q)
 	validates := make([]bool, len(layers))
@@ -1141,10 +1168,10 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 		target := mergedName{blocker: -1}
 		for i := range layers {
 			var dnsbl *dnsblDecision
-			band, blocked, snap := permits[i], false, layers[i].snap
+			allow, blocked, snap := permits[i], false, layers[i].snap
 			locked := lockedDomain(alias, snap.lockDB)
 			if locked {
-				band = 0 // the lock beats what permits the name asked too
+				allow = allowRule{} // the lock beats what permits the name asked too
 			}
 			if validates[i] {
 				dnsbl = m.judge(q, i, alias, &v)
@@ -1152,25 +1179,29 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 					m.trace.alias(q, i, alias, dnsbl)
 				}
 				listed := m.blocks(q, &layers[i]) && dnsbl.isFound
-				if listed && v.listed == nil {
-					v.listed = dnsbl
+				if listed {
+					target.lists(dnsbl)
 				}
 				if blocked = listed && !dnsbl.inWhitelist; blocked {
-					band = dnsbl.band
+					allow.band = dnsbl.band
 				} else if dnsbl.permit != "" && !lockedDomain(q.name, snap.lockDB) {
-					band = max(band, dnsbl.band)
+					allow.take(dnsbl.band, dnsbl.permit, false)
 				}
 			} else if !locked && !lockedDomain(q.name, snap.lockDB) { // it blocks no target, but what the user permits in it counts
 				if allowed, rule := userPermit(alias, m.config(&layers[i]), snap.containers()); allowed > 0 {
-					band, dnsbl = max(band, allowed), &dnsblDecision{permit: rule, band: allowed, policyID: snap.policyID}
+					allow.take(allowed, rule, false)
+					dnsbl = &dnsblDecision{permit: rule, band: allowed, policyID: snap.policyID}
 				}
 			}
-			if target.add(i, band, blocked, dnsbl); target.strength == StrengthUser {
+			if target.add(i, allow, blocked, dnsbl); target.strength == StrengthUser {
 				break
 			}
 		}
 		if stands(target) {
 			return block(alias, target)
+		}
+		if v.over == nil {
+			v.over = target.outranked(layers)
 		}
 		if d := target.dnsbl; !target.blocked && d != nil && d.permit != "" && (d.policyID != "" || v.aliasRule == "") {
 			v.alias, v.aliasRule = target.layer, d.permit
@@ -1222,24 +1253,6 @@ func (m *pfbUnbound) safeSearch(q *layerQuery, l *queryLayer) (entry safeSearchE
 	return entry, address && q.unresolved() && (q.qType == RR_TYPE_AAAA || entry.a != "")
 }
 
-// overruled is the block that an allow outranked, with that allow, for the reply's log row; nil for none. by is the Group Policy that decided
-// or that bypasses the rest, none for Baseline.
-func (v verdict) overruled(by decidedBy) *outranked {
-	d := v.listed
-	switch {
-	case d == nil || by.action == "bypass":
-		return nil
-	case v.action == "" && d.inWhitelist: // the layer that lists it lifts it too
-		by = decidedBy{d.policyID, "permit", cmp.Or(d.permit, d.allow.rule)}
-		if d.temporary == "unlock" {
-			by.action = "unlock"
-		}
-	case by.action == "":
-		by = decidedBy{"", "permit", cmp.Or(v.rule, v.aliasRule)}
-	}
-	return &outranked{d.match(), by}
-}
-
 // act does what the layers decide: the answer, the log rows and the counters. It returns whether the query is over with it.
 func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 	qstate := q.qstate
@@ -1254,15 +1267,15 @@ func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 	case "block":
 		m.block(q, v.dnsbl)
 		return true
+	case "permit":
+		q.decided(&qstate.layers[v.layer], v.action, v.rule)
+		fallthrough
 	case "":
-		qstate.over = v.overruled(qstate.by)
+		qstate.over = v.over
 		return false
 	}
 	q.decided(&qstate.layers[v.layer], v.action, v.rule)
 	switch {
-	case v.action == "permit":
-		qstate.over = v.overruled(qstate.by)
-		return false
 	case v.action == "noaaaa":
 		qstate.noAAAA = true
 		q.answer(noData(newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA), q.name))

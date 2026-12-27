@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
  * Issue #6189: a DNS Reply row of a name that DNSBL would block, but an allow or a temporary unlock let through, says what allowed it
  * and what would have blocked it, in DNS Reply and in Unified. No other row says so.
  */
+#[CoversFunction('pfb_allowed_log_note')]
 #[CoversFunction('pfb_policy_log_note')]
 #[CoversFunction('convert_dns_reply_log')]
 final class AlertsAllowedReplyTest extends TestCase
@@ -57,7 +58,10 @@ final class AlertsAllowedReplyTest extends TestCase
 			'a permit' => [['', 'permit', '.example.test', 'EasyList', 'DNSBL_Ads', 'ads.example.test'],
 				"{$small} title=\"DNSBL_Ads: ads.example.test\">Permitted by .example.test. Otherwise blocked by EasyList</small>"],
 			'a temporary unlock' => [['', 'unlock', 'ads.example.test', 'EasyList', 'DNSBL_Ads', 'ads.example.test'],
-				"{$small} title=\"DNSBL_Ads: ads.example.test\">Temporarily unlocked. Otherwise blocked by EasyList</small>"],
+				"{$small} title=\"DNSBL_Ads: ads.example.test\">Temporary unlock of ads.example.test. Otherwise blocked by EasyList</small>"],
+			'a temporary unlock in a Group Policy' => [['p.1', 'unlock', 'a.test', 'EasyList', 'DNSBL_Ads', 'a.test'],
+				"{$small} title=\"Temporarily unlocked: a.test\">Policy: p.1 (Temporarily unlocked)</small>"
+				. "{$small} title=\"DNSBL_Ads: a.test\">Temporary unlock of a.test. Otherwise blocked by EasyList</small>"],
 			'markup in a name' => [['', 'permit', '<b>', 'a"b', 'G&H', "it's"],
 				"{$small} title=\"G&amp;H: it&#039;s\">Permitted by &lt;b&gt;. Otherwise blocked by a&quot;b</small>"],
 			'a block without a feed' => [['', 'permit', 'a.test', '', 'DNSBL_Policy', 'a.test'],

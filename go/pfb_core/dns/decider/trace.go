@@ -209,12 +209,12 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, d *dnsblDecision) {
 }
 
 // match is the entry of the block that d found.
-func (d *dnsblDecision) match() Match {
+func (d *dnsblDecision) match() *Match {
 	entry := d.bEval
 	if d.groupOwner == PolicyDeny && d.groupOrigin == "builtin" && strings.HasPrefix(d.bType, "TLD") {
 		entry = "." + entry
 	}
-	return Match{entry, d.feed, d.group}
+	return &Match{entry, d.feed, d.group}
 }
 
 // nameTrace is d, what a layer said of a name of q: the one asked, or an alias.
@@ -222,8 +222,7 @@ func nameTrace(q *layerQuery, d *dnsblDecision) NameTrace {
 	blocking := !q.qstate.snap.settings.dnsblDisabled
 	t := NameTrace{Blocked: blocking && d.isFound && !d.inWhitelist}
 	if d.isFound {
-		match := d.match()
-		t.Match = &match
+		t.Match = d.match()
 	}
 	if a := d.idnAlert; a != nil && blocking && !t.Blocked {
 		t.Alert = &Match{a.bEval, a.feed, a.group}

@@ -675,6 +675,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 
 	return &dnsblDecision{
 		band:         band,
+		blockBand:    blockBand,
 		isFound:      isFound,
 		inWhitelist:  inWhitelist,
 		nullBlocking: nullBlocking,

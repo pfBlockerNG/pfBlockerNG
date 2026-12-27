@@ -62,7 +62,8 @@ The separate opt-in client-metrics setting does not remove client addresses from
 ### Group Policy (issue #1617)
 
 A row that a Group Policy decided ends in more columns: DNSBL index **14** is the policy's ID; DNS Reply indexes **13/14/15** are
-the ID, what the policy did (`permit`, `safesearch`, `noaaaa`, `bypass`) and the rule it did it by. Baseline's rows do not have them.
+the ID, what the policy did (`permit`, `safesearch`, `noaaaa`, `bypass`) and the rule it did it by. Baseline's rows do not have them,
+but for the reply rows of the next section.
 Reports and Unified name the policy under the group or the domain, with a link to it, or show its ID once it is deleted.
 
 ### The block an allow outranked (issue #6189)
@@ -76,8 +77,9 @@ A DNS Reply row of a name that DNSBL would block, but an allow or a temporary un
 | **15** | the rule or the domain that allowed it |
 | **16**, **17**, **18** | the feed, the group and the entry of the block |
 
-The entry is that of the name asked or, with CNAME Validation, of a CNAME target of the answer. Reports and Unified show it all below the
-domain (`pfb_allowed_log_note()`). The values are those of the decision, also of a cached one: nothing is looked up for the log.
+The entry is that of the name asked or, with CNAME Validation, of a CNAME target of the answer. When several layers list the name, it is the
+strongest block, and the first of equals. The columns 13 to 15 are of the allow that beat that block, which can be in an earlier layer than a
+`Bypass all`. Reports and Unified show it all below the domain (`pfb_allowed_log_note()`). The values are those of the decision, also of a cached one: nothing is looked up for the log.
 
 A row names only a block that the evaluation came across. A Permit of the administrator in a Group Policy ends it before the later layers are
 asked, and Baseline's TOP1M takes its names out of the lists when they are built.

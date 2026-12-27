@@ -490,7 +490,7 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	}
 	if qstate != nil && qstate.over != nil {
 		o := qstate.over
-		row = append(row, logText(o.by.policyID), o.by.action, logText(o.by.rule), logText(o.Feed), logText(o.Group), logText(o.Entry))
+		row = append(row, logText(o.by.policyID), o.by.action, logText(o.by.rule), o.Feed, o.Group, logText(o.Entry))
 	} else {
 		row = withPolicy(row, by.policyID, by.action, logText(by.rule))
 	}

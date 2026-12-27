@@ -360,6 +360,8 @@ type dnsblDecision struct {
 	groupOrigin string
 	// band is that of the block or the permit which the layer decides by, 0 where it says nothing.
 	band int
+	// blockBand is that of the block found, also of one that an allow lifts.
+	blockBand int
 	// permit is what permits the name in a policy's layer, or by a rule of the user in a Baseline after policies, "" for nothing.
 	permit string
 	// allow is what lifts the block where permit does not.
