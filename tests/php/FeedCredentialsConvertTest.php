@@ -21,6 +21,7 @@ final class FeedCredentialsConvertTest extends TestCase
 	private const V4 = 'installedpackages/pfblockernglistsv4/config';
 	private const V6 = 'installedpackages/pfblockernglistsv6/config';
 	private const DNSBL = 'installedpackages/pfblockerngdnsbl/config';
+	private const FEEDS = 'installedpackages/pfblockerngfeedsv4/config';
 	private const SYNC = 'installedpackages/pfblockerngsync/config/0/varsynconchanges';
 	private const QFEEDS = 'https://api.qfeeds.com/api?feed_type=malware_ip&api_token=';
 	private const QFEEDS_DOMAINS = 'https://api.qfeeds.com/api?feed_type=malware_domains&api_token=';
@@ -262,12 +263,34 @@ final class FeedCredentialsConvertTest extends TestCase
 		$this->assertStringContainsString('Feeds > Credentials', $log[0]);
 		$this->assertStringNotContainsString('s3cret', $log[0]);
 
+		config_set_path(self::FEEDS, pfb_feeds_convert(['installedpackages/pfblockernglistsv4/config' => $feeds])['sections'][self::FEEDS]);
+		$before = config_get_path(self::FEEDS)[0];
 		$this->assertNull(pfb_feed_credentials_move(), 'the button converts');
 		$this->assertSame(['qfeeds' => ['api_token' => 's3cret']], self::sets());
-		$this->assertSame('qfeeds', config_get_path(self::V4)[0]['row'][0]['credential']);
+		$this->assertEquals(['credential' => 'qfeeds', 'url' => self::QFEEDS . '{api_token}'] + $before, config_get_path(self::FEEDS)[0], 'the feed keeps its ID and all else');
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the sets and the feeds are stored together');
 		$this->assertFileExists("{$this->dir}/pending");
-		$this->assertSame([FALSE, []], self::upgrade(), 'nothing is left to announce');
+		$this->assertNotNull(pfb_feed_credentials_move(), 'nothing is left to move');
+	}
+
+	/** Of two feeds with different keys, the one that an Update uses goes first: on in a group that is on. */
+	public function testTheMoveTakesTheKeyOfAFeedInUse(): void
+	{
+		$feed = static fn(string $id, string $url, array $more = []): array => $more + ['id' => $id, 'name' => $id, 'url' => $url, 'format' => 'auto', 'state' => 'Enabled'];
+		$group = static fn(string $id, string $state, string $action): array => ['aliasname' => "G{$id}", 'action' => $action, 'item' => [['kind' => 'feed', 'state' => $state, 'feed' => $id]]];
+		$stored = [$feed('unused', self::QFEEDS . 'k1'), $feed('off', self::QFEEDS . 'k2'), $feed('groupoff', self::QFEEDS . 'k3'), 'junk',
+			['id' => 'typed', 'name' => 'typed', 'text' => 'MS4xLjEuMQ=='], $feed('flex', self::QFEEDS . 'k4', ['state' => 'Flex']), $feed('used', self::QFEEDS . 's3cret')];
+		config_set_path(self::FEEDS, $stored);
+		config_set_path('installedpackages/pfblockernggroupsv4/config', ['', $group('off', 'Disabled', 'Deny_Inbound'), $group('groupoff', 'Enabled', 'Disabled'), $group('used', 'Enabled', 'Deny_Inbound')]);
+
+		[, $moved, $kept] = pfb_feed_credentials_convert(pfb_feed_credentials_sections());
+		$this->assertSame([['IPv4 | used', 'qfeeds']], $moved);
+		$this->assertSame(['IPv4 | unused', 'IPv4 | off', 'IPv4 | groupoff'], array_column($kept, 0));
+
+		$this->assertNull(pfb_feed_credentials_move());
+		$this->assertSame(['qfeeds' => ['api_token' => 's3cret']], self::sets());
+		$this->assertSame(array_slice($stored, 0, 6), array_slice(config_get_path(self::FEEDS), 0, 6));
+		$this->assertSame('qfeeds', config_get_path(self::FEEDS)[6]['credential']);
 	}
 
 	public function testAFirewallThatSendsItsFeedsNamesThoseThatKeepTheirKey(): void
@@ -288,7 +311,7 @@ final class FeedCredentialsConvertTest extends TestCase
 
 	public function testAMoveThatCouldNotBeWrittenSaysSo(): void
 	{
-		config_set_path(self::V4, self::group(self::row(self::QFEEDS . 's3cret')));
+		config_set_path(self::FEEDS, [['id' => 'a', 'name' => 'A', 'url' => self::QFEEDS . 's3cret', 'format' => 'auto', 'state' => 'Enabled']]);
 		$GLOBALS['pfb_test_write_config_result'] = FALSE;
 		$this->assertStringContainsString('could not be written', (string) pfb_feed_credentials_move());
 		$this->assertFileDoesNotExist("{$this->dir}/pending");

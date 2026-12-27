@@ -152,14 +152,14 @@ final class FeedCredentialSetsTest extends TestCase
 		$this->assertSame(['token' => 's3cret', 'user' => 'me'], self::stored()['qfeeds']);
 	}
 
-	/** A set that any feed names, a disabled one too, cannot be deleted; the refusal says where it is used. */
+	/** A set that any feed names, one in no group too, cannot be deleted; the refusal says where it is used. */
 	public function testASetInUseIsNotDeleted(): void
 	{
-		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'Ads', 'row' => [['header' => 'Paid', 'state' => 'Disabled', 'credential' => 'qfeeds']]]]);
-		config_set_path('installedpackages/pfblockernglistsv6/config', ['', ['aliasname' => 'Bad', 'row' => [['header' => 'Six', 'credential' => 'qfeeds'], ['header' => 'Free']]]]);
+		config_set_path('installedpackages/pfblockerngfeedsdnsbl/config', [['id' => 'a', 'name' => 'Paid', 'credential' => 'qfeeds']]);
+		config_set_path('installedpackages/pfblockerngfeedsv6/config', ['', ['id' => 'b', 'name' => 'Six', 'credential' => 'qfeeds'], ['id' => 'c', 'name' => 'Free']]);
 
-		$this->assertSame(['qfeeds' => ['IPv6: Bad / Six', 'DNSBL: Ads / Paid']], pfb_credential_set_uses());
-		$this->assertStringContainsString('IPv6: Bad / Six, DNSBL: Ads / Paid', (string) pfb_credential_set_delete('qfeeds'));
+		$this->assertSame(['qfeeds' => ['IPv6: Six', 'DNSBL: Paid']], pfb_credential_set_uses());
+		$this->assertStringContainsString('IPv6: Six, DNSBL: Paid', (string) pfb_credential_set_delete('qfeeds'));
 		$this->assertArrayHasKey('qfeeds', self::stored());
 
 		$this->assertNull(pfb_credential_set_delete('other'));

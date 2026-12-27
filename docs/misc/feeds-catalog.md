@@ -80,11 +80,8 @@ How a row gets the cells (`pfblockerng_credentials.inc`):
 
 - **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all three, but no
   `catalog_source` for a feed whose address holds `_API_KEY_`, which the user fills in.
-- **Upgraded** (`pfb_catalog_feeds_link()`): a row with exactly the source of one catalog feed is linked to it, so the upgrade changes no
-  download. Where two feeds share an address, the name decides. The script is the catalog's only if the row had that one already.
-  The step reads the catalog of the package, which is the one an installation has at hand: if Core uses a newer one that has moved the feed
-  since, the list follows it at the next check. The step runs at each installation, so it also links such a row that was added by hand since;
-  a row with **Use my own source** has an ID already and stays as it is.
+- **Upgraded** (`pfb_feeds_convert_stored()`): the feed that a row was becomes the catalog's feed if it downloads and reads exactly what the
+  catalog says, and otherwise a feed of its own that names the catalog's.
 - **Offered:** the Feeds page has a link icon at a feed that a list has by its address, or by one of its `past_urls`, without the ID. It opens the
   group with the feed linked (`act=link`), and the user's Save stores it. A feed without a script takes the catalog's too
   if its address changes, because the new one may need it.
@@ -144,7 +141,7 @@ A feed added by an older version has its key or login in its source. The upgrade
 - A feed in the state FLEX stays as it is. Core never relaxes the certificate check for a feed with a set, so it could stop downloading.
 - A value already in the set stays. A feed with another key keeps that key in its source. Of two keys, an enabled feed's goes first.
 - A firewall that sends its feeds by HA sync moves nothing on its own, because an older version on another firewall cannot read the new
-  source. **Feeds > Credentials** then lists the feeds and has a button that moves them.
+  source. **Feeds > Credentials** then lists the feeds and has a button that moves them (`pfb_feed_credentials_move()`). Such a feed keeps its ID.
 
 A changed `url` in the catalog therefore also decides which stored feeds an upgrade recognises.
 

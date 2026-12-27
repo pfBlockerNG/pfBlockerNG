@@ -22,7 +22,7 @@
 // The credential sets of feeds (issue #4983): what the Credentials page stores, and how a Groups page's feed uses a set.
 
 const PFB_CREDENTIALS_PAGE = '/pfblockerng/pfblockerng_credentials.php';
-// The config.xml section of each kind of group, by the name the pages show
+// Each type of feed by the name the pages show, with the config.xml section that its groups had before issue #6119
 const PFB_CREDENTIALS_GROUPS = ['IPv4' => 'pfblockernglistsv4', 'IPv6' => 'pfblockernglistsv6', 'DNSBL' => 'pfblockerngdnsbl'];
 // What a secret or a header holds. pfSense 2.8 writes an accented letter as an entity XML does not know, then restores its last backup of config.xml
 const PFB_CREDENTIALS_TEXT = '/^[\x20-\x7e]*$/D';
@@ -168,38 +168,6 @@ function pfb_feed_source_columns(array $row): array {
 }
 
 /**
- * The upgrade's links (issue #5692): each stored feed with exactly the source of one catalog feed takes it from the catalog from now on, so
- * it downloads what it did. Two catalog feeds with one source are told apart by the name.
- *
- * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL groups, by config path
- * @return ?array<string, array<mixed>> the sections that changed, NULL for none
- */
-function pfb_catalog_feeds_link(array $sections): ?array {
-	$changed = [];
-	foreach (PFB_CREDENTIALS_GROUPS as $kind => $section) {
-		$path = "installedpackages/{$section}/config";
-		$feeds = pfb_catalog_feeds(strtolower($kind));
-		foreach (is_array($sections[$path] ?? NULL) ? $sections[$path] : [] as $g => $group) {
-			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $r => $row) {
-				if (!is_array($row) || ($row['catalog_feed'] ?? '') !== '') {
-					continue;
-				}
-				$same = array_filter($feeds, static fn(array $feed): bool => ($row['url'] ?? '') === $feed['url'] && pfb_catalog_source_usable($row, $feed)
-					&& pfb_feed_source_cells($row) == pfb_feed_source_cells(pfb_catalog_feed_row($feed)));
-				if (count($same) > 1) {
-					$same = array_filter($same, static fn(array $feed): bool => $feed['header'] === ($row['header'] ?? ''));
-				}
-				if (count($same) === 1) {
-					$sections[$path][$g]['row'][$r] = pfb_catalog_row_link($row, reset($same));
-					$changed[$path] = $sections[$path];
-				}
-			}
-		}
-	}
-	return $changed === [] ? NULL : $changed;
-}
-
-/**
  * A stored feed's source $url as the source $catalog_url of a catalog feed, keeping its own http or https, when the two differ only in a
  * login, or in a key and what $url adds right after it, as feeds added before the catalog had credential sets do; else $url.
  */
@@ -247,13 +215,13 @@ function pfb_catalog_feed_values(string $url, array $feed): ?array {
 }
 
 /**
- * The stored lists in $sections with each feed that has its key or login in a catalog feed's source moved to the provider's credential
- * set. A set keeps a value it has: a feed with another one stays as it is. Of two feeds with different keys, an enabled one goes first.
+ * The stored feeds in $sections, or the rows of the groups of an earlier version, with each key or login that is in a catalog feed's source
+ * moved to the provider's credential set. A set keeps a value it has: a feed with another one stays as it is. Of two feeds with different keys, one in use goes first.
  * A FLEX feed stays as it is: Core never relaxes the certificate check for a feed with a set, so it would no longer download.
  *
- * @param array<string, mixed> $sections the credential sets and the IPv4, IPv6 and DNSBL groups, by config path
+ * @param array<string, mixed> $sections the credential sets, and the feeds with their groups or the groups of an earlier version, by config path
  * @return array{0: array<string, array<mixed>>, 1: list<array{0: string, 1: string}>, 2: list<array{0: string, 1: string}>} the sections
- *   that changed; each moved feed, `<kind> | <group> | <feed>`, with its set; each feed whose set holds another value, with that set
+ *   that changed; each moved feed, `<kind> | <feed>` or `<kind> | <group> | <feed>`, with its set; each feed whose set holds another value, with that set
  */
 function pfb_feed_credentials_convert(array $sections): array {
 	$catalog = pfb_feeds_catalog();
@@ -267,23 +235,36 @@ function pfb_feed_credentials_convert(array $sections): array {
 
 	$rows = [];
 	$text = static fn(mixed $v): string => is_scalar($v) ? (string) $v : '';
+	$list = static fn(string $path): array => is_array($sections[$path] ?? NULL) ? $sections[$path] : [];
+	$add = static function (string $path, array $at, mixed $row, string $name, bool $off) use (&$rows, $text): void {
+		if (is_array($row) && is_string($row['url'] ?? NULL) && ($row['credential'] ?? '') === '' && ($row['state'] ?? '') !== 'Flex'
+		    && is_string($row['format'] ?? '') && !in_array(strtolower($row['format'] ?? ''), PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)) {
+			$rows[] = [$path, $at, $row, "{$name} | " . $text($row['name'] ?? $row['header'] ?? ''), $off];
+		}
+	};
 	foreach (PFB_CREDENTIALS_GROUPS as $kind => $section) {
 		$path = "installedpackages/{$section}/config";
-		foreach (is_array($sections[$path] ?? NULL) ? $sections[$path] : [] as $g => $group) {
+		foreach ($list($path) as $g => $group) {
 			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $r => $row) {
-				if (is_array($row) && is_string($row['url'] ?? NULL) && ($row['credential'] ?? '') === '' && ($row['state'] ?? '') !== 'Flex'
-				    && is_string($row['format'] ?? '') && !in_array(strtolower($row['format'] ?? ''), PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)) {
-					$rows[] = [$path, $g, $r, $row, "{$kind} | " . $text($group['aliasname'] ?? '') . ' | ' . $text($row['header'] ?? ''),
-						in_array('Disabled', [$group['action'] ?? '', $row['state'] ?? ''], TRUE)];
-				}
+				$add($path, [$g, 'row', $r], $row, "{$kind} | " . $text($group['aliasname'] ?? ''), in_array('Disabled', [$group['action'] ?? '', $row['state'] ?? ''], TRUE));
 			}
 		}
+		$used = [];
+		foreach ($list('installedpackages/' . PFB_GROUPS_SECTIONS[strtolower($kind)] . '/config') as $group) {
+			foreach (is_array($group) && ($group['action'] ?? '') !== 'Disabled' && is_array($group['item'] ?? NULL) ? $group['item'] : [] as $entry) {
+				$used[] = is_array($entry) && ($entry['state'] ?? '') !== 'Disabled' ? $entry['feed'] ?? NULL : NULL;
+			}
+		}
+		$path = 'installedpackages/' . PFB_FEEDS_SECTIONS[strtolower($kind)] . '/config';
+		foreach ($list($path) as $n => $feed) {
+			$add($path, [$n], $feed, $kind, !in_array($feed['id'] ?? '', $used, TRUE));
+		}
 	}
-	usort($rows, static fn(array $a, array $b): int => $a[5] <=> $b[5]);
+	usort($rows, static fn(array $a, array $b): int => $a[4] <=> $b[4]);
 
 	$held = pfb_credential_sets();
 	$new = $changed = $moved = $kept = [];
-	foreach ($rows as [$path, $g, $r, $row, $name]) {
+	foreach ($rows as [$path, $at, $row, $name]) {
 		foreach ($feeds as $feed) {
 			$values = pfb_catalog_feed_values($row['url'], $feed);
 			if ($values === NULL) {
@@ -296,7 +277,7 @@ function pfb_feed_credentials_convert(array $sections): array {
 			} else {
 				$new[$set] = ($new[$set] ?? []) + array_diff_key($values, $has);
 				$held[$set] = $values + $has;
-				$sections[$path][$g]['row'][$r] = pfb_feed_source_cells(pfb_catalog_feed_row($feed)) + $row;
+				array_set_path($sections[$path], implode('/', $at), pfb_feed_source_cells(pfb_catalog_feed_row($feed)) + $row);
 				$changed[$path] = $sections[$path];
 				$moved[] = [$name, $set];
 			}
@@ -353,7 +334,7 @@ function pfb_feed_credentials_move(): ?string {
 
 /** @return array<string, array<mixed>> the stored sections pfb_feed_credentials_convert() works on, by config path */
 function pfb_feed_credentials_sections(): array {
-	$paths = [PFB_SECTIONS['credentials'], ...array_map(static fn(string $s): string => "installedpackages/{$s}/config", array_values(PFB_CREDENTIALS_GROUPS))];
+	$paths = [PFB_SECTIONS['credentials'], ...array_map(static fn(string $s): string => "installedpackages/{$s}/config", [...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS)])];
 	return array_map(PfbConfig::readSection(...), array_combine($paths, $paths));
 }
 
@@ -383,19 +364,17 @@ function pfb_credential_sets(): array {
 /**
  * The feeds and hooks that name each credential set, in any state: a disabled feed or hook keeps its set.
  *
- * @return array<string, list<string>> set => each feed as `<kind>: <group> / <header>`, then each hook as `Hook: <description or script>`
+ * @return array<string, list<string>> set => each feed as `<kind>: <name>`, then each hook as `Hook: <description or script>`
  */
 function pfb_credential_set_uses(): array {
 	$uses = [];
-	foreach (PFB_CREDENTIALS_GROUPS as $kind => $section) {
-		$feeds = pfb_catalog_feeds(strtolower($kind));
-		foreach (PfbConfig::readSection("installedpackages/{$section}/config") as $group) {
-			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
-				// the stored one too: Core falls back to it where its catalog lacks the feed (issue #5692)
-				$sets = is_array($row) ? [$row['credential'] ?? '', pfb_catalog_row_now($row, $feeds)['credential'] ?? ''] : [];
-				foreach (array_unique(array_filter($sets, static fn(mixed $set): bool => is_string($set) && $set !== '')) as $set) {
-					$uses[$set][] = "{$kind}: " . ($group['aliasname'] ?? '') . ' / ' . ($row['header'] ?? '');
-				}
+	foreach (array_keys(PFB_CREDENTIALS_GROUPS) as $kind) {
+		$catalog = pfb_catalog_feeds(strtolower($kind));
+		foreach (array_filter(pfb_shared_feeds_stored('feeds/' . strtolower($kind), 0), 'is_array') as $feed) {
+			// the stored one too: Core falls back to it where its catalog lacks the feed (issue #5692)
+			$sets = [$feed['credential'] ?? '', $catalog[is_string($feed['id'] ?? NULL) ? $feed['id'] : '']['credential'] ?? ''];
+			foreach (array_unique(array_filter($sets, static fn(mixed $set): bool => is_string($set) && $set !== '')) as $set) {
+				$uses[$set][] = "{$kind}: " . ($feed['name'] ?? '');
 			}
 		}
 	}
