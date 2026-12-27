@@ -173,15 +173,21 @@ final class EditListScriptsPageTest extends TestCase
 	 * Scenario: the scripts pfBlockerNG ships are Core's built-ins.
 	 * Given Core has a built-in ip_pre_pfB_AWS_EU.star,
 	 * When the editor lists, loads, saves, deletes or creates that name,
-	 * Then it never shows or touches the built-in, and refuses a new script the built-in would shadow.
+	 * Then it shows the built-in apart from the admin's scripts (issue #6132), never changes it, and refuses a new script it would shadow.
 	 */
-	public function testTheEditorIgnoresBuiltinScriptsAndRefusesTheirNames(): void
+	public function testTheEditorShowsBuiltinScriptsButNeverChangesThem(): void
 	{
 		$this->core->scripts['ip_pre_pfB_AWS_EU.star'] = ["shipped\n", TRUE];
+		$this->core->scripts['ip_pre_mine.star'] = ["mine\n", FALSE];
 
 		$listed = $this->request([]);
-		$this->assertSame([], pfb_list_scripts('ip_pre', $listed['scripts']));
-		$this->assertNotSame([], $this->request([], ['group' => 'ip_pre', 'script' => 'ip_pre_pfB_AWS_EU.star'])['errors']);
+		$this->assertSame(['ip_pre_mine.star' => 'ip_pre_mine.star'], pfb_list_scripts('ip_pre', $listed['scripts']));
+		$this->assertSame(['ip_pre_pfB_AWS_EU.star' => 'ip_pre_pfB_AWS_EU.star'], pfb_list_scripts('ip_pre', $listed['scripts'], TRUE));
+		$this->assertSame([], pfb_list_scripts('ip_post', $listed['scripts'], TRUE), 'a shipped script belongs to its own group only');
+		$loaded = $this->request([], ['group' => 'ip_pre', 'script' => 'ip_pre_pfB_AWS_EU.star']);
+		$this->assertSame([[], 'ip_pre', 'ip_pre_pfB_AWS_EU.star', "shipped\n"],
+			[$loaded['errors'], $loaded['sel_group'], $loaded['sel_script'], $loaded['content']]);
+		$this->assertNotSame([], $this->request([], ['group' => 'ip_post', 'script' => 'ip_pre_pfB_AWS_EU.star'])['errors']);
 		$this->assertNotSame([], $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre',
 			'pfb_els_cur_script' => 'ip_pre_pfB_AWS_EU.star', 'pfb_els_content' => "edited\n"])['errors']);
 		$this->assertFalse(pfb_list_script_delete('ip_pre_pfB_AWS_EU.star', 'ip_pre', $this->core));
@@ -190,7 +196,7 @@ final class EditListScriptsPageTest extends TestCase
 			'pfb_els_new_lang' => 'star']);
 		$this->assertStringContainsString('pfBlockerNG ships', implode(' ', $state['errors']));
 		$this->assertNull($state['redirect']);
-		$this->assertSame(['ip_pre_pfB_AWS_EU.star' => "shipped\n"], $this->stored());
+		$this->assertSame(['ip_pre_pfB_AWS_EU.star' => "shipped\n", 'ip_pre_mine.star' => "mine\n"], $this->stored());
 
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
 			'pfb_els_new_lang' => 'sh']);

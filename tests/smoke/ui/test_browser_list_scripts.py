@@ -108,6 +108,33 @@ def test_a_starlark_list_script_is_created_edited_and_deleted(
     expect(page.locator(f"tr[data-pfb-list-script='{probe_list_script}']")).to_have_count(0, timeout=JS_TIMEOUT_MS)
 
 
+def test_a_shipped_list_script_is_shown_to_read_only(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, probe_list_script: str
+) -> None:
+    """A script pfBlockerNG ships is listed and opens to read, without Save or Delete (issue #6132).
+
+    The administrator's own script has both, so their absence belongs to the shipped one.
+    """
+    page = browser_page
+    editor = page.locator("#pfb_hook_editor_content")
+    own = page.locator(f"tr[data-pfb-list-script='{probe_list_script}']")
+    expect(own.locator(".fa-trash-can")).to_have_count(1, timeout=JS_TIMEOUT_MS)
+    expect(page.locator("[name='pfb_els_save']")).to_have_count(1, timeout=JS_TIMEOUT_MS)
+
+    shipped = page.locator("table[data-pfb-list-script-table='ip_pre'] tr[data-pfb-list-script^='ip_pre_pfB_']").first
+    expect(shipped).to_be_visible(timeout=JS_TIMEOUT_MS)
+    expect(shipped.locator(".fa-trash-can")).to_have_count(0, timeout=JS_TIMEOUT_MS)
+    name = shipped.get_attribute("data-pfb-list-script")
+    shipped.locator("a").click()
+    _settle(page)
+    expect(page.locator("#pfb_els_cur_script")).to_have_value(name or "", timeout=JS_TIMEOUT_MS)
+    expect(editor).to_be_visible(timeout=JS_TIMEOUT_MS)
+    expect(editor).to_have_value(re.compile(r"def transform\("), timeout=JS_TIMEOUT_MS)
+    expect(editor).not_to_be_editable(timeout=JS_TIMEOUT_MS)
+    expect(page.locator("[name='pfb_els_save']")).to_have_count(0, timeout=JS_TIMEOUT_MS)
+    page.screenshot(path=str(screenshot_dir / "edit_list_scripts_shipped.png"), full_page=True)
+
+
 def test_the_ip_list_editor_offers_a_starlark_post_script(
     browser_page: Page, webui: WebUI, probe_list_script: str
 ) -> None:
