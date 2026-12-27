@@ -127,7 +127,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     page = _simulate(webui, f"https://{names.denied}/x", CLIENT_LAN_IP)
     report = _report(page)
     assert no_address in report and f"Kids blocks the domain: {names.denied}" in report
-    assert f"Take {names.denied} out of the denied domains of Kids." in report
+    assert f"Remove {names.denied} from the denied domains of Kids." in report
     solutions = page[page.index('id="pfb-sim-solutions"') :]
     link = re.search(r'href="(/pfblockerng/pfblockerng_group_policies\.php\?act=policy&amp;id=[^"]+)"', solutions)
     assert link, solutions[:1500]
@@ -150,7 +150,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
 
     # An IPv4-only name has no IPv6 address, which is no block
     report = _report(_simulate(webui, names.denied, OTHER_CLIENT, qtype="AAAA"))
-    assert "DNS gives the client no IPv6 address of the target. Simulate again with Query Type A for IPv4." in report
+    assert "DNS gives the client no IPv6 address for the target. Simulate again with Query Type A for IPv4." in report
 
     # The firewall's own address: the connection starts there, and comes in on no interface
     report = _report(_simulate(webui, FREE_IP, PFSENSE_LAN_IP))
@@ -171,7 +171,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     # Without a client: Baseline, which does not deny the domain, and no firewall
     report = _report(_simulate(webui, names.denied))
     assert "Client: none" in report and "Kids blocks" not in report
-    assert "Whether the client reaches the target is not known." in report
+    assert "Whether the client reaches the target is unknown." in report
 
     # A value that cannot be used is refused, and stays in the form
     page = _simulate(webui, "", "kid's tablet", port="70000")
@@ -265,12 +265,9 @@ def test_a_row_of_reports_opens_the_simulator_with_its_values(webui: WebUI, name
     came = {"direction": "in", "port": "22", "interface": "wan"}
     report = _report(_simulate(webui, rows.wan_ip, BLOCKED_IP, **came))
     assert "Direction: Incoming" in report and "Connection: TCP 22, in on WAN" in report
-    assert (
-        "A list that pfBlockerNG blocks holds the address." in report
-        and f"{IP_ALIAS} (deny): holds {BLOCKED_IP}" in report
-    )
+    assert "Blocked by a pfBlockerNG IP list." in report and f"{IP_ALIAS} (deny): holds {BLOCKED_IP}" in report
     assert f"Firewall: {rows.wan_ip} [Blocked]" in report
-    assert "No list holds the address." in _report(_simulate(webui, rows.wan_ip, FREE_IP, **came))
+    assert "Not in any IP list." in _report(_simulate(webui, rows.wan_ip, FREE_IP, **came))
     refused = html.unescape(input_errors_block(_simulate(webui, names.denied, FREE_IP, **came)) or "")
     assert "Target must be an IPv4 or IPv6 address when the connection comes in." in refused, refused
 

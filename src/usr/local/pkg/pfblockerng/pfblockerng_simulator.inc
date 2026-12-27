@@ -19,26 +19,55 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// The traffic simulator of the Diagnostics page (issue #4301): why a client does or does not reach a target. Core answers for DNS and the
-// IP lists (SimulateTraffic), the Outpost for pf's rules (SimulateFirewall; docs/misc/core-api-protocol.md). Nothing is decided here: the
-// codes become words, once, for both the page and the report.
+// The traffic simulator of the Diagnostics page (issues #4301, #6136): why a client does or does not reach a target. Core answers for DNS
+// and the IP lists (SimulateTraffic), the Outpost for pf's rules (SimulateFirewall; docs/misc/core-api-protocol.md). Nothing is decided here:
+// the codes become words via pfb_text(), once, for both the page and the report.
 
 /** At most this many addresses of a name are put to the firewall. */
 const PFB_SIMULATOR_ADDRESSES = 8;
 
-/** The statuses of a step, in words, with the label class each is shown in. */
-const PFB_SIMULATOR_STATUS = ['pass' => ['Passed', 'success'], 'alert' => ['Attention', 'warning'], 'blocked' => ['Blocked', 'danger'],
-	'skipped' => ['Skipped', 'default'], 'unknown' => ['Not known', 'warning'], 'error' => ['Failed', 'danger']];
+/** Label classes for step statuses. */
+const PFB_SIMULATOR_STATUS_CLASS = ['pass' => 'success', 'alert' => 'warning', 'blocked' => 'danger',
+	'skipped' => 'default', 'unknown' => 'warning', 'error' => 'danger'];
 
 const PFB_SIMULATOR_QTYPES = ['A', 'AAAA'];
-const PFB_SIMULATOR_PROTOCOLS = ['tcp' => 'TCP', 'udp' => 'UDP', 'icmp' => 'ICMP (ping)'];
-const PFB_SIMULATOR_DIRECTIONS = ['out' => 'Outgoing', 'in' => 'Incoming'];
 
 /** The query types that a client asks to connect to the name; '' is that of an old row. */
 const PFB_SIMULATOR_CONNECTS = ['', 'A', 'AAAA', 'ANY', 'CNAME', 'HTTPS', 'SVCB'];
 
 /** The fields that a link of Reports fills in; pfb_simulator_prefill() takes no other. */
 const PFB_SIMULATOR_LINKED = ['target', 'client', 'direction', 'qtype', 'proto', 'port', 'interface'];
+
+/** Localized protocol choices for the Traffic Simulator form and summaries. @return array<string, string> */
+function pfb_simulator_protocols(): array {
+	return [
+		'tcp'  => pfb_text('diagnostics.simulator.proto.tcp'),
+		'udp'  => pfb_text('diagnostics.simulator.proto.udp'),
+		'icmp' => pfb_text('diagnostics.simulator.proto.icmp'),
+	];
+}
+
+/** Localized direction choices for the Traffic Simulator form and summaries. @return array<string, string> */
+function pfb_simulator_directions(): array {
+	return [
+		'out' => pfb_text('diagnostics.simulator.direction.out'),
+		'in'  => pfb_text('diagnostics.simulator.direction.in'),
+	];
+}
+
+/** Localized status word and Bootstrap label class for a step status. @return array{string, string} */
+function pfb_simulator_status_label(string $status): array {
+	$word = match ($status) {
+		'pass'    => pfb_text('diagnostics.simulator.status.pass'),
+		'alert'   => pfb_text('diagnostics.simulator.status.alert'),
+		'blocked' => pfb_text('diagnostics.simulator.status.blocked'),
+		'skipped' => pfb_text('diagnostics.simulator.status.skipped'),
+		'unknown' => pfb_text('diagnostics.simulator.status.unknown'),
+		'error'   => pfb_text('diagnostics.simulator.status.error'),
+		default   => $status,
+	};
+	return [$word, PFB_SIMULATOR_STATUS_CLASS[$status] ?? 'default'];
+}
 
 /**
  * The icon of a row of Reports that opens the simulator with the row's values, or '' for traffic that it does not simulate: what opens no
@@ -72,7 +101,7 @@ function pfb_simulator_link(string $target, string $client, array $row = []): st
 		$fields['interface'] = $row['interface'] ?? '';
 	}
 	$query = http_build_query(array_combine(array_map(static fn (string $name): string => "sim_{$name}", array_keys($fields)), $fields));
-	return '<a class="fa-solid fa-route icon-pointer" title="' . gettext('Click to simulate this traffic as it would go now.') . '" target="_blank" rel="noopener noreferrer"'
+	return '<a class="fa-solid fa-route icon-pointer" title="' . htmlspecialchars(pfb_text('diagnostics.simulator.report_link.title'), ENT_QUOTES) . '" target="_blank" rel="noopener noreferrer"'
 	    . ' href="/pfblockerng/pfblockerng_diagnostics.php?' . htmlspecialchars($query, ENT_QUOTES) . '"></a>';
 }
 
@@ -120,21 +149,22 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 	$errors = [];
 	$params = ['target' => $field('target'), 'qtype' => $field('qtype', 'A')];
 	if ($params['target'] === '') {
-		$errors[] = gettext('Target: enter a URL, a domain or an IP address.');
+		$errors[] = pfb_text('diagnostics.simulator.error.target');
 	}
 	if (!in_array($params['qtype'], PFB_SIMULATOR_QTYPES, TRUE)) {
-		$errors[] = gettext('Query Type: choose one of the list.');
+		$errors[] = pfb_text('diagnostics.simulator.error.qtype');
 	}
 	$client = $field('client');
 	// Not is_ipaddr(): it takes any text after the `%` of a link-local address, and pfSense's route_get() puts that into a shell command
 	if ($client !== '' && filter_var($client, FILTER_VALIDATE_IP) === FALSE) {
-		$errors[] = gettext('Client: enter an IPv4 or IPv6 address.');
+		$errors[] = pfb_text('diagnostics.simulator.error.client');
 	} elseif ($client !== '') {
 		$params['client'] = $client = pfb_ipv4_from_mapped($client) ?? (string) inet_ntop((string) inet_pton($client));
 	}
 	$direction = $field('direction', 'out');
-	if (!isset(PFB_SIMULATOR_DIRECTIONS[$direction])) {
-		$errors[] = gettext('Direction: choose one of the list.');
+	$directions = pfb_simulator_directions();
+	if (!isset($directions[$direction])) {
+		$errors[] = pfb_text('diagnostics.simulator.error.direction');
 	} elseif ($direction === 'in') {
 		$params['direction'] = 'ingress';
 	}
@@ -142,14 +172,15 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 	if (($time = $field('time')) !== '') {
 		$at = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $time);
 		if ($at === FALSE || $at->format('Y-m-d\TH:i') !== $time) {
-			$errors[] = gettext('Time: enter a date and a time.');
+			$errors[] = pfb_text('diagnostics.simulator.error.time');
 		} else {
 			$params['time'] = $at->getTimestamp();
 		}
 	}
 	$proto = $field('proto', 'tcp');
-	if (!isset(PFB_SIMULATOR_PROTOCOLS[$proto])) {
-		$errors[] = gettext('Protocol: choose one of the list.');
+	$protocols = pfb_simulator_protocols();
+	if (!isset($protocols[$proto])) {
+		$errors[] = pfb_text('diagnostics.simulator.error.proto');
 	}
 	if (($port = $field('port')) === '') {
 		// Core takes the host of a URL alone. A bare IPv6 address has more than one colon, and no port.
@@ -157,7 +188,7 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 		$port = ($url[2] ?? '') !== '' ? $url[2] : (strtolower($url[1] ?? '') === 'http' ? '80' : '443');
 	}
 	if ($proto !== 'icmp' && !(ctype_digit($port) && is_port($port))) { // is_port() takes the name of a service too
-		$errors[] = gettext('Port: enter a number from 1 to 65535.');
+		$errors[] = pfb_text('diagnostics.simulator.error.port');
 	}
 	$interface = $field('interface');
 	if ($interface === '') {
@@ -168,12 +199,14 @@ function pfb_simulator_input(array $form, callable $behind, array $interfaces): 
 	} elseif (isset($interfaces[$interface])) {
 		$interface = $device($interface);
 	} else {
-		$errors[] = gettext('Interface: choose one of the list.');
+		$errors[] = pfb_text('diagnostics.simulator.error.interface');
 	}
 	$from = match ($interface) {
 		'' => '',
-		'self' => gettext('from this firewall'),
-		default => sprintf(gettext('in on %s'), $interfaces[array_search($interface, array_map($device, array_combine(array_keys($interfaces), array_keys($interfaces))), TRUE)] ?? $interface),
+		'self' => pfb_text('diagnostics.simulator.origin.self'),
+		default => pfb_text('diagnostics.simulator.origin.interface', [
+			'interface' => $interfaces[array_search($interface, array_map($device, array_combine(array_keys($interfaces), array_keys($interfaces))), TRUE)] ?? $interface,
+		]),
 	};
 	return [$params, ['proto' => $proto, 'port' => (int) $port, 'interface' => $interface, 'from' => $from], $errors];
 }
@@ -204,15 +237,21 @@ function pfb_simulator_behind(string $client): string {
  * @param array{proto: string, port: int, interface: string, from: string} $traffic
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @param callable(): array<int|string, string> $rules the descriptions of pf's rules, by number (pfb_simulator_rules())
- * @return array{error: string}|array{input: list<string>, status: string, verdict: string, findings: list<string>,
- *   steps: list<array{title: string, status: string, text: string, details: list<string>}>,
+ * @return array{error: string}|array{input: list<string>, meta: array{tuple: string, final_tuple: string, items: list<array{label: string, value: string}>},
+ *   status: string, verdict: string, findings: list<string>, omit_findings: bool,
+ *   steps: list<array{phase: string, id: string, title: string, status: string, text: string, details: list<string>,
+ *     groups?: list<array{heading: string, items: list<string>}>, ordered?: bool, mono?: bool}>,
  *   solutions: list<array{text: string, url: string, page: string, guardrails: list<string>}>}
  */
 function pfb_simulate(array $params, array $traffic, callable $call, callable $rules): array {
 	$reply = $call('SimulateTraffic', $params, NULL, 30);
 	if (($failure = pfb_update_core_failure($reply)) !== NULL) {
 		$wrong = $reply['body']['error']['fieldErrors'][0] ?? [];
-		$name = ['target' => gettext('Target'), 'client' => gettext('Client')][$wrong['field'] ?? ''] ?? '';
+		$name = match ($wrong['field'] ?? '') {
+			'target' => pfb_text('diagnostics.simulator.field.target'),
+			'client' => pfb_text('diagnostics.simulator.field.client'),
+			default => '',
+		};
 		return ['error' => $name === '' ? $failure : "{$name} {$wrong['message']}."];
 	}
 	$answer = $reply['body'];
@@ -231,196 +270,303 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 	if ($incoming) { // the lists looked at the client
 		$lists['details'] = [['address' => $answer['input']['target']]];
 	}
-	$firewall = pfb_simulator_firewall($lists, $params['client'] ?? '', $traffic, $call, $rules);
+	[$firewall, $finalTuple] = pfb_simulator_firewall($lists, $params['client'] ?? '', $traffic, $call, $rules);
 	[$status, $verdict] = pfb_simulator_verdict($answer['diagnosis'], array_column($firewall, 'status'), $params['qtype'],
 	    (array_column($answer['segments'], 'details', 'id')['answer']['rcode'] ?? '') !== 'NXDOMAIN');
 
 	$findings = array_map('pfb_simulator_finding', $answer['diagnosis']);
 	if ($unstopped = $status === 'pass' && array_intersect(array_column($answer['diagnosis'], 'code'), ['blocked', 'some_blocked']) !== []) {
-		$findings[] = gettext('No firewall rule stops this connection because of a list.');
+		$findings[] = pfb_text('diagnostics.simulator.finding.unstopped');
 	}
+	$onlyNone = count($answer['diagnosis']) === 1 && ($answer['diagnosis'][0]['layer'] ?? '') === '' && ($answer['diagnosis'][0]['code'] ?? '') === 'none';
 
 	$input = $answer['input'];
-	$asked = [gettext('Target') . ": {$input['target']}",
-		gettext('Client') . ': ' . ($input['client'] ?? gettext('none, so the DNS answer is that of Baseline alone')),
-		...($incoming ? [gettext('Direction') . ': ' . PFB_SIMULATOR_DIRECTIONS['in']] : []),
-		gettext('Time') . ': ' . date('Y-m-d H:i T', $input['time']),
-		gettext('Query Type') . ": {$input['qtype']}",
-		gettext('Connection') . ': ' . PFB_SIMULATOR_PROTOCOLS[$traffic['proto']] . ($traffic['proto'] === 'icmp' ? '' : " {$traffic['port']}")
-		    . ($traffic['from'] === '' ? '' : ", {$traffic['from']}")];
-	return ['input' => $asked, 'status' => $status, 'verdict' => $verdict, 'findings' => $findings,
-		'steps' => [...$steps, ...$firewall], 'solutions' => $unstopped ? [] : array_map('pfb_simulator_solution', $answer['solutions'])];
+	$protocols = pfb_simulator_protocols();
+	$directions = pfb_simulator_directions();
+	$isAddress = ($input['kind'] ?? 'domain') === 'address';
+	$protoText = $protocols[$traffic['proto']] . ($traffic['proto'] === 'icmp' ? '' : " {$traffic['port']}");
+	$connValue = $protoText . ($traffic['from'] === '' ? '' : ", {$traffic['from']}");
+
+	$items = [
+		['label' => pfb_text('diagnostics.simulator.field.target'), 'value' => (string) $input['target']],
+		['label' => pfb_text('diagnostics.simulator.field.client'), 'value' => $input['client'] ?? pfb_text('diagnostics.simulator.input.no_client')],
+	];
+	if ($incoming) {
+		$items[] = ['label' => pfb_text('diagnostics.simulator.field.direction'), 'value' => $directions['in']];
+	}
+	$items[] = ['label' => pfb_text('diagnostics.simulator.field.time'), 'value' => date('Y-m-d H:i T', $input['time'])];
+	if (!$isAddress) {
+		$items[] = ['label' => pfb_text('diagnostics.simulator.field.qtype'), 'value' => (string) $input['qtype']];
+	}
+	$items[] = ['label' => pfb_text('diagnostics.simulator.field.connection'), 'value' => $connValue];
+
+	$asked = array_map(static fn (array $item): string => "{$item['label']}: {$item['value']}", $items);
+	$src = isset($input['client']) && $input['client'] !== '' ? (string) $input['client'] : '';
+	$dst = (string) $input['target'];
+	if ($traffic['proto'] !== 'icmp') {
+		$dst = (is_ipaddrv6($dst) ? "[{$dst}]" : $dst) . ":{$traffic['port']}";
+	}
+	$tuple = strtoupper($traffic['proto']) . ' ' . ($src !== '' ? "{$src} → {$dst}" : $dst);
+
+	return [
+		'input' => $asked,
+		'meta' => ['tuple' => $tuple, 'final_tuple' => $finalTuple, 'items' => $items],
+		'status' => $status,
+		'verdict' => $verdict,
+		'findings' => $findings,
+		'omit_findings' => $status === 'pass' && $onlyNone && !$unstopped,
+		'steps' => [...$steps, ...$firewall],
+		'solutions' => $unstopped ? [] : array_map('pfb_simulator_solution', $answer['solutions']),
+	];
 }
 
 /** What a policy is called: its name, Baseline, or its ID when it is gone. */
 function pfb_simulator_policy(string $id): string {
-	return in_array($id, ['', 'group-policy.dnsbl.baseline'], TRUE) ? gettext('Baseline') : pfb_policy_names()[$id] ?? $id;
-}
-
-/** $texts[$code] with its `{name}`s from $params, and `{policy}` as the policy is called. A code that is not there is shown itself. */
-function pfb_simulator_text(array $texts, string $code, array $params = []): string {
-	$params += ['policy' => '', 'rule' => '', 'name' => '', 'rcode' => '', 'because' => ''];
-	$params['policy'] = pfb_simulator_policy($params['policy']);
-	$params['because'] = implode(', ', array_map('pfb_simulator_title', explode(',', $params['because'])));
-	return pfb_text_fill($texts[$code] ?? sprintf(gettext('An answer that this page does not know (%s).'), $code), $params);
+	return in_array($id, ['', 'group-policy.dnsbl.baseline'], TRUE) ? pfb_text('diagnostics.simulator.policy.baseline') : pfb_policy_names()[$id] ?? $id;
 }
 
 /** What the page calls a step. */
 function pfb_simulator_title(string $id): string {
-	return ['access' => gettext('Resolver Access Lists'), 'own_answer' => gettext('Own answers of pfB-DNS'), 'clients' => gettext('Client'),
-		'layers' => gettext('DNSBL and Group Policies'), 'resolution' => gettext('Name resolution'), 'cname' => gettext('CNAME targets'),
-		'answer' => gettext('DNS answer'), 'ip_lists' => gettext('IP lists')][$id] ?? $id;
+	return match ($id) {
+		'access'     => pfb_text('diagnostics.simulator.step.access.title'),
+		'own_answer' => pfb_text('diagnostics.simulator.step.own_answer.title'),
+		'clients'    => pfb_text('diagnostics.simulator.step.clients.title'),
+		'layers'     => pfb_text('diagnostics.simulator.step.layers.title'),
+		'resolution' => pfb_text('diagnostics.simulator.step.resolution.title'),
+		'cname'      => pfb_text('diagnostics.simulator.step.cname.title'),
+		'answer'     => pfb_text('diagnostics.simulator.step.answer.title'),
+		'ip_lists'   => pfb_text('diagnostics.simulator.step.ip_lists.title'),
+		default      => $id,
+	};
+}
+
+/** Localized verdict text shared by the `layers` and `cname` segments. */
+function pfb_simulator_verdict_code(string $code, string $policy, string $rule): ?string {
+	return match ($code) {
+		'no_match'        => pfb_text('diagnostics.simulator.step.layers.no_match'),
+		'listed'          => $rule !== ''
+			? pfb_text('diagnostics.simulator.step.layers.listed', ['policy' => $policy, 'rule' => $rule])
+			: pfb_text('diagnostics.simulator.step.layers.listed_other', ['policy' => $policy]),
+		'idn_alert'       => pfb_text('diagnostics.simulator.step.layers.idn_alert'),
+		'block'           => pfb_text('diagnostics.simulator.step.layers.block', ['policy' => $policy, 'rule' => $rule]),
+		'noaaaa'          => pfb_text('diagnostics.simulator.step.layers.noaaaa', ['policy' => $policy]),
+		'permit'          => pfb_text('diagnostics.simulator.step.layers.permit', ['policy' => $policy, 'rule' => $rule]),
+		'safesearch'      => pfb_text('diagnostics.simulator.step.layers.safesearch', ['policy' => $policy]),
+		'bypass'          => pfb_text('diagnostics.simulator.step.layers.bypass', ['policy' => $policy]),
+		'bypassed'        => pfb_text('diagnostics.simulator.step.layers.bypassed'),
+		'blocking_off'    => pfb_text('diagnostics.simulator.step.layers.blocking_off'),
+		'dnsbl_off'       => pfb_text('diagnostics.simulator.step.layers.dnsbl_off'),
+		'no_snapshot'     => pfb_text('diagnostics.simulator.step.layers.no_snapshot'),
+		'control_command' => pfb_text('diagnostics.simulator.step.layers.control_command'),
+		default           => NULL,
+	};
 }
 
 /** One of Core's segments as a step of the page. */
 function pfb_simulator_step(array $segment): array {
-	$verdicts = [
-		'no_match'         => gettext('No list has something to say of the name.'),
-		'listed'           => gettext('A list of {policy} has the name ({rule}), but something allows it.'),
-		'idn_alert'        => gettext('The name looks like another one. This only raises an alert.'),
-		'block'            => gettext('{policy} blocks the name: {rule}'),
-		'noaaaa'           => gettext('No AAAA of {policy} hides the IPv6 addresses.'),
-		'permit'           => gettext('{policy} permits the name: {rule}'),
-		'safesearch'       => gettext('SafeSearch of {policy} redirects the name.'),
-		'bypass'           => gettext('Bypass All of {policy}: no list applies.'),
-		'bypassed'         => gettext('The client is bypassed: no list applies.'),
-		'blocking_off'     => gettext('Blocking is switched off now.'),
-		'dnsbl_off'        => gettext('DNSBL is off.'),
-		'no_snapshot'      => gettext('The DNSBL has no lists yet, or they could not be read.'),
-		'control_command'  => gettext('The name is a DNSBL Control command, which is not run here.'),
-	];
-	$texts = [
-		'access' => [
-			'allowed'     => gettext('The client may ask pfB-DNS.'),
-			'denied'      => gettext('The Resolver\'s access lists deny the client: it gets no reply.'),
-			'refused'     => gettext('The Resolver\'s access lists refuse the client.'),
-			'no_client'   => gettext('No client was given, so the access lists were not asked.'),
-			'not_serving' => gettext('pfB-DNS does not serve now, so nothing is known of the DNS answer.'),
-		],
-		'own_answer' => [
-			'none'            => gettext('pfB-DNS has no answer of its own.'),
-			'answered'        => gettext('pfB-DNS answers this itself, from the firewall\'s own names.'),
-			'listener_needed' => gettext('The answer depends on the address that the client asks.'),
-		],
-		'clients' => [
-			'policies'     => gettext('These policies apply to the client.'),
-			'bypassed'     => $verdicts['bypassed'],
-			'blocking_off' => $verdicts['blocking_off'],
-			'no_client'    => gettext('No client was given, so Baseline alone applies.'),
-			'dnsbl_off'    => $verdicts['dnsbl_off'],
-			'mac_unknown'  => gettext('A User has a MAC address and that of this client is not known, so the client may be that User.'),
-			'no_snapshot'  => $verdicts['no_snapshot'],
-		],
-		'layers' => $verdicts,
-		'resolution' => [
-			'answered'    => gettext('The name was resolved.'),
-			'not_needed'  => gettext('The name need not be resolved.'),
-			'resolve_off' => gettext('The name was not resolved.'),
-			'no_answer'   => gettext('No server answered.'),
-			'timeout'     => gettext('The servers took too long.'),
-			'rcode'       => gettext('The servers answered with the error {rcode}.'),
-		],
-		'cname' => array_replace($verdicts, [
-			'not_resolved'   => gettext('The name was not resolved, so its CNAME targets are not known.'),
-			'no_cname'       => gettext('The name has no CNAME target.'),
-			'decided_before' => gettext('An earlier step decided.'),
-			'validation_off' => gettext('CNAME Validation is off.'),
-			'not_judged'     => gettext('pfB-DNS judges no CNAME target of this answer.'),
-			'loop'           => gettext('The CNAME targets go in a circle.'),
-			'too_long'       => gettext('The name has too many CNAME targets to follow.'),
-		]),
-		'answer' => [
-			'answered'   => gettext('The client gets the answer.'),
-			'nodata'     => gettext('The name has no address of this type.'),
-			'nxdomain'   => gettext('The name does not exist.'),
-			'redirected' => gettext('The client is redirected.'),
-			'blocked'    => gettext('The client does not get the addresses.'),
-			'refused'    => gettext('The client is refused.'),
-			'no_reply'   => gettext('The client gets no reply.'),
-			'rcode'      => gettext('The client gets the error {rcode}.'),
-			'unknown'    => gettext('The answer is not known, because of: {because}'),
-		],
-		'ip_lists' => [
-			'blocked'          => gettext('A list that pfBlockerNG blocks holds the address.'),
-			'some_blocked'     => gettext('A list that pfBlockerNG blocks holds some of the addresses.'),
-			'firewall_decides' => gettext('Lists hold the address, and the order of the firewall rules decides.'),
-			'unknown'          => gettext('Whether a list holds the address is not known.'),
-			'listed'           => gettext('Lists have the address, but none blocks this connection.'),
-			'no_match'         => gettext('No list holds the address.'),
-			'no_address'       => gettext('There is no address to look for.'),
-			'not_resolved'     => gettext('The addresses are not known.'),
-		],
-	];
+	$id = (string) ($segment['id'] ?? '');
+	$code = (string) ($segment['code'] ?? '');
 	$details = $segment['details'] ?? [];
-	$params = ($segment['params'] ?? []) + ['rcode' => is_string($details['rcode'] ?? NULL) ? $details['rcode'] : ''];
-	return ['title' => pfb_simulator_title($segment['id']), 'status' => $segment['status'],
-		'text' => pfb_simulator_text($texts[$segment['id']] ?? [], $segment['code'], $params),
-		'details' => match ($segment['id']) {
-			'clients' => pfb_simulator_client($details),
-			'layers', 'cname' => array_map('pfb_simulator_layer', $details),
-			'resolution' => pfb_simulator_resolution($details),
-			'answer' => array_map(static fn (array $r): string => "{$r['name']} {$r['type']} " . ($r['data'] ?? ''), $details['records'] ?? []),
-			'ip_lists' => array_merge(...array_map('pfb_simulator_address', $details)),
-			default => [],
-		}];
+	$params = $segment['params'] ?? [];
+	$policy = pfb_simulator_policy((string) ($params['policy'] ?? ''));
+	$rule = (string) ($params['rule'] ?? '');
+	$rcode = is_string($details['rcode'] ?? NULL) ? $details['rcode'] : (string) ($params['rcode'] ?? '');
+	$because = implode(', ', array_map('pfb_simulator_title', array_filter(explode(',', (string) ($params['because'] ?? '')), static fn (string $s): bool => $s !== '')));
+
+	$text = match ($id) {
+		'access' => match ($code) {
+			'allowed'     => pfb_text('diagnostics.simulator.step.access.allowed'),
+			'denied'      => pfb_text('diagnostics.simulator.step.access.denied'),
+			'refused'     => pfb_text('diagnostics.simulator.step.access.refused'),
+			'no_client'   => pfb_text('diagnostics.simulator.step.access.no_client'),
+			'not_serving' => pfb_text('diagnostics.simulator.step.access.not_serving'),
+			default       => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		'own_answer' => match ($code) {
+			'none'            => pfb_text('diagnostics.simulator.step.own_answer.none'),
+			'answered'        => pfb_text('diagnostics.simulator.step.own_answer.answered'),
+			'listener_needed' => pfb_text('diagnostics.simulator.step.own_answer.listener_needed'),
+			default           => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		'clients' => match ($code) {
+			'policies'     => !empty($details['policies'])
+				? implode(' → ', array_map('pfb_simulator_policy', $details['policies']))
+				: pfb_text('diagnostics.simulator.step.clients.policies'),
+			'bypassed'     => pfb_text('diagnostics.simulator.step.layers.bypassed'),
+			'blocking_off' => pfb_text('diagnostics.simulator.step.layers.blocking_off'),
+			'no_client'    => pfb_text('diagnostics.simulator.step.clients.no_client'),
+			'dnsbl_off'    => pfb_text('diagnostics.simulator.step.layers.dnsbl_off'),
+			'mac_unknown'  => pfb_text('diagnostics.simulator.step.clients.mac_unknown'),
+			'no_snapshot'  => pfb_text('diagnostics.simulator.step.layers.no_snapshot'),
+			default        => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		'layers' => pfb_simulator_verdict_code($code, $policy, $rule) ?? pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		'resolution' => match ($code) {
+			'answered'    => pfb_text('diagnostics.simulator.step.resolution.answered'),
+			'not_needed'  => pfb_text('diagnostics.simulator.step.resolution.not_needed'),
+			'resolve_off' => pfb_text('diagnostics.simulator.step.resolution.resolve_off'),
+			'no_answer'   => pfb_text('diagnostics.simulator.step.resolution.no_answer'),
+			'timeout'     => pfb_text('diagnostics.simulator.step.resolution.timeout'),
+			'rcode'       => pfb_text('diagnostics.simulator.step.resolution.rcode', ['rcode' => $rcode]),
+			default       => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		'cname' => pfb_simulator_verdict_code($code, $policy, $rule) ?? match ($code) {
+			'not_resolved'   => pfb_text('diagnostics.simulator.step.cname.not_resolved'),
+			'no_cname'       => pfb_text('diagnostics.simulator.step.cname.no_cname'),
+			'decided_before' => pfb_text('diagnostics.simulator.step.cname.decided_before'),
+			'validation_off' => pfb_text('diagnostics.simulator.step.cname.validation_off'),
+			'not_judged'     => pfb_text('diagnostics.simulator.step.cname.not_judged'),
+			'loop'           => pfb_text('diagnostics.simulator.step.cname.loop'),
+			'too_long'       => pfb_text('diagnostics.simulator.step.cname.too_long'),
+			default          => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		'answer' => match ($code) {
+			'answered'   => pfb_text('diagnostics.simulator.step.answer.answered'),
+			'nodata'     => pfb_text('diagnostics.simulator.step.answer.nodata'),
+			'nxdomain'   => pfb_text('diagnostics.simulator.step.answer.nxdomain'),
+			'redirected' => pfb_text('diagnostics.simulator.step.answer.redirected'),
+			'blocked'    => pfb_text('diagnostics.simulator.step.answer.blocked'),
+			'refused'    => pfb_text('diagnostics.simulator.step.answer.refused'),
+			'no_reply'   => pfb_text('diagnostics.simulator.step.answer.no_reply'),
+			'rcode'      => pfb_text('diagnostics.simulator.step.answer.rcode', ['rcode' => $rcode]),
+			'unknown'    => pfb_text('diagnostics.simulator.step.answer.unknown', ['because' => $because]),
+			default      => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		'ip_lists' => match ($code) {
+			'blocked'          => pfb_text('diagnostics.simulator.step.ip_lists.blocked'),
+			'some_blocked'     => pfb_text('diagnostics.simulator.step.ip_lists.some_blocked'),
+			'firewall_decides' => pfb_text('diagnostics.simulator.step.ip_lists.firewall_decides'),
+			'unknown'          => pfb_text('diagnostics.simulator.step.ip_lists.unknown'),
+			'listed'           => pfb_text('diagnostics.simulator.step.ip_lists.listed'),
+			'no_match'         => pfb_text('diagnostics.simulator.step.ip_lists.no_match'),
+			'no_address'       => pfb_text('diagnostics.simulator.step.ip_lists.no_address'),
+			'not_resolved'     => pfb_text('diagnostics.simulator.step.ip_lists.not_resolved'),
+			default            => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		default => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+	};
+
+	$step = [
+		'phase' => $id === 'ip_lists' ? 'ip' : 'dns',
+		'id' => $id,
+		'title' => pfb_simulator_title($id),
+		'status' => (string) $segment['status'],
+		'text' => $text,
+		'details' => [],
+	];
+	if ($id === 'clients') {
+		$step['details'] = pfb_simulator_client($details, $code !== 'policies');
+	} elseif ($id === 'layers' || $id === 'cname') {
+		$step['details'] = array_map('pfb_simulator_layer', $details);
+		$step['ordered'] = TRUE;
+	} elseif ($id === 'resolution') {
+		$step['details'] = pfb_simulator_resolution($details);
+	} elseif ($id === 'answer') {
+		$step['details'] = array_map(static fn (array $r): string => "{$r['name']} {$r['type']} " . ($r['data'] ?? ''), $details['records'] ?? []);
+		$step['mono'] = TRUE;
+	} elseif ($id === 'ip_lists') {
+		$groups = array_map('pfb_simulator_address_group', $details);
+		$step['groups'] = $groups;
+		$flat = [];
+		foreach ($groups as $g) {
+			$flat[] = $g['heading'];
+			array_push($flat, ...$g['items']);
+		}
+		$step['details'] = $flat;
+	}
+	return $step;
 }
 
-/** Who the client is, the policies that apply, in order, and why the others do not. @return list<string> */
-function pfb_simulator_client(array $client): array {
-	$why = ['disabled' => gettext('it is off'), 'missing' => gettext('something it refers to is missing'), 'not-in-group' => gettext('the client is in none of its groups'),
-		'outside-schedule' => gettext('outside its Schedule')];
+/**
+ * Who the client is and why skipped policies do not apply. When $includePolicies is true (e.g. bypassed/mac_unknown),
+ * also includes the policy list since it is not shown inline in the step summary.
+ *
+ * @return list<string>
+ */
+function pfb_simulator_client(array $client, bool $includePolicies = FALSE): array {
 	$lines = [];
 	if (($client['user'] ?? '') !== '') {
-		$lines[] = gettext('User') . ": {$client['user']}";
+		$lines[] = pfb_text('diagnostics.simulator.client.user', ['user' => (string) $client['user']]);
 	}
 	if (!empty($client['groups'])) {
 		$groups = array_column(pfb_core_policy_clients_settings()['userGroups'], 'name', 'id');
-		$lines[] = gettext('User Groups') . ': ' . implode(', ', array_map(static fn (string $id): string => $groups[$id] ?? $id, $client['groups']));
+		$lines[] = pfb_text('diagnostics.simulator.client.groups', [
+			'groups' => implode(', ', array_map(static fn (string $id): string => $groups[$id] ?? $id, $client['groups'])),
+		]);
 	}
-	if (!empty($client['policies'])) {
-		$lines[] = gettext('Policies, in order') . ': ' . implode(', ', array_map('pfb_simulator_policy', $client['policies']));
+	if ($includePolicies && !empty($client['policies'])) {
+		$lines[] = pfb_text('diagnostics.simulator.client.policies', [
+			'policies' => implode(' → ', array_map('pfb_simulator_policy', $client['policies'])),
+		]);
 	}
 	foreach ($client['skipped'] ?? [] as $policy) {
+		$why = match ($policy['why'] ?? '') {
+			'disabled'         => pfb_text('diagnostics.simulator.client.skip.disabled'),
+			'missing'          => pfb_text('diagnostics.simulator.client.skip.missing'),
+			'not-in-group'     => pfb_text('diagnostics.simulator.client.skip.not_in_group'),
+			'outside-schedule' => pfb_text('diagnostics.simulator.client.skip.outside_schedule'),
+			default            => (string) ($policy['why'] ?? ''),
+		};
 		$missing = implode(', ', array_column($policy['missing'] ?? [], 'name'));
-		$lines[] = gettext('Does not apply') . ': ' . pfb_simulator_policy($policy['policy']) . ' (' . ($why[$policy['why']] ?? $policy['why'])
-		    . ($missing === '' ? '' : ": {$missing}") . ')';
+		$reason = $why . ($missing === '' ? '' : ": {$missing}");
+		$lines[] = pfb_text('diagnostics.simulator.client.does_not_apply', [
+			'policy' => pfb_simulator_policy($policy['policy']),
+			'reason' => $reason,
+		]);
 	}
 	return $lines;
 }
 
 /** What one policy, or Baseline, did with the name asked or with a CNAME target. */
 function pfb_simulator_layer(array $layer): string {
-	$did = ['block' => gettext('blocked'), 'noaaaa' => gettext('its IPv6 addresses are hidden'), 'safesearch' => gettext('redirected by SafeSearch'),
-		'permit' => gettext('permitted'), 'bypass' => gettext('bypassed')];
 	$action = $layer['action'] ?? '';
 	$entry = static fn (array $m): string => "{$m['entry']} (" . implode(', ', array_unique([$m['group'], $m['feed']])) . ')';
 	$parts = [];
 	if ($action !== '') {
-		$parts[] = $did[$action] ?? $action;
+		$parts[] = match ($action) {
+			'block'      => pfb_text('diagnostics.simulator.layer.action.block'),
+			'noaaaa'     => pfb_text('diagnostics.simulator.layer.action.noaaaa'),
+			'safesearch' => pfb_text('diagnostics.simulator.layer.action.safesearch'),
+			'permit'     => pfb_text('diagnostics.simulator.layer.action.permit'),
+			'bypass'     => pfb_text('diagnostics.simulator.layer.action.bypass'),
+			default      => $action,
+		};
 	} elseif (isset($layer['name'])) {
-		$parts[] = sprintf(empty($layer['blocked']) ? gettext('does not block %s') : gettext('blocks %s'), $layer['name']);	// another rule can decide
+		$parts[] = empty($layer['blocked'])
+			? pfb_text('diagnostics.simulator.layer.cname.allows', ['name' => (string) $layer['name']])
+			: pfb_text('diagnostics.simulator.layer.cname.blocks', ['name' => (string) $layer['name']]);
 	} else {
 		$parts[] = match (TRUE) {
-			!empty($layer['blocked']) => gettext('blocks the name, but a stronger or an earlier rule decides'),
-			isset($layer['match']) || isset($layer['permit']) => gettext('did not decide'),
-			isset($layer['alert']) => sprintf(gettext('looks like another name: %s'), $entry($layer['alert'])),
-			default => gettext('nothing matched'),
+			!empty($layer['blocked']) => pfb_text('diagnostics.simulator.layer.overridden'),
+			isset($layer['match']) || isset($layer['permit']) => pfb_text('diagnostics.simulator.layer.did_not_decide'),
+			isset($layer['alert']) => pfb_text('diagnostics.simulator.layer.idn_alert', ['entry' => $entry($layer['alert'])]),
+			default => pfb_text('diagnostics.simulator.layer.no_match'),
 		};
 	}
 	if (isset($layer['match'])) {
-		$parts[] = sprintf(gettext('list entry %s'), $entry($layer['match']));
+		$parts[] = pfb_text('diagnostics.simulator.layer.match', ['entry' => $entry($layer['match'])]);
 	}
 	if (($layer['permit'] ?? '') !== '') {
-		$parts[] = sprintf(gettext('allowed by %s'), $layer['permit']);
+		$parts[] = pfb_text('diagnostics.simulator.layer.permit', ['permit' => (string) $layer['permit']]);
 	}
 	if (($layer['temporary'] ?? '') !== '') {
-		$parts[] = $layer['temporary'] === 'lock' ? rtrim(gettext('temporarily locked') . ': ' . ($layer['lock'] ?? ''), ': ') : gettext('temporarily unlocked');
+		if ($layer['temporary'] === 'lock') {
+			$lock = (string) ($layer['lock'] ?? '');
+			$parts[] = $lock !== ''
+				? pfb_text('diagnostics.simulator.layer.temp_lock_domain', ['domain' => $lock])
+				: pfb_text('diagnostics.simulator.layer.temp_lock');
+		} else {
+			$parts[] = pfb_text('diagnostics.simulator.layer.temp_unlock');
+		}
 	}
 	if (($layer['redirect'] ?? '') !== '') {
-		$parts[] = sprintf(gettext('to %s'), $layer['redirect']);
+		$parts[] = pfb_text('diagnostics.simulator.layer.redirect', ['target' => (string) $layer['redirect']]);
 	}
 	foreach ($layer['off'] ?? [] as $off) {
-		$parts[] = sprintf(gettext('%1$s is turned off by %2$s'), PFB_POLICY_LABELS[$off['feature']] ?? $off['feature'], pfb_simulator_policy($off['policy']));
+		$parts[] = pfb_text('diagnostics.simulator.layer.feature_off', [
+			'feature' => PFB_POLICY_LABELS[$off['feature']] ?? $off['feature'],
+			'policy' => pfb_simulator_policy($off['policy']),
+		]);
 	}
 	return pfb_simulator_policy($layer['policy'] ?? '') . ': ' . implode('; ', $parts);
 }
@@ -430,7 +576,7 @@ function pfb_simulator_resolution(array $resolution): array {
 	$lines = [];
 	foreach ($resolution['exchanges'] ?? [] as $exchange) {
 		$servers = array_map(static fn (array $s): string => $s['server'] . ' ' . ($s['error'] ?? $s['rcode'] ?? ''), $exchange['servers'] ?? []);
-		$lines[] = "{$exchange['name']}: " . (empty($exchange['cached']) ? $exchange['route'] : gettext('from the reply cache'))
+		$lines[] = "{$exchange['name']}: " . (empty($exchange['cached']) ? $exchange['route'] : pfb_text('diagnostics.simulator.resolution.cached'))
 		    . ($servers === [] ? '' : ' (' . implode(', ', array_map('trim', $servers)) . ')') . (isset($exchange['rcode']) ? ", {$exchange['rcode']}" : '');
 	}
 	if (!empty($resolution['chain'])) {
@@ -439,62 +585,90 @@ function pfb_simulator_resolution(array $resolution): array {
 	return $lines;
 }
 
-/** What the sets say of one address. @return list<string> */
-function pfb_simulator_address(array $address): array {
-	$codes = ['blocked' => gettext('a list that pfBlockerNG blocks holds it'), 'firewall_decides' => gettext('the order of the firewall rules decides'),
-		'unknown' => gettext('not known'), 'listed' => gettext('no list blocks this connection'), 'no_match' => gettext('no list holds it')];
-	$reasons = ['not_applied' => gettext('the firewall has not been given the list yet'), 'unreadable' => gettext('the list cannot be read'),
-		'not_loaded' => gettext('CrowdSec has not loaded its decisions')];
-	$lines = [$address['address'] . (($address['country'] ?? '') === '' ? '' : " ({$address['country']})") . ': ' . pfb_simulator_text($codes, $address['code'])
-	    . ($address['code'] === 'unknown' && in_array('sets', $address['unknown'], TRUE) ? gettext(', as the lists cannot all be read, or no Update has made them yet') : '')];
+/** What the sets say of one address, grouped as a heading and its nested set items. @return array{heading: string, items: list<string>} */
+function pfb_simulator_address_group(array $address): array {
+	$code = (string) ($address['code'] ?? '');
+	$codeText = match ($code) {
+		'blocked'          => pfb_text('diagnostics.simulator.address.blocked'),
+		'firewall_decides' => pfb_text('diagnostics.simulator.address.firewall_decides'),
+		'unknown'          => pfb_text('diagnostics.simulator.address.unknown'),
+		'listed'           => pfb_text('diagnostics.simulator.address.listed'),
+		'no_match'         => pfb_text('diagnostics.simulator.address.no_match'),
+		default            => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+	};
+	$heading = $address['address'] . (($address['country'] ?? '') === '' ? '' : " ({$address['country']})") . ': ' . $codeText
+	    . ($code === 'unknown' && in_array('sets', $address['unknown'], TRUE) ? pfb_text('diagnostics.simulator.address.sets_unreadable') : '');
+	$items = [];
 	foreach ($address['sets'] as $set) {
-		$line = "{$set['table']} (" . ($set['action'] ?? $set['class']) . '): ' . match ($set['state']) {
-			'held' => sprintf(gettext('holds %s'), $set['entry'] ?? ''),
-			'unlocked' => sprintf(gettext('temporarily unlocked until %s'), date('Y-m-d H:i T', $set['expires'] ?? 0)),
-			'suppressed' => gettext('kept out by Suppression'),
-			default => sprintf(gettext('not known, as %s'), $reasons[$set['reason'] ?? ''] ?? ($set['reason'] ?? '')),
+		$state = (string) ($set['state'] ?? '');
+		$stateText = match ($state) {
+			'held'       => pfb_text('diagnostics.simulator.set.held', ['entry' => (string) ($set['entry'] ?? '')]),
+			'unlocked'   => pfb_text('diagnostics.simulator.set.unlocked', ['until' => date('Y-m-d H:i T', $set['expires'] ?? 0)]),
+			'suppressed' => pfb_text('diagnostics.simulator.set.suppressed'),
+			default      => pfb_text('diagnostics.simulator.set.unknown', [
+				'reason' => match ($set['reason'] ?? '') {
+					'not_applied' => pfb_text('diagnostics.simulator.set.reason.not_applied'),
+					'unreadable'  => pfb_text('diagnostics.simulator.set.reason.unreadable'),
+					'not_loaded'  => pfb_text('diagnostics.simulator.set.reason.not_loaded'),
+					default       => (string) ($set['reason'] ?? ''),
+				},
+			]),
 		};
+		$line = "{$set['table']} (" . ($set['action'] ?? $set['class']) . "): {$stateText}";
 		if (!empty($set['feeds'])) {
-			$line .= '; ' . sprintf(gettext('from %s'), implode(', ', array_map(static fn (array $f): string => "{$f['feed']} ({$f['entry']})", $set['feeds'])));
+			$line .= '; ' . pfb_text('diagnostics.simulator.set.feeds', [
+				'feeds' => implode(', ', array_map(static fn (array $f): string => "{$f['feed']} ({$f['entry']})", $set['feeds'])),
+			]);
 		}
 		if (isset($set['reputation'])) {
-			$line .= '; ' . sprintf(gettext('blocked as a whole by Reputation: %s'), $set['reputation']['network']);
+			$line .= '; ' . pfb_text('diagnostics.simulator.set.reputation', ['network' => (string) $set['reputation']['network']]);
 		}
 		if (($set['scenario'] ?? '') !== '') {
 			$line .= "; {$set['scenario']}";
 		}
-		$lines[] = $line . (empty($set['pending']) ? '' : '; ' . gettext('a newer list waits to be applied'));
+		$items[] = $line . (empty($set['pending']) ? '' : '; ' . pfb_text('diagnostics.simulator.set.pending'));
 	}
-	return $lines;
+	return ['heading' => $heading, 'items' => $items];
 }
 
 /**
- * The firewall's steps: one for each address, as the Outpost simulates pf's loaded rules.
+ * The firewall's steps: one for each address, as the Outpost simulates pf's loaded rules, plus the translated final tuple when a single
+ * address was translated.
  *
  * @param array<string, mixed> $lists Core's ip_lists segment, with the addresses to connect to
- * @return list<array{title: string, status: string, text: string, details: list<string>}>
+ * @return array{list<array{phase: string, id: string, title: string, status: string, text: string, details: list<string>, ordered?: bool}>, string}
  */
 function pfb_simulator_firewall(array $lists, string $client, array $traffic, callable $call, callable $rules): array {
-	$step = static fn (string $address, string $status, string $text, array $details = []): array => ['title' => gettext('Firewall') . ($address === '' ? '' : ": {$address}"),
-		'status' => $status, 'text' => $text, 'details' => $details];
+	$step = static fn (string $address, string $status, string $text, array $details = []): array => [
+		'phase' => 'firewall',
+		'id' => 'firewall',
+		'title' => pfb_text('diagnostics.simulator.firewall.title') . ($address === '' ? '' : ": {$address}"),
+		'status' => $status,
+		'text' => $text,
+		'details' => $details,
+		'ordered' => TRUE,
+	];
 	$addresses = array_column($lists['details'] ?? [], 'address');
 	if ($addresses === []) {
-		return [$lists['code'] === 'no_address' ? $step('', 'skipped', gettext('There is no address to connect to.'))
-		    : $step('', 'unknown', gettext('The addresses are not known, so the rules were not asked.'))];
+		return [[$lists['code'] === 'no_address'
+			? $step('', 'skipped', pfb_text('diagnostics.simulator.firewall.no_address'))
+			: $step('', 'unknown', pfb_text('diagnostics.simulator.firewall.addresses_unknown'))], ''];
 	}
 	if ($client === '') {
-		return [$step('', 'unknown', gettext('Enter the client\'s address to simulate the firewall rules.'))];
+		return [[$step('', 'unknown', pfb_text('diagnostics.simulator.firewall.need_client'))], ''];
 	}
 	if ($traffic['interface'] === '') {
-		return [$step('', 'unknown', gettext('The interface of the client was not found. Choose one to simulate the firewall rules.'))];
+		return [[$step('', 'unknown', pfb_text('diagnostics.simulator.firewall.need_interface'))], ''];
 	}
 	$steps = [];
 	$down = NULL;
-	foreach (array_slice($addresses, 0, PFB_SIMULATOR_ADDRESSES) as $address) {
+	$finalTuple = '';
+	$tested = array_slice($addresses, 0, PFB_SIMULATOR_ADDRESSES);
+	foreach ($tested as $address) {
 		if (is_ipaddrv4($address) !== is_ipaddrv4($client)) {
 			$steps[] = $step($address, 'unknown', is_ipaddrv4($address)
-			    ? gettext('The client connects from its IPv4 address. Enter that one to simulate this connection.')
-			    : gettext('The client connects from its IPv6 address. Enter that one to simulate this connection.'));
+			    ? pfb_text('diagnostics.simulator.firewall.need_ipv4')
+			    : pfb_text('diagnostics.simulator.firewall.need_ipv6'));
 			continue;
 		}
 		$v4 = is_ipaddrv4($address);
@@ -507,17 +681,56 @@ function pfb_simulator_firewall(array $lists, string $client, array $traffic, ca
 			$reply = $call('SimulateFirewall', $packet, NULL, 10);
 			$failure = pfb_update_core_failure($reply);
 			if ($failure === NULL) {
-				$steps[] = $step($address, ...pfb_simulator_path($reply['body'], $rules(), $packet));
+				[$fwStatus, $fwText, $fwDetails, $translated] = pfb_simulator_path($reply['body'], $rules(), $packet);
+				$steps[] = $step($address, $fwStatus, $fwText, $fwDetails);
+				if (count($tested) === 1 && $translated !== '') {
+					$finalTuple = $translated;
+				}
 				continue;
 			}
 			$down = $reply['status'] === 0 ? $failure : NULL; // the others would wait as long
 		}
-		$steps[] = $step($address, 'unknown', sprintf(gettext('The firewall rules could not be simulated: %s'), $failure));
+		$steps[] = $step($address, 'unknown', pfb_text('diagnostics.simulator.firewall.failed', ['reason' => $failure]));
 	}
 	if (($more = count($addresses) - PFB_SIMULATOR_ADDRESSES) > 0) {
-		$steps[] = $step(sprintf(gettext('more addresses (%d)'), $more), 'unknown', sprintf(gettext('Only the first %d addresses are simulated.'), PFB_SIMULATOR_ADDRESSES));
+		$steps[] = $step(
+			pfb_text('diagnostics.simulator.firewall.more_title', ['count' => (string) $more]),
+			'unknown',
+			pfb_text('diagnostics.simulator.firewall.more_text', ['limit' => (string) PFB_SIMULATOR_ADDRESSES])
+		);
 	}
-	return $steps;
+	return [$steps, $finalTuple];
+}
+
+/** Localized reason why fwsim could not determine a step. */
+function pfb_simulator_fw_why(string $code): string {
+	$normalized = (string) preg_replace('/^(pf_field|iface)_.+/', '$1', $code);
+	return match ($normalized) {
+		'source_port'     => pfb_text('diagnostics.simulator.fw.why.source_port'),
+		'port'            => pfb_text('diagnostics.simulator.fw.why.port'),
+		'address'         => pfb_text('diagnostics.simulator.fw.why.address'),
+		'set', 'table'    => pfb_text('diagnostics.simulator.fw.why.table'),
+		'translation'     => pfb_text('diagnostics.simulator.fw.why.translation'),
+		'may_not_change'  => pfb_text('diagnostics.simulator.fw.why.may_not_change'),
+		'route'           => pfb_text('diagnostics.simulator.fw.why.route'),
+		'one_of_routes'   => pfb_text('diagnostics.simulator.fw.why.one_of_routes'),
+		'order'           => pfb_text('diagnostics.simulator.fw.why.order'),
+		'to_itself'       => pfb_text('diagnostics.simulator.fw.why.to_itself'),
+		'passed_twice'    => pfb_text('diagnostics.simulator.fw.why.passed_twice'),
+		'tag'             => pfb_text('diagnostics.simulator.fw.why.tag'),
+		'proxy'           => pfb_text('diagnostics.simulator.fw.why.proxy'),
+		'anchor'          => pfb_text('diagnostics.simulator.fw.why.anchor'),
+		'anchor_table'    => pfb_text('diagnostics.simulator.fw.why.anchor_table'),
+		'route_socket'    => pfb_text('diagnostics.simulator.fw.why.route_socket'),
+		'route_interface' => pfb_text('diagnostics.simulator.fw.why.route_interface'),
+		'ipsec'           => pfb_text('diagnostics.simulator.fw.why.ipsec'),
+		'ipsec_no_sa'     => pfb_text('diagnostics.simulator.fw.why.ipsec_no_sa'),
+		'ipsec_maybe'     => pfb_text('diagnostics.simulator.fw.why.ipsec_maybe'),
+		'ipsec_unread'    => pfb_text('diagnostics.simulator.fw.why.ipsec_unread'),
+		'synproxy', 'tcp_flags', 'action', 'pool', 'icmp_code', 'af_to', 'map_e', 'set_name', 'pf_field', 'iface'
+			=> pfb_text('diagnostics.simulator.fw.why.option'),
+		default => rtrim(pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]), '.'),
+	};
 }
 
 /**
@@ -525,81 +738,82 @@ function pfb_simulator_firewall(array $lists, string $client, array $traffic, ca
  *
  * @param array<int|string, string> $names the descriptions of pf's rules, by number
  * @param array<string, mixed> $packet what was asked
- * @return array{string, string, list<string>} the status, the sentence and the details
+ * @return array{string, string, list<string>, string} the status, the sentence, the details, and the translated final tuple ('' if unchanged)
  */
 function pfb_simulator_path(array $result, array $names, array $packet): array {
-	$whys = [
-		'source_port'     => gettext('a rule asks for the source port, which is not known'),
-		'port'            => gettext('the port after the translation is not known'),
-		'address'         => gettext('the address after the translation is not known'),
-		'set'             => gettext('a table could not be read'),
-		'table'           => gettext('a table could not be read'),
-		'translation'     => gettext('the translation does not fit the connection'),
-		'may_not_change'  => gettext('whether the translation changes the connection is not known'),
-		'route'           => gettext('the route is not known'),
-		'one_of_routes'   => gettext('the firewall picks one of several routes'),
-		'order'           => gettext('two translations match, and the pf version decides between them'),
-		'to_itself'       => gettext('it is a connection of the firewall to itself'),
-		'passed_twice'    => gettext('what pf keeps of the first pass can drop the connection in the tunnel'),
-		'tag'             => gettext('a rule asks for a mark that Captive Portal or another service sets'),
-		'proxy'           => gettext('a service on the firewall takes the connection over'),
-		'anchor'          => gettext('the rules of another service have a condition that cannot be followed'),
-		'anchor_table'    => gettext('the rules of another service ask a table of their own'),
-		'route_socket'    => gettext('the routing table could not be read'),
-		'route_interface' => gettext('the interface of the route is not known'),
-		'ipsec'           => gettext('what IPsec does with it cannot be told'),
-		'ipsec_no_sa'     => gettext('the IPsec tunnel is not up'),
-		'ipsec_maybe'     => gettext('an IPsec tunnel may take it'),
-		'ipsec_unread'    => gettext('the IPsec policies could not be read'),
-	] + array_fill_keys(['synproxy', 'tcp_flags', 'action', 'pool', 'icmp_code', 'af_to', 'map_e', 'set_name', 'pf_field', 'iface'],
-		gettext('a rule has an option that the simulator cannot follow'));
-	$why = static fn (string $code): string => rtrim(pfb_simulator_text($whys, (string) preg_replace('/^(pf_field|iface)_.+/', '$1', $code)), '.');
-	$assumes = ['pf_limit' => gettext('a limit of the rule, such as the number of connections, is not reached'),
-		'once' => gettext('the rule, which works one time only, has not been used yet'),
-		'endpoint_independent' => gettext('the client\'s port has no older UDP translation'),
-		'source_address' => gettext('the connection leaves from the usual address of the interface')];
-	$provided = static fn (array $codes): string => $codes === [] ? '' : ' ' . sprintf(gettext('provided that %s'),
-	    implode(gettext(' and '), array_map(static fn (string $c): string => $assumes[$c] ?? $c, array_unique($codes))));
-	$by = static fn (string $id): string => $id === '' ? '' : ' ' . sprintf(gettext('by %s'),
-	    preg_match('~^filter/([0-9]+)$~D', $id, $m) === 1 && isset($names[$m[1]]) ? "\"{$names[$m[1]]}\"" : $id);
+	$assume = static fn (string $code): string => match ($code) {
+		'pf_limit'             => pfb_text('diagnostics.simulator.fw.assume.pf_limit'),
+		'once'                 => pfb_text('diagnostics.simulator.fw.assume.once'),
+		'endpoint_independent' => pfb_text('diagnostics.simulator.fw.assume.endpoint_independent'),
+		'source_address'       => pfb_text('diagnostics.simulator.fw.assume.source_address'),
+		default                => $code,
+	};
+	$provided = static fn (array $codes): string => $codes === [] ? '' : ' ' . pfb_text('diagnostics.simulator.fw.provided', [
+		'conditions' => implode(pfb_text('diagnostics.simulator.fw.and'), array_map($assume, array_unique($codes))),
+	]);
+	$by = static fn (string $id): string => $id === '' ? '' : ' ' . pfb_text('diagnostics.simulator.fw.by', [
+		'rule' => preg_match('~^filter/([0-9]+)$~D', $id, $m) === 1 && isset($names[$m[1]]) ? "\"{$names[$m[1]]}\"" : $id,
+	]);
 	$at = static function (array $end): string {
 		$port = ($end['Port']['First'] ?? 0) !== 0 && $end['Port']['First'] === $end['Port']['Last'] ? ":{$end['Port']['First']}" : '';
 		return match (TRUE) {
 			$end['Addr'] !== '' => $port !== '' && is_ipaddrv6($end['Addr']) ? "[{$end['Addr']}]" : $end['Addr'],
-			!empty($end['Among']) => sprintf(gettext('one of %s'), implode(', ', $end['Among'])),
-			default => gettext('an address of the firewall'),
+			!empty($end['Among']) => pfb_text('diagnostics.simulator.fw.one_of', ['addrs' => implode(', ', $end['Among'])]),
+			default => pfb_text('diagnostics.simulator.fw.firewall_addr'),
 		} . $port;
 	};
 	$ends = static fn (array $of): array => array_map(static fn (array $end): array => [$end['Addr'], $end['Among'] ?? [], $end['Port'] ?? ['First' => 0, 'Last' => 0]],
 	    [$of['Src'], $of['Dst']]);
 	$routes = static fn (array $step): string => implode(', ', array_map(static fn (array $r): string => match ($r['Kind']) {
-		1 => gettext('no route'),
-		2 => gettext('the firewall itself'),
-		default => sprintf(gettext('out on %s'), $r['Out']) . ($r['NextHop'] === '' ? '' : ' ' . sprintf(gettext('by %s'), $r['NextHop'])),
+		1 => pfb_text('diagnostics.simulator.fw.route.none'),
+		2 => pfb_text('diagnostics.simulator.fw.route.local'),
+		default => pfb_text('diagnostics.simulator.fw.route.out', ['interface' => (string) $r['Out']])
+		    . ($r['NextHop'] === '' ? '' : ' ' . pfb_text('diagnostics.simulator.fw.by', ['rule' => (string) $r['NextHop']])),
 	}, $step['Routes'] ?? []));
-	$actions = [gettext('no decision'), gettext('passed'), gettext('blocked'), gettext('rejected')];
+	$actions = [
+		pfb_text('diagnostics.simulator.fw.action.none'),
+		pfb_text('diagnostics.simulator.fw.action.pass'),
+		pfb_text('diagnostics.simulator.fw.action.block'),
+		pfb_text('diagnostics.simulator.fw.action.reject'),
+	];
 	$last = $lines = $given = [];
-	$before = $ends($packet);
+	$initial = $before = $ends($packet);
 	foreach ($result['Steps'] ?? [] as $step) {
 		if ($step['Kind'] === 1 && $step['Why'] === '' && $step['Rule'] === '') {
 			continue; // no translation rule matched
 		}
-		$where = [gettext('In') . ($step['After']['In'] === '' ? '' : ' ' . sprintf(gettext('on %s'), $step['After']['In'])), gettext('Routing'), gettext('To the firewall'),
-			gettext('Through'), gettext('From the firewall'), gettext('Out')][$step['Point']] ?? '?';
+		$where = match ($step['Point'] ?? -1) {
+			0 => ($step['After']['In'] ?? '') === ''
+				? pfb_text('diagnostics.simulator.fw.point.in')
+				: pfb_text('diagnostics.simulator.fw.point.in_on', ['interface' => (string) $step['After']['In']]),
+			1 => pfb_text('diagnostics.simulator.fw.point.routing'),
+			2 => pfb_text('diagnostics.simulator.fw.point.local'),
+			3 => pfb_text('diagnostics.simulator.fw.point.forward'),
+			4 => pfb_text('diagnostics.simulator.fw.point.output'),
+			5 => pfb_text('diagnostics.simulator.fw.point.out'),
+			default => '?',
+		};
 		if ($step['Why'] !== '') {
-			$what = sprintf(gettext('not known%1$s: %2$s'), $by($step['Rule']), $why($step['Why']));
+			$what = pfb_text('diagnostics.simulator.fw.step.unknown', ['by' => $by($step['Rule']), 'why' => pfb_simulator_fw_why($step['Why'])]);
 		} elseif ($step['Kind'] === 2) {
 			$what = $routes($step);
 		} elseif ($step['Kind'] === 1) {
-			$what = $ends($step['After']) === $before ? sprintf(gettext('not translated,%s'), $by($step['Rule']))
-			    : sprintf(gettext('translated%1$s, to %2$s'), $by($step['Rule']), $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']));
+			$what = $ends($step['After']) === $before
+				? pfb_text('diagnostics.simulator.fw.step.not_translated', ['by' => $by($step['Rule'])])
+				: pfb_text('diagnostics.simulator.fw.step.translated', [
+					'by' => $by($step['Rule']),
+					'tuple' => $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']),
+				]);
 		} else {
 			$what = ($actions[$step['Action']] ?? '?') . $by($step['Rule']) . (empty($step['Routes']) ? '' : ", {$routes($step)}"); // a rule with a gateway
 		}
 		$before = $ends($step['After']);
 		foreach ($step['Sets'] ?? [] as $set) {
 			if ($set['Is'] === 2) {
-				$what .= '; ' . sprintf(gettext('%1$s holds %2$s'), $set['Set'], ($set['Entry'] ?? '') === '' ? $set['Addr'] : $set['Entry']);
+				$what .= '; ' . pfb_text('diagnostics.simulator.fw.step.set_holds', [
+					'set' => (string) $set['Set'],
+					'entry' => ($set['Entry'] ?? '') === '' ? (string) $set['Addr'] : (string) $set['Entry'],
+				]);
 			}
 		}
 		$assumed = $step['Assumes'] ?? [];
@@ -609,13 +823,19 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 	}
 	$decided = $by($last['Rule'] ?? '');
 	[$status, $text] = match ($result['Verdict']) {
-		1 => ['pass', gettext('The firewall rules let the connection pass') . ($given === [] ? '' : ",{$provided($given)}") . '.'],
-		2 => ['blocked', sprintf(gettext('Blocked%s.'), $decided)],
-		3 => ['blocked', sprintf(gettext('Rejected%s.'), $decided)],
-		4 => ['blocked', gettext('There is no route to the address.')],
-		default => ['unknown', sprintf(gettext('What the firewall does is not known: %s.'), $why($last['Why'] ?? ''))],
+		1 => ['pass', $given === []
+			? pfb_text('diagnostics.simulator.fw.verdict.pass')
+			: pfb_text('diagnostics.simulator.fw.verdict.pass_provided', ['provided' => $provided($given)])],
+		2 => ['blocked', pfb_text('diagnostics.simulator.fw.verdict.blocked', ['by' => $decided])],
+		3 => ['blocked', pfb_text('diagnostics.simulator.fw.verdict.rejected', ['by' => $decided])],
+		4 => ['blocked', pfb_text('diagnostics.simulator.fw.verdict.no_route')],
+		default => ['unknown', pfb_text('diagnostics.simulator.fw.verdict.unknown', ['why' => pfb_simulator_fw_why($last['Why'] ?? '')])],
 	};
-	return [$status, $text, $lines];
+	$translated = '';
+	if (isset($result['After']['Src'], $result['After']['Dst']) && $ends($result['After']) !== $initial) {
+		$translated = $at($result['After']['Src']) . ' → ' . $at($result['After']['Dst']);
+	}
+	return [$status, $text, $lines, $translated];
 }
 
 /**
@@ -653,99 +873,137 @@ function pfb_simulator_rules(array $lines): array {
 function pfb_simulator_verdict(array $diagnosis, array $firewall, string $qtype, bool $exists): array {
 	$dns = array_column(array_filter($diagnosis, static fn (array $f): bool => $f['layer'] === 'dns'), 'code');
 	if ($exists && $dns !== [] && array_diff($dns, $qtype === 'AAAA' ? ['no_record', 'no_aaaa', 'safesearch'] : ['no_record']) === []) {
-		return ['alert', $qtype === 'AAAA' ? gettext('DNS gives the client no IPv6 address of the target. Simulate again with Query Type A for IPv4.')
-		    : gettext('DNS gives the client no IPv4 address of the target. Simulate again with Query Type AAAA for IPv6.')];
+		return ['alert', $qtype === 'AAAA'
+			? pfb_text('diagnostics.simulator.verdict.no_ipv6')
+			: pfb_text('diagnostics.simulator.verdict.no_ipv4')];
 	}
 	if (array_diff($dns, ['unknown']) !== []) {
-		return ['blocked', gettext('The client does not reach the target: DNS gives it no address.')];
+		return ['blocked', pfb_text('diagnostics.simulator.verdict.dns_blocked')];
 	}
 	if ($dns !== [] || array_diff($firewall, ['pass', 'blocked']) !== []) {
-		return ['unknown', gettext('Whether the client reaches the target is not known. The steps say why.')];
+		return ['unknown', pfb_text('diagnostics.simulator.verdict.unknown')];
 	}
 	return match (array_values(array_unique($firewall))) {
-		['pass'] => ['pass', gettext('The connection reaches the target, as far as this firewall decides it.')],
-		['blocked'] => ['blocked', gettext('The client does not reach the target: the firewall stops the connection.')],
-		default => ['alert', gettext('The client reaches only some of the addresses: the firewall stops the others.')],
+		['pass'] => ['pass', pfb_text('diagnostics.simulator.verdict.pass')],
+		['blocked'] => ['blocked', pfb_text('diagnostics.simulator.verdict.firewall_blocked')],
+		default => ['alert', pfb_text('diagnostics.simulator.verdict.partial')],
 	};
 }
 
 /** One of Core's findings. */
 function pfb_simulator_finding(array $finding): string {
-	$texts = [
-		'' => ['none' => gettext('Neither DNS nor an IP list stops the traffic.')],
-		'dns' => [
-			'blocked'           => gettext('{policy} blocks the domain: {rule}'),
-			'cname_blocked'     => gettext('{policy} blocks {name}, a CNAME target of the domain: {rule}'),
-			'no_aaaa'           => gettext('No AAAA of {policy} hides the IPv6 addresses.'),
-			'safesearch'        => gettext('SafeSearch of {policy} hides the addresses.'),
-			'refused'           => gettext('The Resolver\'s access lists refuse the client.'),
-			'no_reply'          => gettext('The Resolver\'s access lists deny the client.'),
-			'resolution_failed' => gettext('The name could not be resolved. {rcode}'),
-			'no_record'         => gettext('The name has no address of this type.'),
-			'unknown'           => gettext('The DNS answer is not known, because of: {because}'),
-		],
-		'ip' => [
-			'blocked'          => gettext('A list that pfBlockerNG blocks holds the address.'),
-			'some_blocked'     => gettext('A list that pfBlockerNG blocks holds some of the addresses.'),
-			'firewall_decides' => gettext('Lists hold the address, and the order of the firewall rules decides.'),
-			'unknown'          => gettext('Whether a list holds the address is not known.'),
-			'not_resolved'     => gettext('The addresses are not known, so the IP lists were not asked.'),
-		],
-	];
-	return trim(pfb_simulator_text($texts[$finding['layer']] ?? [], $finding['code'], $finding['params'] ?? []));
+	$layer = (string) ($finding['layer'] ?? '');
+	$code = (string) ($finding['code'] ?? '');
+	$params = $finding['params'] ?? [];
+	$policy = pfb_simulator_policy((string) ($params['policy'] ?? ''));
+	$rule = (string) ($params['rule'] ?? '');
+	$name = (string) ($params['name'] ?? '');
+	$rcode = (string) ($params['rcode'] ?? '');
+	$because = implode(', ', array_map('pfb_simulator_title', array_filter(explode(',', (string) ($params['because'] ?? '')), static fn (string $s): bool => $s !== '')));
+
+	return trim(match ($layer) {
+		'' => match ($code) {
+			'none'  => pfb_text('diagnostics.simulator.finding.none'),
+			default => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		'dns' => match ($code) {
+			'blocked'           => pfb_text('diagnostics.simulator.finding.dns.blocked', ['policy' => $policy, 'rule' => $rule]),
+			'cname_blocked'     => pfb_text('diagnostics.simulator.finding.dns.cname_blocked', ['policy' => $policy, 'name' => $name, 'rule' => $rule]),
+			'no_aaaa'           => pfb_text('diagnostics.simulator.finding.dns.no_aaaa', ['policy' => $policy]),
+			'safesearch'        => pfb_text('diagnostics.simulator.finding.dns.safesearch', ['policy' => $policy]),
+			'refused'           => pfb_text('diagnostics.simulator.finding.dns.refused'),
+			'no_reply'          => pfb_text('diagnostics.simulator.finding.dns.no_reply'),
+			'resolution_failed' => $rcode !== ''
+				? pfb_text('diagnostics.simulator.finding.dns.resolution_failed_rcode', ['rcode' => $rcode])
+				: pfb_text('diagnostics.simulator.finding.dns.resolution_failed'),
+			'no_record'         => pfb_text('diagnostics.simulator.finding.dns.no_record'),
+			'unknown'           => pfb_text('diagnostics.simulator.finding.dns.unknown', ['because' => $because]),
+			default             => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		'ip' => match ($code) {
+			'blocked'          => pfb_text('diagnostics.simulator.finding.ip.blocked'),
+			'some_blocked'     => pfb_text('diagnostics.simulator.finding.ip.some_blocked'),
+			'firewall_decides' => pfb_text('diagnostics.simulator.finding.ip.firewall_decides'),
+			'unknown'          => pfb_text('diagnostics.simulator.finding.ip.unknown'),
+			'not_resolved'     => pfb_text('diagnostics.simulator.finding.ip.not_resolved'),
+			default            => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		},
+		default => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+	});
 }
 
 /** One of Core's solutions, with the page that makes the change. */
 function pfb_simulator_solution(array $solution): array {
 	$params = $solution['params'] ?? [];
-	$texts = [
-		'allow_domain'          => gettext('Permit {domain} in {policy}. It applies with the next Update.'),
-		'remove_deny'           => gettext('Take {entry} out of the denied domains of {policy}. It applies with the next Update.'),
-		'end_lock'              => gettext('End the temporary lock of {domain}.'),
-		'turn_off'              => gettext('Turn off {feature} in {policy}.'),
-		'allow_client'          => gettext('Allow {client} in the Resolver\'s access lists.'),
-		'suppress_address'      => gettext('Add {address} to Suppression. It applies with the next Update.'),
-		'remove_custom_entry'   => gettext('Take {entry} out of the Custom List of {table}. It applies with the next Update.'),
-		'permit_address'        => gettext('Add {address} to a group that permits. It applies with the next Update.'),
-		'end_crowdsec_decision' => gettext('Delete CrowdSec\'s decision for {entry}.'),
-	];
-	$warnings = [
-		'ip_block_stays'           => gettext('An IP list still blocks its address.'),
-		'dns_block_stays'          => gettext('DNS still blocks the domain.'),
-		'later_permit_no_effect'   => gettext('A Permit in these policies does nothing against this, as they come later: {policies}'),
-		'other_policies_no_effect' => gettext('A change to these policies does nothing, as they do not apply to this client now: {policies}'),
-		'lock_stays'               => gettext('A temporary lock covers the domain too, and beats the Permit until it ends.'),
-		'rule_order'               => gettext('The Permit rule counts only when it comes before the Deny rules.'),
-	];
-	$feature = $params['feature'] ?? '';
-	$policy = in_array($params['policy'] ?? '', ['', 'group-policy.dnsbl.baseline'], TRUE) ? '' : $params['policy'];
-	$family = 'type=' . (is_ipaddrv6($params['address'] ?? '') ? 'ipv6' : 'ipv4');
-	[$url, $page] = match (TRUE) {
-		$solution['code'] === 'end_lock' => ['/pfblockerng/pfblockerng_alerts.php', gettext('Reports')],
-		$solution['code'] === 'allow_client' => ['/services_unbound_acls.php', gettext('DNS Resolver Access Lists')],
-		$solution['code'] === 'suppress_address' => ['/pfblockerng/pfblockerng_ip.php', gettext('IP')],
-		$solution['code'] === 'end_crowdsec_decision' => ['/pfblockerng/pfblockerng_crowdsec_status.php?lookup=' . rawurlencode($params['address'] ?? ''), gettext('CrowdSec Status')],
-		$solution['layer'] === 'ip' => ["/pfblockerng/pfblockerng_category.php?{$family}", $family === 'type=ipv6' ? gettext('IPv6 Groups') : gettext('IPv4 Groups')],
-		$policy !== '' => [PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), gettext('Group Policy')],
-		in_array($feature, ['safeSearch', 'safeSearchYoutube'], TRUE) => ['/pfblockerng/pfblockerng_safesearch.php', gettext('DNSBL SafeSearch')],
-		default => ['/pfblockerng/pfblockerng_dnsbl.php', gettext('DNSBL')],
+	$feature = (string) ($params['feature'] ?? '');
+	$featureLabel = PFB_POLICY_LABELS[$feature] ?? $feature;
+	$policyId = (string) ($params['policy'] ?? '');
+	$policy = in_array($policyId, ['', 'group-policy.dnsbl.baseline'], TRUE) ? '' : $policyId;
+	$policyName = pfb_simulator_policy($policyId);
+	$domain = (string) ($params['domain'] ?? '');
+	$entry = (string) ($params['entry'] ?? '');
+	$client = (string) ($params['client'] ?? '');
+	$address = (string) ($params['address'] ?? '');
+	$table = (string) ($params['table'] ?? '');
+	$code = (string) ($solution['code'] ?? '');
+
+	$text = match ($code) {
+		'allow_domain'          => pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
+		'remove_deny'           => pfb_text('diagnostics.simulator.solution.remove_deny', ['entry' => $entry, 'policy' => $policyName]),
+		'end_lock'              => pfb_text('diagnostics.simulator.solution.end_lock', ['domain' => $domain]),
+		'turn_off'              => pfb_text('diagnostics.simulator.solution.turn_off', ['feature' => $featureLabel, 'policy' => $policyName]),
+		'allow_client'          => pfb_text('diagnostics.simulator.solution.allow_client', ['client' => $client]),
+		'suppress_address'      => pfb_text('diagnostics.simulator.solution.suppress_address', ['address' => $address]),
+		'remove_custom_entry'   => pfb_text('diagnostics.simulator.solution.remove_custom_entry', ['entry' => $entry, 'table' => $table]),
+		'permit_address'        => pfb_text('diagnostics.simulator.solution.permit_address', ['address' => $address]),
+		'end_crowdsec_decision' => pfb_text('diagnostics.simulator.solution.end_crowdsec_decision', ['entry' => $entry]),
+		default                 => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 	};
-	return ['text' => pfb_simulator_text($texts, $solution['code'], ['feature' => PFB_POLICY_LABELS[$feature] ?? $feature] + $params), 'url' => $url, 'page' => $page,
-		'guardrails' => array_map(static fn (array $g): string => pfb_simulator_text($warnings, $g['code'],
-		    ['policies' => implode(', ', array_map('pfb_simulator_policy', $g['policies'] ?? []))]), $solution['guardrails'])];
+
+	$family = 'type=' . (is_ipaddrv6($address) ? 'ipv6' : 'ipv4');
+	[$url, $page] = match (TRUE) {
+		$code === 'end_lock' => ['/pfblockerng/pfblockerng_alerts.php', pfb_text('diagnostics.simulator.page.reports')],
+		$code === 'allow_client' => ['/services_unbound_acls.php', pfb_text('diagnostics.simulator.page.unbound_acls')],
+		$code === 'suppress_address' => ['/pfblockerng/pfblockerng_ip.php', pfb_text('diagnostics.simulator.page.ip')],
+		$code === 'end_crowdsec_decision' => ['/pfblockerng/pfblockerng_crowdsec_status.php?lookup=' . rawurlencode($address), pfb_text('diagnostics.simulator.page.crowdsec_status')],
+		$solution['layer'] === 'ip' => ["/pfblockerng/pfblockerng_category.php?{$family}", $family === 'type=ipv6'
+			? pfb_text('diagnostics.simulator.page.ipv6_groups')
+			: pfb_text('diagnostics.simulator.page.ipv4_groups')],
+		$policy !== '' => [PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_text('diagnostics.simulator.page.group_policy')],
+		in_array($feature, ['safeSearch', 'safeSearchYoutube'], TRUE) => ['/pfblockerng/pfblockerng_safesearch.php', pfb_text('diagnostics.simulator.page.safesearch')],
+		default => ['/pfblockerng/pfblockerng_dnsbl.php', pfb_text('diagnostics.simulator.page.dnsbl')],
+	};
+
+	$guardrails = array_map(static function (array $g): string {
+		$gCode = (string) ($g['code'] ?? '');
+		$policies = implode(', ', array_map('pfb_simulator_policy', $g['policies'] ?? []));
+		return match ($gCode) {
+			'ip_block_stays'           => pfb_text('diagnostics.simulator.guardrail.ip_block_stays'),
+			'dns_block_stays'          => pfb_text('diagnostics.simulator.guardrail.dns_block_stays'),
+			'later_permit_no_effect'   => pfb_text('diagnostics.simulator.guardrail.later_permit_no_effect', ['policies' => $policies]),
+			'other_policies_no_effect' => pfb_text('diagnostics.simulator.guardrail.other_policies_no_effect', ['policies' => $policies]),
+			'lock_stays'               => pfb_text('diagnostics.simulator.guardrail.lock_stays'),
+			'rule_order'               => pfb_text('diagnostics.simulator.guardrail.rule_order'),
+			default                    => pfb_text('diagnostics.simulator.unknown_code', ['code' => $gCode]),
+		};
+	}, $solution['guardrails']);
+
+	return ['text' => $text, 'url' => $url, 'page' => $page, 'guardrails' => $guardrails];
 }
 
 /** The simulation as plain text, to copy. */
 function pfb_simulator_report(array $sim): string {
-	$lines = [gettext('pfBlockerNG traffic simulation'), ...$sim['input'], '', $sim['verdict'], ...array_map(static fn (string $f): string => "- {$f}", $sim['findings']), ''];
+	$findings = !empty($sim['omit_findings']) ? [] : array_map(static fn (string $f): string => "- {$f}", $sim['findings']);
+	$lines = [pfb_text('diagnostics.simulator.report.header'), ...$sim['input'], '', $sim['verdict'], ...$findings, ''];
 	foreach ($sim['steps'] as $i => $step) {
-		$lines[] = ($i + 1) . ". {$step['title']} [" . (PFB_SIMULATOR_STATUS[$step['status']][0] ?? $step['status']) . "]: {$step['text']}";
+		[$word] = pfb_simulator_status_label($step['status']);
+		$lines[] = ($i + 1) . ". {$step['title']} [{$word}]: {$step['text']}";
 		foreach ($step['details'] as $detail) {
 			$lines[] = "   - {$detail}";
 		}
 	}
 	if ($sim['solutions'] !== []) {
-		array_push($lines, '', gettext('What to change:'));
+		array_push($lines, '', pfb_text('diagnostics.simulator.report.solutions'));
 		foreach ($sim['solutions'] as $solution) {
 			$lines[] = "- {$solution['text']}";
 			foreach ($solution['guardrails'] as $guardrail) {
@@ -759,24 +1017,81 @@ function pfb_simulator_report(array $sim): string {
 /** The simulation as the page shows it. */
 function pfb_simulator_html(array $sim): string {
 	$h = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-	$list = static fn (array $items): string => '<ul>' . implode('', array_map(static fn (string $i): string => '<li>' . $h($i) . '</li>', $items)) . '</ul>';
-	$steps = $solutions = '';
+	$list = static fn (array $items, bool $ordered = FALSE, string $class = '', bool $mono = FALSE): string =>
+		($ordered ? '<ol' : '<ul') . ($class === '' ? '' : " class=\"{$class}\"") . '>'
+		. implode('', array_map(static fn (string $i): string => '<li>' . ($mono ? '<code>' . $h($i) . '</code>' : $h($i)) . '</li>', $items))
+		. ($ordered ? '</ol>' : '</ul>');
+
+	$phaseTitles = [
+		'dns'      => pfb_text('diagnostics.simulator.phase.dns'),
+		'ip'       => pfb_text('diagnostics.simulator.phase.ip'),
+		'firewall' => pfb_text('diagnostics.simulator.phase.firewall'),
+	];
+	$byPhase = ['dns' => [], 'ip' => [], 'firewall' => []];
 	foreach ($sim['steps'] as $step) {
-		[$word, $class] = PFB_SIMULATOR_STATUS[$step['status']] ?? [$step['status'], 'default'];
-		$steps .= '<li class="pfb-sim-step"><strong>' . $h($step['title']) . "</strong> <span class=\"label label-{$class}\">" . $h($word) . '</span> ' . $h($step['text'])
-		    . ($step['details'] === [] ? '' : '<details><summary style="display: list-item; cursor: pointer;">' . gettext('Details') . '</summary>' . $list($step['details']) . '</details>') . "</li>\n";
+		$phase = $step['phase'] ?? 'dns';
+		$byPhase[$phase][] = $step;
 	}
+
+	$phasesHtml = '';
+	$stepNumber = 1;
+	foreach ($byPhase as $phaseKey => $phaseSteps) {
+		if ($phaseSteps === []) {
+			continue;
+		}
+		$itemsHtml = '';
+		foreach ($phaseSteps as $step) {
+			[$word, $class] = pfb_simulator_status_label($step['status']);
+			$autoOpen = in_array($step['status'], ['blocked', 'alert', 'error', 'unknown'], TRUE);
+			$detailHtml = '';
+			if (!empty($step['groups'])) {
+				$groupItems = '';
+				foreach ($step['groups'] as $group) {
+					$groupItems .= '<li>' . $h($group['heading']) . ($group['items'] === [] ? '' : $list($group['items'])) . '</li>';
+				}
+				$detailHtml = '<ul>' . $groupItems . '</ul>';
+			} elseif ($step['details'] !== []) {
+				$ordered = !empty($step['ordered']);
+				$listClass = ($step['id'] ?? '') === 'layers' || ($step['id'] ?? '') === 'cname' ? 'pfb-sim-layers' : '';
+				$detailHtml = $list($step['details'], $ordered, $listClass, !empty($step['mono']));
+			}
+			$detailsBlock = $detailHtml === '' ? '' : '<details' . ($autoOpen ? ' open' : '') . '><summary>' . $h(pfb_text('diagnostics.simulator.result.details')) . '</summary>' . $detailHtml . '</details>';
+			$itemsHtml .= '<li class="pfb-sim-step pfb-sim-step--' . $h($step['status']) . '" value="' . $stepNumber . '">'
+			    . '<div class="pfb-sim-step-head"><strong>' . $h($step['title']) . '</strong> '
+			    . '<span class="label label-' . $class . '">' . $h($word) . '</span> '
+			    . '<span class="pfb-sim-step-text">' . $h($step['text']) . '</span></div>'
+			    . $detailsBlock . "</li>\n";
+			$stepNumber++;
+		}
+		$phasesHtml .= '<section class="pfb-sim-phase" data-phase="' . $h($phaseKey) . '"><h4>' . $h($phaseTitles[$phaseKey]) . '</h4>'
+		    . '<ol class="pfb-sim-steps">' . $itemsHtml . "</ol></section>\n";
+	}
+
+	$solutions = '';
 	foreach ($sim['solutions'] as $solution) {
 		$solutions .= '<li>' . $h($solution['text']) . ' <a href="' . $h($solution['url']) . '">' . $h($solution['page']) . '</a>'
 		    . ($solution['guardrails'] === [] ? '' : $list($solution['guardrails'])) . "</li>\n";
 	}
+
+	$meta = $sim['meta'];
+	$metaItems = '';
+	foreach ($meta['items'] as $item) {
+		$metaItems .= '<div class="pfb-sim-meta-item"><dt>' . $h($item['label']) . '</dt><dd>' . $h($item['value']) . '</dd></div>';
+	}
+	$tupleHtml = '<div class="pfb-sim-tuples"><code class="pfb-sim-tuple">' . $h($meta['tuple']) . '</code>'
+	    . ($meta['final_tuple'] === '' ? '' : ' <span class="pfb-sim-translated">' . $h(pfb_text('diagnostics.simulator.result.translated')) . ' <code>' . $h($meta['final_tuple']) . '</code></span>')
+	    . '</div>';
+
 	$class = ['pass' => 'success', 'blocked' => 'danger'][$sim['status']] ?? 'warning';
-	return '<div class="panel panel-default" id="pfb-sim-result"><div class="panel-heading"><h2 class="panel-title">' . gettext('Simulation Result') . "</h2></div>\n"
-	    . "<div class=\"panel-body\" style=\"padding: 10px;\"><p>" . $h(implode(' · ', $sim['input'])) . "</p>\n"
-	    . "<div class=\"alert alert-{$class}\" id=\"pfb-sim-verdict\"><strong>" . $h($sim['verdict']) . '</strong>' . $list($sim['findings']) . "</div>\n"
-	    . ($solutions === '' ? '' : '<h3>' . gettext('What to change') . "</h3><ul id=\"pfb-sim-solutions\">{$solutions}</ul>\n")
-	    . '<h3>' . gettext('Steps') . "</h3><ol id=\"pfb-sim-steps\">{$steps}</ol>\n"
-	    . '<label for="pfb-sim-report">' . gettext('Report') . '</label><textarea id="pfb-sim-report" class="form-control" rows="6" readonly="readonly">' . $h(pfb_simulator_report($sim)) . "</textarea>\n"
-	    . '<button type="button" id="pfb-sim-copy" class="btn btn-info btn-sm"><i class="fa-regular fa-copy icon-embed-btn" aria-hidden="true"></i>' . gettext('Copy report') . '</button>'
+	$findingsHtml = !empty($sim['omit_findings']) || $sim['findings'] === [] ? '' : $list($sim['findings']);
+	return '<div class="panel panel-default" id="pfb-sim-result"><div class="panel-heading"><h2 class="panel-title">' . $h(pfb_text('diagnostics.simulator.result.title')) . "</h2></div>\n"
+	    . "<div class=\"panel-body\" style=\"padding: 12px;\">{$tupleHtml}\n"
+	    . "<dl class=\"pfb-sim-meta\">{$metaItems}</dl>\n"
+	    . "<div class=\"alert alert-{$class}\" id=\"pfb-sim-verdict\"><strong>" . $h($sim['verdict']) . "</strong>{$findingsHtml}</div>\n"
+	    . ($solutions === '' ? '' : '<h3>' . $h(pfb_text('diagnostics.simulator.result.solutions')) . "</h3><ul id=\"pfb-sim-solutions\">{$solutions}</ul>\n")
+	    . '<h3>' . $h(pfb_text('diagnostics.simulator.result.steps')) . "</h3><div id=\"pfb-sim-steps\">{$phasesHtml}</div>\n"
+	    . '<label for="pfb-sim-report">' . $h(pfb_text('diagnostics.simulator.result.report')) . '</label>'
+	    . '<textarea id="pfb-sim-report" class="form-control" rows="5" readonly="readonly">' . $h(pfb_simulator_report($sim)) . "</textarea>\n"
+	    . '<button type="button" id="pfb-sim-copy" class="btn btn-info btn-sm"><i class="fa-regular fa-copy icon-embed-btn" aria-hidden="true"></i>' . $h(pfb_text('diagnostics.simulator.result.copy')) . '</button>'
 	    . " <span id=\"pfb-sim-copied\" role=\"status\"></span></div></div>\n";
 }
