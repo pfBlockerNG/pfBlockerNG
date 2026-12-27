@@ -989,6 +989,12 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg) . "&view={$return_page}");
 			exit;
 		}
+		if ($cl_added) {
+			// The next Update parses a staged Custom List again only with its flag, as after a Save in the group editor.
+			$aname = substr($list, strlen('DNSBL_'));
+			touch("{$pfb['dnsdir']}/{$aname}_custom.update");
+			pfb_mark_pending_changes();
+		}
 		if ($wl_removed) {
 			// Refresh the query-time whiteDB so the domain is no longer allowed.
 			pfb_unbound_python_whitelist('alerts');

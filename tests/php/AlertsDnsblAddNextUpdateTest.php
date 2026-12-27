@@ -1,0 +1,182 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/UpdatePassTrait.php';
+
+/**
+ * A domain added with the "+" icon ("Add Domain to DNSBL") is in the group's Custom List, so the next Update must stage it,
+ * also when the group's Custom List is already staged. As after a Save of that Custom List in the group editor, the change
+ * waits for the Update: the list is flagged for a new parse and the change is pending. An add that stores nothing flags nothing.
+ *
+ * The dnsbl_add handler is top-level page code: its body is cut out of the page and run in a namespace of its own, where the
+ * redirect and the resolver reload are not made. The Updates are real passes (sync_package_pfblockerng()) on a temp tree.
+ */
+#[CoversFunction('sync_package_pfblockerng')]
+final class AlertsDnsblAddNextUpdateTest extends TestCase
+{
+	use UpdatePassTrait {
+		setUp as private updatePassSetUp;
+		tearDown as private updatePassTearDown;
+	}
+
+	private const ALERTS_PHP = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
+	private const GROUPS = 'installedpackages/pfblockerngdnsbl/config';
+
+	protected function setUp(): void
+	{
+		$this->updatePassSetUp();
+		foreach ($GLOBALS['pfb'] as $key => $value) {
+			if (is_string($value) && str_starts_with($value, '/var/unbound/')) {
+				$GLOBALS['pfb'][$key] = "{$this->dir}/" . basename($value);
+			}
+		}
+		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
+		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
+		$GLOBALS['g']['varrun_path'] = $this->dir;
+		$GLOBALS['g']['unbound_chroot_path'] = $this->dir;
+		$grep = "{$this->dir}/bin/mounted-grep.sh";
+		file_put_contents($grep, "#!/bin/sh\ncase \"\$1\" in {$this->dir}/usr/local/*|{$this->dir}/lib) echo \"\$1\"; exit 0 ;; esac\nexec {$GLOBALS['pfb']['grep']} \"\$@\"\n");
+		chmod($grep, 0755);
+		$GLOBALS['pfb']['grep'] = $grep;
+		PfbConfig::write('dnsbl/pfb_dnsbl', 'on');
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
+		config_set_path('unbound/enable', '');
+		foreach (['whitelist', 'tld_wildcard', 'tld_wildcard_blacklist', 'tld_wildcard_exclusion'] as $key) {
+			config_set_path("installedpackages/pfblockerngdnsblsettings/config/0/{$key}", '');
+		}
+		if (!is_dir($GLOBALS['pfb']['dnsorigdir'])) {
+			mkdir($GLOBALS['pfb']['dnsorigdir'], 0755, TRUE);
+		}
+		// Stats and a manifest are already on disk, so a pass does not turn reuse on and rebuild everything.
+		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
+		$db->exec('CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER)');
+		$db->close();
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], "{}\n");
+
+		config_set_path('installedpackages/pfblockernglistsv4/config', []);
+		config_set_path(self::GROUPS, [self::dnsblGroup('Malware'), self::dnsblGroup('Other')]);
+	}
+
+	protected function tearDown(): void
+	{
+		$_POST = [];
+		unset($GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_dnsbl_add_calls']);
+		$this->updatePassTearDown();
+	}
+
+	/** @return array<string, mixed> a DNSBL group whose Custom List holds old.example */
+	private static function dnsblGroup(string $name): array
+	{
+		return ['aliasname' => $name, 'action' => 'unbound', 'cron' => 'Never', 'logging' => 'disabled_log', 'order' => 'default',
+			'filter_top1m' => '', 'custom' => base64_encode("old.example\r\n"),
+			'row' => [['format' => 'auto', 'state' => 'Disabled', 'url' => '', 'header' => '']]];
+	}
+
+	/** Run Now: one full pass; its log. */
+	private function pass(): string
+	{
+		@unlink($GLOBALS['pfb']['log']);
+		pfb_mark_pending_changes();
+		sync_package_pfblockerng();
+		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertStringContainsString('UPDATE PROCESS ENDED', $log, "the Update ran to its end\n{$log}");
+		return $log;
+	}
+
+	/** Post "+" for $domain into the Custom List of the group "Malware". */
+	private function add(string $domain): void
+	{
+		$source = (string) file_get_contents(self::ALERTS_PHP);
+		$start = strpos($source, "elseif (isset(\$_POST['dnsbl_add'])");
+		$this->assertNotFalse($start, 'anchor: the dnsbl_add handler');
+		$start = (int) strpos($source, "\n", $start);
+		$end = strpos($source, "\n\t}\n", $start);
+		$this->assertNotFalse($end, 'anchor: the end of the dnsbl_add handler');
+		$body = str_replace('exit;', 'return;', substr($source, $start, $end - $start));
+
+		$namespace = 'AlertsDnsblAddNextUpdate' . bin2hex(random_bytes(4));
+		eval("namespace {$namespace}; use PfbConfig;"
+			. 'function header(string $line): void { $GLOBALS["pfb_test_dnsbl_add_calls"][] = $line; }'
+			. 'function pfb_reload_unbound(...$args): bool { return FALSE; }'
+			. "function handler(array \$clists): void { global \$pfb; \$alert_view = 'reply';\n{$body}\n}");
+
+		$data = [];
+		foreach (pfb_text_area_decode((string) config_get_path(self::GROUPS . '/0/custom'), TRUE, TRUE, TRUE) as $line) {
+			$data[trim($line[0])] = trim($line[0]) . "\r\n";
+		}
+		$GLOBALS['pfb_test_dnsbl_add_calls'] = [];
+		$_POST = ['dnsbl_add' => 'true', 'domain' => $domain, 'dnsbl_customlist' => 'DNSBL_Malware', 'dnsbl_wildcard' => 'false',
+			'alert_view' => 'reply'];
+		("{$namespace}\\handler")(['dnsblwhitelist' => ['data' => []],
+			'dnsbl' => ['options' => ['DNSBL_Malware'], 'DNSBL_Malware' => ['base64_idx' => 0, 'data' => $data]]]);
+		$this->assertCount(1, $GLOBALS['pfb_test_dnsbl_add_calls'], 'the handler ends in one redirect');
+	}
+
+	private function staged(string $header): string
+	{
+		return (string) @file_get_contents("{$GLOBALS['pfb']['dnsdir']}/{$header}.txt");
+	}
+
+	/** @return list<string> the lists flagged for a new parse */
+	private function flags(): array
+	{
+		return array_map('basename', glob("{$this->dir}/*/*.update") ?: []);
+	}
+
+	/**
+	 * Given  two groups whose Custom Lists an Update has staged
+	 * When   "+" adds a domain to one of them, and the next Update runs
+	 * Then   that Update stages the domain, leaves the other group's list as staged, and the Update after it parses neither
+	 */
+	public function testADomainAddedWithThePlusIconIsStagedByTheNextUpdate(): void
+	{
+		$this->pass();
+		$this->assertStringContainsString('old.example', $this->staged('Malware_custom'), 'before: the Custom List is staged');
+		$this->assertFalse(pfb_pending_changes(), 'before: the Update left nothing pending');
+
+		$this->add('c2.evil.example');
+		$pending = pfb_pending_changes();
+
+		$log = $this->pass();
+		$staged = $this->staged('Malware_custom');
+		$this->assertStringContainsString('c2.evil.example', $staged, "the next Update stages the added domain\n{$staged}\n{$log}");
+		$this->assertTrue($pending, 'the added domain waited for that Update, so the change was pending');
+		$this->assertStringContainsString('old.example', $staged, 'the entry the list already had stays');
+		$this->assertMatchesRegularExpression('/\[ Other_custom \]\s+exists\./', $log, 'the other group\'s list is not parsed again');
+
+		$this->assertMatchesRegularExpression('/\[ Malware_custom \]\s+exists\./', $this->pass(), 'the flag is used up by one Update');
+	}
+
+	/** Given a domain that is in the Custom List, When "+" adds it again, Then no list is flagged and nothing is pending. */
+	public function testADomainAlreadyListedFlagsNothing(): void
+	{
+		$this->add('old.example');
+
+		$this->assertSame([], $this->flags());
+		$this->assertFalse(pfb_pending_changes());
+	}
+
+	/** @return array<string, array{false|int}> */
+	public static function failedWrites(): array
+	{
+		return ['write refused' => [FALSE], 'write failed' => [-1]];
+	}
+
+	/** When "+" is posted and config.xml does not take the change, Then no list is flagged and nothing is pending. */
+	#[DataProvider('failedWrites')]
+	public function testAnAddThatIsNotSavedFlagsNothing(false|int $result): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = $result;
+
+		$this->add('c2.evil.example');
+
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the add tried to write config.xml');
+		$this->assertSame([], $this->flags());
+		$this->assertFalse(pfb_pending_changes());
+	}
+}
