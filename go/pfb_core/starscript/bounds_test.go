@@ -130,6 +130,30 @@ func TestTheChildTakesItsMemoryCeilingFromThePhysicalMemory(t *testing.T) {
 	}
 }
 
+// A CSV list of 200,000 rows (27 MB) goes through a script on a box whose ceiling is three times the list, so that the largest list of
+// the catalog, of 80 MB, does on a box of 1 GB (issue #6138).
+func TestACSVListNeedsThreeTimesItsSize(t *testing.T) {
+	dir := t.TempDir()
+	script, in, out := filepath.Join(dir, "x.star"), filepath.Join(dir, "in"), filepath.Join(dir, "out")
+	const body = "def transform(text):\n    return [\"%s\" % csv.read_row(line)[0] for line in text.splitlines()]\n"
+	const row = "npkducctufgo.example,Domain used by Example - a DGA for 25 Dec 2026,2026-12-25,http://osint.example.com/manual/example-domains.txt\n"
+	const rows = 200000
+	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(in, []byte(strings.Repeat(row, rows)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := json.Marshal(Request{Script: script, Dirs: []string{dir}, Call: "transform", Args: json.RawMessage("[]"), Input: in, Output: out})
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), injectedPhysicalMemory+"="+strconv.Itoa(4*3*rows*len(row)))
+	cmd.Stdin = bytes.NewReader(req)
+	log, err := cmd.CombinedOutput()
+	if got, _ := os.ReadFile(out); err != nil || string(got) != strings.Repeat("npkducctufgo.example\n", rows) {
+		t.Fatalf("%v, %d bytes of output (log %.300q), want every name", err, len(got), log)
+	}
+}
+
 // json.decode takes a document of up to 2,000,000 arrays and objects and 20,000,000 values, ten times what it took before,
 // and refuses one more of either before it parses it.
 func TestJSONDecodeTakesUpTo2000000ContainersAnd20000000Values(t *testing.T) {

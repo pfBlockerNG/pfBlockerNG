@@ -193,7 +193,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	if p.csvParser {
 		csvline = phpStrGetCSV(line)
 	} else if !p.runOnce {
-		if strings.Count(line, ",") >= 2 {
+		if strings.Count(line, ",") >= 2 && !strings.Contains(strBefore(line, ","), "://") { // a web address may hold commas (issue #6138)
 			csvline = phpStrGetCSV(line)
 			p.csvParser = true
 		}

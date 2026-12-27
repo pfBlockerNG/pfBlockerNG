@@ -5,6 +5,7 @@
 package starscript
 
 import (
+	"bufio"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,7 @@ type Resolver func(name string, dirs []string) (string, bool)
 // and decodes JSON only up to maxJSONDepth, maxJSONContainers and maxJSONItems. 0 once answered, 1 otherwise.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
 	debug.SetMaxStack(maxChildStack)
+	debug.SetGCPercent(25) // 100 lets garbage take as much as the list, on a box whose ceiling has little room beside that (issue #6138)
 	var req Request
 	var err error
 	if len(args) == 2 && args[0] == HookArg {
@@ -165,6 +167,10 @@ func jsonRefusal(text string) error {
 	return nil
 }
 
+// csvBuffer is the buffer of every csv.read_row() call: a child runs one script on one thread, and one of 4 KB for each row of a list of
+// 600,000 is 2.4 GB of garbage.
+var csvBuffer = bufio.NewReader(nil)
+
 // csvModule is csv.read_row(line), the fields of one line of CSV as a list of strings, none for an empty one (issue #6138). It takes a
 // line and not a document, so that a quote without its end costs a feed one row, which can then have fewer fields.
 var csvModule = &starlarkstruct.Module{Name: "csv", Members: starlark.StringDict{
@@ -177,7 +183,8 @@ var csvModule = &starlarkstruct.Module{Name: "csv", Members: starlark.StringDict
 		if strings.Contains(line, "\n") {
 			return nil, fmt.Errorf("%s: more than one line", b.Name())
 		}
-		r := csv.NewReader(strings.NewReader(line))
+		csvBuffer.Reset(strings.NewReader(line))
+		r := csv.NewReader(csvBuffer)
 		r.LazyQuotes = true
 		fields, err := r.Read()
 		if err != nil && err != io.EOF { // io.EOF is an empty line
