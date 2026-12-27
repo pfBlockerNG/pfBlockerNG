@@ -15518,6 +15518,9 @@ function pfb_dns_proxy_move_refusal(): ?string {
 	if (!is_array(config_get_path('unbound', [])) || !config_path_enabled('unbound')) {
 		return 'the DNS Resolver is disabled';
 	}
+	if (pfb_unbound_python_ours()) {
+		return 'the DNS Resolver still runs the Python script of an earlier pfBlockerNG version, which the next Update removes';
+	}
 	if (config_path_enabled('unbound', 'python')) {
 		return "the DNS Resolver's Python Module is on, and pfSense then runs its script's hook instead of pfB-DNS's; turn the Python Module off";
 	}
@@ -15692,12 +15695,20 @@ function pfb_dns_resolver_move_notice(string $why): void {
 	      '. Correct it in Services > DNS Resolver, or disable the DNS Resolver.'
 	    : "pfB-DNS: {$why}. Unbound keeps its port, so pfB-DNS does not serve" . ($dnsbl ? ' and DNSBL does not block' : '') .
 	      '. Correct it in Services > DNS Resolver, or turn pfB-DNS off or set it to Standalone in Firewall > pfBlockerNG > DNS > General. A changed Mode applies with the next Update.';
+	$url = '/services_unbound.php';
+	$ours = pfb_unbound_python_ours();
+	if ($ours) {
+		// issue #6181: as each upgrade leaves it until its Update, so it is not mailed; only an Update that did not come is the admin's to correct
+		$text = "pfB-DNS: {$why}. Until then pfB-DNS may not serve" . ($dnsbl ? ' and DNSBL may not block' : '') .
+		    '. If this notice stays, run an Update with Run Scope DNSBL or Both in Firewall > pfBlockerNG > Update.';
+		$url = '/pfblockerng/pfblockerng_update.php';
+	}
 	// one row: a reason or a mode that changed replaces the standing text
 	$standing = array_filter(get_notices() ?: [], static fn(array $row): bool => ($row['id'] ?? NULL) === htmlentities(PFB_DNS_MOVE_NOTICE));
 	if (!in_array(htmlentities($text), array_column($standing, 'notice'), TRUE)) {
 		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
 	}
-	pfb_dns_proxy_notify(PFB_DNS_MOVE_NOTICE, $text, '/services_unbound.php', is_platform_booting());
+	pfb_dns_proxy_notify(PFB_DNS_MOVE_NOTICE, $text, $url, $ours || is_platform_booting());
 }
 
 /**
@@ -15793,6 +15804,12 @@ function pfb_dns_resolver_hook_keep(?callable $skip = NULL): void {
 	pfb_dns_resolver_hook_write();
 }
 
+/** Does the DNS Resolver still run the package's own script of an earlier version (the DNSBL module or the observer)? The next Update removes it. */
+function pfb_unbound_python_ours(): bool {
+	return config_path_enabled('unbound', 'python') &&
+	    in_array(config_get_path('unbound/python_script'), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE);
+}
+
 // Unbound python configuration file. issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed
 // the upstream observer: Unbound runs no pfBlockerNG python at all, and the script an earlier version stored ('pfb_unbound' or the
 // observer) is removed below. pfB-DNS moves the Resolver at runtime (pfb_core_unbound()), never in config.xml; the python_script slot
@@ -15807,8 +15824,7 @@ function pfb_unbound_python($mode) {
 	$pfb['python_removal_failed'] = FALSE;
 
 	// Remove python settings from DNS Resolver configuration (only ours: the observer or the module an earlier version stored)
-	if (config_path_enabled('unbound', 'python') &&
-	    in_array(config_get_path('unbound/python_script'), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE)) {
+	if (pfb_unbound_python_ours()) {
 		config_del_path('unbound/python');
 		config_set_path('unbound/python_order', '');
 		config_set_path('unbound/python_script', '');
@@ -15819,6 +15835,8 @@ function pfb_unbound_python($mode) {
 			// Stored and loaded as before: Unbound keeps its script, so nothing below unmounts its libraries and a package removal stops
 			$pfb['python_removal_failed'] = TRUE;
 			pfb_logger("\nNot completed: config.xml could not be written, so the DNS Resolver still loads the pfBlockerNG Unbound python script; the next apply retries", 2);
+		} else {
+			pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);	// issue #6181: it named this script; a move still refused files its own
 		}
 	}
 

@@ -436,8 +436,8 @@ def _update_page_status(vm: SmokeVM) -> str:
     return client.get("/pfblockerng/pfblockerng_update.php").text
 
 
-def _force_install(vm: SmokeVM, pkg: Path, *, previous: bool = False) -> None:
-    """Same forced pkg replacement as ha_versions, without its unrelated HA markers.
+def _force_install(vm: SmokeVM, pkg: Path, *, previous: bool = False) -> str:
+    """Same forced pkg replacement as ha_versions, without its unrelated HA markers; returns what pkg printed.
 
     ``previous``: the package is ``prev_pkg``, which may miss a dependency there too.
     """
@@ -461,6 +461,7 @@ def _force_install(vm: SmokeVM, pkg: Path, *, previous: bool = False) -> None:
         assert not re.search(r"(?:POST-INSTALL|PRE-DEINSTALL) script failed", result.stdout + result.stderr)
         assert vm.ssh("test", "-f", SENTINEL).returncode == 0, "install removed sentinel"
         h.wait_unbound_ready(vm)
+        return result.stdout + result.stderr
     finally:
         removed = vm.ssh("rm", "-f", remote)
         assert removed.returncode == 0, removed.stderr

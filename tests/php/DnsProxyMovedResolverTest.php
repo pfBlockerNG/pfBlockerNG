@@ -60,6 +60,68 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame($resolver, self::sorted($this->onDisk('unbound')), 'config.xml keeps the Resolver as it was');
 	}
 
+	/** @return array<string, array{0: array<string,string>, 1: bool}> */
+	public static function resolverScripts(): array
+	{
+		return ['the DNSBL module of an earlier version' => [['python' => '', 'python_script' => 'pfb_unbound'], FALSE],
+			'its upstream observer' => [['python' => '', 'python_script' => PFB_DNS_PROXY_OBSERVER], FALSE],
+			'a script of the admin' => [['python' => '', 'python_script' => 'my_script'], TRUE],
+			'the name of the module with the Python Module off' => [['python_script' => 'pfb_unbound'], TRUE]];
+	}
+
+	/**
+	 * issue #6181: the Resolver keeps port 53 while its Python Module is on, and the Update that follows the install removes the
+	 * package's own script, once Core has the DNSBL data. The install does not wait for what comes after it, and leaves the script to
+	 * that Update. Nobody but the admin turns off the admin's own script, so the install still waits there, and reports it.
+	 */
+	#[DataProvider('resolverScripts')]
+	public function testAnUpgradeInstallWaitsForPfbDnsOnlyWhenTheUpdateDoesNotHandItTheResolver(array $python, bool $waits): void
+	{
+		// Given an upgrade with a script in the DNS Resolver, and a proxy that cannot serve yet
+		$this->activate(TRUE);
+		$GLOBALS['config']['unbound'] = array_diff_key($GLOBALS['config']['unbound'], ['python' => 0]);
+		$GLOBALS['config']['unbound'] = array_merge($GLOBALS['config']['unbound'], $python);
+		$this->upgradeInstallState();
+		$GLOBALS['pfb_test_update_status'] = [];
+		$asked = 0;
+		$core = $GLOBALS['pfb_test_core_call'];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use ($core, &$asked): array {
+			$asked += (int) ($method === 'GetDNSStatus');
+			return $core($method, $params);
+		};
+
+		// When the installer's DNS proxy block runs
+		$this->runInstallProxyBlock();
+
+		// Then Core runs the new binary, the script stays, and only a proxy that no Update helps is waited for and reported
+		$this->assertSame(['rc restart'], $this->proxyCalls);
+		$this->assertEquals($python, array_intersect_key((array) $this->onDisk('unbound'), ['python' => 0, 'python_script' => 0]));
+		$this->assertSame($waits, $asked > 0, "Core was asked {$asked} times whether pfB-DNS serves");
+		$said = implode('', (array) $GLOBALS['pfb_test_update_status']);
+		$this->assertSame($waits, str_contains($said, 'did not become ready'), $said);
+		$this->assertSame(!$waits, str_contains($said, 'pfB-DNS takes over with the Update that follows'), $said);
+	}
+
+	/** issue #6181: the Update hands DNS over only to a Core that runs */
+	public function testAnUpgradeInstallReportsACoreThatDoesNotStartWithTheOldModuleStillOn(): void
+	{
+		// Given an upgrade with the module of an earlier version in the DNS Resolver, and a Core that does not start
+		$this->activate(TRUE);
+		$GLOBALS['config']['unbound'] = array_merge($GLOBALS['config']['unbound'], ['python' => '', 'python_script' => 'pfb_unbound']);
+		$this->upgradeInstallState();
+		$GLOBALS['pfb_test_update_status'] = [];
+		$hook = $GLOBALS['pfb_test_mwexec_hook'];
+		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => $command === PFB_DNS_PROXY_RCFILE . ' restart' ? 1 : $hook($command);
+
+		// When the installer's DNS proxy block runs
+		$this->runInstallProxyBlock();
+
+		// Then the install says so
+		$said = implode('', (array) $GLOBALS['pfb_test_update_status']);
+		$this->assertStringContainsString('did not become ready', $said);
+		$this->assertStringNotContainsString('pfB-DNS takes over with the Update that follows', $said);
+	}
+
 	#[DataProvider('refusedWrites')]
 	public function testAnUpgradeInstallWhoseRegistrationIsNotWrittenStillRestartsTheProxyAndSaysSo(mixed $answer): void
 	{
