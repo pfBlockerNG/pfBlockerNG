@@ -604,6 +604,15 @@
    ]
   },
   {
+   "id": "issue6138_url_without_scheme_names_a_csv_header",
+   "description": "Nor does an address without a scheme (issue #6138)",
+   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
+   "lines": [
+    {"line": "a.example.com/timestamp,,\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "b.example.com\n", "expect": {"rows": [["d", "b.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
+   ]
+  },
+  {
    "id": "csv_one_comma_not_csv",
    "description": "One comma is not CSV; the line is plain text",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},

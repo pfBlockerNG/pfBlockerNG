@@ -329,7 +329,12 @@ func writeRows(path, call string, v starlark.Value) error {
 	if !ok {
 		return fmt.Errorf("%s returned the wrong type of value, %s; want a list of strings", call, v.Type())
 	}
-	var out strings.Builder
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	out := bufio.NewWriter(file) // its first error stays, and Flush returns it
 	for i := range list.Len() {
 		row, ok := starlark.AsString(list.Index(i))
 		if !ok {
@@ -338,13 +343,13 @@ func writeRows(path, call string, v starlark.Value) error {
 		out.WriteString(row)
 		out.WriteByte('\n')
 	}
-	return os.WriteFile(path, []byte(out.String()), 0o644)
+	return errors.Join(out.Flush(), file.Close())
 }
 
 // maxInput is the most input a script reads: 128 MiB, which is 1.6 times the largest feed the package's catalogue lists once
-// unpacked (82 MB). What a script holds for its input depends on its lines: one that returns a row a line held about 11 times
+// unpacked (82 MB). What a script holds for its input depends on its lines: one that returns a row a line held about 9 times
 // its input for lines of an address each, so 128 MiB of them fits under the 2 GiB of maxChildMemory, but about 50 times for
-// lines of one character, which reach 2 GiB at about 37 MiB. On a box of less than about 5.6 GiB the ceiling is a quarter of
+// lines of one character, which reach 2 GiB at about 37 MiB. On a box of less than about 4.5 GiB the ceiling is a quarter of
 // its memory (childMemoryLimit), so less input fits. Either way the child fails and the list keeps its last feed.
 const maxInput = 128 << 20
 
