@@ -528,3 +528,340 @@ function pfb_feeds_convert_notices(array $notes): array {
 	];
 	return array_values(array_map(static fn(string $what, array $names): string => sprintf($texts[$what], implode(', ', $names)), array_keys($notes), $notes));
 }
+
+/** The form of a feed's ID, and of what an entry of each other kind refers to: Core's (sharedFeeds() in go/pfb_core/settings). */
+const PFB_FEED_ID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
+const PFB_ENTRY_REFS = ['feed' => PFB_FEED_ID, 'country' => '/^[A-Za-z][A-Za-z0-9_]*$/D', 'asn' => '/^AS[1-9][0-9]{0,9}$/D', 'category' => '/^[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/D'];
+/** Core's fields of a feed that is downloaded only, each with the value that a typed one has. */
+const PFB_FEED_DOWNLOAD_FIELDS = ['catalogFeed' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '',
+	'basicPassword' => '', 'headers' => [], 'bindAddress' => '', 'bindAddressV6' => ''];
+
+/** What a stored entry of a group refers to, as Core's `ref`; '' for none. */
+function pfb_entry_ref(mixed $entry): string {
+	$cell = static fn(string $key): string => is_array($entry) && is_string($entry[$key] ?? NULL) ? $entry[$key] : '';
+	return match ($cell('kind')) {
+		'feed'     => $cell('feed'),
+		'country'  => $cell('code'),
+		'asn'      => $cell('asn'),
+		'category' => "{$cell('provider')}/{$cell('category')}",
+		default    => '',
+	};
+}
+
+/**
+ * One stored feed of $gtype as Core's native feed, whatever is wrong with it (pfb_shared_feed_faults()). An interface without an address, or
+ * that is gone, gives bind addresses that no interface has.
+ *
+ * @param callable(): array<string, array{string, string}> $interfaces
+ */
+function pfb_shared_feed_native(array $stored, string $gtype, callable $interfaces): array {
+	$cell = static fn(string $key): string => is_scalar($stored[$key] ?? NULL) ? (string) $stored[$key] : '';
+	$native = ['id' => $cell('id'), 'name' => $cell('name'), 'typed' => isset($stored['text']), 'text' => mb_scrub((string) base64_decode($cell('text')), 'UTF-8'),
+		'updateFrequency' => in_array($cell('cron'), PFB_CORE_FEED_CRON, TRUE) ? $cell('cron') : 'Never', 'ownTime' => $cell('schedule_override') === 'on',
+		'weekday' => pfb_core_schedule_token($stored['schedule_weekday'] ?? NULL, 1, 7, 7), 'hour' => pfb_core_schedule_token($stored['schedule_hour'] ?? NULL, 0, 23, 0),
+		'minute' => pfb_core_schedule_token($stored['schedule_minute'] ?? NULL, 0, 45, 0, 15), 'preScript' => $cell('script_pre'), 'postScript' => $cell('script_post')];
+	if ($native['typed']) {
+		return $native + PFB_FEED_DOWNLOAD_FIELDS;
+	}
+	$format = strtolower($cell('format'));
+	$format = in_array($format, pfb_shared_feed_formats($gtype), TRUE) ? $format : 'auto';
+	[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
+	$bind = match ($cell('srcint')) { '' => ['', ''], 'lo0' => PFB_CORE_LOOPBACK, default => $interfaces()[$cell('srcint')] ?? ['', ''] };
+	$headers = [];
+	foreach (is_array($stored['headers']['item'] ?? NULL) ? $stored['headers']['item'] : [] as $header) {
+		$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
+		$headers[] = ['name' => $part('name'), 'value' => $part('value')];
+	}
+	return $native + ['catalogFeed' => $cell('catalog_feed'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled', 'format' => $format, 'url' => $url,
+		'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'), 'basicPassword' => $cell('basic_password'), 'headers' => $headers,
+		'bindAddress' => $cell('srcint') !== '' && $bind === ['', ''] ? $cell('srcint') : $bind[0], 'bindAddressV6' => $bind[1]];
+}
+
+/** The formats of a feed that is downloaded. @return list<string> */
+function pfb_shared_feed_formats(string $gtype): array {
+	return $gtype === 'dnsbl' ? ['auto', 'rsync'] : ['auto', 'regex', 'rsync'];
+}
+
+/** The checks of the fields that a feed, and an entry of an IP group, have in common, for pfb_core_object_faults(). */
+function pfb_shared_script_checks(): array {
+	$script = static fn(mixed $v): ?string => $v === '' || is_string($v) && pfb_core_script_name_valid($v) ? NULL
+		: 'not a file name: not "." or "..", no leading "-", no "/" or control character';
+	return ['preScript' => $script, 'postScript' => $script];
+}
+
+/** The check of a name that logs and reports show. */
+function pfb_shared_name_check(): callable {
+	return static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1 && pfb_header_reserved_error($v) === '' ? NULL : 'not a word, or reserved';
+}
+
+/**
+ * The faults of one native feed of $gtype, as Core's own checks have them: Core refuses its whole settings over one feed that breaks a rule.
+ *
+ * @param callable(): array<string, array{string, string}> $interfaces
+ * @return list<array{field: string, message: string}>
+ */
+function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, callable $interfaces): array {
+	$of = static fn(callable $valid, string $not): callable => static fn(mixed $v): ?string => $valid($v) ? NULL : $not;
+	$string = $of('is_string', 'not a string');
+	$bool = $of('is_bool', 'not a bool');
+	$one = static fn(array $values): callable => $of(static fn(mixed $v): bool => in_array($v, $values, TRUE), 'not a valid value');
+	$text = $of(static fn(mixed $v): bool => is_string($v) && preg_match('/[\p{C}<>"]/u', $v) === 0, 'holds a control character, < > or "');
+	$id = $of(static fn(mixed $v): bool => is_string($v) && preg_match(PFB_FEED_ID, $v) === 1, 'not an ID');
+	$faults = pfb_core_object_faults($feed, [
+		'id' => $id, 'name' => pfb_shared_name_check(), 'typed' => $bool, 'text' => $string,
+		'catalogFeed' => static fn(mixed $v): ?string => $v === '' ? NULL : $id($v),
+		'state' => $one(['enabled', 'hold', 'flex']), 'updateFrequency' => $one(PFB_CORE_FEED_CRON), 'ownTime' => $bool,
+		'weekday' => $one(range(1, 7)), 'hour' => $one(range(0, 23)), 'minute' => $one([0, 15, 30, 45]),
+		'format' => $one(pfb_shared_feed_formats($gtype)), 'url' => $text, 'credentials' => $text,
+		'credential' => $of(static fn(mixed $v): bool => is_string($v) && preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $v) === 1, 'not a valid value'),
+		'basicUser' => $string, 'basicPassword' => $string, 'bindAddress' => $string, 'bindAddressV6' => $string,
+		'headers' => $of(static fn(mixed $v): bool => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $h): bool => !is_array($h)
+			|| count($h) !== 2 || !is_string($h['name'] ?? NULL) || !is_string($h['value'] ?? NULL)) === [], 'not a list of name and value'),
+	] + pfb_shared_script_checks(), $prefix);
+	if ($faults !== [] || !is_array($feed)) {
+		return $faults;
+	}
+	$fault = static fn(string $field, string $message): array => [['field' => "{$prefix}.{$field}", 'message' => $message]];
+	if ($feed['typed']) {
+		foreach (PFB_FEED_DOWNLOAD_FIELDS as $field => $none) {
+			if ($feed[$field] !== $none) {
+				return $fault($field, 'a feed whose content is typed has none');
+			}
+		}
+		return [];
+	}
+	$credential = pfb_core_feed_credential_fault($feed);
+	return match (TRUE) {
+		$feed['text'] !== ''                => $fault('text', 'a feed that is downloaded has none'),
+		$feed['catalogFeed'] === $feed['id'] => $fault('catalogFeed', 'a feed is no variant of itself'),
+		$credential !== NULL                => $fault('credential', $credential),
+		$feed['url'] === '' || str_contains($feed['url'], '_API_KEY_') => $fault('url', 'needs an address without the _API_KEY_ placeholder'),
+		pfb_core_feed_url_read(pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']), $feed['format']) !== [$feed['url'], $feed['credentials']]
+			=> $fault('url', 'does not read back as written: credentials need a scheme:// url without userinfo, a local path is a file:/// url, and &amp; is &'),
+		pfb_core_bind_interface([$feed['bindAddress'], $feed['bindAddressV6']], $interfaces) === NULL
+			=> $fault('bindAddress', 'no interface has this IPv4 address and the IPv6 address of bindAddressV6'),
+		default                             => [],
+	};
+}
+
+/** One stored entry of a $gtype group as Core's native entry, whatever is wrong with it (pfb_shared_entry_faults()). */
+function pfb_shared_entry_native(mixed $stored, string $gtype): array {
+	$cell = static fn(string $key): string => is_array($stored) && is_string($stored[$key] ?? NULL) ? $stored[$key] : '';
+	$native = ['kind' => $cell('kind'), 'ref' => pfb_entry_ref($stored), 'enabled' => $cell('state') !== 'Disabled'];
+	return $native + ($gtype === 'dnsbl' ? ['action' => $cell('action') === 'Permit' ? 'permit' : 'deny']
+		: ($cell('kind') === 'feed' ? ['name' => '', 'preScript' => '', 'postScript' => '']
+			: ['name' => $cell('name'), 'preScript' => $cell('script_pre'), 'postScript' => $cell('script_post')]));
+}
+
+/**
+ * The faults of one native entry of a $gtype group, but for what it shares with the entries before it.
+ *
+ * @param array<string, string> $names the names of the type's feeds, by ID
+ * @return list<array{field: string, message: string}>
+ */
+function pfb_shared_entry_faults(mixed $entry, string $gtype, string $prefix, array $names): array {
+	$kind = is_array($entry) && in_array($entry['kind'] ?? NULL, $gtype === 'dnsbl' ? ['feed', 'category'] : ['feed', 'country', 'asn'], TRUE) ? $entry['kind'] : '';
+	$ref = static fn(mixed $v): ?string => match (TRUE) {
+		!is_string($v) || $kind !== '' && preg_match(PFB_ENTRY_REFS[$kind], $v) !== 1 => 'not what an entry of this kind refers to',
+		$kind === 'feed' && !isset($names[$v])                                        => 'no feed of this type has this ID',
+		default                                                                       => NULL,
+	};
+	$fields = ['kind' => static fn(): ?string => $kind === '' ? 'not a valid value' : NULL, 'ref' => $ref,
+		'enabled' => static fn(mixed $v): ?string => is_bool($v) ? NULL : 'not a bool'];
+	$named = in_array($kind, ['country', 'asn'], TRUE);
+	$none = static fn(mixed $v): ?string => $v === '' ? NULL : 'only a country and an AS number have it: a feed has its own';
+	$fields += $gtype === 'dnsbl' ? ['action' => static fn(mixed $v): ?string => in_array($v, ['deny', 'permit'], TRUE) ? NULL : 'not a valid value']
+		: ($named ? ['name' => pfb_shared_name_check()] + pfb_shared_script_checks() : ['name' => $none, 'preScript' => $none, 'postScript' => $none]);
+	return pfb_core_object_faults($entry, $fields, $prefix);
+}
+
+/** Whether $name is one that a $gtype group can have. */
+function pfb_shared_group_name_valid(mixed $name, string $gtype): bool {
+	return pfb_core_feed_name_valid($name, $gtype) && ($gtype === 'dnsbl' || pfb_header_reserved_error($name) === '' && pfb_header_reserved_error("pfB_{$name}") === '');
+}
+
+/** @return list<mixed> the stored feeds ($what 0) or groups ($what 1) of $projection */
+function pfb_shared_feeds_stored(string $projection, int $what): array {
+	$section = config_get_path('installedpackages/' . [PFB_FEEDS_SECTIONS, PFB_GROUPS_SECTIONS][$what][substr($projection, 6)] . '/config', []);
+	return is_array($section) ? array_values($section) : [];
+}
+
+/**
+ * config.xml's feeds and groups of $projection (`feeds/ipv4`, `feeds/ipv6` or `feeds/dnsbl`) as Core's native ones, issue #6119. What Core
+ * would refuse all of its settings over is left out: a feed or an entry with a fault, the second of two with one ID, name or `ref`, and an
+ * entry whose feed is left out.
+ *
+ * @param callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address
+ * @return array{feeds: array<int, array<string, mixed>>, groups: array<int, array<string, mixed>>} keyed by the place in the stored section,
+ *   and so are a group's `entries`
+ */
+function pfb_core_shared_feeds(string $projection, callable $interfaces): array {
+	$gtype = substr($projection, 6);
+	$feeds = $names = $groups = $taken = [];
+	foreach (pfb_shared_feeds_stored($projection, 0) as $n => $stored) {
+		$feed = pfb_shared_feed_native(is_array($stored) ? $stored : [], $gtype, $interfaces);
+		if (pfb_shared_feed_faults($feed, $gtype, '', $interfaces) === [] && !isset($names[$feed['id']]) && !in_array($feed['name'], $names, TRUE)) {
+			$feeds[$n] = $feed;
+			$names[$feed['id']] = $feed['name'];
+		}
+	}
+	foreach (pfb_shared_feeds_stored($projection, 1) as $n => $stored) {
+		$name = $stored['aliasname'] ?? NULL;
+		if (!is_array($stored) || !pfb_shared_group_name_valid($name, $gtype) || isset($taken[$name])) {
+			continue;
+		}
+		$taken[$name] = TRUE;
+		$group = ['name' => $name, 'action' => pfb_group_action_valid($stored['action'] ?? NULL, $gtype) ? $stored['action'] : 'Disabled'];
+		if ($gtype === 'ipv4') {
+			$group['suppressionCidr'] = pfb_core_schedule_token($stored['suppression_cidr'] ?? NULL, 0, 32, 0);
+		}
+		if ($gtype !== 'dnsbl') {
+			$group['listClass'] = pfb_core_list_class($group['action'], $stored);
+		}
+		$group['entries'] = $shown = [];
+		foreach (is_array($stored['item'] ?? NULL) ? $stored['item'] : [] as $i => $item) {
+			$entry = pfb_shared_entry_native($item, $gtype);
+			$shows = $names[$entry['ref']] ?? $entry['name'] ?? $entry['ref'];
+			if (pfb_shared_entry_faults($entry, $gtype, '', $names) === [] && !in_array($entry['ref'], array_column($group['entries'], 'ref'), TRUE) && !isset($shown[$shows])) {
+				$group['entries'][$i] = $entry;
+				$shown[$shows] = TRUE;
+			}
+		}
+		$groups[$n] = $group;
+	}
+	return ['feeds' => $feeds, 'groups' => $groups];
+}
+
+/**
+ * The faults of Core's $value for a feed projection: exactly `feeds` and `groups` within the rules that the read keeps, and no feed with the
+ * ID or name of a stored one that the read left out, which would then be there twice.
+ *
+ * @param callable(): array<string, array{string, string}> $interfaces
+ * @return list<array{field: string, message: string}>
+ */
+function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable $interfaces): array {
+	$gtype = substr($projection, 6);
+	$list = static fn(mixed $v): ?string => is_array($v) && array_is_list($v) ? NULL : 'not a list';
+	$faults = pfb_core_object_faults($value, ['feeds' => $list, 'groups' => $list], $projection);
+	if ($faults !== [] || !is_array($value)) {
+		return $faults;
+	}
+	$hidden = array_filter(array_diff_key(pfb_shared_feeds_stored($projection, 0), pfb_core_shared_feeds($projection, $interfaces)['feeds']), 'is_array');
+	$names = $taken = [];
+	foreach ($value['feeds'] as $i => $feed) {
+		$prefix = "{$projection}.feeds[{$i}]";
+		$own = pfb_shared_feed_faults($feed, $gtype, $prefix, $interfaces);
+		if ($own !== []) {
+			$faults = [...$faults, ...$own];
+			continue;
+		}
+		foreach (['id' => isset($names[$feed['id']]), 'name' => in_array($feed['name'], $names, TRUE)] as $field => $twice) {
+			if ($twice || in_array($feed[$field], array_column($hidden, $field), TRUE)) {
+				$faults[] = ['field' => "{$prefix}.{$field}", 'message' => $twice ? 'not unique' : 'a stored feed that Core cannot use has it: edit or remove that one on the Feeds page'];
+			}
+		}
+		$names[$feed['id']] = $feed['name'];
+	}
+	$fields = [
+		'name'    => static fn(mixed $v): ?string => pfb_shared_group_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group), or reserved',
+		'action'  => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
+		'entries' => $list,
+	] + ($gtype === 'ipv4' ? ['suppressionCidr' => static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32'] : [])
+		// Derived from the stored keys that the Outpost owns (pfb_core_list_class()): checked and never stored
+		+ ($gtype === 'dnsbl' ? [] : ['listClass' => static fn(mixed $v): ?string => in_array($v, PFB_CORE_LIST_CLASSES, TRUE) ? NULL : 'not a valid value']);
+	foreach ($value['groups'] as $i => $group) {
+		$prefix = "{$projection}.groups[{$i}]";
+		$own = pfb_core_object_faults($group, $fields, $prefix);
+		if ($own !== []) {
+			$faults = [...$faults, ...$own];
+			continue;
+		}
+		if (isset($taken[$group['name']])) {
+			$faults[] = ['field' => "{$prefix}.name", 'message' => 'not unique'];
+		}
+		$taken[$group['name']] = TRUE;
+		$refs = [];
+		foreach ($group['entries'] as $j => $entry) {
+			$own = pfb_shared_entry_faults($entry, $gtype, "{$prefix}.entries[{$j}]", $names);
+			if ($own === [] && isset($refs[$entry['ref']])) {
+				$own[] = ['field' => "{$prefix}.entries[{$j}].ref", 'message' => 'not unique in its group'];
+			}
+			$faults = [...$faults, ...$own];
+			$refs[$own === [] ? $entry['ref'] : ''] = TRUE;
+		}
+	}
+	return $faults;
+}
+
+/** $stored with the cells of the fields of $wanted that differ from $was, each `field => [cell, value]` of $cells; a value '' or [] is no cell. */
+function pfb_shared_cells_patch(array $stored, array $was, array $wanted, array $cells): array {
+	foreach ($cells as $field => [$cell, $value]) {
+		if (array_key_exists($field, $wanted) && $wanted[$field] !== ($was[$field] ?? NULL)) {
+			unset($stored[$cell]);
+			if ($value !== '' && $value !== []) {
+				$stored[$cell] = $value;
+			}
+		}
+	}
+	return $stored;
+}
+
+/**
+ * The stored feeds and groups of $projection with Core's $wanted ones merged in: a feed is matched by its ID, a group by its name and an
+ * entry by its `ref` (pfb_core_merge_keyed()). Of each, only the cells whose native value differs are written; what the read left out stays.
+ *
+ * @param array{feeds: list<array<string, mixed>>, groups: list<array<string, mixed>>} $wanted a value pfb_core_shared_feeds_faults() accepts
+ * @param callable(): array<string, array{string, string}> $interfaces
+ * @return ?array<string, list<mixed>> the sections that change, by path; NULL for none
+ */
+function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable $interfaces): ?array {
+	$gtype = substr($projection, 6);
+	[$feeds, $groups] = [pfb_shared_feeds_stored($projection, 0), pfb_shared_feeds_stored($projection, 1)];
+	$now = pfb_core_shared_feeds($projection, $interfaces);
+	$new = ['ownTime' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'text' => ''] + PFB_FEED_DOWNLOAD_FIELDS;	// what a new feed stores no cell for
+	unset($new['state'], $new['format']);
+	$merged_feeds = pfb_core_merge_keyed($feeds, $now['feeds'], $wanted['feeds'], 'id', 'id', static function (?int $n, array $feed) use ($feeds, $now, $new, $interfaces): array {
+		$same = $n !== NULL && $feed['typed'] === $now['feeds'][$n]['typed'];
+		$was = $same ? $now['feeds'][$n] : ($feed['typed'] ? array_diff_key($new, ['text' => '']) : $new);
+		$url = pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']);
+		$srcint = (string) pfb_core_bind_interface([$feed['bindAddress'], $feed['bindAddressV6']], $interfaces);
+		$stored = pfb_shared_cells_patch($same ? $feeds[$n] : [], $was, $feed['typed'] ? array_diff_key($feed, ['format' => '']) : $feed, [
+			'id' => ['id', $feed['id']], 'catalogFeed' => ['catalog_feed', $feed['catalogFeed']], 'name' => ['name', $feed['name']], 'text' => ['text', base64_encode($feed['text'])],
+			'url' => ['url', $url], 'credentials' => ['url', $url], 'format' => ['format', $feed['format']], 'credential' => ['credential', $feed['credential']],
+			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
+			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]], 'bindAddress' => ['srcint', $srcint], 'bindAddressV6' => ['srcint', $srcint],
+			'preScript' => ['script_pre', $feed['preScript']], 'postScript' => ['script_post', $feed['postScript']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]],
+			'updateFrequency' => ['cron', $feed['updateFrequency']], 'ownTime' => ['schedule_override', $feed['ownTime'] ? 'on' : ''], 'weekday' => ['schedule_weekday', (string) $feed['weekday']],
+			'hour' => ['schedule_hour', (string) $feed['hour']], 'minute' => ['schedule_minute', (string) $feed['minute']]]);
+		return $feed['typed'] ? $stored + ['text' => ''] : $stored;	// the cell says that it is typed
+	});
+	$merged_groups = pfb_core_merge_keyed($groups, $now['groups'], $wanted['groups'], 'name', 'aliasname', static function (?int $n, array $group) use ($groups, $now): array {
+		$was = $n === NULL ? ['entries' => []] : $now['groups'][$n];
+		$stored = pfb_shared_cells_patch($n === NULL ? [] : $groups[$n], $was, $group, ['name' => ['aliasname', $group['name']], 'action' => ['action', $group['action']],
+			'suppressionCidr' => ['suppression_cidr', ($group['suppressionCidr'] ?? 0) === 0 ? 'Disabled' : (string) $group['suppressionCidr']]]);
+		$items = is_array($stored['item'] ?? NULL) ? $stored['item'] : [];
+		$keyed = array_map(static fn(mixed $item): mixed => is_array($item) ? ['ref' => pfb_entry_ref($item)] + $item : $item, $items);
+		$merged = pfb_core_merge_keyed($keyed, $was['entries'], $group['entries'], 'ref', 'ref', static function (?int $i, array $entry) use ($items, $was): array {
+			[$provider, $category] = array_pad(explode('/', $entry['ref'], 2), 2, '');
+			$ref = match ($entry['kind']) {
+				'feed'    => ['feed' => $entry['ref']],
+				'country' => ['code' => $entry['ref']],
+				'asn'     => ['asn' => $entry['ref']],
+				default   => ['provider' => $provider, 'category' => $category],
+			};
+			return ($i === NULL ? ['kind' => $entry['kind']] + $ref : []) + pfb_shared_cells_patch($i === NULL ? [] : $items[$i],
+				$i === NULL ? ['name' => '', 'preScript' => '', 'postScript' => ''] : $was['entries'][$i], $entry, [
+				'name' => ['name', $entry['name'] ?? ''], 'enabled' => ['state', $entry['enabled'] ? 'Enabled' : 'Disabled'], 'action' => ['action', ucfirst($entry['action'] ?? '')],
+				'preScript' => ['script_pre', $entry['preScript'] ?? ''], 'postScript' => ['script_post', $entry['postScript'] ?? '']]);
+		});
+		$merged = array_map(static fn(mixed $item): mixed => is_array($item) ? array_diff_key($item, ['ref' => '']) : $item, $merged);
+		return $merged === array_values($items) ? $stored : ['item' => $merged] + $stored;
+	});
+	$changed = [];
+	foreach ([[PFB_FEEDS_SECTIONS, $feeds, $merged_feeds], [PFB_GROUPS_SECTIONS, $groups, $merged_groups]] as [$sections, $stored, $merged]) {
+		if ($merged !== $stored) {
+			$changed["installedpackages/{$sections[$gtype]}/config"] = $merged;
+		}
+	}
+	return $changed === [] ? NULL : $changed;
+}
