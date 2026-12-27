@@ -403,11 +403,14 @@ dnsbl_cache() {
 	pfbdb="${pfbdb:-/var/db/pfblockerng}"
 	dnsblarchive="${dnsblarchive:-/usr/local/etc/pfb_dnsbl_cache.tar}"
 	pathtar="${pathtar:-/usr/bin/tar}"
+	errorlog="${errorlog:-/var/log/pfblockerng/error.log}"
 
 	# The shipped (static) DNSBL Python files + their launcher -- the ONE definition of the set.
 	PFB_PY_SHIPPED='dnsbl_psl pfb_dnsbl_regex_rules.py pfb_unbound.py pfb_unbound_include.inc pfb_py_hsts.txt pfb_python.sh pfb_upstream_observer.py pfb_upstream_observer_include.inc'
 	# Names that stay while DNSBL and pfB-DNS are off: pfSense loads the hook of the script the Resolver names.
 	PFB_PY_HOOKS='pfb_unbound_include.inc pfb_upstream_observer_include.inc'
+	# The files PHP writes for the module.
+	PFB_PY_DATA='pfb_unbound.ini pfb_py_whitelist.txt pfb_py_vip pfb_py_sources.json pfb_py_ss.txt pfb_py_top1m.txt pfb_py_reload pfb_py_control'
 
 	# FreeBSD's mv -h does not follow a link to a folder. GNU's -T (the tests) does not either.
 	if stat --version >/dev/null 2>&1; then
@@ -570,7 +573,7 @@ dnsbl_cache() {
 			chown -hf root:unbound "${_f}" || true
 			chmod 0755 "${_f}" || _failed=1
 		fi
-		for _n in pfb_unbound.ini pfb_py_whitelist.txt pfb_py_vip pfb_py_sources.json pfb_py_ss.txt pfb_py_top1m.txt pfb_py_reload pfb_py_control; do
+		for _n in ${PFB_PY_DATA}; do
 			dnsbl_cache_data "${pfbchroot}/${_n}" || _failed=1
 		done
 		return "${_failed}"
@@ -613,6 +616,18 @@ dnsbl_cache() {
 		return "${_failed}"
 	}
 
+	# Whether the archive takes $1: a regular file with one name, or a folder of root's with what is in it.
+	dnsbl_cache_saves() {
+		[ -n "$(find "${1}" -prune \( -type f -links 1 -o -type d -user "${pfbowner:-0}" \) 2>/dev/null)" ]
+	}
+
+	# Whether the module needs $1, a name in the folder: a file PHP writes for it, or a folder the manifest names.
+	dnsbl_cache_used() {
+		case "${1}" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+		case " ${PFB_PY_DATA} " in *" ${1} "*) return 0 ;; esac
+		grep -qF -e "\"${1}/" -e "\"${1}\\/" "${pfbchroot}/pfb_py_sources.json" 2>/dev/null
+	}
+
 	# $1.. names to keep. The loop is the one removal of the shipped set.
 	dnsbl_cache_teardown() {
 		for _f in ${PFB_PY_SHIPPED}; do
@@ -652,9 +667,14 @@ dnsbl_cache() {
 			# EXCLUDING shipped files (PFB_PY_SHIPPED) -- those are re-staged from
 			# /usr/local on restore, so archiving them would reinstate stale code (e.g.
 			# pfb_py_hsts.txt matches the pfb_py_* glob but is shipped, not generated).
+			# The module loads no list when one the manifest names is missing. So without something in use there
+			# is no new archive: the last one stays, and the status is 1. Anything else that is no plain file is left out.
+			for _n in ${PFB_PY_DATA}; do
+				dnsbl_cache_data "${pfbchroot}/${_n}"
+			done
 			set --
 			for _g in "${pfbchroot}"/pfb_unbound* "${pfbchroot}"/pfb_py_*; do
-				[ -e "${_g}" ] || continue
+				[ -e "${_g}" ] || [ -L "${_g}" ] || continue
 				_skip=''
 				case "${_g}" in
 					"${pfbchroot}"/pfb_py_raw.stage.*|"${pfbchroot}"/pfb_py_sources.lock) _skip=1 ;;
@@ -662,14 +682,21 @@ dnsbl_cache() {
 				for _s in ${PFB_PY_SHIPPED}; do
 					[ "${_g}" = "${pfbchroot}/${_s}" ] && _skip=1 && break
 				done
-				[ -z "${_skip}" ] && set -- "$@" "${_g}"
+				[ -z "${_skip}" ] || continue
+				if dnsbl_cache_saves "${_g}"; then
+					set -- "$@" "${_g}"
+				elif dnsbl_cache_used "${_g##*/}"; then
+					log="The DNSBL archive for the RAM disk was not written: ${_g} is in use and cannot be saved"
+					echo "${log}" | tee -a "${errorlog}"
+					return 1
+				fi
 			done
 			# issue #1542: preserve only the TOP1M detector baseline sidecars;
 			# transient and unrelated /var/db/pfblockerng files stay out.
 			_top1m_base="${pfbdb%/}/top-1m.csv.zip"
 			for _s in orig xxhash128 md5 source orig.etag orig.lastmod; do
 				_f="${_top1m_base}.${_s}"
-				[ -f "${_f}" ] && set -- "$@" "${_f}"
+				[ -f "${_f}" ] && dnsbl_cache_saves "${_f}" && set -- "$@" "${_f}"
 			done
 			if [ "$#" -gt 0 ]; then
 				# The helper appends .zst to the base.
@@ -677,12 +704,18 @@ dnsbl_cache() {
 			fi
 			;;
 		restore)
-			pfb_archive_extract "${dnsblarchive}"
+			_restored=0
+			pfb_archive_extract "${dnsblarchive}" || _restored=1
 			# A count of this user is removed, also with a second name. The module writes a new one.
 			if [ -n "$(find "${pfbchroot}/pfb_py_count" -prune -user "${pfbowner:-0}" 2>/dev/null)" ]; then
 				rm -f "${pfbchroot}/pfb_py_count"
 			fi
-			dnsbl_cache_stage
+			dnsbl_cache_stage || _restored=1
+			if [ "${_restored}" != 0 ]; then
+				log='Not all DNSBL files could be restored to the RAM disk'
+				echo "${log}" | tee -a "${errorlog}"
+			fi
+			return "${_restored}"
 			;;
 	esac
 }
@@ -3695,7 +3728,7 @@ case "${1}" in
 		dnsbl_cache "${2}"
 		_rc="$?"
 		case "${2}" in
-			stage|own|teardown)
+			stage|own|teardown|save|restore)
 				exitnow "${_rc}"
 				;;
 		esac

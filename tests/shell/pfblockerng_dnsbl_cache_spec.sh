@@ -1122,6 +1122,7 @@ unbound.conf'
 
   It 'save archives the generated set only (never the shipped files)'
     setup_sandbox
+    pfbowner="$(id -u)"   # who root is here
     dc stage
     # A generation-consistent manifest + versioned raw dir + stale stage.
     generation='pfb_py_raw.0123456789abcdef0123456789abcdef'
@@ -1248,6 +1249,7 @@ unbound.conf'
 
   It 'restore round-trips a manifest with its referenced versioned raw generation'
     setup_sandbox
+    pfbowner="$(id -u)"   # who root is here
     dc stage
     generation='pfb_py_raw.0123456789abcdef0123456789abcdef'
     mkdir "${pfbchroot}/${generation}"
