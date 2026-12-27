@@ -59,8 +59,9 @@ def handover(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Ite
     upgraded = False
     try:
         # Given the earlier package on a box without pfB-DNS settings, blocking a name in the Resolver
-        if h.pkg_installed(vm):
-            h.release_pfb_dns(vm)
+        h.deploy(vm)  # it marks the settings as 4.x; the earlier package refuses unmarked ones
+        await_core_up(vm)
+        h.release_pfb_dns(vm)
         h.use_system_dns_upstream(vm)
         h._write_cron_disable_flag(vm)
         _force_install(vm, prev_pkg, previous=True)
