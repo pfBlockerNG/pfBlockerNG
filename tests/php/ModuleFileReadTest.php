@@ -67,6 +67,7 @@ final class ReplacedFileStream
 #[CoversFunction('pfb_dnsbl_query')]
 #[CoversFunction('pfb_unbound_py_manifest_raw_paths')]
 #[CoversFunction('pfb_unbound_py_resident_files')]
+#[CoversFunction('pfb_unbound_py_module_wired')]
 final class ModuleFileReadTest extends TestCase
 {
 	private const STATUS = '[{"facility":"dnsbl","item":"pfb_py_sources.json","stage":"parse","message":"m","first_seen":1,"last_seen":2}]';
@@ -132,6 +133,7 @@ final class ModuleFileReadTest extends TestCase
 		$pid = pcntl_fork();
 		$this->assertNotSame(-1, $pid);
 		if ($pid === 0) {
+			pcntl_alarm(60);	// ends it also when the test run was stopped
 			while (TRUE) {
 				$fh = @fopen($path, 'w');
 				if ($fh !== FALSE) {
@@ -413,6 +415,20 @@ final class ModuleFileReadTest extends TestCase
 		$this->put($path, $kind, "[MAIN]\npython_hsts = on\n");
 
 		$this->assertSame($kind === 'missing' ? [] : NULL, pfb_unbound_py_resident_files());
+	}
+
+	/** The module counts as loaded only by the Resolver's own configuration. */
+	#[DataProvider('notOwn')]
+	public function testAConfigurationThatIsNoOwnFileNamesNoModule(string $kind): void
+	{
+		$path = "{$this->dir}/unbound.conf";
+		$conf = "server:\npython-script: pfb_unbound.py\n";
+		file_put_contents($path, $conf);
+		$this->assertTrue(pfb_unbound_py_module_wired());
+
+		$this->put($path, $kind, $conf);
+
+		$this->assertFalse(pfb_unbound_py_module_wired());
 	}
 
 	/** The next load cannot be measured when a list it needs is no plain file. */

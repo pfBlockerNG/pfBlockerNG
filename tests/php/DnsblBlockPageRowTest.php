@@ -327,7 +327,9 @@ final class DnsblBlockPageRowTest extends TestCase
 		rename($name, "{$this->dir}/other.ini");
 		$this->assertTrue($make("{$this->dir}/other.ini", $name));
 		$pid = pcntl_fork();
+		$this->assertNotSame(-1, $pid);
 		if ($pid === 0) {
+			pcntl_alarm(60);	// ends it also when the test run was stopped
 			while (TRUE) {	// a helper holds the pipe open; the page is not expected to read it
 				$fh = is_link($name) || is_file($name) ? FALSE : @fopen($name, 'w');
 				if ($fh !== FALSE) {

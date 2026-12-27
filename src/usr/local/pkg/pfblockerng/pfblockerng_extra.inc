@@ -5524,6 +5524,42 @@ function pfb_flock_bounded($fp, int $operation, float $timeout_s, ?bool &$timed_
 	return FALSE;
 }
 
+// Open $path only when the name is a regular file (not a link, FIFO, directory or device)
+// and the opened handle is that same file. The open does not wait: a name that is no regular
+// file any more is left unused. Returns the handle, or FALSE.
+function pfb_log_open_regular(string $path, string $mode = 'rn') {
+	$before = @lstat($path);
+	if ($before === FALSE || ($before['mode'] & 0170000) !== 0100000) {
+		return FALSE;
+	}
+	$fh = @fopen($path, $mode);
+	if ($fh === FALSE) {
+		return FALSE;
+	}
+	$after = @fstat($fh);
+	if ($after === FALSE || ($after['mode'] & 0170000) !== 0100000 ||
+	    $after['ino'] !== $before['ino'] || $after['dev'] !== $before['dev']) {
+		@fclose($fh);
+		return FALSE;
+	}
+	return $fh;
+}
+
+// Once in this process for the same path.
+function pfb_file_refused(string $path, string $reason): void {
+	static $told = array();
+	if (isset($told[$path])) {
+		return;
+	}
+	$told[$path] = TRUE;
+	$message = "\n[ {$path} ] is not used: {$reason}";
+	if (function_exists('pfb_logger')) {
+		pfb_logger($message, 2);
+	} else {
+		logger(LOG_ERR, $message);
+	}
+}
+
 // issue #5362: open a lock file as mode 0600, since any account that can open it can hold the lock. One an earlier
 // version left readable is changed in place, never replaced: two processes could then hold two different files.
 // Only a regular file is opened. Another process can make it between the look and the open: three tries.
@@ -5534,20 +5570,17 @@ function pfb_lock_open(string $path, string $mode = 'c') {
 	$handle = FALSE;
 	for ($try = 0; $try < 3; $try++) {
 		clearstatcache(TRUE, $path);
-		$named = @lstat($path);
-		if ($named === FALSE) {
+		if (!file_exists($path) && !is_link($path)) {
 			$handle = @fopen($path, 'x' . $exec);
 			if ($handle !== FALSE) {
 				break;
 			}
 			continue;
 		}
-		if (($named['mode'] & 0170000) !== 0100000) {
-			$type = @filetype($path);
+		$type = @filetype($path);
+		if (is_string($type) && $type !== 'file') {
 			umask($umask);
-			if (is_string($type)) {
-				pfb_file_refused($path, 'not a regular file (' . $type . ')');
-			}
+			pfb_file_refused($path, "not a regular file ({$type})");
 			return FALSE;
 		}
 		$handle = pfb_log_open_regular($path, 'r+n' . $exec);
@@ -10707,7 +10740,7 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 			if (!$allow_expired_poll && $now() >= $deadline) {
 				break;
 			}
-			$raw = pfb_read_small($reply_path, 65536);
+			$raw = file_exists($reply_path) ? pfb_read_small($reply_path, 65536) : FALSE;
 			if (is_string($raw)) {
 				$rec = json_decode($raw, TRUE);
 				if (

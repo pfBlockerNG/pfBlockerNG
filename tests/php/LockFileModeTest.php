@@ -5,6 +5,39 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+/** Name 'pfbmade://file': another process makes the file between the look and the open. */
+final class MadeMeanwhileStream
+{
+	/** @var resource */
+	public $context;
+	public static bool $made = FALSE;
+	/** @var list<string> */
+	public static array $modes = [];
+
+	private const FILE = ['dev' => 1, 'ino' => 1, 'mode' => 0100600, 'nlink' => 1, 'uid' => 0, 'gid' => 0, 'rdev' => 0,
+		'size' => 0, 'atime' => 0, 'mtime' => 0, 'ctime' => 0, 'blksize' => -1, 'blocks' => -1];
+
+	/** @return array<string, int>|false */
+	public function url_stat(string $path, int $flags): array|false
+	{
+		return self::$made ? self::FILE : FALSE;
+	}
+
+	/** @return array<string, int> */
+	public function stream_stat(): array
+	{
+		return self::FILE;
+	}
+
+	public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
+	{
+		self::$modes[] = $mode;
+		$free = !self::$made;
+		self::$made = TRUE;
+		return !($free && $mode[0] === 'x');
+	}
+}
+
 /**
  * issue #5362: a lock file the package opens is readable and writable by its owner only.
  *
@@ -302,7 +335,9 @@ final class LockFileModeTest extends TestCase
 			chmod($other, 0644);
 		}
 		$reader = pcntl_fork();
+		$this->assertNotSame(-1, $reader);
 		if ($reader === 0) {
+			pcntl_alarm(60);	// ends it also when the test run was stopped
 			while (TRUE) {	// an open of the pipe does not wait
 				if (filetype($path) === 'fifo') {
 					$fh = fopen($path, 'r');
@@ -330,7 +365,23 @@ final class LockFileModeTest extends TestCase
 		$this->assertUmask(0022);
 	}
 
-	/** Two processes that need the same new lock file get the same one. */
+	/** The new file belongs to the process that made it first. The other one opens that file. */
+	public function testAFileMadeAfterTheLookIsOpened(): void
+	{
+		$this->assertTrue(stream_wrapper_register('pfbmade', MadeMeanwhileStream::class));
+		MadeMeanwhileStream::$made = FALSE;
+		MadeMeanwhileStream::$modes = [];
+		try {
+			$handle = pfb_lock_open('pfbmade://file');
+			$this->assertIsResource($handle);
+			fclose($handle);
+		} finally {
+			stream_wrapper_unregister('pfbmade');
+		}
+		$this->assertCount(2, MadeMeanwhileStream::$modes);
+	}
+
+	/** A lock file that is there is opened again, not replaced. */
 	public function testTheFileAnotherProcessMadeIsUsed(): void
 	{
 		$path = $this->dir . '/some.lock';

@@ -18036,16 +18036,6 @@ function pfb_own_content(string $path): string|false {
 	return is_string($content) ? $content : FALSE;
 }
 
-// Once in this process for the same path.
-function pfb_file_refused(string $path, string $reason): void {
-	static $told = array();
-	if (isset($told[$path])) {
-		return;
-	}
-	$told[$path] = TRUE;
-	pfb_logger("\n[ {$path} ] is not used: {$reason}", 2);
-}
-
 // A regular file with one name, at most $max bytes. Two opens, at once: it can be renamed into
 // place between the check and the open. Longer than that is not used; the command line names it
 // once and a page view does not.
@@ -22140,14 +22130,8 @@ function pfb_unbound_py_module_wired(): bool {
 		return pfb_dns_proxy_running();
 	}
 
-	$unbound_conf = "{$pfb['dnsbldir']}/unbound.conf";
-	if (!file_exists($unbound_conf)) {
-		return FALSE;
-	}
-	// @-suppressed: a TOCTOU race (deleted/unreadable between the check above and here)
-	// returns FALSE, not a string -- strpos(FALSE, ...) is a PHP 8+ TypeError otherwise.
-	$conf_contents = @file_get_contents($unbound_conf);
-	return $conf_contents !== FALSE && strpos($conf_contents, 'pfb_unbound.py') !== FALSE;
+	$conf = pfb_own_content("{$pfb['dnsbldir']}/unbound.conf");
+	return $conf !== FALSE && strpos($conf, 'pfb_unbound.py') !== FALSE;
 }
 
 /*
@@ -31864,27 +31848,6 @@ function pfb_js_string(string $text): string {
 	return ($json === FALSE) ? '""' : $json;
 }
 
-
-// Open $path only when the name is a regular file (not a link, FIFO, directory or device)
-// and the opened handle is that same file. Non-blocking, so a FIFO swapped in after the check
-// cannot park the request. Returns the handle, or FALSE.
-function pfb_log_open_regular(string $path, string $mode = 'rn') {
-	$before = @lstat($path);
-	if ($before === FALSE || ($before['mode'] & 0170000) !== 0100000) {
-		return FALSE;
-	}
-	$fh = @fopen($path, $mode);
-	if ($fh === FALSE) {
-		return FALSE;
-	}
-	$after = @fstat($fh);
-	if ($after === FALSE || ($after['mode'] & 0170000) !== 0100000 ||
-	    $after['ino'] !== $before['ino'] || $after['dev'] !== $before['dev']) {
-		@fclose($fh);
-		return FALSE;
-	}
-	return $fh;
-}
 
 // Read one line from $fh, keeping at most $max bytes of it. The rest of an overlong line is
 // read and dropped, and the kept part ends with a visible marker. FALSE at EOF.
