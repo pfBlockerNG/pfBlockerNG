@@ -29,7 +29,7 @@ Describe 'pfblockerng.sh dnsbl_cache archive (RAM disk)'
     echo 'listed.example' > "${pfbchroot}/${USED}/feed.raw"
     echo "{\"feeds\":[{\"raw\":\"${USED}/feed.raw\"}]}" > "${pfbchroot}/pfb_py_sources.json"
     echo 'SETTINGS' > "${pfbchroot}/pfb_unbound.ini"
-    : > "${errorlog}"
+    true > "${errorlog}"
     chown() { :; }
     chgrp() { :; }
   }

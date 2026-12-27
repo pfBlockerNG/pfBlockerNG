@@ -27,7 +27,7 @@ Describe 'pfblockerng.sh dnsbl_cache gives a file its name'
   # FreeBSD: mv [-fh] source target
   freebsd_mv() {
     _follow=1
-    while :; do
+    while true; do
       case "$1" in
         -*[!fh]*) echo "usage: mv [-f | -i | -n] [-hv] source target" >&2; return 64 ;;
         -*h*) _follow=''; shift ;;
@@ -59,7 +59,7 @@ Describe 'pfblockerng.sh dnsbl_cache gives a file its name'
     taken="$1" target="$2"
     mv() {
       if [ "$(last_of "$@")" = "${target}" ] && [ ! -e "${sandbox}/taken" ]; then
-        : > "${sandbox}/taken"
+        true > "${sandbox}/taken"
         if [ "${taken}" = link ]; then
           ln -s "${sandbox}/outside" "${target}"
         else
