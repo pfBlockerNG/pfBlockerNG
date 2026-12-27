@@ -206,20 +206,15 @@ func (g *Generation) resolve(at netip.Prefix, mac string, now time.Time, explain
 	var in []int
 	if at.IsValid() {
 		for p, h := range g.nets.Supernets(at) { // the smallest first
+			kind := "cidr"
+			if p.IsSingleIP() {
+				kind = "ip"
+			}
 			if user < 0 && h.user >= 0 {
-				user = h.user
-				if p.Bits() == p.Addr().BitLen() {
-					matchedBy = "ip"
-				} else {
-					matchedBy = "cidr"
-				}
+				user, matchedBy = h.user, kind
 			}
 			if matchedBy == "" && len(h.groups) > 0 {
-				if p.Bits() == p.Addr().BitLen() {
-					matchedBy = "ip"
-				} else {
-					matchedBy = "cidr"
-				}
+				matchedBy = kind
 			}
 			in = append(in, h.groups...)
 		}

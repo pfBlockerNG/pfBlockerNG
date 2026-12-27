@@ -68,7 +68,7 @@ type NameTrace struct {
 	Blocked      bool   `json:"blocked,omitempty"`
 	Permit       string `json:"permit,omitempty"`       // the rule that allows it
 	Strength     int    `json:"strength,omitempty"`     // of its block or its permit without the administrator's temporary ones: StrengthFeed to StrengthUser
-	StrengthName string `json:"strengthName,omitempty"` // "feed" or "user"
+	StrengthName string `json:"strengthName,omitempty"` // "feed", "setting", or "user"
 	Temporary    string `json:"temporary,omitempty"`    // "unlock" or "lock": without the administrator's, the layer would say otherwise
 	Lock         string `json:"lock,omitempty"`         // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
 	Alert        *Match `json:"alert,omitempty"`        // an IDN alert, which blocks nothing: Entry is the name with what it looks like
@@ -150,19 +150,15 @@ func (t *Trace) verdict(q *layerQuery, v verdict) {
 	}
 	lt := &t.Layers[v.layer]
 	lt.Decided = t.Decided
-	winnerPolicy := t.Decided.Policy
-	if winnerPolicy == "" {
-		winnerPolicy = "group-policy.dnsbl.baseline"
-	}
 	for i := range t.Layers {
 		if i == v.layer || !t.Layers[i].Blocked || t.Layers[i].Action != "" {
 			continue
 		}
 		reason := "order"
-		if lt.Strength > t.Layers[i].Strength {
+		if i < v.layer || lt.Strength > t.Layers[i].Strength {
 			reason = "strength"
 		}
-		t.Layers[i].OverriddenBy = &Override{Policy: winnerPolicy, Rule: t.Decided.Rule, Reason: reason}
+		t.Layers[i].OverriddenBy = &Override{Policy: t.Decided.Policy, Rule: t.Decided.Rule, Reason: reason}
 	}
 	if v.action == "safesearch" {
 		switch lt.Redirect = v.safe.a; {
@@ -240,6 +236,8 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, name string, d *dns
 	switch t.Strength {
 	case StrengthFeed:
 		t.StrengthName = "feed"
+	case StrengthSetting:
+		t.StrengthName = "setting"
 	case StrengthUser:
 		t.StrengthName = "user"
 	}

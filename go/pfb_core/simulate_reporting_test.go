@@ -38,6 +38,25 @@ func TestSimulateTrafficAddressOmitsDNSInputFields(t *testing.T) {
 			t.Errorf("input.%s must be omitted for address target, got %v", field, doc.Input[field])
 		}
 	}
+
+	// Domain target with resolveUpstream: false must preserve the explicit false value in JSON.
+	gotDomain, err := methods["SimulateTraffic"].call(t.Context(), []byte(`{"target":"free.example","resolveUpstream":false}`))
+	if err != nil {
+		t.Fatalf("SimulateTraffic domain: %v", err)
+	}
+	rawDomain, err := json.Marshal(gotDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var domainDoc struct {
+		Input map[string]any `json:"input"`
+	}
+	if err := json.Unmarshal(rawDomain, &domainDoc); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := domainDoc.Input["resolveUpstream"]; !ok || v != false {
+		t.Errorf("domain input.resolveUpstream = (%v, %v), want (false, true)", v, ok)
+	}
 }
 
 func TestSimulateTrafficListedParamsAndLayerOverrides(t *testing.T) {
@@ -95,8 +114,18 @@ func TestSimulateTrafficResolutionIncludesTTLAndDuration(t *testing.T) {
 	if res.Exchanges[0].Records[0].TTL != 60 {
 		t.Errorf("record TTL = %d, want 60", res.Exchanges[0].Records[0].TTL)
 	}
-	if res.Exchanges[0].DurationMs < 0 {
-		t.Errorf("DurationMs = %d, want >= 0", res.Exchanges[0].DurationMs)
+	rawRes, err := json.Marshal(resSeg.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resDoc struct {
+		Exchanges []map[string]any `json:"exchanges"`
+	}
+	if err := json.Unmarshal(rawRes, &resDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := resDoc.Exchanges[0]["durationMs"]; !ok {
+		t.Errorf("resolution.exchanges[0] missing durationMs key: %s", rawRes)
 	}
 }
 
@@ -107,13 +136,14 @@ func TestIPSegmentPopulatesPerSetEffect(t *testing.T) {
 			{SetEntry: update.SetEntry{Table: "pfB_DenyOut_v4", Class: "deny", Action: "deny", Direction: []string{"egress"}, State: update.SetHeld}},
 			{SetEntry: update.SetEntry{Table: "pfB_DenyIn_v4", Class: "deny", Action: "deny", Direction: []string{"ingress"}, State: update.SetHeld}},
 			{SetEntry: update.SetEntry{Table: "pfB_PermitOut_v4", Class: "permit", Action: "permit", Direction: []string{"egress"}, State: update.SetHeld}},
+			{SetEntry: update.SetEntry{Table: "pfB_MatchOut_v4", Class: "match", Action: "match", Direction: []string{"egress"}, State: update.SetHeld}},
 			{SetEntry: update.SetEntry{Table: "pfB_Alias_v4", Class: "alias", Action: "alias_only", Direction: []string{"egress"}, State: update.SetHeld}},
 			{SetEntry: update.SetEntry{Table: "pfB_Unlocked_v4", Class: "deny", Action: "deny", Direction: []string{"egress"}, State: update.SetUnlocked}},
 			{SetEntry: update.SetEntry{Table: "pfB_Unknown_v4", Class: "deny", Action: "deny", Direction: []string{"egress"}, State: update.SetUnknown}},
 		},
 	}
 	_, judged := ipSegment([]listedAddress{addr}, true, "egress")
-	want := []string{"blocks", "other_direction", "permits", "alias_only", "inactive", "unknown"}
+	want := []string{"blocks", "other_direction", "permits", "matches", "alias_only", "inactive", "unknown"}
 	for i, w := range want {
 		if got := judged[0].Sets[i].Effect; got != w {
 			t.Errorf("set[%d] (%s) Effect = %q, want %q", i, judged[0].Sets[i].Table, got, w)

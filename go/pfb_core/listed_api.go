@@ -58,7 +58,7 @@ type listedAddress struct {
 // listedSet is one set's part of it.
 type listedSet struct {
 	update.SetEntry
-	Effect     string            `json:"effect,omitempty"` // SimulateTraffic: blocks, permits, alias_only, other_direction, inactive, unknown
+	Effect     string            `json:"effect,omitempty"` // SimulateTraffic: blocks, permits, matches, alias_only, other_direction, inactive, unknown
 	Reputation *eventlog.Reputed `json:"reputation,omitempty"`
 	Origin     string            `json:"origin,omitempty"` // of CrowdSec's decision, as its scenario
 	Scenario   string            `json:"scenario,omitempty"`

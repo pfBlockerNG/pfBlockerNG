@@ -47,4 +47,14 @@ func TestExplainIncludesMatchAttributionAndPolicyGroups(t *testing.T) {
 	if byCIDR.MatchedBy != "cidr" {
 		t.Errorf("byCIDR.MatchedBy = %q, want cidr", byCIDR.MatchedBy)
 	}
+
+	groupOnly := gen.Explain(netip.MustParseAddr("192.0.2.200"), "", now)
+	if groupOnly.User != "" || groupOnly.MatchedBy != "cidr" {
+		t.Errorf("groupOnly = (user=%q, matchedBy=%q), want ('', 'cidr')", groupOnly.User, groupOnly.MatchedBy)
+	}
+
+	unmatched := gen.Explain(netip.MustParseAddr("198.51.100.99"), "", now)
+	if unmatched.MatchedBy != "" || len(unmatched.PolicyGroups) != 0 {
+		t.Errorf("unmatched = (matchedBy=%q, policyGroups=%v), want empty", unmatched.MatchedBy, unmatched.PolicyGroups)
+	}
 }

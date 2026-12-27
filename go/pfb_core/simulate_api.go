@@ -34,7 +34,7 @@ type simulatedInput struct {
 	Qtype           string     `json:"qtype,omitempty"`
 	Transport       string     `json:"transport,omitempty"`
 	Listener        netip.Addr `json:"listener,omitzero"`
-	ResolveUpstream bool       `json:"resolveUpstream,omitempty"`
+	ResolveUpstream *bool      `json:"resolveUpstream,omitempty"`
 }
 
 // simulatedAddress is what the lists say of an address, and what comes of it for a connection to it, or from it.
@@ -120,14 +120,15 @@ func (l *lister) simulator() method {
 		case incoming && client.Is4() != address.Is4():
 			return nil, newError(codeInvalidArgument, "not one IP version", fieldError{Field: "client", Message: "must be of the same IP version as the target"})
 		}
+		resolveUpstream := p.ResolveUpstream
 		out := simulation{Input: simulatedInput{Kind: "domain", Target: name, Client: client, Direction: p.Direction, Time: at.Unix(), Qtype: dnswire.TypeStr(qtype),
-			Transport: p.Transport, Listener: listener, ResolveUpstream: p.ResolveUpstream}}
+			Transport: p.Transport, Listener: listener, ResolveUpstream: &resolveUpstream}}
 
 		var trace *dns.Trace
 		addrs, known := []netip.Addr{address}, true
 		if address.IsValid() {
 			out.Input.Kind, out.Input.Target = "address", address.String()
-			out.Input.Qtype, out.Input.Transport, out.Input.ResolveUpstream = "", "", false
+			out.Input.Qtype, out.Input.Transport, out.Input.ResolveUpstream = "", "", nil
 			if incoming { // the rules for what comes in match its source
 				addrs[0] = client
 			}
@@ -288,8 +289,12 @@ func setEffect(s listedSet, direction string) string {
 		return "blocks"
 	case s.Action == "permit" && slices.Contains(s.Direction, direction):
 		return "permits"
+	case s.Action == "match" && slices.Contains(s.Direction, direction):
+		return "matches"
 	case s.Action == "alias_only":
 		return "alias_only"
+	case s.Action == "":
+		return "unknown"
 	default:
 		return "other_direction"
 	}

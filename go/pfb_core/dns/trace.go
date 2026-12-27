@@ -97,7 +97,7 @@ type Resolution struct {
 type Exchange struct {
 	Name string `json:"name"`
 	forward.Hop
-	DurationMs int64    `json:"durationMs,omitempty"`
+	DurationMs int64    `json:"durationMs"`
 	Rcode      string   `json:"rcode,omitempty"`
 	Records    []Record `json:"records,omitempty"`
 }
@@ -359,6 +359,9 @@ func (t *tracer) layers(tr decider.Trace) {
 	said := make([]decider.AliasTrace, len(tr.Layers))
 	for i, l := range tr.Layers {
 		tr.Layers[i].Policy = policyID(l.Policy)
+		if l.OverriddenBy != nil {
+			tr.Layers[i].OverriddenBy.Policy = policyID(l.OverriddenBy.Policy)
+		}
 		said[i] = decider.AliasTrace{Policy: l.Policy, NameTrace: l.NameTrace}
 	}
 	switch {

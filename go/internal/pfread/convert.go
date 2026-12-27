@@ -113,8 +113,11 @@ func ruleLabel(labels []string) string {
 		if l == "" || l == "USER_RULE" {
 			continue
 		}
-		if strings.HasPrefix(l, "descr=") {
-			return strings.TrimPrefix(l, "descr=")
+		if v, ok := strings.CutPrefix(l, "descr="); ok {
+			if v != "" {
+				return v
+			}
+			continue
 		}
 		if strings.HasPrefix(l, "id:") || strings.HasPrefix(l, "id=") ||
 			strings.HasPrefix(l, "s:") || strings.HasPrefix(l, "s=") ||

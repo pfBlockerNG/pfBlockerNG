@@ -58,4 +58,7 @@ func TestConvertAndSimulatePropagateRuleLabel(t *testing.T) {
 	if got := ruleLabel([]string{"id:1", "USER_RULE"}); got != "" {
 		t.Errorf("ruleLabel(metadata only) = %q, want empty", got)
 	}
+	if got := ruleLabel([]string{"descr=", "USER_RULE: Fallback"}); got != "Fallback" {
+		t.Errorf("ruleLabel(empty descr fallback) = %q, want Fallback", got)
+	}
 }
