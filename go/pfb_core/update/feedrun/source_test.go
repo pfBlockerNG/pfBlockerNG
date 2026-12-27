@@ -1,0 +1,268 @@
+package feedrun
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
+)
+
+const uuid = "0f5e2c1a-1111-4111-8111-111111111111"
+
+// parsedList is the list that a run published for l.
+func parsedList(t *testing.T, s *Stage, l *feedset.List) string {
+	t.Helper()
+	return readFile(t, filepath.Join(s.Dirs[l.Kind], ListFiles(l)[0]))
+}
+
+// Scenario: a country is a list of its own.
+// Given the country lists, when a country is taken, then its list of the family is published, the first address of each line as the auto
+// parser reads it; a run over the same data makes no new list, and one over new data does; a country that the data does not have keeps its
+// last list, and asks for no retry.
+func TestACountryIsTakenFromTheCountryData(t *testing.T) {
+	stage := testStage(t)
+	stage.CountryDir = t.TempDir()
+	stage.Fetcher.Policy.LocalDirs = []string{stage.CountryDir}
+	l := &feedset.List{Kind: "ipv4", Stem: "country-XX", Name: "XX", Origin: feedset.Country, Ref: "XX", State: "enabled", Format: "auto"}
+	data := filepath.Join(stage.CountryDir, "XX_v4.txt")
+	for _, step := range []struct{ content, outcome, list string }{
+		{"198.51.100.7 203.0.113.9\n", Changed, "198.51.100.7\n"},
+		{"198.51.100.7 203.0.113.9\n", Unchanged, "198.51.100.7\n"},
+		{"198.51.100.8\n", Changed, "198.51.100.8\n"},
+	} {
+		writeFile(t, data, step.content)
+		if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != step.outcome || !got.Answered {
+			t.Fatalf("the run over %q = %+v, want %s", step.content, got, step.outcome)
+		}
+		if list := parsedList(t, stage, l); list != step.list {
+			t.Fatalf("the list = %q, want %q", list, step.list)
+		}
+	}
+	if err := os.Remove(data); err != nil {
+		t.Fatal(err)
+	}
+	if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != Failed || got.Stage != "data" || got.Reason != "country_not_in_data" {
+		t.Errorf("a country the data does not have = %+v, want failed/data/country_not_in_data", got)
+	}
+	if list := parsedList(t, stage, l); list != "198.51.100.8\n" || stage.ToRetry(l) {
+		t.Errorf("the list = %q, to retry %v; want the last one, and no retry", list, stage.ToRetry(l))
+	}
+}
+
+// Given the ASN data, when an AS number is taken, then its ranges of the family are the list; one that is not in the data, or no data at
+// all, keeps the last list and says which it was.
+func TestAnASNumberIsTakenFromTheASNData(t *testing.T) {
+	stage := testStage(t)
+	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
+	l := &feedset.List{Kind: "ipv4", Stem: "asn-AS64500", Name: "AS64500", Origin: feedset.ASN, Ref: "AS64500", State: "enabled", Format: "auto"}
+	run := func(want, reason string) {
+		t.Helper()
+		if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != want || got.Reason != reason {
+			t.Fatalf("the run = %+v, want %s %q", got, want, reason)
+		}
+	}
+	run(Failed, "asn_data_missing")
+	if _, err := os.Lstat(filepath.Join(stage.Dirs["ipv4"], l.Stem+".parsed.ip")); !os.IsNotExist(err) {
+		t.Fatalf("a run without data left a list (%v)", err)
+	}
+	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	run(Changed, "")
+	run(Unchanged, "")
+	writeFile(t, stage.Fetcher.ASNCSV, "203.0.113.0,203.0.113.255,AS64501,Other,other.example\n")
+	run(Failed, "asn_not_in_data")
+	if list := parsedList(t, stage, l); list != "198.51.100.0/24\n" {
+		t.Errorf("the list = %q, want the last ranges", list)
+	}
+}
+
+// Given the files of a category provider, when a category is taken, then its domains are the list, and one that the provider no longer has
+// keeps its last list.
+func TestACategoryIsTakenFromItsProvidersFiles(t *testing.T) {
+	stage := testStage(t)
+	dir := t.TempDir()
+	stage.Fetcher.Policy.LocalDirs = []string{dir}
+	l := &feedset.List{Kind: "dnsbl", Stem: "category-ut1-adult", Name: "UT1_adult", Origin: feedset.Category, Ref: "ut1/adult", State: "enabled",
+		Format: "auto", Source: filepath.Join(dir, "ut1_adult"), Denies: true}
+	writeFile(t, l.Source, "a.example\nb.example\n")
+	if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != Changed {
+		t.Fatalf("the run = %+v, want changed", got)
+	}
+	if err := os.Remove(l.Source); err != nil {
+		t.Fatal(err)
+	}
+	if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != Failed || got.Reason != "category_not_in_data" {
+		t.Errorf("a category that is gone = %+v, want category_not_in_data", got)
+	}
+	if list := parsedList(t, stage, l); list != "[\"d\",\"a.example\"]\n[\"d\",\"b.example\"]\n" {
+		t.Errorf("the list = %q, want the last one", list)
+	}
+}
+
+// names is a stage whose lookups answer from hosts, a name without an entry fails, and the names that it was asked for.
+func names(t *testing.T, hosts map[string][]string) (*Stage, func() []string) {
+	t.Helper()
+	stage := testStage(t)
+	asked := make(chan string, 100)
+	stage.Fetcher.Lookup = func(_ context.Context, family, host string) ([]netip.Addr, error) {
+		asked <- host
+		var out []netip.Addr
+		for _, a := range hosts[host] {
+			if addr := netip.MustParseAddr(a); addr.Is4() == (family == "ip4") {
+				out = append(out, addr)
+			}
+		}
+		if len(out) == 0 {
+			return nil, errors.New("no answer")
+		}
+		return out, nil
+	}
+	return stage, func() []string {
+		var out []string
+		for len(asked) > 0 {
+			out = append(out, <-asked)
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+}
+
+func namesFeed(text string) *feedset.List {
+	l := typedFeed(text)
+	l.Stem, l.Name, l.Names = uuid, "Mine", true
+	return &l
+}
+
+// Scenario: the domain names of a Custom Source (issue #6130).
+// Given a source with addresses and names, when its names are looked up, then the list has its own addresses and those of each name; a name
+// that fails keeps its last addresses beside the new ones of the others, and the run says which failed; one that is added is looked up
+// though nothing is asked for, and none of the others is; one that is removed leaves with its addresses.
+func TestTheNamesOfACustomSourceAreLookedUp(t *testing.T) {
+	hosts := map[string][]string{"one.example": {"203.0.113.2", "203.0.113.1"}, "two.example": {"203.0.113.9"}, "three.example": {"203.0.113.7"}}
+	stage, asked := names(t, hosts)
+	l := namesFeed("198.51.100.1 # mine\nOne.example\ntwo.example\n")
+	for _, step := range []struct {
+		what    string
+		change  func()
+		ask     Ask
+		outcome string
+		asked   []string
+		failed  []string
+		list    string
+	}{
+		{"the first run", func() {}, Saved, Changed, []string{"one.example", "two.example"}, nil,
+			"198.51.100.1\n203.0.113.1\n203.0.113.2\n203.0.113.9\n"},
+		{"the same answers in another order", func() { hosts["one.example"] = []string{"203.0.113.1", "203.0.113.2"} }, Check, Unchanged,
+			[]string{"one.example", "two.example"}, nil, "198.51.100.1\n203.0.113.1\n203.0.113.2\n203.0.113.9\n"},
+		{"one that fails beside one that moved", func() { hosts["one.example"], hosts["two.example"] = nil, []string{"203.0.113.10"} }, Check, Changed,
+			[]string{"one.example", "two.example"}, []string{"one.example"}, "198.51.100.1\n203.0.113.1\n203.0.113.2\n203.0.113.10\n"},
+		{"a name that is added", func() { l.Text += "three.example\n" }, Saved, Changed,
+			[]string{"three.example"}, nil, "198.51.100.1\n203.0.113.1\n203.0.113.2\n203.0.113.7\n203.0.113.10\n"},
+		{"a name that is removed", func() { l.Text = "198.51.100.1\ntwo.example\n" }, Saved, Changed,
+			nil, nil, "198.51.100.1\n203.0.113.10\n"},
+		{"nothing changed", func() {}, Saved, Unchanged, nil, nil, "198.51.100.1\n203.0.113.10\n"},
+	} {
+		step.change()
+		got := stage.Run(t.Context(), l, Job{Ask: step.ask})
+		if got.Outcome != step.outcome || !slices.Equal(got.FailedNames, step.failed) {
+			t.Fatalf("%s: the run = %+v, want %s with %q failed", step.what, got, step.outcome, step.failed)
+		}
+		if names := asked(); !slices.Equal(names, step.asked) {
+			t.Errorf("%s: it asked for %q, want %q", step.what, names, step.asked)
+		}
+		list := strings.Split(parsedList(t, stage, l), "\n")
+		want := strings.Split(step.list, "\n")
+		slices.Sort(list)
+		slices.Sort(want)
+		if !slices.Equal(list, want) {
+			t.Errorf("%s: the list = %q, want %q", step.what, list, want)
+		}
+	}
+}
+
+// GIVEN Suppression, which takes private addresses from a list
+// WHEN a Custom Source has one that the user typed and a name that resolves to another THEN the typed one stays and the other goes.
+func TestSuppressionTakesThePrivateAddressesOfANameOnly(t *testing.T) {
+	stage, _ := names(t, map[string][]string{"nas.example": {"10.0.0.9", "93.184.216.1"}})
+	stage.Suppression = true
+	l := namesFeed("10.0.0.5\nnas.example\n")
+	if got := stage.Run(t.Context(), l, Job{}); got.Outcome != Changed {
+		t.Fatalf("the run = %+v, want changed", got)
+	}
+	if list := parsedList(t, stage, l); list != "10.0.0.5\n93.184.216.1\n" {
+		t.Errorf("the list = %q, want the typed private address and the public one of the name", list)
+	}
+}
+
+// GIVEN a Custom Source of names alone WHEN its text is emptied THEN its list is published empty: what the user removed must not stay.
+func TestAnEmptiedCustomSourceHasAnEmptyList(t *testing.T) {
+	stage, _ := names(t, map[string][]string{"one.example": {"203.0.113.1"}})
+	for _, kind := range []string{"ipv4", "dnsbl"} {
+		l := namesFeed("one.example\n")
+		l.Kind, l.Names = kind, kind == "ipv4"
+		if got := stage.Run(t.Context(), l, Job{}); got.Outcome != Changed {
+			t.Fatalf("%s: the run = %+v, want changed", kind, got)
+		}
+		l.Text, l.Names = "", false
+		if got := stage.Run(t.Context(), l, Job{}); got.Outcome != Changed {
+			t.Fatalf("%s: the run of the empty text = %+v, want changed", kind, got)
+		}
+		if list := parsedList(t, stage, l); list != "" {
+			t.Errorf("%s: the list = %q, want it empty", kind, list)
+		}
+	}
+}
+
+// Scenario: a lookup before an Update.
+// Given a source whose names are published, when they are looked up again, then only another answer is a change; a name that fails is none,
+// and is named; the lookup writes nothing.
+func TestOnlyAnotherAnswerOfANameIsAChange(t *testing.T) {
+	hosts := map[string][]string{"one.example": {"203.0.113.1"}}
+	stage, _ := names(t, hosts)
+	l := namesFeed("one.example\n")
+	check := func(what string, want bool, wantFailed ...string) {
+		t.Helper()
+		if changed, failed := stage.NamesChanged(t.Context(), l); changed != want || !slices.Equal(failed, wantFailed) {
+			t.Errorf("%s: changed %v, failed %q; want %v, %q", what, changed, failed, want, wantFailed)
+		}
+	}
+	check("never published", true)
+	if got := stage.Run(t.Context(), l, Job{}); got.Outcome != Changed {
+		t.Fatalf("the run = %+v", got)
+	}
+	before := publishedState(t, stage.Dirs["ipv4"])
+	check("the same answer", false)
+	hosts["one.example"] = nil
+	check("a failure", false, "one.example")
+	hosts["one.example"] = []string{"203.0.113.2"}
+	check("another answer", true)
+	if after := publishedState(t, stage.Dirs["ipv4"]); len(after) != len(before) || after[uuid+".orig"] != before[uuid+".orig"] {
+		t.Errorf("the lookups changed the folder: %q, was %q", after, before)
+	}
+}
+
+// GIVEN a feed whose files are named by its ID WHEN it is downloaded THEN its list is there under that name, and its log lines call it by its
+// own name.
+func TestAFeedsFilesAreNamedByItsID(t *testing.T) {
+	stage, feed, source := localStage(t)
+	feed.Stem, feed.Name = uuid, "Spamhaus"
+	var log strings.Builder
+	stage.Log = &log
+	stage.Fetcher = &feedfetch.Fetcher{Policy: feedfetch.Policy{LocalDirs: []string{filepath.Dir(source)}}}
+	writeFile(t, source, "198.51.100.1\n300.1.1.1\n")
+	if got := runs(stage, feed, "none"); got.Outcome != Changed {
+		t.Fatalf("the run = %+v", got)
+	}
+	if list := readFile(t, filepath.Join(stage.Dirs["ipv4"], uuid+".parsed.ip")); list != "198.51.100.1\n" {
+		t.Errorf("the list = %q", list)
+	}
+	if !strings.Contains(log.String(), "[ Spamhaus ]") || strings.Contains(log.String(), uuid) {
+		t.Errorf("the log = %q, want it to name the feed and not its files", log.String())
+	}
+}
