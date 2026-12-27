@@ -1235,8 +1235,6 @@ if (empty($input_errors) && (empty($rowdata[$rowid]['sort']) || $rowdata[$rowid]
 	$rowdata[$rowid]['row'] = $final;
 }
 
-$numrows	= (count($rowdata[$rowid]['row']) -1) ?: 0;
-
 // Issue #4983: the columns of a feed's credential set, shown once this firewall has a set or a feed names one
 $pfb_credential_options = array('' => gettext('No credentials'));
 foreach (array_keys(pfb_credential_sets()) as $pfb_credential_id) {
@@ -1294,7 +1292,7 @@ foreach ($rowdata[$rowid] as $tags) {
 					'',
 					$row['format'],
 					$options_format
-			))->setHelp(($numrows == $rowcounter) ? 'Format' : NULL)
+			))->setHelp('Format')
 			  ->setAttribute('size', 1)
 			  ->setAttribute('style', 'width: auto')
 			  ->setAttribute('onclick', '')
@@ -1315,7 +1313,7 @@ foreach ($rowdata[$rowid] as $tags) {
 			'',
 			$row['state'],
 			$options_state
-		))->setHelp(($numrows == $rowcounter) ? 'State' : NULL)
+		))->setHelp('State')
 		  ->setAttribute('style', 'width: auto')
 		  ->setAttribute('size', 1)
 		  ->setWidth(1);
@@ -1327,7 +1325,7 @@ foreach ($rowdata[$rowid] as $tags) {
 				// issue #4472: a non-ASN source shows (and a Save posts back) its &amp; layers decoded
 				(($row['format'] == 'asn') ? html_entity_decode($row['url'])
 					: (is_string($row['url']) ? pfb_feed_url_unescape($row['url'], (string) $row['format']) : $row['url']))
-		))->setHelp(($numrows == $rowcounter) ? 'Source' : NULL)
+		))->setHelp('Source')
 		  ->setWidth(5);
 
 		if (strpos($pconfig['action'], 'Deny_') !== FALSE) {
@@ -1354,7 +1352,7 @@ foreach ($rowdata[$rowid] as $tags) {
 				'',
 				'text',
 				$row['header']
-		))->setHelp(($numrows == $rowcounter) ? 'Header/Label' : NULL)
+		))->setHelp('Header/Label')
 		  ->setAttribute('style', $failed_bg)
 		  ->setWidth(3);
 
@@ -1368,7 +1366,7 @@ foreach ($rowdata[$rowid] as $tags) {
 				'',
 				$row_action_val,
 				$options_row_action
-			))->setHelp(($numrows == $rowcounter) ? 'Action' : NULL)
+			))->setHelp('Action')
 			  ->setAttribute('style', 'width: auto')
 			  ->setAttribute('size', 1)
 			  ->setWidth(1);
@@ -1397,7 +1395,7 @@ foreach ($rowdata[$rowid] as $tags) {
 			if ($pfb_catalog_feed !== NULL && $pfb_catalog_usable) {
 				$pfb_catalog_select->setAttribute('data-source', json_encode(pfb_feed_source_columns(pfb_catalog_feed_row($pfb_catalog_feed))));
 			}
-			$group->add($pfb_catalog_select)->setHelp(($numrows == $r_id) ? 'Feeds catalog' : NULL)
+			$group->add($pfb_catalog_select)->setHelp('Feeds catalog')
 			  ->setAttribute('aria-label', gettext('Source of the feed'))
 			  ->setWidth(3);
 		}
@@ -1409,7 +1407,7 @@ foreach ($rowdata[$rowid] as $tags) {
 				NULL,
 				is_string($row['credential'] ?? NULL) ? $row['credential'] : '',
 				$pfb_credential_options
-			))->setHelp(($numrows == $r_id) ? 'Credentials' : NULL)
+			))->setHelp('Credentials')
 			  ->setAttribute('aria-label', gettext('Credential set'))
 			  ->setWidth(3);
 			$group->add(new Form_Select(
@@ -1417,7 +1415,7 @@ foreach ($rowdata[$rowid] as $tags) {
 				'',
 				$pfb_auth,
 				array('none' => gettext('None'), 'basic' => gettext('Basic auth'), 'bearer' => gettext('Bearer token'))
-			))->setHelp(($numrows == $r_id) ? 'Authentication' : NULL)
+			))->setHelp('Authentication')
 			  ->setAttribute('aria-label', gettext('Authentication'))
 			  ->setWidth(2);
 			foreach (array(
@@ -1445,7 +1443,7 @@ foreach ($rowdata[$rowid] as $tags) {
 					'',
 					$pfb_script,
 					$pfb_script_choices + $pfb_script_options[$pfb_when]
-				))->setHelp(($numrows == $r_id) ? $pfb_label : NULL)
+				))->setHelp($pfb_label)
 				  ->setAttribute('aria-label', $pfb_label)
 				  ->setWidth(3);
 			}
@@ -1948,6 +1946,9 @@ else {
 <?=$pfb_category_editor['asset']?>
 <script type="text/javascript">
 //<![CDATA[
+
+// issue #6131: pfSense's add_row() and delete_row() keep the field labels on every feed, not only on the last
+var retainhelp = true;
 
 var gtype = "<?=$gtype?>";
 var pagetype = null;

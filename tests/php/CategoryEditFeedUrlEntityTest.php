@@ -88,7 +88,7 @@ final class CategoryEditFeedUrlEntityTest extends TestCase
 				return $this;
 			}
 		};
-		pfb_test_page_eval($statement, ['group' => $group, 'r_id' => 0, 'row' => $row, 'numrows' => 0, 'rowcounter' => 0]);
+		pfb_test_page_eval($statement, ['group' => $group, 'r_id' => 0, 'row' => $row]);
 
 		$this->assertCount(1, $group->added, 'the statement adds the Source field');
 		$this->assertSame('url-0', $group->added[0]->name);

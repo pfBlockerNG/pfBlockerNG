@@ -32,7 +32,7 @@ final class CategoryEditAutoSortTest extends TestCase
 		if (!function_exists('pfb_category_oracle_auto_sort')) {
 			if (!preg_match(
 				'/(if \(empty\(\$input_errors\).*?\$rowdata\[\$rowid\]\[\'row\'\] = \$final;)'
-				. '\s*\}\s*\$numrows/s',
+				. '\s*\}\s*\$pfb_credential_options/s',
 				$src,
 				$m
 			)) {
