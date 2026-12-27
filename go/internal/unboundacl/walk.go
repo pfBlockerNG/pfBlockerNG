@@ -239,6 +239,9 @@ type cappedReader struct {
 }
 
 func (c cappedReader) Read(p []byte) (int, error) {
+	if left := maxACLBytes + 1 - c.w.bytes; int64(len(p)) > left { // one byte over is enough to tell
+		p = p[:left]
+	}
 	n, err := c.r.Read(p)
 	if c.w.bytes += int64(n); c.w.bytes > maxACLBytes {
 		return 0, fmt.Errorf("%s: the config and its includes hold more than %d bytes", c.path, maxACLBytes)

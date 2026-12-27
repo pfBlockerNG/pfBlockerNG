@@ -203,3 +203,19 @@ func TestAFileThatGrowsOverTheLimitWhileItIsReadFailsTheWalk(t *testing.T) {
 		t.Errorf("after it grew: error %v, want one that names the limit", err)
 	}
 }
+
+// A reader with a large buffer, as io.ReadAll has, is not given more than one byte over the limit.
+func TestAReadStopsOneByteOverTheLimit(t *testing.T) {
+	w := newConfWalker()
+	w.bytes = 256<<20 - 10
+	source := strings.NewReader(strings.Repeat("#", 1<<10))
+	r := cappedReader{source, w, "inc.conf"}
+	for range 2 {
+		if _, err := r.Read(make([]byte, 1<<10)); err == nil || !strings.Contains(err.Error(), "more than 268435456 bytes") {
+			t.Errorf("error %v, want one that names the limit", err)
+		}
+	}
+	if read := 1<<10 - source.Len(); read != 11 {
+		t.Errorf("read %d bytes with 10 left, want 11", read)
+	}
+}
