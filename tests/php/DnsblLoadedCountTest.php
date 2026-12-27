@@ -186,4 +186,31 @@ final class DnsblLoadedCountTest extends TestCase
 		$this->assertStringContainsString('loaded entries: 0', $line,
 			'no emitted count means nothing is loaded, and the log must say so');
 	}
+
+	/** The module writes its count in place, so a second name of the file stays. The lists are loaded without a restart all the same. */
+	public function testACountWithASecondNameCausesNoRestart(): void
+	{
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = (string) (8 * 1024 * 1024 * 1024);
+		file_put_contents("{$this->dir}/unbound.conf", "server:\npython-script: pfb_unbound.py\n");
+		$this->assertTrue(link($GLOBALS['pfb']['unbound_py_count'], "{$this->dir}/count.second"));
+
+		for ($update = 1; $update <= 2; $update++) {
+			@unlink($GLOBALS['pfb']['log']);
+			$this->runUpdate();
+			$this->assertStringContainsString('loaded entries: 11732 ]', $this->lastUpdateLine());
+			$log = (string) file_get_contents($GLOBALS['pfb']['log']);
+			$this->assertStringContainsString('[ zero-downtime swap ] completed', $log);
+			$this->assertStringNotContainsString('Stopping Unbound', $log);
+		}
+	}
+
+	/** Only a count goes into the log. */
+	public function testAFileThatHoldsNoCountIsReportedAsNothingLoaded(): void
+	{
+		foreach (["no count\n", "11732\nsecond line\n", str_repeat('1', 65)] as $content) {
+			file_put_contents($GLOBALS['pfb']['unbound_py_count'], $content);
+			$this->runUpdate();
+			$this->assertStringContainsString('loaded entries: 0 ]', $this->lastUpdateLine());
+		}
+	}
 }

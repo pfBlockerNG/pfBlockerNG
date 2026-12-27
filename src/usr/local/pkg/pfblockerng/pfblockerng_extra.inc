@@ -5524,21 +5524,123 @@ function pfb_flock_bounded($fp, int $operation, float $timeout_s, ?bool &$timed_
 	return FALSE;
 }
 
+// Open $path only when the name is a regular file (not a link, FIFO, directory or device)
+// and the opened handle is that same file. The open does not wait: a name that is no regular
+// file any more is left unused. Returns the handle, or FALSE.
+function pfb_log_open_regular(string $path, string $mode = 'rn') {
+	$before = @lstat($path);
+	if ($before === FALSE || ($before['mode'] & 0170000) !== 0100000) {
+		return FALSE;
+	}
+	$fh = @fopen($path, $mode);
+	if ($fh === FALSE) {
+		return FALSE;
+	}
+	$after = @fstat($fh);
+	if ($after === FALSE || ($after['mode'] & 0170000) !== 0100000 ||
+	    $after['ino'] !== $before['ino'] || $after['dev'] !== $before['dev']) {
+		@fclose($fh);
+		return FALSE;
+	}
+	return $fh;
+}
+
+// At most two tries, no pause. The second try is for a file renamed into place between the check and the open.
+// @return resource|false
+function pfb_open_plain(string $path) {
+	$handle = FALSE;
+	for ($try = 0; $try < 2; $try++) {
+		clearstatcache(TRUE, $path);
+		$handle = pfb_log_open_regular($path);
+		if ($handle !== FALSE) {
+			break;
+		}
+	}
+	return $handle;
+}
+
+// Once in this process for the same path.
+function pfb_file_refused(string $path, string $reason): void {
+	static $told = array();
+	if (isset($told[$path])) {
+		return;
+	}
+	$told[$path] = TRUE;
+	$message = "[ {$path} ] is not used: {$reason}";
+	if (function_exists('pfb_logger')) {
+		pfb_logger("\n" . $message, 2);
+	} else {
+		logger(LOG_ERR, $message, 'pfBlockerNG');
+	}
+}
+
+// At most $max bytes. A second name, or a name replaced after the open, is still read.
+// Longer than that is not used. A command-line run names it once; a page view does not.
+function pfb_read_small(string $path, int $max): string|false {
+	$handle = pfb_open_plain($path);
+	if ($handle === FALSE) {
+		return FALSE;
+	}
+	$content = @stream_get_contents($handle, $max + 1);
+	@fclose($handle);
+	if (!is_string($content) || strlen($content) > $max) {
+		if (is_string($content) && PHP_SAPI === 'cli') {
+			pfb_file_refused($path, "larger than {$max} bytes");
+		}
+		return FALSE;
+	}
+	return $content;
+}
+
+// Same digest as hash_file() for a plain file. FALSE when it cannot be opened.
+function pfb_hash_plain(string $algo, string $path): string|false {
+	$handle = pfb_open_plain($path);
+	if ($handle === FALSE) {
+		return FALSE;
+	}
+	$context = hash_init($algo);
+	@hash_update_stream($context, $handle);
+	fclose($handle);
+	return hash_final($context);
+}
+
 // issue #5362: open a lock file as mode 0600, since any account that can open it can hold the lock. One an earlier
 // version left readable is changed in place, never replaced: two processes could then hold two different files.
+// Only a regular file is opened. Another process can make it between the look and the open: three tries.
 // @return resource|false
 function pfb_lock_open(string $path, string $mode = 'c') {
+	$exec = str_contains($mode, 'e') ? 'e' : '';
 	$umask = umask(0077);
-	$handle = @fopen($path, $mode);
+	$handle = FALSE;
+	for ($try = 0; $try < 3; $try++) {
+		clearstatcache(TRUE, $path);
+		if (!file_exists($path) && !is_link($path)) {
+			$handle = @fopen($path, 'x' . $exec);
+			if ($handle !== FALSE) {
+				break;
+			}
+			continue;
+		}
+		$type = @filetype($path);
+		if (is_string($type) && $type !== 'file') {
+			umask($umask);
+			pfb_file_refused($path, "not a regular file ({$type})");
+			return FALSE;
+		}
+		$handle = pfb_log_open_regular($path, 'r+n' . $exec);
+		if ($handle !== FALSE) {
+			break;
+		}
+	}
 	umask($umask);
 	if ($handle === FALSE) {
 		return FALSE;
 	}
-	// The mode is corrected only when the opened file is a regular file and is still the one at that path.
+	// Corrected only when this handle is still the one at that path and has one name.
 	$opened = fstat($handle);
 	clearstatcache(TRUE, $path);
 	$named = @lstat($path);
-	if ($opened !== FALSE && $named !== FALSE && ($opened['mode'] & 0077) !== 0 && ($opened['mode'] & 0170000) === 0100000 &&
+	if ($opened !== FALSE && $named !== FALSE && ($opened['mode'] & 0077) !== 0 &&
 	    $opened['nlink'] === 1 && $opened['dev'] === $named['dev'] && $opened['ino'] === $named['ino']) {
 		@chmod($path, 0600);
 	}
@@ -8346,10 +8448,7 @@ function pfb_sync_status_close_removed_alias(string $gtype, string $aliasname, s
 function pfb_py_sync_status_list_open(string $status_dir): array
 {
 	$path = $status_dir . '/pfb_py_status.json';
-	if (!is_file($path)) {
-		return [];
-	}
-	$raw = @file_get_contents($path);
+	$raw = pfb_read_small($path, 1048576);
 	if ($raw === FALSE || $raw === '') {
 		return [];
 	}
@@ -10685,44 +10784,41 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 			if (!$allow_expired_poll && $now() >= $deadline) {
 				break;
 			}
-			if (file_exists($reply_path)) {
-				$raw = @file_get_contents($reply_path);
-				// An oversized read is treated as malformed -- a genuine reply is < 1 KB.
-				if ($raw !== FALSE && strlen($raw) <= 65536) {
-					$rec = json_decode($raw, TRUE);
-					if (
-						is_array($rec)
-						&& (($rec['id'] ?? NULL) === $id)
-						&& is_bool($rec['blocked'] ?? NULL)
-						&& is_string($rec['b_type'] ?? NULL)
-						&& is_string($rec['group'] ?? NULL)
-						&& is_string($rec['b_eval'] ?? NULL)
-						&& is_string($rec['feed'] ?? NULL)
-						&& is_string($rec['p_type'] ?? NULL)
-						&& is_string($rec['group_owner'] ?? NULL)
-						&& is_string($rec['group_origin'] ?? NULL)
-						&& in_array($rec['group_origin'], array('', 'custom', 'builtin'), TRUE)
-						&& is_string($rec['group_epoch'] ?? NULL)
-						&& ($rec['group_epoch'] === '' || preg_match('/^[0-9a-f]{32}$/D', $rec['group_epoch']) === 1)
-					) {
-						// A reply that becomes readable after the shared deadline is
-						// late even if this process was descheduled while reading it.
-						if (!$allow_expired_poll && $now() >= $deadline) {
-							break;
-						}
-						$verdict = array(
-							'blocked' => $rec['blocked'],
-							'b_type'  => $rec['b_type'],
-							'group'   => $rec['group'],
-							'b_eval'  => $rec['b_eval'],
-							'feed'    => $rec['feed'],
-							'p_type'  => $rec['p_type'],
-							'group_epoch' => $rec['group_epoch'],
-							'group_owner' => $rec['group_owner'],
-							'group_origin' => $rec['group_origin'],
-						);
+			$raw = file_exists($reply_path) ? pfb_read_small($reply_path, 65536) : FALSE;
+			if (is_string($raw)) {
+				$rec = json_decode($raw, TRUE);
+				if (
+					is_array($rec)
+					&& (($rec['id'] ?? NULL) === $id)
+					&& is_bool($rec['blocked'] ?? NULL)
+					&& is_string($rec['b_type'] ?? NULL)
+					&& is_string($rec['group'] ?? NULL)
+					&& is_string($rec['b_eval'] ?? NULL)
+					&& is_string($rec['feed'] ?? NULL)
+					&& is_string($rec['p_type'] ?? NULL)
+					&& is_string($rec['group_owner'] ?? NULL)
+					&& is_string($rec['group_origin'] ?? NULL)
+					&& in_array($rec['group_origin'], array('', 'custom', 'builtin'), TRUE)
+					&& is_string($rec['group_epoch'] ?? NULL)
+					&& ($rec['group_epoch'] === '' || preg_match('/^[0-9a-f]{32}$/D', $rec['group_epoch']) === 1)
+				) {
+					// A reply that becomes readable after the shared deadline is
+					// late even if this process was descheduled while reading it.
+					if (!$allow_expired_poll && $now() >= $deadline) {
 						break;
 					}
+					$verdict = array(
+						'blocked' => $rec['blocked'],
+						'b_type'  => $rec['b_type'],
+						'group'   => $rec['group'],
+						'b_eval'  => $rec['b_eval'],
+						'feed'    => $rec['feed'],
+						'p_type'  => $rec['p_type'],
+						'group_epoch' => $rec['group_epoch'],
+						'group_owner' => $rec['group_owner'],
+						'group_origin' => $rec['group_origin'],
+					);
+					break;
 				}
 			}
 			$polls++;

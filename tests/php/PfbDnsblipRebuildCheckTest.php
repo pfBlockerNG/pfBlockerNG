@@ -80,6 +80,22 @@ final class PfbDnsblipRebuildCheckTest extends TestCase
 		$this->assertSame($fp, $fp_again);
 	}
 
+	/** The list is built from the file a link names, so a change of that file counts. */
+	public function testRebuildsWhenTheFileALinkNamesChanges(): void
+	{
+		$named = $this->ipfile('named', "1.2.3.4\n");
+		$this->assertTrue(symlink($named, "{$this->tmp}/a_v4.ip"));
+		$files = ["{$this->tmp}/a_v4.ip"];
+		touch($this->out);
+		[, $fp] = pfb_dnsblip_rebuild_check($this->out, $files, $this->fp);
+		file_put_contents($this->fp, $fp);
+		$this->assertFalse(pfb_dnsblip_rebuild_check($this->out, $files, $this->fp)[0]);
+
+		file_put_contents($named, "5.6.7.8\n");
+
+		$this->assertTrue(pfb_dnsblip_rebuild_check($this->out, $files, $this->fp)[0]);
+	}
+
 	public function testRebuildsWhenSourceContentChanges(): void
 	{
 		$files = [$this->ipfile('a_v4.ip', "1.2.3.4\n")];
