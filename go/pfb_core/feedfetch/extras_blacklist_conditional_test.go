@@ -147,3 +147,29 @@ func TestACategoryArchiveWithoutItsMarkerIsRefused(t *testing.T) {
 		t.Errorf("(ok, published, validator stored) = (%v, %v, %v), want none", res.OK, published == nil, stored == nil)
 	}
 }
+
+// GIVEN categories of a new source whose record could not be written WHEN the old source is checked again THEN it is asked without a validator:
+// the one stored is not its own.
+func TestACategoryArchiveWithoutARecordOfItsSourceIsAskedForInFull(t *testing.T) {
+	asked := ""
+	srvURL, _ := countingServer(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = r.Header.Get("If-None-Match")
+		w.Header().Set("ETag", `"v1"`)
+		w.Write(categoryArchive(t, "bl/adult/domains", "one.example\n"))
+	})
+	u, err := url.Parse(srvURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, path := range []string{"/old/ut1.tar.gz", "/new/ut1.tar.gz", "/old/ut1.tar.gz"} {
+		res := extrasFetcher().DownloadExtras(context.Background(), feedfetch.ExtrasConfig{DBDir: dir}, []feedfetch.Extra{{Kind: "blacklist",
+			URL: "http://ut1.example:" + u.Port() + path, Dir: dir, Download: "ut1.tar.gz", File: "ut1.tar.gz", Provider: "ut1"}})
+		if !res.OK || asked != "" {
+			t.Errorf("%s: (ok, validator) = (%v, %q), want (true, none)", path, res.OK, asked)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "ut1.tar.gz.source.part"), 0o755); err != nil { // the record cannot be written from here on
+			t.Fatal(err)
+		}
+	}
+}

@@ -97,13 +97,17 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 		if err == nil {
 			err = touch(filepath.Join(dir, name+".update")) // nothing would parse the categories without it
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		// The validators and the source of the old categories go before these replace them: a run killed in between leaves none, and the next
+		// check asks in full. No reader takes the other change-detection sidecars of a category archive (issue #2738).
+		for _, sfx := range []string{".orig", ".xxhash128", ".md5", ".orig.etag", ".orig.lastmod", ".source"} {
+			os.Remove(base + sfx)
+		}
+		return nil
 	}); !r.OK {
 		return r
-	}
-	// No reader takes the other change-detection sidecars of a category archive (issue #2738).
-	for _, sfx := range []string{".orig", ".xxhash128", ".md5", ".orig.etag", ".orig.lastmod"} {
-		os.Remove(base + sfx)
 	}
 	writeValidatorsAt(base+".orig", t.etag, t.lastMod)
 	writeSidecarAtomically(base+".source", x.URL)

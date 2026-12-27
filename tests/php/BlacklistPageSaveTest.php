@@ -151,6 +151,7 @@ final class BlacklistPageSaveTest extends TestCase
 			'already on without one keeps Never'    => ['Enable', '', 'Enable', 'Never'],
 			'turned on with Never stored'           => ['Disable', 'Never', 'Enable', 'Never'],
 			'turned on with Weekly stored'          => ['Disable', 'Weekly', 'Enable', 'Weekly'],
+			'turned off without one keeps Never'    => ['Enable', '', 'Disable', 'Never'],
 			'left off'                              => ['Disable', '', 'Disable', ''],
 		];
 	}

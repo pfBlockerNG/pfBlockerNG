@@ -176,9 +176,10 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 			if (!array_key_exists($_POST['blacklist_enable'], $options_blacklist_enable)) {
 				$_POST['blacklist_enable'] = 'Disable';
 			}
-			// issue #6101: Enable saves on its own, so the first one stores the frequency that the page shows
-			if ($_POST['blacklist_enable'] === 'Enable' && empty($pfb['bconfig']['blacklist_freq'])) {
-				$pfb['bconfig']['blacklist_freq'] = pfb_dnsbl_blacklist_frequency($pfb['bconfig']);
+			// issue #6101: this select saves on its own, so a first use stores the frequency that the page shows, and one in use without any its Never
+			$pfb_freq = pfb_dnsbl_blacklist_frequency($pfb['bconfig']);
+			if (empty($pfb['bconfig']['blacklist_freq']) && ($_POST['blacklist_enable'] === 'Enable' || $pfb_freq === 'Never')) {
+				$pfb['bconfig']['blacklist_freq'] = $pfb_freq;
 				config_set_path('installedpackages/pfblockerngblacklist/blacklist_freq', $pfb['bconfig']['blacklist_freq']);
 			}
 			$pfb['bconfig']['blacklist_enable'] = $_POST['blacklist_enable'];
