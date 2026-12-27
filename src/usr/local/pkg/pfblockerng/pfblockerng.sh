@@ -391,6 +391,7 @@ aliastables() {
 # the rest); stage = own, then the SHIPPED set from /usr/local (the DNSBL pass and restore,
 # never save); teardown = own, then remove the other shipped files (DNSBL and pfB-DNS off);
 # remove = every shipped file (the package goes), and _include.inc stays;
+# mounts = the folder, and in it the folders the mounts go on (PHP asks before it mounts, stage does it too);
 # save = archive the GENERATED set plus exact TOP1M detector sidecars, with the caller holding
 # the publication lock; restore = boot earlyshellcmd, untar the cached files THEN stage.
 # Naming contract: a new generated file MUST keep the
@@ -408,6 +409,7 @@ dnsbl_cache() {
 	pfbdb="${pfbdb:-/var/db/pfblockerng}"
 	dnsblarchive="${dnsblarchive:-/usr/local/etc/pfb_dnsbl_cache.tar}"
 	pathtar="${pathtar:-/usr/bin/tar}"
+	pathmount="${pathmount:-/sbin/mount}"
 	errorlog="${errorlog:-/var/log/pfblockerng/error.log}"
 
 	# The shipped (static) DNSBL Python files + their launcher -- the ONE definition of the set.
@@ -526,15 +528,22 @@ dnsbl_cache() {
 		return "${_status}"
 	}
 
-	# The folder is root:unbound mode 1775. unbound.conf, its includes and an empty _include.inc stay root's.
+	# The folder is root:unbound mode 1775.
+	dnsbl_cache_root() {
+		_rc=0
+		mkdir -p "${pfbchroot}" || _rc=1
+		chown -f root:unbound "${pfbchroot}" || true
+		chmod 1775 "${pfbchroot}" || _rc=1
+		return "${_rc}"
+	}
+
+	# unbound.conf, its includes and an empty _include.inc stay root's.
 	# A missing include other than dhcpleases_entries.conf, a dropped file, or a missing or empty unbound.conf leaves
 	# the file pfSense writes again. Includes are made empty after that, the four only when it worked. leases/ is 0755 for this user.
 	dnsbl_cache_own() {
 		_failed=0
 		_drop=''
-		mkdir -p "${pfbchroot}" || _failed=1
-		chown -f root:unbound "${pfbchroot}" || true
-		chmod 1775 "${pfbchroot}" || _failed=1
+		dnsbl_cache_root || _failed=1
 		for _n in unbound.conf access_lists.conf host_entries.conf dhcpleases_entries.conf domainoverrides.conf remotecontrol.conf; do
 			dnsbl_cache_regular "${pfbchroot}/${_n}" || _failed=1
 		done
@@ -598,13 +607,69 @@ dnsbl_cache() {
 		return "${_sf}"
 	}
 
+	# Whether $1 is a real folder of root's that nobody else can write to.
+	dnsbl_cache_closed() {
+		[ -n "$(find "${1}" -prune -type d -user "${pfbowner:-0}" ! -perm -0020 ! -perm -0002 2>/dev/null)" ]
+	}
+
+	# Make $1, a path in the folder, a real folder of root's. A folder is taken over where it is, never moved or removed:
+	# a mount can be below it. A mounted one is the host's and stays as it is. Anything else gives way to a new folder.
+	dnsbl_cache_folder() {
+		_p="${pfbchroot}/${1}"
+		if dnsbl_cache_closed "${_p}"; then
+			return 0
+		fi
+		if [ ! -e "${_p}" ] && [ ! -L "${_p}" ]; then
+			mkdir -m 0755 "${_p}"
+			return
+		fi
+		if [ -d "${_p}" ] && [ ! -L "${_p}" ]; then
+			_real="$(cd "${pfbchroot}" && pwd -P)/${1}"
+			if ! _table="$("${pathmount}")" || [ -z "${_table}" ]; then
+				return 1
+			fi
+			case "${_table}" in
+				*" on ${_real} ("*) return 0 ;;
+			esac
+			# From inside the folder, so that nothing else gets the owner or the mode.
+			( cd "${_p}" && [ "$(pwd -P)" = "${_real}" ] && chown "${pfbowner:-0}" . && chmod 0755 . ) && dnsbl_cache_closed "${_p}"
+			return
+		fi
+		_hold="$(mktemp -d "${pfbchroot}/.XXXXXX")" || return 1
+		if mv "${_p}" "${_hold}/old"; then
+			if mkdir -m 0755 "${_p}"; then
+				rm -f "${_hold}/old"
+				rmdir "${_hold}"
+				dnsbl_cache_log "${_p} was no folder and is one now. The DNS Resolver uses it from its next start"
+				return 0
+			fi
+			mv "${_mvopt}" "${_hold}/old" "${_p}"
+		fi
+		rmdir "${_hold}"
+		return 1
+	}
+
+	# The folders the nullfs and devfs mounts go on, parents first. Nothing is done below a name that is still no folder.
+	dnsbl_cache_mounts() {
+		_status=0
+		_not=''
+		for _n in usr usr/local usr/local/bin usr/local/lib usr/local/share usr/local/share/GeoIP var var/log var/log/pfblockerng lib dev; do
+			case "${_n}" in "${_not:-/}"/*) continue ;; esac
+			if ! dnsbl_cache_folder "${_n}"; then
+				_status=1
+				dnsbl_cache_log "${_p} could not be made a folder of root's for the mounts of the DNS Resolver"
+				if [ ! -d "${_p}" ] || [ -L "${_p}" ]; then
+					_not="${_n}"
+				fi
+			fi
+		done
+		return "${_status}"
+	}
+
 	dnsbl_cache_stage() {
 		dnsbl_cache_own
 		_failed="$?"
-		# The nullfs/devfs mount-point dirs pfb_python_mount expects (fresh-MFS safety).
-		for _d in lib dev var/log/pfblockerng usr/local/share/GeoIP; do
-			mkdir -p "${pfbchroot}/${_d}" || _failed=1
-		done
+		dnsbl_cache_mounts || _failed=1
 		# Basename list, split on spaces the same way the teardown loop is.
 		# shellcheck disable=SC2086
 		dnsbl_cache_stage_files ${PFB_PY_SHIPPED} || _failed=1
@@ -666,6 +731,12 @@ dnsbl_cache() {
 	case "${1}" in
 		stage)
 			dnsbl_cache_stage
+			;;
+		mounts)
+			_failed=0
+			dnsbl_cache_root || _failed=1
+			dnsbl_cache_mounts || _failed=1
+			return "${_failed}"
 			;;
 		own)
 			dnsbl_cache_own_hooks
@@ -3747,11 +3818,11 @@ case "${1}" in
 		aliastables
 		;;
 	dnsbl_cache)
-		# #468: DNSBL python-integration cache. $2 = stage | own | teardown | save | restore | remove.
+		# #468: DNSBL python-integration cache. $2 = stage | mounts | own | teardown | save | restore | remove.
 		dnsbl_cache "${2}"
 		_rc="$?"
 		case "${2}" in
-			stage|own|teardown|save|restore)
+			stage|mounts|own|teardown|save|restore)
 				exitnow "${_rc}"
 				;;
 		esac
