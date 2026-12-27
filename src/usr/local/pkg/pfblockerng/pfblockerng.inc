@@ -365,7 +365,7 @@ function pfb_sync_manual_scope(): ?string {
 function pfb_general_apply_settings(?callable $read = NULL): array {
 	$read ??= PfbConfig::read(...);
 	$keys = ['gen/enable_cb', 'gen/pfb_keep', 'gen/pfb_metrics_export'];
-	if (in_array(pfb_sync_manual_scope(), ['policy', 'all'], TRUE)) {
+	if (in_array(pfb_sync_manual_scope(), [PFB_SYNC_POLICY, 'all'], TRUE)) {
 		foreach (pfb_cfg_registry() as $key => $entry) {
 			if (str_starts_with($key, 'gen/') && $entry['sync'] === 'policy') {
 				$keys[] = $key;
@@ -397,7 +397,7 @@ function pfb_dns_update_settings(): array {
 	sort($interfaces);
 	$values = ['dns/pfb_dns_interface' => serialize($interfaces)];
 	$sent = match (pfb_sync_manual_scope()) {
-		'policy' => PFB_DNS_POLICY_FIELDS,
+		PFB_SYNC_POLICY => PFB_DNS_POLICY_FIELDS,
 		'all'    => [...PFB_DNS_POLICY_FIELDS, ...PFB_DNS_SHARED_FIELDS],
 		default  => [],
 	};

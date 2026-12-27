@@ -186,7 +186,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	{
 		$target = ['varsyncprotocol' => 'https', 'varsyncipaddress' => 'peer.example', 'varsyncport' => '443', 'varsyncusername' => 'syncer',
 			'varsyncpassword' => 'stored', 'varsyncdestinenable' => 'on'];
-		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'policy', 'row' => [$target, $target]]);
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => PFB_SYNC_POLICY, 'row' => [$target, $target]]);
 		$this->configXmlOnDisk($answer);
 		$before = $GLOBALS['config'];
 		file_put_contents("{$this->dir}/pfb_sync_receive.json", json_encode(['accepted_digest' => 'peer-digest', 'last' => NULL]));
@@ -201,7 +201,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 	public function testASyncSaveWhoseWriteIsRefusedShowsTheFormAsItWasPosted(): void
 	{
-		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'policy']);
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => PFB_SYNC_POLICY]);
 		$this->configXmlOnDisk(FALSE);
 
 		$scope = $this->syncSave(['varsynconchanges' => 'auto', 'varsynctimeout' => '300']);
@@ -212,7 +212,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 	public function testAGoodSyncSaveStoresTheRowsOfTheFormAlone(): void
 	{
-		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'syncscope' => 'policy', 'row' => [['varsyncipaddress' => 'a.example'], ['varsyncipaddress' => 'b.example']]]);
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'syncscope' => PFB_SYNC_POLICY, 'row' => [['varsyncipaddress' => 'a.example'], ['varsyncipaddress' => 'b.example']]]);
 		$this->configXmlOnDisk();
 
 		$scope = $this->syncSave([]);

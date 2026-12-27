@@ -341,7 +341,7 @@ final class SyncPolicyProjectionTest extends TestCase
 	public function testSyncSectionAndUnknownSectionsContributeNothing(): void
 	{
 		$input = [
-			'pfblockerngsync'  => ['config' => [0 => ['syncscope' => 'policy', 'varsynconchanges' => 'auto', 'row' => [0 => ['password' => 'p']]]]],
+			'pfblockerngsync'  => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY, 'varsynconchanges' => 'auto', 'row' => [0 => ['password' => 'p']]]]],
 			'pfblockerngbogus' => ['config' => [0 => ['x' => 'y']]],
 			'installedpackages' => ['pfblockerng' => ['config' => [0 => ['skipfeed' => '3']]]],
 		];

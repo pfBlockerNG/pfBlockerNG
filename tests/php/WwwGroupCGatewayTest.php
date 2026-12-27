@@ -357,7 +357,7 @@ final class WwwGroupCGatewayTest extends TestCase
 	{
 		$section = 'installedpackages/pfblockerngsync/config/0';
 
-		$disabled = ['varsynconchanges' => 'disabled', 'varsynctimeout' => '150', 'syncscope' => 'policy'];
+		$disabled = ['varsynconchanges' => 'disabled', 'varsynctimeout' => '150', 'syncscope' => PFB_SYNC_POLICY];
 		$auto     = ['varsynconchanges' => 'auto',     'varsynctimeout' => '300', 'syncscope' => 'lists'];
 
 		// Before: absent → empty.
