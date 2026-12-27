@@ -13,10 +13,9 @@ import (
 	"testing"
 )
 
-// Scenario: stage 6 owns the probe.
-// Given a feed stage 6 has probed, when Run is given its verdict, then Run sends no request of its own: a changed verdict
-// ingests the body the probe kept, an unchanged one follows the reuse rule, and a failed one fails the feed at the probe.
-func TestRunTakesTheVerdictAndNeverProbes(t *testing.T) {
+// GIVEN a feed that has its list WHEN a check finds other content THEN the one request that found it gives the new list, and nothing of the
+// answer is left; a run that is to use the saved copy sends no request.
+func TestACheckThatFindsAChangeAsksOnce(t *testing.T) {
 	var requests atomic.Int32
 	var body atomic.Value
 	body.Store("203.0.113.1\n")

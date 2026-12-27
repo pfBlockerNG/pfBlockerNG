@@ -1145,7 +1145,7 @@ The format that takes the place of `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl` 
 | `catalogFeed` | UUID or `""`; `""` | of a variant: the catalog feed it was made from |
 | `name` | `[A-Za-z0-9_]+` | unique in the type, not a reserved name; what logs and reports show |
 | `typed`, `text` | bool, `false`; string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content |
-| `state` | `enabled`, `hold`, `flex`; `enabled` | on and off belong to the group |
+| `state` | `enabled`, `hold`, `flex`; `enabled` | of a feed that is downloaded only. On and off belong to the group |
 | `updateFrequency` | as a group's before; `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has one, `Never` is refused; else it says nothing |
 | `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in `schedule` | a time of its own instead of the Default Schedule |
 | `url`, `credentials`, `credential`, `basicUser`, `basicPassword`, `headers`, `bindAddress`, `bindAddressV6` | as before | of a feed that is downloaded only. For a feed of the catalog, the copy for a catalog without its `id` |
@@ -1754,7 +1754,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 |---|---|---|
 | `archive_not_publishable` | download | a download of the Extras is no archive Core can publish |
 | `asn_data_missing` | download | Core has no ASN data to take the AS number from; the last list stays |
-| `asn_not_in_data` | download | the ASN data has no range of the AS number for the group's type; the last list stays |
+| `asn_not_in_data` | download | the ASN data does not have the AS number; the last list stays. One that it has with ranges of the other family alone is no failure: its list is empty |
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |

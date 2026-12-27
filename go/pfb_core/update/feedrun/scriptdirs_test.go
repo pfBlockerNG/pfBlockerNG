@@ -19,7 +19,7 @@ func TestAnEmptyScriptFolderEntryIsSkipped(t *testing.T) {
 	writeFile(t, source, "198.51.100.1\n")
 	feed.PreScript = "ip_pre_test.sh"
 	stage.ScriptDirs = []string{"", scripts}
-	if got := runs(stage, feed, "none"); got.Outcome != "changed" || got.PreScriptFailed {
+	if got := runs(stage, feed, "none"); got.Outcome != "changed" {
 		t.Fatalf("the run = %+v, want the pre-script's output published", got)
 	}
 	if got := readFile(t, filepath.Join(stage.Dirs["ipv4"], "feed_v4.parsed.ip")); got != "203.0.113.88\n" {

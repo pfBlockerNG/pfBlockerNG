@@ -73,7 +73,7 @@ func TestAListScriptRunsOnlyFromItsOwnKindAndSlot(t *testing.T) {
 			if tc.slot == "pre" && !tc.runs {
 				want, line = "failed", "; the last list stays"
 			}
-			if got.Outcome != want || got.PreScriptFailed != (want == "failed") || got.PostScriptFailed {
+			if got.Outcome != want || got.PostScriptFailed {
 				t.Fatalf("the run = %+v, want the feed %s", got, want)
 			}
 			if _, err := os.Stat(filepath.Join(stage.Dirs["ipv4"], ListFiles(&feedset.List{Kind: tc.kind, Stem: feed.Stem})[0])); (err == nil) != (want == "changed") {
@@ -151,7 +151,7 @@ func TestAFeedWhosePreScriptIsMissingKeepsItsLastList(t *testing.T) {
 			feed.PreScript = tc.name
 			got := stage.Run(context.Background(), &feed, Job{Ask: Anew})
 			list := readFile(t, filepath.Join(stage.Dirs["ipv4"], parsed))
-			if tc.fails && (got.Outcome != "failed" || got.Stage != "script" || got.Reason != "script_failed" || !got.PreScriptFailed ||
+			if tc.fails && (got.Outcome != "failed" || got.Stage != "script" || got.Reason != "script_failed" ||
 				list != before || readFile(t, filepath.Join(stage.Dirs["ipv4"], feed.Stem+".orig")) != first ||
 				!strings.Contains(log.String(), "'"+tc.name+"'")) {
 				t.Errorf("the run = %+v, list %q, log %q; want it failed with the last list kept and the script named", got, list, &log)

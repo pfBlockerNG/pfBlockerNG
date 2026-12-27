@@ -87,11 +87,11 @@ type Result struct {
 	// SameCopy: the script or the parse failed on the bytes of the copy Core has, or found no entry in them, though the source was asked.
 	SameCopy bool
 	// Followed: the run made no new list, and the saved copy was parsed instead, as a setting that its parse reads changed (issue #6095).
-	Followed                          bool
-	PreScriptFailed, PostScriptFailed bool     // after a post-script that failed the list is still published
-	UnreadLines, SchemeSkipped        int      // of a list refused as no_usable_entry: the lines Core could not read, and those strict parsing skipped
-	NotPlainText                      string   // what feedparse.NotPlainText names a download refused as converter_script_needed
-	FailedNames                       []string // the names of a typed list without an answer, whose last addresses stay
+	Followed                   bool
+	PostScriptFailed           bool     // after a post-script that failed the list is still published
+	UnreadLines, SchemeSkipped int      // of a list refused as no_usable_entry: the lines Core could not read, and those strict parsing skipped
+	NotPlainText               string   // what feedparse.NotPlainText names a download refused as converter_script_needed
+	FailedNames                []string // the names of a typed list without an answer, whose last addresses stay
 }
 
 func failed(stage, reason string) Result {

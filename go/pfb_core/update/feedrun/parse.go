@@ -42,9 +42,7 @@ func (r *run) parse() Result {
 	if pre == "" && l.PreScript != "" {
 		// The raw download would list what the script leaves out, such as every AWS region (issues #4381, #5692).
 		r.say(l, true, "pre-script '%s' is not a list script of this group type and slot, or its file no longer exists; the last list stays", l.PreScript)
-		result := failed("script", "script_failed")
-		result.PreScriptFailed = true
-		return result
+		return failed("script", "script_failed")
 	}
 	if r.ConverterScripts && pre == "" && l.Origin != feedset.Typed { // before the reuse, so that the setting takes effect on a saved copy too
 		if kind := feedparse.NotPlainText(norm.Path); kind != "" {
@@ -78,9 +76,7 @@ func (r *run) parse() Result {
 			return failed("script", "cancelled")
 		}
 		if !ran.OK {
-			result := failed("script", "script_failed")
-			result.PreScriptFailed = true
-			return result
+			return failed("script", "script_failed")
 		}
 		defer ran.Cleanup()
 		path = ran.Path

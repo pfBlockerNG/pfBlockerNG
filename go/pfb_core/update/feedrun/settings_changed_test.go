@@ -114,3 +114,17 @@ func TestAHeldDownloadOfAnotherSourceIsParsedForAChangedSetting(t *testing.T) {
 		t.Errorf("the changed setting = %+v, list %q", got, readFile(t, list))
 	}
 }
+
+// GIVEN a download that was made with FLEX, so perhaps from a server without a valid certificate WHEN FLEX is switched off
+// THEN it is a copy of another source, whose validators do not stand for the next answer.
+func TestADownloadMadeWithFlexIsOfAnotherSourceWithoutIt(t *testing.T) {
+	stage := testStage(t)
+	source := func(state string) string {
+		feed := testFeed("ipv4", state, "auto", "https://feed.example/list")
+		id, _ := stage.sourceIdentity(&feed)
+		return id
+	}
+	if source("flex") == source("enabled") || source("hold") != source("enabled") {
+		t.Errorf("flex %q, enabled %q, hold %q; want the first alone to differ", source("flex"), source("enabled"), source("hold"))
+	}
+}

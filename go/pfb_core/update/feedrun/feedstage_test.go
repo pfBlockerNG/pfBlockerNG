@@ -222,7 +222,7 @@ func TestRunsPreScriptAndKeepsOldArtifactsWhenItFails(t *testing.T) {
 	feed.PreScript = "ip_pre_rewrite.sh"
 	orig := filepath.Join(stage.Dirs["ipv4"], "feed_v4.orig")
 	writeFile(t, orig, "203.0.113.1\n")
-	if got := runs(stage, feed, "parse"); got.Outcome != "reparsed" || got.PreScriptFailed {
+	if got := runs(stage, feed, "parse"); got.Outcome != "reparsed" {
 		t.Fatalf("successful pre-script run = %+v", got)
 	}
 	if data := readFile(t, filepath.Join(stage.Dirs["ipv4"], "feed_v4.parsed.ip")); data != "203.0.113.88\n" {
@@ -242,7 +242,7 @@ func TestRunsPreScriptAndKeepsOldArtifactsWhenItFails(t *testing.T) {
 	badParsed := filepath.Join(bad.Dirs["ipv4"], "feed_v4.parsed.ip")
 	writeFile(t, badOrig, "203.0.113.5\n")
 	writeFile(t, badParsed, "203.0.113.6\n")
-	if got := runs(bad, feed, "parse"); got.Outcome != "failed" || !got.PreScriptFailed || got.Stage != "script" {
+	if got := runs(bad, feed, "parse"); got.Outcome != "failed" || got.Stage != "script" {
 		t.Fatalf("failing pre-script run = %+v", got)
 	}
 	for path, want := range map[string]string{badOrig: "203.0.113.5\n", badParsed: "203.0.113.6\n"} {
@@ -259,7 +259,7 @@ func TestRunsPreScriptAndKeepsOldArtifactsWhenItFails(t *testing.T) {
 	feed.PreScript = "ip_pre_missing.sh"
 	writeFile(t, filepath.Join(missing.Dirs["ipv4"], "feed_v4.orig"), "203.0.113.5\n")
 	writeFile(t, filepath.Join(missing.Dirs["ipv4"], "feed_v4.parsed.ip"), "203.0.113.6\n")
-	if got := runs(missing, feed, "parse"); got.Outcome != "failed" || !got.PreScriptFailed || got.Stage != "script" {
+	if got := runs(missing, feed, "parse"); got.Outcome != "failed" || got.Stage != "script" {
 		t.Fatalf("missing pre-script run = %+v, want it failed at the script", got)
 	}
 	if data := readFile(t, filepath.Join(missing.Dirs["ipv4"], "feed_v4.parsed.ip")); data != "203.0.113.6\n" {

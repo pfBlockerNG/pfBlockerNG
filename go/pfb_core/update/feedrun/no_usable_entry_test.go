@@ -288,7 +288,7 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 		t.Run(tc.kind+"/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			r, _, after, _ := runEntryCase(t, tc)
-			if r.Outcome != tc.disposition || r.Reason != "" || r.PreScriptFailed || r.PostScriptFailed {
+			if r.Outcome != tc.disposition || r.Reason != "" || r.PostScriptFailed {
 				t.Errorf("the run = %+v, want %s without a failure", r, tc.disposition)
 			}
 			if tc.list != "" && after != tc.list {

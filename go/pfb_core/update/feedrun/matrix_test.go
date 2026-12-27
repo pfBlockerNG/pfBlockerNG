@@ -227,6 +227,9 @@ func runMatrixCall(t *testing.T, c matrixCall) (killedAt string, ops int) {
 	line, err := bufio.NewReader(events).ReadString('\n')
 	if err != nil {
 		werr := child.Wait()
+		if ctx.Err() != nil {
+			t.Fatalf("STUCK/ENVIRONMENT: the %s child (operation %d) was killed after two minutes without an answer", c.Mode, c.KillAt)
+		}
 		t.Fatalf("the %s child (operation %d) announced nothing: %v (child: %v)", c.Mode, c.KillAt, err, werr)
 	}
 	word, rest, _ := strings.Cut(strings.TrimSpace(line), " ")

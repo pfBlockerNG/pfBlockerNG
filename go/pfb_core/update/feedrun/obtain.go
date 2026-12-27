@@ -395,6 +395,9 @@ func (s *Stage) sourceIdentity(l *feedset.List) (string, bool) {
 			return "", false
 		default:
 			parts = []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
+			if request.Flex { // what came without a valid certificate does not stand for what comes with one
+				parts = append(parts, "flex")
+			}
 		}
 	default:
 		info, err := os.Stat(s.data(l))

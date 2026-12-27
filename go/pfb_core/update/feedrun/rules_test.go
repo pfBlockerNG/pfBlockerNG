@@ -117,7 +117,7 @@ func TestCancelDuringThePreScriptIsReportedCancelled(t *testing.T) {
 	if cause := context.Cause(ctx); !errors.Is(cause, errScriptStarted) {
 		t.Fatalf("the run = %+v ended with cause %v, want it cancelled once the script started", got, cause)
 	}
-	if got.Outcome != "failed" || got.Stage != "script" || got.Reason != "cancelled" || got.PreScriptFailed {
+	if got.Outcome != "failed" || got.Stage != "script" || got.Reason != "cancelled" {
 		t.Fatalf("a run cancelled in its pre-script = %+v, want failed/script/cancelled without a script failure", got)
 	}
 	for path, want := range map[string]string{orig: "203.0.113.5\n", parsed: "203.0.113.6\n"} {

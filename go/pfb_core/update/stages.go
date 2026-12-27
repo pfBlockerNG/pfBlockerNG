@@ -1270,6 +1270,9 @@ func (u *updater) owe(res apply.Result) bool {
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
 	if paid {
 		u.state.ApplyOwed = false
+		if u.shared != nil {
+			u.state.PendingFeeds = nil
+		}
 	}
 	if reloaded {
 		u.state.ReloadOwed = false
@@ -1383,6 +1386,9 @@ func (u *updater) settle() error {
 		if u.fileToken != "" { // a walk of every feed applied the change the file marked (issue #5713)
 			u.state.AppliedToken = u.fileToken
 		}
+	}
+	if u.shared != nil {
+		u.plan.PendingFeeds = u.state.PendingFeeds // owe took those that are applied
 	}
 	if err := u.pendingAfter(u.plan.PendingFeeds); err != nil {
 		return err

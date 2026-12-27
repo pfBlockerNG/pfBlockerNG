@@ -114,6 +114,7 @@ func (fx *loopFixture) cut(t *testing.T, req Request, at string) {
 	}()
 	boundary = func(name string) {
 		if name == at {
+			u.recorded = false // a killed process does not reach finish, which would save the state
 			panic(killed)
 		}
 	}
@@ -276,6 +277,7 @@ func TestAFailedDownloadIsTriedUntilTheLimit(t *testing.T) {
 // GIVEN a group with a country that the GeoIP data lacks
 // THEN the first Update says so, no quarter hour tries it again.
 func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
+	days(t)
 	fx := newLoopFixture(t)
 	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"] = []any{map[string]any{"header": "ZZ", "state": "enabled", "format": "geoip", "url": "ZZ"}}
 	fx.useShared(t)
@@ -378,12 +380,19 @@ func TestASharedFeedWithARefusedScriptSaysSo(t *testing.T) {
 
 // The settings that shared feeds have are not Production's yet: an Update reads them only where a test says so.
 func TestProductionHasNoSharedFeeds(t *testing.T) {
-	for _, p := range settings.Production().Projections {
-		for _, shared := range settings.SharedFeeds().Projections {
-			if p.ID == shared.ID && reflect.DeepEqual(p, shared) {
-				t.Errorf("%s has the shared feeds", p.ID)
+	shared := func(s settings.Schema) (ids []string) {
+		for _, p := range s.Projections {
+			if slices.ContainsFunc(p.Fields, func(f settings.Field) bool { return f.Name == "feeds" }) {
+				ids = append(ids, p.ID)
 			}
 		}
+		return ids
+	}
+	if got := shared(settings.Production()); len(got) != 0 {
+		t.Errorf("Production has the shared feeds in %q", got)
+	}
+	if got := shared(sharedProduction()); len(got) != 3 {
+		t.Errorf("the settings of these tests have them in %q alone: this test shows nothing", got)
 	}
 }
 
@@ -845,4 +854,14 @@ func TestAVariantOnHoldWithoutAUseKeepsItsOwnListOverARestart(t *testing.T) {
 	fx.reply(t)
 	fx.mustRun(t, Request{Trigger: "apply"})
 	fx.wantMembers(t, "with the variant", "ip-set/Abuse/ipv4", "93.184.217.1", "93.184.230.1")
+}
+
+// answersWith is a lookup that gives every name the IPv4 address addr.
+func answersWith(addr string) func(context.Context, string, string) ([]netip.Addr, error) {
+	return func(_ context.Context, network, _ string) ([]netip.Addr, error) {
+		if network == "ip4" {
+			return []netip.Addr{netip.MustParseAddr(addr)}, nil
+		}
+		return nil, errors.New("no answer")
+	}
 }

@@ -196,6 +196,11 @@ func TestCorpusMatchesTodaysFeedBlock(t *testing.T) {
 			if r.Outcome == Unchanged && c.State == "hold" {
 				r.Outcome = Held
 			}
+			if c.Expect.Placeholder != "" {
+				if info, err := os.Stat(filepath.Join(feedDir, feed.Stem+".parsed.ip")); err != nil || info.Size() != 0 {
+					t.Errorf("the list = %v, %v; want it published empty", info, err)
+				}
+			}
 			c.Expect.Placeholder = "" // whether a list is empty for want of a line is in no result: the list says that it is
 			if got := logical(t, feedDir, c.Kind, feed.Stem, r); !reflect.DeepEqual(got, c.Expect) {
 				t.Fatalf("%s\n got  %+v\n want %+v\n result %+v", c.Description, got, c.Expect, r)

@@ -24,7 +24,7 @@ func TestRunsAStarlarkPreScriptInCore(t *testing.T) {
 	feed := testFeed("ipv4", "enabled", "auto", "http://example.test/feed")
 	feed.PreScript = "ip_pre_rewrite.star"
 	writeFile(t, filepath.Join(stage.Dirs["ipv4"], "feed_v4.orig"), "203.0.113.1\n")
-	if got := runs(stage, feed, "parse"); got.Outcome != "reparsed" || got.PreScriptFailed {
+	if got := runs(stage, feed, "parse"); got.Outcome != "reparsed" {
 		t.Fatalf("Starlark pre-script run = %+v", got)
 	}
 	if data := readFile(t, filepath.Join(stage.Dirs["ipv4"], "feed_v4.parsed.ip")); data != "203.0.113.88\n" {
@@ -37,7 +37,7 @@ func TestRunsAStarlarkPreScriptInCore(t *testing.T) {
 	writeFile(t, filepath.Join(bad.Dirs["ipv4"], "feed_v4.orig"), "203.0.113.5\n")
 	parsed := filepath.Join(bad.Dirs["ipv4"], "feed_v4.parsed.ip")
 	writeFile(t, parsed, "203.0.113.6\n")
-	if got := runs(bad, feed, "parse"); got.Outcome != "failed" || !got.PreScriptFailed || got.Stage != "script" {
+	if got := runs(bad, feed, "parse"); got.Outcome != "failed" || got.Stage != "script" {
 		t.Fatalf("failing Starlark pre-script run = %+v", got)
 	}
 	if data := readFile(t, parsed); data != "203.0.113.6\n" {

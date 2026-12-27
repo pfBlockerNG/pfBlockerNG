@@ -56,9 +56,8 @@ func scheduledOff(snap map[string]map[string]any) bool {
 // downloaded for the change: a feed on Hold keeps its copy. A feed that has its copy already keeps its files. The counts of today's failed
 // downloads start anew.
 func (u *updater) moveLists() error {
-	for _, kind := range []string{"ipv4", "dnsbl"} { // ipv6 has the folder of ipv4
-		_ = feedrun.Recover(u.listFolders(kind)[0]) // what cannot be recovered is reported once the work is planned
-	}
+	// The folder of the IP lists; moveDNSBLOrig recovered the other. What cannot be recovered is reported once the work is planned.
+	_ = feedrun.Recover(u.listFolders("ipv4")[0])
 	for _, m := range u.shared.moves {
 		for _, dir := range u.listFolders(m.Kind) {
 			if err := takeFiles(dir, m.FromStem, m.ToStem, os.Rename); err != nil {
@@ -75,7 +74,8 @@ func (u *updater) listFolders(kind string) []string {
 }
 
 // startVariants has a new variant of a catalog feed start with the files of that feed, so that nothing is downloaded for the change. One
-// that is never updated and has another address does not: no later check would replace them.
+// that is never updated and has another address does not: no later check would replace them. One that keeps its copy makes its lists of it anew: its scripts may be
+// others, and no later check would run them.
 func (u *updater) startVariants() error {
 	s := u.shared
 	for _, l := range slices.Concat(s.set.Lists, s.set.Held) { // the files of its feed may be gone by the time a group uses a held one
@@ -88,8 +88,13 @@ func (u *updater) startVariants() error {
 		if base.Stem = l.Base; l.Never && s.stage.OfAnotherSource(&base) {
 			continue
 		}
-		// a run replaces files, and writes into none: a link is a copy
-		if err := takeFiles(folders[0], l.Base, l.Stem, os.Link); err != nil {
+		link := func(from, to string) error {
+			if l.Keeps() && strings.HasPrefix(strings.TrimPrefix(filepath.Base(from), l.Base), ".parsed.") {
+				return nil
+			}
+			return os.Link(from, to) // a copy: a run replaces files, and writes into none
+		}
+		if err := takeFiles(folders[0], l.Base, l.Stem, link); err != nil {
 			return fmt.Errorf("the feed %s could not start with the files of the one it was made from: %w", l.ID(), err)
 		}
 	}
@@ -165,7 +170,7 @@ func (l *Loop) listsOwed(s *sharedLists, snap map[string]map[string]any, state u
 }
 
 // planLists is changeDetection with shared feeds. An Update that builds owes its apply from here on: one that is cut off, or whose apply
-// is deferred or fails, is finished by the next quarter hour.
+// is deferred or fails, is finished by the next Update that the quarter hours start.
 func (u *updater) planLists(manifestMissing bool) error {
 	s := u.shared
 	in := feedplan.Input{Trigger: u.req.Trigger, Scope: u.scope(), Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
@@ -196,7 +201,10 @@ func (u *updater) planLists(manifestMissing bool) error {
 			u.state.ApplyOwed, s.owes = true, true
 		}
 	}
-	if err := u.pendingAfter(nil); err != nil {
+	for _, stem := range u.pending { // no apply had them yet
+		u.changed[stem] = true
+	}
+	if err := u.saveState(); err != nil {
 		return err
 	}
 	for _, l := range s.plan.Refused {
@@ -219,12 +227,12 @@ func (u *updater) planLists(manifestMissing bool) error {
 }
 
 // namesUnchanged takes the Custom Sources that are due out of the plan whose domain names still have the addresses of their saved copy: they
-// need no Update (issue #6130). line is given what the schedule is told of them.
+// need no Update (issue #6130). One with a script does: a script runs whenever its source is asked. line is given what the schedule is told of them.
 func (u *updater) namesUnchanged(line *Result) {
 	s := u.shared
 	s.plan.Items = slices.DeleteFunc(s.plan.Items, func(item feedplan.Item) bool {
 		l := item.List
-		if !item.Due || l.Origin != feedset.Typed || !s.stage.Complete(l) || s.stage.SettingsChanged(l) {
+		if !item.Due || l.Origin != feedset.Typed || l.PreScript != "" || l.PostScript != "" || !s.stage.Complete(l) || s.stage.SettingsChanged(l) {
 			return false
 		}
 		changed, failed := s.stage.NamesChanged(context.Background(), l)
@@ -250,8 +258,11 @@ func (u *updater) runLists(kinds ...string) error {
 		}
 		u.refusedListScripts(l)
 		r := s.stage.Run(context.Background(), l, item.Job)
-		if r.Outcome == feedrun.Changed || r.Outcome == feedrun.Reparsed || r.Followed {
+		if (r.Outcome == feedrun.Changed || r.Outcome == feedrun.Reparsed || r.Followed) && !u.changed[l.Stem] {
 			u.changed[l.Stem] = true
+			if err := u.pendingAfter(append(u.state.PendingFeeds, l.Stem)); err != nil {
+				return err
+			}
 		}
 		line := Result{Outcomes: map[string]string{}}
 		u.ranList(item, r, &line)

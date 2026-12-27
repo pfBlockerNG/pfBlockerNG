@@ -163,7 +163,7 @@ func (fx *loopFixture) result(t *testing.T) map[string]any {
 		t.Fatal(err)
 	}
 	for _, f := range failures {
-		out["failure "+f.Code+" of "+f.Feed+f.Group] = f.Message
+		out["failure "+f.Code+" of "+f.Feed+f.Group] = fmt.Sprintf("%s %s %v", f.Stage, f.Message, f.Params)
 	}
 	return out
 }
@@ -244,6 +244,9 @@ func TestSharedFeedsGiveTheListsOfTodaysSettings(t *testing.T) {
 			set()
 			update()
 		})
+	}
+	if len(results[true]) != len(results[false]) {
+		t.Fatalf("%d Updates with shared feeds and %d without ended: there is nothing to compare", len(results[true]), len(results[false]))
 	}
 	if got := results[true][0]["deny/Who_v4"]; got != "93.184.223.1\n" {
 		t.Errorf("the list of the Whois feed = %q: that both agree shows nothing", got)
