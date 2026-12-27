@@ -16098,6 +16098,12 @@ function dnsbl_save_stats(): bool {
 	global $pfb;
 
 	pfb_logger("\nSaving DNSBL statistics...", 1);
+	// Unread this pass: a group could be saved with 0 entries. Refused for the whole pass, even if the database opens again.
+	if (!empty($pfb['dnsbl_stats_unread'])) {
+		$now = pfb_log_iso_timestamp();
+		pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Not saved, the groups were not read in this Update - Save DNSBL stats");
+		return FALSE;
+	}
 	$db_handle = pfb_open_sqlite(1, 'Save DNSBL stats');
 	if (!$db_handle) {
 		return FALSE;
