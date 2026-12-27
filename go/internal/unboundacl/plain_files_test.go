@@ -178,3 +178,28 @@ func TestTheBytesOfOneWalkAreBounded(t *testing.T) {
 		})
 	}
 }
+
+// The bytes read count, not the size the file had when it was opened: one that grows past the limit while it is read fails too.
+func TestAFileThatGrowsOverTheLimitWhileItIsReadFailsTheWalk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inc.conf")
+	if err := os.WriteFile(path, []byte(denyTen), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := newConfWalker()
+	r := cappedReader{f, w, path}
+	if _, err := r.Read(make([]byte, 1)); err != nil {
+		t.Fatalf("before it grows: %v", err)
+	}
+	w.bytes = 256<<20 - int64(len(denyTen)) // the rest of what the file held then would fit
+	if err := os.WriteFile(path, []byte(denyTen+denyTen), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(make([]byte, 1<<10)); err == nil || !strings.Contains(err.Error(), "more than 268435456 bytes") {
+		t.Errorf("after it grew: error %v, want one that names the limit", err)
+	}
+}

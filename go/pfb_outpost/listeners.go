@@ -19,6 +19,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unboundacl"
 )
 
 // listeners binds every pfB-DNS and SPOA listener (#4303) from config.xml and the live interface addresses, read through its own
@@ -179,7 +180,7 @@ func (l *listeners) follow(conf string) {
 
 // aside is whether unbound.conf holds the hook's clause.
 func (l *listeners) aside() bool {
-	conf, err := os.ReadFile(l.conf)
+	conf, err := unboundacl.ReadConf(l.conf)
 	return err == nil && bytes.Contains(conf, []byte(takeoverLine))
 }
 

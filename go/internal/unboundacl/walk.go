@@ -165,8 +165,8 @@ func (w *confWalker) file(path string, depth int) error {
 	}
 	w.deps.files = append(w.deps.files, aclFile{path: path, info: info})
 
-	if !info.Mode().IsRegular() && !isDevNull(info) {
-		return fmt.Errorf("%s: not a regular file", path)
+	if err := plain(path, info); err != nil {
+		return err
 	}
 
 	r := bufio.NewReaderSize(cappedReader{f, w, path}, maxACLLine+2) // a longer line comes back as ErrBufferFull and is skipped
@@ -197,6 +197,31 @@ func (w *confWalker) file(path string, depth int) error {
 // openNoWait opens path for reading and returns at once, also when it is a pipe that no process writes to.
 func openNoWait(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
+// ReadConf is the config at path, read as a walk reads it: at once, a plain file only, and at most maxACLBytes.
+func ReadConf(path string) ([]byte, error) {
+	f, err := openNoWait(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if err := plain(path, info); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(cappedReader{f, newConfWalker(), path})
+}
+
+// plain is why the file of info cannot be read as a config, nil when it can.
+func plain(path string, info os.FileInfo) error {
+	if !info.Mode().IsRegular() && !isDevNull(info) {
+		return fmt.Errorf("%s: not a regular file", path)
+	}
+	return nil
 }
 
 // isDevNull reports whether info is /dev/null, which Unbound reads as an empty file.
