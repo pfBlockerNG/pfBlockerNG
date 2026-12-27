@@ -372,6 +372,21 @@ final class ModuleFileReadTest extends TestCase
 		}
 	}
 
+	/** A name that is no regular file at any open is looked at twice, then given up. */
+	public function testAFileIsLookedAtTwice(): void
+	{
+		$this->assertTrue(stream_wrapper_register('pfbreplaced', ReplacedFileStream::class));
+		ReplacedFileStream::$checks = 0;
+		ReplacedFileStream::$type = 0010000;
+		try {
+			$this->assertSame(0, pfb_unbound_py_marker_generation('pfbreplaced://file'));
+			$this->assertSame(2, ReplacedFileStream::$checks);
+		} finally {
+			ReplacedFileStream::$type = 0100000;
+			stream_wrapper_unregister('pfbreplaced');
+		}
+	}
+
 	/** The digests of plain files are the ones an earlier version stored. */
 	public function testTheFingerprintsOfPlainFilesAreAsBefore(): void
 	{

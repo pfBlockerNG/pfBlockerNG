@@ -5592,19 +5592,15 @@ function pfb_read_small(string $path, int $max): string|false {
 	return $content;
 }
 
-// Same digest as hash_file() for a plain file. FALSE when it cannot be opened or the read stops before the end.
+// Same digest as hash_file() for a plain file. FALSE when it cannot be opened.
 function pfb_hash_plain(string $algo, string $path): string|false {
 	$handle = pfb_open_plain($path);
 	if ($handle === FALSE) {
 		return FALSE;
 	}
 	$context = hash_init($algo);
-	hash_update_stream($context, $handle);
-	$done = feof($handle);
+	@hash_update_stream($context, $handle);
 	fclose($handle);
-	if (!$done) {
-		return FALSE;
-	}
 	return hash_final($context);
 }
 

@@ -3488,8 +3488,8 @@ function pfb_dnsbl_has_loaded_feeds(array $pfb): bool {
 
 /* Return a stable fingerprint of the given input-file set.
    A missing or unreadable file, or a name that is not a regular file, contributes '-'.
-   Path list is sorted so order never changes the result. */
-function pfb_dnsbl_loaded_fingerprint(array $paths): string {
+   $links: read the file a link names. Path list is sorted so order never changes the result. */
+function pfb_dnsbl_loaded_fingerprint(array $paths, bool $links = FALSE): string {
 	sort($paths, SORT_STRING);
 	$parts = array();
 	foreach ($paths as $path) {
@@ -3500,7 +3500,11 @@ function pfb_dnsbl_loaded_fingerprint(array $paths): string {
 			$parts[] = $path;
 			continue;
 		}
-		$parts[] = $path . ':' . (is_file($path) ? (pfb_hash_plain('md5', $path) ?: '-') : '-');
+		$digest = FALSE;
+		if (is_file($path)) {
+			$digest = $links ? @md5_file($path) : pfb_hash_plain('md5', $path);
+		}
+		$parts[] = $path . ':' . ($digest ?: '-');
 	}
 	return md5(implode("\n", $parts));
 }
@@ -3513,7 +3517,7 @@ function pfb_dnsbl_loaded_fingerprint(array $paths): string {
    [bool $rebuild, string $fp_now]; the caller persists $fp_now beside the output on a rebuild.
    Pure (read-only fs on the given paths). */
 function pfb_dnsblip_rebuild_check(string $output, array $ip_files, string $fp_path): array {
-	$fp_now  = pfb_dnsbl_loaded_fingerprint($ip_files);
+	$fp_now  = pfb_dnsbl_loaded_fingerprint($ip_files, TRUE);	// pfb_dnsbl_concat_files() reads through links too
 	$rebuild = !is_file($output)
 		|| !is_file($fp_path)
 		|| trim((string) @file_get_contents($fp_path)) !== $fp_now;
