@@ -5545,6 +5545,20 @@ function pfb_log_open_regular(string $path, string $mode = 'rn') {
 	return $fh;
 }
 
+// At most two tries, no pause. The second try is for a file renamed into place between the check and the open.
+// @return resource|false
+function pfb_open_plain(string $path) {
+	$handle = FALSE;
+	for ($try = 0; $try < 2; $try++) {
+		clearstatcache(TRUE, $path);
+		$handle = pfb_log_open_regular($path);
+		if ($handle !== FALSE) {
+			break;
+		}
+	}
+	return $handle;
+}
+
 // Once in this process for the same path.
 function pfb_file_refused(string $path, string $reason): void {
 	static $told = array();
@@ -5552,12 +5566,46 @@ function pfb_file_refused(string $path, string $reason): void {
 		return;
 	}
 	$told[$path] = TRUE;
-	$message = "\n[ {$path} ] is not used: {$reason}";
+	$message = "[ {$path} ] is not used: {$reason}";
 	if (function_exists('pfb_logger')) {
-		pfb_logger($message, 2);
+		pfb_logger("\n" . $message, 2);
 	} else {
-		logger(LOG_ERR, $message);
+		logger(LOG_ERR, $message, 'pfBlockerNG');
 	}
+}
+
+// At most $max bytes. A second name, or a name replaced after the open, is still read.
+// Longer than that is not used. A command-line run names it once; a page view does not.
+function pfb_read_small(string $path, int $max): string|false {
+	$handle = pfb_open_plain($path);
+	if ($handle === FALSE) {
+		return FALSE;
+	}
+	$content = @stream_get_contents($handle, $max + 1);
+	@fclose($handle);
+	if (!is_string($content) || strlen($content) > $max) {
+		if (is_string($content) && PHP_SAPI === 'cli') {
+			pfb_file_refused($path, "larger than {$max} bytes");
+		}
+		return FALSE;
+	}
+	return $content;
+}
+
+// Same digest as hash_file() for a plain file. FALSE when it cannot be opened or the read stops before the end.
+function pfb_hash_plain(string $algo, string $path): string|false {
+	$handle = pfb_open_plain($path);
+	if ($handle === FALSE) {
+		return FALSE;
+	}
+	$context = hash_init($algo);
+	hash_update_stream($context, $handle);
+	$done = feof($handle);
+	fclose($handle);
+	if (!$done) {
+		return FALSE;
+	}
+	return hash_final($context);
 }
 
 // issue #5362: open a lock file as mode 0600, since any account that can open it can hold the lock. One an earlier

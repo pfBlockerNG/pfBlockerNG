@@ -3500,7 +3500,7 @@ function pfb_dnsbl_loaded_fingerprint(array $paths): string {
 			$parts[] = $path;
 			continue;
 		}
-		$parts[] = $path . ':' . (is_file($path) ? (@md5_file($path) ?: '-') : '-');
+		$parts[] = $path . ':' . (is_file($path) ? (pfb_hash_plain('md5', $path) ?: '-') : '-');
 	}
 	return md5(implode("\n", $parts));
 }
@@ -18036,37 +18036,6 @@ function pfb_own_content(string $path): string|false {
 	return is_string($content) ? $content : FALSE;
 }
 
-// A regular file with one name, at most $max bytes. Two opens, at once: it can be renamed into
-// place between the check and the open. Longer than that is not used; the command line names it
-// once and a page view does not.
-function pfb_read_small(string $path, int $max): string|false {
-	$handle = FALSE;
-	for ($try = 0; $try < 2; $try++) {
-		clearstatcache(TRUE, $path);
-		$handle = pfb_log_open_regular($path);
-		if ($handle !== FALSE) {
-			break;
-		}
-	}
-	if ($handle === FALSE) {
-		return FALSE;
-	}
-	$stat = @fstat($handle);
-	if ($stat === FALSE || $stat['nlink'] !== 1) {
-		@fclose($handle);
-		return FALSE;
-	}
-	$content = @stream_get_contents($handle, $max + 1);
-	@fclose($handle);
-	if (!is_string($content) || strlen($content) > $max) {
-		if (is_string($content) && PHP_SAPI === 'cli') {
-			pfb_file_refused($path, "larger than {$max} bytes");
-		}
-		return FALSE;
-	}
-	return $content;
-}
-
 function pfb_unbound_py_emitted_count(string $path): string {
 	$count = pfb_read_small($path, 64);
 	if (!is_string($count)) {
@@ -18899,7 +18868,7 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 
 	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
 	foreach ($paths as $path) {
-		$fh = ($path === '') ? FALSE : pfb_log_open_regular($path);
+		$fh = ($path === '') ? FALSE : pfb_open_plain($path);
 		if ($fh === FALSE) {
 			return NULL;
 		}
@@ -18951,7 +18920,7 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 	$seen = $regex = array();
 	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
 	foreach ($paths as $path) {
-		$fh = @fopen($path, 'rb');
+		$fh = pfb_open_plain($path);
 		if ($fh === FALSE) {
 			return NULL;
 		}
@@ -19081,7 +19050,7 @@ function pfb_unbound_py_feeds_to_hold(array $manifest_feeds, array $raw_metadata
 		$prev = $last[$header] ?? '';
 		$prev_bytes = ($prev !== '') ? @filesize($prev) : FALSE;
 		// Identical bytes are not growth: a sampled estimate could say otherwise.
-		if ($prev !== '' && $raw_metadata[$header] === array('bytes' => $prev_bytes, 'hash' => @hash_file('xxh128', $prev))) {
+		if ($prev !== '' && $raw_metadata[$header] === array('bytes' => $prev_bytes, 'hash' => pfb_hash_plain('xxh128', $prev))) {
 			continue;
 		}
 		$permit = ($row['mode'] ?? '') === 'permit';
@@ -20006,7 +19975,7 @@ function pfb_dnsbl_unlock_action($action) {
 function pfb_unbound_py_module_fingerprint(array $paths): string|false {
 	$fp = '';
 	foreach ($paths as $path) {
-		$digest = @md5_file($path);
+		$digest = pfb_hash_plain('md5', $path);
 		if ($digest === FALSE) {
 			return FALSE;
 		}

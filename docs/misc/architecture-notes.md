@@ -942,9 +942,10 @@ manifest, its TOP1M list, or the settings are gone. When it does not help, the n
 `stage` keeps the content of a second-named file of the package.
 A file that cannot be written keeps the change pending. `stage`, `own` and `teardown` write an older version's file again with the same content.
 A `pfb_py_count` that is root's (from 3.x) is removed and the module writes a new one. PHP reads the small files of the module
-and of pfB-DNS (applied numbers, counts, records, status, reply, ready file) with `pfb_read_small()`: a regular file with one
-name, up to a size, and anything else counts as missing. A file above its size is named once in the error log of a command-line
-run. It reads its own files with `pfb_own_content()`. As before: the mount points, and
+and of pfB-DNS (applied numbers, counts, records, status, reply, ready file) with `pfb_read_small()`: a regular file up to a size,
+and anything else counts as missing. A second name does not matter there: the module writes its counts in place, so it would stay. A file above its size is named once in the error log of a command-line
+run. The digests that show a changed list or changed code (`pfb_hash_plain()`) open the file the same way.
+It reads its own files with `pfb_own_content()`, which asks for one name. As before: the mount points, and
 pfSense's `openvpn.*.conf` and `sslcert.*`.
 
 The named recovery component waits total 400 s before the upstream socket inventory. A readiness check (`pfb_dns_proxy_serving_ready()`)

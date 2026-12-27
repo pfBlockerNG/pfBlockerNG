@@ -6,12 +6,15 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/** Name 'pfbreplaced': a file that is replaced after its first check. The open and the later checks see the new one. */
+/** Name 'pfbreplaced': a file that is replaced after its first check. The open and the later checks see the new one, which has $names names. */
 final class ReplacedFileStream
 {
 	/** @var resource */
 	public $context;
 	public static int $checks = 0;
+	public static int $names = 1;
+	/** what the opened handle is */
+	public static int $type = 0100000;
 	private int $at = 0;
 	private const CONTENT = "7\n";
 
@@ -31,7 +34,7 @@ final class ReplacedFileStream
 	/** @return array<string, int> */
 	public function stream_stat(): array
 	{
-		return self::file(2);
+		return ['mode' => self::$type | 0644, 'nlink' => self::$names] + self::file(2);
 	}
 
 	public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
@@ -93,8 +96,9 @@ final class OwnedFileStream
 }
 
 /**
- * The small files of the DNSBL module, the DNS proxy and the settings in the Resolver's folder are read only as a plain file with
- * one name and a size such a file has. Anything else of that name gives the answer a missing file gives, at once.
+ * The small files of the DNSBL module and the DNS proxy in the Resolver's folder are read only as a regular file of a size such a
+ * file has. Anything else of that name gives the answer a missing file gives, at once. A second name does not matter: the module
+ * writes its counts in place, so it would stay. The settings and the manifest are read only as the package's own file with one name.
  */
 #[CoversFunction('pfb_unbound_py_marker_generation')]
 #[CoversFunction('pfb_unbound_py_swap_fits_ram')]
@@ -108,6 +112,11 @@ final class OwnedFileStream
 #[CoversFunction('pfb_unbound_py_manifest_raw_paths')]
 #[CoversFunction('pfb_unbound_py_resident_files')]
 #[CoversFunction('pfb_unbound_py_module_wired')]
+#[CoversFunction('pfb_dnsbl_manifest_current')]
+#[CoversFunction('pfb_unbound_py_feeds_to_hold')]
+#[CoversFunction('pfb_unbound_py_distinct_lines_bytes')]
+#[CoversFunction('pfb_unbound_py_module_fingerprint')]
+#[CoversFunction('pfb_dnsbl_loaded_fingerprint')]
 final class ModuleFileReadTest extends TestCase
 {
 	private const STATUS = '[{"facility":"dnsbl","item":"pfb_py_sources.json","stage":"parse","message":"m","first_seen":1,"last_seen":2}]';
@@ -278,7 +287,7 @@ final class ModuleFileReadTest extends TestCase
 	public static function unusable(): iterable
 	{
 		foreach (self::files() as $file => $row) {
-			$kinds = ['missing', 'a pipe', 'a link', 'a folder', 'a second name', 'too large'];
+			$kinds = ['missing', 'a pipe', 'a link', 'a folder', 'too large'];
 			if ($row[6]) {
 				$kinds[] = 'no digits';
 			}
@@ -301,6 +310,20 @@ final class ModuleFileReadTest extends TestCase
 		$this->put($path, $kind, $content, $cap);
 
 		$this->assertSame($missing, $read($this->dir));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function names(): array
+	{
+		return array_map(static fn (string $file): array => [$file], array_combine(array_keys(self::files()), array_keys(self::files())));
+	}
+
+	#[DataProvider('names')]
+	public function testAFileWithASecondNameIsRead(string $file): void
+	{
+		[$name, $content, $read, $answer] = self::files()[$file];
+		$this->put("{$this->dir}/{$name}", 'a second name', $content);
+		$this->assertSame($answer, $read($this->dir));
 	}
 
 	/** A file at the limit is whole; one above it is not used at all, never in part. */
@@ -327,11 +350,124 @@ final class ModuleFileReadTest extends TestCase
 	{
 		$this->assertTrue(stream_wrapper_register('pfbreplaced', ReplacedFileStream::class));
 		ReplacedFileStream::$checks = 0;
+		ReplacedFileStream::$names = 1;
 		try {
 			$this->assertSame(7, pfb_unbound_py_marker_generation('pfbreplaced://file'));
 		} finally {
 			stream_wrapper_unregister('pfbreplaced');
 		}
+	}
+
+	/** The opened file has no name any more once the module has renamed the next one into place. Its content is whole. */
+	public function testAFileReplacedRightAfterTheOpenIsRead(): void
+	{
+		$this->assertTrue(stream_wrapper_register('pfbreplaced', ReplacedFileStream::class));
+		ReplacedFileStream::$checks = 1;	// no change between the check and the open
+		ReplacedFileStream::$names = 0;
+		try {
+			$this->assertSame(7, pfb_unbound_py_marker_generation('pfbreplaced://file'));
+		} finally {
+			ReplacedFileStream::$names = 1;
+			stream_wrapper_unregister('pfbreplaced');
+		}
+	}
+
+	/** The digests of plain files are the ones an earlier version stored. */
+	public function testTheFingerprintsOfPlainFilesAreAsBefore(): void
+	{
+		file_put_contents("{$this->dir}/a", "one\n");
+		file_put_contents("{$this->dir}/b", '');
+		file_put_contents("{$this->dir}/c", str_repeat("a line of a long list\n", 100000));
+		link("{$this->dir}/c", "{$this->dir}/c.second");	// as the TOP1M list has while it is published
+		$paths = ["{$this->dir}/a", "{$this->dir}/b", "{$this->dir}/c"];
+
+		$this->assertSame(md5("{$paths[0]}:" . md5("one\n") . "\n{$paths[1]}:" . md5('') . "\n{$paths[2]}:" . md5_file($paths[2])),
+			pfb_dnsbl_loaded_fingerprint($paths));
+		$this->assertSame(md5("one\n") . md5('') . md5_file($paths[2]), pfb_unbound_py_module_fingerprint($paths));
+		$this->assertFalse(pfb_unbound_py_module_fingerprint([$paths[0], "{$this->dir}/missing"]));
+	}
+
+	/** A name that was a regular file at the look and is a pipe at the open is not read. */
+	public function testAListThatIsNoRegularFileAtTheOpenIsNotRead(): void
+	{
+		$this->assertTrue(stream_wrapper_register('pfbreplaced', ReplacedFileStream::class));
+		ReplacedFileStream::$checks = 1;
+		ReplacedFileStream::$type = 0010000;
+		try {
+			$this->assertSame(md5('pfbreplaced://file:-'), pfb_dnsbl_loaded_fingerprint(['pfbreplaced://file']));
+			$this->assertNull(pfb_unbound_py_distinct_lines_bytes(['pfbreplaced://file']));
+		} finally {
+			ReplacedFileStream::$type = 0100000;
+			stream_wrapper_unregister('pfbreplaced');
+		}
+	}
+
+	public function testAModuleFileThatIsAPipeHasNoFingerprint(): void
+	{
+		$this->put("{$this->dir}/decider.py", 'a pipe', 'code');
+		$this->assertFalse(pfb_unbound_py_module_fingerprint(["{$this->dir}/decider.py"]));
+	}
+
+	/** Only a plain published list with the same content counts as unchanged. */
+	public function testAPublishedListThatIsALinkIsNotTheSameList(): void
+	{
+		$text = "a.example.com\nb.example.com\n";
+		mkdir("{$this->dir}/stage");
+		file_put_contents("{$this->dir}/stage/A.raw", $text);
+		file_put_contents("{$this->dir}/A.raw", $text);
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'],
+			'{"version":1,"config":{},"feeds":[{"raw":"A.raw","feed":"A","group":"G","log_flag":"1"}]}');
+		$held = fn (): ?array => pfb_unbound_py_feeds_to_hold([['feed' => 'A', 'provenance' => 'feed']],
+			['A' => ['bytes' => strlen($text), 'hash' => hash('xxh128', $text)]], "{$this->dir}/stage", static fn (): bool => TRUE);
+		$this->assertNull($held(), 'the same list has not grown');
+
+		$this->put("{$this->dir}/A.raw", 'a link', $text);
+
+		$this->assertSame(['A' => "{$this->dir}/A.raw"], $held());
+	}
+
+	/** What is published is looked up in the package's own manifest only. */
+	#[DataProvider('notOwn')]
+	public function testAManifestThatIsNoOwnFileIsNotCurrent(string $kind): void
+	{
+		$path = $GLOBALS['pfb']['unbound_py_sources'];
+		$json = (string) json_encode(['version' => 1, 'config' => pfb_unbound_py_manifest_settings(), 'feeds' => []]);
+		file_put_contents($path, $json);
+		$this->assertTrue(pfb_dnsbl_manifest_current([]));
+
+		$this->put($path, $kind, $json);
+
+		$this->assertFalse(pfb_dnsbl_manifest_current([]));
+	}
+
+	/** @return array<string, array{?string, int}> the module's count file, the number of the DNSBL_Regex row */
+	public static function regexCounts(): array
+	{
+		return [
+			'a count' => ["7\n", 7], 'no file' => [NULL, 2], 'no digits' => ["12a\n", 2], 'too large' => ['7' . str_repeat(' ', 64), 2],
+		];
+	}
+
+	/** Without a count of the module, the row shows the rules that are configured. */
+	#[DataProvider('regexCounts')]
+	public function testTheRegexRowTakesTheCountOfTheModule(?string $content, int $rows): void
+	{
+		$source = (string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
+		$from = strpos($source, '$py_regex_cnt = NULL;');
+		$to = strpos($source, "dnsbl_stats_update('update', 'DNSBL_Regex', \$regex_cnt);");
+		$this->assertIsInt($from);
+		$this->assertIsInt($to);
+		$GLOBALS['pfb']['dnsbl_regex'] = PfbToggle::On;
+		$GLOBALS['pfb']['dnsbl_regex_list'] = base64_encode("^a\n^b\n");
+		if ($content !== NULL) {
+			file_put_contents("{$this->dir}/pfb_py_regex_count", $content);
+		}
+		$pfb = $GLOBALS['pfb'];
+		$regex_cnt = NULL;
+
+		eval(substr($source, $from, $to - $from) . '}');
+
+		$this->assertSame($rows, $regex_cnt);
 	}
 
 	/** A wait reads the same name again and again while the module replaces the file. */
@@ -367,7 +503,7 @@ final class ModuleFileReadTest extends TestCase
 	/** @return array<string, array{string}> */
 	public static function kinds(): array
 	{
-		return ['a pipe' => ['a pipe'], 'a link' => ['a link'], 'a folder' => ['a folder'], 'a second name' => ['a second name'], 'too large' => ['too large']];
+		return ['a pipe' => ['a pipe'], 'a link' => ['a link'], 'a folder' => ['a folder'], 'too large' => ['too large']];
 	}
 
 	/** The reply is put in place while the query waits for it, as the module does. */
@@ -396,6 +532,11 @@ final class ModuleFileReadTest extends TestCase
 	public function testAPlainReplyIsTheAnswer(): void
 	{
 		$this->assertSame('G', $this->query(NULL)['group'] ?? NULL);
+	}
+
+	public function testAReplyWithASecondNameIsTheAnswer(): void
+	{
+		$this->assertSame('G', $this->query('a second name')['group'] ?? NULL);
 	}
 
 	#[DataProvider('kinds')]

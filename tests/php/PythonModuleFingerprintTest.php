@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
@@ -176,17 +177,29 @@ final class PythonModuleFingerprintTest extends TestCase
 		$this->assertFalse(pfb_unbound_python('enabled'));
 	}
 
-	/** The record counts only as a plain file. The restart makes the module write a new one. */
-	public function testAMatchingMarkerWithASecondNameIsDrift(): void
+	/** @return array<string, array{callable(string, string):mixed, bool}> what has the name of the record, and whether that is drift */
+	public static function records(): array
+	{
+		return [
+			'a second name' => [static fn (string $path, string $text) => file_put_contents($path, $text) && link($path, "{$path}.second"), FALSE],
+			'a link'        => [static fn (string $path, string $text) => file_put_contents("{$path}.other", $text) && symlink("{$path}.other", $path), TRUE],
+			'too large'     => [static fn (string $path, string $text) => file_put_contents($path, str_pad($text, 1025)), TRUE],
+		];
+	}
+
+	/** The record counts as a regular file of its size. After drift the restart makes the module write a new one. */
+	#[DataProvider('records')]
+	public function testAMatchingRecordCountsOnlyAsARegularFile(callable $make, bool $drift): void
 	{
 		$this->shipFiles();
 		file_put_contents($this->markerPath(), self::PARITY_FP . "\n");
 		$this->assertTrue(pfb_unbound_python('enabled'), 'first call must write ini + whitelist (before-state)');
 		$this->assertFalse(pfb_unbound_python('enabled'), 'before-state: the plain record matches');
 
-		$this->assertTrue(link($this->markerPath(), $this->markerPath() . '.second'));
+		unlink($this->markerPath());
+		$make($this->markerPath(), self::PARITY_FP . "\n");
 
-		$this->assertTrue(pfb_unbound_python('enabled'));
+		$this->assertSame($drift, pfb_unbound_python('enabled'));
 	}
 
 	public function testMarkerHoldingDifferentFingerprintKeepsSignaling(): void

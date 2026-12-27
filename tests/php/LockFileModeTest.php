@@ -365,6 +365,24 @@ final class LockFileModeTest extends TestCase
 		$this->assertUmask(0022);
 	}
 
+	/** pfSense's alias page loads pfblockerng_extra.inc alone: a lock and the module status work there too, and a refusal goes to the system log. */
+	public function testTheExtraFileAloneNamesARefusedLockInTheSystemLog(): void
+	{
+		$extra = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+		$this->assertTrue(symlink($this->dir . '/other', $this->dir . '/some.lock'));
+		file_put_contents($this->dir . '/pfb_py_status.json', '[{"facility":"dnsbl","item":"i","stage":"parse"}]');
+		$code = '$told = [];'
+			. 'function logger(...$line) { $GLOBALS["told"][] = $line; }'
+			. 'require $argv[1];'
+			. 'echo json_encode([pfb_lock_open("$argv[2]/some.lock"), count(pfb_py_sync_status_list_open($argv[2])), $told, function_exists("pfb_logger")]);';
+
+		exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code) . ' -- ' . escapeshellarg($extra) . ' ' . escapeshellarg($this->dir) . ' 2>&1', $out, $status);
+
+		$this->assertSame(0, $status, implode("\n", $out));
+		$this->assertSame([FALSE, 1, [[LOG_ERR, "[ {$this->dir}/some.lock ] is not used: not a regular file (link)", 'pfBlockerNG']], FALSE],
+			json_decode((string) end($out), TRUE), implode("\n", $out));
+	}
+
 	/** The new file belongs to the process that made it first. The other one opens that file. */
 	public function testAFileMadeAfterTheLookIsOpened(): void
 	{
