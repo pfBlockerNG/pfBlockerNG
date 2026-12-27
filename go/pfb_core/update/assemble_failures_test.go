@@ -48,8 +48,8 @@ func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
 	}
 }
 
-// GIVEN feeds never published, of a group whose pre-script cannot run
-// WHEN the scheduler names them
+// GIVEN feeds never published, one with a pre-script that cannot run
+// WHEN the scheduler names that one
 // THEN a missing script completes their occurrence, as a missing credential set does (#4381): else each quarter hour downloads them
 // and notifies the user again. One that runs and fails leaves it pending, for the retry. The next apply with a script that works
 // builds the feed.
@@ -66,7 +66,7 @@ func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
 			scripts := filepath.Join(fx.root, "scripts")
 			mkdirs(t, scripts)
 			script(t, filepath.Join(scripts, "ip_pre_fails.sh"), "exit 1")
-			setPreScript(fx, c.name)
+			setPreScript(fx, c.name, "A") // B is tried too, as its download is missing (issue #6116)
 			fx.reply(t)
 			loop := fx.loop()
 			loop.ScriptDirs = []string{scripts}

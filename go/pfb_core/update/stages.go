@@ -57,6 +57,7 @@ type updaterState struct {
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
+	Unmade           []string          `json:"unmade,omitempty"`   // worklist.Input.Unmade, on FailuresDay
 	AppliedToken     string            `json:"appliedToken,omitempty"`
 	Record
 	OpenWork []openWork `json:"openWork,omitempty"` // what GetUpdateFailures answers
@@ -121,8 +122,9 @@ func lockState(dir string) (*os.File, error) {
 }
 
 // ResetFailures clears every feed's failed downloads counted today in the Updater's state in dir, so the next Update that
-// comes to a feed (its next scheduled run, or a manual one) fetches it instead of skipping it at the retry cap (issue #4257,
-// "Clear Failed Downloads"). The Updater's other state is kept, and a state with no count is not written. A state that
+// comes to a feed (its next scheduled run, a manual one, or the next quarter hour's for a missing download) fetches it instead of
+// skipping it at the retry cap (issue #4257, "Clear Failed Downloads"). It clears the feeds tried in vain today (Unmade) too. The
+// Updater's other state is kept, and a state with neither is not written. A state that
 // does not exist is left so; one that cannot be read is an error, never replaced. A reset may come while an Update runs:
 // under the state's lock, the Update adds only its own failures to what it then finds (saveState).
 func ResetFailures(dir string) error {
@@ -146,10 +148,10 @@ func ResetFailures(dir string) error {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return fmt.Errorf("%s cannot be read: %w", updaterStateName, err)
 	}
-	if len(st.Failures) == 0 {
+	if len(st.Failures) == 0 && len(st.Unmade) == 0 {
 		return nil
 	}
-	st.Failures, st.FailuresDay = nil, ""
+	st.Failures, st.Unmade, st.FailuresDay = nil, nil, ""
 	out, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -490,24 +492,65 @@ func (u *updater) top1mWhitelist() {
 	}
 }
 
+// zone is the zone the days are counted in.
+func (l *Loop) zone() (*time.Location, error) {
+	if l.Zoneinfo == "" {
+		return time.Local, nil
+	}
+	b, err := os.ReadFile(l.Zoneinfo)
+	var zone *time.Location
+	if err == nil {
+		zone, err = time.LoadLocationFromTZData("", b)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the zone file cannot be read: %w", err)
+	}
+	return zone, nil
+}
+
+// DownloadMissing reports whether a scheduled Update that loop starts now, with the Updater's state in dir, downloads a feed because its saved
+// download is missing (worklist.DownloadMissing). What cannot be read reports none.
+func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
+	snap := map[string]map[string]any{}
+	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "credentials", "ingest"} {
+		v, err := st.GetClear(id)
+		if err != nil {
+			return false
+		}
+		snap[id] = v
+	}
+	state, err := loadUpdaterState(dir)
+	if err != nil {
+		return false
+	}
+	zone, err := loop.zone()
+	if err != nil {
+		return false
+	}
+	if state.FailuresDay != loopNow().In(zone).Format(time.DateOnly) {
+		state.Failures, state.Unmade = nil, nil
+	}
+	stage := func(folder string) *feedstage.Stage {
+		return &feedstage.Stage{Paths: feedstage.Paths{FeedDir: filepath.Join(loop.DBDir, folder), GeoIPDir: loop.ccDir()},
+			Fetcher: &feedfetch.Fetcher{RsyncBin: loop.RsyncBin}}
+	}
+	ip := stage("original")
+	return worklist.DownloadMissing(worklist.Input{Settings: snap, Stages: map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage("dnsbl")},
+		SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade})
+}
+
 // changeDetection is stages 6 and 7: the work list, its change detection and the decision whether anything is due.
 func (u *updater) changeDetection() error {
-	zone := time.Local
-	if u.loop.Zoneinfo != "" {
-		b, err := os.ReadFile(u.loop.Zoneinfo)
-		if err == nil {
-			zone, err = time.LoadLocationFromTZData("", b)
-		}
-		if err != nil {
-			return fmt.Errorf("the zone file cannot be read: %w", err)
-		}
+	zone, err := u.loop.zone()
+	if err != nil {
+		return err
 	}
 	_, manifestErr := u.store.Get(dnsbl.ManifestID, nil)
 	// A manual request without a force is none, as the update program reads it.
 	u.zone = zone
 	// The failed downloads of today only, as pfb_failures() greps the error log for today's date.
 	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
-		u.state.FailuresDay, u.state.Failures, u.written = day, nil, nil
+		u.state.FailuresDay, u.state.Failures, u.state.Unmade, u.written = day, nil, nil, nil
 	}
 	if u.off {
 		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once.
@@ -525,7 +568,7 @@ func (u *updater) changeDetection() error {
 		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		ExtrasChanged: u.extrasOut.Changed, ApplyOwed: u.state.ApplyOwed, ChangeWaits: PendingApply(u.stateDir, u.settings),
-		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
+		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
 	if err != nil {
@@ -646,6 +689,8 @@ func (u *updater) saveState() error {
 		maps.Copy(st.Failures, base)
 	case held.FailuresDay == u.state.FailuresDay:
 		maps.Copy(st.Failures, held.Failures)
+	default: // a reset, or the first save of a new day
+		u.state.Unmade, st.Unmade = nil, nil
 	}
 	for name, n := range u.added {
 		st.Failures[name] += n
@@ -717,6 +762,18 @@ func (u *updater) runFeeds(kinds ...string) error {
 		if failedTransfer(r) {
 			if err := u.countFailure(item.Feed.Name); err != nil {
 				return err
+			}
+		} else if id := item.Feed.ID; r.Reason != "cancelled" {
+			was := slices.Contains(u.state.Unmade, id)
+			unmade := r.Disposition == "failed" && !exists(filepath.Join(u.stages[item.Feed.Kind].Paths.FeedDir, item.Feed.Name+".orig"))
+			if unmade != was {
+				u.state.Unmade = slices.DeleteFunc(u.state.Unmade, func(tried string) bool { return tried == id })
+				if unmade {
+					u.state.Unmade = append(u.state.Unmade, id)
+				}
+				if err := u.saveState(); err != nil {
+					return err
+				}
 			}
 		}
 		if item.Marker != "" {

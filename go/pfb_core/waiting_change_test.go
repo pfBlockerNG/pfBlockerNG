@@ -29,8 +29,9 @@ type waitingCore struct {
 	abuse, other map[string]any // the groups
 	ingest       map[string]any
 	mu           sync.Mutex
-	asked        []string // the paths requested
-	gone         bool     // Due's server answers 404
+	asked        []string          // the paths requested
+	gone         bool              // Due's server answers 404
+	source       map[string]string // what the server answers, by path; 404 for a path without an answer
 }
 
 // newWaitingCore is one whose lists an Update made with the settings that before leaves, Due's too if its server answered then. It is stopped:
@@ -38,16 +39,17 @@ type waitingCore struct {
 func newWaitingCore(t *testing.T, answered bool, before func(w *waitingCore)) *waitingCore {
 	t.Helper()
 	w := &waitingCore{t: t, gone: !answered, ingest: map[string]any{"feedHostFilter": false, "suppression": true}}
-	source := map[string]string{"/good": "93.184.216.0/22\n", "/new": "93.184.230.1\n", "/due": "93.184.248.0/22\n"}
+	w.source = map[string]string{"/good": "93.184.216.0/22\n", "/new": "93.184.230.1\n", "/due": "93.184.248.0/22\n"}
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.asked = append(w.asked, r.URL.Path)
-		if w.gone && r.URL.Path == "/due" {
+		body, ok := w.source[r.URL.Path]
+		if !ok || w.gone && r.URL.Path == "/due" {
 			http.NotFound(rw, r)
 			return
 		}
-		_, _ = rw.Write([]byte(source[r.URL.Path]))
+		_, _ = rw.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
 	w.feed = func(header, path string) map[string]any {

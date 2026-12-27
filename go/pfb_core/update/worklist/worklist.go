@@ -74,6 +74,9 @@ type Input struct {
 	// its name, before this Update, as the Core Updater's state counts them (today's pfb_failures() greps the error log).
 	SkipFeed int
 	Failures map[string]int
+	// Unmade are the feeds without a saved download that an Update tried today and that failed otherwise than Failures counts, such as at
+	// their parse: no quarter hour of the day tries one again because its download is missing (issue #6116).
+	Unmade []string
 	// BlacklistDir is the database folder ($pfb['dbdir']) the Extras stage publishes each Blacklist provider into: the
 	// category <id>/<id>_<category> and, after a new download, the provider's update marker <id>/<id>.update. Each
 	// selected category of schedule's categoryProviders (Settings["schedule"], categoryUpdates on) is a DNSBL feed
@@ -426,13 +429,19 @@ func (b *builder) consumeFail(c candidate, item Item) Item {
 }
 
 // scheduled is pfb_core_update_scheduled(): a walk when a feed is named, a fail marker or the missing DNSBL manifest asks
-// for one, else the pass of a changed Extra.
+// for one, else the pass of a changed Extra, else a walk for the feeds whose saved download is missing (issue #6116).
 func (b *builder) scheduled(cands []candidate) Plan {
 	due := len(b.in.Feeds) > 0 || b.in.ManifestMissing || b.buildable(cands) || slices.ContainsFunc(cands, func(c candidate) bool {
 		return c.walked && c.stop == "" && present(c.path(".fail")) || c.downloaded()
 	})
+	missing := false
+	for _, c := range cands {
+		if b.downloadMissing(c) {
+			b.pending[c.feed.ID], missing = true, true // settle hands it to the stage
+		}
+	}
 	switch {
-	case due:
+	case due || missing && !b.in.ExtrasChanged: // the pass comes to every feed
 		pending := map[string]bool{}
 		for _, id := range b.in.Feeds {
 			pending[id] = true
@@ -442,6 +451,38 @@ func (b *builder) scheduled(cands []candidate) Plan {
 		return Plan{Decision: Nothing}
 	}
 	return b.pass(cands, "none")
+}
+
+// DownloadMissing reports whether a scheduled Update of in downloads a feed because its saved download is missing (issue #6116). It writes
+// nothing, and it reads of in only Settings, Stages, SkipFeed, Failures and Unmade.
+func DownloadMissing(in Input) bool {
+	b := &builder{in: in}
+	return slices.ContainsFunc(b.feeds("both"), func(f listed) bool {
+		stage := in.Stages[f.Kind]
+		return feedstage.ValidName(f.Name) && b.downloadMissing(candidate{feed: f.Feed, stage: stage, dir: stage.Paths.FeedDir, marker: f.marker})
+	})
+}
+
+// downloadMissing reports whether c is downloaded at a quarter hour, though it is not due, as its saved download is missing: not with
+// scheduled updates or scheduled work off, though an Extra starts an Update then too, and not past the retry cap, which here holds for country data as well.
+func (b *builder) downloadMissing(c candidate) bool {
+	if on, known := b.in.Settings["schedule"]["scheduledUpdates"].(bool); known && !on || b.in.Settings["ingest"]["scheduledWorkDisabled"] == true {
+		return false
+	}
+	if c.feed.Custom || c.marker != "" || c.stop != "" || b.capPassed(c.feed.Name) || slices.Contains(b.in.Unmade, c.feed.ID) ||
+		present(c.path(".orig")) || keepsList(c) {
+		return false
+	}
+	if c.feed.Format == "whois" || c.feed.Format == "asn" {
+		return validListSource(c.feed)
+	}
+	_, refused := c.stage.Request(c.feed)
+	return refused == ""
+}
+
+// capPassed reports whether the feed so named failed as often today as the skipfeed limit allows.
+func (b *builder) capPassed(name string) bool {
+	return b.in.SkipFeed != 0 && b.in.Failures[name] >= b.in.SkipFeed
 }
 
 // fetched reports whether c's lists and the download they came from are there: lists put back after a reboot have none (#5002).
@@ -611,7 +652,7 @@ func (b *builder) check(c candidate) verdict {
 		// Read on this machine, so the cap spares no source; past it the stage leaves no fail marker, and nothing retries the feed.
 		return changed(OutcomeSuccess)
 	}
-	if b.in.SkipFeed != 0 && b.in.Failures[f.Name] >= b.in.SkipFeed {
+	if b.capPassed(f.Name) {
 		// Not downloaded, so no stage run removes the marker: consumed here, as the former PHP pfb_update_check() did.
 		if removeIfExists(c.path(".fail")) != nil {
 			return verdict{stop: "fail_marker_remove_failed"}
@@ -777,7 +818,7 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 		if stage == nil || stage.Fetcher == nil {
 			return nil, fmt.Errorf("no feed stage for %s feeds", f.Kind)
 		}
-		f.SkipFeedPassed = b.in.SkipFeed != 0 && b.in.Failures[f.Name] >= b.in.SkipFeed
+		f.SkipFeedPassed = b.capPassed(f.Name)
 		c := candidate{feed: f.Feed, stage: stage, dir: stage.Paths.FeedDir, walked: f.walked, marker: f.marker}
 		err, done := b.recovered[c.dir]
 		if !done {

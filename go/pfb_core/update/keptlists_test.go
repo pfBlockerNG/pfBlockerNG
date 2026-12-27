@@ -233,6 +233,8 @@ func TestAnApplyFetchesAFeedPutBack(t *testing.T) {
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	fx.reboot(t)
+	fx.settings["schedule"] = map[string]any{"scheduledUpdates": false} // else the scheduled Update downloads A and D too (issue #6116)
+	fx.reply(t)
 	fx.update(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}})
 	fx.serve("A", "93.184.216.3\n")
 	fx.serve("D", "back.example\n")
