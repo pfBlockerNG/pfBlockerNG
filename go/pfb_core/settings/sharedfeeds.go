@@ -19,10 +19,10 @@ const uuid = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 
 // entryRefs are the forms of what an entry of each kind refers to. No text has the form of two kinds, so ref alone identifies an entry.
 var entryRefs = map[string]*regexp.Regexp{
-	"feed":     regexp.MustCompile(`^` + uuid + `$`),                   // the id of a feed of the type
-	"country":  regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`),          // a code of the GeoIP data, such as NL or NL_rep
-	"asn":      regexp.MustCompile(`^AS[1-9][0-9]{0,9}$`),              // an AS number
-	"category": regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`), // <provider id>/<category> of DNSBL Category (issue #6102)
+	"feed":     regexp.MustCompile(`^` + uuid + `$`),                  // the id of a feed of the type
+	"country":  regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`),         // a code of the GeoIP data, such as NL or NL_rep
+	"asn":      regexp.MustCompile(`^AS[1-9][0-9]{0,9}$`),             // an AS number
+	"category": regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$`), // <provider id>/<category> of DNSBL Category (issue #6102)
 }
 
 // sharedFeeds is the projection feeds/<kind>: the feeds of the type, each once, and its groups, whose entries name feeds and data
