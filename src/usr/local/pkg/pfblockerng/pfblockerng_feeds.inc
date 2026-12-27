@@ -874,3 +874,84 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 	}
 	return $changed === [] ? NULL : $changed;
 }
+
+/** Which files and which state in Core's folders are now a feed's: the Outpost keeps it, and a settings read gives it to Core (`feedIds`). */
+function pfb_feed_ids_file(): string {
+	global $pfb;
+	return "{$pfb['outpostdir']}/feed_ids.json";
+}
+
+/** @return array<string, list<array{0: string, 1: string}>> by type, each former name or ID with the ID that followed, in order; [] for none */
+function pfb_feed_ids(): array {
+	$file = pfb_feed_ids_file();
+	$ids = is_file($file) ? json_decode((string) @file_get_contents($file), TRUE) : NULL;
+	$pair = static fn(mixed $p): bool => is_array($p) && array_keys($p) === [0, 1] && is_string($p[0]) && is_string($p[1]);
+	return is_array($ids) && array_diff_key($ids, PFB_FEEDS_SECTIONS) === []
+		&& array_filter($ids, static fn(mixed $list): bool => !is_array($list) || !array_is_list($list) || array_filter($list, $pair) !== $list) === [] ? $ids : [];
+}
+
+/**
+ * Add the pairs $new, by type, to the stored ones.
+ *
+ * @param array<string, list<array{0: string, 1: string}>> $new
+ */
+function pfb_feed_ids_add(array $new): bool {
+	$ids = $was = pfb_feed_ids();
+	foreach ($new as $gtype => $pairs) {
+		foreach ($pairs as $pair) {
+			if (!in_array($pair, $ids[$gtype] ?? [], TRUE)) {
+				$ids[$gtype][] = $pair;
+			}
+		}
+	}
+	if ($ids === $was) {
+		return TRUE;
+	}
+	$file = pfb_feed_ids_file();
+	$tmp = "{$file}." . bin2hex(random_bytes(4));	// a reader sees all of it or none
+	if (@file_put_contents($tmp, json_encode($ids, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) !== FALSE && @rename($tmp, $file)) {
+		return TRUE;
+	}
+	@unlink($tmp);
+	pfb_logger("\nThe new IDs of the feeds could not be recorded [ {$file} ]: Core downloads those feeds again\n", 1);
+	return FALSE;
+}
+
+/**
+ * Convert the groups of an earlier version that are stored (pfb_feeds_convert()), with one write of config.xml. The pairs come first: a
+ * configuration with a new ID that no pair names would have Core download that feed again, Hold or not.
+ *
+ * @return bool FALSE when config.xml could not be written: it is as it was
+ */
+function pfb_feeds_convert_stored(): bool {
+	$sections = [...array_values(PFB_FEEDS_FORMER_SECTIONS), ...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS)];
+	$paths = [...array_map(static fn(string $s): string => "installedpackages/{$s}/config", $sections), 'installedpackages/pfblockerngblacklist'];
+	$converted = pfb_feeds_convert(array_filter(array_combine($paths, array_map(static fn(string $p): mixed => config_get_path($p), $paths)), static fn(mixed $v): bool => $v !== NULL));
+	if ($converted === NULL) {
+		return TRUE;
+	}
+	pfb_feed_ids_add($converted['ids']);
+	foreach ($converted['sections'] as $path => $section) {
+		if ($section === NULL) {
+			config_del_path(dirname($path));
+		} else {
+			config_set_path($path, $section);
+		}
+	}
+	$clients = pfb_core_policy_clients_settings();
+	$also = static fn(array $groups): array => array_map(static fn(string $g): array => ['group' => $g], array_values(array_unique(array_merge([],
+		...array_map(static fn(array $g): array => [$g['group'], ...array_filter([$converted['policies'][$g['group']] ?? ''])], $groups)))));
+	$wanted = ['policyOnlyGroups' => $also($clients['policyOnlyGroups']),
+		'policies' => array_map(static fn(array $p): array => ['dnsblGroups' => $also($p['dnsblGroups'])] + $p, $clients['policies'])] + $clients;
+	if ($converted['policies'] !== [] && $wanted != $clients) {
+		PfbConfig::writeSystem('dnsbl/pfb_client_policies', pfb_core_policy_clients_stored(pfb_core_table_ordered($wanted, pfb_core_policy_clients_fields())));
+	}
+	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: converted the groups to feeds that exist once (issue #6119)'))) {
+		pfb_logger("\nThe stored groups are of an earlier version, and could not be converted: config.xml could not be written\n", 2);
+		return FALSE;
+	}
+	foreach (pfb_feeds_convert_notices($converted['notes']) as $notice) {
+		file_notice('pfBlockerNG Feeds', "pfBlockerNG: {$notice}", 'pfBlockerNG', '/pfblockerng/pfblockerng_feeds.php', 1);
+	}
+	return TRUE;
+}
