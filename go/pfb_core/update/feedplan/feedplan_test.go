@@ -248,6 +248,10 @@ func TestAFailedForcedDownloadOfAKeptFeedLeavesNoRetry(t *testing.T) {
 	if w.ToRetry(feed) || Owed(in) {
 		t.Errorf("a retry %v, owed %v; want neither", w.ToRetry(feed), Owed(in))
 	}
+	w.write(w.path(feed, ".fail"), "") // left from when the feed had a schedule (issue #5857)
+	if Owed(in) || len(build(t, in).Items) != 0 {
+		t.Errorf("with the mark of an earlier failure: owed %v, the plan = %+v; want nothing", Owed(in), build(t, in))
+	}
 }
 
 // Scenario: a feed whose credential has no value yet (issue #4983).
@@ -289,11 +293,51 @@ func TestAChangedSettingIsFollowedFromTheSavedCopy(t *testing.T) {
 		in.Scope, in.Force = "both", "none"
 		wantAsks(t, trigger, build(t, in), "made: saved", "held: saved")
 	}
-	in := input(w, "scheduled", made, held)
+	in := input(w, "manual", made, held)
+	in.Scope, in.Force = "both", "download"
+	wantAsks(t, "a forced download, which leaves the kept feed out", build(t, in), "made: anew", "held: saved")
+	in = input(w, "scheduled", made, held)
 	in.Due = []string{made.ID()}
 	wantAsks(t, "a scheduled Update", build(t, in), "made: check")
 	in.Follow = true
 	wantAsks(t, "with a change that waits", build(t, in), "made: check", "held: saved")
+
+	// a due feed whose source is not asked is done, or waits for its next time, though it is parsed
+	in.Due, in.SkipFeed, in.Failures = []string{made.ID(), held.ID()}, 1, map[string]int{made.ID(): 1}
+	plan := build(t, in)
+	wantAsks(t, "due, and not asked", plan, "made: saved+once", "held: saved+once")
+	if plan.Settled[made.ID()] != Settled || plan.Settled[held.ID()] != Done || plan.Items[0].Due || plan.Items[1].Due {
+		t.Errorf("the plan = %+v, want the capped one settled, the held one done and neither run as due", plan)
+	}
+}
+
+// Scenario: the published list of a feed is gone, and its saved copy is there.
+// WHEN an apply runs THEN the list is made from the copy; WHEN nothing is due and no change waits THEN no quarter hour does.
+func TestALostListIsMadeFromTheSavedCopy(t *testing.T) {
+	w := newWorld(t)
+	made, held := w.feed("made"), w.feed("held")
+	held.State = "hold"
+	w.made(made, held)
+	for _, l := range []*feedset.List{made, held} {
+		if err := os.Remove(w.path(l, ".parsed.ip")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantAsks(t, "an apply", build(t, input(w, "apply", made, held)), "made: check", "held: saved")
+}
+
+// WHEN a typed source was not made yet THEN an apply makes it without a lookup of its own time, and a quarter hour does once a day.
+func TestATypedSourceIsMadeOnce(t *testing.T) {
+	w := newWorld(t)
+	mine := typed("mine", "203.0.113.1\n")
+	wantAsks(t, "an apply", build(t, input(w, "apply", mine)), "mine: saved")
+	in := input(w, "scheduled", mine)
+	if wantAsks(t, "a quarter hour", build(t, in), "mine: check"); !Owed(in) {
+		t.Error("the source starts no Update")
+	}
+	if in.Unmade = []string{w.Try(mine)}; Owed(in) {
+		t.Error("the source starts an Update though one of today tried it")
+	}
 }
 
 // Scenario: Core's own data is new.
@@ -319,8 +363,10 @@ func TestNewDataReachesTheCountriesAndASNumbers(t *testing.T) {
 		if !Owed(in) {
 			t.Errorf("data %d: no Update is owed", i)
 		}
+		wantAsks(t, fmt.Sprintf("data %d, an apply", i), build(t, input(w, "apply", nl, as)), "NL: check", "AS64500: check")
+		in.SkipFeed, in.Failures = 1, map[string]int{nl.ID(): 1, as.ID(): 1} // the limit is one of downloads
 		plan := build(t, in)
-		wantAsks(t, fmt.Sprintf("data %d", i), plan, "NL: check", "AS64500: check")
+		wantAsks(t, fmt.Sprintf("data %d", i), plan, "NL: check+once", "AS64500: check+once")
 		for _, item := range plan.Items {
 			if got := w.Run(t.Context(), item.List, item.Job); got.Outcome == feedrun.Failed {
 				t.Fatalf("data %d: the run of %s = %+v", i, item.List.Name, got)
@@ -330,6 +376,10 @@ func TestNewDataReachesTheCountriesAndASNumbers(t *testing.T) {
 			t.Errorf("data %d: an Update is owed though both are made", i)
 		}
 	}
+	if err := os.Remove(w.path(nl, ".orig")); err != nil { // the saved copy is gone, as after a reboot
+		t.Fatal(err)
+	}
+	wantAsks(t, "a country without its copy", build(t, in), "NL: check+once")
 }
 
 // WHEN a feed has no saved copy and an Update of today tried it THEN no other quarter hour does, but its own time and an apply do.
@@ -433,6 +483,11 @@ func TestAnApplyNamesAFeedWhoseScriptIsGone(t *testing.T) {
 	feed.PostScript = "ip_post_gone.sh"
 	if plan := build(t, input(w, "apply", feed)); len(plan.Items) != 0 || len(plan.Refused) != 1 {
 		t.Errorf("the plan = %+v, want the feed refused and not run", plan)
+	}
+	in := input(w, "manual", feed)
+	in.Scope, in.Force = "both", "none"
+	if plan := build(t, in); len(plan.Refused) != 0 {
+		t.Errorf("the plan of a manual Update = %+v, want none named: nobody applied the settings", plan)
 	}
 }
 
