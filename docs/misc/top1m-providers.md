@@ -9,7 +9,7 @@ DNSBL **TOP1M Whitelist** feature (DNSBL Configuration page → *TOP1M Whitelist
 The global switch loads the popularity list; a Group's **TOP1M Whitelist** checkbox
 opts its domain entries into filtering. The listed name and its `www.` form resolve
 unless another, unchecked Group blocks them. Deeper subdomains remain blocked by
-wildcards unless separately listed in TOP1M. The Group's Custom List follows its box.
+wildcards unless separately listed in TOP1M. A Custom Source follows the box of the groups that use it.
 The user's DNSBL Whitelist and temporary unlocks remain unconditional user allows.
 
 New Groups default to unchecked. The wizard's advertising Group remains unchecked.

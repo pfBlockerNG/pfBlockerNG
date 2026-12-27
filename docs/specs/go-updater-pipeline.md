@@ -309,6 +309,16 @@ recompute them when dMax or Max needs it (docs/misc/architecture-notes.md, "A ne
 conversion removes the country lists before it once its own are published, and a download removes the files it replaced and the archives
 4.0 kept beside them.*
 
+*Amendment 2026-12-27 (issues #6119, #6130 and #6102): feeds are shared. A feed stands once in the settings, with its own schedule, and
+groups name it; a Custom Source replaces a group's Custom List, and a selected Blacklist category is an entry of a group. The run
+goes through feeds, not through the rows of groups: each feed is obtained and parsed once and its list goes to every group that uses it
+(`go/pfb_core/update/feedplan`, `go/pfb_core/update/feedrun`). The files are named by the ID of the feed. The `.update` markers of the
+Blacklist providers are gone: a selected category is built whenever the data of its provider is not
+the data it was made of, or it was never made.
+`Never` and Hold do not exist for a Custom Source: its names are looked up again when it is due or its text changed. This replaces what
+the amendments above say of the rows of a group, the Custom List, Enable Domain/AS and the provider's marker. The current rules are in
+`docs/misc/core-api-protocol.md`.*
+
 ### 4. Locks
 
 | Lock today | Where | After |

@@ -1298,7 +1298,7 @@ resolves to `0.0.0.0` alone leaves the last IPv4 list in place. Permit, Match an
 list is Native, are not filtered.
 
 Lists stored by a Core without these rules change by themselves. The first Update that builds the IP lists recomputes every Deny
-list, as the stored digest of each names no kind and does not say whether it is a country's. The private and reserved addresses leave a Domain/AS list when it is next
+list, as the stored digest of each names no kind and does not say whether it is a country's. The private and reserved addresses leave a Custom Source of names when it is next
 resolved, as a manual Update without a force and an apply do; a Reload filters the stored answer. The parse setting is new in the
 digest of every IP feed, so each is parsed once more from its stored download by the next apply or when it next runs, a held one too (issue #5909).
 
@@ -2933,8 +2933,8 @@ rebuilds the canonical set, which blocks that coverage again unless another stor
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts suppression
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
 unlock-icon eligibility is deliberately unchanged. A row that names a Custom Source offers neither "+" nor
-Unlock/Re-Lock (issue #4718): no unlock covers its entries, and a suppression covers only those that Enable Domain/AS
-resolved, which the row does not tell; the trash-can stays.
+Unlock/Re-Lock (issue #4718): no unlock covers its entries, and a suppression covers only those that its domain names
+resolved to, which the row does not tell; the trash-can stays.
 
 **Tests.** Off-appliance: Core's ipset corpus (the suppression rows), `tests/php/V6CidrSubtractTest.php` (the live
 punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
