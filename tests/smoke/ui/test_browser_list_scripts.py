@@ -123,6 +123,8 @@ def test_a_shipped_list_script_is_shown_to_read_only(
 
     shipped = page.locator("table[data-pfb-list-script-table='ip_pre'] tr[data-pfb-list-script^='ip_pre_pfB_']").first
     expect(shipped).to_be_visible(timeout=JS_TIMEOUT_MS)
+    expect(shipped).to_contain_text("shipped by pfBlockerNG")
+    expect(own).not_to_contain_text("shipped by pfBlockerNG")
     expect(shipped.locator(".fa-trash-can")).to_have_count(0, timeout=JS_TIMEOUT_MS)
     name = shipped.get_attribute("data-pfb-list-script")
     shipped.locator("a").click()
