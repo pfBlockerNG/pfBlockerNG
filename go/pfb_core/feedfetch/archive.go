@@ -20,8 +20,12 @@ import (
 
 const (
 	// maxExtract is what `ulimit -f 4194304` lets one file hold under FreeBSD's sh, in 512-byte blocks: PHP's ceiling on
-	// an extracted payload. It is per file, not per archive, and no member count or ratio is bounded (#2658).
+	// an extracted payload. It is per file, not per archive, and no ratio is bounded (#2658).
 	maxExtract = 4194304 * 512
+	// maxListing is what the list of an archive's members may take: each one's name and the memberCost bytes a zip's directory
+	// has for it at least. It is room for some 50,000 members with names of 30 bytes.
+	maxListing = 4 << 20
+	memberCost = 46
 
 	exitFailed  = 1   // an extraction that ended in an error
 	exitCeiling = 153 // SIGXFSZ (128 + 25): the writer that outgrew the ceiling
@@ -33,7 +37,10 @@ func init() {
 	})
 }
 
-var errCeiling = errors.New("extraction outgrew the per-file ceiling")
+var (
+	errCeiling = errors.New("extraction outgrew the per-file ceiling")
+	errListing = errors.New("the list of the archive's members is too large")
+)
 
 // ctxReader ends a read once the context is done, so an extraction or a structural test stops with it (PHP has no
 // wall-clock bound on either). It wraps what a decompressor yields, never what it reads: a bomb turns 4 KiB of bzip2
@@ -116,14 +123,33 @@ func structural(ctx context.Context, mime, path string, out io.Writer) error {
 	return nil
 }
 
-// openZip reads the central directory. A member name that would leave its directory is no fault here: nothing is
-// extracted to a name.
+// listingReader fails the reads past left bytes until listed is set. zip.NewReader keeps every directory entry it finds, however
+// many the end record declares, so what it reads is what bounds it.
+type listingReader struct {
+	r      io.ReaderAt
+	left   int
+	listed bool
+}
+
+func (l *listingReader) ReadAt(p []byte, off int64) (int, error) {
+	if !l.listed {
+		if l.left -= len(p); l.left < 0 {
+			return 0, errListing
+		}
+	}
+	return l.r.ReadAt(p, off)
+}
+
+// openZip reads the central directory, of at most maxListing bytes. A member name that would leave its directory is no fault
+// here: nothing is extracted to a name.
 func openZip(f *os.File) (*zip.Reader, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	zr, err := zip.NewReader(f, info.Size())
+	l := &listingReader{r: f, left: maxListing}
+	zr, err := zip.NewReader(l, info.Size())
+	l.listed = true
 	if errors.Is(err, zip.ErrInsecurePath) {
 		err = nil
 	}
