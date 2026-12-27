@@ -74,15 +74,12 @@ from .test_category_edit import (
     _loaded_name,
     _post_form,
 )
-from .test_credentials import SECTION as CREDENTIAL_SECTION
 from .webui import extract_csrf_token, looks_like_login_page
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from playwright.sync_api import Locator, Page
 
     from .webui import WebUI
@@ -225,44 +222,6 @@ def test_geoip_feeds_are_not_offered_hold_or_never(
     expect(page.locator("#state-1 option[value='Hold']")).to_be_enabled(timeout=JS_TIMEOUT_MS)
     expect(hold).to_be_disabled(timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "geoip_choices_mixed")
-
-
-@pytest.fixture(params=["ipv4", "dnsbl"])
-def two_feed_group(request: pytest.FixtureRequest, smoke_vm: helpers.SmokeVM) -> Iterator[tuple[str, int]]:
-    """A stored group sorted by hand, as type and rowid: PfbLabelA is a feed of the catalog, PfbLabelB the user's own.
-
-    The firewall has a credential set, so each feed has the choice of one.
-    """
-    vm = smoke_vm
-    gtype: str = request.param
-    root = {"ipv4": CFG_IPV4, "dnsbl": CFG_DNSBL}[gtype]
-    rowid = _free_rowid(vm, root)
-    group = {"aliasname": "pfbfeedlabels", "action": "Disabled", "cron": "Never", "sort": "no-sort", "custom": ""}
-    feed = {"format": "auto", "state": "Disabled", "url": "https://lists.example/a"}
-    rows = ", ".join(
-        helpers._php_kv_array(row)
-        for row in (
-            feed | {"header": "PfbLabelA", "catalog_feed": "abuse_feodo_c2"},
-            feed | {"header": "PfbLabelB"},
-        )
-    )
-    credentials = helpers._php_str(CREDENTIAL_SECTION)
-    try:
-        seeded = helpers.php_eval(
-            vm,
-            f"config_set_path({helpers._php_str(f'{root}/{rowid}')}, "
-            f"{helpers._php_kv_array(group)} + array('row' => array({rows})));\n"
-            f"config_set_path({credentials}, "
-            "['config' => [['id' => 'smokeset', 'item' => [['name' => 'token', 'value' => 't0ken']]]]]);\n"
-            "write_config('pfBlockerNG smoke: feed labels test group');\n"
-            "echo 'OK';",
-            timeout=_SAVE_TIMEOUT,
-        )
-        assert seeded.returncode == 0 and "OK" in seeded.stdout, f"seeding failed: {seeded.stdout!r} {seeded.stderr!r}"
-        yield gtype, rowid
-    finally:
-        helpers.php_eval(vm, f"config_del_path({credentials});\nwrite_config('pfBlockerNG smoke: no credential sets');")
-        _del_rowid(vm, root, rowid)
 
 
 def test_every_feed_of_a_group_shows_its_field_labels(

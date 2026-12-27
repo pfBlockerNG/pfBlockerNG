@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .. import helpers
 from ..conftest import SmokeVM
 from ..helpers import REDACTED, parse_redact_values
 from .credgate import admin_password_decision
@@ -546,3 +547,44 @@ def browser_page(browser_context: BrowserContext) -> Iterator[Page]:
         with contextlib.suppress(Exception):
             page.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
         page.close()
+
+
+@pytest.fixture(params=["ipv4", "dnsbl"])
+def two_feed_group(request: pytest.FixtureRequest, smoke_vm: SmokeVM) -> Iterator[tuple[str, int]]:
+    """A stored group sorted by hand, as type and rowid: PfbLabelA is a feed of the catalog, PfbLabelB the user's own.
+
+    The firewall has a credential set, so each feed has the choice of one.
+    """
+    from .test_category_edit import CFG_DNSBL, CFG_IPV4, _del_rowid, _free_rowid
+    from .test_credentials import SECTION as CREDENTIAL_SECTION
+
+    vm = smoke_vm
+    gtype: str = request.param
+    root = {"ipv4": CFG_IPV4, "dnsbl": CFG_DNSBL}[gtype]
+    rowid = _free_rowid(vm, root)
+    group = {"aliasname": "pfbfeedlabels", "action": "Disabled", "cron": "Never", "sort": "no-sort", "custom": ""}
+    feed = {"format": "auto", "state": "Disabled", "url": "https://lists.example/a"}
+    rows = ", ".join(
+        helpers._php_kv_array(row)
+        for row in (
+            feed | {"header": "PfbLabelA", "catalog_feed": "abuse_feodo_c2"},
+            feed | {"header": "PfbLabelB"},
+        )
+    )
+    credentials = helpers._php_str(CREDENTIAL_SECTION)
+    try:
+        seeded = helpers.php_eval(
+            vm,
+            f"config_set_path({helpers._php_str(f'{root}/{rowid}')}, "
+            f"{helpers._php_kv_array(group)} + array('row' => array({rows})));\n"
+            f"config_set_path({credentials}, "
+            "['config' => [['id' => 'smokeset', 'item' => [['name' => 'token', 'value' => 't0ken']]]]]);\n"
+            "write_config('pfBlockerNG smoke: feed labels test group');\n"
+            "echo 'OK';",
+            timeout=120.0,
+        )
+        assert seeded.returncode == 0 and "OK" in seeded.stdout, f"seeding failed: {seeded.stdout!r} {seeded.stderr!r}"
+        yield gtype, rowid
+    finally:
+        helpers.php_eval(vm, f"config_del_path({credentials});\nwrite_config('pfBlockerNG smoke: no credential sets');")
+        _del_rowid(vm, root, rowid)

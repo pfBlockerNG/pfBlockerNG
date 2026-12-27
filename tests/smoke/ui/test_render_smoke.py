@@ -729,6 +729,25 @@ def test_feed_editor_help_says_a_key_in_the_source_shows_in_the_logs(webui: WebU
         assert text in resp.text, f"{path}: expected the help to hold {text!r}, actual: it does not"
 
 
+# Dual-marked ui_e2e because its fixture mutates config.xml.
+@pytest.mark.ui_e2e
+def test_every_feed_of_a_group_renders_its_field_labels(webui: WebUI, two_feed_group: tuple[str, int]) -> None:
+    """Each feed of a group carries its field labels, and pfSense is told to keep them on Add and Delete (#6131)."""
+    gtype, rowid = two_feed_group
+    path = f"/pfblockerng/pfblockerng_category_edit.php?type={gtype}&rowid={rowid}"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Source Definitions",))
+    assert result.ok, f"{path}: {result.detail}"
+    first, second = resp.text.index('name="url-0"'), resp.text.index('name="url-1"')
+    feeds = {"first": resp.text[first:second], "last": resp.text[second:]}
+    for feed, body in feeds.items():
+        for label in ("Source", "Header/Label", "Credentials", "Pre-process Script", "Post-process Script"):
+            assert re.search(rf'class="help-block">\s*{label}\s*<', body), (
+                f"{path}: expected the {feed} feed to show the label {label!r}, actual: it does not"
+            )
+    assert "var retainhelp = true;" in resp.text, f"{path}: expected retainhelp to be set, actual: it is not"
+
+
 # Dual-marked ui_e2e because this test mutates config.xml, as the write-only credential test below is.
 @pytest.mark.ui_e2e
 def test_hooks_page_renders_with_the_credential_sets_column(
