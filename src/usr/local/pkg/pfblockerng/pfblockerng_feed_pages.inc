@@ -254,7 +254,8 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups): array {
 		$param = static fn(string $key): string => is_scalar($fault['params'][$key] ?? NULL) ? (string) $fault['params'][$key] : '';
 		$at = preg_match('/\b(feeds|groups)\[(\d+)\]/', (string) ($fault['field'] ?? ''), $m) === 1 ? (string) ($native[$m[1]][(int) $m[2]]['name'] ?? '') : '';
 		$texts[] = ($at === '' ? '' : "{$at}: ") . match ($fault['code'] ?? '') {
-			'typed_line'         => pfb_text('feed.error.line', ['line' => $param('line'), 'value' => $param('value')]),
+			'typed_line'         => $gtype === 'dnsbl' ? pfb_text('feed.error.line_dnsbl', ['line' => $param('line'), 'value' => $param('value')])
+				: pfb_text('feed.error.line', ['line' => $param('line'), 'value' => $param('value')]),
 			'typed_other_family' => pfb_text('feed.error.line_family', ['line' => $param('line'), 'value' => $param('value')]),
 			'typed_as_number'    => pfb_text('feed.error.line_asn', ['line' => $param('line'), 'value' => $param('value')]),
 			'no_country_data'    => pfb_text('group.error.no_country_data', ['country' => $param('country')]),

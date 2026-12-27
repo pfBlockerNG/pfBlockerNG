@@ -713,7 +713,7 @@ function pfb_category_script_help(string $listPrefix): array
 		<dd>Script that runs after the feed is parsed, for example to report on it. Default: none. It cannot add or remove entries: it gets a copy of the downloaded feed, which is discarded afterwards.'
 			. $languages('post', 'gets the text of that copy and returns its rows', 'runs on that copy') . '</dd>
 	<dt>Scripts:</dt>
-		<dd>Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too. The choices show once there is a script for this type of list. No script runs on the <strong>Custom List</strong>.</dd>',
+		<dd>Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too.</dd>',
 		'warning' => $listPrefix === 'dnsbl' ? '<p><span class="text-danger"><strong>Warning:</strong></span> A pre-process script must not remove lines with IP addresses or Adblock rules: '
 			. '<strong>DNSBL IP</strong> is built from the addresses in domain feeds, and silently shrinks without them.</p>' : '',
 	];

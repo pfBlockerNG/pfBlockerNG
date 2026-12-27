@@ -11313,6 +11313,8 @@ function pfb_pending_page_name(string $script, string $type): string {
 	$page = preg_replace('/\Apfblockerng_|\.php\z/', '', $script);
 	if ($page === 'category' || $page === 'category_edit') {
 		$page = $type === 'dnsbl' ? 'dnsbl_groups' : $type;
+	} elseif ($page === 'feed_edit') {
+		$page = 'feeds';
 	} elseif (in_array(str_replace('_', ' ', $page), array_keys($pfb['continents'] ?? []), TRUE)) {
 		$page = 'geoip';
 	}
