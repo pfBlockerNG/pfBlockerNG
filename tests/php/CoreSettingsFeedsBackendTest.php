@@ -127,6 +127,32 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		return $out;
 	}
 
+	/** Issue #6119: a restored configuration of an earlier version is converted by the next read, with one write, and Core gets the pairs. */
+	public function testAReadConvertsTheGroupsOfAnEarlierVersion(): void
+	{
+		$this->arrange(['installedpackages/pfblockernglistsv4/config' => [['aliasname' => 'G', 'action' => 'Deny_Both', 'cron' => 'EveryDay',
+			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://a.example/l', 'header' => 'Own']]]]]);
+		$first = $this->read();
+		$feed = config_get_path('installedpackages/pfblockerngfeedsv4/config')[0];
+		$this->assertSame([[$feed['id'], 'Own']], array_map(static fn(array $f): array => [$f['id'], $f['name']], $first['settings']['feeds/ipv4']['feeds']));
+		$this->assertSame(['ipv4' => [['Own', $feed['id']]]], $first['platform']['feedIds']);
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertSame($first, $this->read());
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'once');
+	}
+
+	/** Without its groups Core would drop every list, so it keeps the settings that it has. */
+	public function testAReadThatCannotConvertIsUnavailable(): void
+	{
+		$old = [['aliasname' => 'G', 'action' => 'Deny_Both', 'cron' => 'EveryDay', 'row' => []]];
+		config_set_path('installedpackages/pfblockernglistsv4/config', $old);
+		$this->configXmlOnDisk(FALSE);
+		$reply = $this->backend(['version' => 1, 'op' => 'read']);
+		$this->assertSame('unavailable', $reply['error']['code'] ?? NULL, json_encode($reply));
+		$this->assertArrayNotHasKey('settings', $reply);
+		$this->assertSame($old, config_get_path('installedpackages/pfblockernglistsv4/config'));
+	}
+
 	/** @return list<string> the leaves of config.xml that differ between two copies, added or removed ones included */
 	private static function changedLeaves(array $before, array $after): array
 	{

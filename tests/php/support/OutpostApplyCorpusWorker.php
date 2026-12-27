@@ -27,8 +27,7 @@ declare(strict_types=1);
  * so). write_config(), the service calls, the XMLRPC client and file_notice() are the recording
  * doubles of tests/php/pfsense_doubles.php.
  *
- * Scenario: `steps`, each a pass. Before a pass, `config` (config path => value; `custom` values of an IP list are
- * written as lines and base64-encoded here), `files` (path under the work directory, or under {aliasdir} => lines, NULL
+ * Scenario: `steps`, each a pass. Before a pass, `config` (config path => value), `files` (path under the work directory, or under {aliasdir} => lines, NULL
  * removes), `kernel` (table => lines, NULL removes), `sysctl` (name => value) and `sysctlFail` (TRUE: a sysctl cannot be set), `pfEntries` (pf's own table entries limit), `rulesDebug` (the lines of pfSense's rules.debug; none: no file), `pfctlFail` (list of "<table>.<verb>", "vvsTables" or "limit"), `pending` (TRUE: a GUI
  * change is marked pending before the pass), `due` (TRUE: the due flag alone is set), `openRecord` (TRUE: a received policy's apply record is open),
  * `received` (TRUE: the node accepted the legacy payload it now holds, so the pass starts suppressed), `reload` ("ok"
@@ -276,9 +275,9 @@ final class CorpusSeed
 		foreach (['top1m_count', 'top1m_inclusion', 'pfb_dnsbl_rule', 'tld_wildcard', 'pfb_control'] as $key) {
 			config_set_path("{$dnsbl}/{$key}", '');
 		}
-		config_set_path('installedpackages/pfblockernglistsv4/config', []);
-		config_set_path('installedpackages/pfblockernglistsv6/config', []);
-		config_set_path('installedpackages/pfblockerngdnsbl/config', []);
+		config_set_path('installedpackages/pfblockernggroupsv4/config', []);
+		config_set_path('installedpackages/pfblockernggroupsv6/config', []);
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', []);
 		config_set_path("{$gen}/hooks", ['row' => [['enabled' => 'on', 'when' => 'post', 'script' => 'hook_post_ctx.sh',
 			'description' => 'corpus', 'timeout' => '30']]]);
 	}
@@ -587,18 +586,10 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	]];
 }
 
-/** Stores a scenario's config values; an IP list's `custom` lines are base64-encoded, as the page stores them. */
+/** Stores a scenario's config values. */
 function corpus_config(array $values): void
 {
 	foreach ($values as $path => $value) {
-		if (str_starts_with($path, 'installedpackages/pfblockernglistsv') && is_array($value)) {
-			foreach ($value as &$list) {
-				if (isset($list['custom']) && is_array($list['custom'])) {
-					$list['custom'] = base64_encode(implode("\n", corpus_expand($list['custom'])));
-				}
-			}
-			unset($list);
-		}
 		config_set_path($path, $value);
 	}
 }

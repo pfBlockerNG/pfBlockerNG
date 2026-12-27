@@ -4706,8 +4706,8 @@ function pfb_run_migrations(): void
  * pfBlockerNG's stored Advanced Inbound/Outbound references.
  *
  * pfSense's alias rename does not update installedpackages/*, so rewrite
- * the four alias keys everywhere pfBlockerNG stores them: the multi-row IP/
- * DNSBL feed list sections AND the single-config DNSBL-settings and GeoIP
+ * the four alias keys everywhere pfBlockerNG stores them: the sections of
+ * the groups AND the single-config DNSBL-settings and GeoIP
  * continent sections (config/0), through the PfbConfig section gateway, and
  * the alias of exempt destinations of pfB-ZTA. Does
  * NOT persist (write_config is the caller's job). Returns TRUE if anything
@@ -4726,10 +4726,8 @@ function pfb_alias_rename_followup(string $old_name, string $new_name): bool
 	$changed = FALSE;
 	$keys    = ['aliasports_in', 'aliasports_out', 'aliasaddr_in', 'aliasaddr_out'];
 
-	// Multi-row list sections: each feed row can carry the four alias keys.
-	$list_sections = ['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'];
-
-	foreach ($list_sections as $section) {
+	// Each group can carry the four alias keys.
+	foreach (PFB_GROUPS_SECTIONS as $section) {
 		$path = "installedpackages/{$section}/config";
 		$rows = PfbConfig::readSection($path);
 		if (empty($rows)) {
@@ -6686,11 +6684,13 @@ const PFB_UPDATE_SETTINGS_KEYS = [
 ];
 
 /**
- * The settings of config.xml, as loaded, that the Outpost apply uses: one string of base64 characters. A group keeps whether it
- * has a custom list and which rows have a URL, not what they are; one that is off keeps its place alone.
+ * The settings of config.xml, as loaded, that the Outpost apply uses: one string of base64 characters. Of the IP groups, those that have
+ * an alias (pfb_ip_alias_groups()).
  * The raw stored values, which PfbConfig does not give: the apply reads them through PfbConfig once they are back in place.
+ *
+ * @param ?callable(): array<string, array{string, string}> $interfaces as pfb_ip_alias_groups()
  */
-function pfb_update_settings_export(): string
+function pfb_update_settings_export(?callable $interfaces = NULL): string
 {
 	global $pfb;
 	$settings = [];	// config path => stored value, NULL for none
@@ -6702,24 +6702,9 @@ function pfb_update_settings_export(): string
 		$path = 'installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config';
 		$settings[$path] = config_get_path($path);
 	}
-	foreach (['pfblockernglistsv4', 'pfblockernglistsv6'] as $type) {
-		$path = "installedpackages/{$type}/config";
-		$groups = config_get_path($path);
-		foreach (is_array($groups) ? $groups : [] as $i => $group) {
-			if (!is_array($group) || ($group['action'] ?? '') === 'Disabled') {
-				$groups[$i] = ['action' => 'Disabled'];
-				continue;
-			}
-			unset($groups[$i]['description']);	// free text of any length, which the apply does not use
-			if (!empty($group['custom'])) {
-				$groups[$i]['custom'] = 'set';
-			}
-			foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $j => $row) {
-				$row = array_intersect_key((array) $row, ['url' => 0, 'state' => 0, 'header' => 0]);
-				$groups[$i]['row'][$j] = empty($row['url']) ? $row : ['url' => 'set'] + $row;
-			}
-		}
-		$settings[$path] = $groups;
+	foreach (['ipv4', 'ipv6'] as $gtype) {
+		$path = 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config';
+		$settings[$path] = config_get_path($path) === NULL ? NULL : pfb_ip_alias_groups($gtype, $interfaces);
 	}
 	$packed = (string) gzdeflate(json_encode($settings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
 	return base64_encode(hash_hmac('sha256', $packed, pfb_core_revision_key(), TRUE) . $packed);
@@ -7410,36 +7395,22 @@ function pfb_outpost_expected_aliases(): array
 		}
 	}
 
-	foreach (['pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6'] as $ip_type => $vtype) {
-		$lists = config_get_path("installedpackages/{$ip_type}/config", []);
-		$lists = is_array($lists) ? $lists : [];
+	foreach (['ipv4' => '_v4', 'ipv6' => '_v6'] as $gtype => $vtype) {
+		$groups = array_map(static fn(array $group, int $n): array => $group + ['section' => PFB_GROUPS_SECTIONS[$gtype], 'key' => $n],
+			$found = pfb_ip_alias_groups($gtype), array_keys($found));
 		if (pfb_dnsbl_active() && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'ipv4') && $pfb['dnsbl_ip'] != 'Disabled') {
-			$lists[] = ['aliasname' => 'DNSBLIP', 'vtype' => $vtype, 'key' => 0, 'dnsblip' => '', 'action' => $pfb['dnsbl_ip'],
-				'aliaslog' => $pfb['dnsblconfig']['aliaslog'] ?? NULL,
-				'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => "{$pfb['dbdir']}/DNSBLIP{$vtype}.txt", 'header' => 'DNSBLIP']]];
+			$groups[] = ['aliasname' => 'DNSBLIP', 'action' => $pfb['dnsbl_ip'], 'aliaslog' => $pfb['dnsblconfig']['aliaslog'] ?? NULL, 'lists' => ['DNSBLIP'],
+				'section' => 'pfblockerngdnsblsettings', 'key' => 0];
 		}
-		foreach ($lists as $key => $list) {
-			if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || $list['action'] === 'Disabled') {
+		foreach ($groups as $group) {
+			$alias = "pfB_{$group['aliasname']}{$vtype}";
+			if (empty(pfb_filter($alias, PFB_FILTER_WORD, 'Outpost apply'))) {
 				continue;
 			}
-			$alias = "pfB_{$list['aliasname']}{$vtype}";
-			// As configuredGroups() in ipsets.go: a feed that is on, in any row, or a custom list makes the group
-			if (empty(pfb_filter($alias, PFB_FILTER_WORD, 'Outpost apply')) || (!pfb_schedule_group_active_rows($list['row'] ?? NULL) && empty($list['custom']))) {
-				continue;
-			}
-			pfb_determine_list_detail($list['action'], '', isset($list['dnsblip']) ? 'pfblockerngdnsblsettings' : $ip_type, $list['key'] ?? $key);
-			$urlvalue = '';
-			foreach ($list['row'] ?? [] as $row) {
-				if (!empty($row['url']) && $row['state'] != 'Disabled' && !pfb_reserved_header_skip_active(isset($list['dnsblip']), $row['header'] ?? '')
-					&& !empty(pfb_filter("{$row['header']}{$vtype}", PFB_FILTER_WORD, 'Outpost apply'))) {
-					$urlvalue .= "{$row['header']}{$vtype},";
-				}
-			}
-			if (!empty($list['custom'])) {
-				$urlvalue .= "{$list['aliasname']}_custom{$vtype},";
-			}
-			$adescr = "pfBlockerNG {$pfbarr['descr']} Alias" . (($list['stateremoval'] ?? '') == 'disabled' ? ' [s]' : '');
-			$add($alias, $list['action'], $vtype, "{$adescr} [ {$urlvalue} ]", $list['aliaslog'] ?? NULL);
+			pfb_determine_list_detail($group['action'], '', $group['section'], $group['key']);
+			$adescr = "pfBlockerNG {$pfbarr['descr']} Alias" . (($group['stateremoval'] ?? '') == 'disabled' ? ' [s]' : '');
+			$names = implode('', array_map(static fn(string $name): string => "{$name}{$vtype},", $group['lists']));
+			$add($alias, $group['action'], $vtype, "{$adescr} [ {$names} ]", $group['aliaslog'] ?? NULL);
 		}
 	}
 
@@ -7625,62 +7596,22 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL, array $issues = []
 }
 
 /**
- * The DNSBL groups the configuration holds (DNSBL_<name>: each DNSBL group and each selected Blacklist category), as the
- * update pass proved them: NULL when the configuration is not complete enough to prove a deletion (a group without a name or
- * a valid action, a selected category that names no title), which then prunes nothing.
+ * The DNSBL groups the configuration holds, as DNSBL_<name>: NULL when it is not complete enough to prove a deletion (a group without a
+ * name or a valid action), which then prunes nothing.
  *
  * @return ?list<string>
  */
 function pfb_outpost_dnsbl_configured(): ?array
 {
-	global $pfb;
-	$configured = array();
-	$config_complete = TRUE;
-	$source_groups = config_get_path('installedpackages/pfblockerngdnsbl/config', array());
-	if (!is_array($source_groups)) {
-		$config_complete = FALSE;
-	} else {
-		foreach ($source_groups as $source_group) {
-			if (!is_array($source_group) || empty($source_group['aliasname'])
-			    || !pfb_group_action_valid($source_group['action'] ?? NULL, 'dnsbl')) {
-				$config_complete = FALSE;
-				break;
-			}
-			$configured[] = 'DNSBL_' . $source_group['aliasname'];
+	$configured = [];
+	$groups = config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config', []);
+	foreach (is_array($groups) ? $groups : [NULL] as $group) {
+		if (!is_array($group) || empty($group['aliasname']) || !pfb_group_action_valid($group['action'] ?? NULL, 'dnsbl')) {
+			return NULL;
 		}
+		$configured["DNSBL_{$group['aliasname']}"] = TRUE;
 	}
-	$blacklist = $pfb['blconfig'] ?? array();
-	if (!is_array($blacklist)) {
-		$config_complete = FALSE;
-	} elseif (!empty($blacklist['blacklist_selected'])) {
-		$selected = array_flip(explode(',', $blacklist['blacklist_selected']));
-		if (!is_array($blacklist['item'] ?? NULL)) {
-			$config_complete = FALSE;
-		} else {
-			foreach ($blacklist['item'] as $item) {
-				if (!is_array($item) || empty($item['xml'])) {
-					$config_complete = FALSE;
-					break;
-				}
-				if (isset($selected[$item['xml']])) {
-					unset($selected[$item['xml']]);
-				} else {
-					continue;
-				}
-				if (!empty($item['selected'])) {
-					if (empty($item['title'])) {
-						$config_complete = FALSE;
-						break;
-					}
-					$configured[] = 'DNSBL_' . $item['title'];
-				}
-			}
-			if ($selected !== array()) {
-				$config_complete = FALSE;
-			}
-		}
-	}
-	return $config_complete ? array_values(array_unique($configured)) : NULL;
+	return array_keys($configured);
 }
 
 /**
@@ -7701,8 +7632,7 @@ function pfb_outpost_dnsbl_stats(array $groups, ?int $regexes = NULL, array $iss
 	$pfb['alias_dnsbl_all'] = array_keys($rows);
 	// as the update pass did: a group the person disabled keeps its row and counter, which Core marks disabled since it is in
 	// no alias_dnsbl_all (SaveDNSBLStats, issue #4449)
-	$lists = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
-	foreach (is_array($lists) ? $lists : [] as $list) {
+	foreach (pfb_shared_feeds_stored('feeds/dnsbl', 1) as $list) {
 		$name = is_array($list) && !empty($list['aliasname']) ? "DNSBL_{$list['aliasname']}" : '';
 		if ($name !== '' && ($list['action'] ?? '') === 'Disabled' && !isset($rows[$name])) {
 			$pfb['dnsbl_info_stats'][] = ['groupname' => $name, 'timestamp' => date('Y-m-d H:i:s'), 'entries' => '0'];

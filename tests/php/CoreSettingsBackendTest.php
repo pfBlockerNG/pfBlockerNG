@@ -733,12 +733,12 @@ final class CoreSettingsBackendTest extends TestCase
 	 *
 	 * @return array{stdout: string, stderr: string, exit: int}
 	 */
-	private function verb(string $stdin): array
+	private function verb(string $stdin, array $config = []): array
 	{
 		$in = "{$this->dir}/stdin";
 		file_put_contents($in, $stdin);
 		$command = [PHP_BINARY, self::ENTRY, 'core_settings'];
-		$process = proc_open($command, [0 => ['file', $in, 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+		$process = proc_open($command, [0 => ['file', $in, 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, NULL, ['PFB_TEST_CONFIG' => json_encode($config)] + getenv());
 		$this->assertIsResource($process);
 		stream_set_blocking($pipes[1], FALSE);
 		stream_set_blocking($pipes[2], FALSE);
@@ -767,6 +767,22 @@ final class CoreSettingsBackendTest extends TestCase
 			$run['stdout'],
 			'nothing but the reply on stdout: ' . $run['stderr']
 		);
+	}
+
+	/** Issue #6119: so does the conversion of groups of an earlier version, with its categories, its policies and its notices. */
+	public function testTheVerbConvertsTheGroupsOfAnEarlierVersion(): void
+	{
+		$run = $this->verb('{"version":1,"op":"read"}', [
+			'installedpackages/pfblockerngdnsbl/config' => [['aliasname' => 'G', 'action' => 'unbound', 'cron' => 'Never', 'custom' => base64_encode('x.example'),
+				'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://a.example/l', 'header' => 'Own']]]],
+			'installedpackages/pfblockerngblacklist' => ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'ut1',
+				'item' => [['title' => 'UT1', 'xml' => 'ut1', 'feed' => 'https://ut1.example/', 'selected' => 'adult']]],
+		]);
+
+		$this->assertSame(0, $run['exit'], $run['stderr']);
+		$settings = json_decode($run['stdout'], TRUE)['settings']['feeds/dnsbl'] ?? NULL;
+		$this->assertSame(['Own', 'G_custom'], array_column($settings['feeds'] ?? [], 'name'), $run['stdout'] . $run['stderr']);
+		$this->assertSame(['UT1', 'G'], array_column($settings['groups'], 'name'), 'the categories come first, as they did');
 	}
 
 	/** Issue #1621: the verb ends before the last includes of pfblockerng.inc, and its dns op needs what lists the aliases. */

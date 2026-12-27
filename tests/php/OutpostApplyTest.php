@@ -53,17 +53,17 @@ final class OutpostApplyTest extends TestCase
 		return hash('xxh128', self::body($lines));
 	}
 
-	/** An IP group of config.xml with a custom list, so it is an alias the configuration expects. */
+	/** An IP group of config.xml with an AS number, so it is an alias the configuration expects. */
 	private static function group(string $name, string $action = 'Deny_Both'): array
 	{
 		return ['aliasname' => $name, 'action' => $action, 'cron' => 'EveryDay', 'aliaslog' => 'enabled', 'autoproto_in' => '',
-			'autoproto_out' => '', 'agateway_in' => 'default', 'agateway_out' => 'default', 'srcint' => '', 'whois_convert' => '',
-			'custom' => ['192.0.2.1'], 'row' => []];
+			'autoproto_out' => '', 'agateway_in' => 'default', 'agateway_out' => 'default',
+			'item' => [['kind' => 'asn', 'asn' => 'AS64500', 'state' => 'Enabled', 'name' => 'AS64500_Example']]];
 	}
 
 	/**
 	 * The first step: an apply that fetches each group's set whole builds the groups' aliases, rules and tables, as the
-	 * first Update after the cutover (#3977) does. Each set holds the group's custom entry. The step after it starts with no
+	 * first Update after the cutover (#3977) does. Each set holds one address. The step after it starts with no
 	 * cursor file unless it writes one (runSteps()): the scenarios were written against a first step that kept none.
 	 */
 	private static function prime(array $groups): array
@@ -77,9 +77,9 @@ final class OutpostApplyTest extends TestCase
 				$resource['direction'] = $directions[$group['action']] ?? $resource['direction'];
 			}
 			$resources[] = $resource;
-			array_push($core, self::full($id, '1', $group['custom']), self::text($group['custom']));
+			array_push($core, self::full($id, '1', ['192.0.2.1']), self::text(['192.0.2.1']));
 		}
-		return ['config' => ['installedpackages/pfblockernglistsv4/config' => $groups,
+		return ['config' => ['installedpackages/pfblockernggroupsv4/config' => $groups,
 			'installedpackages/pfblockerng/config/0/pfb_alias_delta_mode' => 'delta'],
 			'apply' => ['request' => self::request($resources), 'core' => $core], 'prime' => TRUE];
 	}
@@ -565,7 +565,7 @@ final class OutpostApplyTest extends TestCase
 	/** A removed resource's table is killed, its mirror unlinked and its cursor dropped; the removal is reported. */
 	public function testARemovedResourceIsTornDown(): void
 	{
-		$apply = self::at([self::BETA => ['3', self::OLD]]) + ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse')]],
+		$apply = self::at([self::BETA => ['3', self::OLD]]) + ['config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse')]],
 			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]];
 		$r = $this->applyOnce($apply, ['Abuse', 'Beta']);
 
@@ -577,12 +577,17 @@ final class OutpostApplyTest extends TestCase
 		$this->assertNotContains('pfB_Beta_v4', array_column($r['aliases'], 'name'));
 	}
 
-	/** The config of Beta with $rows for its feeds and no custom list, beside Abuse. */
+	/** The config of Beta with $rows for its feeds and nothing else, beside Abuse. */
 	private static function betaWithFeeds(array ...$rows): array
 	{
-		$row = static fn (string $state, string $header, string $url): array => ['format' => 'auto', 'state' => $state, 'url' => $url, 'header' => $header];
-		return ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'),
-			['custom' => '', 'row' => array_map(static fn (array $r): array => $row(...$r), $rows)] + self::group('Beta')]];
+		$feeds = $items = [];
+		foreach ($rows as $n => [$state, $name, $url]) {
+			$id = "00000000-0000-4000-8000-00000000000{$n}";
+			$feeds[] = ['id' => $id, 'name' => $name, 'state' => $state === 'Hold' ? 'Hold' : 'Enabled', 'url' => $url, 'cron' => 'EveryDay'];
+			$items[] = ['kind' => 'feed', 'feed' => $id, 'state' => $state === 'Disabled' ? 'Disabled' : 'Enabled'];
+		}
+		return ['installedpackages/pfblockerngfeedsv4/config' => $feeds,
+			'installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse'), ['item' => $items] + self::group('Beta')]];
 	}
 
 	/**
@@ -823,7 +828,7 @@ final class OutpostApplyTest extends TestCase
 	public function testEveryResourceFailsWhenTheNeededReloadIsNotLaunched(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['reload' => 'missing',
-			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), self::group('Beta')]],
+			'config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse'), self::group('Beta')]],
 			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '1', 3)]),
 				'core' => [self::unchanged(self::ABUSE, '2'), self::full(self::BETA, '1', self::NEW), self::text(self::NEW)]]];
 		$r = $this->applyOnce($apply);
@@ -843,7 +848,7 @@ final class OutpostApplyTest extends TestCase
 	public function testAReloadThatFailedToLaunchIsLaunchedByTheRetryCoreAsksFor(): void
 	{
 		$abuse = [self::resource(self::ABUSE, '1', 1)];
-		$change = ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both')]], 'reload' => 'missing',
+		$change = ['config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse', 'Deny_Both')]], 'reload' => 'missing',
 			'apply' => ['request' => self::request($abuse), 'core' => [self::full(self::ABUSE, '1', ['192.0.2.1']), self::text(['192.0.2.1'])]]];
 		// Core's retry of the failed resource, asking for the reload the failed apply reported not launched
 		$retry = ['reload' => 'ok', 'apply' => ['request' => self::request($abuse, ['reload' => TRUE]), 'core' => [self::unchanged(self::ABUSE, '1')]]];
@@ -863,7 +868,7 @@ final class OutpostApplyTest extends TestCase
 	{
 		$alias = ['id' => self::BETA, 'generation' => '1', 'action' => 'alias_only', 'entries' => 3];
 		$apply = self::at([self::ABUSE => ['1', ['192.0.2.1']], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
-			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both'), self::group('Beta', 'Alias_Deny')]],
+			'config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse', 'Deny_Both'), self::group('Beta', 'Alias_Deny')]],
 			'apply' => ['request' => self::request([self::resource(self::ABUSE, '1', 1), $alias]),
 				'core' => [self::unchanged(self::ABUSE, '1'), self::unchanged(self::BETA, '1')]]];
 		$r = $this->runSteps([self::prime([self::group('Abuse', 'Deny_Inbound')]), $apply])[1];
@@ -885,7 +890,7 @@ final class OutpostApplyTest extends TestCase
 		$resources = [self::resource(self::ABUSE, '1', 1), $alias];
 		$unchanged = [self::unchanged(self::ABUSE, '1'), self::unchanged(self::BETA, '1')];
 		$apply = self::at([self::ABUSE => ['1', ['192.0.2.1']], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
-			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both'), self::group('Beta', 'Alias_Deny')]],
+			'config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse', 'Deny_Both'), self::group('Beta', 'Alias_Deny')]],
 			'apply' => ['request' => self::request($resources), 'core' => $unchanged]];
 		$apply['kernel']['pfB_Beta_v4'] = array_slice(self::OLD, 1);	// the table no longer holds its mirror
 		$retry = ['apply' => ['request' => self::request($resources), 'core' => $unchanged]];
@@ -1196,7 +1201,7 @@ final class OutpostApplyTest extends TestCase
 			'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW), self::full(self::BETA, '1', self::NEW), self::text(self::NEW)]];
 		[, $stopped, $retried] = $this->runSteps([self::prime([self::group('Abuse')]),
 			self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => $apply, 'writeConfigThrow' => ['pfBlockerNG: saving Aliases'],
-				'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), self::group('Beta')]]],
+				'config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse'), self::group('Beta')]]],
 			['apply' => $apply, 'pfctlFail' => ['pfB_Abuse_v4.replace']]]);
 
 		$this->assertSame([], self::verbs($stopped), 'before: the first apply stopped before pf');
@@ -1292,7 +1297,7 @@ final class OutpostApplyTest extends TestCase
 		$agg = 'ip-aggregate/deny/ipv4';
 		$groups = [self::group('Abuse'), self::group('Beta')];
 		$apply = self::at([$agg => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Deny_Aggregated_v4.replace'],
-			'config' => ['installedpackages/pfblockerng/config/0/pfb_agg_types' => 'Deny', 'installedpackages/pfblockernglistsv4/config' => $groups],
+			'config' => ['installedpackages/pfblockerng/config/0/pfb_agg_types' => 'Deny', 'installedpackages/pfblockernggroupsv4/config' => $groups],
 			'apply' => ['request' => self::request([['id' => $agg, 'generation' => '2', 'action' => 'alias_only', 'entries' => 3], self::resource(self::BETA, '1', 3)]),
 				'core' => [self::full($agg, '2', self::NEW), self::text(self::NEW), self::full(self::BETA, '1', self::NEW), self::text(self::NEW)]]];
 		$r = $this->applyOnce($apply);
@@ -1475,7 +1480,7 @@ final class OutpostApplyTest extends TestCase
 	public function testARemovalWhoseKillFailsIsRetriedAsAKill(): void
 	{
 		$apply = self::at([self::BETA => ['3', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
-			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse')]],
+			'config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse')]],
 			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]];
 		$r = $this->applyOnce($apply, ['Abuse', 'Beta']);
 
@@ -2446,7 +2451,7 @@ final class OutpostApplyTest extends TestCase
 	/** WHEN the cursor of a removed resource cannot be dropped THEN it is reported failed, not removed; its retry, with the table gone already, drops it. */
 	public function testARemovalWhoseCursorCannotBeDroppedFailsAndItsRetryDropsIt(): void
 	{
-		$removal = ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse')]],
+		$removal = ['config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse')]],
 			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]];
 		$blocked = self::at([self::BETA => ['3', self::OLD]]);
 		$blocked['files']['{outpostdir}/pfb_apply_cursors.json.tmp/blocked'] = [];	// a folder where the cursor file's temporary goes
@@ -2469,7 +2474,7 @@ final class OutpostApplyTest extends TestCase
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
 		$apply['files']['{outpostdir}/pfb_sync_status.json/unwritable'] = [];	// a folder at the ledger's path: no entry is written
 		$apply += ['pfctlFail' => ['pfB_Abuse_v4.replace'],
-			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), self::group('Beta')]],
+			'config' => ['installedpackages/pfblockernggroupsv4/config' => [self::group('Abuse'), self::group('Beta')]],
 			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '1', 3)]),
 				'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW), self::full(self::BETA, '1', self::NEW), self::text(self::NEW)]]];
 		$r = $this->applyOnce($apply);

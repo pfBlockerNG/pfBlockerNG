@@ -38,7 +38,7 @@ final class AliasRenameFollowupTest extends TestCase
 	/**
 	 * Seed a single row into one of the three list sections.
 	 *
-	 * @param string $section  'pfblockernglistsv4', 'pfblockernglistsv6', or 'pfblockerngdnsbl'.
+	 * @param string $section  'pfblockernggroupsv4', 'pfblockernggroupsv6', or 'pfblockernggroupsdnsbl'.
 	 * @param int    $idx      Row index.
 	 * @param array  $row      Row data (partial; only the keys you provide are set).
 	 */
@@ -73,7 +73,7 @@ final class AliasRenameFollowupTest extends TestCase
 	}
 
 	/**
-	 * A row in pfblockernglistsv4 with aliasaddr_in = 'OldAlias' is rewritten
+	 * A row in pfblockernggroupsv4 with aliasaddr_in = 'OldAlias' is rewritten
 	 * to 'NewAlias' after the rename, and the function returns TRUE.
 	 *
 	 * Before-and-after asserted so a regression (rename not applied) would
@@ -81,14 +81,14 @@ final class AliasRenameFollowupTest extends TestCase
 	 */
 	public function testSingleKeyInV4SectionIsRewrittenAndReturnsTrue(): void
 	{
-		// Given: one row in pfblockernglistsv4 with aliasaddr_in = 'OldAlias'.
-		$this->seedRow('pfblockernglistsv4', 0, [
+		// Given: one row in pfblockernggroupsv4 with aliasaddr_in = 'OldAlias'.
+		$this->seedRow('pfblockernggroupsv4', 0, [
 			'aliasname'    => 'MyFeed',
 			'aliasaddr_in' => 'OldAlias',
 		]);
 
 		// Before: confirm the original value is present.
-		$this->assertSame('OldAlias', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'),
+		$this->assertSame('OldAlias', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'),
 			'Before rename: aliasaddr_in must be OldAlias');
 
 		// When.
@@ -96,7 +96,7 @@ final class AliasRenameFollowupTest extends TestCase
 
 		// Then: value was rewritten and return is TRUE.
 		$this->assertTrue($result, 'Should return TRUE when at least one key changed');
-		$this->assertSame('NewAlias', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'),
+		$this->assertSame('NewAlias', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'),
 			'After rename: aliasaddr_in must be NewAlias');
 	}
 
@@ -108,23 +108,23 @@ final class AliasRenameFollowupTest extends TestCase
 	 */
 	public function testAllFourKeysAcrossTwoSectionsAreRewritten(): void
 	{
-		// Given: a row in pfblockernglistsv4 with all four alias keys set.
-		$this->seedRow('pfblockernglistsv4', 0, [
+		// Given: a row in pfblockernggroupsv4 with all four alias keys set.
+		$this->seedRow('pfblockernggroupsv4', 0, [
 			'aliasports_in'  => 'OldPorts',
 			'aliasports_out' => 'OldPorts',
 			'aliasaddr_in'   => 'OldAlias',
 			'aliasaddr_out'  => 'OldAlias',
 		]);
-		// And a row in pfblockerngdnsbl with two of the four keys.
-		$this->seedRow('pfblockerngdnsbl', 0, [
+		// And a row in pfblockernggroupsdnsbl with two of the four keys.
+		$this->seedRow('pfblockernggroupsdnsbl', 0, [
 			'aliasports_in' => 'OldPorts',
 			'aliasaddr_in'  => 'OldAlias',
 		]);
 
 		// Before: confirm original values in both sections.
-		$this->assertSame('OldPorts', $this->readRowKey('pfblockernglistsv4', 0, 'aliasports_in'),
+		$this->assertSame('OldPorts', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasports_in'),
 			'Before: aliasports_in in v4 must be OldPorts');
-		$this->assertSame('OldAlias', $this->readRowKey('pfblockerngdnsbl', 0, 'aliasaddr_in'),
+		$this->assertSame('OldAlias', $this->readRowKey('pfblockernggroupsdnsbl', 0, 'aliasaddr_in'),
 			'Before: aliasaddr_in in dnsbl must be OldAlias');
 
 		// When: rename OldPorts.
@@ -132,11 +132,11 @@ final class AliasRenameFollowupTest extends TestCase
 
 		// Then: all OldPorts keys updated.
 		$this->assertTrue($result_ports, 'Should return TRUE for OldPorts rename');
-		$this->assertSame('NewPorts', $this->readRowKey('pfblockernglistsv4', 0, 'aliasports_in'),
+		$this->assertSame('NewPorts', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasports_in'),
 			'After OldPorts rename: aliasports_in in v4 must be NewPorts');
-		$this->assertSame('NewPorts', $this->readRowKey('pfblockernglistsv4', 0, 'aliasports_out'),
+		$this->assertSame('NewPorts', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasports_out'),
 			'After OldPorts rename: aliasports_out in v4 must be NewPorts');
-		$this->assertSame('NewPorts', $this->readRowKey('pfblockerngdnsbl', 0, 'aliasports_in'),
+		$this->assertSame('NewPorts', $this->readRowKey('pfblockernggroupsdnsbl', 0, 'aliasports_in'),
 			'After OldPorts rename: aliasports_in in dnsbl must be NewPorts');
 
 		// When: rename OldAlias.
@@ -144,11 +144,11 @@ final class AliasRenameFollowupTest extends TestCase
 
 		// Then: all OldAlias keys updated.
 		$this->assertTrue($result_addr, 'Should return TRUE for OldAlias rename');
-		$this->assertSame('NewAddr', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'),
+		$this->assertSame('NewAddr', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'),
 			'After OldAlias rename: aliasaddr_in in v4 must be NewAddr');
-		$this->assertSame('NewAddr', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_out'),
+		$this->assertSame('NewAddr', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_out'),
 			'After OldAlias rename: aliasaddr_out in v4 must be NewAddr');
-		$this->assertSame('NewAddr', $this->readRowKey('pfblockerngdnsbl', 0, 'aliasaddr_in'),
+		$this->assertSame('NewAddr', $this->readRowKey('pfblockernggroupsdnsbl', 0, 'aliasaddr_in'),
 			'After OldAlias rename: aliasaddr_in in dnsbl must be NewAddr');
 	}
 
@@ -161,20 +161,20 @@ final class AliasRenameFollowupTest extends TestCase
 	public function testRowReferencingDifferentAliasIsNotTouched(): void
 	{
 		// Given: two rows — one references OldAlias, one references OtherAlias.
-		$this->seedRow('pfblockernglistsv4', 0, ['aliasaddr_in' => 'OldAlias']);
-		$this->seedRow('pfblockernglistsv4', 1, ['aliasaddr_in' => 'OtherAlias']);
+		$this->seedRow('pfblockernggroupsv4', 0, ['aliasaddr_in' => 'OldAlias']);
+		$this->seedRow('pfblockernggroupsv4', 1, ['aliasaddr_in' => 'OtherAlias']);
 
 		// Before: both values confirmed.
-		$this->assertSame('OldAlias',   $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'));
-		$this->assertSame('OtherAlias', $this->readRowKey('pfblockernglistsv4', 1, 'aliasaddr_in'));
+		$this->assertSame('OldAlias',   $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'));
+		$this->assertSame('OtherAlias', $this->readRowKey('pfblockernggroupsv4', 1, 'aliasaddr_in'));
 
 		// When: rename OldAlias only.
 		pfb_alias_rename_followup('OldAlias', 'NewAlias');
 
 		// Then: row 0 updated, row 1 unchanged.
-		$this->assertSame('NewAlias',   $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'),
+		$this->assertSame('NewAlias',   $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'),
 			'Row referencing OldAlias must be updated');
-		$this->assertSame('OtherAlias', $this->readRowKey('pfblockernglistsv4', 1, 'aliasaddr_in'),
+		$this->assertSame('OtherAlias', $this->readRowKey('pfblockernggroupsv4', 1, 'aliasaddr_in'),
 			'Row referencing OtherAlias must be unchanged');
 	}
 
@@ -183,12 +183,12 @@ final class AliasRenameFollowupTest extends TestCase
 	 */
 	public function testSameNameReturnsFalseAndChangesNothing(): void
 	{
-		$this->seedRow('pfblockernglistsv4', 0, ['aliasaddr_in' => 'SameAlias']);
+		$this->seedRow('pfblockernggroupsv4', 0, ['aliasaddr_in' => 'SameAlias']);
 
 		$result = pfb_alias_rename_followup('SameAlias', 'SameAlias');
 
 		$this->assertFalse($result, 'old === new must return FALSE');
-		$this->assertSame('SameAlias', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'),
+		$this->assertSame('SameAlias', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'),
 			'Value must be unchanged when old === new');
 	}
 
@@ -197,12 +197,12 @@ final class AliasRenameFollowupTest extends TestCase
 	 */
 	public function testEmptyOldNameReturnsFalse(): void
 	{
-		$this->seedRow('pfblockernglistsv4', 0, ['aliasaddr_in' => 'SomeAlias']);
+		$this->seedRow('pfblockernggroupsv4', 0, ['aliasaddr_in' => 'SomeAlias']);
 
 		$result = pfb_alias_rename_followup('', 'NewAlias');
 
 		$this->assertFalse($result, 'Empty old_name must return FALSE');
-		$this->assertSame('SomeAlias', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'),
+		$this->assertSame('SomeAlias', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'),
 			'Value must be unchanged when old_name is empty');
 	}
 
@@ -211,12 +211,12 @@ final class AliasRenameFollowupTest extends TestCase
 	 */
 	public function testEmptyNewNameReturnsFalse(): void
 	{
-		$this->seedRow('pfblockernglistsv4', 0, ['aliasaddr_in' => 'SomeAlias']);
+		$this->seedRow('pfblockernggroupsv4', 0, ['aliasaddr_in' => 'SomeAlias']);
 
 		$result = pfb_alias_rename_followup('SomeAlias', '');
 
 		$this->assertFalse($result, 'Empty new_name must return FALSE');
-		$this->assertSame('SomeAlias', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'),
+		$this->assertSame('SomeAlias', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'),
 			'Value must be unchanged when new_name is empty');
 	}
 
@@ -228,15 +228,15 @@ final class AliasRenameFollowupTest extends TestCase
 	 */
 	public function testAbsentOldNameReturnsFalse(): void
 	{
-		$this->seedRow('pfblockernglistsv4', 0, ['aliasaddr_in' => 'CompletelyDifferent']);
+		$this->seedRow('pfblockernggroupsv4', 0, ['aliasaddr_in' => 'CompletelyDifferent']);
 
 		// Before: confirm value.
-		$this->assertSame('CompletelyDifferent', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'));
+		$this->assertSame('CompletelyDifferent', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'));
 
 		$result = pfb_alias_rename_followup('NotPresentAnywhere', 'NewAlias');
 
 		$this->assertFalse($result, 'Absent old_name must return FALSE');
-		$this->assertSame('CompletelyDifferent', $this->readRowKey('pfblockernglistsv4', 0, 'aliasaddr_in'),
+		$this->assertSame('CompletelyDifferent', $this->readRowKey('pfblockernggroupsv4', 0, 'aliasaddr_in'),
 			'Unrelated value must be unchanged');
 	}
 

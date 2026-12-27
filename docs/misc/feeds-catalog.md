@@ -12,7 +12,8 @@ it, takes the list scripts from it and serves the catalog and the texts through 
 
 The pages of pfSense get the catalog from `pfb_feeds_catalog()`: the one that Core serves, or the shipped one while Core does not answer and
 during an installation, when the Core that runs may still be the former package's.
-Its texts are then plain text. The program that Core runs for its settings reads no catalog, because Core waits for it.
+Its texts are then plain text. The program that Core runs for its settings never asks Core,
+which waits for it: the one step of it that needs the catalog, the conversion of groups of an earlier version, reads the shipped one.
 
 Core looks for a newer release once a day, as the **Catalog Updates** setting of the Feeds page says (`gen/pfb_feeds_catalog_updates`:
 `notify`, `auto` or `off`). With `notify`, the quarter-hour maintenance files one notice for each release that waits

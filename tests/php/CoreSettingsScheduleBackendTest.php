@@ -65,10 +65,10 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$sections = $over + [
 			self::GEN => ['pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '3', 'pfb_schedule_hour' => '2', 'pfb_schedule_minute' => '15'],
 			self::BLACKLIST => ['blacklist_enable' => 'Enable', 'blacklist_freq' => 'EveryDay', 'blacklist_selected' => 'ut2,ut1', 'blacklist_lang' => 'EN', 'item' => [
-				['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'selected' => 'adult', 'size' => '1'],
-				['xml' => 'ut2', 'title' => 'UT2', 'feed' => 'https://example.org/ut2', 'selected' => 'phishing'],
-				['xml' => 'ut3', 'title' => 'UT3', 'feed' => 'https://example.org/ut3', 'selected' => ''],
-				['xml' => 'shalla', 'title' => 'Shallalist', 'feed' => 'https://example.org/shalla', 'selected' => 'adult'],
+				['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'size' => '1'],
+				['xml' => 'ut2', 'title' => 'UT2', 'feed' => 'https://example.org/ut2'],
+				['xml' => 'ut3', 'title' => 'UT3', 'feed' => 'https://example.org/ut3'],
+				['xml' => 'shalla', 'title' => 'Shallalist', 'feed' => 'https://example.org/shalla'],
 			]],
 		];
 		foreach ($sections as $path => $value) {
@@ -171,19 +171,19 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 	public function testAProviderRepeatedInTheBlacklistProjectsOnceAndAMalformedOneNotAtAll(): void
 	{
 		$this->arrange([self::BLACKLIST => ['item' => [
-			['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'selected' => 'adult'],
-			['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/second', 'selected' => 'other'],
-			['xml' => 'a,b', 'title' => 'Comma', 'feed' => 'https://example.org/c', 'selected' => ''],
-			['xml' => '0', 'title' => 'Zero', 'feed' => 'https://example.org/z', 'selected' => ''],
-			['xml' => 'markup', 'title' => 'Markup', 'feed' => 'https://example.org/m', 'selected' => 'a<b'],
-			['xml' => 'ut4', 'title' => 'UT4', 'feed' => 'https://example.org/ut4', 'selected' => 'ok'],
-			['xml' => 'break', 'title' => 'Break', 'feed' => 'https://example.org/b', 'selected' => '', 'username' => 'u', 'password' => "a\nb"],
-			['xml' => 'nontext', 'title' => 'NonText', 'feed' => 'https://example.org/n', 'selected' => '', 'username' => ['u'], 'password' => 'p'],
-			['xml' => 'tab', 'title' => "T\tab", 'feed' => 'https://example.org/t', 'selected' => ''],
-			['xml' => 'feedbreak', 'title' => 'FeedBreak', 'feed' => "https://example.org/f\n", 'selected' => ''],
-			['xml' => 'badutf', 'title' => 'Bad', 'feed' => 'https://example.org/bad', 'selected' => '', 'username' => '', 'password' => "p\xff"],
-			['xml' => 'bom', 'title' => 'Bom', 'feed' => 'https://example.org/bom', 'selected' => '', 'username' => '', 'password' => "\u{FEFF}p"],
-			['xml' => 'format', 'title' => 'Format', 'feed' => 'https://example.org/fmt', 'selected' => '', 'username' => "u\u{200D}", 'password' => "p\u{E000}"],
+			['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1'],
+			['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/second'],
+			['xml' => 'a,b', 'title' => 'Comma', 'feed' => 'https://example.org/c'],
+			['xml' => '0', 'title' => 'Zero', 'feed' => 'https://example.org/z'],
+			['xml' => 'markup', 'title' => 'Markup', 'feed' => 'https://example.org/m'],
+			['xml' => 'ut4', 'title' => 'UT4', 'feed' => 'https://example.org/ut4'],
+			['xml' => 'break', 'title' => 'Break', 'feed' => 'https://example.org/b', 'username' => 'u', 'password' => "a\nb"],
+			['xml' => 'nontext', 'title' => 'NonText', 'feed' => 'https://example.org/n', 'username' => ['u'], 'password' => 'p'],
+			['xml' => 'tab', 'title' => "T\tab", 'feed' => 'https://example.org/t'],
+			['xml' => 'feedbreak', 'title' => 'FeedBreak', 'feed' => "https://example.org/f\n"],
+			['xml' => 'badutf', 'title' => 'Bad', 'feed' => 'https://example.org/bad', 'username' => '', 'password' => "p\xff"],
+			['xml' => 'bom', 'title' => 'Bom', 'feed' => 'https://example.org/bom', 'username' => '', 'password' => "\u{FEFF}p"],
+			['xml' => 'format', 'title' => 'Format', 'feed' => 'https://example.org/fmt', 'username' => "u\u{200D}", 'password' => "p\u{E000}"],
 		]]]);
 
 		$providers = $this->read()['settings']['schedule']['categoryProviders'];
@@ -272,7 +272,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 
 	public function testSelectingAProviderWhenNoneIsSelectedAndDeselectingTheLast(): void
 	{
-		$this->arrange([self::BLACKLIST => ['item' => [['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'selected' => 'adult']]]]);
+		$this->arrange([self::BLACKLIST => ['item' => [['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1']]]]);
 		$before = $GLOBALS['config'];
 
 		$reply = $this->writeSchedule(static function (array $s): array {
@@ -373,7 +373,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 	private static function blacklist(?string $enable): array
 	{
 		return ($enable === NULL ? [] : ['blacklist_enable' => $enable]) + ['blacklist_freq' => 'EveryDay', 'blacklist_selected' => 'ut1',
-			'item' => [['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'selected' => 'adult']]];
+			'item' => [['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1']]];
 	}
 
 	#[DataProvider('enableTokens')]

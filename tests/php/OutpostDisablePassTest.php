@@ -67,9 +67,9 @@ final class OutpostDisablePassTest extends TestCase
 		}
 		config_set_path('installedpackages/pfblockerngblacklist/blacklist_enable', 'Disable');
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
-		config_set_path('installedpackages/pfblockernglistsv4/config', []);
-		config_set_path('installedpackages/pfblockernglistsv6/config', []);
-		config_set_path('installedpackages/pfblockerngdnsbl/config', []);
+		config_set_path('installedpackages/pfblockernggroupsv4/config', []);
+		config_set_path('installedpackages/pfblockernggroupsv6/config', []);
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', []);
 	}
 
 	protected function tearDown(): void

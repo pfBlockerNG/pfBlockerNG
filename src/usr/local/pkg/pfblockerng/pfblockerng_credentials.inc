@@ -70,10 +70,10 @@ function pfb_catalog_feed_row(array $feed): array {
 		+ (($feed['id'] ?? '') === '' ? [] : ['catalog_feed' => $feed['id']] + (pfb_catalog_source_usable([], $feed) ? ['catalog_source' => 'on'] : []) + ['catalog_script' => 'on']);
 }
 
-/** @return array<string, array<string, mixed>> the feeds and alternates of the catalog in use for $gtype (`ipv4`, `ipv6` or `dnsbl`), by ID */
-function pfb_catalog_feeds(string $gtype): array {
+/** @return array<string, array<string, mixed>> the feeds and alternates of the catalog in use, or of the $package's, for $gtype (`ipv4`, `ipv6` or `dnsbl`), by ID */
+function pfb_catalog_feeds(string $gtype, bool $package = FALSE): array {
 	$feeds = [];
-	foreach (pfb_feeds_catalog()[$gtype] ?? [] as $group) {
+	foreach (pfb_feeds_catalog(package: $package)[$gtype] ?? [] as $group) {
 		foreach ($group['feeds'] ?? [] as $feed) {
 			array_push($feeds, $feed, ...$feed['alternate'] ?? []);
 		}

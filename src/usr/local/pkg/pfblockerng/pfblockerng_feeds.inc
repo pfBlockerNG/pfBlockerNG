@@ -138,7 +138,7 @@ final class PfbFeedsConversion
 	public function __construct(private readonly string $gtype, private array $stored)
 	{
 		$this->stored = array_values(array_filter($stored, static fn(mixed $f): bool => is_array($f) && is_string($f['id'] ?? NULL) && is_string($f['name'] ?? NULL)));
-		$this->catalog = pfb_catalog_feeds($gtype);
+		$this->catalog = pfb_catalog_feeds($gtype, TRUE);	// Core may be waiting for this conversion: it reads its settings through it
 	}
 
 	/**
@@ -791,6 +791,33 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 		$groups[$n] = $group;
 	}
 	return ['feeds' => $feeds, 'groups' => $groups];
+}
+
+/**
+ * The stored groups of $gtype (`ipv4` or `ipv6`) that have an alias, as Core makes a set of them: on, with an entry that is on. Each by its
+ * place, without its description and its entries, with `lists`, the names of the lists that it uses. The groups of an Update's start
+ * (pfb_update_settings_with()) are these already.
+ *
+ * @param ?callable(): array<string, array{string, string}> $interfaces as pfb_core_shared_feeds(); NULL: those of the firewall
+ * @return array<int, array<string, mixed>>
+ */
+function pfb_ip_alias_groups(string $gtype, ?callable $interfaces = NULL): array {
+	$stored = config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', []);
+	$stored = is_array($stored) ? $stored : [];
+	if (array_column($stored, 'lists') !== []) {
+		return $stored;
+	}
+	['feeds' => $feeds, 'groups' => $groups] = pfb_core_shared_feeds("feeds/{$gtype}", $interfaces ?? 'pfb_core_interface_addresses');
+	$names = array_column($feeds, 'name', 'id');
+	$found = [];
+	foreach ($groups as $n => $group) {
+		$on = $group['action'] === 'Disabled' ? [] : array_filter($group['entries'], static fn(array $entry): bool => $entry['enabled']);
+		if ($on !== []) {
+			$found[$n] = array_diff_key($stored[$n], ['description' => 0, 'item' => 0])
+				+ ['lists' => array_values(array_map(static fn(array $entry): string => $names[$entry['ref']] ?? $entry['name'], $on))];
+		}
+	}
+	return $found;
 }
 
 /**

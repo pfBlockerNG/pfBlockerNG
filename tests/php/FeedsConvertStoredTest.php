@@ -152,4 +152,17 @@ final class FeedsConvertStoredTest extends TestCase
 		$this->assertSame([['Ask', $url]], array_map(static fn(array $f): array => [$f['name'], $f['url']], $read['feeds']));
 		$this->assertSame([[$read['feeds'][0]['id'], FALSE]], array_map(static fn(array $e): array => [$e['ref'], $e['enabled']], $read['groups'][0]['entries']));
 	}
+
+	/** Core asks for its settings while it starts: a call back to it would wait for a Core that waits for this answer. */
+	public function testTheConversionReadsThePackagesCatalogAndNeverAsksCore(): void
+	{
+		self::old();
+		$GLOBALS['pfb_test_core_call'] = static fn(string $method): array => throw new LogicException("asked Core for {$method}");
+		try {
+			$this->assertTrue(pfb_feeds_convert_stored());
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+		$this->assertCount(1, config_get_path(self::FEEDS));
+	}
 }

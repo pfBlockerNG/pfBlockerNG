@@ -7288,6 +7288,9 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		// JSON carries text only. issue #4263: a token outside the apply's rule never leaves the Outpost (a mebibyte of it would put Core's request over
 		// what the apply reads); answered as none, while pendingApply counts the marker, and the apply replaces the token
 		$token = pfb_pending_token_valid($marked) ? $marked : NULL;
+		if (!pfb_feeds_convert_stored()) {	// a restored configuration of an earlier version (issue #6119)
+			return pfb_core_settings_refusal('unavailable', 'the groups of an earlier version could not be converted: config.xml could not be written');
+		}
 		$settings = pfb_core_settings($interfaces);
 		// issue #4038: pending state beside the token, outside the settings and their revision; Core never reads the token to decide it.
 		// pfb_core_update_pending_apply() on the marker as it is now, not the token taken first: a save marked meanwhile counts (issue #5513).
@@ -7296,7 +7299,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$now = is_file(pfb_pending_changes_marker()) ? @file_get_contents(pfb_pending_changes_marker()) : FALSE;
 		$pending = ($now !== FALSE && $now !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
 			|| pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
-		$platform = ['pendingToken' => $token, 'pendingApply' => $pending, 'applySettings' => pfb_update_settings_export()];
+		$platform = ['pendingToken' => $token, 'pendingApply' => $pending, 'applySettings' => pfb_update_settings_export($interfaces)];
 		$ids = pfb_feed_ids();
 		if ($ids !== []) {
 			$platform['feedIds'] = $ids;	// issue #6119: which file and state of Core is now which feed's
@@ -9202,6 +9205,7 @@ if (isset($argv[1])) {
 			require_once __DIR__ . '/pfblockerng_spoa.inc';
 			require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			require_once __DIR__ . '/pfblockerng_policies.inc';	// the aliases of the dns op (issue #1621)
+			require_once __DIR__ . '/pfblockerng_credentials.inc';
 			require_once __DIR__ . '/pfblockerng_feeds.inc';
 			fwrite(STDOUT, pfb_core_settings_serve((string) stream_get_contents(STDIN, PFB_CORE_SETTINGS_MAX_REQUEST + 1)));
 			exit(0);
@@ -13830,7 +13834,7 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 	}
 }
 
-// Issue #4365: a feed, or a group of an earlier release, whose pre-script is one of the retired shipped names (ip_pre_AWS_EU.sh) is pointed at the .star script that
+// Issue #4365: a feed whose pre-script is one of the retired shipped names (ip_pre_AWS_EU.sh) is pointed at the .star script that
 // replaced it (ip_pre_pfB_AWS_EU.star). NULL: no change.
 function pfb_list_scripts_star_migrate(array $sections): ?array {
 	$migrated = $sections;
@@ -13853,7 +13857,8 @@ function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS)
 		}
 	}
 	$sections = [];
-	foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config'] as $path) {
+	foreach (['ipv4', 'ipv6'] as $gtype) {
+		$path = 'installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config';
 		$sections[$path] = config_get_path($path, []);
 	}
 	$migrated = pfb_list_scripts_star_migrate($sections);
@@ -17728,16 +17733,18 @@ function pfb_remove_states() {
 		}
 	}
 
-	// Collect any 'Permit' Customlist IPs to suppress
+	// Suppress the IPs of the Custom Sources that a 'Permit' group uses
 	$custom_supp = array();
-	foreach (array('pfblockernglistsv4', 'pfblockernglistsv6') as $ip_type) {
-		foreach (config_get_path("installedpackages/{$ip_type}/config", []) as $list) {
-			if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4')) {
+	foreach (array('feeds/ipv4', 'feeds/ipv6') as $projection) {
+		$typed = array_column(array_filter(pfb_shared_feeds_stored($projection, 0), 'is_array'), 'text', 'id');
+		foreach (pfb_shared_feeds_stored($projection, 1) as $group) {
+			if (!pfb_group_action_valid($group['action'] ?? NULL, 'ipv4') || strpos($group['action'], 'Permit_') === FALSE) {
 				continue;
 			}
-			if (!empty($list['custom']) && strpos($list['action'], 'Permit_') !== FALSE) {
-				$custom		= pfb_text_area_decode($list['custom'], TRUE, FALSE);
-				$custom_supp	= array_merge($custom_supp, $custom);
+			foreach (is_array($group['item'] ?? NULL) ? $group['item'] : array() as $entry) {
+				if (!empty($typed[pfb_entry_ref($entry)]) && ($entry['state'] ?? '') !== 'Disabled') {
+					$custom_supp = array_merge($custom_supp, pfb_text_area_decode($typed[$entry['feed']], TRUE, FALSE));
+				}
 			}
 		}
 	}
@@ -18584,12 +18591,13 @@ function pfb_runlog_begin() {
  *
  * @param ?array{version: string, waiting: string, core: bool} $state set to the catalog's version, the version Core downloaded that waits
  *   for the administrator, or '', and whether Core serves it
+ * @param bool $package the catalog of the package, without asking Core
  * @return array<string, mixed>
  */
-function pfb_feeds_catalog(?array &$state = NULL): array {
+function pfb_feeds_catalog(?array &$state = NULL, bool $package = FALSE): array {
 	global $g, $pfb;
 
-	$core = empty($g['pfblockerng_install']);
+	$core = !$package && empty($g['pfblockerng_install']);
 	$language = (string) config_get_path('system/language', '');
 	$known = &$pfb['feeds_catalog']["{$pfb['feeds']} {$language}"];
 	if ($core && isset($known)) {

@@ -66,7 +66,7 @@ foreach (PFB_SECTIONS as $pfb_registry_section) {
 // written by entirely separate save handlers.
 $pfb_registry_modes = pfb_registry_section_modes(
 	$pfb_registry_sections,
-	PfbConfig::readSection('installedpackages/pfblockerngdnsbl/config')
+	PfbConfig::readSection('installedpackages/pfblockerngdnsbl/config') ?: PfbConfig::readSection('installedpackages/pfblockernggroupsdnsbl/config')
 );
 unset($pfb_registry_sections, $pfb_registry_section);
 
@@ -506,6 +506,79 @@ if ($ufound) {
 	update_status(" no changes required ... done.\n");
 }
 
+// Upgrade EasyList to new Format
+update_status(" Upgrading previous EasyLists to new format...");
+$ufound = FALSE;
+$pfb_general_schedule = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
+
+if (!empty(PfbConfig::readSection('installedpackages/pfblockerngdnsbleasylist'))) {
+
+	// Collect all enabled EasyLists
+	$enabled	= array();
+	$ex_easylists	= PfbConfig::readSection('installedpackages/pfblockerngdnsbleasylist/config/0');
+
+	foreach (array_get_path($ex_easylists, 'row', []) as $easylist) {
+		if ($easylist['state'] == 'Enabled') {
+				$enabled[$easylist['header']] = '';
+		}
+	}
+
+	// Load all pfBlockerNG Feeds
+	if (!empty($enabled)) {
+		$pfb_easylist_feeds = pfb_feeds_catalog()['dnsbl']['EasyList']['feeds'] ?? NULL;
+		if ($pfb_easylist_feeds !== NULL) {
+
+			$add			= array();
+			$add['aliasname']	= $ex_easylists['aliasname']	?: 'EasyList';
+			$add['description']	= $ex_easylists['description']	?: '';
+			$add['row']		= array();
+
+			foreach ($pfb_easylist_feeds as $easylist) {
+				if (isset($enabled[$easylist['header']])) {
+					$add['row'][] = array(	'format'	=> 'auto',
+								'state'		=> 'Enabled',
+								'url'		=> $easylist['url'],
+								'header'	=> $easylist['header']);
+					$ufound = TRUE;
+				}
+			}
+		}
+	}
+
+	if ($ufound) {
+		$add['action']	= $ex_easylists['action'];
+		$add['cron']	= $ex_easylists['cron'];
+		$pfb_easylist_weekday = pfb_schedule_numeric_token($ex_easylists['dow'] ?? NULL, 1, 7);
+		$add['schedule_override'] = ($add['cron'] === 'Weekly' && $pfb_easylist_weekday !== NULL) ? 'on' : '';
+		$add['schedule_weekday'] = $pfb_easylist_weekday
+			?? pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_weekday'] ?? NULL, 1, 7) ?? '7';
+		$add['schedule_hour'] = pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_hour'] ?? NULL, 0, 23) ?? '0';
+		$add['schedule_minute'] = pfb_schedule_minute_token($pfb_general_schedule['pfb_schedule_minute'] ?? NULL) ?? '0';
+		$add['logging']	= $ex_easylists['logging'];
+		$add['order']	= $ex_easylists['order'];
+
+		$dnsblcfg   = PfbConfig::readSection('installedpackages/pfblockerngdnsbl/config');
+		$dnsblcfg[] = $add;
+		// issue #1921: pre-pass legacy reshape -- raw write-back keeps bystander values
+		// byte-identical for pfb_registry_pass()'s rename/grandfather decisions.
+		PfbConfig::writeSectionRawSystem('installedpackages/pfblockerngdnsbl/config', $dnsblcfg);
+	}
+
+	// Remove Previous EasyList configuration
+	PfbConfig::deleteSection('installedpackages/pfblockerngdnsbleasylist');
+}
+
+if ($ufound) {
+	update_status(" saving new changes ... done.\n");
+} else {
+	update_status(" no changes required ... done.\n");
+}
+
+// issue #6119: groups of an earlier version become feeds that exist once and groups of them. After every step that changes the former
+// groups, and before Core starts: its first read would convert them in another process, and this one's next write undo that.
+update_status(" Shared feeds...");
+update_status(pfb_feeds_convert_stored() ? " done.\n" : " failed: config.xml could not be written.\n");
+
 /* #468: 'pfblockerng.sh dnsbl_cache stage' mkdirs the chroot + nullfs mount-point dirs
  * (a fresh RAM-disk /var after an upgrade has none), puts the Resolver hook there and drops the retired chroot files. */
 exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
@@ -584,74 +657,6 @@ update_status(" done.\n");
 update_status("Applying the CrowdSec bouncer service...");
 pfb_crowdsec_resync(tellCore: FALSE);
 update_status(" done.\n");
-
-// Upgrade EasyList to new Format
-update_status(" Upgrading previous EasyLists to new format...");
-$ufound = FALSE;
-$pfb_general_schedule = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
-
-if (!empty(PfbConfig::readSection('installedpackages/pfblockerngdnsbleasylist'))) {
-
-	// Collect all enabled EasyLists
-	$enabled	= array();
-	$ex_easylists	= PfbConfig::readSection('installedpackages/pfblockerngdnsbleasylist/config/0');
-
-	foreach (array_get_path($ex_easylists, 'row', []) as $easylist) {
-		if ($easylist['state'] == 'Enabled') {
-				$enabled[$easylist['header']] = '';
-		}
-	}
-
-	// Load all pfBlockerNG Feeds
-	if (!empty($enabled)) {
-		$pfb_easylist_feeds = pfb_feeds_catalog()['dnsbl']['EasyList']['feeds'] ?? NULL;
-		if ($pfb_easylist_feeds !== NULL) {
-
-			$add			= array();
-			$add['aliasname']	= $ex_easylists['aliasname']	?: 'EasyList';
-			$add['description']	= $ex_easylists['description']	?: '';
-			$add['row']		= array();
-
-			foreach ($pfb_easylist_feeds as $easylist) {
-				if (isset($enabled[$easylist['header']])) {
-					$add['row'][] = array(	'format'	=> 'auto',
-								'state'		=> 'Enabled',
-								'url'		=> $easylist['url'],
-								'header'	=> $easylist['header']);
-					$ufound = TRUE;
-				}
-			}
-		}
-	}
-
-	if ($ufound) {
-		$add['action']	= $ex_easylists['action'];
-		$add['cron']	= $ex_easylists['cron'];
-		$pfb_easylist_weekday = pfb_schedule_numeric_token($ex_easylists['dow'] ?? NULL, 1, 7);
-		$add['schedule_override'] = ($add['cron'] === 'Weekly' && $pfb_easylist_weekday !== NULL) ? 'on' : '';
-		$add['schedule_weekday'] = $pfb_easylist_weekday
-			?? pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_weekday'] ?? NULL, 1, 7) ?? '7';
-		$add['schedule_hour'] = pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_hour'] ?? NULL, 0, 23) ?? '0';
-		$add['schedule_minute'] = pfb_schedule_minute_token($pfb_general_schedule['pfb_schedule_minute'] ?? NULL) ?? '0';
-		$add['logging']	= $ex_easylists['logging'];
-		$add['order']	= $ex_easylists['order'];
-
-		$dnsblcfg   = PfbConfig::readSection('installedpackages/pfblockerngdnsbl/config');
-		$dnsblcfg[] = $add;
-		// issue #1921: pre-pass legacy reshape -- raw write-back keeps bystander values
-		// byte-identical for pfb_registry_pass()'s rename/grandfather decisions.
-		PfbConfig::writeSectionRawSystem('installedpackages/pfblockerngdnsbl/config', $dnsblcfg);
-	}
-
-	// Remove Previous EasyList configuration
-	PfbConfig::deleteSection('installedpackages/pfblockerngdnsbleasylist');
-}
-
-if ($ufound) {
-	update_status(" saving new changes ... done.\n");
-} else {
-	update_status(" no changes required ... done.\n");
-}
 
 // Firefox Doh settings to new DoH settings
 update_status(" Upgrading previous Firefox DoH to new format...");

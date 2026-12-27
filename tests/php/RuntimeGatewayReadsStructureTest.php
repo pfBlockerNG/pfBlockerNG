@@ -132,7 +132,7 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 			foreach (['et_update', 'ccwhite', 'ccblack', 'etblock', 'etmatch', 'p24_max_var', 'p24_dmax_var', 'p24_pmax_var', 'ccexclude'] as $key) {
 				config_set_path("installedpackages/pfblockerngreputation/config/0/{$key}", '');
 			}
-			config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'Beta', 'action' => 'Deny_Both']]);
+			config_set_path('installedpackages/pfblockernggroupsv4/config', [['aliasname' => 'Beta', 'action' => 'Deny_Both']]);
 
 			// Given config.xml without the keys
 			$run();

@@ -46,6 +46,9 @@ $GLOBALS['pfb'] = [];
 $GLOBALS['config'] = [];
 config_set_path('installedpackages/pfblockerngdnsblsettings/config/0',
 	['global_log_mode' => 'override', 'global_log' => 'enabled']);
+foreach (json_decode((string) getenv('PFB_TEST_CONFIG'), TRUE) ?? [] as $path => $value) {
+	config_set_path($path, $value);
+}
 
 // pfblockerng.inc's own file_exists() guard never finds its extras file (PfbConfig and the rest) off-appliance: load it first.
 require_once dirname(__DIR__, 3) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
