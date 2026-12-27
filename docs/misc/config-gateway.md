@@ -436,7 +436,7 @@ Authorization = property of **write**, not call site (generalises
     `Disabled` or 1-64. Default `Disabled`, so an absent key keeps an existing install's behaviour
     (`no_grandfather`); a fresh install is seeded `8` / `32` by `pfb_install_suppression_cidr_seed()`
     (below). `pfb_global()` publishes them as `$pfb['supp_cidr']` / `$pfb['supp_cidr_v6']`, and Core's feed stage
-    resolves each row's limits (`suppressionCidrV4`/`V6` of the `ingest` projection, `go/pfb_core/update/feedstage`): the
+    resolves each row's limits (`suppressionCidrV4`/`V6` of the `ingest` projection, `go/pfb_core/update/feedrun`): the
     list's own numeric `suppression_cidr` (a 3.3 per-list IPv4 field, unchanged) wins over the global IPv4
     limit; IPv6 is global only (the devel-only per-list `suppression_cidr_v6` is no longer read, written or
     rendered, and a stale stored key is ignored); a `geoip` row ignores the global limits and the

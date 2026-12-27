@@ -11,28 +11,18 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 )
 
 // lastUpdated is the closing report's Last Updated List Summaries (issue #4708; the former pfblockerng.sh closingprocess):
 // every enabled feed, whatever the Update's scope, oldest change first, with the time its copy last had new content
-// (feedstage.ChangedStamp) and the server's Last-Modified. It prints on every Update that builds, de-duplication or not.
+// (feedrun.ChangedStamp) and the server's Last-Modified. It prints on every Update that builds, de-duplication or not.
 func (u *updater) lastUpdated() {
-	feeds := u.enabledFeeds()
 	for _, s := range []struct {
 		head, dir string
 		dnsbl     bool
 	}{{"IPv4/6", u.db("original"), false}, {"DNSBL", u.db("dnsbl"), true}} {
-		var names []summaryFeed
-		if u.shared != nil {
-			names = u.shared.summary(s.dnsbl)
-		}
-		for _, f := range feeds {
-			if (f.Kind == "dnsbl") == s.dnsbl && feedstage.ValidName(f.Name) {
-				names = append(names, summaryFeed{f.Name, f.Name})
-			}
-		}
-		if len(names) > 0 {
+		if names := u.shared.summary(s.dnsbl); len(names) > 0 {
 			u.sinks.Line(false, "%s", lastUpdatedSummary(s.head, s.dir, names, u.zone))
 		}
 	}
@@ -55,8 +45,8 @@ func lastUpdatedSummary(head, dir string, feeds []summaryFeed, zone *time.Locati
 		name := f.stem
 		r := row{name: f.name, changed: "none yet", lastMod: "-"}
 		if info, err := os.Stat(filepath.Join(dir, name+".orig")); err == nil { // the files beside a copy that is gone describe nothing
-			text, _ := os.ReadFile(filepath.Join(dir, name+feedstage.ChangedStamp))
-			if secs, since, ok := feedstage.ParseStamp(string(text)); ok {
+			text, _ := os.ReadFile(filepath.Join(dir, name+feedrun.ChangedStamp))
+			if secs, since, ok := feedrun.ParseStamp(string(text)); ok {
 				r.at, r.changed = secs, at(secs)
 				if since {
 					r.changed = "since " + r.changed

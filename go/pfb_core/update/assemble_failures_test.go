@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 )
 
 // GIVEN a feed whose source is gone and an apply that refuses
@@ -91,15 +91,15 @@ func TestAPreScriptThatDoesNotRunCompletesTheOccurrence(t *testing.T) {
 func TestOnlyAFailedTransferIsCounted(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		r    feedstage.Result
+		r    feedrun.Result
 		want bool
 	}{
-		{feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "feed_fetch_failed"}, true},
-		{feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "cancelled"}, false},
-		{feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "baseline_unavailable"}, false},
-		{feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "run_folder_failed"}, false},
-		{feedstage.Result{Disposition: "failed", Stage: "script", Reason: "script_failed"}, false},
-		{feedstage.Result{Disposition: "changed", Stage: "parse"}, false},
+		{feedrun.Result{Outcome: "failed", Stage: "fetch", Reason: "feed_fetch_failed"}, true},
+		{feedrun.Result{Outcome: "failed", Stage: "fetch", Reason: "cancelled"}, false},
+		{feedrun.Result{Outcome: "failed", Stage: "fetch", Reason: "baseline_unavailable"}, false},
+		{feedrun.Result{Outcome: "failed", Stage: "fetch", Reason: "run_folder_failed"}, false},
+		{feedrun.Result{Outcome: "failed", Stage: "script", Reason: "script_failed"}, false},
+		{feedrun.Result{Outcome: "changed", Stage: "parse"}, false},
 	} {
 		if got := failedTransfer(c.r); got != c.want {
 			t.Errorf("failedTransfer(%+v) = %v, want %v", c.r, got, c.want)

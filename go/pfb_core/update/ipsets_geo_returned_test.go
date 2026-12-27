@@ -84,11 +84,11 @@ func TestAnUpdateRecomputesForANewCountryDatabase(t *testing.T) {
 func TestAnIPv6ChangeWithoutTheDatabaseLeavesMaxAlone(t *testing.T) {
 	t.Parallel()
 	s, in := outageFixture(t, map[string]any{"max": true, "maxLimit": int64(2)})
-	in.Settings["feeds/ipv6"]["groups"] = []any{denyOf("C", "Deny_Both")}
+	in.Settings["feeds/ipv6"] = ownFeeds("ipv6", []any{denyOf("C", "Deny_Both")})
 	parsed(t, s, "C_v6", "2606:4700::1\n")
 	country := denyOf("D", "Deny_Both")
 	country["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
-	in.Settings["feeds/ipv4"]["groups"] = append(in.Settings["feeds/ipv4"]["groups"].([]any), country)
+	in.Settings["feeds/ipv4"]["groups"] = append(in.Settings["feeds/ipv4"]["groups"].([]any), ownFeeds("ipv4", []any{country})["groups"].([]any)...)
 	parsed(t, s, "D_v4", "203.0.113.0/28\n")
 	s.Geo = everywhere("US")
 	wantBodies(t, s, in, sets(net24, []string{}))

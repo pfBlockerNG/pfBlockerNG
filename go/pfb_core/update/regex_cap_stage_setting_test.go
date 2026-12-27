@@ -17,7 +17,7 @@ func TestTheLengthCapReachesTheDNSBLStage(t *testing.T) {
 		if err := u.workList(); err != nil {
 			t.Fatal(err)
 		}
-		if got := u.stages["dnsbl"].Config.RegexCap; got != on {
+		if got := u.shared.stage.RegexCap; got != on {
 			t.Errorf("dns.regexCap %v: the DNSBL stage has %v", on, got)
 		}
 	}

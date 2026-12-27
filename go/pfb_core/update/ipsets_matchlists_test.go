@@ -129,7 +129,7 @@ func TestAMatchListThatNoLongerAppliesIsRemoved(t *testing.T) {
 		}, map[string]string{exemptList: exemptText, "pfB_Match_Rep_A_v4.txt": "203.0.113.0/24\n!203.0.113.1\n!203.0.113.2\n!203.0.113.3\n"}},
 		{"a feed that left", func(_ *testing.T, _ IPSets, in IPInput) {
 			in.Settings["policy/ip"]["dMaxLimit"] = int64(1)
-			in.Settings["feeds/ipv4"]["groups"] = []any{denyOf("A", "Deny_Both")}
+			in.Settings["feeds/ipv4"] = ownFeeds("ipv4", []any{denyOf("A", "Deny_Both")})
 		}, map[string]string{exemptList: "198.51.100.0/24\n!198.51.100.1\n!198.51.100.2\n", "pfB_Match_Rep_A_v4.txt": repA}},
 		{"ccwhite Ignore", func(_ *testing.T, _ IPSets, in IPInput) {
 			in.Settings["policy/ip"]["countryWhitelistAction"] = "ignore"
@@ -213,6 +213,12 @@ func TestTheMatchListsGoWithTheLastExcludedCountryWithoutTheDatabase(t *testing.
 	wantGenerated(t, s, "with the database back", map[string]string{})
 }
 
+// becomesCountry has the group of the feed A use a country of the same name and rows in its place.
+func becomesCountry(in IPInput) {
+	entry := rows(rows(in.Settings["feeds/ipv4"]["groups"])[0]["entries"])[0]
+	entry["kind"], entry["ref"], entry["name"] = "country", "A_v4", "A"
+}
+
 // Scenario: a row that becomes a GeoIP row keeps no Match list of Max, also while the country database is missing
 // GIVEN the Match list of Max of a feed, written with the database there
 // WHEN the database is missing and the feed becomes a GeoIP row, with the country still excluded
@@ -223,7 +229,7 @@ func TestTheMatchListGoesWithARowThatBecomesACountrysWithoutTheDatabase(t *testi
 	build(t, s, in)
 	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "198.51.100.0/24\n!198.51.100.1\n!198.51.100.2\n"})
 	s.Geo = nil
-	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	becomesCountry(in)
 	build(t, s, in)
 	wantGenerated(t, s, "as a country's", map[string]string{})
 }
@@ -237,7 +243,7 @@ func TestTheMatchListOfDMaxGoesWithARowThatBecomesACountrysWithoutTheDatabase(t 
 	ofB := "203.0.113.0/24\n!203.0.113.3\n!203.0.113.4\n!203.0.113.5\n"
 	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "203.0.113.0/24\n!203.0.113.1\n!203.0.113.2\n", "pfB_Match_Rep_B_v4.txt": ofB})
 	s.Geo = nil
-	in.Settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	becomesCountry(in)
 	build(t, s, in)
 	wantGenerated(t, s, "as a country's", map[string]string{"pfB_Match_Rep_B_v4.txt": ofB})
 }

@@ -14,17 +14,16 @@ import (
 // today's PHP by tests/php/CoreSettingsScheduleParityTest.php. A case holds the config.xml sections, which only the PHP
 // test reads, the projection values the adapter reads from them, and the model PHP's pfb_schedule_runtime_config() computed from the
 // configuration (null: PHP rejected it), frozen when that function was removed (#4614), each entry under its feed's ID since #6119. Core builds its model from the projections: it must be
-// that model, config_hash included.
+// that model.
 type settingsFixtureCase struct {
 	ID          string                    `json:"id"`
 	Description string                    `json:"description"`
 	Schedule    map[string]any            `json:"schedule"`
 	Feeds       map[string]map[string]any `json:"feeds"`
 	Model       *struct {
-		ConfigHash string   `json:"config_hash"`
-		Scheduled  bool     `json:"scheduled"`
-		Default    Schedule `json:"default"`
-		Entries    []Entry  `json:"entries"` // an Entry's fields read from id, cadence, enabled and override
+		Scheduled bool     `json:"scheduled"`
+		Default   Schedule `json:"default"`
+		Entries   []Entry  `json:"entries"` // an Entry's fields read from id, cadence, enabled and override
 	} `json:"model"`
 }
 
@@ -63,92 +62,11 @@ func TestModelFromSettingsIsTheFrozenModelOnEveryFixtureCase(t *testing.T) {
 				}
 				return
 			}
-			want := Model{ConfigHash: c.Model.ConfigHash, Scheduled: c.Model.Scheduled, Default: c.Model.Default, Entries: c.Model.Entries}
+			want := Model{Scheduled: c.Model.Scheduled, Default: c.Model.Default, Entries: c.Model.Entries}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("%s\nModelFromSettings\n %+v\nfrozen PHP model\n %+v", c.Description, got, want)
 			}
 		})
-	}
-}
-
-// What Core's store serves has Go integers where a decoded document has float64: both build the same model.
-func TestModelFromSettingsTakesIntegersAsTheStoreHoldsThem(t *testing.T) {
-	sched := map[string]any{"scheduledUpdates": true, "weekday": int64(3), "hour": int64(2), "minute": int64(15), "groups": []any{
-		map[string]any{"id": "ipv4/A", "override": true, "weekday": int64(5), "hour": int64(13), "minute": int64(45)}},
-		"categoryUpdates": false, "categoryFrequency": "Never", "categoryProviders": []any{}}
-	feeds := map[string]map[string]any{
-		"feeds/ipv4": {"groups": []any{map[string]any{"name": "A", "action": "Deny_Inbound", "updateFrequency": "EveryDay", "feeds": []any{
-			map[string]any{"header": "F", "state": "enabled", "url": "https://example.org/f"}}}}},
-		"feeds/ipv6":  {"groups": []any{}},
-		"feeds/dnsbl": {"groups": []any{}},
-	}
-	got, err := ModelFromSettings(sched, feeds)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := Entry{ID: "ipv4:F_v4", Cadence: "EveryDay", Enabled: true, Override: &Schedule{Weekday: 5, Hour: 13, Minute: 45}}
-	if got.Default != (Schedule{Weekday: 3, Hour: 2, Minute: 15}) || len(got.Entries) != 3 || !reflect.DeepEqual(got.Entries[0], want) {
-		t.Errorf("ModelFromSettings = %+v, want the default 3/2/15 and %+v first", got, want)
-	}
-}
-
-// A value the settings store never serves is an error, not a model and not a panic.
-func TestModelFromSettingsRefusesWhatTheStoreNeverServes(t *testing.T) {
-	good := func() (map[string]any, map[string]map[string]any) {
-		return map[string]any{"scheduledUpdates": true, "weekday": 7.0, "hour": 0.0, "minute": 0.0, "groups": []any{},
-				"categoryUpdates": false, "categoryFrequency": "Never", "categoryProviders": []any{}},
-			map[string]map[string]any{"feeds/ipv4": {"groups": []any{}}, "feeds/ipv6": {"groups": []any{}}, "feeds/dnsbl": {"groups": []any{}}}
-	}
-	sched, feeds := good()
-	if _, err := ModelFromSettings(sched, feeds); err != nil {
-		t.Fatalf("the control is refused: %v", err)
-	}
-	for name, spoil := range map[string]func(sched map[string]any, feeds map[string]map[string]any){
-		"scheduledUpdates a string":  func(s map[string]any, _ map[string]map[string]any) { s["scheduledUpdates"] = "on" },
-		"weekday a string":           func(s map[string]any, _ map[string]map[string]any) { s["weekday"] = "7" },
-		"weekday 8":                  func(s map[string]any, _ map[string]map[string]any) { s["weekday"] = 8.0 },
-		"minute 20":                  func(s map[string]any, _ map[string]map[string]any) { s["minute"] = 20.0 },
-		"hour a fraction":            func(s map[string]any, _ map[string]map[string]any) { s["hour"] = 1.5 },
-		"groups not a list":          func(s map[string]any, _ map[string]map[string]any) { s["groups"] = "x" },
-		"a group not an object":      func(s map[string]any, _ map[string]map[string]any) { s["groups"] = []any{"x"} },
-		"categoryFrequency unknown":  func(s map[string]any, _ map[string]map[string]any) { s["categoryFrequency"] = "Daily" },
-		"a provider not an object":   func(s map[string]any, _ map[string]map[string]any) { s["categoryProviders"] = []any{1.0} },
-		"a feeds projection missing": func(_ map[string]any, f map[string]map[string]any) { delete(f, "feeds/dnsbl") },
-		"a feeds groups missing":     func(_ map[string]any, f map[string]map[string]any) { f["feeds/ipv4"] = map[string]any{} },
-		"a feed state unknown": func(_ map[string]any, f map[string]map[string]any) {
-			f["feeds/ipv4"] = map[string]any{"groups": []any{map[string]any{"name": "A", "action": "Disabled", "updateFrequency": "Never",
-				"feeds": []any{map[string]any{"header": "F", "state": "on", "url": "u"}}}}}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			sched, feeds := good()
-			spoil(sched, feeds)
-			if m, err := ModelFromSettings(sched, feeds); err == nil {
-				t.Errorf("ModelFromSettings accepted it: %+v", m)
-			}
-		})
-	}
-	if _, err := ModelFromSettings(nil, nil); err == nil {
-		t.Error("ModelFromSettings(nil, nil) accepted it")
-	}
-}
-
-// Which fault ModelFromSettings reports does not depend on map order: with several bad slot fields it names the first of
-// weekday, hour and minute, so a log line and a test see the same one every time.
-func TestModelFromSettingsNamesTheFirstBadSlotFieldEveryTime(t *testing.T) {
-	feeds := map[string]map[string]any{"feeds/ipv4": {"groups": []any{}}, "feeds/ipv6": {"groups": []any{}}, "feeds/dnsbl": {"groups": []any{}}}
-	for i := 0; i < 50; i++ {
-		general := map[string]any{"scheduledUpdates": true, "weekday": "x", "hour": "y", "minute": "z", "groups": []any{},
-			"categoryUpdates": false, "categoryFrequency": "Never", "categoryProviders": []any{}}
-		if _, err := ModelFromSettings(general, feeds); err == nil || err.Error() != "schedule: weekday is not a whole number" {
-			t.Fatalf("run %d: the default slot's fault = %v, want the weekday's", i, err)
-		}
-		group := map[string]any{"id": "ipv4/A", "override": true, "weekday": "x", "hour": "y", "minute": "z"}
-		sched := map[string]any{"scheduledUpdates": true, "weekday": 7.0, "hour": 0.0, "minute": 0.0, "groups": []any{group},
-			"categoryUpdates": false, "categoryFrequency": "Never", "categoryProviders": []any{}}
-		if _, err := ModelFromSettings(sched, feeds); err == nil || err.Error() != "schedule: groups[0].weekday is not a whole number" {
-			t.Fatalf("run %d: the group slot's fault = %v, want the weekday's", i, err)
-		}
 	}
 }
 
@@ -217,10 +135,35 @@ func TestTheModelOfSharedFeedsHasTheirOwnSchedules(t *testing.T) {
 		"an unknown frequency": func() { feeds["feeds/ipv4"]["feeds"].([]any)[0].(map[string]any)["updateFrequency"] = "05hours" },
 		"no hour":              func() { delete(feeds["feeds/ipv4"]["feeds"].([]any)[0].(map[string]any), "hour") },
 		"no default time":      func() { delete(sched, "minute") },
+		"a text as weekday":    func() { sched["weekday"] = "7" },
+		"a fraction as hour":   func() { sched["hour"] = 1.5 },
+		"a text as the switch": func() { sched["scheduledUpdates"] = "on" },
 	} {
 		sched, feeds = settings()
 		if spoil(); func() bool { _, err := ModelFromSettings(sched, feeds); return err == nil }() {
 			t.Errorf("%s is accepted", name)
+		}
+	}
+}
+
+// The DNSBL Categories have the update frequencies of a feed (issue #6101).
+func TestModelFromSettingsTakesEveryFrequencyOfTheCategories(t *testing.T) {
+	for cadence := range cadenceHours {
+		sched := map[string]any{"scheduledUpdates": true, "weekday": int64(7), "hour": int64(0), "minute": int64(15), "categoryUpdates": true,
+			"categoryFrequency": cadence, "categoryProviders": []any{map[string]any{"id": "ut1", "title": "UT1", "selected": true}}}
+		use := []any{map[string]any{"kind": "category", "ref": "ut1/adult", "enabled": true}}
+		feeds := map[string]map[string]any{"feeds/dnsbl": {"feeds": []any{}, "groups": []any{map[string]any{"name": "G", "action": "unbound", "entries": use}}}}
+		m, err := ModelFromSettings(sched, feeds)
+		if err != nil {
+			t.Errorf("%s: %v", cadence, err)
+			continue
+		}
+		want := Entry{ID: "extra:bl", Cadence: cadence, Enabled: true}
+		if cadence == "Never" {
+			want = Entry{ID: "extra:bl", Cadence: "EveryDay"}
+		}
+		if got := m.Entries[len(m.Entries)-1]; got != want || m.Default != (Schedule{7, 0, 15}) {
+			t.Errorf("%s: the entry is %+v, want %+v; the default time is %+v", cadence, got, want, m.Default)
 		}
 	}
 }

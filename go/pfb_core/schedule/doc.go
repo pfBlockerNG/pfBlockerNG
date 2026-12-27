@@ -15,8 +15,6 @@
 //	Reserve         pfb_schedule_reserve (set_pending, then a newer planned occurrence replaces an older pending one)
 //	RecordOutcome   pfb_schedule_state_record_outcome
 //	RecordOutcomes  pfb_schedule_state_record_outcome for many ids, with one validation and copy of the state
-//	RuntimeModel    pfb_schedule_runtime_model, pfb_schedule_runtime_hash_projection and pfb_group_action_valid
-//	BlacklistExtra  the extra:bl derivation of pfb_schedule_runtime_config
 //
 // Instants are Unix seconds; a schedule is read in the *time.Location the caller passes.
 package schedule

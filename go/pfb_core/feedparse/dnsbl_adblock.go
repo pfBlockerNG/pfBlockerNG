@@ -80,7 +80,7 @@ func (t *ICANNTLDs) Len() int {
 	return len(t.set)
 }
 
-// String names the set by its size and digest: a parse setting (feedstage's reuse record) without the whole list.
+// String names the set by its size and digest: a parse setting (feedrun's reuse record) without the whole list.
 func (t *ICANNTLDs) String() string {
 	if t == nil {
 		return "no ICANN TLDs"

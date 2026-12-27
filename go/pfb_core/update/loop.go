@@ -19,8 +19,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
 // Loop selects the Core Updater loop (docs/specs/go-updater-pipeline.md section 3, issue #4038) for an Update and holds the
@@ -156,16 +154,13 @@ type updater struct {
 	requested                                    *apply.Request
 	geoMarker, geoFailed                         bool // geoip.update at the work list; a GeoIP consumer failed
 	store                                        *resources.Store
-	stages                                       map[string]*feedstage.Stage
 	extras                                       Extras
 	extrasOut                                    ExtrasOutcome
-	plan                                         worklist.Plan   // with shared, its Decision alone
-	shared                                       *sharedLists    // the lists of shared feeds, nil without them
-	changed                                      map[string]bool // the feeds (names) parsed this Update; with shared feeds the stems, those of PendingFeeds too
-	markers                                      map[string]bool // Blacklist provider markers: whether the marker stays
+	building                                     bool            // this Update builds and publishes: stages 8 to 16
+	shared                                       sharedLists     // the feeds and their lists
+	changed                                      map[string]bool // the stems of the feeds parsed this Update, and of PendingFeeds
 	issues                                       []apply.Issue
-	works                                        map[string][]Failure   // the work this Update did, and what of it failed (did)
-	refusedScripts                               map[refusedScript]bool // the list scripts this Update named refused
+	works                                        map[string][]Failure // the work this Update did, and what of it failed (did)
 	dnsblOut                                     DNSBLOut
 	geoSetsOut                                   []GeoSet
 	ipOut                                        IPOut
@@ -178,7 +173,7 @@ type updater struct {
 
 // run runs the stages in order and stops at the first that fails; ErrDeferred is a skipped Update.
 func (u *updater) run() error {
-	u.changed, u.markers = map[string]bool{}, map[string]bool{}
+	u.changed = map[string]bool{}
 	defer func() {
 		u.finish()
 		for _, c := range u.closers {

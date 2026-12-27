@@ -32,7 +32,7 @@ import (
 // geoip.update says that there is country data its consumers have not used: a download leaves it, and so does each conversion that
 // succeeds, with or without a download. The stage never removes it: the continent sets and the geoip-format feeds read it later in the Update, as
 // today (apply.inc:3844; removed at the end of the pass, :4282). The caller clears it with ClearGeoIPUpdate once those
-// consumers have succeeded (sub-slice 9i). Ordering: the work list (stage 3) reads worklist.Input.GeoIPChanged before
+// consumers have succeeded (sub-slice 9i). Ordering: the plan of the lists (stage 3) reads the marker before
 // this stage sets ExtrasOutcome.GeoIPChanged, so the caller gives stage 3 the persisted marker's presence (a change
 // an earlier Update converted and whose consumers have not yet succeeded), and this Update's own conversion reaches
 // stages 11 and 12 through ExtrasOutcome.GeoIPChanged.
@@ -62,9 +62,9 @@ type ExtrasOutcome struct {
 	// failed, and an extra:bl, due or not, that downloaded the archives of all selected providers or was told that they had not changed. Unchecked: a due extra:dcc that succeeded
 	// without asking MaxMind, and a due extra:bl without a provider's archive (its feed names no file). Attempted: the other due ones, which failed or had nothing to run.
 	Succeeded, Unchecked, Attempted []string
-	// GeoIPChanged: the country conversion published new country lists (worklist.Input.GeoIPChanged, GeoSets.GeoIPChanged).
+	// GeoIPChanged: the country conversion published new country lists (GeoSets.GeoIPChanged).
 	GeoIPChanged bool
-	// Changed: extra:dcc changed Extras data (today's $dcc_changed, worklist.Input.ExtrasChanged), or a country conversion succeeded.
+	// Changed: extra:dcc changed Extras data (today's $dcc_changed), or a country conversion succeeded.
 	Changed bool
 	// Rows are the downloads that ran, and Converted whether the last country conversion that ran succeeded; nil: none ran.
 	Rows      []feedfetch.ExtrasRow

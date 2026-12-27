@@ -261,7 +261,7 @@ See `legacy/ADRs/ADR_62_DNSBL_Unified_Line_Parsing/`.
 
 ### DNSBL interchange format — compact NDJSON (issues #1083 and #1177)
 
-Core's DNSBL feed stage (`go/pfb_core/update/feedstage`) writes each feed's parsed rows as `<name>.parsed.ndjson`: one
+Core's DNSBL feed stage (`go/pfb_core/update/feedrun`) writes each feed's parsed rows as `<name>.parsed.ndjson`: one
 JSON value per physical line, a compact two-string array with one of two tags.
 
 ```text
@@ -2382,7 +2382,7 @@ validator sidecars in `store.go`; issue #3977 retired PHP's `pfb_download()` and
 
 **Last new content — `{header}.orig.changed`** (issue #4708). Core's feed stage stamps the time a feed's
 published copy was last replaced by different bytes: Unix seconds, written in the same run commit that publishes
-the new copy (`go/pfb_core/update/feedstage/publish.go`, `stampCopy`), so a KILL never splits the stamp from its copy.
+the new copy (`go/pfb_core/update/feedrun/files.go`, `stampCopy`), so a KILL never splits the stamp from its copy.
 The stamp follows the stored copy (`{header}.orig`, after decompression), not the wire digest
 (`{header}.orig.xxhash128`): a mirror that only recompresses the same file does not look fresh. A byte-identical
 download keeps the stamp, whatever its `Last-Modified` or modification time; a change to a header timestamp alone is

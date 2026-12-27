@@ -23,12 +23,10 @@ var sectionKeys = map[string][]string{
 	"state_valid":     {"id", "description", "input", "expect"},
 	"set_pending":     {"id", "description", "state", "occurrences", "expect"},
 	"record_outcome":  {"id", "description", "state", "item", "outcome", "now", "expected_occurrence", "expect"},
-	"model":           {"id", "description", "general", "sections", "extras", "expect"},
-	"blacklist":       {"id", "description", "blacklist", "expect"},
 }
 
 var sectionOrder = []string{"next_occurrence", "plan", "extra_plan", "next_due", "state_valid", "set_pending",
-	"record_outcome", "model", "blacklist"}
+	"record_outcome"}
 
 type corpusCase struct {
 	section string
@@ -324,64 +322,6 @@ func TestScheduleCorpus(t *testing.T) {
 					t.Fatalf("record_outcome/%s: %v", c.id, err)
 				}
 				check(t, c, c.state(t, "expect"), got)
-			case "model":
-				var general, sections map[string]any
-				var extras *struct {
-					DCC bool `json:"dcc"`
-					BL  BL   `json:"bl"`
-				}
-				c.strict(t, "general", &general)
-				c.strict(t, "sections", &sections)
-				c.strict(t, "extras", &extras)
-				var ex *Extras
-				if extras != nil {
-					ex = &Extras{DCC: extras.DCC, BL: extras.BL}
-				}
-				got, err := RuntimeModel(general, sections, ex)
-				var reject struct {
-					Reject *string `json:"reject"`
-				}
-				_ = json.Unmarshal(c.raw["expect"], &reject)
-				if reject.Reject != nil {
-					check(t, c, *reject.Reject, fmt.Sprint(err))
-					return
-				}
-				var want struct {
-					Scheduled  bool          `json:"scheduled"`
-					Default    Schedule      `json:"default"`
-					Entries    []corpusEntry `json:"entries"`
-					ConfigHash string        `json:"config_hash"`
-				}
-				c.strict(t, "expect", &want)
-				if err != nil {
-					t.Fatalf("model/%s: %v", c.id, err)
-				}
-				wantModel := Model{ConfigHash: want.ConfigHash, Scheduled: want.Scheduled, Default: want.Default, Entries: []Entry{}}
-				for _, e := range want.Entries {
-					wantModel.Entries = append(wantModel.Entries, e.entry())
-				}
-				if got.Entries == nil {
-					got.Entries = []Entry{}
-				}
-				check(t, c, wantModel, got)
-			case "blacklist":
-				var section map[string]any
-				c.strict(t, "blacklist", &section)
-				got, err := BlacklistExtra(section)
-				var want struct {
-					Reject  *string `json:"reject"`
-					Enabled bool    `json:"enabled"`
-					Cadence string  `json:"cadence"`
-				}
-				c.strict(t, "expect", &want)
-				if want.Reject != nil {
-					check(t, c, *want.Reject, fmt.Sprint(err))
-					return
-				}
-				if err != nil {
-					t.Fatalf("blacklist/%s: %v", c.id, err)
-				}
-				check(t, c, BL{Enabled: want.Enabled, Cadence: want.Cadence}, got)
 			}
 		})
 	}

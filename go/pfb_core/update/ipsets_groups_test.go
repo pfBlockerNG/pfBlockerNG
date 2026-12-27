@@ -123,7 +123,7 @@ func TestTheListsOfEachPublishedAliasAreWritten(t *testing.T) {
 		}
 	}
 	build(t, s, in)
-	written(`{"pfB_A_v4":["deny/A1_v4","deny/A2_v4","deny/A_custom_v4"],"pfB_A_v6":["match/A1_v6"],"pfB_Asia_v4":["deny/pfB_Asia_v4"],"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"],"pfB_N_v4":["native/N1_v4"]}`)
+	written(`{"pfB_A_v4":["deny/A.A1_v4","deny/A.A2_v4","deny/A.A_custom_v4 typed"],"pfB_A_v6":["match/A.A1_v6"],"pfB_Asia_v4":["deny/pfB_Asia_v4"],"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"],"pfB_N_v4":["native/N.N1_v4"]}`)
 	digest := listsDigest(t, s)
 	build(t, s, in)
 	if got := listsDigest(t, s); got != digest {
@@ -150,7 +150,7 @@ func TestADNSBLUpdateWritesTheListOfDNSBLIP(t *testing.T) {
 	touch(t, dnsblip, "198.51.100.1\n")
 	build(t, s, IPInput{Settings: settings, DNSBLIPOnly: true,
 		DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: dnsblip}}})
-	want := `{"pfB_A_v4":["deny/F_v4"],"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"]}`
+	want := `{"pfB_A_v4":["deny/A.F_v4"],"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"]}`
 	if b, err := os.ReadFile(filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile)); err != nil || string(b) != want {
 		t.Errorf("expected %s, actual %s (%v)", want, b, err)
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 const testPSL = "// ===BEGIN ICANN DOMAINS===\ncom\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\nblogspot.com\n// ===END PRIVATE DOMAINS===\n"
@@ -58,7 +59,7 @@ func staged(t *testing.T, s DNSBLSet, name string, domains ...string) {
 }
 
 func dnsblPolicy(extra map[string]any) map[string]any {
-	p := map[string]any{"enabled": true, "logging": "disabled_log", "blacklistLogging": "disabled_log", "groups": []any{},
+	p := map[string]any{"enabled": true, "logging": "disabled_log", "groups": []any{},
 		"whitelist": []any{}, "top1m": false, "tldBlacklist": []any{}, "tldExclusions": []any{}, "safeSearch": false,
 		"safeSearchYoutube": "Disable", "safeSearchDoh": false, "safeSearchDohList": []any{}, "dnsblIpAction": "Disabled"}
 	maps.Copy(p, extra)
@@ -66,7 +67,7 @@ func dnsblPolicy(extra map[string]any) map[string]any {
 }
 
 func dnsblSettings(groups []any, policy map[string]any) map[string]map[string]any {
-	return map[string]map[string]any{"feeds/dnsbl": {"groups": groups}, "policy/dnsbl": policy, "dns": {"tldWildcard": false, "pfbDnsEnabled": true},
+	return map[string]map[string]any{"feeds/dnsbl": ownFeeds("dnsbl", groups), "policy/dnsbl": policy, "dns": {"tldWildcard": false, "pfbDnsEnabled": true},
 		"schedule": {"categoryUpdates": false, "categoryProviders": []any{}}}
 }
 
@@ -123,33 +124,37 @@ func bodyLines(t *testing.T, store *resources.Store, id string) []string {
 }
 
 // WHEN DNSBL feeds are configured THEN they are published in today's walk order (primary groups first, the later one first;
-// then the Blacklist categories; then the other groups), each group's rows then its custom list, with the group as
+// then the other groups), each group's rows then its custom list, with the group as
 // DNSBL_<name>, its effective logging as the manifest flag, its TOP1M box, a permit row's mode and a custom list as user;
 // a disabled group or row, and a feed without its parsed rows, are left out; the request's groups carry the entries and
 // whether a feed of theirs was parsed this Update.
 func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
-	for _, name := range []string{"UT1_ads", "UT1_adult_x", "AdsA", "AdsP", "Ads_custom", "MalA", "PriA", "Pri2A", "OffA", "Gone"} {
+	for _, name := range []string{"category-ut1-ads", "category-ut1-adult_x", "category-sb-a", "AdsA", "AdsP", "Ads_custom", "MalA", "PriA", "Pri2A", "OffA", "Gone"} {
 		staged(t, s, name, strings.ToLower(name)+".example", "x."+strings.ToLower(name)+".example")
 	}
 	settings := dnsblSettings([]any{
+		dnsblGroup("UT1", "unbound", ""),
 		dnsblGroup("Ads", "unbound", "c.example", dnsblFeed("AdsA", "enabled", "deny"), dnsblFeed("AdsDis", "disabled", "deny"),
 			dnsblFeed("AdsP", "hold", "permit"), dnsblFeed("AdsNone", "enabled", "deny")),
 		dnsblGroup("Pri", "unbound", "", dnsblFeed("PriA", "flex", "deny")),
 		dnsblGroup("Off", "Disabled", "", dnsblFeed("OffA", "enabled", "deny")),
 		dnsblGroup("Mal", "unbound", "", dnsblFeed("MalA", "enabled", "deny")),
 		dnsblGroup("Pri2", "unbound", "", dnsblFeed("Pri2A", "enabled", "deny")),
-	}, dnsblPolicy(map[string]any{"logging": "nxdomain", "blacklistLogging": "nodata_log", "groups": []any{
+	}, dnsblPolicy(map[string]any{"logging": "nxdomain", "groups": []any{
+		map[string]any{"name": "UT1", "logging": "nodata_log", "primary": true, "top1mFilter": false},
 		map[string]any{"name": "Ads", "logging": "disabled", "primary": false, "top1mFilter": true},
 		map[string]any{"name": "Pri", "logging": "disabled_log", "primary": true, "top1mFilter": false},
 		map[string]any{"name": "Mal", "logging": "nxdomain_log", "primary": false, "top1mFilter": false},
 		map[string]any{"name": "Pri2", "logging": "nodata", "primary": true, "top1mFilter": false},
 	}}))
 	settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
-		map[string]any{"id": "ut1", "selected": true, "categories": "ads,adult-x", "title": "UT1"},
-		map[string]any{"id": "sb", "selected": false, "categories": "a", "title": "SB"},
+		map[string]any{"id": "ut1", "selected": true, "title": "UT1"},
+		map[string]any{"id": "sb", "selected": false, "title": "SB"},
 	}}
+	settings["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)["entries"] = []any{entryOf("category", "ut1/ads", "deny"),
+		entryOf("category", "ut1/adult-x", "deny"), entryOf("category", "sb/a", "deny")}
 
 	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings, Changed: map[string]bool{"AdsP": true, "OffA": true}})
 	if err != nil {
@@ -191,7 +196,7 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 	if out.DNSBL == nil || out.DNSBL.Generation != reply.Generation || !reflect.DeepEqual(out.DNSBL.Groups, wantGroups) {
 		t.Errorf("DNSBL = %+v, want generation %d and groups %+v", out.DNSBL, reply.Generation, wantGroups)
 	}
-	// Gone is configured nowhere and OffA's group is Disabled: their files are removed, which the log says and no notice (issue #6119)
+	// Gone is configured nowhere, OffA's group is Disabled and the provider of sb/a is not selected: their files are removed, which the log says and no notice (issue #6119)
 	if len(out.Issues) != 0 {
 		t.Errorf("issues = %+v, want none", out.Issues)
 	}
@@ -362,7 +367,7 @@ func TestFeedBodiesAndLeftOutRowsMatchTheAssemblerParityFixture(t *testing.T) {
 					}
 					text.WriteString(str + "\n")
 				}
-				if feedNameOK(f.Header) {
+				if feedset.ValidStem(f.Header) {
 					touch(t, filepath.Join(s.FeedDir, f.Header+".parsed.ndjson"), text.String())
 				}
 				feeds = append(feeds, dnsblFeed(f.Header, "enabled", "deny"))
@@ -394,10 +399,6 @@ func TestFeedBodiesAndLeftOutRowsMatchTheAssemblerParityFixture(t *testing.T) {
 	if ran < 8 {
 		t.Fatalf("%d parity cases ran, want at least 8", ran)
 	}
-}
-
-func feedNameOK(name string) bool {
-	return name != "" && !strings.ContainsAny(name, "/.-")
 }
 
 // WHEN DNSBLIP is on THEN its lists are the DNSBL feeds' side lists concatenated in today's order (by the name of the
@@ -464,14 +465,14 @@ func TestDNSBLIPIsBuiltFromTheFeedsSideLists(t *testing.T) {
 	}
 }
 
-// WHEN a DNSBL feed leaves the configuration (its row or group removed or disabled, or its Blacklist category deselected)
+// WHEN a DNSBL feed leaves the configuration (its row or group removed or disabled, or its category taken out of the group)
 // THEN its files are removed from the feed folder, as today's removed-list cleanup does, and its body leaves the store;
 // a configured feed's files, a file of no feed and another folder's files stay. WHEN DNSBL is off THEN every dnsbl/*
 // resource leaves the store and no DNSBL object is given to the apply.
 func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
-	for _, name := range []string{"Keep", "Gone", "Dis", "UT1_x"} {
+	for _, name := range []string{"Keep", "Gone", "Dis", "category-ut1-x"} {
 		staged(t, s, name, strings.ToLower(name)+".example")
 		touch(t, filepath.Join(s.FeedDir, name+".orig"), "raw\n")
 		touch(t, filepath.Join(s.FeedDir, name+".orig.changed"), "1700000000") // issue #4708: its change stamp goes with it
@@ -481,7 +482,9 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"), dnsblFeed("Gone", "enabled", "deny"),
 		dnsblFeed("Dis", "enabled", "deny"))}, dnsblPolicy(nil))
 	settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
-		map[string]any{"id": "ut1", "selected": true, "categories": "x", "title": "UT1"}}}
+		map[string]any{"id": "ut1", "selected": true, "title": "UT1"}}}
+	g := settings["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)
+	g["entries"] = append(g["entries"].([]any), entryOf("category", "ut1/x", "deny"))
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
@@ -491,8 +494,7 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 		}
 	}
 
-	settings["feeds/dnsbl"]["groups"] = []any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"), dnsblFeed("Dis", "disabled", "deny"))}
-	settings["schedule"]["categoryProviders"] = []any{map[string]any{"id": "ut1", "selected": false, "categories": "x", "title": "UT1"}}
+	settings["feeds/dnsbl"] = ownFeeds("dnsbl", []any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"), dnsblFeed("Dis", "disabled", "deny"))})
 	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})
 	if err != nil {
 		t.Fatal(err)

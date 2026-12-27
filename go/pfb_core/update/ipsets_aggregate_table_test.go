@@ -47,7 +47,7 @@ func TestCIDRAggregationMergesATableAcrossItsFeeds(t *testing.T) {
 				}
 			}
 			for name, text := range lists {
-				if b, _ := os.ReadFile(filepath.Join(s.Folders[class], name+".txt")); string(b) != text {
+				if b, _ := os.ReadFile(filepath.Join(s.Folders[class], "G."+name+".txt")); string(b) != text {
 					t.Errorf("CIDR Aggregation %v, %s/%s.txt: expected %q, actual %q", agg, class, name, text, b)
 				}
 			}
@@ -85,7 +85,7 @@ func TestAFeedsListKeepsTheProvidersEntries(t *testing.T) {
 					t.Errorf("%s, ip-set/%s/%s: expected %q, actual %q", class, name, family, c.whole, got)
 				}
 			}
-			for _, name := range []string{"F", "pfB_Asia", "DNSBLIP"} {
+			for _, name := range []string{"G.F", "pfB_Asia", "DNSBLIP"} {
 				want := c.rows
 				if class == "deny" && family == "ipv4" && name != "pfB_Asia" {
 					want = c.whole + "\n"
@@ -242,7 +242,7 @@ func TestAMergedTableHoldsExactlyTheAddressesOfItsLists(t *testing.T) {
 			for _, class := range classes {
 				var listed, fixed []netip.Prefix // of every list, and of the custom ones
 				for _, name := range []string{class + "A", class + "B", class + "C", "G" + class + "_custom"} {
-					b, err := os.ReadFile(filepath.Join(s.Folders[class], name+suffix+".txt"))
+					b, err := os.ReadFile(filepath.Join(s.Folders[class], "G"+class+"."+name+suffix+".txt"))
 					if err != nil && !(os.IsNotExist(err) && strings.HasSuffix(name, "_custom")) { // only some rounds have one
 						t.Fatal(err)
 					}

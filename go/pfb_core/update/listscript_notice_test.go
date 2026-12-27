@@ -7,73 +7,47 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
-// Owner decision: an Update that refuses a feed's list script tells the user once, with a notice and a notification
-// that name the group and the script; the apply files them from this issue. WHEN several feeds of one group, of each kind,
-// name refused scripts THEN the Update's request holds one list_script_refused issue per kind, group, slot and script, with
-// the group and script in its message; WHEN a feed's script is accepted THEN it raises none. A feed the Update does not run
-// (Stopped) is still named: its script would not run either.
-func TestARefusedListScriptRaisesOneIssuePerGroupAndScriptPerUpdate(t *testing.T) {
+// Owner decision: an Update that refuses a list's script tells the user, with a notice and a notification that name the feed and the script;
+// the apply files them from this issue. WHEN feeds of each kind name refused scripts THEN each list, slot and script has one
+// list_script_refused issue, of the set of the feed's first group when it has one, and one failure; WHEN a feed's script is accepted THEN it
+// has none.
+func TestARefusedListScriptRaisesOneIssuePerFeedAndScript(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "ip_pre_ok.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stage := &feedstage.Stage{Paths: feedstage.Paths{ScriptDirs: []string{dir}}}
-	feed := func(kind, name, group, pre, post string) worklist.Item {
-		return worklist.Item{Stopped: "not_run_here", Feed: feedstage.Feed{ID: kind + ":" + name, Kind: kind, Name: name,
-			Group: group, PreScript: pre, PostScript: post}}
+	list := func(kind, name, pre, post string) *feedset.List {
+		return &feedset.List{Kind: kind, Stem: name, Name: name, PreScript: pre, PostScript: post}
 	}
-	u := &updater{stages: map[string]*feedstage.Stage{"ipv4": stage, "ipv6": stage, "dnsbl": stage}, plan: worklist.Plan{Items: []worklist.Item{
-		feed("ipv4", "A_v4", "G", "pfblockerng.sh", ""),
-		feed("ipv4", "B_v4", "G", "pfblockerng.sh", ""),
-		feed("ipv4", "C_v4", "H", "ip_pre_ok.sh", ""),
-		feed("dnsbl", "D", "DNSBL_G", "", "ip_post_x.sh"),
-		feed("dnsbl", "E", "DNSBL_G", "", "ip_post_x.sh"),
-		feed("ipv4", "F_v4", "I", "ip_pre_pfB_Gone.star", ""),
-	}}}
-	if err := u.runFeeds("ipv4", "ipv6", "dnsbl"); err != nil {
-		t.Fatal(err)
+	lists := []*feedset.List{list("ipv4", "A", "pfblockerng.sh", ""), list("ipv6", "B", "pfblockerng.sh", ""), list("ipv4", "C", "ip_pre_ok.sh", ""),
+		list("dnsbl", "D", "", "ip_post_x.sh"), list("ipv4", "F", "ip_pre_pfB_Gone.star", "ip_post_gone.sh")}
+	u := &updater{shared: sharedLists{stage: &feedrun.Stage{ScriptDirs: []string{dir}}, set: feedset.Set{Lists: lists, Groups: []feedset.Group{
+		{Kind: "ipv6", Name: "G6", Uses: []feedset.Use{{List: lists[1]}}}, {Kind: "ipv6", Name: "H6", Uses: []feedset.Use{{List: lists[1]}}},
+		{Kind: "dnsbl", Name: "G", Uses: []feedset.Use{{List: lists[3]}}}}}}}
+	for _, l := range lists {
+		u.refusedListScripts(l)
+	}
+	const refused = " is not a list script of this group type and slot, or its file no longer exists; "
+	issue := func(resource, message string) apply.Issue {
+		return apply.Issue{Resource: resource, Stage: "script", Code: "list_script_refused", Message: message}
 	}
 	want := []apply.Issue{
-		{Resource: "feed/ipv4:A_v4", Stage: "script", Code: "list_script_refused",
-			Message: "[ G ] pre-script 'pfblockerng.sh' is not a list script of this group type and slot, or its file no longer exists; the lists of the feeds that use it are not updated and their last ones stay"},
-		{Resource: "feed/dnsbl:D", Stage: "script", Code: "list_script_refused",
-			Message: "[ DNSBL_G ] post-script 'ip_post_x.sh' is not a list script of this group type and slot, or its file no longer exists; it was skipped"},
-		{Resource: "feed/ipv4:F_v4", Stage: "script", Code: "list_script_refused",
-			Message: "[ I ] pre-script 'ip_pre_pfB_Gone.star' is not a list script of this group type and slot, or its file no longer exists; the lists of the feeds that use it are not updated and their last ones stay"},
+		issue("feed/ipv4:A", "[ A_v4 ] pre-script 'pfblockerng.sh'"+refused+"the list is not updated and its last one stays"),
+		issue("ip-set/G6/ipv6", "[ B_v6 ] pre-script 'pfblockerng.sh'"+refused+"the list is not updated and its last one stays"),
+		issue("feed/dnsbl:D", "[ D ] post-script 'ip_post_x.sh'"+refused+"it was skipped"),
+		issue("feed/ipv4:F", "[ F_v4 ] pre-script 'ip_pre_pfB_Gone.star'"+refused+"the list is not updated and its last one stays"),
+		issue("feed/ipv4:F", "[ F_v4 ] post-script 'ip_post_gone.sh'"+refused+"it was skipped"),
 	}
 	if !reflect.DeepEqual(u.issues, want) {
 		t.Fatalf("issues\n got  %+v\n want %+v", u.issues, want)
 	}
-}
-
-// WHEN a refused script's feed belongs to a group's set THEN the issue names the set (ip-set/<group>/<family>), as every
-// other issue of that feed does; WHEN two groups' names and scripts read the same once joined with "|" THEN each is named.
-func TestARefusedListScriptNamesItsGroupsSetAndEachGroupOnce(t *testing.T) {
-	stage := &feedstage.Stage{Paths: feedstage.Paths{ScriptDirs: []string{t.TempDir()}}}
-	item := func(kind, name, group, pre, post string) worklist.Item {
-		return worklist.Item{Stopped: "not_run_here", Feed: feedstage.Feed{ID: kind + ":" + name, Kind: kind, Name: name,
-			Group: group, PreScript: pre, PostScript: post}}
-	}
-	u := &updater{stages: map[string]*feedstage.Stage{"ipv4": stage, "ipv6": stage},
-		snap: map[string]map[string]any{"feeds/ipv6": {"groups": []any{map[string]any{"name": "G6",
-			"feeds": []any{map[string]any{"header": "F"}}}}}},
-		plan: worklist.Plan{Items: []worklist.Item{
-			item("ipv6", "F_v6", "G6", "pfblockerng.sh", ""),
-			item("ipv4", "X_v4", "A", "B|post|C", ""),
-			item("ipv4", "Y_v4", "A|pre|B", "", "C"),
-		}}}
-	if err := u.runFeeds("ipv4", "ipv6"); err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, issue := range u.issues {
-		got = append(got, issue.Resource)
-	}
-	if want := []string{"ip-set/G6/ipv6", "feed/ipv4:X_v4", "feed/ipv4:Y_v4"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("resources %q, want %q", got, want)
+	for work, n := range map[string]int{"scripts/ipv4:A": 1, "scripts/ipv6:B": 1, "scripts/ipv4:C": 0, "scripts/dnsbl:D": 1, "scripts/ipv4:F": 2} {
+		if found, ok := u.works[work]; !ok || len(found) != n {
+			t.Errorf("%s: %+v (done: %t), want %d failures", work, found, ok, n)
+		}
 	}
 }

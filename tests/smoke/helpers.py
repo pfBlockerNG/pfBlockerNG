@@ -5010,8 +5010,8 @@ def force_dnsbl_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> N
     """Make the next no-force Update RE-INGEST a DNSBL feed whose local source was edited mid-case.
 
     A no-force Update reuses a feed's published lists unless the feed is marked failed: the Core Updater plans a
-    feed with a ``.fail`` file as changed (worklist ``pass``), downloads it again and retires the marker on success. A
-    test that rewrites a local feed fixture in place therefore touches the marker, as a failed download would leave it.
+    feed with a ``.fail`` file for a check (feedplan), downloads it again and retires the marker on success. A test
+    that rewrites a local feed fixture in place therefore touches the marker, as a failed download would leave it.
     """
     marker = f"{PFB_COREDBDIR}/dnsbl/{feed_stem(vm, 'dnsbl', header)}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)

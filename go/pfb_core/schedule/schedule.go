@@ -134,7 +134,7 @@ type found struct {
 
 // Plan selects the groups with an occurrence due at now and the earliest future wake. An ineligible group (disabled or
 // Never) never wakes. shortcut: PHP throws on a malformed schedule or cadence; Plan has no error, so such a group yields no
-// occurrence, which cannot happen for a model RuntimeModel built.
+// occurrence, which cannot happen for a model of ModelFromSettings.
 func Plan(groups []Group, def Schedule, now int64, loc *time.Location) PlanResult {
 	res := PlanResult{Occurrences: map[string]int64{}}
 	nexts := map[slot]found{}

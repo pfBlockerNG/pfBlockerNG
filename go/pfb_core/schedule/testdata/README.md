@@ -13,7 +13,7 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 ## Common rules
 
 - One JSON object: `schema` (1), then one list per section in this order: `next_occurrence`, `plan`, `extra_plan`,
-  `next_due`, `state_valid`, `set_pending`, `record_outcome`, `model`, `blacklist`.
+  `next_due`, `state_valid`, `set_pending`, `record_outcome`.
 - A case holds exactly its section's keys, in order: `id`, `description`, the inputs, `expect`. A missing, unknown or
   reordered key and a duplicate `id` in a section are errors, never skips.
 - Times are Unix seconds. `timezone` is an IANA name; the zones and dates used have had stable rules for years.
@@ -38,8 +38,6 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 | `state_valid` | `pfb_schedule_state_read()` (removed, #3941) | `input`, the file's text | whether the file is a valid state |
 | `set_pending` | `pfb_schedule_state_set_pending()` (removed, #3941) | `state`, `occurrences` (id to occurrence) | the state written, or `"rejected"` |
 | `record_outcome` | `pfb_schedule_state_record_outcome()` (removed, #3941) | `state`, `item` (an id), `outcome` (`success`, `retry-cap-reached`), `now`, `expected_occurrence` (null or an occurrence) | the state written, or `"rejected"` |
-| `model` | `pfb_schedule_runtime_model()` (removed, #4614) | `general` (the General settings), `sections` (`ipv4`, `ipv6`, `dnsbl` group lists as config.xml holds them), `extras` (null, or `{dcc, bl: {enabled, cadence}}`) | `{scheduled, default, entries, config_hash}` with entries in config order, or `{reject}` with the logged reason |
-| `blacklist` | `pfb_schedule_runtime_config()` (removed, #4614), the `extra:bl` it derived | `blacklist`, the Blacklist section | `{enabled, cadence}`, or `{reject}` with the logged reason |
 
 ## What the corpus pins
 
@@ -51,14 +49,6 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 
 ## Known limits
 
-- Core takes the sections and rows of `model` and the Blacklist `item` as JSON lists. PHP also accepts an object there
-  (a PHP array); config.xml never holds one, and the corpus has none.
-- The `blacklist` section replays `BlacklistExtra`, which only tests call: Core's scheduler builds its model with
-  `ModelFromSettings`, from the `categoryUpdates` and providers the PHP schedule projection reads. That projection splits
-  `blacklist_selected` and keeps its valid ids, and leaves out an invalid item (a bad xml, title, feed or categories,
-  Shallalist, a repeated id), where the old path rejected the whole section (`selected-invalid`, `item-xml-comma`).
-- `extras` was built by `pfb_schedule_runtime_config()` itself, never read from config; Core types it, so the old path's
-  check of a missing `dcc` has no case.
 - `pfb_schedule_plan()`'s `$since` and `$next_occurrence` arguments are always the defaults in production; Core has
   neither. A model entry always has `has_active_rows` true (the runtime model only lists rows that have a URL and are not
   Disabled), so the corpus does not carry it.

@@ -239,7 +239,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 )
 
 const shutdownGrace = 3 * time.Second // below the Outpost's 4 s before KILL (#4303)
@@ -1065,7 +1065,7 @@ func scriptLookup(path string) (func(name, kind, slot string) bool, error) {
 	}
 	return func(name, kind, slot string) bool {
 		_, shipped := bundle.Scripts[name]
-		return feedstage.ListScriptName(name, kind, slot) && (shipped || slices.Contains(names, name))
+		return feedrun.ListScriptName(name, kind, slot) && (shipped || slices.Contains(names, name))
 	}, nil
 }
 

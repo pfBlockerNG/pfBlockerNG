@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // Feature: what an Update reports as checked (issue #5886)
@@ -72,7 +73,7 @@ func TestAHeldFeedThatIsDueSucceedsWithoutACheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Outcomes["ipv4:A_v4"] != worklist.OutcomeSuccess || len(res.Checked) != 0 {
+	if res.Outcomes["ipv4:A_v4"] != feedplan.Done || len(res.Checked) != 0 {
 		t.Errorf("expected success and no check, actual %q, checked %q", res.Outcomes, res.Checked)
 	}
 }
@@ -125,12 +126,13 @@ func TestASalvagedCheckIsRecorded(t *testing.T) {
 	}
 }
 
-// WHEN the source of a Custom Source or of a Blacklist category answers THEN no check is reported: neither is a feed of the schedule.
-func TestOnlyAFeedOfTheScheduleIsReportedAsChecked(t *testing.T) {
-	for id, want := range map[string]bool{"ipv4:A_v4": true, "custom:ipv4:Alpha": false, "blacklist:p:c": false} {
-		item := worklist.Item{Feed: feedstage.Feed{ID: id, Custom: id == "custom:ipv4:Alpha"}}
-		if got := checkedSource(item, feedstage.Result{Answered: true}); got != want {
-			t.Errorf("%s: expected %v, actual %v", id, want, got)
+// WHEN a run answers THEN the check of a download and of a Custom Source is reported, and none of what is made of data that Core has.
+func TestOnlyWhatIsDueByItselfIsReportedAsChecked(t *testing.T) {
+	for origin, want := range map[feedset.Origin]bool{feedset.Download: true, feedset.Typed: true, feedset.Category: false, feedset.Country: false, feedset.ASN: false} {
+		line := Result{Outcomes: map[string]string{}}
+		(&updater{}).ranList(feedplan.Item{List: &feedset.List{Kind: "ipv4", Stem: "a", Origin: origin}}, feedrun.Result{Answered: true}, &line)
+		if got := len(line.Checked) == 1; got != want {
+			t.Errorf("%s: expected %v, actual %v", origin, want, got)
 		}
 	}
 }

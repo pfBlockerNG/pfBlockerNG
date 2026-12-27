@@ -98,7 +98,7 @@ func TestAnAliasDenyGroupIsDeduplicatedWithinItself(t *testing.T) {
 	settings := ipSettings([]any{group("A", "Alias_Deny", "deny", "A1", "A2")}, nil)
 	settings["policy/ip"] = map[string]any{"dedup": true}
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/A/ipv4": {"192.0.2.1", "192.0.2.2"}})
-	if got, _ := readList(filepath.Join(s.Folders["deny"], "A2_v4.txt")); got != "192.0.2.2\n" {
+	if got, _ := readList(filepath.Join(s.Folders["deny"], "A.A2_v4.txt")); got != "192.0.2.2\n" {
 		t.Errorf("A2_v4: expected %q, actual %q", "192.0.2.2\n", got)
 	}
 }
@@ -232,7 +232,7 @@ func TestAFeedMovedBetweenAliasDenyGroupsRecomputesTheLists(t *testing.T) {
 	settings := ipSettings([]any{group("A", "Alias_Deny", "deny", "F1", "F2"), group("B", "Alias_Deny", "deny", "F3")}, nil)
 	settings["policy/ip"] = map[string]any{"dedup": true}
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/A/ipv4": {"192.0.2.1"}, "ip-set/B/ipv4": {"198.51.100.1"}})
-	settings["feeds/ipv4"]["groups"] = []any{group("A", "Alias_Deny", "deny", "F1"), group("B", "Alias_Deny", "deny", "F2", "F3")}
+	settings["feeds/ipv4"] = ownFeeds("ipv4", []any{group("A", "Alias_Deny", "deny", "F1"), group("B", "Alias_Deny", "deny", "F2", "F3")})
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/A/ipv4": {"192.0.2.1"}, "ip-set/B/ipv4": {"192.0.2.1", "198.51.100.1"}})
 }
 

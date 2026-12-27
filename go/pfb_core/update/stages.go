@@ -29,9 +29,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
 // The stages of the loop after the snapshot (docs/specs/go-updater-pipeline.md section 3; issue #4038, sub-slice 9i). Each
@@ -42,8 +42,8 @@ import (
 var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "feeds/geoip", "schedule", "ingest", "policy/ip",
 	"policy/dnsbl", "policy/clients", "extras", "hooks", "credentials"}
 
-// updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
-// (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
+// updaterStateName is the Core Updater's own state in Core's state folder: the lists that earlier Updates left
+// to the apply, what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed or began to parse feeds again (issue #5909)
 // and a firewall reload since one could not be launched (issue #4598: Core owns apply retries), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
@@ -51,14 +51,14 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 const updaterStateName = "updater.json"
 
 type updaterState struct {
-	PendingFeeds     []string          `json:"pendingFeeds"` // with shared feeds: the stems of the lists that changed since the last apply
+	PendingFeeds     []string          `json:"pendingFeeds"` // the stems of the lists that changed since the last apply
 	Requested        map[string]uint64 `json:"requested,omitempty"`
 	RequestedRemoved []string          `json:"requestedRemoved,omitempty"`
 	ApplyOwed        bool              `json:"applyOwed,omitempty"`
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
-	Unmade           []string          `json:"unmade,omitempty"`   // worklist.Input.Unmade, on FailuresDay
+	Unmade           []string          `json:"unmade,omitempty"`   // feedplan.Input.Unmade, on FailuresDay
 	AppliedToken     string            `json:"appliedToken,omitempty"`
 	Record
 	OpenWork []openWork `json:"openWork,omitempty"` // what GetUpdateFailures answers
@@ -220,9 +220,7 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
-	if u.shared = readShared(u.snap, u.loop.DBDir); u.shared != nil {
-		u.shared.moves = feedset.Moves(u.settings.FeedIDs(), u.snap)
-	}
+	u.shared = sharedLists{set: feedset.Read(u.snap, u.loop.DBDir), moves: feedset.Moves(u.settings.FeedIDs(), u.snap)}
 	u.did("bypass-list")
 	switch clients, _, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
 	case err != nil:
@@ -234,9 +232,7 @@ func (u *updater) workList() error {
 		u.snap["policy/clients"], u.migrates = clients, settingText(rows(clients["policies"])[0], "name")
 	}
 	u.state, u.stateErr = loadUpdaterState(u.stateDir)
-	if u.shared != nil {
-		u.shared.moveFailures(u.state.OpenWork)
-	}
+	u.shared.moveFailures(u.state.OpenWork)
 	u.pending = u.state.PendingFeeds
 	u.begin()
 	u.geoMarker = exists(u.db("geoip.update"))
@@ -259,40 +255,22 @@ func (u *updater) workList() error {
 	if err := u.moveDNSBLOrig(); err != nil {
 		return err
 	}
-	if u.shared != nil { // PHP's copies are in by now, by their names of before
-		if err := u.moveLists(); err != nil {
-			return err
-		}
+	if err := u.moveLists(); err != nil { // PHP's copies are in by now, by their names of before
+		return err
 	}
 	fetcher, err := u.fetcher()
 	if err != nil {
 		return err
 	}
-	ingest := u.snap["ingest"]
-	cfg := feedstage.Config{Suppression: flag(ingest, "suppression"), FloorV4: num(ingest, "suppressionCidrV4"),
-		FloorV6: num(ingest, "suppressionCidrV6"), DNSBLIP: flag(ingest, "dnsblIp"), ParseMode: feedparse.ParseMode(str(ingest, "dnsblParseMode")),
-		RegexCap: settingBool(u.snap["dns"], "regexCap"), ConverterScripts: flag(ingest, "requireConverterScripts")}
+	u.shared.stage = u.listStage(fetcher)
 	// An Adblock feed keeps a hostname only under an ICANN TLD of the shipped PSL (pfb_psl_icann_tlds(), issue #4272).
-	if cfg.ICANN, err = feedparse.LoadICANNTLDs(filepath.Join(u.loop.ShareDir, "dnsbl_psl")); err != nil {
+	if u.shared.stage.ICANN, err = feedparse.LoadICANNTLDs(filepath.Join(u.loop.ShareDir, "dnsbl_psl")); err != nil {
 		u.sinks.Line(true, "\n  [ dnsbl_psl ] unreadable (%s): Adblock feeds keep no hostnames, hosts lines or hostname masks\n", oneLine(err))
-	} else if cfg.ICANN.Len() == 0 {
+	} else if u.shared.stage.ICANN.Len() == 0 {
 		u.sinks.Line(true, "\n  [ dnsbl_psl ] has no ICANN TLDs: Adblock feeds keep no hostnames, hosts lines or hostname masks\n")
 	}
-	stage := func(dir string, parseErrors io.Writer) *feedstage.Stage {
-		st := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: dir, ScriptDirs: u.loop.ScriptDirs, GeoIPDir: u.ccDir()}, Fetcher: fetcher,
-			Config: cfg, Log: u.lineWriter(), Errors: u.errors, Transcript: u.sinks.Transcript, ParseErrors: parseErrors}
-		if u.service != nil {
-			st.Redact = u.service.Redact
-		}
-		return st
-	}
-	ip := stage(u.db("original"), u.ipParseLog)
-	u.stages = map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage(u.db("dnsbl"), u.dnsblParseLog)}
-	if u.shared != nil {
-		u.shared.stage = u.listStage(fetcher, cfg)
-		if err := u.startVariants(); err != nil {
-			return err
-		}
+	if err := u.startVariants(); err != nil {
+		return err
 	}
 	now, locale := time.Now(), settingText(u.snap["extras"], "maxmindLocale")
 	u.extras = Extras{
@@ -455,7 +433,7 @@ func (u *updater) hooks(ctx context.Context, when string, vars map[string]string
 
 // preHook is stage 4, where today's pass fires it: at its top, so only when a pass runs (not when nothing is due).
 func (u *updater) preHook() error {
-	if u.building() {
+	if u.building {
 		u.hooks(context.Background(), "pre", map[string]string{})
 	}
 	return nil
@@ -486,10 +464,10 @@ func (u *updater) extrasStage() error {
 	line := Result{Outcomes: map[string]string{}, Attempted: u.extrasOut.Attempted, GeoIPReady: new(true),
 		Checked: u.extrasOut.Succeeded}
 	for _, id := range u.extrasOut.Succeeded {
-		line.Outcomes[id] = worklist.OutcomeSuccess
+		line.Outcomes[id] = feedplan.Done
 	}
 	for _, id := range u.extrasOut.Unchecked {
-		line.Outcomes[id] = worklist.OutcomeRetryCapReach // completes the occurrence and leaves the last check's time
+		line.Outcomes[id] = feedplan.Settled // completes the occurrence and leaves the last check's time
 	}
 	if line.Attempted == nil {
 		line.Attempted = []string{}
@@ -530,8 +508,8 @@ func (l *Loop) zone() (*time.Location, error) {
 	return zone, nil
 }
 
-// DownloadMissing reports whether a scheduled Update that loop starts now, with the Updater's state in dir, downloads a feed because its saved
-// download is missing (worklist.DownloadMissing). What cannot be read reports none.
+// DownloadMissing reports whether a scheduled Update that loop starts now, with the Updater's state in dir, has a list to run though none is
+// due (feedplan.Owed). What cannot be read reports none.
 func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
 	snap := map[string]map[string]any{}
 	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "credentials", "ingest", "schedule"} {
@@ -552,16 +530,10 @@ func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
 	if state.FailuresDay != loopNow().In(zone).Format(time.DateOnly) {
 		state.Failures, state.Unmade = nil, nil
 	}
-	if shared := readShared(snap, loop.DBDir); shared != nil {
-		return loop.listsOwed(shared, snap, state)
-	}
-	stage := func(folder string) *feedstage.Stage {
-		return &feedstage.Stage{Paths: feedstage.Paths{FeedDir: filepath.Join(loop.DBDir, folder), GeoIPDir: loop.ccDir()},
-			Fetcher: &feedfetch.Fetcher{RsyncBin: loop.RsyncBin}}
-	}
-	ip := stage("original")
-	return worklist.DownloadMissing(worklist.Input{Settings: snap, Stages: map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage("dnsbl")},
-		SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade})
+	return feedplan.Owed(feedplan.Input{Trigger: "scheduled", Set: feedset.Read(snap, loop.DBDir), ScheduledOff: scheduledOff(snap),
+		SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade,
+		Stage: &feedrun.Stage{Dirs: loop.listDirs(), CountryDir: loop.ccDir(),
+			Fetcher: &feedfetch.Fetcher{RsyncBin: loop.RsyncBin, ASNDB: filepath.Join(loop.GeoIPDir, "asn.mmdb")}}})
 }
 
 // changeDetection is stages 6 and 7: the work list, its change detection and the decision whether anything is due.
@@ -571,7 +543,6 @@ func (u *updater) changeDetection() error {
 		return err
 	}
 	_, manifestErr := u.store.Get(dnsbl.ManifestID, nil)
-	// A manual request without a force is none, as the update program reads it.
 	u.zone = zone
 	// The failed downloads of today only, as pfb_failures() greps the error log for today's date.
 	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
@@ -580,7 +551,6 @@ func (u *updater) changeDetection() error {
 	if u.off {
 		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once.
 		u.sinks.Line(false, "Core Updater: pfBlockerNG is disabled: the apply runs with no IP resource\n")
-		u.plan = worklist.Plan{Decision: worklist.Nothing, PendingFeeds: u.pending}
 		if u.supersede() {
 			// The takedown runs without this record too; the settle and the end of the Update write it again.
 			if err := u.saveState(); err != nil {
@@ -589,68 +559,7 @@ func (u *updater) changeDetection() error {
 		}
 		return nil
 	}
-	manifestMissing := dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)
-	if u.shared != nil {
-		return u.planLists(manifestMissing)
-	}
-	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
-		Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
-		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
-		ExtrasChanged: u.extrasOut.Changed, ApplyOwed: u.state.ApplyOwed, ChangeWaits: PendingApply(u.stateDir, u.settings),
-		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade,
-		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
-		ManifestMissing: manifestMissing})
-	if err != nil {
-		return err
-	}
-	u.plan = plan
-	// A Reload resolves no Custom Source whose names have an answer: a change that waits may be a new text of one, so it is left to the apply Update
-	// it asks for (issue #5831).
-	if u.req.Force == "parse" && PendingApply(u.stateDir, u.settings) &&
-		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {
-		u.token, u.fileToken = nil, ""
-	}
-	// Until the settle succeeds, the earlier pending feeds and every feed this Update runs stay pending: an apply that
-	// defers or fails, or a stage that fails, leaves them to the next Update. For a feed that is only parsed again
-	// (worklist.Item.Reparse) an apply is owed from here on instead.
-	held := slices.Concat(u.pending, plan.PendingFeeds)
-	for _, item := range plan.Items {
-		if item.Reparse {
-			u.state.ApplyOwed = true
-		} else if item.Stopped == "" && !slices.Contains(held, item.Feed.ID) {
-			held = append(held, item.Feed.ID)
-		}
-	}
-	slices.Sort(held)
-	if u.building() {
-		u.supersede()
-	}
-	if err := u.pendingAfter(slices.Compact(held)); err != nil {
-		return err
-	}
-	for _, f := range plan.Refused {
-		u.noteRefusedScripts(f)
-	}
-	for _, item := range plan.Items {
-		if item.Stopped != "" {
-			issue := apply.Issue{Resource: u.issueResource(item.Feed), Stage: "download", Code: item.Stopped, Message: stoppedMessage(item)}
-			if item.Stopped == "credential_missing" {
-				issue.Credential = apply.MissingCredential{Set: item.Feed.Credential, Fields: item.Feed.Missing}
-			}
-			u.issues = append(u.issues, issue)
-			u.didFeed(item, feedstage.Result{}, &issue)
-			// A feed the stage does not run finished with its check.
-			if item.Outcome != "" {
-				if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if !u.building() {
-		u.sinks.Line(false, "Core Updater: nothing is due\n")
-	}
-	return nil
+	return u.planLists(dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound))
 }
 
 // supersede forgets the token applied last when the settings file is another one, and says whether it did (issue #5713): what
@@ -663,14 +572,6 @@ func (u *updater) supersede() bool {
 	return true
 }
 
-// stoppedMessage names the credential set to fill in for a feed that waits for one.
-func stoppedMessage(item worklist.Item) string {
-	if item.Stopped != "credential_missing" || item.Feed.Missing == nil {
-		return "the feed is not run this Update"
-	}
-	return missingCredential(item.Feed.Credential, item.Feed.Missing)
-}
-
 // missingCredential says what the credential set of a feed lacks: a value for each of fields, or the set itself.
 func missingCredential(set string, fields []string) string {
 	if len(fields) == 0 {
@@ -678,9 +579,6 @@ func missingCredential(set string, fields []string) string {
 	}
 	return fmt.Sprintf("the feed is not run: the credential set %s has no usable value for %s", set, strings.Join(fields, ", "))
 }
-
-// building is whether this Update builds and publishes: stages 8 to 16.
-func (u *updater) building() bool { return u.plan.Decision == worklist.Now }
 
 // scope is the Update's scope: a manual Update's, both for any other. A narrow scope runs none of the other side's
 // stages, but a dnsbl one publishes and applies DNSBLIP's sets (issue #4564).
@@ -748,105 +646,6 @@ func (u *updater) countFailure(name string) error {
 	return u.saveState()
 }
 
-// runFeeds is the per-feed stage of every item of kinds, in work-list order, each outcome written once its feed ends.
-func (u *updater) runFeeds(kinds ...string) error {
-	if u.shared != nil {
-		return u.runLists(kinds...)
-	}
-	for _, item := range u.plan.Items {
-		if !slices.Contains(kinds, item.Feed.Kind) {
-			continue
-		}
-		u.noteRefusedScripts(item.Feed)
-		if item.Stopped != "" {
-			// a stopped category keeps its provider's marker; a stopped geoip-format feed keeps the MaxMind marker
-			if item.Marker != "" {
-				u.markers[item.Marker] = true
-			}
-			u.geoFailed = u.geoFailed || item.Feed.Format == "geoip"
-			continue
-		}
-		r := u.stages[item.Feed.Kind].Run(context.Background(), item.Feed, item.Change)
-		var failed *apply.Issue
-		switch r.Disposition {
-		case "changed", "reparsed":
-			u.changed[item.Feed.Name] = true
-		case "failed":
-			outcome := "its last list stays"
-			if r.Followed {
-				outcome = "its saved download was processed again with the changed settings"
-			}
-			stage := map[string]string{"script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage]
-			failed = &apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
-				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; "+outcome+refusedAccess(item.Feed.Credential, r.Reason))}
-			switch r.Reason {
-			case "no_usable_entry":
-				failed.Params = map[string]any{"lines": r.UnreadLines, "skipped": r.SchemeSkipped}
-			case "converter_script_needed":
-				failed.Params = map[string]any{"kind": r.NotPlainText}
-			}
-			u.issues = append(u.issues, *failed)
-			if item.Feed.Format == "geoip" {
-				u.geoFailed = true
-			}
-		}
-		u.didFeed(item, r, failed)
-		if r.Followed { // the copy that Core has was parsed too, and nothing failed on it
-			u.changed[item.Feed.Name] = true
-			u.did("reload/" + item.Feed.ID)
-		}
-		if failedTransfer(r) {
-			if err := u.countFailure(item.Feed.Name); err != nil {
-				return err
-			}
-		} else if id := item.Feed.ID; r.Reason != "cancelled" {
-			was := slices.Contains(u.state.Unmade, id)
-			unmade := r.Disposition == "failed" && !exists(filepath.Join(u.stages[item.Feed.Kind].Paths.FeedDir, item.Feed.Name+".orig"))
-			if unmade != was {
-				u.state.Unmade = slices.DeleteFunc(u.state.Unmade, func(tried string) bool { return tried == id })
-				if unmade {
-					u.state.Unmade = append(u.state.Unmade, id)
-				}
-				if err := u.saveState(); err != nil {
-					return err
-				}
-			}
-		}
-		if item.Marker != "" {
-			// a provider's marker stays while a category of it failed, or a Reload did not read its new download (issue #5554)
-			unread := item.Change.Force == "parse" && !r.SourceChanged
-			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed" || unread
-		}
-		if item.Outcome == "" && r.PreScriptFailed && slices.Contains(u.stages[item.Feed.Kind].RefusedListScripts(item.Feed), "pre") {
-			item.Outcome = worklist.OutcomeRetryCapReach // as for a missing credential set: else the feed is due again each quarter hour
-		}
-		line := Result{Outcomes: map[string]string{}}
-		if checkedSource(item, r) {
-			line.Checked = []string{item.Feed.ID}
-		} else if item.Checked && item.Outcome == worklist.OutcomeSuccess {
-			item.Outcome = worklist.OutcomeRetryCapReach // the check completes the occurrence, but without an answer it has no time
-		}
-		if item.Outcome != "" {
-			line.Outcomes[item.Feed.ID] = item.Outcome
-		}
-		if item.Outcome != "" || line.Checked != nil {
-			if err := u.outcome(line); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// checkedSource is whether item, whose run is r, is a feed of the schedule whose source this Update asked and got all of: in its run, or in
-// the change probe before it.
-func checkedSource(item worklist.Item, r feedstage.Result) bool {
-	if item.Feed.Custom || strings.HasPrefix(item.Feed.ID, "blacklist:") {
-		return false
-	}
-	return r.Answered || item.Probed && (r.SourceChanged || item.Change.Verdict == feedstage.VerdictUnchanged)
-}
-
 // refusedAccess names the credential set to check when the server answered a feed that uses one, set, with 401 or 403.
 func refusedAccess(set, reason string) string {
 	if set == "" || !strings.HasPrefix(reason, "401 ") && !strings.HasPrefix(reason, "403 ") {
@@ -855,70 +654,17 @@ func refusedAccess(set, reason string) string {
 	return "; the server refused access: check the credential set " + set
 }
 
-// failedTransfer is whether r counts against the retry cap: a failed transfer, as pfb_download_failure() logs its FAIL line;
-// not a cancelled one, nor a feed that fails at another stage or before it could ask its source (issue #5909).
-func failedTransfer(r feedstage.Result) bool {
-	return r.Disposition == "failed" && r.Stage == "fetch" &&
-		!slices.Contains([]string{"cancelled", "baseline_unavailable", "run_folder_failed"}, r.Reason)
-}
-
-// noteRefusedScripts records a failure of f for each of its list scripts that cannot run, and files a list_script_refused issue once
-// per Update for each kind, group, slot and script: the apply raises a notice and a notification from it (owner decision).
-func (u *updater) noteRefusedScripts(f feedstage.Feed) {
-	u.did(scriptWork(f))
-	for _, slot := range u.stages[f.Kind].RefusedListScripts(f) {
-		name, outcome := f.PreScript, "the lists of the feeds that use it are not updated and their last ones stay"
-		if slot == "post" {
-			name, outcome = f.PostScript, "it was skipped"
-		}
-		message := fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s",
-			f.Group, slot, name, outcome)
-		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused", Message: message}
-		failure := feedFailure(f, issue)
-		failure.Params = map[string]any{"slot": slot, "script": name}
-		u.did(scriptWork(f), failure)
-		key := refusedScript{kind: f.Kind, group: f.Group, slot: slot, name: name}
-		if u.refusedScripts[key] {
-			continue
-		}
-		if u.refusedScripts == nil {
-			u.refusedScripts = map[refusedScript]bool{}
-		}
-		u.refusedScripts[key] = true
-		u.issues = append(u.issues, issue)
-	}
-}
-
-// issueResource is what a feed's issue names: an IP feed's group set, as the ADR-61 ledger names the table today
-// ("pfB_<group>_v4"); a DNSBL feed, or an IP feed whose group maps to no set, by its feed id.
-func (u *updater) issueResource(f feedstage.Feed) string {
-	if f.Kind == "dnsbl" {
-		return "feed/" + f.ID
-	}
-	suffix := "_" + short(f.Kind)
-	for _, g := range rows(u.snap["feeds/"+f.Kind]["groups"]) {
-		owns := str(g, "name")+"_custom"+suffix == f.Name
-		for _, row := range rows(g["feeds"]) {
-			owns = owns || str(row, "header")+suffix == f.Name
-		}
-		if id, ok := apply.SetID(str(g, "name"), f.Kind); owns && ok {
-			return id
-		}
-	}
-	return "feed/" + f.ID
-}
-
 // dnsblStage is stage 8's per-feed part, before which the lists a reboot took are put back; the group-level part runs with the
 // publication (stage 10).
 func (u *updater) dnsblStage() error {
-	if !u.building() {
+	if !u.building {
 		return nil
 	}
 	u.restoreLists()
 	if u.scope() == "ip" {
 		return nil
 	}
-	return u.runFeeds("dnsbl")
+	return u.runLists("dnsbl")
 }
 
 // foldDNSBL tells the store that nothing serves its dnsbl/* bodies, before each dnsbl/* publication and at settle (#4036 plan
@@ -930,7 +676,7 @@ func (u *updater) foldDNSBL() error {
 // publishDNSBLStage is stages 9 and 10: DNSBLIP and the dnsbl/* publication, through the DNSBL build. An ip Update builds
 // none of it: the IP sets take DNSBLIP's lists as the last DNSBL build wrote them.
 func (u *updater) publishDNSBLStage() error {
-	if !u.building() {
+	if !u.building {
 		return nil
 	}
 	if u.scope() == "ip" {
@@ -959,7 +705,7 @@ func (u *updater) publishDNSBLStage() error {
 
 // geoSets is stage 11.
 func (u *updater) geoSets() error {
-	if !u.building() || u.scope() == "dnsbl" {
+	if !u.building || u.scope() == "dnsbl" {
 		return nil
 	}
 	sets, err := GeoSets{CCDir: u.ccDir(), OrigDir: u.db("original"), Folders: u.folders(), Enabled: true,
@@ -990,17 +736,17 @@ func (u *updater) folders() map[string]string {
 
 // ipStage is stage 12's per-feed part.
 func (u *updater) ipStage() error {
-	if !u.building() || u.scope() == "dnsbl" {
+	if !u.building || u.scope() == "dnsbl" {
 		return nil
 	}
-	return u.runFeeds("ipv4", "ipv6")
+	return u.runLists("ipv4", "ipv6")
 }
 
 // publishIP is stages 13 to 16: the IP sets (recompute, suppression, the canonical sets and the Uber unions run inside
 // IPSets.Build), the closing report, and the geo-catalog. A dnsbl Update builds and publishes DNSBLIP's sets alone, from
 // the lists its DNSBL build just wrote (issue #4564).
 func (u *updater) publishIP() error {
-	if !u.building() {
+	if !u.building {
 		return nil
 	}
 	only := u.scope() == "dnsbl"
@@ -1169,7 +915,7 @@ func (u *updater) applyStage() error {
 			return fmt.Errorf("the DNS settings of the Update cannot be recorded: %w", err)
 		}
 	}
-	if u.plan.Decision == worklist.Nothing && !u.off {
+	if !u.building && !u.off {
 		// Nothing is due, but the store may hold what an earlier Update published and no apply that
 		// ran to its end was requested to load: it is applied now.
 		waiting, err := u.unrequested()
@@ -1270,11 +1016,11 @@ func emptyFile(f *os.File) bool {
 // Update that alone owed it, an owed firewall
 // reload by any apply that launched one. It reports whether the state changed.
 func (u *updater) owe(res apply.Result) bool {
-	paid := u.state.ApplyOwed && u.requested != nil && (u.requested.Scope == "both" || u.shared != nil && u.shared.owes)
+	paid := u.state.ApplyOwed && u.requested != nil && (u.requested.Scope == "both" || u.shared.owes)
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
 	if paid {
 		u.state.ApplyOwed = false
-		if u.shared != nil && !u.off { // an apply that took all down tells no hook
+		if !u.off { // an apply that took all down tells no hook
 			u.state.PendingFeeds = nil
 		}
 	}
@@ -1319,7 +1065,7 @@ func (u *updater) unrequested() (bool, error) {
 // postHook is stage 19: after the apply returned, under the Update lock, before the Update is reported finished; only
 // after an apply that succeeded.
 func (u *updater) postHook() error {
-	if u.applied == nil || u.applyErr != nil || !u.building() {
+	if u.applied == nil || u.applyErr != nil || !u.building {
 		return nil
 	}
 	var groups []string
@@ -1362,7 +1108,7 @@ func (u *updater) settle() error {
 		errs = append(errs, u.store.Sweep())
 	}
 	// what the store could not record stays owed, with the pending feeds
-	if u.applied != nil && (u.shared == nil || errors.Join(errs...) == nil) && u.owe(*u.applied) {
+	if u.applied != nil && errors.Join(errs...) == nil && u.owe(*u.applied) {
 		errs = append(errs, u.saveState())
 	}
 	if err := errors.Join(append(errs, u.applyErr)...); err != nil {
@@ -1392,21 +1138,11 @@ func (u *updater) settle() error {
 			u.state.AppliedToken = u.fileToken
 		}
 	}
-	if u.shared != nil {
-		u.plan.PendingFeeds = u.state.PendingFeeds // owe took those that are applied
-	}
-	if err := u.pendingAfter(u.plan.PendingFeeds); err != nil {
+	if err := u.saveState(); err != nil {
 		return err
 	}
-	if !u.building() {
+	if !u.building {
 		return nil
-	}
-	for marker, failed := range u.markers {
-		if !failed {
-			if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
 	}
 	if u.scope() != "dnsbl" && !u.geoFailed {
 		return u.extras.ClearGeoIPUpdate()

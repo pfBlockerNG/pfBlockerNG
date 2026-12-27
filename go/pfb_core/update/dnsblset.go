@@ -22,7 +22,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // DNSBLSet is the group-level DNSBL work of an Update (spec section 3, stages 8 to 10; issue #4038, sub-slice 9g): the
@@ -69,7 +68,7 @@ type DNSBLOut struct {
 // dnsblSource is a feed in a group, without its rows.
 type dnsblSource struct {
 	dnsbl.Feed
-	// stem names its files in FeedDir: its name, or with shared feeds (issue #6119) that of the feedset.List, which each of its groups reads
+	// stem names its files in FeedDir: that of the feedset.List, which each of its groups reads
 	stem string
 }
 
@@ -128,7 +127,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		set.SafeSearch, ssRefused = s.safeSearch(settingBool(policy, "safeSearch"), settingBool(policy, "safeSearchDoh"), policy)
 		read := map[string]bool{}
 		for _, f := range feeds {
-			if !feedstage.ValidName(f.Name) || !feedset.ValidStem(f.stem) {
+			if !feedset.ValidStem(f.stem) {
 				refused[f.Name] = true // never joined into a path
 				continue
 			}
@@ -320,7 +319,7 @@ func checkDNSBLSettings(settings map[string]map[string]any) error {
 		id     string
 		fields []field
 	}{
-		{"feeds/dnsbl", []field{{"groups", "list"}}},
+		{"feeds/dnsbl", []field{{"feeds", "list"}, {"groups", "list"}}},
 		{"policy/dnsbl", []field{{"enabled", "bool"}, {"groups", "list"}, {"whitelist", "list"}, {"tldBlacklist", "list"},
 			{"tldExclusions", "list"}, {"top1m", "bool"}, {"safeSearchDohList", "list"}, {"dnsblIpAction", "text"}}},
 		{"dns", []field{{"tldWildcard", "bool"}, {"pfbDnsEnabled", "bool"}}},
@@ -334,45 +333,24 @@ func checkDNSBLSettings(settings map[string]map[string]any) error {
 			return err
 		}
 	}
-	_, shared := settings["feeds/dnsbl"]["feeds"]
 	for i, g := range rows(settings["feeds/dnsbl"]["groups"]) {
 		where := fmt.Sprintf("feeds/dnsbl.groups[%d]", i)
-		if shared {
-			if err := check(where, g, field{"name", "text"}, field{"action", "text"}, field{"entries", "list"}); err != nil {
-				return err
-			}
-			for j, e := range rows(g["entries"]) {
-				if err := check(fmt.Sprintf("%s.entries[%d]", where, j), e, field{"kind", "text"}, field{"ref", "text"}, field{"enabled", "bool"}); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if err := check(where, g, field{"name", "text"}, field{"action", "text"}, field{"customList", "text"}, field{"feeds", "list"}); err != nil {
+		if err := check(where, g, field{"name", "text"}, field{"action", "text"}, field{"entries", "list"}); err != nil {
 			return err
 		}
-		for j, row := range rows(g["feeds"]) {
-			if err := check(fmt.Sprintf("%s.feeds[%d]", where, j), row, field{"header", "text"}, field{"state", "text"}, field{"url", "text"}); err != nil {
+		for j, e := range rows(g["entries"]) {
+			if err := check(fmt.Sprintf("%s.entries[%d]", where, j), e, field{"kind", "text"}, field{"ref", "text"}, field{"enabled", "bool"}); err != nil {
 				return err
 			}
 		}
 	}
-	provider := []field{{"title", "text"}, {"selected", "bool"}}
-	if shared {
-		if err := check("feeds/dnsbl", settings["feeds/dnsbl"], field{"feeds", "list"}); err != nil {
+	for i, f := range rows(settings["feeds/dnsbl"]["feeds"]) {
+		if err := check(fmt.Sprintf("feeds/dnsbl.feeds[%d]", i), f, field{"id", "text"}, field{"name", "text"}); err != nil {
 			return err
 		}
-		for i, f := range rows(settings["feeds/dnsbl"]["feeds"]) {
-			if err := check(fmt.Sprintf("feeds/dnsbl.feeds[%d]", i), f, field{"id", "text"}, field{"name", "text"}); err != nil {
-				return err
-			}
-		}
-		provider = append(provider, field{"id", "text"})
-	} else {
-		provider = append(provider, field{"categories", "text"})
 	}
 	for i, p := range rows(settings["schedule"]["categoryProviders"]) {
-		if err := check(fmt.Sprintf("schedule.categoryProviders[%d]", i), p, provider...); err != nil {
+		if err := check(fmt.Sprintf("schedule.categoryProviders[%d]", i), p, field{"title", "text"}, field{"selected", "bool"}, field{"id", "text"}); err != nil {
 			return err
 		}
 	}
@@ -385,65 +363,13 @@ func objectList(v any) bool {
 	return ok && !slices.ContainsFunc(list, func(item any) bool { _, ok := item.(map[string]any); return !ok })
 }
 
-// dnsblFeeds are the configured DNSBL feeds, without rows, in today's walk order ($lists, pfblockerng_apply.inc): each
-// primary group put first, so the last primary group leads; then the selected Blacklist categories; then the other groups.
-// A group's feeds are its rows that are not disabled and have a source, then its custom list; a group is DNSBL_<name>.
-// A row without a source does not hide the group's other rows (issue #4656).
+// dnsblFeeds are the DNSBL feeds of the groups, without rows, in the order of the walk: each primary group put first, so the last primary
+// group leads, then the other groups, each with its entries in order and its Custom Sources after them. A group is DNSBL_<name>.
 func dnsblFeeds(settings map[string]map[string]any) []dnsblSource {
-	policy := settings["policy/dnsbl"]
-	byName := map[string]map[string]any{}
-	for _, g := range rows(policy["groups"]) {
-		byName[settingText(g, "name")] = g
+	policy := map[string]map[string]any{}
+	for _, g := range rows(settings["policy/dnsbl"]["groups"]) {
+		policy[settingText(g, "name")] = g
 	}
-	if _, shared := settings["feeds/dnsbl"]["feeds"]; shared {
-		return sharedDNSBLFeeds(settings, byName)
-	}
-	var categories []dnsblSource
-	if settingBool(settings["schedule"], "categoryUpdates") {
-		flag := mechanismFlag(settingText(policy, "blacklistLogging"))
-		for _, p := range rows(settings["schedule"]["categoryProviders"]) {
-			title := settingText(p, "title")
-			if !settingBool(p, "selected") || !feedstage.ValidName(title) {
-				continue
-			}
-			for _, c := range strings.Split(settingText(p, "categories"), ",") {
-				if c != "" {
-					name := title + "_" + strings.ReplaceAll(c, "-", "_")
-					categories = append(categories, dnsblSource{dnsbl.Feed{Name: name, Group: "DNSBL_" + title, LogFlag: flag}, name})
-				}
-			}
-		}
-	}
-	lists := [][]dnsblSource{categories}
-	for _, g := range rows(settings["feeds/dnsbl"]["groups"]) {
-		if settingText(g, "action") != "unbound" {
-			continue
-		}
-		name, gp := settingText(g, "name"), byName[settingText(g, "name")]
-		f := dnsbl.Feed{Group: "DNSBL_" + name, LogFlag: mechanismFlag(settingText(gp, "logging")), Top1m: settingBool(gp, "top1mFilter")}
-		var list []dnsblSource
-		for _, row := range rows(g["feeds"]) {
-			if settingText(row, "state") != "disabled" && settingText(row, "url") != "" {
-				f.Name, f.Mode = settingText(row, "header"), settingText(row, "action")
-				list = append(list, dnsblSource{f, f.Name})
-			}
-		}
-		if settingText(g, "customList") != "" {
-			f.Name, f.Mode, f.Provenance = name+"_custom", "deny", "user"
-			list = append(list, dnsblSource{f, f.Name})
-		}
-		if settingBool(gp, "primary") {
-			lists = slices.Insert(lists, 0, list)
-		} else {
-			lists = append(lists, list)
-		}
-	}
-	return slices.Concat(lists...)
-}
-
-// sharedDNSBLFeeds are the dnsblFeeds of shared feeds (issue #6119), policy being the policy/dnsbl groups by name: each primary group put
-// first, then the other groups, each with its entries in order and its Custom Sources after them.
-func sharedDNSBLFeeds(settings map[string]map[string]any, policy map[string]map[string]any) []dnsblSource {
 	var out []dnsblSource
 	for _, g := range feedset.Read(settings, "").Groups {
 		if g.Kind != "dnsbl" {
@@ -521,7 +447,7 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsblSource, sets []GeoSet) ([]dnsblipLis
 		var files []ipset.Feed
 		read := map[string]bool{}
 		for _, f := range feeds {
-			if !feedstage.ValidName(f.Name) || !feedset.ValidStem(f.stem) || read[f.stem] {
+			if !feedset.ValidStem(f.stem) || read[f.stem] {
 				continue
 			}
 			read[f.stem] = true

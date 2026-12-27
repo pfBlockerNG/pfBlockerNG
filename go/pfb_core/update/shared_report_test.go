@@ -15,7 +15,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // What an Update with shared feeds (issue #6119) tells of its lists, and to whom.
@@ -251,23 +250,26 @@ func TestTheFailureOfAListNamesIt(t *testing.T) {
 	if f := listFailure(set, category, apply.Issue{Code: "category_not_in_data"}); f.Feed != "UT1_games" || f.Group != "H" || f.Provider != "ut1" {
 		t.Errorf("the category's failure = %+v", f)
 	}
-	u := &updater{shared: &sharedLists{set: set}}
+	u := &updater{shared: sharedLists{set: set}}
 	if got := u.buildFailures([]apply.Issue{{Resource: "feed/dnsbl:UT1_games", Code: "regex_feed_heavy"}}); len(got) != 1 || got[0].Group != "H" || got[0].Provider != "ut1" {
 		t.Errorf("the build's failure = %+v", got)
 	}
 }
 
-// The stage of the lists has every setting that today's stages have, but the CIDR limit, which is a step of the groups.
+// The stage of the lists has every setting that a parse reads, but the CIDR limit, which is a step of the groups, and the ICANN TLDs.
 func TestTheStageOfTheListsHasTheSettingsOfTheParse(t *testing.T) {
-	cfg := feedstage.Config{Suppression: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict, ICANN: &feedparse.ICANNTLDs{}, RegexCap: true, ConverterScripts: true}
 	var ip, names strings.Builder
-	u := &updater{ipParseLog: &ip, dnsblParseLog: &names}
-	fetcher := &feedfetch.Fetcher{}
-	s := u.listStage(fetcher, cfg)
-	if got := (feedstage.Config{Suppression: s.Suppression, DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, ICANN: s.ICANN, RegexCap: s.RegexCap, ConverterScripts: s.ConverterScripts}); got != cfg {
-		t.Errorf("the settings = %+v, want %+v", got, cfg)
-	}
-	if s.Fetcher != fetcher || s.ParseErrors["ipv4"] != &ip || s.ParseErrors["ipv6"] != &ip || s.ParseErrors["dnsbl"] != &names {
-		t.Errorf("the fetcher or the parse logs are others: %+v", s)
+	for _, on := range []bool{true, false} {
+		mode := map[bool]string{true: "strict", false: "tolerant"}[on]
+		u := &updater{ipParseLog: &ip, dnsblParseLog: &names, snap: map[string]map[string]any{"dns": {"regexCap": on},
+			"ingest": {"suppression": on, "dnsblIp": on, "dnsblParseMode": mode, "requireConverterScripts": on}}}
+		fetcher := &feedfetch.Fetcher{}
+		s := u.listStage(fetcher)
+		if s.Suppression != on || s.DNSBLIP != on || s.ParseMode != feedparse.ParseMode(mode) || s.RegexCap != on || s.ConverterScripts != on {
+			t.Errorf("with every setting %t: %+v", on, s)
+		}
+		if s.Fetcher != fetcher || s.ParseErrors["ipv4"] != &ip || s.ParseErrors["ipv6"] != &ip || s.ParseErrors["dnsbl"] != &names {
+			t.Errorf("the fetcher or the parse logs are others: %+v", s)
+		}
 	}
 }

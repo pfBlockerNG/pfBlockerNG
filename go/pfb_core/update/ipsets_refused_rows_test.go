@@ -104,7 +104,7 @@ func TestARefusedRowChangesNothingButItself(t *testing.T) {
 					}
 				}
 				if list != "" {
-					if b, _ := os.ReadFile(filepath.Join(s.Folders["deny"], list+".txt")); strings.Contains(string(b), "/0") || strings.Count(string(b), "\n") != 1 {
+					if b, _ := os.ReadFile(filepath.Join(s.Folders["deny"], "G."+list+".txt")); strings.Contains(string(b), "/0") || strings.Count(string(b), "\n") != 1 {
 						t.Errorf("%s: expected the list to hold %s alone, actual %q", name, c.own, b)
 					}
 				}

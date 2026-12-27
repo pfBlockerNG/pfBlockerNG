@@ -10,11 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // KeptListsDir is the folder of Core's state with a gzip copy of each configured feed's parsed lists and of DNSBLIP's lists
@@ -32,7 +30,7 @@ const (
 type keptLists struct {
 	resource   string // keptIP or keptDNSBL
 	live, kept string
-	files      [][]string // each feed's: its lists, then the record they go with
+	files      []string
 }
 
 // keptLists are the lists of every scope.
@@ -41,30 +39,15 @@ func (u *updater) keptLists() []keptLists {
 	ip := keptLists{resource: keptIP, live: u.db("original"), kept: filepath.Join(kept, "ip")}
 	names := keptLists{resource: keptDNSBL, live: u.db("dnsbl"), kept: filepath.Join(kept, "dnsbl")}
 	dnsblip := keptLists{resource: keptDNSBL, live: u.loop.DBDir, kept: filepath.Join(kept, "dnsblip")}
-	for _, f := range u.enabledFeeds() {
+	for _, l := range slices.Concat(u.shared.set.Lists, u.shared.set.Held) {
 		k := &ip
-		if f.Kind == "dnsbl" {
+		if l.Kind == "dnsbl" {
 			k = &names
 		}
-		if feedstage.ValidName(f.Name) { // else never joined into a path
-			files := feedstage.ListFiles(f.Kind, f.Name)
-			if f.WhoisConvert {
-				files = append(files, f.Name+feedstage.ResolvedSource) // else a list set to Never is resolved again (issue #5857)
-			}
-			k.files = append(k.files, files)
-		}
-	}
-	if u.shared != nil {
-		for _, l := range slices.Concat(u.shared.set.Lists, u.shared.set.Held) {
-			k := &ip
-			if l.Kind == "dnsbl" {
-				k = &names
-			}
-			k.files = append(k.files, feedrun.ListFiles(l))
-		}
+		k.files = append(k.files, feedrun.ListFiles(l)...)
 	}
 	for _, s := range dnsblipSets(u.snap) { // the DNSBL build writes them, and an ip Update reads them
-		dnsblip.files = append(dnsblip.files, []string{s.Alias + ".txt"})
+		dnsblip.files = append(dnsblip.files, s.Alias+".txt")
 	}
 	return []keptLists{names, ip, dnsblip}
 }
@@ -98,8 +81,7 @@ func (u *updater) keptIssue(k keptLists, verb, what string, err error) {
 	}
 }
 
-// restore writes each list that live lacks and kept has a copy of; the record of a list that is there stays away, as it may be of
-// another one. A copy that cannot be read costs its own list alone.
+// restore writes each list that live lacks and kept has a copy of. A copy that cannot be read costs its own list alone.
 func (k keptLists) restore() (errs error) {
 	unpack := func(w io.Writer, r io.Reader) error {
 		z, err := gzip.NewReader(r)
@@ -109,13 +91,9 @@ func (k keptLists) restore() (errs error) {
 		_, err = io.Copy(w, z)
 		return err
 	}
-	for _, files := range k.files {
-		there := false
-		for _, name := range files {
-			live := filepath.Join(k.live, name)
-			if there = there || exists(live); !exists(live) && !(there && strings.HasSuffix(name, feedstage.ResolvedSource)) {
-				errs = errors.Join(errs, copyList(filepath.Join(k.kept, name), live, unpack))
-			}
+	for _, name := range k.files {
+		if live := filepath.Join(k.live, name); !exists(live) {
+			errs = errors.Join(errs, copyList(filepath.Join(k.kept, name), live, unpack))
 		}
 	}
 	return errs
@@ -128,9 +106,8 @@ func (k keptLists) keep() error {
 		return err
 	}
 	held, errs := os.ReadDir(k.kept)
-	configured := slices.Concat(k.files...)
 	for _, e := range held {
-		if !slices.Contains(configured, e.Name()) {
+		if !slices.Contains(k.files, e.Name()) {
 			errs = errors.Join(errs, os.Remove(filepath.Join(k.kept, e.Name())))
 		}
 	}
@@ -139,17 +116,8 @@ func (k keptLists) keep() error {
 		_, err := io.Copy(z, r)
 		return cmp.Or(err, z.Close())
 	}
-	for _, files := range k.files {
-		for _, name := range files {
-			if err := copyList(filepath.Join(k.live, name), filepath.Join(k.kept, name), pack); err != nil {
-				errs = errors.Join(errs, err)
-				// The record goes with its lists alone: a new one is not kept, and the one of the copies before goes.
-				if record := files[len(files)-1]; strings.HasSuffix(record, feedstage.ResolvedSource) {
-					_ = os.Remove(filepath.Join(k.kept, record))
-				}
-				break
-			}
-		}
+	for _, name := range k.files {
+		errs = errors.Join(errs, copyList(filepath.Join(k.live, name), filepath.Join(k.kept, name), pack))
 	}
 	return errs
 }
