@@ -57,6 +57,20 @@ for ($i = 0; $i < 1200 && file_exists('/tmp/pfb_held'); $i++) {{ usleep(100000);
 $a->exec('COMMIT'); pfb_close_sqlite($a);
 """
 
+# A transaction that is cut off, made in a copy: only its journal is put beside the module's database.
+CUT_OFF = f"""<?php
+$copy = '/root/pfb_copy'; $journal = '{GROUPS}-journal';
+$d = new SQLite3('{GROUPS}'); $d->busyTimeout(9000); $d->exec('PRAGMA wal_checkpoint(TRUNCATE)'); $d->close();
+copy('{GROUPS}', $copy); $d = new SQLite3($copy); $d->querySingle('PRAGMA journal_mode = DELETE'); $d->close();
+$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA cache_size = 2; BEGIN IMMEDIATE");'
+  . ' $d->exec("UPDATE dnsbl SET counter = 9999"); for ($i = 0; $i < 3000; $i++) {{'
+  . ' $d->exec("INSERT INTO dnsbl VALUES (hex(randomblob(200)), 1, 0, 0)"); }} posix_kill(getmypid(), 9);';
+exec('/usr/local/bin/php -r ' . escapeshellarg($code) . " $copy 2>/dev/null");
+copy("$copy-journal", $journal); chown($journal, 'unbound'); chgrp($journal, 'unbound');
+echo 'journal=', ord(file_get_contents($journal, FALSE, NULL, 0, 1)) ? 'read by SQLite' : 'not read', "\\n";
+array_map('unlink', glob("$copy*"));
+"""
+
 
 def _sh(vm: SmokeVM, script: str, *, timeout: float = 180.0) -> str:
     vm.ssh(f"cat > /tmp/pfb_step.sh <<'PFBSTEP'\n{script}\nPFBSTEP\nchmod 755 /tmp/pfb_step.sh")
@@ -254,6 +268,30 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         update()
         return f"{made}\n{counts()}\n{_sh(vm, LISTING)}"
 
+    def due_list() -> str:
+        """An Update cannot open the groups' database: a list that is due comes with the next check."""
+        new = h.unique_domain("statsnew")  # asked once, at the end: Unbound keeps what it has answered
+        update()
+        loaded = "cat /var/unbound/pfb_py_count"
+        before = _sh(vm, loaded)
+        made = php(CUT_OFF)
+        h.write_local_feed(vm, "stats_databases.txt", f"{listed}\n{new}\n")
+        h.force_dnsbl_refetch(vm, "smokestats")
+        held = vm.ssh(h.PHP_BIN, h.PFB_CLI, "pfb_trigger", "scope=dnsbl", "force=false", "trigger=cron", timeout=300.0)
+        made += f"\nheld rc={held.returncode} {_sh(vm, f'{loaded}; cat /var/unbound/pfb_dnsbl.reload; ls {GROUPS}*')}"
+        start()  # the module undoes the transaction when it opens its database
+        made += f"\n--- the next check\n{_sh(vm, f'ls {GROUPS}*')}"
+        vm.ssh(h.PHP_BIN, h.PFB_CLI, "tick", timeout=300.0)
+        try:
+            h.wait_until(lambda: _sh(vm, loaded) != before, timeout=150.0, interval=3.0)
+        except RuntimeError:
+            pass  # the answer below says it
+        answer = h.dns_probe(vm, new, "A")
+        log = _sh(
+            vm, "grep -E 'smokestats|DNSBL Statistics|Rebuilding' /var/log/pfblockerng/pfblockerng.log | tail -12"
+        )
+        return f"{made}\nbefore={before}\nblocked={h.resolves_to(answer, h.NULL_IP4)} {answer.records}\n{log}"
+
     def clear() -> str:
         before = blocked()
         done = php(  # the widget makes the row
@@ -276,6 +314,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         record("held by PHP", held)
         record("module first", module_first)
         record("clear", clear)
+        record("due list", due_list)
         record("interrupted", lambda: interrupted(start_first=False))
         record("interrupted, module started", lambda: interrupted(start_first=True))
         record("module's empty file", modules_empty_file)
@@ -374,6 +413,15 @@ def test_a_database_that_cannot_be_read_is_kept_beside_the_new_one(seen: dict[st
 
 def test_clear_resets_the_counter_and_records_the_time(seen: dict[str, str]) -> None:
     assert re.search(r'before=[1-9]\d* after=0 when="\d{4}-', seen["clear"]), seen["clear"]
+
+
+def test_a_due_list_waits_for_the_next_check_only(seen: dict[str, str]) -> None:
+    got = seen["due list"]
+    assert "RAISED" not in got and "journal=read by SQLite" in got, got
+    held, _, after = got.partition("--- the next check\n")
+    assert "held rc=1" in held and "accounting" in held and f"{GROUPS}-journal" in held, got
+    assert f"{GROUPS}-journal" not in after, got
+    assert "blocked=True" in after and "Rebuilding" not in after, got
 
 
 def test_a_link_at_the_name_makes_no_file_elsewhere(seen: dict[str, str]) -> None:

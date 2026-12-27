@@ -84,11 +84,13 @@ final class StatsDatabaseUpdatePassTest extends TestCase
 	/** A process is stopped within a transaction that it has begun to write. */
 	private function cutOffTransaction(): void
 	{
-		$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA cache_size = 2; BEGIN IMMEDIATE; UPDATE dnsbl SET counter = 999");'
+		$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA journal_mode = DELETE; PRAGMA cache_size = 2; BEGIN IMMEDIATE; UPDATE dnsbl SET counter = 999");'
 			. ' for ($i = 0; $i < 3000; $i++) { $d->exec("INSERT INTO dnsbl VALUES (hex(randomblob(200)), \'\', 0, 0)"); } posix_kill(getmypid(), SIGKILL);';
 		$process = proc_open([PHP_BINARY, '-r', $code, $this->database], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
 		$this->assertIsResource($process);
 		proc_close($process);
+		clearstatcache();
+		$this->assertFileExists("{$this->database}-journal", 'fixture: a journal must be left');
 	}
 
 	private function pass(): string
@@ -147,6 +149,109 @@ final class StatsDatabaseUpdatePassTest extends TestCase
 		$this->assertStringContainsString('Loading DNSBL Statistics... completed', $log);
 		$this->assertFalse($GLOBALS['pfb']['dnsbl_accounting_failed']);
 		$this->assertFileExists("{$this->database}.invalid.journal");
+	}
+
+	/** A list that is due: the feed has changed since its last download, and the check has marked it. */
+	private function makeAListDue(): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsbl/config/0/row/0/state', 'Enabled');
+		file_put_contents("{$this->dir}/held-source.txt", "held.example\n");
+		@unlink("{$GLOBALS['pfb']['dnsdir']}/Held.txt");
+		$this->pass();
+		$this->assertStringContainsString('held.example', $this->staged());
+		$this->assertSame(1, $this->entries());
+		file_put_contents("{$this->dir}/held-source.txt", "held.example\nnew.example\n");
+		$this->assertTrue(touch("{$GLOBALS['pfb']['dnsdir']}/Held.update"));
+	}
+
+	private function staged(): string
+	{
+		return (string) @file_get_contents("{$GLOBALS['pfb']['dnsdir']}/Held.txt");
+	}
+
+	private function entries(): mixed
+	{
+		$db = new SQLite3($this->database);
+		$entries = $db->querySingle("SELECT entries FROM dnsbl WHERE groupname = 'DNSBL_Probe'");
+		$db->close();
+		return $entries;
+	}
+
+	/** The refused database holds the lists back, not their download: a due list comes with the next Update, not with its next schedule. */
+	public function testAListThatIsDueIsDownloadedAndWaitsForTheNextUpdate(): void
+	{
+		$this->makeDatabase();
+		$this->makeAListDue();
+		$this->cutOffTransaction();
+
+		$log = $this->pass();
+
+		$this->assertStringContainsString('Loading DNSBL Statistics... FAILED', $log);
+		$this->assertStringContainsString('Downloading update', $log);
+		$this->assertStringNotContainsString('Rebuilding', $log);
+		$this->assertStringContainsString('new.example', $this->staged());
+		$this->assertTrue($GLOBALS['pfb']['dnsbl_accounting_failed'], 'expected the lists to wait');
+		$this->assertTrue(pfb_pending_changes());
+
+		// The module undoes the transaction, and the counts are as they were.
+		$this->assertSame(1, $this->entries());
+		$this->assertSame(41, $this->counter());
+
+		$log = $this->pass();
+		$this->assertStringContainsString('Loading DNSBL Statistics... completed', $log);
+		$this->assertStringContainsString('new.example', $this->staged());
+		$this->assertStringContainsString('new.example', $this->published(), 'expected the resolver\'s lists to have it without another schedule');
+		$this->assertFalse($GLOBALS['pfb']['dnsbl_accounting_failed']);
+		$this->assertSame(41, $this->counter());
+	}
+
+	/** The groups were not read, so nothing may be saved over them in this Update, also when the database opens again halfway. */
+	public function testNothingIsSavedInAnUpdateThatCouldNotReadTheGroups(): void
+	{
+		$this->makeDatabase();
+		$this->makeAListDue();
+		$this->cutOffTransaction();
+		$this->pass();
+		$this->assertSame(1, $this->entries(), 'the database opens again');
+
+		$this->assertFalse(dnsbl_save_stats(), 'expected this Update to save nothing');
+
+		$this->assertSame(1, $this->entries());
+		$this->assertSame(41, $this->counter());
+		$this->pass();
+		$this->assertTrue(dnsbl_save_stats(), 'expected the next Update to save again');
+		$this->assertSame(2, $this->entries());
+	}
+
+	/** Without a manifest the lists are built again from their last download, whatever the database does. */
+	public function testAMissingManifestStillBuildsTheListsAgain(): void
+	{
+		$this->makeDatabase();
+		$this->makeAListDue();
+		$this->cutOffTransaction();
+		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
+
+		$log = $this->pass();
+
+		$this->assertStringContainsString('Loading DNSBL Statistics... FAILED', $log);
+		$this->assertStringContainsString('Rebuilding', $log);
+		$this->assertTrue($GLOBALS['pfb']['dnsbl_accounting_failed']);
+		$this->assertSame(1, $this->entries());
+	}
+
+	/** The lists the manifest names. */
+	private function published(): string
+	{
+		$content = '';
+		$manifest = json_decode((string) @file_get_contents($GLOBALS['pfb']['unbound_py_sources']), TRUE);
+		foreach (is_array($manifest['feeds'] ?? NULL) ? $manifest['feeds'] : [] as $feed) {
+			foreach (array_filter($feed, 'is_string') as $value) {
+				foreach ([$value, "{$this->dir}/{$value}", $this->dir . '/' . basename($value)] as $file) {
+					$content .= is_file($file) ? (string) file_get_contents($file) : '';
+				}
+			}
+		}
+		return $content;
 	}
 
 	/** What has the name but is no database file is taken away, and the Update makes a database. */
