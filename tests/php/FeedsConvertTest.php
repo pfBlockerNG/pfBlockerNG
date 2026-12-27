@@ -346,6 +346,24 @@ final class FeedsConvertTest extends TestCase
 		$this->assertStringContainsString('CF', implode("\n", pfb_feeds_convert_notices($result['notes'])), 'an AS number on Hold follows its data from now on');
 	}
 
+	/** A group has a country and an AS number once, by Core's rules. */
+	public function testTheSameCountryTwiceInAGroupIsOneEntry(): void
+	{
+		$geoip = ['format' => 'geoip'];
+		$result = self::convert(['ipv4' => [self::group('G', [self::row('First', 'DE [ Germany ]', $geoip + ['state' => 'Disabled']), self::row('Second', 'DE [ Germany ]', $geoip + ['script_pre' => 'ip_pre_a.star']),
+			self::row('CF', 'AS13335', ['format' => 'asn'])], ['whois_convert' => 'on', 'custom' => base64_encode("AS13335")]), self::group('H', [self::row('Third', 'DE', $geoip)])]]);
+		$this->assertSame(['G' => ['DE Second', 'AS13335 CF'], 'H' => ['DE Third']], self::entries($result));
+		$this->assertSame('ip_pre_a.star', self::storedGroups($result)[0]['item'][0]['script_pre']);
+		$this->assertStringContainsString('First', implode("\n", pfb_feeds_convert_notices($result['notes'])));
+	}
+
+	/** An AS number of a Custom List has no name of its own, and must not get that of a feed. */
+	public function testAnAsNumberGetsAFreeName(): void
+	{
+		$result = self::convert(['ipv4' => [self::group('G', [self::row('AS1', 'https://a.example/')], ['whois_convert' => 'on', 'custom' => base64_encode("AS1\nAS2")])]]);
+		$this->assertSame(['G' => ['AS1', 'AS1 AS1_2', 'AS2 AS2']], self::entries($result));
+	}
+
 	// --- Custom Sources ---
 
 	public function testACustomListBecomesTheLastFeedOfItsGroup(): void
@@ -371,6 +389,7 @@ final class FeedsConvertTest extends TestCase
 			'an address among names'    => ['ipv4', TRUE, "192.0.2.1\n192.0.2.0/24\n2001:db8::1", [], "192.0.2.1\n# 192.0.2.0/24\n# 2001:db8::1", TRUE],
 			'the other family in names' => ['ipv6', TRUE, "192.0.2.1\nsite.example", [], "# 192.0.2.1\nsite.example", TRUE],
 			'a note on an AS number'    => ['ipv4', TRUE, "AS13335 # cdn", ['AS13335'], '# AS13335 # cdn', FALSE],
+			'no AS number'              => ['ipv4', TRUE, "AS0\nAS007\nword", [], "# AS0\n# AS007\n# word", TRUE],
 			'the same AS number twice'  => ['ipv4', TRUE, "AS1\nas1", ['AS1'], '', FALSE],
 			'a DNSBL list'              => ['dnsbl', FALSE, "site.example\n||ads.example^\n/x+/", [], "site.example\n||ads.example^\n/x+/", FALSE],
 		];

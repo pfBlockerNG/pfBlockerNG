@@ -97,7 +97,7 @@ function pfb_custom_text_split(string $text, string $gtype, bool $names): array 
 		foreach ($entries as $entry) {
 			$kept = count($entries) === 1 ? $line : $entry;
 			$asn = str_ireplace(['A', 'S'], '', $entry);	// as Core reads it: an AS number is what has no dot
-			if ($names && !str_contains($entry, '.') && ctype_digit($asn)) {
+			if ($names && preg_match('/^[1-9]\d{0,9}$/D', $asn) === 1) {
 				$asns["AS{$asn}"] = "AS{$asn}";
 				if ($note !== NULL) {
 					$lines[] = "# {$kept}";
@@ -174,7 +174,7 @@ final class PfbFeedsConversion
 					$seen[$name] = TRUE;
 				}
 				match ($row['format']) {
-					'geoip'         => $items[] = $this->entry('country', $row, ['code' => strtok($row['url'], ' ') ?: '']),
+					'geoip'         => $this->dataEntry($items, 'country', $row, ['code' => strtok($row['url'], ' ') ?: '']),
 					'asn', 'whois'  => $this->typedRow($items, $group, $row, $runs, !$second),
 					default         => $this->feedRow($items, $group, $row, $runs, !$second),
 				};
@@ -212,11 +212,27 @@ final class PfbFeedsConversion
 		return $free;
 	}
 
-	/** An entry of a group for $row, with its state and its scripts. */
-	private function entry(string $kind, array $row, array $cells): array
+	/** Add a country or an AS number, $cells, with the name, state and scripts of $row. A group has each once: of two, the first that is on. */
+	private function dataEntry(array &$items, string $kind, array $row, array $cells): void
 	{
-		return ['kind' => $kind, 'state' => ($row['state'] ?? '') === 'Disabled' ? 'Disabled' : 'Enabled'] + $cells + ['name' => $row['header']]
+		$entry = ['kind' => $kind, 'state' => ($row['state'] ?? '') === 'Disabled' ? 'Disabled' : 'Enabled'] + $cells + ['name' => $row['header']]
 			+ array_filter(array_intersect_key($row, array_flip(PFB_FEED_SCRIPT_CELLS)), static fn(mixed $v): bool => $v !== '');
+		$at = array_key_first(array_filter($items, static fn(array $i): bool => array_intersect_assoc($cells, $i) === $cells));
+		if ($at === NULL) {
+			$items[] = $entry;
+			return;
+		}
+		[$stays, $goes] = $items[$at]['state'] === 'Disabled' && $entry['state'] === 'Enabled' ? [$entry, $items[$at]] : [$items[$at], $entry];
+		$items[$at] = $stays;
+		if ($goes['name'] !== $stays['name']) {
+			$this->notes['merged'][] = "{$goes['name']} → {$stays['name']}";
+		}
+	}
+
+	/** The name of an AS number that had none of its own. */
+	private function asnName(string $asn): string
+	{
+		return isset($this->names[$asn]) ? $this->freeName($asn) : $asn;
 	}
 
 	private static function schedule(array $group): array
@@ -336,7 +352,7 @@ final class PfbFeedsConversion
 			$asns = [$text];	// what is wrong with it is for the page to say
 		}
 		foreach ($asns as $n => $asn) {
-			$items[] = $this->entry('asn', ($n === 0 ? [] : ['header' => $asn]) + $row, ['asn' => $asn]);
+			$this->dataEntry($items, 'asn', ($n === 0 ? [] : ['header' => $this->asnName($asn)]) + $row, ['asn' => $asn]);
 		}
 		if ($asns !== [] && $on && $never) {
 			$this->notes['followed'][] = $row['header'];
@@ -361,7 +377,9 @@ final class PfbFeedsConversion
 		$listed = self::word($group['aliasname'] ?? '') . '_custom';
 		$never = self::schedule($group)['cron'] === 'Never';
 		foreach ($asns as $asn) {
-			$items[] = ['kind' => 'asn', 'state' => 'Enabled', 'asn' => $asn, 'name' => $asn];
+			if (!in_array($asn, array_column(array_filter($items, static fn(array $i): bool => $i['state'] === 'Enabled'), 'asn'), TRUE)) {
+				$this->dataEntry($items, 'asn', ['header' => $this->asnName($asn)], ['asn' => $asn]);
+			}
 		}
 		if ($asns !== [] && $runs && $never) {
 			$this->notes['followed'][] = $listed;
@@ -501,7 +519,7 @@ function pfb_feeds_convert(array $sections): ?array {
 /** @return list<string> what pfb_feeds_convert() changed that the user should know, one text for each kind */
 function pfb_feeds_convert_notices(array $notes): array {
 	$texts = [
-		'merged'    => 'These feeds had the same source as another one, and are now that one feed, with its name: %s.',
+		'merged'    => 'These had the same source as another one, and are now that one, with its name: %s.',
 		'variants'  => 'These feeds have the same source but different settings, so both were kept: %s. Remove one if you do not need both.',
 		'renamed'   => 'These feeds had a name that another feed has, so they were not used. They have a new name and are off: %s.',
 		'weekly'    => 'The domain names of these Custom Sources were never looked up again. They are now looked up weekly: %s.',
