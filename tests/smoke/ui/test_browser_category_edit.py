@@ -224,6 +224,61 @@ def test_geoip_feeds_are_not_offered_hold_or_never(
     _shot(page, screenshot_dir, "geoip_choices_mixed")
 
 
+def test_every_feed_of_a_group_shows_its_field_labels(
+    browser_page: Page,
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    screenshot_dir: Path,
+) -> None:
+    """Each feed shows the labels of its fields, not only the last one (issue #6131).
+
+    Given a stored IPv4 group with two feeds, then both show the same labels, each once;
+    When a feed is added, then all three show them;
+    When the last feed and then the first is deleted, then the feed that is left still shows them, each once.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid_ipv4(vm)
+    group = {"aliasname": "pfbfeedlabels", "action": "Disabled", "cron": "Never", "sort": "no-sort", "custom": ""}
+    rows = ", ".join(
+        helpers._php_kv_array(
+            {"format": "auto", "state": "Disabled", "url": f"https://lists.example/{name}", "header": f"PfbLabel{name}"}
+        )
+        for name in ("A", "B")
+    )
+    seeded = helpers.php_eval(
+        vm,
+        f"config_set_path({helpers._php_str(f'{_CFG_IPV4}/{rowid}')}, "
+        f"{helpers._php_kv_array(group)} + array('row' => array({rows})));\n"
+        "write_config('pfBlockerNG smoke: feed labels test group');\n"
+        "echo 'OK';",
+        timeout=_SAVE_TIMEOUT,
+    )
+    try:
+        assert seeded.returncode == 0 and "OK" in seeded.stdout, f"seeding failed: {seeded.stdout!r} {seeded.stderr!r}"
+        page = browser_page
+        _open(page, webui, _edit_page_url("ipv4", rowid))
+        feeds = _rows(page)
+
+        def assert_labels(count: int) -> None:
+            expect(feeds).to_have_count(count, timeout=JS_TIMEOUT_MS)
+            shown = [feeds.nth(i).locator(".help-block").all_text_contents() for i in range(count)]
+            labels = [text.strip() for text in shown[-1]]
+            assert labels[:4] == ["Format", "State", "Source", "Header/Label"], f"labels of the last feed: {labels}"
+            assert [[text.strip() for text in row] for row in shown] == [labels] * count, f"labels by feed: {shown}"
+
+        _shot(page, screenshot_dir, "feed_labels")
+        assert_labels(2)
+        page.locator("#addrow").click()
+        assert_labels(3)
+        feeds.last.locator("button[id^='deleterow']").click()
+        assert_labels(2)
+        feeds.first.locator("button[id^='deleterow']").click()
+        assert_labels(1)
+        expect(page.locator("#header-0")).to_have_value("PfbLabelB", timeout=JS_TIMEOUT_MS)
+    finally:
+        _del_rowid_ipv4(vm, rowid)
+
+
 def test_a_stored_geoip_group_is_offered_what_its_feeds_allow(
     browser_page: Page,
     webui: WebUI,
