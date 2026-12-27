@@ -43,9 +43,12 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 	raw := base + ".raw"
 	defer os.Remove(raw)
 	name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(base), ".tar.gz"), ".tar")
-	// Asked only when it changed (issue #6101): the validators are those of the categories in use, written once these are published.
+	// Asked only when it changed (issue #6101): the validators are those of the categories in use, written once these are published, and
+	// belong to the source these came from.
 	var cond *validators
-	if entries, err := os.ReadDir(filepath.Join(cfg.DBDir, name)); err == nil && len(entries) > 0 && !cfg.Force {
+	entries, _ := os.ReadDir(filepath.Join(cfg.DBDir, name))
+	source, _ := os.ReadFile(base + ".source")
+	if len(entries) > 0 && string(source) == x.URL && !cfg.Force {
 		cond = readValidators(Feed{Dir: x.Dir, Name: x.Download})
 	}
 	_, t, r := f.extrasFetch(ctx, req, raw, cond)
@@ -92,7 +95,7 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 	if r := published(replaceDir, filepath.Join(cfg.DBDir, name), "blacklist", filepath.Base(base), func(dir string) error {
 		err := f.extractCategories(ctx, mime, base, name, dir)
 		if err == nil {
-			touch(filepath.Join(dir, name+".update"))
+			err = touch(filepath.Join(dir, name+".update")) // nothing would parse the categories without it
 		}
 		return err
 	}); !r.OK {
@@ -103,6 +106,7 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 		os.Remove(base + sfx)
 	}
 	writeValidatorsAt(base+".orig", t.etag, t.lastMod)
+	writeSidecarAtomically(base+".source", x.URL)
 	return accepted
 }
 

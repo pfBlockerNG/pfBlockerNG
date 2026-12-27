@@ -435,7 +435,7 @@ $section->addInput(new Form_Select(
 	$options_blacklist_freq
 ))->setHelp('Default: <strong>Once a day</strong><br />
 	Select how often to check for new category databases. A database is downloaded only when it changed.<br />
-	<strong>Once a day</strong> and <strong>Weekly</strong> run at the <strong>Default Schedule</strong> time and weekday on <strong>General</strong>.')
+	Uses <strong>Default Schedule</strong> on <strong>General</strong>. <strong>Never</strong> skips scheduled checks.')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Select(

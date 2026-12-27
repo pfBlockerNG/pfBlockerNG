@@ -18,9 +18,8 @@ var slotFields = []string{"weekday", "hour", "minute"}
 // ModelFromSettings builds the scheduler's model from Core's settings instead of config.xml: sched is the value of settings/schedule
 // and feeds the values of settings/feeds/ipv4, settings/feeds/ipv6 and settings/feeds/dnsbl (keyed by that projection id), as
 // decoded JSON or as the settings store holds them (int64 or int integers). It is RuntimeModel over the same inputs the
-// adapter reads them from, and the Blacklist job is BlacklistExtra's rule over the projection: enabled when the updates are on
-// and a selected provider has categories, and the frequency is EveryDay or Weekly. Weekly is its cadence only for Weekly. A value
-// the settings never serve is an error.
+// adapter reads them from, and the Blacklist job is enabled when the updates are on, a selected provider has
+// categories and the frequency, which is its cadence, is not Never. A value the settings never serve is an error.
 //
 // Core's feeds are the ones the adapter projects: a group or feed it leaves out (a name or header the download path refuses) is
 // not scheduled, where RuntimeModel over config.xml would still carry it or reject the config.
@@ -74,12 +73,12 @@ func sharedModel(sched map[string]any, feeds map[string]map[string]any) (Model, 
 	}
 	values := maps.Clone(feeds)
 	values["schedule"] = sched
-	used, bl := map[string]*feedset.List{}, BL{}
+	used, categories := map[string]*feedset.List{}, false
 	for _, l := range feedset.Read(values, "").Lists {
 		used[l.ID()] = l
-		bl.Enabled = bl.Enabled || l.Origin == feedset.Category
+		categories = categories || l.Origin == feedset.Category
 	}
-	bl = categoryJob(freq, bl.Enabled)
+	bl := categoryJob(freq, categories)
 	var entries []Entry
 	for _, family := range families {
 		list, _ := feeds["feeds/"+family]["feeds"].([]any)

@@ -256,7 +256,8 @@ func phpEmpty(v any) bool {
 // identityValid is the blacklist identity rule: a token of [A-Za-z0-9,_-] that is not "0".
 func identityValid(s string) bool { return s != "0" && identityRe.MatchString(s) }
 
-// BlacklistExtra derives the extra:bl job from the Blacklist section (a decoded config array): enabled when the blacklist is
+// BlacklistExtra is the frozen PHP rule that the parity tests hold ModelFromSettings to: it predates the frequencies of issue #6101. It derives
+// the extra:bl job from the Blacklist section (a decoded config array): enabled when the blacklist is
 // on and an item is selected, with a cadence of Weekly only when its frequency is Weekly. The frequency being neither
 // EveryDay nor Weekly disables it. A rejection's error text is the reason PHP logged.
 func BlacklistExtra(section map[string]any) (BL, error) {

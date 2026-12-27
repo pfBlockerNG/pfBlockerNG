@@ -114,3 +114,16 @@ func TestTheScheduleProjectionRefusesTheFixturesHostileInputNamingTheField(t *te
 		})
 	}
 }
+
+// The categories take the update frequencies of a feed group (issue #6101).
+func TestTheScheduleProjectionAcceptsEveryUpdateFrequencyOfTheCategories(t *testing.T) {
+	st := open(t, t.TempDir())
+	if _, err := st.Initialize(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, frequency := range []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"} {
+		if err := st.Validate(scheduleChanges(t, json.RawMessage(`{"categoryFrequency":"`+frequency+`"}`))); err != nil {
+			t.Errorf("%s: %v", frequency, err)
+		}
+	}
+}

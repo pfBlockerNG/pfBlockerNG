@@ -263,13 +263,6 @@ def test_blacklist_logging_select_coerces_bogus_to_default(
         _restore_scalar(vm, CFG_LOGGING, original, existed)
 
 
-# --------------------------------------------------------------------------- #
-# 2) Per-provider category save -- enable a ut1 category, then clear it.
-#    The save builds item[] (one entry per provider) and stores the selected CSV.
-#    VALID category -> stored; clearing (omit the provider field) -> ''.
-# --------------------------------------------------------------------------- #
-
-
 def test_blacklist_frequency_offers_the_choices_of_a_group_and_starts_daily(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
@@ -294,6 +287,13 @@ def test_blacklist_frequency_offers_the_choices_of_a_group_and_starts_daily(
     finally:
         for path, (value, existed) in before.items():
             _restore_scalar(vm, path, value, existed)
+
+
+# --------------------------------------------------------------------------- #
+# 2) Per-provider category save -- enable a ut1 category, then clear it.
+#    The save builds item[] (one entry per provider) and stores the selected CSV.
+#    VALID category -> stored; clearing (omit the provider field) -> ''.
+# --------------------------------------------------------------------------- #
 
 
 def test_blacklist_provider_category_enable_and_clear(

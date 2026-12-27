@@ -59,7 +59,7 @@ type Extras struct {
 // ExtrasOutcome is what stage 5 did.
 type ExtrasOutcome struct {
 	// The outcomes, in run order. Succeeded: an extra:dcc, due or not, whose MaxMind downloads all succeeded, whatever else
-	// failed, and an extra:bl, due or not, that downloaded the archives of all selected providers. Unchecked: a due extra:dcc that succeeded
+	// failed, and an extra:bl, due or not, that downloaded the archives of all selected providers or was told that they had not changed. Unchecked: a due extra:dcc that succeeded
 	// without asking MaxMind, and a due extra:bl without a provider's archive (its feed names no file). Attempted: the other due ones, which failed or had nothing to run.
 	Succeeded, Unchecked, Attempted []string
 	// GeoIPChanged: the country conversion published new country lists (worklist.Input.GeoIPChanged, GeoSets.GeoIPChanged).

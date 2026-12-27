@@ -990,7 +990,7 @@ A missing or invalid stored slot field reads as its default, independently of th
 the old PHP runtime model: an override on with an invalid slot rejects that entire model, while the projection gives
 Core a valid defaulted slot. A provider with an invalid identity or categories, titled `Shallalist`, with no feed, or
 repeating an earlier id is left out. Blacklist updates run only when enabled, with a selected provider whose categories
-are not PHP-empty (`""` or `"0"`), and frequency `EveryDay` or `Weekly`; only `Weekly` gives weekly cadence.
+are not PHP-empty (`""` or `"0"`), and a frequency other than `Never`, which is their cadence.
 
 Writes change only changed keys, together with the other projections in one `write_config()`. An unknown group or
 provider id is `invalid_argument` naming the field: this projection cannot create them. An item left out of either list
