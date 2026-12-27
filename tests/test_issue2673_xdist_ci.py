@@ -59,7 +59,7 @@ def test_slow_tests_jobs_pin_timeout_minutes() -> None:
         "test": 20,
         "shell-tests": 20,
         "php-static-analysis": 10,
-        "php-unit": 15,
+        "php-unit": 25,
     }
     for name, minutes in expected.items():
         job = _extract_job(text, name)
