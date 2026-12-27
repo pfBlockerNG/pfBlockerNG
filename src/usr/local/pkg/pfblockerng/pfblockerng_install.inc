@@ -790,21 +790,23 @@ pfb_install_probe_cleanup();
 // Move dnsbl_levent.sqlite -> /var/unbound folder
 $ufound = FALSE;
 if (file_exists('/var/db/pfblockerng/dnsbl_levent.sqlite') && !file_exists($pfb['dnsbl_resolver'])) {
-	$ufound = TRUE;
-	@copy('/var/db/pfblockerng/dnsbl_levent.sqlite', $pfb['dnsbl_resolver']);
-	@chown($pfb['dnsbl_resolver'], 'unbound');
-	@chgrp($pfb['dnsbl_resolver'], 'unbound');
+	if (pfb_stats_db_create($pfb['dnsbl_resolver'], '/var/db/pfblockerng/dnsbl_levent.sqlite')) {
+		$ufound = TRUE;
+		unlink_if_exists('/var/db/pfblockerng/dnsbl_levent.sqlite');
+	}
+} else {
+	unlink_if_exists('/var/db/pfblockerng/dnsbl_levent.sqlite');
 }
-unlink_if_exists('/var/db/pfblockerng/dnsbl_levent.sqlite');
 
 // Move dnsbl.sqlite -> /var/unbound folder
 if (file_exists('/var/db/pfblockerng/dnsbl.sqlite') && !file_exists($pfb['dnsbl_info'])) {
-	$ufound = TRUE;
-	@copy('/var/db/pfblockerng/dnsbl.sqlite', $pfb['dnsbl_info']);
-	@chown($pfb['dnsbl_info'], 'unbound');
-	@chgrp($pfb['dnsbl_info'], 'unbound');
+	if (pfb_stats_db_create($pfb['dnsbl_info'], '/var/db/pfblockerng/dnsbl.sqlite')) {
+		$ufound = TRUE;
+		unlink_if_exists('/var/db/pfblockerng/dnsbl.sqlite');
+	}
+} else {
+	unlink_if_exists('/var/db/pfblockerng/dnsbl.sqlite');
 }
-unlink_if_exists('/var/db/pfblockerng/dnsbl.sqlite');
 
 /* Update unbound python files. #468: the shipped-file list lives ONLY in
  * 'pfblockerng.sh dnsbl_cache stage' (single source of truth); it also mkdirs the

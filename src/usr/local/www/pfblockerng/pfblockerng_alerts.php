@@ -2223,7 +2223,7 @@ if ($alert_summary) {
 					}
 				}
 			}
-			$db_handle->close();
+			pfb_close_sqlite($db_handle);
 			unset($db_handle);
 		}
 
