@@ -59,6 +59,8 @@ class CoreUserObservation:
     upgraded_creds: str
     upgraded_strays: str  # anything in Core's trees not the account's after the 4.0 hand-over
     upgraded_lists: str  # the DNSBL folder 4.0 kept at the top, now in Core's
+    upgraded_download: str
+    id_before: str
     upgraded_events: str  # Core's block log, where the row 4.0 logged now is
     earlier_log: str  # 4.0's own block log, if it is still there
     snapshot: str  # "<owner> <mode>" of the 4.0 settings snapshot, which stays at the top
@@ -146,16 +148,33 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     update_strays = _strays(vm, newer=True)
 
     # Given the box as 4.0 left it: Core stopped, its data at the top of root's folder (over any folder of that name an
-    # earlier case left there), every tree root's, the feed's source gone (downloads unavailable)
+    # earlier case left there), every tree root's, the feed's files named after it and its group stored with the feed as
+    # a row (issue #6119), the feed's source gone (downloads unavailable)
+    new_id = h.feed_stem(vm, "dnsbl", "smoke4229")
     reshape = (
         f'{RC} stop && cd {TOP}/core && for e in * .[!.]*; do {{ [ -e "$e" ] || [ -L "$e" ]; }} || continue; '
         f'/bin/rm -rf {TOP}/"$e" && /usr/sbin/chown -R -h root:wheel "$e" && /bin/mv "$e" {TOP}/ || exit 1; done; '
+        f"cd {TOP}/dnsbl && for f in {new_id}.*; do "
+        f'/bin/mv "$f" "smoke4229${{f#{new_id}}}" || exit 1; done; '
         f"cd / && /bin/rmdir {TOP}/core && /usr/sbin/chown -R -h root:wheel {OTHER_TREES} && "
         f"echo '<pfblockerng/>' > {SNAPSHOT} && /bin/chmod 600 {SNAPSHOT} && /bin/rm -f {source} && "
         f"/bin/rm -f {h.IP_BLOCK_LOG} && echo '{EARLIER_EVENT}' > {EARLIER_LOG}"
     )
     shaped = vm.ssh(reshape, timeout=60)
     assert shaped.returncode == 0, f"the box could not be put back as 4.0 left it: {shaped.stdout}{shaped.stderr}"
+    row = {"header": "smoke4229", "url": source, "state": "Enabled", "format": "auto"}
+    group = {"aliasname": "smoke4229", "action": "unbound", "cron": "EveryDay", "order": "primary"}
+    group["logging"] = "disabled_log"
+    former = f"array({h._php_kv_array(group)} + array('row' => array({h._php_kv_array(row)})))"
+    stored = h.php_eval(
+        vm,
+        f"config_del_path({h._php_str(h.CFG_DNSBL_GROUPS)});\n"
+        f"config_del_path({h._php_str(h.CFG_DNSBL_FEEDS)});\n"
+        f"config_set_path({h._php_str(h.CFG_DNSBL_LISTS)}, {former});\n"
+        "write_config('pfBlockerNG smoke: the group as 4.0 stored it');\n"
+        "echo 'OK';",
+    )
+    assert stored.returncode == 0 and "OK" in stored.stdout, f"4.0's group was not stored: {stored}"
     # When the service starts
     _restart(vm)
     upgraded_creds = _creds(vm)
@@ -175,6 +194,7 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     upgraded_lists = vm.ssh(f"/bin/ls {TOP}/core/dnsbl {TOP}/dnsbl 2>&1").stdout.strip()
     upgraded_events = h.read_log_file(vm, h.IP_BLOCK_LOG)
     earlier_log = vm.ssh(f"/bin/ls {EARLIER_LOG} 2>/dev/null").stdout.strip()
+    upgraded_download = f"{h.feed_stem(vm, 'dnsbl', 'smoke4229')}.orig"
     snapshot = vm.ssh(f"/usr/bin/stat -f '%Su %Lp' {SNAPSHOT}").stdout.strip()
     vm.ssh(f"/bin/rm -f {SNAPSHOT}")  # the placeholder is no snapshot for later cases to restore
 
@@ -217,6 +237,8 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
         upgraded_creds=upgraded_creds,
         upgraded_strays=upgraded_strays,
         upgraded_lists=upgraded_lists,
+        upgraded_download=upgraded_download,
+        id_before=new_id,
         upgraded_events=upgraded_events,
         earlier_log=earlier_log,
         snapshot=snapshot,
@@ -282,7 +304,8 @@ def test_the_upgrade_from_40_hands_cores_data_over_and_keeps_serving_it(observat
     obs = observation
     assert _runs_as_the_account(obs.upgraded_creds), f"Core's credentials after the upgrade: {obs.upgraded_creds!r}"
     assert obs.upgraded_strays == "", f"not {ACCOUNT}'s after the hand-over:\n{obs.upgraded_strays}"
-    assert "smoke4229" in obs.upgraded_lists and "No such file" in obs.upgraded_lists, (
+    assert obs.id_before not in obs.upgraded_download, "the group was not converted: its feed has the ID it had before"
+    assert obs.upgraded_download in obs.upgraded_lists and "No such file" in obs.upgraded_lists, (
         f"4.0's DNSBL folder did not move into Core's: {obs.upgraded_lists!r}"
     )
     assert obs.snapshot == "root 600", f"the 4.0 settings snapshot: {obs.snapshot!r}"
