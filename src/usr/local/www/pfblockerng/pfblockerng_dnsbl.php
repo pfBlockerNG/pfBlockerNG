@@ -2762,7 +2762,7 @@ $psl_feed_policy_options = array(
 );
 $psl_feed_policy_help = '<div class="infoblock"><ul>'
 	. '<li><strong>Ignore entirely</strong> - the block or allow is dropped (counted in the reject stats).</li>'
-	. '<li><strong>Block the suffix apex only</strong> - only the exact suffix name is blocked or allowed; this entry no longer affects names under the suffix (other list entries still apply).</li>'
+	. '<li><strong>Block the suffix apex only</strong> - only the exact suffix name is blocked or allowed; this entry no longer affects names under the suffix (other list entries still apply). An allow also covers the name with <code>www.</code> in front.</li>'
 	. '<li><strong>Honor list rules</strong> - the list is honored as written, including an explicit ABP wildcard rule that may still blanket the suffix.</li>'
 	. '</ul>'
 	. 'Applies only to downloaded feed entries, blocks and allows alike; <strong>Custom List</strong> and <strong>DNSBL Whitelist</strong> entries are not affected. Intentional whole-suffix blocking belongs in '

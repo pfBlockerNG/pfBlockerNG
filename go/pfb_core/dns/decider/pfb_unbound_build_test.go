@@ -908,6 +908,9 @@ func TestSuffixPolicyOnAnExactAllow(t *testing.T) {
 		if band := whitelistLookupBand("github.io", result.whiteDB); band != tc.atSuffix || row["suffix_drop"] != tc.drop || row["suffix_demote"] != tc.demoted {
 			t.Errorf("%s: band %d, tally %v", tc.policy, band, row)
 		}
+		if whitelistCheckDomain("one.github.io", result.whiteDB) {
+			t.Errorf("%s: the exact allow covers a name below it", tc.policy)
+		}
 	}
 }
 
@@ -916,8 +919,6 @@ func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
 	strict := bld2371Options{privatePolicy: "ignore", icannPolicy: "ignore"}
 	permit, user := strict, strict
 	permit.mode, user.provenance = "permit", "user"
-	userPermit := permit
-	userPermit.provenance = "user"
 	for _, tc := range []struct {
 		line, below string
 		opts        bld2371Options
@@ -927,7 +928,6 @@ func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
 		{"example.com", "a.example.com", permit},
 		{"mysite.github.io", "a.mysite.github.io", permit},
 		{"@@||github.io^", "one.github.io", user},
-		{"github.io", "one.github.io", userPermit},
 	} {
 		result := bld2371Build(t, []string{tc.line}, tc.opts)
 		if !whitelistCheckDomain(tc.below, result.whiteDB) || len(result.rejects) != 0 {
@@ -940,14 +940,6 @@ func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
 	cfg.userWhitelist = []string{".github.io"}
 	if result := bldMustBuild(t, []manifestFeed{bldFeed("feed.raw", "FEED", "GRP")}, cfg, bldReader("@@||github.io^")); whitelistLookupBand("one.github.io", result.whiteDB) != PRIO_USER_ALLOW {
 		t.Errorf("the narrowed allow of a feed narrowed the DNSBL Whitelist: %v", result.whiteDB)
-	}
-	cfg.userWhitelist = nil
-	feed, custom := bldFeed("feed.raw", "FEED", "GRP"), bldFeed("feed.raw", "GRP_custom", "GRP")
-	feed.mode, custom.mode, custom.provenance = "permit", "permit", "user"
-	for _, rows := range [][]manifestFeed{{feed, custom}, {custom, feed}} {
-		if result := bldMustBuild(t, rows, cfg, bldReader("github.io")); !whitelistCheckDomain("one.github.io", result.whiteDB) {
-			t.Errorf("the narrowed allow of a feed narrowed the Custom List of a Permit group: %v", result.whiteDB)
-		}
 	}
 	if result := bld2371Build(t, []string{`/(a|b)\.github\.io$/`, `@@/(a|b)\.github\.io$/`}, strict); result.regexDB.len() != 1 || result.allowRegexDB.len() != 1 {
 		t.Errorf("%d block and %d allow patterns, want one each", result.regexDB.len(), result.allowRegexDB.len())

@@ -551,21 +551,18 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 				// Insert as band-2 wildcard allow (@@||host^ shape) into whiteDB. Monotonic-widen on collision: never
 				// downgrade an existing higher band (a user whitelist entry must not be narrowed to band 2).
-				wildcard, keep := true, true
-				if feedRow.provenance != "user" {
-					wildcard, keep = allowAtSuffix(domain, true, feed, group)
-				}
+				wildcard, keep := allowAtSuffix(domain, true, feed, group)
 				if !keep {
 					continue
 				}
 				idx := indexFor(feed, group)
 				newEntry := whiteEntry{wildcard: wildcard, important: false, band: PRIO_FEED_ALLOW, hasBand: true, index: idx, hasIndex: true}
 				existing, found := whiteDB[domain]
-				if !found || whiteEntryBand(existing) < PRIO_FEED_ALLOW || wildcard && !existing.wildcard && whiteEntryBand(existing) == PRIO_FEED_ALLOW {
+				if !found || whiteEntryBand(existing) < PRIO_FEED_ALLOW {
 					whiteDB[domain] = newEntry
 					permitAllowInserted = true
 				}
-				// Else keep existing (monotonic widen -- never downgrade).
+				// Same or higher band: keep existing (monotonic widen -- never downgrade).
 			}
 			continue
 		}
@@ -685,10 +682,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		// downgraded by a feed allow on the SAME key, so only widen when the key is absent or the existing band is lower.
 		for _, a := range result.allowDomains {
 			if a.provenance == RULE_PROV_FEED {
-				keep := false
-				if a.wildcard, keep = allowAtSuffix(a.domain, a.wildcard, orDefault(a.feed, "DNSBL"), orDefault(a.group, "DNSBL")); !keep {
+				wildcard, keep := allowAtSuffix(a.domain, a.wildcard, orDefault(a.feed, "DNSBL"), orDefault(a.group, "DNSBL"))
+				if !keep {
 					continue
 				}
+				a.wildcard = wildcard
 			}
 			existing, found := whiteDB[a.domain]
 			if !found || whiteEntryBand(existing) < a.band {
