@@ -31,6 +31,7 @@ session-scoped VM for the sibling flows -- exercises the reverse branch too.
 from __future__ import annotations
 
 import base64
+import html
 import subprocess
 import time
 import uuid
@@ -1241,7 +1242,10 @@ def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
         resp = _post_action(webui, {"entry_delete": "delete_ip", "domain": target, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ip POST returned the login form (session lost)"
 
-        # THEN: the /28 entry is gone from v4suppression ...
+        # THEN: the page says that the rest of the entry waits for the next Update,
+        notice = f"Other listed addresses in [ {supp_entry} ] are blocked again by the next Update."
+        assert notice in html.unescape(resp.text), f"the page does not say {notice!r}"
+        # and the /28 entry is gone from v4suppression ...
         entries = _suppression_entries(vm, CFG_V4SUPPRESSION)
         assert supp_entry not in entries, (
             f"{supp_entry} still present in v4suppression after entry_delete=delete_ip; entries={entries}"
@@ -1323,7 +1327,10 @@ def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
         resp = _post_action(webui, {"entry_delete": "delete_ip", "domain": target, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ip POST returned the login form (session lost)"
 
-        # THEN: the /64 entry is gone from v6suppression ...
+        # THEN: the page says that the rest of the entry waits for the next Update,
+        notice = f"Other listed addresses in [ {supp_entry} ] are blocked again by the next Update."
+        assert notice in html.unescape(resp.text), f"the page does not say {notice!r}"
+        # and the /64 entry is gone from v6suppression ...
         entries = _suppression_entries(vm, CFG_V6SUPPRESSION)
         assert supp_entry not in entries, (
             f"{supp_entry} still present in v6suppression after entry_delete=delete_ip; entries={entries}"

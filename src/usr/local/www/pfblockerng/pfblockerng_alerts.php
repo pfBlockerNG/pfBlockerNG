@@ -1550,6 +1550,9 @@ if (isset($_POST) && !empty($_POST)) {
 							pfb_mark_pending_changes();
 
 							$savemsg = "Removed [ {$match} ] from {$type} customlist and re-added [ {$ip} ] into the aliastable [ {$table} ]";
+							if (str_contains($match, '/') && !str_ends_with($match, $is_v6 ? '/128' : '/32')) {
+								$savemsg .= ". Other listed addresses in [ {$match} ] are blocked again by the next Update.";
+							}
 						} else {
 							$pfb_found = FALSE;
 							$savemsg = "The re-add of [ {$ip} ] into aliastable [ {$table} ] failed [ {$apply['fail']} ] -- the {$type} customlist entry was kept; see the pfBlockerNG log.";

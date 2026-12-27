@@ -469,6 +469,36 @@ SH
 		$this->assertTrue(pfb_pending_changes(), 'the deleted entry waits for the next Update');
 	}
 
+	/** @return array<string, array{string, string, string, string, bool}> list, table, Suppression entry, clicked host, entry is wider */
+	public static function suppressionEntriesOfEveryWidth(): array
+	{
+		return array_map(static fn (array $row): array => [...$row, TRUE], self::suppressionEntriesWiderThanAHost()) + [
+			'IPv4 /31'       => ['ipsuppression', 'pfB_Deny_v4', '198.51.100.4/31', '198.51.100.5', TRUE],
+			'IPv4 /32'       => ['ipsuppression', 'pfB_Deny_v4', '198.51.100.5/32', '198.51.100.5', FALSE],
+			'IPv4, no mask'  => ['ipsuppression', 'pfB_Deny_v4', '198.51.100.5', '198.51.100.5', FALSE],
+			'IPv6 /127'      => ['ipsuppression_v6', 'pfB_Deny_v6', '2001:db8::4/127', '2001:db8::5', TRUE],
+			'IPv6 /32'       => ['ipsuppression_v6', 'pfB_Deny_v6', '2001:db8::/32', '2001:db8::5', TRUE],
+			'IPv6 /128'      => ['ipsuppression_v6', 'pfB_Deny_v6', '2001:db8::5/128', '2001:db8::5', FALSE],
+			'IPv6, no mask'  => ['ipsuppression_v6', 'pfB_Deny_v6', '2001:db8::5', '2001:db8::5', FALSE],
+		];
+	}
+
+	/**
+	 * When a Suppression entry is deleted with the trash icon, Then the page says that the other addresses it kept out wait
+	 * for the next Update, but only when the entry covers more than the clicked address.
+	 */
+	#[DataProvider('suppressionEntriesOfEveryWidth')]
+	public function testDeleteIpSaysWhenOtherAddressesWaitForTheNextUpdate(string $list, string $table, string $entry, string $host, bool $wider): void
+	{
+		$clists = [$list => ['data' => [$entry => "{$entry}\r\n"]]];
+
+		$result = pfb_alerts_oracle_delete_ip("'{$host}'", "'{$table}'", $clists);
+
+		$this->assertTrue($result['pfb_found'], $result['savemsg']);
+		$this->assertSame($wider, str_contains($result['savemsg'], "Other listed addresses in [ {$entry} ] are blocked again by the next Update."),
+			"the message was: {$result['savemsg']}");
+	}
+
 	/** Given a wider entry, When config.xml refuses its delete, Then only the clicked host's add is undone and nothing is pending. */
 	#[DataProvider('suppressionEntriesWiderThanAHost')]
 	public function testDeleteIpOfAWiderEntryNotSavedTakesTheHostOutAgain(string $list, string $table, string $entry, string $host): void
