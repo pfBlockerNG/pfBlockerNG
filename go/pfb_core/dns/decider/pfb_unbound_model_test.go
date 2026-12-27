@@ -975,6 +975,12 @@ func TestWhitelistLookupRuleOfAnExactAllowOverAWeakerWildcard(t *testing.T) {
 	}
 }
 
+// whitelistLookupBand is the band of whitelistLookupRule.
+func whitelistLookupBand(name string, whiteDB map[string]whiteEntry) int {
+	band, _ := whitelistLookupRule(name, whiteDB)
+	return band
+}
+
 // whitelisted is whether whiteDB allows name at all.
 func whitelisted(name string, whiteDB map[string]whiteEntry) bool {
 	return whitelistLookupBand(name, whiteDB) > 0

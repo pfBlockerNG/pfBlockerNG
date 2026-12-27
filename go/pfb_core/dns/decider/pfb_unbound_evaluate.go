@@ -643,15 +643,10 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	if permit != "" && locked {
 		permit, temporary = "", "lock"
 	}
-	if inWhitelist {
-		switch {
-		case permit != "":
-			allow = allowRule{band: permitBand, rule: permit}
-		case allow.unlock:
-			temporary = "unlock"
-		}
-	} else {
+	if !inWhitelist {
 		allow = allowRule{}
+	} else if permit == "" && allow.unlock {
+		temporary = "unlock"
 	}
 
 	if alert != nil {

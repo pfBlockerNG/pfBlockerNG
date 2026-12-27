@@ -362,7 +362,7 @@ type dnsblDecision struct {
 	band int
 	// permit is what permits the name in a policy's layer, or by a rule of the user in a Baseline after policies, "" for nothing.
 	permit string
-	// allow is what lifts the block, of any layer: permit where that does.
+	// allow is what lifts the block where permit does not.
 	allow allowRule
 	// temporary is "unlock" where a temporary unlock lifts the block, and "lock" where a lock takes away what would allow the name.
 	temporary string
@@ -720,15 +720,9 @@ func resolveFeedGroup(index int, feedGroupIndexDB map[int]feedGroup) (string, st
 	return "Unknown", "Unknown"
 }
 
-// whitelistLookupBand is the highest whiteDB allow band that matches name (exact, www.-strip, then the wildcard
+// whitelistLookupRule is the highest whiteDB allow band that matches name (exact, www.-strip, then the wildcard
 // suffix walk up to the TLD); 0 if none matches. All matching entries compete, so an exact feed allow cannot hide
-// a higher-band user wildcard (#3648).
-func whitelistLookupBand(name string, whiteDB map[string]whiteEntry) int {
-	band, _ := whitelistLookupRule(name, whiteDB)
-	return band
-}
-
-// whitelistLookupRule is whitelistLookupBand with the entry that has the band, with a leading dot when it has that band for the names below
+// a higher-band user wildcard (#3648). The string is the entry that has the band, with a leading dot when it has that band for the names below
 // it too; the closest one when several do.
 func whitelistLookupRule(name string, whiteDB map[string]whiteEntry) (int, string) {
 	best, rule := 0, ""

@@ -89,10 +89,8 @@ func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 			h.clear(name)
 		}
 	}
-	if h.disabled {
+	if set.dnsblDisabled = h.disabled; h.disabled {
 		set.blocking(false)
-	} else {
-		set.dnsblDisabled = false
 	}
 	if len(h.bypass) == 0 {
 		return

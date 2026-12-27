@@ -78,7 +78,6 @@ type pfbSettings struct {
 	pythonControlLegacy         bool
 	regexCap                    bool
 	pythonBlacklist             bool
-	blocksEnabled               bool // under dnsblDisabled: pythonBlacklist without it
 	dnsblDisabled               bool // DNSBL Control's disable: no layer blocks, where pythonBlacklist is Baseline's alone
 
 	// The "<x>DB loaded" flags a loader sets and operate() reads. dataDB, zoneDB, whiteDB, regexDB and allowRegexDB
@@ -429,12 +428,7 @@ func (s *snapshot) hasRules() bool {
 }
 
 // blocking has DNSBL block, or not.
-func (p *pfbSettings) blocking(on bool) {
-	if !on && !p.dnsblDisabled {
-		p.blocksEnabled = p.pythonBlacklist
-	}
-	p.pythonBlacklist, p.dnsblDisabled = on, !on
-}
+func (p *pfbSettings) blocking(on bool) { p.pythonBlacklist, p.dnsblDisabled = on, !on }
 
 func isUnknown(x string) string {
 	if x == "" {
@@ -1149,7 +1143,7 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 			if validates[i] {
 				dnsbl = m.judge(q, i, alias, &v)
 				if m.trace != nil {
-					m.trace.alias(m, q, i, alias, dnsbl)
+					m.trace.alias(q, i, alias, dnsbl)
 				}
 				if blocked = m.blocks(q, &layers[i]) && dnsbl.isFound && !dnsbl.inWhitelist; blocked {
 					band = dnsbl.band

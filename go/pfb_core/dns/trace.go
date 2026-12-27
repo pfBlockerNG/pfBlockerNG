@@ -196,6 +196,9 @@ func (t *tracer) build() error {
 	return nil
 }
 
+// errLate ends a trace that took as long as a client's query may.
+var errLate = errors.New("the time of a query is over")
+
 func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	g := srv.g
 	ctx, cancel := context.WithTimeoutCause(ctx, 2*g.timeout+g.grace, errLate) // a client's query has as long

@@ -6,7 +6,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 
 	"context"
-	"errors"
 	"maps"
 	"net"
 	"net/netip"
@@ -398,13 +397,10 @@ func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, tran
 	return g.ready(client, transport == clientUDP, wire, reply)
 }
 
-// errLate ends a query that took as long as it may.
-var errLate = errors.New("the time of a query is over")
-
 // decided is what decide, the decider's Resolve or a trace of it, answers through fwd. A query whose 2 x timeout + grace has run out by
 // the time it returns, or that its caller ended, gets SERVFAIL; late says so.
 func (g *gateway) decided(ctx context.Context, decide decideFunc, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) (reply []byte, late bool) {
-	ctx, cancel := context.WithTimeoutCause(ctx, 2*g.timeout+g.grace, errLate)
+	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace)
 	defer cancel()
 	listener = listener.Unmap().WithZone("")
 	local, label := "", ""

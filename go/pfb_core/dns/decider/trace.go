@@ -181,7 +181,7 @@ func (t *Trace) verdict(q *layerQuery, v verdict) {
 }
 
 // alias writes down what q's layer i says of a CNAME target.
-func (t *Trace) alias(m *pfbUnbound, q *layerQuery, i int, name string, d *dnsblDecision) {
+func (t *Trace) alias(q *layerQuery, i int, name string, d *dnsblDecision) {
 	l := &q.qstate.layers[i]
 	t.Aliases = append(t.Aliases, AliasTrace{l.snap.policyID, name, nameTrace(q, d)})
 }
@@ -211,7 +211,7 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, d *dnsblDecision) {
 // nameTrace is d, what a layer said of a name of q: the one asked, or an alias.
 func nameTrace(q *layerQuery, d *dnsblDecision) NameTrace {
 	blocking := !q.qstate.snap.settings.dnsblDisabled
-	t := NameTrace{Blocked: blocking && d.isFound && !d.inWhitelist, Permit: d.permit}
+	t := NameTrace{Blocked: blocking && d.isFound && !d.inWhitelist}
 	if d.isFound {
 		t.Match = &Match{d.bEval, d.feed, d.group}
 		if d.groupOwner == PolicyDeny && d.groupOrigin == "builtin" && strings.HasPrefix(d.bType, "TLD") {
@@ -221,8 +221,8 @@ func nameTrace(q *layerQuery, d *dnsblDecision) NameTrace {
 	if a := d.idnAlert; a != nil && blocking && !t.Blocked {
 		t.Alert = &Match{a.bEval, a.feed, a.group}
 	}
-	if t.Permit == "" {
-		t.Permit = d.allow.rule
+	if !t.Blocked {
+		t.Permit = cmp.Or(d.permit, d.allow.rule)
 	}
 	t.Strength = strengthOf(cmp.Or(d.band, d.allow.band))
 	switch t.Strength {
@@ -245,10 +245,8 @@ func (s *snapshot) lasting() *snapshot {
 	out.whiteDB, out.lockDB = s.ownWhiteDB, nil
 	out.gpListDB = s.gpConfigured
 	set := *s.settings
-	set.gpListDB = len(s.gpConfigured)+len(s.gpNetDB) > 0
 	if set.dnsblDisabled {
 		set.blocking(true)
-		set.pythonBlacklist = set.blocksEnabled
 	}
 	out.settings = &set
 	out.layers = maps.Clone(s.layers)
