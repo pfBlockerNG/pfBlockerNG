@@ -90,7 +90,7 @@ def handover(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Ite
         # When the branch package is installed over it, with the box asking for the name until pfB-DNS serves
         ask = f"/usr/bin/drill -Q @127.0.0.1 {name} A 2>/dev/null"
         loop = f"while [ -e {WATCH} ]; do {ask}; /bin/sleep 0.2; done >> {WATCH}.answers"
-        started = vm.ssh(f"/usr/bin/touch {WATCH}; /usr/sbin/daemon -f /bin/sh -c '{loop}'")
+        started = vm.ssh(f"/usr/bin/touch {WATCH}; /usr/sbin/daemon -f timeout 900 /bin/sh -c '{loop}'")
         assert started.returncode == 0, started.stderr
         _await_answers(vm, 0)
         install = _force_install(vm, branch)
