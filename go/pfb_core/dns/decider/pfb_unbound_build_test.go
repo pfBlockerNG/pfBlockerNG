@@ -677,7 +677,7 @@ const bld2371PSL = "// ===BEGIN ICANN DOMAINS===\ncom\nio\nco.uk\nxn--p1ai\n*.ck
 
 type bld2371Options struct {
 	privatePolicy, icannPolicy string
-	provenance                 string
+	provenance, mode           string
 	feed, group                string
 	wildcardOff, privateOff    bool
 }
@@ -691,7 +691,7 @@ func bld2371Build(t *testing.T, lines []string, opts bld2371Options) *buildResul
 	cfg.pslFeedPrivatePolicy = orDefault(opts.privatePolicy, "honor")
 	cfg.pslFeedIcannPolicy = orDefault(opts.icannPolicy, "honor")
 	feed := bldFeed("feed.raw", orDefault(opts.feed, "FEED"), orDefault(opts.group, "GRP"))
-	feed.provenance = opts.provenance
+	feed.provenance, feed.mode = opts.provenance, opts.mode
 	return bldMustBuild(t, []manifestFeed{feed}, cfg, bldReader(lines...))
 }
 
@@ -862,17 +862,87 @@ func TestSuffixPolicyTalliesPerFeedGroup(t *testing.T) {
 	}
 }
 
-func TestSuffixPolicyDoesNotTouchAllowsAndIrreducibleRegex(t *testing.T) {
-	result := bld2371Build(t, []string{"||github.io^", "@@||github.io^"}, bld2371Options{privatePolicy: "ignore", icannPolicy: "ignore"})
-	if entry, _ := bldBlock(result, "github.io"); entry != nil {
-		t.Error("the BLOCK anchor survived the policy")
+// Issue #6003: the two settings cover the allows of a feed too, at a name that is exactly a public suffix.
+//
+// GIVEN a feed with an allow at github.io (PSL PRIVATE) or co.uk (ICANN), as an ABP rule or as a row of a Permit feed
+// WHEN the setting of that section is Ignore THEN the allow is gone, and counted
+// WHEN it is Apex THEN the allow is for the exact name, and no longer for the names below it, and counted
+// WHEN it is Honor THEN the allow is as written.
+func TestSuffixPolicyOnAnAllow(t *testing.T) {
+	for _, shape := range []struct {
+		line string // %s is the suffix
+		mode string
+		band int
+	}{{"@@||%s^", "", PRIO_FEED_ALLOW}, {"@@||%s^$important", "", PRIO_FEED_ALLOW_IMPORTANT}, {"%s", "permit", PRIO_FEED_ALLOW}} {
+		for _, tc := range []struct{ suffix, below, private, icann, want string }{
+			{"github.io", "one.github.io", "ignore", "honor", "drop"},
+			{"github.io", "one.github.io", "apex", "honor", "demote"},
+			{"github.io", "one.github.io", "honor", "ignore", "keep"},
+			{"co.uk", "ads.shop.co.uk", "honor", "ignore", "drop"},
+			{"co.uk", "ads.shop.co.uk", "honor", "apex", "demote"},
+			{"co.uk", "ads.shop.co.uk", "ignore", "honor", "keep"},
+		} {
+			line := fmt.Sprintf(shape.line, tc.suffix)
+			t.Run(strings.Join([]string{line, shape.mode, tc.private, tc.icann}, " "), func(t *testing.T) {
+				result := bld2371Build(t, []string{line}, bld2371Options{privatePolicy: tc.private, icannPolicy: tc.icann, mode: shape.mode})
+				atSuffix, below := whitelistLookupBand(tc.suffix, result.whiteDB), whitelistLookupBand(tc.below, result.whiteDB)
+				row := bldRejectRow(result, "FEED", "GRP")
+				got := [4]int{atSuffix, below, row["suffix_drop"], row["suffix_demote"]}
+				want := map[string][4]int{"drop": {0, 0, 1, 0}, "demote": {shape.band, 0, 0, 1}, "keep": {shape.band, shape.band, 0, 0}}[tc.want]
+				if got != want {
+					t.Errorf("band at the suffix, band below it, drops, demotes = %v, want %v", got, want)
+				}
+			})
+		}
 	}
-	if _, ok := result.whiteDB["github.io"]; !ok {
-		t.Error("the ALLOW anchor at the same suffix name was dropped")
+}
+
+// An allow that is exact already has nothing to narrow, so Apex neither changes nor counts it.
+func TestSuffixPolicyOnAnExactAllow(t *testing.T) {
+	for _, tc := range []struct {
+		policy                  string
+		atSuffix, drop, demoted int
+	}{{"ignore", 0, 1, 0}, {"apex", PRIO_FEED_ALLOW, 0, 0}} {
+		result := bld2371Build(t, []string{`@@/^github\.io$/`}, bld2371Options{privatePolicy: tc.policy})
+		row := bldRejectRow(result, "FEED", "GRP")
+		if band := whitelistLookupBand("github.io", result.whiteDB); band != tc.atSuffix || row["suffix_drop"] != tc.drop || row["suffix_demote"] != tc.demoted {
+			t.Errorf("%s: band %d, tally %v, want band %d, %d drops, %d demotes", tc.policy, band, row, tc.atSuffix, tc.drop, tc.demoted)
+		}
+		if whitelistCheckDomain("one.github.io", result.whiteDB) {
+			t.Errorf("%s: the exact allow covers a name below it", tc.policy)
+		}
 	}
-	result = bld2371Build(t, []string{`/(a|b)\.github\.io$/`}, bld2371Options{privatePolicy: "ignore", icannPolicy: "ignore"})
-	if result.regexDB.len() != 1 {
-		t.Errorf("regexDB has %d rules, want the irreducible pattern kept", result.regexDB.len())
+}
+
+// Issue #6003: allows at other names, the user's own lists, and an irreducible regex stay as written.
+func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
+	strict := bld2371Options{privatePolicy: "ignore", icannPolicy: "ignore"}
+	permit, user := strict, strict
+	permit.mode, user.provenance = "permit", "user"
+	for _, tc := range []struct {
+		line, below string
+		opts        bld2371Options
+	}{
+		{"@@||example.com^", "a.example.com", strict},
+		{"@@||mysite.github.io^", "a.mysite.github.io", strict},
+		{"example.com", "a.example.com", permit},
+		{"mysite.github.io", "a.mysite.github.io", permit},
+		{"@@||github.io^", "one.github.io", user},
+	} {
+		result := bld2371Build(t, []string{tc.line}, tc.opts)
+		if !whitelistCheckDomain(tc.below, result.whiteDB) || len(result.rejects) != 0 {
+			t.Errorf("%s (%+v): whiteDB %v, tally %v", tc.line, tc.opts, result.whiteDB, result.rejects)
+		}
+	}
+	cfg := newBuildConfig()
+	cfg.pslRules = bldRules(t, bld2371PSL)
+	cfg.pslFeedPrivatePolicy, cfg.pslFeedIcannPolicy = "apex", "apex"
+	cfg.userWhitelist = []string{".github.io"}
+	if result := bldMustBuild(t, []manifestFeed{bldFeed("feed.raw", "FEED", "GRP")}, cfg, bldReader("@@||github.io^")); whitelistLookupBand("one.github.io", result.whiteDB) != PRIO_USER_ALLOW {
+		t.Errorf("the narrowed allow of a feed narrowed the DNSBL Whitelist: %v", result.whiteDB)
+	}
+	if result := bld2371Build(t, []string{`/(a|b)\.github\.io$/`, `@@/(a|b)\.github\.io$/`}, strict); result.regexDB.len() != 1 || result.allowRegexDB.len() != 1 {
+		t.Errorf("%d block and %d allow patterns, want one each", result.regexDB.len(), result.allowRegexDB.len())
 	}
 }
 

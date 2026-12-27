@@ -145,6 +145,8 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Feed entries at shared-hosting suffixes (PSL PRIVATE)",
             "Feed entries at public suffixes (ICANN)",
             "Block the suffix apex only",
+            # issue #6003: the help says that the allows of a feed follow the settings.
+            "the exact suffix name is blocked or allowed",
         ),
     ),
     # issue #3771: pfblockerng_dns.php is a redirect stub to DNS General, so this entry renders DNS General through the

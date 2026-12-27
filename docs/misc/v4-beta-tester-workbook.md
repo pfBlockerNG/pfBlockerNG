@@ -667,19 +667,20 @@ What that means in practice:
   list does not always win
 - Browser-only hiding rules do nothing here — this is DNS, not a browser
 
-**AdBlock suffix handling** (collapsed section on DNSBL) is for a feed that
-lists a *suffix itself*, such as `github.io` or `com`. That is dangerous
-because it can blanket every site under that suffix.
+**Public-suffix handling** (collapsed section on DNSBL) is for a feed that
+lists a *suffix itself*, such as `github.io` or `co.uk`. That is dangerous
+because it can blanket every site under that suffix. The choices cover the
+allows of a feed too.
 
 There are **two** policy dropdowns with the same three choices — one for
 shared-hosting suffixes (PSL PRIVATE, e.g. `github.io`) and one for public
-suffixes (ICANN, e.g. `com`). Set them separately.
+suffixes (ICANN, e.g. `co.uk`). Set them separately.
 
 | Choice | Effect |
 | --- | --- |
-| Ignore entirely | Drop that feed line |
-| Block the suffix apex only | Block only that exact name, not everything under it |
-| Honor list rules | Do what the list wrote, including an explicit wildcard |
+| Ignore entirely | Drop that feed line, block or allow |
+| Block the suffix apex only | Keep only that exact name, blocked or allowed (an allow also covers its `www.` name) |
+| Honor list rules | Do what the list wrote, block or allow, including an explicit wildcard |
 
 Your own custom list is not changed by this policy. Whole-TLD blocks still
 belong in **TLD Blacklist**.
@@ -704,7 +705,7 @@ may be greyed — that is expected, not a bug.
       it should fail to resolve (0.0.0.0 / :: / NXDOMAIN)
 - [ ] If the list has allow exceptions, a name that should be allowed still
       resolves
-- [ ] Open **AdBlock suffix handling**, leave the defaults (or set each
+- [ ] Open **Public-suffix handling**, leave the defaults (or set each
       policy dropdown to **Block the suffix apex only**), update again
 - [ ] A name like `something.github.io` should **not** go dark just because
       a feed listed `github.io`, unless you chose Honor list rules *and* the
