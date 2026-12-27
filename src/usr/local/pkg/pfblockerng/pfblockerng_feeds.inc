@@ -137,6 +137,7 @@ final class PfbFeedsConversion
 	/** @param list<array<string, mixed>> $stored the type's feeds that are already there, whose IDs are used again */
 	public function __construct(private readonly string $gtype, private array $stored)
 	{
+		$this->stored = array_values(array_filter($stored, static fn(mixed $f): bool => is_array($f) && is_string($f['id'] ?? NULL) && is_string($f['name'] ?? NULL)));
 		$this->catalog = pfb_catalog_feeds($gtype);
 	}
 
@@ -929,9 +930,15 @@ function pfb_feeds_convert_stored(): bool {
 	$sections = [...array_values(PFB_FEEDS_FORMER_SECTIONS), ...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS)];
 	$paths = [...array_map(static fn(string $s): string => "installedpackages/{$s}/config", $sections), 'installedpackages/pfblockerngblacklist'];
 	$converted = pfb_feeds_convert(array_filter(array_combine($paths, array_map(static fn(string $p): mixed => config_get_path($p), $paths)), static fn(mixed $v): bool => $v !== NULL));
-	if ($converted === NULL) {
+	$scope = PFB_SECTIONS['sync'] . '/syncscope';
+	$former = config_get_path($scope) === 'policy';
+	if ($converted === NULL && !$former) {
 		return TRUE;
 	}
+	if ($former) {
+		PfbConfig::writeSystem('sync/syncscope', PFB_SYNC_POLICY);
+	}
+	$converted ??= ['sections' => [], 'ids' => [], 'policies' => [], 'notes' => []];
 	pfb_feed_ids_add($converted['ids']);
 	foreach ($converted['sections'] as $path => $section) {
 		if ($section === NULL) {
@@ -956,4 +963,104 @@ function pfb_feeds_convert_stored(): bool {
 		file_notice('pfBlockerNG Feeds', "pfBlockerNG: {$notice}", 'pfBlockerNG', '/pfblockerng/pfblockerng_feeds.php', 1);
 	}
 	return TRUE;
+}
+
+/**
+ * $value, a synced section of an earlier version as it came over the wire, with '' for each empty array: nothing but text, lists of maps at
+ * `config`, `row` and `item`, and the headers of a feed.
+ *
+ * @throws \InvalidArgumentException for any other shape
+ */
+function pfb_sync_former_checked(string $section, mixed $value): array {
+	$bad = static fn(): never => throw new \InvalidArgumentException("pfb_sync_incoming_now: invalid incoming value in {$section}");
+	$map = static function (mixed $node, string ...$lists) use (&$map, $bad): array {
+		$out = [];
+		foreach (is_array($node) ? $node : $bad() as $key => $cell) {
+			if (in_array((string) $key, $lists, TRUE) && $cell !== '' && $cell !== []) {
+				$inner = $key === 'config' ? ['row', 'item'] : ['headers'];
+				$cell = $key === 'headers' ? ['item' => array_map(static fn(mixed $h): array => $map($h), is_array($cell['item'] ?? NULL) ? $cell['item'] : $bad())]
+					: array_values(array_map(static fn(mixed $row): array => $row === '' ? [] : $map($row, ...$inner), is_array($cell) ? $cell : $bad()));
+			} elseif ($cell === []) {
+				$cell = '';
+			} elseif (!is_string($cell)) {
+				$bad();
+			}
+			$out[$key] = $cell;
+		}
+		return $out;
+	};
+	return $map($value, 'config', 'item');
+}
+
+/**
+ * $incoming (bare section name => received subtree) with the groups and categories of an earlier version as feeds and groups of this one. A
+ * feed that this node has keeps its ID, by its name or its source, so a repeated payload changes nothing; one that no group uses is not
+ * from the sender, and is left out.
+ *
+ * @param array<string, mixed> $current this node's sections of feeds
+ * @return array<string, mixed>
+ * @throws \InvalidArgumentException
+ */
+function pfb_sync_incoming_now(array $incoming, array $current): array {
+	$former = array_intersect_key($incoming, array_flip(PFB_FEEDS_FORMER_SECTIONS));
+	$path = static fn(string $section): string => "installedpackages/{$section}" . ($section === 'pfblockerngblacklist' ? '' : '/config');
+	$sections = [];
+	foreach ($former as $section => $value) {
+		$sections[$path($section)] = pfb_sync_former_checked($section, $value === '' ? [] : $value)['config'] ?? [];
+	}
+	$items = $incoming['pfblockerngblacklist']['item'] ?? NULL;
+	if (is_array($items) && array_column($items, 'selected') !== []) {
+		$blacklist = pfb_sync_former_checked('pfblockerngblacklist', $incoming['pfblockerngblacklist']);
+		foreach ($blacklist['item'] as $item) {
+			if (!is_string($item['xml'] ?? NULL)) {
+				throw new \InvalidArgumentException('pfb_sync_incoming_now: invalid incoming value in pfblockerngblacklist');
+			}
+		}
+		$sections[$path('pfblockerngblacklist')] = $blacklist;
+	}
+	if ($sections === []) {
+		return $incoming;
+	}
+	foreach (PFB_FEEDS_SECTIONS as $section) {
+		$sections[$path($section)] = is_array($current[$section]['config'] ?? NULL) ? $current[$section]['config'] : [];
+	}
+	$converted = pfb_feeds_convert(array_map(static fn(mixed $list): array => is_array($list) ? $list : [], $sections))['sections'] ?? [];
+	$now = array_diff_key($incoming, $former);
+	foreach ($converted as $at => $value) {
+		$section = explode('/', $at)[1];
+		if ($value !== NULL) {
+			$now[$section] = $section === 'pfblockerngblacklist' ? $value : ['config' => $value];
+		}
+	}
+	foreach (PFB_FEEDS_SECTIONS as $gtype => $section) {
+		if (isset($now[$section]['config'])) {
+			$used = array_column(array_merge([], ...array_column($now[PFB_GROUPS_SECTIONS[$gtype]]['config'] ?? [], 'item')), 'feed', 'feed');
+			$now[$section]['config'] = array_values(array_filter($now[$section]['config'], static fn(array $feed): bool => isset($used[$feed['id']])));
+		}
+	}
+	return $now;
+}
+
+/**
+ * This node's $current sections with the sender's ID for each feed that both have by name and neither has by ID: a feed of the user's own
+ * got another random ID on each node that was upgraded by itself. What is wrong with $incoming is for the merge to refuse.
+ *
+ * @return array{0: array<string, mixed>, 1: array<string, list<array{0: string, 1: string}>>} the sections, and by type each ID with the one that followed
+ */
+function pfb_sync_feeds_adopt(array $incoming, array $current): array {
+	$ids = [];
+	$feeds = static fn(array $sections, string $section): array => array_filter(is_array($sections[$section]['config'] ?? NULL) ? $sections[$section]['config'] : [],
+		static fn(mixed $f): bool => is_array($f) && is_string($f['id'] ?? NULL) && preg_match(PFB_FEED_ID, $f['id']) === 1 && is_string($f['name'] ?? NULL));
+	foreach (PFB_FEEDS_SECTIONS as $gtype => $section) {
+		$sent = array_column($feeds($incoming, $section), 'name', 'id');
+		$here = array_column($feeds($current, $section), 'name', 'id');
+		$new = array_flip(array_diff_key($sent, $here));	// name => ID
+		foreach ($feeds($current, $section) as $n => $feed) {
+			if (isset($new[$feed['name']]) && !isset($sent[$feed['id']])) {
+				$ids[$gtype][] = [$feed['id'], $new[$feed['name']]];
+				$current[$section]['config'][$n]['id'] = $new[$feed['name']];
+			}
+		}
+	}
+	return [$current, $ids];
 }

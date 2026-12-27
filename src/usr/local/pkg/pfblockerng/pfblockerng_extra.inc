@@ -2411,11 +2411,11 @@ function pfb_cfg_registry(): array
 		// XMLRPC sync section (pfblockerngsync/config/0)
 		// -------------------------------------------------------------------
 
-		// issue #3452: XMLRPC send scope, 'policy' | 'all' | 'lists' (replaces the issue #2123
+		// issue #3452: XMLRPC send scope, PFB_SYNC_POLICY | 'all' | 'lists' (replaces the issue #2123
 		// "Sync interfaces" checkbox). Transports read the stored leaf, never this default.
 		// The section's dynamic destination row blob (row/*) and its credentials stay foreign.
 		'sync/syncscope' => [
-			'default'       => 'policy',
+			'default'       => PFB_SYNC_POLICY,
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'local',
@@ -2852,6 +2852,12 @@ function pfb_cfg_registry(): array
 }
 
 /**
+ * The sync scope of policy and lists, as stored and as the first leaf of its payload. It was `policy` while a group had its feeds as rows:
+ * a version of that time merges `policy` as a whole snapshot and would delete the groups it does not find, and refuses any other word (issue #6119).
+ */
+const PFB_SYNC_POLICY = 'policy2';
+
+/**
  * pfb_sync_local_paths — the deny-list schema for the synced sections that are NOT settings
  * sections (issue #3450; docs/specs/xmlrpc-per-field-sync.md, "Ownership classification").
  *
@@ -2859,21 +2865,21 @@ function pfb_cfg_registry(): array
  * in this schema: they are an allowlist, and a key syncs there if and only if its registry
  * entry says 'sync' => 'policy'. Every other synced section is policy except what is listed:
  *
- *   'row'         leaf keys that are local in every group row `config/<N>/<key>`.
- *   'feed'        leaf keys that are local in every feed row `config/<N>/row/<M>/<key>`.
+ *   'row'         leaf keys that are local in every row `config/<N>/<key>`.
+ *   'script'      leaf keys that are local there and in every entry of a group `config/<N>/item/<M>/<key>`, unless pfBlockerNG ships the script.
  *   'section'     section-relative key paths that are local; '*' matches exactly one path
  *                 segment (any list index). A matching path's whole subtree is local.
  *   'policy_only' section => key prefixes. In that section only top-level keys starting with
  *                 a listed prefix are policy ('feed_' covers 'feed_alt_'); every other key
  *                 is local.
  *
- * @return array{row:list<string>,feed:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>}
+ * @return array{row:list<string>,script:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>}
  */
 function pfb_sync_local_paths(): array
 {
 	return [
-		'row'         => ['srcint', 'script_pre', 'script_post', 'agateway_in', 'agateway_out', 'infolists'],
-		'feed'        => PFB_FEED_SCRIPT_CELLS,
+		'row'         => ['srcint', 'agateway_in', 'agateway_out', 'infolists'],
+		'script'      => PFB_FEED_SCRIPT_CELLS,
 		'section'     => ['pfblockerngblacklist' => ['item/*/username', 'item/*/password']],
 		'policy_only' => ['pfblockerngglobal' => ['feed_']],
 	];

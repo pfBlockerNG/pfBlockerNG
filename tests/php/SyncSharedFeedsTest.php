@@ -1,0 +1,266 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #6119 -- HA sync of feeds that exist once and of the groups that refer to them: the merge by a feed's ID, a feed that has another ID
+ * on each node, and the payloads of versions whose groups had their feeds as rows.
+ */
+#[CoversFunction('pfb_sync_policy_merge')]
+#[CoversFunction('pfb_sync_path_is_local')]
+#[CoversFunction('pfb_sync_feeds_adopt')]
+#[CoversFunction('pfb_sync_incoming_now')]
+#[CoversFunction('pfb_sync_receive_policy')]
+#[CoversFunction('pfblockerng_plugin_xmlrpc_recv')]
+final class SyncSharedFeedsTest extends TestCase
+{
+	private const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+	private const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+	private const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+	private const GATE = 'installedpackages/pfblockerngsync/config/0/syncscope';
+
+	private array $prior;
+	private string $dir;
+
+	protected function setUp(): void
+	{
+		$this->prior = array_intersect_key($GLOBALS, array_flip(['pfb', 'config']));
+		$this->dir = sys_get_temp_dir() . '/pfb_sync_shared_' . bin2hex(random_bytes(8));
+		$this->assertTrue(mkdir($this->dir, 0700));
+		$GLOBALS['pfb']['outpostdir'] = $GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['feeds'] = "{$this->dir}/feeds.bundle";
+		$GLOBALS['config'] = [];
+		$empty = ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay', 'feeds' => [['id' => self::C, 'header' => 'Catalog', 'url' => 'https://catalog.example/']]];
+		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle(['ipv4' => ['G' => $empty], 'ipv6' => [], 'dnsbl' => []], ['en' => ['d' => 'D']]));
+		pfb_sync_receive_changed(FALSE);
+	}
+
+	protected function tearDown(): void
+	{
+		foreach ($this->prior as $name => $value) {
+			$GLOBALS[$name] = $value;
+		}
+		pfb_sync_receive_changed(FALSE);
+		rmdir_recursive($this->dir);
+	}
+
+	private static function feed(string $id, string $name, array $more = []): array
+	{
+		return ['id' => $id, 'name' => $name, 'url' => "https://{$name}.example/", 'format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay'] + $more;
+	}
+
+	private static function group(string $name, array $items, array $more = []): array
+	{
+		return ['aliasname' => $name, 'action' => 'Deny_Both', 'item' => $items] + $more;
+	}
+
+	private static function ref(string $id): array
+	{
+		return ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $id];
+	}
+
+	/** @return array<string, mixed> bare sections of IPv4 */
+	private static function v4(array $feeds, array $groups): array
+	{
+		return ['pfblockerngfeedsv4' => ['config' => $feeds], 'pfblockernggroupsv4' => ['config' => $groups]];
+	}
+
+	// --- the merge ---
+
+	public function testAFeedIsMatchedByItsIdAndKeepsWhatIsLocal(): void
+	{
+		$out = pfb_sync_policy_merge(
+			self::v4([self::feed(self::B, 'New'), self::feed(self::A, 'Renamed', ['srcint' => 'EVIL', 'script_post' => 'EVIL.sh', 'headers' => ['item' => [['name' => 'X-A', 'value' => []]]]])], [self::group('G', [self::ref(self::A)])]),
+			self::v4([self::feed(self::A, 'Old', ['srcint' => 'em0', 'script_pre' => 'ip_pre_mine.sh']), self::feed(self::C, 'Gone')], []));
+		$this->assertSame([self::B, self::A], array_column($out['pfblockerngfeedsv4']['config'], 'id'));
+		$this->assertEquals(self::feed(self::B, 'New', ['srcint' => '']), $out['pfblockerngfeedsv4']['config'][0], 'a new feed gets the default of what is local');
+		$this->assertEquals(self::feed(self::A, 'Renamed', ['srcint' => 'em0', 'script_pre' => 'ip_pre_mine.sh', 'headers' => ['item' => [['name' => 'X-A', 'value' => '']]]]), $out['pfblockerngfeedsv4']['config'][1]);
+		$this->assertStringNotContainsString('EVIL', serialize($out));
+	}
+
+	/** What we ship is on every install: it fills a feed without a script, and never replaces one. */
+	#[TestWith(['', 'ip_pre_pfB_Page.star', 'ip_pre_pfB_Page.star', 0])]
+	#[TestWith(['ip_pre_mine.sh', 'ip_pre_pfB_Page.star', 'ip_pre_mine.sh', 1])]
+	#[TestWith(['', 'ip_pre_theirs.sh', '', 1])]
+	#[TestWith(['', 'dnsbl_pre_pfB_Page.star', '', 1])]
+	public function testOnlyAShippedScriptTravels(string $here, string $sent, string $stored, int $ignored): void
+	{
+		$out = pfb_sync_policy_merge(self::v4([self::feed(self::A, 'A', ['script_pre' => $sent])], []), self::v4([self::feed(self::A, 'A', ['script_pre' => $here])], []), $skipped);
+		$this->assertSame($stored, $out['pfblockerngfeedsv4']['config'][0]['script_pre']);
+		$this->assertCount($ignored, $skipped);
+	}
+
+	public function testTheScriptsOfAnEntryFollowItWhereverItIs(): void
+	{
+		$nl = ['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL', 'name' => 'NL_v4'];
+		$be = ['code' => 'BE', 'name' => 'BE_v4'] + $nl;
+		$out = pfb_sync_policy_merge(self::v4([], [self::group('G', [$be, self::ref(self::A), ['state' => 'Disabled'] + $nl])]),
+			self::v4([], [self::group('G', [$nl + ['script_post' => 'ip_post_mine.sh'], $be], ['agateway_in' => 'GW'])]));
+		$group = $out['pfblockernggroupsv4']['config'][0];
+		$this->assertSame('GW', $group['agateway_in']);
+		$this->assertEquals([$be, self::ref(self::A), ['state' => 'Disabled', 'script_post' => 'ip_post_mine.sh'] + $nl], $group['item']);
+	}
+
+	public function testAnEqualPolicyChangesNothing(): void
+	{
+		$stored = self::v4([self::feed(self::A, 'A', ['srcint' => 'em0'])], [self::group('G', [self::ref(self::A)], ['agateway_in' => 'GW'])]);
+		$sent = self::v4([self::feed(self::A, 'A')], [self::group('G', [self::ref(self::A)])]);
+		$this->assertSame($stored, pfb_sync_policy_merge($sent, $stored));
+	}
+
+	/** @return array<string, array{0: array<string, mixed>}> */
+	public static function malformed(): array
+	{
+		return [
+			'an ID that is none'    => [self::v4([self::feed('x', 'A')], [])],
+			'an ID twice'           => [self::v4([self::feed(self::A, 'A'), self::feed(self::A, 'B')], [])],
+			'a name that is changed when it is read' => [self::v4([self::feed(self::A, 'A B')], [])],
+			'headers of another form' => [self::v4([self::feed(self::A, 'A', ['headers' => ['item' => 'x']])], [])],
+			'a group that is named twice' => [self::v4([], [self::group('G', []), self::group('G', [])])],
+			'an entry with a list'  => [self::v4([], [self::group('G', [['kind' => ['x' => 'y']]])])],
+			'an entry that is text' => [self::v4([], [self::group('G', ['x'])])],
+		];
+	}
+
+	#[DataProvider('malformed')]
+	public function testAMalformedPayloadIsRefused(array $incoming): void
+	{
+		$this->expectException(InvalidArgumentException::class);
+		pfb_sync_policy_merge($incoming, []);
+	}
+
+	// --- one feed with two IDs ---
+
+	/** Each node that is upgraded by itself gives a feed of the user's own another ID. */
+	public function testAFeedOfTheSameNameTakesTheIdOfTheSender(): void
+	{
+		$incoming = self::v4([self::feed(self::B, 'Mine'), self::feed(self::C, 'Other')], []);
+		[$current, $ids] = pfb_sync_feeds_adopt($incoming, self::v4([self::feed(self::A, 'Mine', ['srcint' => 'em0']), self::feed(self::C, 'Renamed here')], []));
+		$this->assertSame(['ipv4' => [[self::A, self::B]]], $ids);
+		$this->assertSame([self::B, self::C], array_column($current['pfblockerngfeedsv4']['config'], 'id'));
+		$this->assertSame('em0', pfb_sync_policy_merge($incoming, $current)['pfblockerngfeedsv4']['config'][0]['srcint']);
+	}
+
+	/** A name that another feed of the sender took over is not that feed. */
+	public function testAFeedThatTheSenderHasKeepsItsId(): void
+	{
+		$current = self::v4([self::feed(self::A, 'Name')], []);
+		$this->assertSame([$current, []], pfb_sync_feeds_adopt(self::v4([self::feed(self::B, 'Name'), self::feed(self::A, 'Before')], []), $current));
+	}
+
+	/** Hostile input reaches this before the merge refuses it. */
+	public function testAMalformedPayloadAdoptsNothing(): void
+	{
+		$current = self::v4([self::feed(self::A, 'Name')], []);
+		foreach ([[], ['pfblockerngfeedsv4' => 'x'], ['pfblockerngfeedsv4' => ['config' => 'x']], ['pfblockerngfeedsv4' => ['config' => ['x', ['id' => []], ['id' => 'x', 'name' => 'Name']]]]] as $incoming) {
+			$this->assertSame([$current, []], pfb_sync_feeds_adopt($incoming, $current));
+		}
+	}
+
+	// --- receiving ---
+
+	/** As core's xmlrpc.php does: write each path that the hook returns, then call the second hook. */
+	private function receive(array $sections, array $gate): array
+	{
+		$payload = [];
+		array_set_path($payload, array_key_first($gate), reset($gate));
+		foreach ($sections as $section => $value) {
+			array_set_path($payload, "installedpackages/{$section}", $value);
+		}
+		$returned = pfblockerng_plugin_xmlrpc_recv($payload);
+		foreach (array_diff_key($returned, ['xmlrpc_recv_result' => TRUE]) as $path => $value) {
+			config_set_path($path, $value);
+		}
+		return $returned;
+	}
+
+	private static function former(string $name = 'Mine', string $url = 'https://mine.example/'): array
+	{
+		return ['pfblockernglistsv4' => ['config' => [['aliasname' => 'G', 'action' => 'Deny_Both', 'cron' => 'EveryDay',
+			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => $url, 'header' => $name]]]]]];
+	}
+
+	public function testAPolicyOfThisVersion(): void
+	{
+		foreach (self::v4([self::feed(self::A, 'Mine', ['srcint' => 'em0'])], [self::group('G', [self::ref(self::A)])]) as $section => $value) {
+			config_set_path("installedpackages/{$section}", $value);
+		}
+		$this->receive(self::v4([self::feed(self::B, 'Mine')], [self::group('G', [self::ref(self::B)])]), [self::GATE => PFB_SYNC_POLICY]);
+		$this->assertSame('changed', pfb_sync_receive_state_read($this->dir)['last']['outcome']);
+		$this->assertEquals([self::feed(self::B, 'Mine', ['srcint' => 'em0'])], config_get_path('installedpackages/pfblockerngfeedsv4/config'));
+		$this->assertSame(self::B, config_get_path('installedpackages/pfblockernggroupsv4/config/0/item/0/feed'));
+		$this->assertSame(['ipv4' => [[self::A, self::B]]], pfb_feed_ids(), 'its files and its history follow it');
+	}
+
+	/** 4.0.0.b10 merges any `policy` as a whole snapshot and would delete its groups, which are not there: it refuses another word. */
+	public function testAnEarlierVersionRefusesThePolicyOfThisOne(): void
+	{
+		$this->assertNotSame('policy', PFB_SYNC_POLICY);
+		$this->assertSame(PFB_SYNC_POLICY, pfb_cfg_registry()['sync/syncscope']['default']);
+	}
+
+	/** Sent again and again, it changes the configuration once: every feed keeps its ID. */
+	#[TestWith([[self::GATE => 'policy']])]
+	#[TestWith([['installedpackages/pfblockerngsync/config/0/varsynconchanges' => 'auto']])]
+	public function testAPayloadOfAnEarlierVersionIsConverted(array $gate): void
+	{
+		config_set_path('installedpackages/pfblockerngfeedsv4/config', [self::feed(self::A, 'Mine')]);
+		$this->receive(self::former(), $gate);
+		$this->assertSame([self::A], array_column(config_get_path('installedpackages/pfblockerngfeedsv4/config'), 'id'));
+		$this->assertSame(['G'], array_column(config_get_path('installedpackages/pfblockernggroupsv4/config'), 'aliasname'));
+		$this->assertNull(config_get_path('installedpackages/pfblockernglistsv4'));
+		$stored = $GLOBALS['config'];
+		$this->receive(self::former(), $gate);
+		$this->assertSame($stored, $GLOBALS['config']);
+	}
+
+	/** The sender has the feed no more, so neither has this node: a version that knows no unused feeds sends none. */
+	public function testAFeedThatAnEarlierVersionRemovedGoes(): void
+	{
+		$this->receive(self::former('One', 'https://one.example/'), [self::GATE => 'policy']);
+		$this->receive(self::former('Two', 'https://two.example/'), [self::GATE => 'policy']);
+		$this->assertSame(['Two'], array_column(config_get_path('installedpackages/pfblockerngfeedsv4/config'), 'name'));
+	}
+
+	/** The categories of an earlier version are a selection beside the groups. */
+	public function testTheCategoriesOfAnEarlierVersionBecomeAGroup(): void
+	{
+		$this->receive(['pfblockerngblacklist' => ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'ut1',
+			'item' => [['title' => 'UT1', 'xml' => 'ut1', 'feed' => 'https://ut1.example/', 'selected' => 'adult']]]], [self::GATE => 'policy']);
+		$this->assertSame('adult', config_get_path('installedpackages/pfblockernggroupsdnsbl/config/0/item/0/category'));
+		$this->assertNull(config_get_path('installedpackages/pfblockerngblacklist/item/0/selected'));
+	}
+
+	/** The wire is not trusted: a payload that no version sends is refused, and is no fault here. */
+	#[TestWith(['x'])]
+	#[TestWith([['config' => 'x']])]
+	#[TestWith([['config' => ['x', ['aliasname' => ['x' => 'y'], 'row' => 'x', 'custom' => []], ['aliasname' => 'G', 'row' => [['url' => ['x'], 'header' => [], 'headers' => 'x'], 'y', ['format' => 'asn']]]]]])]
+	public function testAHostilePayloadOfAnEarlierVersion(mixed $section): void
+	{
+		$fault = NULL;
+		set_error_handler(static function (int $no, string $text) use (&$fault): bool {
+			$fault = $text;
+			return TRUE;
+		});
+		try {
+			$this->receive(['pfblockernglistsv4' => $section, 'pfblockerngblacklist' => ['item' => ['x', ['selected' => ['y']], ['title' => 'T', 'selected' => 'a']]]], [self::GATE => 'policy']);
+		} finally {
+			restore_error_handler();
+		}
+		$this->assertNull($fault);
+		$this->assertContains(pfb_sync_receive_state_read($this->dir)['last']['outcome'], ['changed', 'refused', 'unchanged']);
+	}
+
+	/** A node of an earlier version, or a restored backup, has the former word stored. */
+	public function testTheStoredScopeIsTheWordOfToday(): void
+	{
+		config_set_path('installedpackages/pfblockerngsync/config/0/syncscope', 'policy');
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame(PFB_SYNC_POLICY, pfb_sync_stored_scope());
+	}
+}

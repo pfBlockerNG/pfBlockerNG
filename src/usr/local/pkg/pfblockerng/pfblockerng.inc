@@ -20178,7 +20178,7 @@ function pfblockerng_sync_on_changes() {
 		if (isset($rs)) {
 			// Every entry carries the digest of the payload this pass sent; the legacy scopes have none.
 			$attempts = array();
-			$digest   = $scope === 'policy' ? pfb_sync_policy_current_digest() : NULL;
+			$digest   = $scope === PFB_SYNC_POLICY ? pfb_sync_policy_current_digest() : NULL;
 			foreach ($rs as $sh) {
 				// Only sync enabled replication targets
 				if ($sh['varsyncdestinenable']) {
@@ -20235,7 +20235,7 @@ function pfblockerng_sync_on_changes() {
 
 						if ($success) {
 							pfb_logger(" done.\n", 1);
-							if ($scope === 'policy') {
+							if ($scope === PFB_SYNC_POLICY) {
 								// Core returns true for an ignored or refused policy payload too (#3452).
 								logger(LOG_NOTICE, localize_text("XMLRPC policy sync to [ %s ] sent, acceptance unconfirmed.", "{$sync_to_ip_display}:{$port}"), LOG_PREFIX_PKG_PFBLOCKERNG);
 							} else {
@@ -20277,8 +20277,10 @@ function pfblockerng_sync_sections($include_interfaces) {
 	}
 
 	return array_merge($sections, [
-		'pfblockernglistsv4',
-		'pfblockernglistsv6',
+		'pfblockerngfeedsv4',
+		'pfblockernggroupsv4',
+		'pfblockerngfeedsv6',
+		'pfblockernggroupsv6',
 		'pfblockerngreputation',
 		'pfblockerngtopspammers',
 		'pfblockerngafrica',
@@ -20289,7 +20291,8 @@ function pfblockerng_sync_sections($include_interfaces) {
 		'pfblockerngoceania',
 		'pfblockerngsouthamerica',
 		'pfblockerngproxyandsatellite',
-		'pfblockerngdnsbl',
+		'pfblockerngfeedsdnsbl',
+		'pfblockernggroupsdnsbl',
 		'pfblockerngblacklist',
 		'pfblockerngglobal',
 		'pfblockerngsafesearch'
@@ -20340,10 +20343,10 @@ function pfb_sync_legacy_digests(array $scopes, ?array $sections = NULL): array 
 /**
  * pfb_sync_path_is_local — TRUE when the section-relative key path $rel of a deny-list synced
  * section is receiver-local under the pfb_sync_local_paths() schema $local (issue #3450). The
- * projection and the receive merge (issue #3451) share this deny-list rule. A feed's script that pfBlockerNG
- * ships ($value, the leaf at $rel) is on every install, so it is policy (issue #5136).
+ * projection and the receive merge (issue #3451) share this deny-list rule. A script that pfBlockerNG ships
+ * ($value, the leaf at $rel) is on every install, so it is policy in a feed and in an entry of a group (issue #5136).
  *
- * @param array{row:list<string>,feed:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>} $local
+ * @param array{row:list<string>,script:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>} $local
  * @param list<string> $rel
  */
 function pfb_sync_path_is_local(array $local, string $section, array $rel, mixed $value = NULL): bool {
@@ -20358,10 +20361,12 @@ function pfb_sync_path_is_local(array $local, string $section, array $rel, mixed
 	if (count($rel) >= 3 && $rel[0] === 'config' && in_array($rel[2], $local['row'], TRUE)) {
 		return TRUE;
 	}
-	if (count($rel) >= 5 && $rel[0] === 'config' && $rel[2] === 'row' && in_array($rel[4], $local['feed'], TRUE)) {
-		$type = $section === 'pfblockerngdnsbl' ? 'dnsbl' : 'ip';
-		return !(is_string($value) && preg_match('/^script_(pre|post)$/D', $rel[4], $when) === 1
-		    && preg_match("/^{$type}_{$when[1]}_pfB_\w+\.star\$/D", $value) === 1);
+	$entry = in_array($section, PFB_GROUPS_SECTIONS, TRUE) && ($rel[2] ?? '') === 'item';
+	$leaf  = $rel[$entry ? 4 : 2] ?? '';
+	if ($rel[0] === 'config' && in_array($leaf, $local['script'], TRUE)) {
+		$type = in_array($section, array(PFB_FEEDS_SECTIONS['dnsbl'], PFB_GROUPS_SECTIONS['dnsbl']), TRUE) ? 'dnsbl' : 'ip';
+		$when = $leaf === 'script_pre' ? 'pre' : 'post';
+		return !(($entry || in_array($section, PFB_FEEDS_SECTIONS, TRUE)) && is_string($value) && preg_match("/^{$type}_{$when}_pfB_\w+\.star\$/D", $value) === 1);
 	}
 	foreach ($local['section'][$section] ?? array() as $pattern) {
 		$segments = explode('/', $pattern);
@@ -20395,19 +20400,6 @@ function pfb_sync_settings_sections(): array {
 }
 
 /**
- * Issue #5976: $sections (bare section name => stored subtree) with the scripts of each list group on its feeds (pfb_feed_group_scripts()):
- * the other node may run a version, or hold a group, that has them on the group.
- */
-function pfb_sync_feed_scripts(array $sections): array {
-	foreach (PFB_CREDENTIALS_GROUPS as $section) {
-		if (is_array($sections[$section]['config'] ?? NULL)) {
-			$sections[$section]['config'] = array_map(static fn(mixed $group): mixed => is_array($group) ? pfb_feed_group_scripts($group) : $group, $sections[$section]['config']);
-		}
-	}
-	return $sections;
-}
-
-/**
  * pfb_sync_policy_projection — the ordered policy leaves of a node's synced sections
  * (issue #3450; docs/specs/xmlrpc-per-field-sync.md, "Policy projection").
  *
@@ -20430,7 +20422,6 @@ function pfb_sync_policy_projection(array $sections): array {
 
 	$registry = pfb_cfg_registry();
 	$local    = pfb_sync_local_paths();
-	$sections = pfb_sync_feed_scripts($sections);
 
 	$settings = pfb_sync_settings_sections();
 
@@ -20567,9 +20558,9 @@ function pfb_sync_policy_digest(array $projection): string {
  * section) is kept as is and an incoming value for it is ignored. Rows of the
  * aliasname/xml identity lists take the sender's order and keys, matched rows keep the
  * receiver's local leaves, new rows get the editor's local defaults, absent rows drop with
- * their locals. The feed rows of a group do the same by their header, once the scripts of a group are on its feeds (issue #5976).
+ * their locals. Feeds are such a list by their `id`, and the entries of a group keep their local scripts by what they refer to (issue #6119).
  * When the receiver's policy already equals the incoming one the result is identical (===) to $current so read, and merging twice equals merging once. An incoming script that pfBlockerNG ships
- * (issue #5136) fills an empty selection only, and so does the choice of the catalog's (issue #5692); one that is kept out is reported in $ignored.
+ * (issue #5136) fills an empty selection only; one that is kept out is reported in $ignored.
  *
  * A payload without any pfblockerngdns section (a sender older than #3770, which never sent the pfB-DNS enable) leaves
  * the receiver's pfblockerngdns section as it is, the enable included; a section that is present applies as usual,
@@ -20585,7 +20576,7 @@ function pfb_sync_policy_digest(array $projection): string {
  * valid only as list positions.
  *
  * Both inputs are validated whole before anything is built. A malformed shape, a leaf that is
- * neither a string nor [], a feed Header that pfb_normalize_row_header() would change, or a missing
+ * neither a string nor [], a feed's name that pfb_normalize_row_header() would change, or a missing
  * or duplicate row identity throws \InvalidArgumentException naming the section path (integer
  * segments only; every key shows as '*'); the message never carries a value. An aliasname is the
  * category editor's: not '0', word characters only, at most 24 for IPv4/IPv6 groups. A Blacklist
@@ -20603,21 +20594,17 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 	$registry = pfb_cfg_registry();
 	$local    = pfb_sync_local_paths();
-	$incoming = pfb_sync_feed_scripts($incoming);
-	$current  = pfb_sync_feed_scripts($current);
 
 	// Bare settings section name => [registry alias, path of the shared map]; the map is always config/0.
 	$settings = pfb_sync_settings_sections();
 
 	// Identity lists: section => [list key, identity field, local defaults of a new row]
-	// (pfblockerng_category_edit.php writes agateway_* for IPv4/IPv6 groups only).
-	$ip_row = array('srcint' => '', 'agateway_in' => 'default', 'agateway_out' => 'default');
-	$lists  = array(
-		'pfblockernglistsv4'   => array('config', 'aliasname', $ip_row),
-		'pfblockernglistsv6'   => array('config', 'aliasname', $ip_row),
-		'pfblockerngdnsbl'     => array('config', 'aliasname', array('srcint' => '')),
-		'pfblockerngblacklist' => array('item', 'xml', array('username' => '', 'password' => '')),
-	);
+	// (the editor writes agateway_* for IPv4/IPv6 groups only).
+	$lists = array('pfblockerngblacklist' => array('item', 'xml', array('username' => '', 'password' => '')));
+	foreach (PFB_FEEDS_SECTIONS as $gtype => $section) {
+		$lists[$section]                    = array('config', 'id', array('srcint' => ''));
+		$lists[PFB_GROUPS_SECTIONS[$gtype]] = array('config', 'aliasname', $gtype === 'dnsbl' ? array() : array('agateway_in' => 'default', 'agateway_out' => 'default'));
+	}
 	$flat = array('pfblockerngsafesearch' => TRUE, 'pfblockerngglobal' => TRUE);
 
 	// Only integer path segments are echoed: keys are payload content and the reason is shown to the operator.
@@ -20628,7 +20615,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	};
 
 	// Container positions of the schema; every other position is a leaf.
-	$container = static function (string $s, array $p) use ($settings, $flat): bool {
+	$container = static function (string $s, array $p) use ($flat): bool {
 		$n = count($p);
 		if ($n === 0) {
 			return TRUE;
@@ -20639,11 +20626,11 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		if (isset($flat[$s]) || $p[0] !== 'config') {
 			return FALSE;
 		}
-		return $n <= 2 || (!isset($settings[$s]) && $p[2] === 'row' && $n <= 4);
+		return $n <= 2 || (in_array($s, PFB_GROUPS_SECTIONS, TRUE) && $p[2] === 'item' && $n <= 4);
 	};
-	$feed = static fn(array $p): bool => count($p) === 4 && $p[0] === 'config' && $p[2] === 'row';
-	// issue #4983: a feed row's one leaf that is a list, its request headers: {item: [{name, value}]}, an empty value as [] on the wire.
-	$headers = static fn(array $p, mixed $v): bool => count($p) === 5 && $feed(array_slice($p, 0, 4)) && $p[4] === 'headers'
+	$entry = static fn(string $s, array $p): bool => count($p) === 4 && in_array($s, PFB_GROUPS_SECTIONS, TRUE) && $p[2] === 'item';
+	// issue #4983: a feed's one leaf that is a list, its request headers: {item: [{name, value}]}, an empty value as [] on the wire.
+	$headers = static fn(string $s, array $p, mixed $v): bool => count($p) === 3 && in_array($s, PFB_FEEDS_SECTIONS, TRUE) && $p[2] === 'headers'
 	    && is_array($v) && array_keys($v) === array('item') && is_array($v['item']) && array_is_list($v['item'])
 	    && array_filter($v['item'], static fn(mixed $h): bool => !is_array($h) || count($h) !== 2 || !is_string($h['name'] ?? NULL)
 	        || !(is_string($h['value'] ?? NULL) || ($h['value'] ?? NULL) === array())) === array();
@@ -20651,7 +20638,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	// Settings sections are an allowlist over config/0; the rest share the projection's deny list.
 	$is_local = static function (string $s, array $p, mixed $v = NULL) use ($local, $settings, $registry, $container): bool {
 		// Core lower-cases element names on reload and writes them unescaped: anything else cannot be classified.
-		// List children (config/N, config/N/row/M, item/N: even depth at a container) are positional only.
+		// List children (config/N, config/N/item/M, item/N: even depth at a container) are positional only.
 		$key = (string) end($p);
 		if ($container($s, $p) && count($p) % 2 === 0 ? !ctype_digit($key) : preg_match('/^[a-z_][a-z0-9_.-]*$/D', $key) !== 1) {
 			return TRUE;
@@ -20671,16 +20658,18 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		[, $id] = $lists[$s];
 		$seen   = array();
 		foreach ($rows as $k => $row) {
-			if ($id === 'aliasname' && ($row === '' || $row === array())) {
+			if ($id !== 'xml' && ($row === '' || $row === array())) {
 				continue;
 			}
 			if ($side === 'incoming' && $is_local($s, array_merge($p, array((string) $k)))) {
 				continue;
 			}
 			$v  = is_array($row) ? ($row[$id] ?? NULL) : NULL;
-			$ok = is_string($v) && !isset($seen[$v]) && ($id === 'aliasname'
-			    ? $v !== '' && $v !== '0' && preg_match('/\W/', $v) === 0 && (strlen($v) <= 24 || $s === 'pfblockerngdnsbl')
-			    : pfb_blacklist_identity_valid($v) && !str_contains($v, ','));
+			$ok = is_string($v) && !isset($seen[$v]) && match ($id) {
+				'aliasname' => $v !== '' && $v !== '0' && preg_match('/\W/', $v) === 0 && (strlen($v) <= 24 || $s === PFB_GROUPS_SECTIONS['dnsbl']),
+				'id'        => preg_match(PFB_FEED_ID, $v) === 1,
+				default     => pfb_blacklist_identity_valid($v) && !str_contains($v, ','),
+			};
 			if (!$ok) {
 				$bad($side, $s, array_merge($p, array((string) $k)));
 			}
@@ -20701,16 +20690,16 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		$skipped['installedpackages/' . implode('/', array_merge(array($s), $safe))] = TRUE;
 	};
 
-	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $feed, $headers, $is_local, $ids, $lists, $bad, $collect): void {
+	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $entry, $headers, $is_local, $ids, $lists, $bad, $collect): void {
 		if (!$container($s, $p)) {
-			if (!is_string($v) && $v !== array() && !$headers($p, $v)) {
+			if (!is_string($v) && $v !== array() && !$headers($s, $p, $v)) {
 				$bad('incoming', $s, $p);
 			}
 			return;
 		}
 		if (!is_array($v)) {
-			// Empty elements: a feed row, or a G group row (dropped by the merge).
-			if ($v === '' && ($feed($p) || (isset($lists[$s]) && $lists[$s][0] === 'config' && count($p) === 2))) {
+			// Empty elements: an entry of a group, or a row of an identity list (dropped by the merge).
+			if ($v === '' && ($entry($s, $p) || (isset($lists[$s]) && $lists[$s][0] === 'config' && count($p) === 2))) {
 				return;
 			}
 			$bad('incoming', $s, $p);
@@ -20723,8 +20712,8 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 				$check($s, $q, $child);
 			}
 		}
-		if ($feed($p) && is_string($v['header'] ?? NULL) && pfb_normalize_row_header($v['header'])['changed']) {
-			$bad('incoming', $s, array_merge($p, array('header')));
+		if (count($p) === 2 && in_array($s, PFB_FEEDS_SECTIONS, TRUE) && is_string($v['name'] ?? NULL) && pfb_normalize_row_header($v['name'])['changed']) {
+			$bad('incoming', $s, array_merge($p, array('name')));
 		}
 		if (isset($lists[$s]) && $p === array($lists[$s][0])) {
 			$ids($s, $v, 'incoming', $p);
@@ -20732,17 +20721,13 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	};
 
 	// NULL $iv = absent from incoming, NULL $cv = absent on the receiver, NULL result = omit.
-	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $feed, $headers, $is_local, $lists, $collect): mixed {
+	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $headers, $is_local, $lists, $collect): mixed {
 		if (!$container($s, $p)) {
-			if ($headers($p, $iv)) {	// the sender's whole list
+			if ($headers($s, $p, $iv)) {	// the sender's whole list
 				return array('item' => array_map(static fn(array $h): array => array('name' => $h['name'], 'value' => $h['value'] === array() ? '' : $h['value']), $iv['item']));
 			}
 			return is_array($iv) ? '' : $iv;
 		}
-		if ($feed($p) && ($iv === '' || $iv === array())) {
-			return '';
-		}
-
 		if (isset($lists[$s]) && $p === array($lists[$s][0])) {
 			[, $id, $defaults] = $lists[$s];
 			$by = array();
@@ -20765,19 +20750,14 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 		$in  = is_array($iv) ? $iv : array();
 		$cur = is_array($cv) ? $cv : array();
-		// A feed's own scripts follow it by its header, wherever the sender has it now; rows that share one (issue #5823) pair up in order
-		if (isset($lists[$s]) && count($p) === 3 && $p[2] === 'row') {
-			$header = static fn(mixed $row): string => is_array($row) && is_string($row['header'] ?? NULL) ? $row['header'] : '';
-			$by     = array();
-			foreach ($cur as $row) {
-				$by[$header($row)][] = $row;
+		// The scripts of a country or an AS number follow it, wherever the sender has it now
+		if (count($p) === 3 && isset($lists[$s]) && $p[2] === 'item') {
+			$in = array_filter($in, static fn(mixed $item): bool => is_array($item) && $item !== array());
+			$by = array();
+			foreach ($cur as $item) {
+				$by[pfb_entry_ref($item)] ??= $item;
 			}
-			$cur = array();
-			foreach ($in as $k => $row) {
-				if (!$is_local($s, array_merge($p, array((string) $k)))) {
-					$cur[$k] = (isset($by[$header($row)]) ? array_shift($by[$header($row)]) : NULL) ?? array();
-				}
-			}
+			$cur = array_map(static fn(array $item): array => is_array($by[pfb_entry_ref($item)] ?? NULL) ? $by[pfb_entry_ref($item)] : array(), $in);
 		}
 		$out = array();
 		foreach ($cur as $k => $value) {
@@ -20797,16 +20777,6 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 			if (!array_key_exists($k, $cur) && !$is_local($s, $q, $value) && ($merged = $node($s, $q, $value, NULL)) !== NULL) {
 				$out[$k] = $merged;
 			}
-		}
-		// issue #5692: the catalog's script is a choice of script too, so a feed with another script here keeps its own
-		if ($feed($p) && ($in['catalog_script'] ?? '') === 'on' && ($cur['catalog_script'] ?? '') !== 'on'
-		    && !in_array($cur['script_pre'] ?? '', array('', $in['script_pre'] ?? ''), TRUE)) {
-			if (isset($cur['catalog_script'])) {
-				$out['catalog_script'] = $cur['catalog_script'];
-			} else {
-				unset($out['catalog_script']);
-			}
-			$collect($s, array_merge($p, array('catalog_script')), 'on');
 		}
 		return $out === array() && $iv === NULL ? NULL : $out;
 	};
@@ -20882,7 +20852,7 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 		$sync_to_ip = "[{$sync_to_ip}]";
 	}
 
-	if ($scope === 'policy') {
+	if ($scope === PFB_SYNC_POLICY) {
 		$method = 'restore_config_section';
 
 		$stored = pfb_sync_stored_sections();
@@ -20892,7 +20862,7 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 		$gate       = PFB_SECTIONS['sync'] . '/syncscope';
 		$normalized = array();
 		$paths      = array($gate);
-		array_set_path($normalized, $gate, 'policy');
+		array_set_path($normalized, $gate, PFB_SYNC_POLICY);
 		foreach (pfb_sync_policy_projection($stored) as $path => $leaf) {
 			if ($leaf === FALSE) {
 				continue;
@@ -20976,7 +20946,7 @@ function pfblockerng_plugin_xmlrpc_send() {
 
 	// issue #3452: only the stored leaf selects a scope; the registry default never sends.
 	$scope = pfb_sync_stored_scope();
-	if ($scope === 'policy') {
+	if ($scope === PFB_SYNC_POLICY) {
 		$paths = [PFB_SECTIONS['sync'] . '/syncscope', ...array_keys(pfb_sync_policy_projection(pfb_sync_stored_sections()))];
 		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed', 'digest' => pfb_sync_policy_current_digest())), $pfb['outpostdir']);
 		return $paths;
@@ -21755,10 +21725,10 @@ function pfb_crowdsec_receive_note(array $paths): void {
 	}
 }
 
-// The stored scope of this node's sync ('policy', 'all' or 'lists'); NULL for anything else, so the registry default never sends.
+// The stored scope of this node's sync (PFB_SYNC_POLICY, 'all' or 'lists'); NULL for anything else, so the registry default never sends.
 function pfb_sync_stored_scope(): ?string {
 	$scope = PfbConfig::readSection(PFB_SECTIONS['sync'])['syncscope'] ?? NULL;
-	return in_array($scope, array('policy', 'all', 'lists'), TRUE) ? $scope : NULL;
+	return in_array($scope, array(PFB_SYNC_POLICY, 'all', 'lists'), TRUE) ? $scope : NULL;
 }
 
 // This node's stored synced sections (or $names), bare section name => subtree; absent sections are omitted.
@@ -21847,14 +21817,17 @@ function pfb_sync_receive_drift(string $dbdir): ?bool {
 function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 	global $pfb;
 
-	if ($gate !== 'policy') {
+	// 'policy' is the word of a version whose groups have their feeds as rows (pfb_sync_incoming_now())
+	if ($gate !== PFB_SYNC_POLICY && $gate !== 'policy') {
 		pfb_sync_receive_record('refused', NULL, 'syncscope is not policy', $pfb['outpostdir']);
 		return array();
 	}
 
 	$current = pfb_sync_stored_sections();
 	try {
-		$merged = pfb_sync_policy_merge($new_sections['installedpackages'], $current, $ignored);
+		$incoming         = pfb_sync_incoming_now($new_sections['installedpackages'], $current);
+		[$adopted, $ids] = pfb_sync_feeds_adopt($incoming, $current);
+		$merged           = pfb_sync_policy_merge($incoming, $adopted, $ignored);
 	} catch (\InvalidArgumentException $e) {
 		pfb_sync_receive_record('refused', NULL, $e->getMessage(), $pfb['outpostdir']);
 		return array();
@@ -21890,8 +21863,8 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 	};
 	foreach (pfb_sync_policy_sections() as $section) {
-		if (isset($new_sections['installedpackages'][$section])) {
-			$walk("installedpackages/{$section}", pfb_sync_persisted_shape($new_sections['installedpackages'][$section]));
+		if (isset($incoming[$section])) {
+			$walk("installedpackages/{$section}", pfb_sync_persisted_shape($incoming[$section]));
 		}
 	}
 	$accepted = pfb_sync_policy_digest(pfb_sync_policy_projection($settled));
@@ -21916,6 +21889,8 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		return array();
 	}
 
+	pfb_feed_ids_add($ids);	// before pfSense writes the configuration that names the new IDs
+
 	// A removed alias closes its ledger entries once, after the whole payload was accepted.
 	$aliases = static function (mixed $section): array {
 		$names = array();
@@ -21926,7 +21901,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 		return $names;
 	};
-	foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
+	foreach (PFB_GROUPS_SECTIONS as $gtype => $section) {
 		foreach (array_diff($aliases($current[$section] ?? NULL), $aliases($merged[$section] ?? NULL)) as $name) {
 			pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
 		}
@@ -21974,6 +21949,15 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 	if (array_get_path($new_sections, 'installedpackages/pfblockerngsync/config/0/varsynconchanges') != 'auto') {
 		return [];
 	}
+
+	try {
+		$stored                            = pfb_sync_stored_sections(array_values(PFB_FEEDS_SECTIONS));
+		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
+	} catch (\InvalidArgumentException $e) {
+		pfb_logger("\npfBlockerNG Sync: the received sections were refused: {$e->getMessage()}\n", 2);
+		return [];
+	}
+	pfb_feed_ids_add(pfb_sync_feeds_adopt($new_sections['installedpackages'], $stored)[1]);
 
 	$section_paths = [];
 	foreach (pfb_sync_legacy_sections(TRUE) as $section) {
