@@ -1423,7 +1423,7 @@ foreach ($rowdata[$rowid] as $tags) {
 			    array('basic_password', gettext('Basic password field'), $row['basic_password'] ?? '', 2),
 			    array('bearer', gettext('Token field'), $pfb_bearer, 2),
 			    array('headers', gettext('Headers'), $pfb_headers, 3)) as [$pfb_cell, $pfb_label, $pfb_value, $pfb_width]) {
-				$group->add(new Form_Input("{$pfb_cell}-{$r_id}", '', 'text', $pfb_value, array('placeholder' => $pfb_label, 'aria-label' => $pfb_label, 'autocomplete' => 'off')))
+				$group->add(new Form_Input("{$pfb_cell}-{$r_id}", '', 'text', $pfb_value, array('placeholder' => $pfb_label, 'aria-label' => $pfb_label, 'autocomplete' => 'off')))->setHelp($pfb_label)
 				  ->setWidth($pfb_width);
 			}
 		}
