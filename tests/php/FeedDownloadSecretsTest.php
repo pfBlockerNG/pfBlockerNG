@@ -335,6 +335,24 @@ PHP;
 		$this->assertStringStartsWith("http://localhost:{$this->port}/final", $this->requests()[0], 'the request went through the proxy');
 	}
 
+	/** @return array<int, mixed> the cURL options pfb_global() makes of the fixture server as system proxy with this login */
+	private function proxyDefaults(string $user, string $password): array
+	{
+		$pfb = $GLOBALS['pfb'];
+		$this->seedSyncPrereqs();
+		config_set_path('system/proxyurl', '127.0.0.1');
+		config_set_path('system/proxyport', (string) $this->port);
+		config_set_path('system/proxyuser', $user);
+		config_set_path('system/proxypass', $password);
+		$GLOBALS['pfb']['folder_array'] = [];
+		try {
+			pfb_global();
+			return $GLOBALS['pfb']['curl_defaults'];
+		} finally {
+			$GLOBALS['pfb'] = $pfb;
+		}
+	}
+
 	/** @return array<string, array{string, bool, 2?: string}> the stored proxy password, whether the feed is downloaded, the path */
 	public static function proxyLogins(): array
 	{
@@ -350,20 +368,7 @@ PHP;
 	#[DataProvider('proxyLogins')]
 	public function test_R10_the_system_proxys_login_is_sent(string $password, bool $downloaded, string $path = 'login'): void
 	{
-		$pfb = $GLOBALS['pfb'];
-		$this->seedSyncPrereqs();
-		config_set_path('system/proxyurl', '127.0.0.1');
-		config_set_path('system/proxyport', (string) $this->port);
-		config_set_path('system/proxyuser', 'feeds');
-		config_set_path('system/proxypass', $password);
-		$GLOBALS['pfb']['folder_array'] = [];
-		try {
-			pfb_global();
-			$defaults = $GLOBALS['pfb']['curl_defaults'];
-		} finally {
-			$GLOBALS['pfb'] = $pfb;
-		}
-		$GLOBALS['pfb']['curl_defaults'] = $defaults;
+		$GLOBALS['pfb']['curl_defaults'] = $this->proxyDefaults('feeds', $password);
 
 		$result = $this->fetch("http://secrets-feed.example:{$this->port}/{$path}");
 
@@ -374,6 +379,24 @@ PHP;
 			$this->assertCount(2, $this->requests(), 'the request the proxy asks for a login, then the same one with it');
 			$this->assertStringNotContainsString('cURL Error', $this->logText(), 'the login is no failed attempt that waits for a retry');
 		}
+	}
+
+	/** @return array<string, array{string, string, bool}> user name, password, whether cURL gets a login */
+	public static function storedProxyLogins(): array
+	{
+		return ['both' => ['feeds', 'p:w', TRUE], 'no password' => ['feeds', '', FALSE], 'no user name' => ['', 'p:w', FALSE],
+			'neither' => ['', '', FALSE]];
+	}
+
+	/** R11. Given a system proxy, then cURL gets a login only when both a user name and a password are stored. */
+	#[DataProvider('storedProxyLogins')]
+	public function test_R11_half_a_proxy_login_is_not_used(string $user, string $password, bool $login): void
+	{
+		$defaults = $this->proxyDefaults($user, $password);
+
+		$this->assertSame('127.0.0.1', $defaults[CURLOPT_PROXY], 'the proxy is used either way');
+		$this->assertSame($login, array_key_exists(CURLOPT_PROXYAUTH, $defaults));
+		$this->assertSame($login ? "{$user}:{$password}" : NULL, $defaults[CURLOPT_PROXYUSERPWD] ?? NULL);
 	}
 
 	/** R8. With Block Private-Address off nothing is unchecked, so no proxy notice is raised. */
