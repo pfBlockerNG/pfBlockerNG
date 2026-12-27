@@ -820,7 +820,7 @@ final class InterruptedUpdateTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
 		$GLOBALS['g']['varrun_path'] = $this->dir;
 		$grep = "{$this->dir}/bin/mounted-grep.sh";	// the library folders read as mounted
-		file_put_contents($grep, "#!/bin/sh\ncase \"\$1\" in {$this->dir}/usr/local/*) echo \"\$1\"; exit 0 ;; esac\nexec {$GLOBALS['pfb']['grep']} \"\$@\"\n");
+		file_put_contents($grep, "#!/bin/sh\ncase \"\$1\" in {$this->dir}/usr/local/*|{$this->dir}/lib) echo \"\$1\"; exit 0 ;; esac\nexec {$GLOBALS['pfb']['grep']} \"\$@\"\n");
 		chmod($grep, 0755);
 		$GLOBALS['pfb']['grep'] = $grep;
 		PfbConfig::write('dnsbl/pfb_dnsbl', 'on');

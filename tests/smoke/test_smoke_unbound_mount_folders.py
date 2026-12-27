@@ -115,61 +115,36 @@ def test_dnsbl_off_and_on_mounts_everything_at_its_own_place(smoke_vm: SmokeVM, 
     assert _sh(vm, HOST) == host
 
 
-def test_a_link_in_place_of_a_folder_gives_way_to_a_folder(smoke_vm: SmokeVM, blocked: str) -> None:
-    """Given DNSBL off and a link at the name usr, When DNSBL is switched on, Then usr is root's folder, every mount is
-    at its own place, the folder the link named is empty as before, and the name is blocked."""
+def test_links_in_place_of_folders_give_way_with_dnsbl_off_and_on(smoke_vm: SmokeVM, blocked: str) -> None:
+    """Unbound does not start without the folders below usr, nor without lib. Given links at usr and lib while DNSBL is
+    off, and then one at lib while Unbound runs with lib mounted through it, When DNSBL is switched on, and an Update
+    runs, Then root's folders are there each time, every mount is at its own place, and the name is blocked."""
     vm = smoke_vm
     host = _sh(vm, HOST)
     said = f"cat /var/log/pfblockerng/error.log 2>/dev/null | grep -c '{REPAIRED}'"
+    link = f"set -e; cd {ROOT}; /sbin/umount -t nullfs {ROOT}/lib; rmdir lib; ln -s pfb_elsewhere lib; stat -f %HT lib"
+    pid = "cat /var/run/unbound.pid"
     try:
         _dnsbl(vm, False)
         before = int(_sh(vm, said).split()[0])
         # rmdir only: it takes empty folders, and never a mounted one
         made = _sh(
             vm,
-            f"set -e; cd {ROOT}; /sbin/umount -t nullfs {ROOT}/usr/local/share/GeoIP; "
-            f"find -d usr -type d -exec rmdir {{}} + ; mkdir -m 0755 {OUTSIDE}; ln -s {OUTSIDE} usr; stat -f %HT usr",
+            f"mkdir -m 0755 {ELSEWHERE} {OUTSIDE}; {link}; /sbin/umount -t nullfs {ROOT}/usr/local/share/GeoIP; "
+            f"find -d usr -type d -exec rmdir {{}} + ; ln -s {OUTSIDE} usr; stat -f %HT usr",
         )
-        assert made == "Symbolic Link\nrc=0", made
+        assert made == "Symbolic Link\nSymbolic Link\nrc=0", made
         _dnsbl(vm, True)
         after = _sh(
-            vm, f"stat -f '%Su %HT %Mp%Lp' {ROOT}/usr; ls -A {OUTSIDE}; ls -A {ROOT} | grep -cE '^[.][A-Za-z0-9]{{6}}$'"
-        )
-        _assert_all_mounted(vm)
-        _assert_blocks(vm, blocked)
-        assert after == "root Directory 0755\n0\nrc=1", after
-        assert int(_sh(vm, said).split()[0]) == before + 1
-        assert _sh(vm, HOST) == host
-    finally:
-        # Whatever was mounted through the link goes first. rmdir leaves a folder that is not empty.
-        cleaned = _sh(
             vm,
-            f"/sbin/mount | sed -n 's#.* on \\({OUTSIDE}/.*\\) (.*#\\1#p' | "
-            'while read -r m; do /sbin/umount -f "$m"; done; '
-            f"[ ! -L {ROOT}/usr ] || rm {ROOT}/usr; "
-            f"[ ! -d {OUTSIDE} ] || find -d {OUTSIDE} -type d -exec rmdir {{}} + ; /sbin/mount | grep -c {OUTSIDE}",
+            f"stat -f '%Su %HT %Mp%Lp' {ROOT}/usr; stat -f %HT {ROOT}/lib; ls -A {OUTSIDE} | grep -c .; "
+            f"ls -A {ELSEWHERE} | grep -c .; ls -A {ROOT} | grep -cE '^[.][A-Za-z0-9]{{6}}$'",
         )
-        print(f"\n[mount-folders] {cleaned}", flush=True)
-        _dnsbl(vm, True)
-    assert cleaned == "0\nrc=1", cleaned
-
-
-def test_a_link_at_lib_gives_way_with_dnsbl_off_and_on(smoke_vm: SmokeVM, blocked: str) -> None:
-    """Unbound does not start without lib. Given a link at lib, first while DNSBL is off and then while Unbound runs
-    with lib mounted through the link, When DNSBL is switched on, and an Update runs, Then lib is root's folder each
-    time, every mount is at its own place, and the name is blocked."""
-    vm = smoke_vm
-    link = f"set -e; cd {ROOT}; /sbin/umount -t nullfs {ROOT}/lib; rmdir lib; ln -s pfb_elsewhere lib; stat -f %HT lib"
-    folder = f"stat -f '%Su %HT %Mp%Lp %l' {ELSEWHERE}; stat -f %HT {ROOT}/lib"
-    pid = "cat /var/run/unbound.pid"
-    try:
-        _dnsbl(vm, False)
-        made = _sh(vm, f"mkdir -m 0755 {ELSEWHERE}; {link}")
-        assert made == "Symbolic Link\nrc=0", made
-        _dnsbl(vm, True)
-        assert _sh(vm, f"stat -f %HT {ROOT}/lib; ls -A {ELSEWHERE}") == "Directory\nrc=0"
+        assert after == "root Directory 0755\nDirectory\n0\n0\n0\nrc=1", after
+        assert int(_sh(vm, said).split()[0]) == before + 1
         _assert_all_mounted(vm)
         _assert_blocks(vm, blocked)
+        assert _sh(vm, HOST) == host
 
         print(_sh(vm, f"/usr/local/sbin/unbound-control -c {ROOT}/unbound.conf stop"), flush=True)
         h.wait_until(lambda: _sh(vm, "pgrep -x unbound").endswith("rc=1"), timeout=60.0, interval=2.0)
@@ -179,27 +154,31 @@ def test_a_link_at_lib_gives_way_with_dnsbl_off_and_on(smoke_vm: SmokeVM, blocke
         _assert_blocks(vm, blocked)
         through = _mounts(vm)
         assert ("/lib", ELSEWHERE) in through and ("/lib", f"{ROOT}/lib") not in through, f"{through}\n{started}"
-        before = _sh(vm, pid)
+        running = _sh(vm, pid)
 
         h.reload(vm, "update")
 
         _assert_blocks(vm, blocked)
-        assert _sh(vm, folder).endswith("\nDirectory\nrc=0")
-        after = _mounts(vm)
-        assert after == sorted([*MOUNTS.items(), ("/lib", ELSEWHERE)]), after
-        assert _sh(vm, pid) != before, "the Resolver runs with the new mount"
+        assert _sh(vm, f"stat -f %HT {ROOT}/lib") == "Directory\nrc=0"
+        mounted = _mounts(vm)
+        assert mounted == sorted([*MOUNTS.items(), ("/lib", ELSEWHERE)]), mounted
+        assert _sh(vm, pid) != running, "the Resolver runs with the new mount"
     finally:
-        # Unbound stops first when it still uses the mount behind the link
+        # Unbound stops first when it still uses a mount behind a link. rmdir leaves a folder that is not empty.
         cleaned = _sh(
             vm,
-            f"if [ -L {ROOT}/lib ]; then /usr/local/sbin/unbound-control -c {ROOT}/unbound.conf stop; sleep 5; fi; "
-            f"! /sbin/mount | grep -q ' on {ELSEWHERE} (' || /sbin/umount -f {ELSEWHERE}; "
-            f"[ ! -L {ROOT}/lib ] || rm {ROOT}/lib; [ ! -d {ELSEWHERE} ] || rmdir {ELSEWHERE}; "
-            f"ls -d {ELSEWHERE}; /sbin/mount | grep -c ' on {ELSEWHERE} ('",
+            f"if [ -L {ROOT}/lib ] || [ -L {ROOT}/usr ]; then "
+            f"/usr/local/sbin/unbound-control -c {ROOT}/unbound.conf stop; sleep 5; fi; "
+            f"/sbin/mount | sed -n -e 's#.* on \\({OUTSIDE}/.*\\) (.*#\\1#p' "
+            f"-e 's#.* on \\({ELSEWHERE}\\) (.*#\\1#p' | "
+            'while read -r m; do /sbin/umount -f "$m"; done; '
+            f"for l in {ROOT}/lib {ROOT}/usr; do [ ! -L $l ] || rm $l; done; "
+            f"for d in {OUTSIDE} {ELSEWHERE}; do [ ! -d $d ] || find -d $d -type d -exec rmdir {{}} + ; done; "
+            f"ls -d {OUTSIDE} {ELSEWHERE} 2>/dev/null; /sbin/mount | grep -cE ' on ({OUTSIDE}|{ELSEWHERE})'",
         )
         print(f"\n[mount-folders] {cleaned}", flush=True)
         _dnsbl(vm, True)
-    assert cleaned.endswith("\n0\nrc=1"), cleaned
+    assert cleaned.endswith("0\nrc=1") and "pfb_elsewhere\n" not in cleaned and "outside\n" not in cleaned, cleaned
     _assert_all_mounted(vm)
     _assert_blocks(vm, blocked)
 
