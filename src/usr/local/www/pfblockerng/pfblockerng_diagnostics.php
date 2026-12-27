@@ -101,7 +101,7 @@ pfb_print_pending_changes_box();
 }
 .pfb-sim-translated {
 	font-size: 12px;
-	color: #666;
+	opacity: 0.78;
 }
 .pfb-sim-meta {
 	display: flex;
@@ -119,7 +119,7 @@ pfb_print_pending_changes_box();
 	font-size: 11px;
 	text-transform: uppercase;
 	letter-spacing: 0.03em;
-	color: #777;
+	opacity: 0.75;
 	font-weight: 600;
 	margin: 0;
 }
@@ -134,7 +134,7 @@ pfb_print_pending_changes_box();
 	font-size: 13px;
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
-	color: #666;
+	opacity: 0.78;
 	margin: 0 0 6px 0;
 	padding-bottom: 3px;
 	border-bottom: 1px solid rgba(127, 127, 127, 0.25);
@@ -175,7 +175,10 @@ pfb_print_pending_changes_box();
 	display: list-item;
 	cursor: pointer;
 	font-size: 12px;
-	color: #666;
+	opacity: 0.78;
+}
+.pfb-sim-layers li + li {
+	margin-top: 2px;
 }
 .pfb-sim-step details > ul,
 .pfb-sim-step details > ol {

@@ -596,8 +596,10 @@ function pfb_simulator_address_group(array $address): array {
 		'no_match'         => pfb_text('diagnostics.simulator.address.no_match'),
 		default            => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 	};
-	$heading = $address['address'] . (($address['country'] ?? '') === '' ? '' : " ({$address['country']})") . ': ' . $codeText
-	    . ($code === 'unknown' && in_array('sets', $address['unknown'], TRUE) ? pfb_text('diagnostics.simulator.address.sets_unreadable') : '');
+	$heading = $address['address'] . (($address['country'] ?? '') === '' ? '' : " ({$address['country']})") . ': '
+	    . ($code === 'unknown' && in_array('sets', $address['unknown'], TRUE)
+	        ? pfb_text('diagnostics.simulator.address.unknown_sets_unreadable')
+	        : $codeText);
 	$items = [];
 	foreach ($address['sets'] as $set) {
 		$state = (string) ($set['state'] ?? '');
@@ -748,12 +750,9 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 		'source_address'       => pfb_text('diagnostics.simulator.fw.assume.source_address'),
 		default                => $code,
 	};
-	$provided = static fn (array $codes): string => $codes === [] ? '' : ' ' . pfb_text('diagnostics.simulator.fw.provided', [
-		'conditions' => implode(pfb_text('diagnostics.simulator.fw.and'), array_map($assume, array_unique($codes))),
-	]);
-	$by = static fn (string $id): string => $id === '' ? '' : ' ' . pfb_text('diagnostics.simulator.fw.by', [
-		'rule' => preg_match('~^filter/([0-9]+)$~D', $id, $m) === 1 && isset($names[$m[1]]) ? "\"{$names[$m[1]]}\"" : $id,
-	]);
+	$ruleName = static fn (string $id): string => $id === '' ? ''
+	    : (preg_match('~^filter/([0-9]+)$~D', $id, $m) === 1 && isset($names[$m[1]]) ? "\"{$names[$m[1]]}\"" : $id);
+	$joinAssumes = static fn (array $codes): string => implode(', ', array_map($assume, array_unique($codes)));
 	$at = static function (array $end): string {
 		$port = ($end['Port']['First'] ?? 0) !== 0 && $end['Port']['First'] === $end['Port']['Last'] ? ":{$end['Port']['First']}" : '';
 		return match (TRUE) {
@@ -767,8 +766,9 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 	$routes = static fn (array $step): string => implode(', ', array_map(static fn (array $r): string => match ($r['Kind']) {
 		1 => pfb_text('diagnostics.simulator.fw.route.none'),
 		2 => pfb_text('diagnostics.simulator.fw.route.local'),
-		default => pfb_text('diagnostics.simulator.fw.route.out', ['interface' => (string) $r['Out']])
-		    . ($r['NextHop'] === '' ? '' : ' ' . pfb_text('diagnostics.simulator.fw.by', ['rule' => (string) $r['NextHop']])),
+		default => $r['NextHop'] === ''
+			? pfb_text('diagnostics.simulator.fw.route.out', ['interface' => (string) $r['Out']])
+			: pfb_text('diagnostics.simulator.fw.route.out_via', ['interface' => (string) $r['Out'], 'nexthop' => (string) $r['NextHop']]),
 	}, $step['Routes'] ?? []));
 	$actions = [
 		pfb_text('diagnostics.simulator.fw.action.none'),
@@ -777,7 +777,7 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 		pfb_text('diagnostics.simulator.fw.action.reject'),
 	];
 	$last = $lines = $given = [];
-	$initial = $before = $ends($packet);
+	$before = $ends($packet);
 	foreach ($result['Steps'] ?? [] as $step) {
 		if ($step['Kind'] === 1 && $step['Why'] === '' && $step['Rule'] === '') {
 			continue; // no translation rule matched
@@ -793,19 +793,29 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 			5 => pfb_text('diagnostics.simulator.fw.point.out'),
 			default => '?',
 		};
+		$rule = $ruleName($step['Rule']);
 		if ($step['Why'] !== '') {
-			$what = pfb_text('diagnostics.simulator.fw.step.unknown', ['by' => $by($step['Rule']), 'why' => pfb_simulator_fw_why($step['Why'])]);
+			$whyText = pfb_simulator_fw_why($step['Why']);
+			$what = $rule === ''
+				? pfb_text('diagnostics.simulator.fw.step.unknown', ['why' => $whyText])
+				: pfb_text('diagnostics.simulator.fw.step.unknown_by', ['rule' => $rule, 'why' => $whyText]);
 		} elseif ($step['Kind'] === 2) {
 			$what = $routes($step);
 		} elseif ($step['Kind'] === 1) {
-			$what = $ends($step['After']) === $before
-				? pfb_text('diagnostics.simulator.fw.step.not_translated', ['by' => $by($step['Rule'])])
-				: pfb_text('diagnostics.simulator.fw.step.translated', [
-					'by' => $by($step['Rule']),
-					'tuple' => $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']),
-				]);
+			if ($ends($step['After']) === $before) {
+				$what = $rule === ''
+					? pfb_text('diagnostics.simulator.fw.step.not_translated')
+					: pfb_text('diagnostics.simulator.fw.step.not_translated_by', ['rule' => $rule]);
+			} else {
+				$tuple = $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']);
+				$what = $rule === ''
+					? pfb_text('diagnostics.simulator.fw.step.translated', ['tuple' => $tuple])
+					: pfb_text('diagnostics.simulator.fw.step.translated_by', ['rule' => $rule, 'tuple' => $tuple]);
+			}
 		} else {
-			$what = ($actions[$step['Action']] ?? '?') . $by($step['Rule']) . (empty($step['Routes']) ? '' : ", {$routes($step)}"); // a rule with a gateway
+			$act = $actions[$step['Action']] ?? '?';
+			$what = ($rule === '' ? $act : pfb_text('diagnostics.simulator.fw.step.action_by', ['action' => $act, 'rule' => $rule]))
+			    . (empty($step['Routes']) ? '' : ", {$routes($step)}"); // a rule with a gateway
 		}
 		$before = $ends($step['After']);
 		foreach ($step['Sets'] ?? [] as $set) {
@@ -818,22 +828,32 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 		}
 		$assumed = $step['Assumes'] ?? [];
 		$given = [...$given, ...$assumed];
-		$lines[] = "{$where}: {$what}" . ($assumed === [] ? '' : ";{$provided($assumed)}");
+		$lines[] = $assumed === []
+			? "{$where}: {$what}"
+			: pfb_text('diagnostics.simulator.fw.step.provided', ['step' => "{$where}: {$what}", 'conditions' => $joinAssumes($assumed)]);
 		$last = $step;
 	}
-	$decided = $by($last['Rule'] ?? '');
+	$decidedRule = $ruleName($last['Rule'] ?? '');
 	[$status, $text] = match ($result['Verdict']) {
 		1 => ['pass', $given === []
 			? pfb_text('diagnostics.simulator.fw.verdict.pass')
-			: pfb_text('diagnostics.simulator.fw.verdict.pass_provided', ['provided' => $provided($given)])],
-		2 => ['blocked', pfb_text('diagnostics.simulator.fw.verdict.blocked', ['by' => $decided])],
-		3 => ['blocked', pfb_text('diagnostics.simulator.fw.verdict.rejected', ['by' => $decided])],
+			: pfb_text('diagnostics.simulator.fw.verdict.pass_provided', ['conditions' => $joinAssumes($given)])],
+		2 => ['blocked', $decidedRule === ''
+			? pfb_text('diagnostics.simulator.fw.verdict.blocked')
+			: pfb_text('diagnostics.simulator.fw.verdict.blocked_by', ['rule' => $decidedRule])],
+		3 => ['blocked', $decidedRule === ''
+			? pfb_text('diagnostics.simulator.fw.verdict.rejected')
+			: pfb_text('diagnostics.simulator.fw.verdict.rejected_by', ['rule' => $decidedRule])],
 		4 => ['blocked', pfb_text('diagnostics.simulator.fw.verdict.no_route')],
 		default => ['unknown', pfb_text('diagnostics.simulator.fw.verdict.unknown', ['why' => pfb_simulator_fw_why($last['Why'] ?? '')])],
 	};
 	$translated = '';
-	if (isset($result['After']['Src'], $result['After']['Dst']) && $ends($result['After']) !== $initial) {
-		$translated = $at($result['After']['Src']) . ' → ' . $at($result['After']['Dst']);
+	if (isset($result['After']['Src'], $result['After']['Dst'])) {
+		$beforeAt = $at($packet['Src']) . ' → ' . $at($packet['Dst']);
+		$afterAt = $at($result['After']['Src']) . ' → ' . $at($result['After']['Dst']);
+		if ($afterAt !== $beforeAt) {
+			$translated = $afterAt;
+		}
 	}
 	return [$status, $text, $lines, $translated];
 }
@@ -1063,7 +1083,7 @@ function pfb_simulator_html(array $sim): string {
 			    . $detailsBlock . "</li>\n";
 			$stepNumber++;
 		}
-		$phasesHtml .= '<section class="pfb-sim-phase" data-phase="' . $h($phaseKey) . '"><h4>' . $h($phaseTitles[$phaseKey]) . '</h4>'
+		$phasesHtml .= '<section class="pfb-sim-phase" data-phase="' . $h($phaseKey) . '"><h4>' . $h($phaseTitles[$phaseKey] ?? $phaseKey) . '</h4>'
 		    . '<ol class="pfb-sim-steps">' . $itemsHtml . "</ol></section>\n";
 	}
 

@@ -1016,4 +1016,21 @@ final class PfbSimulatorTest extends TestCase
 			$this->assertMatchesRegularExpression('/pfb-sim-step--' . $closedStatus . '".*?<details><summary>/', $html, $closedStatus);
 		}
 	}
+
+	/** Bypassed/mac_unknown client steps still list their policies in Details, and port-range-only NAT does not emit a duplicate Translated tuple. */
+	public function testBypassedClientListsPoliciesAndPortRangeNatOmitsDuplicateTuple(): void
+	{
+		$after = ['FromFirewall' => FALSE, 'In' => 'igb1', 'Proto' => 6,
+			'Src' => ['Addr' => '192.0.2.8', 'Among' => NULL, 'Port' => ['First' => 1024, 'Last' => 65535]],
+			'Dst' => ['Addr' => '198.51.100.7', 'Among' => NULL, 'Port' => ['First' => 443, 'Last' => 443]], 'ICMPType' => 0];
+		$fw = self::firewall(1);
+		$fw['After'] = $after;
+		$sim = $this->simulate(self::answer([
+			['id' => 'clients', 'status' => 'pass', 'code' => 'bypassed', 'details' => ['policies' => ['p.kids', 'group-policy.dnsbl.baseline']]],
+			self::lists(['198.51.100.7' => ['pass', 'no_match']]),
+		]), [$fw]);
+		$this->assertContains('Policies: p.kids → Baseline', $this->step($sim, 'Client')['details']);
+		$this->assertSame('', $sim['meta']['final_tuple']);
+		$this->assertStringNotContainsString('Translated:', pfb_simulator_html($sim));
+	}
 }
