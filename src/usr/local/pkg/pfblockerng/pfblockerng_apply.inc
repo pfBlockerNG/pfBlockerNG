@@ -2383,7 +2383,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 					if ($ltype != 'pfblockerngdnsbl' && pfb_ip_group_left_out($list)) {
 						if ($list['action'] != 'Disabled') {
-							$pfb_left_out_groups[] = "{$list['aliasname']} ({$ltype})";
+							$pfb_left_out_groups[] = preg_replace('/[^\w .-]/', '?', $list['aliasname']) . " ({$ltype})";
 						}
 						continue;
 					}
