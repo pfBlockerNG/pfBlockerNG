@@ -76,7 +76,8 @@ function pfb_list_script_template(string $group, string $lang): string
 		return "# pfBlockerNG {$kind} list {$stage}-script. pfBlockerNG Core calls transform(text, family) with the\n" .
 			"# feed's text and its family (\"_v4\", \"_v6\" or \"dnsbl\") and keeps the list of rows it returns.\n" .
 			"# Builtins: json, load() of other .star files in this folder, and csv.read_row(line), which\n" .
-			"# returns the list of fields of one CSV row, [] for an empty line.\n" .
+			"# returns the list of fields of one line of CSV: [] for an empty line, and maybe fewer than the\n" .
+			"# others for a damaged one.\n" .
 			"# A list script has no file, network or process access.\n" .
 			"\n" .
 			"def transform(text, family):\n" .

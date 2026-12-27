@@ -132,7 +132,7 @@ final class EditListScriptsPageTest extends TestCase
 	{
 		foreach (array_keys(pfb_list_script_groups()) as $group) {
 			$template = pfb_list_script_template($group, 'star');
-			foreach (['json', 'csv.read_row(', '[] for an empty line', 'load()'] as $name) {
+			foreach (['json', 'csv.read_row(', '[] for an empty line', 'fewer', 'load()'] as $name) {
 				$this->assertStringContainsString($name, $template, $group);
 			}
 		}
