@@ -123,3 +123,20 @@ def test_the_module_counts_on_beside_a_journal_of_a_wal_database(database: tuple
 
     assert path.stat().st_ino == inode, "the module must keep its database"
     assert _journal(path).exists() == (kind != "hot")
+
+
+def test_a_connection_that_is_open_in_wal_mode_does_not_look_at_a_journal(database: tuple[int, Path]) -> None:
+    """The known limit: such a journal goes when the module opens its database again, and until then it counts on."""
+    db, path = database
+    _make(path, db, "DELETE")
+    _cut_off(path, db, "hot")
+    journal = _journal(path).read_bytes()
+    _journal(path).unlink()
+    path.unlink()
+    _make(path, db, "DELETE")
+    assert _count_once(db) == (42, "ok")
+    _journal(path).write_bytes(journal)
+
+    assert _count_once(db) == (43, "ok")
+
+    assert _journal(path).read_bytes() == journal

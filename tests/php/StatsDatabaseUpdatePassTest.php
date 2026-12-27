@@ -1,0 +1,129 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/UpdatePassTrait.php';
+
+/**
+ * A full Update (sync_package_pfblockerng()) that cannot open the DNSBL statistics database. A database that is in use keeps
+ * its place and its counts, and the next Update reads it. Only something that is no database file is taken away.
+ */
+#[CoversFunction('sync_package_pfblockerng')]
+#[CoversFunction('pfb_stats_db_remove')]
+final class StatsDatabaseUpdatePassTest extends TestCase
+{
+	use UpdatePassTrait {
+		setUp as private updatePassSetUp;
+		tearDown as private updatePassTearDown;
+	}
+
+	private string $database;
+
+	private mixed $savedRun;
+
+	protected function setUp(): void
+	{
+		$this->updatePassSetUp();
+		$this->savedRun = $GLOBALS['g']['varrun_path'] ?? NULL;
+		foreach ($GLOBALS['pfb'] as $key => $value) {
+			if (is_string($value) && str_starts_with($value, '/var/unbound/')) {
+				$GLOBALS['pfb'][$key] = "{$this->dir}/" . basename($value);
+			}
+		}
+		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
+		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
+		$GLOBALS['g']['varrun_path'] = $this->dir;
+		$GLOBALS['g']['unbound_chroot_path'] = $this->dir;
+		$grep = "{$this->dir}/bin/mounted-grep.sh";
+		file_put_contents($grep, "#!/bin/sh\ncase \"\$1\" in {$this->dir}/usr/local/*) echo \"\$1\"; exit 0 ;; esac\nexec {$GLOBALS['pfb']['grep']} \"\$@\"\n");
+		chmod($grep, 0755);
+		$GLOBALS['pfb']['grep'] = $grep;
+		PfbConfig::write('dnsbl/pfb_dnsbl', 'on');
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
+		config_set_path('unbound/enable', '');
+		foreach (['whitelist', 'tld_wildcard', 'tld_wildcard_blacklist', 'tld_wildcard_exclusion'] as $key) {
+			config_set_path("installedpackages/pfblockerngdnsblsettings/config/0/{$key}", '');
+		}
+		foreach ([$GLOBALS['pfb']['dnsdir'], $GLOBALS['pfb']['dnsorigdir']] as $folder) {
+			if (!is_dir($folder)) {
+				mkdir($folder, 0755, TRUE);
+			}
+		}
+		file_put_contents("{$GLOBALS['pfb']['dnsdir']}/Held.txt", "[\"d\",\"held.example\"]\n");
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [[
+			'aliasname' => 'Probe', 'action' => 'unbound', 'cron' => 'EveryDay', 'logging' => 'disabled_log',
+			'order' => 'default', 'filter_top1m' => '', 'custom' => '',
+			'row' => [['format' => 'auto', 'state' => 'Hold', 'url' => "{$this->dir}/held-source.txt", 'header' => 'Held']],
+		]]);
+		file_put_contents("{$this->dir}/held-source.txt", "held.example\n");
+		$this->database = $GLOBALS['pfb']['dnsbl_info'];
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], "{}\n");
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['g']['varrun_path'] = $this->savedRun;
+		$this->updatePassTearDown();
+	}
+
+	private function makeDatabase(): void
+	{
+		$db = new SQLite3($this->database);
+		$this->assertTrue($db->exec("CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER); INSERT INTO dnsbl VALUES ('Upstream', 't', 0, 41)"));
+		$db->close();
+	}
+
+	private function pass(): string
+	{
+		@unlink($GLOBALS['pfb']['log']);
+		pfb_mark_pending_changes();
+		@sync_package_pfblockerng();
+		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertStringContainsString('UPDATE PROCESS ENDED', $log, "the Update ran to its end\n{$log}");
+		return $log;
+	}
+
+	private function counter(): mixed
+	{
+		$db = new SQLite3($this->database);
+		$counter = $db->querySingle("SELECT counter FROM dnsbl WHERE groupname = 'Upstream'");
+		$db->close();
+		return $counter;
+	}
+
+	/** The transaction was cut off; the module undoes it when it opens the database next. */
+	public function testADatabaseWithACutOffTransactionKeepsItsPlaceAndItsCounts(): void
+	{
+		$this->makeDatabase();
+		$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA cache_size = 2; BEGIN IMMEDIATE; UPDATE dnsbl SET counter = 999");'
+			. ' for ($i = 0; $i < 3000; $i++) { $d->exec("INSERT INTO dnsbl VALUES (hex(randomblob(200)), \'\', 0, 0)"); } posix_kill(getmypid(), SIGKILL);';
+		$process = proc_open([PHP_BINARY, '-r', $code, $this->database], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+		$this->assertIsResource($process);
+		proc_close($process);
+		$before = [md5_file($this->database), md5_file("{$this->database}-journal")];
+
+		$log = $this->pass();
+
+		$this->assertStringContainsString('Loading DNSBL Statistics... FAILED', $log);
+		clearstatcache();
+		$this->assertSame($before, [@md5_file($this->database), @md5_file("{$this->database}-journal")], 'expected both files as they were');
+		$this->assertSame(41, $this->counter(), 'expected the count from before the transaction');
+	}
+
+	/** What has the name but is no database file is taken away, and the Update makes a database. */
+	public function testALinkWithTheNameOfTheDatabaseIsNotKept(): void
+	{
+		$other = "{$this->dir}/elsewhere";
+		file_put_contents($other, 'another file');
+		$this->assertTrue(symlink($other, $this->database));
+
+		$this->pass();
+
+		$this->assertSame('another file', file_get_contents($other));
+		$this->assertFalse(is_link($this->database), 'expected the link to go');
+		$this->assertSame('SQLite format 3', substr((string) file_get_contents($this->database), 0, 15));
+	}
+}

@@ -239,7 +239,7 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertSame($before, $this->names($path));
 	}
 
-	/** A journal that nobody has touched for an hour is one the module cannot use. Both files are kept, and together they are complete. */
+	/** A journal that nobody has touched for an hour is one the module cannot use. In rollback mode the two kept files are complete together. */
 	#[DataProvider('databases')]
 	public function testADatabaseWhoseJournalNobodyTouchedForAnHourIsReplaced(int $table, string $key): void
 	{
@@ -734,6 +734,63 @@ final class StatsDatabaseFilesTest extends TestCase
 
 		$this->assertSame($before, $this->names($path));
 		$this->assertSame([], glob("{$this->dir}/unbound/.pfb*"));
+	}
+
+	/** The journal belongs to the kept database, also when the new one is only made at the next open. */
+	public function testTheJournalOfAKeptDatabaseIsKeptAtTheNextOpen(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+		$journal = md5_file("{$path}-journal");
+		$this->assertFalse(pfb_stats_db_set_aside($path, (int) fileinode($path), NULL, ['link' => static fn (): bool => FALSE]));
+		$this->assertSame(['-journal', '.invalid'], array_keys($this->names($path)));
+
+		$handle = pfb_open_sqlite(1, 'the next open');
+
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$handle->close();
+		$this->assertSame($journal, @md5_file("{$path}.invalid.journal"));
+	}
+
+	/** The same when the process ended right after the new file had the name. */
+	public function testTheJournalOfAKeptDatabaseIsKeptBesideAnUnfinishedOne(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+		$journal = md5_file("{$path}-journal");
+		$this->assertTrue(rename($path, "{$path}.invalid") && touch($path));
+
+		$handle = pfb_open_sqlite(1, 'the next open');
+
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$handle->close();
+		$this->assertSame($journal, @md5_file("{$path}.invalid.journal"));
+	}
+
+	/** A copy of a damaged database has no journal; the one of an earlier copy does not belong to it. */
+	public function testANewCopyTakesThePlaceOfAnEarlierOneAndItsJournal(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		$this->damagedDatabase($path);
+		file_put_contents("{$path}.invalid", 'earlier');
+		file_put_contents("{$path}.invalid.journal", 'of the earlier one');
+
+		$handle = @pfb_open_sqlite(1, 'damaged');
+
+		$this->assertInstanceOf(SQLite3::class, $handle);
+		$handle->close();
+		$this->assertStringStartsWith('SQLite format 3', (string) file_get_contents("{$path}.invalid"));
+		$this->assertFileDoesNotExist("{$path}.invalid.journal");
+	}
+
+	/** One block event opens the databases five times. Only the first of them waits for a transaction that was cut off. */
+	public function testTheNextOpensOfAProcessDoNotWaitForTheSameJournalAgain(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+
+		// Fifteen waits of 5 seconds do not end before the deadline of page().
+		$this->assertSame(str_repeat("refused\n", 15), $this->page(100000, 15));
 	}
 
 	/** As soon as the name is free the module can make its database. Then the files beside it are the module's. */
@@ -1286,13 +1343,13 @@ final class StatsDatabaseFilesTest extends TestCase
 	}
 
 	/** What a page of its own process gets. The deadline only ends a stuck run. */
-	private function page(int $timeout): string
+	private function page(int $timeout, int $opens = 1): string
 	{
 		$settings = array_intersect_key($GLOBALS['pfb'], array_flip(['dnsbl_info', 'dnsbl_resolver', 'errlog', 'log']));
 		$code = 'require ' . var_export(__DIR__ . '/bootstrap.php', TRUE) . ';'
 			. '$GLOBALS["g"]["varrun_path"] = ' . var_export("{$this->dir}/run", TRUE) . ';'
 			. '$GLOBALS["pfb"] = array_merge($GLOBALS["pfb"], ' . var_export($settings, TRUE) . ", ['sqlite_timeout' => {$timeout}]);"
-			. 'echo @pfb_open_sqlite(1, "page") ? "opened\n" : "refused\n";';
+			. '$out = ""; for ($i = 0; $i < ' . $opens . '; $i++) { $out .= @pfb_open_sqlite(1, "page") ? "opened\n" : "refused\n"; } echo $out;';
 		$page = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
 		$this->assertIsResource($page);
 		$ready = [$pipes[1]];
