@@ -1,0 +1,61 @@
+package customsource
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestReadIP(t *testing.T) {
+	text := "# a comment\r\n\n192.0.2.7 # one\n 198.51.100.0/24\n192.0.2.1-192.0.2.9\nwww.Example.com #name\nbücher.example\n" +
+		"2001:db8::1\n2001:db8::/32\nAS64500\n64500\n256.1.1.1\n192.0.2.0/33\n192.0.2.9-192.0.2.1\nhttp://a.example/x\n.example.com\nlocalhost\n::ffff:192.0.2.1"
+	type line struct {
+		n    int
+		kind Kind
+		val  string
+	}
+	for _, c := range []struct {
+		kind string
+		want []line
+	}{
+		{"ipv4", []line{{3, Address, "192.0.2.7"}, {4, Address, "198.51.100.0/24"}, {5, Address, "192.0.2.1-192.0.2.9"}, {6, Name, "www.example.com"},
+			{7, Name, "xn--bcher-kva.example"}, {8, OtherFamily, "2001:db8::1"}, {9, OtherFamily, "2001:db8::/32"}, {10, ASNumber, "AS64500"}, {11, ASNumber, "64500"},
+			{12, Invalid, "256.1.1.1"}, {13, Invalid, "192.0.2.0/33"}, {14, Invalid, "192.0.2.9-192.0.2.1"}, {15, Invalid, "http://a.example/x"},
+			{16, Invalid, ".example.com"}, {17, Invalid, "localhost"}, {18, Invalid, "::ffff:192.0.2.1"}}},
+		{"ipv6", []line{{3, OtherFamily, "192.0.2.7"}, {4, OtherFamily, "198.51.100.0/24"}, {5, OtherFamily, "192.0.2.1-192.0.2.9"}, {6, Name, "www.example.com"},
+			{7, Name, "xn--bcher-kva.example"}, {8, Address, "2001:db8::1"}, {9, Address, "2001:db8::/32"}, {10, ASNumber, "AS64500"}, {11, ASNumber, "64500"},
+			{12, Invalid, "256.1.1.1"}, {13, Invalid, "192.0.2.0/33"}, {14, Invalid, "192.0.2.9-192.0.2.1"}, {15, Invalid, "http://a.example/x"},
+			{16, Invalid, ".example.com"}, {17, Invalid, "localhost"}, {18, Invalid, "::ffff:192.0.2.1"}}},
+	} {
+		var got []line
+		for _, l := range Read(text, c.kind) {
+			got = append(got, line{l.Number, l.Kind, l.Value})
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s:\n have %v\n want %v", c.kind, got, c.want)
+		}
+	}
+}
+
+// A DNSBL source takes what the DNSBL parser reads of typed lines, and none of them is looked up.
+func TestReadDNSBL(t *testing.T) {
+	for text, want := range map[string]Kind{"example.com": Rule, "www.example.com # why": Rule, "||ads.example^": Rule, `/^ad[0-9]+\./`: Rule,
+		"bücher.example": Rule, "no domain": Invalid, "AS64500": Invalid} {
+		if got := Read(text, "dnsbl"); len(got) != 1 || got[0].Kind != want {
+			t.Errorf("Read(%q) = %v, want one line of kind %d", text, got, want)
+		}
+	}
+	if got := Read("# only\n\n", "dnsbl"); got != nil {
+		t.Errorf("comments and blank lines = %v, want none", got)
+	}
+}
+
+func TestHasNames(t *testing.T) {
+	for _, c := range []struct {
+		text, kind string
+		want       bool
+	}{{"192.0.2.1\nwww.example.com", "ipv4", true}, {"192.0.2.1 # www.example.com", "ipv4", false}, {"www.example.com", "ipv6", true}, {"www.example.com", "dnsbl", false}} {
+		if got := HasNames(c.text, c.kind); got != c.want {
+			t.Errorf("HasNames(%q, %s) = %t", c.text, c.kind, got)
+		}
+	}
+}

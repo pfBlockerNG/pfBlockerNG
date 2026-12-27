@@ -710,6 +710,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `left_out_reserved` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which pfBlockerNG reserves` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
 | `local_path` | | `a local file is a file:// url` |
+| `lookup_frequency` | | `the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly` |
 | `missing_alias` | `alias` (string) | `there is no Host or Network alias "{alias}"` |
 | `missing_schedule` | `schedule` (string) | `there is no Schedule "{schedule}"` |
 | `name_required` | | `is required` |
@@ -743,6 +744,9 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `reserved_value` | `value` (string) | `"{value}" is reserved` |
 | `tld_allow_tld_required` | | `TLD Allow needs at least one TLD` |
 | `top_list_tld_required` | | `TOP1M needs at least one TLD` |
+| `typed_as_number` | `line` (number), `value` (string) | `line {line} is an AS number, which is an entry of its own in a group: "{value}"` |
+| `typed_line` | `line` (number), `value` (string) | `line {line} is nothing this type can use: "{value}"` |
+| `typed_other_family` | `line` (number), `value` (string) | `line {line} is an address of the other family: "{value}"` |
 | `unknown_credential_set` | `set` (string) | `there is no credential set "{set}"` |
 | `unknown_dnsbl_group` | `group` (string) | `there is no DNSBL group "{group}"` |
 | `unknown_feed` | `feed` (string) | `there is no feed "{feed}" of this type` |
@@ -1131,7 +1135,7 @@ The format that takes the place of `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl` 
 | `name` | `[A-Za-z0-9_]+` | unique in the type, not a reserved name; what logs and reports show |
 | `typed`, `text` | bool, `false`; string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content |
 | `state` | `enabled`, `hold`, `flex`; `enabled` | on and off belong to the group |
-| `updateFrequency` | as a group's before; `Never` | of a typed feed: how often its domain names are looked up. It counts only in an IP type and while the text has one |
+| `updateFrequency` | as a group's before; `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has one, `Never` is refused; else it says nothing |
 | `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in `schedule` | a time of its own instead of the Default Schedule |
 | `url`, `credentials`, `credential`, `basicUser`, `basicPassword`, `headers`, `bindAddress`, `bindAddressV6` | as before | of a feed that is downloaded only. For a feed of the catalog, the copy for a catalog without its `id` |
 | `format` | `auto`, `rsync`, and `regex` in an IP type; `auto` | of a feed that is downloaded only |
@@ -1149,6 +1153,9 @@ keyed by `ref`:
 
 Every entry has `enabled` (bool, `true`), and one of a DNSBL group `action` (`deny` or `permit`; `deny`). Two entries of a group cannot have one
 name in the logs; the same country, AS number or category can be in several groups. A feed that a group names cannot be left out of `feeds`.
+
+A save that changes `text` is refused for each line that the type cannot use, with the line's number: an address of the other family, an AS
+number, or anything else (`go/pfb_core/customsource`). A comment starts with `#`.
 
 What goes with the switch: `customList`, `whoisConvert`, `updateFrequency` and the bind addresses of a group; `catalogSource` and
 `catalogScript` of a feed; the formats `geoip`, `asn` and `whois`; `groups` and a provider's `categories` in `schedule`; and

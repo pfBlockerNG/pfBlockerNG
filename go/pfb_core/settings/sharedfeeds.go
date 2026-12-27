@@ -5,12 +5,14 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 )
 
 // SharedFeeds is the schema of feeds that exist once and of groups that refer to them (issue #6119), which takes the place of
 // feeds/<type> in Production once the Update reads it.
 func SharedFeeds() Schema {
-	return Schema{Version: 1, Projections: []Projection{sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl")}}
+	return Schema{Version: 1, Check: checkTypedText, Projections: []Projection{sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl")}}
 }
 
 const uuid = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
@@ -78,7 +80,7 @@ func sharedFeeds(kind string) Projection {
 		groups.Admit = admitIPGroup
 	}
 	return Projection{ID: "feeds/" + kind, Check: checkSharedFeeds, Fields: []Field{
-		{Name: "feeds", Type: TypeList, Default: []any{}, Key: "id", Items: feed, Check: func(item map[string]any) []FieldError { return checkSharedFeed(feed, item) }},
+		{Name: "feeds", Type: TypeList, Default: []any{}, Key: "id", Items: feed, Check: func(item map[string]any) []FieldError { return checkSharedFeed(kind, feed, item) }},
 		groups,
 	}}
 }
@@ -86,8 +88,8 @@ func sharedFeeds(kind string) Projection {
 // typedFields are what a typed feed has; any other field is a download's.
 var typedFields = []string{"id", "name", "typed", "text", "preScript", "postScript", "updateFrequency", "ownTime", "weekday", "hour", "minute"}
 
-// checkSharedFeed checks one feed, which has fields.
-func checkSharedFeed(fields []Field, item map[string]any) []FieldError {
+// checkSharedFeed checks one feed of the type kind, which has fields.
+func checkSharedFeed(kind string, fields []Field, item map[string]any) []FieldError {
 	if item["name"] == "" {
 		return []FieldError{at("name", required.With())}
 	}
@@ -96,6 +98,9 @@ func checkSharedFeed(fields []Field, item map[string]any) []FieldError {
 			if !slices.Contains(typedFields, f.Name) && !reflect.DeepEqual(item[f.Name], f.Default) {
 				return []FieldError{at(f.Name, notOfATypedFeed.With())}
 			}
+		}
+		if item["updateFrequency"] == "Never" && customsource.HasNames(item["text"].(string), kind) {
+			return []FieldError{at("updateFrequency", lookupFrequency.With())}
 		}
 		return nil
 	}
@@ -159,6 +164,44 @@ func checkSharedFeeds(values map[string]any) []FieldError {
 				errs = append(errs, at(place+"name", duplicateKey.With()))
 			}
 			used[name] = true
+		}
+	}
+	return errs
+}
+
+// maxTypedErrors is how many lines of one text a save refuses by name: a pasted file of another kind has thousands.
+const maxTypedErrors = 20
+
+// checkTypedText refuses the lines that a typed feed cannot use, in a text that the change brings. A stored one is left alone, so that a
+// line of before keeps no other setting from being saved.
+func checkTypedText(before, after map[string]map[string]any) []FieldError {
+	var errs []FieldError
+	for _, kind := range []string{"ipv4", "ipv6", "dnsbl"} {
+		stored := map[any]any{}
+		for _, f := range items(before["feeds/"+kind], "feeds") {
+			stored[f["id"]] = f["text"]
+		}
+		for i, f := range items(after["feeds/"+kind], "feeds") {
+			if f["text"] == "" || f["text"] == stored[f["id"]] {
+				continue
+			}
+			refused := 0
+			for _, l := range customsource.Read(f["text"].(string), kind) {
+				why := typedLine.With(l.Number, l.Value)
+				switch l.Kind {
+				case customsource.OtherFamily:
+					why = typedOtherFamily.With(l.Number, l.Value)
+				case customsource.ASNumber:
+					why = typedASNumber.With(l.Number, l.Value)
+				case customsource.Invalid:
+				default:
+					continue
+				}
+				if refused++; refused > maxTypedErrors {
+					break
+				}
+				errs = append(errs, at(fmt.Sprintf("feeds/%s.feeds[%d].text", kind, i), why))
+			}
 		}
 	}
 	return errs

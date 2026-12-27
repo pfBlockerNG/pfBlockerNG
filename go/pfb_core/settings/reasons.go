@@ -69,6 +69,10 @@ var (
 	notOfATypedFeed        = reason.New("not_of_a_typed_feed", "a feed whose content is typed has no such setting: it downloads nothing")
 	notOfADownload         = reason.New("not_of_a_download", "a feed that is downloaded has no typed content")
 	variantOfItself        = reason.New("variant_of_itself", "names the feed itself: only a variant has it")
+	lookupFrequency        = reason.New("lookup_frequency", "the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly")
+	typedLine              = reason.New("typed_line", "line %d is nothing this type can use: %q", "line", "value")
+	typedOtherFamily       = reason.New("typed_other_family", "line %d is an address of the other family: %q", "line", "value")
+	typedASNumber          = reason.New("typed_as_number", "line %d is an AS number, which is an entry of its own in a group: %q", "line", "value")
 	unknownListScript      = reason.New("unknown_list_script", "there is no list script %q for this group type and slot", "script")
 )
 

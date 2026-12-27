@@ -149,3 +149,47 @@ func TestSharedFeedsKeepAFeedInUse(t *testing.T) {
 		t.Errorf("a read shows the credentials: %s", shown)
 	}
 }
+
+// A name in a typed IP feed is looked up again and again, so Never is refused; without a name the frequency says nothing.
+func TestSharedFeedsTypedText(t *testing.T) {
+	for _, c := range []struct {
+		projection, text, frequency string
+		want                        []string
+	}{
+		{"feeds/ipv4", "192.0.2.1\nwww.example.com", "Never", []string{"feeds[0].updateFrequency lookup_frequency"}},
+		{"feeds/ipv4", "192.0.2.1\nwww.example.com", "Weekly", nil},
+		{"feeds/ipv4", "192.0.2.1 # www.example.com", "Never", nil},
+		{"feeds/dnsbl", "www.example.com", "Never", nil},
+		{"feeds/ipv4", "192.0.2.1\n2001:db8::1\n\nAS64500\n192.0.2.0/33", "Never",
+			[]string{"feeds[0].text typed_other_family", "feeds[0].text typed_as_number", "feeds[0].text typed_line"}},
+		{"feeds/dnsbl", "no domain", "Never", []string{"feeds[0].text typed_line"}},
+	} {
+		value := fmt.Sprintf(`{"feeds": [%s]}`, feedJSON(typed, "Mine", fmt.Sprintf(`, "typed": true, "text": %q, "updateFrequency": %q`, c.text, c.frequency)))
+		if got := saveShared(t, sharedStore(t), c.projection, value); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %q, %s: %v, want %v", c.projection, c.text, c.frequency, got, c.want)
+		}
+	}
+}
+
+// A refusal names the line, and text that a save does not change is not checked again: stored text of before still loads and saves.
+func TestSharedFeedsTypedLines(t *testing.T) {
+	st := sharedStore(t)
+	_, err := st.Save(t.Context(), changes(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s]}}`, feedJSON(typed, "Mine", `, "typed": true, "text": "192.0.2.1\nnonsense"`))))
+	if errs := validationErr(t, "Save", err); len(errs) != 1 || !strings.Contains(errs[0].Message, "line 2") || !strings.Contains(errs[0].Message, "nonsense") {
+		t.Errorf("Save = %v, want one refusal that names line 2", errs)
+	}
+	values, err := st.GetClear("feeds/ipv4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed := map[string]any{}
+	for _, f := range SharedFeeds().Projections[0].Fields[0].Items {
+		feed[f.Name] = f.Default
+	}
+	feed["id"], feed["name"], feed["typed"], feed["text"] = typed, "Mine", true, "nonsense"
+	values["feeds"] = []any{feed}
+	stores(t, st, map[string]map[string]any{"feeds/ipv4": values})
+	if errs := saveShared(t, st, "feeds/ipv4", fmt.Sprintf(`{"feeds": [{"id": %q, "name": "Renamed"}]}`, typed)); errs != nil {
+		t.Errorf("renaming a feed whose stored text has a bad line: %v, want none", errs)
+	}
+}
