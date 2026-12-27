@@ -9035,12 +9035,15 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
     q_type: Any = None
     q_name_original = ""
     q_ip = ""
+    q_is_root = False
     try:
         if qstate is not None and qstate.qinfo.qtype is not None:
             qstate_valid = True
             q_type = qstate.qinfo.qtype
             q_name_original = get_q_name_qstate(qstate).lower()
             q_ip = get_q_ip(qstate)
+            # The DNS root has no name to look up in a list: q_name_original holds the placeholder "unknown" for it.
+            q_is_root = qstate.qinfo.qname_str == "."
         else:
             sys.stderr.write("[pfBlockerNG] qstate is not None and qstate.qinfo.qtype is not None")
     except Exception as e:
@@ -9051,7 +9054,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         # no AAAA validation. The verdict is memoized on the name's Decision (noaaaa
         # axis): UNSET = not yet evaluated, True = block, False = allow (the old
         # excludeAAAADB negative memo). No separate excludeAAAADB / noAAAADB-memo.
-        if qstate_valid and q_type == RR_TYPE_AAAA and pfb["noAAAADB"]:
+        if qstate_valid and q_type == RR_TYPE_AAAA and pfb["noAAAADB"] and not q_is_root:
             dec = _decision_for(q_name_original, _snapshot.gen)
             if dec.noaaaa is UNSET:
                 dec.noaaaa = evaluate_noaaaa(q_name_original, noAAAADB)
@@ -9203,11 +9206,12 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         # Create list of Domain/CNAMES to be evaluated
         validate = []
 
-        # Skip a PTR (12) under in-addr.arpa (issue #5999), and the DS (43) and DNSKEY (48) of a
-        # name only exact-match entries list: the names below it are not listed, and validating
-        # them needs both (issue #4606).
+        # Skip the DNS root (issue #4646), a PTR (12) under in-addr.arpa (issue #5999), and the DS
+        # (43) and DNSKEY (48) of a name only exact-match entries list: the names below it are not
+        # listed, and validating them needs both (issue #4606).
         if (
-            not (q_name_original.endswith(".in-addr.arpa") and q_type == 12)
+            not q_is_root
+            and not (q_name_original.endswith(".in-addr.arpa") and q_type == 12)
             and not bypass_dnsbl
             and not (q_type in (43, 48) and _only_exact_entry_blocks(q_name_original, get_tld(qstate), snap))
         ):

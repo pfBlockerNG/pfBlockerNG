@@ -2071,6 +2071,41 @@ class TestOperateDnsbl:
         )
         assert qstate.no_cache_store == 0, f"expected 0, got {qstate.no_cache_store!r}"
 
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_MODDONE], ids=["new", "moddone"])
+    @pytest.mark.parametrize("qtype", [1, 2, 6, 16, 28, 43, 48])
+    @pytest.mark.parametrize("rule", ["regex", "TLD Blacklist"])
+    def test_the_dns_root_is_not_judged_as_a_name(self, monkeypatch: Any, rule: str, qtype: int, event: int) -> None:
+        # Issue #4646: a resolver behind this one asks the root for NS and DNSKEY. A rule that matches the word
+        # "unknown" still blocks the top-level name of that spelling, also after the root was asked.
+        self._enable(monkeypatch)
+        monkeypatch.setattr(pfb_unbound, "get_details_reply", lambda *a, **k: None)
+        if rule == "regex":
+            pfb_unbound._snapshot.user_regex_db["any"] = _regex_entry("^[a-z]+$")
+        else:
+            add_zone("unknown")
+            set_feed_group(0, "DNSBL_TLD", "DNSBL_TLD")
+        for qname in (".", "Unknown.", "."):
+            qstate = make_qstate(qname, qtype=qtype, q_ip="192.168.1.66")
+            pfb_unbound.operate(0, event, qstate, None)
+            blocked = bool(DNSMessage.instances)
+            DNSMessage.instances.clear()
+            assert blocked is (qname != "."), f"{qname}: {'answered by DNSBL' if blocked else 'went to the resolver'}"
+
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_MODDONE], ids=["new", "moddone"])
+    def test_a_query_without_a_readable_name_is_still_judged(self, monkeypatch: Any, event: int) -> None:
+        # Only the root itself is let through; a name that could not be read is not taken for it.
+        self._enable(monkeypatch)
+        pfb_unbound._snapshot.user_regex_db["any"] = _regex_entry("^[a-z]+$")
+        pfb_unbound.operate(0, event, make_qstate("", qtype=RR_A, q_ip="192.168.1.66"), None)
+        assert DNSMessage.instances, "went to the resolver"
+
+    def test_a_no_aaaa_row_does_not_answer_for_the_dns_root(self) -> None:
+        add_noaaaa("unknown", wildcard=True)
+        for qname, state in ((".", MODULE_WAIT_MODULE), ("unknown.", MODULE_FINISHED)):
+            qstate = make_qstate(qname, qtype=RR_AAAA)
+            pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+            assert qstate.ext_state[0] == state, f"{qname}: expected {state!r}, got {qstate.ext_state[0]!r}"
+
     @pytest.mark.parametrize("qtype", [2, 5, 6, 16, 33, 43, 48, 65])
     def test_listed_in_addr_arpa_name_gets_nodata_for_any_other_type(self, monkeypatch: Any, qtype: int) -> None:
         # Issue #5999: only the PTR query is a reverse lookup.
