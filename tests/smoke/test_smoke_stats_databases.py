@@ -289,9 +289,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         except RuntimeError:
             pass  # the answer below says it
         answer = h.dns_probe(vm, new, "A")
-        log = _sh(
-            vm, "grep -E 'smokestats|DNSBL Statistics|Rebuilding' /var/log/pfblockerng/pfblockerng.log | tail -12"
-        )
+        log = _sh(vm, "grep -E 'smokestats|DNSBL Statistics|Rebuilding' /var/log/pfblockerng/pfblockerng.log | tail -5")
         return f"{made}\nbefore={before}\nblocked={h.resolves_to(answer, h.NULL_IP4)} {answer.records}\n{log}"
 
     def clear() -> str:
@@ -423,7 +421,7 @@ def test_a_due_list_waits_for_the_next_update_only(seen: dict[str, str]) -> None
     held, _, after = got.partition("--- the next Update\n")
     assert "held rc=1" in held and "accounting" in held and f"{GROUPS}-journal" in held, got
     assert f"{GROUPS}-journal" not in after, got
-    assert "blocked=True" in after and "Rebuilding" not in after, got
+    assert "blocked=True" in after and "Downloading update" in after and "Rebuilding" not in after, got
 
 
 def test_a_link_at_the_name_makes_no_file_elsewhere(seen: dict[str, str]) -> None:
