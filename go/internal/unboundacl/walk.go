@@ -25,6 +25,10 @@ const (
 	maxACLLine  = 4096 // longer lines are skipped: real `access-control:` and `include:` rows are far shorter
 	maxACLDepth = 100  // nested includes; a self-including config stops here (Unbound stops at its open-file limit)
 	maxACLFiles = 4096 // files read for one config, so that a glob cycle cannot fan out without end
+
+	// maxACLBytes is what one walk reads, the config and its includes together. The host, lease and OpenVPN client files
+	// pfSense includes hold a few short rows a client, so even maxACLFiles of them stay far below it.
+	maxACLBytes = 256 << 20
 )
 
 // unreadable is the failed section's reason: it names no path (the walker logs the details).
@@ -125,6 +129,7 @@ type confWalker struct {
 	rows     map[netip.Prefix]platform.ACLAction
 	deps     aclDeps
 	opened   int
+	bytes    int64          // read so far, from every file
 	implicit []netip.Prefix // netblocks named by an implicit-allow row; allowed after the walk
 }
 
@@ -133,7 +138,9 @@ func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]pla
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
 // is taken BEFORE the read: a writer racing the read then changes (mtime, size, mode) against it, so the next
 // Refresh reloads instead of trusting a torn read. A permission error keeps the stat taken before Open, so it
-// is retried only once that stat changes (a chmod included). An error is one Unbound would not start on either.
+// is retried only once that stat changes (a chmod included). A file that is not a plain one (or /dev/null) or that
+// brings the walk over maxACLBytes is an error too, retried once it changes; any other error is one Unbound would not
+// start on either.
 func (w *confWalker) file(path string, depth int) error {
 	if depth > maxACLDepth {
 		return fmt.Errorf("%s: includes nest more than %d deep", path, maxACLDepth)
@@ -142,7 +149,7 @@ func (w *confWalker) file(path string, depth int) error {
 		return fmt.Errorf("%s: more than %d files included", path, maxACLFiles)
 	}
 	before, statErr := os.Stat(path)
-	f, err := os.Open(path)
+	f, err := openNoWait(path)
 	if err != nil {
 		failed := aclFile{path: path}
 		if statErr == nil && errors.Is(err, fs.ErrPermission) {
@@ -158,7 +165,11 @@ func (w *confWalker) file(path string, depth int) error {
 	}
 	w.deps.files = append(w.deps.files, aclFile{path: path, info: info})
 
-	r := bufio.NewReaderSize(f, maxACLLine+2) // a longer line comes back as ErrBufferFull and is skipped
+	if !info.Mode().IsRegular() && !isDevNull(info) {
+		return fmt.Errorf("%s: not a regular file", path)
+	}
+
+	r := bufio.NewReaderSize(cappedReader{f, w, path}, maxACLLine+2) // a longer line comes back as ErrBufferFull and is skipped
 	for {
 		line, err := r.ReadSlice('\n')
 		if err == bufio.ErrBufferFull {
@@ -181,6 +192,33 @@ func (w *confWalker) file(path string, depth int) error {
 			return err
 		}
 	}
+}
+
+// openNoWait opens path for reading and returns at once, also when it is a pipe that no process writes to.
+func openNoWait(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
+// isDevNull reports whether info is /dev/null, which Unbound reads as an empty file.
+func isDevNull(info os.FileInfo) bool {
+	null, err := os.Stat(os.DevNull)
+	return err == nil && os.SameFile(info, null)
+}
+
+// cappedReader counts what is read from r towards maxACLBytes of w's walk; the read that passes it fails, so a file is
+// never taken as ending there.
+type cappedReader struct {
+	r    io.Reader
+	w    *confWalker
+	path string
+}
+
+func (c cappedReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if c.w.bytes += int64(n); c.w.bytes > maxACLBytes {
+		return 0, fmt.Errorf("%s: the config and its includes hold more than %d bytes", c.path, maxACLBytes)
+	}
+	return n, err
 }
 
 // line acts on an `access-control:` row and an `include:` (or `include-toplevel:`) directive; keywords start the
@@ -304,7 +342,7 @@ func globFiles(pattern string) ([]string, error) {
 
 // readDirNames returns the sorted names in dir, and any error listing it.
 func readDirNames(dir string) ([]string, error) {
-	f, err := os.Open(dir)
+	f, err := openNoWait(dir)
 	if err != nil {
 		return nil, err
 	}
