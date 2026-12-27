@@ -21032,7 +21032,7 @@ function pfb_dns_proxy_stand_down(): bool {
 		return FALSE;
 	}
 
-	$restored = pfb_dns_proxy_resolver(FALSE);
+	$restored = pfb_dns_proxy_resolver(FALSE, stand_down: TRUE);
 	if ($restored || pfb_dns_proxy_owns_resolver()) {
 		pfb_dns_proxy_rollback_notice(pfb_dns_proxy_owns_resolver()
 		    ? "pfB-DNS: {$what}, so pfB-DNS was turned off, but the DNS Resolver could not be restored yet (see the notice before this one). " .
@@ -21095,9 +21095,11 @@ function pfb_dns_proxy_stand_down(): bool {
  *
  * @param string|null $unsafe_line set to the admin's own setting that conflicts after the move: the Listen Port (FALSE is returned,
  *        nothing changed) or a Custom Options line (TRUE is returned: the saved copy changed; NULL and FALSE when config.xml did not take that)
+ * @param bool $stand_down OFF for a Resolver the admin disabled: the restore also takes the observer out of Unbound's script slot, because
+ *        pfSense starts Unbound with that slot once the Resolver is enabled again. Every other caller sets the slot itself.
  * @return bool TRUE iff config.xml changed (write_config was called once and config.xml took it).
  */
-function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
+function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL, bool $stand_down = FALSE): bool {
 	global $pfb;
 
 	$lock = pfb_dns_config_lock();
@@ -21112,7 +21114,7 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 		return FALSE;
 	}
 	try {
-		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line);
+		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line, $stand_down);
 		// As in the update pass: a refused listener VIP or DNS server list write stays pending, so the next Update retries it.
 		if (!pfb_dns_listen_vips_apply()) {
 			pfb_mark_pending_changes();
@@ -21264,7 +21266,7 @@ function pfb_dns_proxy_edns_line(string $admin_code): ?string {
  *        instead of the refusal a move that has not happened yet gets: "Listen Port {port}" (FALSE returned, nothing changed), or
  *        an interface:, port: or include: line of the admin's in Custom Options (TRUE returned: the saved copy changed)
  */
-function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): bool {
+function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, bool $stand_down = FALSE): bool {
 	$saved = pfb_dns_proxy_saved();
 	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) config_get_path('unbound/custom_options', '')));
 	$has_marker = pfb_dns_proxy_block_present();
@@ -21306,6 +21308,15 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): 
 			}
 		}
 		PfbConfig::writeSystem('dns/pfb_dns_saved', '');
+		if ($stand_down && config_get_path('unbound/python_script') === PFB_DNS_PROXY_OBSERVER) {
+			if (pfb_dnsbl_active()) {
+				config_set_path('unbound/python_script', 'pfb_unbound');
+			} else {
+				config_del_path('unbound/python');
+				config_set_path('unbound/python_order', '');
+				config_set_path('unbound/python_script', '');
+			}
+		}
 
 		$log = 'Restored the DNS Resolver settings the DNS proxy had moved';
 		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$log}"))) {
