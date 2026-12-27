@@ -10,20 +10,20 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 )
 
-// catalogEnv has the Update, which runs as this binary, find a feeds catalog whose IPv4 feed "moved" is at the variable's address.
+// catalogEnv has the Update, which runs as this binary, find a feeds catalog whose IPv4 feed E2E1A is at the variable's address.
 const catalogEnv = "PFB_CORE_TEST_CATALOG_FEED"
 
 // A variable, as the worker runs in an init function.
 var _ = func() bool {
 	if url := os.Getenv(catalogEnv); url != "" {
 		feedbundle.InstalledCatalog = func(string, string) feedbundle.Catalog {
-			return feedbundle.Catalog{Feeds: map[string]map[string]feedbundle.Source{"ipv4": {"moved": {URL: url}}}}
+			return feedbundle.Catalog{Feeds: map[string]map[string]feedbundle.Source{"ipv4": {feedID("ipv4", "E2E1A"): {URL: url}}}}
 		}
 	}
 	return true
 }()
 
-// WHEN a feed takes its source from the catalog, and the catalog has moved it, THEN an Update downloads it from there, and asks the
+// WHEN the catalog has moved one of its feeds, THEN an Update downloads it from there, and asks the
 // address stored with the feed for nothing (#5692).
 func TestAnUpdateDownloadsAFeedFromWhereTheCatalogHasIt(t *testing.T) {
 	c := e2eCaseNamed(t, "both_first_run_then_unchanged_then_changed")
@@ -36,7 +36,7 @@ func TestAnUpdateDownloadsAFeedFromWhereTheCatalogHasIt(t *testing.T) {
 		t.Fatalf("the corpus snapshot holds %s %d times, want once", stored, n)
 	}
 	c.Expect[0].Snapshot = json.RawMessage(strings.Replace(snap.String(), stored,
-		`"url":"{{FEEDS}}/former","catalogFeed":"moved","catalogSource":true`, 1))
+		`"url":"{{FEEDS}}/former"`, 1))
 	sb := newE2ESandbox(t, c, "")
 	t.Setenv(catalogEnv, sb.server.URL+"/e2e1_v4a")
 	if err := sb.run(t, c, 0); err != nil {

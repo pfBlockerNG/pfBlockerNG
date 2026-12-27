@@ -31,8 +31,12 @@ func clientSettings(t *testing.T, policies string, more ...string) map[string]ma
 		"policy/dnsbl":{"enabled":true,"regex":true,"regexList":[{"pattern":"^base"}],"whitelist":[{"domain":"base.example"}]},
 		"policy/clients":{"userGroups":[{"id":"g","name":"G","networks":[{"network":"192.0.2.0/24"}]}],"policies":[` + policies + `]` + strings.Join(more, "") + `}}`
 	var given map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(doc), &given); err != nil {
+	var earlier map[string]map[string]any
+	if err := json.Unmarshal([]byte(doc), &earlier); err != nil {
 		t.Fatal(err)
+	}
+	if b, err := json.Marshal(converted(t, earlier)); err != nil || json.Unmarshal(b, &given) != nil {
+		t.Fatalf("the settings are no document: %v", err)
 	}
 	st, err := settings.Open(t.TempDir(), settings.Production())
 	if err != nil {

@@ -69,7 +69,7 @@ func TestAFeedDownloadedOnceIsDownloadedOnceMoreAfterItsFolderWasLost(t *testing
 				fx.update(t, all)
 				lists("a failed forced download of all feeds", "93.184.216.3", "new.example")
 				for _, marker := range []string{"original/A_v4.fail", "dnsbl/D.fail"} {
-					if _, err := os.Stat(filepath.Join(fx.db, marker)); !os.IsNotExist(err) {
+					if _, err := os.Stat(fx.file(filepath.Split(marker))); !os.IsNotExist(err) {
 						t.Errorf("%s: %v, want none, as it asks for a retry", marker, err)
 					}
 				}

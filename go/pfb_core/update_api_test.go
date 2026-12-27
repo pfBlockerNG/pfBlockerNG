@@ -209,9 +209,10 @@ func sameJSON(t *testing.T, got, want string) {
 // scheduleFixture initializes the settings with one hourly feed and a Blacklist provider with a category: the schedule model
 // has the feed, extra:dcc and extra:bl.
 const scheduleFixture = `{"requestId":"init","settings":{
-"feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","updateFrequency":"01hour","feeds":[
-  {"header":"Feed1","state":"enabled","url":"https://example.org/f.txt"}]}]},
-"schedule":{"categoryUpdates":true,"categoryFrequency":"Weekly","categoryProviders":[{"id":"prov","selected":true,"categories":"cat1"}]}}}`
+"feeds/ipv4":{"feeds":[{"id":"` + feed1ID + `","name":"Feed1","updateFrequency":"01hour","url":"https://example.org/f.txt"}],
+  "groups":[{"name":"Alpha","action":"Deny_Inbound","entries":[{"ref":"` + feed1ID + `"}]}]},
+"feeds/dnsbl":{"groups":[{"name":"Prov","action":"unbound","entries":[{"kind":"category","ref":"prov/cat1"}]}]},
+"schedule":{"categoryUpdates":true,"categoryFrequency":"Weekly","categoryProviders":[{"id":"prov","title":"Prov","selected":true}]}}}`
 
 func (c *runningCore) initialize() {
 	c.t.Helper()
@@ -293,7 +294,7 @@ func TestGetUpdateSalvagesAWorkerThatDiedBeforeCompletion(t *testing.T) {
 	if err := os.WriteFile(logPath+".status", []byte(receipt), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(logPath+".result", []byte(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"}}`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(logPath+".result", []byte(`{"version":1,"outcomes":{"`+feed1+`":"success"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -523,8 +524,8 @@ func TestApplyAndRetryRunWithTheRequestTheProgramReads(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.request()), &req); err != nil {
 		t.Fatal(err)
 	}
-	if req.Version != 1 || req.Trigger != "retry" || req.Scope != "both" || req.Force != "none" || !slices.Equal(req.Feeds, []string{"ipv4:Feed1_v4"}) {
-		t.Errorf("the retry's request = %s, want trigger retry, scope both, force none and the pending feed ipv4:Feed1_v4", f.request())
+	if req.Version != 1 || req.Trigger != "retry" || req.Scope != "both" || req.Force != "none" || !slices.Equal(req.Feeds, []string{feed1}) {
+		t.Errorf("the retry's request = %s, want trigger retry, scope both, force none and the pending feed Feed1", f.request())
 	}
 }
 
@@ -567,13 +568,13 @@ func TestGetScheduleAnswersTheViewOfTheCurrentSettings(t *testing.T) {
 func TestAnUpdatesOutcomesAreRecordedInTheStateDirectory(t *testing.T) {
 	c, f := startUpdateCore(t)
 	c.initialize()
-	f.result(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"},"attempted":["ipv4:Feed1_v4"],"geoipReady":true}`)
+	f.result(`{"version":1,"outcomes":{"` + feed1 + `":"success"},"attempted":["` + feed1 + `"],"geoipReady":true}`)
 	f.release()
 	wantJSON(t, c.post("StartUpdate", `{"requestId":"o1","trigger":"retry"}`), http.StatusOK, `{}`)
 	c.waitFinished("retry")
 
 	state, err := os.ReadFile(filepath.Join(c.state, "schedule_state.json"))
-	if err != nil || !bytes.Contains(state, []byte("ipv4:Feed1_v4")) {
+	if err != nil || !bytes.Contains(state, []byte(feed1)) {
 		t.Fatalf("schedule_state.json in the state directory = %q (%v), want it to hold the feed", state, err)
 	}
 	if _, err := os.Stat(filepath.Join(c.state, "update.log")); err != nil {
@@ -607,13 +608,13 @@ func TestGetScheduleAnswersEachFeedsLastSuccessfulCheck(t *testing.T) {
 		t.Fatalf("lastSuccessfulCheck before any Update = %v, want none", got)
 	}
 
-	f.result(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"},"attempted":["ipv4:Feed1_v4"],"geoipReady":true}`)
+	f.result(`{"version":1,"outcomes":{"` + feed1 + `":"success"},"attempted":["` + feed1 + `"],"geoipReady":true}`)
 	f.release()
 	wantJSON(t, c.post("StartUpdate", `{"requestId":"s1","trigger":"retry"}`), http.StatusOK, `{}`)
 	c.waitFinished("retry")
 
-	if got := lastSuccess(); got["ipv4:Feed1_v4"] <= 0 || len(got) != 1 {
-		t.Errorf("lastSuccessfulCheck after the Update that reported the feed's success = %v, want only ipv4:Feed1_v4 with a time", got)
+	if got := lastSuccess(); got[feed1] <= 0 || len(got) != 1 {
+		t.Errorf("lastSuccessfulCheck after the Update that reported the feed's success = %v, want only Feed1 with a time", got)
 	}
 }
 
@@ -702,8 +703,8 @@ func TestTheSchedulerLoopStartsAScheduledUpdateWhenItsTimerFires(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.request()), &req); err != nil {
 		t.Fatal(err)
 	}
-	if req.Trigger != "scheduled" || !slices.Equal(req.Feeds, []string{"ipv4:Feed1_v4"}) {
-		t.Errorf("the scheduled Update's request = %s, want trigger scheduled and the due feed ipv4:Feed1_v4", f.request())
+	if req.Trigger != "scheduled" || !slices.Equal(req.Feeds, []string{feed1}) {
+		t.Errorf("the scheduled Update's request = %s, want trigger scheduled and the due feed Feed1", f.request())
 	}
 	waitFor(t, func() bool { return q.armed.Load() == 2 }) // the loop waits for the next one
 	if n := f.runs(); n != 1 {

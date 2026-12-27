@@ -41,7 +41,7 @@ func TestAScheduledUpdateWithoutAnAnswerRecordsNoCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			source := filepath.Join(fx.src, "A.txt")
-			file := func(suffix string) string { return filepath.Join(fx.db, "original", "A_v4"+suffix) }
+			file := func(suffix string) string { return fx.file("original", "A_v4"+suffix) }
 			if tc.kept {
 				sum := sha256.Sum256([]byte("file://" + source + "\x00\x00false"))
 				touch(t, file(".probe"), "93.184.216.7\n")

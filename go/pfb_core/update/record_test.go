@@ -128,7 +128,7 @@ func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 	if err := timedRun(t, fx, manual(), noon+100, noon+110); err == nil {
 		t.Fatal("run = nil, want the apply's failure")
 	}
-	want := []OpenFailure{{"dnsbl", "feed/dnsbl:D", "download"}, {"ip", "ip-set/Abuse/ipv4", "download"}, {"ip", "pfB_Abuse_v4", "apply"}}
+	want := []OpenFailure{{"dnsbl", "feed/dnsbl:" + feedID("dnsbl", "D"), "download"}, {"ip", "ip-set/Abuse/ipv4", "download"}, {"ip", "pfB_Abuse_v4", "apply"}}
 	stands := func(when string) {
 		t.Helper()
 		if got := recordOf(t, fx.state).Open; !slices.Equal(got, want) {
@@ -184,7 +184,7 @@ func TestAnUpdateOfOneScopeKeepsTheFailuresOfTheOther(t *testing.T) {
 // that can be read name, each once. A whole result replaces them all.
 func TestAnApplyWithoutAWholeResultClosesNoFailure(t *testing.T) {
 	const failed = `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"%s","message":"not replaced"}]}`
-	set, feed := OpenFailure{"ip", "pfB_Abuse_v4", "apply"}, OpenFailure{"dnsbl", "feed/dnsbl:D", "download"}
+	set, feed := OpenFailure{"ip", "pfB_Abuse_v4", "apply"}, OpenFailure{"dnsbl", "feed/dnsbl:" + feedID("dnsbl", "D"), "download"}
 	for _, tc := range []struct {
 		name, apply string
 		want        []OpenFailure

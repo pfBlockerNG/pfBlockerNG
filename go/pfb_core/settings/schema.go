@@ -48,7 +48,7 @@ type Field struct {
 	// legacy tokens: a load reads it so, the next save stores the current value, and the API refuses the token.
 	Legacy map[string]string `json:"-"`
 	// Sanitize is what a load makes of a stored string before it validates it (stripWord: as the PHP update pass stripped an
-	// alias name and a feed header in config.xml); the load writes a value it changed back.
+	// alias name in config.xml); the load writes a value it changed back.
 	Sanitize func(string) string `json:"-"`
 	// Upgrade is Legacy for an item of a list whose fields together hold what the schema no longer takes: a load gives it each item beside
 	// the stored one of that key, to change in place.
@@ -213,8 +213,8 @@ var (
 // apiKeyMark stands in a catalog URL where the user types a key.
 const apiKeyMark = "_API_KEY_"
 
-// checkFeed refuses a source the Outpost could not store as given (credentials go into a scheme:// URL's userinfo, a
-// local file is a file:// URL), and none at all, or one with the placeholder of an API key the user has not filled in.
+// checkFeed refuses a source the Outpost could not store as given: credentials go into a scheme:// URL's userinfo, and a local file is a
+// file:// URL.
 func checkFeed(item map[string]any) []FieldError {
 	url := item["url"].(string)
 	if why := checkCredential(item); why != nil {
@@ -227,10 +227,6 @@ func checkFeed(item map[string]any) []FieldError {
 		return []FieldError{at("url", credentialsInURL.With())}
 	case strings.HasPrefix(url, "/"):
 		return []FieldError{at("url", localPath.With())}
-	case url == "":
-		return []FieldError{at("url", urlRequired.With())}
-	case strings.Contains(url, apiKeyMark):
-		return []FieldError{at("url", apiKeyPlaceholder.With())}
 	}
 	return nil
 }

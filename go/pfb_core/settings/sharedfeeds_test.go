@@ -85,6 +85,9 @@ func TestSharedFeedsRefusals(t *testing.T) {
 		return fmt.Sprintf(`{"feeds": [%s], "groups": [{"name": "G", "entries": [%s]}]}`, feedJSON(feedA, "A", aURL), e)
 	}
 	feed := func(more string) string { return fmt.Sprintf(`{"feeds": [%s]}`, feedJSON(feedA, "A", more)) }
+	entryOf := func(more, enabled string) string {
+		return fmt.Sprintf(`{"feeds": [%s], "groups": [{"name": "G", "entries": [{"ref": %q, "enabled": %s}]}]}`, feedJSON(feedA, "A", more), feedA, enabled)
+	}
 	own := func(more string) string { return feed(`, "typed": true, "text": "192.0.2.1"` + more) }
 	ref := func(id string) string { return fmt.Sprintf(`{"kind": "feed", "ref": %q}`, id) }
 	for _, c := range []struct{ name, projection, value, want string }{
@@ -94,8 +97,8 @@ func TestSharedFeedsRefusals(t *testing.T) {
 		{"a feed without a name", "feeds/ipv4", fmt.Sprintf(`{"feeds": [{"id": %q%s}]}`, feedA, aURL), "feeds[0].name required"},
 		{"an id that is no UUID", "feeds/ipv4", fmt.Sprintf(`{"feeds": [%s]}`, feedJSON("A", "A", aURL)), "feeds[0].id pattern_mismatch"},
 		{"a reserved name", "feeds/ipv4", fmt.Sprintf(`{"feeds": [%s]}`, feedJSON(feedA, "DNSBLIP", aURL)), "feeds[0].name reserved_value"},
-		{"no url", "feeds/ipv4", feed(""), "feeds[0].url url_required"},
-		{"an API key to fill in", "feeds/ipv4", feed(`, "url": "https://a.example/_API_KEY_"`), "feeds[0].url api_key_placeholder"},
+		{"no url", "feeds/ipv4", entryOf("", "true"), "feeds[0].url url_required"},
+		{"an API key to fill in", "feeds/ipv4", entryOf(`, "url": "https://a.example/_API_KEY_"`, "true"), "feeds[0].url api_key_placeholder"},
 		{"text without typed", "feeds/ipv4", feed(aURL + `, "text": "192.0.2.1"`), "feeds[0].text not_of_a_download"},
 		{"a typed feed with a url", "feeds/ipv4", own(aURL), "feeds[0].url not_of_a_typed_feed"},
 		{"a typed feed on hold", "feeds/ipv4", own(`, "state": "hold"`), "feeds[0].state not_of_a_typed_feed"},
@@ -120,6 +123,18 @@ func TestSharedFeedsRefusals(t *testing.T) {
 				t.Errorf("refusals = %v, want [%s]", got, c.want)
 			}
 		})
+	}
+}
+
+// GIVEN a feed without an address, or whose address still asks for an API key
+// WHEN no group has it on THEN the settings are taken, as they were with a row that was disabled: the user fills it in before switching it on.
+func TestAFeedThatIsOffNeedsNoAddress(t *testing.T) {
+	for _, more := range []string{"", `, "url": "https://a.example/_API_KEY_"`} {
+		for _, groups := range []string{`[]`, fmt.Sprintf(`[{"name": "G", "action": "Deny_Both", "entries": [{"ref": %q, "enabled": false}]}]`, feedA)} {
+			if errs := saveShared(t, sharedStore(t), "feeds/ipv4", fmt.Sprintf(`{"feeds": [%s], "groups": %s}`, feedJSON(feedA, "A", more), groups)); errs != nil {
+				t.Errorf("a feed%s in the groups %s: %v, want it taken", more, groups, errs)
+			}
+		}
 	}
 }
 

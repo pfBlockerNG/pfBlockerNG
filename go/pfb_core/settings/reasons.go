@@ -85,8 +85,6 @@ var (
 	leftOutEmpty = reason.New("left_out_empty",
 		"%s: the %s %q is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed",
 		"projection", "field", "value")
-	leftOutReserved = reason.New("left_out_reserved", "%s: the %s %q is left out: it becomes %q, which pfBlockerNG reserves",
-		"projection", "field", "value", "becomes")
 	leftOutTaken = reason.New("left_out_taken", "%s: the %s %q is left out: it becomes %q, which another one holds",
 		"projection", "field", "value", "becomes")
 )

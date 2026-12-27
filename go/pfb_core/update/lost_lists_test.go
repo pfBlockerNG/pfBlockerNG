@@ -147,7 +147,7 @@ func TestAFeedThatCannotBeFetchedAfterARAMDiskRebootKeepsItsLastList(t *testing.
 		fx.want(t, id, want...)
 	}
 	issues, _ := json.Marshal(fx.request(t)["issues"])
-	for _, resource := range []string{`"resource":"feed/dnsbl:D","stage":"download"`, `"resource":"ip-set/Abuse/ipv4","stage":"download"`} {
+	for _, resource := range []string{`"resource":"feed/dnsbl:` + feedID("dnsbl", "D") + `","stage":"download"`, `"resource":"ip-set/Abuse/ipv4","stage":"download"`} {
 		if !strings.Contains(string(issues), resource) {
 			t.Errorf("issues = %s, want the failed feed's %s", issues, resource)
 		}

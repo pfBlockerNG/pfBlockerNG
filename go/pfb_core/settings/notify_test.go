@@ -34,7 +34,6 @@ func TestTheNotifierIsToldOfWhatALoadLeftOutOnceAndWhenItIsGone(t *testing.T) {
 	n := &fakeNotifier{}
 	st := loadOnFake(t, f, n)
 	if want := [][]string{{ // the text of pfSense's notice
-		`feeds/ipv4: the header "DNSBL IP" is left out: it becomes "DNSBLIP", which pfBlockerNG reserves`,
 		`feeds/ipv4: the name "!!!" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed`,
 		`feeds/ipv4: the name "a b" is left out: it becomes "ab", which another one holds`,
 	}}; !reflect.DeepEqual(n.calls, want) {

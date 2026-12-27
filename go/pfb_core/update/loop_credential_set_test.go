@@ -93,7 +93,7 @@ func TestNoFileOfAnUpdateHoldsACredentialSetsValue(t *testing.T) {
 	}
 
 	scanned := scanRun(t, sb, []string{value, url.PathEscape(value), url.QueryEscape(value), "S3cret"})
-	for _, name := range []string{"index.json", "pfblockerng.log", "error.log", "E2E1B_v4.fail", filepath.Base(sb.log.Name()), "requests"} {
+	for _, name := range []string{"index.json", "pfblockerng.log", "error.log", feedID("ipv4", "E2E1B") + ".fail", filepath.Base(sb.log.Name()), "requests"} {
 		if !scanned[name] {
 			t.Errorf("the scan never read %s: the run's files are not where the test looks", name)
 		}

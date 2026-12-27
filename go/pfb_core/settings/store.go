@@ -359,7 +359,7 @@ func (z *sanitizer) rename(field, stored, clean string) {
 	z.renamed[field][stored] = clean
 }
 
-// keep is item's Sanitize fields stripped, or false when one strips to a value that cannot be a setting (empty, reserved or
+// keep is item's Sanitize fields stripped, or false when one strips to a value that cannot be a setting (empty or
 // another's): the item is left out, and named with no clean value, so the backend leaves the stored one as it is. A value
 // stored, the same item as stored, does not hold stays as given.
 func (z *sanitizer) keep(fields []Field, item, stored map[string]json.RawMessage) bool {
@@ -376,8 +376,6 @@ func (z *sanitizer) keep(fields []Field, item, stored map[string]json.RawMessage
 		switch {
 		case clean == "":
 			why = leftOutEmpty.With(z.projection, sub.Name, token)
-		case slices.Contains(sub.Reserved, clean):
-			why = leftOutReserved.With(z.projection, sub.Name, token, clean)
 		case z.taken[sub.Name][clean]:
 			why = leftOutTaken.With(z.projection, sub.Name, token, clean)
 		}
@@ -1043,7 +1041,7 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 // invalid or multi-byte sequence goes whole).
 var nonWord = regexp.MustCompile(`[^A-Za-z0-9_]`)
 
-// stripWord is preg_replace('/\W/', ”, $s): the PHP update pass's rule for an alias name and a feed header.
+// stripWord is preg_replace('/\W/', ”, $s): the PHP update pass's rule for an alias name.
 func stripWord(s string) string { return nonWord.ReplaceAllString(s, "") }
 
 var patterns sync.Map // pattern → *regexp.Regexp: a list of thousands of feeds compiles each once

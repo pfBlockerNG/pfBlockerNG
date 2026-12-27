@@ -141,7 +141,7 @@ func TestAnUnusableZoneinfoFallsBackToTheLocalZoneAndSaysSoOncePerOutage(t *test
 func TestAnUpdateTheProgramDefersIsSkippedAndRecordsNothing(t *testing.T) {
 	c, f := startUpdateCore(t)
 	c.initialize()
-	f.result(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"},"attempted":["ipv4:Feed1_v4"],"geoipReady":false}`)
+	f.result(`{"version":1,"outcomes":{"` + feed1 + `":"success"},"attempted":["` + feed1 + `"],"geoipReady":false}`)
 	f.exit(75)
 	f.release()
 	wantJSON(t, c.post("StartUpdate", `{"requestId":"d1","trigger":"retry"}`), http.StatusOK, `{}`)

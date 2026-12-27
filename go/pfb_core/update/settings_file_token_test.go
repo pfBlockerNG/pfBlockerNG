@@ -31,7 +31,7 @@ func newFileFixture(t *testing.T) *fileFixture {
 func (fx *fileFixture) place(t *testing.T, token string) {
 	t.Helper()
 	projections := map[string]any{}
-	for id, values := range fx.settings {
+	for id, values := range converted(t, fx.settings) {
 		projections[id] = map[string]any{"values": values}
 	}
 	b, err := json.Marshal(map[string]any{"format": 1, "revision": 3, "projections": projections, "pendingToken": json.RawMessage(token)})

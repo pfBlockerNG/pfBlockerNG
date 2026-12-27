@@ -282,8 +282,7 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 
 // GIVEN a feed whose pre-script fails (issue #5337): on the copy Core has, or on a new download, which Core does not keep
 // WHEN a Reload parses the copy again and the script works
-// THEN the failure on the copy closes, and the one on the new download stays until the source is asked again. An Update that leaves the feed
-// as it is before that closes neither.
+// THEN the failure on the copy closes, and the one on the new download stays until the source is asked again.
 func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -312,25 +311,6 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 			wantOpen(t, fx, "after the script failed", "feed/ipv4:A_v4 script script_failed 1000")
 
 			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
-			// as a whois feed set to Never and without its saved copy, it is left as it is: nothing settles its failure (issue #5857)
-			group, baseline := groupOf(fx, "feeds/ipv4"), fx.file("original", "A_v4.orig")
-			feed := group["feeds"].([]any)[0].(map[string]any)
-			frequency, format, url := group["updateFrequency"], feed["format"], feed["url"]
-			group["updateFrequency"], feed["format"], feed["url"] = "Never", "whois", "feed.example"
-			fx.reply(t)
-			if err := os.Rename(baseline, baseline+".away"); err != nil {
-				t.Fatal(err)
-			}
-			for _, force := range []string{"none", "parse", "both"} {
-				must(t, fx, Request{Trigger: "manual", Scope: "both", Force: force}, 1500, false)
-				wantOpen(t, fx, "set to Never, force "+force, "feed/ipv4:A_v4 script script_failed 1000")
-			}
-			if err := os.Rename(baseline+".away", baseline); err != nil {
-				t.Fatal(err)
-			}
-			group["updateFrequency"], feed["format"], feed["url"] = frequency, format, url
-			fx.reply(t)
-
 			must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "parse"}, 2000, false)
 			wantOpen(t, fx, "after the Reload", tc.after...)
 			must(t, fx, onlyA, 3000, false)

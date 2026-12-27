@@ -87,7 +87,7 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 					continue
 				}
 				move(row, feed, "format", "url", "credentials", "credential", "basicUser", "basicPassword", "headers", "preScript", "postScript")
-				if s := str(row, "state"); s != "disabled" {
+				if s := str(row, "state"); s != "" && s != "disabled" {
 					feed["state"] = s
 				}
 				move(g, feed, "updateFrequency", "bindAddress", "bindAddressV6")

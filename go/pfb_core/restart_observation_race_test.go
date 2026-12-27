@@ -16,11 +16,11 @@ func TestGetUpdateReconcilesWorkerThatCompletesAfterStartup(t *testing.T) {
 	c, f := startUpdateCore(t)
 	t.Cleanup(f.release)
 	c.initialize()
-	f.result(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"}}`)
+	f.result(`{"version":1,"outcomes":{"` + feed1 + `":"success"}}`)
 	wantJSON(t, c.post("StartUpdate", `{"requestId":"after-start-1","trigger":"retry"}`), http.StatusOK, `{}`)
 	c.waitLog("", "update program started")
 	statePath := filepath.Join(c.state, "schedule_state.json")
-	pending := readScheduleState(t, statePath)["ipv4:Feed1_v4"].PendingOccurrence
+	pending := readScheduleState(t, statePath)[feed1].PendingOccurrence
 	if pending == nil {
 		t.Fatal("retry admission did not persist the feed occurrence")
 	}
@@ -45,7 +45,7 @@ func TestGetUpdateReconcilesWorkerThatCompletesAfterStartup(t *testing.T) {
 	if *view.Update.FinishedAt != *terminal.FinishedAt || view.Update.Result != "success" {
 		t.Errorf("GetUpdate after post-startup completion = %+v, want retained success at %d", view, *terminal.FinishedAt)
 	}
-	item := readScheduleState(t, statePath)["ipv4:Feed1_v4"]
+	item := readScheduleState(t, statePath)[feed1]
 	if item.PendingOccurrence != nil || item.LastCompletedOccurrence == nil || *item.LastCompletedOccurrence != *pending {
 		t.Errorf("GetUpdate did not reconcile the retained occurrence: %+v", item)
 	}
@@ -61,7 +61,7 @@ func TestTerminalPublicationBeforeUnlockIsShownRunningThenReconciled(t *testing.
 		t.Fatal(err)
 	}
 	statePath := filepath.Join(stateDir, "schedule_state.json")
-	if err := os.WriteFile(statePath, []byte(`{"schema":1,"items":{"ipv4:Feed1_v4":{"pending_occurrence":1}}}`), 0o600); err != nil {
+	if err := os.WriteFile(statePath, []byte(`{"schema":1,"items":{"`+feed1+`":{"pending_occurrence":1}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	logPath := filepath.Join(stateDir, "update.log")
@@ -86,7 +86,7 @@ func TestTerminalPublicationBeforeUnlockIsShownRunningThenReconciled(t *testing.
 	if retainedStatus(t, logPath+".status").Settled {
 		t.Fatal("a terminal receipt was settled while its worker lock was still held")
 	}
-	if readScheduleState(t, statePath)["ipv4:Feed1_v4"].PendingOccurrence == nil {
+	if readScheduleState(t, statePath)[feed1].PendingOccurrence == nil {
 		t.Fatal("a terminal receipt consumed pending work before worker unlock")
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
@@ -105,7 +105,8 @@ func TestTerminalPublicationBeforeUnlockIsShownRunningThenReconciled(t *testing.
 	if status := retainedStatus(t, logPath+".status"); !status.Settled {
 		t.Errorf("GetUpdate after unlock left receipt unsettled: %+v", status)
 	}
-	if item := readScheduleState(t, statePath)["ipv4:Feed1_v4"]; item.PendingOccurrence != nil || item.LastCompletedOccurrence == nil || *item.LastCompletedOccurrence != 1 {
+	if item := readScheduleState(t, statePath)[feed1]; item.PendingOccurrence != nil || item.LastCompletedOccurrence == nil ||
+		*item.LastCompletedOccurrence != 1 {
 		t.Errorf("GetUpdate after unlock did not settle pending work: %+v", item)
 	}
 }

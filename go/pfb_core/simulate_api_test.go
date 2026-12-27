@@ -548,8 +548,9 @@ func TestSimulateTrafficJudgesTheSetsOfAnAddress(t *testing.T) {
 	}
 	r.set("ip-set/In/ipv4", map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"ingress"}}, "203.0.113.50")
 	r.set("ip-set/Typed/ipv4", map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"egress"}}, "203.0.113.60")
-	r.lists(map[string]string{"deny/A1_v4": "192.0.2.0/25 198.51.100.7", "deny/Land_v4": "198.51.100.0/24", "deny/Abuse_custom_v4": "203.0.113.60 192.0.2.5", "deny/S1_v4": "192.0.2.5"},
-		`{"pfB_Abuse_v4":["deny/A1_v4","deny/Land_v4"],"pfB_Typed_v4":["deny/Abuse_custom_v4"],"pfB_Spam_v4":["deny/S1_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.A1_v4": "192.0.2.0/25 198.51.100.7", "deny/Abuse.Land_v4": "198.51.100.0/24",
+		"deny/Abuse.Abuse_custom_v4": "203.0.113.60 192.0.2.5", "deny/Spam.S1_v4": "192.0.2.5"},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Land_v4"],"pfB_Typed_v4":["deny/Abuse.Abuse_custom_v4 typed"],"pfB_Spam_v4":["deny/Spam.S1_v4"]}`)
 	for addr, want := range map[string]string{
 		"203.0.113.200": "pass no_match: none > ",
 		"203.0.113.50":  "pass listed: none > ",
@@ -599,32 +600,30 @@ func TestSimulateTrafficJudgesTheSetsOfAnAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.events.ListsChanged()
-	r.backend.mu.Lock()
-	abuse := r.backend.values["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)
-	abuse["whoisConvert"] = true // its Custom List is of domains and AS numbers, resolved to addresses the administrator never typed
-	r.backend.mu.Unlock()
-	if _, err := r.settings.Reload(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := update.SetIPHoles(r.store, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := at("203.0.113.60"); got != "blocked blocked: ip blocked > ip suppress_address address=203.0.113.60" {
-		t.Errorf("a resolved Custom List: %s", got)
-	}
-	if got := r.lookup(`{"addresses": ["203.0.113.60"]}`).Addresses[0].Sets[0].Feeds[0].Kind; got != "resolved" {
-		t.Errorf("the kind of a resolved Custom List is %s, want resolved", got)
-	}
-	for resolved, want := range map[bool]string{false: "remove_custom_entry", true: "suppress_address"} {
+	custom := func(text string) {
+		t.Helper()
 		r.backend.mu.Lock()
-		abuse["whoisConvert"], abuse["customList"] = resolved, ""
+		feeds := r.backend.values["feeds/ipv4"]["feeds"].([]any)
+		feed := feeds[slices.IndexFunc(feeds, func(f any) bool { return f.(map[string]any)["name"] == "Abuse_custom" })].(map[string]any)
+		feed["text"], feed["updateFrequency"] = text, "Weekly"
 		r.backend.mu.Unlock()
 		if _, err := r.settings.Reload(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if got := at("203.0.113.60"); !strings.HasPrefix(got, "blocked blocked: ip blocked > ip "+want+" address=203.0.113.60") {
-			t.Errorf("a Custom List emptied since the last Update, with Enable Domain/AS %t: %s, want %s still", resolved, got, want)
-		}
+	}
+	custom("www.example.com") // resolved to addresses the administrator never typed
+	if err := update.SetIPHoles(r.store, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := at("203.0.113.60"); got != "blocked blocked: ip blocked > ip suppress_address address=203.0.113.60" {
+		t.Errorf("a Custom Source of a domain: %s", got)
+	}
+	if got := r.lookup(`{"addresses": ["203.0.113.60"]}`).Addresses[0].Sets[0].Feeds[0].Kind; got != "resolved" {
+		t.Errorf("the kind of a Custom Source of a domain is %s, want resolved", got)
+	}
+	custom("")
+	if got, want := at("203.0.113.60"), "blocked blocked: ip blocked > ip remove_custom_entry address=203.0.113.60"; !strings.HasPrefix(got, want) {
+		t.Errorf("a Custom Source emptied since the last Update: %s, want %s still", got, want)
 	}
 	r.backend.mu.Lock()
 	r.backend.values["ingest"]["suppression"] = false
@@ -650,7 +649,7 @@ func TestSimulateTrafficJudgesAConnectionThatComesInByItsSource(t *testing.T) {
 	r.set("ip-set/In/ipv4", map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"ingress"}}, "203.0.113.50", "203.0.113.55")
 	r.set("ip-set/Out/ipv4", map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"egress"}}, "203.0.113.60")
 	r.set("ip-set/Known/ipv4", map[string]any{"action": "permit", "listClass": "permit", "direction": []string{"ingress"}}, "203.0.113.55")
-	r.lists(map[string]string{"deny/S1_v4": "203.0.113.50"}, `{"pfB_In_v4":["deny/S1_v4"]}`)
+	r.lists(map[string]string{"deny/Spam.S1_v4": "203.0.113.50"}, `{"pfB_In_v4":["deny/Spam.S1_v4"]}`)
 	r.crowdSec.answers = &fakeBouncer{}
 	from := func(client string) string {
 		s := simulate(r.lister, t, `{"target": "203.0.113.60", "client": "`+client+`", "direction": "ingress"}`)
@@ -734,8 +733,9 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 	r.set("ip-set/In/ipv4", map[string]any{"action": "permit", "listClass": "permit", "direction": []string{"ingress"}}, "192.0.2.9", "203.0.113.90")
 	r.set("ip-set/Inverted/ipv4", map[string]any{"action": "deny", "listClass": "native", "direction": []string{"egress"}}, "203.0.113.80")
 	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"A1_v4":["198.51.100.7"]}}}`)
-	r.lists(map[string]string{"deny/A1_v4": "192.0.2.0/25 198.51.100.0/24", "deny/Land_v4": "", "deny/S1_v4": "192.0.2.9", "native/N1_v4": "203.0.113.80"},
-		`{"pfB_Abuse_v4":["deny/A1_v4","deny/Land_v4"],"pfB_Twice_v4":["deny/S1_v4"],"pfB_Inverted_v4":["native/N1_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.A1_v4": "192.0.2.0/25 198.51.100.0/24", "deny/Abuse.Land_v4": "", "deny/Spam.S1_v4": "192.0.2.9",
+		"native/Own.N1_v4": "203.0.113.80"},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Land_v4"],"pfB_Twice_v4":["deny/Spam.S1_v4"],"pfB_Inverted_v4":["native/Own.N1_v4"]}`)
 	for addr, want := range map[string]string{
 		"192.0.2.9":    "ip blocked > ip suppress_address address=192.0.2.9", // two Deny sets, and a Permit for what comes in
 		"198.51.100.8": "ip blocked > ip suppress_address address=198.51.100.8",
@@ -748,7 +748,8 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 		}
 	}
 	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"Abuse_custom_v4":["198.51.100.7"]}}}`)
-	r.lists(map[string]string{"deny/A1_v4": "", "deny/Abuse_custom_v4": "198.51.100.0/24"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.A1_v4": "", "deny/Abuse.Abuse_custom_v4": "198.51.100.0/24"},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
 	for addr, want := range map[string]string{ // the administrator typed 198.51.100.7, and Reputation made it the /24
 		"198.51.100.8": "ip blocked > ip suppress_address address=198.51.100.8",
 		"198.51.100.7": "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7",
@@ -757,7 +758,8 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 			t.Errorf("%s, of a Custom List with Reputation:\n got %s\nwant %s", addr, got, want)
 		}
 	}
-	r.lists(map[string]string{"deny/Abuse_custom_v4": "198.51.100.0/29 198.51.100.9 198.51.100.10/31 198.51.100.12/30 198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.Abuse_custom_v4": "198.51.100.0/29 198.51.100.9 198.51.100.10/31 198.51.100.12/30 " +
+		"198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25"}, `{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
 	for addr, want := range map[string]string{ // once Suppression opened 198.51.100.8, the /24 is in pieces that nobody typed either
 		"198.51.100.200": "ip blocked > ip suppress_address address=198.51.100.200",
 		"198.51.100.7":   "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7",
@@ -767,19 +769,22 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 		}
 	}
 	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"A1_v4":["198.51.100.7"],"Abuse_custom_v4":["198.51.100.0/26","198.51.100.65"]}}}`)
-	r.lists(map[string]string{"deny/A1_v4": "198.51.100.0/24", "deny/Abuse_custom_v4": "198.51.100.0/26 198.51.100.65"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.A1_v4": "198.51.100.0/24", "deny/Abuse.Abuse_custom_v4": "198.51.100.0/26 198.51.100.65"},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
 	for addr, entry := range map[string]string{"198.51.100.7": "198.51.100.0/26", "198.51.100.65": "198.51.100.65"} { // both typed, beside the /24 of another list
 		want := "ip blocked > ip remove_custom_entry address=" + addr + " entry=" + entry + " feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=" + addr
 		if got := short(addr); got != want {
 			t.Errorf("%s, typed beside a /24 of Reputation:\n got %s\nwant %s", addr, got, want)
 		}
 	}
-	r.lists(map[string]string{"deny/Abuse_custom_v4": "198.51.100.0/25"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.Abuse_custom_v4": "198.51.100.0/25"},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
 	want := "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.0/26 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7"
 	if got := short("198.51.100.7"); got != want { // Aggregation made the /25 of what was typed
 		t.Errorf("a typed network that was aggregated:\n got %s\nwant %s", got, want)
 	}
-	r.lists(map[string]string{"deny/A1_v4": "", "deny/Abuse_custom_v4": "198.51.100.0/24"}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Abuse_custom_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.A1_v4": "", "deny/Abuse.Abuse_custom_v4": "198.51.100.0/24"},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
 	if got := short("198.51.100.7"); got != want { // De-Duplication left the /24 to the Custom List
 		t.Errorf("a typed network in a list that has the /24 itself:\n got %s\nwant %s", got, want)
 	}

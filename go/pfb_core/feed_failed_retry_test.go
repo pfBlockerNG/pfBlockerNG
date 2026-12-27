@@ -23,13 +23,13 @@ func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 		due                  bool   // the feed is due
 		want                 string // the trigger of the Update the quarter hour started, "" for none
 	}{
-		{name: "an enabled IPv4 feed failed", folder: "original", marker: "Feed1_v4.fail", want: "retry"},
-		{name: "a marker that names no scheduled feed", folder: "original", marker: "Other_v4.fail"},
-		{name: "an IPv4 feed's marker in the DNSBL folder", folder: "dnsbl", marker: "Feed1_v4.fail"},
-		{name: "a failed feed with scheduled work off", folder: "original", marker: "Feed1_v4.fail", off: true},
-		{name: "a failed feed and a pending change", folder: "original", marker: "Feed1_v4.fail", pending: true, want: "apply"},
-		{name: "a due feed", folder: "original", marker: "Other_v4.fail", due: true, want: "scheduled"},
-		{name: "a due feed with scheduled work off", folder: "original", marker: "Other_v4.fail", due: true, off: true},
+		{name: "an enabled IPv4 feed failed", folder: "original", marker: feed1ID + ".fail", want: "retry"},
+		{name: "a marker that names no scheduled feed", folder: "original", marker: feedID("Other") + ".fail"},
+		{name: "an IPv4 feed's marker in the DNSBL folder", folder: "dnsbl", marker: feed1ID + ".fail"},
+		{name: "a failed feed with scheduled work off", folder: "original", marker: feed1ID + ".fail", off: true},
+		{name: "a failed feed and a pending change", folder: "original", marker: feed1ID + ".fail", pending: true, want: "apply"},
+		{name: "a due feed", folder: "original", marker: feedID("Other") + ".fail", due: true, want: "scheduled"},
+		{name: "a due feed with scheduled work off", folder: "original", marker: feedID("Other") + ".fail", due: true, off: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := holdQuarters(t)
@@ -38,9 +38,9 @@ func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 			doc := map[string]any{"version": 1, "revision": 5, "settings": map[string]any{
 				"ingest":   map[string]any{"scheduledWorkDisabled": tc.off},
 				"schedule": map[string]any{"scheduledUpdates": true},
-				"feeds/ipv4": map[string]any{"groups": []any{map[string]any{"name": "Alpha", "action": "Deny_Inbound",
-					"updateFrequency": "01hour", "feeds": []any{map[string]any{"header": "Feed1", "state": "enabled",
-						"url": "https://example.org/f.txt"}}}}}}}
+				"feeds/ipv4": map[string]any{
+					"feeds":  []any{map[string]any{"id": feed1ID, "name": "Feed1", "updateFrequency": "01hour", "url": "https://example.org/f.txt"}},
+					"groups": []any{map[string]any{"name": "Alpha", "action": "Deny_Inbound", "entries": []any{map[string]any{"ref": feed1ID}}}}}}}
 			if tc.pending {
 				doc["platform"] = map[string]any{"pendingToken": "tok", "pendingApply": true}
 			}
@@ -61,7 +61,7 @@ func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 			if err := os.MkdirAll(original, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			replaceFile(t, filepath.Join(original, "Feed1_v4.orig"), "192.0.2.1\n", 0o644) // a missing one starts a retry too (issue #6116)
+			replaceFile(t, filepath.Join(original, feed1ID+".orig"), "192.0.2.1\n", 0o644) // a missing one starts a retry too (issue #6116)
 			dir := scratchDir(t)
 			state := filepath.Join(dir, "state")
 			if err := os.Mkdir(state, 0o700); err != nil {
@@ -73,7 +73,7 @@ func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 			if tc.due {
 				feed = `{"last_completed_occurrence":1,"completion_outcome":"success"}`
 			}
-			if err := os.WriteFile(filepath.Join(state, "schedule_state.json"), []byte(`{"schema":1,"items":{"ipv4:Feed1_v4":`+feed+
+			if err := os.WriteFile(filepath.Join(state, "schedule_state.json"), []byte(`{"schema":1,"items":{"`+feed1+`":`+feed+
 				`,"extra:dcc":`+done+`,"extra:bl":`+done+`}}`), 0o600); err != nil {
 				t.Fatal(err)
 			}

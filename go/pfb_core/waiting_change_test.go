@@ -16,8 +16,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
-// waitingCore is a Core over a settings file with two groups: Abuse, whose feed Good is not due, and Other, whose feed Due is, at every quarter hour
-// while it has no list and its server does not answer.
+// waitingCore is a Core over a settings file with two groups: Abuse, whose feed Good is not due, and Other, whose feed Due is.
 type waitingCore struct {
 	t            *testing.T
 	c            *runningCore
@@ -25,7 +24,9 @@ type waitingCore struct {
 	quarter      func(*runningCore) string
 	start        func() *runningCore
 	place        func(token string) // writes the settings with token
-	feed         func(header, path string) map[string]any
+	feed         func(name, path string) map[string]any
+	good, due    map[string]any // the feeds
+	added        []any          // the feeds beside them
 	abuse, other map[string]any // the groups
 	ingest       map[string]any
 	mu           sync.Mutex
@@ -52,19 +53,20 @@ func newWaitingCore(t *testing.T, answered bool, before func(w *waitingCore)) *w
 		_, _ = rw.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
-	w.feed = func(header, path string) map[string]any {
-		return map[string]any{"header": header, "state": "enabled", "format": "auto", "url": srv.URL + path}
+	w.feed = func(name, path string) map[string]any {
+		return map[string]any{"id": feedID(name), "name": name, "updateFrequency": "01hour", "url": srv.URL + path}
 	}
-	group := func(name string, feed map[string]any) map[string]any {
-		return map[string]any{"name": name, "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "feeds": []any{feed}}
+	group := func(name, feed string) map[string]any {
+		return map[string]any{"name": name, "action": "Deny_Inbound", "listClass": "deny", "entries": []any{map[string]any{"ref": feedID(feed)}}}
 	}
-	w.abuse, w.other = group("Abuse", w.feed("Good", "/good")), group("Other", w.feed("Due", "/due"))
+	w.good, w.due = w.feed("Good", "/good"), w.feed("Due", "/due")
+	w.abuse, w.other = group("Abuse", "Good"), group("Other", "Due")
 	if before != nil {
 		before(w)
 	}
 	doc := func(token string) string {
 		return tokenDocument(t, `"`+token+`"`, map[string]any{"ingest": w.ingest, "schedule": map[string]any{"scheduledUpdates": true},
-			"feeds/ipv4": map[string]any{"groups": []any{w.abuse, w.other}}})
+			"feeds/ipv4": map[string]any{"feeds": append([]any{w.good, w.due}, w.added...), "groups": []any{w.abuse, w.other}}})
 	}
 	apply, file, start, quarter := tokenCore(t, doc("tok-A"))
 	w.apply, w.start, w.quarter = apply, start, quarter
@@ -76,14 +78,27 @@ func newWaitingCore(t *testing.T, answered bool, before func(w *waitingCore)) *w
 	}
 	w.c.stop()
 	done := `{"last_completed_occurrence":4102444800,"completion_outcome":"success"}`
-	if err := os.WriteFile(filepath.Join(w.c.state, "schedule_state.json"), []byte(`{"schema":1,"items":{"ipv4:Good_v4":`+done+`,"ipv4:New_v4":`+done+
-		`,"ipv4:Due_v4":{"last_completed_occurrence":1,"completion_outcome":"success"},"extra:dcc":`+done+`,"extra:bl":`+done+`}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(w.c.state, "schedule_state.json"),
+		[]byte(`{"schema":1,"items":{"ipv4:`+feedID("Good")+`":`+done+`,"ipv4:`+feedID("New")+`":`+done+
+			`,"ipv4:`+feedID("Due")+`":{"last_completed_occurrence":1,"completion_outcome":"success"},"extra:dcc":`+done+`,"extra:bl":`+done+`}}`),
+		0o600); err != nil {
 		t.Fatal(err)
 	}
 	w.mu.Lock()
 	w.gone = true
 	w.mu.Unlock()
 	return w
+}
+
+// add has Abuse use feed too.
+func (w *waitingCore) add(feed map[string]any) {
+	w.added = append(w.added, feed)
+	w.abuse["entries"] = append(w.abuse["entries"].([]any), map[string]any{"ref": feed["id"]})
+}
+
+// typed is the Custom Source of a typed address.
+func typed() map[string]any {
+	return map[string]any{"id": feedID("Typed"), "name": "Typed", "typed": true, "text": "93.184.240.1"}
 }
 
 // save saves a change, which then waits.
@@ -113,7 +128,7 @@ func (w *waitingCore) tick() []string {
 	if err := json.Unmarshal(workerMembers(w.t, w.c, "update.log.request")["request"], &req); err != nil {
 		w.t.Fatal(err)
 	}
-	if !slices.Equal(req.Feeds, []string{"ipv4:Due_v4"}) {
+	if !slices.Equal(req.Feeds, []string{"ipv4:" + feedID("Due")}) {
 		w.t.Errorf("the Update was asked for %q, want Due alone", req.Feeds)
 	}
 	if got := w.apply.runs() - runs; got != 1 {
@@ -162,7 +177,7 @@ func (w *waitingCore) loopDir(name string) string {
 // goodList is the published list of Good, which a parse replaces by another file; nil when there is none.
 func (w *waitingCore) goodList() os.FileInfo {
 	w.t.Helper()
-	info, err := os.Stat(filepath.Join(w.loopDir("dbDir"), "original", "Good_v4.parsed.ip"))
+	info, err := os.Stat(filepath.Join(w.loopDir("dbDir"), "original", feedID("Good")+".parsed.ip"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -191,13 +206,14 @@ func TestTheUpdateOfADueFeedAppliesAWaitingChange(t *testing.T) {
 		asked          []string // but Due's
 		parsed         bool     // Good is parsed again
 	}{
-		{name: "a Custom List entry", change: func(w *waitingCore) { w.abuse["customList"] = "93.184.240.1" }, abuse: good + " 93.184.240.1", other: due},
-		{name: "a new feed", change: func(w *waitingCore) { w.abuse["feeds"] = append(w.abuse["feeds"].([]any), w.feed("New", "/new")) },
+		{name: "a Custom Source", change: func(w *waitingCore) { w.add(typed()) }, abuse: good + " 93.184.240.1", other: due},
+		{name: "a new feed", change: func(w *waitingCore) { w.add(w.feed("New", "/new")) },
 			abuse: good + " 93.184.230.1", other: due, asked: []string{"/new"}},
-		{name: "a CIDR limit", change: func(w *waitingCore) { w.abuse["suppressionCidr"] = 24 }, abuse: "93.184.216.0", other: due, parsed: true},
+		{name: "a CIDR limit", change: func(w *waitingCore) { w.abuse["suppressionCidr"] = 24 }, abuse: "93.184.216.0", other: due},
 		{name: "Suppression", before: func(w *waitingCore) { w.ingest["suppression"], w.abuse["suppressionCidr"] = false, 24 },
 			change: func(w *waitingCore) { w.ingest["suppression"] = true }, abuse: "93.184.216.0", other: due, parsed: true},
-		{name: "a feed's own state", change: func(w *waitingCore) { w.abuse["feeds"].([]any)[0].(map[string]any)["state"] = "disabled" }, other: due},
+		{name: "a feed switched off in its group", change: func(w *waitingCore) { w.abuse["entries"].([]any)[0].(map[string]any)["enabled"] = false },
+			other: due},
 		{name: "the CIDR limit of Due itself", change: func(w *waitingCore) { w.other["suppressionCidr"] = 24 }, abuse: good, other: "93.184.248.0"},
 	} {
 		for what, answered := range map[string]bool{"Due has a list": true, "Due never had one": false} {
@@ -241,10 +257,15 @@ func TestAChangeWhoseApplyFailedIsTriedAtTheNextQuarterHour(t *testing.T) {
 	for _, step := range []struct {
 		status int
 		waits  bool
-	}{{1, true}, {0, false}, {0, false}} {
+		asks   func() []string // the quarter hours after the first find Due failed, no longer due
+	}{{1, true, w.tick}, {0, false, w.asksAt}, {0, false, w.asksAt}} {
 		w.apply.exit(step.status)
-		if asked := w.tick(); !slices.Equal(asked, []string{"/due"}) {
+		runs := w.apply.runs()
+		if asked := step.asks(); !slices.Equal(asked, []string{"/due"}) {
 			t.Errorf("the servers asked = %q, want Due's alone", asked)
+		}
+		if got := w.apply.runs() - runs; got != 1 {
+			t.Errorf("the quarter hour ran the apply %d times, want once", got)
 		}
 		if fileWaits(t, w.c) != step.waits {
 			t.Errorf("after an apply of exit status %d the change waits: %v, want %v", step.status, !step.waits, step.waits)
@@ -255,13 +276,14 @@ func TestAChangeWhoseApplyFailedIsTriedAtTheNextQuarterHour(t *testing.T) {
 	}
 }
 
-// WHEN the due feed's server answers, as with groups that cover every quarter hour between them THEN the one Update downloads it and settles the change.
+// WHEN the due feed's server answers, as with feeds that cover every quarter hour between them THEN the one Update downloads it and settles the
+// change.
 func TestTheUpdateOfADueFeedThatAnswersAppliesAWaitingChange(t *testing.T) {
 	w := newWaitingCore(t, false, nil)
 	w.mu.Lock()
 	w.gone = false
 	w.mu.Unlock()
-	w.save(func(w *waitingCore) { w.abuse["customList"] = "93.184.240.1" })
+	w.save(func(w *waitingCore) { w.add(typed()) })
 	w.tick()
 	if abuse, other := w.ipSet("Abuse"), w.ipSet("Other"); fileWaits(t, w.c) || abuse != "93.184.216.0/22 93.184.240.1" || other != "93.184.248.0/22" {
 		t.Errorf("waits %v, the sets are %q and %q", fileWaits(t, w.c), abuse, other)

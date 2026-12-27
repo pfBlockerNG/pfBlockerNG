@@ -38,7 +38,7 @@ func TestOnlyAChangedListIsCopiedAgain(t *testing.T) {
 	fx.update(t, manual())
 	stat := func(list string) os.FileInfo {
 		t.Helper()
-		info, err := os.Stat(filepath.Join(fx.state, "lists", list))
+		info, err := os.Stat(fx.kept(filepath.Split(list)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func TestADamagedCopyCostsItsOwnFeedAlone(t *testing.T) {
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	for _, list := range []string{"dnsbl/D.parsed.ndjson", "ip/A_v4.parsed.ip"} {
-		touch(t, filepath.Join(fx.state, "lists", list), "no gzip")
+		touch(t, fx.kept(filepath.Split(list)), "no gzip")
 	}
 	fx.reboot(t)
 	fx.down("A", "D", "E")
@@ -115,7 +115,7 @@ func TestADamagedCopyCostsItsOwnFeedAlone(t *testing.T) {
 	}
 }
 
-// GIVEN a feed past the retry cap of failed downloads, which clears its fail marker, after a reboot took its files
+// GIVEN a feed at the retry cap of failed downloads, which leaves no fail marker, after a reboot took its files
 // WHEN its server is back THEN the next manual Update fetches it: a list put back from its copy is no fetched feed.
 func TestAFeedPastTheRetryCapIsFetchedAgainOnceItsServerIsBack(t *testing.T) {
 	fx := newLostListsFixture(t)
@@ -126,12 +126,8 @@ func TestAFeedPastTheRetryCapIsFetchedAgainOnceItsServerIsBack(t *testing.T) {
 	fx.down("A", "D")
 	marker := fx.file("original", "A_v4.fail")
 	fx.update(t, manual())
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("A's fail marker after its first failure: %v, want it there", err)
-	}
-	fx.update(t, manual())
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("A's fail marker: %v, want none past the retry cap", err)
+		t.Fatalf("A's fail marker: %v, want none at the retry cap", err)
 	}
 	fx.want(t, "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
 	fx.serve("A", "93.184.216.3\n")
@@ -263,7 +259,7 @@ func TestTheDNSBLListsAreKeptBeforeTheIPFeedsRun(t *testing.T) {
 	fx := newLostListsFixture(t)
 	var kept error
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, kept = os.Stat(filepath.Join(fx.state, "lists", "dnsbl", "D.parsed.ndjson"))
+		_, kept = os.Stat(fx.kept("dnsbl", "D.parsed.ndjson"))
 		_, _ = w.Write([]byte("93.184.216.1\n"))
 	}))
 	t.Cleanup(server.Close)
@@ -294,7 +290,7 @@ func TestADisabledFeedIsNotPutBack(t *testing.T) {
 		t.Errorf("DNSBL feeds published = %q, %v; want E alone", ids, err)
 	}
 	for _, list := range []string{"ip/A_v4.parsed.ip", "dnsbl/D.parsed.ndjson"} {
-		if _, err := os.Stat(filepath.Join(fx.state, "lists", list)); !os.IsNotExist(err) {
+		if _, err := os.Stat(fx.kept(filepath.Split(list))); !os.IsNotExist(err) {
 			t.Errorf("the copy %s of a disabled feed: %v, want it gone", list, err)
 		}
 	}
@@ -307,7 +303,7 @@ func TestTheClosingReportDatesAFeedPutBack(t *testing.T) {
 	fx.update(t, manual())
 	when := time.Unix(1_000_000_000, 0)
 	for _, list := range []string{"original/A_v4.parsed.ip", "dnsbl/D.parsed.ndjson"} {
-		if err := os.Chtimes(filepath.Join(fx.db, list), when, when); err != nil {
+		if err := os.Chtimes(fx.file(filepath.Split(list)), when, when); err != nil {
 			t.Fatal(err)
 		}
 	}

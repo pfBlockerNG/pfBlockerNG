@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 )
@@ -33,7 +34,7 @@ func sharedFeeds(kind string) Projection {
 	feed := []Field{
 		{Name: "id", Type: TypeString, Default: "", Pattern: `^` + uuid + `$`},               // the catalog's for a feed of the catalog, else a random one
 		{Name: "catalogFeed", Type: TypeString, Default: "", Pattern: `^(?:` + uuid + `)?$`}, // the catalog feed a variant was made from
-		{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders, Sanitize: stripWord},
+		{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders},
 		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "hold", "flex"}},
 		{Name: "typed", Type: TypeBool, Default: false},
 		{Name: "text", Type: TypeString, Default: ""},
@@ -60,7 +61,7 @@ func sharedFeeds(kind string) Projection {
 	}
 	if ip {
 		entry = append(entry, // a country's and an AS number's; a feed has its own
-			Field{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders, Sanitize: stripWord},
+			Field{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders},
 			Field{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
 			Field{Name: "postScript", Type: TypeString, Default: "", Pattern: script})
 		group = append(group, listClass(), statesRemoval())
@@ -132,11 +133,11 @@ func checkEntry(item map[string]any) []FieldError {
 	return nil
 }
 
-// checkSharedFeeds refuses two feeds of one name, an entry whose feed is not there, and two entries of a group that have one name in the
-// logs.
+// checkSharedFeeds refuses two feeds of one name, an entry whose feed is not there, two entries of a group that have one name in the logs, and
+// a downloaded feed that a group has on without an address, or with the placeholder of an API key the user has not filled in.
 func checkSharedFeeds(values map[string]any) []FieldError {
 	var errs []FieldError
-	names, taken := map[string]string{}, map[string]bool{}
+	names, taken, on := map[string]string{}, map[string]bool{}, map[string]bool{}
 	for i, f := range items(values, "feeds") {
 		name := f["name"].(string)
 		if taken[name] {
@@ -155,11 +156,21 @@ func checkSharedFeeds(values map[string]any) []FieldError {
 					errs = append(errs, at(place+"ref", unknownFeed.With(ref)))
 					continue
 				}
+				on[ref] = on[ref] || e["enabled"] == true
 			}
 			if name != "" && used[name] {
 				errs = append(errs, at(place+"name", duplicateKey.With()))
 			}
 			used[name] = true
+		}
+	}
+	for i, f := range items(values, "feeds") {
+		switch url := f["url"].(string); {
+		case !on[f["id"].(string)] || f["typed"] == true:
+		case url == "":
+			errs = append(errs, at(fmt.Sprintf("feeds[%d].url", i), urlRequired.With()))
+		case strings.Contains(url, apiKeyMark):
+			errs = append(errs, at(fmt.Sprintf("feeds[%d].url", i), apiKeyPlaceholder.With()))
 		}
 	}
 	return errs

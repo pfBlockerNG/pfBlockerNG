@@ -85,6 +85,9 @@ func Build(in Input) (Plan, error) {
 			plan.Stopped = append(plan.Stopped, l)
 			continue
 		}
+		if in.Stage.NoData(l) {
+			continue
+		}
 		due := b.scheduled && slices.Contains(in.Due, l.ID())
 		job, runs := b.job(l, due)
 		switch {

@@ -39,19 +39,30 @@ type listedRig struct {
 	dir     string
 }
 
-// listedSettings are two Deny groups, one with a GeoIP row and a Custom List, and a suppressed network.
+// listedSettings are two Deny groups, one with a country and a Custom Source, and a suppressed network.
 func listedSettings() map[string]map[string]any {
-	feed := func(header, format string) map[string]any {
-		return map[string]any{"header": header, "url": "https://lists.example/" + header, "format": format, "state": "enabled"}
+	feed := func(name string) map[string]any {
+		return map[string]any{"id": feedID(name), "name": name, "url": "https://lists.example/" + name}
+	}
+	entries := func(names ...string) (entries []any) {
+		for _, name := range names {
+			entries = append(entries, map[string]any{"ref": feedID(name)})
+		}
+		return entries
 	}
 	return map[string]map[string]any{
-		"feeds/ipv4": {"groups": []any{
-			map[string]any{"name": "Abuse", "action": "Deny_Both", "listClass": "deny", "customList": "x", "feeds": []any{feed("A1", "auto"), feed("Land", "geoip")}},
-			map[string]any{"name": "Good", "action": "Permit_Outbound", "listClass": "permit", "feeds": []any{feed("P1", "auto")}},
-			map[string]any{"name": "Spam", "action": "Alias_Deny", "listClass": "deny", "feeds": []any{feed("S1", "auto")}}}},
-		"feeds/ipv6": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Both", "listClass": "deny", "feeds": []any{feed("A1", "auto")}}}},
-		"policy/ip":  {"suppressionV4": []any{map[string]any{"cidr": "203.0.113.0/24"}}, "suppressionV6": []any{map[string]any{"cidr": "2001:db8:1::/48"}}},
-		"ingest":     {"suppression": true},
+		"feeds/ipv4": {
+			"feeds": []any{feed("A1"), feed("P1"), feed("S1"),
+				map[string]any{"id": feedID("Abuse_custom"), "name": "Abuse_custom", "typed": true, "text": "192.0.2.5"}},
+			"groups": []any{
+				map[string]any{"name": "Abuse", "action": "Deny_Both", "listClass": "deny",
+					"entries": append(entries("A1", "Abuse_custom"), map[string]any{"kind": "country", "ref": "NL", "name": "Land"})},
+				map[string]any{"name": "Good", "action": "Permit_Outbound", "listClass": "permit", "entries": entries("P1")},
+				map[string]any{"name": "Spam", "action": "Alias_Deny", "listClass": "deny", "entries": entries("S1")}}},
+		"feeds/ipv6": {"feeds": []any{feed("A1")},
+			"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Both", "listClass": "deny", "entries": entries("A1")}}},
+		"policy/ip": {"suppressionV4": []any{map[string]any{"cidr": "203.0.113.0/24"}}, "suppressionV6": []any{map[string]any{"cidr": "2001:db8:1::/48"}}},
+		"ingest":    {"suppression": true},
 	}
 }
 
@@ -77,22 +88,24 @@ func newListedRig(t *testing.T) *listedRig {
 		r.write("geoip/"+name, readFile(t, from))
 	}
 	r.lists(map[string]string{
-		"deny/A1_v4":            "192.0.2.0/25 198.51.100.7",
-		"deny/Land_v4":          "198.51.100.0/24",
-		"deny/Abuse_custom_v4":  "192.0.2.5",
-		"deny/S1_v4":            "192.0.2.5",
-		"deny/pfB_Europe_v4":    "2.125.160.0/24",
-		"deny/DNSBLIP_v4":       "192.0.2.77",
-		"permit/P1_v4":          "192.0.2.5/32",
-		"permit/Unpublished_v4": "192.0.2.5",
-		"deny/A1_v6":            "2001:db8::/32",
-		"native/N1_v4":          "100.64.0.0/10",
-		"match/M1_v4":           "100.64.0.1",
-	}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Land_v4","deny/Abuse_custom_v4"],"pfB_Spam_v4":["deny/S1_v4"],"pfB_Europe_v4":["deny/pfB_Europe_v4"],
-	  "pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"],"pfB_Good_v4":["permit/P1_v4"],"pfB_Abuse_v6":["deny/A1_v6"],"pfB_Own_v4":["native/N1_v4"],"pfB_Seen_v4":["match/M1_v4"]}`)
+		"deny/Abuse.A1_v4":           "192.0.2.0/25 198.51.100.7",
+		"deny/Abuse.Land_v4":         "198.51.100.0/24",
+		"deny/Abuse.Abuse_custom_v4": "192.0.2.5",
+		"deny/Spam.S1_v4":            "192.0.2.5",
+		"deny/pfB_Europe_v4":         "2.125.160.0/24",
+		"deny/DNSBLIP_v4":            "192.0.2.77",
+		"permit/Good.P1_v4":          "192.0.2.5/32",
+		"permit/Unpublished_v4":      "192.0.2.5",
+		"deny/Abuse.A1_v6":           "2001:db8::/32",
+		"native/Own.N1_v4":           "100.64.0.0/10",
+		"match/Seen.M1_v4":           "100.64.0.1",
+	}, `{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Land_v4","deny/Abuse.Abuse_custom_v4 typed"],"pfB_Spam_v4":["deny/Spam.S1_v4"],
+	  "pfB_Europe_v4":["deny/pfB_Europe_v4"],
+	  "pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"],"pfB_Good_v4":["permit/Good.P1_v4"],"pfB_Abuse_v6":["deny/Abuse.A1_v6"],
+	  "pfB_Own_v4":["native/Own.N1_v4"],"pfB_Seen_v4":["match/Seen.M1_v4"]}`)
 	r.write("cc/GB_v4.txt", "2.125.160.0/25\n")
 	both := map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"egress", "ingress"}}
-	kept := map[string]any{"kept": []string{filepath.Join(db, "deny", "Abuse_custom_v4.txt")}}
+	kept := map[string]any{"kept": []string{filepath.Join(db, "deny", "Abuse.Abuse_custom_v4.txt")}}
 	maps.Copy(kept, both)
 	r.set("ip-set/Abuse/ipv4", kept, "192.0.2.0/25", "192.0.2.5", "198.51.100.0/24")
 	r.set("ip-set/Abuse/ipv6", both, "2001:db8::/32")
@@ -281,17 +294,17 @@ func TestLookupListedSaysWhatAnUnlockTookOut(t *testing.T) {
 // Scenario (#4300): an address that a feed lists and Suppression keeps out of the feed's set is said to be suppressed, with that feed.
 func TestLookupListedSaysWhatSuppressionTookOut(t *testing.T) {
 	r := newListedRig(t)
-	r.write("db/original/A1_v4.parsed.ip", "192.0.2.0/25\n203.0.113.9\n203.0.113.10\n")
-	r.write("db/original/Land_v4.parsed.ip", "203.0.113.10\n")
+	r.write("db/original/"+feedID("A1")+".parsed.ip", "192.0.2.0/25\n203.0.113.9\n203.0.113.10\n")
+	r.write("db/original/country-NL.parsed.ip", "203.0.113.10\n")
 	r.wants("203.0.113.10", "pfB_Abuse_v4 suppressed 203.0.113.10 [A1_v4 feed 203.0.113.10, Land_v4 geoip 203.0.113.10]")
-	r.write("db/original/S1_v4.parsed.ip", "203.0.113.0/24")
-	r.write("db/original/Land_v4.parsed.ip", "198.51.100.200\n")
-	r.write("db/original/Abuse_custom_v4.parsed.ip", "203.0.113.8\n") // what the administrator typed is not suppressed
-	r.write("db/original/P1_v4.parsed.ip", "203.0.113.8\n")           // nor is a Permit group's
+	r.write("db/original/"+feedID("S1")+".parsed.ip", "203.0.113.0/24")
+	r.write("db/original/country-NL.parsed.ip", "198.51.100.200\n")
+	r.write("db/original/"+feedID("Abuse_custom")+".parsed.ip", "203.0.113.8\n") // what the administrator typed is not suppressed
+	r.write("db/original/"+feedID("P1")+".parsed.ip", "203.0.113.8\n")           // nor is a Permit group's
 	r.wants("203.0.113.9", "pfB_Abuse_v4 suppressed 203.0.113.9 [A1_v4 feed 203.0.113.9]", "pfB_Spam_v4 suppressed 203.0.113.0/24 [S1_v4 feed 203.0.113.0/24]")
 	r.wants("203.0.113.8", "pfB_Spam_v4 suppressed 203.0.113.0/24 [S1_v4 feed 203.0.113.0/24]")
 	r.wants("192.0.2.200")
-	r.write("db/original/A1_v6.parsed.ip", "2001:db8:1::5\n")
+	r.write("db/original/"+feedID("A1")+"-v6.parsed.ip", "2001:db8:1::5\n")
 	r.set("ip-set/Abuse/ipv6", map[string]any{"action": "deny", "listClass": "deny"}, "2001:db8:2::/48")
 	r.wants("2001:db8:1::5", "pfB_Abuse_v6 suppressed 2001:db8:1::5 [A1_v6 feed 2001:db8:1::5]")
 	if err := errors.Join(r.store.Remove("ip-set/Spam/ipv4"), r.store.RemovalApplied("ip-set/Spam/ipv4")); err != nil {
@@ -316,7 +329,8 @@ func TestLookupListedSaysWhatSuppressionTookOut(t *testing.T) {
 func TestLookupListedNamesReputationsNetwork(t *testing.T) {
 	r := newListedRig(t)
 	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"A1_v4":["198.51.100.7"]}}}`)
-	r.lists(map[string]string{"deny/A1_v4": "198.51.100.0/24", "deny/Land_v4": ""}, `{"pfB_Abuse_v4":["deny/A1_v4","deny/Land_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.A1_v4": "198.51.100.0/24", "deny/Abuse.Land_v4": ""},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Land_v4"]}`)
 	for addr, want := range map[string][3]string{"198.51.100.7": {"198.51.100.0/24", "A1_v4", "198.51.100.7"}, "198.51.100.8": {"198.51.100.0/24", "Reputation", "198.51.100.0/24"}} {
 		rep := r.lookup(`{"addresses": ["` + addr + `"]}`).Addresses[0].Sets[0].Reputation
 		if rep == nil || [3]string{rep.Network, rep.Feed, rep.Entry} != want {
@@ -338,9 +352,11 @@ func TestLookupListedNamesReputationsNetwork(t *testing.T) {
 func TestLookupListedGivesReputationToItsOwnSetsAlone(t *testing.T) {
 	r := newListedRig(t)
 	r.write("db/ip_lists.reputation", `{"pfB_Abuse_v4":{"networks":["198.51.100.0/24"],"entries":{"A1_v4":["198.51.100.7"]}}}`)
-	r.lists(map[string]string{"deny/A1_v4": "198.51.100.0/24", "deny/Land_v4": "", "deny/pfB_Europe_v4": "198.51.0.0/16", "native/N1_v4": "198.51.100.7",
-		"deny/S1_v4": "198.51.100.7", "permit/P1_v4": "198.51.100.0/24"},
-		`{"pfB_Abuse_v4":["deny/A1_v4","deny/Land_v4"],"pfB_Europe_v4":["deny/pfB_Europe_v4"],"pfB_Own_v4":["native/N1_v4"],"pfB_Spam_v4":["deny/S1_v4"],"pfB_Good_v4":["permit/P1_v4"]}`)
+	r.lists(map[string]string{"deny/Abuse.A1_v4": "198.51.100.0/24", "deny/Abuse.Land_v4": "", "deny/pfB_Europe_v4": "198.51.0.0/16",
+		"native/Own.N1_v4": "198.51.100.7",
+		"deny/Spam.S1_v4":  "198.51.100.7", "permit/Good.P1_v4": "198.51.100.0/24"},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Land_v4"],"pfB_Europe_v4":["deny/pfB_Europe_v4"],"pfB_Own_v4":["native/Own.N1_v4"],`+
+			`"pfB_Spam_v4":["deny/Spam.S1_v4"],"pfB_Good_v4":["permit/Good.P1_v4"]}`)
 	for id, class := range map[string]string{"ip-set/Europe/ipv4": "deny", "ip-set/Own/ipv4": "native", "ip-set/Spam/ipv4": "deny", "ip-set/Good/ipv4": "permit"} {
 		r.set(id, map[string]any{"listClass": class}, "198.51.0.0/16")
 	}
@@ -399,7 +415,7 @@ func TestLookupListedAnswersByTheSetThatIsApplied(t *testing.T) {
 // keeps them, until the package is on again.
 func TestLookupListedNamesNoSetOnceThePackageIsTakenDown(t *testing.T) {
 	r := newListedRig(t)
-	r.write("db/original/S1_v4.parsed.ip", "203.0.113.0/24")
+	r.write("db/original/"+feedID("S1")+".parsed.ip", "203.0.113.0/24")
 	off := func(off bool) {
 		r.backend.mu.Lock()
 		r.backend.values["ingest"]["packageDisabled"] = off
@@ -506,7 +522,7 @@ func TestLookupListedSaysWhatItCannotTell(t *testing.T) {
 		t.Errorf("with sets, before an Update of the IP lists: unknown %q, %q", got, r.said("192.0.2.77"))
 	}
 	r.write("state/ipsets.state", "{}")
-	r.write("db/original/S1_v4.parsed.ip/x", "") // a folder: no list that can be read
+	r.write("db/original/"+feedID("S1")+".parsed.ip/x", "") // a folder: no list that can be read
 	if got := unknown(r, "203.0.113.9"); got != "sets" {
 		t.Errorf("with a feed's list that cannot be read: %q", got)
 	}

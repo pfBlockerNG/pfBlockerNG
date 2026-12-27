@@ -10,7 +10,7 @@ import (
 // orig is the saved download of the IPv4 feed header.
 func orig(t *testing.T, fx *loopFixture, header string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(fx.db, "original", header+"_v4.orig"))
+	b, err := os.ReadFile(fx.file("original", header+"_v4.orig"))
 	if err != nil {
 		t.Fatal(err)
 	}

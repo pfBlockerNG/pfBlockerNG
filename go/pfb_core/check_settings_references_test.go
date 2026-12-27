@@ -13,13 +13,20 @@ import (
 // theSet is a credential set "acme" whose user holds a value no request can carry as a user, and whose empty holds none.
 const theSet = `"credentials":{"sets":[{"id":"acme","values":[{"name":"key","value":"hunter2"},{"name":"user","value":"hunter2:x"},{"name":"empty","value":""}]}]}`
 
-// referring is a document of one IPv4 group, its action and members given, beside theSet.
+// referring is a document of one IPv4 group of the given action, whose only feed has the given members, beside theSet.
 func referring(action, members string) string {
-	return `{` + theSet + `,"feeds/ipv4":{"groups":[{"name":"g","action":"` + action + `",` + members + `}]}}`
+	return `{` + theSet + `,"feeds/ipv4":` + feedOf(action, members) + `}`
 }
 
-// feedOf is the members of a group with one feed of the given ones.
-func feedOf(members string) string { return `"feeds":[{"header":"h",` + members + `}]` }
+// feedOf is the feeds projection of a group of the given action, whose only feed has the given members.
+func feedOf(action, members string) string {
+	return `{"feeds":[` + feedJSON("h", members) + `],"groups":[{"name":"g","action":"` + action + `","entries":[` + entryJSON("h") + `]}]}`
+}
+
+// switchedOff is doc with its feed off in the group.
+func switchedOff(doc string) string {
+	return strings.Replace(doc, `"ref":`, `"enabled":false,"ref":`, 1)
+}
 
 // wantVerdict checks a report that passes (code "") or refuses field alone, with these params, and that it shows no secret.
 func wantVerdict(t *testing.T, exit int, stdout, stderr, field, code string, params map[string]any) {
@@ -45,7 +52,7 @@ func wantVerdict(t *testing.T, exit int, stdout, stderr, field, code string, par
 // #4549: a feed that is on may name only a credential set that exists, and only fields of it that hold a usable value, as the
 // Update asks for at the download. One that is off, or in a group that is off, makes no download.
 func TestCheckSettingsRefusesACredentialAnUpdateCouldNotUse(t *testing.T) {
-	const where = "feeds/ipv4.groups[0].feeds[0].credential"
+	const where = "feeds/ipv4.feeds[0].credential"
 	unknown := map[string]any{"set": "gone"}
 	missing := func(fields ...any) map[string]any { return map[string]any{"set": "acme", "fields": fields} }
 	const gone = `"url":"https://a.example/l","credential":"gone"`
@@ -53,17 +60,22 @@ func TestCheckSettingsRefusesACredentialAnUpdateCouldNotUse(t *testing.T) {
 		doc, code string
 		params    map[string]any
 	}{
-		"a set that exists":        {referring("Deny_Both", feedOf(`"url":"https://a.example/{key}","credential":"acme"`)), "", nil},
-		"no set":                   {referring("Deny_Both", feedOf(`"url":"https://a.example/l"`)), "", nil},
-		"a set that does not":      {referring("Deny_Both", feedOf(gone)), "unknown_credential_set", unknown},
-		"on hold":                  {referring("Deny_Both", feedOf(gone+`,"state":"hold"`)), "unknown_credential_set", unknown},
-		"a feed that is off":       {referring("Deny_Both", feedOf(gone+`,"state":"disabled"`)), "", nil},
-		"a group that is off":      {referring("Disabled", feedOf(gone)), "", nil},
-		"a field of the URL":       {referring("Deny_Both", feedOf(`"url":"https://a.example/{no}","credential":"acme"`)), "credential_fields_missing", missing("no")},
-		"a field of a header":      {referring("Deny_Both", feedOf(`"url":"https://a.example/l","credential":"acme","headers":[{"name":"K","value":"{no}"}]`)), "credential_fields_missing", missing("no")},
-		"the Basic user and more":  {referring("Deny_Both", feedOf(`"url":"https://a.example/{key}","credential":"acme","basicUser":"no2","basicPassword":"no1"`)), "credential_fields_missing", missing("no1", "no2")},
-		"a field without a value":  {referring("Deny_Both", feedOf(`"url":"https://a.example/{empty}","credential":"acme"`)), "credential_fields_missing", missing("empty")},
-		"a value no user can have": {referring("Deny_Both", feedOf(`"url":"https://a.example/l","credential":"acme","basicUser":"user"`)), "credential_fields_missing", missing("user")},
+		"a set that exists":   {referring("Deny_Both", `"url":"https://a.example/{key}","credential":"acme"`), "", nil},
+		"no set":              {referring("Deny_Both", `"url":"https://a.example/l"`), "", nil},
+		"a set that does not": {referring("Deny_Both", gone), "unknown_credential_set", unknown},
+		"on hold":             {referring("Deny_Both", gone+`,"state":"hold"`), "unknown_credential_set", unknown},
+		"a feed that is off":  {switchedOff(referring("Deny_Both", gone)), "", nil},
+		"a group that is off": {referring("Disabled", gone), "", nil},
+		"a field of the URL": {referring("Deny_Both", `"url":"https://a.example/{no}","credential":"acme"`), "credential_fields_missing",
+			missing("no")},
+		"a field of a header": {referring("Deny_Both", `"url":"https://a.example/l","credential":"acme","headers":[{"name":"K","value":"{no}"}]`),
+			"credential_fields_missing", missing("no")},
+		"the Basic user and more": {referring("Deny_Both", `"url":"https://a.example/{key}","credential":"acme","basicUser":"no2","basicPassword":"no1"`),
+			"credential_fields_missing", missing("no1", "no2")},
+		"a field without a value": {referring("Deny_Both", `"url":"https://a.example/{empty}","credential":"acme"`), "credential_fields_missing",
+			missing("empty")},
+		"a value no user can have": {referring("Deny_Both", `"url":"https://a.example/l","credential":"acme","basicUser":"user"`),
+			"credential_fields_missing", missing("user")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, tc.doc)
@@ -77,25 +89,30 @@ func TestCheckSettingsRefusesACredentialAnUpdateCouldNotUse(t *testing.T) {
 // #4549: the settings in force may hold such a feed, which Core loads: it refuses no other change. What makes a reference
 // worse is refused, whichever side of it changed.
 func TestCheckSettingsAcceptsAMissingCredentialThatWasInForce(t *testing.T) {
-	const where = "feeds/ipv4.groups[0].feeds[0].credential"
+	const where = "feeds/ipv4.feeds[0].credential"
 	feed := func(url, credential string) string {
-		return referring("Deny_Both", feedOf(`"url":"https://a.example/`+url+`","credential":"`+credential+`"`))
+		return referring("Deny_Both", `"url":"https://a.example/`+url+`","credential":"`+credential+`"`)
 	}
 	noSets := func(doc string) string { return strings.Replace(doc, theSet, `"credentials":{}`, 1) }
 	for name, tc := range map[string]struct {
 		current, candidate, code string
 		params                   map[string]any
 	}{
-		"the same set":                  {feed("l", "gone"), feed("other", "gone"), "", nil},
-		"another set":                   {feed("l", "gone"), feed("l", "lost"), "unknown_credential_set", map[string]any{"set": "lost"}},
-		"the same field":                {feed("{a}", "acme"), feed("{a}?x", "acme"), "", nil},
-		"fewer fields":                  {feed("{a}/{b}", "acme"), feed("{b}", "acme"), "", nil},
-		"one more field":                {feed("{a}", "acme"), feed("{a}/{b}", "acme"), "credential_fields_missing", map[string]any{"set": "acme", "fields": []any{"b"}}},
-		"the set removed":               {feed("{key}", "acme"), noSets(feed("{key}", "acme")), "unknown_credential_set", map[string]any{"set": "acme"}},
-		"the feed was off and is on":    {strings.Replace(feed("l", "gone"), `"header"`, `"state":"disabled","header"`, 1), feed("l", "gone"), "unknown_credential_set", map[string]any{"set": "gone"}},
-		"the group was off and is on":   {strings.Replace(feed("l", "gone"), "Deny_Both", "Disabled", 1), feed("l", "gone"), "unknown_credential_set", map[string]any{"set": "gone"}},
-		"the feed renamed":              {feed("l", "gone"), strings.Replace(feed("l", "gone"), `"header":"h"`, `"header":"i"`, 1), "unknown_credential_set", map[string]any{"set": "gone"}},
-		"the same name in another type": {strings.Replace(feed("l", "gone"), "feeds/ipv4", "feeds/ipv6", 1), feed("l", "gone"), "unknown_credential_set", map[string]any{"set": "gone"}},
+		"the same set":   {feed("l", "gone"), feed("other", "gone"), "", nil},
+		"another set":    {feed("l", "gone"), feed("l", "lost"), "unknown_credential_set", map[string]any{"set": "lost"}},
+		"the same field": {feed("{a}", "acme"), feed("{a}?x", "acme"), "", nil},
+		"fewer fields":   {feed("{a}/{b}", "acme"), feed("{b}", "acme"), "", nil},
+		"one more field": {feed("{a}", "acme"), feed("{a}/{b}", "acme"), "credential_fields_missing",
+			map[string]any{"set": "acme", "fields": []any{"b"}}},
+		"the set removed":            {feed("{key}", "acme"), noSets(feed("{key}", "acme")), "unknown_credential_set", map[string]any{"set": "acme"}},
+		"the feed was off and is on": {switchedOff(feed("l", "gone")), feed("l", "gone"), "unknown_credential_set", map[string]any{"set": "gone"}},
+		"the group was off and is on": {strings.Replace(feed("l", "gone"), "Deny_Both", "Disabled", 1), feed("l", "gone"), "unknown_credential_set",
+			map[string]any{"set": "gone"}},
+		"the feed renamed": {feed("l", "gone"), strings.Replace(feed("l", "gone"), `"name":"h"`, `"name":"i"`, 1), "", nil},
+		"another feed of its name": {strings.ReplaceAll(feed("l", "gone"), feedID("h"), feedID("i")), feed("l", "gone"), "unknown_credential_set",
+			map[string]any{"set": "gone"}},
+		"the same feed in another type": {strings.Replace(feed("l", "gone"), "feeds/ipv4", "feeds/ipv6", 1), feed("l", "gone"), "unknown_credential_set",
+			map[string]any{"set": "gone"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			exit, stdout, stderr := checkAgainst(t, tc.current, tc.candidate)
@@ -116,9 +133,9 @@ func TestCheckSettingsFindsARenamedCredentialField(t *testing.T) {
 		return feedbundle.Catalog{Renamed: map[string]map[string][]string{"acme": {"token": {"key"}}}}
 	}
 	feed := func(field string) string {
-		return referring("Deny_Both", feedOf(`"url":"https://a.example/{`+field+`}","credential":"acme"`))
+		return referring("Deny_Both", `"url":"https://a.example/{`+field+`}","credential":"acme"`)
 	}
-	const where = "feeds/ipv4.groups[0].feeds[0].credential"
+	const where = "feeds/ipv4.feeds[0].credential"
 	for _, current := range []string{`{}`, feed("key")} {
 		exit, stdout, stderr := checkAgainst(t, current, feed("token"))
 		wantVerdict(t, exit, stdout, stderr, where, "", nil)
@@ -127,32 +144,30 @@ func TestCheckSettingsFindsARenamedCredentialField(t *testing.T) {
 	}
 }
 
-// #5692: a feed that takes its source or script from the feeds catalog is checked with the catalog's, as an Update runs it.
+// #5692: a feed of the feeds catalog is checked with the catalog's source and script, as an Update runs it, and a variant of one with its own.
 func TestCheckSettingsChecksWhatAFeedTakesFromTheCatalog(t *testing.T) {
 	savedShare, savedCatalog := coreShare, feedbundle.InstalledCatalog
 	defer func() { coreShare, feedbundle.InstalledCatalog = savedShare, savedCatalog }()
 	coreShare = func() (string, error) { return packageShare, nil }
 	feedbundle.InstalledCatalog = func(string, string) feedbundle.Catalog {
 		return feedbundle.Catalog{Feeds: map[string]map[string]feedbundle.Source{"ipv4": {
-			"moved": {URL: "https://b.example/{token}", Credential: "gone", Script: "ip_pre_pfB_AWS_EU.star"}}}}
+			feedID("h"): {URL: "https://b.example/{token}", Credential: "gone", Script: "ip_pre_pfB_AWS_EU.star"}}}}
 	}
 	scripts := filepath.Join(t.TempDir(), "scripts.json")
 	if err := os.WriteFile(scripts, []byte(`[]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"--check-settings", "--list-scripts", scripts}
-	const saved = `"url":"https://a.example/l","preScript":"ip_pre_pfB_Former.star","catalogFeed":"moved",`
-	const feed = "feeds/ipv4.groups[0].feeds[0]"
-	exit, stdout, stderr := runCheckSettings(t, args, referring("Deny_Both", feedOf(saved+`"catalogSource":true,"catalogScript":true`)))
+	const feed = "feeds/ipv4.feeds[0]"
+	doc := referring("Deny_Both", `"url":"https://a.example/l","preScript":"ip_pre_pfB_Former.star"`)
+	exit, stdout, stderr := runCheckSettings(t, args, doc)
 	wantVerdict(t, exit, stdout, stderr, feed+".credential", "unknown_credential_set", map[string]any{"set": "gone"})
-	exit, stdout, stderr = runCheckSettings(t, args, referring("Deny_Both", feedOf(saved+`"catalogScript":true`)))
-	wantVerdict(t, exit, stdout, stderr, feed, "", nil)
-	exit, stdout, stderr = runCheckSettings(t, args, referring("Deny_Both", feedOf(saved+`"catalogSource":false`)))
+	variant := strings.Replace(strings.ReplaceAll(doc, feedID("h"), feedID("variant")), `"url"`, `"catalogFeed":"`+feedID("h")+`","url"`, 1)
+	exit, stdout, stderr = runCheckSettings(t, args, variant)
 	wantVerdict(t, exit, stdout, stderr, feed+".preScript", "unknown_list_script", map[string]any{"script": "ip_pre_pfB_Former.star"})
 
 	// The settings in force are looked at the same way, so what a new catalog asks for refuses no other change
 	current := filepath.Join(t.TempDir(), "current.json")
-	doc := referring("Deny_Both", feedOf(saved+`"catalogSource":true,"catalogScript":true`))
 	if err := os.WriteFile(current, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -175,18 +190,18 @@ func TestCheckSettingsRefusesAListScriptThatDoesNotExist(t *testing.T) {
 	pre := func(name string) string { return `"preScript":"` + name + `",` }
 	const gone = "unknown_list_script"
 	for name, tc := range map[string]struct{ doc, field, script string }{
-		"none":                        {referring("Deny_Both", feedOf(on)), "", ""},
-		"0, which is no name":         {referring("Deny_Both", feedOf(pre("0")+on)), "", ""},
-		"the administrator's":         {referring("Deny_Both", feedOf(pre("ip_pre_mine.star")+`"postScript":"ip_post_mine.sh",`+on)), "", ""},
-		"a shipped one":               {referring("Deny_Both", feedOf(pre("ip_pre_pfB_AWS_EU.star")+on)), "", ""},
-		"a shipped one of no release": {referring("Deny_Both", feedOf(pre("ip_pre_pfB_Gone.star")+on)), "preScript", "ip_pre_pfB_Gone.star"},
-		"one that does not exist":     {referring("Deny_Both", feedOf(pre("ip_pre_gone.star")+on)), "preScript", "ip_pre_gone.star"},
-		"a post-script that does not": {referring("Deny_Both", feedOf(`"postScript":"ip_post_gone.sh",`+on)), "postScript", "ip_post_gone.sh"},
-		"one of the other slot":       {referring("Deny_Both", feedOf(pre("ip_post_mine.sh")+on)), "preScript", "ip_post_mine.sh"},
-		"one of the other type":       {referring("Deny_Both", feedOf(pre("dnsbl_pre_mine.py")+on)), "preScript", "dnsbl_pre_mine.py"},
-		"a group that is off":         {referring("Disabled", feedOf(pre("ip_pre_gone.star")+on)), "", ""},
-		"a feed on hold":              {referring("Deny_Both", feedOf(pre("ip_pre_gone.star")+on+`,"state":"hold"`)), "preScript", "ip_pre_gone.star"},
-		"a feed that is off":          {referring("Deny_Both", feedOf(pre("ip_pre_gone.star")+on+`,"state":"disabled"`)), "", ""},
+		"none":                        {referring("Deny_Both", on), "", ""},
+		"0, which is no name":         {referring("Deny_Both", pre("0")+on), "", ""},
+		"the administrator's":         {referring("Deny_Both", pre("ip_pre_mine.star")+`"postScript":"ip_post_mine.sh",`+on), "", ""},
+		"a shipped one":               {referring("Deny_Both", pre("ip_pre_pfB_AWS_EU.star")+on), "", ""},
+		"a shipped one of no release": {referring("Deny_Both", pre("ip_pre_pfB_Gone.star")+on), "preScript", "ip_pre_pfB_Gone.star"},
+		"one that does not exist":     {referring("Deny_Both", pre("ip_pre_gone.star")+on), "preScript", "ip_pre_gone.star"},
+		"a post-script that does not": {referring("Deny_Both", `"postScript":"ip_post_gone.sh",`+on), "postScript", "ip_post_gone.sh"},
+		"one of the other slot":       {referring("Deny_Both", pre("ip_post_mine.sh")+on), "preScript", "ip_post_mine.sh"},
+		"one of the other type":       {referring("Deny_Both", pre("dnsbl_pre_mine.py")+on), "preScript", "dnsbl_pre_mine.py"},
+		"a group that is off":         {referring("Disabled", pre("ip_pre_gone.star")+on), "", ""},
+		"a feed on hold":              {referring("Deny_Both", pre("ip_pre_gone.star")+on+`,"state":"hold"`), "preScript", "ip_pre_gone.star"},
+		"a feed that is off":          {switchedOff(referring("Deny_Both", pre("ip_pre_gone.star")+on)), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, params := "", map[string]any(nil)
@@ -194,7 +209,7 @@ func TestCheckSettingsRefusesAListScriptThatDoesNotExist(t *testing.T) {
 				code, params = gone, map[string]any{"script": tc.script}
 			}
 			exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings", "--list-scripts", path}, tc.doc)
-			wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[0].feeds[0]."+tc.field, code, params)
+			wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.feeds[0]."+tc.field, code, params)
 			exit, stdout, stderr = runCheckSettings(t, []string{"--check-settings"}, tc.doc)
 			wantVerdict(t, exit, stdout, stderr, "", "", nil)
 		})
@@ -202,12 +217,12 @@ func TestCheckSettingsRefusesAListScriptThatDoesNotExist(t *testing.T) {
 
 	// The names are those there will be: a list in force whose script is gone from them is refused too.
 	current := filepath.Join(t.TempDir(), "current.json")
-	doc := referring("Deny_Both", feedOf(pre("ip_pre_gone.star")+on))
+	doc := referring("Deny_Both", pre("ip_pre_gone.star")+on)
 	if err := os.WriteFile(current, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings", "--current-settings", current, "--list-scripts", path}, doc)
-	wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[0].feeds[0].preScript", gone, map[string]any{"script": "ip_pre_gone.star"})
+	wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.feeds[0].preScript", gone, map[string]any{"script": "ip_pre_gone.star"})
 }
 
 // #4549: without the names, or without Core's own scripts, there is no verdict on a script: exit 2 and the reason.
@@ -258,21 +273,22 @@ func TestCheckSettingsRefusesListScriptsItCannotUse(t *testing.T) {
 
 // #4549: only the check refuses such a reference. Core loads settings that hold it, and a save takes them: a box with a leftover goes on.
 func TestCoreItselfTakesAMissingCredential(t *testing.T) {
-	doc := referring("Deny_Both", feedOf(`"url":"https://a.example/l","credential":"gone"`))
+	doc := referring("Deny_Both", `"url":"https://a.example/l","credential":"gone"`)
 	if exit, stdout, _ := runCheckSettings(t, []string{"--check-settings"}, doc); exit != 1 {
 		t.Fatalf("the check: exit %d, stdout %q; want 1", exit, stdout)
 	}
-	if fields, _ := saveOver(t, doc, `{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both",`+
-		feedOf(`"url":"https://a.example/m","credential":"lost"`)+`}]}}`); fields != nil {
+	if fields, _ := saveOver(t, doc, `{"feeds/ipv4":`+
+		feedOf("Deny_Both", `"url":"https://a.example/m","credential":"lost"`)+`}`); fields != nil {
 		t.Errorf("a save over the settings refuses %q, want it taken", fields)
 	}
 }
 
 // #4549: the place named is the one in the document given, beside a group that a load leaves out, and for a DNSBL group too.
 func TestAMissingReferenceNamesTheRowOfTheDocument(t *testing.T) {
-	doc := `{"feeds/dnsbl":{"groups":[{"name":"!!!"},{"name":"g","action":"unbound","feeds":[{"header":"!!!"},{"header":"h","url":"https://a.example/l","credential":"gone"}]}]}}`
+	doc := `{"feeds/dnsbl":{"feeds":[` + feedJSON("other") + `,` + feedJSON("h", `"url":"https://a.example/l","credential":"gone"`) + `],` +
+		`"groups":[{"name":"!!!"},{"name":"g","action":"unbound","entries":[` + entryJSON("h") + `]}]}}`
 	exit, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
-	wantVerdict(t, exit, stdout, stderr, "feeds/dnsbl.groups[1].feeds[1].credential", "unknown_credential_set", map[string]any{"set": "gone"})
+	wantVerdict(t, exit, stdout, stderr, "feeds/dnsbl.feeds[1].credential", "unknown_credential_set", map[string]any{"set": "gone"})
 
 	saved := coreShare
 	defer func() { coreShare = saved }()
@@ -281,10 +297,16 @@ func TestAMissingReferenceNamesTheRowOfTheDocument(t *testing.T) {
 	if err := os.WriteFile(scripts, []byte(`[]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	doc = `{"feeds/ipv4":{"groups":[{"name":"g","action":"Deny_Both","feeds":[{"header":"off","url":"https://a.example/l","state":"disabled","preScript":"ip_pre_gone.star"},` +
-		`{"header":"on","url":"https://a.example/m","preScript":"ip_pre_gone.star"}]}]}}`
+	const script = `"url":"https://a.example/l","preScript":"ip_pre_gone.star"`
+	doc = `{"feeds/ipv4":{"feeds":[` + feedJSON("off", script) + `,` + feedJSON("on", script) + `],` +
+		`"groups":[{"name":"g","action":"Deny_Both","entries":[` + entryJSON("off", `"enabled":false`) + `,` + entryJSON("on") + `]}]}}`
 	exit, stdout, stderr = runCheckSettings(t, []string{"--check-settings", "--list-scripts", scripts}, doc)
-	wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[0].feeds[1].preScript", "unknown_list_script", map[string]any{"script": "ip_pre_gone.star"})
+	wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.feeds[1].preScript", "unknown_list_script", map[string]any{"script": "ip_pre_gone.star"})
+	doc = `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"g","action":"Deny_Both",` +
+		`"entries":[{"kind":"country","ref":"NL","name":"NL","preScript":"ip_pre_gone.star"}]}]}}`
+	exit, stdout, stderr = runCheckSettings(t, []string{"--check-settings", "--list-scripts", scripts}, doc)
+	wantVerdict(t, exit, stdout, stderr, "feeds/ipv4.groups[1].entries[0].preScript", "unknown_list_script",
+		map[string]any{"script": "ip_pre_gone.star"})
 }
 
 // #4549: every feed type is checked, in the candidate and in the settings in force, and a missing set and a missing script are both reported.
@@ -298,14 +320,14 @@ func TestCheckSettingsChecksTheReferencesOfEveryFeedType(t *testing.T) {
 		"ipv6":  {"Deny_Both", "ip_post_mine.star", "ip_pre_gone.star"},
 		"dnsbl": {"unbound", "dnsbl_post_mine.star", "dnsbl_pre_gone.star"},
 	} {
-		doc := `{"feeds/` + kind + `":{"groups":[{"name":"g","action":"` + tc.action + `",` +
-			feedOf(`"preScript":"`+tc.gone+`","postScript":"`+tc.mine+`","url":"https://a.example/l","credential":"gone"`) + `}]}}`
+		doc := `{"feeds/` + kind + `":` +
+			feedOf(tc.action, `"preScript":"`+tc.gone+`","postScript":"`+tc.mine+`","url":"https://a.example/l","credential":"gone"`) + `}`
 		for path, content := range map[string]string{scripts: `["` + tc.mine + `"]`, current: doc} {
 			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		set, script := "feeds/"+kind+".groups[0].feeds[0].credential", "feeds/"+kind+".groups[0].feeds[0].preScript"
+		set, script := "feeds/"+kind+".feeds[0].credential", "feeds/"+kind+".feeds[0].preScript"
 		for _, run := range []struct {
 			args []string
 			want []string
@@ -327,7 +349,7 @@ func TestCheckSettingsChecksTheReferencesOfEveryFeedType(t *testing.T) {
 
 // #4549: a reference is looked up once every field is valid on its own.
 func TestAFieldErrorComesBeforeAMissingReference(t *testing.T) {
-	doc := strings.Replace(referring("Deny_Both", feedOf(`"url":"https://a.example/l","credential":"gone"`)), "{", `{"dns":{"decisionCacheMax":"x"},`, 1)
+	doc := strings.Replace(referring("Deny_Both", `"url":"https://a.example/l","credential":"gone"`), "{", `{"dns":{"decisionCacheMax":"x"},`, 1)
 	_, stdout, _ := runCheckSettings(t, []string{"--check-settings"}, doc)
 	errs := report(t, stdout).FieldErrors
 	if len(errs) != 1 || errs[0].Field != "dns.decisionCacheMax" {

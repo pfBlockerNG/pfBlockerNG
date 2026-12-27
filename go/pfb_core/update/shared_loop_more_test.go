@@ -279,6 +279,7 @@ func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
 	days(t)
 	fx := newLoopFixture(t)
 	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"] = []any{map[string]any{"header": "ZZ", "state": "enabled", "format": "geoip", "url": "ZZ"}}
+	fx.settings["ingest"]["skipFeedLimit"] = 1 // of downloads, which a country is none of
 	fx.useShared(t)
 	fx.mustRun(t, manual())
 	if got := openCodes(t, fx); !slices.Equal(got, []string{"country_not_in_data"}) {
@@ -305,6 +306,9 @@ func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
 	touch(t, data, "93.184.222.1\n")
 	fx.mustRun(t, scheduled())
 	fx.wantMembers(t, "with data", "ip-set/Abuse/ipv4", "93.184.222.1")
+	if got := openCodes(t, fx); len(got) != 0 {
+		t.Errorf("open with data = %q", got)
+	}
 }
 
 // Scenario: the lists of a restart come back without an answer of the source

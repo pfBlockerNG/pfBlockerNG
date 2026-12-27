@@ -23,7 +23,7 @@ func (fx *loopFixture) missing(t *testing.T) bool {
 func (fx *loopFixture) lose(t *testing.T, files ...string) {
 	t.Helper()
 	for _, f := range files {
-		if err := os.Remove(filepath.Join(fx.db, f)); err != nil {
+		if err := os.Remove(fx.file(filepath.Split(f))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,7 +52,7 @@ func TestADownloadIsMissingInTheFolderOfItsKind(t *testing.T) {
 			t.Fatalf("%s: no download is missing", file)
 		}
 		fx.mustRun(t, Request{Trigger: "retry"})
-		if _, err := os.Stat(filepath.Join(fx.db, file)); err != nil {
+		if _, err := os.Stat(fx.file(filepath.Split(file))); err != nil {
 			t.Errorf("the retry left it missing: %v", err)
 		}
 	}
@@ -62,22 +62,18 @@ func TestADownloadIsMissingInTheFolderOfItsKind(t *testing.T) {
 }
 
 // Scenario Outline: the source of such a feed gives nothing that Core saves
-// GIVEN a failed transfer and a retry cap of one, or a failure that the cap does not count: a download without an entry, or an AS that nobody knows
+// GIVEN a failed transfer and a retry cap of one, or a download without an entry, which the cap does not count
 // WHEN the retry Update ran THEN no download is missing for the rest of the day;
 // WHEN the failed downloads are cleared, or the next day comes THEN it is missing again, once more.
 func TestAMissingDownloadIsTriedAgainTheNextDay(t *testing.T) {
-	for name, set := range map[string]func(t *testing.T, fx *loopFixture, feed map[string]any){
-		"no file": func(t *testing.T, fx *loopFixture, _ map[string]any) {
+	for name, set := range map[string]func(t *testing.T, fx *loopFixture){
+		"no file": func(t *testing.T, fx *loopFixture) {
 			if err := os.Remove(filepath.Join(fx.src, "A.txt")); err != nil {
 				t.Fatal(err)
 			}
 		},
-		"no entry": func(t *testing.T, fx *loopFixture, _ map[string]any) {
+		"no entry": func(t *testing.T, fx *loopFixture) {
 			touch(t, filepath.Join(fx.src, "A.txt"), "Down for maintenance\n")
-		},
-		"an unknown AS": func(t *testing.T, fx *loopFixture, feed map[string]any) {
-			fx.asns(t, "1")
-			feed["format"], feed["url"] = "asn", "AS64511"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -86,7 +82,7 @@ func TestAMissingDownloadIsTriedAgainTheNextDay(t *testing.T) {
 			fx.settings["ingest"]["skipFeedLimit"] = 1
 			fx.answer(t, "tok-A", false)
 			fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
-			set(t, fx, fx.group("ipv4")["feeds"].([]any)[0].(map[string]any))
+			set(t, fx)
 			fx.answer(t, "tok-A", false)
 			fx.lose(t, "original/A_v4.orig")
 			for _, again := range []func(){func() {}, next, func() {

@@ -347,6 +347,24 @@ func TestAListWithoutACopyIsTriedOnceADay(t *testing.T) {
 	wantAsks(t, "an apply", build(t, in), "page: check")
 }
 
+// GIVEN a category whose provider was never downloaded THEN no Update runs it, as the failure of the provider's download says enough; WHEN the
+// provider's data is there without the category THEN it is run, which reports it.
+func TestACategoryWaitsForTheFirstDataOfItsProvider(t *testing.T) {
+	w := newWorld(t)
+	folder := filepath.Join(w.CountryDir, "ut1")
+	l := &feedset.List{Kind: "dnsbl", Stem: "category-ut1-games", Name: "UT1_games", Ref: "ut1/games", Origin: feedset.Category, State: "enabled", Format: "auto",
+		Source: filepath.Join(folder, "ut1_games")}
+	forced := input(w, "manual", l)
+	forced.Scope, forced.Force = "both", "both"
+	wantAsks(t, "an apply without data", build(t, input(w, "apply", l)))
+	wantAsks(t, "a forced Update without data", build(t, forced))
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantAsks(t, "an apply with data that lacks it", build(t, input(w, "apply", l)), "UT1_games: check")
+	wantAsks(t, "a forced Update with data that lacks it", build(t, forced), "UT1_games: anew+parse")
+}
+
 // GIVEN a category that an Update of today could not make WHEN its provider's archive is there since THEN the next quarter hour makes it, once.
 func TestNewDataIsTriedThoughTheListFailedToday(t *testing.T) {
 	w := newWorld(t)

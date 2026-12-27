@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/netip"
 	"net/url"
@@ -146,6 +147,15 @@ func (s *Stage) Try(l *feedset.List) string {
 	}
 	source, _ := s.sourceIdentity(l)
 	return l.ID() + " " + source
+}
+
+// NoData reports whether l is a category of a provider that was never downloaded: nothing can say yet whether the provider has it.
+func (s *Stage) NoData(l *feedset.List) bool {
+	if l.Origin != feedset.Category {
+		return false
+	}
+	_, err := os.Stat(filepath.Dir(l.Source))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // Stale reports whether l is to be made of Core's own data, which is there, as it was never made of it or the data is new since.

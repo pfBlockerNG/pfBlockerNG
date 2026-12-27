@@ -685,17 +685,14 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `credentials_in_url` | | `holds credentials: put them in credentials` |
 | `credentials_need_http` | | `headers and Basic credentials need an http:// or https:// URL` |
 | `credentials_need_scheme` | | `need a scheme:// url` |
-| `custom_list_header` | `group` (string) | `is the header of the own entries of the group "{group}": it names one file of the type` |
 | `dnsbl_group_in_use` | `policy` (string), `group` (string) | `the Group Policy "{policy}" uses the DNSBL group "{group}", which would not exist or be disabled` |
 | `doh_server_required` | | `blocking DNS over HTTPS needs at least one server` |
 | `domain_not_blockable` | | `is not a domain that DNSBL can block` |
 | `domain_not_permittable` | | `is not a domain that DNSBL can permit` |
 | `duplicate_domain` | | `names the domain of an earlier item` |
-| `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
 | `entry_reference` | `kind` (string) | `does not name a {kind}` |
-| `geoip_hold` | | `a GeoIP feed cannot be on hold: MaxMind requires current data` |
 | `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
 | `identifier_taken` | `user` (string) | `belongs to the User "{user}" already` |
@@ -714,7 +711,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_regex` | `detail` (string) | `is refused: {detail}` |
 | `invalid_suppression_cidr` | `family` (string), `min` (number), `max` (number) | `must be a lower-case {family} CIDR with a prefix length from {min} to {max}` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
-| `left_out_reserved` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which pfBlockerNG reserves` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
 | `local_path` | | `a local file is a file:// url` |
 | `lookup_frequency` | | `the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly` |

@@ -18,12 +18,13 @@ import (
 //
 //	Given a group that also has a Custom List, which is no item of the schedule
 //	When an Update downloads a feed, or asks its source and finds it unchanged, whatever its trigger
-//	Then it reports the feed as checked, and not one whose download failed or whose source it did not ask
+//	Then it reports the feed as checked, as a forced one does a Custom Source, and not one whose download failed or whose source it did not ask
 func TestAnUpdateReportsTheFeedsWhoseSourceAnswered(t *testing.T) {
 	fx := newLoopFixture(t)
 	fx.group("ipv4")["customList"] = "93.184.218.1\n"
 	fx.reply(t)
 	all := []string{"dnsbl:D", "ipv4:A_v4", "ipv4:B_v4"}
+	withText := append([]string{"custom:ipv4:Abuse"}, all...)
 	run := func(what string, req Request, want ...string) {
 		t.Helper()
 		res, err := fx.run(t, req)
@@ -40,20 +41,20 @@ func TestAnUpdateReportsTheFeedsWhoseSourceAnswered(t *testing.T) {
 	run("the first Update", forced("none"), all...)
 	run("a plain Update that uses the saved downloads", forced("none"))
 	run("a Reload", forced("parse"))
-	run("a forced download of unchanged files", forced("download"), all...)
+	run("a forced download of unchanged files", forced("download"), withText...)
 	run("an apply with nothing to download", Request{Trigger: "apply"})
 	run("a scheduled check that finds A unchanged", Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, "ipv4:A_v4")
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.9\n")
 	run("a scheduled check that finds A changed", Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, "ipv4:A_v4")
 	touch(t, filepath.Join(fx.src, "A.txt"), "no address\n")
-	run("a forced download of a file for A that its parse refuses", forced("download"), all...)
+	run("a forced download of a file for A that its parse refuses", forced("download"), withText...)
 	if open := openAt(t, fx); len(open) != 1 || !strings.Contains(open[0], "no_usable_entry") {
 		t.Errorf("expected the parse of A to fail alone, actual %q", open)
 	}
 	if err := os.Remove(filepath.Join(fx.src, "B.txt")); err != nil {
 		t.Fatal(err)
 	}
-	run("a forced download that fails for B", forced("download"), "dnsbl:D", "ipv4:A_v4")
+	run("a forced download that fails for B", forced("download"), "custom:ipv4:Abuse", "dnsbl:D", "ipv4:A_v4")
 }
 
 // WHEN a scheduled Update names a feed on Hold that has its list THEN the occurrence is a success, though no source was asked.

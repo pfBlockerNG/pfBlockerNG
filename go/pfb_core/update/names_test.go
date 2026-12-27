@@ -1,6 +1,7 @@
 package update
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,6 +14,9 @@ import (
 
 // earlierIDs is, by the ID of a list that converted made, the one that earlier versions had for it.
 var earlierIDs sync.Map
+
+// earlierNames names feeds as earlier versions did, for the tests without a loopFixture.
+var earlierNames = &loopFixture{}
 
 func named(id, earlier string) { earlierIDs.Store(id, earlier) }
 
@@ -76,6 +80,7 @@ func (fx *loopFixture) failures() ([]Failure, error) {
 			open[i].Resource = kind + "/" + fx.earlier(id)
 		}
 	}
+	SortFailures(open)
 	return open, err
 }
 
@@ -99,20 +104,46 @@ func (fx *loopFixture) record() updaterState {
 
 // file is the file of the folder dir that an earlier version named name after its list, such as A_v4.orig.
 func (fx *loopFixture) file(dir, name string) string {
-	header, suffix, _ := strings.Cut(name, ".")
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(fx.db, dir)
 	}
-	if !fx.byName() {
+	if !fx.byName() || strings.HasPrefix(name, "pfB_") { // a continent is no feed
 		return filepath.Join(dir, name)
 	}
-	stem := feedID("dnsbl", header)
+	header, suffix, _ := strings.Cut(name, ".")
+	kind, last := "dnsbl", ""
 	if v4, ok := strings.CutSuffix(header, "_v4"); ok {
-		stem = feedID("ipv4", v4)
+		kind, header = "ipv4", v4
 	} else if v6, ok := strings.CutSuffix(header, "_v6"); ok {
-		stem = feedID("ipv6", v6) + "-v6"
+		kind, header, last = "ipv6", v6, "-v6"
 	}
-	return filepath.Join(dir, stem+"."+suffix)
+	stem := feedID(kind, header)
+	if category, ok := strings.CutPrefix(header, "UT1_"); ok {
+		stem = "category-UT1-" + category
+	}
+	return filepath.Join(dir, stem+last+"."+suffix)
+}
+
+// kept is the copy that outlives a restart of the file that an earlier version named name.
+func (fx *loopFixture) kept(kind, name string) string {
+	return fx.file(filepath.Join(fx.state, "lists", kind), name)
+}
+
+// convertedReply is reply, an answer of the settings adapter, with its settings converted.
+func convertedReply(t *testing.T, reply string) string {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(reply), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var conf map[string]map[string]any
+	b, _ := json.Marshal(doc["settings"])
+	if err := json.Unmarshal(b, &conf); err != nil {
+		t.Fatal(err)
+	}
+	doc["settings"] = converted(t, conf)
+	b, _ = json.Marshal(doc)
+	return string(b)
 }
 
 // GIVEN settings as earlier versions stored them

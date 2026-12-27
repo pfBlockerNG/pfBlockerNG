@@ -33,7 +33,7 @@ func TestAnUpdateMovesPHPsDNSBLDownloadsBeforeItDecidesItsWork(t *testing.T) {
 
 func TestAMoveThatFailsFailsTheUpdateBeforeAnyFeedWorkAndSaysWhy(t *testing.T) {
 	fx := newLoopFixture(t)
-	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), fx.file("dnsbl", "Z.orig.etag"))
+	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), filepath.Join(fx.db, "dnsbl", "Z.orig.etag"))
 	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
 	// a directory at a sidecar name is never cleared by a retry (issue #4258)
 	touch(t, filepath.Join(fx.db, "dnsbl", "Z.orig.etag", "x"), "")
@@ -73,7 +73,7 @@ func TestAFeedFolderThatCannotBeRecoveredStopsTheMoveAndTheUpdate(t *testing.T) 
 // An Update that a failed move ends is recorded as one that ran, and its failure stays open (issue #4038's record).
 func TestAFailedMoveLeavesARecordOfTheUpdate(t *testing.T) {
 	fx := newLoopFixture(t)
-	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), fx.file("dnsbl", "Z.orig.etag"))
+	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), filepath.Join(fx.db, "dnsbl", "Z.orig.etag"))
 	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
 	touch(t, filepath.Join(fx.db, "dnsbl", "Z.orig.etag", "x"), "")
 	if _, err := fx.run(t, manual()); err == nil {

@@ -51,7 +51,7 @@ func TestTheRetryCapEndsAFeedWithoutItsDownloadBeforeItsParse(t *testing.T) {
 				}
 				wantOpen(t, fx.loopFixture, when, "feed/dnsbl:D download feed_fetch_failed 1000", "feed/ipv4:A_v4 download feed_fetch_failed 1000")
 				for _, path := range []string{"original/A_v4.fail", "dnsbl/D.fail"} {
-					if _, err := os.Stat(filepath.Join(fx.db, path)); (err == nil) != marker {
+					if _, err := os.Stat(fx.file(filepath.Split(path))); (err == nil) != marker {
 						t.Errorf("%s: %s stands: %t, want %t", when, path, err == nil, marker)
 					}
 				}

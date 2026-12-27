@@ -7,16 +7,17 @@ import (
 	"testing"
 )
 
-// A Group Policy names DNSBL groups of feeds/dnsbl and Blacklist categories by name (issue #1621): each must be there and on. A save that
+// A Group Policy names DNSBL groups of feeds/dnsbl by name, those with Blacklist categories too (issue #1621): each must be there and on. A save that
 // takes one away is refused whichever projection it changes, and one that renames it in both passes. One already gone (edited
 // outside pfBlockerNG) stands in no other save's way.
 func TestAGroupPolicysDNSBLGroupsStayThere(t *testing.T) {
 	const (
 		policy = `"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "192.0.2.0/24"}]}],
 			"policies": [{"id": "p", "name": "Kids", "userGroups": [{"group": "g"}], "dnsblGroups": [{"group": "Ads"}, {"group": "UT1"}]}]}`
-		feeds    = `"feeds/dnsbl": {"groups": [{"name": "Ads", "action": "unbound"}, {"name": "Off", "action": "Disabled"}]}`
-		schedule = `"schedule": {"categoryUpdates": true, "categoryProviders": [{"id": "ut1", "title": "UT1", "selected": true}, {"id": "x", "title": "Other"}]}`
-		field    = "policy/clients.policies[0].dnsblGroups"
+		feeds   = `"feeds/dnsbl": {"groups": [{"name": "Ads", "action": "unbound"}, {"name": "Off", "action": "Disabled"}]}`
+		withUT1 = `"feeds/dnsbl": {"groups": [{"name": "Ads", "action": "unbound"}, {"name": "Off", "action": "Disabled"},
+			{"name": "UT1", "action": "unbound", "entries": [{"kind": "category", "ref": "ut1/adult"}]}]}`
+		field = "policy/clients.policies[0].dnsblGroups"
 	)
 	st, _ := initialized(t)
 	refused := func(why, change, at string) {
@@ -37,12 +38,12 @@ func TestAGroupPolicysDNSBLGroupsStayThere(t *testing.T) {
 		}
 	}
 	saved("the groups alone", feeds)
-	refused("no category is on", policy, field+"[1].group")
-	saved("the policy with the categories it names", policy+","+schedule)
-	refused("the group goes", `"feeds/dnsbl": {"groups": []}`, field+"[0].group")
-	refused("the group is switched off", `"feeds/dnsbl": {"groups": [{"name": "Ads", "action": "Disabled"}]}`, field+"[0].group")
-	refused("the categories are switched off", `"schedule": {"categoryUpdates": false}`, field+"[1].group")
-	renamed := strings.ReplaceAll(policy+","+feeds, `"Ads"`, `"Adverts"`)
+	refused("the group of the categories is not there", policy, field+"[1].group")
+	saved("the policy with the categories it names", policy+","+withUT1)
+	refused("the group goes", `"feeds/dnsbl": {"groups": [{"name": "UT1"}]}`, field+"[0].group")
+	refused("the group is switched off", `"feeds/dnsbl": {"groups": [{"name": "Ads", "action": "Disabled"}, {"name": "UT1"}]}`, field+"[0].group")
+	refused("the categories are switched off", `"feeds/dnsbl": {"groups": [{"name": "Ads"}, {"name": "UT1", "action": "Disabled"}]}`, field+"[1].group")
+	renamed := strings.ReplaceAll(policy+","+withUT1, `"Ads"`, `"Adverts"`)
 	saved("a rename of both", renamed)
 
 	// The platform dropped the group behind Core's back: another save passes, also one of the policy itself.
@@ -66,8 +67,9 @@ func TestADNSBLGroupForPoliciesOnlyIsThere(t *testing.T) {
 		{`{"feeds/dnsbl": {"groups": [{"name": "Ads", "action": "unbound"}]}, "policy/clients": {"policyOnlyGroups": [{"group": "Ads"}]}}`, ""},
 		{`{"feeds/dnsbl": {"groups": []}}`, "policy/clients.policyOnlyGroups[0].group"}, // one made later by its name would not be in Baseline
 		{`{"policy/clients": {"policyOnlyGroups": [{"group": "Ads"}, {"group": "UT1"}]}}`, "policy/clients.policyOnlyGroups[1].group"},
-		{`{"schedule": {"categoryProviders": [{"id": "ut1", "title": "UT1"}]}, "policy/clients": {"policyOnlyGroups": [{"group": "Ads"}, {"group": "UT1"}]}}`, ""},
-		{`{"feeds/dnsbl": {"groups": []}, "policy/clients": {"policyOnlyGroups": [{"group": "UT1"}]}}`, ""},
+		{`{"feeds/dnsbl": {"groups": [{"name": "Ads"}, {"name": "UT1", "action": "unbound", "entries": [{"kind": "category", "ref": "ut1/adult"}]}]},
+			"policy/clients": {"policyOnlyGroups": [{"group": "Ads"}, {"group": "UT1"}]}}`, ""},
+		{`{"feeds/dnsbl": {"groups": [{"name": "UT1"}]}, "policy/clients": {"policyOnlyGroups": [{"group": "UT1"}]}}`, ""},
 	} {
 		_, err := st.Save(t.Context(), changes(t, c.change))
 		var invalid *ValidationError
@@ -75,7 +77,7 @@ func TestADNSBLGroupForPoliciesOnlyIsThere(t *testing.T) {
 			t.Errorf("%s = %v, want a refusal of %q", c.change, err, c.field)
 		}
 	}
-	st.values["schedule"]["categoryProviders"] = []any{} // gone behind Core's back: it stands in no save's way
+	st.values["feeds/dnsbl"]["groups"] = []any{} // gone behind Core's back: it stands in no save's way
 	stores(t, st, st.values)
 	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"replyLogging": false}}`)); err != nil {
 		t.Errorf("a save beside a name that was gone already = %v", err)

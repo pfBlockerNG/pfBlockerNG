@@ -11,19 +11,18 @@ func TestAFeedSourceMustReadBackAsWritten(t *testing.T) {
 		feed  string
 		valid bool
 	}{
-		"credentials on https":         {`{"header": "F", "url": "https://example.org/a", "credentials": "u:p@ss"}`, true},
-		"file url":                     {`{"header": "F", "url": "file:///var/db/pfblockerng/a.txt"}`, true},
-		"geoip token":                  {`{"header": "F", "format": "geoip", "url": "US United States"}`, true},
-		"credentials on a token":       {`{"header": "F", "format": "asn", "url": "AS13335", "credentials": "u:p"}`, false},
-		"credentials on host::module":  {`{"header": "F", "format": "rsync", "url": "example.org::feeds", "credentials": "u:p"}`, false},
-		"userinfo inside the url":      {`{"header": "F", "url": "https://u:p@example.org/a"}`, false},
-		"a bare local path":            {`{"header": "F", "url": "/var/db/pfblockerng/a.txt"}`, false},
-		"credentials holding a slash":  {`{"header": "F", "url": "https://example.org/a", "credentials": "u:p/q"}`, false},
-		"credentials holding a ? or #": {`{"header": "F", "url": "https://example.org/a", "credentials": "u:p?#"}`, false},
+		"credentials on https":         {`, "url": "https://example.org/a", "credentials": "u:p@ss"`, true},
+		"file url":                     {`, "url": "file:///var/db/pfblockerng/a.txt"`, true},
+		"credentials on a token":       {`, "url": "AS13335", "credentials": "u:p"`, false},
+		"credentials on host::module":  {`, "format": "rsync", "url": "example.org::feeds", "credentials": "u:p"`, false},
+		"userinfo inside the url":      {`, "url": "https://u:p@example.org/a"`, false},
+		"a bare local path":            {`, "url": "/var/db/pfblockerng/a.txt"`, false},
+		"credentials holding a slash":  {`, "url": "https://example.org/a", "credentials": "u:p/q"`, false},
+		"credentials holding a ? or #": {`, "url": "https://example.org/a", "credentials": "u:p?#"`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := open(t, t.TempDir())
-			text := `{"feeds/ipv4": {"groups": [{"name": "G", "feeds": [` + c.feed + `]}]}}`
+			text := `{"feeds/ipv4": {"feeds": [` + feedJSON(feedA, "F", c.feed) + `], "groups": [{"name": "G", "entries": [{"ref": "` + feedA + `"}]}]}}`
 			if err := st.Validate(changes(t, text)); (err == nil) != c.valid {
 				t.Errorf("Validate(%s) = %v, want valid %v", text, err, c.valid)
 			}

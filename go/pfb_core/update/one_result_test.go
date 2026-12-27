@@ -2,7 +2,6 @@ package update
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,26 +65,20 @@ func TestTheCopyThatAChangedSettingReadsClosesItsFailure(t *testing.T) {
 }
 
 // GIVEN a new download of a Blacklist provider, and a changed setting that the parse of its categories reads
-// WHEN an Update builds them THEN the provider's marker is consumed;
-// WHEN a category is not in the new download THEN the marker stays.
-func TestAChangedSettingLeavesNoMarkerOfABuiltCategory(t *testing.T) {
+// WHEN an Update builds them THEN the new download is built.
+func TestAChangedSettingLeavesNoCategoryUnbuilt(t *testing.T) {
 	for name, req := range map[string]Request{"an apply": {Trigger: "apply"}, "a retry": {Trigger: "retry"}, "a manual Update": manual(),
 		"a forced download": {Trigger: "manual", Scope: "both", Force: "download"}} {
-		for _, gone := range []bool{false, true} {
-			t.Run(name+map[bool]string{true: ", a category is gone"}[gone], func(t *testing.T) {
-				fx := newLoopFixture(t)
-				marker := unbuiltCategories(t, fx)
-				fx.settings["ingest"]["dnsblIp"] = false
-				fx.replyPending(t, true)
-				if gone {
-					lose(t, filepath.Join(fx.db, "UT1", "UT1_ads"))
-				}
-				must(t, fx, req, 1000, false)
-				if _, err := os.Stat(marker); (err == nil) != gone {
-					t.Errorf("the marker: %v, want it there: %v", err, gone)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			unbuiltCategories(t, fx)
+			fx.settings["ingest"]["dnsblIp"] = false
+			fx.replyPending(t, true)
+			must(t, fx, req, 1000, false)
+			if !adsBuilt(t, fx) {
+				t.Error("the new download is not built")
+			}
+		})
 	}
 }
 
@@ -113,7 +106,7 @@ func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOpen(t, fx, "after the empty download", refused)
-	if n := fx.record().Failures["A_v4"]; !slices.Contains(result.Checked, "ipv4:A_v4") || n != 0 || readOr(t, list) != made {
+	if n := fx.record().Failures["ipv4:A_v4"]; !slices.Contains(result.Checked, "ipv4:A_v4") || n != 0 || readOr(t, list) != made {
 		t.Errorf("checked %q, %d failed downloads, the list %q; want the feed checked, none and %q", result.Checked, n, readOr(t, list), made)
 	}
 }

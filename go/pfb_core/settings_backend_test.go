@@ -444,9 +444,10 @@ func TestASavedFeedReachesCoreAndItsCredentialsNeverAppearInARead(t *testing.T) 
 		t.Fatalf("Core holds the feed before the page saved it: %s", r.body)
 	}
 	saved := `{"version":1,"revision":6,"settings":{"dns":{},` +
-		`"feeds/ipv4":{"groups":[{"name":"Spamhaus","action":"Deny_Inbound","feeds":[` +
-		`{"header":"DROP","url":"https://www.spamhaus.org/drop/drop.txt","credentials":"user:s3cret"}]}]},` +
-		`"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","feeds":[{"header":"Hosts","url":"https://example.com/hosts","action":"permit"}]}]}}}`
+		`"feeds/ipv4":{"feeds":[` + feedJSON("DROP", `"url":"https://www.spamhaus.org/drop/drop.txt","credentials":"user:s3cret"`) + `],` +
+		`"groups":[{"name":"Spamhaus","action":"Deny_Inbound","entries":[` + entryJSON("DROP") + `]}]},` +
+		`"feeds/dnsbl":{"feeds":[` + feedJSON("Hosts", `"url":"https://example.com/hosts"`) + `],` +
+		`"groups":[{"name":"Ads","action":"unbound","entries":[` + entryJSON("Hosts", `"action":"permit"`) + `]}]}}}`
 	f.reply(saved)
 	changed := c.post("SettingsChanged", `{}`)
 	for _, r := range []reply{changed, c.post("GetSettings", `{}`), c.post("GetSettings", `{"projectionIds":["feeds/ipv4","feeds/dnsbl"]}`)} {
@@ -454,16 +455,25 @@ func TestASavedFeedReachesCoreAndItsCredentialsNeverAppearInARead(t *testing.T) 
 		if bytes.Contains(r.body, []byte("s3cret")) {
 			t.Fatalf("a read shows the credentials: %s", r.body)
 		}
-		groups := map[string]string{}
+		feeds, groups := map[string]string{}, map[string]string{}
 		for _, p := range snap.Projections {
 			if p.Value["groups"] != nil {
 				b, _ := json.Marshal(p.Value["groups"])
 				groups[p.ResourceID] = string(b)
+				b, _ = json.Marshal(p.Value["feeds"])
+				feeds[p.ResourceID] = string(b)
 			}
 		}
-		if !strings.Contains(groups["settings/feeds/ipv4"], `"credential":"","credentials":{"present":true},"format":"auto","header":"DROP","headers":[],"postScript":"","preScript":"","state":"enabled","url":"https://www.spamhaus.org/drop/drop.txt"`) ||
-			!strings.Contains(groups["settings/feeds/dnsbl"], `"action":"permit","basicPassword":"","basicUser":"","catalogFeed":"","catalogScript":false,"catalogSource":false,"credential":"","credentials":{"present":false},"format":"auto","header":"Hosts"`) {
-			t.Errorf("revision %d, groups %v: want the saved IPv4 and DNSBL feeds", snap.Revision, groups)
+		drop, hosts := feeds["settings/feeds/ipv4"], feeds["settings/feeds/dnsbl"]
+		if !strings.Contains(drop, `"credential":"","credentials":{"present":true},"format":"auto","headers":[]`) ||
+			!strings.Contains(drop, `"id":"`+feedID("DROP")+`","minute":0,"name":"DROP","ownTime":false,"postScript":"","preScript":"","state":"enabled"`) ||
+			!strings.Contains(drop, `"url":"https://www.spamhaus.org/drop/drop.txt"`) ||
+			!strings.Contains(hosts, `"basicPassword":"","basicUser":"","bindAddress":"","bindAddressV6":"",`+
+				`"catalogFeed":"","credential":"","credentials":{"present":false}`) ||
+			!strings.Contains(hosts, `"name":"Hosts"`) ||
+			!strings.Contains(groups["settings/feeds/ipv4"], `"ref":"`+feedID("DROP")+`"`) ||
+			!strings.Contains(groups["settings/feeds/dnsbl"], `{"action":"permit","enabled":true,"kind":"feed","ref":"`+feedID("Hosts")+`"}`) {
+			t.Errorf("revision %d, feeds %v, groups %v: want the saved IPv4 and DNSBL feeds", snap.Revision, feeds, groups)
 		}
 	}
 }
