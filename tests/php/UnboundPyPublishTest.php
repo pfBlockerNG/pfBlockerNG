@@ -199,9 +199,6 @@ final class UnboundPyPublishTest extends TestCase
 	public static function noNumbers(): array
 	{
 		return [
-			'the highest integer' => [static fn (string $path) => file_put_contents($path, "9223372036854775807\n")],
-			'one above the limit' => [static fn (string $path) => file_put_contents($path, (PFB_UNBOUND_PY_APPLIED_MAX + 1) . "\n")],
-			'a longer number'     => [static fn (string $path) => file_put_contents($path, str_repeat('9', 40) . "\n")],
 			'text'                => [static fn (string $path) => file_put_contents($path, "ready\n")],
 			'a folder'            => [static fn (string $path) => mkdir("{$path}/in", 0755, TRUE)],
 			'a link'              => [static fn (string $path) => file_put_contents("{$path}.other", "50\n") && symlink("{$path}.other", $path)],
@@ -247,15 +244,40 @@ final class UnboundPyPublishTest extends TestCase
 		$this->assertSame("8\n", file_get_contents($this->sentinel()));
 	}
 
-	/** The module took such a number from the file at its start, and no lower one counts for it until it starts again. */
-	public function testFlipStartsAgainWhenBothMarkersAreTooHigh(): void
+	/** @return array<string,array{?string,?string}> the package's marker, the module's */
+	public static function tooHighMarkers(): array
 	{
-		foreach ([$this->sentinel(), $this->applied()] as $marker) {
-			file_put_contents($marker, (5 * PFB_UNBOUND_PY_APPLIED_MAX) . "\n");
+		$cases = [];
+		foreach (['the highest integer' => '9223372036854775807', 'one above the limit' => '1000000000001', 'a longer number' => str_repeat('9', 40)] as $name => $high) {
+			$cases["both: {$name}"]             = [$high, $high];
+			$cases["the module's: {$name}"]     = ['7', $high];
+			$cases["only the module's: {$name}"] = [NULL, $high];
+			$cases["the package's: {$name}"]    = [$high, '7'];
+			$cases["only the package's: {$name}"] = [$high, NULL];
+		}
+		return $cases;
+	}
+
+	/** The module may have taken such a number, and no lower one counts for it until it starts again: each call says so. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('tooHighMarkers')]
+	public function testFlipStartsAgainWhenAMarkerIsTooHigh(?string $sentinel, ?string $applied): void
+	{
+		foreach ([[$this->sentinel(), $sentinel], [$this->applied(), $applied]] as [$path, $number]) {
+			if ($number !== NULL) {
+				file_put_contents($path, "{$number}\n");
+			}
 		}
 
 		$this->assertFalse(pfb_unbound_py_flip_sentinel());
 		$this->assertSame("1\n", file_get_contents($this->sentinel()));
+
+		if ($applied !== NULL && $applied !== '7') {
+			$this->assertFalse(pfb_unbound_py_wait_applied(1, 0, static fn (): bool => FALSE), 'it does not say that a list is loaded');
+			$this->assertFalse(pfb_unbound_py_flip_sentinel(), 'also the next call, while the module has not started again');
+			$this->assertSame("1\n", file_get_contents($this->sentinel()));
+		}
+		file_put_contents($this->applied(), "1\n");	// what the module writes at its start
+		$this->assertSame(2, pfb_unbound_py_flip_sentinel());
 	}
 
 	/** At the limit the count starts again. FALSE has the caller restart the module, which takes the new number from the file. */

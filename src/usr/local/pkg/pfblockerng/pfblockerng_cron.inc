@@ -256,12 +256,14 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 //   Defaults to FALSE to preserve the existing cron behaviour byte-identically.
 // $scope — 'both' (default), 'ip', or 'dnsbl'; filters which list types are probed.
 //   Defaults to 'both' so existing callers (case 'cron') are unchanged.
+// $module_file_gone — when TRUE and nothing else is due, the pass still runs a whole Update.
 function pfblockerng_sync_cron(
 	// issue #2491: typed because the RETURN VALUE now depends on its truthiness.
 	bool $force_all = FALSE,
 	$scope = 'both',
 	bool $clear_hashes = FALSE,
-	?string &$deferred_by = NULL
+	?string &$deferred_by = NULL,
+	bool $module_file_gone = FALSE
 ): bool {
 	global $pfb, $pfbarr;
 	$deferred_by = NULL;
@@ -475,7 +477,7 @@ function pfblockerng_sync_cron(
 	}
 
 	// If no lists require updates, check if Continents are configured and update accordingly.
-	// A missing file of the module starts a whole Update only while dnsbl_files is due.
+	// A missing file starts a whole Update only when the caller says it is gone.
 	// noupdates only saves.
 	if (!$pfb['update_cron']) {
 		foreach ($pfb['continents'] as $continent => $pfb_alias) {
@@ -488,8 +490,7 @@ function pfblockerng_sync_cron(
 				break;
 			}
 		}
-		if (!$pfb['update_cron'] && !$force_all && pfb_dnsbl_module_file_gone($pfb)
-			&& pfb_due_ledger_is_due('dnsbl_files', 3600, time(), pfb_tick_seed(), 0, $pfb['dbdir'])) {
+		if (!$pfb['update_cron'] && !$force_all && $module_file_gone) {
 			$pfb['update_cron'] = TRUE;
 		}
 	}

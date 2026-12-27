@@ -925,8 +925,9 @@ it again. The configuration and the certificate of the DNSBL web server are in `
 Whitelist, VIP record, manifest, SafeSearch, TOP1M, reload and control) are root's too, written as a whole and only on a change. A write
 that replaces one is mode 0640. One that was root's already, under one name, keeps its mode until its content changes.
 `stage` and `own` keep a file of unbound's, and a file of root's when others or the group can read it. The copy runs
-while the name stays in use. Anything else at the name is removed. The scheduled check starts an Update when the
-manifest, its TOP1M list, or the settings are gone. `stage` keeps the content of a second-named file of the package.
+while the name stays in use. Anything else at the name is removed. Only the scheduled check starts an Update when the
+manifest, its TOP1M list, or the settings are gone. When it does not help, the next try is an hour later.
+`stage` keeps the content of a second-named file of the package.
 A file that cannot be written keeps the change pending. `stage`, `own` and `teardown` write an older version's file again with the same content.
 A `pfb_py_count` that is root's (from 3.x) is removed and the module writes a new one. As before: the mount points, and
 pfSense's `openvpn.*.conf` and `sslcert.*`.

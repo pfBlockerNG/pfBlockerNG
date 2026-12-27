@@ -7756,9 +7756,13 @@ function pfblockerng_tick(
 						break;
 					}
 				}
-				if ($manifest_due && !pfb_dnsbl_module_file_gone($pfb)) {
+				if ($manifest_due && ($cron_pending || !pfb_dnsbl_module_file_gone($pfb))) {
+					if ($cron_pending && pfb_dnsbl_module_file_gone($pfb)) {
+						pfb_due_ledger_mark_ran('dnsbl_files', 3600, $now, $seed, 0, $dbdir);
+					} else {
+						pfb_dnsbl_files_allow_again($now, $dbdir);
+					}
 					$manifest_due = FALSE;
-					pfb_dnsbl_files_allow_again($now, $dbdir);
 				}
 
 				$runtime_state = pfb_schedule_state_read($state_dir);
@@ -7784,7 +7788,7 @@ function pfblockerng_tick(
 					}
 					logger(LOG_NOTICE, localize_text('Tick: running scheduled feed pass.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 					try {
-						($feed_runner ?? static fn (): bool => pfblockerng_sync_cron())();
+						($feed_runner ?? static fn (bool $module_file_gone = FALSE): bool => pfblockerng_sync_cron(module_file_gone: $module_file_gone))($manifest_due);
 					} catch (Throwable $error) {
 						logger(LOG_WARNING, localize_text("Scheduled feed pass failed: {$error->getMessage()}"), LOG_PREFIX_PKG_PFBLOCKERNG);
 					}

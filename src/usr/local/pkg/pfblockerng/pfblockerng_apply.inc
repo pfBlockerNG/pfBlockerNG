@@ -2658,6 +2658,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb['alias_dnsbl_configured']	= NULL;		// Only a complete source configuration can prove deletion.
 	$dnsbl_tld_group_counts		= array();	// Deferred DNSBL group counts for TLD-mode statistics
 	$pfb['domain_update']		= FALSE;	// Flag to signal update Unbound
+	$pfb_reload_count_high		= FALSE;
 	$pfb['dnsbl_publish_failed']	= FALSE;	// Fixed TOP1M/manifest publication failed; suppress reload
 	$pfb['dnsbl_publish_refused']	= FALSE;	// The new lists do not fit in RAM alone: they wait, and if built in this pass so do whitelist and ini
 	$pfb['dnsbl_accounting_failed']	= FALSE;
@@ -2793,8 +2794,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				pfb_logger("{$log}", 1);
 				$pfb['reuse_dnsbl'] = 'on';
 				$pfb_reload_sentinel = "{$pfb['dnsbldir']}/pfb_py_reload";
-				$pfb_reload_applied = pfb_unbound_py_marker_generation("{$pfb_reload_sentinel}.applied");
-				if (!pfb_own_file($pfb_reload_sentinel) && $pfb_reload_applied > 0) {
+				$pfb_sentinel_high = FALSE;
+				$pfb_applied_high = FALSE;
+				pfb_unbound_py_marker_generation($pfb_reload_sentinel, $pfb_sentinel_high);
+				$pfb_reload_applied = pfb_unbound_py_marker_generation("{$pfb_reload_sentinel}.applied", $pfb_applied_high);
+				if ($pfb_sentinel_high || $pfb_applied_high) {
+					// A restart keeps a number past the limit, and the next Update restarts again.
+					pfb_unbound_py_replace($pfb_reload_sentinel, "1\n");
+					$pfb_reload_count_high = TRUE;
+				} elseif (!pfb_own_file($pfb_reload_sentinel) && $pfb_reload_applied > 0) {
 					pfb_unbound_py_replace($pfb_reload_sentinel, "{$pfb_reload_applied}\n");
 				}
 				pfb_dnsbl_reload_mark();
@@ -4678,6 +4686,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// user_unlock. Captured BEFORE the reload: pfb_update_unbound() unlinks the file,
 	// so a post-reload file_exists() would always return false (issue #517).
 	$pfb_dnsbl_unlock_forced = pfb_unlock_pending($pfb['dnsbl_unlock']);
+	if ($pfb_reload_count_high) {
+		// The module reads the number when the Resolver starts, and a swap cannot move it down.
+		$pfbpython = TRUE;
+	}
 	if (pfb_dnsbl_reload_needed(!empty($pfb['dnsbl_publish_failed']), !empty($pfb_data_changed), !empty($pfbupdate),
 	    !empty($pfbpython), !empty($safesearch_update), !empty($pfb_dnsbl_unlock_forced))) {
 

@@ -18484,18 +18484,19 @@ function pfb_top1m_teardown_call(?callable $teardown = NULL): bool {
 // base-10 integer GENERATION on the FIRST LINE. The watcher swaps IFF the freshly-read
 // generation is a STRICT ADVANCE over its last-seen value, so we write one more than the
 // higher of the sentinel and pfb_py_reload.applied (pfb_unbound_py_marker_generation()). The write is
-// pfb_unbound_py_replace(). Past the limit, or when this file is already past it and .applied
-// has no usable number, the file gets 1 and this returns FALSE.
+// pfb_unbound_py_replace(). Past the limit, or when either number is already past it, the file
+// gets 1 and this returns FALSE, whatever the other number holds.
 function pfb_unbound_py_flip_sentinel() {
 	global $pfb;
 
 	$sentinel = "{$pfb['dnsbldir']}/pfb_py_reload";
 	$sentinel_high = FALSE;
-	$applied = pfb_unbound_py_marker_generation("{$sentinel}.applied");
+	$applied_high = FALSE;
+	$applied = pfb_unbound_py_marker_generation("{$sentinel}.applied", $applied_high);
 	$cur = max(pfb_unbound_py_marker_generation($sentinel, $sentinel_high), $applied);
 	$next = $cur + 1;
 	$reported = $next;
-	if ($next > PFB_UNBOUND_PY_APPLIED_MAX || ($sentinel_high && $applied === 0)) {
+	if ($next > PFB_UNBOUND_PY_APPLIED_MAX || $sentinel_high || $applied_high) {
 		$next = 1;
 		$reported = FALSE;
 	}
@@ -18640,7 +18641,7 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 	}
 
 	// Read the channel only when it is a regular file and no link. A seq that is no int or below 0 counts as 0.
-	// An int above the limit counts as 0 too, and is kept apart from no number.
+	// One above the limit, or a number longer than an int, is kept apart from no number.
 	$channel = "{$pfb['dnsbldir']}/pfb_py_control";
 	$cur = 0;
 	$seq_high = FALSE;
@@ -18649,25 +18650,28 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 		$raw = @file_get_contents($channel);
 		if (is_string($raw) && $raw !== '') {
 			$prev = @json_decode($raw, TRUE);
-			if (is_array($prev) && isset($prev['seq']) && is_int($prev['seq']) && $prev['seq'] >= 0) {
-				if ($prev['seq'] > PFB_UNBOUND_PY_APPLIED_MAX) {
+			if (is_array($prev) && isset($prev['seq'])) {
+				$seq = $prev['seq'];
+				if (is_int($seq) && $seq >= 0 && $seq <= PFB_UNBOUND_PY_APPLIED_MAX) {
+					$cur = $seq;
+				} elseif ((is_int($seq) || is_float($seq)) && $seq > PFB_UNBOUND_PY_APPLIED_MAX) {
+					// json_decode gives a float for a number longer than a PHP integer.
 					$seq_high = TRUE;
-				} else {
-					$cur = $prev['seq'];
 				}
 			}
 		}
 	}
 	// One more than the higher of the channel and pfb_py_control.applied.
-	$applied_seq = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_control.applied");
+	$applied_high = FALSE;
+	$applied_seq = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_control.applied", $applied_high);
 	if ($applied_seq > $cur) {
 		$cur = $applied_seq;
 	}
 	$record['seq'] = $cur + 1;
 	$restart = FALSE;
-	if ($record['seq'] > PFB_UNBOUND_PY_APPLIED_MAX || ($seq_high && $applied_seq === 0)) {
-		// Past the limit, or a seq already past it with no usable applied number: write 1, do not apply.
-		// The module took that number at its start and ignores every lower one until it starts again.
+	if ($record['seq'] > PFB_UNBOUND_PY_APPLIED_MAX || $seq_high || $applied_high) {
+		// Past the limit, or either number already past it: write 1, do not apply.
+		// The module may have taken that number and ignores every lower one until it starts again.
 		$record['seq'] = 1;
 		$restart = TRUE;
 	}
@@ -22244,11 +22248,14 @@ function pfb_dnsbl_lists_configured(): bool {
 		|| (config_get_path('installedpackages/pfblockerngblacklist/blacklist_enable') == 'Enable');
 }
 
-// FALSE unless DNSBL is effectively on and Python mode is live: off takes the disable branch and publishes
+// FALSE unless the package, DNSBL and the Resolver are on and Python mode is live: off publishes
 // nothing, so a missing file would retry every tick (issue #331: a manual VIP failure disables DNSBL at
 // runtime while the stored setting stays on). TRUE when configured lists lost a file, or settings are not this process's.
 function pfb_dnsbl_module_file_gone(array $pfb): bool {
-	if (($pfb['dnsbl'] ?? PfbToggle::Off) !== PfbToggle::On || !pfb_unbound_py_mode_active()) {
+	if (($pfb['enable'] ?? PfbToggle::Off) !== PfbToggle::On
+	    || ($pfb['dnsbl'] ?? PfbToggle::Off) !== PfbToggle::On
+	    || ($pfb['unbound_state'] ?? PfbToggle::Off) !== PfbToggle::On
+	    || !pfb_unbound_py_mode_active()) {
 		return FALSE;
 	}
 	if (pfb_dnsbl_lists_configured() && pfb_dnsbl_lists_missing($pfb)) {
@@ -22258,28 +22265,33 @@ function pfb_dnsbl_module_file_gone(array $pfb): bool {
 	return is_string($conf) && $conf !== '' && !pfb_own_file($conf);
 }
 
-// ADR-65: a list file is gone, or the reload and applied numbers differ.
+// Past the limit both markers read as 0, so equal numbers are not enough.
+function pfb_dnsbl_reload_markers_differ(array $pfb): bool {
+	$sentinel_high = FALSE;
+	$applied_high = FALSE;
+	$sentinel = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload", $sentinel_high);
+	$applied  = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload.applied", $applied_high);
+	return $sentinel_high || $applied_high || $sentinel !== $applied;
+}
+
+// ADR-65: a list file is gone, the reload and applied numbers differ, or either is past the limit.
 function pfb_dnsbl_manifest_missing(array $pfb): bool {
 	if (pfb_dnsbl_lists_missing($pfb)) {
 		return TRUE;
 	}
-	$sentinel = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload");
-	$applied  = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload.applied");
-	return $sentinel !== $applied;
+	return pfb_dnsbl_reload_markers_differ($pfb);
 }
 
 // ADR-61: is DNSBL's live matcher state actually caught up with what it was told to
-// become? TRUE iff the sentinel/applied generations agree (or neither has ever been
-// written), the module host is running, and the module is wired in
+// become? TRUE when the sentinel and applied generations agree and neither is past the
+// limit (or neither has ever been written), the module host is running, and the module is wired in
 // (pfb_unbound_py_host_running(), pfb_unbound_py_module_wired()). Pure
 // read -- no writes, no waiting/polling. Reused by pfb_reload_unbound()'s own
 // apply-stage writer/clearer and by the tick reconciliation step.
 function pfb_dnsbl_converged(): bool {
 	global $pfb;
 
-	$sentinel = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload");
-	$applied  = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload.applied");
-	if ($sentinel !== $applied) {
+	if (pfb_dnsbl_reload_markers_differ($pfb)) {
 		return FALSE;
 	}
 

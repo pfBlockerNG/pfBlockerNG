@@ -181,17 +181,15 @@ final class DnsblManifestMissingTest extends TestCase
 		}
 	}
 
-	public function testOversizedDigitStringMarkersCompareEqual(): void
+	/** Numbers above the limit say nothing about what is loaded, also when they are the same. */
+	public function testOversizedDigitStringMarkersAreMissing(): void
 	{
 		$this->writeManifest();
 		$huge = str_repeat('9', 25);
 		$this->writeSentinel("{$huge}\n");
 		$this->writeApplied("{$huge}\n");
 
-		$this->assertFalse(
-			pfb_dnsbl_manifest_missing($this->makePfb()),
-			'identical oversized digit-string markers must compare equal regardless of int-cast overflow behaviour'
-		);
+		$this->assertTrue(pfb_dnsbl_manifest_missing($this->makePfb()));
 	}
 
 	/** Paired twin of testStuckApplyWithMismatchedGenerationsIsMissing -- proves the FALSE assertions above can fail. */

@@ -524,42 +524,63 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertFalse(pfb_pending_changes());
 	}
 
-	private function scheduledRunWithNothingDue(): void
+	private function scheduledRunWithNothingDue(bool $told = FALSE, string $scheduled = 'on'): void
 	{
 		config_set_path('installedpackages/pfblockerngdnsbl/config/0/row', []);
 		config_set_path('installedpackages/pfblockerngdnsbl/config/0/cron', 'EveryDay');
-		foreach (['pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '1', 'pfb_schedule_hour' => '1', 'pfb_schedule_minute' => '0'] as $key => $value) {
+		foreach (['pfb_scheduled_feed_updates' => $scheduled, 'pfb_schedule_weekday' => '1', 'pfb_schedule_hour' => '1', 'pfb_schedule_minute' => '0'] as $key => $value) {
 			config_set_path("installedpackages/pfblockerng/config/0/{$key}", $value);
 		}
 		$GLOBALS['pfb_test_logger_calls'] = [];
 		file_put_contents($GLOBALS['pfb']['log'], '');
-		$this->assertTrue(pfblockerng_sync_cron(), $this->passLog() . json_encode($GLOBALS['pfb_test_logger_calls']));
+		$this->assertTrue($told ? pfblockerng_sync_cron(module_file_gone: TRUE) : pfblockerng_sync_cron(), $this->passLog() . json_encode($GLOBALS['pfb_test_logger_calls']));
 	}
 
-	/** Nothing is due, and a file of the module is gone: the scheduled check runs a whole Update, not only a save. */
+	/** Nothing is due, and the scheduled check has found a file of the module gone: a whole Update runs, not only a save. */
 	public function testAScheduledCheckWritesAMissingFileAgain(): void
 	{
 		$this->arrangeEveryDataFile();
 		$before = $this->dataContents();
 		unlink($GLOBALS['pfb']['unbound_py_sources']);
 
-		$this->scheduledRunWithNothingDue();
+		$this->scheduledRunWithNothingDue(told: TRUE);
 
 		$this->assertTrue(pfb_own_file($GLOBALS['pfb']['unbound_py_sources']), $this->passLog());
 		$this->assertSame($before, $this->dataContents());
 	}
 
-	/** An Update that did not help is not repeated within the hour, whatever starts the scheduled run. */
-	public function testAScheduledCheckWaitsAfterAnUpdateThatDidNotHelp(): void
+	/** @return array<string,array{string}> */
+	public static function scheduledUpdates(): array
+	{
+		return ['scheduled updates are on' => ['on'], 'scheduled updates are off' => ['']];
+	}
+
+	/** Only the scheduled check decides about a missing file. A run that something else starts ends as it did. */
+	#[DataProvider('scheduledUpdates')]
+	public function testARunThatSomethingElseStartsOnlySaves(string $scheduled): void
 	{
 		$this->arrangeEveryDataFile();
 		unlink($GLOBALS['pfb']['unbound_py_sources']);
-		$this->assertTrue(pfb_due_ledger_write_entry('dnsbl_files', ['last_run' => time(), 'next_due' => time() + 3600, 'jitter' => 0], $this->dir));
 
-		$this->scheduledRunWithNothingDue();
+		$this->scheduledRunWithNothingDue(scheduled: $scheduled);
 
 		$this->assertStringContainsString('No Updates required', $this->passLog());
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_sources']);
+	}
+
+	/** A box that restarts the Resolver instead of swapping: the module takes the number from the file at its start. */
+	public function testAPassStartsTheCountAgainWhenANumberIsTooHigh(): void
+	{
+		$this->arrangeEveryDataFile();
+		$marker = "{$this->dir}/pfb_py_reload";
+		file_put_contents($marker, "5000000000000\n");
+		file_put_contents("{$marker}.applied", "5000000000000\n");
+
+		$this->assertSame('restarted', $this->nextPass());
+
+		$this->assertSame("1\n", file_get_contents($marker));
+		file_put_contents("{$marker}.applied", "1\n");	// what the module writes at its start
+		$this->assertSame('left alone', $this->nextPass());
 	}
 
 	/** @return array<string,array{bool}> */
