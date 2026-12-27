@@ -891,6 +891,62 @@ EARLIER
 0'
   End
 
+  # One command fails while own copies the settings, a file of root's with a second name. $1: the command, or none.
+  data_copy_fails() (
+    setup_sandbox
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() { :; }
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chgrp() { :; }
+    dc own
+    _ini="${pfbchroot}/pfb_unbound.ini"
+    echo 'EARLIER' > "${_ini}"
+    chmod 0754 "${_ini}"
+    ln "${_ini}" "${sandbox}/second"
+    # Each stand-in notes when the name is not in use.
+    in_use() { [ -e "${_ini}" ] || echo 'no name' >> "${sandbox}/gone"; }
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    case "$1" in
+      ln) ln() { in_use; return 1; } ;;
+      cat) cat() { in_use; case "$1" in */pfb_unbound.ini) printf 'EAR'; return 1 ;; *) command cat "$@" ;; esac; } ;;
+      chmod) chmod() { in_use; case "$*" in 0640*pfb_unbound.ini*) return 1 ;; *) command chmod "$@" ;; esac; } ;;
+      mv) mv() { in_use; case "$3" in */pfb_unbound.ini) return 1 ;; *) command mv "$@" ;; esac; } ;;
+    esac
+    # shellcheck disable=SC2034  # read by dnsbl_cache
+    pfbowner="$(id -u)" pfbgroup="$(id -gn)"
+    dnsbl_cache own 2>/dev/null
+    echo "status:$?"
+    in_use
+    unset -f ln cat chmod mv 2>/dev/null
+    echo "content:$(cat "${_ini}")"
+    echo "earlier file, mode 0754:$(find "${_ini}" -links 2 -perm 0754 | wc -l | tr -d ' ')"
+    echo "name in use:$([ -e "${sandbox}/gone" ] || echo always)"
+    echo "folders and copies left:$(find "${pfbchroot}" -mindepth 1 -name '.*' | wc -l | tr -d ' ')"
+    cleanup_sandbox
+  )
+
+  Describe 'a command that fails while a data file is copied'
+    Parameters:value ln cat chmod mv
+
+    It "own keeps the earlier file and says so ($1)"
+      When call data_copy_fails "$1"
+      The output should equal 'status:1
+content:EARLIER
+earlier file, mode 0754:1
+name in use:always
+folders and copies left:0'
+    End
+  End
+
+  It "own puts the copy in place when no command fails"
+    When call data_copy_fails none
+    The output should equal 'status:0
+content:EARLIER
+earlier file, mode 0754:0
+name in use:always
+folders and copies left:0'
+  End
+
   It "own reports success when there is no data file to write again"
     When call data_file_without_room missing
     The output should equal 'status:0'
