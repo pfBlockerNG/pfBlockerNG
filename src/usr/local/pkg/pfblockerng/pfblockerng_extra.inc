@@ -2421,7 +2421,7 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			// Same gate as the Sync page Save: a scope change widens what the targets receive.
 			'write_priv'    => 'system_hasync.php',
-			'no_grandfather' => 'migration issue3452 runs before the registry pass; absent with no sync section = fresh/never-saved = policy',
+			'no_grandfather' => 'migration issue3452 runs before the registry pass; absent with no sync section = fresh/never-saved = PFB_SYNC_POLICY; pfb_feeds_convert_stored() replaces a stored policy',
 		],
 
 		// -------------------------------------------------------------------

@@ -69,8 +69,8 @@ final class SyncPolicySuppressionTest extends TestCase
 	private static function alpha(string $action): array
 	{
 		return [
-			'aliasname' => 'Alpha', 'action' => $action, 'cron' => 'EveryDay', 'srcint' => 'LOCAL-SENTINEL-srcint',
-			'row' => [0 => ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feeds.example/Alpha', 'header' => 'HdrAlpha']],
+			'aliasname' => 'Alpha', 'action' => $action, 'cron' => 'EveryDay', 'agateway_in' => 'LOCAL-SENTINEL-gw',
+			'item' => [0 => ['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL']],
 		];
 	}
 
@@ -78,7 +78,7 @@ final class SyncPolicySuppressionTest extends TestCase
 	private function seedNode(string $scope, string $mode = 'auto'): void
 	{
 		$GLOBALS['config'] = ['installedpackages' => [
-			'pfblockernglistsv4' => ['config' => [0 => self::alpha('Deny_Inbound')]],
+			'pfblockernggroupsv4' => ['config' => [0 => self::alpha('Deny_Inbound')]],
 			'pfblockerngsync'    => ['config' => [0 => [
 				'varsynconchanges' => $mode, 'varsynctimeout' => '5', 'syncscope' => $scope,
 				'row' => [0 => [
@@ -93,8 +93,8 @@ final class SyncPolicySuppressionTest extends TestCase
 	private function acceptPolicyReceive(): void
 	{
 		$sections = [
-			'pfblockernglistsv4' => ['config' => [0 => self::alpha('Alias_Native')]],
-			'pfblockerngsync'    => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockernggroupsv4' => ['config' => [0 => self::alpha('Alias_Native')]],
+			'pfblockerngsync'    => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		];
 		$result = pfblockerng_plugin_xmlrpc_recv(['installedpackages' => $sections]);
 		foreach ($result as $path => $value) {
@@ -118,7 +118,7 @@ final class SyncPolicySuppressionTest extends TestCase
 	/** @return array<string,array{string}> */
 	public static function scopes(): array
 	{
-		return ['policy' => ['policy'], 'all' => ['all'], 'lists' => ['lists']];
+		return ['policy' => [PFB_SYNC_POLICY], 'all' => ['all'], 'lists' => ['lists']];
 	}
 
 	// ---- automatic send ----------------------------------------------------------------
@@ -144,7 +144,7 @@ final class SyncPolicySuppressionTest extends TestCase
 		$this->acceptPolicyReceive();
 		$this->assertSame([], pfblockerng_plugin_xmlrpc_send(), 'before-state: suppressed');
 
-		config_set_path('installedpackages/pfblockernglistsv4/config/0/action', 'Deny_Both');
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0/action', 'Deny_Both');
 
 		$this->assertNotSame([], pfblockerng_plugin_xmlrpc_send());
 	}
@@ -163,11 +163,11 @@ final class SyncPolicySuppressionTest extends TestCase
 
 	public function testWithoutAStateFileTheAutomaticSendIsUnchanged(): void
 	{
-		$this->seedNode('policy');
+		$this->seedNode(PFB_SYNC_POLICY);
 
 		$paths = pfblockerng_plugin_xmlrpc_send();
 
-		$this->assertContains('installedpackages/pfblockernglistsv4/config/0/action', $paths);
+		$this->assertContains('installedpackages/pfblockernggroupsv4/config/0/action', $paths);
 		$this->assertContains('installedpackages/pfblockerngsync/config/0/syncscope', $paths);
 	}
 
@@ -179,8 +179,8 @@ final class SyncPolicySuppressionTest extends TestCase
 	public static function legacyEdits(): array
 	{
 		return [
-			'all, local list leaf'   => ['all', 'installedpackages/pfblockernglistsv4/config/0/srcint', TRUE],
-			'lists, local list leaf' => ['lists', 'installedpackages/pfblockernglistsv4/config/0/srcint', TRUE],
+			'all, local list leaf'   => ['all', 'installedpackages/pfblockernggroupsv4/config/0/agateway_in', TRUE],
+			'lists, local list leaf' => ['lists', 'installedpackages/pfblockernggroupsv4/config/0/agateway_in', TRUE],
 			'all, pfB-DNS setting'   => ['all', self::DNS_PORT, TRUE],
 			'lists, pfB-DNS setting' => ['lists', self::DNS_PORT, FALSE],
 		];
@@ -241,7 +241,7 @@ final class SyncPolicySuppressionTest extends TestCase
 
 		$paths = pfblockerng_plugin_xmlrpc_send();
 
-		$this->assertSame($scope !== 'policy', $paths !== [], "scope {$scope}: " . json_encode($paths));
+		$this->assertSame($scope !== PFB_SYNC_POLICY, $paths !== [], "scope {$scope}: " . json_encode($paths));
 	}
 
 	public function testRefusedReceiveKeepsTheLegacySuppression(): void
@@ -292,7 +292,7 @@ final class SyncPolicySuppressionTest extends TestCase
 
 	public function testValidSyncPageSaveClearsTheAcceptedDigest(): void
 	{
-		$this->seedNode('policy');
+		$this->seedNode(PFB_SYNC_POLICY);
 		$this->acceptPolicyReceive();
 
 		[$saved, $errors] = $this->submitSyncPage(self::validPost('all'));
@@ -305,7 +305,7 @@ final class SyncPolicySuppressionTest extends TestCase
 
 	public function testInvalidSyncPageSaveLeavesTheAcceptedDigest(): void
 	{
-		$this->seedNode('policy');
+		$this->seedNode(PFB_SYNC_POLICY);
 		$this->acceptPolicyReceive();
 		$digest = $this->state()['accepted_digest'];
 

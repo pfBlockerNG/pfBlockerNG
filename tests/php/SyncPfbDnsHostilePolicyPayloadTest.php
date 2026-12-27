@@ -94,14 +94,14 @@ final class SyncPfbDnsHostilePolicyPayloadTest extends TestCase
 			'installedpackages' => [
 				'pfblockerngdns'           => ['config' => [0 => $receiver]],
 				'pfblockerngdnsblsettings' => ['config' => [0 => ['pfb_dnsbl' => '']]],
-				'pfblockerngsync'          => ['config' => [0 => ['syncscope' => 'policy', 'varsynconchanges' => 'auto']]],
+				'pfblockerngsync'          => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY, 'varsynconchanges' => 'auto']]],
 			],
 		];
 
 		$result = pfblockerng_plugin_xmlrpc_recv(['installedpackages' => [
 			'pfblockerngdns'           => ['config' => [0 => $hostile]],
 			'pfblockerngdnsblsettings' => ['config' => [0 => ['pfb_dnsbl' => 'on']]],
-			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		]]);
 		foreach ($result as $path => $value) {
 			if ($path !== 'xmlrpc_recv_result') {

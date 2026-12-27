@@ -117,7 +117,7 @@ final class SyncScopeUnconfiguredLogTest extends TestCase
 
 	public function testConfiguredPolicyScopeStillSendsAndDoesNotWarn(): void
 	{
-		$this->seed('policy', 'manual', self::target());
+		$this->seed(PFB_SYNC_POLICY, 'manual', self::target());
 
 		pfblockerng_sync_on_changes();
 

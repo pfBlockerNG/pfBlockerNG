@@ -102,8 +102,10 @@ function pfb_test_released_plugin_xmlrpc_recv($new_sections) {
 		'installedpackages/pfblockerng',
 		'installedpackages/pfblockerngipsettings',
 		'installedpackages/pfblockerngdnsblsettings',
-		'installedpackages/pfblockernglistsv4',
-		'installedpackages/pfblockernglistsv6',
+		'installedpackages/pfblockerngfeedsv4',
+		'installedpackages/pfblockernggroupsv4',
+		'installedpackages/pfblockerngfeedsv6',
+		'installedpackages/pfblockernggroupsv6',
 		'installedpackages/pfblockerngreputation',
 		'installedpackages/pfblockerngtopspammers',
 		'installedpackages/pfblockerngafrica',
@@ -114,7 +116,8 @@ function pfb_test_released_plugin_xmlrpc_recv($new_sections) {
 		'installedpackages/pfblockerngoceania',
 		'installedpackages/pfblockerngsouthamerica',
 		'installedpackages/pfblockerngproxyandsatellite',
-		'installedpackages/pfblockerngdnsbl',
+		'installedpackages/pfblockerngfeedsdnsbl',
+		'installedpackages/pfblockernggroupsdnsbl',
 		'installedpackages/pfblockerngblacklist',
 		'installedpackages/pfblockerngglobal',
 		'installedpackages/pfblockerngsafesearch'
@@ -350,7 +353,7 @@ final class SyncPolicyTransportTest extends TestCase
 	public function testAutoPolicyReturnsTheGateThenTheProjectionAndMakesNoClientCall(): void
 	{
 		$fx = self::node();
-		$this->seed($fx['sections'], 'policy', 'auto');
+		$this->seed($fx['sections'], PFB_SYNC_POLICY, 'auto');
 
 		$paths = $this->autoPaths();
 
@@ -374,7 +377,7 @@ final class SyncPolicyTransportTest extends TestCase
 			$expected[] = 'installedpackages/pfblockerngdns/config/0/pfb_dns';
 		}
 		$this->assertSame($expected, $paths);
-		$this->assertCount($scope === 'lists' ? 17 : 21, $paths, 'varsynconchanges plus the 16 or 19 whole sections, plus the pfB-DNS enable for all');
+		$this->assertCount($scope === 'lists' ? 20 : 24, $paths, 'varsynconchanges plus the 19 or 22 whole sections, plus the pfB-DNS enable for all');
 		$this->assertSame(self::SYNC_ROOT . '/varsynconchanges', $paths[0]);
 		$this->assertSame($scope === 'all', in_array('installedpackages/pfblockerng', $paths, TRUE), 'only all carries the General section');
 		$this->assertNotContains(self::GATE, $paths, 'legacy scopes never carry the gate leaf');
@@ -395,7 +398,7 @@ final class SyncPolicyTransportTest extends TestCase
 	{
 		$fx = self::node();
 		foreach (['manual', 'disabled', ''] as $mode) {
-			$this->seed($fx['sections'], 'policy', $mode);
+			$this->seed($fx['sections'], PFB_SYNC_POLICY, $mode);
 			$this->assertSame([], $this->autoPaths(), "varsynconchanges '{$mode}' must not return paths");
 		}
 	}
@@ -405,11 +408,11 @@ final class SyncPolicyTransportTest extends TestCase
 	public function testManualPolicySendsRestoreConfigSectionOncePerEnabledTarget(): void
 	{
 		$fx = self::node();
-		$this->seed($fx['sections'], 'policy', 'manual');
+		$this->seed($fx['sections'], PFB_SYNC_POLICY, 'manual');
 
 		$calls = $this->manualCalls();
 
-		$payload = self::expectedPayload([self::GATE => 'policy'] + $fx['policy']);
+		$payload = self::expectedPayload([self::GATE => PFB_SYNC_POLICY] + $fx['policy']);
 		$this->assertSame(
 			[['restore_config_section', $payload, 37], ['restore_config_section', $payload, 37]],
 			$calls,
@@ -419,7 +422,7 @@ final class SyncPolicyTransportTest extends TestCase
 		$this->assertSame(['installedpackages'], array_keys($calls[0][1]), 'core strips the installedpackages key itself; the payload is never wrapped again');
 		$this->assertArrayNotHasKey('installedpackages', $calls[0][1]['installedpackages']);
 		$this->assertSame(1, substr_count(serialize($calls[0][1]), '"syncscope"'), 'the gate leaf travels once');
-		$this->assertSame('policy', array_get_path($calls[0][1], self::GATE));
+		$this->assertSame(PFB_SYNC_POLICY, array_get_path($calls[0][1], self::GATE));
 		$this->assertSame('MISSING', array_get_path($calls[0][1], self::SYNC_ROOT . '/varsynconchanges', 'MISSING'));
 		$this->assertSame([], array_diff(array_column($calls, 0), ['restore_config_section']), 'no probe, no exec, no merge');
 	}
@@ -451,7 +454,7 @@ final class SyncPolicyTransportTest extends TestCase
 		$this->assertSame($this->dialled(), $actualDialled);
 		$this->assertSame('merge_installedpackages_section', $actual[0][0]);
 		$this->assertSame(37, $actual[0][2]);
-		$this->assertCount($scope === 'lists' ? 16 : 19, $actual[0][1], 'the 16 or 19 whole sections');
+		$this->assertCount($scope === 'lists' ? 19 : 22, $actual[0][1], 'the 19 or 22 whole sections');
 		foreach ($actual[0][1] as $section => $blob) {
 			$this->assertSame($GLOBALS['config']['installedpackages'][$section], $blob, "{$section} is sent whole");
 		}
@@ -470,7 +473,7 @@ final class SyncPolicyTransportTest extends TestCase
 	/** @return iterable<string,array{0:string,1:string}> scope => the per-target status line format */
 	public static function statusLineProvider(): iterable
 	{
-		yield 'policy: core returns true whatever the peer did' => ['policy', 'XMLRPC policy sync to [ %s ] sent, acceptance unconfirmed.'];
+		yield 'policy: core returns true whatever the peer did' => [PFB_SYNC_POLICY, 'XMLRPC policy sync to [ %s ] sent, acceptance unconfirmed.'];
 		yield 'all: the legacy line, byte-exact'                  => ['all', 'XMLRPC sync to [ %s ] completed successfully.'];
 		yield 'lists: the legacy line, byte-exact'                => ['lists', 'XMLRPC sync to [ %s ] completed successfully.'];
 	}
@@ -497,7 +500,7 @@ final class SyncPolicyTransportTest extends TestCase
 	{
 		$fx = self::node();
 
-		$this->seed($fx['sections'], 'policy', 'auto');
+		$this->seed($fx['sections'], PFB_SYNC_POLICY, 'auto');
 		$paths      = $this->autoPaths();
 		$configCopy = $GLOBALS['config'];
 		$xml        = [];
@@ -505,7 +508,7 @@ final class SyncPolicyTransportTest extends TestCase
 			array_set_path($xml, $path, array_get_path($configCopy, $path, []));
 		}
 
-		$this->seed($fx['sections'], 'policy', 'manual');
+		$this->seed($fx['sections'], PFB_SYNC_POLICY, 'manual');
 		$manual = $this->manualCalls()[0][1];
 
 		$this->assertSame($manual, $xml, 'both transports put the same array on the wire');
@@ -535,18 +538,18 @@ final class SyncPolicyTransportTest extends TestCase
 			'feed_Str'   => 'x',
 		]];
 
-		$this->seed($memory, 'policy', 'manual');
+		$this->seed($memory, PFB_SYNC_POLICY, 'manual');
 		$fromMemory = $this->manualCalls();
 		$this->assertSame(FALSE, $GLOBALS['config']['installedpackages']['pfblockerngglobal']['feed_False'], 'the sender\'s own configuration is not rewritten');
 		$this->assertSame(TRUE, $GLOBALS['config']['installedpackages']['pfblockerngglobal']['feed_True']);
 
-		$this->seed($persisted, 'policy', 'manual');
+		$this->seed($persisted, PFB_SYNC_POLICY, 'manual');
 		$fromPersisted = $this->manualCalls();
 
 		$this->assertSame($fromPersisted, $fromMemory, 'the in-memory configuration sends what its persisted form would');
 		$this->assertSame(
 			[
-				'pfblockerngsync'   => ['config' => [0 => ['syncscope' => 'policy']]],
+				'pfblockerngsync'   => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 				'pfblockerngglobal' => [
 					'feed_True'  => [],
 					'feed_Int'   => '7',
@@ -578,9 +581,9 @@ final class SyncPolicyTransportTest extends TestCase
 			$this->assertStringContainsString($needle, $fixtureText, "vacuity guard: the fixture holds {$needle}");
 		}
 
-		$this->seed($fx['sections'], 'policy', 'auto');
+		$this->seed($fx['sections'], PFB_SYNC_POLICY, 'auto');
 		$paths = $this->autoPaths();
-		$this->seed($fx['sections'], 'policy', 'manual');
+		$this->seed($fx['sections'], PFB_SYNC_POLICY, 'manual');
 		$payload = $this->manualCalls()[0][1];
 		$wire    = serialize($payload);
 
@@ -602,11 +605,11 @@ final class SyncPolicyTransportTest extends TestCase
 	public function testReleasedReceiveHookIgnoresThePolicyPayload(): void
 	{
 		$fx = self::node();
-		$this->seed($fx['sections'], 'policy', 'manual');
+		$this->seed($fx['sections'], PFB_SYNC_POLICY, 'manual');
 		$call    = $this->manualCalls()[0];
 		$payload = $call[1];
 		$this->assertSame('restore_config_section', $call[0], 'vacuity guard: the payload under test is the policy payload');
-		$this->assertSame('policy', array_get_path($payload, self::GATE), 'vacuity guard: it carries the gate leaf');
+		$this->assertSame(PFB_SYNC_POLICY, array_get_path($payload, self::GATE), 'vacuity guard: it carries the gate leaf');
 
 		$legacy = ['installedpackages' => [
 			'pfblockerngsync'   => ['config' => [0 => ['varsynconchanges' => 'auto']]],

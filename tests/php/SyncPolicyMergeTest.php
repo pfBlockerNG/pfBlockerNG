@@ -41,7 +41,7 @@ final class SyncPolicyMergeTest extends TestCase
 	{
 		return match (TRUE) {
 			in_array($section, ['pfblockerng', 'pfblockerngipsettings', 'pfblockerngdnsblsettings'], TRUE) => 'S',
-			in_array($section, ['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'], TRUE) => 'G',
+			in_array($section, PFB_FEEDS_SECTIONS, TRUE), in_array($section, PFB_GROUPS_SECTIONS, TRUE) => 'G',
 			$section === 'pfblockerngblacklist' => 'B',
 			in_array($section, ['pfblockerngglobal', 'pfblockerngsafesearch'], TRUE) => 'F',
 			default => 'M',
@@ -76,9 +76,14 @@ final class SyncPolicyMergeTest extends TestCase
 					'pfb_idn_block_malicious'],
 				'head' => ['top1m_token'], 'tail' => ['zz_unknown', 'dnsbl_webpage'], 'fixed' => [],
 			],
-			'pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl' => [
+			'pfblockerngfeedsv4', 'pfblockerngfeedsv6', 'pfblockerngfeedsdnsbl' => [
 				'keys' => $generic,
-				'head' => ['srcint'], 'tail' => ['agateway_in', 'agateway_out'],
+				'head' => ['srcint'], 'tail' => ['infolists'],
+				'fixed' => ['id' => '6f1e4ab2-93c5-4d07-8a1b-2c3d4e5f6071'],
+			],
+			'pfblockernggroupsv4', 'pfblockernggroupsv6', 'pfblockernggroupsdnsbl' => [
+				'keys' => $generic,
+				'head' => ['agateway_in'], 'tail' => ['agateway_out'],
 				'fixed' => ['aliasname' => 'GRP'],
 			],
 			'pfblockerngglobal' => [
@@ -200,7 +205,13 @@ final class SyncPolicyMergeTest extends TestCase
 	/** @return array<string,array{string}> */
 	public static function groupSections(): array
 	{
-		return array_filter(self::allSections(), static fn (array $row): bool => self::kind($row[0]) === 'G');
+		return array_combine(PFB_GROUPS_SECTIONS, array_map(static fn (string $section): array => [$section], PFB_GROUPS_SECTIONS));
+	}
+
+	/** @return array<string,array{string}> */
+	public static function feedSections(): array
+	{
+		return array_combine(PFB_FEEDS_SECTIONS, array_map(static fn (string $section): array => [$section], PFB_FEEDS_SECTIONS));
 	}
 
 	/** @return array<string,array{string}> */
@@ -211,9 +222,9 @@ final class SyncPolicyMergeTest extends TestCase
 
 	// ---- guards --------------------------------------------------------------------------
 
-	public function testCatalogueMatchesTheRegistryAndTheNineteenSections(): void
+	public function testCatalogueMatchesTheRegistryAndTheTwentyTwoSections(): void
 	{
-		$this->assertCount(19, pfblockerng_sync_sections(TRUE));
+		$this->assertCount(22, pfblockerng_sync_sections(TRUE));
 		$registry = pfb_cfg_registry();
 		$alias    = ['pfblockerng' => 'gen', 'pfblockerngipsettings' => 'ip', 'pfblockerngdnsblsettings' => 'dnsbl'];
 		foreach ($alias as $section => $prefix) {
@@ -316,14 +327,14 @@ final class SyncPolicyMergeTest extends TestCase
 	{
 		$row = static fn (array $extra): array => ['aliasname' => 'GRP', 'action' => 'Deny_Inbound'] + $extra;
 		$cur = [
-			'pfblockernglistsv4'   => self::gsec([0 => $row(['srcint' => 'LOCAL-SENTINEL-srcint'])]),
-			'pfblockernglistsv6'   => self::gsec([0 => $row([])]),
+			'pfblockernggroupsv4'   => self::gsec([0 => $row(['agateway_in' => 'LOCAL-SENTINEL-gw'])]),
+			'pfblockernggroupsv6'   => self::gsec([0 => $row([])]),
 			'pfblockerngblacklist' => self::blCurrent()['pfblockerngblacklist'],
 			'pfblockerngglobal'    => ['alertrefresh' => 'LOCAL-SENTINEL-alert'],
 		];
 		$inc = [
-			'pfblockernglistsv4'   => self::gsec([0 => $row(['SRCINT' => 'EVIL-iface', 'Script_Pre' => 'EVIL-script'])]),
-			'pfblockernglistsv6'   => self::gsec([0 => $row(['SRCINT' => 'EVIL-iface'])]),
+			'pfblockernggroupsv4'   => self::gsec([0 => $row(['AGATEWAY_IN' => 'EVIL-iface', 'Script_Pre' => 'EVIL-script'])]),
+			'pfblockernggroupsv6'   => self::gsec([0 => $row(['AGATEWAY_IN' => 'EVIL-iface'])]),
 			'pfblockerngblacklist' => ['blacklist_enable' => 'on', 'item' => [
 				0 => self::bitem('shallalist', '', ['Username' => 'EVIL-user', 'PASSWORD' => 'EVIL-pass']),
 				1 => self::bitem('ut1'),
@@ -334,8 +345,8 @@ final class SyncPolicyMergeTest extends TestCase
 
 		$out = $this->merge($inc, $cur);
 		$this->assertSame([
-			'pfblockernglistsv4'   => self::gsec([0 => $row(['srcint' => 'LOCAL-SENTINEL-srcint'])]),
-			'pfblockernglistsv6'   => self::gsec([0 => $row([])]),
+			'pfblockernggroupsv4'   => self::gsec([0 => $row(['agateway_in' => 'LOCAL-SENTINEL-gw'])]),
+			'pfblockernggroupsv6'   => self::gsec([0 => $row([])]),
 			'pfblockerngblacklist' => ['blacklist_enable' => 'on', 'item' => [
 				0 => self::bitem('shallalist', '', self::secrets('shalla')),
 				1 => self::bitem('ut1', '', self::secrets('ut1')),
@@ -359,9 +370,9 @@ final class SyncPolicyMergeTest extends TestCase
 	/** @return array<string,mixed> */
 	private static function keyFixture(bool $receiver): array
 	{
-		$row = ['aliasname' => 'GRP', 'action' => 'Deny_Inbound', 'row' => [0 => ['format' => 'auto', 'url' => 'https://feeds.example/x']]];
+		$row = ['aliasname' => 'GRP', 'action' => 'Deny_Inbound', 'item' => [0 => self::entry('GRP', 0)]];
 		return [
-			'pfblockernglistsv4'    => self::gsec([0 => $row + ($receiver ? ['srcint' => 'LOCAL-SENTINEL-srcint'] : [])]),
+			'pfblockernggroupsv4'    => self::gsec([0 => $row + ($receiver ? ['agateway_in' => 'LOCAL-SENTINEL-gw'] : [])]),
 			'pfblockerngafrica'     => ['config' => [0 => ['action' => 'Deny_Inbound']]],
 			'pfblockerngblacklist'  => ['blacklist_enable' => 'on', 'item' => [0 => self::bitem('shallalist', '', $receiver ? self::secrets('shalla') : [])]],
 			'pfblockerngglobal'     => ['feed_a' => 'on'],
@@ -382,12 +393,12 @@ final class SyncPolicyMergeTest extends TestCase
 			['pfblockerngblacklist', [], 'blacklist_', 'EVILVALUE'],
 			['pfblockerngblacklist', ['item', 0], 'ti', 'EVILVALUE'],
 			['pfblockerngblacklist', ['item'], 'r', self::bitem('evilvalue')],
-			['pfblockernglistsv4', ['config', 0], 'act', 'EVILVALUE'],
-			['pfblockernglistsv4', ['config', 0, 'row', 0], 'ur', 'EVILVALUE'],
-			['pfblockernglistsv4', ['config'], 'r', $row],
-			['pfblockernglistsv4', ['config'], 'r', ['aliasname' => 'GRP', 'action' => 'EVILVALUE']],
-			['pfblockernglistsv4', ['config'], 'r', ['aliasname' => 'bad alias', 'action' => 'EVILVALUE']],
-			['pfblockernglistsv4', ['config', 0, 'row'], 'f', ['format' => 'auto', 'url' => 'EVILVALUE']],
+			['pfblockernggroupsv4', ['config', 0], 'act', 'EVILVALUE'],
+			['pfblockernggroupsv4', ['config', 0, 'item', 0], 'co', 'EVILVALUE'],
+			['pfblockernggroupsv4', ['config'], 'r', $row],
+			['pfblockernggroupsv4', ['config'], 'r', ['aliasname' => 'GRP', 'action' => 'EVILVALUE']],
+			['pfblockernggroupsv4', ['config'], 'r', ['aliasname' => 'bad alias', 'action' => 'EVILVALUE']],
+			['pfblockernggroupsv4', ['config', 0, 'item'], 'f', ['kind' => 'country', 'code' => 'EVILVALUE']],
 			['pfblockerngafrica', ['config', 0], 'act', 'EVILVALUE'],
 		];
 		$cur  = self::keyFixture(TRUE);
@@ -418,7 +429,7 @@ final class SyncPolicyMergeTest extends TestCase
 	{
 		$positions = [
 			['pfblockerngsafesearch', []], ['pfblockerngblacklist', []], ['pfblockerngblacklist', ['item', 0]],
-			['pfblockernglistsv4', ['config', 0]], ['pfblockernglistsv4', ['config', 0, 'row', 0]],
+			['pfblockernggroupsv4', ['config', 0]], ['pfblockernggroupsv4', ['config', 0, 'item', 0]],
 			['pfblockerngafrica', ['config', 0]],
 		];
 		$cur  = self::keyFixture(TRUE);
@@ -440,17 +451,17 @@ final class SyncPolicyMergeTest extends TestCase
 		$cur = self::keyFixture(TRUE);
 		$inc = self::keyFixture(FALSE);
 		$inc['pfblockerngblacklist']['item'][0] += ["username\n" => 'EVIL-user', "password\n" => 'EVIL-pass'];
-		$inc['pfblockernglistsv4']['config'][0]["srcint\n"] = 'EVIL-iface';
+		$inc['pfblockernggroupsv4']['config'][0]["agateway_in\n"] = 'EVIL-iface';
 
 		$this->assertSame($this->merge(self::keyFixture(FALSE), $cur), $this->merge($inc, $cur));
 	}
 
-	// Group, feed and provider lists are positional: a named child would not round-trip as a list row.
+	// Group, entry and provider lists are positional: a named child would not round-trip as a list row.
 	public function testNamedKeysAtListPositionsAreIgnored(): void
 	{
 		$positions = [
-			['pfblockernglistsv4', ['config'], ['aliasname' => 'NAMED', 'action' => 'EVILVALUE']],
-			['pfblockernglistsv4', ['config', 0, 'row'], ['format' => 'auto', 'url' => 'EVILVALUE']],
+			['pfblockernggroupsv4', ['config'], ['aliasname' => 'NAMED', 'action' => 'EVILVALUE']],
+			['pfblockernggroupsv4', ['config', 0, 'item'], ['kind' => 'country', 'code' => 'EVILVALUE']],
 			['pfblockerngblacklist', ['item'], self::bitem('evilvalue')],
 			['pfblockerngafrica', ['config'], ['action' => 'EVILVALUE']],
 		];
@@ -470,9 +481,9 @@ final class SyncPolicyMergeTest extends TestCase
 	// ---- row 3: G sections ------------------------------------------------------------------
 
 	/** @return array<string,mixed> */
-	private static function feed(string $alias, int $n, string $v = ''): array
+	private static function entry(string $alias, int $n, string $v = ''): array
 	{
-		return ['format' => 'auto', 'state' => 'Enabled', 'url' => "https://feeds.example/{$alias}/{$n}{$v}", 'header' => "Hdr{$alias}{$n}"];
+		return ['kind' => 'country', 'state' => 'Enabled', 'code' => "{$alias}{$n}", 'name' => "Name {$n}{$v}"];
 	}
 
 	/** @return array<string,mixed> */
@@ -481,22 +492,21 @@ final class SyncPolicyMergeTest extends TestCase
 		return [
 			'aliasname' => $alias,
 			'action'    => "Deny_Inbound{$v}",
-			'cron'      => "EveryDay{$v}",
-			'row'       => $rows ?? [0 => self::feed($alias, 0, $v), 1 => self::feed($alias, 1, $v)],
+			'sort'      => "sort{$v}",
+			'item'      => $rows ?? [0 => self::entry($alias, 0, $v), 1 => self::entry($alias, 1, $v)],
 		] + $locals;
 	}
 
 	/** @return array<string,string> */
 	private static function glocals(string $alias): array
 	{
-		return self::locals($alias, ['srcint', 'agateway_in', 'agateway_out']);
+		return self::locals($alias, ['agateway_in', 'agateway_out']);
 	}
 
 	/** @return array<string,string> the editor's defaults for a row created by sync */
 	private static function gdefaults(string $section): array
 	{
-		return ['srcint' => '']
-			+ ($section === 'pfblockerngdnsbl' ? [] : ['agateway_in' => 'default', 'agateway_out' => 'default']);
+		return $section === 'pfblockernggroupsdnsbl' ? [] : ['agateway_in' => 'default', 'agateway_out' => 'default'];
 	}
 
 	/** @param array<int|string,mixed> $rows @return array<string,mixed> */
@@ -511,7 +521,7 @@ final class SyncPolicyMergeTest extends TestCase
 		$cur = [$section => self::gsec([0 => self::grow('Alpha', '', self::glocals('Alpha'))])];
 		$inc = [$section => self::gsec([
 			0 => self::grow('Alpha'),
-			1 => self::grow('Beta', '', ['srcint' => 'SENDER-srcint-Beta', 'agateway_in' => 'SENDER-gw-Beta']),
+			1 => self::grow('Beta', '', ['agateway_out' => 'SENDER-gw-out-Beta', 'agateway_in' => 'SENDER-gw-Beta']),
 		])];
 
 		$out = $this->merge($inc, $cur);
@@ -522,7 +532,7 @@ final class SyncPolicyMergeTest extends TestCase
 		$this->assertStringNotContainsString('SENDER-', serialize($out));
 	}
 
-	/** @return array<string, array{0: ?string, 1: string, 2: ?string, 3: bool, 4?: string}> the receiver's script (NULL: no such feed), the sender's, the one after the merge, whether the sender's is reported ignored, the field (script_pre) */
+	/** @return array<string, array{0: ?string, 1: string, 2: ?string, 3: bool, 4?: string}> the receiver's script (NULL: no such feed or entry), the sender's, the one after the merge, whether the sender's is reported ignored, the field (script_pre) */
 	public static function scripts(): array
 	{
 		$shipped = 'ip_pre_pfB_ProjectHoneyPot.star';
@@ -540,94 +550,35 @@ final class SyncPolicyMergeTest extends TestCase
 		];
 	}
 
-	/** Issue #5136: a script pfBlockerNG ships is on every install, so it fills an empty selection; nothing else of a feed's scripts syncs. */
+	/** Issue #5136: a script pfBlockerNG ships is on every install, so it fills an empty selection; no other script of a feed or an entry syncs. */
 	#[DataProvider('scripts')]
 	public function testAShippedScriptFillsAnEmptySelectionAndNothingElseDoes(?string $current, string $incoming, ?string $expected, bool $ignored,
 		string $field = 'script_pre'): void
 	{
-		$group = static fn (array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound', 'row' => $rows]])];
-		$row = ['header' => 'Pot', 'url' => 'https://pot.example/'];
+		$group = static fn (array $rows): array => ['pfblockernggroupsv4' => self::gsec([0 => ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound', 'item' => $rows]]),
+			'pfblockerngfeedsv4' => self::gsec($rows)];
+		$row = ['kind' => 'country', 'code' => 'Pot', 'id' => '6f1e4ab2-93c5-4d07-8a1b-2c3d4e5f6071'];
 		$cur = $group($current === NULL ? [] : [0 => $row + [$field => $current]]);
 		$inc = $group([0 => $row + [$field => $incoming]]);
 
 		$out = pfb_sync_policy_merge($inc, $cur, $skipped);
 
-		$this->assertSame($expected, $out['pfblockernglistsv4']['config'][0]['row'][0][$field] ?? NULL);
-		$this->assertSame($ignored ? ["installedpackages/pfblockernglistsv4/config/0/row/0/{$field}"] : [], $skipped);
+		$this->assertSame($expected, $out['pfblockernggroupsv4']['config'][0]['item'][0][$field] ?? NULL, 'an entry');
+		$this->assertSame($expected, $out['pfblockerngfeedsv4']['config'][0][$field] ?? NULL, 'a feed');
+		$this->assertSame($ignored ? ["installedpackages/pfblockerngfeedsv4/config/0/{$field}", "installedpackages/pfblockernggroupsv4/config/0/item/0/{$field}"] : [], $skipped);
 		$this->assertSame($out, pfb_sync_policy_merge($inc, $out), 'a second merge changes nothing');
 	}
 
-	/** @return array<string, array{0: ?array<string, string>, 1: array<string, string>, 2: array<string, string>, 3: bool}> the receiver's cells (NULL: no such feed), the sender's, the ones after the merge, whether the sender's choice of the catalog's script is reported ignored */
-	public static function catalogScripts(): array
-	{
-		$shipped = 'ip_pre_pfB_ProjectHoneyPot.star';
-		$on = ['script_pre' => $shipped, 'catalog_script' => 'on'];
-		$none = ['script_pre' => '', 'catalog_script' => ''];
-		$mine = ['script_pre' => 'ip_pre_mine.star', 'catalog_script' => ''];
-		return [
-			'a new feed takes it'                                    => [NULL, $on, $on, FALSE],
-			'a feed without a script takes it'                       => [$none, $on, $on, FALSE],
-			'a feed with the same script takes it'                   => [['script_pre' => $shipped], $on, $on, FALSE],
-			'a feed that has it keeps it'                            => [$on, $on, $on, FALSE],
-			'the administrator\'s own script stays'                  => [$mine, $on, $mine, TRUE],
-			'and stays on a feed that never had the choice'          => [['script_pre' => 'ip_pre_mine.star'], $on, ['script_pre' => 'ip_pre_mine.star'], TRUE],
-			'the catalog\'s stays when only the saved name differs'  => [['script_pre' => 'ip_pre_pfB_Old.star', 'catalog_script' => 'on'], $on, ['script_pre' => 'ip_pre_pfB_Old.star', 'catalog_script' => 'on'], FALSE],
-			'a sender that has a script of its own ends it'          => [$on, ['script_pre' => 'ip_pre_its.star', 'catalog_script' => ''], ['script_pre' => $shipped, 'catalog_script' => ''], FALSE],
-		];
-	}
-
-	/** Issue #5692: the catalog's script, like one we ship, is chosen only where the receiver has no other script; the ID and the source are the sender's. */
-	#[DataProvider('catalogScripts')]
-	public function testTheCatalogsScriptIsChosenOnlyWhereTheReceiverHasNoOtherScript(?array $current, array $incoming, array $expected, bool $ignored): void
-	{
-		$group = static fn (array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound', 'row' => $rows]])];
-		$row = ['header' => 'Pot', 'url' => 'https://pot.example/'];
-		$catalog = ['catalog_feed' => 'pot', 'catalog_source' => 'on'];
-		$inc = $group([0 => $row + $catalog + $incoming]);
-
-		$out = pfb_sync_policy_merge($inc, $group($current === NULL ? [] : [0 => $row + $current]), $skipped);
-
-		$merged = $out['pfblockernglistsv4']['config'][0]['row'][0];
-		ksort($merged);
-		$want = $row + $catalog + $expected;
-		ksort($want);
-		$this->assertSame($want, $merged);
-		$this->assertSame($ignored, in_array('installedpackages/pfblockernglistsv4/config/0/row/0/catalog_script', $skipped, TRUE));
-		$this->assertSame($out, pfb_sync_policy_merge($inc, $out), 'a second merge changes nothing');
-	}
-
-	/** Issue #5976: a feed's own script follows it by its header when the sender moves, adds and removes feeds. */
+	/** Issue #5976: the script of a country follows it by its code when the sender moves, adds and removes entries. */
 	#[DataProvider('groupSections')]
-	public function testAFeedKeepsItsOwnScriptWhereverTheSenderPutsIt(string $section): void
+	public function testAnEntryKeepsItsOwnScriptWhereverTheSenderPutsIt(string $section): void
 	{
 		$mine = static fn (string $name): array => ['script_pre' => "ip_pre_{$name}.sh"];
-		$cur = [$section => self::gsec([0 => self::grow('G', '', self::glocals('G'), [0 => self::feed('G', 0) + $mine('zero'), 1 => self::feed('G', 1) + $mine('one')])])];
-		$inc = [$section => self::gsec([0 => self::grow('G', '', [], [0 => self::feed('G', 2), 1 => self::feed('G', 0, '-v2')])])];
+		$cur = [$section => self::gsec([0 => self::grow('G', '', self::glocals('G'), [0 => self::entry('G', 0) + $mine('zero'), 1 => self::entry('G', 1) + $mine('one')])])];
+		$inc = [$section => self::gsec([0 => self::grow('G', '', [], [0 => self::entry('G', 2), 1 => self::entry('G', 0, '-v2')])])];
 
-		$this->assertSame([$section => self::gsec([0 => self::grow('G', '', self::glocals('G'), [0 => self::feed('G', 2), 1 => self::feed('G', 0, '-v2') + $mine('zero')])])],
+		$this->assertSame([$section => self::gsec([0 => self::grow('G', '', self::glocals('G'), [0 => self::entry('G', 2), 1 => self::entry('G', 0, '-v2') + $mine('zero')])])],
 			$this->merge($inc, $cur));
-	}
-
-	/** The store keeps rows that share a header (issue #5823): each has its own script, by its place among them. */
-	public function testRowsThatShareAHeaderKeepEachTheirOwnScript(): void
-	{
-		$row = static fn (string $url, string $script): array => ['header' => 'X', 'url' => $url] + ($script === '' ? [] : ['script_pre' => $script]);
-		$group = static fn (array $locals, array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => self::grow('G', '', $locals, $rows)])];
-		$mine = [$row('a', 'ip_pre_one.sh'), $row('b', ''), $row('c', 'ip_pre_three.sh')];
-
-		$this->assertSame($group([], $mine), $this->merge($group([], [$row('a', ''), $row('b', ''), $row('c', '')]), $group([], $mine)));
-	}
-
-	/** Issue #5976: a sender, or a receiver, that still has the script on the group gives it to each feed. */
-	public function testAScriptOfTheGroupIsMergedAsItsFeeds(): void
-	{
-		$shipped = 'ip_pre_pfB_ProjectHoneyPot.star';
-		$rows = [0 => self::feed('G', 0), 1 => self::feed('G', 1)];
-		$group = static fn (array $locals, array $rows): array => ['pfblockernglistsv4' => self::gsec([0 => self::grow('G', '', $locals, $rows)])];
-		$with = static fn (string $script): array => array_map(static fn (array $row): array => $row + ['script_pre' => $script], $rows);
-
-		$this->assertSame($group([], $with($shipped)), $this->merge($group(['script_pre' => $shipped], $rows), $group([], $rows)), 'the sender\'s');
-		$this->assertSame($group([], $with('ip_pre_mine.sh')), $this->merge($group([], $rows), $group(['script_pre' => 'ip_pre_mine.sh'], $rows)), 'the receiver\'s');
 	}
 
 	#[DataProvider('groupSections')]
@@ -716,56 +667,51 @@ final class SyncPolicyMergeTest extends TestCase
 	}
 
 	#[DataProvider('groupSections')]
-	public function testFeedRowListIsReplacedByTheIncomingList(string $section): void
+	public function testTheEntriesAreReplacedByTheIncomingOnes(string $section): void
 	{
-		$f   = static fn (int $n, string $v = ''): array => self::feed('Alpha', $n, $v);
+		$f   = static fn (int $n, string $v = ''): array => self::entry('Alpha', $n, $v);
 		$cur = static fn (array $rows): array => [$section => self::gsec([0 => self::grow('Alpha', '', self::glocals('Alpha'), $rows)])];
 
-		// feed removed (the middle one) and updated
+		// one removed (the middle one) and one updated
 		$this->assertSame(
 			$cur([0 => $f(0), 2 => $f(2, '-v2')]),
 			$this->merge($cur([0 => $f(0), 2 => $f(2, '-v2')]), $cur([0 => $f(0), 1 => $f(1), 2 => $f(2)]))
 		);
-		// feed added
+		// one added
 		$this->assertSame(
 			$cur([0 => $f(0), 1 => $f(1), 2 => $f(2), 3 => $f(3)]),
 			$this->merge($cur([0 => $f(0), 1 => $f(1), 2 => $f(2), 3 => $f(3)]), $cur([0 => $f(0)]))
 		);
-		// all feeds removed: the incoming empty list stays an empty list
+		// all removed: the incoming empty list stays an empty list
 		$this->assertSame($cur([]), $this->merge($cur([]), $cur([0 => $f(0), 1 => $f(1)])));
 	}
 
-	/** Issue #4983: a feed's request headers, such as a Bearer token's, are a list in its row. The receiver takes the sender's whole list. */
-	#[DataProvider('groupSections')]
+	/** Issue #4983: a feed's request headers, such as a Bearer token's, are a list in it. The receiver takes the sender's whole list. */
+	#[DataProvider('feedSections')]
 	public function testAFeedsRequestHeadersFollowTheSender(string $section): void
 	{
+		$feed = ['id' => '6f1e4ab2-93c5-4d07-8a1b-2c3d4e5f6071', 'name' => 'a', 'srcint' => ''];
 		$bearer = ['name' => 'Authorization', 'value' => 'Bearer {token}'];
-		$headers = static fn(array ...$items): array => [['headers' => ['item' => $items], 'credential' => 'paid'] + self::feed('a', 0)];
-		$merge = fn(array $in, array $cur): array => $this->merge([$section => self::gsec([self::grow('a', '', [], $in)])],
-			[$section => self::gsec([self::grow('a', '', [], $cur)])])[$section]['config'][0]['row'];
+		$headers = static fn(array ...$items): array => ['headers' => ['item' => $items], 'credential' => 'paid'] + $feed;
+		$merge = fn(array $in, array ...$cur): array => $this->merge([$section => self::gsec([$in])], [$section => self::gsec($cur)])[$section]['config'][0];
 
-		$this->assertEquals($headers($bearer), $merge($headers($bearer), [self::feed('a', 0)]), 'headers new to the receiver');
+		$this->assertEquals($headers($bearer), $merge($headers($bearer), $feed), 'headers new to the receiver');
 		$this->assertEquals($headers($bearer), $merge($headers($bearer), $headers(['name' => 'X-Old', 'value' => '1'], ['name' => 'X-Older', 'value' => '2'])),
 			'a list the sender shortened');
-		$this->assertEquals([self::feed('a', 0)], $merge([self::feed('a', 0)], $headers($bearer)), 'headers the sender removed');
+		$this->assertEquals($feed, $merge($feed, $headers($bearer)), 'headers the sender removed');
 		$zero = ['name' => 'X-Zero', 'value' => '0'];
-		$this->assertSame($headers(['name' => 'X-Empty', 'value' => ''], $zero)[0]['headers'], $merge($headers(['name' => 'X-Empty', 'value' => []], $zero), [])[0]['headers'],
+		$this->assertSame($headers(['name' => 'X-Empty', 'value' => ''], $zero)['headers'], $merge($headers(['name' => 'X-Empty', 'value' => []], $zero))['headers'],
 			'an empty value, sent as an empty array, is stored as text');
 	}
 
 	#[DataProvider('groupSections')]
-	public function testEmptyFeedHeaderPassesAndEmptyFeedRowsAreCopiedAsEmptyString(string $section): void
+	public function testAnEmptyCellOfAnEntryIsStoredAsTextAndAnEmptyEntryIsLeftOut(string $section): void
 	{
-		$feed0 = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feeds.example/Beta/0', 'header' => ''];
-		$feed1 = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feeds.example/Beta/1', 'header' => []];
-		$inc   = [$section => self::gsec([0 => self::grow('Beta', '', [], [0 => $feed0, 1 => $feed1, 2 => '', 3 => []])])];
+		$entry = self::entry('Beta', 0);
+		$inc   = [$section => self::gsec([0 => self::grow('Beta', '', [], [0 => $entry, 1 => ['name' => []] + self::entry('Beta', 1), 2 => '', 3 => []])])];
 
-		$this->assertSame([$section => self::gsec([0 => self::grow('Beta', '', self::gdefaults($section), [
-			0 => $feed0,
-			1 => ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feeds.example/Beta/1', 'header' => ''],
-			2 => '',
-			3 => '',
-		])])], $this->merge($inc, []));
+		$this->assertSame([$section => self::gsec([0 => self::grow('Beta', '', self::gdefaults($section), [0 => $entry, 1 => ['name' => ''] + self::entry('Beta', 1)])])],
+			$this->merge($inc, []));
 	}
 
 	// ---- row 4: M config/0 maps -------------------------------------------------------------
@@ -788,24 +734,6 @@ final class SyncPolicyMergeTest extends TestCase
 		$this->assertSame($gwOnly, $this->merge([$section => ['config' => []]], $cur), 'incoming empty config');
 		$this->assertSame($gwOnly, $this->merge([$section => []], $cur), 'incoming empty section');
 		$this->assertSame($gwOnly, $this->merge([], $cur), 'incoming section missing');
-	}
-
-	#[DataProvider('mapSections')]
-	public function testMapFeedRowListReplacedAndInjectedGatewaysIgnored(string $section): void
-	{
-		$f   = static fn (int $n, string $v = ''): array => self::feed('Region', $n, $v);
-		$cur = [$section => ['config' => [0 => [
-			'agateway_in' => 'LOCAL-GW-IN', 'aliasname' => 'Region', 'row' => [0 => $f(0), 1 => $f(1)],
-		]]]];
-		$inc = [$section => ['config' => [0 => [
-			'aliasname' => 'Region', 'agateway_in' => 'EVIL_GW', 'agateway_out' => 'EVIL_GW_OUT', 'row' => [0 => $f(0, '-v2')],
-		]]]];
-
-		$out = $this->merge($inc, $cur);
-		$this->assertSame([$section => ['config' => [0 => [
-			'agateway_in' => 'LOCAL-GW-IN', 'aliasname' => 'Region', 'row' => [0 => $f(0, '-v2')],
-		]]]], $out);
-		$this->assertStringNotContainsString('EVIL', serialize($out));
 	}
 
 	// ---- row 5: F global --------------------------------------------------------------------
@@ -941,7 +869,7 @@ final class SyncPolicyMergeTest extends TestCase
 				$incoming ? self::incMap($section) : self::curMap($section),
 				!$incoming
 			);
-			if (self::kind($section) === 'G') {
+			if (in_array($section, PFB_GROUPS_SECTIONS, TRUE)) {
 				$out[$section]['config'][1] = $incoming
 					? self::grow('Delta')
 					: self::grow('Echo', '', self::glocals('Echo'));
@@ -979,7 +907,7 @@ final class SyncPolicyMergeTest extends TestCase
 		$this->assertSame($once, $this->merge($reversedInc, $once));
 	}
 
-	public function testOutputHoldsOnlyTheNineteenSectionsInSyncOrder(): void
+	public function testOutputHoldsOnlyTheSyncedSectionsInTheirOrder(): void
 	{
 		$inc = [
 			'status'                   => 'ok',
@@ -1030,22 +958,22 @@ final class SyncPolicyMergeTest extends TestCase
 		$ip   = str_repeat('a', 24);
 		$dns  = str_repeat('b', 40);
 		$inc  = [
-			'pfblockernglistsv4' => self::gsec([0 => ['aliasname' => $ip]]),
-			'pfblockernglistsv6' => self::gsec([0 => ['aliasname' => $ip]]),
-			'pfblockerngdnsbl'   => self::gsec([0 => ['aliasname' => $dns]]),
+			'pfblockernggroupsv4' => self::gsec([0 => ['aliasname' => $ip]]),
+			'pfblockernggroupsv6' => self::gsec([0 => ['aliasname' => $ip]]),
+			'pfblockernggroupsdnsbl'   => self::gsec([0 => ['aliasname' => $dns]]),
 		];
 
 		$out = $this->merge($inc, []);
-		$this->assertSame($ip, $out['pfblockernglistsv4']['config'][0]['aliasname']);
-		$this->assertSame($ip, $out['pfblockernglistsv6']['config'][0]['aliasname']);
-		$this->assertSame($dns, $out['pfblockerngdnsbl']['config'][0]['aliasname']);
+		$this->assertSame($ip, $out['pfblockernggroupsv4']['config'][0]['aliasname']);
+		$this->assertSame($ip, $out['pfblockernggroupsv6']['config'][0]['aliasname']);
+		$this->assertSame($dns, $out['pfblockernggroupsdnsbl']['config'][0]['aliasname']);
 	}
 
 	// The legacy `infolists` tag is deleted by the category editor: row-local, so neither side's subtree travels.
 	public function testLegacyInfolistsSubtreeIsRowLocalIgnoredFromSenderKeptOnReceiver(): void
 	{
 		$legacy = ['row' => [0 => ['EVIL-legacy' => 'EVIL-value']]];
-		foreach (['pfblockernglistsv4', 'pfblockerngafrica'] as $section) {
+		foreach (['pfblockernggroupsv4', 'pfblockerngafrica'] as $section) {
 			$row = static fn (array $extra): array => ['aliasname' => 'GRP', 'action' => 'Deny_Inbound'] + $extra;
 
 			$kept = $this->merge(

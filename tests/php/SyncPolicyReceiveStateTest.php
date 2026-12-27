@@ -47,7 +47,7 @@ final class SyncPolicyReceiveStateTest extends TestCase
 		$GLOBALS['pfb_test_logger_calls'] = [];
 		$GLOBALS['config']                = ['installedpackages' => [
 			'pfblockerngsafesearch' => ['safesearch_enable' => 'off'],
-			'pfblockerngsync'       => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockerngsync'       => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		]];
 		pfb_sync_receive_changed(FALSE);
 	}
@@ -105,7 +105,7 @@ final class SyncPolicyReceiveStateTest extends TestCase
 	{
 		return pfblockerng_plugin_xmlrpc_recv(['installedpackages' => [
 			'pfblockerngsafesearch' => ['safesearch_enable' => self::SENTINEL],
-			'pfblockerngsync'       => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockerngsync'       => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		]]);
 	}
 
@@ -221,7 +221,7 @@ final class SyncPolicyReceiveStateTest extends TestCase
 
 	public function testUnpublishableReceiveThatRemovesAGroupClosesNoLedgerEntry(): void
 	{
-		$GLOBALS['config']['installedpackages']['pfblockernglistsv4'] = ['config' => [0 => ['aliasname' => 'Bravo', 'action' => 'Deny_Inbound']]];
+		$GLOBALS['config']['installedpackages']['pfblockernggroupsv4'] = ['config' => [0 => ['aliasname' => 'Bravo', 'action' => 'Deny_Inbound']]];
 		pfb_sync_status_open('ip', 'pfB_Bravo_v4', 'download', 'seeded', $this->dir);
 		$this->breakPublication();
 

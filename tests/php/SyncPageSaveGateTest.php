@@ -64,7 +64,7 @@ final class SyncPageSaveGateTest extends TestCase
 		config_set_path(self::SECTION, [
 			'varsynconchanges' => 'manual',
 			'varsynctimeout'   => '150',
-			'syncscope'        => 'policy',
+			'syncscope'        => PFB_SYNC_POLICY,
 			'row'              => [self::STORED_ROW],
 		]);
 		$this->dbdir = sys_get_temp_dir() . '/pfb_sync_gate_' . bin2hex(random_bytes(4));
@@ -150,7 +150,7 @@ final class SyncPageSaveGateTest extends TestCase
 			pfb_test_page_eval($region, $scope + [
 				'pfb' => ['sconfig' => PfbConfig::readSection(self::SECTION), 'outpostdir' => $this->dbdir],
 				'pfb_sync_may_save' => isAllowedPage('system_hasync.php'),
-				'pconfig' => ['syncscope' => 'policy', 'varsynconchanges' => 'manual'],
+				'pconfig' => ['syncscope' => PFB_SYNC_POLICY, 'varsynconchanges' => 'manual'],
 			]);
 			return $GLOBALS['pfb_test_info_boxes'];
 		} finally {
@@ -285,7 +285,7 @@ final class SyncPageSaveGateTest extends TestCase
 		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => FALSE];
 		$before = config_get_path(self::SECTION);
 
-		$scope = $this->runSaveRegion(['syncscope' => 'policy'] + self::REPOINT_POST);
+		$scope = $this->runSaveRegion(['syncscope' => PFB_SYNC_POLICY] + self::REPOINT_POST);
 
 		$this->assertFalse($scope['pfb_test_redirected'], 'a refused Save must not complete');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'a refused Save must not write config.xml');

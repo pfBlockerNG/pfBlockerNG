@@ -61,7 +61,7 @@ final class SyncPolicyReceiveTest extends TestCase
 
 		pfb_sync_receive_changed(FALSE);
 		$this->assertFalse(pfb_sync_receive_changed(), 'the request-local flag must be reset before every test');
-		$this->seedReceiver('policy');
+		$this->seedReceiver(PFB_SYNC_POLICY);
 	}
 
 	protected function tearDown(): void
@@ -88,16 +88,16 @@ final class SyncPolicyReceiveTest extends TestCase
 	// ---- fixtures ----------------------------------------------------------------------
 
 	/** @return array<string,string> */
-	private static function feedRow(string $alias): array
+	private static function entry(string $alias): array
 	{
-		return ['format' => 'auto', 'state' => 'Enabled', 'url' => "https://feeds.example/{$alias}", 'header' => "Hdr{$alias}"];
+		return ['kind' => 'country', 'state' => 'Enabled', 'code' => "Code{$alias}", 'name' => "Name {$alias}"];
 	}
 
 	/** @return array<string,mixed> */
 	private static function groupRow(string $alias, bool $receiver): array
 	{
-		return ['aliasname' => $alias, 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'row' => [0 => self::feedRow($alias)]]
-			+ ($receiver ? ['srcint' => "LOCAL-SENTINEL-srcint-{$alias}", 'agateway_in' => "LOCAL-SENTINEL-gw-{$alias}"] : []);
+		return ['aliasname' => $alias, 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'item' => [0 => self::entry($alias)]]
+			+ ($receiver ? ['agateway_in' => "LOCAL-SENTINEL-gw-{$alias}"] : []);
 	}
 
 	/** @return array<string,mixed> */
@@ -105,15 +105,15 @@ final class SyncPolicyReceiveTest extends TestCase
 	{
 		return [
 			'aliasname' => 'Alpha', 'action' => self::NEW3, 'cron' => self::NEW2,
-			'row' => [0 => ['format' => 'auto', 'state' => 'Enabled', 'url' => self::NEW1, 'header' => 'HdrAlpha']],
-			'srcint' => 'EVIL-wan',
+			'item' => [0 => ['name' => self::NEW1] + self::entry('Alpha')],
+			'agateway_in' => 'EVIL-wan',
 		];
 	}
 
 	/** @return array<string,string> */
 	private static function item(string $xml, bool $receiver): array
 	{
-		return ['title' => "Title {$xml}", 'xml' => $xml, 'feed' => 'f', 'size' => '1', 'selected' => 'on']
+		return ['title' => "Title {$xml}", 'xml' => $xml, 'feed' => 'f', 'size' => '1']
 			+ ($receiver ? ['username' => "SECRET-user-{$xml}", 'password' => "SECRET-pass-{$xml}"] : []);
 	}
 
@@ -124,9 +124,9 @@ final class SyncPolicyReceiveTest extends TestCase
 			'pfblockerng'            => ['config' => [0 => [
 				'pfb_keep' => 'old', 'log_syslog' => 'LOCAL-SENTINEL-syslog', 'pfb_agg_types' => 'old-agg', 'zz_unknown' => 'UNKNOWN-zz',
 			]]],
-			'pfblockernglistsv4'     => ['config' => [0 => self::groupRow('Alpha', TRUE), 1 => self::groupRow('Bravo', TRUE)]],
-			'pfblockernglistsv6'     => ['config' => [0 => self::groupRow('Gamma', TRUE)]],
-			'pfblockerngdnsbl'       => ['config' => [0 => self::groupRow('Delta', TRUE), 1 => self::groupRow('Echo', TRUE)]],
+			'pfblockernggroupsv4'     => ['config' => [0 => self::groupRow('Alpha', TRUE), 1 => self::groupRow('Bravo', TRUE)]],
+			'pfblockernggroupsv6'     => ['config' => [0 => self::groupRow('Gamma', TRUE)]],
+			'pfblockernggroupsdnsbl'       => ['config' => [0 => self::groupRow('Delta', TRUE), 1 => self::groupRow('Echo', TRUE)]],
 			'pfblockerngblacklist'   => ['blacklist_enable' => 'on', 'blacklist_freq' => '12', 'item' => [
 				0 => self::item('shallalist', TRUE), 1 => self::item('ut1', TRUE),
 			]],
@@ -165,7 +165,7 @@ final class SyncPolicyReceiveTest extends TestCase
 			'pfb_keep' => self::NEW1, 'pfb_schedule_hour' => self::NEW2, 'pfb_schedule_minute' => self::NEW3,
 			'skipfeed' => [], 'log_syslog' => 'EVIL-syslog',
 		]]]];
-		foreach (['pfblockernglistsv4' => $v4, 'pfblockernglistsv6' => $v6, 'pfblockerngdnsbl' => $dnsbl] as $section => $aliases) {
+		foreach (['pfblockernggroupsv4' => $v4, 'pfblockernggroupsv6' => $v6, 'pfblockernggroupsdnsbl' => $dnsbl] as $section => $aliases) {
 			if ($aliases !== []) {
 				$payload[$section] = ['config' => $rows($aliases)];
 			}
@@ -178,7 +178,7 @@ final class SyncPolicyReceiveTest extends TestCase
 			'pfblockerngglobal'     => ['feed_foo' => [], 'alertrefresh' => 'EVIL-alert'],
 			'pfblockerngsafesearch' => ['safesearch_enable' => 'on'],
 			'pfblockerngsync'       => ['config' => [0 => [
-				'syncscope' => 'policy', 'row' => [0 => ['varsyncipaddress' => 'EVIL-host']],
+				'syncscope' => PFB_SYNC_POLICY, 'row' => [0 => ['varsyncipaddress' => 'EVIL-host']],
 			]]],
 		];
 	}
@@ -186,25 +186,25 @@ final class SyncPolicyReceiveTest extends TestCase
 	/** @return array<string,array<string,mixed>> section => the receiver's expected stored subtree after senderSections() */
 	private static function expectedAfterDefaultReceive(): array
 	{
-		$rec = self::receiverSections('policy');
+		$rec = self::receiverSections(PFB_SYNC_POLICY);
 		$alpha = [
 			'aliasname' => 'Alpha', 'action' => 'MiXeD', 'cron' => '007',
-			'row' => [0 => ['format' => 'auto', 'state' => 'Enabled', 'url' => ' lead/trail space ', 'header' => 'HdrAlpha']],
-			'srcint' => 'LOCAL-SENTINEL-srcint-Alpha', 'agateway_in' => 'LOCAL-SENTINEL-gw-Alpha',
+			'item' => [0 => ['kind' => 'country', 'state' => 'Enabled', 'code' => 'CodeAlpha', 'name' => ' lead/trail space ']],
+			'agateway_in' => 'LOCAL-SENTINEL-gw-Alpha',
 		];
 		$foxtrot = self::groupRow('Foxtrot', FALSE)
-			+ ['srcint' => '', 'agateway_in' => 'default', 'agateway_out' => 'default'];
+			+ ['agateway_in' => 'default', 'agateway_out' => 'default'];
 
 		return [
 			'pfblockerng' => ['config' => [0 => [
 				'pfb_keep' => ' lead/trail space ', 'log_syslog' => 'LOCAL-SENTINEL-syslog', 'zz_unknown' => 'UNKNOWN-zz',
 				'pfb_schedule_hour' => '007', 'pfb_schedule_minute' => 'MiXeD', 'skipfeed' => '',
 			]]],
-			'pfblockernglistsv4'    => ['config' => [0 => $alpha, 1 => $foxtrot]],
-			'pfblockernglistsv6'    => [],
-			'pfblockerngdnsbl'      => ['config' => [0 => $rec['pfblockerngdnsbl']['config'][0]]],
+			'pfblockernggroupsv4'    => ['config' => [0 => $alpha, 1 => $foxtrot]],
+			'pfblockernggroupsv6'    => [],
+			'pfblockernggroupsdnsbl'      => ['config' => [0 => $rec['pfblockernggroupsdnsbl']['config'][0]]],
 			'pfblockerngblacklist'  => ['blacklist_enable' => 'on', 'item' => [0 => [
-				'title' => 'New Title', 'xml' => 'shallalist', 'feed' => 'f', 'size' => '1', 'selected' => 'on',
+				'title' => 'New Title', 'xml' => 'shallalist', 'feed' => 'f', 'size' => '1',
 				'username' => 'SECRET-user-shallalist', 'password' => 'SECRET-pass-shallalist',
 			]]],
 			'pfblockerngglobal'     => ['feed_foo' => '', 'alertrefresh' => 'LOCAL-SENTINEL-alert'],
@@ -330,13 +330,13 @@ final class SyncPolicyReceiveTest extends TestCase
 	/** @return array<string,array{string}> */
 	public static function receiverScopes(): array
 	{
-		return ['policy' => ['policy'], 'all' => ['all'], 'lists' => ['lists']];
+		return ['policy' => [PFB_SYNC_POLICY], 'all' => ['all'], 'lists' => ['lists']];
 	}
 
 	/** @return array<string,array{array<string,mixed>,bool}> */
 	public static function legacyPayloads(): array
 	{
-		$receiver = self::receiverSections('policy');
+		$receiver = self::receiverSections(PFB_SYNC_POLICY);
 		unset($receiver['pfblockerngsync']);
 
 		return [
@@ -366,11 +366,11 @@ final class SyncPolicyReceiveTest extends TestCase
 			'section is a scalar'                    => ['sender', 'pfblockerngglobal', 'EVILVALUE'],
 			'leaf is an int'                         => ['sender', 'pfblockerngglobal/feed_foo', 5],
 			'non-empty array at a scalar key'        => ['sender', 'pfblockerngglobal/feed_foo', ['EVILVALUE']],
-			'empty aliasname'                        => ['sender', 'pfblockernglistsv4/config/0/aliasname', ''],
-			'aliasname with a non-word character'    => ['sender', 'pfblockernglistsv4/config/0/aliasname', 'EVILVALUE-bad'],
-			'duplicate aliasname on the sender'      => ['sender', 'pfblockernglistsv4/config/1/aliasname', 'Alpha'],
-			'duplicate aliasname on the receiver'    => ['receiver', 'pfblockernglistsv4/config/1/aliasname', 'Alpha'],
-			'feed header the apply would change'     => ['sender', 'pfblockernglistsv4/config/0/row/0/header', 'EVILVALUE x'],
+			'empty aliasname'                        => ['sender', 'pfblockernggroupsv4/config/0/aliasname', ''],
+			'aliasname with a non-word character'    => ['sender', 'pfblockernggroupsv4/config/0/aliasname', 'EVILVALUE-bad'],
+			'duplicate aliasname on the sender'      => ['sender', 'pfblockernggroupsv4/config/1/aliasname', 'Alpha'],
+			'duplicate aliasname on the receiver'    => ['receiver', 'pfblockernggroupsv4/config/1/aliasname', 'Alpha'],
+			'feed name the apply would change'       => ['sender', 'pfblockerngfeedsv4/config/0', ['id' => '6f1e4ab2-93c5-4d07-8a1b-2c3d4e5f6071', 'name' => 'EVILVALUE x']],
 			'blacklist item with an empty xml'       => ['sender', 'pfblockerngblacklist/item/0/xml', ''],
 			'duplicate blacklist xml'                => ['sender', 'pfblockerngblacklist/item/1/xml', 'shallalist'],
 		];
@@ -425,9 +425,9 @@ final class SyncPolicyReceiveTest extends TestCase
 
 		$this->assertSame([
 			'installedpackages/pfblockerng',
-			'installedpackages/pfblockernglistsv4',
-			'installedpackages/pfblockernglistsv6',
-			'installedpackages/pfblockerngdnsbl',
+			'installedpackages/pfblockernggroupsv4',
+			'installedpackages/pfblockernggroupsv6',
+			'installedpackages/pfblockernggroupsdnsbl',
 			'installedpackages/pfblockerngblacklist',
 			'installedpackages/pfblockerngglobal',
 		], array_keys($result), 'exactly the changed installedpackages paths: no control or status key, unchanged sections omitted');
@@ -451,13 +451,13 @@ final class SyncPolicyReceiveTest extends TestCase
 	/** Issue #5136: a group that is new here arrives with the shipped script the sender selected; both nodes then hold one policy. */
 	public function testAReceivedNewGroupHasItsShippedScriptAndTheReceiverHoldsTheSendersPolicy(): void
 	{
-		$sender = ['pfblockernglistsv4' => ['config' => [0 => ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound',
-			'row' => [0 => ['header' => 'Pot', 'script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star']]]]],
-			'pfblockerngsync' => ['config' => [0 => ['syncscope' => 'policy']]]];
+		$sender = ['pfblockernggroupsv4' => ['config' => [0 => ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound',
+			'item' => [0 => ['kind' => 'country', 'code' => 'NL', 'script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star']]]]],
+			'pfblockerngsync' => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]]];
 
 		$this->receive($sender);
 
-		$this->assertSame('ip_pre_pfB_ProjectHoneyPot.star', config_get_path('installedpackages/pfblockernglistsv4/config/0/row/0/script_pre'));
+		$this->assertSame('ip_pre_pfB_ProjectHoneyPot.star', config_get_path('installedpackages/pfblockernggroupsv4/config/0/item/0/script_pre'));
 		$last = $this->state()['last'];
 		$this->assertSame([], $last['ignored']);
 		$this->assertSame($last['incoming_digest'], $last['accepted_digest']);
@@ -495,14 +495,14 @@ final class SyncPolicyReceiveTest extends TestCase
 	 */
 	private function persistEmptyListContainers(): void
 	{
-		$this->assertSame([], config_get_path('installedpackages/pfblockernglistsv4/config/1/row'), 'precondition: Foxtrot stored an empty row list');
-		$this->assertSame(['config' => []], config_get_path('installedpackages/pfblockernglistsv6'), 'precondition: v6 stored an empty group list');
-		unset($GLOBALS['config']['installedpackages']['pfblockernglistsv4']['config'][1]['row']);
-		$GLOBALS['config']['installedpackages']['pfblockernglistsv6'] = '';
+		$this->assertSame([], config_get_path('installedpackages/pfblockernggroupsv4/config/1/item'), 'precondition: Foxtrot stored an empty list of entries');
+		$this->assertSame(['config' => []], config_get_path('installedpackages/pfblockernggroupsv6'), 'precondition: v6 stored an empty group list');
+		unset($GLOBALS['config']['installedpackages']['pfblockernggroupsv4']['config'][1]['item']);
+		$GLOBALS['config']['installedpackages']['pfblockernggroupsv6'] = '';
 	}
 
 	/**
-	 * Scenario: the sender's disk still holds an empty <config></config> and a group's <row></row>.
+	 * Scenario: the sender's disk still holds an empty <config></config> and a group's <item></item>.
 	 * Given the receiver stored the first receive and pfSense rewrote and reread its config.xml,
 	 * When the same payload arrives again (the client's retry or the next sync),
 	 * Then nothing is reported changed, no apply starts, and the node keeps suppressing its echo.
@@ -510,8 +510,8 @@ final class SyncPolicyReceiveTest extends TestCase
 	public function testEmptyListContainersSettleOnceTheStoredReceiveIsReread(): void
 	{
 		$payload = self::senderSections();
-		$payload['pfblockernglistsv6'] = ['config' => []];
-		$payload['pfblockernglistsv4']['config'][1]['row'] = [];
+		$payload['pfblockernggroupsv6'] = ['config' => []];
+		$payload['pfblockernggroupsv4']['config'][1]['item'] = [];
 		$this->assertNotSame([], $this->receive($payload), 'before-state: the first receive changes the receiver');
 		pfblockerng_plugin_xmlrpc_recv_done(NULL);
 		$GLOBALS['pfb_test_mwexec_bg'] = [];
@@ -528,18 +528,18 @@ final class SyncPolicyReceiveTest extends TestCase
 	}
 
 	/**
-	 * A group whose row list holds one empty entry reads back from config.xml once as `row => []`
+	 * A group whose list of entries holds one empty entry reads back from config.xml once as `item => []`
 	 * with the key present (pfsense/pfsense xmlparse.inc @9363ac5b), not as the settled shape; the
 	 * suppression digest must normalise what the node stores, not hash it raw.
 	 */
 	public function testSuppressionHoldsAfterASingleReparseOfAnEmptyRowEntry(): void
 	{
 		$payload = self::senderSections();
-		$payload['pfblockernglistsv4']['config'][1]['row'] = [0 => []];
+		$payload['pfblockernggroupsv4']['config'][1]['item'] = [0 => []];
 		$this->assertNotSame([], $this->receive($payload), 'before-state: the first receive changes the receiver');
 		$this->assertTrue(pfb_sync_receive_suppressed(), 'before-state: suppressed right after the receive');
 
-		$GLOBALS['config']['installedpackages']['pfblockernglistsv4']['config'][1]['row'] = [];
+		$GLOBALS['config']['installedpackages']['pfblockernggroupsv4']['config'][1]['item'] = [];
 
 		$this->assertTrue(pfb_sync_receive_suppressed(), 'the reparsed policy still equals the accepted one');
 	}
@@ -768,9 +768,9 @@ final class SyncPolicyReceiveTest extends TestCase
 		$this->assertFalse($this->syncAttempted(), 'before-state: suppressed after the receive');
 
 		config_set_path('installedpackages/pfblockerngglobal/alertrefresh', 'edited-locally');
-		config_set_path('installedpackages/pfblockernglistsv4/config/0/srcint', 'edited-locally');
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0/agateway_in', 'edited-locally');
 
-		$this->assertSame($scope !== 'policy', $this->syncAttempted(), "scope {$scope}");
+		$this->assertSame($scope !== PFB_SYNC_POLICY, $this->syncAttempted(), "scope {$scope}");
 	}
 
 	#[DataProvider('receiverScopes')]

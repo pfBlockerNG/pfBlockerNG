@@ -208,7 +208,7 @@ Authorization = property of **write**, not call site (generalises
     per-feed-row and per-continent fields remain foreign; their direct reads pass
     through `pfb_dnsbl_toggle_enabled()` so they share the registered vocabulary.
   - **`sync/syncscope` (issue #3452).** The Sync page's opt-out checkbox became a plain-string
-    select, `policy` | `all` | `lists`, default `policy`, `sync => 'local'`. Migration
+    select, `policy2` (`PFB_SYNC_POLICY`; `policy` until issue #6119) | `all` | `lists`, default `policy2`, `sync => 'local'`. Migration
     `issue3452-sync-scope-migrate` maps a stored `syncinterfaces` (toggle read: a case variant
     of `on` → `lists`, anything else or absent → `all`) and deletes it; a node with no saved
     Sync section takes the default. Both send transports read the stored leaf, never the
@@ -721,13 +721,9 @@ registered path set). Each annotation committed in relevant source file.
 
 | Section / Key | Reason |
 | --- | --- |
-| `pfblockerngdnsbl/config/{row}/custom` | Dynamic per-row key, not in registry |
-| `pfblockerngdnsbl/config/{row}/logging` | Dynamic per-row key, not in registry |
-| `pfblockerngdnsbl/config/{row}/filter_top1m` | Dynamic per-row key, not in registry (renamed from `filter_alexa`, issue #1898) |
-| `pfblockernglistsv4/config/{row}/custom` | Dynamic per-row key, not in registry |
-| `pfblockernglistsv6/config/{row}/custom` | Dynamic per-row key, not in registry |
-| `pfblockerngdnsbl` (section-level) | Dynamic per-feed list section |
-| `pfblockernglistsv4` / `pfblockernglistsv6` (section-level) | Dynamic per-feed list sections |
+| `pfblockernggroupsdnsbl/config/{row}/logging` | Dynamic per-row key, not in registry |
+| `pfblockernggroupsdnsbl/config/{row}/filter_top1m` | Dynamic per-row key, not in registry (renamed from `filter_alexa`, issue #1898) |
+| `pfblockerngfeeds{v4,v6,dnsbl}` / `pfblockernggroups{v4,v6,dnsbl}` (section-level) | Dynamic lists of feeds and of groups (issue #6119) |
 | `pfblockerngsync/config/0/row/*` | Dynamic XMLRPC row blob, not in registry |
 | `pfblockerngglobal/widget-*` | Dashboard widget keys, not in registry |
 | `pfblockerngblacklist/*` | Entire section is foreign (not in registry) |
@@ -737,10 +733,9 @@ registered path set). Each annotation committed in relevant source file.
 | `installedpackages` (bulk blob) | Bulk wizard init write, foreign structure |
 | `pfblockerng{continent}/config/0` | Dynamic per-continent structure |
 | `pfblockerngdnsblsettings/config/0/dnsbl_webpage` | Out-of-scope foreign key (ADR-29 §2.5); written directly by `pfblockerng_dnsbl.php`, read via `pfb_dnsbl_webpage()` (issue #713 removed the never-written `dnsblwebpage` registry mis-spelling) Removed by issue #4053. |
-| `pfblockerngdnsbl` / `pfblockernglistsv4/v6` (section-level reads) | Dynamic list sections |
+| `pfblockerngdnsbl` / `pfblockernglistsv4/v6` (section-level reads) | Groups with their feeds as rows, read only by the conversion of issue #6119 |
 | `aliases/alias`, `filter/rule`, `system/*`, `hasync/*`, `interfaces`, `unbound/*` | pfSense core sections |
-| `pfblockernglistsv4/v6/config/{row}/auto{addrnot,ports,addr,not}_{in,out}` | Dynamic per-row keys (issue #2123: same bare names as the registered `dnsbl/auto*` scalars; `pfblockerng_category_edit.php` writes them at `installedpackages/{$conf_type}/config/{$rowid}/…`, a path no exact-path registry entry can address). Runtime reads stay direct and normalize through `pfb_dnsbl_toggle_enabled()` (#2817). |
-| `pfblockernglistsv4/v6/config/{row}/whois_convert` + `filter_top1m` | Dynamic per-row `PFB_FILTER_ON_OFF` keys, same reason |
+| `pfblockernggroupsv4/v6/config/{row}/auto{addrnot,ports,addr,not}_{in,out}` | Dynamic per-row keys (issue #2123: same bare names as the registered `dnsbl/auto*` scalars; `pfblockerng_category_edit.php` writes them at `installedpackages/{$conf_type}/config/{$rowid}/…`, a path no exact-path registry entry can address). Runtime reads stay direct and normalize through `pfb_dnsbl_toggle_enabled()` (#2817). |
 | `pfblockerng{continent}/config/0/auto*` | Dynamic per-continent structure (issue #2123: `pfblockerng_geoip.inc` writes the same bare names per continent). Runtime reads stay direct and normalize through `pfb_dnsbl_toggle_enabled()` (#2817). |
 | `pfblockerngsync/config/0/{varsynconchanges,varsynctimeout}` | Foreign siblings of the registered `sync/syncscope` |
 | `pfblockerngglobal/*` except `alertrefresh` | Foreign siblings of the registered `global/alertrefresh` (display prefs, `pfbextdns`, and the dynamic `feed_*`/`widget-*` keys) |

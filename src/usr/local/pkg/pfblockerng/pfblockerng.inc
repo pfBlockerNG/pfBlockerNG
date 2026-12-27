@@ -20752,7 +20752,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		$cur = is_array($cv) ? $cv : array();
 		// The scripts of a country or an AS number follow it, wherever the sender has it now
 		if (count($p) === 3 && isset($lists[$s]) && $p[2] === 'item') {
-			$in = array_filter($in, static fn(mixed $item): bool => is_array($item) && $item !== array());
+			$in = array_filter($in, static fn(mixed $item, int|string $k): bool => is_array($item) && $item !== array() && is_int($k), ARRAY_FILTER_USE_BOTH);
 			$by = array();
 			foreach ($cur as $item) {
 				$by[pfb_entry_ref($item)] ??= $item;
@@ -20821,7 +20821,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 // issue #3441: TRUE when pfSense HA copies this node's pfB_DNSBLIP_* rules to a peer whose
 // DNSBL settings are excluded from pfBlockerNG sync, so the peer can serve an empty alias.
-// issue #3452: only the 'lists' scope excludes them; 'all' and 'policy' carry DNSBL policy.
+// issue #3452: only the 'lists' scope excludes them; 'all' and PFB_SYNC_POLICY carry DNSBL policy.
 // issue #3770: no aliases exist while DNSBL does not run, and it needs pfB-DNS on as it needs the package on ($pfbdns: the stored enable).
 function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, PfbToggle $enable,
 	PfbToggle $dnsbl, mixed $dnsbl_ip_action, mixed $hasync_rules, PfbToggle $pfbdns): bool {
@@ -21925,7 +21925,7 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 }
 
 function pfblockerng_plugin_xmlrpc_recv($new_sections) {
-	// A present gate leaf is a policy payload: any value but 'policy' is refused, never merged as legacy.
+	// A present gate leaf is a policy payload: any value but a word for policy is refused, never merged as legacy.
 	$gate = array_get_path($new_sections, PFB_SECTIONS['sync'] . '/syncscope');
 	if ($gate !== NULL) {
 		return pfb_sync_receive_policy($new_sections, $gate);

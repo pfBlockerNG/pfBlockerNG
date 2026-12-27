@@ -19,15 +19,17 @@ use PHPUnit\Framework\TestCase;
 final class SyncSectionsTest extends TestCase
 {
 	/**
-	 * $include_interfaces = FALSE returns exactly the 16 non-interface
+	 * $include_interfaces = FALSE returns exactly the 19 non-interface
 	 * sections, in the documented fixed order.
 	 */
 	public function testExcludesInterfaceSectionsWhenFalse(): void
 	{
 		$this->assertSame(
 			[
-				'pfblockernglistsv4',
-				'pfblockernglistsv6',
+				'pfblockerngfeedsv4',
+				'pfblockernggroupsv4',
+				'pfblockerngfeedsv6',
+				'pfblockernggroupsv6',
 				'pfblockerngreputation',
 				'pfblockerngtopspammers',
 				'pfblockerngafrica',
@@ -38,7 +40,8 @@ final class SyncSectionsTest extends TestCase
 				'pfblockerngoceania',
 				'pfblockerngsouthamerica',
 				'pfblockerngproxyandsatellite',
-				'pfblockerngdnsbl',
+				'pfblockerngfeedsdnsbl',
+				'pfblockernggroupsdnsbl',
 				'pfblockerngblacklist',
 				'pfblockerngglobal',
 				'pfblockerngsafesearch',
@@ -49,7 +52,7 @@ final class SyncSectionsTest extends TestCase
 
 	/**
 	 * $include_interfaces = TRUE prepends the 3 interface sections ahead of
-	 * the same 16 non-interface sections.
+	 * the same 19 non-interface sections.
 	 */
 	public function testPrependsInterfaceSectionsWhenTrue(): void
 	{
@@ -58,8 +61,10 @@ final class SyncSectionsTest extends TestCase
 				'pfblockerng',
 				'pfblockerngipsettings',
 				'pfblockerngdnsblsettings',
-				'pfblockernglistsv4',
-				'pfblockernglistsv6',
+				'pfblockerngfeedsv4',
+				'pfblockernggroupsv4',
+				'pfblockerngfeedsv6',
+				'pfblockernggroupsv6',
 				'pfblockerngreputation',
 				'pfblockerngtopspammers',
 				'pfblockerngafrica',
@@ -70,7 +75,8 @@ final class SyncSectionsTest extends TestCase
 				'pfblockerngoceania',
 				'pfblockerngsouthamerica',
 				'pfblockerngproxyandsatellite',
-				'pfblockerngdnsbl',
+				'pfblockerngfeedsdnsbl',
+				'pfblockernggroupsdnsbl',
 				'pfblockerngblacklist',
 				'pfblockerngglobal',
 				'pfblockerngsafesearch',

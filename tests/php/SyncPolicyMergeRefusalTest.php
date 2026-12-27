@@ -28,21 +28,23 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 
 	/** Marks a path to be removed rather than set. */
 	private const UNSET = "\0unset";
+	private const ID    = '6f1e4ab2-93c5-4d07-8a1b-2c3d4e5f6071';
 
 	// ---- baseline ------------------------------------------------------------------------
 
 	/** @return array<string,mixed> */
-	private static function feedRow(string $alias): array
+	private static function feed(string $id, bool $receiver): array
 	{
-		return ['format' => 'auto', 'state' => 'Enabled', 'url' => "https://feeds.example/{$alias}", 'header' => "Hdr{$alias}"];
+		return ['id' => $id, 'name' => 'Feed', 'state' => 'Enabled', 'format' => 'auto', 'url' => 'https://feeds.example/']
+			+ ($receiver ? ['srcint' => 'LOCAL-SENTINEL-srcint'] : []);
 	}
 
 	/** @return array<string,mixed> */
 	private static function groupRow(string $alias, bool $receiver): array
 	{
 		return [
-			'aliasname' => $alias, 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'row' => [0 => self::feedRow($alias)],
-		] + ($receiver ? ['srcint' => "LOCAL-SENTINEL-{$alias}"] : []);
+			'aliasname' => $alias, 'action' => 'Deny_Inbound', 'item' => [0 => ['kind' => 'feed', 'state' => 'Enabled', 'feed' => self::ID]],
+		] + ($receiver ? ['agateway_in' => "LOCAL-SENTINEL-{$alias}"] : []);
 	}
 
 	/** @return array<string,mixed> */
@@ -58,12 +60,14 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 		return [
 			'pfblockerng'            => ['config' => [0 => ['pfb_keep' => $receiver ? 'old' : 'on']
 				+ ($receiver ? ['log_syslog' => 'LOCAL-SENTINEL-syslog'] : [])]],
-			'pfblockernglistsv4'     => ['config' => [0 => self::groupRow('Alpha', $receiver)]],
-			'pfblockernglistsv6'     => ['config' => [0 => self::groupRow('Gamma', $receiver)]],
+			'pfblockerngfeedsv4'     => ['config' => [0 => self::feed(self::ID, $receiver)]],
+			'pfblockernggroupsv4'    => ['config' => [0 => self::groupRow('Alpha', $receiver)]],
+			'pfblockernggroupsv6'    => ['config' => [0 => self::groupRow('Gamma', $receiver)]],
 			'pfblockerngafrica'      => ['config' => [0 => [
-				'aliasname' => 'Africa', 'action' => 'Deny_Inbound', 'row' => [0 => self::feedRow('Africa')],
+				'aliasname' => 'Africa', 'action' => 'Deny_Inbound',
 			] + ($receiver ? ['agateway_in' => 'LOCAL-SENTINEL-gw'] : [])]],
-			'pfblockerngdnsbl'       => ['config' => [0 => self::groupRow('Beta', $receiver)]],
+			'pfblockerngfeedsdnsbl'  => ['config' => [0 => self::feed(self::ID, $receiver)]],
+			'pfblockernggroupsdnsbl' => ['config' => [0 => self::groupRow('Beta', $receiver)]],
 			'pfblockerngblacklist'   => ['blacklist_enable' => 'on', 'item' => [
 				0 => self::item('shallalist', $receiver), 1 => self::item('ut1', $receiver),
 			]],
@@ -114,8 +118,9 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 			'pfblockerngafrica/config/0/action',
 			'pfblockerngglobal/feed_foo',
 			'pfblockerngsafesearch/safesearch_enable',
-			'pfblockernglistsv4/config/0/action',
-			'pfblockernglistsv4/config/0/row/0/url',
+			'pfblockernggroupsv4/config/0/action',
+			'pfblockernggroupsv4/config/0/item/0/state',
+			'pfblockerngfeedsv4/config/0/url',
 			'pfblockerngblacklist/blacklist_enable',
 			'pfblockerngblacklist/item/0/title',
 		];
@@ -126,7 +131,7 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 		}
 
 		// A section is an array; an empty incoming string is not an empty section.
-		foreach (['pfblockerng', 'pfblockernglistsv4', 'pfblockerngafrica', 'pfblockerngglobal', 'pfblockerngblacklist'] as $section) {
+		foreach (['pfblockerng', 'pfblockernggroupsv4', 'pfblockerngafrica', 'pfblockerngglobal', 'pfblockerngblacklist'] as $section) {
 			foreach (['string' => 'EVILVALUE', 'empty string' => '', 'int' => 1] as $name => $value) {
 				$add($name, 'incoming', $section, $value);
 			}
@@ -136,7 +141,7 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 		}
 
 		// Container positions hold arrays.
-		foreach (['pfblockerng', 'pfblockernglistsv4', 'pfblockerngafrica'] as $section) {
+		foreach (['pfblockerng', 'pfblockernggroupsv4', 'pfblockerngafrica'] as $section) {
 			foreach (['string' => 'EVILVALUE', 'empty string' => '', 'int' => 1] as $name => $value) {
 				$add($name, 'incoming', "{$section}/config", $value);
 			}
@@ -147,19 +152,19 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 			}
 		}
 		foreach (['string' => 'EVILVALUE', 'int' => 1] as $name => $value) {
-			$add($name, 'incoming', 'pfblockernglistsv4/config/0', $value);
-			$add($name, 'incoming', 'pfblockernglistsv4/config/0/row/0', $value);
-			$add($name, 'incoming', 'pfblockerngafrica/config/0/row/0', $value);
+			$add($name, 'incoming', 'pfblockernggroupsv4/config/0', $value);
+			$add($name, 'incoming', 'pfblockernggroupsv4/config/0/item/0', $value);
+			$add($name, 'incoming', 'pfblockerngfeedsv4/config/0', $value);
 		}
 		foreach (['string' => 'EVILVALUE', 'empty string' => ''] as $name => $value) {
-			$add($name, 'incoming', 'pfblockernglistsv4/config/0/row', $value);
+			$add($name, 'incoming', 'pfblockernggroupsv4/config/0/item', $value);
 		}
 		foreach (['string' => 'EVILVALUE', 'int' => 1, 'empty string' => ''] as $name => $value) {
 			$add($name, 'incoming', 'pfblockerngblacklist/item', $value);
 			$add($name, 'incoming', 'pfblockerngblacklist/item/0', $value);
 		}
 		// Receiver side: a non-empty non-array group row or blacklist container is corrupt.
-		foreach (['pfblockernglistsv4/config/0', 'pfblockerngblacklist/item', 'pfblockerngblacklist/item/0'] as $path) {
+		foreach (['pfblockernggroupsv4/config/0', 'pfblockerngblacklist/item', 'pfblockerngblacklist/item/0'] as $path) {
 			$add('string', 'current', $path, 'EVILVALUE');
 		}
 
@@ -169,7 +174,7 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 			'dash' => 'a-EVILVALUE', 'umlaut' => 'ü', 'semicolon' => 'EVILVALUE;rm', 'traversal' => 'a/../EVILVALUE',
 			'newline' => "a\nEVILVALUE", 'zero' => '0',
 		];
-		foreach (['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'] as $section) {
+		foreach (['pfblockernggroupsv4', 'pfblockernggroupsv6', 'pfblockernggroupsdnsbl'] as $section) {
 			foreach ($badAliases as $name => $value) {
 				$add($name, 'incoming', "{$section}/config/0/aliasname", $value);
 			}
@@ -177,7 +182,7 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 				$add($name, 'current', "{$section}/config/0/aliasname", $value);
 			}
 			// The editor caps IPv4/IPv6 aliasnames at 24 characters (pfB_ + name + _v? must fit pf's 31); DNSBL has no cap.
-			if ($section !== 'pfblockerngdnsbl') {
+			if ($section !== 'pfblockernggroupsdnsbl') {
 				$add('25 characters', 'incoming', "{$section}/config/0/aliasname", str_repeat('a', 25));
 				$add('25 characters', 'current', "{$section}/config/0/aliasname", str_repeat('a', 25));
 			}
@@ -189,10 +194,18 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 			}
 		}
 
-		// Feed header: already normalised (no \W); '' and [] are fine and not listed here.
-		foreach (['pfblockernglistsv4', 'pfblockerngdnsbl', 'pfblockerngafrica'] as $section) {
-			foreach (['space' => 'bad EVILVALUE header', 'dash' => 'a-EVILVALUE', 'bang' => 'EVILVALUE!', 'int' => 5, 'list' => ['EVILVALUE']] as $name => $value) {
-				$add($name, 'incoming', "{$section}/config/0/row/0/header", $value);
+		// The ID of a feed: a UUIDv4, unique per side.
+		foreach (['pfblockerngfeedsv4', 'pfblockerngfeedsdnsbl'] as $section) {
+			foreach (['incoming', 'current'] as $side) {
+				foreach (['missing' => self::UNSET, 'empty' => '', 'a name' => 'EVILVALUE', 'upper case' => strtoupper(self::ID), 'newline' => self::ID . "\n", 'int' => 5, 'list' => ['EVILVALUE']] as $name => $value) {
+					$add($name, $side, "{$section}/config/0/id", $value);
+				}
+				$pair = self::pair($side, "{$section}/config/1", self::feed(self::ID, FALSE));
+				$cases["{$side} duplicate id ({$section})"] = $pair;
+			}
+			// Its name: already normalised (no \W); '' and [] are fine and not listed here.
+			foreach (['space' => 'bad EVILVALUE name', 'dash' => 'a-EVILVALUE', 'bang' => 'EVILVALUE!', 'int' => 5, 'list' => ['EVILVALUE']] as $name => $value) {
+				$add($name, 'incoming', "{$section}/config/0/name", $value);
 			}
 		}
 
@@ -203,10 +216,10 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 			'a string for a header' => ['item' => ['EVILVALUE']], 'no value' => ['item' => [['name' => 'EVILVALUE']]],
 			'a third key' => ['item' => [$header + ['EVILVALUE' => 'x']]], 'a list for a name' => ['item' => [['name' => ['EVILVALUE']] + $header]],
 			'a list for a value' => ['item' => [['value' => ['EVILVALUE']] + $header]]] as $name => $value) {
-			$add($name, 'incoming', 'pfblockernglistsv4/config/0/row/0/headers', $value);
+			$add($name, 'incoming', 'pfblockerngfeedsv4/config/0/headers', $value);
 		}
 
-		$add('a list of headers', 'incoming', 'pfblockernglistsv4/config/0/row/0/url', ['item' => [['name' => 'X-Key', 'value' => 'EVILVALUE']]]);
+		$add('a list of headers', 'incoming', 'pfblockernggroupsv4/config/0/item/0/headers', ['item' => [['name' => 'X-Key', 'value' => 'EVILVALUE']]]);
 
 		// Blacklist item identity: the repo's blacklist identity (/^[A-Za-z0-9,_-]+$/, not '0'), no comma, unique per side.
 		foreach (['incoming', 'current'] as $side) {
@@ -231,7 +244,7 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 	public function testBaselinePairMergesSoRefusalsAreAttributableToOneBadPosition(): void
 	{
 		$out = $this->assertNoDiagnostics(static fn (): array => pfb_sync_policy_merge(self::snapshot(FALSE), self::snapshot(TRUE)));
-		$this->assertSame('LOCAL-SENTINEL-Alpha', $out['pfblockernglistsv4']['config'][0]['srcint']);
+		$this->assertSame('LOCAL-SENTINEL-Alpha', $out['pfblockernggroupsv4']['config'][0]['agateway_in']);
 		$this->assertSame('SECRET-user-shallalist', $out['pfblockerngblacklist']['item'][0]['username']);
 		$this->assertSame('on', $out['pfblockerng']['config'][0]['pfb_keep']);
 	}
@@ -269,8 +282,8 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 	{
 		$incoming = self::snapshot(FALSE);
 		$hostile  = [
-			'pfblockernglistsv4/config/0/srcint'       => ['a' => ['EVILVALUE']],
-			'pfblockernglistsv4/config/0/agateway_in'  => 7,
+			'pfblockerngfeedsv4/config/0/srcint'       => ['a' => ['EVILVALUE']],
+			'pfblockernggroupsv4/config/0/agateway_out' => 7,
 			'pfblockerng/config/0/log_syslog'          => ['EVILVALUE'],
 			'pfblockerngafrica/config/0/agateway_in'   => ['EVILVALUE'],
 			'pfblockerngglobal/alertrefresh'           => [1],
@@ -285,8 +298,9 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 
 		$out = $this->assertNoDiagnostics(static fn (): array => pfb_sync_policy_merge($incoming, $current));
 
-		$this->assertSame('LOCAL-SENTINEL-Alpha', $out['pfblockernglistsv4']['config'][0]['srcint']);
-		$this->assertArrayNotHasKey('agateway_in', $out['pfblockernglistsv4']['config'][0]);
+		$this->assertSame('LOCAL-SENTINEL-srcint', $out['pfblockerngfeedsv4']['config'][0]['srcint']);
+		$this->assertSame('LOCAL-SENTINEL-Alpha', $out['pfblockernggroupsv4']['config'][0]['agateway_in']);
+		$this->assertArrayNotHasKey('agateway_out', $out['pfblockernggroupsv4']['config'][0]);
 		$this->assertSame('LOCAL-SENTINEL-syslog', $out['pfblockerng']['config'][0]['log_syslog']);
 		$this->assertSame('LOCAL-SENTINEL-gw', $out['pfblockerngafrica']['config'][0]['agateway_in']);
 		$this->assertSame('LOCAL-SENTINEL-alert', $out['pfblockerngglobal']['alertrefresh']);
@@ -302,14 +316,14 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 		$feed = self::snapshot(FALSE);
 		$feed['pfblockerngglobal']['feed_evilvalue'] = 1;
 		$idx = self::snapshot(FALSE);
-		$idx['pfblockernglistsv4']['config'][1] = ['action' => 'Deny_Inbound'];
+		$idx['pfblockernggroupsv4']['config'][1] = ['action' => 'Deny_Inbound'];
 		$leaf = self::snapshot(FALSE);
-		$leaf['pfblockernglistsv4']['config'][0]['row-evilvalue'] = 1;
+		$leaf['pfblockernggroupsv4']['config'][0]['row-evilvalue'] = 1;
 
 		$expected = [
 			'global key' => [$feed, 'pfblockerngglobal/*'],
-			'row index'  => [$idx, 'pfblockernglistsv4/*/1'],
-			'row leaf'   => [$leaf, 'pfblockernglistsv4/*/0/*'],
+			'row index'  => [$idx, 'pfblockernggroupsv4/*/1'],
+			'row leaf'   => [$leaf, 'pfblockernggroupsv4/*/0/*'],
 		];
 		foreach ($expected as $label => [$incoming, $path]) {
 			try {
