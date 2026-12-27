@@ -388,7 +388,7 @@ func (s *Stage) recorded(l *feedset.List) (input, reader string) {
 // readOtherwise reports whether the saved copy of l came from another source, and something else than now read it: every changed setting then
 // waits until the new source is asked (issue #6095).
 func (s *Stage) readOtherwise(l *feedset.List) bool {
-	if l.Origin != feedset.Download || !s.ofAnotherSource(l) {
+	if l.Origin != feedset.Download || !s.OfAnotherSource(l) {
 		return false
 	}
 	_, read := s.recorded(l)

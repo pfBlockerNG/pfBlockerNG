@@ -290,6 +290,9 @@ func (u *updater) workList() error {
 	u.stages = map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage(u.db("dnsbl"), u.dnsblParseLog)}
 	if u.shared != nil {
 		u.shared.stage = u.listStage(fetcher, cfg)
+		if err := u.startVariants(); err != nil {
+			return err
+		}
 	}
 	now, locale := time.Now(), settingText(u.snap["extras"], "maxmindLocale")
 	u.extras = Extras{

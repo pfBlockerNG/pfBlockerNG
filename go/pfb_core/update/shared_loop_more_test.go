@@ -799,3 +799,50 @@ func TestAVariantWithAKeptListTakesNoFilesOfItsFeed(t *testing.T) {
 		t.Error("the variant took the copy of the feed it was made from")
 	}
 }
+
+// variantOf adds to the feeds of fx a variant of the IPv4 feed A, with an address of its own whose list is text, and gives it.
+func (fx *loopFixture) variantOf(t *testing.T, text string, more map[string]any) map[string]any {
+	t.Helper()
+	touch(t, filepath.Join(fx.src, "V.txt"), text)
+	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
+	variant := copied(t, feeds[0].(map[string]any))
+	variant["id"], variant["catalogFeed"], variant["name"], variant["url"] = feedID("ipv4", "variant"), feedID("ipv4", "A"), "V", "file://"+filepath.Join(fx.src, "V.txt")
+	maps.Copy(variant, more)
+	fx.settings["feeds/ipv4"]["feeds"] = append(feeds, variant)
+	return variant
+}
+
+// GIVEN a variant that is never updated and has an address of its own WHEN a group takes it in place of its feed THEN it has the list of that
+// address: no later check would replace that of the feed.
+func TestAVariantThatIsNeverUpdatedIsDownloadedFromItsOwnAddress(t *testing.T) {
+	fx := sharedFixture(t)
+	variant := fx.variantOf(t, "93.184.230.1\n", map[string]any{"updateFrequency": "Never"})
+	rows(fx.group("ipv4")["entries"])[0]["ref"] = variant["id"]
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "apply"})
+	fx.wantMembers(t, "with the variant", "ip-set/Abuse/ipv4", "93.184.217.1", "93.184.230.1")
+}
+
+// GIVEN a variant on Hold with a list of its own that its group has switched off, and a restart
+// WHEN the feed it was made from has its copy again and leaves, and the variant is used THEN it is not given that feed's list.
+func TestAVariantOnHoldWithoutAUseKeepsItsOwnListOverARestart(t *testing.T) {
+	fx := sharedFixture(t)
+	variant := fx.variantOf(t, "93.184.230.1\n", nil)
+	fx.group("ipv4")["entries"] = append(fx.group("ipv4")["entries"].([]any), map[string]any{"ref": variant["id"]})
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "download"})
+	entries := rows(fx.group("ipv4")["entries"])
+	variant["state"], entries[2]["enabled"] = "hold", false
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "apply"})
+	if err := os.RemoveAll(filepath.Join(fx.db, "original")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		fx.mustRun(t, manual())
+	}
+	entries[0]["enabled"], entries[2]["enabled"] = false, true
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "apply"})
+	fx.wantMembers(t, "with the variant", "ip-set/Abuse/ipv4", "93.184.217.1", "93.184.230.1")
+}

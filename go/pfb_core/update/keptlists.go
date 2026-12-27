@@ -55,7 +55,7 @@ func (u *updater) keptLists() []keptLists {
 		}
 	}
 	if u.shared != nil {
-		for _, l := range u.shared.set.Lists {
+		for _, l := range slices.Concat(u.shared.set.Lists, u.shared.set.Held) {
 			k := &ip
 			if l.Kind == "dnsbl" {
 				k = &names

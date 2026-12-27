@@ -40,10 +40,14 @@ func TestReadIP(t *testing.T) {
 
 // A DNSBL source takes what the DNSBL parser reads of typed lines, and none of them is looked up.
 func TestReadDNSBL(t *testing.T) {
-	for text, want := range map[string]Kind{"example.com": Rule, "www.example.com # why": Rule, "||ads.example^": Rule, `/^ad[0-9]+\./`: Rule,
+	want := map[string]Kind{"example.com": Rule, "www.example.com # why": Rule, "||ads.example^": Rule, `/^ad[0-9]+\./`: Rule,
 		"bücher.example": Rule, "no domain": Invalid, "AS64500": Invalid,
 		"! a comment": Rule, "[Adblock Plus 2.0]": Rule, "192.0.2.1": Rule, "[Adblock Plus 2.0]\n||ads.example^": Rule,
-		"[Adblock Plus 2.0]\nexample.com\n0.0.0.0 host.example.com": Rule, "[Adblock Plus 2.0]\n! c\n@@||ok.example^": Rule} {
+		"[Adblock Plus 2.0]\nexample.com\n0.0.0.0 host.example.com": Rule, "[Adblock Plus 2.0]\n! c\n@@||ok.example^": Rule}
+	if got := Read("[Adblock Plus 2.0]\n192.0.2.1", "dnsbl"); len(got) != 2 || got[1].Kind != Invalid {
+		t.Errorf("an address under an Adblock header = %v, want it refused: the parser takes none there", got)
+	}
+	for text, want := range want {
 		if got := Read(text, "dnsbl"); len(got) != 1+strings.Count(text, "\n") || slices.ContainsFunc(got, func(l Line) bool { return l.Kind != want }) {
 			t.Errorf("Read(%q) = %v, want its lines of kind %d", text, got, want)
 		}

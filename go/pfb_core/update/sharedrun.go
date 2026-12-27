@@ -54,26 +54,38 @@ func scheduledOff(snap map[string]map[string]any) bool {
 
 // moveLists gives the files of each feed that has another ID than before the name they have by the one it has now, so that nothing is
 // downloaded for the change: a feed on Hold keeps its copy. A feed that has its copy already keeps its files. The counts of today's failed
-// downloads start anew. A new variant of a catalog feed starts with the files of that feed, for the same reason.
+// downloads start anew.
 func (u *updater) moveLists() error {
-	s := u.shared
-	dirs := func(kind string) []string {
-		return []string{u.loop.listDirs()[kind], filepath.Join(u.stateDir, KeptListsDir, map[bool]string{true: "dnsbl", false: "ip"}[kind == "dnsbl"])}
-	}
 	for _, kind := range []string{"ipv4", "dnsbl"} { // ipv6 has the folder of ipv4
-		_ = feedrun.Recover(dirs(kind)[0]) // what cannot be recovered is reported once the work is planned
+		_ = feedrun.Recover(u.listFolders(kind)[0]) // what cannot be recovered is reported once the work is planned
 	}
-	for _, m := range s.moves {
-		for _, dir := range dirs(m.Kind) {
+	for _, m := range u.shared.moves {
+		for _, dir := range u.listFolders(m.Kind) {
 			if err := takeFiles(dir, m.FromStem, m.ToStem, os.Rename); err != nil {
 				return fmt.Errorf("the files of the feed %s could not be given its new name %s: %w", m.FromID, m.ToID, err)
 			}
 		}
 	}
+	return nil
+}
+
+// listFolders is the folder of the lists of kind, and that of their kept copies.
+func (u *updater) listFolders(kind string) []string {
+	return []string{u.loop.listDirs()[kind], filepath.Join(u.stateDir, KeptListsDir, map[bool]string{true: "dnsbl", false: "ip"}[kind == "dnsbl"])}
+}
+
+// startVariants has a new variant of a catalog feed start with the files of that feed, so that nothing is downloaded for the change. One
+// that is never updated and has another address does not: no later check would replace them.
+func (u *updater) startVariants() error {
+	s := u.shared
 	for _, l := range slices.Concat(s.set.Lists, s.set.Held) { // the files of its feed may be gone by the time a group uses a held one
-		folders := dirs(l.Kind)
+		folders := u.listFolders(l.Kind)
 		// its saved copy says that it has all files, and its kept list that it had them before a restart; a list alone was cut off here
 		if l.Base == "" || exists(filepath.Join(folders[0], l.Stem+".orig")) || exists(filepath.Join(folders[1], feedrun.ListFiles(l)[0])) {
+			continue
+		}
+		base := *l
+		if base.Stem = l.Base; l.Never && s.stage.OfAnotherSource(&base) {
 			continue
 		}
 		// a run replaces files, and writes into none: a link is a copy

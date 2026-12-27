@@ -35,7 +35,9 @@ var asNumber = regexp.MustCompile(`^(?i:AS)?[0-9]+$`)
 func Read(text, kind string) []Line {
 	var out []Line
 	number := 0
-	// Under an Adblock header the parser takes a hostname by the public suffix list, which a run has: such a line is known by the plain rules.
+	// Under an Adblock header the parser takes a hostname by the public suffix list, which a run has: such a line is known by the row that the
+	// plain rules give, and an address, which the parser takes none of there, is refused.
+	// shortcut: a name under an unknown top-level domain is not told, load the suffix list here if users miss it
 	plain := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
 	adblock := plain
 	if kind == "dnsbl" {
@@ -52,7 +54,7 @@ func Read(text, kind string) []Line {
 		}
 		l := Line{Number: number, Value: value}
 		if kind == "dnsbl" {
-			if !feedparse.NewDNSBLParser(plain).Line(value+"\n").Unread || !feedparse.NewDNSBLParser(adblock).Line(value+"\n").Unread {
+			if len(feedparse.NewDNSBLParser(plain).Line(value+"\n").Rows) > 0 || !feedparse.NewDNSBLParser(adblock).Line(value+"\n").Unread {
 				l.Kind = Rule
 			}
 		} else {

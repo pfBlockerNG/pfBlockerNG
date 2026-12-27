@@ -68,7 +68,7 @@ func (r *run) download() *Result {
 		return refuse("settings", reason)
 	}
 	// The validators of a copy of another source would let the new one answer that nothing changed (issue #5692).
-	if r.job.Ask == Anew || r.ofAnotherSource(r.list) {
+	if r.job.Ask == Anew || r.OfAnotherSource(r.list) {
 		for _, suffix := range feedfetch.ValidatorSuffixes() {
 			if removeIfExists(feedPath(r.files, suffix)) != nil {
 				return refuse("fetch", "feed_force_prepare_failed")
@@ -407,9 +407,9 @@ func (s *Stage) sourceIdentity(l *feedset.List) (string, bool) {
 	return hex.EncodeToString(sum[:]), true
 }
 
-// ofAnotherSource reports whether the saved copy of l came from another source than l has now. Without a record of it, it counts as this
+// OfAnotherSource reports whether the saved copy of l came from another source than l has now. Without a record of it, it counts as this
 // source's.
-func (s *Stage) ofAnotherSource(l *feedset.List) bool {
+func (s *Stage) OfAnotherSource(l *feedset.List) bool {
 	recorded, err := os.ReadFile(filepath.Join(s.Dirs[l.Kind], l.Stem+sourceRecord))
 	source, _ := s.sourceIdentity(l)
 	return err == nil && string(recorded) != source
