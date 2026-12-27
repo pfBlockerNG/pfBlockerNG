@@ -2099,6 +2099,53 @@ class TestOperateDnsbl:
         pfb_unbound.operate(0, event, make_qstate("", qtype=RR_A, q_ip="192.168.1.66"), None)
         assert DNSMessage.instances, "went to the resolver"
 
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_MODDONE], ids=["new", "moddone"])
+    @pytest.mark.parametrize(
+        ("fails", "judged_as"), [("get_q_name_qstate", ""), ("get_q_ip", "evil.com"), ("qname_str", "unknown")]
+    )
+    def test_a_query_whose_details_cannot_be_read_is_not_taken_for_the_root(
+        self, monkeypatch: Any, fails: str, judged_as: str, event: int
+    ) -> None:
+        # Issue #4646: the error comes before operate() knows whether the root was asked, so the rules still apply.
+        self._enable(monkeypatch)
+        pfb_unbound._snapshot.user_regex_db["any"] = _regex_entry("^.*$")
+        qstate = make_qstate("evil.com.", qtype=RR_A, q_ip="192.168.1.66")
+        errors = iter([ValueError("unreadable")] * (2 if fails == "qname_str" else 1))  # then readable again
+        if fails == "qname_str":
+
+            class UnreadableAtFirst(types.SimpleNamespace):
+                @property
+                def qname_str(self) -> str:
+                    for error in errors:
+                        raise error
+                    return "evil.com."
+
+            details = {key: value for key, value in vars(qstate.qinfo).items() if key != "qname_str"}
+            qstate.qinfo = UnreadableAtFirst(**details)
+        else:
+            real = getattr(pfb_unbound, fails)
+
+            def unreadable_at_first(*args: Any) -> Any:
+                for error in errors:
+                    raise error
+                return real(*args)
+
+            monkeypatch.setattr(pfb_unbound, fails, unreadable_at_first)
+        judged: list[str] = []
+        real_evaluate = pfb_unbound.evaluate_domain
+
+        def evaluate(q_name: str, *args: Any) -> Any:
+            judged.append(q_name)
+            return real_evaluate(q_name, *args)
+
+        monkeypatch.setattr(pfb_unbound, "evaluate_domain", evaluate)
+        monkeypatch.setattr(pfb_unbound, "get_details_reply", lambda *a, **k: None)
+        pfb_unbound.operate(0, event, qstate, None)
+        assert next(errors, None) is None, "the error did not happen"
+        assert judged == [judged_as], f"names checked against the lists: {judged!r}"
+        # No rule blocks the empty name that is left when the name itself could not be read.
+        assert bool(DNSMessage.instances) is (judged_as != ""), f"answers by DNSBL: {DNSMessage.instances!r}"
+
     def test_a_no_aaaa_row_does_not_answer_for_the_dns_root(self) -> None:
         add_noaaaa("unknown", wildcard=True)
         for qname, state in ((".", MODULE_WAIT_MODULE), ("unknown.", MODULE_FINISHED)):
