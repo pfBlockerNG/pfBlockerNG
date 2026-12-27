@@ -687,6 +687,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
+| `entry_reference` | `kind` (string) | `does not name a {kind}` |
 | `geoip_hold` | | `a GeoIP feed cannot be on hold: MaxMind requires current data` |
 | `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
@@ -722,6 +723,9 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `not_allowed` | `allowed` (list of strings) | `must be one of {allowed}` |
 | `not_an_integer` | | `must be a whole number` |
 | `not_an_object` | | `must be an object` |
+| `not_of_a_download` | | `a feed that is downloaded has no typed content` |
+| `not_of_a_feed_entry` | | `only a country and an AS number have one in a group: it belongs to the feed` |
+| `not_of_a_typed_feed` | | `a feed whose content is typed has no such setting: it downloads nothing` |
 | `pattern_mismatch` | `pattern` (string) | `must match {pattern}` |
 | `permitted_too` | | `the policy permits it too` |
 | `platform_refused` | `detail` (string) | `{detail}` |
@@ -741,6 +745,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `top_list_tld_required` | | `TOP1M needs at least one TLD` |
 | `unknown_credential_set` | `set` (string) | `there is no credential set "{set}"` |
 | `unknown_dnsbl_group` | `group` (string) | `there is no DNSBL group "{group}"` |
+| `unknown_feed` | `feed` (string) | `there is no feed "{feed}" of this type` |
 | `unknown_field` | | `no such field` |
 | `unknown_list_script` | `script` (string) | `there is no list script "{script}" for this group type and slot` |
 | `unknown_projection` | | `no such projection` |
@@ -749,6 +754,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `unsupported_type` | `type` (string) | `field type "{type}" is not supported` |
 | `url_required` | | `required unless the feed is disabled` |
 | `user_groups_required` | | `needs at least one User Group` |
+| `variant_of_itself` | | `names the feed itself: only a variant has it` |
 
 ### Projection `dns`
 
@@ -1110,6 +1116,43 @@ Parity fixture: `tests/core/fixtures/settings_policy_ip_parity.json`. `CoreSetti
 the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`, and the
 suppression files, removed by #4450) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
 `go/pfb_core/settings/policy_ip_parity_test.go` runs Core against it, hostile rows included.
+
+### Shared feeds (not in use yet)
+
+The format that takes the place of `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl` once the Update reads it (issue #6119); `SharedFeeds()` in
+`go/pfb_core/settings/sharedfeeds.go`. A feed exists once per type, and groups refer to it. The projections keep their IDs. Each has two lists.
+
+**`feeds`**, keyed by `id`:
+
+| Field | Type, default | Meaning |
+| --- | --- | --- |
+| `id` | UUID in lower case | the feeds catalog's for a feed of the catalog, else a random one |
+| `catalogFeed` | UUID or `""`; `""` | of a variant: the catalog feed it was made from |
+| `name` | `[A-Za-z0-9_]+` | unique in the type, not a reserved name; what logs and reports show |
+| `typed`, `text` | bool, `false`; string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content |
+| `state` | `enabled`, `hold`, `flex`; `enabled` | on and off belong to the group |
+| `updateFrequency` | as a group's before; `Never` | of a typed feed: how often its domain names are looked up. It counts only in an IP type and while the text has one |
+| `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in `schedule` | a time of its own instead of the Default Schedule |
+| `url`, `credentials`, `credential`, `basicUser`, `basicPassword`, `headers`, `bindAddress`, `bindAddressV6` | as before | of a feed that is downloaded only. For a feed of the catalog, the copy for a catalog without its `id` |
+| `format` | `auto`, `rsync`, and `regex` in an IP type; `auto` | of a feed that is downloaded only |
+| `preScript`, `postScript` | as before | |
+
+**`groups`**, keyed by `name`: `name`, `action`, `suppressionCidr`, `listClass` and `statesRemoval` as before, and `entries`, an ordered list
+keyed by `ref`:
+
+| `kind` | In | `ref` | Other fields |
+| --- | --- | --- | --- |
+| `feed` | every type | the `id` of a feed of the same type | |
+| `country` | IP types | a code of the GeoIP data, such as `NL` or `NL_rep` | `name`, `preScript`, `postScript` |
+| `asn` | IP types | `AS64500` | `name`, `preScript`, `postScript` |
+| `category` | DNSBL | `<provider id>/<category>`, such as `ut1/adult` (issue #6102) | |
+
+Every entry has `enabled` (bool, `true`), and one of a DNSBL group `action` (`deny` or `permit`; `deny`). Two entries of a group cannot have one
+name in the logs; the same country, AS number or category can be in several groups. A feed that a group names cannot be left out of `feeds`.
+
+What goes with the switch: `customList`, `whoisConvert`, `updateFrequency` and the bind addresses of a group; `catalogSource` and
+`catalogScript` of a feed; the formats `geoip`, `asn` and `whois`; `groups` and a provider's `categories` in `schedule`; and
+`blacklistLogging` in `policy/dnsbl`.
 
 ### Projection `feeds/geoip`
 

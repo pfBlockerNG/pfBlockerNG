@@ -102,7 +102,7 @@ func TestSharedFeedsRefusals(t *testing.T) {
 		{"a bind address that is none", "feeds/ipv4", feed(aURL + `, "bindAddress": "wan"`), "feeds[0].bindAddress invalid_bind_address"},
 		{"a time off the quarter hour", "feeds/ipv4", feed(aURL + `, "minute": 20`), "feeds[0].minute not_a_quarter_hour"},
 		{"a format that is no longer one", "feeds/ipv4", feed(aURL + `, "format": "whois"`), "feeds[0].format not_allowed"},
-		{"a country in a DNSBL group", "feeds/dnsbl", entry(`{"kind": "country", "ref": "NL", "name": "NL"}`), "groups[0].entries[0].kind not_allowed"},
+		{"a country in a DNSBL group", "feeds/dnsbl", entry(`{"kind": "country", "ref": "NL"}`), "groups[0].entries[0].kind not_allowed"},
 		{"a category in an IP group", "feeds/ipv6", entry(`{"kind": "category", "ref": "ut1/adult"}`), "groups[0].entries[0].kind not_allowed"},
 		{"a category without a provider", "feeds/dnsbl", entry(`{"kind": "category", "ref": "adult"}`), "groups[0].entries[0].ref entry_reference"},
 		{"a country that is no code", "feeds/ipv4", entry(`{"kind": "country", "ref": "../NL", "name": "NL"}`), "groups[0].entries[0].ref entry_reference"},
