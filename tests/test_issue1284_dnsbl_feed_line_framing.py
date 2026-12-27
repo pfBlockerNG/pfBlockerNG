@@ -8,9 +8,11 @@ literal ``\\r`` text and UTF-8 replacement decoding remain byte-semantically int
 from __future__ import annotations
 
 import ast
+import builtins
 import inspect
 import json
 import os
+import random
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +63,70 @@ def test_reader_uses_lf_framing_and_removes_actual_cr(
     lines = list(P._dnsbl_file_line_reader(str(tmp_path))("feed.raw"))
 
     assert lines == expected, f"reader mismatch: expected {expected!r}, got {lines!r}"
+
+
+# Whole and cut UTF-8 sequences, bytes that are never UTF-8, and every character some reader takes for a line end.
+_ODD_PIECES = [
+    *(b"a.example", b"||b.example^", b"# note", b" ", b"\t", b"\x00", b"\\r", b"\r", b"\n", b"\r\n", b"\n\n", b"\n\r"),
+    *(b"\x0b", b"\x0c", b"\x1c", b"\x1d", b"\x1e", b"\x85", b"\xc2\x85", b"\xe2\x80\xa8", b"\xe2\x80\xa9"),
+    *(b"\xef\xbb\xbf", b"\xc3\xa9", b"\xe2\x82\xac", b"\xf0\x9f\x98\x80", b"\xc3", b"\xe2\x82", b"\xf0\x9f\x98"),
+    *(b"\xff", b"\xfe\x00", b"\xc0\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xe9t\xe9", b"a\x00\n\x00"),
+]
+
+
+@pytest.mark.parametrize("size", [40, 20_000, 1_100_000], ids=["short", "over-8-KiB", "over-1-MiB"])
+def test_reader_yields_the_lines_of_a_utf8_text_file_that_ends_lines_at_lf_only(tmp_path: Path, size: int) -> None:
+    """Issue #4106: whatever bytes a feed holds, wherever a read ends, the lines are those of a text-mode read."""
+    rng = random.Random(4106 + size)
+    feed = tmp_path / "feed.raw"
+    for round_ in range(400 if size == 40 else 20 if size == 20_000 else 2):
+        raw_bytes = b"".join(rng.choices(_ODD_PIECES, k=size // 3))
+        feed.write_bytes(raw_bytes)
+        with open(feed, encoding="utf-8", errors="replace", newline="\n") as text:
+            expected = [line.replace("\r", "").rstrip("\n") for line in text]
+        got = list(P._dnsbl_file_line_reader(str(tmp_path))("feed.raw"))
+        first = next((i for i, pair in enumerate(zip(got, expected, strict=False)) if pair[0] != pair[1]), None)
+        assert got == expected, f"round {round_}: {len(got)} lines, not {len(expected)}; first difference at {first}"
+
+
+@pytest.mark.parametrize("source", ["feed", "TOP1M", "memory check"])
+def test_a_large_list_is_read_in_large_pieces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+    """Issue #4106: every read hands the interpreter back at once and keeps a waiting DNS query waiting,
+    so a reload reads a list file at least 1 MiB at a time."""
+    name = "pfb_py_top1m.txt" if source == "TOP1M" else "feed.raw"
+    path = tmp_path / name
+    path.write_bytes(b"host.example\n" * 200_000)
+    descriptors: list[int] = []
+    real_open = builtins.open
+
+    def spy_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        handle = real_open(file, *args, **kwargs)
+        if os.fspath(file) == str(path):
+            descriptors.append(handle.fileno())
+        return handle
+
+    monkeypatch.setattr(builtins, "open", spy_open)
+    fetched: list[int] = []
+
+    def fetched_at_first_line(*_line: Any) -> bool:
+        if not fetched:
+            fetched.append(os.lseek(descriptors[-1], 0, os.SEEK_CUR))
+        return False
+
+    if source == "memory check":
+        feeds = [{"raw": name, "feed": "F", "group": "G", "log_flag": "1"}]
+        manifest = tmp_path / "pfb_py_sources.json"
+        manifest.write_text(json.dumps({"version": 1, "config": {}, "feeds": feeds}), encoding="utf-8")
+        monkeypatch.setattr(P, "_reload_resident_files", lambda: [])
+        monkeypatch.setattr(P, "_reload_abp_line_is_built", fetched_at_first_line)
+        assert P._reload_incoming_bytes(str(manifest)) == 200_000 * P.RELOAD_BYTES_PER_ENTRY
+    else:
+        base = str(tmp_path)
+        lines = P._dnsbl_file_line_reader(base)(name) if source == "feed" else P._dnsbl_fixed_top1m_lines(base)
+        for line in lines:
+            fetched_at_first_line(line)
+
+    assert fetched and fetched[0] >= 1024 * 1024, f"bytes fetched when the first line is handled: {fetched!r}"
 
 
 @pytest.mark.parametrize("reference_kind", ["traversal", "absolute"])

@@ -545,6 +545,9 @@ RELOAD_LINE_CLASSIFY_BYTES = 65536
 # Headroom kept free above the projected transient so the build does not drive the box
 # to the OOM edge (Unbound's own C message cache, the OS, PHP/cron also need RAM).
 RELOAD_RAM_HEADROOM_BYTES = 64 * 1024 * 1024
+# issue #4106: bytes per read of a list file. A read gives up the GIL and takes it straight back, which restarts the
+# 5 ms wait of a query thread for it, so a build that reads every few ms keeps the queries waiting until it ends.
+RELOAD_READ_BYTES = 1024 * 1024
 # Low-frequency poll cadence for the mtime fallback (and the kqueue wait timeout, so the
 # stop Event is observed promptly). Best-effort -- a small delay is acceptable by design.
 RELOAD_POLL_INTERVAL = 2.0
@@ -968,7 +971,7 @@ def _reload_incoming_bytes(manifest_path: str) -> int | None:
         for path in paths:
             lines = size = 0
             at_start = True
-            with open(path, "rb") as raw:
+            with open(path, "rb", buffering=RELOAD_READ_BYTES) as raw:
                 for piece in iter(lambda: raw.readline(RELOAD_LINE_CLASSIFY_BYTES), b""):
                     size += len(piece)
                     if at_start:
@@ -7382,7 +7385,7 @@ def _dnsbl_file_line_reader(base_dir: str, *, fail_closed: bool = False) -> Call
                 raise _DnsblGenerationError(message)
             return
         try:
-            fh = open(path, encoding="utf-8", errors="replace", newline="\n")
+            fh = open(path, "rb", buffering=RELOAD_READ_BYTES)
         except OSError as e:
             message = "Failed to read DNSBL feed '{}': {}".format(path, e)
             sys.stderr.write("[pfBlockerNG]: {}".format(message))
@@ -7392,7 +7395,7 @@ def _dnsbl_file_line_reader(base_dir: str, *, fail_closed: bool = False) -> Call
         try:
             with fh:
                 for line in fh:
-                    yield line.replace("\r", "").rstrip("\n")
+                    yield line.decode("utf-8", errors="replace").replace("\r", "").rstrip("\n")
         except OSError as e:
             message = "Failed while reading DNSBL feed '{}': {}".format(path, e)
             sys.stderr.write("[pfBlockerNG]: {}".format(message))
@@ -7419,7 +7422,7 @@ def _dnsbl_fixed_top1m_lines(base_dir: str) -> Iterable[str]:
         return os.open(file_path, flags | nofollow | getattr(os, "O_NONBLOCK", 0))
 
     try:
-        handle = open(path, "rb", opener=opener)
+        handle = open(path, "rb", buffering=RELOAD_READ_BYTES, opener=opener)
     except (OSError, UnicodeError) as e:
         raise _DnsblGenerationError("TOP1M sidecar unavailable: '{}'".format(path)) from e
 
