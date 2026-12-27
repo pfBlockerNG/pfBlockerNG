@@ -108,14 +108,14 @@ func TestAnASNumberIsTakenFromTheASNData(t *testing.T) {
 func TestAnASNumberWithoutARangeHasAnEmptyListWithAScriptToo(t *testing.T) {
 	stage := testStage(t)
 	stage.ScriptDirs = []string{t.TempDir()}
-	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
 	writeFile(t, filepath.Join(stage.ScriptDirs[0], "ip_pre_own.star"), "def transform(text, family):\n    return [l for l in text.splitlines() if l and not l.startswith('#')]\n")
 	l := &feedset.List{Kind: "ipv6", Stem: "asn-AS64500", Name: "AS64500", Origin: feedset.ASN, Ref: "AS64500", State: "enabled", Format: "auto",
 		PreScript: "ip_pre_own.star"}
 	for data, want := range map[string]string{"2001:db8::,2001:db8::ffff": "2001:db8::/112\n", "198.51.100.0,198.51.100.255": ""} {
-		writeFile(t, stage.Fetcher.ASNCSV, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n")
+		geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
 		stage.Run(t.Context(), l, Job{Ask: Anew})
-		writeFile(t, stage.Fetcher.ASNCSV, data+",AS64500,Example,example.net\n")
+		geoiptest.WriteASN(t, stage.Fetcher.ASNDB, data+",AS64500,Example\n")
 		if got := stage.Run(t.Context(), l, Job{Ask: Anew}); got.Outcome == Failed || parsedList(t, stage, l) != want {
 			t.Errorf("%s: the run = %+v, the list %q, want %q", data, got, parsedList(t, stage, l), want)
 		}
