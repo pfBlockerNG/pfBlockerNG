@@ -112,6 +112,7 @@ final class FeedDownloadSecretsTest extends TestCase
 	 * Routes: every non-readiness request is logged as "<uri> referer=<Referer header>".
 	 *  /start  302 -> /final        /final  a complete 200
 	 *  /login  a proxy that asks for a login: 407 without user "feeds", password "p:w", else as /final
+	 *  /login-negotiate  the same proxy, which offers Negotiate (Kerberos) before Basic
 	 * A proxied request arrives with an absolute URI, so it is logged as such.
 	 */
 	private function startServer(): void
@@ -134,7 +135,10 @@ if (str_starts_with(parse_url($uri, PHP_URL_PATH) ?? '', '/start')) {
 if (str_starts_with(parse_url($uri, PHP_URL_PATH) ?? '', '/login')
     && ($_SERVER['HTTP_PROXY_AUTHORIZATION'] ?? '') !== 'Basic ' . base64_encode('feeds:p:w')) {
 	http_response_code(407);
-	header('Proxy-Authenticate: Basic realm="proxy"');
+	if (str_contains($uri, '/login-negotiate')) {
+		header('Proxy-Authenticate: Negotiate');
+	}
+	header('Proxy-Authenticate: Basic realm="proxy"', FALSE);
 	echo 'login required';
 	return;
 }
@@ -331,18 +335,20 @@ PHP;
 		$this->assertStringStartsWith("http://localhost:{$this->port}/final", $this->requests()[0], 'the request went through the proxy');
 	}
 
-	/** @return array<string, array{string, bool}> the stored proxy password, whether the feed is downloaded */
+	/** @return array<string, array{string, bool, 2?: string}> the stored proxy password, whether the feed is downloaded, the path */
 	public static function proxyLogins(): array
 	{
-		return ['right password' => ['p:w', TRUE], 'wrong password' => ['other', FALSE]];
+		return ['right password' => ['p:w', TRUE], 'wrong password' => ['other', FALSE],
+			'right password, Negotiate offered too' => ['p:w', TRUE, 'login-negotiate']];
 	}
 
 	/**
 	 * R10. Given a system proxy that asks for a login, with a user name and password in System > Advanced > Miscellaneous,
 	 * then the download sends that login: the feed arrives whole with the right one and not at all with a wrong one.
+	 * A proxy that also offers Negotiate gets it too: the firewall has no Kerberos ticket, only the user name and password.
 	 */
 	#[DataProvider('proxyLogins')]
-	public function test_R10_the_system_proxys_login_is_sent(string $password, bool $downloaded): void
+	public function test_R10_the_system_proxys_login_is_sent(string $password, bool $downloaded, string $path = 'login'): void
 	{
 		$pfb = $GLOBALS['pfb'];
 		$this->seedSyncPrereqs();
@@ -359,7 +365,7 @@ PHP;
 		}
 		$GLOBALS['pfb']['curl_defaults'] = $defaults;
 
-		$result = $this->fetch("http://secrets-feed.example:{$this->port}/login");
+		$result = $this->fetch("http://secrets-feed.example:{$this->port}/{$path}");
 
 		$this->assertSame($downloaded, $result->success, 'log was: ' . $this->logText());
 		if ($downloaded) {

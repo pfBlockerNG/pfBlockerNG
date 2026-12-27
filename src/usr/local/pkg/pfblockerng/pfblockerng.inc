@@ -5464,7 +5464,8 @@ function pfb_global() {
 			$pfb['curl_defaults'][CURLOPT_PROXYPORT]	= config_get_path('system/proxyport');
 		}
 		if (!empty(config_get_path('system/proxyuser')) && !empty(config_get_path('system/proxypass'))) {
-			$pfb['curl_defaults'][CURLOPT_PROXYAUTH]	= CURLAUTH_ANY;
+			// Not Negotiate: cURL prefers it to a method that uses the password, and it needs a Kerberos ticket.
+			$pfb['curl_defaults'][CURLOPT_PROXYAUTH]	= CURLAUTH_ANY & ~CURLAUTH_NEGOTIATE;
 			$pfb['curl_defaults'][CURLOPT_PROXYUSERPWD]	= config_get_path('system/proxyuser') . ':' . config_get_path('system/proxypass');
 		}
 	}
