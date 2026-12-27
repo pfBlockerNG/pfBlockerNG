@@ -73,9 +73,10 @@ func (u *updater) listFolders(kind string) []string {
 	return []string{u.loop.listDirs()[kind], filepath.Join(u.stateDir, KeptListsDir, map[bool]string{true: "dnsbl", false: "ip"}[kind == "dnsbl"])}
 }
 
-// startVariants has a new variant of a catalog feed start with the files of that feed, so that nothing is downloaded for the change. One
-// that is never updated and has another address does not: no later check would replace them. One that keeps its copy makes its lists of it anew: its scripts may be
-// others, and no later check would run them.
+// startVariants has a new variant of a catalog feed start with the files of that feed, so that nothing is downloaded for the change. No later
+// check replaces those of a variant that keeps its copy. So one that is never updated and has another address does not take them, and one with
+// the address of its feed takes the saved copy alone, of which its own scripts make its lists. One on Hold with another address has the lists
+// of its feed as they are: its scripts are made for that address.
 func (u *updater) startVariants() error {
 	s := u.shared
 	for _, l := range slices.Concat(s.set.Lists, s.set.Held) { // the files of its feed may be gone by the time a group uses a held one
@@ -85,11 +86,13 @@ func (u *updater) startVariants() error {
 			continue
 		}
 		base := *l
-		if base.Stem = l.Base; l.Never && s.stage.OfAnotherSource(&base) {
+		base.Stem = l.Base
+		another := s.stage.OfAnotherSource(&base)
+		if l.Never && another {
 			continue
 		}
 		link := func(from, to string) error {
-			if l.Keeps() && strings.HasPrefix(strings.TrimPrefix(filepath.Base(from), l.Base), ".parsed.") {
+			if l.Keeps() && !another && strings.HasPrefix(strings.TrimPrefix(filepath.Base(from), l.Base), ".parsed.") {
 				return nil
 			}
 			return os.Link(from, to) // a copy: a run replaces files, and writes into none
@@ -227,7 +230,8 @@ func (u *updater) planLists(manifestMissing bool) error {
 }
 
 // namesUnchanged takes the Custom Sources that are due out of the plan whose domain names still have the addresses of their saved copy: they
-// need no Update (issue #6130). One with a script does: a script runs whenever its source is asked. line is given what the schedule is told of them.
+// need no Update (issue #6130). One with a script does: a script runs whenever its source is asked. line is given what the schedule is told of
+// them.
 func (u *updater) namesUnchanged(line *Result) {
 	s := u.shared
 	s.plan.Items = slices.DeleteFunc(s.plan.Items, func(item feedplan.Item) bool {

@@ -377,7 +377,7 @@ func (s *Stage) Request(l *feedset.List) (feedfetch.Request, string) {
 	return request, ""
 }
 
-// sourceIdentity names the source of l by a digest: a download's URL, user and rsync flag. The password is no part of it, nor any value of a
+// sourceIdentity names the source of l by a digest: a download's URL, user, rsync flag and FLEX. The password is no part of it, nor any value of a
 // credential set: what the same URL gave the same user is that source's content whatever the password. A feed with a credential set is named
 // by its template and its set. Core's own data is named with its size and its time, so that new data is another source. A typed list has none,
 // nor a download that cannot ask.

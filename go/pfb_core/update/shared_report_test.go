@@ -46,6 +46,29 @@ func TestAVariantThatIsNeverUpdatedRunsItsOwnScript(t *testing.T) {
 	}
 }
 
+// Scenario Outline: what a variant that takes the place of its feed starts with; the sources of both have changed since
+func TestWhatAVariantStartsWith(t *testing.T) {
+	for _, tc := range []struct{ name, state, script, own, want string }{
+		{name: "on, with its own address: the list of the feed, until it is due", state: "enabled", own: "V", want: "93.184.216.1"},
+		{name: "on Hold, with a script of its own: what that makes of the saved copy", state: "hold", script: "ip_pre_x.sh", own: "A", want: "93.184.240.1"},
+		{name: "on Hold, with both: the list of the feed, as its script is made for the other address", state: "hold", script: "ip_pre_x.sh", own: "V", want: "93.184.216.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := sharedFixture(t)
+			fx.listScript(t, "ip_pre_x.sh", "echo 93.184.240.1 > \"$1\"")
+			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.250.1\n")
+			variant := fx.variantOf(t, "93.184.230.1\n", map[string]any{"state": tc.state, "preScript": tc.script, "url": "file://" + filepath.Join(fx.src, tc.own+".txt")})
+			rows(fx.group("ipv4")["entries"])[0]["ref"] = variant["id"]
+			fx.reply(t)
+			fx.mustRun(t, Request{Trigger: "apply"})
+			want := []string{tc.want, "93.184.217.1"}
+			slices.Sort(want)
+			fx.wantMembers(t, "with the variant", "ip-set/Abuse/ipv4", want...)
+			wantOpen(t, fx, "with the variant")
+		})
+	}
+}
+
 // GIVEN a Custom Source with a name, whose pre-script failed on a Reload WHEN it is due and the name has the address of before
 // THEN the script runs again: its failure stays open while it fails, and closes once it works.
 func TestTheScriptOfADueCustomSourceRunsThoughItsNamesAreUnchanged(t *testing.T) {
@@ -72,6 +95,17 @@ func TestTheScriptOfADueCustomSourceRunsThoughItsNamesAreUnchanged(t *testing.T)
 	fx.listScript(t, "ip_pre_x.sh", "true")
 	fx.mustRun(t, due)
 	wantOpen(t, fx, "once it works")
+	ran := filepath.Join(fx.root, "ran")
+	fx.listScript(t, "ip_post_x.sh", "touch "+ran)
+	source := rows(fx.settings["feeds/ipv4"]["feeds"])[2]
+	source["preScript"], source["postScript"] = "", "ip_post_x.sh"
+	fx.reply(t)
+	fx.mustRun(t, manual())
+	_ = os.Remove(ran)
+	fx.mustRun(t, due)
+	if !exists(ran) {
+		t.Error("its post-script did not run")
+	}
 }
 
 // GIVEN a DNSBL feed with new content whose Update was cut off, or whose apply failed, after the parse
@@ -91,6 +125,11 @@ func TestThePostHookIsToldOfTheGroupsOfAnUpdateThatWasCutOff(t *testing.T) {
 			lose(t, filepath.Join(fx.applyDir, "exit"))
 		}
 		fx.mustRun(t, Request{Trigger: "manual", Scope: "ip", Force: "none"}) // which has no part in it
+		fx.settings["ingest"]["packageDisabled"] = true
+		fx.reply(t)
+		fx.mustRun(t, Request{Trigger: "apply"}) // takes all down, and runs no post hook
+		fx.settings["ingest"]["packageDisabled"] = false
+		fx.reply(t)
 		for _, want := range []bool{true, false} {
 			fx.mustRun(t, Request{Trigger: "apply"})
 			dnsbl, _ := fx.request(t)["dnsbl"].(map[string]any)

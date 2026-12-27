@@ -161,7 +161,7 @@ type updater struct {
 	extrasOut                                    ExtrasOutcome
 	plan                                         worklist.Plan   // with shared, its Decision alone
 	shared                                       *sharedLists    // the lists of shared feeds, nil without them
-	changed                                      map[string]bool // the feeds (names) parsed this Update
+	changed                                      map[string]bool // the feeds (names) parsed this Update; with shared feeds the stems, those of PendingFeeds too
 	markers                                      map[string]bool // Blacklist provider markers: whether the marker stays
 	issues                                       []apply.Issue
 	works                                        map[string][]Failure   // the work this Update did, and what of it failed (did)

@@ -51,7 +51,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 const updaterStateName = "updater.json"
 
 type updaterState struct {
-	PendingFeeds     []string          `json:"pendingFeeds"`
+	PendingFeeds     []string          `json:"pendingFeeds"` // with shared feeds: the stems of the lists that changed since the last apply
 	Requested        map[string]uint64 `json:"requested,omitempty"`
 	RequestedRemoved []string          `json:"requestedRemoved,omitempty"`
 	ApplyOwed        bool              `json:"applyOwed,omitempty"`
@@ -1270,7 +1270,7 @@ func (u *updater) owe(res apply.Result) bool {
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
 	if paid {
 		u.state.ApplyOwed = false
-		if u.shared != nil {
+		if u.shared != nil && !u.off { // an apply that took all down tells no hook
 			u.state.PendingFeeds = nil
 		}
 	}
