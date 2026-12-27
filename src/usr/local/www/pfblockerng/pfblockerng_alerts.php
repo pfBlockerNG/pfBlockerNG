@@ -843,6 +843,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$added = pfb_custom_source_add('dnsbl', $clists['dnsbl'][$list]['group'], $source, empty($descr) ? $entry : "{$entry} # {$descr}");
 			if ($added === '') {
 				$savemsg = "Domain [ {$entry} ] was not added: DNSBL Group [ {$list} ] has several Custom Sources, and none of them was selected.";
+				[$history, $wl_removed] = array(array(), FALSE);	// nor does it leave the whitelist
 			} else {
 				$savemsg = "Added domain [ {$entry} ] to the Custom Source [ {$added} ] of DNSBL Group [ {$list} ]. You may need to flush your OS/Browser DNS Cache!";
 				$history[] = "Added [ {$entry} ] to the Custom Source [ {$added} ]";
@@ -1339,7 +1340,8 @@ if (isset($_POST) && !empty($_POST)) {
 				$ix	= ip_explode(trim($entry, "'"));	// Explode IP into evaluation strings
 
 				$group	= $clists['ipwhitelist' . $vtype][$table_2]['group'] ?? NULL;
-				if ($group !== NULL && pfb_custom_source_remove("ipv{$vtype}", $group, array($ix[0])) !== array()) {
+				$changed = $group === NULL ? array() : pfb_custom_source_remove("ipv{$vtype}", $group, array($ix[0]));
+				if ($changed !== array()) {
 					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type}", FALSE))) {
 						$pfb_found = FALSE;	// not stored: no second write below, nothing pending
 						$savemsg = "The IP [ {$entry} ] was not deleted from the [ {$table} ] Permit Alias." . PFB_ALERTS_NOT_SAVED;
@@ -1347,7 +1349,7 @@ if (isset($_POST) && !empty($_POST)) {
 					}
 					$config_flushed = TRUE;
 					pfb_alerts_setting_saved('pfb_core_call');
-					$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias." . PFB_ALERTS_NEXT_UPDATE;
+					$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias, Custom Source(s): " . implode(', ', $changed) . '.' . PFB_ALERTS_NEXT_UPDATE;
 				}
 				else {
 					$pfb_found = FALSE;
@@ -3149,11 +3151,10 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$eval_ip = $eval_new;
 	}
 
-	// The list that holds the IP is a Custom Source, <group>_custom_v4 or _v6 when the upgrade made it (issue #6119): no Unlock covers its entries, and a
-	// Suppression only those that Enable Domain/AS resolved, which the row does not tell (issues #4718 and #5516). A feed named so counts only when that group exists too.
+	// The list that holds the IP is a Custom Source: no Unlock covers its entries, and a Suppression only those that a domain name
+	// resolved to, which the row does not tell (issues #4718 and #5516).
 	// Core says it of a /24 of Reputation, which can be in that list while the row names another feed (issue #5134).
-	$custom_list = $attribution['custom'] ?? preg_match('/^(\w+)_custom(_v[46])$/', (string) (!empty($feed_new) ? $feed_new : $fields[15]), $cl) === 1
-		&& is_file("{$pfb['aliasdir']}/pfB_{$cl[1]}{$cl[2]}.txt");
+	$custom_list = $attribution['custom'] ?? in_array(!empty($feed_new) ? $feed_new : $fields[15], pfb_custom_source_lists("ipv{$vtype}"), TRUE);
 
 	// HTML-encoded copies of the IP/alias tokens that get folded into the icon
 	// id/title/href markup below (the raw values stay for lookup paths).

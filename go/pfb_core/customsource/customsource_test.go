@@ -47,6 +47,9 @@ func TestReadDNSBL(t *testing.T) {
 	if got := Read("[Adblock Plus 2.0]\n192.0.2.1", "dnsbl"); len(got) != 2 || got[1].Kind != Invalid {
 		t.Errorf("an address under an Adblock header = %v, want it refused: the parser takes none there", got)
 	}
+	if got := Read("[Adblock Plus 2.0]\n.example.com", "dnsbl"); len(got) != 2 || got[1].Kind != Invalid {
+		t.Errorf("a leading dot under an Adblock header = %v, want it refused: the parser reads no name there", got)
+	}
 	for text, want := range want {
 		if got := Read(text, "dnsbl"); len(got) != 1+strings.Count(text, "\n") || slices.ContainsFunc(got, func(l Line) bool { return l.Kind != want }) {
 			t.Errorf("Read(%q) = %v, want its lines of kind %d", text, got, want)

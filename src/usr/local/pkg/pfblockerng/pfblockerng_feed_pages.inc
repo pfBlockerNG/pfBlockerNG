@@ -115,11 +115,15 @@ function pfb_feed_use_errors(array $feed): array {
 	};
 }
 
+/** Core names a DNSBL resource `dnsbl/feed-<name>`, 128 characters at most, and a new name may still get a number (pfb_feed_free_name()). */
+const PFB_FEED_NAME_MAX = 100;
+
 /** @return list<string> why a feed, a country or an AS number cannot be called $name */
 function pfb_feed_name_errors(string $name): array {
 	return match (TRUE) {
 		$name === ''                                => [pfb_text('feed.error.no_name')],
 		preg_match('/^[A-Za-z0-9_]+$/D', $name) !== 1 => [pfb_text('feed.error.name', ['name' => $name])],
+		$name === '0' || strlen($name) > PFB_FEED_NAME_MAX => [pfb_text('feed.error.name_length', ['count' => (string) PFB_FEED_NAME_MAX])],
 		pfb_header_reserved_error($name) !== ''     => [pfb_text('feed.error.name_reserved', ['name' => $name])],
 		default                                     => [],
 	};
@@ -169,6 +173,9 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
 		$feed += ['text' => base64_encode($content), 'state' => 'Enabled'];
 	} else {
 		$posted = pfb_feed_posted_row($post);
+		if ($posted['credential'] === '') {	// the page hides them then, whatever they hold
+			$posted = array_fill_keys(PFB_FEED_CREDENTIAL_CELLS, '') + $posted;
+		}
 		$format = strtolower($posted['format']);
 		$feed['format'] = $kind !== PFB_FEED_CATALOG && in_array($format, pfb_shared_feed_formats($gtype), TRUE) ? $format : 'auto';
 		$url = pfb_feed_url_unescape(pfb_sanitize_text($posted['url']), $feed['format']);
@@ -227,9 +234,10 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
  *
  * @param list<mixed> $feeds the stored form
  * @param list<mixed> $groups the stored form
+ * @param array<string, array<string, mixed>> $more what else changes in the same write, as Core has it
  * @return list<string>
  */
-function pfb_feeds_faults(string $gtype, array $feeds, array $groups): array {
+function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $more = []): array {
 	$paths = ['installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] => $feeds, 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] => $groups];
 	$was = array_map('config_get_path', array_combine(array_keys($paths), array_keys($paths)));
 	foreach ($paths as $path => $value) {
@@ -244,7 +252,7 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups): array {
 		}
 	}
 	$native = ['feeds' => array_values($native['feeds']), 'groups' => array_values(array_map(static fn(array $g): array => ['entries' => array_values($g['entries'])] + $g, $native['groups']))];
-	$reply = pfb_core_call('ValidateSettings', ['changes' => ["feeds/{$gtype}" => $native]], NULL, PFB_CORE_VALIDATE_TIMEOUT);
+	$reply = pfb_core_call('ValidateSettings', ['changes' => ["feeds/{$gtype}" => $native] + $more], NULL, PFB_CORE_VALIDATE_TIMEOUT);
 	$error = $reply['body']['error'] ?? [];
 	if ($reply['status'] !== 400 || ($error['code'] ?? NULL) !== 'invalid_argument') {
 		return [];
@@ -423,11 +431,13 @@ function pfb_group_entry_search(string $gtype, string $term): array {
 		}
 	}
 	if ($gtype === 'dnsbl') {
+		$providers_on = pfb_category_providers_on(PfbConfig::readSection('installedpackages/pfblockerngblacklist'));
 		foreach (pfb_category_providers((string) config_get_path('installedpackages/pfblockerngblacklist/blacklist_lang', 'EN')) as $id => $provider) {
+			$off = in_array($id, $providers_on, TRUE) ? '' : ' ' . pfb_text('group.entry.provider_off');
 			foreach ($provider['categories'] as $code => $category) {
 				if ($has($category['name'], "{$provider['title']}_{$code}", $category['info'])) {
 					$found[] = ['value' => "category|{$id}/{$code}", 'name' => "{$provider['title']}_{$code}",
-						'label' => pfb_text('group.entry.category', ['name' => $category['name'], 'provider' => $provider['title'], 'info' => $category['info']])];
+						'label' => pfb_text('group.entry.category', ['name' => $category['name'], 'provider' => $provider['title'], 'info' => $category['info']]) . $off];
 				}
 			}
 		}
@@ -609,6 +619,16 @@ function pfb_group_prefill(string $gtype, string $action, string $what, array $g
 	return NULL;
 }
 
+/** The name that the group editor shows for the entry $row. @param array<string, mixed> $with the feeds, catalog and providers of pfb_group_row_html() */
+function pfb_group_entry_name(array $row, array $with): string {
+	[$kind, $ref] = array_pad(explode('|', $row['value'], 2), 2, '');
+	return match ($kind) {
+		'feed'     => (string) ($with['feeds'][$ref]['name'] ?? $with['catalog'][$ref]['header'] ?? $ref),
+		'category' => (string) ($with['providers'][strtok($ref, '/')]['categories'][explode('/', $ref, 2)[1] ?? '']['name'] ?? $ref),
+		default    => $row['name'] === '' ? $ref : $row['name'],
+	};
+}
+
 /**
  * The group editor's table row number $n of the entry $row, or with $row['value'] '' the template that its script fills in for a new one.
  *
@@ -626,24 +646,22 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 		return "{$html}</select>";
 	};
 	$feed = $with['feeds'][$ref] ?? NULL;
-	$name = match ($kind) {
-		'feed'     => (string) ($feed['name'] ?? $with['catalog'][$ref]['header'] ?? $ref),
-		'category' => (string) ($with['providers'][strtok($ref, '/')]['categories'][explode('/', $ref, 2)[1] ?? '']['name'] ?? $ref),
-		default    => $row['name'] === '' ? $ref : $row['name'],
-	};
+	$name = pfb_group_entry_name($row, $with);
 	$what = match (TRUE) {
 		$row['value'] === ''                    => '',
 		$kind === 'new'                         => pfb_text_html('group.kind.new', ['text' => (string) base64_decode($ref)]),
 		$kind === 'country'                     => pfb_text_html('group.kind.country', ['code' => $ref]),
 		$kind === 'asn'                         => pfb_text_html('group.kind.asn', ['asn' => $ref]),
-		$kind === 'category'                    => pfb_text_html('group.kind.category', ['provider' => (string) ($with['providers'][strtok($ref, '/')]['title'] ?? strtok($ref, '/'))]),
+		$kind === 'category'                    => pfb_text_html('group.kind.category', ['provider' => (string) ($with['providers'][strtok($ref, '/')]['title'] ?? strtok($ref, '/'))])
+			. (in_array(strtok($ref, '/'), pfb_category_providers_on(PfbConfig::readSection('installedpackages/pfblockerngblacklist')), TRUE) ? ''
+				: ' <span class="text-danger">' . pfb_text_html('group.entry.provider_off') . '</span>'),
 		isset($feed['text'])                    => pfb_text_html('feeds.kind.typed'),
 		$feed !== NULL                          => pfb_text_html('group.kind.feed'),
 		isset($with['catalog'][$ref])           => pfb_text_html('group.kind.catalog'),
 		default                                 => '<span class="text-danger">' . pfb_text_html('group.kind.gone') . '</span>',
 	};
 	$shown = $named ? "<input type=\"text\" class=\"form-control\" name=\"name-{$n}\" id=\"name-{$n}\" value=\"" . htmlspecialchars($name) . '" aria-label="' . pfb_text_html('feed.name.label') . '" />'
-		: '<span class="pfb-entry-name">' . ($feed !== NULL && $kind === 'feed' ? '<a href="' . htmlspecialchars(pfb_feed_url($gtype, $ref)) . '">' . htmlspecialchars($name) . '</a>' : htmlspecialchars($name)) . '</span>';
+		: '<span class="pfb-entry-name">' . ($feed !== NULL && $kind === 'feed' ? '<a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars(pfb_feed_url($gtype, $ref)) . '">' . htmlspecialchars($name) . '</a>' : htmlspecialchars($name)) . '</span>';
 	$scripts = '';
 	if ($gtype !== 'dnsbl') {
 		foreach (['pre' => pfb_text_html('feed.script.pre'), 'post' => pfb_text_html('feed.script.post')] as $when => $label) {
@@ -892,10 +910,16 @@ function pfb_group_save(array $post, string $gtype, int $rowid): array {
 	$errors = [...$errors, ...($gtype === 'dnsbl' ? [] : pfb_group_rule_errors($new))];
 
 	$rows = pfb_group_rows_posted($post);
+	if ($new['sort'] === 'sort') {	// what is on first, then by name: the order in which Core uses the entries
+		$with = ['feeds' => array_column(array_filter($feeds, 'is_array'), NULL, 'id'), 'catalog' => pfb_catalog_feeds($gtype), 'providers' => $gtype === 'dnsbl' ? pfb_category_providers() : []];
+		usort($rows, static fn(array $a, array $b): int => $b['state'] <=> $a['state'] ?: strnatcasecmp(pfb_group_entry_name($a, $with), pfb_group_entry_name($b, $with)));
+	}
 	$items = is_array($old['item'] ?? NULL) ? $old['item'] : [];
 	[$new['item'], $feeds, $wrong] = pfb_group_entries($rows, $gtype, $items, $feeds, pfb_list_script_options('ip', pfb_list_scripts_core(), $items));
 	$group = $new + $old;
-	$errors = [...$errors, ...$wrong] ?: pfb_feeds_faults($gtype, $feeds, array_replace($groups, [$at => $group]));
+	$renamed = $renamed && $loaded !== '' && !in_array($loaded, $others, TRUE);	// of a stored pair with one name, the policies and the open failures are not this one's
+	$policies = $gtype === 'dnsbl' && $renamed ? ['policy/clients' => pfb_policy_clients_renamed($loaded, $name)] : [];	// Core refuses a policy that names a group which is gone
+	$errors = [...$errors, ...$wrong] ?: pfb_feeds_faults($gtype, $feeds, array_replace($groups, [$at => $group]), $policies);
 	if ($errors !== []) {
 		return ['errors' => $errors, 'rowid' => $rowid];
 	}
@@ -904,8 +928,7 @@ function pfb_group_save(array $post, string $gtype, int $rowid): array {
 		pfb_dnsbl_policy_upgrade();	// before the write, or the next upgrade takes the choice made here for an old one (issue #3288)
 		$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
 	}
-	$renamed = $renamed && $loaded !== '' && !in_array($loaded, $others, TRUE);	// of a stored pair with one name, the policies and the open failures are not this one's
-	if ($gtype === 'dnsbl' && $renamed) {
+	if ($policies !== []) {
 		pfb_policy_dnsbl_group_renamed($loaded, $name);	// issue #1621: in the write that renames the group
 	}
 	$errors = pfb_feeds_write($gtype, $feeds, array_replace($groups, [$at => $group]), "Saved the group [ {$name} ]");
@@ -960,6 +983,17 @@ function pfb_custom_sources_of(string $gtype, int $row): array {
 	$on = array_column(array_filter(is_array($group) && is_array($group['item'] ?? NULL) ? $group['item'] : [], static fn(mixed $i): bool => is_array($i)
 		&& ($i['kind'] ?? '') === 'feed' && ($i['state'] ?? '') !== 'Disabled' && ($gtype !== 'dnsbl' || ($i['action'] ?? '') !== 'Permit')), 'feed');
 	return array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), static fn(mixed $f): bool => is_array($f) && isset($f['text']) && in_array($f['id'] ?? '', $on, TRUE));
+}
+
+/** @return list<string> the Custom Sources of $gtype by the names that the IP logs have them under */
+function pfb_custom_source_lists(string $gtype): array {
+	static $lists = [];	// a page asks for each of its rows
+	$feeds = pfb_shared_feeds_stored("feeds/{$gtype}", 0);
+	if (($lists[$gtype][0] ?? NULL) !== $feeds) {
+		$typed = array_filter($feeds, static fn(mixed $f): bool => is_array($f) && isset($f['text']));
+		$lists[$gtype] = [$feeds, array_map(static fn(string $name): string => "{$name}_" . substr($gtype, 2), array_column($typed, 'name'))];
+	}
+	return $lists[$gtype][1];
 }
 
 /**
@@ -1029,14 +1063,15 @@ function pfb_custom_source_posted(mixed $option): array {
 function pfb_custom_source_add(string $gtype, int $row, string $source, string $line): string {
 	$feeds = 'installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config';
 	$group = 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . "/config/{$row}";
-	$names = array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'name');
+	$items = config_get_path("{$group}/item");
+	$items = is_array($items) ? $items : [];
+	$names = [...array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'name'), ...array_column($items, 'name')];
 	$sources = array_map(static fn(array $f): string => $f['name'], pfb_custom_sources_of($gtype, $row));
 	if ($sources === [] || $source === '+') {
-		$new = ['id' => pfb_feed_id_new(), 'name' => pfb_feed_free_name(config_get_path("{$group}/aliasname") . '_custom', $names),
+		$new = ['id' => pfb_feed_id_new(), 'name' => pfb_feed_free_name(substr(config_get_path("{$group}/aliasname"), 0, PFB_FEED_NAME_MAX - 7) . '_custom', $names),
 			'text' => base64_encode("{$line}\r\n"), 'state' => 'Enabled', 'cron' => 'Weekly'];
 		config_set_path($feeds, [...pfb_shared_feeds_stored("feeds/{$gtype}", 0), $new]);
-		$items = config_get_path("{$group}/item");
-		config_set_path("{$group}/item", [...(is_array($items) ? $items : []), ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $new['id']] + ($gtype === 'dnsbl' ? ['action' => 'Deny'] : [])]);
+		config_set_path("{$group}/item", [...$items, ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $new['id']] + ($gtype === 'dnsbl' ? ['action' => 'Deny'] : [])]);
 		return $new['name'];
 	}
 	$at = count($sources) === 1 && $source === '' ? array_key_first($sources) : array_search($source, $sources, TRUE);
@@ -1055,16 +1090,18 @@ function pfb_custom_source_add(string $gtype, int $row, string $source, string $
  * Take the lines of $entries, as pfb_custom_sources() has them, out of every Custom Source of the group at $row. The caller writes the configuration.
  *
  * @param list<string> $entries
- * @return list<string> the names of the sources that had one
+ * @return list<string> the sources that had one: the name of each, and which other groups it changes too
  */
 function pfb_custom_source_remove(string $gtype, int $row, array $entries): array {
 	$changed = [];
+	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
 	foreach (pfb_custom_sources_of($gtype, $row) as $at => $source) {
 		$lines = preg_split('/(?<=\n)/', (string) base64_decode($source['text']));
 		$kept = array_filter($lines, static fn(string $l): bool => !in_array(trim(pfb_text_area_decode(base64_encode($l), TRUE, TRUE, TRUE)[0][0] ?? ''), $entries, TRUE));
 		if ($kept !== $lines) {
 			config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . "/config/{$at}/text", base64_encode(implode('', $kept)));
-			$changed[] = $source['name'];
+			$others = array_column(array_diff_key(pfb_feed_uses($source['id'], $groups), [$row => 0]), 'name');
+			$changed[] = $source['name'] . ($others === [] ? '' : ' ' . pfb_text('feed.text.shared', ['groups' => implode(', ', $others)]));
 		}
 	}
 	return $changed;
@@ -1110,9 +1147,13 @@ function pfb_category_settings_save(array $post): array {
 			if ($password !== $text("blacklist_{$id}_password_confirm")) {
 				$errors[] = pfb_text('category.error.password', ['provider' => $provider['title']]);
 			}
-			$item += ['username' => $text("blacklist_{$id}_username"), 'password' => $password === DMYPWD ? (string) ($stored[$id]['password'] ?? '') : $password];
+			$item += ['username' => $text("blacklist_{$id}_username"), 'password' => $password === DMYPWD ? '' : $password];
 		}
-		$new['item'][] = array_map(static fn(string $v): string => $v === '' ? '' : (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'), $item);
+		$item = array_map(static fn(string $v): string => $v === '' ? '' : (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'), $item);
+		if ($provider['login'] && $password === DMYPWD) {
+			$item['password'] = (string) ($stored[$id]['password'] ?? '');	// filtered when it was stored
+		}
+		$new['item'][] = $item;
 	}
 	$policies = pfb_core_policy_clients_settings()['policies'];
 	foreach (array_diff(pfb_category_providers_on($old), pfb_category_providers_on($new)) as $id) {

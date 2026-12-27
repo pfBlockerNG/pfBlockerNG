@@ -610,7 +610,7 @@ function pfb_categories_convert(array $blacklist, array $groups): array {
 			$group['aliasname'] = $groups[$own]['aliasname'];
 			$groups[$own] = $group;
 		}
-		if ($group['aliasname'] !== $title) {
+		if ($group['aliasname'] !== $title && $group['action'] === 'unbound') {	// a policy with a group that is off does not apply at all
 			$policies[$title] = $group['aliasname'];
 		}
 	}

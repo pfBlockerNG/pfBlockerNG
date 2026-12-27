@@ -553,12 +553,16 @@ function pfb_policy_dnsbl_group_refusal(string $group): ?string {
 
 /** Give the DNSBL group $from its new name where policies name it, in this copy of config.xml: the caller, which renames the group, writes it. */
 function pfb_policy_dnsbl_group_renamed(string $from, string $to): void {
+	pfb_policy_clients_put(pfb_core_policy_clients_settings(), pfb_policy_clients_renamed($from, $to));
+}
+
+/** The stored settings of the Group Policies with $to for the DNSBL group $from. @return array<string, mixed> */
+function pfb_policy_clients_renamed(string $from, string $to): array {
 	$clients = pfb_core_policy_clients_settings();
 	$rename = static fn(array $groups): array => array_map(static fn(string $g): array => ['group' => $g],
 		array_values(array_unique(array_map(static fn(array $g): string => $g['group'] === $from ? $to : $g['group'], $groups))));	// $to may be there as a missing group
-	$renamed = ['policyOnlyGroups' => $rename($clients['policyOnlyGroups']),
+	return ['policyOnlyGroups' => $rename($clients['policyOnlyGroups']),
 		'policies' => array_map(static fn(array $p): array => ['dnsblGroups' => $rename($p['dnsblGroups'])] + $p, $clients['policies'])] + $clients;
-	pfb_policy_clients_put($clients, $renamed);
 }
 
 /** Forget that the DNSBL group $group served only policies, in this copy of config.xml: the caller, which deletes the group, writes it. */

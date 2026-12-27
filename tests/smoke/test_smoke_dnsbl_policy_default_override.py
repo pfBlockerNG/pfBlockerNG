@@ -164,6 +164,9 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
         assert stored_vip_alias0 == vip_alias, (
             f"group-index assumption broke: index 1 is {stored_vip_alias0!r}, not {vip_alias!r}"
         )
+        # The conversion of the groups gives the retired VIP choice its successor (issue #4053).
+        vip_choice = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/1/logging")
+        assert vip_choice == "disabled_log", f"the VIP group's converted choice: {vip_choice!r}"
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
             a1 = h.dns_probe_client(client_vm, default_domain, "A")
@@ -188,7 +191,7 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
         h.reload(deployed_vm, "updatednsbl")
         # Raw storage proof: override must resolve, never REWRITE, the VIP group's saved choice.
         stored_vip_logging = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/1/logging")
-        assert stored_vip_logging == "enabled", (
+        assert stored_vip_logging == vip_choice, (
             f"phase3: override must not rewrite the VIP group's stored choice, got {stored_vip_logging!r}"
         )
         with _hermetic_probe():

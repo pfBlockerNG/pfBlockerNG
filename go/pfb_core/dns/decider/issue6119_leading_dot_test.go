@@ -38,6 +38,10 @@ func TestALeadingDotCoversTheSubdomains(t *testing.T) {
 		{".com", "deny", "user", false, "", []string{"com"}, []string{"a.com"}},
 		{"||co.uk^", "deny", "user", false, "", []string{"co.uk", "a.co.uk"}, nil},
 		{".co.uk", "permit", "user", true, "", []string{"co.uk", "a.co.uk"}, []string{"uk"}},
+		{"||example.com^", "permit", "user", true, "", []string{"example.com", "a.example.com"}, []string{"com"}},
+		{"@@||example.com^", "permit", "user", true, "", []string{"example.com", "a.example.com"}, []string{"com"}},
+		{"||example.com^$badfilter", "permit", "user", true, "", nil, []string{"example.com"}},
+		{"||example.com^", "permit", "feed", true, "", nil, []string{"example.com"}},
 		{".lan", "deny", "user", false, "", []string{"lan", "a.lan", "a.b.lan"}, []string{"a.com"}},
 	} {
 		cfg := newBuildConfig()

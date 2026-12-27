@@ -214,9 +214,9 @@ Blacklist, TLD Allow, IDN Always and IDN Confusable) have a band of their own (`
 below the user's Custom Source and Regex List and above every feed rule, `$important` included. Only the
 user's own allows lift them; the domains of a Custom Source that a group uses as Permit are among those,
 at the rank of the DNSBL Whitelist (issue #6119). A leading dot in a Custom Source means the domain with all its
-subdomains, as in the DNSBL Whitelist. As Deny, a name that the Public Suffix List has (`.com`, `.co.uk`, `.github.io`) is still that
+subdomains, as in the DNSBL Whitelist. As Deny, a name that the Public Suffix List has (`.com`, `.co.uk`, and `.github.io` while Private Domains count) is still that
 name alone (`pslListed`), while a TLD that it lacks (`.lan`) is blocked whole. As Permit it covers all below it. Without the dot, a line used as Permit is that name and its `www.` name, and one
-used as Deny is that name alone: Wildcard Blocking and the TLD Exclusion List are for downloaded feeds. The parser keeps the dot in the row of a Custom Source alone
+used as Deny is that name alone: Wildcard Blocking is for downloaded feeds, and so is the TLD Exclusion List, which still narrows a `||name^` rule of either kind. In a Custom Source used as Permit such a rule allows the name with its subdomains. The parser keeps the dot in the row of a Custom Source alone
 (`subtreeLine`), and drops it for a downloaded feed. On the numeric path they are asked also when a feed's list holds the name,
 and the log can then name TLD Allow or IDN Blocking where the TLD Blacklist blocks as well; with
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
@@ -1309,7 +1309,7 @@ list is Native, are not filtered.
 
 Lists stored by a Core without these rules change by themselves. The first Update that builds the IP lists recomputes every Deny
 list, as the stored digest of each names no kind and does not say whether it is a country's. The private and reserved addresses leave a Custom Source of names when it is next
-resolved, as a manual Update without a force and an apply do; a Reload filters the stored answer. The parse setting is new in the
+resolved: when its lookup is due, or its text changed; a Reload filters the stored answer. The parse setting is new in the
 digest of every IP feed, so each is parsed once more from its stored download by the next apply or when it next runs, a held one too (issue #5909).
 
 **A table that did not load (issue #5214).** A Deny group whose set the last apply reported as failed stands in for no

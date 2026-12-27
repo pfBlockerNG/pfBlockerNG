@@ -193,7 +193,8 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 				continue
 			}
 			match := listMatch(stem)
-			if len(aliases) > 0 && !aliases[match.Alias] && !aliases[match.Feed] && !aliases[stem] {
+			list := stem[strings.IndexByte(stem, '.')+1:] // <feed>_v4 or _v6: its whole name before issue #6119, so filters have it
+			if len(aliases) > 0 && !aliases[match.Alias] && !aliases[match.Feed] && !aliases[list] {
 				continue
 			}
 			ab := aliasBuilders[match.Alias]

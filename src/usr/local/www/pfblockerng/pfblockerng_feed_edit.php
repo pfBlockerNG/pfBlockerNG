@@ -67,10 +67,11 @@ foreach (array('schedule_weekday', 'schedule_hour', 'schedule_minute') as $key) 
 	$schedule[$key] = (string) ($feed[$key] ?? PfbConfig::read("gen/pfb_{$key}"));
 }
 $shown = $input_errors ? array_filter($_POST, 'is_string') : $feed + $schedule;
-$shown += array('name' => '', 'url' => '', 'format' => 'auto', 'state' => 'Enabled', 'srcint' => '', 'cron' => 'Never', 'script_pre' => '', 'script_post' => '',
+$shown += array('name' => '', 'url' => '', 'format' => 'auto', 'state' => 'Enabled', 'srcint' => '', 'cron' => $typed ? 'Weekly' : 'Never', 'script_pre' => '', 'script_post' => '',
 	'schedule_override' => '', 'credential' => '', 'basic_user' => '', 'basic_password' => '', 'text' => '') + $schedule;
-if ($locked && !str_contains($catalog[$id]['url'], '_API_KEY_')) {
-	$shown['url'] = $feed['url'];
+if ($locked) {	// what the form shows and does not post
+	$shown = array('script_pre' => $feed['script_pre'] ?? '', 'credential' => $feed['credential'] ?? '')
+		+ (str_contains($catalog[$id]['url'], '_API_KEY_') ? array() : array('url' => $feed['url'])) + $shown;
 }
 
 $type_label = array('ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'dnsbl' => 'DNSBL')[$gtype];

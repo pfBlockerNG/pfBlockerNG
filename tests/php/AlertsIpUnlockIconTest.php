@@ -57,7 +57,7 @@ final class AlertsIpUnlockIconTest extends TestCase
 	{
 		foreach ([
 			'pfb', 'continents', 'filterfieldsarray', 'clists', 'ip_unlock', 'counter',
-			'pfbentries', 'skipcount', 'dup', 'ipfilterlimit', 'ipfilterlimitentries',
+			'pfbentries', 'skipcount', 'dup', 'ipfilterlimit', 'ipfilterlimitentries', 'config',
 		] as $g) {
 			$this->savedGlobals[$g] = $GLOBALS[$g] ?? null;
 		}
@@ -105,6 +105,11 @@ final class AlertsIpUnlockIconTest extends TestCase
 		$GLOBALS['ipfilterlimit']       = FALSE;
 		$GLOBALS['ipfilterlimitentries'] = 0;
 
+		$GLOBALS['config'] = [];
+		foreach (['ipv4', 'ipv6'] as $gtype) {
+			config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', [['id' => 'a', 'name' => 'Mine_custom', 'text' => ''], ['id' => 'b', 'name' => 'My_custom', 'url' => 'https://my.example/'],
+				['id' => 'c', 'name' => 'MyBlock', 'text' => '']]);
+		}
 		$GLOBALS['pfb_test_core_call'] = pfb_test_core_listed($this->denydir, $this->matchdir, $this->ccdir);
 	}
 
@@ -304,6 +309,7 @@ final class AlertsIpUnlockIconTest extends TestCase
 	{
 		return [
 			'an address' => ['192.0.2.11', 'Mine_custom_v4', [8 => '192.0.2.11', 14 => 'pfB_Mine_v4']],
+			'a source of any name' => ['192.0.2.11', 'MyBlock_v4', [8 => '192.0.2.11', 14 => 'pfB_Mine_v4']],
 			'a range' => ['192.0.2.0/24', 'Mine_custom_v4', [8 => '192.0.2.11', 14 => 'pfB_Mine_v4']],
 			'IPv6' => ['2001:db8::5', 'Mine_custom_v6', [5 => 6, 8 => '2001:db8::5', 9 => '2001:db8:2::1', 14 => 'pfB_Mine_v6']],
 			'the Deny aggregate' => ['192.0.2.11', 'Mine_custom_v4', [8 => '192.0.2.11', 14 => 'pfB_Deny_Aggregated_v4']],
@@ -321,7 +327,7 @@ final class AlertsIpUnlockIconTest extends TestCase
 		$this->assertStringNotContainsString('PFBIPSUP|', $html);
 	}
 
-	/** Issue #4718: a feed whose own name ends in _custom is no Custom List: no group has the name before it. */
+	/** Issue #4718: a downloaded feed whose name ends in _custom is no Custom Source. */
 	public function testAFeedNamedLikeACustomListKeepsItsIcons(): void
 	{
 		file_put_contents("{$this->denydir}/My_custom_v4.txt", "192.0.2.11\n");

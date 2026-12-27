@@ -881,13 +881,13 @@ An entry is a feed of the type, or data that Core has already:
 
 Every entry has `enabled` (bool, `true`), and one of a DNSBL group `action` (`deny` or `permit`; `deny`). Two entries of a group cannot have one
 name in the logs; the same country, AS number or category can be in several groups. A feed that a group names cannot be left out of `feeds`. A
-feed that no group has on is not downloaded, and is kept as it is.
+feed that no group has on stays in the settings and is not downloaded. The next Update removes its files, unless it is on Hold or set to Never.
 
 A feed is downloaded and parsed once, whatever number of groups it is in, and each group's own list of it is `<group>.<name>_v4` (or `_v6`) in the
 folder of the group's class. The name of a feed or an entry has to arrive with no other characters than those of its pattern: Core cleans the
 name of a group alone ([`renamed`](#settings-backends)).
 
-A save that changes `text` is refused for each line that the type cannot use, with the line's number: an address of the other family, an AS
+A save that changes `text` is refused for the lines that the type cannot use, the first 20 of them with their numbers: an address of the other family, an AS
 number, or anything else (`go/pfb_core/customsource`). A comment starts with `#`. A stored text with such a line loads, and the line is skipped.
 A feed that moved to another ID keeps its files, times and failures (`platform.feedIds`, [above](#settings-backends)). A changed text is built by the next Update that builds its type, a Reload included. The domain names of an IP type are looked up then too, and
 later as often as `updateFrequency` says; a name without an answer keeps the addresses it had.
@@ -2876,7 +2876,7 @@ wrote no result line, or one Core cannot read whole, owes the firewall reload to
 
 Besides the pending feeds, an `apply` Update, as a `scheduled` one, makes each country, AS number and Blacklist category of an enabled group again whose
 data is new since it was made, or that was never made of it (issues #5500 and #5555). Core tells new data by its file, so no
-marker is needed. One that fails is reported, keeps its last list, and is tried again once the data is new again. A category of a provider that was never downloaded waits
+marker is needed. One that fails is reported, keeps its last list, and is tried again on the next day or once the data is new again. A category of a provider that was never downloaded waits
 for the first download and is no failure; one that the data of its provider has no more is a failure (`category_not_in_data`). A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a pending feed the apply could not start (a credential set without its

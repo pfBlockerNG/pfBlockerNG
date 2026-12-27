@@ -180,11 +180,6 @@ $form->add($section);
 $with = array('feeds' => array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), NULL, 'id'), 'catalog' => pfb_catalog_feeds($gtype),
 	'scripts' => $gtype === 'dnsbl' ? array('pre' => array(), 'post' => array()) : pfb_list_script_options('ip', pfb_list_scripts_core(), $rows),
 	'providers' => $gtype === 'dnsbl' ? pfb_category_providers() : array());
-$sorted = $pconfig['sort'] === 'sort';
-if ($sorted && !$input_errors) {
-	$name = static fn(array $row): string => str_starts_with($row['value'], 'feed|') ? (string) ($with['feeds'][substr($row['value'], 5)]['name'] ?? '') : ($row['name'] ?: $row['value']);
-	usort($rows, static fn(array $a, array $b): int => ($a['state'] <=> $b['state']) * -1 ?: strnatcasecmp($name($a), $name($b)));
-}
 $scripts_shown = $with['scripts'] !== array('pre' => array(), 'post' => array());
 
 $table = '<table class="table table-striped table-condensed" id="pfb_entries"><thead><tr><th>' . pfb_text_html('feed.name.label') . '</th><th>' . pfb_text_html('feeds.kind.label') . '</th><th>'
@@ -201,7 +196,7 @@ foreach (array('pfb_entry_plain' => FALSE, 'pfb_entry_named' => TRUE) as $id => 
 $section = new Form_Section(pfb_text('group.section.entries'), 'groupentries');
 $section->addInput(new Form_StaticText(NULL, '<div class="table-responsive">' . $table . '</div>'));
 $buttons = '<button type="button" class="btn btn-xs btn-primary" id="enableall"><i class="fa-solid fa-toggle-on icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.enable_all') . '</button> '
-	. '<a class="btn btn-xs btn-success" id="addsource" href="' . htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED)) . '"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>'
+	. '<a class="btn btn-xs btn-success" id="addsource" target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED)) . '"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>'
 	. pfb_text_html('feeds.add_source') . '</a>';
 $section->addInput(new Form_Input('addentry', pfb_text('group.add.label'), 'search', '', array('autocomplete' => 'off', 'placeholder' => pfb_text('group.add.placeholder'))))
 	->setHelp(($gtype === 'dnsbl' ? pfb_text_html('group.add.help.dnsbl') : pfb_text_html('group.add.help.ip')) . '<br />' . $buttons);
@@ -396,7 +391,7 @@ if ($gtype === 'dnsbl') {
 		$pconfig['filter_top1m'] === 'on',
 		'on'
 	))->setHelp('When <strong>TOP1M</strong> is enabled on <strong>DNS</strong> &gt; <strong>DNSBL</strong>, this group no longer blocks a name in the TOP1M list or its <code>www.</code> form; deeper subdomains stay blocked. '
-			. 'Groups without this box still block those names. This group\'s <strong>Custom Sources</strong> follow this box, and the <strong>DNSBL Whitelist</strong> always takes precedence. '
+			. 'Groups without this box still block those names. The names in a <strong>Custom Source</strong> stay blocked, and the <strong>DNSBL Whitelist</strong> always takes precedence. '
 			. 'Settings saved before a package upgrade apply after the next DNSBL update.');
 
 	$form->add($section);
@@ -442,7 +437,7 @@ var networksarray = <?=$json(array_map('strval', array_keys($aliases['networks']
 events.push(function() {
 	const table = document.getElementById('pfb_entries');
 	function reorder() {	// gives each row that has none its controls
-<?php if (!$sorted) { ?>
+<?php if ($pconfig['sort'] !== 'sort') { ?>
 		pfb_reorder_init('#pfb_entries > tbody', 'tr', null, <?=config_path_enabled('system/webgui', 'roworderdragging') ? 'false' : 'true'?>);
 <?php } ?>
 	}

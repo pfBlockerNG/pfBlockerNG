@@ -69,7 +69,7 @@ A firewall stores each feed once per type, and its groups refer to feeds by `id`
   feed with that ID.
 - A feed whose catalog URL holds `_API_KEY_` keeps its stored address and credentials, because the user fills them in. Its script still comes from the catalog.
 - The name, state, schedule and Post-process Script of a feed are the user's. The catalog only gives a new one its name.
-- Core records the source that a feed's saved download came from (`<name>.orig.src`) and sends no `If-None-Match` or `If-Modified-Since` of one source to
+- Core records the source that a feed's saved download came from (`<feed ID>.orig.src`, with `-v6` after the ID for IPv6) and sends no `If-None-Match` or `If-Modified-Since` of one source to
   another. So the next check of a feed that moved, on its schedule, downloads the whole list, and so does a forced download that reaches the feed (one on Hold, or
   updated Never, only with all feeds). An Update that does not check the feed uses the list it has, as for any other feed, and a
   changed setting is followed from the download of the former source until then, unless another parser would read that now.

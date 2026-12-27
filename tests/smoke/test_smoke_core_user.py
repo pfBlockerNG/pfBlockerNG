@@ -304,7 +304,9 @@ def test_the_upgrade_from_40_hands_cores_data_over_and_keeps_serving_it(observat
     obs = observation
     assert _runs_as_the_account(obs.upgraded_creds), f"Core's credentials after the upgrade: {obs.upgraded_creds!r}"
     assert obs.upgraded_strays == "", f"not {ACCOUNT}'s after the hand-over:\n{obs.upgraded_strays}"
-    assert obs.id_before not in obs.upgraded_download, "the group was not converted: its feed has the ID it had before"
+    assert obs.id_before in obs.upgraded_download, (
+        f"a name that was converted before keeps its ID, {obs.id_before}: {obs.upgraded_download!r}"
+    )
     assert obs.upgraded_download in obs.upgraded_lists and "No such file" in obs.upgraded_lists, (
         f"4.0's DNSBL folder did not move into Core's: {obs.upgraded_lists!r}"
     )

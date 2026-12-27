@@ -600,6 +600,10 @@ final class FeedsConvertTest extends TestCase
 		$result = self::convert(['dnsbl' => [self::dnsbl('UT1', [self::row('A', 'https://a.example/')])]], self::blacklist());
 		$this->assertSame(['UT1_Category' => ['ut1 adult', 'ut1 games'], 'UT1' => ['A']], self::entries($result, 'dnsbl'));
 		$this->assertSame(['UT1' => 'UT1_Category'], $result['policies']);
+
+		$off = self::convert(['dnsbl' => [self::dnsbl('UT1', [self::row('A', 'https://a.example/')])]], self::blacklist(['blacklist_enable' => 'Disable']));
+		$this->assertSame('Disabled', array_column(self::storedGroups($off, 'dnsbl'), 'action', 'aliasname')['UT1_Category']);
+		$this->assertSame([], $off['policies'], 'a policy with a group that is off does not apply');
 	}
 
 	// --- a section of today that comes back, by a restored backup or a sync from an earlier version ---

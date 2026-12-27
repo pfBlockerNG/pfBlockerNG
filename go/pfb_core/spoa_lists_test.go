@@ -109,6 +109,21 @@ func TestSPOANamesACustomSourceAndDNSBLIPByTheirPFAliases(t *testing.T) {
 	}
 }
 
+// GIVEN a filter that names a feed, alone or as the list of one address family, which was its whole name before issue #6119 WHEN SPOA answers THEN
+// that list's addresses are blocked, and no other's.
+func TestASPOAFilterNamesAFeed(t *testing.T) {
+	db := spoaListFiles(t, map[string]string{"deny/Edge.Threats_v4.txt": "198.51.100.1\n", "deny/Edge.Threats_v6.txt": "2001:db8::1\n", "deny/Edge.Other_v4.txt": "198.51.100.2\n"})
+	for filter, want := range map[string][]string{"Threats": {"pfB_Edge_v4", "pfB_Edge_v6", ""}, "Threats_v4": {"pfB_Edge_v4", "", ""}} {
+		eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith(filter)})
+		eng.Reload()
+		for i, ip := range []string{"198.51.100.1", "2001:db8::1", "198.51.100.2"} {
+			if got := spoaBlock(t, eng, ip, ""); got != want[i] {
+				t.Errorf("filter %s: %s is blocked by %q, want %q", filter, ip, got, want[i])
+			}
+		}
+	}
+}
+
 // GIVEN feeds whose names look like another list's file name, and one that two groups use WHEN SPOA answers THEN each list keeps its own pf
 // alias: the one of its group (#4391).
 func TestAFeedNameTakesNoOtherListsAlias(t *testing.T) {

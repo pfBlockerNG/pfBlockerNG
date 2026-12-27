@@ -49,6 +49,41 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		}
 	}
 
+	/** A domain that joins no Custom Source stays in the DNSBL Whitelist: the user's choice did not count. */
+	public function testADomainThatIsNotAddedStaysWhitelisted(): void
+	{
+		$region = $this->handler('dnsbl_add', 'addwhitelistdom');
+		$start = strpos($region, '$wl_base = $domain;');
+		$end = strpos($region, '$return_page =', (int) $start);
+		$this->assertNotFalse($start);
+		$this->assertNotFalse($end);
+		$run = eval('return static function (string $domain, string $list, string $source, string $descr, array $clists): string {' . substr($region, $start, $end - $start) . 'return $savemsg; };');
+		$prior = array_intersect_key($GLOBALS, array_flip(['config', 'pfb_test_write_config_calls', '_POST', 'pfb']));
+		unset($GLOBALS['pfb_test_write_config_calls']);
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb']['pending_marker'] = tempnam(sys_get_temp_dir(), 'pfb_pending');
+		$_POST = ['dnsbl_wildcard' => ''];
+		$feeds = [['id' => 'a', 'name' => 'One', 'text' => ''], ['id' => 'b', 'name' => 'Two', 'text' => '']];
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['dnsbl'] . '/config', $feeds);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config', [['aliasname' => 'D', 'action' => 'unbound',
+			'item' => array_map(static fn(array $f): array => ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $f['id'], 'action' => 'Deny'], $feeds)]]);
+		$clists = ['dnsbl' => ['DNSBL_D' => ['group' => 0, 'data' => []]], 'dnsblwhitelist' => ['data' => ['bad.example' => "bad.example\r\n"]]];
+		try {
+			$says = $run('bad.example', 'DNSBL_D', 'Gone', '', $clists);
+			$this->assertStringContainsString('was not added', $says);
+			$this->assertStringNotContainsString('Removed', $says);
+			$this->assertArrayNotHasKey('pfb_test_write_config_calls', $GLOBALS, 'nothing is stored');
+			$this->assertStringContainsString('Removed [ bad.example ] from the DNSBL Whitelist', $run('bad.example', 'DNSBL_D', 'Two', '', $clists));
+			$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+		} finally {
+			unlink($GLOBALS['pfb']['pending_marker']);
+			unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['config']);
+			foreach ($prior as $name => $value) {
+				$GLOBALS[$name] = $value;
+			}
+		}
+	}
+
 	/** Issue #4706: a TLD Exclusion removal is a DNSBL settings change too; it used to be written without being marked pending. */
 	public function testATldExclusionRemovalIsMarkedAsAChange(): void
 	{

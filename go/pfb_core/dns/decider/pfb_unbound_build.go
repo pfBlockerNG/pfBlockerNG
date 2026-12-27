@@ -530,22 +530,29 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					return nil, err
 				}
 				// Skip ABP/comment control lines -- in a permit feed every plain host is an allow; ABP directives are
-				// ignored (v1). The skip set matches the plain-block loop's broadened capture below (ADR-62 delta D4).
+				// ignored (v1), but ||host^ in a Custom Source, which allows what it blocks on Deny. The skip set matches the
+				// plain-block loop's broadened capture below (ADR-62 delta D4).
 				stripped := pyStrip(rawLine)
 				if stripped == "" || strings.HasPrefix(stripped, "!") || strings.HasPrefix(stripped, "[") {
 					continue
 				}
-				if dnsblIsAbpRuleLine(stripped) {
-					continue
-				}
-				entry := parseEntry(stripped)
-				if entry == nil {
-					continue
-				}
-				domain, bucket := normaliseVerdict(entry.value, false)
+				var domain, bucket string
 				wildcard := true
-				if user {
+				if dnsblIsAbpRuleLine(stripped) {
+					if !user {
+						continue
+					}
+					r := parseAbp(stripped, RULE_PROV_USER, feed, group, logFlag, rejects)
+					if r == nil || r.badfilter || r.target != RULE_TARGET_DOMAIN {
+						continue
+					}
+					domain, wildcard = r.keyOrPattern, r.wildcard
+				} else if entry := parseEntry(stripped); entry == nil {
+					continue
+				} else if user {
 					domain, wildcard, bucket = whitelistLine(stripped)
+				} else {
+					domain, bucket = normaliseVerdict(entry.value, false)
 				}
 				if domain == "" {
 					if bucket != "" {
