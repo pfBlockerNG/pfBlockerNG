@@ -502,11 +502,28 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	// higher-band block still wins.
 	permitAllowInserted := false
 
+	// allowAtSuffix applies the feed-at-suffix policy to a feed's allow of domain (issue #6003): 'ignore' drops it (keep is false), 'apex' narrows
+	// it to the exact name; both are tallied. It returns whether the allow still covers the names below domain.
+	allowAtSuffix := func(domain string, wildcard bool, feed, group string) (covers, keep bool) {
+		if !pslFeedPolicyActive {
+			return wildcard, true
+		}
+		switch policy := suffixPolicy(domain); {
+		case policy == "ignore":
+			tallyReject(rejects, feed, group, "suffix_drop")
+			return false, false
+		case policy == "apex" && wildcard:
+			tallyReject(rejects, feed, group, "suffix_demote")
+			return false, true
+		}
+		return wildcard, true
+	}
+
 	for _, feedRow := range manifest.feeds {
 		feed := feedRow.feed
 		group := feedRow.group
 		logFlag := feedRow.logFlag
-		// ADR-31: permit-mode feeds -- every host line is a band-2 wildcard allow.
+		// ADR-31: permit-mode feeds -- every host line is a band-2 wildcard allow, but at a public suffix (allowAtSuffix).
 		if feedRow.mode == "permit" {
 			for rawLine, err := range lineReader(feedRow.raw) {
 				if err != nil {
@@ -534,14 +551,21 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 				// Insert as band-2 wildcard allow (@@||host^ shape) into whiteDB. Monotonic-widen on collision: never
 				// downgrade an existing higher band (a user whitelist entry must not be narrowed to band 2).
+				wildcard, keep := true, true
+				if feedRow.provenance != "user" {
+					wildcard, keep = allowAtSuffix(domain, true, feed, group)
+				}
+				if !keep {
+					continue
+				}
 				idx := indexFor(feed, group)
-				newEntry := whiteEntry{wildcard: true, important: false, band: PRIO_FEED_ALLOW, hasBand: true, index: idx, hasIndex: true}
+				newEntry := whiteEntry{wildcard: wildcard, important: false, band: PRIO_FEED_ALLOW, hasBand: true, index: idx, hasIndex: true}
 				existing, found := whiteDB[domain]
-				if !found || whiteEntryBand(existing) < PRIO_FEED_ALLOW {
+				if !found || whiteEntryBand(existing) < PRIO_FEED_ALLOW || wildcard && !existing.wildcard && whiteEntryBand(existing) == PRIO_FEED_ALLOW {
 					whiteDB[domain] = newEntry
 					permitAllowInserted = true
 				}
-				// Same or higher band: keep existing (monotonic widen -- never downgrade).
+				// Else keep existing (monotonic widen -- never downgrade).
 			}
 			continue
 		}
@@ -660,6 +684,12 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		// Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist entry must never be
 		// downgraded by a feed allow on the SAME key, so only widen when the key is absent or the existing band is lower.
 		for _, a := range result.allowDomains {
+			if a.provenance == RULE_PROV_FEED {
+				keep := false
+				if a.wildcard, keep = allowAtSuffix(a.domain, a.wildcard, orDefault(a.feed, "DNSBL"), orDefault(a.group, "DNSBL")); !keep {
+					continue
+				}
+			}
 			existing, found := whiteDB[a.domain]
 			if !found || whiteEntryBand(existing) < a.band {
 				whiteDB[a.domain] = whiteEntry{wildcard: a.wildcard, important: a.important, band: a.band, hasBand: true}

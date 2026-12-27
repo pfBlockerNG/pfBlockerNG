@@ -278,18 +278,21 @@ the `.raw` files the build reads.
 Two `PfbConfig`-registered selects, `dnsbl/pfb_psl_feed_private_policy` (PSL PRIVATE —
 shared domains, e.g. `github.io`) and `dnsbl/pfb_psl_feed_icann_policy` (public suffix),
 each a `PfbFeedSuffixPolicy` enum (`ignore`/`apex`/`honor`, absent → Honor), govern what
-a **FEED**-provenance rule does when its normalized name resolves EXACTLY to its
-winning public suffix. **USER**-provenance rows (Custom_List, sovereign ABP) are exempt
-in every state.
+a **FEED**-provenance block or domain allow does when its normalized name resolves EXACTLY to its
+winning public suffix. **USER**-provenance rows (Custom_List, sovereign ABP, the whitelist) are
+exempt in every state, and an irreducible regex is not a suffix name.
 
 **Enforcement points** (the Go decider): both the plain `tld_wildcard_classify()`
 loop and the ABP reconcile-fold loop run every suffix-apex FEED row through
-`_dnsbl_suffix_feed_policy()` — `ignore` drops the entry (tallied `suffix_drop`); `apex`
+`dnsblSuffixFeedPolicy()` — `ignore` drops the entry (tallied `suffix_drop`); `apex`
 demotes a would-be wildcard ZONE anchor to an exact-apex DATA block (tallied
 `suffix_demote`); `honor` leaves the row alone (pre-#2371 behaviour) — an explicit ABP
-wildcard rule can still blanket the suffix even under `honor`. A policy != `honor` is
-ALSO a third authority load gate in `_dnsbl_config_from_manifest()`, applying
-regardless of Wildcard Blocking (ABP zones exist independently of it, #1255). The two
+wildcard rule can still blanket the suffix even under `honor`. The rows of a Permit feed and
+the `@@` allows go through it too (`allowAtSuffix`, issue #6003): `ignore` drops the allow, `apex`
+narrows one that covers the names below the suffix to an exact allow, which covers the name and
+its `www.` name as every exact allow does; an allow that is exact already is neither changed
+nor tallied. A policy != `honor` is ALSO a third authority load gate in
+`_dnsbl_config_from_manifest()`, applying regardless of Wildcard Blocking (ABP zones exist independently of it, #1255). The two
 tally buckets ride the existing reject-stats bucket enumeration (`_tally_reject()`)
 PHP already consumes.
 

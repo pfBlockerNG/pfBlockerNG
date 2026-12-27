@@ -561,6 +561,8 @@ type allowDomainRule struct {
 	band       int
 	important  bool
 	provenance string
+	feed       string
+	group      string
 }
 
 type regexRule struct {
@@ -680,6 +682,8 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 				band:       band,
 				important:  r.important,
 				provenance: r.provenance,
+				feed:       r.feed,
+				group:      r.group,
 			})
 		} else {
 			// ||host^ (and a wildcard-shaped regex fold) emits a ZONE keyed at the anchor at any depth (#718); a TLD

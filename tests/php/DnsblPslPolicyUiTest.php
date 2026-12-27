@@ -66,7 +66,8 @@ final class DnsblPslPolicyUiTest extends TestCase
 			// Runtime-effect vocabulary (issue #2371 Step 2): drop counted in the
 			// reject stats; exact apex block only; honor including explicit wildcard.
 			'reject stats',
-			'exact suffix name is blocked',
+			// issue #6003: the allows of a feed follow the settings too
+			'exact suffix name is blocked or allowed',
 			'explicit',
 			'wildcard',
 			// User-defined lists are never affected by this feed-only policy.
