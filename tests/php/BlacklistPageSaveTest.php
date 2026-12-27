@@ -170,6 +170,17 @@ final class BlacklistPageSaveTest extends TestCase
 		$this->assertSame([$posted, $saved], [$section['blacklist_enable'], $section['blacklist_freq']]);
 	}
 
+	/** Issue #6101: the select posts the whole form, so the frequency chosen before the categories are turned on is the one saved. */
+	public function testTurningTheCategoriesOnSavesTheFrequencyChosenWithThem(): void
+	{
+		$root = 'installedpackages/pfblockerngblacklist';
+		foreach (['Never' => 'Never', '06hours' => '06hours', 'Daily' => 'EveryDay'] as $posted => $saved) {
+			$result = $this->worker('plain', ['arm' => 'auto', 'post' => ['blacklist_enable' => 'Enable', 'blacklist_freq' => $posted],
+				'config' => ["{$root}/blacklist_enable" => 'Disable', "{$root}/blacklist_freq" => '']]);
+			$this->assertSame($saved, self::blacklist($result['disk'])['blacklist_freq'], $posted);
+		}
+	}
+
 	/** Issue #6101: the form shows a first use once a day, and an installation that has the categories on without a frequency as it runs: Never. */
 	public function testTheFormShowsTheFrequencyThatApplies(): void
 	{

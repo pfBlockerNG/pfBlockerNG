@@ -95,7 +95,7 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 	if r := published(replaceDir, filepath.Join(cfg.DBDir, name), "blacklist", filepath.Base(base), func(dir string) error {
 		err := f.extractCategories(ctx, mime, base, name, dir)
 		if err == nil {
-			err = touch(filepath.Join(dir, name+".update")) // nothing would parse the categories without it
+			err = touch(filepath.Join(dir, name+".update")) // the schedule parses categories in use again only with it
 		}
 		if err != nil {
 			return err

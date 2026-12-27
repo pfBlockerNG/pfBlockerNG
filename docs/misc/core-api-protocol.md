@@ -989,7 +989,7 @@ is, and a Core write stores the value as Core sends it.
 A missing or invalid stored slot field reads as its default, independently of the other slot fields. This differs from
 the old PHP runtime model: an override on with an invalid slot rejects that entire model, while the projection gives
 Core a valid defaulted slot. A provider with an invalid identity or categories, titled `Shallalist`, with no feed, or
-repeating an earlier id is left out. Blacklist updates run only when enabled, with a selected provider whose categories
+repeating an earlier id is left out. Scheduled Blacklist updates run only when enabled, with a selected provider whose categories
 are not PHP-empty (`""` or `"0"`), and a frequency other than `Never`, which is their cadence.
 
 Writes change only changed keys, together with the other projections in one `write_config()`. An unknown group or
@@ -2690,7 +2690,7 @@ The worker receives this request on stdin and reports progress and results as fo
   1 MiB in all fails validation without a usable result. `retry-cap-reached` completes the item's reserved occurrence without a
   successful check: a feed past its retry cap (but a `geoip` feed), or without its credential set or its pre-script, a feed whose check found that it needs a download, which its
   source then did not give in full, a due `extra:dcc` that succeeded without asking MaxMind, and a due `extra:bl` that succeeded without
-  the archive of a selected provider. `checked` names the items whose source the Update asked and got all of, whatever its trigger: it sets the time of
+  the archive of a selected provider or its answer that it had not changed. `checked` names the items whose source the Update asked and got all of, or that had not changed, whatever its trigger: it sets the time of
   their last successful check and completes no occurrence, so one that is due stays due (issue #5886). The
   result file remains after the run and is replaced by the next admission.
 - **Exit status:** 0 is success. A non-zero exit fails the Update, and a valid result it wrote still counts. **75** means the

@@ -188,8 +188,8 @@ Window does not rephase feed cadence; pending work is reconsidered on the next f
 
 ### Extras ordering and last-known-good data
 
-`dcc` is due daily at the General `(H,M)`. Enabled `bl` is due daily at `(H,M)` or weekly at
-`(W,H,M)` according to its existing Daily/Weekly setting. Independent Extras jittered hours are
+`dcc` is due daily at the General `(H,M)`. Enabled `bl` is due at its own frequency from the General
+`(W,H,M)`, as a feed group without an override is (#6101). Independent Extras jittered hours are
 removed.
 
 When `dcc` or `bl` and feeds share a slot, all due Extras refreshes finish before feed processing,

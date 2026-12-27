@@ -176,10 +176,11 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 			if (!array_key_exists($_POST['blacklist_enable'], $options_blacklist_enable)) {
 				$_POST['blacklist_enable'] = 'Disable';
 			}
-			// issue #6101: this select saves on its own, so a first use stores the frequency that the page shows, and one in use without any its Never
+			// issue #6101: this select saves on its own, so a first use stores the frequency that the form shows, and one in use without any its Never
 			$pfb_freq = pfb_dnsbl_blacklist_frequency($pfb['bconfig']);
 			if (empty($pfb['bconfig']['blacklist_freq']) && ($_POST['blacklist_enable'] === 'Enable' || $pfb_freq === 'Never')) {
-				$pfb['bconfig']['blacklist_freq'] = $pfb_freq;
+				$pfb_posted = $_POST['blacklist_freq'] ?? NULL;
+				$pfb['bconfig']['blacklist_freq'] = is_string($pfb_posted) && isset($options_blacklist_freq[$pfb_posted]) ? $pfb_posted : $pfb_freq;
 				config_set_path('installedpackages/pfblockerngblacklist/blacklist_freq', $pfb['bconfig']['blacklist_freq']);
 			}
 			$pfb['bconfig']['blacklist_enable'] = $_POST['blacklist_enable'];
@@ -435,8 +436,7 @@ $section->addInput(new Form_Select(
 	$pconfig['blacklist_freq'],
 	$options_blacklist_freq
 ))->setHelp('Default: <strong>Once a day</strong><br />
-	Select how often to check for new category databases. A database is downloaded only when it changed.<br />
-	Uses <strong>Default Schedule</strong> on <strong>General</strong>. <strong>Never</strong> skips scheduled checks.')
+	Select how often to check for new category databases, which are downloaded only when they changed. Uses <strong>Default Schedule</strong> on <strong>General</strong>.')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Select(
