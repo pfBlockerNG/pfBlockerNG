@@ -748,10 +748,11 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 func getTld(qstate *moduleQstate) string {
 	tld := ""
 	if qstate != nil {
-		// A qname carrying invalid UTF-8 makes Unbound's qname_list raise while decoding the labels; fall back to an empty
-		// TLD rather than crashing the module on that query (mirrors get_q_name_qstate). Not logged: a row per query would
-		// grow the log.
-		if labels, err := qstate.qinfo.qnameList(); err == nil && len(labels) > 1 {
+		// A label that is not UTF-8 makes the whole list unreadable; the printed name still ends in the TLD (issue #5945). Not
+		// logged: a row per query would grow the log.
+		if labels, err := qstate.qinfo.qnameList(); err != nil {
+			tld = pysem.Lower(lastLabel(strings.TrimRight(qstate.qinfo.qnameStr, ".")))
+		} else if len(labels) > 1 {
 			tld = pysem.Lower(labels[len(labels)-2])
 		}
 	}

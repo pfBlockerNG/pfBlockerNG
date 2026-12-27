@@ -1601,11 +1601,11 @@ func TestGetTld(t *testing.T) {
 		t.Errorf("a nil qstate: getTld = %q, want empty", got)
 	}
 
-	// Issue #328: a label that is not UTF-8 makes the qname list raise; get_tld swallows it and returns "". It logs nothing:
-	// the label is the client's, and a row per query would let a client fill the log.
+	// Issues #328 and #5945: a label that is not UTF-8 makes the qname list raise; the TLD then comes from the printed name. It
+	// logs nothing: the label is the client's, and a row per query would let a client fill the log.
 	log := evCaptureLog(t)
-	if got := getTld(qstateOf(`\255.example.`)); got != "" {
-		t.Errorf("an invalid UTF-8 qname: getTld = %q, want empty", got)
+	if got := getTld(qstateOf(`\255.example.`)); got != "example" {
+		t.Errorf("an invalid UTF-8 qname: getTld = %q, want example", got)
 	}
 	if log.String() != "" {
 		t.Errorf("log = %q, want nothing", log.String())
