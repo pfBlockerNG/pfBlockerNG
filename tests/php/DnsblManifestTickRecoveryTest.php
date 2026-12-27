@@ -200,6 +200,12 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 		@unlink($path);
 	}
 
+	/** The list of the fixture is due: its last download failed. */
+	private function leaveAFailedDownload(): void
+	{
+		touch("{$GLOBALS['pfb']['denydir']}/runtime_v4.fail");
+	}
+
 	private function tick(?callable $manual = NULL): void
 	{
 		pfblockerng_tick(
@@ -305,6 +311,28 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 
 		$this->assertSame([1, 0], [$applied, $this->feedRuns]);
 		$this->assertEqualsWithDelta(time() + 3600, pfb_due_ledger_read_entry('dnsbl_files', $this->dir)['next_due'], 30);
+	}
+
+	/** A list that failed to download is due: that run is told that no file is gone, or it would rebuild everything. */
+	public function testARunForAnotherReasonIsNotToldOfAMissingFile(): void
+	{
+		$this->leaveAFailedDownload();
+
+		$this->tick();
+
+		$this->assertSame([1, [FALSE]], [$this->feedRuns, $this->feedArguments]);
+	}
+
+	/** Only the reason of the missing file is dropped after the saved changes. */
+	public function testAnAppliedChangeThatDidNotHelpKeepsADueListDue(): void
+	{
+		unlink($GLOBALS['pfb']['unbound_py_sources']);
+		$this->leaveAFailedDownload();
+		pfb_mark_pending_changes();
+
+		$this->tick();
+
+		$this->assertSame([1, [FALSE]], [$this->feedRuns, $this->feedArguments]);
 	}
 
 	/** Saved changes that are applied while the hour runs do not make it longer. */

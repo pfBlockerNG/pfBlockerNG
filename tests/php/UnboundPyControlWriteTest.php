@@ -119,6 +119,7 @@ final class UnboundPyControlWriteTest extends TestCase
 			"only the module's, a longer number" => [NULL, str_repeat('9', 40)],
 			"the channel's"                      => ['9223372036854775807', '7'],
 			"only the channel's"                 => ['1000000000001', NULL],
+			"the channel's, a longer number"     => [str_repeat('9', 40), '7'],
 		];
 	}
 

@@ -568,19 +568,49 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_sources']);
 	}
 
+	/** @return array<string,array{string,string}> the package's number, the module's */
+	public static function tooHighNumbers(): array
+	{
+		return [
+			'both'          => ['5000000000000', '5000000000000'],
+			"the package's" => ['5000000000000', '7'],
+			"the module's"  => ['7', '5000000000000'],
+		];
+	}
+
 	/** A box that restarts the Resolver instead of swapping: the module takes the number from the file at its start. */
-	public function testAPassStartsTheCountAgainWhenANumberIsTooHigh(): void
+	#[DataProvider('tooHighNumbers')]
+	public function testAPassStartsTheCountAgainWhenANumberIsTooHigh(string $package, string $module): void
 	{
 		$this->arrangeEveryDataFile();
 		$marker = "{$this->dir}/pfb_py_reload";
-		file_put_contents($marker, "5000000000000\n");
-		file_put_contents("{$marker}.applied", "5000000000000\n");
+		file_put_contents($marker, "{$package}\n");
+		file_put_contents("{$marker}.applied", "{$module}\n");
 
 		$this->assertSame('restarted', $this->nextPass());
 
 		$this->assertSame("1\n", file_get_contents($marker));
 		file_put_contents("{$marker}.applied", "1\n");	// what the module writes at its start
 		$this->assertSame('left alone', $this->nextPass());
+	}
+
+	/** Nothing writes the module's number while the Resolver is off, so a restart in every Update would change nothing. */
+	#[DataProvider('tooHighNumbers')]
+	public function testANumberThatIsTooHighWaitsWhileTheResolverIsOff(string $package, string $module): void
+	{
+		$this->arrangeEveryDataFile();
+		unset($GLOBALS['config']['unbound']['enable']);
+		$this->nextPass();
+		$marker = "{$this->dir}/pfb_py_reload";
+		file_put_contents($marker, "{$package}\n");
+		file_put_contents("{$marker}.applied", "{$module}\n");
+
+		$this->assertSame('left alone', $this->nextPass());
+		$this->assertSame("{$package}\n", file_get_contents($marker));
+
+		$GLOBALS['config']['unbound']['enable'] = '';
+		$this->assertSame('restarted', $this->nextPass());
+		$this->assertSame("1\n", file_get_contents($marker), 'when it is on again');
 	}
 
 	/** @return array<string,array{bool}> */
