@@ -789,7 +789,11 @@ func (s IPSets) writeListGroups(groups []ipGroup, claims []claim, only bool) err
 		}
 		for _, l := range g.lists {
 			list := g.class + "/" + l.name
-			if l.custom && l.name != l.stem { // the name of a Custom Source does not say that it is one
+			switch { // the name of a Custom Source does not say that it is one
+			case !l.custom || l.name == l.stem:
+			case l.resolved:
+				list += " resolved"
+			default:
 				list += " typed"
 			}
 			aliases[c.set.Name] = append(aliases[c.set.Name], list)

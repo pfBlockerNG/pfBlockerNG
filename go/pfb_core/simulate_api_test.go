@@ -600,18 +600,24 @@ func TestSimulateTrafficJudgesTheSetsOfAnAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.events.ListsChanged()
-	custom := func(text string) {
+	abuse := func(kind string) {
+		t.Helper()
+		r.write("db/ip_lists.groups", `{"pfB_Abuse_v4":["deny/Abuse.A1_v4"],"pfB_Typed_v4":["deny/Abuse.Abuse_custom_v4 `+kind+`"]}`)
+		r.events.ListsChanged()
+	}
+	gone := func() {
 		t.Helper()
 		r.backend.mu.Lock()
 		feeds := r.backend.values["feeds/ipv4"]["feeds"].([]any)
-		feed := feeds[slices.IndexFunc(feeds, func(f any) bool { return f.(map[string]any)["name"] == "Abuse_custom" })].(map[string]any)
-		feed["text"], feed["updateFrequency"] = text, "Weekly"
+		r.backend.values["feeds/ipv4"]["feeds"] = slices.DeleteFunc(feeds, func(f any) bool { return f.(map[string]any)["name"] == "Abuse_custom" })
+		group := r.backend.values["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)
+		group["entries"] = slices.DeleteFunc(group["entries"].([]any), func(e any) bool { return e.(map[string]any)["ref"] == feedID("Abuse_custom") })
 		r.backend.mu.Unlock()
 		if _, err := r.settings.Reload(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	custom("www.example.com") // resolved to addresses the administrator never typed
+	abuse("resolved") // the last Update published it from domain names, whose addresses the administrator never typed
 	if err := update.SetIPHoles(r.store, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -621,9 +627,13 @@ func TestSimulateTrafficJudgesTheSetsOfAnAddress(t *testing.T) {
 	if got := r.lookup(`{"addresses": ["203.0.113.60"]}`).Addresses[0].Sets[0].Feeds[0].Kind; got != "resolved" {
 		t.Errorf("the kind of a Custom Source of a domain is %s, want resolved", got)
 	}
-	custom("")
+	gone()
+	if got := at("203.0.113.60"); got != "blocked blocked: ip blocked > ip suppress_address address=203.0.113.60" {
+		t.Errorf("a Custom Source of a domain, removed since the last Update: %s", got)
+	}
+	abuse("typed")
 	if got, want := at("203.0.113.60"), "blocked blocked: ip blocked > ip remove_custom_entry address=203.0.113.60"; !strings.HasPrefix(got, want) {
-		t.Errorf("a Custom Source emptied since the last Update: %s, want %s still", got, want)
+		t.Errorf("a Custom Source removed since the last Update: %s, want %s still", got, want)
 	}
 	r.backend.mu.Lock()
 	r.backend.values["ingest"]["suppression"] = false

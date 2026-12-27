@@ -271,8 +271,13 @@ func (l *lister) withFeeds(s update.SetEntry, a netip.Addr, kind func(string) st
 	holders, reputed, whole := l.events.Holders(s.Class, s.Table, a)
 	for _, h := range holders {
 		k := kind(h.Feed)
-		if h.GeoIP {
+		switch {
+		case h.GeoIP:
 			k = update.KindGeoIP
+		case h.Mark == eventlog.Typed:
+			k = update.KindCustom
+		case h.Mark == eventlog.Resolved:
+			k = update.KindResolved
 		}
 		set.Feeds = append(set.Feeds, listedFeed{h.Feed, k, h.Entry, h.Made, h.Own})
 	}

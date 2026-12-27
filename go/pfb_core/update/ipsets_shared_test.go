@@ -63,8 +63,9 @@ func TestASharedFeedIsInTheSetOfEachOfItsGroups(t *testing.T) {
 	s := ipTree(t)
 	parsed(t, s, "id-a", "192.0.2.1\n")
 	parsed(t, s, "id-m", "192.0.2.9\n")
-	in := IPInput{Settings: shared([]any{sharedFeed("id-a", "A"), typedFeed("id-m", "Mine", "192.0.2.9")}, []any{
-		uses("D", "Deny_Both", "deny", "id-a"), uses("P", "Permit_Both", "permit", "id-a"), uses("M", "Match_Both", "match", "id-m", "id-a")})}
+	parsed(t, s, "id-n", "192.0.2.1\n")
+	in := IPInput{Settings: shared([]any{sharedFeed("id-a", "A"), typedFeed("id-m", "Mine", "192.0.2.9"), typedFeed("id-n", "Names", "www.example.com")}, []any{
+		uses("D", "Deny_Both", "deny", "id-a"), uses("N", "Native", "native", "id-n"), uses("P", "Permit_Both", "permit", "id-a"), uses("M", "Match_Both", "match", "id-m", "id-a")})}
 	first := build(t, s, in)
 	wantBodies(t, s, in, map[string][]string{"ip-set/D/ipv4": {"192.0.2.1"}, "ip-set/P/ipv4": {"192.0.2.1"}, "ip-set/M/ipv4": {"192.0.2.1", "192.0.2.9"}})
 	for _, name := range []string{"deny/D.A_v4.txt", "permit/P.A_v4.txt", "match/M.A_v4.txt"} {
@@ -76,7 +77,7 @@ func TestASharedFeedIsInTheSetOfEachOfItsGroups(t *testing.T) {
 	if err := json.Unmarshal([]byte(listOf(t, s, listGroupsFile)), &groups); err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string][]string{"pfB_D_v4": {"deny/D.A_v4"}, "pfB_P_v4": {"permit/P.A_v4"}, "pfB_M_v4": {"match/M.A_v4", "match/M.Mine_v4 typed"}}; !maps.EqualFunc(groups, want, slices.Equal) {
+	if want := map[string][]string{"pfB_D_v4": {"deny/D.A_v4"}, "pfB_P_v4": {"permit/P.A_v4"}, "pfB_M_v4": {"match/M.A_v4", "match/M.Mine_v4 typed"}, "pfB_N_v4": {"native/N.Names_v4 resolved"}}; !maps.EqualFunc(groups, want, slices.Equal) {
 		t.Errorf("%s = %q, want %q", listGroupsFile, groups, want)
 	}
 	if again := build(t, s, in); !reflect.DeepEqual(again.Resources, first.Resources) {
