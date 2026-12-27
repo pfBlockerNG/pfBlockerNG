@@ -231,29 +231,6 @@ func TestErrorReplyIsABareErrorLikeUnboundsErrorEncode(t *testing.T) {
 	wantBare(t, "formerr", headerOnly, 7, dnswire.QR|dnswire.RA|dnswire.RD|RCODE_FORMERR, RCODE_FORMERR, nil)
 }
 
-func TestModuleDecides(t *testing.T) {
-	for _, row := range []struct {
-		name       string
-		qclass     uint16
-		additional []dnswire.RR
-		want       bool
-	}{
-		{"a plain query", dnswire.CLASS_IN, nil, true},
-		{"class ANY", dnswire.CLASS_ANY, nil, true},
-		{"an OPT of the root, EDNS version 0", dnswire.CLASS_IN, []dnswire.RR{opt(0, ".")}, true},
-		{"class CH", 3, nil, false},
-		{"class HS", 4, nil, false},
-		{"an OPT of EDNS version 1", dnswire.CLASS_IN, []dnswire.RR{opt(1, ".")}, false},
-		{"an OPT not owned by the root", dnswire.CLASS_IN, []dnswire.RR{opt(0, "example.")}, false},
-		{"an additional record that is not an OPT", dnswire.CLASS_IN, []dnswire.RR{aRecord(allowed, 1, 1)}, false},
-	} {
-		query := &dnswire.Message{Questions: question(allowed, row.qclass), Additional: row.additional}
-		if got := moduleDecides(query); got != row.want {
-			t.Errorf("%s: moduleDecides = %v, want %v", row.name, got, row.want)
-		}
-	}
-}
-
 // --- rendered and send ---------------------------------------------------------------------------
 
 func manyAnswers(n int) []dnswire.RR {

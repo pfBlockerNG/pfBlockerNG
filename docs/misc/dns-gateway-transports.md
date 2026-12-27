@@ -354,7 +354,8 @@ The same messages get the same result on every listener (`hostile_transports_tes
 gateway judges only a runt (under 12 bytes) and a message that is already a response: neither is answered or sent to
 Unbound (DoH: 400, and a denied client's is aborted, the deny judged first; DoQ: the stream is reset with `DOQ_PROTOCOL_ERROR`). Everything else, malformed or not (another opcode,
 QDCOUNT 0 or 2, oversized counts, TC set, a bad OPT), goes through the decider to Unbound as the client sent it, and Unbound
-owns the answer; the client gets it back unchanged. A DoQ message differs only in the Message ID the gateway picks (RFC 9250
+owns the answer; the client gets it back unchanged. On a route that is not Unbound (Standalone, a domain override, the
+fallback), pfB-DNS refuses what the decider did not decide. A DoQ message differs only in the Message ID the gateway picks (RFC 9250
 4.2.1). The parsers of what comes from outside have fuzz targets with a committed seed corpus (`testdata/fuzz/`): Unbound
 config rows (`FuzzACLRow`) and the DoH GET parameter and POST body
 (`FuzzDoHGet`, `FuzzDoHPost`). `go test` runs the corpus as ordinary tests, as the Go step of `scripts/agent/run-gates.sh`

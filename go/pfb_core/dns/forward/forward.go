@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
 // DomainRoute sends the names at and under Domain to its own servers (a DNS Resolver domain override).
@@ -255,8 +257,12 @@ func probeQuery() []byte {
 	return wire
 }
 
-// ask answers wire on rt: from the cache, else from its servers (and cached), without the client's subnet.
+// ask answers wire on rt: from the cache, else from its servers (and cached), without the client's subnet. A query that only
+// Unbound may be sent is refused.
 func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
+	if reply, refused := refuse(wire); refused {
+		return reply
+	}
 	wire = withoutECS(wire)
 	key, keyed := keyOf(wire, rt.id)
 	if keyed && r.cache != nil {
@@ -272,6 +278,31 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 		r.cache.put(key, reply)
 	}
 	return reply
+}
+
+// refuse is whether a server other than Unbound must not see the query, and the error reply to it: DNSBL did not decide it
+// (dnswire.ParseQuery), or it asks for a zone transfer, which Unbound refuses.
+func refuse(wire []byte) (reply []byte, refused bool) {
+	const ixfr, axfr = 251, 252
+	q, rcode, err := dnswire.ParseQuery(wire)
+	switch {
+	case err != nil:
+		rcode = dnswire.RCODE_FORMERR
+	case rcode == 0 && (q.Questions[0].Qtype == axfr || q.Questions[0].Qtype == ixfr):
+		rcode = dnswire.RCODE_REFUSED
+	case rcode == 0:
+		return nil, false
+	}
+	m := &dnswire.Message{ID: q.ID, Flags: dnswire.QR | dnswire.RA | q.Flags&(dnswire.RD|dnswire.CD|dnswire.OPCODE_MASK) | uint16(rcode&0xF), Questions: q.Questions}
+	for _, rr := range q.Additional {
+		if rr.Rtype == dnswire.TYPE_OPT {
+			opt := dnswire.MakeOpt(dnswire.EDNS_UDP_SIZE, rr.TTL&0x8000 != 0, nil)
+			opt.TTL |= uint32(rcode>>4) << 24
+			m.Additional = []dnswire.RR{opt}
+		}
+	}
+	reply, _ = dnswire.Encode(m) // what was parsed encodes; no reply would be a SERVFAIL
+	return reply, true
 }
 
 // optECS is EDNS Client Subnet's option code (RFC 7871).
