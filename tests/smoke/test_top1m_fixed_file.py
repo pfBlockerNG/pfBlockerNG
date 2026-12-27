@@ -501,7 +501,7 @@ def test_top1m_fixed_file_publish_reload_cache_and_teardown(top1m_fixed_file_vm:
     _assert_vip(vm, sibling, "TOP1M sibling")
     h.flush_unbound_name(vm, added)
     _assert_vip(vm, added, "feed update in the Update that builds the TOP1M list")
-    assert _file_state(vm, (FEED_UPDATE,))[FEED_UPDATE] is None, "the feed update is in use, its marker stays"
+    assert _file_state(vm, (FEED_UPDATE,))[FEED_UPDATE] is None, "the feed update is in use, its marker is not gone"
 
     # A TOP1M-only source transition must replace fixed bytes and advance the
     # data reload while leaving the unrelated content-addressed feed generation intact.
