@@ -386,4 +386,23 @@ final class AggregateAliasChangeGateTest extends TestCase
 		$this->assertSame([], $result['ops'], 'nothing selected must not call pfctl');
 		$this->assertFileDoesNotExist("{$this->aliasdir}/" . self::ALIAS . '.txt');
 	}
+
+	/** Turning the aggregate off also removes what a build that was cut short left next to its two files (issue #6025). */
+	public function testTurningTheAggregateOffLeavesNoUnfinishedFile(): void
+	{
+		global $pfb;
+		$files = ["{$this->aliasdir}/" . self::ALIAS . '.txt', "{$this->dbdir}/" . self::ALIAS . '.lst'];
+		foreach ($files as $file) {
+			$this->assertNotFalse(file_put_contents($file, "198.51.100.7\n"));
+			$this->assertNotFalse(file_put_contents("{$file}.tmp", '198'));
+		}
+		$pfb['agg_types'] = [];
+
+		$this->runBuilder();
+
+		foreach ($files as $file) {
+			$this->assertFileDoesNotExist($file);
+			$this->assertFileDoesNotExist("{$file}.tmp");
+		}
+	}
 }

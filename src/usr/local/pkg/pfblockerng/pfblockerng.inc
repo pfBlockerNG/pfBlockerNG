@@ -14845,6 +14845,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 					// Also drop the shell action's member-set snapshot + any temp (no orphans).
 					unlink_if_exists("{$aggout}.members");
 					unlink_if_exists("{$aggout}.tmp");
+					unlink_if_exists("{$consumer}.tmp");
 					// Kill the pf table only when we had built this aggregate before.
 					pfb_pfctl_table_op($aliasname, 'kill');
 				}

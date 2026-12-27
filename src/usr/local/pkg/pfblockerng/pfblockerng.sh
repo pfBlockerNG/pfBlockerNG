@@ -1294,16 +1294,18 @@ pfb_aggregate() {
 	# '#'-comment placeholder line when the union is empty so a downstream '-f'
 	# consumer (ADR-12) never trips empty-file validation.
 	if [ -s "${agg_out}" ]; then
-		cp -f "${agg_out}" "${agg_consumer}"
+		cp -f "${agg_out}" "${agg_consumer}.tmp"
 	else
-		echo '#' > "${agg_consumer}"
-	fi || {
+		echo '#' > "${agg_consumer}.tmp"
+	fi
+	agg_rc="$?"
+	if [ "${agg_rc}" -ne 0 ] || ! mv -f "${agg_consumer}.tmp" "${agg_consumer}"; then
 		# Without the recorded member set the next pass builds both files again.
-		rm -f "${agg_setsnap}"
+		rm -f "${agg_consumer}.tmp" "${agg_setsnap}"
 		log="aggregate [ ${agg_family} ]: [ ${agg_consumer} ] could not be written in full. Is the disk full?"
 		echo "${log}" | tee -a "${errorlog}"
 		return
-	}
+	fi
 
 	# Record the member set that produced this aggregate so the NEXT pass's gate can detect a
 	# membership change (shrink/grow/empty), not just a newer member. Only reached on a real

@@ -115,6 +115,64 @@ Describe 'a list the full disk cannot hold (issue #6025)'
 		The contents of file "${errorlog}" should include 'keeping previous list'
 	End
 
+	Describe 'a typed Custom List'
+		typed_setup() {
+			printf '10.0.0.0/8\n' > "${list}"; cp "${list}" "${work}/before"
+			printf '10.1.1.1/32\n' > "${pfbsuppression}"
+			printf '10.1.1.1\n' > "${pfbsnap}${alias}.typed"
+			_full_rows 200 | sed 's/^10/11/' > "${work}/left"
+			_full_rows 200 > "${work}/back"
+			# As iprange, with an output for each step: what is left, what goes back, and both together.
+			cat > "${pathaggregate}" <<STUB
+#!/bin/sh
+case "\$*" in
+	*--except*) cat "${work}/left" ;;
+	*--common*) cat "${work}/back" ;;
+	*) LC_ALL=C sort -u "\$@" ;;
+esac 2>/dev/null
+exit 0
+STUB
+		}
+		Before 'typed_setup'
+
+		It 'is kept when the copy of its typed rows does not fit and grep does not say so'
+			grep() { command grep "$@" || [ "$?" -eq 2 ]; }
+			_full_rows 2000 > "${pfbsnap}${alias}.typed"
+			_full_rows 100 > "${work}/back"
+
+			When call silently _full_disk suppress typed
+			The status should be failure
+			Assert same_list
+			The contents of file "${errorlog}" should include 'could not be written in full'
+		End
+
+		It 'is kept when the typed rows that go back do not fit'
+			# Cut, they would still fit together with the rest: only the last row is missing.
+			{ awk 'BEGIN { for (i = 0; i < 2000; i++) print "10.0.0.0/24" }'; echo '10.9.9.0/24'; } > "${work}/back"
+
+			When call silently _full_disk suppress typed
+			The status should be failure
+			Assert same_list
+			The contents of file "${errorlog}" should include 'could not be written in full'
+		End
+
+		It 'is kept when both together do not fit'
+			When call silently _full_disk suppress typed
+			The status should be failure
+			Assert same_list
+			The contents of file "${errorlog}" should include 'could not be written in full'
+		End
+
+		It 'gets both when they fit'
+			_full_rows 100 > "${work}/back"
+
+			When call silently _full_disk suppress typed
+			The status should be success
+			The lines of contents of file "${list}" should equal 300
+			The contents of file "${errorlog}" should equal ''
+		End
+	End
+
 	# The temp folder may be on another disk than the lists: a move from there is a copy, and the old list is gone before it.
 	It 'Suppression keeps the list when the new one cannot be copied next to it'
 		ln -s /dev/full "${list}.tmp"
@@ -161,15 +219,47 @@ Describe 'a list the full disk cannot hold (issue #6025)'
 			The contents of file "${errorlog}" should include 'keeping existing'
 		End
 
-		It 'is built again by the next Update when its copy for other programs could not be written'
-			printf '10.0.0.0/8\n' > "${list}"
-			printf 'old\n' > "${consumer}"
-			silently pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${work}/none/agg.lst" off || true
+		It 'is kept when the lists do not fit, though the rows without the repeated ones do'
+			{ awk 'BEGIN { for (i = 0; i < 2000; i++) print "10.0.0.0/24" }'; echo '10.9.9.0/24'; } > "${list}"
 
-			When call silently pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${consumer}" off
-			The status should be success
-			The contents of file "${consumer}" should equal '10.0.0.0/8'
-			The contents of file "${errorlog}" should include 'agg.lst'
+			When call silently _full_disk pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${consumer}" off
+			The status should be defined
+			Assert keeps_old
+			The contents of file "${errorlog}" should include 'keeping existing'
+		End
+
+		Describe 'with a copy for other programs that cannot be written'
+			copy_setup() {
+				printf '10.0.0.0/8\n' > "${list}"
+				# The last build: the same lists, before the one that changed.
+				cp "${work}/members" "${agg_list}.members"
+				touch -t 202001010000 "${agg_list}"
+				ln -s /dev/full "${consumer}.tmp"
+			}
+			Before 'copy_setup'
+			next_update_builds_it() {
+				rm -f "${consumer}.tmp"
+				silently pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${consumer}" off
+				[ "$(cat "${consumer}")" = '10.0.0.0/8' ] && [ ! -e "${consumer}.tmp" ]
+			}
+
+			It 'keeps the last copy whole, says why, and builds it again on the next Update'
+				When call silently pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${consumer}" off
+				The status should be defined
+				The contents of file "${consumer}" should equal 'old'
+				Assert [ ! -L "${consumer}.tmp" ]
+				The contents of file "${errorlog}" should include 'agg.lst ] could not be written in full'
+				Assert next_update_builds_it
+			End
+
+			It 'keeps the last copy whole when the lists are empty'
+				true > "${list}"
+
+				When call silently pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${consumer}" off
+				The status should be defined
+				The contents of file "${consumer}" should equal 'old'
+				The contents of file "${errorlog}" should include 'could not be written in full'
+			End
 		End
 	End
 End
