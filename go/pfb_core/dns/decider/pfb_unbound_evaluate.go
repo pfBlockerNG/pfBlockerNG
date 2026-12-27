@@ -169,16 +169,16 @@ func bestBlockRegex(regexDB *regexDB, candidates []string, qName string, scan *r
 	return best, bestMeta
 }
 
-// bestAllowRegex is the highest allow band among the matching rules of candidates of one allow-regex list and best.
-func bestAllowRegex(allowRegexDB *regexDB, candidates []string, qName string, scan *regexScan, best int) int {
+// bestAllowRegex is the highest allow band among the matching rules of candidates of one allow-regex list and best, with the rule that has it.
+func bestAllowRegex(allowRegexDB *regexDB, candidates []string, qName string, scan *regexScan, best int, by string) (int, string) {
 	for _, key := range candidates {
 		rule, _ := allowRegexDB.get(key)
-		if scan.search(key, rule, qName) {
-			best = max(best, rule.band)
+		if scan.search(key, rule, qName) && rule.band > best {
+			best, by = rule.band, key
 		}
 	}
 	scan.report()
-	return best
+	return best, by
 }
 
 // scanBlockBand is the highest block band that matches qName across dataDB (exact), zoneDB (the suffix walk) and the
@@ -224,21 +224,20 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 }
 
 // scanAllowRegexBand is the highest allow band over the allow-regex (@@/re/) entries, the user list then the feed
-// list, that match qName; 0 if none match. Each match is timed like scanBlockBand's.
-func scanAllowRegexBand(rt *regexRuntime, qName string, allowRegexDB, userAllowRegexDB *regexDB) int {
+// list, that match qName, and the rule that has it; 0 if none match. Each match is timed like scanBlockBand's.
+func scanAllowRegexBand(rt *regexRuntime, qName string, allowRegexDB, userAllowRegexDB *regexDB) (best int, by string) {
 	if qName == "" {
-		return 0
+		return 0, ""
 	}
-	best := 0
 	if userAllowRegexDB.len() > 0 {
 		scan := newRegexScan(rt, "DNSBL_AllowRegex", true)
-		best = bestAllowRegex(userAllowRegexDB, regexCandidates(userAllowRegexDB, qName), qName, &scan, best)
+		best, by = bestAllowRegex(userAllowRegexDB, regexCandidates(userAllowRegexDB, qName), qName, &scan, best, by)
 	}
 	if allowRegexDB.len() > 0 {
 		scan := newRegexScan(rt, "DNSBL_AllowRegex", false)
-		best = bestAllowRegex(allowRegexDB, regexCandidates(allowRegexDB, qName), qName, &scan, best)
+		best, by = bestAllowRegex(allowRegexDB, regexCandidates(allowRegexDB, qName), qName, &scan, best, by)
 	}
-	return best
+	return best, by
 }
 
 // firstRegexMatch is the first rule of one block-regex list that matches qName as (name, payload), or ("", nil). The
@@ -256,25 +255,47 @@ func firstRegexMatch(regexDB *regexDB, qName string, scan *regexScan) (string, *
 	return foundName, found
 }
 
-// resolveNumericAllow is the numeric band resolution (ADR.md SS2): true iff an ALLOW overrides the matched BLOCK (the
-// name resolves), mapped onto in_whitelist so the downstream null-blocking logic is shared with the fast path.
+// allowRule is the strongest allow found so far: its band, 0 for none, the rule as a trace names it, and whether it is a temporary unlock.
+type allowRule struct {
+	band   int
+	rule   string
+	unlock bool
+}
+
+func (a *allowRule) take(band int, rule string, unlock bool) {
+	if band > a.band {
+		*a = allowRule{band, rule, unlock}
+	}
+}
+
+// takeWhite takes the whitelist entry that allows name: an unlock only where no lasting entry is as strong.
+func (a *allowRule) takeWhite(name string, containers matcherContainers) {
+	band, rule := whitelistLookupRule(name, containers.ownWhiteDB)
+	a.take(band, rule, false)
+	band, rule = whitelistLookupRule(name, containers.whiteDB)
+	a.take(band, rule, true)
+}
+
+// resolveNumericAllow is the numeric band resolution (ADR.md SS2): the strongest ALLOW, which overrides the matched BLOCK (the
+// name resolves) when its band is no lower, mapped onto in_whitelist so the downstream null-blocking logic is shared with the fast path.
 // A block always matched here (the caller gates on is_found); blockBand is its highest matching band. Blocked iff
 // blockBand > allow band; with no allow match the allow band is 0, so the block stands.
-func resolveNumericAllow(qName, qNameOriginal string, isCname bool, cfg evaluateConfig, whiteDB map[string]whiteEntry, allowRegexDB, userAllowRegexDB *regexDB, blockBand int) bool {
-	allowBand := 0
+func resolveNumericAllow(qName, qNameOriginal string, isCname bool, cfg evaluateConfig, containers matcherContainers, blockBand int) (allow allowRule) {
 	if cfg.whiteDB {
-		allowBand = max(allowBand, whitelistLookupBand(qName, whiteDB))
+		allow.takeWhite(qName, containers)
 		if isCname {
-			allowBand = max(allowBand, whitelistLookupBand(qNameOriginal, whiteDB))
+			allow.takeWhite(qNameOriginal, containers)
 		}
 	}
 	if cfg.userAllowRegexDB || cfg.allowRegexDB {
-		allowBand = max(allowBand, scanAllowRegexBand(cfg.regex, qName, allowRegexDB, userAllowRegexDB))
-		if isCname && allowBand < blockBand {
-			allowBand = max(allowBand, scanAllowRegexBand(cfg.regex, qNameOriginal, allowRegexDB, userAllowRegexDB))
+		band, rule := scanAllowRegexBand(cfg.regex, qName, containers.allowRegexDB, containers.userAllowRegexDB)
+		allow.take(band, rule, false)
+		if isCname && allow.band < blockBand {
+			band, rule = scanAllowRegexBand(cfg.regex, qNameOriginal, containers.allowRegexDB, containers.userAllowRegexDB)
+			allow.take(band, rule, false)
 		}
 	}
-	return allowBand >= blockBand
+	return allow
 }
 
 // blockGroupFields is the entry's group_owner / group_origin, where Python reads .get("group_owner", group) and
@@ -459,6 +480,12 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	isFound := false
 	logType := ""
 	inWhitelist := false
+	var allow allowRule
+	temporary, lock := "", lockOf(qName, containers.lockDB) // the lock that covers the name, or the name asked
+	locked := lock != ""
+	if !locked && isCname {
+		lock = lockOf(qNameOriginal, containers.lockDB)
+	}
 	nullBlocking := true
 	nxdomain := false
 	bType := "Python"
@@ -557,10 +584,11 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	if isFound {
 		if !cfg.importantRules {
 			if cfg.whiteDB {
-				inWhitelist = whitelistCheckDomain(qName, containers.whiteDB)
-				if !inWhitelist && isCname {
-					inWhitelist = whitelistCheckDomain(qNameOriginal, containers.whiteDB)
+				allow.takeWhite(qName, containers)
+				if allow.band == 0 && isCname {
+					allow.takeWhite(qNameOriginal, containers)
 				}
+				inWhitelist = allow.band > 0
 			}
 		} else {
 			// NUMERIC path: decide() resolves by the HIGHEST matching block band vs the highest matching allow
@@ -593,22 +621,37 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 					}
 				}
 			}
-			inWhitelist = resolveNumericAllow(qName, qNameOriginal, isCname, cfg, containers.whiteDB, containers.allowRegexDB, containers.userAllowRegexDB, blockBand)
+			allow = resolveNumericAllow(qName, qNameOriginal, isCname, cfg, containers, blockBand)
+			inWhitelist = allow.band >= blockBand
 			if !inWhitelist && cfg.policyID != "" {
+				allow = allowRule{band: permitBand, rule: permit}
 				inWhitelist = permitBand >= blockBand
 				if !inWhitelist && isCname { // a Permit of the administrator for the name asked covers its aliases, as the whitelist's does
-					band, _ := layerPermit(qNameOriginal, cfg, containers)
-					inWhitelist = band > PRIO_SETTING_BLOCK
+					allow.band, allow.rule = layerPermit(qNameOriginal, cfg, containers)
+					inWhitelist = allow.band > PRIO_SETTING_BLOCK
 				}
 			}
 		}
-		if inWhitelist && (lockedDomain(qName, containers.lockDB) || isCname && lockedDomain(qNameOriginal, containers.lockDB)) {
-			inWhitelist = false // a temporary lock beats every allow until its expiry (issue #1508)
+		if inWhitelist && lock != "" {
+			inWhitelist, temporary = false, "lock" // a temporary lock beats every allow until its expiry (issue #1508)
 		}
 	}
 
-	if permitBand < max(blockBand, 1) || lockedDomain(qName, containers.lockDB) {
+	if permitBand < max(blockBand, 1) {
 		permit = ""
+	}
+	if permit != "" && locked {
+		permit, temporary = "", "lock"
+	}
+	if inWhitelist {
+		switch {
+		case permit != "":
+			allow = allowRule{band: permitBand, rule: permit}
+		case allow.unlock:
+			temporary = "unlock"
+		}
+	} else {
+		allow = allowRule{}
 	}
 
 	if alert != nil {
@@ -646,6 +689,9 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 		groupOwner:   groupOwner,
 		groupOrigin:  groupOrigin,
 		permit:       permit,
+		allow:        allow,
+		temporary:    temporary,
+		lock:         lock,
 		policyID:     cfg.policyID,
 	}
 }

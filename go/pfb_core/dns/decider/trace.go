@@ -1,6 +1,7 @@
 package decider
 
 import (
+	"cmp"
 	"net/netip"
 	"slices"
 	"strings"
@@ -67,9 +68,9 @@ type NameTrace struct {
 	Match        *Match `json:"match,omitempty"` // the block entry that lists it, whether it is blocked or not
 	Blocked      bool   `json:"blocked,omitempty"`
 	Permit       string `json:"permit,omitempty"`       // the rule that allows it
-	Strength     int    `json:"strength,omitempty"`     // of its block or its permit without the administrator's temporary ones: StrengthFeed to StrengthUser
+	Strength     int    `json:"strength,omitempty"`     // of what decides, its block or what allows it: StrengthFeed to StrengthUser
 	StrengthName string `json:"strengthName,omitempty"` // "feed", "setting", or "user"
-	Temporary    string `json:"temporary,omitempty"`    // "unlock" or "lock": without the administrator's, the layer would say otherwise
+	Temporary    string `json:"temporary,omitempty"`    // "unlock": what allows it is a temporary unlock; "lock": a temporary lock took away what would
 	Lock         string `json:"lock,omitempty"`         // the domain whose lock beats every allow of a blocked name: the name itself, one above it, or an alias's first name
 	Alert        *Match `json:"alert,omitempty"`        // an IDN alert, which blocks nothing: Entry is the name with what it looks like
 }
@@ -178,7 +179,7 @@ func (t *Trace) verdict(q *layerQuery, v verdict) {
 // alias writes down what q's layer i says of a CNAME target.
 func (t *Trace) alias(m *pfbUnbound, q *layerQuery, i int, name string, d *dnsblDecision) {
 	l := &q.qstate.layers[i]
-	t.Aliases = append(t.Aliases, AliasTrace{l.snap.policyID, name, m.nameTrace(q, l, name, d)})
+	t.Aliases = append(t.Aliases, AliasTrace{l.snap.policyID, name, nameTrace(q, d)})
 }
 
 // layer writes down what q's layer i says of the name asked: d, or nil where it does not judge it.
@@ -190,7 +191,7 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, d *dnsblDecision) {
 	}
 	lt := LayerTrace{Decided: Decided{Policy: l.snap.policyID}}
 	if d != nil && !m.exactOnly(q, l) {
-		lt.NameTrace = m.nameTrace(q, l, q.name, d)
+		lt.NameTrace = nameTrace(q, d)
 	}
 	off := l.off & l.snap.has()
 	for _, f := range featureNames {
@@ -203,9 +204,8 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, d *dnsblDecision) {
 	t.Layers = append(t.Layers, lt)
 }
 
-// nameTrace is d, which layer l said of a name of q: the one asked, or an alias.
-func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, name string, d *dnsblDecision) NameTrace {
-	alias := name != q.name
+// nameTrace is d, what a layer said of a name of q: the one asked, or an alias.
+func nameTrace(q *layerQuery, d *dnsblDecision) NameTrace {
 	blocking := !q.qstate.snap.settings.dnsblDisabled
 	t := NameTrace{Blocked: blocking && d.isFound && !d.inWhitelist, Permit: d.permit}
 	if d.isFound {
@@ -217,22 +217,10 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, name string, d *dns
 	if a := d.idnAlert; a != nil && blocking && !t.Blocked {
 		t.Alert = &Match{a.bEval, a.feed, a.group}
 	}
-	if d.inWhitelist && t.Permit == "" { // not by the layer's own Permits: here is what else allows it, an unlock included
-		cfg, tables := m.config(l), l.snap.containers()
-		tables.ownWhiteDB, tables.top1m = l.snap.whiteDB, nil // TOP1M permits in a policy only
-		if _, t.Permit = layerPermit(name, cfg, tables); t.Permit == "" && alias {
-			_, t.Permit = layerPermit(q.name, cfg, tables)
-		}
+	if t.Permit == "" {
+		t.Permit = d.allow.rule
 	}
-
-	lasting := *l.snap // without what is temporary
-	lasting.whiteDB, lasting.lockDB = lasting.ownWhiteDB, nil
-	tld := getTld(q.qstate)
-	if alias {
-		tld = getTldFromName(name)
-	}
-	was := evaluateDomain(name, q.name, tld, alias, m.config(&queryLayer{snap: &lasting, off: l.off, key: l.key}), lasting.containers())
-	t.Strength = strengthOf(was.band)
+	t.Strength = strengthOf(cmp.Or(d.band, d.allow.band))
 	switch t.Strength {
 	case StrengthFeed:
 		t.StrengthName = "feed"
@@ -241,16 +229,8 @@ func (m *pfbUnbound) nameTrace(q *layerQuery, l *queryLayer, name string, d *dns
 	case StrengthUser:
 		t.StrengthName = "user"
 	}
-	switch {
-	case d.inWhitelist && !was.inWhitelist:
-		t.Temporary = "unlock"
-	case d.inWhitelist != was.inWhitelist || (d.permit == "") != (was.permit == ""):
-		t.Temporary = "lock"
-	}
-	if t.Blocked || t.Temporary == "lock" {
-		if t.Lock = lockOf(name, l.snap.lockDB); t.Lock == "" && alias {
-			t.Lock = lockOf(q.name, l.snap.lockDB)
-		}
+	if t.Temporary = d.temporary; t.Blocked || t.Temporary == "lock" {
+		t.Lock = d.lock
 	}
 	return t
 }

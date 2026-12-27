@@ -697,14 +697,16 @@ func TestEvaluateDomainOracleRows(t *testing.T) {
 	white := map[string]whiteEntry{"orig.com": evWhite(false, false, 2)}
 	blockedTarget := dd{isFound: true, nullBlocking: true, logType: "1", bType: "DNSBL", pType: "Python", feed: "FeedA", group: "GroupA", bEval: "target.net", groupOwner: "GroupA", groupOrigin: "custom"}
 	allowedTarget := blockedTarget
-	allowedTarget.inWhitelist, allowedTarget.nullBlocking = true, true
+	allowedTarget.inWhitelist, allowedTarget.nullBlocking, allowedTarget.allow = true, true, allowRule{band: 2, rule: "orig.com"}
 	evCheck(t, "R4a numeric path, cname: the original name's allow wins", evaluateDomain("target.net", "orig.com", "net", true, numeric,
-		matcherContainers{dataDB: target, whiteDB: white, feedGroupIndexDB: fg}), allowedTarget)
+		matcherContainers{dataDB: target, whiteDB: white, ownWhiteDB: white, feedGroupIndexDB: fg}), allowedTarget)
 	evCheck(t, "R4b numeric path, not a cname: the original name is not consulted", evaluateDomain("target.net", "orig.com", "net", false, numeric,
 		matcherContainers{dataDB: target, whiteDB: white, feedGroupIndexDB: fg}), blockedTarget)
+	legacy := map[string]whiteEntry{"orig.com": evLegacyWhite(true)}
+	allowedTarget.allow.rule = ".orig.com"
 	evCheck(t, "R4c fast path, cname: the original name's whitelist wins", evaluateDomain("target.net", "orig.com", "net", true,
 		cfgOf(func(c *evaluateConfig) { c.dataDB, c.whiteDB = true, true }),
-		matcherContainers{dataDB: target, whiteDB: map[string]whiteEntry{"orig.com": evLegacyWhite(true)}, feedGroupIndexDB: fg}), allowedTarget)
+		matcherContainers{dataDB: target, whiteDB: legacy, ownWhiteDB: legacy, feedGroupIndexDB: fg}), allowedTarget)
 
 	// R7: the log-type arms.
 	for _, row := range []struct {
@@ -879,14 +881,14 @@ func TestScanAllowRegexBand(t *testing.T) {
 		{"user list alone", nil, user, PRIO_USER_ALLOW},
 		{"feed list alone", feed, nil, PRIO_FEED_ALLOW_IMPORTANT},
 	} {
-		if got := scanAllowRegexBand(rt, "evil.example", row.feed, row.user); got != row.want {
+		if got, _ := scanAllowRegexBand(rt, "evil.example", row.feed, row.user); got != row.want {
 			t.Errorf("%s: band = %d, want %d", row.name, got, row.want)
 		}
 	}
-	if got := scanAllowRegexBand(rt, "", evRegexDB(evRx("R", "x", PRIO_FEED_ALLOW)), nil); got != 0 {
+	if got, _ := scanAllowRegexBand(rt, "", evRegexDB(evRx("R", "x", PRIO_FEED_ALLOW)), nil); got != 0 {
 		t.Errorf("an empty query name: band = %d, want 0", got)
 	}
-	if got := scanAllowRegexBand(rt, "benign.example", feed, user); got != 0 {
+	if got, _ := scanAllowRegexBand(rt, "benign.example", feed, user); got != 0 {
 		t.Errorf("no match: band = %d, want 0", got)
 	}
 }
@@ -898,6 +900,7 @@ func TestResolveNumericAllow(t *testing.T) {
 	white := map[string]whiteEntry{"orig.com": evWhite(false, false, 4), "a.com": evWhite(false, false, 2)}
 	allow := evRegexDB(evRx("A", "viaregex", PRIO_FEED_ALLOW_IMPORTANT))
 	userAllow := evRegexDB(evRx("UA", "viauser", PRIO_USER_ALLOW))
+	tables := matcherContainers{whiteDB: white, allowRegexDB: allow, userAllowRegexDB: userAllow}
 	for _, row := range []struct {
 		name      string
 		q, orig   string
@@ -915,14 +918,14 @@ func TestResolveNumericAllow(t *testing.T) {
 		{"a user allow regex beats a user block", "x.viauser.net", "x.viauser.net", false, PRIO_USER_BLOCK, true},
 		{"allow regex band 4 loses to block 5", "x.viaregex.net", "x.viaregex.net", false, 5, false},
 	} {
-		got := resolveNumericAllow(row.q, row.orig, row.isCname, cfg, white, allow, userAllow, row.blockBand)
+		got := resolveNumericAllow(row.q, row.orig, row.isCname, cfg, tables, row.blockBand).band >= row.blockBand
 		if got != row.want {
 			t.Errorf("%s: got %v, want %v", row.name, got, row.want)
 		}
 	}
 	// The whiteDB / allow-regex gates: a lookup is skipped when the gate is off, however the data looks.
 	off := evCfg()
-	if got := resolveNumericAllow("a.com", "a.com", false, off, white, allow, userAllow, 1); got {
+	if got := resolveNumericAllow("a.com", "a.com", false, off, tables, 1).band >= 1; got {
 		t.Errorf("gates off: got true, want false (no allow consulted)")
 	}
 }
@@ -1063,7 +1066,7 @@ func TestSlowRegexIsWarnedAndKept(t *testing.T) {
 		rt.timedSearch = evScripted(t, slowMs, slowMs)
 		db := evRegexDB(evRx("A#0", `slow\.example$`, PRIO_FEED_ALLOW))
 		for i := range 2 {
-			if got := scanAllowRegexBand(rt, "slow.example", db, nil); got != PRIO_FEED_ALLOW {
+			if got, _ := scanAllowRegexBand(rt, "slow.example", db, nil); got != PRIO_FEED_ALLOW {
 				t.Errorf("scan %d: band = %d, want %d", i+1, got, PRIO_FEED_ALLOW)
 			}
 		}
@@ -1114,7 +1117,7 @@ func TestSlowRegexIsWarnedAndKept(t *testing.T) {
 		rt := newRegexRuntime()
 		rt.timedSearch = evScripted(t, 2.0)
 		db := evRegexDB(evRx("A#0", `slow\.example$`, PRIO_FEED_ALLOW))
-		if got := scanAllowRegexBand(rt, "slow.example", db, nil); got != PRIO_FEED_ALLOW {
+		if got, _ := scanAllowRegexBand(rt, "slow.example", db, nil); got != PRIO_FEED_ALLOW {
 			t.Errorf("band = %d, want %d", got, PRIO_FEED_ALLOW)
 		}
 		if log.String() != "" {
@@ -1226,7 +1229,7 @@ func TestSlowListScanIsReported(t *testing.T) {
 		rt := newRegexRuntime()
 		m := newEvMeasured(rt)
 		db := m.db("A", PRIO_FEED_ALLOW, []float64{3, 4, 5}, -1)
-		if got := scanAllowRegexBand(rt, "slow.example", db, nil); got != 0 {
+		if got, _ := scanAllowRegexBand(rt, "slow.example", db, nil); got != 0 {
 			t.Errorf("band = %d, want 0", got)
 		}
 		want := evListLine("DNSBL_AllowRegex", "12.0", 3, "A#2", "5.0")
@@ -1328,7 +1331,7 @@ func TestSlowListScanIsReported(t *testing.T) {
 		m := newEvMeasured(rt)
 		feed := m.db("A", PRIO_FEED_ALLOW, []float64{3, 5, 4}, -1)
 		user := m.db("UA", PRIO_USER_ALLOW, []float64{3, 4, 5}, -1)
-		if got := scanAllowRegexBand(rt, "slow.example", feed, user); got != 0 {
+		if got, _ := scanAllowRegexBand(rt, "slow.example", feed, user); got != 0 {
 			t.Errorf("band = %d, want 0", got)
 		}
 		want := evListLine("user DNSBL_AllowRegex", "12.0", 3, "UA#2", "5.0") + evListLine("DNSBL_AllowRegex", "12.0", 3, "A#1", "5.0")
