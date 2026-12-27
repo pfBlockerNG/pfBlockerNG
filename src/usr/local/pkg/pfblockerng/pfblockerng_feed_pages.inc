@@ -881,7 +881,7 @@ function pfb_group_save(array $post, string $gtype, int $rowid): array {
 	$others = array_map($name_of, array_diff_key($groups, [$at => TRUE]));
 	$renamed = $name !== $loaded;
 	$errors = array_values(array_filter([
-		$name === '' ? pfb_text('group.error.name_empty') : '',
+		in_array($name, ['', '0'], TRUE) ? pfb_text('group.error.name_empty') : '',	// 0: pfb_sync_policy_merge() refuses it
 		preg_match('/\W/', $name) === 1 ? pfb_text('group.error.name') : '',
 		$gtype !== 'dnsbl' && strlen($name) > 24 ? pfb_text('group.error.name_long', ['count' => '24']) : '',	// pf's limit for the name of a table: pfB_, this and _v4
 		$gtype === 'dnsbl' && $renamed && strlen($name) > 128 ? pfb_text('group.error.name_long', ['count' => '128']) : '',	// a Group Policy holds no longer name

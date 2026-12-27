@@ -572,6 +572,8 @@ final class FeedPagesTest extends TestCase
 	#[TestWith([['aliasname' => ''], 'needs a name'])]
 	#[TestWith([['aliasname' => 'a b'], 'letters, digits'])]
 	#[TestWith([['aliasname' => 'abcdefghijklmnopqrstuvwxy'], '24 characters'])]
+	#[TestWith([['aliasname' => ''], 'needs a name'])]
+	#[TestWith([['aliasname' => '0'], 'needs a name'])]	// a sync refuses it, with all that it sends
 	#[TestWith([['aliasname' => 'B'], 'another group'])]
 	#[TestWith([['aliasname' => 'DNSBLIP'], 'reserved'])]
 	#[TestWith([['autoports_in' => 'on'], 'Protocol'])]
