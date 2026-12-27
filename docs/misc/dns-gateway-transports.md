@@ -293,8 +293,10 @@ so a relative `directory:`, or one under the chroot after another, can leave it 
 `directory:` equal to the chroot, which is the same directory on a start and on a reload. A `directory:` that can no
 longer be looked up after the change of user keeps the answer an earlier load got, a failed load included. So one that
 is made later, under a parent only root may search, is not entered until the gateway starts again.
-Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
-pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
+The config and its includes are read only as regular files (a link to one is followed, `/dev/null` is an empty file), at
+most 256 MiB in one load; a file that is something else, or that passes the limit, fails the load and is never read in
+part. Include-loading failures (these two, a missing or unreadable include, a glob directory it cannot list, an include
+cycle, a brace pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
 empty include, as in glob(3), and so is an entry a wildcard directory component matches that is a plain file or a symlink
 loop; a wildcard in a directory component is expanded and each directory it names is listed, so an unreadable one (a
