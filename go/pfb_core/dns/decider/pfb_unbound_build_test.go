@@ -512,6 +512,21 @@ func TestBuildSameBandExactAndWildcardAllowMergeWidens(t *testing.T) {
 	}
 }
 
+// Issue #4107: a Permit row beside an exact whitelist entry covers the names below it by its band, so it turns the band check on even when
+// no other rule does. A wildcard entry covers them already and needs no check.
+func TestBuildPermitRowBesideAWhitelistEntryTurnsTheBandCheckOn(t *testing.T) {
+	for entry, want := range map[string]bool{"x.com": true, ".x.com": false} {
+		cfg := newBuildConfig()
+		cfg.userWhitelist = []string{entry}
+		permit := bldFeed("r", "F", "G")
+		permit.mode = "permit"
+		result := bldMustBuild(t, []manifestFeed{permit}, cfg, bldReader("x.com"))
+		if result.importantRules != want {
+			t.Errorf("whitelist %s: importantRules = %t, want %t", entry, result.importantRules, want)
+		}
+	}
+}
+
 func TestBuildFeedAllowDoesNotDowngradeUserWhitelist(t *testing.T) {
 	cfg := newBuildConfig()
 	cfg.userWhitelist = []string{"x.com"}
