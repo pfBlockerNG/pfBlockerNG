@@ -19416,6 +19416,7 @@ require_once __DIR__ . '/pfblockerng_spoa.inc';
 require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 require_once __DIR__ . '/pfblockerng_credentials.inc';
 require_once __DIR__ . '/pfblockerng_feeds.inc';
+require_once __DIR__ . '/pfblockerng_feed_pages.inc';
 require_once __DIR__ . '/pfblockerng_diagnostics.inc';
 require_once __DIR__ . '/pfblockerng_simulator.inc';
 require_once __DIR__ . '/pfblockerng_policies.inc';

@@ -714,10 +714,11 @@ function pfb_feeds_display_tabs(string $active): void {
 }
 
 /** A posted Groups page row: its columns as text, by name, with only what its selected authentication uses. */
-function pfb_feed_posted_row(array $post, string $n): array {
+function pfb_feed_posted_row(array $post, string $n = ''): array {
 	$row = [];
 	foreach (['format', 'state', 'url', ...PFB_FEED_CREDENTIAL_CELLS] as $column) {
-		$row[$column] = (string) ($post["{$column}-{$n}"] ?? '');
+		$value = $post[$n === '' ? $column : "{$column}-{$n}"] ?? '';
+		$row[$column] = is_scalar($value) ? (string) $value : '';
 	}
 	if (in_array($row['auth'], ['none', 'bearer'], TRUE)) {
 		$row['basic_user'] = $row['basic_password'] = '';
