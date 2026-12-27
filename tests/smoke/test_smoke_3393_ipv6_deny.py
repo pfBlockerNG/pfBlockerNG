@@ -148,7 +148,7 @@ def _restore_v6_rules(deployed_vm: SmokeVM) -> Iterator[None]:
     vm = deployed_vm
     settings = h._php_str(h.CFG_IP_SETTINGS)
     snippet = (
-        f"config_set_path({h._php_str(h.CFG_IP_V6_LISTS)}, array());\n"
+        f"config_set_path({h._php_str(h.CFG_IP_V6_GROUPS)}, array());\n"
         f"$ip = config_get_path({settings}, array());\n"
         "$ip['enable_float'] = '';\n"
         "$ip['fw_self_outbound'] = '';\n"

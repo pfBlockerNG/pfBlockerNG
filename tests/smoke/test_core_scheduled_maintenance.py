@@ -30,7 +30,6 @@ CORE_LOG = "/var/log/pfblockerng/core.log"
 FLIP_RUNS = "maintenance runs again:"
 FLIP_SKIPS = "maintenance skips its runs:"
 MAINTENANCE_RECEIPT = f"{h.CORE_STATE_DIR}/maintenance.log.result"
-FAIL_MARKER = f"{h.PFB_COREDBDIR}/dnsbl/smokemaint.fail"
 SCHEDULE_HOUR = f"{h.CFG_GLOBAL}/pfb_schedule_hour"
 SCHEDULE_MINUTE = f"{h.CFG_GLOBAL}/pfb_schedule_minute"
 DCC_ID = "extra:dcc"
@@ -635,24 +634,25 @@ def test_core_scheduled_maintenance_applies_and_retries(maintenance_vm: SmokeVM)
             assert "Missing cron task" not in page, "the Update page reports a cron task Core replaced as missing"
             assert "[ Disabled" not in page, "the Update page reports the enabled package as disabled"
             # A failed feed: Core's quarter hour starts the `retry` Update, which fetches it again (the marker goes).
+            fail_marker = f"{h.PFB_COREDBDIR}/dnsbl/{h.feed_stem(vm, 'dnsbl', 'smokemaint')}.fail"
             with h.scheduled_updates_on(vm):
                 try:
                     # The feed group has no completed occurrence yet, so the next quarter hour would run it as scheduled
                     # work; a retry run by hand takes what is due first, and the quarter hour after it has nothing due.
                     h.core_update(vm, "retry", watchdog=UPDATE_WATCHDOG)
                     last_update = h.core_update_view(vm)["update"]
-                    assert vm.ssh("touch", FAIL_MARKER).returncode == 0, f"could not create {FAIL_MARKER}"
+                    assert vm.ssh("touch", fail_marker).returncode == 0, f"could not create {fail_marker}"
                     started = _epoch(vm, "retry-window-start")
                     view = h.await_core_update_end(vm, before=last_update, watchdog=990 + UPDATE_WATCHDOG)
                     ended = _epoch(vm, "retry-window-end")
                     assert ended // 900 > started // 900, "the retry came before an actual production boundary"
                     assert view["update"]["trigger"] == "retry", f"Core must retry the failed feed: {view['update']}"
-                    assert vm.ssh("test", "-e", FAIL_MARKER).returncode != 0, (
-                        f"the retry Update left {FAIL_MARKER}: the feed did not run again;\n"
+                    assert vm.ssh("test", "-e", fail_marker).returncode != 0, (
+                        f"the retry Update left {fail_marker}: the feed did not run again;\n"
                         f"{h.core_update_log(vm)[-1500:]}"
                     )
                 finally:
-                    vm.ssh("rm", "-f", FAIL_MARKER)
+                    vm.ssh("rm", "-f", fail_marker)
             # A disabled package: Core re-reads the settings at the boundary and starts nothing; its flip line is
             # the event that its decision was taken.
             skips_logged = h.count_log_marker(vm, CORE_LOG, FLIP_SKIPS)

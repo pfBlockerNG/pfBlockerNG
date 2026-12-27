@@ -94,7 +94,7 @@ def _write_policy_config(
         "$g['enable_cb'] = 'on';\n"
         f"config_set_path({h._php_str(h.CFG_GLOBAL)}, $g);\n"
         f"{h._dnsbl_settings_replace_php(settings)}"
-        f"config_set_path({h._php_str(h.CFG_DNSBL_LISTS)}, array({groups_php}));\n"
+        f"{h.replace_groups_php({h.CFG_DNSBL_LISTS: f'array({groups_php})'})}"
         "write_config('pfBlockerNG smoke: issue-3288 policy default/override');\n"
         "echo 'OK';"
     )
@@ -156,11 +156,11 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
             global_log="disabled_log",
         )
         # Lock in the group-index assumption every later raw config_get below relies on.
-        stored_default_alias = h.config_get(deployed_vm, f"{h.CFG_DNSBL_LISTS}/0/aliasname")
+        stored_default_alias = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/0/aliasname")
         assert stored_default_alias == default_alias, (
             f"group-index assumption broke: index 0 is {stored_default_alias!r}, not {default_alias!r}"
         )
-        stored_vip_alias0 = h.config_get(deployed_vm, f"{h.CFG_DNSBL_LISTS}/1/aliasname")
+        stored_vip_alias0 = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/1/aliasname")
         assert stored_vip_alias0 == vip_alias, (
             f"group-index assumption broke: index 1 is {stored_vip_alias0!r}, not {vip_alias!r}"
         )
@@ -187,7 +187,7 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
         _set_global_policy(deployed_vm, mode="override", mechanism="nodata_log")
         h.reload(deployed_vm, "updatednsbl")
         # Raw storage proof: override must resolve, never REWRITE, the VIP group's saved choice.
-        stored_vip_logging = h.config_get(deployed_vm, f"{h.CFG_DNSBL_LISTS}/1/logging")
+        stored_vip_logging = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/1/logging")
         assert stored_vip_logging == "enabled", (
             f"phase3: override must not rewrite the VIP group's stored choice, got {stored_vip_logging!r}"
         )
@@ -197,7 +197,7 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
 
         _set_global_policy(deployed_vm, mode="default", mechanism="nodata_log")
         h.reload(deployed_vm, "updatednsbl")
-        stored_default_logging = h.config_get(deployed_vm, f"{h.CFG_DNSBL_LISTS}/0/logging")
+        stored_default_logging = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/0/logging")
         assert stored_default_logging == "default", (
             f"phase4: the default-logging group's raw stored token must stay 'default' through every "
             f"transition (reload never persists a resolved value back), got {stored_default_logging!r}"
@@ -251,6 +251,8 @@ def _seed_pre_migration_config(
 def _cleanup_policy_migration_config(vm: SmokeVM) -> None:
     snippet = (
         f"config_del_path({h._php_str(h.CFG_DNSBL_LISTS)});\n"
+        f"config_del_path({h._php_str(h.CFG_DNSBL_GROUPS)});\n"
+        f"config_del_path({h._php_str(h.CFG_DNSBL_FEEDS)});\n"
         f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
         "unset($s['global_log'], $s['global_log_mode']);\n"
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
@@ -304,7 +306,7 @@ def test_dnsbl_policy_install_preserves_legacy_mechanisms(
         actual = (
             h.config_get(smoke_vm, f"{h.CFG_DNSBL_SETTINGS}/global_log_mode"),
             h.config_get(smoke_vm, f"{h.CFG_DNSBL_SETTINGS}/global_log"),
-            h.config_get(smoke_vm, f"{h.CFG_DNSBL_LISTS}/0/logging"),
+            h.config_get(smoke_vm, f"{h.CFG_DNSBL_GROUPS}/0/logging"),
         )
         # Issue #4053: the retired VIP mechanism ('enabled') lands on Null Blocking (logging).
         assert actual == (expected_mode, "disabled_log", expected_group), (

@@ -41,8 +41,8 @@ pytestmark = [pytest.mark.smoke]
 # The hook shim ``pfSense_handle_custom_code`` includes when ``saveAlias()`` runs.
 HOOK_SHIM = "/usr/local/pkg/firewall_aliases_edit/pre_write_config/pfblockerng.php"
 
-# Config section for IPv4 lists — the section ``pfb_alias_rename_followup`` iterates.
-CFG_IPV4 = "installedpackages/pfblockernglistsv4/config"
+# Config section for IPv4 groups — a section that ``pfb_alias_rename_followup`` iterates.
+CFG_IPV4 = h.CFG_IP_V4_GROUPS
 
 # Timeout passed to ``php_eval`` / ``config_get`` calls (seconds).
 _TIMEOUT = 120.0
@@ -168,13 +168,13 @@ def test_alias_rename_followup_rewrites_addr_and_port_keys(deployed_vm: SmokeVM)
 
     Background:
         The shim invokes ``pfb_alias_rename_followup($old, $new)`` which iterates
-        all three list sections (v4/v6/dnsbl) and rewrites four per-row keys
+        all three group sections (v4/v6/dnsbl) and rewrites four per-row keys
         (aliasports_in, aliasports_out, aliasaddr_in, aliasaddr_out) wherever the
         old name appears. This case targets the v4 section (the simplest; the
         cross-section fan-out is covered in the next test).
 
     Given:
-        An IPv4 list row with:
+        An IPv4 group with:
         - aliasaddr_in = 'PfbRenameSrc'
         - aliasports_in = 'PfbRenameSrc'
         (both fields reference the same source alias name)
@@ -237,7 +237,7 @@ def test_alias_rename_followup_leaves_unrelated_alias_unchanged(deployed_vm: Smo
         is — proving the match is per-field-value, not per-row.
 
     Given:
-        An IPv4 list row with:
+        An IPv4 group with:
         - aliasaddr_in = 'PfbRenameSrc2'   (will be renamed)
         - aliasaddr_out = 'PfbUnrelated'   (must stay unchanged)
     When:
@@ -295,7 +295,7 @@ def test_alias_rename_same_name_is_noop(deployed_vm: SmokeVM) -> None:
     alias re-save with an unchanged name MUST not dirty config.xml.
 
     Given:
-        An IPv4 list row with aliasaddr_in = 'PfbRenameNoop'.
+        An IPv4 group with aliasaddr_in = 'PfbRenameNoop'.
     When:
         The rename shim is invoked with old='PfbRenameNoop', new='PfbRenameNoop'
         (same name — the identity rename).

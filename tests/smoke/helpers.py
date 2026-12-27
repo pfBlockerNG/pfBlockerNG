@@ -104,6 +104,14 @@ GEOIP_SHARE_DIR = "/usr/local/share/pfb_core/geoip"
 # pfSense config API roots (see pfblockerng.inc).
 CFG_GLOBAL = "installedpackages/pfblockerng/config/0"
 CFG_DNSBL_SETTINGS = "installedpackages/pfblockerngdnsblsettings/config/0"
+# Issue #6119: the groups, whose `item` entries refer to feeds, and the feeds, each stored once by its ID.
+CFG_DNSBL_GROUPS = "installedpackages/pfblockernggroupsdnsbl/config"
+CFG_IP_V4_GROUPS = "installedpackages/pfblockernggroupsv4/config"
+CFG_IP_V6_GROUPS = "installedpackages/pfblockernggroupsv6/config"
+CFG_DNSBL_FEEDS = "installedpackages/pfblockerngfeedsdnsbl/config"
+CFG_IP_V4_FEEDS = "installedpackages/pfblockerngfeedsv4/config"
+CFG_IP_V6_FEEDS = "installedpackages/pfblockerngfeedsv6/config"
+# The groups of an earlier version, their feeds as rows: the package converts and removes them (replace_groups_php()).
 CFG_DNSBL_LISTS = "installedpackages/pfblockerngdnsbl/config"
 CFG_IP_V4_LISTS = "installedpackages/pfblockernglistsv4/config"
 CFG_IP_V6_LISTS = "installedpackages/pfblockernglistsv6/config"
@@ -214,9 +222,9 @@ class DnsblCase:
 
     Fields and the config path each one sets:
 
-      aliasname     -> CFG_DNSBL_LISTS/<n>/aliasname  (alias = DNSBL_<aliasname>)
-      feed_url      -> CFG_DNSBL_LISTS/<n>/row/0/url  (a mock_feeds.feed_url)
-      header        -> CFG_DNSBL_LISTS/<n>/row/0/header
+      aliasname     -> CFG_DNSBL_GROUPS/<n>/aliasname  (alias = DNSBL_<aliasname>)
+      feed_url      -> the url of its feed in CFG_DNSBL_FEEDS  (a mock_feeds.feed_url)
+      header        -> the name of that feed
       mode          -> response shape: NULL/NULL_LOG/NXDOMAIN, set via per-list 'logging'
                        (on ``next`` python mode is always on; dnsbl_mode /
                        pfb_py_block are dead config keys)
@@ -320,12 +328,12 @@ class IpCase:
 
     Fields and the config path each one sets:
 
-      aliasname  -> CFG_IP_V4_LISTS/<n>/aliasname  (alias table = pfB_<aliasname>)
-      feed_url   -> CFG_IP_V4_LISTS/<n>/row/0/url
-      header     -> CFG_IP_V4_LISTS/<n>/row/0/header
-      action     -> CFG_IP_V4_LISTS/<n>/action  (Deny_Both, etc.)
-      custom     -> CFG_IP_V4_LISTS/<n>/custom  (the Custom List's rows; :func:`inject_ip_lists` only)
-      family     -> "v4" (CFG_IP_V4_LISTS) or "v6" (CFG_IP_V6_LISTS)
+      aliasname  -> CFG_IP_V4_GROUPS/<n>/aliasname  (alias table = pfB_<aliasname>)
+      feed_url   -> the url of its feed in CFG_IP_V4_FEEDS
+      header     -> the name of that feed
+      action     -> CFG_IP_V4_GROUPS/<n>/action  (Deny_Both, etc.)
+      custom     -> the lines of the group's Custom Source, a feed too (:func:`inject_ip_lists` only)
+      family     -> "v4" (CFG_IP_V4_*) or "v6" (CFG_IP_V6_*)
       control_local_data / control_local_zone -> as DnsblCase
     """
 
@@ -1247,6 +1255,52 @@ def _php_kv_array(data: dict[str, str]) -> str:
     """Render a flat dict as a PHP associative-array literal."""
     items = ", ".join(f"{_php_str(k)} => {_php_str(v)}" for k, v in data.items())
     return f"array({items})"
+
+
+def replace_groups_php(groups: dict[str, str]) -> str:
+    """PHP that replaces every group of the types in ``groups``: a ``CFG_*_LISTS`` path => its groups, a PHP list.
+
+    The groups are written down as an earlier version stored them, each with its feeds as rows, and the package converts
+    them (issue #6119), as it does after a restored backup: a feed whose name is there keeps its ID, and one that no
+    group uses any more goes. A package of an earlier version, or none, finds them as they are. The caller's
+    ``write_config`` follows. The closure keeps pfblockerng.inc's ``global $g`` away from the snippet's own ``$g``.
+    """
+    former = ", ".join(f"{_php_str(path)} => {value}" for path, value in groups.items())
+    return (
+        "(function (array $former): void {\n"
+        "  foreach ($former as $path => $groups) { config_set_path($path, $groups); }\n"
+        "  if (!is_file('/usr/local/pkg/pfblockerng/pfblockerng_feeds.inc')) { return; }\n"
+        "  require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        "  pfb_global();\n"
+        "  if (!pfb_feeds_convert_stored()) { throw new RuntimeException('the groups were not converted'); }\n"
+        "  foreach (PFB_FEEDS_FORMER_SECTIONS as $type => $section) {\n"
+        '    if (!isset($former["installedpackages/{$section}/config"])) { continue; }\n'
+        "    $groups = config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS[$type] . '/config', array());\n"
+        "    $used = array_column(array_merge(array(), ...array_column($groups, 'item')), 'feed');\n"
+        "    $path = 'installedpackages/' . PFB_FEEDS_SECTIONS[$type] . '/config';\n"
+        "    $feeds = array_filter(config_get_path($path, array()), fn($feed) => in_array($feed['id'], $used, TRUE));\n"
+        "    config_set_path($path, array_values($feeds));\n"
+        "  }\n"
+        f"}})(array({former}));\n"
+    )
+
+
+_FEEDS_OF = {"dnsbl": CFG_DNSBL_FEEDS, "v4": CFG_IP_V4_FEEDS, "v6": CFG_IP_V6_FEEDS}
+
+
+def stored_feed(vm: SmokeVM, family: str, name: str) -> dict[str, Any]:
+    """The stored feed ``name`` of ``family`` (``dnsbl``, ``v4`` or ``v6``); its absence is an error."""
+    raw = _php_read_scalar(vm, "", f"json_encode(config_get_path({_php_str(_FEEDS_OF[family])}, array()))")
+    feeds: list[dict[str, Any]] = json.loads(raw) or []
+    for feed in feeds:
+        if feed.get("name") == name:
+            return feed
+    raise RuntimeError(f"no {family} feed {name!r} is stored: {[feed.get('name') for feed in feeds]}")
+
+
+def feed_stem(vm: SmokeVM, family: str, name: str) -> str:
+    """What Core names the files of the stored feed ``name``: its ID, with ``-v6`` in the folder that IPv4 shares."""
+    return str(stored_feed(vm, family, name)["id"]) + ("-v6" if family == "v6" else "")
 
 
 CORE_STATE_DIR = "/usr/local/etc/pfb_core"
@@ -3161,7 +3215,7 @@ def inject_ip_lists(vm: SmokeVM, specs: list[IpCase], *, timeout: float = 90.0) 
     """Inject MULTIPLE IP lists in ONE config write, preserving every one.
 
     ``inject()`` (via ``_ip_inject_snippet``) writes a SINGLE-element array to a family's
-    list-config root (``config_set_path(root, array($list))``), so calling it twice for the
+    list-config root (``replace_groups_php()``), so calling it twice for the
     SAME family REPLACES the first list with the second. When a test needs two same-family
     lists to coexist -- e.g. a Deny + a Permit IPv4 feed for the additive-combination
     aggregate test -- use this: it groups the specs by family root and writes each root with
@@ -3179,9 +3233,7 @@ def inject_ip_lists(vm: SmokeVM, specs: list[IpCase], *, timeout: float = 90.0) 
         root = CFG_IP_V6_LISTS if spec.family == "v6" else CFG_IP_V4_LISTS
         by_root[root].append(_ip_list_php(spec))
     ipset = {"inbound_interface": SMOKE_IP_IFACE, "outbound_interface": SMOKE_IP_IFACE}
-    set_roots = "".join(
-        f"config_set_path({_php_str(root)}, array({', '.join(groups)}));\n" for root, groups in by_root.items()
-    )
+    set_roots = replace_groups_php({root: f"array({', '.join(groups)})" for root, groups in by_root.items()})
     snippet = (
         f"$g = config_get_path({_php_str(CFG_GLOBAL)}, array());\n"
         "$g['enable_cb'] = 'on';\n"
@@ -3267,7 +3319,7 @@ def inject_dnsbl_lists(
     """Inject MULTIPLE DNSBL list-groups in ONE config write, preserving every one.
 
     :func:`inject` (via ``_dnsbl_inject_snippet``) calls
-    ``config_set_path(CFG_DNSBL_LISTS, array($list))``, which replaces the entire DNSBL
+    ``replace_groups_php({CFG_DNSBL_LISTS: "array($list)"})``, which replaces the entire DNSBL
     config with a SINGLE list-group. Calling it twice for two groups therefore discards
     the first. Use this helper when a test needs two (or more) DNSBL groups to coexist —
     for example a Deny feed and a Permit feed that share a domain (the ADR-31 §2.2.2
@@ -3316,7 +3368,7 @@ def inject_dnsbl_lists(
         f"config_set_path({_php_str(CFG_GLOBAL)}, $g);\n"
         f"{_dnsbl_ip_iface_php(primary_spec.dnsbl_ip_action)}"
         f"{_dnsbl_settings_replace_php(settings)}"
-        f"config_set_path({_php_str(CFG_DNSBL_LISTS)}, array({lists_php}));\n"
+        f"{replace_groups_php({CFG_DNSBL_LISTS: f'array({lists_php})'})}"
         "write_config('pfBlockerNG smoke: DNSBL multi-list (ADR-31)');\n"
         "echo 'OK';"
     )
@@ -3433,7 +3485,7 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
         # 'disabled' -> logging_type 2 -> null 0.0.0.0; else -> VIP.
         f"$list['logging'] = {_php_str(_dnsbl_list_logging(spec.mode))};\n"
         f"{custom_line}"
-        f"config_set_path({_php_str(CFG_DNSBL_LISTS)}, array($list));\n"
+        f"{replace_groups_php({CFG_DNSBL_LISTS: 'array($list)'})}"
         "write_config('pfBlockerNG smoke: DNSBL case');\n"
         "echo 'OK';"
     )
@@ -3469,10 +3521,9 @@ def _ip_inject_snippet(spec: IpCase) -> str:
         f"config_set_path({_php_str(CFG_IP_SETTINGS)}, $ip);\n"
         f"$list = {_php_kv_array(listcfg)};\n"
         f"$list['row'] = array({_php_kv_array(row)});\n"
-        f"config_set_path({_php_str(root)}, array($list));\n"
         # issue #1456 (inject_ip_lists' #1214 sibling): reset the OTHER family's
         # root too, else it keeps holding a PRIOR call's list group.
-        f"config_set_path({_php_str(other_root)}, array());\n"
+        f"{replace_groups_php({root: 'array($list)', other_root: 'array()'})}"
         "write_config('pfBlockerNG smoke: IP case');\n"
         "echo 'OK';"
     )
@@ -3709,6 +3760,12 @@ _BASELINE_DEL_SECTIONS = (
     CFG_DNSBL_LISTS,
     CFG_IP_V4_LISTS,
     CFG_IP_V6_LISTS,
+    CFG_DNSBL_GROUPS,
+    CFG_IP_V4_GROUPS,
+    CFG_IP_V6_GROUPS,
+    CFG_DNSBL_FEEDS,
+    CFG_IP_V4_FEEDS,
+    CFG_IP_V6_FEEDS,
     CFG_DNSBL_SETTINGS,
 )
 # Behaviour toggles a case writes into CFG_GLOBAL (config/0). Derived from every config/0
@@ -4955,22 +5012,23 @@ def force_dnsbl_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> N
     """Make the next no-force Update RE-INGEST a DNSBL feed whose local source was edited mid-case.
 
     A no-force Update reuses a feed's published lists unless the feed is marked failed: the Core Updater plans a
-    ``{header}.fail`` feed as changed (worklist ``pass``), downloads it again and retires the marker on success. A test
-    that rewrites a local feed fixture in place therefore touches the marker, as a failed download would leave it.
+    feed with a ``.fail`` file as changed (worklist ``pass``), downloads it again and retires the marker on success. A
+    test that rewrites a local feed fixture in place therefore touches the marker, as a failed download would leave it.
     """
-    marker = f"{PFB_COREDBDIR}/dnsbl/{header}.fail"
+    marker = f"{PFB_COREDBDIR}/dnsbl/{feed_stem(vm, 'dnsbl', header)}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"force_dnsbl_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")
 
 
 def force_ip_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> None:
-    """The IP-side :func:`force_dnsbl_refetch`: ``{header}.fail`` in the IP feed folder (``original``).
+    """The IP-side :func:`force_dnsbl_refetch`: the feed's ``.fail`` file in the IP feed folder (``original``).
 
-    Pass the FULL on-disk header INCLUDING the family suffix (e.g. ``f"{spec.header}_v4"``), not the bare
-    ``IpCase.header``: IP feed files are named ``{row.header}_v4`` / ``_v6``.
+    Pass the name that the logs show, INCLUDING the family suffix (e.g. ``f"{spec.header}_v4"``), not the bare
+    ``IpCase.header``: the suffix says which family's feed is meant.
     """
-    marker = f"{PFB_COREDBDIR}/original/{header}.fail"
+    name, _, family = header.rpartition("_")
+    marker = f"{PFB_COREDBDIR}/original/{feed_stem(vm, family, name)}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"force_ip_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")
@@ -5577,6 +5635,11 @@ SYNC_STATUS_FILE = f"{PFB_OUTPOSTDIR}/pfb_sync_status.json"
 IP_PLACEHOLDER = "127.1.7.7"
 
 
+def ip_list_file(spec: IpCase, folder: str) -> str:
+    """The list that the case's group makes of its feed, in Core's class ``folder`` (``deny``, ``native``, ...)."""
+    return f"{PFB_COREDBDIR}/{folder}/{spec.aliasname}.{spec.header}_{spec.family}.txt"
+
+
 def core_issue(vm: SmokeVM, resource: str, *, facility: str = "ip", stage: str = "download") -> str:
     """The message of the ledger entry the apply opened for Core's issue on ``resource`` at ``stage``; '' when none is.
 
@@ -5620,7 +5683,8 @@ def assert_ip_feed_refused(vm: SmokeVM, spec: IpCase, reason: str, *, stage: str
 def validate_reject_marker(spec: IpCase, stage: str, reason: str, detected: str = "") -> str:
     """ADR-48's reject line for the case's feed, as Core's feed stage writes it to the main log (owner, 2026-11-29):
     ``pfb_validate: REJECT feed=<header>_<family> stage=<stage> reason=<reason> detected=<detected>``. With no
-    ``detected`` it is the line's prefix, which any detail matches."""
+    ``detected`` it is the line's prefix, which any detail matches. A detail that names a file names it by the feed's ID
+    (:func:`feed_stem`), which the feed has once it is stored."""
     return f"pfb_validate: REJECT feed={spec.header}_{spec.family} stage={stage} reason={reason} detected={detected}"
 
 
@@ -6265,7 +6329,7 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         ),
         (
             "DNSBL parsed/orig sample",
-            "for f in /var/db/pfblockerng/core/dnsbl/*.txt /var/db/pfblockerng/core/dnsblorig/*; do "
+            "for f in /var/db/pfblockerng/core/dnsbl/*.orig /var/db/pfblockerng/core/dnsbl/*.parsed.ndjson; do "
             'echo "== $f =="; head -3 "$f" 2>/dev/null; done 2>/dev/null | head -40 || true',
         ),
         (

@@ -91,10 +91,6 @@ _PFB_EXTRA = "/usr/local/pkg/pfblockerng/pfblockerng_extra.inc"
 _VAR_WIPE_SENTINEL = "/var/PFB_SMOKE_TICK_WIPE_SENTINEL"
 _REBOOT_LEDGER_PROBE = "reboot_persistence_probe"
 
-# What a failed check of the module's IpCase feed leaves: its header + family suffix, in the folder Core's IP feed stage
-# downloads to (db/original); the PHP pass kept it in the action's (Deny) folder.
-_FAIL_MARKER = "/var/db/pfblockerng/core/original/smoketick_v4.fail"
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -207,10 +203,12 @@ def test_maintenance_asks_core_for_no_update(deployed_vm: SmokeVM) -> None:
             Then it exits 0, Core's last Update is the one before it, and the pending change and the marker stay.
     """
     vm = deployed_vm
+    # What a failed check of the module's feed leaves in the folder that Core's IP feed stage downloads to.
+    fail_marker = f"{h.PFB_COREDBDIR}/original/{h.feed_stem(vm, 'v4', 'smoketick')}.fail"
     with h.scheduled_updates_on(vm):
         try:
-            assert vm.ssh("mkdir", "-p", _FAIL_MARKER.rsplit("/", 1)[0]).returncode == 0
-            assert vm.ssh("touch", _FAIL_MARKER).returncode == 0
+            assert vm.ssh("mkdir", "-p", fail_marker.rsplit("/", 1)[0]).returncode == 0
+            assert vm.ssh("touch", fail_marker).returncode == 0
             marked = h.php_eval(vm, f"require_once('{h.PFB_INC}');pfb_global();pfb_mark_pending_changes();echo 'OK';")
             assert marked.returncode == 0 and "OK" in marked.stdout, f"marking a pending change failed: {marked}"
             assert _pending_apply(vm), "precondition: a change waits for an apply"
@@ -222,9 +220,9 @@ def test_maintenance_asks_core_for_no_update(deployed_vm: SmokeVM) -> None:
             assert result.returncode == 0, f"maintenance rc={result.returncode} {result.stdout!r} {result.stderr!r}"
             assert h.core_update_view(vm)["update"] == before, "the maintenance asked Core for an Update"
             assert _pending_apply(vm), "the maintenance settled the pending change itself"
-            assert vm.ssh("test", "-e", _FAIL_MARKER).returncode == 0, "the maintenance consumed the .fail marker"
+            assert vm.ssh("test", "-e", fail_marker).returncode == 0, "the maintenance consumed the .fail marker"
         finally:
-            vm.ssh("rm", "-f", _FAIL_MARKER)
+            vm.ssh("rm", "-f", fail_marker)
             h.apply_update(vm)  # settle the change this test marked
 
 

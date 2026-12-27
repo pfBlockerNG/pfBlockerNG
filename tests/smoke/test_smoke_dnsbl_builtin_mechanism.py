@@ -154,6 +154,7 @@ def _write_builtin_config(
     the policy fields directly to drive all four mechanism values.
     """
     alias, hdr, url = group
+    group_php = _group_php(aliasname=alias, header=hdr, url=url, logging="default")
     settings = {
         "global_log_mode": global_log_mode,
         "global_log": global_log,
@@ -169,8 +170,7 @@ def _write_builtin_config(
         "$g['enable_cb'] = 'on';\n"
         f"config_set_path({h._php_str(h.CFG_GLOBAL)}, $g);\n"
         f"{h._dnsbl_settings_replace_php(settings)}"
-        f"config_set_path({h._php_str(h.CFG_DNSBL_LISTS)}, "
-        f"array({_group_php(aliasname=alias, header=hdr, url=url, logging='default')}));\n"
+        f"{h.replace_groups_php({h.CFG_DNSBL_LISTS: f'array({group_php})'})}"
         "write_config('pfBlockerNG smoke: issue-3291/3332 builtin mechanism config');\n"
         "echo 'OK';"
     )
@@ -190,6 +190,7 @@ def _write_tld_allow_config(
     """One-shot write for the TLD Allow test: the inert group + TLD Allow (only
     ``com`` in the gTLD allow-list) + the shared policy fields — nothing else."""
     alias, hdr, url = group
+    group_php = _group_php(aliasname=alias, header=hdr, url=url, logging="default")
     settings = {
         "global_log_mode": global_log_mode,
         "global_log": global_log,
@@ -202,8 +203,7 @@ def _write_tld_allow_config(
         "$g['enable_cb'] = 'on';\n"
         f"config_set_path({h._php_str(h.CFG_GLOBAL)}, $g);\n"
         f"{h._dnsbl_settings_replace_php(settings)}"
-        f"config_set_path({h._php_str(h.CFG_DNSBL_LISTS)}, "
-        f"array({_group_php(aliasname=alias, header=hdr, url=url, logging='default')}));\n"
+        f"{h.replace_groups_php({h.CFG_DNSBL_LISTS: f'array({group_php})'})}"
         "write_config('pfBlockerNG smoke: issue-3291 TLD Allow builtin mechanism config');\n"
         "echo 'OK';"
     )
@@ -230,6 +230,7 @@ def _write_confusable_config(
     this cannot share a settings write with :func:`_write_builtin_config`.
     """
     alias, hdr, url = group
+    group_php = _group_php(aliasname=alias, header=hdr, url=url, logging="default")
     settings = {
         "global_log_mode": global_log_mode,
         "global_log": global_log,
@@ -242,8 +243,7 @@ def _write_confusable_config(
         "$g['enable_cb'] = 'on';\n"
         f"config_set_path({h._php_str(h.CFG_GLOBAL)}, $g);\n"
         f"{h._dnsbl_settings_replace_php(settings)}"
-        f"config_set_path({h._php_str(h.CFG_DNSBL_LISTS)}, "
-        f"array({_group_php(aliasname=alias, header=hdr, url=url, logging='default')}));\n"
+        f"{h.replace_groups_php({h.CFG_DNSBL_LISTS: f'array({group_php})'})}"
         "write_config('pfBlockerNG smoke: issue-3291 Confusable-IDN builtin mechanism config');\n"
         "echo 'OK';"
     )
