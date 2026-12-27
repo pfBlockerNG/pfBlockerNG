@@ -484,10 +484,17 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 		ttl = cacheTtl(ttl, m.now().Unix())
 	}
 
-	m.logRow(dnsReplyLogName, withPolicy([]string{
+	row := []string{
 		"DNS-reply", m.makeTimestamp(), mType, oType, qType, ttl, logText(qName), qIP, logText(rAddr), m.geoIPCode(snap.settings, rAddr),
 		transport, listenerIP, listenerInterface,
-	}, by.policyID, by.action, logText(by.rule)))
+	}
+	if qstate != nil && qstate.over != nil {
+		o := qstate.over
+		row = append(row, logText(o.by.policyID), o.by.action, logText(o.by.rule), logText(o.Feed), logText(o.Group), logText(o.Entry))
+	} else {
+		row = withPolicy(row, by.policyID, by.action, logText(by.rule))
+	}
+	m.logRow(dnsReplyLogName, row)
 }
 
 // cacheTtl turns the unix expiry a cached reply carries into the seconds left; a TTL that is not a ten-digit timestamp is "".

@@ -1,4 +1,4 @@
-"""Alerts names the Group Policy that decided a DNSBL or DNS Reply row (#1617)."""
+"""Reports says what decided a row: the Group Policy (#1617), and the allow that outranked a block (#6189)."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
     backups = _backup_seeded_files(vm, (DNSBL_LOG, DNS_REPLY_LOG))
     try:
         helpers.set_dnsbl_enabled(vm, True)
-        blocked, baseline, permitted = (helpers.unique_domain() for _ in range(3))
+        blocked, baseline, permitted, rescued = (helpers.unique_domain() for _ in range(4))
         listener = ["UDP", "192.0.2.53", "LAN"]
         block = ["DNSBL-python", "Jan 01 00:00:00", "", "10.0.0.5", "Python", "DNSBL", "Group", "", "Feed", "0", "A"]
         _append(
@@ -45,7 +45,13 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
             + _line([*block[:2], baseline, *block[3:7], baseline, *block[8:], *listener]),
         )
         reply = ["DNS-reply", "Jan 01 00:00:00", "reply", "A", "A", "123", permitted, "10.0.0.5", "1.2.3.4", "US"]
-        _append(vm, DNS_REPLY_LOG, _line([*reply, *listener, POLICY, "permit", ".example"]))
+        over = ["", "permit", f".{rescued}", "Feed<1>", "Group", rescued]
+        _append(
+            vm,
+            DNS_REPLY_LOG,
+            _line([*reply, *listener, POLICY, "permit", ".example"])
+            + _line([*reply[:6], rescued, *reply[7:], *listener, *over]),
+        )
 
         alerts = webui.get(f"{PAGE}?view=alert")
         assert alerts.status_code == 200
@@ -57,6 +63,10 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
         assert replies.status_code == 200
         row = row_containing(replies.text, permitted)
         assert '<small title="Permitted: .example">Policy: p.ui-&lt;policy&gt; (Permitted)</small>' in row, row
+        assert "Otherwise blocked by" not in row, row
+        row = row_containing(replies.text, rescued)
+        said = f"Permitted by .{rescued}. Otherwise blocked by Feed&lt;1&gt;"
+        assert f'<small title="Group: {rescued}">{said}</small>' in row, row
     finally:
         try:
             for path, state in original.items():

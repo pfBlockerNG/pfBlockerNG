@@ -739,3 +739,19 @@ function pfb_policy_log_note(array $said): string {
 	$title = $did === '' || ($said[2] ?? '') === '' ? '' : ' title="' . htmlspecialchars("{$did}: {$said[2]}") . '"';
 	return "<br /><small{$title}>" . gettext('Policy') . ": {$policy}" . ($did === '' ? '' : " ({$did})") . '</small>';
 }
+
+/**
+ * What a DNS Reply row says of the block that an allow outranked (issue #6189); '' for a row without one.
+ *
+ * @param list<string> $said the row's columns after the listener's: the policy's ID, what allowed the name (permit or unlock) and by which
+ *                           rule, then the feed, the group and the entry of the block
+ */
+function pfb_allowed_log_note(array $said): string {
+	if (count($said) < 6) {
+		return '';
+	}
+	[, $did, $rule, $feed, $group, $entry] = $said;
+	$allowed = $did === 'unlock' ? gettext('Temporarily unlocked.') : sprintf(gettext('Permitted by %s.'), $rule);
+	$blocked = sprintf(gettext('Otherwise blocked by %s'), $feed === '' ? $group : $feed);
+	return '<br /><small title="' . htmlspecialchars("{$group}: {$entry}") . '">' . htmlspecialchars("{$allowed} {$blocked}") . '</small>';
+}

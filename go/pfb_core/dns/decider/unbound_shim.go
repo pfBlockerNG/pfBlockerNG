@@ -312,12 +312,19 @@ type moduleQstate struct {
 	// which apply. by is what a policy decided, its action "" while Baseline or nothing did.
 	layers []queryLayer
 	by     decidedBy
-	noAAAA bool // a layer's noAAAA answered it
-	logged bool // its dns_reply.log row is written
+	over   *outranked // nil where the reply is not that of an allowed name which DNSBL would block
+	noAAAA bool       // a layer's noAAAA answered it
+	logged bool       // its dns_reply.log row is written
 }
 
 // decidedBy is the Group Policy that decided a query whose reply is not a block's, what it did and by which of its rules.
 type decidedBy struct{ policyID, action, rule string }
+
+// outranked is the block that an allow outranked, and what allowed the name asked.
+type outranked struct {
+	Match
+	by decidedBy // its action is permit, or unlock for a temporary unlock
+}
 
 func newModuleQstate(qinfo queryInfo, clientIP string, clientPort int, queryFlags uint16, transport, listenerIP, listenerInterface string) *moduleQstate {
 	return &moduleQstate{

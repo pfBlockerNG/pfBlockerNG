@@ -2695,7 +2695,8 @@ function convert_dns_reply_log($mode, $fields) {
 	list($listener_ip, $listener_interface) = pfb_report_listener($fields[11] ?? NULL, $fields[12] ?? NULL);
 	$listener_ip_display = pfb_hsc($listener_ip);
 	$listener_interface_display = pfb_hsc($listener_interface);
-	$policy_note = pfb_policy_log_note(array_slice($fields, 13));
+	$said = array_slice($fields, 13);
+	$policy_note = pfb_policy_log_note($said) . pfb_allowed_log_note($said);
 
 	$pfbalertreply		= array();
 	$pfbalertreply[81]	= $fields[2];	// DNS Reply Type

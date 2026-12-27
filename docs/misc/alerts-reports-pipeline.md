@@ -65,6 +65,23 @@ A row that a Group Policy decided ends in more columns: DNSBL index **14** is th
 the ID, what the policy did (`permit`, `safesearch`, `noaaaa`, `bypass`) and the rule it did it by. Baseline's rows do not have them.
 Reports and Unified name the policy under the group or the domain, with a link to it, or show its ID once it is deleted.
 
+### The block an allow outranked (issue #6189)
+
+A DNS Reply row of a name that DNSBL would block, but an allow or a temporary unlock let through, ends in six columns:
+
+| Index | Value |
+| --- | --- |
+| **13** | the Group Policy's ID, or empty for Baseline |
+| **14** | `permit`, or `unlock` for a temporary unlock |
+| **15** | the rule or the domain that allowed it |
+| **16**, **17**, **18** | the feed, the group and the entry of the block |
+
+The entry is that of the name asked or, with CNAME Validation, of a CNAME target of the answer. Reports and Unified show it all below the
+domain (`pfb_allowed_log_note()`). The values are those of the decision, also of a cached one: nothing is looked up for the log.
+
+A row names only a block that the evaluation came across. A Permit of the administrator in a Group Policy ends it before the later layers are
+asked, and Baseline's TOP1M takes its names out of the lists when they are built.
+
 ### ASN CSV columns, no back-compat for log entries (issue #1369, ADR-38 Amendment 3)
 
 IP feature logs and `unified.log` used to embed ASN metadata as single pipe-delimited blob field (`|ASN:  AS50360 | domain:  4vendeta.com | name:  Tamatiya EOOD |` — flattened `mmdblookup` output of the former `pfblockerng.sh` `iptoasn()`). That field now **three plain CSV columns** — `asn`, `asn_domain`, `asn_name` — RFC4180 quoted, with CR/LF normalized to space first, so row always stays one physical line. Feature-log rows go from 21 to 23 fields; `unified.log` IP rows (leading event-type field included) go from 22 to 24. The syslog `asn=` value (ADR-38 §2.1) keeps the pipe blob; only *log-line* representation changed.

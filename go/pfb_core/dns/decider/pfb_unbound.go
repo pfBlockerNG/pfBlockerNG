@@ -17,6 +17,7 @@
 package decider
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -1016,7 +1017,8 @@ type verdict struct {
 	safe      safeSearchEntry // of safesearch
 	alias     int             // the index of the layer that permits an alias by aliasRule, where that is not "": a policy rather than Baseline
 	aliasRule string
-	alerts    []nameAlert // those of verdicts that were not memoized yet
+	listed    *dnsblDecision // the first block found, of the name asked before those of its aliases, whether it stands or not
+	alerts    []nameAlert    // those of verdicts that were not memoized yet
 }
 
 // nameAlert is an IDN alert for a name that is not blocked.
@@ -1102,7 +1104,11 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 			m.trace.layer(m, q, i, dnsbl)
 		}
 		if dnsbl != nil {
-			blocked := m.blocks(q, l) && dnsbl.isFound && !dnsbl.inWhitelist
+			listed := m.blocks(q, l) && dnsbl.isFound
+			if listed && v.listed == nil {
+				v.listed = dnsbl
+			}
+			blocked := listed && !dnsbl.inWhitelist
 			if !blocked && dnsbl.permit != "" {
 				permits[i] = dnsbl.band
 			}
@@ -1145,7 +1151,11 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 				if m.trace != nil {
 					m.trace.alias(q, i, alias, dnsbl)
 				}
-				if blocked = m.blocks(q, &layers[i]) && dnsbl.isFound && !dnsbl.inWhitelist; blocked {
+				listed := m.blocks(q, &layers[i]) && dnsbl.isFound
+				if listed && v.listed == nil {
+					v.listed = dnsbl
+				}
+				if blocked = listed && !dnsbl.inWhitelist; blocked {
 					band = dnsbl.band
 				} else if dnsbl.permit != "" && !lockedDomain(q.name, snap.lockDB) {
 					band = max(band, dnsbl.band)
@@ -1212,6 +1222,24 @@ func (m *pfbUnbound) safeSearch(q *layerQuery, l *queryLayer) (entry safeSearchE
 	return entry, address && q.unresolved() && (q.qType == RR_TYPE_AAAA || entry.a != "")
 }
 
+// overruled is the block that an allow outranked, with that allow, for the reply's log row; nil for none. by is the Group Policy that decided
+// or that bypasses the rest, none for Baseline.
+func (v verdict) overruled(by decidedBy) *outranked {
+	d := v.listed
+	switch {
+	case d == nil || by.action == "bypass":
+		return nil
+	case v.action == "" && d.inWhitelist: // the layer that lists it lifts it too
+		by = decidedBy{d.policyID, "permit", cmp.Or(d.permit, d.allow.rule)}
+		if d.temporary == "unlock" {
+			by.action = "unlock"
+		}
+	case by.action == "":
+		by = decidedBy{"", "permit", cmp.Or(v.rule, v.aliasRule)}
+	}
+	return &outranked{d.match(), by}
+}
+
 // act does what the layers decide: the answer, the log rows and the counters. It returns whether the query is over with it.
 func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 	qstate := q.qstate
@@ -1227,11 +1255,13 @@ func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 		m.block(q, v.dnsbl)
 		return true
 	case "":
+		qstate.over = v.overruled(qstate.by)
 		return false
 	}
 	q.decided(&qstate.layers[v.layer], v.action, v.rule)
 	switch {
 	case v.action == "permit":
+		qstate.over = v.overruled(qstate.by)
 		return false
 	case v.action == "noaaaa":
 		qstate.noAAAA = true

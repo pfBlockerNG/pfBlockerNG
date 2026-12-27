@@ -172,12 +172,14 @@ func (f entryFields) question() string {
 }
 
 // listener adds a row's last columns: the transport, the listener's address and interface, and when a Group Policy decided, its ID and, of a
-// reply, what it did and the rule.
+// reply, what it did and the rule. A reply that
+// an allow let through although a list or a setting blocks the name has these columns too, with an empty ID where Baseline decided, and
+// then the feed, the group and the entry of that block.
 func (f *entryFields) listener(c []string) {
 	f.add("TRANSPORT", c[0], unknown)
 	f.add("LISTENER", c[1])
 	f.add("LISTENER_INTERFACE", c[2])
 	for i, v := range c[3:] {
-		f.add([]string{"POLICY", "POLICY_ACTION", "POLICY_RULE"}[i], v)
+		f.add([]string{"POLICY", "POLICY_ACTION", "POLICY_RULE", "FEED", "GROUP", "EVALUATED"}[i], v)
 	}
 }

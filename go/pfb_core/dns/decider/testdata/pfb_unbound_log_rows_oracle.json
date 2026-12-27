@@ -4447,7 +4447,7 @@
       ],
       [
        "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,xn--bnk-1ce.com,192.0.2.10,192.0.2.10,unk,UDP,,"
+       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,xn--bnk-1ce.com,192.0.2.10,192.0.2.10,unk,UDP,,,,permit,xn--bnk-1ce.com,regex_1,DNSBL_Regex,xn--bnk-1ce.com"
       ]
      ]
     }
