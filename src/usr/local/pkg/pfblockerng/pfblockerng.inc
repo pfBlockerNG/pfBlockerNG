@@ -16705,14 +16705,14 @@ function pfb_dnsbl_policy_from_post(array $post, string $local_tld, array $defau
 /**
  * Return changed raw sections, or NULL for fresh/already-converted policy.
  * The marker and mechanism travel together with the legacy group conversion.
+ * $sections: the DNSBL settings; every other section in it is a list of DNSBL groups.
  */
 function pfb_dnsbl_policy_migrate(array $sections): ?array {
 
 	$dnsbl_path  = PFB_SECTIONS['dnsbl'];
-	$groups_path = 'installedpackages/pfblockerngdnsbl/config';
 	$dconfig     = is_array($sections[$dnsbl_path] ?? NULL) ? $sections[$dnsbl_path] : array();
-	$raw_groups  = $sections[$groups_path] ?? NULL;
-	$groups      = is_array($raw_groups) ? $raw_groups : array();
+	$raw_groups  = array_filter(array_diff_key($sections, array($dnsbl_path => 0)), 'is_array');
+	$groups      = array_merge(array(), ...array_values($raw_groups));
 
 	if (pfb_dnsbl_policy_is_fresh_install($dconfig, $groups)) {
 		return NULL;
@@ -16725,23 +16725,18 @@ function pfb_dnsbl_policy_migrate(array $sections): ?array {
 	$dconfig['global_log_mode'] = $policy['mode']->toStored();
 	$dconfig['global_log']      = $policy['mechanism'];
 
-	$changed_groups = FALSE;
-	if (is_array($raw_groups)) {
-		foreach ($raw_groups as $index => $group) {
+	$result = array($dnsbl_path => $dconfig);
+	foreach ($raw_groups as $path => $list) {
+		foreach ($list as $index => $group) {
 			if (!is_array($group)) {
 				continue;
 			}
 			$logging = $group['logging'] ?? NULL;
 			if ($logging !== 'default' && pfb_dnsbl_group_logging($logging, TRUE) === 'default') {
-				$raw_groups[$index]['logging'] = 'default';
-				$changed_groups = TRUE;
+				$list[$index]['logging'] = 'default';
+				$result[$path] = $list;
 			}
 		}
-	}
-
-	$result = array($dnsbl_path => $dconfig);
-	if ($changed_groups) {
-		$result[$groups_path] = $raw_groups;
 	}
 	return $result;
 }
@@ -16797,11 +16792,13 @@ function pfb_dnsbl_vip_mechanism_migrate(array $sections): ?array {
 function pfb_dnsbl_policy_upgrade(): bool {
 
 	$dnsbl_path  = PFB_SECTIONS['dnsbl'];
-	$groups_path = 'installedpackages/pfblockerngdnsbl/config';
 	$dconfig     = PfbConfig::readSection($dnsbl_path);
-	$groups      = PfbConfig::readSection($groups_path);
+	$groups      = array();	// the groups of today, and those of an earlier version that are not converted yet
+	foreach (array(PFB_GROUPS_SECTIONS['dnsbl'], PFB_FEEDS_FORMER_SECTIONS['dnsbl']) as $section) {
+		$groups["installedpackages/{$section}/config"] = PfbConfig::readSection("installedpackages/{$section}/config");
+	}
 
-	if (pfb_dnsbl_policy_is_fresh_install($dconfig, $groups)) {
+	if (pfb_dnsbl_policy_is_fresh_install($dconfig, array_filter($groups))) {
 		$modes = pfb_registry_section_modes([]);
 		$changes = pfb_registry_pass([$dnsbl_path => $dconfig], NULL, $modes);
 		PfbConfig::writeSectionSystem($dnsbl_path, $changes[$dnsbl_path]);
@@ -16813,7 +16810,7 @@ function pfb_dnsbl_policy_upgrade(): bool {
 		return FALSE;
 	}
 
-	$result = pfb_dnsbl_policy_migrate(array($dnsbl_path => $dconfig, $groups_path => $groups));
+	$result = pfb_dnsbl_policy_migrate(array($dnsbl_path => $dconfig) + $groups);
 	if ($result === NULL) {
 		return FALSE;
 	}
