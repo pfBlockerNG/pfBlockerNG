@@ -546,6 +546,28 @@ def test_custom_list_block_beats_feed_important_allow(
         assert h.is_null_ip(ans), f"Custom_List block must beat feed @@$important (band 4): {name} -> {ans}"
 
 
+def test_exact_whitelist_entry_keeps_the_feed_exception_below_it(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
+    """Issue #4107: with ``t`` whitelisted, a feed's ``@@||t^`` still opens ``b.t``, but not the user's own block."""
+    t = h.unique_domain("abpwlexact")
+    below, own = f"b.{t}", f"c.{t}"
+    feed_url = h.write_local_feed(
+        deployed_vm, "smoke_abp_wl_exact.txt", h.abp_feed(f"||{t}^", f"||{below}^", f"@@||{t}^")
+    )
+    spec = h.DnsblCase(
+        aliasname="smokeabpwlexact",
+        feed_url=feed_url,
+        header="smokeabpwlexact",
+        whitelist=[t],
+        custom_domains=[t, own],  # only the whitelist beats the block of t itself
+    )
+    with h.CaseContext(deployed_vm, spec):
+        h.unblock_egress()
+        answers = {name: h.dns_probe_client(client_vm, name, "A") for name in (t, below, own)}
+        assert h.resolves_to(answers[t], STUB_DNS_A), f"the whitelisted {t} must resolve: {answers}"
+        assert h.resolves_to(answers[below], STUB_DNS_A), f"the feed's exception must still open {below}: {answers}"
+        assert h.is_null_ip(answers[own]), f"the Custom_List block of {own} must beat the feed's exception: {answers}"
+
+
 def test_user_settings_beat_a_feeds_allow(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:

@@ -108,11 +108,17 @@ func TestWhiteEntryAccessors(t *testing.T) {
 	}
 }
 
-// Oracle rows of _white_widen_entry: broadest wildcard, any important, max band, feed index dropped.
+// Any important, max band, feed index dropped. A weaker wildcard allow stays beside a stronger exact one (issue #4107), where Python made the
+// stronger one a wildcard.
 func TestWhiteWidenEntry(t *testing.T) {
 	indexed := func(index int) whiteEntry {
 		e := mwBand(false, false, 2)
 		e.index, e.hasIndex = index, true
+		return e
+	}
+	covering := func(band, below int) whiteEntry {
+		e := mwBand(false, true, band)
+		e.wildcardBand = below
 		return e
 	}
 	for _, c := range []struct {
@@ -125,10 +131,12 @@ func TestWhiteWidenEntry(t *testing.T) {
 		{"True,True", mwLegacy(true), mwLegacy(true), mwBand(true, false, 2)},
 		{"False,False", mwLegacy(false), mwLegacy(false), mwBand(false, false, 2)},
 		{"dict,dict plain", mwDict(false, false), mwDict(false, false), mwBand(false, false, 2)},
-		{"feed allow + user allow", mwBand(true, false, 2), mwBand(false, true, 6), mwBand(true, true, 6)},
-		{"important feed allow + feed allow", mwBand(false, true, 4), mwBand(true, false, 2), mwBand(true, true, 4)},
+		{"feed allow + user allow", mwBand(true, false, 2), mwBand(false, true, 6), covering(6, 2)},
+		{"important feed allow + feed allow", mwBand(false, true, 4), mwBand(true, false, 2), covering(4, 2)},
 		{"index dropped", indexed(7), indexed(9), mwBand(false, false, 2)},
-		{"derived user band + bare wildcard", mwDict(false, true), mwLegacy(true), mwBand(true, true, PRIO_USER_ALLOW)},
+		{"derived user band + bare wildcard", mwDict(false, true), mwLegacy(true), covering(PRIO_USER_ALLOW, 2)},
+		{"the better of two weaker wildcards", covering(6, 2), mwBand(true, true, 4), covering(6, 4)},
+		{"a wildcard as strong as the exact allow", covering(6, 2), mwBand(true, true, 6), mwBand(true, true, 6)},
 		{"band only", whiteEntry{band: 4, hasBand: true}, whiteEntry{band: 2, hasBand: true}, mwBand(false, false, 4)},
 		{"wildcard only + bare False", whiteEntry{wildcard: true}, mwLegacy(false), mwBand(true, false, 2)},
 	} {
@@ -971,4 +979,17 @@ func TestDecisionAxes(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// The rule a lookup names has a leading dot when it is the entry's allow of the names below it that decides (issue #4107).
+func TestWhitelistLookupRuleOfAnExactAllowOverAWeakerWildcard(t *testing.T) {
+	white := map[string]whiteEntry{"x.com": {band: PRIO_USER_ALLOW, hasBand: true, wildcardBand: PRIO_FEED_ALLOW}}
+	for name, want := range map[string]struct {
+		band int
+		rule string
+	}{"x.com": {PRIO_USER_ALLOW, "x.com"}, "www.x.com": {PRIO_USER_ALLOW, "x.com"}, "b.x.com": {PRIO_FEED_ALLOW, ".x.com"}, "y.com": {}} {
+		if band, rule := whitelistLookupRule(name, white); band != want.band || rule != want.rule {
+			t.Errorf("%s: band %d by %q, want %d by %q", name, band, rule, want.band, want.rule)
+		}
+	}
 }

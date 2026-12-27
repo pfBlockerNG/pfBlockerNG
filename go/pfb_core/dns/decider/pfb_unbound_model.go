@@ -87,6 +87,9 @@ type whiteEntry struct {
 	hasBand   bool
 	index     int
 	hasIndex  bool
+	// wildcardBand is, on an entry without the wildcard flag, the band of a weaker wildcard allow of the same name, which the names below
+	// still have (issue #4107); 0 when there is none.
+	wildcardBand int
 }
 
 type feedGroup struct{ feed, group string }
@@ -652,19 +655,41 @@ func whiteEntryBand(e whiteEntry) int {
 	return PRIO_FEED_ALLOW
 }
 
-// whiteWidenEntry is the user-allow collision merge: broadest wildcard, any important, max band. It drops the feed
-// index; the permit/ABP insert paths keep their own band-monotonic merge.
+// whiteEntryBelowBand is the band the entry gives the names below its key; 0 for none.
+func whiteEntryBelowBand(e whiteEntry) int {
+	if whiteEntryWildcard(e) {
+		return whiteEntryBand(e)
+	}
+	return e.wildcardBand
+}
+
+// whiteWidenEntry is the collision merge of two allows of one name: any important, and the max band for the name and for the names below
+// it, each on its own (issue #4107). It drops the feed index.
 func whiteWidenEntry(existing, newEntry whiteEntry) whiteEntry {
-	return whiteEntry{
-		wildcard:  whiteEntryWildcard(existing) || whiteEntryWildcard(newEntry),
+	merged := whiteEntry{
 		important: whiteEntryImportant(existing) || whiteEntryImportant(newEntry),
 		band:      max(whiteEntryBand(existing), whiteEntryBand(newEntry)),
 		hasBand:   true,
 	}
+	if below := max(whiteEntryBelowBand(existing), whiteEntryBelowBand(newEntry)); below == merged.band {
+		merged.wildcard = true
+	} else {
+		merged.wildcardBand = below
+	}
+	return merged
+}
+
+// whiteAdd puts an allow of domain in whiteDB, merged with the one that is there.
+func whiteAdd(whiteDB map[string]whiteEntry, domain string, entry whiteEntry) {
+	if existing, found := whiteDB[domain]; found {
+		entry = whiteWidenEntry(existing, entry)
+	}
+	whiteDB[domain] = entry
 }
 
 // whitelistLookupDomain resolves a whitelist hit to (matched, important): exact, then www.-strip, then a
-// parent-suffix walk, up to the TLD, that only honours WILDCARD entries.
+// parent-suffix walk, up to the TLD, that only honours WILDCARD entries: it knows no bands, so it leaves wildcardBand to
+// whitelistLookupRule.
 func whitelistLookupDomain(name string, whiteDB map[string]whiteEntry) (bool, bool) {
 	if entry, ok := whiteDB[name]; ok {
 		return true, whiteEntryImportant(entry)
@@ -719,15 +744,23 @@ func whitelistLookupBand(name string, whiteDB map[string]whiteEntry) int {
 	return band
 }
 
-// whitelistLookupRule is whitelistLookupBand with the entry that has the band, a wildcard one with a leading dot; the closest one when
-// several do.
+// whitelistLookupRule is whitelistLookupBand with the entry that has the band, with a leading dot when it has that band for the names below
+// it too; the closest one when several do.
 func whitelistLookupRule(name string, whiteDB map[string]whiteEntry) (int, string) {
 	best, rule := 0, ""
 	take := func(key string, exact bool) {
 		entry, ok := whiteDB[key]
-		if wildcard := whiteEntryWildcard(entry); ok && (exact || wildcard) && whiteEntryBand(entry) > best {
-			best, rule = whiteEntryBand(entry), key
-			if wildcard {
+		if !ok {
+			return
+		}
+		below := whiteEntryBelowBand(entry)
+		band := below
+		if exact {
+			band = whiteEntryBand(entry)
+		}
+		if band > best {
+			best, rule = band, key
+			if band == below {
 				rule = "." + key
 			}
 		}
