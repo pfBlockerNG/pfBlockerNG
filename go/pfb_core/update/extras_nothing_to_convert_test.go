@@ -9,7 +9,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 )
 
-// Feature: without MaxMind access and without a GeoLite2 CSV there is nothing to convert (#5863)
+// Feature: without MaxMind access and without its database there is nothing to convert (#5863)
 //
 //	Scenario: a box with a continent selected and nothing of MaxMind's runs its daily extra:dcc
 //	  It completes the occurrence without a check, and the continents still say that their data is missing.
@@ -39,20 +39,20 @@ func TestADailyRunWithNothingToConvertCompletes(t *testing.T) {
 func TestTheCountryListsAreConvertedFromWhatThereIs(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name          string
-		key           string
-		csv, converts bool
+		name               string
+		key                string
+		database, converts bool
 	}{
-		{"no key, no CSV", "", false, false},
-		{"no key, a CSV", "", true, true},
-		{"a key, no CSV", "k", false, true}, // the download just made should have brought it: a failure to report
+		{"no key, no database", "", false, false},
+		{"no key, a database", "", true, true},
+		{"a key, no database", "k", false, true}, // the download just made should have brought it: a failure to report
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			x := Extras{GeoIPShare: t.TempDir(), DBDir: t.TempDir(), CCDir: filepath.Join(t.TempDir(), "cc"),
 				Settings: feedfetch.ExtrasSettings{MaxMindAccount: "1", MaxMindKey: tc.key}}
-			if tc.csv {
-				touchFile(t, filepath.Join(x.GeoIPShare, "GeoLite2-Country-Locations-en.csv"))
+			if tc.database {
+				touchFile(t, filepath.Join(x.GeoIPShare, "GeoLite2-Country.mmdb"))
 			}
 			ran := false
 			x.Convert = func(context.Context) bool { ran = true; return false }

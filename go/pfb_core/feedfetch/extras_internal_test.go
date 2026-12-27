@@ -255,7 +255,7 @@ func TestAnExtrasExtractionFailureIsWordedAsPHPWordsIt(t *testing.T) {
 		{"top1m tar", failed, "top1m extraction failed (tar exit 1)"},
 		{"top1m zip", failed, "top1m zip extraction failed (tar exit 1)"},
 		{"geoip", failed, "geoip extraction failed (tar exit 1)"},
-		{"geoip zip", errCeiling, "geoip zip extraction failed (tar exit 153) -- output exceeded the extraction size ceiling"},
+		{"geoip", errCeiling, "geoip extraction failed (tar exit 153) -- output exceeded the extraction size ceiling"},
 		{"blacklist", failed, "blacklist extraction failed (tar exit 1)"},
 		{"blacklist", errNoCategory, "blacklist extraction failed (tar exit 0)"},
 		{mimeTar, failed, "tar extraction failed (tar exit 1)"},
@@ -377,11 +377,17 @@ func servedOnce(t *testing.T, host, path string, body []byte) (*Fetcher, string)
 	return f, "http://" + host + ":" + srv.URL[strings.LastIndex(srv.URL, ":")+1:] + path
 }
 
-// Issue #5899: an Update killed while it publishes new country CSVs leaves the marker, beside them, that has the next daily run convert them.
-func TestNewCountryCSVsAreMarkedBeforeTheyArePublished(t *testing.T) {
-	arm := geoipArms()[1]
-	f, url := servedOnce(t, "maxmind.example", "/csv.zip", arm.archive(t, arm.genuine...))
-	db, share := t.TempDir(), t.TempDir()
+// countryDownload downloads body as MaxMind's country database into share.
+func countryDownload(t *testing.T, share string, body []byte) ExtrasResult {
+	t.Helper()
+	f, url := servedOnce(t, "maxmind.example", "/country.tar.gz", body)
+	return f.DownloadExtras(context.Background(), ExtrasConfig{DBDir: t.TempDir()},
+		[]Extra{{Kind: "geoip", URL: url, Dir: share, Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"}})
+}
+
+// Issue #5899: an Update killed while it publishes a new country database leaves the marker, beside it, that has the next daily run convert it.
+func TestANewCountryDatabaseIsMarkedBeforeItIsPublished(t *testing.T) {
+	share := t.TempDir()
 	renames := 0
 	origRename := rename
 	rename = func(from, to string) error {
@@ -392,15 +398,13 @@ func TestNewCountryCSVsAreMarkedBeforeTheyArePublished(t *testing.T) {
 		return origRename(from, to)
 	}
 	t.Cleanup(func() { rename = origRename })
-	res := f.DownloadExtras(context.Background(), ExtrasConfig{DBDir: db}, []Extra{{Kind: "geoip", URL: url, Dir: share, Download: GeoIPCSV}})
-	if !res.OK || renames == 0 {
+	if res := countryDownload(t, share, geoipTarGz(t, maxMindMembersShipped...)); !res.OK || renames == 0 {
 		t.Fatalf("the download = %+v with %d renames, want it published", res, renames)
 	}
 }
 
-// Issue #5899: a CSV archive that is refused publishes nothing, so it leaves nothing to convert.
-func TestARefusedCSVArchiveMarksNothing(t *testing.T) {
-	arm := geoipArms()[1]
+// Issue #5899: an archive that is refused publishes nothing, so it leaves nothing to convert.
+func TestARefusedCountryArchiveMarksNothing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		extra []zipMember
 		live  string // a folder of the share at a member's name
@@ -410,11 +414,64 @@ func TestARefusedCSVArchiveMarksNothing(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(share, tc.live), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if res := arm.publish(t, share, append(slices.Clone(arm.genuine), tc.extra...)...); res.OK {
+			if res := publishGeoIPArchive(t, share, append(slices.Clone(maxMindMembersShipped), tc.extra...)...); res.OK {
 				t.Fatal("the archive was published")
 			}
 			if _, err := os.Stat(filepath.Join(share, GeoIPUnconverted)); !os.IsNotExist(err) {
 				t.Errorf("the marker is there (%v)", err)
+			}
+		})
+	}
+}
+
+// Issue #291: earlier versions kept the same data as CSV files.
+//
+// Scenario Outline: GIVEN a share with the files of MaxMind's CSV archive, as Core published them or as pfBlockerNG 4.0 did
+// WHEN a new country database is published THEN they are gone, and all else in the share stays
+// WHEN the download is refused THEN they stay.
+func TestTheCountryCSVsOfEarlierVersionsAreRemoved(t *testing.T) {
+	const csv, notice = "GeoLite2-Country-Blocks-IPv4.csv", "LICENSE.txt"
+	for name, tc := range map[string]struct {
+		core, refused bool
+	}{"published by Core": {core: true}, "published by 4.0": {}, "a refused download": {core: true, refused: true}} {
+		t.Run(name, func(t *testing.T) {
+			share := t.TempDir()
+			kept := map[string]string{"asn.mmdb": "asn", "GeoLite2-City.mmdb": "city", "cc/US_v4.txt": "192.0.2.0/24\n", "other.csv": "x"}
+			if err := writeEntries(kept)(share); err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{csv: "network\n", "GeoLite2-Country-Locations-pt-BR.csv": "pt\n", notice: "old\n"}
+			if !tc.core {
+				files["GeoLite2-Country-CSV.zip"], files["GeoLite2-Country-CSV.zip.orig"] = "zip", "zip"
+				if err := writeEntries(files)(share); err != nil {
+					t.Fatal(err)
+				}
+			} else if !mergeIntoDir(share, "GeoLite2-Country-CSV.zip", writeEntries(files)) {
+				t.Fatal("the CSVs were not published")
+			}
+			body := geoipTarGz(t, maxMindMembersShipped...)
+			if tc.refused {
+				body = []byte("no database")
+			}
+			if res := countryDownload(t, share, body); res.OK == tc.refused {
+				t.Fatalf("the download = %+v", res)
+			}
+			entries, err := os.ReadDir(share)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if old := strings.Contains(e.Name(), "GeoLite2-Country-"); old && !tc.refused {
+					t.Errorf("%s is still there", e.Name())
+				}
+			}
+			for name, text := range kept {
+				assertEntry(t, share, name, text)
+			}
+			if tc.refused {
+				assertEntry(t, share, csv, "network\n")
+			} else {
+				assertEntry(t, share, notice, "l\n")
 			}
 		})
 	}

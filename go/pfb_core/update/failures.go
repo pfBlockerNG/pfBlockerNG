@@ -260,7 +260,8 @@ func (u *updater) configured() func(work string) bool {
 			case "asn": // a failure of the asn.csv.gz that an earlier version downloaded closes (issue #291)
 				return name == "asn.mmdb" && x.Settings.ASNToken != ""
 			}
-			return x.Settings.MaxMindAccount != "" && x.Settings.MaxMindKey != ""
+			// geoip: so does one of the CSV archive
+			return name != "GeoLite2-Country-CSV.zip" && x.Settings.MaxMindAccount != "" && x.Settings.MaxMindKey != ""
 		}
 		return true
 	}

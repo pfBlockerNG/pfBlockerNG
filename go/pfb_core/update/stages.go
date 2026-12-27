@@ -279,7 +279,7 @@ func (u *updater) workList() error {
 		},
 		GeoIPShare: u.loop.GeoIPDir, DBDir: u.loop.DBDir, CCDir: u.ccDir(), Settings: extrasSettings(u.snap), Enabled: true,
 		Locale: locale,
-		Convert: geoip.Conversion{Share: u.loop.GeoIPDir, CCDir: u.ccDir(), LogDir: cmp.Or(u.loop.LogDir, u.loop.GeoIPDir),
+		Convert: geoip.Conversion{DB: filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"), CCDir: u.ccDir(), LogDir: cmp.Or(u.loop.LogDir, u.loop.GeoIPDir),
 			Locale: locale, Now: now, Log: u.extrasLog, Errors: extrasErrors}.Run,
 		ASNTable: u.asnConversion(now).Run,
 		Log:      u.extrasLog, Errors: extrasErrors,

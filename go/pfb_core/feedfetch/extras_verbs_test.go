@@ -34,7 +34,6 @@ func TestAnExtrasVerbLogsEachFailureWithoutASecret(t *testing.T) {
 		{"dcc", nil, []string{
 			"\nDownload Process Starting\n",
 			"\nFailed to Download GeoLite2-Country.mmdb [ stage=fetch ",
-			"\nFailed to Download GeoLite2-Country-CSV.zip [ stage=fetch ",
 			"\nFailed to Download top-1m.csv [ stage=fetch ",
 			"\nFailed to Download asn.mmdb [ stage=fetch ",
 			"Download Process Ended\n\n",

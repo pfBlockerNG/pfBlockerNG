@@ -50,7 +50,7 @@
 					"share/GeoLite2-Country.tar.gz": null,
 					"share/GeoLite2-Country.tar.gz.raw": null,
 					"db/geoip.update": "",
-					"share/.geoip.unconverted": null
+					"share/.geoip.unconverted": ""
 				},
 				"requests": [
 					{

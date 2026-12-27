@@ -8,7 +8,7 @@ import (
 )
 
 // The MaxMind locale (#3977, owner decision 2026-11-27): the country lists record the locale they were built with, and
-// the next Update converts them again from the local CSVs, with no download, when the configured locale differs. The IP
+// the next Update converts them again from the local database, with no download, when the configured locale differs. The IP
 // page only saves the setting.
 func TestTheCountryListsAreConvertedAgainWhenTheLocaleChanged(t *testing.T) {
 	t.Parallel()
@@ -26,7 +26,6 @@ func TestTheCountryListsAreConvertedAgainWhenTheLocaleChanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			x := extrasBox(t)
 			x.Locale = tc.locale
-			maxmindCSVs(t, x)
 			if tc.noMaxMind {
 				x.Settings.MaxMindAccount, x.Settings.MaxMindKey = "", ""
 			}
@@ -84,15 +83,5 @@ func TestTheLoopGivesTheExtrasTheConfiguredLocale(t *testing.T) {
 	}
 	if u.extras.Locale != "pt-BR" {
 		t.Errorf("Extras.Locale = %q, want the configured pt-BR", u.extras.Locale)
-	}
-}
-
-// maxmindCSVs writes the MaxMind CSVs a conversion reads in x's share: the Locations file of x.Locale, the English one (the
-// continent names) and both Blocks files.
-func maxmindCSVs(t *testing.T, x Extras) {
-	t.Helper()
-	for _, name := range []string{"GeoLite2-Country-Locations-" + x.Locale + ".csv", "GeoLite2-Country-Locations-en.csv",
-		"GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv"} {
-		touchFile(t, filepath.Join(x.GeoIPShare, name))
 	}
 }

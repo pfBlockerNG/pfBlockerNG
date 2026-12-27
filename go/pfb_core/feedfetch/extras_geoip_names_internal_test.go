@@ -42,187 +42,117 @@ func geoipTarGz(t *testing.T, members ...zipMember) []byte {
 	return buf.Bytes()
 }
 
-// geoipCSVZip is a GeoLite2 CSV download: members under one dated top folder.
-func geoipCSVZip(t *testing.T, members ...zipMember) []byte {
-	t.Helper()
-	dated := make([]zipMember, len(members))
-	for i, m := range members {
-		dated[i] = zipMember{"GeoLite2-Country-CSV_20261201/" + m.name, m.data}
-	}
-	return zipMembers(t, dated...)
+// maxMindMembersShipped are the members MaxMind ships in the archive of the country database.
+var maxMindMembersShipped = []zipMember{
+	{"COPYRIGHT.txt", []byte("c\n")}, {"LICENSE.txt", []byte("l\n")}, {"GeoLite2-Country.mmdb", []byte(mmdbBody)},
 }
 
-// geoipArm is one of the two archive rows that publish into the GeoIP share.
-type geoipArm struct {
-	name    string
-	mime    string
-	target  string // the row's file, relative to the share; "" is the share itself
-	archive func(*testing.T, ...zipMember) []byte
-	genuine []zipMember // the members MaxMind ships in it
-}
-
-func geoipArms() []geoipArm {
-	return []geoipArm{
-		{"database tar.gz", mimeGzip, "GeoLite2-Country.mmdb", geoipTarGz, []zipMember{
-			{"COPYRIGHT.txt", []byte("c\n")}, {"LICENSE.txt", []byte("l\n")}, {"GeoLite2-Country.mmdb", []byte(mmdbBody)},
-		}},
-		{"CSV zip", mimeZip, "", geoipCSVZip, []zipMember{
-			{"COPYRIGHT.txt", []byte("c\n")}, {"LICENSE.txt", []byte("l\n")},
-			{"GeoLite2-Country-Blocks-IPv4.csv", []byte("network\n")}, {"GeoLite2-Country-Blocks-IPv6.csv", []byte("network\n")},
-			{"GeoLite2-Country-Locations-de.csv", []byte("de\n")}, {"GeoLite2-Country-Locations-en.csv", []byte("en\n")},
-			{"GeoLite2-Country-Locations-es.csv", []byte("es\n")}, {"GeoLite2-Country-Locations-fr.csv", []byte("fr\n")},
-			{"GeoLite2-Country-Locations-ja.csv", []byte("ja\n")}, {"GeoLite2-Country-Locations-pt-BR.csv", []byte("pt\n")},
-			{"GeoLite2-Country-Locations-ru.csv", []byte("ru\n")}, {"GeoLite2-Country-Locations-zh-CN.csv", []byte("zh\n")},
-		}},
-	}
-}
-
-// publish runs the arm's publication of an archive holding members into share.
-func (a geoipArm) publish(t *testing.T, share string, members ...zipMember) Result {
+// publishGeoIPArchive publishes an archive of members into share.
+func publishGeoIPArchive(t *testing.T, share string, members ...zipMember) Result {
 	t.Helper()
 	raw := filepath.Join(t.TempDir(), "download.raw")
-	if err := os.WriteFile(raw, a.archive(t, members...), 0o644); err != nil {
+	if err := os.WriteFile(raw, geoipTarGz(t, members...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return (&Fetcher{}).publishGeoIP(context.Background(), a.mime, raw, share, filepath.Join(share, a.target))
+	return (&Fetcher{}).publishGeoIP(context.Background(), mimeGzip, raw, share, filepath.Join(share, "GeoLite2-Country.mmdb"))
 }
 
 // Scenario: a MaxMind archive holds a member under a name MaxMind does not ship.
 //
 //	Given a share holding IPinfo's asn.csv
-//	When  either GeoIP archive row publishes an archive with MaxMind's members plus one foreign plain file
+//	When  the country database's row publishes an archive with MaxMind's members plus one foreign plain file
 //	Then  the whole publication is refused at the member stage, naming that member, and the share keeps IPinfo's
 //	      file and gains nothing.
 func TestAGeoIPArchiveMemberUnderAForeignNameRefusesThePublication(t *testing.T) {
-	for _, arm := range geoipArms() {
-		for _, foreign := range []string{
-			"asn.csv",                           // IPinfo's ASN table
-			"asn.mmdb",                          // IPinfo's ASN database
-			"asn.csv.gz.raw",                    // another download's scratch file
-			"asn.csv.gz.md5.raw",                // another download's change-check body
-			"GeoLite2-City.mmdb",                // a database MaxMind ships in another archive
-			"GeoLite2-Country-Locations-xx.csv", // a locale MaxMind does not ship
-		} {
-			t.Run(arm.name+"/"+foreign, func(t *testing.T) {
-				share := t.TempDir()
-				if err := os.WriteFile(filepath.Join(share, "asn.csv"), []byte("ipinfo\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				extra := []byte("extra\n")
-				if filepath.Ext(foreign) == ".mmdb" { // a real database body, so only its name can refuse it
-					extra = []byte(mmdbBody)
-				}
-				members := append(append([]zipMember{}, arm.genuine...), zipMember{foreign, extra})
+	for _, foreign := range []string{
+		"asn.csv",                          // IPinfo's ASN table
+		"asn.mmdb",                         // IPinfo's ASN database
+		"asn.csv.gz.raw",                   // another download's scratch file
+		"asn.csv.gz.md5.raw",               // another download's change-check body
+		"GeoLite2-City.mmdb",               // a database MaxMind ships in another archive
+		"GeoLite2-Country-Blocks-IPv4.csv", // a file MaxMind ships in another archive
+	} {
+		t.Run(foreign, func(t *testing.T) {
+			share := t.TempDir()
+			if err := os.WriteFile(filepath.Join(share, "asn.csv"), []byte("ipinfo\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			extra := []byte("extra\n")
+			if filepath.Ext(foreign) == ".mmdb" { // a real database body, so only its name can refuse it
+				extra = []byte(mmdbBody)
+			}
+			members := append(append([]zipMember{}, maxMindMembersShipped...), zipMember{foreign, extra})
 
-				res := arm.publish(t, share, members...)
+			res := publishGeoIPArchive(t, share, members...)
 
-				if res.OK || res.Stage != "member" || res.Reason != "foreign_member" || res.Detected != foreign {
-					t.Errorf("(ok, stage, reason, detected) = (%v, %q, %q, %q), want (false, \"member\", \"foreign_member\", %q)",
-						res.OK, res.Stage, res.Reason, res.Detected, foreign)
-				}
-				if got, err := os.ReadFile(filepath.Join(share, "asn.csv")); err != nil || string(got) != "ipinfo\n" {
-					t.Errorf("asn.csv = %q (err %v) after the refusal, want IPinfo's \"ipinfo\\n\"", got, err)
-				}
-				if info, err := os.Lstat(filepath.Join(share, "asn.csv")); err != nil || !info.Mode().IsRegular() {
-					t.Errorf("asn.csv is no longer IPinfo's plain file after the refusal (err %v)", err)
-				}
-				assertShare(t, share, "asn.csv")
-			})
-		}
+			if res.OK || res.Stage != "member" || res.Reason != "foreign_member" || res.Detected != foreign {
+				t.Errorf("(ok, stage, reason, detected) = (%v, %q, %q, %q), want (false, \"member\", \"foreign_member\", %q)",
+					res.OK, res.Stage, res.Reason, res.Detected, foreign)
+			}
+			if got, err := os.ReadFile(filepath.Join(share, "asn.csv")); err != nil || string(got) != "ipinfo\n" {
+				t.Errorf("asn.csv = %q (err %v) after the refusal, want IPinfo's \"ipinfo\\n\"", got, err)
+			}
+			if info, err := os.Lstat(filepath.Join(share, "asn.csv")); err != nil || !info.Mode().IsRegular() {
+				t.Errorf("asn.csv is no longer IPinfo's plain file after the refusal (err %v)", err)
+			}
+			assertShare(t, share, "asn.csv")
+		})
 	}
 }
 
 // Scenario: a MaxMind archive holds a folder member, under a MaxMind name or under another download's scratch path.
 //
 //	Given an empty share
-//	When  either GeoIP archive row publishes an archive with MaxMind's members plus that folder
+//	When  the country database's row publishes an archive with MaxMind's members plus that folder
 //	Then  the whole publication is refused at the member stage, naming the folder, and nothing reaches the share.
 func TestAGeoIPArchiveFolderMemberRefusesThePublication(t *testing.T) {
-	for _, arm := range geoipArms() {
-		for _, folder := range []string{"LICENSE.txt", "asn.csv.gz.raw"} {
-			t.Run(arm.name+"/"+folder, func(t *testing.T) {
-				share := t.TempDir()
-				var members []zipMember
-				for _, m := range arm.genuine {
-					if m.name != folder { // a folder named LICENSE.txt stands in for MaxMind's file
-						members = append(members, m)
-					}
+	for _, folder := range []string{"LICENSE.txt", "asn.csv.gz.raw"} {
+		t.Run(folder, func(t *testing.T) {
+			share := t.TempDir()
+			var members []zipMember
+			for _, m := range maxMindMembersShipped {
+				if m.name != folder { // a folder named LICENSE.txt stands in for MaxMind's file
+					members = append(members, m)
 				}
-				members = append(members, zipMember{folder + "/", nil}, zipMember{folder + "/keep", []byte("x\n")})
+			}
+			members = append(members, zipMember{folder + "/", nil}, zipMember{folder + "/keep", []byte("x\n")})
 
-				res := arm.publish(t, share, members...)
+			res := publishGeoIPArchive(t, share, members...)
 
-				if res.OK || res.Stage != "member" || res.Reason != "foreign_member" || res.Detected != folder {
-					t.Errorf("(ok, stage, reason, detected) = (%v, %q, %q, %q), want (false, \"member\", \"foreign_member\", %q)",
-						res.OK, res.Stage, res.Reason, res.Detected, folder)
-				}
-				assertShare(t, share)
-			})
-		}
+			if res.OK || res.Stage != "member" || res.Reason != "foreign_member" || res.Detected != folder {
+				t.Errorf("(ok, stage, reason, detected) = (%v, %q, %q, %q), want (false, \"member\", \"foreign_member\", %q)",
+					res.OK, res.Stage, res.Reason, res.Detected, folder)
+			}
+			assertShare(t, share)
+		})
 	}
 }
 
 // Scenario: real MaxMind archives publish.
 //
 //	Given an empty share
-//	When  either GeoIP archive row publishes the members MaxMind ships (as fetched on 2026-12-01, with no README.txt),
+//	When  the country database's row publishes the members MaxMind ships (as fetched on 2026-12-01, with no README.txt),
 //	      or the same members plus README.txt
 //	Then  the publication succeeds and every member reads back from the share.
 func TestEveryMemberMaxMindShipsIsPublished(t *testing.T) {
-	for _, arm := range geoipArms() {
-		for _, readme := range []bool{false, true} {
-			name := arm.name + "/as shipped"
-			members := append([]zipMember{}, arm.genuine...)
-			if readme {
-				name = arm.name + "/with README.txt"
-				members = append(members, zipMember{"README.txt", []byte("r\n")})
-			}
-			t.Run(name, func(t *testing.T) {
-				share := t.TempDir()
-
-				res := arm.publish(t, share, members...)
-
-				if !res.OK {
-					t.Fatalf("publication of MaxMind's own members refused: %+v", res)
-				}
-				for _, m := range members {
-					assertEntry(t, share, m.name, string(m.data))
-				}
-			})
+	for _, readme := range []bool{false, true} {
+		name := "as shipped"
+		members := append([]zipMember{}, maxMindMembersShipped...)
+		if readme {
+			name = "with README.txt"
+			members = append(members, zipMember{"README.txt", []byte("r\n")})
 		}
-	}
-}
-
-// Scenario: an archive holds a MaxMind name that belongs to the other download.
-//
-//	Given a share
-//	When  the database archive holds a Blocks or Locations CSV, or the CSV archive holds the database
-//	Then  the publication is refused at the member stage, as a foreign member, and nothing reaches the share
-//	      (a CSV from the database archive would replace the live CSV, and the next CSV refresh would leave a
-//	      dangling link).
-func TestAGeoIPArchiveMemberFromTheOtherDownloadRefusesThePublication(t *testing.T) {
-	arms := geoipArms()
-	cases := []struct {
-		arm    geoipArm
-		member zipMember
-	}{
-		{arms[0], zipMember{"GeoLite2-Country-Blocks-IPv4.csv", []byte("network\n")}},
-		{arms[0], zipMember{"GeoLite2-Country-Blocks-IPv6.csv", []byte("network\n")}},
-		{arms[0], zipMember{"GeoLite2-Country-Locations-en.csv", []byte("en\n")}},
-		{arms[1], zipMember{"GeoLite2-Country.mmdb", []byte(mmdbBody)}},
-	}
-	for _, c := range cases {
-		t.Run(c.arm.name+"/"+c.member.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			share := t.TempDir()
-			members := append(append([]zipMember{}, c.arm.genuine...), c.member)
 
-			res := c.arm.publish(t, share, members...)
+			res := publishGeoIPArchive(t, share, members...)
 
-			if res.OK || res.Stage != "member" || res.Reason != "foreign_member" || res.Detected != c.member.name {
-				t.Errorf("(ok, stage, reason, detected) = (%v, %q, %q, %q), want (false, \"member\", \"foreign_member\", %q)",
-					res.OK, res.Stage, res.Reason, res.Detected, c.member.name)
+			if !res.OK {
+				t.Fatalf("publication of MaxMind's own members refused: %+v", res)
 			}
-			assertShare(t, share)
+			for _, m := range members {
+				assertEntry(t, share, m.name, string(m.data))
+			}
 		})
 	}
 }
@@ -233,10 +163,9 @@ func TestAGeoIPArchiveMemberFromTheOtherDownloadRefusesThePublication(t *testing
 //	Then  the detail is one line with no raw control byte.
 func TestAForeignMemberNameIsLoggedAsOneLine(t *testing.T) {
 	share := t.TempDir()
-	arm := geoipArms()[0]
 	name := "odd\nstage=ok reason=fine\x1b[2J" + strings.Repeat("x", 200)
 
-	res := arm.publish(t, share, append(append([]zipMember{}, arm.genuine...), zipMember{name, []byte("x\n")})...)
+	res := publishGeoIPArchive(t, share, append(append([]zipMember{}, maxMindMembersShipped...), zipMember{name, []byte("x\n")})...)
 
 	if res.OK || res.Reason != "foreign_member" {
 		t.Fatalf("(ok, reason) = (%v, %q), want (false, \"foreign_member\")", res.OK, res.Reason)

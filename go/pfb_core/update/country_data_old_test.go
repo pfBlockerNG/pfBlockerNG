@@ -13,7 +13,7 @@ func TestCountryDataOld(t *testing.T) {
 	t.Parallel()
 	const checked = int64(1_800_000_000)
 	day := int64(24 * time.Hour / time.Second)
-	refused := Failure{Resource: "extra/geoip/GeoLite2-Country-CSV.zip", Stage: "download", Code: "http_status", Params: map[string]any{"status": 401.0}, Since: checked + day}
+	refused := Failure{Resource: "extra/geoip/GeoLite2-Country.tar.gz", Stage: "download", Code: "http_status", Params: map[string]any{"status": 401.0}, Since: checked + day}
 	conversion := Failure{Resource: conversionWork, Stage: "parse", Code: "country_conversion_failed", Since: checked + day}
 	other := Failure{Resource: "extra/top1m", Stage: "download", Code: "curl_incomplete", Since: checked}
 	for _, tc := range []struct {

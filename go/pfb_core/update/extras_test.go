@@ -28,7 +28,7 @@ func extrasBox(t *testing.T) Extras {
 			Providers: []feedfetch.BlacklistProvider{{ID: "ut1", Selected: true}, {ID: "shalla"},
 				{ID: "spare"}, {ID: "olbat", Selected: true}}}}
 	for _, p := range []string{
-		"share/GeoLite2-Country.mmdb", "share/GeoLite2-Country-Blocks-IPv4.csv", "share/cc/.geoip_isos",
+		"share/GeoLite2-Country.mmdb", "share/cc/.geoip_isos",
 		"share/cc/Top_Spammers_v4.info", "db/top-1m.csv", "db/top-1m.csv.zip.orig", "db/ut1/ut1_ads", "db/olbat/olbat_ads",
 	} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.Dir(p)), 0o755); err != nil {
@@ -112,7 +112,6 @@ func TestAnExtraWhoseDataIsMissingIsDue(t *testing.T) {
 		args    []string
 	}{
 		{"share/GeoLite2-Country.mmdb", "dcc", []string{"scheduled"}},
-		{"share/GeoLite2-Country-Blocks-IPv4.csv", "dcc", []string{"scheduled"}},
 		{"share/cc/.geoip_isos", "dcc", []string{"scheduled"}},
 		{"share/cc/Top_Spammers_v4.info", "dcc", []string{"scheduled"}},
 		{"db/top-1m.csv", "dcc", []string{"scheduled"}},

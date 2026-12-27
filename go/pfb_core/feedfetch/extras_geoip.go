@@ -15,11 +15,9 @@ import (
 )
 
 // publishGeoIP is the geoip branch of the former PHP pfb_download(). A tar (gzipped or not) is extracted with its top folder stripped,
-// and its members are published into the share by mergeIntoDir (pfb_geoip_extract_tar_to_share); a zip of more than one
-// member does the same inside target (pfb_stage_publish_dir_merge), which only the CSV row, whose target is the share,
-// accepts. A zip of one member is published whole over target. Every member name is checked before
-// anything is written (ADR-46), and only plain files under MaxMind's names reach the share (maxMindMembers). Any other accepted body is renamed over target. On a database row a body, or the
-// archive's member of that name, must be a MaxMind DB (owner, #4058).
+// and its members are published into the share by mergeIntoDir (pfb_geoip_extract_tar_to_share). Every member name is checked before
+// anything is written (ADR-46), and only plain files under MaxMind's names reach the share (maxMindMembers). Any other accepted body is
+// renamed over target. The body, or the archive's member of that name, must be a MaxMind DB (owner, #4058).
 func (f *Fetcher) publishGeoIP(ctx context.Context, mime, raw, share, target string) Result {
 	switch mime {
 	case mimeGzip, mimeTar:
@@ -28,47 +26,25 @@ func (f *Fetcher) publishGeoIP(ctx context.Context, mime, raw, share, target str
 			return *r
 		}
 		return published(archiveMerge(raw), share, "geoip", filepath.Base(raw), func(dir string) error {
-			return checkedDatabases(dir, target, maxMindMembers(dir, databaseMemberNames, f.extractTarStripped(ctx, mime, raw, dir)))
+			return checkedDatabases(dir, target, maxMindMembers(dir, f.extractTarStripped(ctx, mime, raw, dir)))
 		})
-	case mimeZip:
-		names, ok := zipNames(raw)
-		if ok && len(names) > 1 {
-			if r := memberRefused(names, ok); r != nil {
-				return *r
-			}
-			return published(archiveMerge(raw), target, "geoip zip", filepath.Base(raw), func(dir string) error {
-				return checkedDatabases(dir, target, maxMindMembers(dir, csvMemberNames, f.extractZipStripped(ctx, raw, dir)))
-			})
-		}
-		// tar -xOf of the zip: every member's bytes, published whole over target (a directory refuses it).
-		staged, err := os.CreateTemp(filepath.Dir(target), ".pfbstage_")
-		if err != nil {
-			return publishRefused
-		}
-		werr := extractZipPayload(ctx, raw, &capWriter{w: staged, left: f.ceiling()})
-		if cerr := staged.Chmod(0o644); werr == nil {
-			werr = cerr
-		}
-		if cerr := staged.Close(); werr == nil {
-			werr = cerr
-		}
-		if werr == nil && isDatabase(target) && !maxMindDB(staged.Name()) {
-			werr = errNotADatabase
-		}
-		if werr != nil {
-			os.Remove(staged.Name())
-			return extractRefused("geoip zip", werr, filepath.Base(raw))
-		}
-		if os.Rename(staged.Name(), target) != nil {
-			os.Remove(staged.Name())
-			return publishRefused
-		}
-		return accepted
 	}
 	if os.Rename(raw, target) != nil {
 		return publishRefused
 	}
 	return accepted
+}
+
+// removeCountryCSVs removes the same data as CSV files, which earlier versions kept in the share: 4.0's files, and the generation of
+// Core's own archive with the links to it (issue #291).
+func removeCountryCSVs(share string) {
+	const archive = "GeoLite2-Country-CSV.zip"
+	for _, pattern := range []string{"GeoLite2-Country-*.csv", archive, archive + ".orig", "." + archive, ".." + archive + ".*"} {
+		old, _ := filepath.Glob(filepath.Join(share, pattern))
+		for _, path := range old {
+			os.RemoveAll(path)
+		}
+	}
 }
 
 // memberRefused is pfb_archive_unsafe_member() as a refusal: an archive that cannot be listed, or its first member name
@@ -147,24 +123,6 @@ func tarNames(ctx context.Context, mime, path string) ([]string, bool) {
 	return names, err == nil
 }
 
-// zipNames is `unzip -Z1`: the member names, directories included.
-func zipNames(path string) ([]string, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	zr, err := openZip(f)
-	if err != nil {
-		return nil, false
-	}
-	names := make([]string, 0, len(zr.File))
-	for _, zf := range zr.File {
-		names = append(names, zf.Name)
-	}
-	return names, true
-}
-
 func walkTar(ctx context.Context, mime, path string, each func(*tar.Header, io.Reader) error) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -210,37 +168,6 @@ func (f *Fetcher) extractTarStripped(ctx context.Context, mime, raw, dir string)
 		}
 		return f.writeMember(dir, name, h.Typeflag == tar.TypeDir, regularMember(h), r)
 	})
-}
-
-func (f *Fetcher) extractZipStripped(ctx context.Context, raw, dir string) error {
-	file, err := os.Open(raw)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	zr, err := openZip(file)
-	if err != nil {
-		return err
-	}
-	for _, zf := range zr.File {
-		isDir := strings.HasSuffix(zf.Name, "/") || zf.Mode().IsDir()
-		var r io.Reader
-		var rc io.ReadCloser
-		if zf.Mode().IsRegular() && !isDir {
-			if rc, err = zf.Open(); err != nil {
-				return err
-			}
-			r = ctxReader{ctx, rc}
-		}
-		err = f.writeMember(dir, stripped(zf.Name), isDir, r != nil, r)
-		if rc != nil {
-			rc.Close()
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // regularMember tells a tar member that holds a file's bytes. Its type flag decides, never its mode bits, and a type
@@ -297,28 +224,6 @@ func (f *Fetcher) writeMember(dir, name string, isDir, isReg bool, r io.Reader) 
 	return err
 }
 
-// extractZipPayload is `tar -xOf` of a zip: every regular member's bytes, in order.
-func extractZipPayload(ctx context.Context, raw string, w io.Writer) error {
-	file, err := os.Open(raw)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	zr, err := openZip(file)
-	if err != nil {
-		return err
-	}
-	for _, zf := range zr.File {
-		if !zf.Mode().IsRegular() {
-			continue
-		}
-		if err := copyZipMember(ctx, zf, w); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func copyZipMember(ctx context.Context, zf *zip.File, w io.Writer) error {
 	rc, err := zf.Open()
 	if err != nil {
@@ -360,8 +265,8 @@ func mergeIntoDir(target, archive string, extract func(dir string) error) bool {
 			}
 			names = append(names, e.Name())
 		}
-		if slices.ContainsFunc(names, func(name string) bool { return strings.HasSuffix(name, ".csv") }) {
-			touch(filepath.Join(target, GeoIPUnconverted)) // the archive is accepted: a run killed from here on leaves its CSVs marked
+		if slices.ContainsFunc(names, isDatabase) {
+			touch(filepath.Join(target, GeoIPUnconverted)) // the archive is accepted: a run killed from here on leaves its database marked
 		}
 		return nil
 	}) {
@@ -428,29 +333,11 @@ func entryLink(target, to, name string) bool {
 	return ours
 }
 
-// databaseMemberNames and csvMemberNames are the names MaxMind ships at the top of each GeoLite2 Country archive once its
-// dated folder is stripped: the database tar.gz and the CSV zip. Each download takes only its own names, so a CSV in the
-// database archive (or the database in the CSV one) cannot replace a file the other download owns. README.txt is listed
-// although neither archive ships it today. A listed name may be missing; no other name may be present.
-var (
-	databaseMemberNames = memberNames("COPYRIGHT.txt", "LICENSE.txt", "README.txt", "GeoLite2-Country.mmdb")
-	csvMemberNames      = memberNames("COPYRIGHT.txt", "LICENSE.txt", "README.txt",
-		"GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv",
-		"GeoLite2-Country-Locations-de.csv", "GeoLite2-Country-Locations-en.csv",
-		"GeoLite2-Country-Locations-es.csv", "GeoLite2-Country-Locations-fr.csv",
-		"GeoLite2-Country-Locations-ja.csv", "GeoLite2-Country-Locations-pt-BR.csv",
-		"GeoLite2-Country-Locations-ru.csv", "GeoLite2-Country-Locations-zh-CN.csv")
-)
+// countryMembers are the names MaxMind ships at the top of the GeoLite2 Country database archive once its dated folder is stripped.
+// README.txt is listed although the archive does not ship it today. A listed name may be missing; no other name may be present.
+var countryMembers = []string{"COPYRIGHT.txt", "LICENSE.txt", "README.txt", "GeoLite2-Country.mmdb"}
 
-func memberNames(names ...string) map[string]bool {
-	set := make(map[string]bool, len(names))
-	for _, n := range names {
-		set[n] = true
-	}
-	return set
-}
-
-// foreignMember is an extracted top-level entry that is not a plain file under a name its archive allows.
+// foreignMember is an extracted top-level entry that is not a plain file under one of countryMembers.
 type foreignMember string
 
 func (m foreignMember) Error() string { return "archive member MaxMind does not ship: " + string(m) }
@@ -458,7 +345,7 @@ func (m foreignMember) Error() string { return "archive member MaxMind does not 
 // maxMindMembers refuses an extraction (err already nil) whose top level holds anything but plain files under MaxMind's
 // names. The share also holds IPinfo's ASN database and other downloads' scratch and change-check files, so a foreign
 // name, or a folder at any name, would replace or block them.
-func maxMindMembers(dir string, allowed map[string]bool, err error) error {
+func maxMindMembers(dir string, err error) error {
 	if err != nil {
 		return err
 	}
@@ -467,7 +354,7 @@ func maxMindMembers(dir string, allowed map[string]bool, err error) error {
 		return err
 	}
 	for _, e := range entries {
-		if !e.Type().IsRegular() || !allowed[e.Name()] {
+		if !e.Type().IsRegular() || !slices.Contains(countryMembers, e.Name()) {
 			return foreignMember(e.Name())
 		}
 	}

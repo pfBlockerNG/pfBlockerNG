@@ -99,8 +99,6 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 	table := []Extra{
 		{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
 			Dir: v.GeoIPShare, Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"},
-		{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country-CSV/download?suffix=zip",
-			Dir: v.GeoIPShare, Download: GeoIPCSV},
 		{Kind: "top1m", URL: top1mProviderOf(s.Top1MProvider).url, Dir: v.DBDir, Download: "top-1m.csv.zip",
 			File: "top-1m.csv", Provider: s.Top1MProvider},
 		{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: v.GeoIPShare, Download: "asn.mmdb",
@@ -110,9 +108,9 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 	var keep []bool
 	switch v.Name {
 	case "dc":
-		return table[:2]
+		return table[:1]
 	case "dcc":
-		keep = []bool{maxmind, maxmind, s.Top1M, s.ASNToken != ""}
+		keep = []bool{maxmind, s.Top1M, s.ASNToken != ""}
 	case "bu":
 		if !maxmind {
 			log("\nTerminating MaxMind download due to invalid Account or Key")
@@ -120,13 +118,13 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 		}
 		return table[:1]
 	case "al":
-		return table[2:3]
+		return table[1:2]
 	case "asn", "asn_shell":
 		if s.ASNToken == "" {
 			log("\n  ASN Token not defined. Terminating Download. ")
 			return nil
 		}
-		return table[3:]
+		return table[2:]
 	case "bl", "bls":
 		return v.blacklist(log)
 	}

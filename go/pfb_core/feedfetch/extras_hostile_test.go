@@ -1,7 +1,6 @@
 package feedfetch_test
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"net/http"
@@ -60,9 +59,6 @@ func TestAnExtrasMemberPastTheCeilingKeepsWhatWasPublished(t *testing.T) {
 		{"geoip tar member", "geoip", "download.maxmind.com", "GeoLite2-Country.tar.gz", "GeoLite2-Country.mmdb",
 			"GeoLite2-Country.mmdb", mmdb, gzipOf(t, tarNamed(t, "GeoLite2-Country_1/GeoLite2-Country.mmdb", mmdb)),
 			"geoip extraction failed (tar exit 153)" + past, "GeoLite2-Country.tar.gz.raw"},
-		{"geoip zip member", "geoip", "download.maxmind.com", "GeoLite2-Country.zip", "GeoLite2-Country.mmdb",
-			"GeoLite2-Country.mmdb", mmdb, zipNamed(t, "GeoLite2-Country.mmdb", string(mmdb)),
-			"geoip zip extraction failed (tar exit 153)" + past, "GeoLite2-Country.zip.raw"},
 		{"blacklist member", "blacklist", "bl.example", "ut1.tar.gz", "ut1.tar.gz", "ut1/ut1_adult",
 			domains, gzipOf(t, tarNamed(t, "bl/adult/domains", domains)),
 			"blacklist extraction failed (tar exit 153)" + past, "ut1.tar.gz"},
@@ -73,10 +69,6 @@ func TestAnExtrasMemberPastTheCeilingKeepsWhatWasPublished(t *testing.T) {
 			list, gzipOf(t, list), "top1m extraction failed (gunzip exit 153)" + past, "top-1m.csv.gz.raw"},
 		{"top1m tar member", "top1m", "tranco-list.eu", "top-1m.csv.tar", "top-1m.csv", "top-1m.csv",
 			list, tarNamed(t, "top-1m.csv", list), "top1m extraction failed (tar exit 153)" + past, "top-1m.csv.tar.raw"},
-		{"geoip zip of several members", "geoip", "download.maxmind.com", "GeoLite2-Country-CSV.zip",
-			"GeoLite2-Country-CSV", "GeoLite2-Country-CSV/GeoLite2-Country-Blocks-IPv4.csv", list,
-			zipMembersNamed(t, "GeoLite2-Country-CSV_1/GeoLite2-Country-Blocks-IPv4.csv", list, "GeoLite2-Country-CSV_1/LICENSE.txt", []byte("l\n")),
-			"geoip zip extraction failed (tar exit 153)" + past, "GeoLite2-Country-CSV.zip.raw"},
 	} {
 		port, _ := extrasPort(t, tc.body, time.Time{})
 		for _, room := range []bool{true, false} {
@@ -117,26 +109,6 @@ func TestAnExtrasMemberPastTheCeilingKeepsWhatWasPublished(t *testing.T) {
 			})
 		}
 	}
-}
-
-// zipMembersNamed is a zip of each name and its bytes, in order.
-func zipMembersNamed(t *testing.T, pairs ...any) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for i := 0; i < len(pairs); i += 2 {
-		w, err := zw.Create(pairs[i].(string))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write(pairs[i+1].([]byte)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
 }
 
 // With the proxy unusable (pfb_proxy_unusable), every Extra is refused before it is fetched, and nothing is written.

@@ -307,8 +307,7 @@ func withFilePending(get method, stateDir string, st *settings.Store) method {
 }
 
 // withCountryDataAge is GetUpdateFailures with the age of the MaxMind data (update.CountryDataOld, issue #5907), while pfBlockerNG is on
-// and has MaxMind access. Data that no check of this Core is recorded for, as 4.0's, is as old as the older of the database and the country
-// CSVs: one of the two may fail to download while the other is new.
+// and has MaxMind access. Data that no check of this Core is recorded for, as 4.0's, is as old as the database.
 func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Scheduler, geoipDir string, now func() time.Time) method {
 	failures := get.call
 	get.call = func(ctx context.Context, params []byte) (any, error) {
@@ -330,10 +329,8 @@ func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Schedul
 		}
 		checked := view.LastSuccessfulCheck["extra:dcc"]
 		if checked == 0 {
-			for _, name := range []string{"GeoLite2-Country.mmdb", "GeoLite2-Country-Blocks-IPv4.csv"} {
-				if data, err := os.Stat(filepath.Join(geoipDir, name)); err == nil && (checked == 0 || data.ModTime().Unix() < checked) {
-					checked = data.ModTime().Unix()
-				}
+			if data, err := os.Stat(filepath.Join(geoipDir, "GeoLite2-Country.mmdb")); err == nil {
+				checked = data.ModTime().Unix()
 			}
 		}
 		if f, old := update.CountryDataOld(answer["failures"], checked, ingest["scheduledWorkDisabled"] == true, now()); old {

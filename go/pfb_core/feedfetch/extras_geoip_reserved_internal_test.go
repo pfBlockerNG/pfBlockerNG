@@ -24,10 +24,10 @@ func TestAShareMemberNamedForTheCountryFolderRefusesThePublication(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			share := t.TempDir()
-			if !mergeIntoDir(share, "GeoLite2-Country-CSV.zip", writeEntries(map[string]string{"LICENSE.txt": "v1"})) {
+			if !mergeIntoDir(share, "GeoLite2-Country.tar.gz", writeEntries(map[string]string{"LICENSE.txt": "v1"})) {
 				t.Fatal("the first publication failed")
 			}
-			ok := mergeIntoDir(share, "GeoLite2-Country-CSV.zip", func(dir string) error {
+			ok := mergeIntoDir(share, "GeoLite2-Country.tar.gz", func(dir string) error {
 				if err := writeEntries(map[string]string{"LICENSE.txt": "v2"})(dir); err != nil {
 					return err
 				}

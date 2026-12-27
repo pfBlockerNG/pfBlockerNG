@@ -6,12 +6,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // loudUpdate runs, in the worker, an Update that has something to say in every log (#5010): a download that is refused, feeds with
@@ -82,15 +85,13 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 	fx.settings["ingest"]["feedHostFilter"], fx.settings["ingest"]["proxyUser"] = false, "PROXYuser08"
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "lists", "title": "Lists",
 		"feed": base + "/gone/lists.tar.gz", "username": "BLuser05", "password": "BLsecret06", "selected": true, "categories": "ads"}}}
-	// a changed locale has the GeoIP conversion run, which a malformed row stops
+	// a changed locale has the GeoIP conversion run, which a malformed name stops
 	geoip := func(name, text string) { touch(t, filepath.Join(fx.geoip, name), text) }
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "123456", "maxmindKey": "MMkey07", "maxmindLocale": "en"}
 	mkdirs(t, filepath.Join(fx.geoip, "cc"))
-	geoip("GeoLite2-Country.mmdb", "")
-	geoip("GeoLite2-Country-Locations-en.csv", "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n"+
-		"6252001,en,NA,\"North\nAmerica\",US,United States,0\n")
-	geoip("GeoLite2-Country-Blocks-IPv4.csv", "")
-	geoip("GeoLite2-Country-Blocks-IPv6.csv", "")
+	geoiptest.Write(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), []any{"en"}, []geoiptest.Network{{Prefix: netip.MustParsePrefix("3.0.0.0/15"),
+		Record: map[string]any{"continent": map[string]any{"code": "NA", "names": map[string]any{"en": "North\nAmerica"}},
+			"country": map[string]any{"iso_code": "US", "geoname_id": 6252001, "names": map[string]any{"en": "United States"}}}}})
 	geoip("cc/.geoip_isos", "US\n")
 	geoip("cc/Top_Spammers_v4.info", "")
 	geoip("cc/.geoip_locale", "fr\n")
@@ -129,7 +130,7 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 		t.Fatal(err)
 	}
 	logs = map[string]string{}
-	versions := filepath.Join(fx.geoip, "maxmind_ver") // no log: without a log folder it is a file beside the CSVs it describes
+	versions := filepath.Join(fx.geoip, "maxmind_ver") // no log: without a log folder it is a file beside the database it describes
 	if logDir {
 		versions = filepath.Join(fx.logs, "maxmind_ver")
 	}
@@ -163,7 +164,7 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 		"extras.log": "\nDownload Process Starting\n\nFailed to Download lists.tar.gz [ stage=fetch reason=404 Not Found detected= ]\n" +
 			"Download Process Ended\n\n" +
 			"\n  MaxMind locale changed (\"fr\" to \"en\"): converting the country lists again\nCountry code update Start\n" +
-			" [ MAXMIND UPDATE FAIL, malformed row in GeoLite2-Country-Locations-en.csv, using previous Country code database ]\n",
+			" [ MAXMIND UPDATE FAIL, malformed name in GeoLite2-Country.mmdb, using previous Country code database ]\n",
 		"ip_parsed_error.log": "TIME,A_v4,<0>1.2.3.999,<0>1.2.3.999,3\n",
 		"dnsbl_parsed_error.log": "TIME,D,domain,<0>not_a domain,2\n" +
 			"TIME,Echo_list1,of,key_QUERYsecret04 of Basic RkVFRHVzZXIwMjpGRUVEc2VjcmV0MDM=, FEEDuser02 and FEEDsecret03, BLuser05, PROXYuser08,2\n" +
@@ -209,7 +210,7 @@ extras: Download Process Starting
 extras: Download Process Ended
 extras: MaxMind locale changed ("fr" to "en"): converting the country lists again
 extras: Country code update Start
-<3>extras: [ MAXMIND UPDATE FAIL, malformed row in GeoLite2-Country-Locations-en.csv, using previous Country code database ]
+<3>extras: [ MAXMIND UPDATE FAIL, malformed name in GeoLite2-Country.mmdb, using previous Country code database ]
 dnsbl_parse_error: TIME,D,domain,<0>not_a domain,2
 dnsbl_parse_error: TIME,Echo_list1,[redacted],key_QUERYsecret04 of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
 dnsbl_parse_error: TIME,Pct,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2

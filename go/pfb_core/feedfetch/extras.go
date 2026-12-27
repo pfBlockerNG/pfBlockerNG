@@ -20,12 +20,9 @@ import (
 // to the parity corpus in tests/extras/fixtures/parity. A failed or refused Extra keeps what it published before. The
 // asn, blacklist, geoip and top1m types are translated; any other kind is refused before it is fetched.
 
-// GeoIPCSV is the Download of the country CSVs' row.
-const GeoIPCSV = "GeoLite2-Country-CSV.zip"
-
-// GeoIPUnconverted is the marker, beside the country CSVs, of CSVs that the country lists were not made from: a CSV download leaves it
+// GeoIPUnconverted is the marker, beside MaxMind's country database, of one that the country lists were not made from: a download leaves it
 // just before it publishes, an Update whose conversion fails leaves it too, and one whose conversion succeeds removes it (issue #5899).
-// In the CSVs' folder it is lost only with them, also when the database folder is on a RAM disk.
+// In the database's folder it is lost only with it, also when Core's database folder is on a RAM disk.
 const GeoIPUnconverted = ".geoip.unconverted"
 
 // extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras().
@@ -37,7 +34,7 @@ type Extra struct {
 	URL      string // an asn URL ends in "token=": the token is appended, encoded
 	Dir      string // the folder: the GeoIP share or the database folder
 	Download string // the download's file name in Dir (file_dwn)
-	File     string // the published file's name in Dir; empty for the GeoLite2 CSV zip
+	File     string // the published file's name in Dir
 	Provider string // top1m: the provider (PfbTop1mSource), which also names its row shape; blacklist: the provider's id
 	// A blacklist row: the provider's title, which names it in the report, and any credentials of its own.
 	Name, Username, Password string
@@ -210,7 +207,6 @@ var extrasExtraction = map[string]string{
 	"top1m tar":  "top1m extraction failed (tar exit %d)",
 	"top1m zip":  "top1m zip extraction failed (tar exit %d)",
 	"geoip":      "geoip extraction failed (tar exit %d)",
-	"geoip zip":  "geoip zip extraction failed (tar exit %d)",
 	"blacklist":  "blacklist extraction failed (tar exit %d)",
 }
 
@@ -273,9 +269,10 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	if !ok {
 		return refused("mime", "mime_not_allowed", detected)
 	}
-	// A type the row cannot publish is refused before the update marker: any archive on an asn row, as IPinfo serves the database itself.
-	archive := mime == mimeGzip || mime == mimeZip || mime == mimeTar
-	if mime == mimeBzip2 || archive && x.Kind == "asn" {
+	// A type the row cannot publish is refused before the update marker: any archive but a tar.gz or a tar from MaxMind, and any at all on an
+	// asn row, as IPinfo serves the database itself.
+	archive := mime == mimeGzip || mime == mimeTar
+	if mime == mimeBzip2 || mime == mimeZip || archive && x.Kind == "asn" {
 		return refused("extract", "archive_not_publishable", mime)
 	}
 	if isDatabase(target) {
@@ -306,6 +303,7 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		if r.OK {
 			os.Remove(base) // an older archive, which pfBlockerNG 4.0 kept beside its files (#5907)
 			os.Remove(base + ".orig")
+			removeCountryCSVs(x.Dir)
 		}
 		return r
 	}

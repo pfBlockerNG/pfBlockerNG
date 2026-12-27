@@ -145,23 +145,23 @@ func TestAllDownloadableDataReportsWhatSucceeded(t *testing.T) {
 }
 
 // Scenario Outline: GIVEN no MaxMind access and no country lists
-// WHEN all data is downloaded again THEN the lists are converted from the MaxMind files that are there, as without a forced download;
-// without such files there is nothing to convert.
-func TestAllDownloadableDataWithoutMaxMindAccessConvertsTheFilesThatAreThere(t *testing.T) {
+// WHEN all data is downloaded again THEN the lists are converted from the MaxMind database that is there, as without a forced download;
+// without one there is nothing to convert.
+func TestAllDownloadableDataWithoutMaxMindAccessConvertsTheDatabaseThatIsThere(t *testing.T) {
 	t.Parallel()
 	for _, scope := range []string{"", "ip", "dnsbl", "both"} {
-		for _, files := range []bool{true, false} {
+		for _, database := range []bool{true, false} {
 			x := extrasBox(t)
 			x.Settings.MaxMindAccount, x.Settings.MaxMindKey, x.Settings.ASNToken = "", "", "token"
 			lose(t, filepath.Join(x.CCDir, ".geoip_isos"), filepath.Join(x.DBDir, "top-1m.csv"))
-			if !files {
-				lose(t, filepath.Join(x.GeoIPShare, "GeoLite2-Country-Blocks-IPv4.csv"))
+			if !database {
+				lose(t, filepath.Join(x.GeoIPShare, "GeoLite2-Country.mmdb"))
 			}
 			x.Redownload = scope
 			x.Convert = func(context.Context) bool { return true }
 			downloads(&x)
-			if out := x.Stage(context.Background(), nil); out.GeoIPChanged != files {
-				t.Errorf("scope %q, files %t: converted %t", scope, files, out.GeoIPChanged)
+			if out := x.Stage(context.Background(), nil); out.GeoIPChanged != database {
+				t.Errorf("scope %q, database %t: converted %t", scope, database, out.GeoIPChanged)
 			}
 		}
 	}
@@ -185,7 +185,7 @@ func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
 	touch(t, filepath.Join(fx.db, "ut1", "ut1_ads"), "ads.example\n")
 	cc := filepath.Join(fx.geoip, "cc")
 	mkdirs(t, cc)
-	for _, path := range []string{filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), filepath.Join(fx.geoip, "GeoLite2-Country-Blocks-IPv4.csv"),
+	for _, path := range []string{filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"),
 		filepath.Join(cc, ".geoip_isos"), filepath.Join(cc, "Top_Spammers_v4.info"), filepath.Join(fx.db, "top-1m.csv.zip.orig")} {
 		touch(t, path, "x\n")
 	}

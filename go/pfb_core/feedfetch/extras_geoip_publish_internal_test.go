@@ -296,7 +296,7 @@ func TestALinkAtAnEntryNameIsReplacedUnlessItNamesAFolder(t *testing.T) {
 // waits), and the next publication finishes the switch.
 func TestAFailedEntryRelinkIsReportedAndFinishedNextTime(t *testing.T) {
 	share := t.TempDir()
-	for _, name := range []string{"a.csv", "b.csv"} {
+	for _, name := range []string{"a.txt", "b.txt"} {
 		if err := os.WriteFile(filepath.Join(share, name), []byte("old"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -304,25 +304,25 @@ func TestAFailedEntryRelinkIsReportedAndFinishedNextTime(t *testing.T) {
 	real := rename
 	failed := false
 	rename = func(from, to string) error {
-		if strings.HasSuffix(from, ".entry") && filepath.Base(to) == "b.csv" && !failed {
+		if strings.HasSuffix(from, ".entry") && filepath.Base(to) == "b.txt" && !failed {
 			failed = true
 			return syscall.EIO
 		}
 		return real(from, to)
 	}
 	t.Cleanup(func() { rename = real })
-	entries := writeEntries(map[string]string{"a.csv": "new", "b.csv": "new"})
-	if mergeIntoDir(share, "GeoLite2-Country-CSV.zip", entries) || !failed {
+	entries := writeEntries(map[string]string{"a.txt": "new", "b.txt": "new"})
+	if mergeIntoDir(share, "GeoLite2-Country.tar.gz", entries) || !failed {
 		t.Fatal("a failed entry relink was not reported")
 	}
-	if _, err := os.Lstat(filepath.Join(share, ".GeoLite2-Country-CSV.zip.entry")); err == nil {
+	if _, err := os.Lstat(filepath.Join(share, ".GeoLite2-Country.tar.gz.entry")); err == nil {
 		t.Error("the temp entry link was left behind")
 	}
-	if !mergeIntoDir(share, "GeoLite2-Country-CSV.zip", entries) {
+	if !mergeIntoDir(share, "GeoLite2-Country.tar.gz", entries) {
 		t.Fatal("the next publication failed")
 	}
-	assertEntry(t, share, "a.csv", "new")
-	assertEntry(t, share, "b.csv", "new")
+	assertEntry(t, share, "a.txt", "new")
+	assertEntry(t, share, "b.txt", "new")
 }
 
 // An archive whose entry is a folder republishes over its own link to that folder.
@@ -358,7 +358,7 @@ func TestAnArchiveNameThatNamesNoLinkIsRefused(t *testing.T) {
 			if err := os.Mkdir(share, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if mergeIntoDir(share, archive, writeEntries(map[string]string{"x.csv": "x"})) {
+			if mergeIntoDir(share, archive, writeEntries(map[string]string{"x.txt": "x"})) {
 				t.Fatal("published")
 			}
 			for _, dir := range []string{parent, share} {

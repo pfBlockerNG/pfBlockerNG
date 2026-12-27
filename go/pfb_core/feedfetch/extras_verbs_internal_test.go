@@ -11,13 +11,11 @@ import (
 	"testing"
 )
 
-// The Extras table of pfblockerng.php:166-212, and IPinfo's asn.mmdb alone for the ASN data (issue #291). The
+// The Extras table of pfblockerng.php:166-212, with one database alone for the country data and one for the ASN data (issue #291). The
 // GeoIP share is /share and the database folder /db.
 var (
 	verbGeoIP = Extra{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
 		Dir: "/share", Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"}
-	verbGeoIPCSV = Extra{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country-CSV/download?suffix=zip",
-		Dir: "/share", Download: "GeoLite2-Country-CSV.zip"}
 	verbTop1M = Extra{Kind: "top1m", URL: "https://tranco-list.eu/top-1m.csv.zip", Dir: "/db", Download: "top-1m.csv.zip",
 		File: "top-1m.csv", Provider: "tranco"}
 	verbASN = Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb"}
@@ -51,21 +49,21 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 	}{
 		// dcc (:346-363, :371-373): every row, less MaxMind without both its account and key, TOP1M when it is off, ASN
 		// without a token.
-		{name: "dcc", verb: "dcc", want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M, verbASN}},
+		{name: "dcc", verb: "dcc", want: []Extra{verbGeoIP, verbTop1M, verbASN}},
 		{name: "dcc scheduled", verb: "dcc", args: []string{"scheduled"},
-			want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M, verbASN}},
+			want: []Extra{verbGeoIP, verbTop1M, verbASN}},
 		{name: "dcc without a MaxMind key", verb: "dcc", edit: func(s *ExtrasSettings) { s.MaxMindKey = "" },
 			want: []Extra{verbTop1M, verbASN}},
 		{name: "dcc without a MaxMind account", verb: "dcc", edit: func(s *ExtrasSettings) { s.MaxMindAccount = "" },
 			want: []Extra{verbTop1M, verbASN}},
 		{name: "dcc with TOP1M off", verb: "dcc", edit: func(s *ExtrasSettings) { s.Top1M = false },
-			want: []Extra{verbGeoIP, verbGeoIPCSV, verbASN}},
+			want: []Extra{verbGeoIP, verbASN}},
 		{name: "dcc without an IPinfo token", verb: "dcc", edit: func(s *ExtrasSettings) { s.ASNToken = "" },
-			want: []Extra{verbGeoIP, verbGeoIPCSV, verbTop1M}},
-		// dc (:365-368, :371-373): the MaxMind rows only, kept without a key.
-		{name: "dc", verb: "dc", want: []Extra{verbGeoIP, verbGeoIPCSV}},
+			want: []Extra{verbGeoIP, verbTop1M}},
+		// dc (:365-368, :371-373): the MaxMind row only, kept without a key.
+		{name: "dc", verb: "dc", want: []Extra{verbGeoIP}},
 		{name: "dc without a MaxMind key", verb: "dc", edit: func(s *ExtrasSettings) { s.MaxMindKey = "" },
-			want: []Extra{verbGeoIP, verbGeoIPCSV}},
+			want: []Extra{verbGeoIP}},
 		// bu (:381-388): the MaxMind database only; nothing without the account and key.
 		{name: "bu", verb: "bu", want: []Extra{verbGeoIP}},
 		{name: "bu without a MaxMind account", verb: "bu", edit: func(s *ExtrasSettings) { s.MaxMindAccount = "" },

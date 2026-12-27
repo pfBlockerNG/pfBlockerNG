@@ -16,6 +16,24 @@ import (
 	"testing"
 )
 
+// zipNames is the names of a zip's members, as openZip lists them.
+func zipNames(path string) ([]string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	zr, err := openZip(f)
+	if err != nil {
+		return nil, false
+	}
+	names := make([]string, 0, len(zr.File))
+	for _, zf := range zr.File {
+		names = append(names, zf.Name)
+	}
+	return names, true
+}
+
 // listed is an archive of n empty members, each with a name of size bytes, on disk.
 func listed(t *testing.T, mime string, n, size int) string {
 	t.Helper()

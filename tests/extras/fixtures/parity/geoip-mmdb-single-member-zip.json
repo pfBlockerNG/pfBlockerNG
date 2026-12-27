@@ -1,6 +1,6 @@
 {
 	"schema": 1,
-	"description": "A zip of one member on the database row is published whole over GeoLite2-Country.mmdb.",
+	"description": "A zip on the database row: today's PHP publishes its one member over GeoLite2-Country.mmdb (old_expect). Core refuses the type before the update marker and keeps the database, as MaxMind is asked for a tar.gz (#291).",
 	"hosts": {
 		"download.maxmind.com": [
 			"127.0.0.1",
@@ -39,6 +39,23 @@
 				}
 			],
 			"expect": {
+				"ok": false,
+				"maxmind_error": true,
+				"files": {
+					"share/GeoLite2-Country.mmdb": {
+						"b64": "AE9MRC1DT1VOVFJZLU1NREIAq83vTWF4TWluZC5jb20="
+					},
+					"db/geoip.update": null
+				},
+				"requests": [
+					{
+						"server": "origin",
+						"path": "/geoip/databases/GeoLite2-Country/download",
+						"authorization": "Basic MTIzNDU2OmFiY2RlZg=="
+					}
+				]
+			},
+			"old_expect": {
 				"ok": true,
 				"files": {
 					"share/GeoLite2-Country.mmdb": {

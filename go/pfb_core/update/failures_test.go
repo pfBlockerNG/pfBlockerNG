@@ -646,20 +646,20 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 	}
 	a, category := "ipv4:"+feedID("ipv4", "A"), "dnsbl:category-ut1-ads"
 	all := []string{"feed/" + a, "reload/" + a, "scripts/" + a, "extra/top1m", "extra/asn/asn.mmdb", "extra/geoip/GeoLite2-Country.tar.gz",
-		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/" + category, "dnsbl/top1m", "policy/p1",
+		conversionWork, "extra/blacklist/ut1", "feed/" + category, "dnsbl/top1m", "policy/p1",
 		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "scripts/dnsbl:" + feedID("dnsbl", "UT1_ads")}
 	for name, tc := range map[string]struct {
 		off  func(s map[string]map[string]any)
 		gone []string
 	}{
 		"nothing off":   {func(map[string]map[string]any) {}, nil},
-		"TOP1M":         {func(s map[string]map[string]any) { s["policy/dnsbl"]["top1m"] = false }, []string{all[3], all[10]}},
+		"TOP1M":         {func(s map[string]map[string]any) { s["policy/dnsbl"]["top1m"] = false }, []string{all[3], all[9]}},
 		"ASN":           {func(s map[string]map[string]any) { s["extras"]["ipinfoToken"] = "" }, all[4:5]},
-		"GeoIP account": {func(s map[string]map[string]any) { s["extras"]["maxmindAccount"] = "" }, all[5:8]},
-		"GeoIP key":     {func(s map[string]map[string]any) { s["extras"]["maxmindKey"] = "" }, all[5:8]},
-		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[8:10]},
-		"category":      {func(s map[string]map[string]any) { rows(s["schedule"]["categoryProviders"])[0]["categories"] = "games" }, all[9:10]},
-		"policy":        {func(s map[string]map[string]any) { rows(s["policy/clients"]["policies"])[0]["enabled"] = false }, all[11:12]},
+		"GeoIP account": {func(s map[string]map[string]any) { s["extras"]["maxmindAccount"] = "" }, all[5:7]},
+		"GeoIP key":     {func(s map[string]map[string]any) { s["extras"]["maxmindKey"] = "" }, all[5:7]},
+		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[7:9]},
+		"category":      {func(s map[string]map[string]any) { rows(s["schedule"]["categoryProviders"])[0]["categories"] = "games" }, all[8:9]},
+		"policy":        {func(s map[string]map[string]any) { rows(s["policy/clients"]["policies"])[0]["enabled"] = false }, all[10:11]},
 		"scripts": {func(s map[string]map[string]any) {
 			rows(rows(s["feeds/ipv4"]["groups"])[0]["feeds"])[0]["preScript"] = ""
 		}, all[2:3]},
@@ -672,8 +672,10 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		if configured("group/ipv4:Abuse") {
 			t.Errorf("%s: a failure an earlier version filed for a group's scripts stays open", name)
 		}
-		if configured("extra/asn/asn.csv.gz") {
-			t.Errorf("%s: a failure an earlier version filed for IPinfo's asn.csv.gz stays open", name)
+		for _, gone := range []string{"extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country-CSV.zip"} {
+			if configured(gone) {
+				t.Errorf("%s: a failure an earlier version filed for %s, which is not downloaded any more, stays open", name, gone)
+			}
 		}
 		for _, work := range all {
 			if got, want := configured(work), !slices.Contains(tc.gone, work); got != want {
@@ -790,7 +792,7 @@ func TestTheWordsOfADownloadHaveTheirCodes(t *testing.T) {
 			"local feed could not be saved", "local feed could not be saved", "local feed could not be saved", "local feed read timed out",
 			"local feed read timed out", "local feed read timed out"},
 		"extraction_failed": {"blacklist extraction failed (tar exit %d)", "bzip2 extraction failed (bzip2 exit %d)",
-			"et processing failed (script exit 1)", "geoip extraction failed (tar exit %d)", "geoip zip extraction failed (tar exit %d)",
+			"et processing failed (script exit 1)", "geoip extraction failed (tar exit %d)",
 			"gzip extraction failed (gunzip exit %d)", "tar extraction failed (tar exit %d)", "top1m extraction failed (gunzip exit %d)",
 			"top1m extraction failed (tar exit %d)", "top1m zip extraction failed (tar exit %d)", "xlsx extraction failed (script exit %d)"},
 	}

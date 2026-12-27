@@ -24,10 +24,8 @@ import (
 // data (#5863), and the archives of all selected Blacklist providers (#5886). The country conversion runs only when its source changed: after a
 // new MaxMind download (the geoip.update
 // marker the download leaves), when the country folder lacks its data or when the MaxMind locale changed (localeChanged). It is left out
-// when there is neither MaxMind access nor a CSV to convert. CSVs left unconverted (feedfetch.GeoIPUnconverted: a conversion that failed,
-// was stopped, or was skipped as the database download failed) are converted by the next due extra:dcc, whatever its downloads did. An
-// extra:dcc that is not due, whose database download failed, converts the CSVs it downloaded only for Redownload or while the country lists
-// are missing: a database that is missing and keeps failing would convert at every Update otherwise (issue #5899).
+// when there is neither MaxMind access nor a database to convert. A database left unconverted (feedfetch.GeoIPUnconverted: a conversion
+// that failed or was stopped) is converted by the next due extra:dcc, whatever its downloads did (issue #5899).
 //
 // geoip.update says that there is country data its consumers have not used: a download leaves it, and so does each conversion that
 // succeeds, with or without a download. The stage never removes it: the continent sets and the geoip-format feeds read it later in the Update, as
@@ -129,11 +127,9 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		}
 		code, res := x.RunVerb(ctx, v)
 		out.Rows = append(out.Rows, res.Rows...)
-		if id == "extra:dcc" && out.Converted == nil && x.Convert != nil && exists(x.unconverted()) && !x.nothingToConvert() &&
-			(isDue || (again || x.countriesMissing()) &&
-				slices.ContainsFunc(res.Rows, func(r feedfetch.ExtrasRow) bool { return r.Download == feedfetch.GeoIPCSV && r.OK })) {
+		if id == "extra:dcc" && out.Converted == nil && x.Convert != nil && exists(x.unconverted()) && !x.nothingToConvert() && isDue {
 			if x.Log != nil {
-				fmt.Fprint(x.Log, "\n  The local MaxMind CSVs are not converted yet: converting the country lists from them\n")
+				fmt.Fprint(x.Log, "\n  The local MaxMind database is not converted yet: converting the country lists from it\n")
 			}
 			convert(ctx)
 		}
@@ -154,7 +150,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			out.Unchecked = append(out.Unchecked, id)
 		}
 	}
-	// #3977: a changed MaxMind locale converts the country lists again from the local CSVs, with no download.
+	// #3977: a changed MaxMind locale converts the country lists again from the local database, with no download.
 	if recorded, changed := x.localeChanged(); changed && x.Convert != nil {
 		if x.Log != nil {
 			fmt.Fprintf(x.Log, "\n  MaxMind locale changed (%q to %q): converting the country lists again\n", recorded, x.Locale)
@@ -188,20 +184,12 @@ func downloaded(kind, provider string, rows []feedfetch.ExtrasRow) bool {
 	return ran
 }
 
-// localeChanged: MaxMind is configured, the country lists are there, so are the CSVs the conversion reads (the Locations
-// file of the configured locale, the English one for the continent names, and both Blocks files: without them it fails,
-// and the next MaxMind download brings them),
-// and the locale the lists record (.geoip_locale, written by the conversion; none for lists built before it was recorded) is
+// localeChanged: MaxMind is configured, the country lists are there, so is the database (without it the conversion fails, and the
+// next MaxMind download brings it), and the locale the lists record (.geoip_locale, written by the conversion; none for lists built before it was recorded) is
 // not the configured one. A locale whose conversion failed waits for the daily run (issue #5899).
 func (x Extras) localeChanged() (recorded string, changed bool) {
-	if x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "" || x.countriesMissing() {
+	if x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "" || x.countriesMissing() || !exists(x.database()) {
 		return "", false
-	}
-	for _, csv := range []string{"GeoLite2-Country-Locations-" + x.Locale + ".csv", "GeoLite2-Country-Locations-en.csv",
-		"GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv"} {
-		if !exists(filepath.Join(x.GeoIPShare, csv)) {
-			return "", false
-		}
 	}
 	b, _ := os.ReadFile(filepath.Join(x.CCDir, ".geoip_locale"))
 	recorded = strings.TrimSpace(string(b))
@@ -228,19 +216,19 @@ func (x Extras) countriesMissing() bool {
 	return !exists(filepath.Join(x.CCDir, ".geoip_isos")) || !exists(filepath.Join(x.CCDir, "Top_Spammers_v4.info"))
 }
 
-// nothingToConvert: there is no MaxMind access to download with, and no GeoLite2 CSV in the share.
+// database is MaxMind's country database, which the conversion reads.
+func (x Extras) database() string { return filepath.Join(x.GeoIPShare, "GeoLite2-Country.mmdb") }
+
+// nothingToConvert: there is no MaxMind access to download with, and no database in the share.
 func (x Extras) nothingToConvert() bool {
-	csvs, _ := filepath.Glob(filepath.Join(x.GeoIPShare, "GeoLite2-Country-*.csv"))
-	return (x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "") && len(csvs) == 0
+	return (x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "") && !exists(x.database())
 }
 
-// dccMissing: MaxMind is configured and its data is missing (the Blocks CSV included), or TOP1M
+// dccMissing: MaxMind is configured and its data is missing, or TOP1M
 // is on and its list or baseline is missing.
 func (x Extras) dccMissing() bool {
 	s := x.Settings
-	maxmind := s.MaxMindAccount != "" && s.MaxMindKey != "" && (x.countriesMissing() ||
-		!exists(filepath.Join(x.GeoIPShare, "GeoLite2-Country.mmdb")) ||
-		!exists(filepath.Join(x.GeoIPShare, "GeoLite2-Country-Blocks-IPv4.csv")))
+	maxmind := s.MaxMindAccount != "" && s.MaxMindKey != "" && (x.countriesMissing() || !exists(x.database()))
 	top1m := s.Top1M && (!exists(filepath.Join(x.DBDir, "top-1m.csv")) || !exists(filepath.Join(x.DBDir, "top-1m.csv.zip.orig")))
 	return maxmind || top1m
 }
