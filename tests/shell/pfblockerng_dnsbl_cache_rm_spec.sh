@@ -140,6 +140,31 @@ HOST
     End
   End
 
+  # leases/ is a mount and root's. The names of what chown and chmod are asked to change are recorded.
+  mounted_leases() (
+    setup_rm
+    freebsd_tools
+    mkdir "${pfbchroot}/leases"
+    [ "$1" = plain ] || mount_point="${pfbchroot}/leases"
+    chown() { echo "$*" >> "${sandbox}/calls"; }
+    chmod() { echo "$*" >> "${sandbox}/calls"; command chmod "$@"; }
+    dnsbl_cache own >/dev/null 2>&1
+    grep -c 'leases$' "${sandbox}/calls"
+    command rm -rf "${sandbox}"
+  )
+
+  Describe 'the leases folder of root'
+    Parameters
+      plain   2
+      mounted 0
+    End
+
+    It "own sets its owner and mode, but not through a mount ($1)"
+      When call mounted_leases "$1"
+      The output should equal "$2"
+    End
+  End
+
   # Without a mount nothing is left of a folder. $1: whose tools.
   folder_without_a_mount() (
     setup_rm

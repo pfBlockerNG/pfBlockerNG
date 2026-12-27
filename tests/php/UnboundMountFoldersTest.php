@@ -11,13 +11,14 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * The mounts of the DNS Resolver go on folders at their own places below its folder.
  *
  * The two steps that mount are run from their source: the hook pfSense loads before it starts the Resolver, and the step of an
- * Update that mounts the Python folders. Their /sbin and /var/unbound are a folder of the test, with stand-ins that write down
+ * Update that mounts what the Resolver needs to start. Their /sbin and /var/unbound are a folder of the test, with stand-ins that write down
  * what they are asked to mount.
  */
 final class UnboundMountFoldersTest extends TestCase
 {
 	private const PKG = __DIR__ . '/../../src/usr/local/pkg/pfblockerng';
 	private const HOOK_FOLDERS = ['lib', 'dev', 'var/log/pfblockerng', 'usr/local/share/GeoIP'];
+	private const REQUIRED = ['mount usr/local/bin', 'mount usr/local/lib', 'mount lib'];
 
 	private string $dir = '';
 	private string $chroot = '';
@@ -84,16 +85,36 @@ final class UnboundMountFoldersTest extends TestCase
 	}
 
 	/**
-	 * The step of pfb_unbound_python() that mounts bin and lib.
+	 * The step of pfb_unbound_python() that mounts what the Resolver needs, up to where pfSense starts the Resolver again when
+	 * its settings were moved.
 	 *
 	 * @return array{bool, string} whether it asks for a restart of the Resolver, and what it logs
 	 */
-	private function runUpdateStep(bool $module = TRUE, ?string $dnsbldir = NULL): array
+	private function runUpdateStep(bool $module = TRUE, ?string $dnsbldir = NULL, bool $observer = FALSE, bool $moved = FALSE): array
 	{
-		$region = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng.inc', "	// Mount lib and bin folders\n", "	if (!empty(\$log)) {\n		pfb_logger(\"\\nAdding DNSBL Unbound python mounts:");
-		$run = eval('return static function (array $pfb, bool $module, bool $observer, bool $pfbpython): array {'
-			. str_replace('/sbin/', "{$this->dir}/sbin/", $region) . 'return [$pfbpython, $log]; };');
-		return $run(['dnsbldir' => $dnsbldir ?? $this->chroot, 'grep' => '/usr/bin/grep', 'script' => "{$this->dir}/sbin/script"], $module, FALSE, FALSE);
+		$region = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng.inc', "	// Mount lib and bin folders\n", "	// Set flag to unmount python folders");
+		$region = str_replace(['/sbin/', 'services_unbound_configure(FALSE)'], ["{$this->dir}/sbin/", '$configure()'], $region, $count);
+		$this->assertGreaterThanOrEqual(3, $count);
+		$run = eval('return static function (array $pfb, bool $module, bool $observer, bool $pfbpython, bool $moved, bool $owned, Closure $configure): array {'
+			. $region . 'return [$pfbpython, $log]; };');
+		return $run(['dnsbldir' => $dnsbldir ?? $this->chroot, 'grep' => '/usr/bin/grep', 'script' => "{$this->dir}/sbin/script"], $module, $observer, FALSE, $moved, $observer,
+			fn () => file_put_contents("{$this->dir}/calls", "configure\n", FILE_APPEND));
+	}
+
+	/** The script itself in place of its stand-in. $first: commands before it runs. */
+	private function useTheScript(string $first = ''): void
+	{
+		$this->tool('script', "echo \"script \$*\" >> {$this->dir}/calls\n{$first}\nmkdir -p {$this->dir}/pkg\n"
+			. "exec env -u PFB_SOURCED pfbowner=" . posix_geteuid() . " errorlog={$this->dir}/error.log pfbchroot={$this->chroot} pfbpkgdir={$this->dir}/pkg"
+			. ' sh ' . escapeshellarg((string) realpath(self::PKG . '/pfblockerng.sh')) . ' "$@"');
+	}
+
+	/** nullfs in place of its stand-in: the mount table gets the real path, and the calls whether that is the folder's own place. */
+	private function useAMountTable(): void
+	{
+		$this->tool('mount_nullfs', "for a; do from=\$to; to=\$a; done; real=\$(realpath \"\$to\") || exit 1\n"
+			. "echo \"\$from on \$real (nullfs, local)\" >> {$this->dir}/table\n"
+			. "if [ \"\$real\" = \"\$to\" ]; then echo \"mount \$to\"; else echo \"elsewhere \$to\"; fi >> {$this->dir}/calls");
 	}
 
 	public function testTheHookMountsOnFoldersAtTheirOwnPlaces(): void
@@ -172,14 +193,80 @@ final class UnboundMountFoldersTest extends TestCase
 		[$restart, $log] = $this->runUpdateStep();
 
 		$this->assertTrue($restart);
-		$this->assertSame(['script dnsbl_cache mounts', 'mount usr/local/bin', 'mount usr/local/lib'], $this->calls());
+		$this->assertSame(['script dnsbl_cache mounts', ...self::REQUIRED], $this->calls());
 		$this->assertStringNotContainsString('own place', $log);
 	}
 
-	public function testAnUpdateDoesNothingWhileBothFoldersAreMounted(): void
+	/** pfB-DNS alone gives Unbound the observer, which starts without lib. */
+	public function testAnUpdateWithPfbDnsMountsOnlyThePythonFolders(): void
+	{
+		$this->runUpdateStep(module: FALSE, observer: TRUE);
+
+		$this->assertSame(['script dnsbl_cache mounts', 'mount usr/local/bin', 'mount usr/local/lib'], $this->calls());
+	}
+
+	/** As on a box that was only upgraded, or where DNSBL was switched on: the second Update has nothing to do, and the hook leaves lib. */
+	public function testLibIsMountedOnce(): void
+	{
+		$this->useTheScript();
+		$this->useAMountTable();
+
+		$this->assertTrue($this->runUpdateStep()[0]);
+		$this->assertSame(['script dnsbl_cache mounts', ...self::REQUIRED], $this->calls());
+		$this->assertSame([], $this->runHook());
+		$this->assertSame([FALSE, ''], $this->runUpdateStep());
+		$this->assertSame(['mount dev', 'mount var/log/pfblockerng', 'mount usr/local/share/GeoIP'], array_slice($this->calls(), 4));
+	}
+
+	/** Only lib is a link. The folders are at their own places before pfSense starts the Resolver again, and the stage keeps them. */
+	public function testALinkAtLibIsReplacedBeforeTheMountsAndTheNextStart(): void
 	{
 		$this->makeFolders();
-		file_put_contents("{$this->dir}/table", "/usr/local/bin on {$this->chroot}/usr/local/bin (nullfs)\n/usr/local/lib on {$this->chroot}/usr/local/lib (nullfs)\n");
+		rmdir("{$this->chroot}/lib");
+		symlink("{$this->dir}/outside", "{$this->chroot}/lib");
+		$this->useTheScript();
+		$this->useAMountTable();
+		file_put_contents("{$this->dir}/table", "/usr/local/bin on {$this->chroot}/usr/local/bin (nullfs)\n"
+			. "/usr/local/lib on {$this->chroot}/usr/local/lib (nullfs)\n/lib on {$this->dir}/outside (nullfs)\n");
+
+		[$restart, $log] = $this->runUpdateStep(moved: TRUE);
+
+		$this->assertTrue($restart);
+		$this->assertStringNotContainsString('own place', $log);
+		$this->assertSame(['script dnsbl_cache mounts', 'mount lib', 'configure'], $this->calls());
+		$inode = fileinode("{$this->chroot}/lib");
+		exec("{$this->dir}/sbin/script dnsbl_cache stage 2>&1");
+		clearstatcache();
+		$this->assertFalse(is_link("{$this->chroot}/lib"));
+		$this->assertSame($inode, fileinode("{$this->chroot}/lib"));
+	}
+
+	/** The links stay when no folder can be made, so the mounts go through them. The stage after that keeps the links. */
+	public function testWhatWasMountedThroughALinkStaysReachable(): void
+	{
+		foreach (['usr', 'lib'] as $name) {
+			mkdir("{$this->dir}/outside/{$name}");
+			symlink("{$this->dir}/outside/{$name}", "{$this->chroot}/{$name}");
+		}
+		mkdir("{$this->dir}/full");
+		file_put_contents("{$this->dir}/full/mkdir", "#!/bin/sh\nexit 1\n");
+		chmod("{$this->dir}/full/mkdir", 0755);
+		$this->useTheScript("[ -e {$this->dir}/works ] || PATH={$this->dir}/full:\$PATH");
+		$this->useAMountTable();
+
+		$this->runUpdateStep(moved: TRUE);
+
+		$this->assertSame(['script dnsbl_cache mounts', 'elsewhere usr/local/bin', 'elsewhere usr/local/lib', 'elsewhere lib', 'configure'], $this->calls());
+		touch("{$this->dir}/works");
+		exec("{$this->dir}/sbin/script dnsbl_cache stage 2>&1");
+		$this->assertTrue(is_link("{$this->chroot}/usr") && is_link("{$this->chroot}/lib"));
+	}
+
+	public function testAnUpdateDoesNothingWhileTheFoldersAreMounted(): void
+	{
+		$this->makeFolders();
+		file_put_contents("{$this->dir}/table", "/usr/local/bin on {$this->chroot}/usr/local/bin (nullfs)\n"
+			. "/usr/local/lib on {$this->chroot}/usr/local/lib (nullfs)\n/lib on {$this->chroot}/lib (nullfs)\n");
 
 		$this->assertSame([FALSE, ''], $this->runUpdateStep());
 		$this->assertSame([], $this->calls());
@@ -202,9 +289,9 @@ final class UnboundMountFoldersTest extends TestCase
 		];
 	}
 
-	/** The Resolver does not start without the Python library, so these two are mounted in every case. */
+	/** The Resolver does not start without the Python library and lib, so these are mounted in every case. */
 	#[DataProvider('foldersThatStayWrong')]
-	public function testAnUpdateMountsThePythonFoldersWhateverTheirState(callable $make, bool $elsewhere): void
+	public function testAnUpdateMountsWhatTheResolverNeedsWhateverTheState(callable $make, bool $elsewhere): void
 	{
 		$make($this->chroot, "{$this->dir}/outside");
 
@@ -212,7 +299,7 @@ final class UnboundMountFoldersTest extends TestCase
 
 		$this->assertTrue($restart);
 		$mounts = array_values(array_filter($this->calls(), static fn (string $call): bool => str_starts_with($call, 'mount ')));
-		$this->assertSame(['mount usr/local/bin', 'mount usr/local/lib'], $mounts);
+		$this->assertSame(self::REQUIRED, $mounts);
 		$this->assertSame($elsewhere ? 2 : 0, substr_count($log, 'not at its own place'));
 	}
 
@@ -223,6 +310,6 @@ final class UnboundMountFoldersTest extends TestCase
 		[, $log] = $this->runUpdateStep(dnsbldir: "{$this->dir}/linked");
 
 		$this->assertStringNotContainsString('own place', $log);
-		$this->assertCount(3, $this->calls());
+		$this->assertCount(4, $this->calls());
 	}
 }

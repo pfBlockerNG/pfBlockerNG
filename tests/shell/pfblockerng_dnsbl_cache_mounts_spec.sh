@@ -79,16 +79,19 @@ Describe 'pfblockerng.sh dnsbl_cache makes the folders for the mounts'
 
   Describe 'something else has the name of a folder'
     Parameters
-      stage  usr                 link
-      stage  var                 link
-      stage  lib                 link
-      stage  dev                 link
-      mounts usr                 link
-      mounts dev                 link
-      mounts dev                 dangling
-      mounts lib                 file
-      stage  usr/local/lib       link
-      mounts var/log/pfblockerng link
+      stage  var                   link
+      stage  dev                   link
+      stage  dev                   file
+      stage  usr/local/share       link
+      stage  usr/local/share/GeoIP link
+      mounts usr                   link
+      mounts usr/local             file
+      mounts usr/local/bin         link
+      mounts usr/local/lib         link
+      mounts lib                   link
+      mounts lib                   file
+      mounts dev                   dangling
+      mounts var/log/pfblockerng   link
     End
 
     It "$1 puts a folder at $2 in place of a $3, and leaves alone what it points to"
@@ -101,22 +104,89 @@ leftovers:0
     End
   End
 
+  # The Resolver does not start without the mounts on these. A mount can be behind a link here, and only "mounts" is followed
+  # by new ones. $1: a name, $2: what is there. Every other verb runs, then "mounts".
+  left_alone() (
+    setup_mounts
+    case "$1" in */*) mkdir -p "${pfbchroot}/${1%/*}" ;; esac
+    if [ "$2" = link ]; then ln -s "${sandbox}/outside" "${pfbchroot}/$1"; else echo 'CONTENT' > "${pfbchroot}/$1"; fi
+    before="$(command stat -c '%i %F' "${pfbchroot}/$1")"
+    run stage
+    grep -c "${pfbchroot}/$1 " "${errorlog}"
+    wc -l < "${errorlog}" | tr -d ' '
+    for _v in own teardown save restore remove; do dnsbl_cache "${_v}" >/dev/null 2>&1; done
+    [ "$(command stat -c '%i %F' "${pfbchroot}/$1")" = "${before}" ] && echo 'left as it is'
+    echo "outside:$(ls -A "${sandbox}/outside" | wc -l | tr -d ' ')"
+    good_folders | grep -v '^usr\|^lib' | paste -sd' ' -
+    run mounts
+    all_good
+    rm -rf "${sandbox}"
+  )
+
+  Describe 'no folder has a name the Resolver cannot start without'
+    Parameters
+      usr           link
+      usr/local     link
+      usr/local/bin link
+      usr/local/lib link
+      lib           link
+      usr           file
+      lib           file
+    End
+
+    It "only mounts replaces the $2 at $1, stage leaves it and says so"
+      When call left_alone "$1" "$2"
+      The output should equal 'status:1
+1
+1
+left as it is
+outside:0
+var var/log var/log/pfblockerng dev
+status:0
+all folders'
+    End
+  End
+
+  # The first step fails for a moment, for example on a full disk. The mounts were then made through the link.
+  stage_after_failed_mounts() (
+    setup_mounts
+    ln -s "${sandbox}/outside" "${pfbchroot}/lib"
+    mkdir() { [ "$(last_of "$@")" != "${pfbchroot}/lib" ] && command mkdir "$@"; }
+    run mounts
+    unset -f mkdir
+    run stage
+    [ -L "${pfbchroot}/lib" ] && echo 'the link stays'
+    rm -rf "${sandbox}"
+  )
+
+  It 'stage keeps a link the mounts step could not replace'
+    When call stage_after_failed_mounts
+    The output should equal 'status:1
+status:1
+the link stays'
+  End
+
+  # $1: the verb. At the boot of a RAM disk restore finds nothing at all.
   empty_chroot() (
     setup_mounts
     rmdir "${pfbchroot}"
-    run mounts
+    run "$1"
     all_good
     find "${pfbchroot}" -prune -perm 1775 | wc -l | tr -d ' '
     [ -e "${errorlog}" ] || echo 'nothing logged'
     rm -rf "${sandbox}"
   )
 
-  It 'mounts makes the folder of the Resolver and all folders in it, and nothing else'
-    When call empty_chroot
-    The output should equal 'status:0
+  Describe 'nothing is there'
+    Parameters:value mounts stage restore
+
+    It "$1 makes the folder of the Resolver and all folders in it"
+      When call empty_chroot "$1"
+      The output should equal 'status:0
 all folders
 1
 nothing logged'
+    End
   End
 
   # $1: the folder with the mode or the owner of $2.

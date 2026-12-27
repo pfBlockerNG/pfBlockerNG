@@ -21613,35 +21613,34 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	}
 
 	// Mount lib and bin folders
-	$base_py = '/usr/local';
-
+	// Unbound does not start without the Python folders, nor without /lib when it loads the DNSBL module.
 	$log = '';
 	$prepared = FALSE;
-	foreach (array('/bin', '/lib') as $dir) {
-		$validate = exec("/sbin/mount | {$pfb['grep']} " . escapeshellarg("{$pfb['dnsbldir']}{$base_py}{$dir}") . " 2>&1");
+	foreach (array_merge(array('/usr/local/bin', '/usr/local/lib'), $module ? array('/lib') : array()) as $dir) {
+		$target = "{$pfb['dnsbldir']}{$dir}";
+		$validate = exec("/sbin/mount | {$pfb['grep']} " . escapeshellarg($target) . " 2>&1");
 
 		if (($module || $observer) && empty($validate)) {
 			if (!$prepared) {
-				// The stage comes later in the pass, so it cannot make the folders for these two mounts
+				// Only here a link or a file at these folders is replaced, so that the mounts follow. The stage leaves it.
 				exec(escapeshellarg($pfb['script']) . ' dnsbl_cache mounts >/dev/null 2>&1');
 				clearstatcache(TRUE);
 				$prepared = TRUE;
 			}
-			if (!is_dir("{$pfb['dnsbldir']}{$base_py}{$dir}")) {
-				$log .= "\n  Creating: {$pfb['dnsbldir']}{$base_py}{$dir}";
-				safe_mkdir("{$pfb['dnsbldir']}{$base_py}{$dir}");
+			if (!is_dir($target)) {
+				$log .= "\n  Creating: {$target}";
+				safe_mkdir($target);
 			}
-			// Mounted in every case: without the Python library the Resolver does not start
-			$place = realpath("{$pfb['dnsbldir']}{$base_py}{$dir}");
-			if ($place !== FALSE && $place !== realpath($pfb['dnsbldir']) . "{$base_py}{$dir}") {
-				$log .= "\n  [ {$pfb['dnsbldir']}{$base_py}{$dir} ] is not at its own place";
+			// Mounted in every case, also when the folder is at another place
+			$place = realpath($target);
+			if ($place !== FALSE && $place !== realpath($pfb['dnsbldir']) . $dir) {
+				$log .= "\n  [ {$target} ] is not at its own place";
 			}
 			$pfbpython = TRUE;
-			$log .= "\n  Mounting: /usr/local{$dir}";
-			exec("/sbin/mount_nullfs -o ro " . escapeshellarg("/usr/local{$dir}") . ' '
-				. escapeshellarg("{$pfb['dnsbldir']}{$base_py}{$dir}") . " 2>&1", $output, $retval);
+			$log .= "\n  Mounting: {$dir}";
+			exec('/sbin/mount_nullfs -o ro ' . escapeshellarg($dir) . ' ' . escapeshellarg($target) . ' 2>&1', $output, $retval);
 			if ($retval != 0) {
-				$log .= "\n  Failed to mount [ /usr/local{$dir} ] to [ {$pfb['dnsbldir']}{$base_py}{$dir} ]!";
+				$log .= "\n  Failed to mount [ {$dir} ] to [ {$target} ]!";
 			}
 		}
 	}

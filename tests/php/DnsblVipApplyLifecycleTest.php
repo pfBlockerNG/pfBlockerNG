@@ -269,7 +269,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$GLOBALS['pfb']['unbound_py_conf'] = "{$this->dir}/module.ini";
 		$grep = "{$this->dir}/mounted-grep";
 		$real_grep = escapeshellarg($GLOBALS['pfb']['grep']);
-		$mounts = escapeshellarg("{$this->dir}/usr/local/bin") . '|' . escapeshellarg("{$this->dir}/usr/local/lib");
+		$mounts = escapeshellarg("{$this->dir}/usr/local/bin") . '|' . escapeshellarg("{$this->dir}/usr/local/lib") . '|' . escapeshellarg("{$this->dir}/lib");
 		file_put_contents($grep, "#!/bin/sh\ncase \"\$1\" in\n{$mounts}) printf '%s\\n' \"\$1\" ;;\n*) exec {$real_grep} \"\$@\" ;;\nesac\n");
 		chmod($grep, 0755);
 		$GLOBALS['pfb']['grep'] = $grep;

@@ -391,7 +391,7 @@ aliastables() {
 # the rest); stage = own, then the SHIPPED set from /usr/local (the DNSBL pass and restore,
 # never save); teardown = own, then remove the other shipped files (DNSBL and pfB-DNS off);
 # remove = every shipped file (the package goes), and _include.inc stays;
-# mounts = the folder, and in it the folders the mounts go on (PHP asks before it mounts, stage does it too);
+# mounts = the folder, and in it the folders the mounts go on (only right before PHP mounts; stage makes the missing ones);
 # save = archive the GENERATED set plus exact TOP1M detector sidecars, with the caller holding
 # the publication lock; restore = boot earlyshellcmd, untar the cached files THEN stage.
 # Naming contract: a new generated file MUST keep the
@@ -611,7 +611,7 @@ dnsbl_cache() {
 				_f=''
 			fi
 		fi
-		if [ -n "${_f}" ]; then
+		if [ -n "${_f}" ] && ! dnsbl_cache_mounted "${_f}"; then
 			chown -hf root:unbound "${_f}" || true
 			chmod 0755 "${_f}" || _failed=1
 		fi
@@ -678,11 +678,24 @@ dnsbl_cache() {
 	}
 
 	# The folders the nullfs and devfs mounts go on, parents first. Nothing is done below one that is mounted or that failed.
+	# With $1 = stage a link or a file stays at the names the Resolver does not start without: it may use a mount behind it, and
+	# only an Update that mounts right after "mounts" can replace it.
 	dnsbl_cache_mounts() {
 		_status=0
 		_not=''
 		for _n in usr usr/local usr/local/bin usr/local/lib usr/local/share usr/local/share/GeoIP var var/log var/log/pfblockerng lib dev; do
 			case "${_n}" in "${_not:-/}"/*) continue ;; esac
+			case "${1:-}:${_n}" in
+				stage:usr|stage:usr/local|stage:usr/local/bin|stage:usr/local/lib|stage:lib)
+					_p="${pfbchroot}/${_n}"
+					if [ -L "${_p}" ] || { [ -e "${_p}" ] && [ ! -d "${_p}" ]; }; then
+						_status=1
+						_not="${_n}"
+						dnsbl_cache_log "${_p} is no folder. It stays until an Update mounts the folders of the DNS Resolver again"
+						continue
+					fi
+					;;
+			esac
 			if ! dnsbl_cache_folder "${_n}"; then
 				_status=1
 				dnsbl_cache_log "${_p} could not be made a folder of root's for the mounts of the DNS Resolver"
@@ -695,7 +708,7 @@ dnsbl_cache() {
 	dnsbl_cache_stage() {
 		dnsbl_cache_own
 		_failed="$?"
-		dnsbl_cache_mounts || _failed=1
+		dnsbl_cache_mounts stage || _failed=1
 		# Basename list, split on spaces the same way the teardown loop is.
 		# shellcheck disable=SC2086
 		dnsbl_cache_stage_files ${PFB_PY_SHIPPED} || _failed=1
