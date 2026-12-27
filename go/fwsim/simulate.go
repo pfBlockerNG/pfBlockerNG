@@ -238,6 +238,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		}
 		if rule != nil {
 			s.Rule = rule.ID
+			s.Label = rule.Label
 			s.assume(rule)
 		}
 		return r.step(s)

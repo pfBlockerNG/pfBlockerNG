@@ -109,8 +109,10 @@ type Skipped struct {
 // address and the client's is not known, so that it may be another User.
 type Explanation struct {
 	Client
-	Skipped    []Skipped `json:"skipped,omitempty"`
-	MACUnknown bool      `json:"macUnknown,omitempty"`
+	MatchedBy    string              `json:"matchedBy,omitempty"`    // how the client matched: "mac", "ip", or "cidr"
+	PolicyGroups map[string][]string `json:"policyGroups,omitempty"` // active non-Baseline policy ID -> matched group IDs
+	Skipped      []Skipped           `json:"skipped,omitempty"`
+	MACUnknown   bool                `json:"macUnknown,omitempty"`
 }
 
 // FieldError is one refused field of a Config, named as the settings projection policy/clients names it, and why.

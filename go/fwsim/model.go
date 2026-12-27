@@ -62,6 +62,7 @@ const (
 
 type Rule struct {
 	ID     string // the platform's own key, handed back untouched; the evaluator never compares it
+	Label  string // human-readable rule description from the platform, if available
 	Match  Match
 	Action Action
 	Final  bool // ends the list, or its Group, when the rule matches
@@ -204,6 +205,7 @@ type Step struct {
 	Kind    StepKind
 	Action  Action
 	Rule    string   // ID of what decided: a rule, the list's default or the route; with Why, the rule that cannot be told
+	Label   string   `json:",omitempty"` // human-readable description of Rule, if available
 	Why     string   // a code for why the step is unknown, "" when it is known
 	Default bool     // the list's default decided
 	Reset   bool     // a Reject answers with a TCP reset

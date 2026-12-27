@@ -106,6 +106,29 @@ func (s step) id(kind uint8) string {
 	return fmt.Sprintf("%s/%d", path.Join(kinds[kind], s.anchor), s.Nr)
 }
 
+// ruleLabel extracts pfSense's human-readable rule description from pf's rule labels, preferring descr= and ignoring metadata labels.
+func ruleLabel(labels []string) string {
+	first := ""
+	for _, l := range labels {
+		if l == "" || l == "USER_RULE" {
+			continue
+		}
+		if strings.HasPrefix(l, "descr=") {
+			return strings.TrimPrefix(l, "descr=")
+		}
+		if strings.HasPrefix(l, "id:") || strings.HasPrefix(l, "id=") ||
+			strings.HasPrefix(l, "s:") || strings.HasPrefix(l, "s=") ||
+			strings.HasPrefix(l, "gw:") || strings.HasPrefix(l, "gw=") ||
+			strings.HasPrefix(l, "tags:") || strings.HasPrefix(l, "tags=") {
+			continue
+		}
+		if first == "" {
+			first = strings.TrimPrefix(l, "USER_RULE: ")
+		}
+	}
+	return first
+}
+
 // steps lists the rules of the kind with those of an anchor in the place of the rule that steps into it. One with a condition
 // or an effect of its own stays instead, as unknown.
 func (c converter) steps(kind uint8) (out []step) {
@@ -207,6 +230,7 @@ func (c converter) common(kind uint8, r step, at fwsim.Point) (rule fwsim.Rule, 
 		return rule, false
 	}
 	rule.ID = r.id(kind)
+	rule.Label = ruleLabel(r.Labels)
 	m := &rule.Match
 	if r.Iface != "" {
 		ends := &m.In
