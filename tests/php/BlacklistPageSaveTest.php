@@ -142,6 +142,52 @@ final class BlacklistPageSaveTest extends TestCase
 		$this->assertFalse($result['returned'], 'redirected as saved');
 	}
 
+	/** @return array<string, array{?string, string, string, ?string}> stored switch, stored frequency ('' none), posted switch, frequency saved */
+	public static function firstUses(): array
+	{
+		return [
+			'turned on for the first time'          => [NULL, '', 'Enable', 'EveryDay'],
+			'turned on, once saved without it'      => ['Disable', '', 'Enable', 'EveryDay'],
+			'already on without one keeps Never'    => ['Enable', '', 'Enable', 'Never'],
+			'turned on with Never stored'           => ['Disable', 'Never', 'Enable', 'Never'],
+			'turned on with Weekly stored'          => ['Disable', 'Weekly', 'Enable', 'Weekly'],
+			'left off'                              => ['Disable', '', 'Disable', ''],
+		];
+	}
+
+	/** Issue #6101: the select saves alone, so the frequency of a first use is saved with it: once a day. A stored one stays. */
+	#[DataProvider('firstUses')]
+	public function testTurningTheCategoriesOnSavesAFrequencyWhenNoneIsStored(?string $enable, string $stored, string $posted, string $saved): void
+	{
+		$root = 'installedpackages/pfblockerngblacklist';
+		$config = ["{$root}/blacklist_enable" => (string) $enable, "{$root}/blacklist_freq" => $stored];
+
+		$result = $this->worker('plain', ['arm' => 'auto', 'post' => ['blacklist_enable' => $posted], 'config' => $config]);
+
+		$this->assertSame([], $result['inputErrors']);
+		$section = self::blacklist($result['disk']);
+		$this->assertSame([$posted, $saved], [$section['blacklist_enable'], $section['blacklist_freq']]);
+	}
+
+	/** Issue #6101: the form shows a first use once a day, and an installation that has the categories on without a frequency as it runs: Never. */
+	public function testTheFormShowsTheFrequencyThatApplies(): void
+	{
+		$this->assertSame('EveryDay', pfb_dnsbl_blacklist_frequency([]));
+		$this->assertSame('EveryDay', pfb_dnsbl_blacklist_frequency(['blacklist_enable' => 'Disable', 'blacklist_freq' => '']));
+		$this->assertSame('Never', pfb_dnsbl_blacklist_frequency(['blacklist_enable' => 'Enable']));
+		$this->assertSame('Never', pfb_dnsbl_blacklist_frequency(['blacklist_enable' => 'Disable', 'blacklist_freq' => 'Never']));
+		$this->assertSame('06hours', pfb_dnsbl_blacklist_frequency(['blacklist_enable' => 'Enable', 'blacklist_freq' => '06hours']));
+	}
+
+	public function testASaveTakesEveryUpdateFrequencyOfAGroup(): void
+	{
+		foreach (PFB_CORE_FEED_CRON as $frequency) {
+			$result = $this->worker('plain', ['post' => ['blacklist_freq' => $frequency]]);
+
+			$this->assertSame($frequency, self::blacklist($result['disk'])['blacklist_freq']);
+		}
+	}
+
 	public function testALanguageOnlyPostIsWritten(): void
 	{
 		// Given a POST carrying the Language select alone (the form always sends Enable with it; a crafted request need not)

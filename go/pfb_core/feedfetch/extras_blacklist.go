@@ -42,12 +42,18 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 	base := filepath.Join(x.Dir, x.Download)
 	raw := base + ".raw"
 	defer os.Remove(raw)
-	_, t, r := f.extrasFetch(ctx, req, raw)
+	name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(base), ".tar.gz"), ".tar")
+	// Asked only when it changed (issue #6101): the validators are those of the categories in use, written once these are published.
+	var cond *validators
+	if entries, err := os.ReadDir(filepath.Join(cfg.DBDir, name)); err == nil && len(entries) > 0 && !cfg.Force {
+		cond = readValidators(Feed{Dir: x.Dir, Name: x.Download})
+	}
+	_, t, r := f.extrasFetch(ctx, req, raw, cond)
 	if r != nil {
 		return *r
 	}
 	if t.status == 304 {
-		if _, err := os.Stat(base + ".orig"); err == nil {
+		if _, err := os.Stat(base + ".orig"); err == nil || cond != nil {
 			return accepted
 		}
 		return transferRefused(304)
@@ -75,7 +81,6 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 	if rename(raw, base) != nil {
 		return publishRefused
 	}
-	name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(base), ".tar.gz"), ".tar")
 	if !wordName(name) {
 		return refused("extract", "invalid_filename", name)
 	}
@@ -93,10 +98,11 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 	}); !r.OK {
 		return r
 	}
-	// No reader takes the change-detection sidecars of a category archive (issue #2738).
-	for _, sfx := range []string{".orig", ".xxhash128", ".md5"} {
+	// No reader takes the other change-detection sidecars of a category archive (issue #2738).
+	for _, sfx := range []string{".orig", ".xxhash128", ".md5", ".orig.etag", ".orig.lastmod"} {
 		os.Remove(base + sfx)
 	}
+	writeValidatorsAt(base+".orig", t.etag, t.lastMod)
 	return accepted
 }
 

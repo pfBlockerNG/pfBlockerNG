@@ -3351,7 +3351,7 @@ const PFB_CORE_SETTINGS_METRICS_LOCK_WAIT = 2.0;
 const PFB_CORE_SETTINGS_SQLITE_WAIT_MS = 500;
 // issue #3937: Core's feed projections, each over one config.xml section of groups, in the protocol's order
 const PFB_CORE_FEED_SECTIONS = ['feeds/ipv4' => 'pfblockernglistsv4', 'feeds/ipv6' => 'pfblockernglistsv6', 'feeds/dnsbl' => 'pfblockerngdnsbl'];
-// The Groups editor's update frequencies, and its feed states (native => stored)
+// The Groups editor's update frequencies, which are also those of DNSBL Category, and its feed states (native => stored)
 const PFB_CORE_FEED_CRON = ['Never', '01hour', '02hours', '03hours', '04hours', '06hours', '08hours', '12hours', 'EveryDay', 'Weekly'];
 const PFB_CORE_FEED_STATES = ['enabled' => 'Enabled', 'disabled' => 'Disabled', 'hold' => 'Hold', 'flex' => 'Flex'];
 // issue #5692: a feed's ID in the feeds catalog, or none
@@ -7270,7 +7270,7 @@ function pfb_core_schedule_settings(?array $feeds = NULL, ?callable $interfaces 
 		'minute'            => pfb_core_schedule_token(PfbConfig::read('gen/pfb_schedule_minute'), 0, 45, 0, 15),
 		'groups'            => $groups,
 		'categoryUpdates'   => !empty($blacklist['blacklist_enable']) && $blacklist['blacklist_enable'] !== 'Disable',
-		'categoryFrequency' => in_array($blacklist['blacklist_freq'] ?? NULL, ['EveryDay', 'Weekly'], TRUE) ? $blacklist['blacklist_freq'] : 'Never',
+		'categoryFrequency' => in_array($blacklist['blacklist_freq'] ?? NULL, PFB_CORE_FEED_CRON, TRUE) ? $blacklist['blacklist_freq'] : 'Never',
 		'categoryProviders' => array_values(pfb_core_schedule_providers($blacklist)),
 	];
 }
@@ -7289,7 +7289,7 @@ function pfb_core_schedule_faults(mixed $value, array $current): array {
 	$list = static fn(mixed $v): ?string => is_array($v) && array_is_list($v) ? NULL : 'not a list';
 	$slot = ['weekday' => $int(1, 7), 'hour' => $int(0, 23), 'minute' => $int(0, 45, 15)];
 	$faults = pfb_core_object_faults($value, ['scheduledUpdates' => $bool] + $slot + ['groups' => $list, 'categoryUpdates' => $bool,
-		'categoryFrequency' => static fn(mixed $v): ?string => in_array($v, ['Never', 'EveryDay', 'Weekly'], TRUE) ? NULL : 'not a valid value',
+		'categoryFrequency' => static fn(mixed $v): ?string => in_array($v, PFB_CORE_FEED_CRON, TRUE) ? NULL : 'not a valid value',
 		'categoryProviders' => $list], 'schedule');
 	if (!is_array($value)) {
 		return $faults;
@@ -17011,6 +17011,12 @@ function pfb_dnsbl_policy_config(array $dconfig, array $groups): array {
 /** The one Blacklist-category logging projection: absent joins the Default/Override policy, '' stays the legacy VIP marker; issue #3539. */
 function pfb_dnsbl_blacklist_logging(array $blconfig): mixed {
 	return $blconfig['blacklist_logging'] ?? 'default';
+}
+
+/** The Update Frequency of the Blacklist categories: Once a day until their first use, and Never for those in use without a stored one, as they ran before (issue #6101). */
+function pfb_dnsbl_blacklist_frequency(array $blconfig): string {
+	$enable = $blconfig['blacklist_enable'] ?? '';
+	return ($blconfig['blacklist_freq'] ?? '') ?: (empty($enable) || $enable === 'Disable' ? 'EveryDay' : 'Never');
 }
 
 /**

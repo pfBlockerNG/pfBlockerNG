@@ -48,13 +48,14 @@ multi-select and re-check whatever category boxes the form currently renders):
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
 
 from .. import helpers
 from .render_oracle import PhpErrorLogGuard, input_errors_block
-from .webui import extract_csrf_token, looks_like_login_page
+from .webui import extract_csrf_token, looks_like_login_page, selected_options
 
 if TYPE_CHECKING:
     import requests
@@ -267,6 +268,32 @@ def test_blacklist_logging_select_coerces_bogus_to_default(
 #    The save builds item[] (one entry per provider) and stores the selected CSV.
 #    VALID category -> stored; clearing (omit the provider field) -> ''.
 # --------------------------------------------------------------------------- #
+
+
+def test_blacklist_frequency_offers_the_choices_of_a_group_and_starts_daily(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """Update Frequency offers the choices of a group, starts with Once a day, and stores its choice (issue #6101)."""
+    vm = smoke_vm
+    before = {path: (helpers.config_get(vm, path), _config_path_exists(vm, path)) for path in (CFG_ENABLE, CFG_FREQ)}
+    try:
+        for path in before:
+            _restore_scalar(vm, path, "", False)
+        page = webui.get(BLACKLIST_PAGE).text
+        select = re.search(r'<select[^>]*name="blacklist_freq".*?</select>', page, re.DOTALL)
+        assert select is not None, "the page has no Update Frequency"
+        offered = re.findall(r'<option value="([^"]*)"', select.group(0))
+        assert offered == [
+            "Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly",
+        ]  # fmt: skip
+        assert selected_options(page, "blacklist_freq") == ["EveryDay"]
+        _direct_post(webui, _save_payload(blacklist_freq="06hours"))
+        assert helpers.config_get(vm, CFG_FREQ) == "06hours"
+        assert selected_options(webui.get(BLACKLIST_PAGE).text, "blacklist_freq") == ["06hours"]
+    finally:
+        for path, (value, existed) in before.items():
+            _restore_scalar(vm, path, value, existed)
 
 
 def test_blacklist_provider_category_enable_and_clear(

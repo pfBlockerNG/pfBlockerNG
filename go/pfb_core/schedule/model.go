@@ -223,7 +223,7 @@ func RuntimeModel(general, sections map[string]any, extras *Extras) (Model, erro
 		}
 	}
 	if extras != nil {
-		if extras.BL.Cadence != "EveryDay" && extras.BL.Cadence != "Weekly" {
+		if _, known := cadenceHours[extras.BL.Cadence]; !known || extras.BL.Cadence == "Never" {
 			return reject("extras: 'bl' enabled/cadence is missing or invalid")
 		}
 		entries = append(entries,

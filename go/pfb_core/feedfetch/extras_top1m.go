@@ -299,7 +299,7 @@ func (f *Fetcher) top1mDownload(ctx context.Context, cfg ExtrasConfig, x Extra, 
 			return refused("fetch", "probe body could not be staged", ""), nil
 		}
 	} else {
-		_, t, r := f.extrasFetch(ctx, req, raw)
+		_, t, r := f.extrasFetch(ctx, req, raw, nil)
 		if r != nil {
 			return *r, nil
 		}

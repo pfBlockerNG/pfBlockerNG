@@ -100,7 +100,7 @@ The Default Schedule applies to:
 
 - a feed group without an enabled override;
 - the daily GeoIP/MaxMind/TOP1M/ASN refresh (`dcc`); and
-- the DNSBL Category refresh (`bl`), daily or weekly according to its existing cadence selector.
+- the DNSBL Category refresh (`bl`), at the frequency of its own selector.
 
 Calendar-scheduled Extras gain no override.
 
@@ -138,7 +138,7 @@ With override On for Weekly, all three components are required and strictly vali
 override On for another active cadence, hour and minute are required; a valid dormant weekday is
 preserved, otherwise it seeds from the current General default.
 
-DNSBL Category retains its existing Never/Daily/Weekly selector and uses the General default.
+DNSBL Category offers the frequencies of a feed group (#6101) and uses the General default.
 Extras and work without a current override gain none.
 
 ### Calendar occurrences and feed gates

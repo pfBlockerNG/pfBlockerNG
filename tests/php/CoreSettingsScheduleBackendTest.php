@@ -659,6 +659,27 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$this->assertSame('Never', $schedule['categoryFrequency']);
 	}
 
+	/** @return array<string, array{string}> */
+	public static function groupFrequencies(): array
+	{
+		$frequencies = ['Never', '01hour', '02hours', '03hours', '04hours', '06hours', '08hours', '12hours', 'EveryDay', 'Weekly'];
+		return array_combine($frequencies, array_map(static fn(string $frequency): array => [$frequency], $frequencies));
+	}
+
+	/** The DNSBL Category has the update frequencies of a group (issue #6101): each is read as it is stored, and written as Core sends it. */
+	#[DataProvider('groupFrequencies')]
+	public function testEveryUpdateFrequencyOfAGroupIsOneOfTheCategories(string $frequency): void
+	{
+		$other = $frequency === 'Weekly' ? 'EveryDay' : 'Weekly';
+		$this->arrange([self::BLACKLIST => ['blacklist_freq' => $frequency] + self::blacklist('Enable')]);
+		$this->assertSame($frequency, $this->read()['settings']['schedule']['categoryFrequency'], 'read as it is stored');
+
+		$this->arrange([self::BLACKLIST => ['blacklist_freq' => $other] + self::blacklist('Enable')]);
+		$before = $GLOBALS['config'];
+		$reply = $this->writeSchedule(static fn(array $s): array => ['categoryFrequency' => $frequency] + $s);
+		$this->assertWrittenOnly([self::BLACKLIST . '/blacklist_freq' => [$other, $frequency]], $before, $reply);
+	}
+
 	// ----- the functions work from the current schedule they are given -----
 
 	public function testTheFaultsKnowTheGroupsAndProvidersOfTheCurrentScheduleTheyAreGiven(): void

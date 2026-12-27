@@ -55,7 +55,8 @@ type ExtrasConfig struct {
 	ASNTable func(ctx context.Context)
 	// Detect is the dcc verb: the TOP1M row runs its change detector first and is downloaded only when it changed.
 	Detect bool
-	// Force downloads the TOP1M list without asking its source whether it changed (issue #5906); the other rows never ask.
+	// Force downloads the TOP1M list and the category archives without asking their source whether they changed (issue #5906); the other
+	// rows never ask.
 	Force bool
 }
 
@@ -168,15 +169,15 @@ func (f *Fetcher) extrasEntry(ctx context.Context, req Request) (*source, string
 	return src, ""
 }
 
-// extrasFetch is how every Extra starts: the entry gate, the proxy and the transfer to raw. It returns the source and the
+// extrasFetch is how every Extra starts: the entry gate, the proxy and the transfer to raw, conditional on cond (nil: not). It returns the source and the
 // transfer, or the refusal; a status the row does not accept is the caller's.
-func (f *Fetcher) extrasFetch(ctx context.Context, req Request, raw string) (*source, transfer, *Result) {
+func (f *Fetcher) extrasFetch(ctx context.Context, req Request, raw string, cond *validators) (*source, transfer, *Result) {
 	src, reason := f.extrasEntry(ctx, req)
 	if src == nil {
 		r := refused("fetch", reason, "")
 		return nil, transfer{}, &r
 	}
-	t := f.fetch(ctx, src, req, raw, nil)
+	t := f.fetch(ctx, src, req, raw, cond)
 	if t.reason != "" {
 		r := transferFailed(t)
 		return nil, t, &r
@@ -252,7 +253,7 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	base := filepath.Join(x.Dir, x.Download)
 	raw, target := base+".raw", filepath.Join(x.Dir, x.File)
 	defer os.Remove(raw)
-	src, t, r := f.extrasFetch(ctx, req, raw)
+	src, t, r := f.extrasFetch(ctx, req, raw, nil)
 	if r != nil {
 		return *r
 	}

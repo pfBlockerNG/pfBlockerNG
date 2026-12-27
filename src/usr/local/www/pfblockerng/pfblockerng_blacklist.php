@@ -115,7 +115,7 @@ $pconfig = array();
 $pconfig['blacklist_enable']		= $pfb['bconfig']['blacklist_enable']				?: 'Disable';
 $pconfig['blacklist_lang']		= $pfb['bconfig']['blacklist_lang']				?: 'EN';
 $pconfig['blacklist_selected']		= pfb_csv_list($pfb['bconfig']['blacklist_selected'] ?? NULL);
-$pconfig['blacklist_freq']		= $pfb['bconfig']['blacklist_freq']				?: 'Never';
+$pconfig['blacklist_freq']		= pfb_dnsbl_blacklist_frequency($pfb['bconfig']);
 $pconfig['blacklist_logging']		= pfb_dnsbl_group_logging(pfb_dnsbl_blacklist_logging($pfb['bconfig']));
 
 if (isset($blacklist_types)) {
@@ -142,7 +142,9 @@ if (isset($blacklist_types)) {
 $options_blacklist_enable	= ['Disable' => 'Disable', 'Enable' => 'Enable'];
 $options_blacklist_lang		= ['EN' => 'English', 'DE' => 'German', 'FR' => 'French', 'IT' => 'Italian',
 					'NL' => 'Dutch', 'PT' => 'Portuguese', 'ES' => 'Spanish', 'RU' => 'Russian'];
-$options_blacklist_freq		= ['Never' => 'Never', 'EveryDay' => 'Once a day', 'Weekly' => 'Weekly'];
+$options_blacklist_freq		= ['Never' => 'Never', '01hour' => 'Every hour', '02hours' => 'Every 2 hours', '03hours' => 'Every 3 hours',
+					'04hours' => 'Every 4 hours', '06hours' => 'Every 6 hours', '08hours' => 'Every 8 hours',
+					'12hours' => 'Every 12 hours', 'EveryDay' => 'Once a day', 'Weekly' => 'Weekly'];
 $options_blacklist_logging	= ['default' => 'Default'] + pfb_dnsbl_mechanism_labels();
 
 // Unconditional (not just inside the $_POST branch below): $input_errors is read
@@ -173,6 +175,11 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 		if (isset($_POST['blacklist_enable'])) {
 			if (!array_key_exists($_POST['blacklist_enable'], $options_blacklist_enable)) {
 				$_POST['blacklist_enable'] = 'Disable';
+			}
+			// issue #6101: Enable saves on its own, so the first one stores the frequency that the page shows
+			if ($_POST['blacklist_enable'] === 'Enable' && empty($pfb['bconfig']['blacklist_freq'])) {
+				$pfb['bconfig']['blacklist_freq'] = pfb_dnsbl_blacklist_frequency($pfb['bconfig']);
+				config_set_path('installedpackages/pfblockerngblacklist/blacklist_freq', $pfb['bconfig']['blacklist_freq']);
 			}
 			$pfb['bconfig']['blacklist_enable'] = $_POST['blacklist_enable'];
 			// foreign key: pfblockerngblacklist not in registry; write directly
@@ -426,8 +433,9 @@ $section->addInput(new Form_Select(
 	gettext('Update Frequency'),
 	$pconfig['blacklist_freq'],
 	$options_blacklist_freq
-))->setHelp('Default: <strong>Never</strong><br />
-	Select how often to download category databases. Runs at the <strong>Default Schedule</strong> time and weekday on <strong>General</strong>.')
+))->setHelp('Default: <strong>Once a day</strong><br />
+	Select how often to check for new category databases. A database is downloaded only when it changed.<br />
+	<strong>Once a day</strong> and <strong>Weekly</strong> run at the <strong>Default Schedule</strong> time and weekday on <strong>General</strong>.')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Select(

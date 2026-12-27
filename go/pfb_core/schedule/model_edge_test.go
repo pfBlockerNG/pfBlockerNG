@@ -156,6 +156,36 @@ func TestModelFromSettingsEnablesCategoryUpdatesFromALaterProvider(t *testing.T)
 	t.Errorf("extra:bl is not enabled: %+v", m.Entries)
 }
 
+// The DNSBL Category has the update frequencies of a group (issue #6101), with shared feeds (issue #6119) too.
+func TestModelFromSettingsTakesEveryFrequencyOfTheCategories(t *testing.T) {
+	for cadence := range cadenceHours {
+		sched := map[string]any{"scheduledUpdates": true, "weekday": 7.0, "hour": 0.0, "minute": 0.0, "groups": []any{}, "categoryUpdates": true,
+			"categoryFrequency": cadence, "categoryProviders": []any{map[string]any{"id": "ut1", "title": "UT1", "selected": true, "categories": "adult"}}}
+		use := []any{map[string]any{"kind": "category", "ref": "ut1/adult", "enabled": true}}
+		for name, dnsbl := range map[string]map[string]any{
+			"groups":       {"groups": []any{}},
+			"shared feeds": {"feeds": []any{}, "groups": []any{map[string]any{"name": "G", "action": "unbound", "entries": use}}},
+		} {
+			feeds := map[string]map[string]any{"feeds/ipv4": {"groups": []any{}}, "feeds/ipv6": {"groups": []any{}}, "feeds/dnsbl": dnsbl}
+			if name == "shared feeds" {
+				feeds["feeds/ipv4"]["feeds"], feeds["feeds/ipv6"]["feeds"] = []any{}, []any{}
+			}
+			m, err := ModelFromSettings(sched, feeds)
+			if err != nil {
+				t.Errorf("%s, %s: %v", name, cadence, err)
+				continue
+			}
+			want := Entry{ID: "extra:bl", Cadence: cadence, Enabled: true}
+			if cadence == "Never" {
+				want = Entry{ID: "extra:bl", Cadence: "EveryDay"}
+			}
+			if got := m.Entries[len(m.Entries)-1]; got != want {
+				t.Errorf("%s, %s: the entry is %+v, want %+v", name, cadence, got, want)
+			}
+		}
+	}
+}
+
 func TestBlacklistExtraHonorsEveryCommaJoinedSelection(t *testing.T) {
 	section := func(selected string, items ...any) map[string]any {
 		return map[string]any{"blacklist_enable": "Enable", "blacklist_freq": "EveryDay", "blacklist_selected": selected, "item": items}

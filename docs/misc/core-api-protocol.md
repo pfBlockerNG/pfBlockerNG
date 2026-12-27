@@ -962,7 +962,7 @@ projections, keyed by `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl`.
 | `minute` | int 0 to 45, a multiple of 15, `0` | `gen/pfb_schedule_minute` |
 | `groups` | list keyed by `id`, `[]` | the same groups as `feeds/*`, families in IPv4, IPv6, DNSBL order, config order within each |
 | `categoryUpdates` | bool, `false` | Blacklist `blacklist_enable` is not empty and not `Disable`, as the retired PHP runtime model read it; Core writes `Enable` or `Disable` |
-| `categoryFrequency` | enum `Never` `EveryDay` `Weekly`, `Never` | Blacklist `blacklist_freq` |
+| `categoryFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` | Blacklist `blacklist_freq` |
 | `categoryProviders` | list keyed by `id`, `[]` | Blacklist `item`, in config order |
 
 | Group field | Type, default |
@@ -1875,7 +1875,7 @@ or, for an Update that was interrupted, at which Core recorded it. A feed's is t
 Update deferred, and for a group set to `Never` too (issue #5886). An Update that asks the feed's source for
 nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, but for the schedule of a feed on `hold` that has its list and its saved download. So does a
 download that failed or a domain or AS
-list of which only a part was resolved. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
+list of which only a part was resolved. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers or was told that they had not changed (issue #6101). That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
 last Update, of any trigger, that asked MaxMind and in which every MaxMind download succeeded, an unchanged file included. TOP1M
 and the ASN data, which the same Extra downloads, do not count, whether they succeed or fail. A daily run that succeeds without asking
 MaxMind, as with no account or key saved, leaves that time as it is and is completed for the schedule. An item's `lastRun` is

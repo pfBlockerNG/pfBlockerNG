@@ -74,14 +74,12 @@ func sharedModel(sched map[string]any, feeds map[string]map[string]any) (Model, 
 	}
 	values := maps.Clone(feeds)
 	values["schedule"] = sched
-	used, bl := map[string]*feedset.List{}, BL{Cadence: "EveryDay"}
+	used, bl := map[string]*feedset.List{}, BL{}
 	for _, l := range feedset.Read(values, "").Lists {
 		used[l.ID()] = l
-		bl.Enabled = bl.Enabled || l.Origin == feedset.Category && (freq == "EveryDay" || freq == "Weekly")
+		bl.Enabled = bl.Enabled || l.Origin == feedset.Category
 	}
-	if freq == "Weekly" {
-		bl.Cadence = freq
-	}
+	bl = categoryJob(freq, bl.Enabled)
 	var entries []Entry
 	for _, family := range families {
 		list, _ := feeds["feeds/"+family]["feeds"].([]any)
@@ -200,7 +198,7 @@ func blacklistOf(sched map[string]any) (BL, error) {
 	updates, updatesOK := sched["categoryUpdates"].(bool)
 	freq, freqOK := sched["categoryFrequency"].(string)
 	providers, providersOK := sched["categoryProviders"].([]any)
-	if !updatesOK || !freqOK || !providersOK || (freq != "Never" && freq != "EveryDay" && freq != "Weekly") {
+	if _, known := cadenceHours[freq]; !updatesOK || !freqOK || !providersOK || !known {
 		return BL{}, errors.New("schedule: categoryUpdates, categoryFrequency or categoryProviders is not what the settings serve")
 	}
 	chosen := false
@@ -213,9 +211,13 @@ func blacklistOf(sched map[string]any) (BL, error) {
 		}
 		chosen = chosen || (selected && !phpEmpty(categories))
 	}
-	bl := BL{Enabled: updates && chosen && (freq == "EveryDay" || freq == "Weekly"), Cadence: "EveryDay"}
-	if freq == "Weekly" {
-		bl.Cadence = "Weekly"
+	return categoryJob(freq, updates && chosen), nil
+}
+
+// categoryJob is the extra:bl job at a frequency of the settings, used when a category is.
+func categoryJob(freq string, used bool) BL {
+	if freq == "Never" {
+		return BL{Cadence: "EveryDay"}
 	}
-	return bl, nil
+	return BL{Enabled: used, Cadence: freq}
 }

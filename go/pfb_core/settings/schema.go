@@ -232,8 +232,7 @@ func feeds(kind string) Projection {
 	group := []Field{
 		{Name: "name", Type: TypeString, Default: "", Pattern: name, Sanitize: stripWord},
 		{Name: "action", Type: TypeEnum, Default: "Disabled", Enum: actions},
-		{Name: "updateFrequency", Type: TypeEnum, Default: "Never",
-			Enum: []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"}},
+		{Name: "updateFrequency", Type: TypeEnum, Default: "Never", Enum: updateFrequencies},
 		{Name: "bindAddress", Type: TypeString, Default: ""},
 		{Name: "bindAddressV6", Type: TypeString, Default: ""},
 		{Name: "customList", Type: TypeString, Default: ""},

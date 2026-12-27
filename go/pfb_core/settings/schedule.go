@@ -26,9 +26,12 @@ func scheduleProjection() Projection {
 	return Projection{ID: "schedule", Fields: append(fields,
 		Field{Name: "groups", Type: TypeList, Default: []any{}, Key: "id", Items: group},
 		Field{Name: "categoryUpdates", Type: TypeBool, Default: false},
-		Field{Name: "categoryFrequency", Type: TypeEnum, Default: "Never", Enum: []string{"Never", "EveryDay", "Weekly"}},
+		Field{Name: "categoryFrequency", Type: TypeEnum, Default: "Never", Enum: updateFrequencies},
 		Field{Name: "categoryProviders", Type: TypeList, Default: []any{}, Key: "id", Items: provider})}
 }
+
+// updateFrequencies are the choices of a feed group, a shared feed and the DNSBL categories (issue #6101).
+var updateFrequencies = []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"}
 
 // slotFields is a schedule slot: Sunday 00:00 by default, on the quarter hour.
 func slotFields() []Field {

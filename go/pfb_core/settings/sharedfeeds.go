@@ -46,8 +46,7 @@ func sharedFeeds(kind string) Projection {
 		{Name: "credentials", Type: TypeString, Default: "", Pattern: `^[^\p{C}<>"/?#]*$`, Secret: true}, // / ? # end a userinfo
 		{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
 		{Name: "postScript", Type: TypeString, Default: "", Pattern: script},
-		{Name: "updateFrequency", Type: TypeEnum, Default: "Never",
-			Enum: []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"}},
+		{Name: "updateFrequency", Type: TypeEnum, Default: "Never", Enum: updateFrequencies},
 		{Name: "ownTime", Type: TypeBool, Default: false}, // off: the Default Schedule
 		{Name: "bindAddress", Type: TypeString, Default: ""},
 		{Name: "bindAddressV6", Type: TypeString, Default: ""},
