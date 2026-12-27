@@ -184,6 +184,7 @@ var csvModule = &starlarkstruct.Module{Name: "csv", Members: starlark.StringDict
 			return nil, fmt.Errorf("%s: more than one line", b.Name())
 		}
 		csvBuffer.Reset(strings.NewReader(line))
+		defer csvBuffer.Reset(nil) // or it holds the line, and with it the whole list, until the next call
 		r := csv.NewReader(csvBuffer)
 		r.LazyQuotes = true
 		fields, err := r.Read()

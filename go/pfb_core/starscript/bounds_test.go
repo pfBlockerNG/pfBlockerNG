@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.starlark.net/starlark"
 )
 
 // readInput reads an input up to its ceiling and refuses one byte more.
@@ -175,5 +177,24 @@ func TestJSONDecodeTakesUpTo2000000ContainersAnd20000000Values(t *testing.T) {
 				t.Fatalf("jsonRefusal = %v, want %q (\"\" = taken)", err, tc.want)
 			}
 		})
+	}
+}
+
+// WHEN csv.read_row() has read a line THEN it holds the line no longer: a line is a part of the whole list, which it would keep in memory.
+func TestReadRowHoldsNoLineItHasRead(t *testing.T) {
+	const size = 32 << 20
+	held := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := held()
+	list := "a,b\n" + strings.Repeat("x", size)
+	if _, err := starlark.Call(new(starlark.Thread), csvModule.Members["read_row"], starlark.Tuple{starlark.String(list[:3])}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := held(); after > before+size/2 {
+		t.Errorf("%d MiB are held after the row was read", (after-before)>>20)
 	}
 }
