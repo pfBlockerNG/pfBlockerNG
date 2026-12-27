@@ -14,6 +14,7 @@ func TestATraceCanIgnoreWhatIsTemporary(t *testing.T) {
 	b.dns["control"], b.dns["groupPolicy"], b.dns["groupPolicyBypassList"] = true, true, listOf("cidr", parent)
 	b.set.Whitelist = []string{"spared.example"}
 	b.with(kid, layer("p.kid", []string{"games.example"}, func(l *Layer) { l.Set.Whitelist = []string{"listed.example"} }))
+	b.with("192.0.2.77", Layer{ID: "p.bypass", Bypass: true}) // a policy without a layer
 	f := b.open(t)
 	control := func(command ...string) {
 		t.Helper()
@@ -48,6 +49,7 @@ func TestATraceCanIgnoreWhatIsTemporary(t *testing.T) {
 	f.SetUnlocks(nil)
 	check("nothing temporary", other, "ads.example", "block", "block")
 	check("on the settings' bypass list", parent, "ads.example", "allowed", "allowed")
+	check("in a policy that bypasses all", "192.0.2.77", "ads.example", "allowed", "allowed")
 	control("addbypass", other)
 	check("bypassed by a command", other, "ads.example", "allowed", "block")
 	check("bypassed by a command for another client", parent, "ads.example", "allowed", "allowed")

@@ -270,10 +270,15 @@ func (a *allowRule) take(band int, rule string, unlock bool) {
 
 // takeWhite takes the whitelist entry that allows name: an unlock only where no lasting entry is as strong.
 func (a *allowRule) takeWhite(name string, containers matcherContainers) {
-	band, rule := whitelistLookupRule(name, containers.ownWhiteDB)
-	a.take(band, rule, false)
-	band, rule = whitelistLookupRule(name, containers.whiteDB)
-	a.take(band, rule, true)
+	band, rule := whitelistLookupRule(name, containers.whiteDB) // the lasting entries too
+	if band <= a.band {
+		return
+	}
+	own, lasting := whitelistLookupRule(name, containers.ownWhiteDB)
+	if own == band {
+		rule = lasting
+	}
+	*a = allowRule{band, rule, own < band}
 }
 
 // resolveNumericAllow is the numeric band resolution (ADR.md SS2): the strongest ALLOW, which overrides the matched BLOCK (the
