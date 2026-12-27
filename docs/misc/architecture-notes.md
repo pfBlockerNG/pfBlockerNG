@@ -928,7 +928,11 @@ downloaded all the same, and the next Update that can save applies them. Only a 
 database and the journal are kept and a new database is made, and a read-only open leaves both as they are. SQLite does not read a journal under that name. The lock is
 `/var/run/pfb_stats_db.lock`. The installed files, `unbound.conf`, the files it includes by name and `leases/` are
 root's. `dnsbl_cache stage`, `own` (RAM-disk boot) and `teardown` (DNSBL and pfB-DNS off) see to that; pfSense sets the owner of the
-folder only when it creates it. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes
+folder only when it creates it. The folders the nullfs and devfs mounts go on (`lib`, `dev`, and the ones below `usr` and `var`) are root's real folders:
+the stage, and an Update before it mounts the Python folders (`dnsbl_cache mounts`), replace a link or a file there and take over a
+folder with another owner where it is. None is moved or removed, because a mount can be below it. A mount of `lib`, `dev`, the log folder or
+GeoIP that would land somewhere else is left out and logged; the two Python folders are mounted in every case, because Unbound does not start
+without them. Recursive removals there use `rm -x`. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes
 the installed files with the package. A configuration file with another owner is written again with the same content. When one is missing
 (`dhcpleases_entries.conf` is only made empty), is no regular file or has a second name, or when `unbound.conf` is empty, all of them
 start over: `unbound.conf` then holds only an `include:` of a file that does not exist. Unbound does not start with that (with an empty
