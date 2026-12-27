@@ -409,7 +409,6 @@ dnsbl_cache() {
 	pfbdb="${pfbdb:-/var/db/pfblockerng}"
 	dnsblarchive="${dnsblarchive:-/usr/local/etc/pfb_dnsbl_cache.tar}"
 	pathtar="${pathtar:-/usr/bin/tar}"
-	pathmount="${pathmount:-/sbin/mount}"
 	errorlog="${errorlog:-/var/log/pfblockerng/error.log}"
 
 	# The shipped (static) DNSBL Python files + their launcher -- the ONE definition of the set.
@@ -430,6 +429,30 @@ dnsbl_cache() {
 	if rm -fx 2>/dev/null; then
 		_rmopt=-rfx
 	fi
+	# FreeBSD's stat takes a format with -f, GNU's with -c. GNU's -f fails here.
+	_statopt=-c
+	if stat -f %d . >/dev/null 2>&1; then
+		_statopt=-f
+	fi
+
+	# Whether something is mounted at $1: its device is not the one of the folder it is in. 2: stat cannot tell.
+	dnsbl_cache_mounted() {
+		_dev="$(stat "${_statopt}" %d "${1}" 2>/dev/null)"
+		_in="$(stat "${_statopt}" %d "${1%/*}/." 2>/dev/null)"
+		if [ -z "${_dev}" ] || [ -z "${_in}" ]; then
+			return 2
+		fi
+		[ "${_dev}" != "${_in}" ]
+	}
+
+	# Remove $1 with all that is in it, but nothing through a mount. rm -x would go into one at $1 itself.
+	dnsbl_cache_remove() {
+		if dnsbl_cache_mounted "${1}"; then
+			dnsbl_cache_log "${1} was not removed, because something is mounted there"
+			return 1
+		fi
+		rm "${_rmopt}" "${1}"
+	}
 
 	# Rename the file $1, a name mktemp made, to $2. FreeBSD's mv puts it into a folder at $2, also with -h, and reports
 	# success. It is moved back then, and this fails.
@@ -460,7 +483,7 @@ dnsbl_cache() {
 				_aside="$(mktemp -d "${2%/*}/.${2##*/}.XXXXXX")" && mv "${2}" "${_aside}/${_aside##*/}"
 			fi
 			if dnsbl_cache_move "${_new}" "${2}"; then
-				[ -z "${_aside}" ] || rm "${_rmopt}" "${_aside}"
+				[ -z "${_aside}" ] || dnsbl_cache_remove "${_aside}"
 				return 0
 			fi
 			if [ -n "${_aside}" ]; then
@@ -486,7 +509,7 @@ dnsbl_cache() {
 		_hold="$(mktemp -d "${pfbchroot}/.XXXXXX")" || return 1
 		_base="${_hold##*/}"
 		if ! mv "$1" "${_hold}/${_base}"; then
-			rm "${_rmopt}" "${_hold}"
+			dnsbl_cache_remove "${_hold}"
 			return 1
 		fi
 		if [ -n "$(find "${_hold}/${_base}" -prune -type f -links 1 2>/dev/null)" ]; then
@@ -494,13 +517,13 @@ dnsbl_cache() {
 				if ! dnsbl_cache_move "${_hold}/${_base}" "$1"; then
 					return 1
 				fi
-				rm "${_rmopt}" "${_hold}"
+				dnsbl_cache_remove "${_hold}"
 				return 1
 			fi
 		else
 			_drop=1
 		fi
-		rm "${_rmopt}" "${_hold}"
+		dnsbl_cache_remove "${_hold}"
 	}
 
 	# A file of root's with one name stays. A file of unbound's, or of root's that others or the group can read, is copied.
@@ -514,7 +537,7 @@ dnsbl_cache() {
 		_status=0
 		if ! ln -P "$1" "${_hold}/${_base}"; then
 			if [ -d "$1" ] && [ ! -L "$1" ]; then
-				rm "${_rmopt}" "$1" || _status=1
+				dnsbl_cache_remove "$1" || _status=1
 			else
 				_status=1
 			fi
@@ -526,10 +549,10 @@ dnsbl_cache() {
 			if [ -n "${_kept}" ]; then
 				dnsbl_cache_put "${_hold}/${_base}" "$1" data || _status=1
 			else
-				rm "${_rmopt}" "$1" || _status=1
+				dnsbl_cache_remove "$1" || _status=1
 			fi
 		fi
-		rm "${_rmopt}" "${_hold}" || _status=1
+		dnsbl_cache_remove "${_hold}" || _status=1
 		return "${_status}"
 	}
 
@@ -582,7 +605,7 @@ dnsbl_cache() {
 		fi
 		_f="${pfbchroot}/leases"
 		if [ -z "$(find "${_f}" -prune -type d -user "${pfbowner:-0}" 2>/dev/null)" ]; then
-			rm "${_rmopt}" "${_f}"
+			dnsbl_cache_remove "${_f}"
 			if ! mkdir "${_f}"; then
 				_failed=1
 				_f=''
@@ -618,26 +641,26 @@ dnsbl_cache() {
 	}
 
 	# Make $1, a path in the folder, a real folder of root's. A folder is taken over where it is, never moved or removed:
-	# a mount can be below it. A mounted one is the host's and stays as it is. Anything else gives way to a new folder.
+	# a mount can be below it. A mounted one is the host's, with all that is in it. Anything else gives way to a new folder.
 	dnsbl_cache_folder() {
 		_p="${pfbchroot}/${1}"
-		if dnsbl_cache_closed "${_p}"; then
-			return 0
+		if [ -d "${_p}" ] && [ ! -L "${_p}" ]; then
+			if dnsbl_cache_mounted "${_p}"; then
+				_not="${1}"
+				return 0
+			elif [ "$?" != 1 ]; then
+				return 1
+			fi
+			if dnsbl_cache_closed "${_p}"; then
+				return 0
+			fi
+			_real="$(cd "${pfbchroot}" && pwd -P)/${1}"
+			# From inside the folder, so that nothing else gets the owner or the mode.
+			( cd "${_p}" && [ "$(pwd -P)" = "${_real}" ] && chown "${pfbowner:-0}" . && chmod 0755 . ) && dnsbl_cache_closed "${_p}"
+			return
 		fi
 		if [ ! -e "${_p}" ] && [ ! -L "${_p}" ]; then
 			mkdir -m 0755 "${_p}"
-			return
-		fi
-		if [ -d "${_p}" ] && [ ! -L "${_p}" ]; then
-			_real="$(cd "${pfbchroot}" && pwd -P)/${1}"
-			if ! _table="$("${pathmount}")" || [ -z "${_table}" ]; then
-				return 1
-			fi
-			case "${_table}" in
-				*" on ${_real} ("*) return 0 ;;
-			esac
-			# From inside the folder, so that nothing else gets the owner or the mode.
-			( cd "${_p}" && [ "$(pwd -P)" = "${_real}" ] && chown "${pfbowner:-0}" . && chmod 0755 . ) && dnsbl_cache_closed "${_p}"
 			return
 		fi
 		_hold="$(mktemp -d "${pfbchroot}/.XXXXXX")" || return 1
@@ -654,7 +677,7 @@ dnsbl_cache() {
 		return 1
 	}
 
-	# The folders the nullfs and devfs mounts go on, parents first. Nothing is done below a name that is still no folder.
+	# The folders the nullfs and devfs mounts go on, parents first. Nothing is done below one that is mounted or that failed.
 	dnsbl_cache_mounts() {
 		_status=0
 		_not=''
@@ -663,9 +686,7 @@ dnsbl_cache() {
 			if ! dnsbl_cache_folder "${_n}"; then
 				_status=1
 				dnsbl_cache_log "${_p} could not be made a folder of root's for the mounts of the DNS Resolver"
-				if [ ! -d "${_p}" ] || [ -L "${_p}" ]; then
-					_not="${_n}"
-				fi
+				_not="${_n}"
 			fi
 		done
 		return "${_status}"

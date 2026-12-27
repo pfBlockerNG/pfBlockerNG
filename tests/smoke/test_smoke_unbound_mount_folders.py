@@ -34,6 +34,7 @@ HOST = "stat -f '%Su:%Sg %Mp%Lp %N' /lib /usr/local/bin /usr/local/lib /usr/loca
 OUTSIDE = "/root/pfb_mounts_outside"
 HOST_FOLDER = "/root/pfb_mounts_host"
 DATA_NAME = f"{ROOT}/pfb_py_ss.txt"  # SafeSearch is off, so no list needs it
+SCRIPT = "/usr/local/pkg/pfblockerng/pfblockerng.sh"
 REPAIRED = f"{ROOT}/usr was no folder and is one now"
 
 
@@ -181,5 +182,71 @@ def test_an_update_removes_nothing_through_a_mount(smoke_vm: SmokeVM, blocked: s
         h.reload(vm, "update")
         left = _sh(vm, f"rm -r {HOST_FOLDER}; [ ! -d {DATA_NAME} ] && echo gone")
     assert left == "gone\nrc=0", left
+    _assert_all_mounted(vm)
+    _assert_blocks(vm, blocked)
+
+
+def test_an_update_keeps_what_is_mounted_at_the_name_of_a_file(smoke_vm: SmokeVM, blocked: str) -> None:
+    """Given a mount at the name of a data file itself, When an Update runs, Then what is mounted keeps its file and the
+    name is still blocked. Without the mount the next Update removes the folder."""
+    vm = smoke_vm
+    try:
+        made = _sh(
+            vm,
+            f"set -e; [ ! -e {DATA_NAME} ] || rm {DATA_NAME}; mkdir -p {DATA_NAME} {HOST_FOLDER}; "
+            f"echo kept > {HOST_FOLDER}/file; /sbin/mount_nullfs {HOST_FOLDER} {DATA_NAME}; cat {DATA_NAME}/file",
+        )
+        assert made == "kept\nrc=0", made
+        staged = _sh(vm, f"{SCRIPT} dnsbl_cache stage")
+        assert f"{DATA_NAME} was not removed" in staged and staged.endswith("rc=1"), staged
+        h.reload(vm, "update")
+        after = _sh(vm, f"cat {HOST_FOLDER}/file")
+        assert after == "kept\nrc=0", after
+        _assert_blocks(vm, blocked)
+    finally:
+        # rm only once nothing is mounted there
+        freed = _sh(
+            vm,
+            f"! /sbin/mount | grep -q ' on {DATA_NAME} (' || /sbin/umount -f {DATA_NAME}; "
+            f"/sbin/mount | grep -c ' on {DATA_NAME} ('",
+        )
+        assert freed == "0\nrc=1", freed
+        h.reload(vm, "update")
+        left = _sh(vm, f"rm -r {HOST_FOLDER}; [ ! -d {DATA_NAME} ] && echo gone")
+    assert left == "gone\nrc=0", left
+    _assert_all_mounted(vm)
+    _assert_blocks(vm, blocked)
+
+
+def test_nothing_is_changed_through_a_mount_on_a_parent(smoke_vm: SmokeVM, blocked: str) -> None:
+    """Given DNSBL off and another folder mounted at usr, When the folders for the mounts are made, Then nothing in that
+    folder changes. After the unmount DNSBL is switched on, every mount is at its own place and the name is blocked."""
+    vm = smoke_vm
+    state = f"cd {HOST_FOLDER} && find . -exec stat -f '%Su %Mp%Lp %i %c %N' {{}} +"
+    try:
+        _dnsbl(vm, False)
+        made = _sh(
+            vm,
+            f"set -e; /sbin/umount -t nullfs {ROOT}/usr/local/share/GeoIP; mkdir -p {HOST_FOLDER}/local/share/GeoIP; "
+            f"chown nobody {HOST_FOLDER}/local/share/GeoIP; chmod 0777 {HOST_FOLDER}/local/share/GeoIP; "
+            f"/sbin/mount_nullfs {HOST_FOLDER} {ROOT}/usr; stat -f '%Su %Mp%Lp' {ROOT}/usr/local/share/GeoIP",
+        )
+        assert made == "nobody 0777\nrc=0", made
+        before = _sh(vm, state)
+        assert _sh(vm, f"{SCRIPT} dnsbl_cache mounts") == "rc=0"
+        assert _sh(vm, state) == before
+    finally:
+        # What is mounted below usr goes first. rmdir takes empty folders only.
+        freed = _sh(
+            vm,
+            f'for m in local/bin local/lib local/share/GeoIP; do ! /sbin/mount | grep -q " on {ROOT}/usr/$m (" || '
+            f"/sbin/umount -f {ROOT}/usr/$m; done; "
+            f"! /sbin/mount | grep -q ' on {ROOT}/usr (' || /sbin/umount -f {ROOT}/usr; "
+            f"[ ! -d {HOST_FOLDER} ] || find -d {HOST_FOLDER} -type d -exec rmdir {{}} + ; "
+            f"/sbin/mount | grep -c ' on {ROOT}/usr'",
+        )
+        print(f"\n[mount-folders] {freed}", flush=True)
+        _dnsbl(vm, True)
+    assert freed == "0\nrc=1", freed
     _assert_all_mounted(vm)
     _assert_blocks(vm, blocked)

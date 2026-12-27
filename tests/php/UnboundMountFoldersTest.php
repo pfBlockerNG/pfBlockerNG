@@ -182,6 +182,7 @@ final class UnboundMountFoldersTest extends TestCase
 	{
 		return [
 			'usr is a link'                => [static fn (string $chroot, string $outside) => symlink($outside, "{$chroot}/usr"), TRUE],
+			'usr is a link to nothing'     => [static fn (string $chroot, string $outside) => symlink("{$outside}/none", "{$chroot}/usr"), FALSE],
 			'the script cannot run'        => [static fn (string $chroot, string $outside) => unlink(dirname($chroot) . '/sbin/script'), FALSE],
 			'the mount table has no lines' => [static fn (string $chroot, string $outside) => unlink(dirname($chroot) . '/table'), FALSE],
 		];

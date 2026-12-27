@@ -2,7 +2,8 @@
 # shellcheck disable=SC2030,SC2031,SC2329  # each example is its own subshell; the stand-ins are invoked by the sourced dnsbl_cache()
 # pfblockerng.sh dnsbl_cache: the folders the mounts of the Resolver go on are real folders of root's, at their own places.
 #
-# Root is this user here. The mount table is the output of a stand-in for mount(8).
+# Root is this user here. A folder is mounted when its device is not the one of the folder it is in: a stand-in for stat gives
+# the folders in ${mounts}, and what is below them, a device of their own.
 
 Describe 'pfblockerng.sh dnsbl_cache makes the folders for the mounts'
   BeforeAll 'pfb_source'
@@ -17,9 +18,8 @@ Describe 'pfblockerng.sh dnsbl_cache makes the folders for the mounts'
     pfbpkgdir="${sandbox}/pkg"
     pfbowner="$(id -u)"
     errorlog="${sandbox}/error.log"
-    pathmount="${sandbox}/mount"
+    mounts=''
     mkdir -p "${pfbchroot}" "${pfbpkgdir}" "${sandbox}/outside"
-    mount_table 'zroot/var on /var (zfs, local)'
     # chown by name is about the folder of the Resolver itself, which needs the group of a real box.
     chown() {
       [ "$(last_of "$@")" = . ] || return 0
@@ -30,10 +30,13 @@ Describe 'pfblockerng.sh dnsbl_cache makes the folders for the mounts'
 
   last_of() { shift "$(( $# - 1 ))"; echo "$1"; }
 
-  mount_table() {
-    printf '%s\n' "$@" > "${sandbox}/table"
-    printf '#!/bin/sh\ncat "%s"\n' "${sandbox}/table" > "${pathmount}"
-    chmod 0755 "${pathmount}"
+  stat() {
+    if [ "$1 $2" = '-c %d' ]; then
+      for _m in ${mounts}; do
+        case "${3%/.}" in "${_m}"|"${_m}"/*) echo "99${#_m}"; return ;; esac
+      done
+    fi
+    command stat "$@"
   }
 
   # Each folder that is a real one, of this user, and closed to others.
@@ -52,7 +55,7 @@ Describe 'pfblockerng.sh dnsbl_cache makes the folders for the mounts'
   leftovers() { echo "leftovers:$(find "${pfbchroot}" -mindepth 1 -maxdepth 1 -name '.*' | wc -l | tr -d ' ')"; }
 
   # Inode, mode, owner and the time of the last change of each folder.
-  state() { for _g in ${FOLDERS}; do stat -c '%i %a %u %z %n' "${pfbchroot}/${_g}" 2>/dev/null; done; }
+  state() { for _g in ${FOLDERS}; do command stat -c '%i %a %u %z %n' "${pfbchroot}/${_g}" 2>/dev/null; done; }
 
   run() { dnsbl_cache "$1" >/dev/null 2>&1; echo "status:$?"; }
 
@@ -166,16 +169,14 @@ $1"
     if [ "$1" = linked ]; then
       mkdir "${sandbox}/real"
       ln -s "${sandbox}/real" "${sandbox}/linked"
-      real="${sandbox}/real/chroot" pfbchroot="${sandbox}/linked/chroot"
-    else
-      real="${pfbchroot}"
+      pfbchroot="${sandbox}/linked/chroot"
     fi
     run mounts >/dev/null
-    mount_table "/var/log/pfblockerng on ${real}/var/log/pfblockerng (nullfs, local)" "/lib on ${real}/lib2 (nullfs, local)"
     chmod 0777 "${pfbchroot}/var/log/pfblockerng" "${pfbchroot}/lib"
+    mounts="${pfbchroot}/var/log/pfblockerng"
     run stage
-    command find "${real}/var/log/pfblockerng" -prune -perm 0777 | wc -l | tr -d ' '
-    sed "s#${real}/##" "${sandbox}/taken-over"
+    command find "${pfbchroot}/var/log/pfblockerng" -prune -perm 0777 | wc -l | tr -d ' '
+    sed 's#.*/chroot/##' "${sandbox}/taken-over"
     rm -rf "${sandbox}"
   )
 
@@ -190,6 +191,33 @@ $1"
       The output should equal 'status:0
 1
 lib'
+    End
+  End
+
+  # $1: the parent that is mounted. The folder of the host has an open one, a link and a missing one in it.
+  mounted_parent() (
+    setup_mounts
+    mkdir -p "${pfbchroot}/usr/local/share/GeoIP"
+    chmod 0777 "${pfbchroot}/usr/local/share/GeoIP"
+    ln -s "${sandbox}/outside" "${pfbchroot}/usr/local/bin"
+    mounts="${pfbchroot}/$1"
+    before="$(cd "${pfbchroot}/usr" && command find . -printf '%p %m %i %C@\n')"
+    run mounts
+    [ "$(cd "${pfbchroot}/usr" && command find . -printf '%p %m %i %C@\n')" = "${before}" ] && echo 'the folder of the host is unchanged'
+    good_folders | grep -v '^usr' | paste -sd' ' -
+    [ -e "${errorlog}" ] || echo 'nothing logged'
+    rm -rf "${sandbox}"
+  )
+
+  Describe 'a parent of the folders is mounted'
+    Parameters:value usr usr/local
+
+    It "mounts changes nothing below it and makes the other folders ($1)"
+      When call mounted_parent "$1"
+      The output should equal 'status:0
+the folder of the host is unchanged
+var var/log var/log/pfblockerng lib dev
+nothing logged'
     End
   End
 
@@ -244,37 +272,38 @@ leftovers:0
     End
   End
 
-  # $1: how the mount table is missing.
-  no_table() (
+  # $1: how stat fails.
+  no_device() (
     setup_mounts
     mkdir -m 0777 "${pfbchroot}/usr"
-    if [ "$1" = fails ]; then printf '#!/bin/sh\nexit 1\n' > "${pathmount}"; else true > "${sandbox}/table"; fi
+    if [ "$1" = fails ]; then stat() { return 1; }; else stat() { :; }; fi
     run mounts
     [ -e "${sandbox}/taken-over" ] || echo 'no owner changed'
-    command find "${pfbchroot}/usr" -prune -perm 0777 | wc -l | tr -d ' '
-    good_folders | grep -vc '^usr$'
+    command find "${pfbchroot}/usr" -perm 0777 | wc -l | tr -d ' '
+    good_folders | paste -sd' ' -
     grep -c "${pfbchroot}/usr " "${errorlog}"
+    wc -l < "${errorlog}" | tr -d ' '
     rm -rf "${sandbox}"
   )
 
-  Describe 'the mount table cannot be read'
+  Describe 'the device of a folder cannot be read'
     Parameters:value fails empty
 
-    It "mounts changes no owner or mode, makes the folders that are missing and says so ($1)"
-      When call no_table "$1"
+    It "mounts changes nothing in that folder, makes the others and says so ($1)"
+      When call no_device "$1"
       The output should equal 'status:1
 no owner changed
 1
-10
+var var/log var/log/pfblockerng lib dev
+1
 1'
     End
   End
 
-  # Any mkdir, mktemp, mv, rm, chmod or change of owner for the folders, and any look at the mount table.
+  # Any mkdir, mktemp, mv, rm, chmod or change of owner for the folders.
   second_run() (
     setup_mounts
     run stage >/dev/null
-    printf '#!/bin/sh\necho table >> "%s"\n' "${sandbox}/calls" > "${pathmount}"
     before="$(state)"
     mkdir() { echo "mkdir $*" >> "${sandbox}/calls"; command mkdir "$@"; }
     mktemp() { echo "mktemp $*" >> "${sandbox}/calls"; command mktemp "$@"; }
@@ -315,7 +344,7 @@ CONF'
   script_exits() (
     setup_mounts
     echo 'FILE' > "${sandbox}/file"
-    env -u PFB_SOURCED pfbowner="${pfbowner}" pathmount="${pathmount}" errorlog="${errorlog}" pfbchroot="${sandbox}/$1" pfbpkgdir="${pfbpkgdir}" \
+    env -u PFB_SOURCED pfbowner="${pfbowner}" errorlog="${errorlog}" pfbchroot="${sandbox}/$1" pfbpkgdir="${pfbpkgdir}" \
       sh "${PFB_PKGDIR}/pfblockerng.sh" dnsbl_cache mounts >/dev/null 2>&1
     echo "$?"
     rm -rf "${sandbox}"

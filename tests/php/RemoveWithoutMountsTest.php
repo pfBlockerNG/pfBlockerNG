@@ -50,6 +50,49 @@ final class RemoveWithoutMountsTest extends TestCase
 		$this->assertSame(['-rf /one path', '-rf /two'], $this->optionsUsed(FALSE));
 	}
 
+	/**
+	 * The function from its source, with devices from the test: a folder is mounted when its device is not that of the folder it is in.
+	 *
+	 * @param array{dev: int}|false $of  what lstat() gives for the path
+	 * @param array{dev: int}|false $in  what stat() gives for the folder it is in
+	 */
+	private function removes(array|false $of, array|false $in): bool
+	{
+		mkdir("{$this->dir}/folder");
+		touch("{$this->dir}/folder/file");
+		$source = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng.inc', 'function pfb_remove_nofollow(', "\nfunction ");
+		$source = (string) preg_replace(['/\blstat\(/', '/\bstat\(/', '/function pfb_remove_nofollow\(string \$path\)/'],
+			['$of(', '$in(', 'function (string $path) use ($of, $in)'], $source);
+		$remove = (static function (Closure $of, Closure $in) use ($source): Closure {
+			return eval("return static {$source};");
+		})(
+			fn (string $path): array|false => $path === "{$this->dir}/folder" ? $of : FALSE,
+			fn (string $path): array|false => $path === $this->dir ? $in : FALSE
+		);
+		$remove("{$this->dir}/folder");
+		return !file_exists("{$this->dir}/folder/file");
+	}
+
+	public function testWhatIsMountedAtThePathItselfStays(): void
+	{
+		$this->assertFalse($this->removes(['dev' => 7], ['dev' => 5]));
+	}
+
+	public function testAFolderOnTheDeviceOfItsParentIsRemoved(): void
+	{
+		$this->assertTrue($this->removes(['dev' => 5], ['dev' => 5]));
+	}
+
+	public function testAFolderIsRemovedWhenItsDeviceCannotBeRead(): void
+	{
+		$this->assertTrue($this->removes(FALSE, ['dev' => 5]));
+	}
+
+	public function testAFolderIsRemovedWhenTheDeviceOfItsParentCannotBeRead(): void
+	{
+		$this->assertTrue($this->removes(['dev' => 7], FALSE));
+	}
+
 	public function testAFolderIsRemovedWholeAndALinkOnlyAsALink(): void
 	{
 		mkdir("{$this->dir}/folder/in", 0755, TRUE);

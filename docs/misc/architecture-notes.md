@@ -932,7 +932,8 @@ folder only when it creates it. The folders the nullfs and devfs mounts go on (`
 the stage, and an Update before it mounts the Python folders (`dnsbl_cache mounts`), replace a link or a file there and take over a
 folder with another owner where it is. None is moved or removed, because a mount can be below it. A mount of `lib`, `dev`, the log folder or
 GeoIP that would land somewhere else is left out and logged; the two Python folders are mounted in every case, because Unbound does not start
-without them. Recursive removals there use `rm -x`. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes
+without them. A folder is mounted when its device is not the one of the folder it is in: the stage changes nothing in it or below it,
+and no recursive removal takes it. `rm -x` keeps such a removal out of a mount further down. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes
 the installed files with the package. A configuration file with another owner is written again with the same content. When one is missing
 (`dhcpleases_entries.conf` is only made empty), is no regular file or has a second name, or when `unbound.conf` is empty, all of them
 start over: `unbound.conf` then holds only an `include:` of a file that does not exist. Unbound does not start with that (with an empty

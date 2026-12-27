@@ -18393,10 +18393,18 @@ function pfb_unbound_py_raw_artifacts(array $pfb): array {
 }
 
 /**
- * Remove $path. A link is removed as a link. rmdir_recursive() would remove the folder it names. What a mount below $path
- * shows stays, and with it $path: FreeBSD's rm has -x for that, GNU's has not.
+ * Remove $path. A link is removed as a link. rmdir_recursive() would remove the folder it names. What a mount at or below
+ * $path shows stays, and with it $path. For a mount below it FreeBSD's rm has -x, GNU's has not. One at $path itself has
+ * another device than the folder it is in.
  */
 function pfb_remove_nofollow(string $path): void {
+	clearstatcache(TRUE, $path);
+	$stat = @lstat($path);
+	$parent = @stat(dirname($path));
+	if ($stat !== FALSE && $parent !== FALSE && $stat['dev'] !== $parent['dev']) {
+		pfb_logger("\n[ {$path} ] was not removed, because something is mounted there", 2);
+		return;
+	}
 	static $options = NULL;
 	if ($options === NULL) {
 		exec('/bin/rm -fx 2>/dev/null', $output, $status);
@@ -21624,7 +21632,8 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 				safe_mkdir("{$pfb['dnsbldir']}{$base_py}{$dir}");
 			}
 			// Mounted in every case: without the Python library the Resolver does not start
-			if (realpath("{$pfb['dnsbldir']}{$base_py}{$dir}") !== realpath($pfb['dnsbldir']) . "{$base_py}{$dir}") {
+			$place = realpath("{$pfb['dnsbldir']}{$base_py}{$dir}");
+			if ($place !== FALSE && $place !== realpath($pfb['dnsbldir']) . "{$base_py}{$dir}") {
 				$log .= "\n  [ {$pfb['dnsbldir']}{$base_py}{$dir} ] is not at its own place";
 			}
 			$pfbpython = TRUE;
