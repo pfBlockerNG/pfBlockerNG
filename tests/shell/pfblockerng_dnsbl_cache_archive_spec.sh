@@ -286,6 +286,54 @@ log:$5"
     End
   End
 
+  # $1: what has the name of the log folder at the boot: nothing, folder, file or link; $2: whether tar works.
+  restore_and_log_folder() (
+    setup_archive
+    dnsbl_cache save 2>/dev/null
+    _logs="${sandbox}/log"
+    # shellcheck disable=SC2034  # read by the sourced dnsbl_cache()
+    errorlog="${_logs}/error.log"
+    case "$1" in
+      folder) mkdir "${_logs}"; chmod 0750 "${_logs}" ;;
+      file) echo 'FILE' > "${_logs}" ;;
+      link) ln -s "${sandbox}/nowhere" "${_logs}" ;;
+    esac
+    if [ "$2" = fails ]; then
+      printf '%s\n' '#!/bin/sh' 'exit 1' > "${sandbox}/tar"
+      chmod +x "${sandbox}/tar"
+      # shellcheck disable=SC2030,SC2031  # each example has its own
+      pathtar="${sandbox}/tar"
+    fi
+    umask 077
+    dnsbl_cache restore 2>/dev/null >/dev/null
+    echo "status:$?"
+    if [ -L "${_logs}" ]; then echo 'a link'
+    elif [ -d "${_logs}" ]; then echo "a folder $(stat -c '%a' "${_logs}"):$(cat "${errorlog}")"
+    elif [ -f "${_logs}" ]; then echo "a file:$(cat "${_logs}")"
+    else echo 'nothing'
+    fi
+    if [ -e "${sandbox}/nowhere" ]; then echo 'made where the link points'; fi
+    rm -rf "${sandbox}"
+  )
+
+  # On a RAM disk the restore runs before anything has made the log folder. A folder of root's, mode 0755, is what
+  # pfb_log_folder_reset() makes and accepts.
+  Describe 'the log folder at the boot'
+    Parameters
+      nothing fails 1 'a folder 755:Not all DNSBL files could be restored to the RAM disk'
+      nothing works 0 nothing
+      folder  fails 1 'a folder 750:Not all DNSBL files could be restored to the RAM disk'
+      file    fails 1 'a file:FILE'
+      link    fails 1 'a link'
+    End
+
+    It "is made only for a line, and only when nothing has its name ($1, tar $2)"
+      When call restore_and_log_folder "$1" "$2"
+      The output should equal "status:$3
+$4"
+    End
+  End
+
   # An archive of an earlier version can hold any kind of name.
   earlier_archive() (
     setup_archive

@@ -626,11 +626,19 @@ dnsbl_cache() {
 		[ -n "$(find "${1}" -prune \( -type f -links 1 -o -type d -user "${pfbowner:-0}" \) 2>/dev/null)" ]
 	}
 
+	# At the boot of a RAM disk nothing has made the log folder yet. This is the one pfb_log_folder_reset() accepts.
+	dnsbl_cache_log() {
+		_logs="${errorlog%/*}"
+		if [ ! -e "${_logs}" ] && [ ! -L "${_logs}" ]; then
+			mkdir -m 0755 "${_logs}"
+		fi
+		echo "${1}" | tee -a "${errorlog}"
+	}
+
 	# $1 is in use and cannot be saved: no new archive, and the next pass tries again.
 	dnsbl_cache_unsaved() {
 		pfb_archive_retire "${dnsblarchive}"
-		log="The DNSBL archive for the RAM disk was not written: ${1} is in use and cannot be saved"
-		echo "${log}" | tee -a "${errorlog}"
+		dnsbl_cache_log "The DNSBL archive for the RAM disk was not written: ${1} is in use and cannot be saved"
 	}
 
 	# Whether the manifest names something in the folder $1.
@@ -728,8 +736,7 @@ dnsbl_cache() {
 			fi
 			dnsbl_cache_stage || _restored=1
 			if [ "${_restored}" != 0 ]; then
-				log='Not all DNSBL files could be restored to the RAM disk'
-				echo "${log}" | tee -a "${errorlog}"
+				dnsbl_cache_log 'Not all DNSBL files could be restored to the RAM disk'
 			fi
 			return "${_restored}"
 			;;
