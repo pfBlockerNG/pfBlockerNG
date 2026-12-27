@@ -54,7 +54,7 @@ func TestALeadingDotCoversTheSubdomains(t *testing.T) {
 		result := bldMustBuild(t, []manifestFeed{feed}, cfg, bldReader(c.line))
 		is := func(name string) bool {
 			if c.mode == "permit" {
-				return whitelistCheckDomain(name, result.whiteDB)
+				return whitelisted(name, result.whiteDB)
 			}
 			_, zone := findZoneMatch(name, result.zoneDB, false)
 			return zone != nil || result.dataDB[name] != nil
