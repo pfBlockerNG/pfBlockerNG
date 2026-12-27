@@ -222,7 +222,8 @@ def test_an_added_feed_row_starts_without_a_script(browser_page: Page, webui: We
 def test_built_in_list_scripts_are_offered_to_lists_but_not_edited(browser_page: Page, webui: WebUI) -> None:
     """The AWS region pre-scripts ship as Core's built-ins (issue #4454).
 
-    The IP list editor offers them; Edit List Scripts neither lists them nor creates a script a built-in would shadow.
+    The IP list editor offers them. Edit List Scripts lists them (issue #6132), and creates no script that a built-in
+    would shadow.
     """
     page = browser_page
     _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
@@ -232,7 +233,7 @@ def test_built_in_list_scripts_are_offered_to_lists_but_not_edited(browser_page:
 
     _open(page, webui, LIST_SCRIPTS_PAGE)
     expect(page.locator("table[data-pfb-list-script-table='ip_pre']")).to_be_visible(timeout=JS_TIMEOUT_MS)
-    expect(page.locator("tr[data-pfb-list-script='ip_pre_pfB_AWS_EU.star']")).to_have_count(0)
+    expect(page.locator("tr[data-pfb-list-script='ip_pre_pfB_AWS_EU.star']")).to_have_count(1)
     page.select_option("#pfb_els_new_group", "ip_pre")
     page.fill("#pfb_els_new_core", "pfB_AWS_EU")
     page.click("[name='pfb_els_create']")
