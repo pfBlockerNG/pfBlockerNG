@@ -302,7 +302,7 @@ final class FeedsConvertTest extends TestCase
 		$this->assertSame(self::OPEN, self::feed($result, 'Open')['id'], 'the first keeps the ID of the catalog');
 		$this->assertSame(self::OPEN, self::feed($result, 'B')['catalog_feed']);
 		$this->assertNotSame(self::OPEN, self::feed($result, 'B')['id']);
-		$this->assertStringContainsString('Open and B', implode("\n", pfb_feeds_convert_notices($result['notes'])));
+		$this->assertSame([pfb_text('feeds.convert.variants', ['names' => 'Open / B'])], pfb_feeds_convert_notices($result['notes']));
 	}
 
 	public function testRowsWithOtherCredentialsStayTwo(): void

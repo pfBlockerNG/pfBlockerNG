@@ -317,7 +317,7 @@ final class PfbFeedsConversion
 		$items[] = $item + ['feed' => $id];
 		$this->remember($known, $row['header'], $id);
 		if ($other !== NULL) {
-			$this->notes['variants'][] = "{$other} and {$row['header']}";
+			$this->notes['variants'][] = "{$other} / {$row['header']}";
 		}
 	}
 
@@ -522,15 +522,17 @@ function pfb_feeds_convert(array $sections): ?array {
 
 /** @return list<string> what pfb_feeds_convert() changed that the user should know, one text for each kind */
 function pfb_feeds_convert_notices(array $notes): array {
-	$texts = [
-		'merged'    => 'These had the same source as another one, and are now that one, with its name: %s.',
-		'variants'  => 'These feeds have the same source but different settings, so both were kept: %s. Remove one if you do not need both.',
-		'renamed'   => 'These feeds had a name that another feed has, so they were not used. They have a new name and are off: %s.',
-		'weekly'    => 'The domain names of these Custom Sources were never looked up again. They are now looked up weekly: %s.',
-		'followed'  => 'The AS numbers of these lists were never updated. They now follow the ASN data: %s.',
-		'commented' => 'These Custom Lists have lines that did nothing, such as addresses of the other IP version. The lines are now comments: %s.',
-	];
-	return array_values(array_map(static fn(string $what, array $names): string => sprintf($texts[$what], implode(', ', $names)), array_keys($notes), $notes));
+	return array_values(array_map(static function (string $what, array $names): string {
+		$list = implode(', ', $names);
+		return match ($what) {
+			'merged'    => pfb_text('feeds.convert.merged', ['names' => $list]),
+			'variants'  => pfb_text('feeds.convert.variants', ['names' => $list]),
+			'renamed'   => pfb_text('feeds.convert.renamed', ['names' => $list]),
+			'weekly'    => pfb_text('feeds.convert.weekly', ['names' => $list]),
+			'followed'  => pfb_text('feeds.convert.followed', ['names' => $list]),
+			'commented' => pfb_text('feeds.convert.commented', ['names' => $list]),
+		};
+	}, array_keys($notes), $notes));
 }
 
 /** The form of a feed's ID, and of what an entry of each other kind refers to: Core's (sharedFeeds() in go/pfb_core/settings). */
