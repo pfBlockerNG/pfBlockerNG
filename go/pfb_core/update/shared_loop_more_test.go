@@ -360,3 +360,32 @@ func TestProductionHasNoSharedFeeds(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a feed whose saved copy is gone, and scheduled updates or scheduled work off
+// THEN no quarter hour downloads it, an Update that an Extra starts neither.
+func TestALostCopyOfASharedFeedWaitsWhileScheduledUpdatesAreOff(t *testing.T) {
+	fx := sharedFixture(t)
+	copyOfA := "original/" + feedID("ipv4", "A") + ".orig"
+	fx.lose(t, copyOfA)
+	if !fx.missing(t) {
+		t.Fatal("no download is owed")
+	}
+	for _, off := range []struct {
+		projection, field string
+		value             bool
+	}{{"schedule", "scheduledUpdates", false}, {"ingest", "scheduledWorkDisabled", true}} {
+		if fx.settings[off.projection] == nil {
+			fx.settings[off.projection] = map[string]any{}
+		}
+		fx.settings[off.projection][off.field] = off.value
+		fx.reply(t)
+		if fx.missing(t) {
+			t.Errorf("a download is owed with %s %t", off.field, off.value)
+		}
+		fx.mustRun(t, Request{Trigger: "retry", Extras: []string{"extra:dcc"}})
+		if _, err := os.Lstat(filepath.Join(fx.db, copyOfA)); err == nil {
+			t.Fatalf("the feed was downloaded with %s %t", off.field, off.value)
+		}
+		fx.settings[off.projection][off.field] = !off.value
+	}
+}

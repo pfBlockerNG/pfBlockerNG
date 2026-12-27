@@ -535,7 +535,7 @@ func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
 		state.Failures, state.Unmade = nil, nil
 	}
 	if shared := readShared(snap, loop.DBDir); shared != nil {
-		return loop.listsOwed(shared, snap["ingest"], state)
+		return loop.listsOwed(shared, snap, state)
 	}
 	stage := func(folder string) *feedstage.Stage {
 		return &feedstage.Stage{Paths: feedstage.Paths{FeedDir: filepath.Join(loop.DBDir, folder), GeoIPDir: loop.ccDir()},

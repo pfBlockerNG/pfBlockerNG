@@ -3,7 +3,10 @@ package schedule
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // feedStates are the feeds projection's states as the config.xml rows spell them.
@@ -22,6 +25,9 @@ var slotFields = []string{"weekday", "hour", "minute"}
 // Core's feeds are the ones the adapter projects: a group or feed it leaves out (a name or header the download path refuses) is
 // not scheduled, where RuntimeModel over config.xml would still carry it or reject the config.
 func ModelFromSettings(sched map[string]any, feeds map[string]map[string]any) (Model, error) {
+	if _, shared := feeds["feeds/ipv4"]["feeds"]; shared {
+		return sharedModel(sched, feeds)
+	}
 	updates, ok := sched["scheduledUpdates"].(bool)
 	if !ok {
 		return Model{}, errors.New("schedule: scheduledUpdates is not a bool")
@@ -54,6 +60,59 @@ func ModelFromSettings(sched map[string]any, feeds map[string]map[string]any) (M
 		return Model{}, err
 	}
 	return RuntimeModel(general, sections, &Extras{DCC: true, BL: bl})
+}
+
+// sharedModel is ModelFromSettings with shared feeds (issue #6119), as the settings schema serves them: each feed has its own schedule, and
+// each its entry, by the ID that an Update knows it by. A feed that no enabled group uses has a disabled one, which keeps its times. A
+// Custom Source is scheduled for its domain names alone, and the Blacklist job for the categories that groups use.
+func sharedModel(sched map[string]any, feeds map[string]map[string]any) (Model, error) {
+	updates, ok := sched["scheduledUpdates"].(bool)
+	def, known := slotOf(sched)
+	freq, _ := sched["categoryFrequency"].(string)
+	if !ok || !known {
+		return Model{}, errors.New("schedule: scheduledUpdates, weekday, hour or minute is not what the settings serve")
+	}
+	values := maps.Clone(feeds)
+	values["schedule"] = sched
+	used, bl := map[string]*feedset.List{}, BL{Cadence: "EveryDay"}
+	for _, l := range feedset.Read(values, "").Lists {
+		used[l.ID()] = l
+		bl.Enabled = bl.Enabled || l.Origin == feedset.Category && (freq == "EveryDay" || freq == "Weekly")
+	}
+	if freq == "Weekly" {
+		bl.Cadence = freq
+	}
+	var entries []Entry
+	for _, family := range families {
+		list, _ := feeds["feeds/"+family]["feeds"].([]any)
+		for i, raw := range list {
+			f, _ := raw.(map[string]any)
+			ref, _ := f["id"].(string)
+			cadence, _ := f["updateFrequency"].(string)
+			slot, ok := slotOf(f)
+			if _, known := cadenceHours[cadence]; !known || !ok || ref == "" {
+				return Model{}, fmt.Errorf("feeds/%s: feeds[%d] has no id or no schedule that is known", family, i)
+			}
+			e := Entry{ID: family + ":" + ref, Cadence: cadence}
+			l := used[e.ID]
+			e.Enabled = updates && cadence != "Never" && l != nil && (l.Origin == feedset.Download || l.Names)
+			if f["ownTime"] == true {
+				e.Override = &slot
+			}
+			entries = append(entries, e)
+		}
+	}
+	entries = append(entries, Entry{ID: extraPrefix + "dcc", Cadence: "EveryDay", Enabled: true},
+		Entry{ID: extraPrefix + "bl", Cadence: bl.Cadence, Enabled: bl.Enabled})
+	return Model{ConfigHash: configHash(updates, def, entries), Scheduled: updates, Default: def, Entries: entries}, nil
+}
+
+// slotOf is the slot of v, whose fields the settings schema holds to their ranges.
+func slotOf(v map[string]any) (Schedule, bool) {
+	weekday, okW := intOf(v["weekday"])
+	hour, okH := intOf(v["hour"])
+	minute, okM := intOf(v["minute"])
+	return Schedule{weekday, hour, minute}, okW && okH && okM
 }
 
 func intOf(v any) (int, bool) {

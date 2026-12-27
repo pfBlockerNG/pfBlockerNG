@@ -35,7 +35,8 @@ var (
 	errOutcome = errors.New("schedule outcome rejected")
 	// PHP 8 is_numeric: optional surrounding whitespace, sign, digits[.digits] or .digits, exponent; never hex.
 	numericRe = regexp.MustCompile(`^[ \t\n\r\v\f]*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?[ \t\n\r\v\f]*$`)
-	feedIDRe  = regexp.MustCompile(`^(?:ipv4:[A-Za-z0-9_]+_v4|ipv6:[A-Za-z0-9_]+_v6|dnsbl:[A-Za-z0-9_]+|extra:(?:dcc|bl))$`)
+	// today's names, or the id of a shared feed (issue #6119)
+	feedIDRe = regexp.MustCompile(`^(?:(?:ipv4|ipv6|dnsbl):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|ipv4:[A-Za-z0-9_]+_v4|ipv6:[A-Za-z0-9_]+_v6|dnsbl:[A-Za-z0-9_]+|extra:(?:dcc|bl))$`)
 )
 
 func validOutcome(o Outcome) bool { return o == Success || o == RetryCapReached }

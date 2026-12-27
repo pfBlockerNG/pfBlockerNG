@@ -43,6 +43,11 @@ func readShared(snap map[string]map[string]any, dbDir string) *sharedLists {
 	return &sharedLists{set: feedset.Read(snap, dbDir)}
 }
 
+// scheduledOff reports whether no feed is downloaded by itself: an Extra starts an Update then too.
+func scheduledOff(snap map[string]map[string]any) bool {
+	return snap["schedule"]["scheduledUpdates"] == false || snap["ingest"]["scheduledWorkDisabled"] == true
+}
+
 // listDirs is the folder of the lists of each type.
 func (l *Loop) listDirs() map[string]string {
 	ip := filepath.Join(l.DBDir, "original")
@@ -62,8 +67,8 @@ func (u *updater) listStage(fetcher *feedfetch.Fetcher, cfg feedstage.Config) *f
 }
 
 // listsOwed is DownloadMissing with shared feeds.
-func (l *Loop) listsOwed(s *sharedLists, ingest map[string]any, state updaterState) bool {
-	return feedplan.Owed(feedplan.Input{Trigger: "scheduled", Set: s.set, SkipFeed: num(ingest, "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade,
+func (l *Loop) listsOwed(s *sharedLists, snap map[string]map[string]any, state updaterState) bool {
+	return feedplan.Owed(feedplan.Input{Trigger: "scheduled", Set: s.set, ScheduledOff: scheduledOff(snap), SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade,
 		Stage: &feedrun.Stage{Dirs: l.listDirs(), CountryDir: l.ccDir(),
 			Fetcher: &feedfetch.Fetcher{RsyncBin: l.RsyncBin, ASNCSV: filepath.Join(l.GeoIPDir, "asn.csv")}}})
 }
@@ -79,7 +84,7 @@ func (u *updater) planLists(manifestMissing bool) error {
 	}
 	in := feedplan.Input{Trigger: u.req.Trigger, Scope: u.scope(), Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Due: u.req.Feeds, Set: s.set, Stage: s.stage, Follow: u.state.ApplyOwed || PendingApply(u.stateDir, u.settings),
-		Needed: u.extrasOut.Changed || manifestMissing, SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
+		Needed: u.extrasOut.Changed || manifestMissing, ScheduledOff: scheduledOff(u.snap), SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
 	var err error
 	if s.plan, err = feedplan.Build(in); err != nil {
 		return err
