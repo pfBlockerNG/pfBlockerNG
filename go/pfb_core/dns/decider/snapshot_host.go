@@ -71,10 +71,7 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 		}
 		white = maps.Clone(white)
 		for domain, entry := range dnsblNormaliseWhitelist(unlocks, rejectTally{}, "user-unlock") {
-			if existing, found := white[domain]; found {
-				entry = whiteWidenEntry(existing, entry)
-			}
-			white[domain] = entry
+			whiteAdd(white, domain, entry)
 		}
 		return white
 	}

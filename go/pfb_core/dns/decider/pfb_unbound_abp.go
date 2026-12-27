@@ -740,11 +740,7 @@ func dnsblNormaliseWhitelist(userWhitelist []string, tally rejectTally, source s
 		wildcard := strings.HasPrefix(body, ".")
 		newEntry := whiteEntry{wildcard: wildcard, important: true, band: PRIO_USER_ALLOW, hasBand: true}
 		// issue #3191: colliding `.apex` / `www.apex` / bare apex widen, never last-wins demote.
-		if existing, found := whiteDB[domain]; found {
-			whiteDB[domain] = whiteWidenEntry(existing, newEntry)
-		} else {
-			whiteDB[domain] = newEntry
-		}
+		whiteAdd(whiteDB, domain, newEntry)
 	}
 	return whiteDB
 }

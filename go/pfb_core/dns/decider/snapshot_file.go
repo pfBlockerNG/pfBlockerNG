@@ -116,6 +116,7 @@ type fileWhite struct {
 	Key                                            string
 	Legacy, Wildcard, Important, HasBand, HasIndex bool
 	Band, Index                                    int
+	WildcardBand                                   int // 0 in a file written without it
 }
 
 type fileRegex struct {
@@ -537,7 +538,7 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 		out := make([]fileWhite, len(part))
 		for i, key := range part {
 			e := s.whiteDB[key]
-			out[i] = fileWhite{key, e.legacy, e.wildcard, e.important, e.hasBand, e.hasIndex, e.band, e.index}
+			out[i] = fileWhite{key, e.legacy, e.wildcard, e.important, e.hasBand, e.hasIndex, e.band, e.index, e.wildcardBand}
 		}
 		if err := enc.Encode(out); err != nil {
 			return err
@@ -713,7 +714,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 	if err := records(dec, hdr.White, func(fw []fileWhite) error {
 		for _, e := range fw {
 			s.whiteDB[e.Key] = whiteEntry{legacy: e.Legacy, wildcard: e.Wildcard, important: e.Important, band: e.Band, hasBand: e.HasBand,
-				index: e.Index, hasIndex: e.HasIndex}
+				index: e.Index, hasIndex: e.HasIndex, wildcardBand: e.WildcardBand}
 		}
 		return nil
 	}); err != nil {

@@ -487,12 +487,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	// collision instead.
 	whiteDB := dnsblNormaliseWhitelist(config.userWhitelist, rejects, "user-whitelist")
 	for domain, unlockEntry := range dnsblNormaliseWhitelist(config.userUnlock, rejects, "user-unlock") {
-		existing, found := whiteDB[domain]
-		if !found {
-			whiteDB[domain] = unlockEntry
-			continue
-		}
-		whiteDB[domain] = whiteWidenEntry(existing, unlockEntry)
+		whiteAdd(whiteDB, domain, unlockEntry)
 	}
 
 	// ADR-07: an ABP-shaped line is routed by the per-line capture guard to the typed Rule stream (Stage A, parse_abp)
@@ -549,20 +544,18 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					}
 					continue
 				}
-				// Insert as band-2 allow into whiteDB: a wildcard (@@||host^ shape), or exact where allowAtSuffix narrowed it. Monotonic-widen on collision: never
-				// downgrade an existing higher band (a user whitelist entry must not be narrowed to band 2).
+				// Insert as band-2 allow into whiteDB: a wildcard (@@||host^ shape), or exact where allowAtSuffix narrowed it. A wildcard allow
+				// that is there already covers all that this one does.
 				wildcard, keep := allowAtSuffix(domain, true, feed, group)
 				if !keep {
 					continue
 				}
 				idx := indexFor(feed, group)
 				newEntry := whiteEntry{wildcard: wildcard, important: false, band: PRIO_FEED_ALLOW, hasBand: true, index: idx, hasIndex: true}
-				existing, found := whiteDB[domain]
-				if !found || whiteEntryBand(existing) < PRIO_FEED_ALLOW {
-					whiteDB[domain] = newEntry
+				if !whiteEntryWildcard(whiteDB[domain]) {
+					whiteAdd(whiteDB, domain, newEntry)
 					permitAllowInserted = true
 				}
-				// Same or higher band: keep existing (monotonic widen -- never downgrade).
 			}
 			continue
 		}
@@ -678,8 +671,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 		}
 
-		// Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist entry must never be
-		// downgraded by a feed allow on the SAME key, so only widen when the key is absent or the existing band is lower.
+		// Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. Allows of the same key
+		// merge: none lowers the band of another, and an exact one (reduced @@/^d$/) takes no names below it from a wildcard one (@@||d^).
 		for _, a := range result.allowDomains {
 			if a.provenance == RULE_PROV_FEED {
 				wildcard, keep := allowAtSuffix(a.domain, a.wildcard, orDefault(a.feed, "DNSBL"), orDefault(a.group, "DNSBL"))
@@ -688,22 +681,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 				a.wildcard = wildcard
 			}
-			existing, found := whiteDB[a.domain]
-			if !found || whiteEntryBand(existing) < a.band {
-				whiteDB[a.domain] = whiteEntry{wildcard: a.wildcard, important: a.important, band: a.band, hasBand: true}
-				continue
-			}
-			// Same key, SAME band: a key can carry both an exact (reduced @@/^d$/) and a wildcard (@@||d^) allow. The
-			// suffix-walk only honours wildcard entries, so first-writer-wins would silently drop subdomain coverage.
-			// Merge monotonically (widen) -- keep the strongest of each field.
-			if whiteEntryBand(existing) == a.band {
-				whiteDB[a.domain] = whiteEntry{
-					wildcard:  whiteEntryWildcard(existing) || a.wildcard,
-					important: whiteEntryImportant(existing) || a.important,
-					band:      a.band,
-					hasBand:   true,
-				}
-			}
+			whiteAdd(whiteDB, a.domain, whiteEntry{wildcard: a.wildcard, important: a.important, band: a.band, hasBand: true})
 		}
 
 		// Irreducible regex -> regexDB (feed block) / allowRegexDB (feed allow) and, for a user Custom_List row,
