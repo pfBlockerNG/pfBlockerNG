@@ -98,9 +98,8 @@ $form = new Form(FALSE);
 $section = new Form_Section('Load an Existing List Script');
 $section->addInput(new Form_StaticText(
 	'About',
-	'<small>' . gettext('Use the pencil to load a script into the editor, the eye to view it, or the trash can to delete it. Select a '
-		. 'script for a list on the edit page of that list. The scripts pfBlockerNG ships open to read only.'
-		. ' To change one, copy its text into a script of your own.') . '</small>'
+	'<small>' . gettext('Select a script for a list on the edit page of that list. The scripts pfBlockerNG ships open to read only: '
+		. 'to change one, copy its text into a script of your own.') . '</small>'
 ));
 foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 	$pfb_els_rows = '';
@@ -164,7 +163,7 @@ $section->add($group);
 $form->add($section);
 
 $section = new Form_Section('Editor');
-$section->addInput(new Form_StaticText('Now editing', ($pfb_els_state['sel_script'] !== '')
+$section->addInput(new Form_StaticText($pfb_els_shipped ? 'Now viewing' : 'Now editing', ($pfb_els_state['sel_script'] !== '')
 	? sprintf($pfb_els_shipped ? gettext('Viewing <code>%1$s</code> (<strong>%2$s</strong>), which pfBlockerNG ships')
 		: gettext('Editing <code>%1$s</code> (<strong>%2$s</strong>)'), htmlspecialchars($pfb_els_state['sel_script']),
 		htmlspecialchars($pfb_els_groups[$pfb_els_state['sel_group']] ?? ''))
