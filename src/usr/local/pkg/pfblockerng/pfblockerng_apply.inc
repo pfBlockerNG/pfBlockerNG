@@ -3122,6 +3122,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								if (file_exists("{$update_flag}")) {
 									touch("{$pfb['dnsdir']}/{$item['title']}_{$category}.update");
 								}
+								// issue #4101: a category has no schedule of its own; its new database makes it due in a scheduled pass.
+								if (file_exists("{$pfb['dnsdir']}/{$item['title']}_{$category}.update")) {
+									$pfb['scheduled_selected_ids']["dnsbl:{$item['title']}_{$category}"] = TRUE;
+								}
 							}
 						}
 						unlink_if_exists("{$update_flag}");

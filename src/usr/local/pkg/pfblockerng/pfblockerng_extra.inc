@@ -7725,7 +7725,7 @@ function pfblockerng_tick(
 		} else {
 			try {
 				do {
-				$dcc_changed = FALSE;
+				$dcc_changed = $bl_changed = FALSE;
 				$runtime_model = pfb_schedule_runtime_config();
 				$runtime_state = pfb_schedule_state_read($state_dir);
 				$runtime_ready = $runtime_model !== NULL && $runtime_state !== NULL;
@@ -7834,6 +7834,12 @@ function pfblockerng_tick(
 							$state_dir
 						);
 					}
+					// issue #4101: a category database that waits to be read starts an Update; with DNSBL off nothing reads it.
+					if ($id === 'extra:bl' && ($pfb['dnsbl'] ?? NULL) === PfbToggle::On) {
+						foreach (explode(',', $argument) as $name) {
+							$bl_changed = $bl_changed || file_exists("{$dbdir}/{$name}/{$name}.update");
+						}
+					}
 				}
 				if (!pfb_geoip_generation_ready()) {
 					pfb_mark_pending_changes();
@@ -7877,7 +7883,8 @@ function pfblockerng_tick(
 						}
 					}
 				}
-				$feed_due = $feed_due || $fail_due || $manifest_due;
+				$bl_changed = $bl_changed && !$cron_pending;	// the pending apply has read it
+				$feed_due = $feed_due || $fail_due || $manifest_due || $bl_changed;
 				if ($feed_due) {
 					if ($manifest_due) {
 						if (pfb_dnsbl_lists_configured() && pfb_dnsbl_lists_missing($pfb)) {
@@ -7890,7 +7897,7 @@ function pfblockerng_tick(
 					}
 					logger(LOG_NOTICE, localize_text('Tick: running scheduled feed pass.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 					try {
-						($feed_runner ?? static fn (bool $module_file_gone = FALSE): bool => pfblockerng_sync_cron(module_file_gone: $module_file_gone))($manifest_due);
+						($feed_runner ?? static fn (bool $module_file_gone = FALSE): bool => pfblockerng_sync_cron(module_file_gone: $module_file_gone))($manifest_due || $bl_changed);
 					} catch (Throwable $error) {
 						logger(LOG_WARNING, localize_text("Scheduled feed pass failed: {$error->getMessage()}"), LOG_PREFIX_PKG_PFBLOCKERNG);
 					}

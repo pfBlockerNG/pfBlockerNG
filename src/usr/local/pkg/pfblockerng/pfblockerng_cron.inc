@@ -256,7 +256,8 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 //   Defaults to FALSE to preserve the existing cron behaviour byte-identically.
 // $scope — 'both' (default), 'ip', or 'dnsbl'; filters which list types are probed.
 //   Defaults to 'both' so existing callers (case 'cron') are unchanged.
-// $module_file_gone — when TRUE and nothing else is due, the pass still runs a whole Update.
+// $module_file_gone — when TRUE and nothing else is due, the pass still runs a whole Update. The tick passes TRUE for a
+//   new category database as well (issue #4101).
 function pfblockerng_sync_cron(
 	// issue #2491: typed because the RETURN VALUE now depends on its truthiness.
 	bool $force_all = FALSE,
