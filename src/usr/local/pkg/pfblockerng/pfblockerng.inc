@@ -31046,9 +31046,32 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 	}
 }
 
+// $path in its real folder. The folder has to be there.
+function pfb_stats_db_real(string $path): string {
+	$dir = realpath(dirname($path));
+	if ($dir === FALSE) {
+		throw new RuntimeException('the database folder is not there');
+	}
+	return $dir . '/' . basename($path);
+}
+
+// Absent, or a regular file with one name.
+function pfb_stats_db_plain(string $path): void {
+	foreach (array($path, $path . '-wal', $path . '-shm', $path . '-journal') as $file) {
+		$st = pfb_stats_db_stat($file);
+		if ($st === FALSE) {
+			continue;
+		}
+		if ((($st['mode'] & 0170000) !== 0100000) || $st['nlink'] !== 1) {
+			throw new RuntimeException("{$file} is not a plain file");
+		}
+	}
+}
+
 // The stat of a one-name journal whose writer is gone, or that is still here when the wait ends, or FALSE.
 // A folder, a link or a second name is not waited for, and nothing is removed.
 function pfb_stats_db_journal(string $path, int $timeout_ms): array|false {
+	$path = pfb_stats_db_real($path);
 	$journal = $path . '-journal';
 	$limit_ms = min(5000, $timeout_ms);
 	$started = hrtime(TRUE);
@@ -31066,6 +31089,7 @@ function pfb_stats_db_journal(string $path, int $timeout_ms): array|false {
 			$now = hrtime(TRUE);
 			if ($asked === 0 || ($now - $asked) >= 1000000000) {
 				$asked = $now;
+				pfb_stats_db_plain($path);
 				try {
 					$db = pfb_stats_db_connect($path, SQLITE3_OPEN_READONLY, 0);
 					$db->close();
@@ -31112,29 +31136,14 @@ function pfb_stats_db_connect(string $path, int $flags, int $timeout_ms): SQLite
 }
 
 function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3 {
-	$dir = realpath(dirname($path));
-	if ($dir === FALSE) {
-		throw new RuntimeException('the database folder is not there');
-	}
-	$path = $dir . '/' . basename($path);
+	$path = pfb_stats_db_real($path);
 
-	// Absent, or a regular file with one name. A journal that stays is a transaction that was cut off: it is left here.
-	$plain = static function () use ($path): void {
-		foreach (array($path, $path . '-wal', $path . '-shm', $path . '-journal') as $file) {
-			$st = pfb_stats_db_stat($file);
-			if ($st === FALSE) {
-				continue;
-			}
-			if ((($st['mode'] & 0170000) !== 0100000) || $st['nlink'] !== 1) {
-				throw new RuntimeException("{$file} is not a plain file");
-			}
-		}
-	};
-	$plain();
+	// A journal that stays is a transaction that was cut off: it is left here.
+	pfb_stats_db_plain($path);
 	if (pfb_stats_db_journal($path, $timeout_ms) !== FALSE) {
 		throw new RuntimeException("{$path}-journal was left behind");
 	}
-	$plain();
+	pfb_stats_db_plain($path);
 	// A reader has nothing to read in a database that is just being made.
 	if (($flags & SQLITE3_OPEN_READONLY) !== 0) {
 		$st = pfb_stats_db_stat($path);
@@ -31142,6 +31151,7 @@ function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3
 			throw new RuntimeException("{$path} is empty");
 		}
 	}
+	pfb_stats_db_plain($path);
 	return pfb_stats_db_connect($path, $flags, $timeout_ms);
 }
 
