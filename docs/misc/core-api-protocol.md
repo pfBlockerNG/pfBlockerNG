@@ -255,7 +255,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
-| `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or cannot be reached, or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for a new unlock of an address neither the table's set nor a Deny set holds, or for a new or longer one of an address `table` holds through GeoIP or a Custom List, and nothing changes; `conflict` also, with the rest carried out, for a longer one that Core ends meanwhile; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
+| `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or cannot be reached, or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for a new unlock of an address neither the table's set nor a Deny set holds, or for a new or longer one of an address `table` holds through GeoIP or a Custom Source, and nothing changes; `conflict` also, with the rest carried out, for a longer one that Core ends meanwhile; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
 | `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued", "denyTables": [table]}` (`queued` only while a Set waits): the unexpired temporary IP unlocks and the Deny tables each of them covers; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
@@ -268,7 +268,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 | `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
-| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134); for the rule of a GeoIP continent, on which Reputation never acts, it is `""` (issue #6049). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom List, as published, holds the address: no unlock opens that list, and Suppression only its addresses that nobody typed. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
+| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134); for the rule of a GeoIP continent, on which Reputation never acts, it is `""` (issue #6049). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom Source, as published, holds the address: no unlock opens that list, and Suppression only its addresses that nobody typed. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
 | `LookupListed` | `addresses`, `domains` (at least one, at most 1024 together); `client`, `time` (optional, for the domains) | `{"addresses": [{"address", "sets", "country", "asn", "unknown"}], "domains": [{"domain", "result", "generation"}], "client"}`: every set that holds each address, with its feeds, and what the DNSBL and the client's policies say of each domain ([LookupListed](#lookuplisted)). Nothing is resolved. Read-only (issue #4300) |
 | `SimulateTraffic` | `target`; `client`, `direction`, `time`, `qtype`, `transport`, `listener`, `resolveUpstream` (optional) | `{"input", "segments", "diagnosis", "solutions"}`: why a client does not reach a URL, a domain or an address, as far as Core decides it, and what to change ([SimulateTraffic](#simulatetraffic)). Read-only (issue #4300) |
@@ -399,8 +399,7 @@ is due and else an `apply` ([a waiting change](#a-waiting-change)); or Core star
 at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` ([when it ends](#update-and-schedule), if an Update runs).
 
 - **What settles it:** any Update of scope `both` (every one but a `manual` Update of one scope) whose apply succeeded, and only the token that
-  Update read at its start: one placed while it runs still waits. A Reload (`forceParse` alone) does not settle it while an enabled group has a
-  Domain/AS list (`whoisConvert`), which it does not resolve again (issue #5831). An Update whose apply fails, or that is skipped or ends before its record,
+  Update read at its start: one placed while it runs still waits. An Update whose apply fails, or that is skipped or ends before its record,
   leaves the change waiting, and so does a one-scope Update (as issue #4621).
 - **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last, as after
   a rollback before any Update took up the change. Once an Update began to build the lists of another file, or an
@@ -437,14 +436,14 @@ integer and does not compare it (issue #5330): it stores the write over `config.
 do, and a write that changes nothing answers the revision `config.xml` is at.
 
 A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
-`{"<feeds projection>": {"name" | "header": {"<stored>": "<sanitised>"}}}`. Core sanitises a group name and a feed header
+`{"<feeds projection>": {"name": {"<stored>": "<sanitised>"}}}`. Core sanitises a group name
 on every read as the PHP update pass did in config.xml (`preg_replace('/\W/', '', ...)`: every character that is not an
 ASCII letter, digit or underscore goes), validates the sanitised value, and writes the settings back once with `renamed`
-when the read changed one. The adapter matches a group or a feed under its sanitised key to the stored one `renamed`
+when the read changed one. The adapter matches a group under its sanitised key to the stored one `renamed`
 names, so the stored row takes the clean name and keeps its own keys; the adapter itself knows no sanitising rule. A
 write-back the adapter refuses changes nothing; Core keeps the map and sends it with every write until a read finds
-nothing to sanitise. A value that is empty, reserved or another's once stripped is no setting: Core leaves that group or
-feed out of its settings, keeps running, maps the stored value to `""`, and the adapter leaves the stored entry, its rows
+nothing to sanitise. A value that is empty or another's once stripped is no setting: Core leaves that group
+out of its settings, keeps running, maps the stored value to `""`, and the adapter leaves the stored group, its entries
 included, as it is. Core tells the user through its platform's notification driver (below).
 
 | `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
@@ -493,7 +492,7 @@ A read may answer `platform.feedIds` (issue #6119): the feeds and Custom Sources
 `_v4` or `_v6`, or the ID before a sync. Core gives the saved download, the lists, the times and the open failures of the one to the other,
 following a feed that moved twice, so the platform may keep every pair. Without a pair the object is empty or absent, never a list, as PHP
 writes an empty array: a list fails the read. Core does nothing for a pair whose last ID is no feed of the settings,
-or whose `before` still is one. A Core whose settings have the feeds in their groups ignores it.
+or whose `before` still is one.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the configuration, so a change
@@ -606,7 +605,7 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
     headers name (`credential_fields_missing`): what makes an Update report `credential_missing` when the feed has to run. A
     feed on `hold` that has its list and its saved download makes no request and reports nothing, but is refused all the same. Both are at the feed's `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
     group were on, is accepted. A field that the `feeds.bundle` of Core's share renamed has its value by its old and its new name, as in an Update.
-    A feed that takes its source or script from the catalog (`catalogSource`, `catalogScript`) is checked with what that `feeds.bundle` gives it, here and below.
+    A feed whose `id` is in that `feeds.bundle` is checked with the source and the script that the catalog gives it, here and below.
   - With `--list-scripts`, which names a file (an absolute path) with the names of the administrator's list scripts as a JSON list of strings
     (`["ip_pre_mine.star"]`), a feed's `preScript` or `postScript` (`unknown_list_script`) that is not the name of a script of the group's
     type and slot, or is neither in that list nor in the `feeds.bundle` of Core's share, whose scripts need no naming. A newer
@@ -836,92 +835,62 @@ the retired ini writer gave it; pfB-DNS no longer reads that form (issue #4356).
 
 ### Projections `feeds/ipv4`, `feeds/ipv6`, `feeds/dnsbl`
 
-The groups of the IPv4, IPv6 and DNSBL Groups pages, as far as downloading and parsing their feeds needs (issue #3937;
-the field inventory with config.xml keys and readers is on [#3937](https://github.com/pfBlockerNG/pfBlockerNG/issues/3937#issuecomment-6851184458)).
-Each holds one field, `groups`: a list keyed by `name`, in config order. Firewall rule options and the DNSBL build
-options stay with the Outpost; the schedule override is in [`settings/schedule`](#projection-schedule).
+The feeds of the IPv4, IPv6 and DNSBL types, and their groups (issue #6119); `go/pfb_core/settings/sharedfeeds.go`. A feed exists once per type,
+and groups refer to it. Firewall rule options and the DNSBL build options stay with the Outpost. Each projection has two lists.
 
-| Group field | Type, default |
+**`feeds`**, keyed by `id`:
+
+| Field | Type, default | Meaning |
+|---|---|---|
+| `id` (key) | UUID in lower case | that of the [feeds catalog](#the-feeds-bundle) for a feed of the catalog, else a random one. It names the feed's files, so a new name of the feed moves nothing |
+| `catalogFeed` | UUID or `""`; `""` | of a variant: the catalog feed it was made from |
+| `name` | string `[A-Za-z0-9_]+` | unique in the type, not `DNSBLIP` or a GeoIP continent alias; what logs and reports show |
+| `typed`, `text` | bool, `false`; UTF-8 string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content |
+| `state` | enum `enabled` `hold` `flex`, `enabled` | of a downloaded feed only. On and off belong to a group's entry |
+| `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has a domain name, `Never` is refused; else it says nothing |
+| `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in [`schedule`](#projection-schedule) | a time of its own instead of the Default Schedule |
+| `format` | enum `auto` `rsync`, and `regex` in an IP type; `auto` | of a downloaded feed only |
+| `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; `""` | of a downloaded feed only. Required and without `_API_KEY_` while an entry of a group has the feed on |
+| `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` | of a downloaded feed only; with the format `rsync`, the login of the rsync daemon |
+| `credential` | string `[A-Za-z0-9_-]{0,64}`, `""` | of a downloaded feed only: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the format `rsync` |
+| `basicUser`, `basicPassword` | string, `""` | of a downloaded feed only: the set's fields sent as Basic credentials |
+| `headers` | list keyed by `name` of `{name, value}`, `[]` | of a downloaded feed only: the request headers |
+| `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, or `""` for none; `""` | of a downloaded feed only. Core takes an IPv6 address here too, from a platform that sends one address |
+| `bindAddressV6` | string, that interface's IPv6 address, `::1` for `lo0`, or `""` for none; `""` | of a downloaded feed only. With both fields `""` the system chooses the source address |
+| `preScript`, `postScript` | string, a file name in Core's script directory or `""`; not `.` or `..`, no leading `-`, `/` or control character; `""` | |
+
+**`groups`**, keyed by `name`, in config order:
+
+| Field | Type, default |
 |---|---|
 | `name` (key) | string `[A-Za-z0-9_]+`, IP at most 24 characters; an IP group a write adds may not be `DNSBLIP` or a GeoIP continent (`Top` `Africa` `Antarctica` `Asia` `Europe` `NAmerica` `Oceania` `SAmerica` `PS`), whose aliases pfBlockerNG builds itself (#4593); one stored under such a name still loads and saves |
 | `action` | enum: IP `Disabled` `Deny_*` `Permit_*` `Match_*` (`Inbound`/`Outbound`/`Both`) `Alias_Deny` `Alias_Permit` `Alias_Match` `Alias_Native`; DNSBL `Disabled` `unbound`; `Disabled` |
-| `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` |
-| `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, or `""` for none; `""`. Core takes an IPv6 address here too, from a platform that sends one address |
-| `bindAddressV6` | string, that interface's IPv6 address, `::1` for `lo0`, or `""` for none; `""`. With both fields `""` the system chooses the source address |
-| `customList` | UTF-8 string (invalid stored bytes scrubbed on read without rewriting storage), `""` |
-| `suppressionCidr` (IPv4) | int 0 to 32 (0: off), `0`; the group's own Suppression CIDR Limit, over `suppressionCidrV4` for each feed but a `geoip` one, which neither limit cuts (issue #5861) |
-| `whoisConvert` (IP) | bool, `false` |
+| `suppressionCidr` (IPv4) | int 0 to 32 (0: off), `0`; the group's own Suppression CIDR Limit, over `suppressionCidrV4`, for its downloaded feeds. Countries, AS numbers and Custom Sources are not cut (issue #5861). Another group of the same feed has its own limit |
 | `listClass` (IP, derived) | enum `none` `deny` `permit` `match` `native`, `none` |
 | `statesRemoval` (IP) | bool, `true`: States Removal, the list's part in [`killStates`](#projection-policyip); pfSense's adapter has none |
-| `feeds` | list keyed by `header`, `[]` |
+| `entries` | list keyed by `ref`, `[]`: what the group is made of |
 
-| Feed field | Type, default |
-|---|---|
-| `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file). A change may not make it `<group>_custom`, the file of the own entries (`customList`) of a group that has some; such a pair stored before still loads and saves while the feed stays in its group and the entries stay that group's |
-| `state` | enum `enabled` `disabled` `hold` `flex`, `enabled`; a `geoip` feed takes no `hold` (`geoip_hold`), and one stored on hold loads as `enabled` (issue #5907) |
-| `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
-| `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
-| `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""`; with the format `rsync`, the login of the rsync daemon |
-| `credential` | string `[A-Za-z0-9_-]{0,64}`: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the formats `geoip`, `asn`, `whois` and `rsync`; `""` |
-| `basicUser`, `basicPassword` | string: the set's fields sent as Basic credentials, `""` |
-| `headers` | list keyed by `name` of `{name, value}`: the request headers; `[]` |
-| `preScript`, `postScript` | string, a file name in Core's script directory or `""`; not `.` or `..`, no leading `-`, `/` or control character; `""` |
-| `catalogFeed` | string `[a-z0-9_]{0,64}`: the ID of the feed in the [feeds catalog](#the-feeds-bundle) (issue #5692), `""` for none; `""` |
-| `catalogSource` | bool: take the source from the catalog's feed; `false` |
-| `catalogScript` | bool: take the pre-process script from the catalog's feed; `false` |
-| `action` (DNSBL) | enum `deny` `permit`, `deny` |
+An entry is a feed of the type, or data that Core has already:
 
-With `catalogSource`, a check or download of the feed takes `url`, `credentials`, `credential`, `basicUser`, `basicPassword` and `headers` as a whole from the feed
-of the catalog in use that has the ID `catalogFeed`, and with `catalogScript` its `preScript` (`""` when that feed names none). Core
-looks them up in each Update and writes nothing, so a read of the settings answers what is stored: the feed's own values. Those stay
-required, and an Update uses them when the catalog has no feed with that ID, for a feed of the formats `geoip`, `asn`, `whois` and
-`rsync`, and for a catalog URL with `_API_KEY_`, which the user has to fill in (the last two cases keep the feed's own source only).
-An unknown ID is no error.
+| `kind` | In | `ref` | Other fields |
+|---|---|---|---|
+| `feed` (default) | every type | the `id` of a feed of the same type | |
+| `country` | IP types | a code of the GeoIP data, such as `NL` or `NL_rep` | `name`, `preScript`, `postScript` |
+| `asn` | IP types | `AS64500` | `name`, `preScript`, `postScript` |
+| `category` | DNSBL | `<provider id>/<category>`, such as `ut1/adult` (issue #6102) | |
 
-The adapter answers only groups and feeds that pass these rules; one that does not (a duplicate or reserved header, an
-empty name or header, an IP name over 24 characters) is left out of the read and left alone by a write. A name or a
-header with characters that are no word characters is answered as stored, for Core to sanitise (`renamed`, above);
-`policy/dnsbl` and `schedule` leave such a group out until Core wrote its clean name back. A write changes only the config.xml keys
-whose value changed. Groups and feeds are matched by key: a rename is a delete and an add (the Outpost-only fields of
-the old one go); the ones Core keeps take their slots in Core's order, one that does not project keeps its slot; a
-deleted name or header goes with every stored duplicate of it. The revision is keyed (HMAC with a per-box key, root's
-alone, in `/var/db/pfb_outpost/core_revision.key`), so it confirms no guess of a credential. `bindAddress` and
-`bindAddressV6` are the interface's IPv4 and IPv6 address, so a changed interface address moves the revision. A write names an
-interface with both, `""` for the one it does not have.
+Every entry has `enabled` (bool, `true`), and one of a DNSBL group `action` (`deny` or `permit`; `deny`). Two entries of a group cannot have one
+name in the logs; the same country, AS number or category can be in several groups. A feed that a group names cannot be left out of `feeds`. A
+feed that no group has on is not downloaded, and is kept as it is.
 
-Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the password on its standard input
-(`--password-file=-`), so neither is an argument (issue #5865). rsync never asks for a password: without one it sends an empty one
-to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so do a password of more than
-511 bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path or, with the feed-host filter off,
-with an IPv6 address without brackets as its host. A failed transfer says rsync's exit code alone (`rsync exit 5`: the daemon refused the login), never its
-output. The sign-in does not protect the connection nor prove which server answers, as plain FTP does not.
+A feed is downloaded and parsed once, whatever number of groups it is in, and each group's own list of it is `<group>.<name>_v4` (or `_v6`) in the
+folder of the group's class. The name of a feed or an entry has to arrive with no other characters than those of its pattern: Core cleans the
+name of a group alone ([`renamed`](#settings-backends)).
 
-`bindAddress` and `bindAddressV6` are the source addresses of the group's HTTP, FTP and rsync downloads (rsync's `--address`,
-issues #5329 and #5902): a connection leaves from the one of the family of the address it goes to. A feed host, or the host of a redirect, is
-reached at its first address of a family that the group has a source address for; the feed-host filter, when on, still judges all of
-its addresses first. With the filter on, no other address is tried when that one does not answer. With it off, HTTP and FTP go on to
-the next address that the group has a source address for, and rsync to the next one of the same family. A host without an address of
-such a family fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a proxy, HTTP and FTP connect
-to the proxy: its addresses count, not the feed host's, and with the filter on or off they go on to its next one. With
-`0.0.0.0` or `::`, which bind nothing, in either field every such feed fails (`bind_address_unspecified`) instead of leaving by the
-default route. A feed that the firewall itself serves over HTTP ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
-
-On pfSense they are the interface's primary IPv4 address and its preferred IPv6 address, never a link-local one. For 6rd, 6to4, DHCPv6
-and SLAAC the IPv6 address is read from the device that pfSense keeps it on, which can be another one than the IPv4 address's (6rd,
-PPPoE). `::` and an address with a zone count as none, and so does `0.0.0.0` when there is an IPv6 address; without one, `0.0.0.0` is
-given to Core, so the feeds fail and keep their lists. A group whose stored Source Interface is missing or has neither address does
-not project. Hiding a group never promotes a later one: a group of the same name stays hidden too, and so does a feed whose header a row of an
-earlier group holds (a row of a hidden group included). A new group cannot take the name of a stored group that does not
-project; a new feed cannot take the header of any stored row of its type that does not project. Edit these entries on
-the Groups page first. A write leaves a hidden group's own fields and rows untouched; the one exception is the type-wide
-rule above: a header Core drops from the type is removed from every group of the type, hidden ones included.
-A write flags no custom list for a rebuild (issues #4450 and #5718). While the package is on, an enabled group's custom list is
-rebuilt from the projection by a `manual` Update of its scope that is no Reload (`forceParse` without a `forceDownload`), by an `apply` Update, and
-by a `scheduled` or `retry` one that has no work but a changed Extra or an apply still owed. A `manual`
-Update of scope `both` that is a Reload rebuilds from the projection too, but for a Domain/AS list (`whoisConvert`), whose stored
-answer it parses again (issue #5831). In a group whose `updateFrequency` is `Never`, a Domain/AS list is resolved once: again only when its
-text changed, when it was a typed list before, or by `forceDownload` `feeds` or `all` (issue #5857). Every other Update leaves the list as it is; a Reload of one scope parses the stored text again.
-Any `parse` takes the projection's text when none is stored.
+A save that changes `text` is refused for each line that the type cannot use, with the line's number: an address of the other family, an AS
+number, or anything else (`go/pfb_core/customsource`). A comment starts with `#`. A stored text with such a line loads, and the line is skipped.
+A feed that moved to another ID keeps its files, times and failures (`platform.feedIds`, [above](#settings-backends)). A changed text is built by the next Update that builds its type, a Reload included. The domain names of an IP type are looked up then too, and
+later as often as `updateFrequency` says; a name without an answer keeps the addresses it had.
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
 `Disabled` group; `native` when either Advanced Inbound or Outbound invert (`autoaddrnot_in`, `autoaddrnot_out`) is stored `on`
@@ -937,16 +906,31 @@ excludes Basic credentials. They are sent to the feed's own scheme, host and por
 port 80 to `https` on port 443; no other redirect gets them, nor does a later `http` hop. Flex does not apply to such a feed. One
 whose set is missing or lacks a value is accepted (only [`--check-settings`](#checking-a-whole-settings-document-offline) refuses it) but not run: it makes no request, its last list stays, no failure is counted, and the
 Update reports the issue `credential_missing`, whose `credential` names the set and the fields. The feed stays pending, so the Update after
-the value is filled in runs it; a Reload still parses its saved download. config.xml stores these fields in the feed's row as `credential`, `basic_user`,
-`basic_password` and `headers/item`.
+the value is filled in runs it; a Reload still parses its saved download.
 
-Parity fixture: `tests/core/fixtures/settings_feeds_parity.json` (its `listClasses` rows hold the action and inversions of a
-group, the folder today's PHP builds its list in and the class). `CoreSettingsFeedsParityTest` (PHPUnit) freezes it
-against today's PHP and the adapter. `go/pfb_core/settings/feeds_parity_test.go` runs Core against it.
+Core gives an `rsync` feed's user to rsync in the environment (`USER`) and the password on its standard input
+(`--password-file=-`), so neither is an argument (issue #5865). rsync never asks for a password: without one it sends an empty one
+to a daemon that wants a login. A user or password with a line break or a NUL fails the feed, and so do a password of more than
+511 bytes, which rsync would cut, and an `rsync://` URL with an `@`, `?` or `#` before its path or, with the feed-host filter off,
+with an IPv6 address without brackets as its host. A failed transfer says rsync's exit code alone (`rsync exit 5`: the daemon refused the login), never its
+output. The sign-in does not protect the connection nor prove which server answers, as plain FTP does not.
+
+`bindAddress` and `bindAddressV6` are the source addresses of the feed's HTTP, FTP and rsync downloads (rsync's `--address`,
+issues #5329 and #5902): a connection leaves from the one of the family of the address it goes to. The feed host, or the host of a redirect, is
+reached at its first address of a family that the feed has a source address for; the feed-host filter, when on, still judges all of
+its addresses first. With the filter on, no other address is tried when that one does not answer. With it off, HTTP and FTP go on to
+the next address that the feed has a source address for, and rsync to the next one of the same family. A host without an address of
+such a family fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a proxy, HTTP and FTP connect
+to the proxy: its addresses count, not the feed host's, and with the filter on or off they go on to its next one. With
+`0.0.0.0` or `::`, which bind nothing, in either field every such feed fails (`bind_address_unspecified`) instead of leaving by the
+default route. A feed that the firewall itself serves over HTTP ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
+
+Parity fixture: `tests/core/fixtures/settings_feeds_parity.json`. `CoreSettingsFeedsParityTest` (PHPUnit) freezes the adapter's read.
+`go/pfb_core/settings/feeds_parity_test.go` runs Core against it.
 
 ### Projection `schedule`
 
-The scheduler's inputs beside `feeds/*` (issue #3941), published as `settings/schedule`.
+The scheduler's inputs beside the schedule that each feed has in `feeds/*` (issue #3941), published as `settings/schedule`.
 `ModelFromSettings` (`go/pfb_core/schedule/settings.go`) builds the runtime model from these values and the three feed
 projections, keyed by `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl`.
 
@@ -956,44 +940,33 @@ projections, keyed by `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl`.
 | `weekday` | int 1 to 7, `7` | `gen/pfb_schedule_weekday` |
 | `hour` | int 0 to 23, `0` | `gen/pfb_schedule_hour` |
 | `minute` | int 0 to 45, a multiple of 15, `0` | `gen/pfb_schedule_minute` |
-| `groups` | list keyed by `id`, `[]` | the same groups as `feeds/*`, families in IPv4, IPv6, DNSBL order, config order within each |
 | `categoryUpdates` | bool, `false` | Blacklist `blacklist_enable` is not empty and not `Disable`, as the retired PHP runtime model read it; Core writes `Enable` or `Disable` |
 | `categoryFrequency` | enum `Never` `EveryDay` `Weekly`, `Never` | Blacklist `blacklist_freq` |
 | `categoryProviders` | list keyed by `id`, `[]` | Blacklist `item`, in config order |
-
-| Group field | Type, default |
-|---|---|
-| `id` (key) | string `(ipv4\|ipv6\|dnsbl)/[A-Za-z0-9_]+`: family/group name |
-| `override` | bool, `false`: `schedule_override` is `on` |
-| `weekday`, `hour`, `minute` | the same types and defaults as the default slot; `schedule_weekday`, `schedule_hour`, `schedule_minute` |
 
 | Provider field | Type, default |
 |---|---|
 | `id` (key) | string `[A-Za-z0-9_-]+`, not `0`: the item's `xml` |
 | `selected` | bool, `false`: id in `blacklist_selected` |
-| `categories` | string `[A-Za-z0-9_,.-]*`, `""`: the item's `selected` CSV |
 | `title`, `feed` | text, `""`: the item's `title` and `feed`, set by the package's Blacklist definitions. The pfSense adapter refuses a write that changes one |
 | `username` | text, `""`: the item's `username`, which the Extras transfer of the provider's archive authenticates with |
 | `password` | secret text, `""`: the item's `password` |
 
 Text is a string of valid UTF-8 without a control character or a BOM, the characters the GUI's free-text filter refuses (#1723).
-An item whose title, feed, username or password is not text does not project, like one whose categories hold another
-character: Core then neither schedules nor downloads that provider, where PHP's `bl` verb still would. The Blacklist page
+An item whose title, feed, username or password is not text does not project, and Core then neither schedules nor downloads that provider, where PHP's `bl` verb still would. The Blacklist page
 stores a username or password HTML-escaped and trimmed (`PFB_FILTER_HTML`); the projection reads the stored value as it
 is, and a Core write stores the value as Core sends it.
 
-A missing or invalid stored slot field reads as its default, independently of the other slot fields. This differs from
-the old PHP runtime model: an override on with an invalid slot rejects that entire model, while the projection gives
-Core a valid defaulted slot. A provider with an invalid identity or categories, titled `Shallalist`, with no feed, or
-repeating an earlier id is left out. Blacklist updates run only when enabled, with a selected provider whose categories
-are not PHP-empty (`""` or `"0"`), and frequency `EveryDay` or `Weekly`; only `Weekly` gives weekly cadence.
+A missing or invalid stored slot field reads as its default, independently of the other slot fields.
+A provider with an invalid identity, titled `Shallalist`, with no feed, or
+repeating an earlier id is left out. Blacklist updates run only when enabled, with a category of a selected provider
+that an enabled group uses (an entry of the kind `category`), and frequency `EveryDay` or `Weekly`; only `Weekly` gives weekly cadence.
 
-Writes change only changed keys, together with the other projections in one `write_config()`. An unknown group or
-provider id is `invalid_argument` naming the field: this projection cannot create them. An item left out of either list
+Writes change only changed keys, together with the other projections in one `write_config()`. An unknown
+provider id is `invalid_argument` naming the field: this projection cannot create one. A provider left out of the list
 is unchanged, not deleted. Provider selection removes its id from `blacklist_selected` or appends it, preserving the
-other ids' order. Category changes write the existing item's `selected` CSV, and a changed username or password writes the item's
-`username` or `password` (`""` clears it). A write that changes a provider's title or feed is `invalid_argument`. Group patches apply after feed merges;
-a group deleted by a feed projection in the same save is not patched. All these values participate in the revision.
+other ids' order. A changed username or password writes the item's
+`username` or `password` (`""` clears it). A write that changes a provider's title or feed is `invalid_argument`. All these values participate in the revision.
 After a `SaveSettings`, Core reads its backend again, so derived schedule membership is current at once.
 
 Parity fixture: `tests/core/fixtures/settings_schedule_parity.json`. `CoreSettingsScheduleParityTest` freezes the adapter
@@ -1128,46 +1101,6 @@ the PHP Core replaced (the Reputation block and the toggles of the retired `sync
 suppression files, removed by #4450) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
 `go/pfb_core/settings/policy_ip_parity_test.go` runs Core against it, hostile rows included.
 
-### Shared feeds (not in use yet)
-
-The format that takes the place of `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl` once the Update reads it (issue #6119); `SharedFeeds()` in
-`go/pfb_core/settings/sharedfeeds.go`. A feed exists once per type, and groups refer to it. The projections keep their IDs. Each has two lists.
-
-**`feeds`**, keyed by `id`:
-
-| Field | Type, default | Meaning |
-| --- | --- | --- |
-| `id` | UUID in lower case | the feeds catalog's for a feed of the catalog, else a random one |
-| `catalogFeed` | UUID or `""`; `""` | of a variant: the catalog feed it was made from |
-| `name` | `[A-Za-z0-9_]+` | unique in the type, not a reserved name; what logs and reports show |
-| `typed`, `text` | bool, `false`; string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content |
-| `state` | `enabled`, `hold`, `flex`; `enabled` | of a feed that is downloaded only. On and off belong to the group |
-| `updateFrequency` | as a group's before; `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has one, `Never` is refused; else it says nothing |
-| `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in `schedule` | a time of its own instead of the Default Schedule |
-| `url`, `credentials`, `credential`, `basicUser`, `basicPassword`, `headers`, `bindAddress`, `bindAddressV6` | as before | of a feed that is downloaded only. For a feed of the catalog, the copy for a catalog without its `id` |
-| `format` | `auto`, `rsync`, and `regex` in an IP type; `auto` | of a feed that is downloaded only |
-| `preScript`, `postScript` | as before | |
-
-**`groups`**, keyed by `name`: `name`, `action`, `suppressionCidr`, `listClass` and `statesRemoval` as before, and `entries`, an ordered list
-keyed by `ref`:
-
-| `kind` | In | `ref` | Other fields |
-| --- | --- | --- | --- |
-| `feed` | every type | the `id` of a feed of the same type | |
-| `country` | IP types | a code of the GeoIP data, such as `NL` or `NL_rep` | `name`, `preScript`, `postScript` |
-| `asn` | IP types | `AS64500` | `name`, `preScript`, `postScript` |
-| `category` | DNSBL | `<provider id>/<category>`, such as `ut1/adult` (issue #6102) | |
-
-Every entry has `enabled` (bool, `true`), and one of a DNSBL group `action` (`deny` or `permit`; `deny`). Two entries of a group cannot have one
-name in the logs; the same country, AS number or category can be in several groups. A feed that a group names cannot be left out of `feeds`.
-
-A save that changes `text` is refused for each line that the type cannot use, with the line's number: an address of the other family, an AS
-number, or anything else (`go/pfb_core/customsource`). A comment starts with `#`.
-
-What goes with the switch: `customList`, `whoisConvert`, `updateFrequency` and the bind addresses of a group; `catalogSource` and
-`catalogScript` of a feed; the formats `geoip`, `asn` and `whois`; `groups` and a provider's `categories` in `schedule`; and
-`blacklistLogging` in `policy/dnsbl`.
-
 ### Projection `feeds/geoip`
 
 The nine GeoIP continents of the Continents pages (issue #4031), published as `settings/feeds/geoip`; writable. One field,
@@ -1230,7 +1163,6 @@ the only projection of the IDN mode.
 | `safeSearchDohList` | list keyed by `host`, `[]`; item without control character, space or comma | SafeSearch `safesearch_doh_list` (CSV, each token trimmed) |
 | `dnsblIpAction` | enum of the IP group actions, `Disabled` | dnsbl `action`, as `pfb_dnsblip_action_value()` |
 | `logging` (derived) | enum `disabled_log` `disabled` `nxdomain_log` `nxdomain` `nodata_log` `nodata`, `disabled_log` (issue #4053 removed `enabled`, the VIP) | the mechanism of `pfb_dnsbl_policy_config()` (dnsbl `global_log_mode`, `global_log`) |
-| `blacklistLogging` (derived) | same enum | what the Blacklist categories log with: `pfb_dnsbl_effective_logging()` over their stored `blacklist_logging` |
 | `groups` (derived) | list keyed by `name`, `[]`; item `{name, logging: the enum above, primary: bool, top1mFilter: bool}` | the groups `feeds/dnsbl` projects, in its order: the effective logging of the group, whether its stored `order` is `primary`, whether its `filter_top1m` toggle is on |
 
 - **Lists.** Each entry is listed once (the first). A whitelist, TLD blacklist or TLD exclusion entry is what
@@ -1248,9 +1180,9 @@ the only projection of the IDN mode.
   that is not strict base64, as a hand edit can leave it) reads as no entries, and a write of the list replaces that text.
 - **TOP1M count.** Plain digits whose value is 1 to 1000000 are the count; anything else (`-1`, `abc`, `1e1`, `5abc`, `+5`,
   `1000001`, an array, `0`, empty) is 1000. Today's PHP keeps `-1`, `abc`, `1e1`, `1000001` as typed, and an array.
-- **Derived fields.** `logging`, `blacklistLogging` and `groups` are answered by every read and validated for type, and a write
-  ignores them: they follow `global_log`, `global_log_mode`, each group's `logging`, `order`, `filter_top1m` and the Blacklist
-  page's `blacklist_logging`, which the Outpost owns. Core reads again after each save. The revision covers them, so it moves
+- **Derived fields.** `logging` and `groups` are answered by every read and validated for type, and a write
+  ignores them: they follow `global_log`, `global_log_mode`, and each group's `logging`, `order` and `filter_top1m`,
+  which the Outpost owns. Core reads again after each save. The revision covers them, so it moves
   when a group's stored logging changes.
 - **SafeSearch.** The three switches are exactly `Enable` and `YouTube` exactly `Moderate` or `Strict`; today's PHP runs the
   SafeSearch phase for any stored value other than `Disable` (`enable`, an array), and acts only on the exact tokens: Core reads the
@@ -1581,7 +1513,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `trigger` | Runs | Other parameters |
 |---|---|---|
 | `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
-| `apply` | the apply, with every Custom List, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) or whose saved download is gone, every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
+| `apply` | the apply, with every Custom Source, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) or whose saved download is gone, every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the countries, AS numbers and Blacklist categories whose data is new or that were never made of it; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
 | `retry` | the pending feeds, those with [a missing download](#a-missing-download) and due Extras, the way a quarter-hour run plans them, even when nothing is due; while a change waits or an apply is owed, also what `apply` runs | none: `scope`, `forceParse` and `forceDownload` are refused |
 
 What `forceDownload` downloads again, whether it is due or not and without asking the source whether it changed (issue #5906):
@@ -1625,14 +1557,13 @@ download fails, the feed keeps its list and nothing retries it. A feed that has 
 was just added, and one whose saved download is gone: the same Updates download it and retry it, and its list stays in use until the feed
 has been downloaded and its new list made (issue #6055). A download whose pre-script or parse fails is not saved, so each Update that comes to the feed asks for it again, as for one that was just added;
 but the schedule of a feed on `hold` comes to it again at its next time, not each quarter hour, as its list is still in use.
-A `whois` or `asn` feed set to `Never` or on `hold` that has its list is resolved again by `feeds` and `all` alone, also without its stored answer:
-`forceParse` then leaves its list as it is. A `geoip` feed set to `Never` reads the country data
-and asks no source, so it is still built when that data changes.
+A Custom Source has its domain names looked up again by each value but `none`. A country, an AS number and a Blacklist category ask no source:
+they are made of data that Core has, and again when that changes.
 
 An Extra that `all` downloads and that fails keeps its data and is listed among the failures; nothing retries it before its next
 scheduled run, unless its MaxMind, TOP1M or Blacklist data is missing: any Update but an `apply` asks for that again. What
 succeeds counts as a check (`lastSuccessfulCheck`): the MaxMind downloads for `extra:dcc`, the archives for `extra:bl`, and each feed that
-`forceDownload` downloads, but no Custom List, no Blacklist category and no domain or AS list of which only a part was resolved. A
+`forceDownload` downloads, a Custom Source included when each of its domain names had an answer, but no country, AS number or Blacklist category. A
 scheduled run that is due stays due. An unchanged TOP1M list is not published again; MaxMind and ASN data is converted and a
 Blacklist archive unpacked after each download, as after a scheduled one. While data of `extra:dcc` is missing, all its sources
 in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whether it changed.
@@ -1694,7 +1625,7 @@ Takes no parameters; read-only (issue #5121). `{"failures": [...]}` is what Upda
 | `params` | an object of what varies in the text of the `code`, as with the [codes of the settings checks](#codes-of-the-settings-checks): only with a code whose meaning below names its params |
 | `message` | English detail for people, at most 1,024 bytes of ASCII. The known secrets are hidden in it, as in the [log](#logs-in-the-services-output) |
 | `since` | when the Update started that found the resource failing first, in Unix seconds; kept while later ones fail, even with another code |
-| `feed`, `group`, `provider` | the names a text needs, each only when there is one: the feed's header (none for a group's custom list), its group (none for a Blacklist category, which `provider` names), and the Blacklist provider's id or the TOP1M provider |
+| `feed`, `group`, `provider` | the names a text needs, each only when there is one: the feed's name, the groups that use it, and the Blacklist provider's id or the TOP1M provider |
 
 `resource`, `stage` and `code` together identify a failure, and it is open while any entry has those three. Two entries can share them:
 keeping lists and putting them back fail separately, and so do a feed's pre- and post-script, and a feed's new download and the
@@ -1709,7 +1640,7 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
   its script or its parse stays open beside a later failed download or check, which ends before either runs again. An
   Update that does not ask the source (the feed is not due, is of the other scope, is past the retry cap, when a feed without a saved download is not parsed either, or is only
   parsed again by a Reload) says nothing about a new download. Core does not keep a new download that its script or its
-  parse failed at. A Reload parses the one before it (but a Reload of scope `both` takes a typed Custom List from the settings again, issue #5831), so that failure stays open until an Update asks the source and then
+  parse failed at. A Reload parses the one before it (but the text of a Custom Source is taken from the settings again), so that failure stays open until an Update asks the source and then
   runs the script and the parse again. The script or the parse can also fail on the copy that Core has: in a Reload,
   after a check that finds the feed unchanged, or on a download with the same bytes. That failure closes with the next
   Update that parses the copy without one, such as a Reload (issue #5337). The failures of a feed put on hold close with
@@ -1771,7 +1702,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `country_not_in_data` | download | the GeoIP data has no list of the country for the group's type; the last list stays |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
-| `custom_source_unavailable` | download | the text of a custom list could not be stored |
+| `custom_source_unavailable` | download | the text of a Custom Source could not be stored |
 | `dnsbl_parse_failed` | parse | the DNSBL list could not be parsed |
 | `dnsbl_snapshot_failed` | apply | what pfB-DNS serves was not written; it keeps the previous data |
 | `dnsbl_unlocks_unreadable` | apply | the temporary unlocks could not be read, so none is kept |
@@ -1866,12 +1797,11 @@ Takes no parameters; the reply is computed from the settings and the scheduler's
 updates are off or no feed is or will be due. `extras` holds the Extras that are enabled and will be due. A time is Unix seconds,
 `lastRun` 0 when never run. `lastSuccessfulCheck` is always an object: the time of the last successful check of every item (a feed
 id or an Extra) that has had one, `{}` when none has; its feeds are the metrics export's
-`pfblockerng_feed_last_success_timestamp_seconds`, but for those that the export leaves out, such as the feeds of a group set to `Never`. The time is the one at which the Update ended,
-or, for an Update that was interrupted, at which Core recorded it. A feed's is that of the last Update, of any trigger, that downloaded it or was told that its file is unchanged (a `geoip` or `asn` feed: that read the country or ASN data on this machine), also when the apply of that
-Update deferred, and for a group set to `Never` too (issue #5886). An Update that asks the feed's source for
+`pfblockerng_feed_last_success_timestamp_seconds`, but for those that the export leaves out, such as those set to `Never`. The time is the one at which the Update ended,
+or, for an Update that was interrupted, at which Core recorded it. A feed's is that of the last Update, of any trigger, that downloaded it or was told that its file is unchanged, also when the apply of that
+Update deferred, and for a feed set to `Never` too (issue #5886). An Update that asks the feed's source for
 nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, but for the schedule of a feed on `hold` that has its list and its saved download. So does a
-download that failed or a domain or AS
-list of which only a part was resolved. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
+download that failed, or a Custom Source of which only a part of the domain names had an answer. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers. That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
 last Update, of any trigger, that asked MaxMind and in which every MaxMind download succeeded, an unchanged file included. TOP1M
 and the ASN data, which the same Extra downloads, do not count, whether they succeed or fail. A daily run that succeeds without asking
 MaxMind, as with no account or key saved, leaves that time as it is and is completed for the schedule. An item's `lastRun` is
@@ -2229,7 +2159,7 @@ be those of the newer one. Once an Update has applied that the package is off, t
 | `state` | `held`; `unlocked`: a temporary unlock keeps the address out of it until `expires` (Unix seconds); `suppressed`: a feed lists the address and Suppression keeps it out; `unknown`, with `reason` |
 | `reason` | `not_applied`: the firewall has not been given the set yet, or not since the package was turned on; `unreadable`; `not_loaded`: CrowdSec's bouncer has read no decisions since it started, could not write the table last, or does not run and has not emptied its tables, so the table keeps what it had |
 | `entry` | the set's own row that holds the address, which Aggregation can have made wider than the feed's; of a `suppressed` one, the feed's; and the address itself where the set was built without it for an unlock |
-| `feeds` | the lists that the set was made from and that have the address, each with its `entry` as the last Update published it and its `kind`: `feed`, `geoip`, `custom` (the group's Custom List), `resolved` (a Custom List with Enable Domain/AS: the addresses of what was typed) or `dnsbl` (DNSBLIP). `feed` of a continent's set is the country's list that has the address, else the continent's. De-Duplication leaves an address in one list of several |
+| `feeds` | the lists that the set was made from and that have the address, each with its `entry` as the last Update published it and its `kind`: `feed`, `geoip`, `custom` (a Custom Source), `resolved` (a Custom Source of domain names: the addresses that they have) or `dnsbl` (DNSBLIP). `feed` of a continent's set is the country's list that has the address, else the continent's. De-Duplication leaves an address in one list of several |
 | `reputation` | `{"network", "feed", "entry"}`, only for a /24 that Reputation blocks as a whole: the feed that lists the address itself, or the word `Reputation` and the /24 |
 | `origin`, `scenario` | of CrowdSec's decision |
 
@@ -2324,7 +2254,7 @@ after that Update. The end of a lock, the Resolver ACL and the DNSBL's own No AA
 | `dns` | `turn_off` (`policy`, `feature`) | the setting that hides the addresses: `noAaaa`, `safeSearch`, `safeSearchYoutube` or `safeSearchDoh`. `noAaaa` and `safeSearchDoh` have a list too, which can leave the name out instead |
 | `dns` | `allow_client` (`client`) | let the client ask, in the Resolver ACL |
 | `ip` | `suppress_address` (`address`) | add it to Suppression |
-| `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the group's Custom List, which Suppression does not open. Where Aggregation merged what was typed, `entry` can be the wider network that covers it. For a list with Enable Domain/AS the change is `suppress_address` |
+| `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the Custom Source `feed`, which Suppression does not open. Where Aggregation merged what was typed, `entry` can be the wider network that covers it. For a Custom Source of domain names the change is `suppress_address` |
 | `ip` | `permit_address` (`address`) | add it to a Permit group, where Suppression does not help, or not for sure: a GeoIP list, a set that is not suppressed, or Suppression is off |
 | `ip` | `end_crowdsec_decision` (`table`, `entry`, `address`) | delete CrowdSec's decision |
 
@@ -2566,7 +2496,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 
 - An unlock lifts the block of its `address` in every Deny table whose set holds it through a feed, DNSBLIP included (a set
   whose `listClass` is `deny`, the Deny aggregate included), and in `table`, the one whose alert it was unlocked from (issue
-  #4716). A table that also holds the address through GeoIP or a Custom List (the files its
+  #4716). A table that also holds the address through GeoIP or a Custom Source (the files its
   metadata `kept` names) keeps blocking it. With deduplication on, an entry an earlier feed also holds is
   that feed's, for both, if its action blocks at least the same directions (issue #5119). `table` matters for a Native one: the
   user's rules decide what a Native table does, so no other Native table is changed, nor a Permit or Match one. In each table the range that holds the address is split on its own.
@@ -2624,12 +2554,12 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   Outpost, the request stays queued and is tried again; when the put-back fails for another reason, the unlock stays held without
   a punch, and its address stays blocked until the next Update, which leaves it out, or until a request that gives it another `expires` has it punched.
 - Every Update keeps each unexpired unlock out of every Deny set and its table's set (`ip-set/...` metadata `unlocked` names the
-  addresses carved out), also a set that gets the address during the unlock, unless GeoIP or a Custom List of the set holds it. At `expires` the ledger's undo puts the address
-  back, once, into each of those tables whose set still covers it, also one GeoIP or a Custom List holds it in by then; one that fails does not stop the others, and the undo is
+  addresses carved out), also a set that gets the address during the unlock, unless GeoIP or a Custom Source of the set holds it. At `expires` the ledger's undo puts the address
+  back, once, into each of those tables whose set still covers it, also one GeoIP or a Custom Source holds it in by then; one that fails does not stop the others, and the undo is
   retried with backoff. The address's other unlocks that have ended by then end with it, so each table gets the address back once (issue
   #5812); one whose put-back fails stays held for its own undo.
 - **An Update can end an unlock early** (issue #5811). When an Update has ended, whatever its result, and when Core starts, Core checks each
-  unlock it holds, and each one of a request queued behind the Update, against the sets as last built. One ends when GeoIP or a Custom List
+  unlock it holds, and each one of a request queued behind the Update, against the sets as last built. One ends when GeoIP or a Custom Source
   holds its address in every table that holds it, of its own `table` and the Deny tables: it lifts nothing any more. It ends as if a
   request left it out: the `iphole` job puts the address back into each table whose set covers it, and Core drops the unlock; a new one of
   a request is not carried out, which Core logs. An unlock that still lifts a block in one of those tables stays, also when its own `table`
@@ -2780,17 +2710,15 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   only when a pass runs. Exit status 75 of the apply makes the Update `skipped`, 2 fails it; what an apply that failed
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
   snapshot's, as the settings read gave it, and only an Update of scope `both` hands one:
-  only that builds all of a pending change of that snapshot. A Reload (`forceParse` alone) of scope `both` hands none
-  while a change waits and an enabled group has a Domain/AS list (issue #5831): it does not resolve the list, so the
-  change may be a new text of that list, which only another Update takes. A one-scope
+  only that builds all of a pending change of that snapshot. A one-scope
   `manual` Update hands none, and its apply settles nothing and moves no HA apply record (issue #4621); nor does that of an Update of scope `both` that hands none, or the token of an earlier change, while
   a change waits. The change stays pending for the next Update that takes it. The apply replaces a pending-changes marker that holds no valid token with a
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, the token of the settings file applied last, unless an Update since began to build another file's lists or found the package switched off by it (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
-  day `failuresDay`), the feeds that [a missing download](#a-missing-download) tries no more that day (`unmade`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
-  once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
+  day `failuresDay`), the feeds that [a missing download](#a-missing-download) tries no more that day (`unmade`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. `geoip.update` is consumed only
+  once the settle succeeded, and only when no country failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
   The last stage, after the settle, is Kill States (`killStates` of [`policy/ip`](#projection-policyip)): it asks the Outpost to end the
   connections of listed addresses, waits for at most two minutes under the Update lock, and fails no Update.
@@ -2946,13 +2874,10 @@ apply an unchanged table whose `ip/<alias>/apply` ledger entry is open is replac
 apply of both scopes that succeeded, so after a one-scope Update that recorded it the `apply` Update is still asked for. An owed reload is paid by any apply that launched one. A failed apply that
 wrote no result line, or one Core cannot read whole, owes the firewall reload too: it may have needed one it did not launch.
 
-Besides the pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is
-there, as a scheduled Update does (issue #5500): a new download that no Update has built whole. Its settle
-consumes the marker once every selected category of the provider was built; a category it cannot run or that fails keeps the
-marker. It also builds, without a marker, a selected category that can run and lacks its published list or its saved download,
-when the provider's folder holds its file (issue #5555): a category selected after its provider's download was built. Any
-`apply` Update does so while the package and the Blacklist categories are on, a page save's too. A Reload (`forceParse` alone)
-that does not read a category's new download, as it parses the saved one, keeps the provider's marker (issue #5554). A category without a marker that fails is tried again by the next `apply` Update. A feed, category,
+Besides the pending feeds, an `apply` Update, as a `scheduled` one, makes each country, AS number and Blacklist category of an enabled group again whose
+data is new since it was made, or that was never made of it (issues #5500 and #5555). Core tells new data by its file, so no
+marker is needed. One that fails is reported, keeps its last list, and is tried again once the data is new again. A category of a provider that was never downloaded waits
+for the first download and is no failure; one that the data of its provider has no more is a failure (`category_not_in_data`). A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a pending feed the apply could not start (a credential set without its
 value, a folder it cannot recover) stays in `pendingFeeds`; one that was not pending is only reported. Neither asks for another apply. On pfSense the Outpost's pending
@@ -3199,8 +3124,8 @@ is answered `not_found`, as for any method Core does not have.
 
 ## List scripts
 
-Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454); each feed of a group has its
-own two (issue #5976), and none runs on a group's custom list. The built-ins come from [the feeds
+Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454); each feed has its
+own two (issue #5976), and so has a Custom Source. The built-ins come from [the feeds
 bundle](#the-feeds-bundle) and are searched first: Core writes them to `builtin_scripts` in `--state-dir` when it starts and when it changes to another bundle. The admin's
 sit in `list_scripts` there, which only the list-script methods change. No flag names a folder of them. A name is one file name, stripped of leading and trailing white
 space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then the rest of the name (possibly empty, as 4.0's `ip_pre_*.sh` match allowed), then `.star`, `.sh` or `.py`, with no control or

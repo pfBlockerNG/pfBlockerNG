@@ -308,7 +308,7 @@ func (u *updater) configured() func(work string) bool {
 	if u.shared != nil {
 		for _, l := range u.shared.set.Lists {
 			// the source of a feed on hold that has its copy is asked no more: no later Update could close the failure
-			feeds["feed/"+l.ID()], feeds["reload/"+l.ID()] = !l.Keeps() || !(&feedrun.Stage{Dirs: u.loop.listDirs()}).HasCopy(l), true
+			feeds["feed/"+l.ID()], feeds["reload/"+l.ID()] = l.State != "hold" || !(&feedrun.Stage{Dirs: u.loop.listDirs()}).Complete(l), true
 			feeds["scripts/"+l.ID()] = l.PreScript != "" || l.PostScript != ""
 		}
 	}

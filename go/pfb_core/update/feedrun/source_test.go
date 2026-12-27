@@ -303,7 +303,7 @@ func TestAFeedsFilesAreNamedByItsID(t *testing.T) {
 	if list := readFile(t, filepath.Join(stage.Dirs["ipv4"], uuid+".parsed.ip")); list != "198.51.100.1\n" {
 		t.Errorf("the list = %q", list)
 	}
-	if !strings.Contains(log.String(), "[ Spamhaus ]") || strings.Contains(log.String(), uuid) {
+	if !strings.Contains(log.String(), "[ Spamhaus_v4 ]") || strings.Contains(log.String(), uuid) {
 		t.Errorf("the log = %q, want it to name the feed and not its files", log.String())
 	}
 }

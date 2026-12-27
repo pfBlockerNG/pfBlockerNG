@@ -248,7 +248,7 @@ func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 		if c.feed == nil {
 			c.feed = []string{`^game[0-9]\.example$`, `^play[0-9]\.example$`}
 		}
-		stagedRegex(t, s, "Games_feed", c.feed)
+		stagedRegex(t, s, feedID("dnsbl", "Games_feed"), c.feed)
 		in := clientSettings(t, c.policies, c.more)
 		in["policy/dnsbl"]["regex"] = !c.off
 		out, err := s.Build(t.Context(), DNSBLInput{Settings: in})

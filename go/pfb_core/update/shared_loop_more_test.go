@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -411,7 +412,7 @@ func TestALostCopyOfASharedFeedWaitsWhileScheduledUpdatesAreOff(t *testing.T) {
 }
 
 // Scenario: the upgrade downloads nothing
-// GIVEN the lists that today's settings made, one feed on Hold, one that fails, sources that changed since, and a move that was cut off
+// GIVEN the files and the record that the version before shared feeds left of an Update, one feed on Hold, one that fails, sources that changed since, and a move that was cut off
 // WHEN the settings have shared feeds, and the platform says which header has which ID, one feed having moved on to a third
 // THEN the next apply serves the same lists from the copies, under the new names alone, and the failure is open since it began; and an Update
 // after a restart of the box still puts those lists back.
@@ -426,6 +427,7 @@ func TestTheUpgradeKeepsWhatWasDownloaded(t *testing.T) {
 	for _, f := range []string{"A", "B", "D"} {
 		touch(t, filepath.Join(fx.src, f+".txt"), "93.184.250.1\nchanged.example\n")
 	}
+	fx.asEarlier(t, map[string]string{feedID("ipv4", "A"): "A_v4", feedID("ipv4", "B"): "B_v4", feedID("ipv4", "Lost"): "Lost_v4", feedID("dnsbl", "D"): "D"})
 	original := filepath.Join(fx.db, "original")
 	const before = "0f5e2c1a-1111-4111-8111-111111111111"
 	if err := os.Rename(filepath.Join(original, "B_v4.parsed.ip"), filepath.Join(original, feedID("ipv4", "B")+".parsed.ip")); err != nil {
@@ -475,6 +477,41 @@ func TestTheUpgradeKeepsWhatWasDownloaded(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after the restart:\n got  %v\n want %v", got, want)
+	}
+}
+
+// asEarlier gives the files and the record of an Update the names of the version before shared feeds: names has that of each ID.
+func (fx *loopFixture) asEarlier(t *testing.T, names map[string]string) {
+	t.Helper()
+	moved := 0
+	for _, dir := range []string{filepath.Join(fx.db, "original"), filepath.Join(fx.db, "dnsbl"), filepath.Join(fx.state, KeptListsDir, "ip"),
+		filepath.Join(fx.state, KeptListsDir, "dnsbl"), filepath.Join(fx.db, "deny")} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			stem, suffix, _ := strings.Cut(e.Name(), ".")
+			name := names[stem] + "." + suffix
+			if names[stem] == "" {
+				if name = suffix; filepath.Base(dir) != "deny" || !strings.Contains(suffix, ".") { // <group>.<name>.txt
+					continue
+				}
+			}
+			if err := os.Rename(filepath.Join(dir, e.Name()), filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+			moved++
+		}
+	}
+	record := filepath.Join(fx.state, updaterStateName)
+	text := readOr(t, record)
+	for id, name := range names {
+		text = strings.ReplaceAll(text, ":"+id, ":"+name)
+	}
+	touch(t, record, text)
+	if moved < 20 || regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-`).MatchString(text) {
+		t.Fatalf("%d files have the names of before, and the record is %s", moved, text)
 	}
 }
 

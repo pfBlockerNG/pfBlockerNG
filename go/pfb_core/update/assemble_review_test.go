@@ -111,9 +111,8 @@ func TestTheApplyRunsWhileTheStoreHoldsGenerationsNotApplied(t *testing.T) {
 	}
 }
 
-// Required fix 3: the Blacklist and MaxMind markers are consumed only once the settle succeeded, and the MaxMind marker
-// only when the geoip-format feeds were in scope.
-func TestTheMarkersStayUntilTheSettleSucceeds(t *testing.T) {
+// Required fix 3: the MaxMind marker is consumed only once the settle succeeded, and only when the countries were in scope.
+func TestTheGeoIPMarkerStaysUntilTheSettleSucceeds(t *testing.T) {
 	setup := func(t *testing.T) *loopFixture {
 		fx := newLoopFixture(t)
 		fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
@@ -121,7 +120,6 @@ func TestTheMarkersStayUntilTheSettleSucceeds(t *testing.T) {
 		fx.reply(t)
 		mkdirs(t, filepath.Join(fx.db, "UT1"))
 		touch(t, filepath.Join(fx.db, "UT1", "UT1_ads"), "category.example\n")
-		touch(t, filepath.Join(fx.db, "UT1", "UT1.update"), "")
 		touch(t, filepath.Join(fx.db, "geoip.update"), "")
 		return fx
 	}
@@ -131,10 +129,8 @@ func TestTheMarkersStayUntilTheSettleSucceeds(t *testing.T) {
 		if _, err := fx.run(t, manual()); err == nil {
 			t.Fatal("run = nil, want the apply's failure")
 		}
-		for _, m := range []string{filepath.Join(fx.db, "geoip.update"), filepath.Join(fx.db, "UT1", "UT1.update")} {
-			if _, err := os.Stat(m); err != nil {
-				t.Errorf("%s was consumed although the apply failed: %v", m, err)
-			}
+		if _, err := os.Stat(filepath.Join(fx.db, "geoip.update")); err != nil {
+			t.Errorf("geoip.update was consumed although the apply failed: %v", err)
 		}
 	})
 	t.Run("a dnsbl scope", func(t *testing.T) {
@@ -146,34 +142,6 @@ func TestTheMarkersStayUntilTheSettleSucceeds(t *testing.T) {
 			t.Errorf("geoip.update was consumed by an Update that ran no geoip-format feed: %v", err)
 		}
 	})
-}
-
-// Required fix 4: a stopped category keeps its provider's marker, though another category of the provider ran.
-//
-// GIVEN a provider with the categories ads and games and its update marker, and a DNSBL feed holding the name UT1_ads
-// WHEN a manual Update runs
-// THEN games runs, ads is stopped (feed_name_taken), and the marker stays for ads.
-func TestAStoppedCategoryKeepsItsProvidersMarker(t *testing.T) {
-	fx := newLoopFixture(t)
-	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
-		map[string]any{"id": "UT1", "title": "UT1", "selected": true, "categories": "ads,games"}}}
-	group := fx.settings["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)
-	group["feeds"] = append(group["feeds"].([]any), map[string]any{"header": "UT1_ads", "state": "enabled",
-		"url": "file://" + filepath.Join(fx.src, "UT1_ads.txt"), "action": "deny"})
-	fx.reply(t)
-	touch(t, filepath.Join(fx.src, "UT1_ads.txt"), "feed.example\n")
-	mkdirs(t, filepath.Join(fx.db, "UT1"))
-	for _, c := range []string{"ads", "games"} {
-		touch(t, filepath.Join(fx.db, "UT1", "UT1_"+c), c+".example\n")
-	}
-	touch(t, filepath.Join(fx.db, "UT1", "UT1.update"), "")
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	generation(t, fx.storeOf(), dnsbl.FeedPrefix+"UT1_games") // the other category ran
-	if _, err := os.Stat(filepath.Join(fx.db, "UT1", "UT1.update")); err != nil {
-		t.Errorf("the marker of a provider whose category was stopped was consumed: %v", err)
-	}
 }
 
 // Required fix 6: a country database that exists but cannot be opened is an issue, not a silent lookup-less build.

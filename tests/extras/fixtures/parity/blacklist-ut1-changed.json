@@ -50,7 +50,6 @@
 					"db/ut1/ut1_a_b": "ab.example\n",
 					"db/ut1/ut1_a-b": null,
 					"db/ut1/ut1_y_z": "z.example\n",
-					"db/ut1/ut1.update": "",
 					"db/ut1/blacklists/adult/baddomains": "bad.example\n",
 					"db/ut1/blacklists/adult/urls": null,
 					"db/ut1/blacklists/README": null,

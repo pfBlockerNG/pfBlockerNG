@@ -85,11 +85,7 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 		return *r
 	}
 	if r := published(replaceDir, filepath.Join(cfg.DBDir, name), "blacklist", filepath.Base(base), func(dir string) error {
-		err := f.extractCategories(ctx, mime, base, name, dir)
-		if err == nil {
-			touch(filepath.Join(dir, name+".update"))
-		}
-		return err
+		return f.extractCategories(ctx, mime, base, name, dir)
 	}); !r.OK {
 		return r
 	}
