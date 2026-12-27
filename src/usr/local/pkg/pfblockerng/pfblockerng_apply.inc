@@ -2798,10 +2798,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				$pfb_applied_high = FALSE;
 				pfb_unbound_py_marker_generation($pfb_reload_sentinel, $pfb_sentinel_high);
 				$pfb_reload_applied = pfb_unbound_py_marker_generation("{$pfb_reload_sentinel}.applied", $pfb_applied_high);
-				// Nothing rewrites pfb_py_reload.applied while the Resolver is off, so
-				// resetting the marker and forcing a restart would repeat on every Update.
+				// Either number past the limit, with the Resolver on, forces a restart. That restart
+				// starts the count again. While the Resolver is off, the same restart would repeat
+				// on every Update, and nothing rewrites the module's file.
 				if (($pfb_sentinel_high || $pfb_applied_high) && $pfb['unbound_state'] === PfbToggle::On) {
-					pfb_unbound_py_replace($pfb_reload_sentinel, "1\n");
 					$pfb_reload_count_high = TRUE;
 				} elseif (!pfb_own_file($pfb_reload_sentinel) && $pfb_reload_applied > 0) {
 					pfb_unbound_py_replace($pfb_reload_sentinel, "{$pfb_reload_applied}\n");

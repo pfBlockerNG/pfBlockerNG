@@ -223,7 +223,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         gone = _sh(
             vm,
             f"cd {ROOT} && for f in pfb_unbound.ini pfb_py_sources.json; do rm $f && mkdir -p $f/in; done;"
-            f"{stage}; ls -d pfb_unbound.ini pfb_py_sources.json 2>/dev/null; echo removed",
+            f"{stage} 2>/dev/null; ls -d pfb_unbound.ini pfb_py_sources.json 2>/dev/null; echo removed",
         )
         _php(vm, "require_once('unbound.inc'); services_unbound_configure(false);")
         h.wait_unbound_ready(vm)

@@ -18484,8 +18484,9 @@ function pfb_top1m_teardown_call(?callable $teardown = NULL): bool {
 // base-10 integer GENERATION on the FIRST LINE. The watcher swaps IFF the freshly-read
 // generation is a STRICT ADVANCE over its last-seen value, so we write one more than the
 // higher of the sentinel and pfb_py_reload.applied (pfb_unbound_py_marker_generation()). The write is
-// pfb_unbound_py_replace(). Past the limit, or when either number is already past it, the file
-// gets 1 and this returns FALSE, whatever the other number holds.
+// pfb_unbound_py_replace(). When either number is already past the limit, nothing is written and this
+// returns FALSE. When only the next number would be past it, that number is written and this returns
+// FALSE, so every reader counts it as past the limit and nothing is reported as loaded.
 function pfb_unbound_py_flip_sentinel() {
 	global $pfb;
 
@@ -18494,10 +18495,12 @@ function pfb_unbound_py_flip_sentinel() {
 	$applied_high = FALSE;
 	$applied = pfb_unbound_py_marker_generation("{$sentinel}.applied", $applied_high);
 	$cur = max(pfb_unbound_py_marker_generation($sentinel, $sentinel_high), $applied);
+	if ($sentinel_high || $applied_high) {
+		return FALSE;
+	}
 	$next = $cur + 1;
 	$reported = $next;
-	if ($next > PFB_UNBOUND_PY_APPLIED_MAX || $sentinel_high || $applied_high) {
-		$next = 1;
+	if ($next > PFB_UNBOUND_PY_APPLIED_MAX) {
 		$reported = FALSE;
 	}
 	if (!pfb_unbound_py_replace($sentinel, "{$next}\n")) {
@@ -18508,11 +18511,28 @@ function pfb_unbound_py_flip_sentinel() {
 		$published_hook($sentinel, $next);
 	}
 
-	// Return the generation just published (>= 1) so the caller can wait for the
-	// watcher's applied-generation marker to reach it -- the readiness handshake that
-	// replaces "wait for the Unbound restart" for a no-restart data update (ADR-10).
-	// FALSE: the write failed, or the count started again at 1 and the caller restarts.
+	// Return the generation just published (>= 1): the caller waits for the module to apply it.
+	// FALSE: the write failed, either number is already past the limit, or the next number
+	// was written past the limit, so nothing is reported as loaded.
 	return $reported;
+}
+
+// When either number is past the limit, write 1 and remove the module's file.
+// The module writes a new one when its host starts; until then 1 and no file differ.
+// A number within the limit is left alone, and a failed write leaves the module's file.
+function pfb_unbound_py_reset_generation(array $stream_ops=array()): void {
+	global $pfb;
+
+	$sentinel = "{$pfb['dnsbldir']}/pfb_py_reload";
+	$sentinel_high = FALSE;
+	$applied_high = FALSE;
+	pfb_unbound_py_marker_generation($sentinel, $sentinel_high);
+	pfb_unbound_py_marker_generation("{$sentinel}.applied", $applied_high);
+	if ((!$sentinel_high && !$applied_high)
+	    || !pfb_unbound_py_replace($sentinel, "1\n", $stream_ops)) {
+		return;
+	}
+	pfb_remove_nofollow("{$sentinel}.applied");
 }
 
 
@@ -22477,6 +22497,17 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 		pfb_logger($log, 1);
 	}
 
+	$proxy_saved = FALSE;
+	$proxy_restarts = FALSE;
+	if ($mode == 'enabled') {
+		$proxy_running = pfb_dns_proxy_running();
+		$proxy_saved = pfb_dns_proxy_saved() !== NULL;
+		$proxy_restarts = $proxy_saved && !(pfb_dns_proxy_restart_deferred() && $proxy_running);
+		if (!(pfb_dns_proxy_hosts_module() && $proxy_running && !$proxy_restarts)) {
+			pfb_unbound_py_reset_generation();
+		}
+	}
+
 	$final = pfb_stop_start_unbound($type);
 	pfb_logger('.', 1);
 
@@ -22546,17 +22577,17 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	// issue #3515: the proxy hosts the module and re-reads lists and ini only when it boots, so it restarts with
 	// the Resolver (the zero-downtime swap returns above and never gets here). A disabled pass gives the Resolver back.
 	// restart_service() returns before the new proxy serves, which the ledger below depends on: wait for it to be READY,
-	// and a proxy that is not, unless it is still starting (issue #4671), rolls the activation back (the Resolver, the module and Unbound as before), which the
-	// reload that rollback runs does not repeat: the restore consumed the snapshot this condition reads.
+	// and a proxy that is not, unless it is still starting (issue #4671), rolls the activation back (the Resolver, the module and Unbound as before). The
+	// reload that rollback runs computes its own $proxy_restarts: the restore consumed the snapshot before that reload.
 	// Under a package operation a running proxy keeps serving and the restart is deferred to the next update (issue #3566); a dead one is started.
-	if ($mode == 'enabled' && pfb_dns_proxy_saved() !== NULL) {
-		if (pfb_dns_proxy_restart_deferred() && pfb_dns_proxy_running()) {
-			pfb_dns_proxy_defer_restart('the DNSBL module host must reload its lists');
-		} else {
+	if ($mode == 'enabled' && $proxy_saved) {
+		if ($proxy_restarts) {
 			pfb_logger("\nRestarting the DNS proxy", 1);
 			if (pfb_dns_proxy_restart()) {
 				pfb_logger(' completed: the DNS proxy is ready', 1);
 			}
+		} else {
+			pfb_dns_proxy_defer_restart('the DNSBL module host must reload its lists');
 		}
 	}
 

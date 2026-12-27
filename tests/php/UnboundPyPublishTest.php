@@ -258,35 +258,108 @@ final class UnboundPyPublishTest extends TestCase
 		return $cases;
 	}
 
-	/** The module may have taken such a number, and no lower one counts for it until it starts again: each call says so. */
-	#[\PHPUnit\Framework\Attributes\DataProvider('tooHighMarkers')]
-	public function testFlipStartsAgainWhenAMarkerIsTooHigh(?string $sentinel, ?string $applied): void
+	private function writeNumbers(?string $sentinel, ?string $applied): void
 	{
 		foreach ([[$this->sentinel(), $sentinel], [$this->applied(), $applied]] as [$path, $number]) {
 			if ($number !== NULL) {
 				file_put_contents($path, "{$number}\n");
 			}
 		}
+	}
+
+	/** @return array{?string,?string} the package's number, the module's; NULL = no file */
+	private function numbers(): array
+	{
+		return array_map(static fn (string $path): ?string => file_exists($path) ? trim((string) file_get_contents($path)) : NULL,
+			[$this->sentinel(), $this->applied()]);
+	}
+
+	/** The module may have taken such a number and takes no lower one until it starts again: only the restart starts the count again. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('tooHighMarkers')]
+	public function testFlipWritesNothingWhenAMarkerIsTooHigh(?string $sentinel, ?string $applied): void
+	{
+		$this->writeNumbers($sentinel, $applied);
 
 		$this->assertFalse(pfb_unbound_py_flip_sentinel());
-		$this->assertSame("1\n", file_get_contents($this->sentinel()));
 
-		if ($applied !== NULL && $applied !== '7') {
-			$this->assertFalse(pfb_unbound_py_wait_applied(1, 0, static fn (): bool => FALSE), 'it does not say that a list is loaded');
-			$this->assertFalse(pfb_unbound_py_flip_sentinel(), 'also the next call, while the module has not started again');
-			$this->assertSame("1\n", file_get_contents($this->sentinel()));
-		}
+		$this->assertSame([$sentinel, $applied], $this->numbers());
+	}
+
+	/** The number above the limit counts for no reader as loaded, so equal numbers at the limit do not look like it either. */
+	public function testFlipGoesPastTheLimitOnce(): void
+	{
+		$limit = PFB_UNBOUND_PY_APPLIED_MAX;
+		$this->writeNumbers((string) ($limit - 1), (string) ($limit - 1));
+		$this->assertSame($limit, pfb_unbound_py_flip_sentinel(), 'before: the limit itself is a number like any other');
+		$this->writeNumbers(NULL, (string) $limit);
+
+		$this->assertFalse(pfb_unbound_py_flip_sentinel());
+		$this->assertSame([(string) ($limit + 1), (string) $limit], $this->numbers());
+
+		$this->assertFalse(pfb_unbound_py_flip_sentinel());
+		$this->assertSame([(string) ($limit + 1), (string) $limit], $this->numbers(), 'the next call writes nothing');
+	}
+
+	/** Before a restart: 1 and no file of the module, which writes a new one when it starts. Until then the two differ. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('tooHighMarkers')]
+	public function testTheCountStartsAgainAtOneBeforeARestart(?string $sentinel, ?string $applied): void
+	{
+		$this->writeNumbers($sentinel, $applied);
+
+		pfb_unbound_py_reset_generation();
+
+		$this->assertSame(['1', NULL], $this->numbers());
 		file_put_contents($this->applied(), "1\n");	// what the module writes at its start
 		$this->assertSame(2, pfb_unbound_py_flip_sentinel());
 	}
 
-	/** At the limit the count starts again. FALSE has the caller restart the module, which takes the new number from the file. */
-	public function testFlipStartsAgainAtTheLimit(): void
+	/** @return array<string,array{?string,?string}> */
+	public static function usableMarkers(): array
 	{
-		file_put_contents($this->applied(), PFB_UNBOUND_PY_APPLIED_MAX . "\n");
+		return [
+			'both'               => ['7', '6'],
+			'both at the limit'  => ['1000000000000', '1000000000000'],
+			"only the package's" => ['7', NULL],
+			"only the module's"  => [NULL, '7'],
+			'none'               => [NULL, NULL],
+		];
+	}
 
-		$this->assertFalse(pfb_unbound_py_flip_sentinel());
-		$this->assertSame("1\n", file_get_contents($this->sentinel()));
+	#[\PHPUnit\Framework\Attributes\DataProvider('usableMarkers')]
+	public function testACountWithinTheLimitGoesOnOverARestart(?string $sentinel, ?string $applied): void
+	{
+		$this->writeNumbers($sentinel, $applied);
+
+		pfb_unbound_py_reset_generation();
+
+		$this->assertSame([$sentinel, $applied], $this->numbers());
+	}
+
+	/** The module's file is removed whatever it is, and nothing it points to. */
+	public function testTheModulesFileIsRemovedWhateverItIs(): void
+	{
+		$other = "{$this->tmp}/other";
+		foreach ([static fn (string $path) => mkdir("{$path}/in", 0755, TRUE), static fn (string $path) => symlink($other, $path)] as $make) {
+			file_put_contents($other, "7\n");
+			$this->writeNumbers('5000000000000', NULL);
+			$make($this->applied());
+
+			pfb_unbound_py_reset_generation();
+
+			$this->assertSame("1\n", file_get_contents($this->sentinel()));
+			$this->assertFalse(@lstat($this->applied()));
+			$this->assertSame("7\n", file_get_contents($other));
+		}
+	}
+
+	/** Without the new number the module's file stays too: 1 and no file belong together. */
+	public function testAMarkerThatCannotBeWrittenKeepsTheModulesNumber(): void
+	{
+		$this->writeNumbers('5000000000000', '1');
+
+		pfb_unbound_py_reset_generation(['rename' => static fn (): bool => FALSE]);
+
+		$this->assertSame(['5000000000000', '1'], $this->numbers());
 	}
 
 	public function testFlipUsesOnlyFirstLine(): void

@@ -573,7 +573,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 	{
 		return [
 			'both'          => ['5000000000000', '5000000000000'],
-			"the package's" => ['5000000000000', '7'],
+			"the package's" => ['5000000000000', '1'],
 			"the module's"  => ['7', '5000000000000'],
 		];
 	}
@@ -590,8 +590,28 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertSame('restarted', $this->nextPass());
 
 		$this->assertSame("1\n", file_get_contents($marker));
+		$this->assertFileDoesNotExist("{$marker}.applied");
+		$this->assertFalse(pfb_dnsbl_converged(), 'nothing counts as loaded before the module has written its number');
 		file_put_contents("{$marker}.applied", "1\n");	// what the module writes at its start
+		$this->assertTrue(pfb_dnsbl_converged());
 		$this->assertSame('left alone', $this->nextPass());
+	}
+
+	/** Lists that do not fit in RAM are refused and the Resolver goes on with the earlier ones, so the numbers stay too. */
+	#[DataProvider('tooHighNumbers')]
+	public function testARefusedPublicationLeavesTheNumbersAsTheyWere(string $package, string $module): void
+	{
+		$this->arrangeEveryDataFile();
+		$marker = "{$this->dir}/pfb_py_reload";
+		file_put_contents($marker, "{$package}\n");
+		file_put_contents("{$marker}.applied", "{$module}\n");
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+
+		$this->runPass();
+
+		$this->assertTrue($GLOBALS['pfb']['dnsbl_publish_refused'], 'before: the lists were refused');
+		$this->assertSame(["{$package}\n", "{$module}\n"], [file_get_contents($marker), file_get_contents("{$marker}.applied")]);
+		$this->assertFalse(pfb_dnsbl_converged());
 	}
 
 	/** Nothing writes the module's number while the Resolver is off, so a restart in every Update would change nothing. */
