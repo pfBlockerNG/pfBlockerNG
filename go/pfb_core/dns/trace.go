@@ -29,6 +29,8 @@ type TraceQuery struct {
 	Transport  string     // one of transportNames; "" is UDP
 	Listener   netip.Addr // the address asked; invalid: not known
 	NoUpstream bool       // ask neither Unbound nor a server
+	// IgnoreTemporary asks for the answer without the temporary unlocks and locks and without DNSBL Control's commands, such as a bypass
+	IgnoreTemporary bool
 	// Clients is who the client is, by text, the Group Policies of the snapshot served
 	Clients func(text []byte, client netip.Addr) clientpolicy.Explanation
 }
@@ -204,13 +206,15 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	defer context.AfterFunc(g.ctx, cancel)() // the gateway stops
 	client, listener := t.q.Client.Unmap().WithZone(""), t.q.Listener.Unmap().WithZone("")
 
-	switch g.acl.Lookup(client) {
-	case ACLDrop:
+	plain := slices.Contains([]string{"", transportNames[clientUDP], transportNames[clientTCP]}, t.q.Transport)
+	disp, reply, by := g.judge(client, listener, plain, false, t.wire)
+	switch {
+	case disp == hangUp:
 		t.add(SegmentAccess, Blocked, "denied", nil, nil)
 		return t.answer(Blocked, "no_reply", nil, Answer{}), nil
-	case ACLRefuse:
+	case disp == replyNow && by == "":
 		t.add(SegmentAccess, Blocked, "refused", nil, nil)
-		return t.answer(Blocked, "refused", nil, answerOf(buildRefused(t.wire))), nil
+		return t.answer(Blocked, "refused", nil, answerOf(reply)), nil
 	}
 	if client.IsValid() {
 		t.add(SegmentAccess, Pass, "allowed", nil, nil)
@@ -218,12 +222,11 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 		t.add(SegmentAccess, Skipped, "no_client", nil, nil)
 	}
 
-	plain := slices.Contains([]string{"", transportNames[clientUDP], transportNames[clientTCP]}, t.q.Transport)
 	if by := t.listenerNeeded(g, listener, plain); by != "" {
 		t.add(SegmentOwnAnswer, Unknown, "listener_needed", map[string]string{"by": by}, nil)
 		return t.answer("", "", nil, Answer{}), nil
 	}
-	if reply, by := g.own(listener, plain, false, t.wire); reply != nil {
+	if disp == replyNow {
 		t.add(SegmentOwnAnswer, Pass, "answered", map[string]string{"by": by}, nil)
 		return t.replied(answerOf(reply)), nil
 	}
@@ -248,7 +251,7 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	res := Resolution{}
 	asked := false
 	last, reads := Answer{}, false // of the last exchange, and whether its reply could be read
-	exchange := func(w []byte) []byte {
+	exchange := func(ctx context.Context, w []byte) []byte {
 		start := time.Now()
 		reply, hop := router.Exchange(ctx, w, func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) })
 		elapsed := time.Since(start).Milliseconds()
@@ -258,15 +261,23 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 		res.Exchanges = append(res.Exchanges, Exchange{questionOf(w), hop, elapsed, last.Rcode, last.Records})
 		return reply
 	}
-	tr := srv.frontend.(*decider.Frontend).Trace(t.wire, clientIP, func(w []byte) []byte {
+	var tr decider.Trace
+	ended := false
+	reply, late := g.decided(ctx, func(w []byte, _ string, fwd func([]byte) []byte, _, _, _ string) []byte {
+		tr = srv.frontend.(*decider.Frontend).Trace(w, clientIP, fwd, explain, t.q.IgnoreTemporary)
+		ended = true
+		return tr.Reply
+	}, client, listener, clientTCP, t.wire, func(ctx context.Context, w []byte) []byte {
 		if asked = true; t.q.NoUpstream {
 			return nil
 		}
-		return exchange(w)
-	}, explain)
-	late := context.Cause(ctx) == errLate // before the look below, which a client's query does not wait for
-	if ctx.Err() != nil && !late {
+		return exchange(ctx, w)
+	})
+	if ctx.Err() != nil && context.Cause(ctx) != errLate {
 		return Trace{}, fmt.Errorf("the trace was cut off: %w", ctx.Err())
+	}
+	if !ended {
+		return Trace{}, errors.New("the trace failed: the decider panicked, which a client's query answers SERVFAIL")
 	}
 	if client.IsValid() && who == nil && !tr.NoModule && tr.Unbuilt == "" { // no policy has a layer, or the client is bypassed
 		explain(tr.Clients, client)
@@ -280,10 +291,6 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 
 	answer := Answer{}
 	if !tr.Control && !(asked && t.q.NoUpstream) {
-		reply := tr.Reply
-		if late {
-			reply = buildServfail(t.wire) // as a client's query that took too long
-		}
 		answer = answerOf(reply)
 	}
 	answer.Generation = tr.Generation
@@ -297,7 +304,7 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	if d := tr.Decided.Action; d == "block" || d == "noaaaa" || safe {
 		hasAddress := t.qtype == dnsmessage.TypeA || t.qtype == dnsmessage.TypeAAAA || t.qtype == dnsmessage.TypeALL
 		if (!asked || safe) && hasAddress && !t.q.NoUpstream { // of safe the name redirected to was asked, not the name itself
-			exchange(t.wire) // t.resolution has written what the answer took
+			exchange(ctx, t.wire) // t.resolution has written what the answer took
 		}
 		if t.Withheld = (&Withheld{Known: !hasAddress || resolved(res) && reads && (t.qtype != dnsmessage.TypeALL || len(last.Addresses) > 0)}); hasAddress && t.Withheld.Known {
 			t.Withheld.Addresses = last.Addresses

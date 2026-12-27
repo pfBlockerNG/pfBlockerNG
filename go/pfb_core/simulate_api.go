@@ -125,6 +125,7 @@ func (l *lister) simulator() method {
 			Transport: p.Transport, Listener: listener, ResolveUpstream: &resolveUpstream}}
 
 		var trace *dns.Trace
+		lockBlocks := false // a temporary lock alone blocks the name
 		addrs, known := []netip.Addr{address}, true
 		if address.IsValid() {
 			out.Input.Kind, out.Input.Target = "address", address.String()
@@ -133,9 +134,21 @@ func (l *lister) simulator() method {
 				addrs[0] = client
 			}
 		} else {
-			t, err := l.traced(ctx, traces, at, dns.TraceQuery{Name: name, Type: qtype, Client: client, Transport: p.Transport, Listener: listener, NoUpstream: !p.ResolveUpstream})
+			q := dns.TraceQuery{Name: name, Type: qtype, Client: client, Transport: p.Transport, Listener: listener, NoUpstream: !p.ResolveUpstream}
+			t, err := l.traced(ctx, traces, at, q)
 			if err != nil {
 				return nil, err
+			}
+			if _, a := answered(t); a.Action == "block" {
+				if by, _ := decidedBy(t, a); by.Lock != "" { // whether it stands once the lock ends
+					q.IgnoreTemporary = true
+					later, err := l.traced(ctx, traces, at, q)
+					if err != nil {
+						return nil, err
+					}
+					_, a = answered(later)
+					lockBlocks = a.Action != "block"
+				}
 			}
 			trace, out.Segments = &t, t.Segments
 			addrs, known = targetsOf(t)
@@ -153,7 +166,7 @@ func (l *lister) simulator() method {
 		out.Segments = append(out.Segments, ip, dns.Segment{ID: segmentFirewall, Status: dns.Unknown, Code: "platform"})
 		ingest, _ := l.settings.GetClear("ingest") // nil, and so off, before there are settings
 		suppression, _ := ingest["suppression"].(bool)
-		out.Diagnosis, out.Solutions = diagnose(trace, out.Input, ip, judged, suppression)
+		out.Diagnosis, out.Solutions = diagnose(trace, lockBlocks, out.Input, ip, judged, suppression)
 		return out, nil
 	}}
 }
@@ -335,12 +348,12 @@ func judge(a listedAddress, direction string) (dns.StepStatus, string) {
 }
 
 // diagnose is why the target is not reached, by layer, and what to change. trace is nil for a target that is an address.
-func diagnose(trace *dns.Trace, in simulatedInput, ip dns.Segment, judged []simulatedAddress, suppression bool) (found []finding, solutions []solution) {
+func diagnose(trace *dns.Trace, lockBlocks bool, in simulatedInput, ip dns.Segment, judged []simulatedAddress, suppression bool) (found []finding, solutions []solution) {
 	solutions = []solution{}
 	ipBlocks := ip.Status == dns.Blocked || ip.Status == dns.Alert
 	dnsBlocks := false
 	if trace != nil {
-		f, change := diagnoseDNS(*trace, in)
+		f, change := diagnoseDNS(*trace, lockBlocks, in)
 		if f.Code != "" {
 			found = append(found, f)
 		}
@@ -377,7 +390,7 @@ func diagnose(trace *dns.Trace, in simulatedInput, ip dns.Segment, judged []simu
 }
 
 // diagnoseDNS is why t ends without the target's addresses, and what to change; a finding without a code when it does not.
-func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
+func diagnoseDNS(t dns.Trace, lockBlocks bool, in simulatedInput) (finding, *solution) {
 	last, a := answered(t)
 	f := finding{Layer: "dns", Code: last.Code}
 	change := func(code string, params map[string]string) *solution {
@@ -401,7 +414,7 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	}
 
 	f.Code, f.Params = "blocked", map[string]string{"policy": a.Policy, "rule": a.Rule}
-	by, name, lock := decidedBy(t, a)
+	by, name := decidedBy(t, a)
 	turnOff := func(feature string) *solution {
 		return change("turn_off", map[string]string{"policy": a.Policy, "feature": feature})
 	}
@@ -420,8 +433,8 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	case a.Action == "safesearch":
 		f.Code = "safesearch"
 		s = turnOff(by.Feature)
-	case lock != "":
-		return f, change("end_lock", map[string]string{"domain": lock})
+	case lockBlocks:
+		return f, change("end_lock", map[string]string{"domain": by.Lock})
 	case by.Match != nil && by.Match.Group == decider.PolicyDeny && by.Match.Entry == domain: // the settings refuse a Permit beside the same Deny
 		s = change("remove_deny", map[string]string{"policy": a.Policy, "entry": by.Match.Entry})
 	default: // allowing the name asked covers its CNAME targets
@@ -433,54 +446,24 @@ func diagnoseDNS(t dns.Trace, in simulatedInput) (finding, *solution) {
 	return f, s
 }
 
-// decidedBy is the layer that hides the addresses by answer a, with what it says of a name, and that name: t's own, or a CNAME target. lock
-// is the domain whose temporary lock takes away what would allow the name, there or in another layer; "" for none.
-func decidedBy(t dns.Trace, a dns.Answer) (by decider.LayerTrace, name, lock string) {
-	var layers []decider.LayerTrace // of t's own name
-	var target []decider.AliasTrace // the layers that judged the target it is by, the last one judged
-	var order []string              // the client's policies and Baseline
+// decidedBy is the layer that hides the addresses by answer a, with what it says of a name, and that name: t's own, or a CNAME target.
+func decidedBy(t dns.Trace, a dns.Answer) (by decider.LayerTrace, name string) {
 	for _, s := range t.Segments {
 		switch d := s.Details.(type) {
-		case dns.TracedClient:
-			order = d.Policies
 		case []decider.LayerTrace:
-			layers = d
+			if i := slices.IndexFunc(d, func(l decider.LayerTrace) bool { return l.Action != "" }); i >= 0 {
+				by = d[i]
+			}
 		case []decider.AliasTrace:
 			if s.Status == dns.Blocked && len(d) > 0 {
-				target = slices.DeleteFunc(slices.Clone(d), func(o decider.AliasTrace) bool { return o.Name != d[len(d)-1].Name })
-			}
-		}
-	}
-	wins := func(policy string, strength int) bool { // over the block: it is stronger, or as strong and no later
-		return strength > by.Strength || strength == by.Strength && slices.Index(order, policy) <= slices.Index(order, a.Policy)
-	}
-	note := func(policy string, n decider.NameTrace) { // what the lock took away decides once it ends
-		if lock == "" && n.Temporary == "lock" && wins(policy, n.Strength) {
-			lock = n.Lock
-		}
-	}
-	if i := slices.IndexFunc(target, func(o decider.AliasTrace) bool { return o.Blocked && o.Policy == a.Policy }); i >= 0 {
-		by, name = decider.LayerTrace{NameTrace: target[i].NameTrace}, target[i].Name
-		for _, o := range target {
-			note(o.Policy, o.NameTrace)
-		}
-		for _, l := range layers {
-			if l.Policy != a.Policy { // what allows t's own name there need not cover its targets: the target's lock above says
-				note(l.Policy, l.NameTrace)
-				if lock == "" && l.Permit != "" && wins(l.Policy, l.Strength) {
-					lock = by.Lock // it takes away what l's permit of t's own name covers
+				last := d[len(d)-1].Name // the last target judged is the one that is blocked
+				if i := slices.IndexFunc(d, func(o decider.AliasTrace) bool { return o.Name == last && o.Blocked && o.Policy == a.Policy }); i >= 0 {
+					return decider.LayerTrace{NameTrace: d[i].NameTrace}, last
 				}
 			}
 		}
-		return by, name, lock
 	}
-	if i := slices.IndexFunc(layers, func(l decider.LayerTrace) bool { return l.Action != "" }); i >= 0 {
-		by = layers[i]
-	}
-	for _, l := range layers {
-		note(l.Policy, l.NameTrace)
-	}
-	return by, t.Name, lock
+	return by, t.Name
 }
 
 // policyGuardrails is where a change has no effect for t's client: a policy that does not apply to it, and, where

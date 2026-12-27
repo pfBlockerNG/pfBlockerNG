@@ -362,6 +362,12 @@ type dnsblDecision struct {
 	band int
 	// permit is what permits the name in a policy's layer, or by a rule of the user in a Baseline after policies, "" for nothing.
 	permit string
+	// allow is what lifts the block where permit does not.
+	allow allowRule
+	// temporary is "unlock" where a temporary unlock lifts the block, and "lock" where a lock takes away what would allow the name.
+	temporary string
+	// lock is the domain of the temporary lock that covers the name, or the name asked; "" for none.
+	lock string
 	// policyID is the policy whose layer it is, "" for Baseline.
 	policyID string
 }
@@ -687,26 +693,6 @@ func whiteAdd(whiteDB map[string]whiteEntry, domain string, entry whiteEntry) {
 	whiteDB[domain] = entry
 }
 
-// whitelistLookupDomain resolves a whitelist hit to (matched, important): exact, then www.-strip, then a
-// parent-suffix walk, up to the TLD, that only honours WILDCARD entries: it knows no bands, so it leaves wildcardBand to
-// whitelistLookupRule.
-func whitelistLookupDomain(name string, whiteDB map[string]whiteEntry) (bool, bool) {
-	if entry, ok := whiteDB[name]; ok {
-		return true, whiteEntryImportant(entry)
-	}
-	if rest, found := strings.CutPrefix(name, "www."); found {
-		if entry, ok := whiteDB[rest]; ok {
-			return true, whiteEntryImportant(entry)
-		}
-	}
-	for q := range iterDomainSuffixes(dropFirstLabel(name)) {
-		if entry, ok := whiteDB[q]; ok && whiteEntryWildcard(entry) {
-			return true, whiteEntryImportant(entry)
-		}
-	}
-	return false, false
-}
-
 // lockedDomain reports whether a temporary lock covers name: the closest entry that reaches name is a lock (issue #1508).
 // lockDB holds the temporary locks (true), which reach the names below them, and unlocks (false), which reach only
 // themselves and their www.
@@ -714,6 +700,9 @@ func lockedDomain(name string, lockDB map[string]bool) bool { return lockOf(name
 
 // lockOf is the domain of the temporary lock that covers name, "" for none.
 func lockOf(name string, lockDB map[string]bool) string {
+	if len(lockDB) == 0 {
+		return ""
+	}
 	for q := range iterDomainSuffixes(name) {
 		if lock, ok := lockDB[q]; ok && lock {
 			return q
@@ -724,11 +713,6 @@ func lockOf(name string, lockDB map[string]bool) string {
 	return ""
 }
 
-func whitelistCheckDomain(name string, whiteDB map[string]whiteEntry) bool {
-	matched, _ := whitelistLookupDomain(name, whiteDB)
-	return matched
-}
-
 func resolveFeedGroup(index int, feedGroupIndexDB map[int]feedGroup) (string, string) {
 	if fg, ok := feedGroupIndexDB[index]; ok {
 		return fg.feed, fg.group
@@ -736,15 +720,9 @@ func resolveFeedGroup(index int, feedGroupIndexDB map[int]feedGroup) (string, st
 	return "Unknown", "Unknown"
 }
 
-// whitelistLookupBand is the highest whiteDB allow band that matches name (exact, www.-strip, then the wildcard
+// whitelistLookupRule is the highest whiteDB allow band that matches name (exact, www.-strip, then the wildcard
 // suffix walk up to the TLD); 0 if none matches. All matching entries compete, so an exact feed allow cannot hide
-// a higher-band user wildcard (#3648).
-func whitelistLookupBand(name string, whiteDB map[string]whiteEntry) int {
-	band, _ := whitelistLookupRule(name, whiteDB)
-	return band
-}
-
-// whitelistLookupRule is whitelistLookupBand with the entry that has the band, with a leading dot when it has that band for the names below
+// a higher-band user wildcard (#3648). The string is the entry that has the band, with a leading dot when it has that band for the names below
 // it too; the closest one when several do.
 func whitelistLookupRule(name string, whiteDB map[string]whiteEntry) (int, string) {
 	best, rule := 0, ""

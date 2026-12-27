@@ -447,7 +447,7 @@ func TestBuildUserWildcardNotOverwrittenByTop1m(t *testing.T) {
 		t.Fatalf("whiteDB[%q] = %+v, want the user's wildcard", apex, result.whiteDB[apex])
 	}
 	for _, name := range []string{"stun.l." + apex, "a.b." + apex} {
-		if !whitelistCheckDomain(name, result.whiteDB) {
+		if !whitelisted(name, result.whiteDB) {
 			t.Errorf("%s is not covered by the user's .%s", name, apex)
 		}
 	}
@@ -923,7 +923,7 @@ func TestSuffixPolicyOnAnExactAllow(t *testing.T) {
 		if band := whitelistLookupBand("github.io", result.whiteDB); band != tc.atSuffix || row["suffix_drop"] != tc.drop || row["suffix_demote"] != tc.demoted {
 			t.Errorf("%s: band %d, tally %v, want band %d, %d drops, %d demotes", tc.policy, band, row, tc.atSuffix, tc.drop, tc.demoted)
 		}
-		if whitelistCheckDomain("one.github.io", result.whiteDB) {
+		if whitelisted("one.github.io", result.whiteDB) {
 			t.Errorf("%s: the exact allow covers a name below it", tc.policy)
 		}
 	}
@@ -945,7 +945,7 @@ func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
 		{"@@||github.io^", "one.github.io", user},
 	} {
 		result := bld2371Build(t, []string{tc.line}, tc.opts)
-		if !whitelistCheckDomain(tc.below, result.whiteDB) || len(result.rejects) != 0 {
+		if !whitelisted(tc.below, result.whiteDB) || len(result.rejects) != 0 {
 			t.Errorf("%s (%+v): whiteDB %v, tally %v", tc.line, tc.opts, result.whiteDB, result.rejects)
 		}
 	}

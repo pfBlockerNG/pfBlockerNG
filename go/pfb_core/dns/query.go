@@ -289,26 +289,26 @@ const (
 // the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on (it is handed
 // no address on the others), and udp says it came as a datagram. The reply is ready to send.
 func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
-	disp, reply := g.judge(client, local, plain, udp, wire)
+	disp, reply, _ := g.judge(client, local, plain, udp, wire)
 	return disp, g.ready(client, udp, wire, reply)
 }
 
-// judge is screen before its reply is made ready.
-func (g *gateway) judge(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
+// judge is screen before its reply is made ready, and what of pfB-DNS made the reply; "" for a refusal. Traces use it too.
+func (g *gateway) judge(client, local netip.Addr, plain, udp bool, wire []byte) (disp disposition, reply []byte, by string) {
 	action := g.acl.Lookup(client)
 	if action == ACLDrop {
-		return hangUp, nil
+		return hangUp, nil, ""
 	}
 	if len(wire) < 12 || wire[2]&0x80 != 0 {
-		return discard, nil
+		return discard, nil, ""
 	}
 	if action == ACLRefuse {
-		return replyNow, buildRefused(wire)
+		return replyNow, buildRefused(wire), ""
 	}
-	if reply, _ := g.own(local, plain, udp, wire); reply != nil {
-		return replyNow, reply
+	if reply, by = g.own(local, plain, udp, wire); reply != nil {
+		return replyNow, reply, by
 	}
-	return toDecider, nil
+	return toDecider, nil, ""
 }
 
 // What answers a query before the decider, as a trace names it.
@@ -388,9 +388,18 @@ func (g *gateway) installRouter(c *forward.Config, notify func(string)) {
 	}
 }
 
-// resolve asks the decider and serves its FORWARDs through fwd. nil means the decider dropped the query; a query whose
-// 2 x timeout + grace has run out by the time the decider returns gets SERVFAIL built here. The reply is ready to send.
+// resolve asks the decider and serves its FORWARDs through fwd. nil means the decider dropped the query. The reply is ready to send.
 func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) []byte {
+	reply, late := g.decided(ctx, g.decide, client, listener, transport, wire, fwd)
+	if reply == nil || late {
+		return reply
+	}
+	return g.ready(client, transport == clientUDP, wire, reply)
+}
+
+// decided is what decide, the decider's Resolve or a trace of it, answers through fwd. A query whose 2 x timeout + grace has run out by
+// the time it returns, or that its caller ended, gets SERVFAIL; late says so.
+func (g *gateway) decided(ctx context.Context, decide decideFunc, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) (reply []byte, late bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace)
 	defer cancel()
 	listener = listener.Unmap().WithZone("")
@@ -401,23 +410,23 @@ func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, tran
 			label = (*table)[listener]
 		}
 	}
-	answer := g.decideSafely(wire, client.Unmap().WithZone("").String(), func(w []byte) []byte { return fwd(ctx, w) }, transportNames[transport], local, label)
+	answer := g.decideSafely(decide, wire, client.Unmap().WithZone("").String(), func(w []byte) []byte { return fwd(ctx, w) }, transportNames[transport], local, label)
 	if answer == nil { // a DROP stays no reply, however late
-		return nil
+		return nil, false
 	}
 	if ctx.Err() != nil {
-		return buildServfail(wire)
+		return buildServfail(wire), true
 	}
-	return g.ready(client, transport == clientUDP, wire, answer)
+	return answer, false
 }
 
 // deciderFailureLogInterval is the least time between two lines about a failed decider call: the Python decider's
 // FAILURE_LOG_INTERVAL, so a decider that fails on every query does not fill the log.
 const deciderFailureLogInterval = 30 * time.Second
 
-// decideSafely is g.decide that a panic of the decider cannot take the process down through: as an exception of the
+// decideSafely is decide that a panic of the decider cannot take the process down through: as an exception of the
 // Python decider was, the query is answered SERVFAIL and the panic value is logged, at most once per deciderFailureLogInterval.
-func (g *gateway) decideSafely(wire []byte, clientIP string, fwd func([]byte) []byte, transport, listenerIP, listenerInterface string) (answer []byte) {
+func (g *gateway) decideSafely(decide decideFunc, wire []byte, clientIP string, fwd func([]byte) []byte, transport, listenerIP, listenerInterface string) (answer []byte) {
 	defer func() {
 		if r := recover(); r != nil {
 			answer = buildServfail(wire)
@@ -433,7 +442,7 @@ func (g *gateway) decideSafely(wire []byte, clientIP string, fwd func([]byte) []
 			}
 		}
 	}()
-	return g.decide(wire, clientIP, fwd, transport, listenerIP, listenerInterface)
+	return decide(wire, clientIP, fwd, transport, listenerIP, listenerInterface)
 }
 
 // queryBudget is the queries a group of transports may have in flight at once. A query over it waits for a slot.

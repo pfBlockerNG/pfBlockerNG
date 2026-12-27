@@ -166,47 +166,42 @@ func mwWhiteFixture() map[string]whiteEntry {
 func TestWhitelistOracleRows(t *testing.T) {
 	db := mwWhiteFixture()
 	for _, r := range []struct {
-		name      string
-		matched   bool
-		important bool
-		band      int
+		name    string
+		matched bool
+		band    int
 	}{
-		{"legacy-wild.com", true, false, 2},
-		{"sub.legacy-wild.com", true, false, 2},
-		{"www.legacy-wild.com", true, false, 2},
-		{"a.b.legacy-wild.com", true, false, 2},
-		{"legacy-exact.org", true, false, 2},
-		{"www.legacy-exact.org", true, false, 2},
-		{"sub.legacy-exact.org", false, false, 0},
-		{"user.example", true, true, 6},
-		{"a.user.example", true, true, 6},
-		{"www.user.example", true, true, 6},
-		{"feed.example", true, false, 2},
-		{"www.feed.example", true, false, 2},
-		{"x.feed.example", false, false, 0},
-		{"a.feedimp.example", true, true, 4},
-		{"a.b.feedimp.example", true, true, 4},
-		{"noband.example", true, true, PRIO_USER_ALLOW},
-		{"x.noband.example", true, true, PRIO_USER_ALLOW},
-		{"bandonly.example", true, false, 4},
-		{"x.bandonly.example", false, false, 0},
-		{"printer.lan", true, true, 6},
-		{"a.b.internal", false, false, 0},
-		{"lan", true, true, 6},
-		{"cdn.shared.example", true, false, 6},
-		{"www.cdn.shared.example", true, false, 6},
-		{"deep.cdn.shared.example", true, true, 6},
-		{"unmatched.net", false, false, 0},
-		{"", false, false, 0},
-		{"www.", false, false, 0},
-		{"a..user.example", true, true, 6},
+		{"legacy-wild.com", true, 2},
+		{"sub.legacy-wild.com", true, 2},
+		{"www.legacy-wild.com", true, 2},
+		{"a.b.legacy-wild.com", true, 2},
+		{"legacy-exact.org", true, 2},
+		{"www.legacy-exact.org", true, 2},
+		{"sub.legacy-exact.org", false, 0},
+		{"user.example", true, 6},
+		{"a.user.example", true, 6},
+		{"www.user.example", true, 6},
+		{"feed.example", true, 2},
+		{"www.feed.example", true, 2},
+		{"x.feed.example", false, 0},
+		{"a.feedimp.example", true, 4},
+		{"a.b.feedimp.example", true, 4},
+		{"noband.example", true, PRIO_USER_ALLOW},
+		{"x.noband.example", true, PRIO_USER_ALLOW},
+		{"bandonly.example", true, 4},
+		{"x.bandonly.example", false, 0},
+		{"printer.lan", true, 6},
+		{"a.b.internal", false, 0},
+		{"lan", true, 6},
+		{"cdn.shared.example", true, 6},
+		{"www.cdn.shared.example", true, 6},
+		{"deep.cdn.shared.example", true, 6},
+		{"unmatched.net", false, 0},
+		{"", false, 0},
+		{"www.", false, 0},
+		{"a..user.example", true, 6},
 	} {
-		matched, important := whitelistLookupDomain(r.name, db)
-		if matched != r.matched || important != r.important {
-			t.Errorf("whitelistLookupDomain(%q) = (%v, %v), want (%v, %v)", r.name, matched, important, r.matched, r.important)
-		}
-		if got := whitelistCheckDomain(r.name, db); got != r.matched {
-			t.Errorf("whitelistCheckDomain(%q) = %v, want %v", r.name, got, r.matched)
+		if got := whitelisted(r.name, db); got != r.matched {
+			t.Errorf("whitelisted(%q) = %v, want %v", r.name, got, r.matched)
 		}
 		if got := whitelistLookupBand(r.name, db); got != r.band {
 			t.Errorf("whitelistLookupBand(%q) = %d, want %d", r.name, got, r.band)
@@ -215,23 +210,7 @@ func TestWhitelistOracleRows(t *testing.T) {
 }
 
 // test_adr07_matcher_strata.py TestWhiteEntryShape lookup rows.
-func TestWhitelistLookupDomainShapes(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		white     map[string]whiteEntry
-		query     string
-		matched   bool
-		important bool
-	}{
-		{"dict important", map[string]whiteEntry{"allowed.com": mwDict(false, true)}, "allowed.com", true, true},
-		{"bare bool matches, not important", map[string]whiteEntry{"allowed.com": mwLegacy(false)}, "allowed.com", true, false},
-		{"miss", map[string]whiteEntry{"x.com": mwLegacy(true)}, "nope.com", false, false},
-	} {
-		matched, important := whitelistLookupDomain(c.query, c.white)
-		if matched != c.matched || important != c.important {
-			t.Errorf("%s: whitelistLookupDomain = (%v, %v), want (%v, %v)", c.name, matched, important, c.matched, c.important)
-		}
-	}
+func TestWhitelistLookupShapes(t *testing.T) {
 	// test_check_domain_bool_compat_for_both_shapes: the suffix walk only honours WILDCARD entries.
 	for _, c := range []struct {
 		name  string
@@ -241,10 +220,12 @@ func TestWhitelistLookupDomainShapes(t *testing.T) {
 	}{
 		{"wildcard dict via walk", map[string]whiteEntry{"evil.com": mwDict(true, true)}, "sub.evil.com", true},
 		{"non-wildcard dict not via walk", map[string]whiteEntry{"evil.com": mwDict(false, true)}, "sub.evil.com", false},
+		{"bare bool", map[string]whiteEntry{"allowed.com": mwLegacy(false)}, "allowed.com", true},
+		{"miss", map[string]whiteEntry{"x.com": mwLegacy(true)}, "nope.com", false},
 		{"exact regardless of wildcard", map[string]whiteEntry{"evil.com": mwDict(false, true)}, "evil.com", true},
 	} {
-		if got := whitelistCheckDomain(c.query, c.white); got != c.want {
-			t.Errorf("%s: whitelistCheckDomain(%q) = %v, want %v", c.name, c.query, got, c.want)
+		if got := whitelisted(c.query, c.white); got != c.want {
+			t.Errorf("%s: whitelisted(%q) = %v, want %v", c.name, c.query, got, c.want)
 		}
 	}
 }
@@ -255,8 +236,8 @@ func TestWhitelistLookupBuildModuleRows(t *testing.T) {
 	lan := map[string]whiteEntry{"lan": user, "internal": user}
 	// test_single_label_wildcard_is_kept_and_matches_children
 	for _, name := range []string{"printer.lan", "a.b.internal"} {
-		if got, _ := whitelistLookupDomain(name, lan); !got {
-			t.Errorf("whitelistLookupDomain(%q) = false, want true", name)
+		if got := whitelisted(name, lan); !got {
+			t.Errorf("whitelisted(%q) = false, want true", name)
 		}
 	}
 	// test_leading_dot_then_www_keeps_wildcard / test_www_then_bare_apex_stays_exact (issue #3191).
@@ -268,19 +249,19 @@ func TestWhitelistLookupBuildModuleRows(t *testing.T) {
 	}{{"wildcard apex covers deep names", user, true}, {"exact apex does not", mwBand(false, true, PRIO_USER_ALLOW), false}} {
 		db := map[string]whiteEntry{apex: c.entry}
 		for _, q := range []string{"stun.l." + apex, "a.b." + apex} {
-			if got := whitelistCheckDomain(q, db); got != c.want {
-				t.Errorf("%s: whitelistCheckDomain(%q) = %v, want %v", c.name, q, got, c.want)
+			if got := whitelisted(q, db); got != c.want {
+				t.Errorf("%s: whitelisted(%q) = %v, want %v", c.name, q, got, c.want)
 			}
 		}
 	}
 	// test_mixed_case_entry_matches_lowercase_query, test_trailing_dot_entry_stored_without_dot_and_matches
-	if got, _ := whitelistLookupDomain("example.com", map[string]whiteEntry{"example.com": user}); !got {
-		t.Error("whitelistLookupDomain(example.com) = false, want true")
+	if got := whitelisted("example.com", map[string]whiteEntry{"example.com": user}); !got {
+		t.Error("whitelisted(example.com) = false, want true")
 	}
 	// test_www_single_label_remainder_keeps_matching
 	for _, name := range []string{"www.com", "www.org", "www.example"} {
-		if got, _ := whitelistLookupDomain(name, map[string]whiteEntry{name: user}); !got {
-			t.Errorf("whitelistLookupDomain(%q) = false, want true", name)
+		if got := whitelisted(name, map[string]whiteEntry{name: user}); !got {
+			t.Errorf("whitelisted(%q) = false, want true", name)
 		}
 	}
 }
@@ -301,8 +282,8 @@ func TestWhitelistCheckDomain(t *testing.T) {
 		{"suffix walk matches a deeper wildcard parent", map[string]whiteEntry{"example.com": mwLegacy(true)}, "a.b.example.com", true},
 		{"suffix walk reaches the TLD", map[string]whiteEntry{"com": mwLegacy(true)}, "evil.com", true},
 	} {
-		if got := whitelistCheckDomain(c.query, c.white); got != c.want {
-			t.Errorf("%s: whitelistCheckDomain(%q) = %v, want %v", c.name, c.query, got, c.want)
+		if got := whitelisted(c.query, c.white); got != c.want {
+			t.Errorf("%s: whitelisted(%q) = %v, want %v", c.name, c.query, got, c.want)
 		}
 	}
 }
@@ -676,8 +657,8 @@ func TestPureMatcherProperties(t *testing.T) {
 				e, ok := white[strings.Join(parts[i:], ".")]
 				want = ok && e.wildcard
 			}
-			if got := whitelistCheckDomain(q, white); got != want {
-				t.Errorf("whitelistCheckDomain(%q) = %v, want %v", q, got, want)
+			if got := whitelisted(q, white); got != want {
+				t.Errorf("whitelisted(%q) = %v, want %v", q, got, want)
 			}
 		}
 	})
@@ -992,4 +973,15 @@ func TestWhitelistLookupRuleOfAnExactAllowOverAWeakerWildcard(t *testing.T) {
 			t.Errorf("%s: band %d by %q, want %d by %q", name, band, rule, want.band, want.rule)
 		}
 	}
+}
+
+// whitelistLookupBand is the band of whitelistLookupRule.
+func whitelistLookupBand(name string, whiteDB map[string]whiteEntry) int {
+	band, _ := whitelistLookupRule(name, whiteDB)
+	return band
+}
+
+// whitelisted is whether whiteDB allows name at all.
+func whitelisted(name string, whiteDB map[string]whiteEntry) bool {
+	return whitelistLookupBand(name, whiteDB) > 0
 }

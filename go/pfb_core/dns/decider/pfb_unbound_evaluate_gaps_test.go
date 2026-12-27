@@ -42,11 +42,13 @@ func TestEvaluateDomainBuiltinBands(t *testing.T) {
 	// E4: a CNAME target is allowed at the higher band of its own name (4) and the original name (2), against block 3.
 	cfg = evCfg()
 	cfg.dataDB, cfg.whiteDB, cfg.importantRules = true, true, true
+	white := map[string]whiteEntry{"t.net": evWhite(false, false, 4), "orig.com": evWhite(false, false, 2)}
 	evCheck(t, "E4 the CNAME allow takes the higher band of the two names", evaluateDomain("t.net", "orig.com", "net", true, cfg, matcherContainers{
 		dataDB:           map[string]*blockEntry{"t.net": evBlk("1", 1, PRIO_FEED_BLOCK_IMPORTANT)},
-		whiteDB:          map[string]whiteEntry{"t.net": evWhite(false, false, 4), "orig.com": evWhite(false, false, 2)},
+		whiteDB:          white,
+		ownWhiteDB:       white,
 		feedGroupIndexDB: fg}),
-		dd{isFound: true, inWhitelist: true, nullBlocking: true, logType: "1", bType: "DNSBL", pType: "Python", feed: "FeedA", group: "GroupA", bEval: "t.net", groupOwner: "GroupA", groupOrigin: "custom"})
+		dd{isFound: true, inWhitelist: true, nullBlocking: true, logType: "1", bType: "DNSBL", pType: "Python", feed: "FeedA", group: "GroupA", bEval: "t.net", groupOwner: "GroupA", groupOrigin: "custom", allow: allowRule{band: 4, rule: "t.net"}})
 }
 
 // scanBlockBand keeps the first-scanned holder on a band tie: the deepest zone suffix, and data before zone.
@@ -67,10 +69,10 @@ func TestScanBlockBandTieOrder(t *testing.T) {
 func TestScanAllowRegexBandEmptyNameMatchesNothing(t *testing.T) {
 	rt := newRegexRuntime()
 	matchAll := evRegexDB(evRx("R", "", PRIO_FEED_ALLOW))
-	if got := scanAllowRegexBand(rt, "", matchAll, matchAll); got != 0 {
+	if got, _ := scanAllowRegexBand(rt, "", matchAll, matchAll); got != 0 {
 		t.Errorf("band = %d, want 0 for an empty query name", got)
 	}
-	if got := scanAllowRegexBand(rt, "x.example", matchAll, nil); got != PRIO_FEED_ALLOW {
+	if got, _ := scanAllowRegexBand(rt, "x.example", matchAll, nil); got != PRIO_FEED_ALLOW {
 		t.Errorf("control: band = %d, want %d for a named query", got, PRIO_FEED_ALLOW)
 	}
 }

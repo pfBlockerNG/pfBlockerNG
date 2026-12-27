@@ -1143,7 +1143,7 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 			if validates[i] {
 				dnsbl = m.judge(q, i, alias, &v)
 				if m.trace != nil {
-					m.trace.alias(m, q, i, alias, dnsbl)
+					m.trace.alias(q, i, alias, dnsbl)
 				}
 				if blocked = m.blocks(q, &layers[i]) && dnsbl.isFound && !dnsbl.inWhitelist; blocked {
 					band = dnsbl.band

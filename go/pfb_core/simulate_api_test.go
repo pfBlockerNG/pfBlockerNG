@@ -800,7 +800,7 @@ func TestSimulateTrafficDiagnosesTheResolverACL(t *testing.T) {
 		{ends(dns.Segment{Status: dns.Blocked, Code: "refused"}, dns.Answer{Rcode: "REFUSED"}), "dns refused; ip not_resolved > dns allow_client client=192.0.2.1"},
 		{ends(dns.Segment{Status: dns.Blocked, Code: "no_reply"}, dns.Answer{}), "dns no_reply; ip not_resolved > dns allow_client client=192.0.2.1"},
 	} {
-		found, solutions := diagnose(&c.trace, in, dns.Segment{ID: segmentIPLists, Status: dns.Unknown, Code: "not_resolved"}, nil, true)
+		found, solutions := diagnose(&c.trace, false, in, dns.Segment{ID: segmentIPLists, Status: dns.Unknown, Code: "not_resolved"}, nil, true)
 		var reply simulatedReply
 		asJSON(t, map[string]any{"diagnosis": found, "solutions": solutions}, &reply)
 		if got := reply.short(); got != c.want {
