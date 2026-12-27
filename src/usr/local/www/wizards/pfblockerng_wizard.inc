@@ -261,6 +261,12 @@ function step4_submitphpaction() {
 	$new_config['pfblockerng']['config'][0]['pfb_schedule_hour']		= pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_hour'] ?? NULL, 0, 23) ?? '0';
 	$new_config['pfblockerng']['config'][0]['pfb_schedule_minute']		= pfb_schedule_minute_token($pfb_general_schedule['pfb_schedule_minute'] ?? NULL) ?? '0';
 	$new_config['pfblockerng']['config'][0]['skipfeed']				= pfb_schedule_numeric_token($pfb_general_schedule['skipfeed'] ?? NULL, 0, 6) ?? '3';
+	// These are the installed package's settings: without its family recorded, the next upgrade takes them for 3.3 settings
+	// and restores an older snapshot over them. A version that names no family keeps the recorded one.
+	$pfb_family = pfb_settings_family_from_version((string) pfb_pkg_ver()) ?? $pfb_general_schedule['settings_family'] ?? NULL;
+	if ($pfb_family !== NULL) {
+		$new_config['pfblockerng']['config'][0]['settings_family']		= $pfb_family;
+	}
 
 	$new_config['pfblockerngipsettings']['config'][0]['enable_dup']			= 'on';
 	$new_config['pfblockerngipsettings']['config'][0]['suppression']		= 'on';
