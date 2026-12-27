@@ -1953,8 +1953,8 @@ else {
 		display: flex;
 		flex-wrap: wrap;
 		row-gap: 6px;
-		padding-right: 9px;
-		padding-left: 9px;
+		padding-right: 14px;
+		padding-left: 14px;
 	}
 	#sourcedefinitions .form-group.repeatable::before,
 	#sourcedefinitions .form-group.repeatable::after {
