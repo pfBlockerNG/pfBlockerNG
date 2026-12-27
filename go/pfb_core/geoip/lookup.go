@@ -1,6 +1,7 @@
 package geoip
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -22,13 +23,20 @@ func Country(db, ip string) (string, error) {
 
 // Country is the package's Country, in d.
 func (d *Database) Country(ip string) (string, error) {
-	var rec struct {
-		Country struct {
-			ISOCode string `maxminddb:"iso_code"`
-		} `maxminddb:"country"`
+	res, ok, err := d.lookup(ip)
+	if !ok {
+		return "", err
 	}
-	err := d.lookup(ip, &rec)
-	return rec.Country.ISOCode, err
+	return CountryCode(res)
+}
+
+// CountryCode is the ISO code of the country that res, a record of a country database, names: country_code in IPinfo Lite, where country is
+// the name (issue #291), else GeoLite2's country.iso_code; "" when it has neither.
+func CountryCode(res maxminddb.Result) (code string, err error) {
+	if err = res.DecodePath(&code, "country_code"); err == nil && code == "" {
+		err = res.DecodePath(&code, "country", "iso_code")
+	}
+	return code, err
 }
 
 // ASN ports the former `pfblockerng.sh iptoasn` (#4322): the record the ASN database (IPinfo's asn.mmdb) holds for ip,
@@ -38,7 +46,8 @@ func (d *Database) Country(ip string) (string, error) {
 //
 // one " <key>:  <value> |" per key in key order (" <key>:  |" for an empty value), the key asn written " ASN", each
 // value without the characters "{}, its runs of white space made one space. "" when ip is not an address or the database holds
-// no record for it. The error is a database that cannot be read or looked up in.
+// no record for it. A record of IPinfo Lite gives the same blob, and "" when it names no AS (issue #291). The error is a database that
+// cannot be read or looked up in.
 func ASN(db, ip string) (string, error) {
 	d := Database{Path: db}
 	defer d.Close()
@@ -47,9 +56,20 @@ func ASN(db, ip string) (string, error) {
 
 // ASN is the package's ASN, in d.
 func (d *Database) ASN(ip string) (string, error) {
-	var rec map[string]any
-	if err := d.lookup(ip, &rec); err != nil {
+	res, ok, err := d.lookup(ip)
+	if !ok {
 		return "", err
+	}
+	var rec map[string]any
+	if err := res.Decode(&rec); err != nil {
+		return "", err
+	}
+	if _, lite := rec["country_code"]; lite {
+		if rec["asn"] == nil {
+			return "", nil
+		}
+		// Lite leaves an empty field out, where asn.mmdb has it empty
+		rec = map[string]any{"asn": rec["asn"], "domain": cmp.Or(rec["as_domain"], any("")), "name": cmp.Or(rec["as_name"], any(""))}
 	}
 	var blob strings.Builder
 	for _, key := range slices.Sorted(maps.Keys(rec)) {
@@ -107,16 +127,17 @@ func (d *Database) Refresh() (changed bool, err error) {
 	return true, nil
 }
 
-// lookup decodes the record the database holds for ip into rec, leaving rec alone when ip is not an address or it holds none.
-func (d *Database) lookup(ip string, rec any) error {
+// lookup is the record the database holds for ip, one that decodes to nothing when it holds none; not ok when ip is not an address or the
+// database cannot be read, which is the error.
+func (d *Database) lookup(ip string) (res maxminddb.Result, ok bool, err error) {
 	if d.reader == nil {
 		if _, err := d.Refresh(); err != nil {
-			return err
+			return res, false, err
 		}
 	}
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
-		return nil
+		return res, false, nil
 	}
-	return d.reader.Lookup(addr).Decode(rec)
+	return d.reader.Lookup(addr), true, nil
 }

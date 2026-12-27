@@ -204,6 +204,21 @@ func TestCountryLookupAnswersTheCountryOfTheSlash24sFirstHost(t *testing.T) {
 	}
 }
 
+// Issue #291: dMax and a feed's reputation stage get the ISO code from IPinfo Lite too, whose country field is a name.
+func TestCountryLookupReadsIPinfoLite(t *testing.T) {
+	t.Parallel()
+	look, db, err := CountryLookup("../geoip/testdata/ipinfo-lite-test.mmdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for octets, want := range map[string]string{"2.125.160": "GB", "2.125.161": "DE", "81.2.69": "", "300.1.2": ""} {
+		if got := look(octets); got != want {
+			t.Errorf("%s: %q, want %q", octets, got, want)
+		}
+	}
+}
+
 // WHEN dedup is on and the feed that owned a shared row leaves THEN the feed after it gets the row back in the same
 // Update, though its own list did not change: the recompute's ownership follows the member order.
 func TestAMemberThatLeftHandsItsRowsToTheNextOwner(t *testing.T) {

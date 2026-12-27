@@ -13,6 +13,7 @@ import (
 	"github.com/oschwald/maxminddb-golang/v2"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
 // openMaxmind is init_standard's open of the reader for DNS Reply GeoIP logging: only when DNS Reply Logging is on and
@@ -188,8 +189,12 @@ func (m *pfbUnbound) geoIPLookup(settings *pfbSettings, rAddr string) (code, fai
 		}
 	}
 	addr, _ := netip.AddrFromSlice(packed)
-	var record geoRecord
-	if err := m.maxmind.Lookup(addr).Decode(&record); err != nil {
+	found := m.maxmind.Lookup(addr)
+	if code, err := geoip.CountryCode(found); err == nil && code != "" {
+		return code, ""
+	}
+	var record geoRecord // the continent, or what is wrong with the record
+	if err := found.Decode(&record); err != nil {
 		return unknown, fmt.Sprintf("[pfBlockerNG]: MaxMind Reader failed: %v: IP: %s", err, geoIPLineText(geoIPShown(rAddr)))
 	}
 	return record.code(), ""
