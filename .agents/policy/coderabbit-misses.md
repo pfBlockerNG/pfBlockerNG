@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `882f9efde`  core: names with an edge hyphen and both names of an optional www prefix  (#6158) — not requested (owner); Leveret triaged, Codex clean on 633a5973b
 - `d8b579b4c`  core, www: DNSBL Category takes the frequencies of a group  (#6154) — reviewed b7f170bf7; its two fixes and Leveret's after
 - `fffcb3d33`  core: an exact allow keeps a weaker allow of the names below it  (#6151) — not requested (owner); Leveret triaged, Codex clean on d1e2a4568; only tests after
 - `9064fff5`  core: shared feeds, unused until the switch  (#6143) — asked twice, never answered.
