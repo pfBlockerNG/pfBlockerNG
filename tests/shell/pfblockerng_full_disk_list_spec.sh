@@ -41,6 +41,12 @@ Describe 'a list the full disk cannot hold (issue #6025)'
 
 	same_list() { cmp "${work}/before" "${list}" && [ ! -e "${list}.tmp" ]; }
 
+	It 'counts a command that ends without a status as not written'
+		When call silently pfb_write_whole "${work}/out" exit
+		The status should equal 74
+		The contents of file "${errorlog}" should include 'could not be written in full'
+	End
+
 	It 'CIDR Aggregation keeps the list and says why'
 		_full_rows 2000 > "${list}"; cp "${list}" "${work}/before"
 
@@ -161,6 +167,16 @@ STUB
 			The status should be failure
 			Assert same_list
 			The contents of file "${errorlog}" should include 'could not be written in full'
+		End
+
+		It 'is kept when nothing changes in it and its own copy cannot be written'
+			cp() { for _cp_to in "$@"; do :; done; printf '10' > "${_cp_to}"; return 1; }
+			cat "${list}" > "${work}/left"; true > "${work}/back"
+
+			When call silently suppress typed
+			The status should be failure
+			Assert same_list
+			The contents of file "${errorlog}" should include 'keeping previous list'
 		End
 
 		It 'gets both when they fit'

@@ -85,8 +85,22 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'and does not write the configuration');
 	}
 
+	public function testAListOfAnEarlierUpdateMakesNoAliasAndNoRule(): void
+	{
+		$list = "{$GLOBALS['pfb']['denydir']}/Deny_Aggregated_custom_v4.txt";
+		$this->assertNotFalse(file_put_contents($list, "192.0.2.1\n"));
+
+		$this->updatePass(TRUE, self::group('Deny_Aggregated', 'Deny_Outbound'));
+
+		$this->assertFileExists($list, 'the list was there when the rules were made: no script removes it here');
+		$this->assertSame(0, $this->made('Deny_Aggregated')['rules']);
+		$this->assertFalse($this->made('Deny_Aggregated')['alias']);
+		$this->assertCount(1, self::notices());
+	}
+
 	public function testADisabledOneIsNotReported(): void
 	{
+		self::selected('Permit');	// with none selected, a Disabled group is not among the ones left out
 		$this->updatePass(TRUE, self::group('Deny_Aggregated', 'Disabled'));
 
 		$this->assertSame([], self::notices());
