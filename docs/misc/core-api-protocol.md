@@ -1814,7 +1814,8 @@ constraint for this method): the Core Updater counts each feed's failed download
 state directory, and stops retrying a feed whose count reaches the retry cap (`ingest.skipFeedLimit`) until the day ends. A `geoip` feed is
 still read at each of its checks, as it asks no source: past the cap only its retries stop. The
 widget's "Clear Failed Downloads" calls this method, beside what it clears in the Outpost, so the next Update that comes to a
-cleared feed (its next scheduled run, or a manual Update) fetches it instead of skipping it; the reset itself starts none.
+cleared feed (its next scheduled run, a manual Update, or the next quarter hour's for a
+[missing download](#a-missing-download)) fetches it instead of skipping it; the reset itself starts none.
 
 | Params | Reply |
 | --- | --- |

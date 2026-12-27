@@ -122,8 +122,9 @@ func lockState(dir string) (*os.File, error) {
 }
 
 // ResetFailures clears every feed's failed downloads counted today in the Updater's state in dir, so the next Update that
-// comes to a feed (its next scheduled run, or a manual one) fetches it instead of skipping it at the retry cap (issue #4257,
-// "Clear Failed Downloads"). The Updater's other state is kept, and a state with no count is not written. A state that
+// comes to a feed (its next scheduled run, a manual one, or the next quarter hour's for a missing download) fetches it instead of
+// skipping it at the retry cap (issue #4257, "Clear Failed Downloads"). It clears the feeds tried in vain today (Unmade) too. The
+// Updater's other state is kept, and a state with neither is not written. A state that
 // does not exist is left so; one that cannot be read is an error, never replaced. A reset may come while an Update runs:
 // under the state's lock, the Update adds only its own failures to what it then finds (saveState).
 func ResetFailures(dir string) error {
