@@ -158,6 +158,58 @@ func TestAnUnlockLiftsTheBlockUntilTheNextSetOfUnlocks(t *testing.T) {
 	}
 }
 
+// Issue #4107: an exact allow of a name leaves open the names below it that a weaker allow of the same name covers, and gives them that
+// allow's band only: a block that beats the weaker allow still does.
+func TestAnExactAllowKeepsAWeakerAllowOfTheNamesBelow(t *testing.T) {
+	for _, weaker := range []struct{ name, mode, row string }{{"exception", "", "@@||x.example^"}, {"Permit feed", "permit", "x.example"}, {"none", "", "other.example"}} {
+		for _, exact := range []struct {
+			name      string
+			whitelist []string
+			unlocks   []dnsbl.Unlock
+			row       string
+		}{
+			{name: "no exact allow"},
+			{name: "whitelist", whitelist: []string{"x.example"}},
+			{name: "unlock", unlocks: []dnsbl.Unlock{{Domain: "x.example"}}},
+			{name: "whitelist and unlock", whitelist: []string{"x.example"}, unlocks: []dnsbl.Unlock{{Domain: "x.example"}}},
+			{name: "important exact exception", row: `@@/^x\.example$/$important`},
+		} {
+			t.Run(weaker.name+", "+exact.name, func(t *testing.T) {
+				feeds := []dnsbl.Feed{
+					{Name: "Allow", Group: "DNSBL_Allow", LogFlag: "1", Mode: weaker.mode, Rows: []string{weaker.row}},
+					{Name: "Block", Group: "DNSBL_Block", LogFlag: "1", Rows: []string{"x.example", "b.x.example", "||i.x.example^$important"}},
+					{Name: "Own", Group: "DNSBL_Own", LogFlag: "1", Provenance: "user", Rows: []string{"c.x.example"}},
+				}
+				if exact.row != "" {
+					feeds[1].Rows = append(feeds[1].Rows, exact.row)
+				}
+				path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+				dns, policy := coretest.Settings()
+				if _, err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", Whitelist: exact.whitelist, Feeds: feeds}, dns, policy); err != nil {
+					t.Fatalf("WriteSnapshot: %v", err)
+				}
+				f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+				if err != nil {
+					t.Fatalf("Open: %v", err)
+				}
+				t.Cleanup(f.Close)
+				f.SetUnlocks(exact.unlocks)
+				covered := weaker.name != "none"
+				for name, blocked := range map[string]bool{
+					"x.example":   !covered && exact.name == "no exact allow",
+					"b.x.example": !covered,
+					"i.x.example": true, // an $important block beats a feed's allow
+					"c.x.example": true, // so does the user's own block
+				} {
+					if got := blockedBy(t, f, name); got != blocked {
+						t.Errorf("%s blocked %t, want %t", name, got, blocked)
+					}
+				}
+			})
+		}
+	}
+}
+
 // What a control command changed at runtime survives an Update's load and a settings change (#4584), until DNSBL Control is off.
 func TestAControlBypassSurvivesALoadAndASettingsChangeUntilControlIsOff(t *testing.T) {
 	f, _ := controlFrontend(t)
