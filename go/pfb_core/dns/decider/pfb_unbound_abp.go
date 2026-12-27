@@ -477,7 +477,7 @@ func normaliseVerdict(value string, singleLabelOk bool) (domain, bucket string) 
 		return "", "wire_cap"
 	}
 	for _, label := range strings.Split(host, ".") {
-		if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
+		if strings.Trim(label, "-") == "" { // a hyphen at the edge of a label is refused in host names only: DNS answers such a name (issue #5946)
 			return "", "shape"
 		}
 		for i := range len(label) {
@@ -694,7 +694,7 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 			} else if r.subdomainsOnly {
 				continue // issue #4284: exact DATA would block only the excluded apex
 			}
-			result.blockDomains = append(result.blockDomains, blockDomainRule{
+			block := blockDomainRule{
 				cls:            cls,
 				key:            domain,
 				band:           band,
@@ -705,7 +705,13 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 				log:            r.log,
 				subdomainsOnly: r.subdomainsOnly,
 				regex:          r.target == RULE_TARGET_REGEX,
-			})
+			}
+			result.blockDomains = append(result.blockDomains, block)
+			// ^(www\.)?name$ names www.name too (issue #5947); an allow of name covers that already.
+			if block.regex && strings.HasPrefix(pysem.Lower(r.keyOrPattern), "^"+DNSBL_RX_WWW_OPT) && dnsblWithinWireCaps("www."+domain) {
+				block.key = "www." + domain
+				result.blockDomains = append(result.blockDomains, block)
+			}
 		}
 	}
 

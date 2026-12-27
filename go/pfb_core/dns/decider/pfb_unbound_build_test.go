@@ -339,7 +339,7 @@ func TestBuildAbpFeedTalliesExactShapeAndWireCapCounts(t *testing.T) {
 	reader := bldReader(
 		"||good.example.com^",  // accepted -- must not be counted
 		"||no-dot-host^",       // shape: no "." in host
-		"||-bad.example.com^",  // shape: edge-hyphen label
+		"||---.example.com^",   // shape: hyphen-only label
 		"||"+longLabel+".com^", // wire_cap: 64-char label
 		"||"+name254+"^",       // wire_cap: >253-char total
 	)
@@ -367,7 +367,7 @@ func TestBuildUserListRejectsAreTalliedPerListWithoutLogging(t *testing.T) {
 	out := bldCaptureLog(t)
 	cfg := newBuildConfig()
 	cfg.userWhitelist = []string{"bad domain!", "ok.com"}
-	cfg.userUnlock = []string{"-bad.com", "also-bad", "ok2.com"}
+	cfg.userUnlock = []string{"---.com", "also-bad", "ok2.com"}
 	result := bldMustBuild(t, nil, cfg, bldReader())
 	want := rejectTally{
 		{"user-whitelist", "DNSBL"}: {"shape": 1, "wire_cap": 0},

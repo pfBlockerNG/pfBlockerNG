@@ -285,7 +285,7 @@ func TestParseAbpSkip(t *testing.T) {
 		// test_skip_ip_valued_anchors
 		"||203.0.113.7^", "||198.51.100.42^", "0.0.0.0 203.0.113.99", "127.0.0.1 10.0.0.1", "||[2001:db8::1]^",
 		// test_skip_invalid_domain
-		"||-bad.example^", "||bad-.example^", "||no_dot^", "0.0.0.0 -invalid.example",
+		"||---.example^", "||no_dot^", "0.0.0.0 -.example",
 	} {
 		expectSkipped(t, line)
 	}
@@ -332,8 +332,8 @@ func TestParseAbpRejectTallyKeptBesideNonDnsSkip(t *testing.T) {
 		{"||get-me-wow.", "shape"},
 		{"||allsportsflix.", "shape"},
 		{"||allsportsflix.$document", "shape"},
-		{"reduce-repair-.start.page", "shape"}, // PhishTank
-		{"@@||-bad.example^", "shape"},
+		{"reduce-repair..start.page", "shape"},
+		{"@@||---.example^", "shape"},
 		{"@@||" + strings.Repeat("a", 64) + ".example^", "wire_cap"},
 	} {
 		tally := rejectTally{}
@@ -903,13 +903,14 @@ func TestNormalise(t *testing.T) {
 		"under_score.com": "under_score.com", "_dmarc.example.com": "_dmarc.example.com", "trailing_.example.com": "trailing_.example.com",
 		strings.Repeat("a", 63) + ".com": strings.Repeat("a", 63) + ".com", name253: name253, name253 + ".": name253,
 		"1.2.example.com": "1.2.example.com", "example.com": "example.com", "0xg.com": "0xg.com",
+		"-edge.com": "-edge.com", "edge-.com": "edge-.com",
 	} {
 		if got, ok := normalise(in); !ok || got != want {
 			t.Errorf("normalise(%.40q) = %.40q %v, want %.40q", in, got, ok, want)
 		}
 	}
 	for _, in := range []string{
-		"localhost", "-bad.com", "bad-.com", "emp..ty", "sp ace.com", strings.Repeat("a", 64) + ".com", name254, "", ".", "a..com",
+		"localhost", "-.com", "---.com", "emp..ty", "sp ace.com", strings.Repeat("a", 64) + ".com", name254, "", ".", "a..com",
 		// numeric last label: a client parses these as an IPv4 literal
 		"0xc0.0xa8.0x1.0x64", "0300.0250.01.0144", "192.168.356", "192.168.01.100", "a.0x1",
 	} {
@@ -938,7 +939,7 @@ func TestNormaliseVerdict(t *testing.T) {
 		t.Errorf("accept = %q %q", d, b)
 	}
 	for in, bucket := range map[string]string{
-		"localhost": "shape", "-bad.com": "shape", "bad-.com": "shape", "emp..ty": "shape", "sp ace.com": "shape", "": "shape", ".": "shape", "a..com": "shape",
+		"localhost": "shape", "-.com": "shape", "---.com": "shape", "emp..ty": "shape", "sp ace.com": "shape", "": "shape", ".": "shape", "a..com": "shape",
 		"0xc0.0xa8.0x1.0x64": "shape", "192.168.356": "shape",
 		strings.Repeat("a", 64) + ".com": "wire_cap", name254: "wire_cap",
 		// the caps count characters, not bytes: 63 two-byte letters is a legal label that fails the charset instead
@@ -954,7 +955,7 @@ func TestNormaliseVerdict(t *testing.T) {
 	if d, b := normaliseVerdict(".lan", true); d != "lan" || b != "" {
 		t.Errorf("single label ok: %q %q", d, b)
 	}
-	if d, b := normaliseVerdict("-lan", true); d != "" || b != "shape" {
+	if d, b := normaliseVerdict("-", true); d != "" || b != "shape" {
 		t.Errorf("single label still validated: %q %q", d, b)
 	}
 	if d, b := normaliseVerdict("\u212a.example", false); d != "k.example" || b != "" {
@@ -995,13 +996,13 @@ func TestDnsblNormaliseWhitelist(t *testing.T) {
 		{"trailing dot", []string{"example.com."}, map[string]whiteEntry{"example.com": userAllow(false)}},
 		{"single label wildcard kept (#3378)", []string{".lan", ".Internal"}, map[string]whiteEntry{"lan": userAllow(true), "internal": userAllow(true)}},
 		{"single label without wildcard dot dropped", []string{"lan", "com.", "www.", "www.."}, map[string]whiteEntry{}},
-		{"single label wildcard validates the label", []string{".-bad", ".bad-", "." + strings.Repeat("a", 64), ". example.com", ". lan", ".bad!", ".123", ".", ".."}, map[string]whiteEntry{}},
+		{"single label wildcard validates the label", []string{".-", ".---", "." + strings.Repeat("a", 64), ". example.com", ". lan", ".bad!", ".123", ".", ".."}, map[string]whiteEntry{}},
 		{"single label wildcard at the cap", []string{"." + strings.Repeat("a", 63)}, map[string]whiteEntry{strings.Repeat("a", 63): userAllow(true)}},
 		{"wildcard follows the www-stripped body", []string{"www..example.com"}, map[string]whiteEntry{"example.com": userAllow(true)}},
 		{"single label behind the strip is a wildcard", []string{"www..lan"}, map[string]whiteEntry{"lan": userAllow(true)}},
 		{"www single label remainder keeps matching", []string{"www.com", "WWW.Org", "www.example"},
 			map[string]whiteEntry{"www.com": userAllow(false), "www.org": userAllow(false), "www.example": userAllow(false)}},
-		{"invalid names behind www", []string{"www.-bad.com", "www.bad domain"}, map[string]whiteEntry{}},
+		{"invalid names behind www", []string{"www.-.com", "www.bad domain"}, map[string]whiteEntry{}},
 		{"blank lines skipped", []string{"", "   ", "keep.com"}, map[string]whiteEntry{"keep.com": userAllow(false)}},
 		// issue #3191: collisions widen, never last-wins
 		{"dot then www", []string{"." + apex, "www." + apex}, map[string]whiteEntry{apex: userAllow(true)}},
