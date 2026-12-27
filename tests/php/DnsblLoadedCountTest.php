@@ -186,4 +186,14 @@ final class DnsblLoadedCountTest extends TestCase
 		$this->assertStringContainsString('loaded entries: 0', $line,
 			'no emitted count means nothing is loaded, and the log must say so');
 	}
+
+	/** Only a count goes into the log. */
+	public function testAFileThatHoldsNoCountIsReportedAsNothingLoaded(): void
+	{
+		foreach (["no count\n", "11732\nsecond line\n", str_repeat('1', 65)] as $content) {
+			file_put_contents($GLOBALS['pfb']['unbound_py_count'], $content);
+			$this->runUpdate();
+			$this->assertStringContainsString('loaded entries: 0 ]', $this->lastUpdateLine());
+		}
+	}
 }

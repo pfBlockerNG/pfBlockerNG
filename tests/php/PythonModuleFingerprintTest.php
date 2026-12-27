@@ -176,6 +176,19 @@ final class PythonModuleFingerprintTest extends TestCase
 		$this->assertFalse(pfb_unbound_python('enabled'));
 	}
 
+	/** The record counts only as a plain file. The restart makes the module write a new one. */
+	public function testAMatchingMarkerWithASecondNameIsDrift(): void
+	{
+		$this->shipFiles();
+		file_put_contents($this->markerPath(), self::PARITY_FP . "\n");
+		$this->assertTrue(pfb_unbound_python('enabled'), 'first call must write ini + whitelist (before-state)');
+		$this->assertFalse(pfb_unbound_python('enabled'), 'before-state: the plain record matches');
+
+		$this->assertTrue(link($this->markerPath(), $this->markerPath() . '.second'));
+
+		$this->assertTrue(pfb_unbound_python('enabled'));
+	}
+
 	public function testMarkerHoldingDifferentFingerprintKeepsSignaling(): void
 	{
 		// a stale-but-wellformed marker (module changed since) = drift, again.

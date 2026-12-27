@@ -4147,11 +4147,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// shared admission gate and opt-in length cap; otherwise fall back to the
 		// configured user-regex count.
 		$py_regex_cnt = NULL;
-		if (file_exists($pfb['unbound_py_regex_count'])) {
-			$raw_rc = trim((string) @file_get_contents($pfb['unbound_py_regex_count']));
-			if ($raw_rc !== '' && ctype_digit($raw_rc)) {
-				$py_regex_cnt = (int) $raw_rc;
-			}
+		$raw_rc = pfb_unbound_py_emitted_count($pfb['unbound_py_regex_count']);
+		if ($raw_rc !== '') {
+			$py_regex_cnt = (int) $raw_rc;
 		}
 		if ($pfb['dnsbl_regex'] === PfbToggle::On || ($py_regex_cnt !== NULL && $py_regex_cnt > 0)) {
 			if ($py_regex_cnt !== NULL) {
@@ -4272,10 +4270,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$pfb['dnsbl_publish_for'] = md5(serialize([$pfb_py_feeds, pfb_unbound_py_manifest_settings()]));	// what a notice is told for
 			// Read only while a feed is waiting: no list is built when it goes out, so a pass that ends after this publication
 			// leaves the record and the next one reloads.
-			$pfb_dnsbl_md5 = $pfb_dnsbl_held ? @md5_file($pfb['unbound_py_sources']) : FALSE;
+			$pfb_dnsbl_md5 = ($pfb_dnsbl_held && pfb_own_file($pfb['unbound_py_sources'])) ? @md5_file($pfb['unbound_py_sources']) : FALSE;
 			$pfb_dnsbl_manifest = pfb_unbound_python_sources($pfb_py_feeds);
 			$pfb_dnsbl_published = pfb_dnsbl_publish_result($pfb_dnsbl_manifest !== FALSE);
-			if ($pfb_dnsbl_held && $pfb_dnsbl_published && @md5_file($pfb['unbound_py_sources']) !== $pfb_dnsbl_md5) {
+			if ($pfb_dnsbl_held && $pfb_dnsbl_published
+			    && (pfb_own_file($pfb['unbound_py_sources']) ? @md5_file($pfb['unbound_py_sources']) : FALSE) !== $pfb_dnsbl_md5) {
 				pfb_unapplied_write('pfb_dnsbl_unapplied', '');
 			}
 			// The group loop counted the lists it built. A feed held back for RAM is not in use at that size.

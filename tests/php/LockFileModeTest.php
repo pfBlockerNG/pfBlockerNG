@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  *
  * A new file is mode 0600 while the caller's umask is 022. A file that is already 0644
  * becomes 0600 in place: the same inode and the same bytes. The umask is unchanged.
- * A lock path that is a symbolic link does not change the mode of the file it names.
+ * Anything else than a regular file is not opened as a lock, and the file a link names stays as it is.
  */
 final class LockFileModeTest extends TestCase
 {
@@ -277,30 +277,70 @@ final class LockFileModeTest extends TestCase
 		$this->assertUmask(0022);
 	}
 
-	public function testASymbolicLinkLockPathLeavesTheTargetModeAlone(): void
+	/** @return array<string, array{callable(string, string):mixed, string}> */
+	public static function noLockFiles(): array
 	{
-		$this->assertUmask(0022);
-		$target = $this->dir . '/feed-pass-target';
-		$link = $this->dir . '/pfb_feed_pass.lock';
-		$this->assertNotFalse(file_put_contents($target, self::BODY));
-		$this->assertTrue(chmod($target, 0644));
-		$this->assertMode($target, 0644);
-		$this->assertTrue(symlink($target, $link));
-		$inode = fileinode($target);
-		$this->assertNotFalse($inode);
-		$GLOBALS['pfb']['dbdir'] = $this->dir;
-		unset($GLOBALS['pfb_feed_pass_lock']);
+		return [
+			'a link'                 => [static fn (string $path, string $other) => file_put_contents($other, self::BODY) && symlink($other, $path), 'link'],
+			'a link to a missing file' => [static fn (string $path, string $other) => symlink($other, $path), 'link'],
+			'a folder'               => [static fn (string $path) => mkdir($path), 'dir'],
+			'a pipe'                 => [static fn (string $path) => posix_mkfifo($path, 0600), 'fifo'],
+		];
+	}
 
-		$acquired = pfb_feed_pass_acquire();
-		pfb_feed_pass_release();
+	/** Only a regular file is a lock file. Another file's content and mode stay, none is made, and the error log tells why there is no lock. */
+	#[DataProvider('noLockFiles')]
+	public function testOnlyARegularFileIsOpenedAsALock(callable $make, string $type): void
+	{
+		$path = $this->dir . '/some.lock';
+		$other = $this->dir . '/other';
+		$GLOBALS['pfb']['log'] = $this->dir . '/pfblockerng.log';
+		$GLOBALS['pfb']['errlog'] = $this->dir . '/error.log';
+		$make($path, $other);
+		$there = file_exists($other);
+		if ($there) {
+			chmod($other, 0644);
+		}
+		$reader = pcntl_fork();
+		if ($reader === 0) {
+			while (TRUE) {	// an open of the pipe does not wait
+				if (filetype($path) === 'fifo') {
+					$fh = fopen($path, 'r');
+					fclose($fh);
+				}
+				usleep(1000);
+			}
+		}
 
-		$this->assertTrue($acquired, 'the feed pass did not take its lock');
-		$this->assertTrue(is_link($link), 'the lock path is no longer a symbolic link');
-		$this->assertMode($target, 0644);
-		$after = fileinode($target);
-		$this->assertSame($inode, $after, "target inode: expected {$inode}, actual " . var_export($after, TRUE));
-		$this->assertSame(self::BODY, (string) file_get_contents($target));
+		try {
+			$handle = pfb_lock_open($path);
+		} finally {
+			posix_kill($reader, SIGKILL);
+			pcntl_waitpid($reader, $status);
+		}
+
+		$this->assertFalse($handle);
+		$this->assertSame($type, filetype($path), 'the name keeps what it has');
+		$this->assertSame($there, file_exists($other));
+		if ($there) {
+			$this->assertSame(self::BODY, file_get_contents($other));
+			$this->assertMode($other, 0644);
+		}
+		$this->assertMatchesRegularExpression('~\Q' . $path . '\E.*\(' . $type . '\)~', (string) @file_get_contents($this->dir . '/error.log'));
 		$this->assertUmask(0022);
+	}
+
+	/** Two processes that need the same new lock file get the same one. */
+	public function testTheFileAnotherProcessMadeIsUsed(): void
+	{
+		$path = $this->dir . '/some.lock';
+		$first = pfb_lock_open($path);
+		$second = pfb_lock_open($path, 'ce');
+		$this->assertIsResource($first);
+		$this->assertIsResource($second);
+		$this->assertSame(fstat($first)['ino'], fstat($second)['ino']);
+		$this->assertTrue(flock($first, LOCK_EX | LOCK_NB));
+		$this->assertFalse(flock($second, LOCK_EX | LOCK_NB));
 	}
 
 	public function testTheModeIsLeftAloneWhenTheFileHasASecondName(): void
@@ -317,27 +357,6 @@ final class LockFileModeTest extends TestCase
 
 		$this->assertTrue($acquired, 'the feed pass did not take its lock');
 		$this->assertMode($first, 0644);
-	}
-
-	public function testOnlyTheModeOfARegularFileIsCorrected(): void
-	{
-		// A terminal of this test's own: a device whose owner may change its mode
-		$process = proc_open(['/bin/sh', '-c', 'tty; read -r _'], [['pty'], ['pty'], ['pty']], $pipes);
-		$this->assertIsResource($process);
-		try {
-			$terminal = trim((string) fgets($pipes[1]));
-			$this->assertSame('char', filetype($terminal), "before: no terminal at {$terminal}");
-			$this->assertTrue(chmod($terminal, 0644));
-
-			$handle = pfb_lock_open($terminal, 'r+');
-
-			$this->assertIsResource($handle);
-			fclose($handle);
-			$this->assertMode($terminal, 0644);
-		} finally {
-			proc_terminate($process);
-			proc_close($process);
-		}
 	}
 
 	private function assertMode(string $path, int $expected): void

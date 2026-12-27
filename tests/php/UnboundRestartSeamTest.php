@@ -948,6 +948,31 @@ PHP;
 		$this->assertFileDoesNotExist($marker);
 	}
 
+	/** @return array<string, array{callable(string, string):mixed}> */
+	public static function hooksThatAreNoOwnFile(): array
+	{
+		return [
+			'a link'        => [static fn (string $file, string $name) => symlink($file, $name)],
+			'a second name' => [static fn (string $file, string $name) => link($file, $name)],
+		];
+	}
+
+	/** Only the hook the package put there runs. Without it the Resolver starts, as it does when the hook is missing. */
+	#[DataProvider('hooksThatAreNoOwnFile')]
+	public function testAHookThatIsNoOwnFileDoesNotRun(callable $make): void
+	{
+		$marker = "{$this->dir}/mount_include_ran";
+		file_put_contents("{$this->dir}/another.inc", '<?php touch(' . var_export($marker, TRUE) . ");\n");
+		$include = "{$this->dir}/mount-include-double.inc";
+		$this->assertTrue($make("{$this->dir}/another.inc", $include));
+
+		$run = $this->runIsolatedStart('true', includeFile: $include);
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertTrue($run['payload']['final']['start_completed'] ?? NULL);
+		$this->assertFileDoesNotExist($marker);
+	}
+
 	/** @return array<string, array{string}> */
 	public static function resolversWithoutOurScript(): array
 	{

@@ -1818,7 +1818,7 @@ function pfb_blacklist_unsafe_member(?array $names): ?string {
 // WRITES the artifact; this is the sole place the line is EMITTED (sinks stay
 // PHP-only, ADR §2 item 2).
 function pfb_emit_entry_reject_stats(string $path): void {
-	$raw = @file_get_contents($path);
+	$raw = pfb_read_small($path, 4194304);
 	if ($raw === FALSE || $raw === '') {
 		return;
 	}
@@ -3389,7 +3389,7 @@ function pfb_unbound_py_normalize_absolute_path(string $path) {
 // ADR-65/#1357: resolve only manifest-authoritative raw refs under the manifest's
 // directory. Missing confined refs stay in the set so the reload fingerprint fails loud.
 function pfb_unbound_py_manifest_raw_paths(string $manifest_path, bool $deduplicate=TRUE): array {
-	$json = @file_get_contents($manifest_path);
+	$json = pfb_own_content($manifest_path);
 	if ($json === FALSE) {
 		return array();
 	}
@@ -7361,11 +7361,12 @@ function pfb_dns_proxy_upstream_address(): string {
 	return get_interface_ip('lo0') === '127.0.0.1' ? '127.0.0.1' : '::1';
 }
 
-/** The running gateway's command line, read from the process table ($pfb['ps'], default /bin/ps) for the PID the ready marker names; '' when unknown. */
+/** The running gateway's command line, read from the process table ($pfb['ps'], default /bin/ps) for the PID pfb_dns_proxy_child() names; '' when unknown. */
 function pfb_dns_proxy_running_command(): string {
 	global $pfb;
 
-	$gateway = rtrim((string) @file_get_contents($pfb['dns_proxy_ready']), "\n");
+	$child = pfb_dns_proxy_child();
+	$gateway = ($child === NULL) ? '' : (string) $child;
 	$lines = [];
 	if ($gateway === '' || pfb_unbound_control_exec(escapeshellarg($pfb['ps'] ?? '/bin/ps') . ' -ww -o args= -p ' . escapeshellarg($gateway) . ' 2>/dev/null',
 	    'DNS proxy command line', $lines, FALSE, 1) !== 0) {
@@ -7376,8 +7377,8 @@ function pfb_dns_proxy_running_command(): string {
 
 /**
  * The upstream the RUNNING gateway forwards to must have both transports owned by the live Unbound pidfile's process. The endpoint
- * is the one in the command line the gateway was started with, read from the process table ($pfb['ps'], default /bin/ps) for the PID the ready
- * marker names; the rc script is not consulted, because an unapplied update, a package upgrade or an orphaned Resolver leaves it out of
+ * is the one in the command line the gateway was started with, read from the process table ($pfb['ps'], default /bin/ps) for the PID
+ * pfb_dns_proxy_child() names; the rc script is not consulted, because an unapplied update, a package upgrade or an orphaned Resolver leaves it out of
  * step with the process. Anything that cannot be established (no such process, another binary, no single --upstream, an unusable
  * endpoint) fails closed.
  */
@@ -7448,7 +7449,10 @@ function pfb_dns_proxy_ready(): bool {
 		return FALSE;
 	}
 	$child = (string) @file_get_contents($pfb['dns_proxy_pidfile']);
-	$marker = (string) @file_get_contents($pfb['dns_proxy_ready']);
+	$marker = pfb_read_small($pfb['dns_proxy_ready'], 64);
+	if (!is_string($marker)) {
+		return FALSE;
+	}
 	$decimal = '/\A[1-9][0-9]*\n?\z/';
 	return preg_match($decimal, $child) === 1 && preg_match($decimal, $marker) === 1 && rtrim($child, "\n") === rtrim($marker, "\n");
 }
@@ -8037,7 +8041,8 @@ function pfb_dns_proxy_gateway_changed(string $proxyDir): bool {
 			$installed[] = $digest;
 		}
 	}
-	return $installed !== [] && !in_array(trim((string) @file_get_contents($pfb['dns_proxy_gateway_applied'])), $installed, TRUE);
+	$record = pfb_read_small($pfb['dns_proxy_gateway_applied'], 1024);
+	return $installed !== [] && !in_array(is_string($record) ? trim($record) : '', $installed, TRUE);
 }
 
 /**
@@ -8048,7 +8053,8 @@ function pfb_dns_proxy_decider_changed(): bool {
 	global $pfb;
 
 	$installed = pfb_unbound_py_module_fingerprint($pfb['dns_proxy_decider_src']);
-	return $installed !== FALSE && trim((string) @file_get_contents($pfb['dns_proxy_decider_applied'])) !== $installed;
+	$record = pfb_read_small($pfb['dns_proxy_decider_applied'], 1024);
+	return $installed !== FALSE && (is_string($record) ? trim($record) : '') !== $installed;
 }
 
 /**
@@ -13392,7 +13398,10 @@ function pfb_metrics_collect(): array {
 	// An empty file is a valid empty ledger there, so it is valid here too.
 	$py_rows = $guard('py_sync_status', function () use (&$up, $pfb): array {
 		$path = "{$pfb['dnsbldir']}/pfb_py_status.json";
-		$raw = is_file($path) ? (string) @file_get_contents($path) : '';
+		$raw = pfb_read_small($path, 1048576);
+		if (!is_string($raw)) {
+			$raw = '';
+		}
 		$data = $raw === '' ? array() : json_decode($raw, TRUE);
 		$up['py_sync_status'] = is_array($data) && array_is_list($data);
 		return $up['py_sync_status'] ? pfb_py_sync_status_list_open($pfb['dnsbldir']) : array();
@@ -18017,6 +18026,7 @@ function pfb_own_file(string $path): bool {
 
 /**
  * The content when $path is this process's file with one name. Otherwise FALSE.
+ * No size limit, because it is this process's own file and an older manifest can hold the whole TOP1M list.
  */
 function pfb_own_content(string $path): string|false {
 	if (!pfb_own_file($path)) {
@@ -18024,6 +18034,56 @@ function pfb_own_content(string $path): string|false {
 	}
 	$content = @file_get_contents($path);
 	return is_string($content) ? $content : FALSE;
+}
+
+// Once in this process for the same path.
+function pfb_file_refused(string $path, string $reason): void {
+	static $told = array();
+	if (isset($told[$path])) {
+		return;
+	}
+	$told[$path] = TRUE;
+	pfb_logger("\n[ {$path} ] is not used: {$reason}", 2);
+}
+
+// A regular file with one name, at most $max bytes. Two opens, at once: it can be renamed into
+// place between the check and the open. Longer than that is not used; the command line names it
+// once and a page view does not.
+function pfb_read_small(string $path, int $max): string|false {
+	$handle = FALSE;
+	for ($try = 0; $try < 2; $try++) {
+		clearstatcache(TRUE, $path);
+		$handle = pfb_log_open_regular($path);
+		if ($handle !== FALSE) {
+			break;
+		}
+	}
+	if ($handle === FALSE) {
+		return FALSE;
+	}
+	$stat = @fstat($handle);
+	if ($stat === FALSE || $stat['nlink'] !== 1) {
+		@fclose($handle);
+		return FALSE;
+	}
+	$content = @stream_get_contents($handle, $max + 1);
+	@fclose($handle);
+	if (!is_string($content) || strlen($content) > $max) {
+		if (is_string($content) && PHP_SAPI === 'cli') {
+			pfb_file_refused($path, "larger than {$max} bytes");
+		}
+		return FALSE;
+	}
+	return $content;
+}
+
+function pfb_unbound_py_emitted_count(string $path): string {
+	$count = pfb_read_small($path, 64);
+	if (!is_string($count)) {
+		return '';
+	}
+	$count = trim($count);
+	return ctype_digit($count) ? $count : '';
 }
 
 // A missing marker is made empty.
@@ -18395,8 +18455,8 @@ function pfb_unbound_py_gc(bool $converged): bool {
 		if (!$converged) {
 			return FALSE;
 		}
-		$json = @file_get_contents($pfb['unbound_py_sources']);
-		$manifest = $json !== FALSE ? json_decode($json, TRUE) : NULL;
+		$json = pfb_own_content($pfb['unbound_py_sources']);
+		$manifest = is_string($json) ? json_decode($json, TRUE) : NULL;
 		if (!is_array($manifest) || !isset($manifest['feeds']) || !is_array($manifest['feeds'])) {
 			return FALSE;
 		}
@@ -18670,24 +18730,21 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 		return FALSE;
 	}
 
-	// Read the channel only when it is a regular file and no link. A seq that is no int or below 0 counts as 0.
+	// A seq that is no int or below 0 counts as 0.
 	// One above the limit, or a number longer than an int, is kept apart from no number.
 	$channel = "{$pfb['dnsbldir']}/pfb_py_control";
 	$cur = 0;
 	$seq_high = FALSE;
-	clearstatcache(TRUE, $channel);
-	if (!is_link($channel) && is_file($channel)) {
-		$raw = @file_get_contents($channel);
-		if (is_string($raw) && $raw !== '') {
-			$prev = @json_decode($raw, TRUE);
-			if (is_array($prev) && isset($prev['seq'])) {
-				$seq = $prev['seq'];
-				if (is_int($seq) && $seq >= 0 && $seq <= PFB_UNBOUND_PY_APPLIED_MAX) {
-					$cur = $seq;
-				} elseif ((is_int($seq) || is_float($seq)) && $seq > PFB_UNBOUND_PY_APPLIED_MAX) {
-					// json_decode gives a float for a number longer than a PHP integer.
-					$seq_high = TRUE;
-				}
+	$raw = pfb_read_small($channel, 1024);
+	if (is_string($raw) && $raw !== '') {
+		$prev = @json_decode($raw, TRUE);
+		if (is_array($prev) && isset($prev['seq'])) {
+			$seq = $prev['seq'];
+			if (is_int($seq) && $seq >= 0 && $seq <= PFB_UNBOUND_PY_APPLIED_MAX) {
+				$cur = $seq;
+			} elseif ((is_int($seq) || is_float($seq)) && $seq > PFB_UNBOUND_PY_APPLIED_MAX) {
+				// json_decode gives a float for a number longer than a PHP integer.
+				$seq_high = TRUE;
 			}
 		}
 	}
@@ -18778,7 +18835,8 @@ function pfb_unbound_py_resident_files(?array $main = NULL): ?array {
 		$conf = (string) ($pfb['unbound_py_conf'] ?? '');
 		$main = array();
 		if ($conf !== '' && file_exists($conf)) {
-			$ini = @parse_ini_file($conf, TRUE, INI_SCANNER_RAW);
+			$text = pfb_own_content($conf);
+			$ini = is_string($text) ? @parse_ini_string($text, TRUE, INI_SCANNER_RAW) : FALSE;
 			if (!is_array($ini) || !is_array($ini['MAIN'] ?? NULL)) {
 				return NULL;
 			}
@@ -18823,8 +18881,8 @@ function pfb_unbound_py_resident_files(?array $main = NULL): ?array {
 // The swap gate may over-charge, since its decline only sends the update to the restart, which
 // still loads the lists; a check that REFUSES an update must not use this figure.
 function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
-	$json = ($manifest_path === '') ? FALSE : @file_get_contents($manifest_path);
-	$manifest = ($json === FALSE) ? NULL : json_decode($json, TRUE);
+	$json = pfb_own_content($manifest_path);
+	$manifest = is_string($json) ? json_decode($json, TRUE) : NULL;
 	if (!is_array($manifest) || !is_array($manifest['feeds'] ?? NULL)) {
 		return NULL;
 	}
@@ -18851,7 +18909,7 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 
 	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
 	foreach ($paths as $path) {
-		$fh = ($path === '') ? FALSE : @fopen($path, 'rb');
+		$fh = ($path === '') ? FALSE : pfb_log_open_regular($path);
 		if ($fh === FALSE) {
 			return NULL;
 		}
@@ -19092,12 +19150,8 @@ function pfb_unbound_py_swap_fits_ram() {
 	global $pfb;
 
 	// Loaded entry count = the live snapshot size the Python build emits (data+zone).
-	$loaded = @file_get_contents($pfb['unbound_py_count']);
-	if ($loaded === FALSE) {
-		return FALSE;
-	}
-	$loaded = trim((string) $loaded);
-	if ($loaded === '' || !ctype_digit($loaded)) {
+	$loaded = pfb_unbound_py_emitted_count($pfb['unbound_py_count']);
+	if ($loaded === '') {
 		// No emitted count yet (first build) -> cannot project -> fail-closed to restart.
 		return FALSE;
 	}
@@ -19107,8 +19161,8 @@ function pfb_unbound_py_swap_fits_ram() {
 	// HSTS, PSL, TOP1M), two more emitted counts (absent or unset = 0).
 	foreach (array('unbound_py_regex_count', 'unbound_py_resident_count') as $emitted) {
 		$file = (string) ($pfb[$emitted] ?? '');
-		$extra = ($file === '') ? '' : trim((string) @file_get_contents($file));
-		if (ctype_digit($extra)) {
+		$extra = ($file === '') ? '' : pfb_unbound_py_emitted_count($file);
+		if ($extra !== '') {
 			$entries += (int) $extra;
 		}
 	}
@@ -19244,7 +19298,8 @@ function pfb_unbound_py_manifest_settings(): array {
 function pfb_dnsbl_manifest_current(array $feeds): bool {
 	global $pfb;
 
-	$manifest = json_decode((string) @file_get_contents($pfb['unbound_py_sources']), TRUE);
+	$json = pfb_own_content($pfb['unbound_py_sources']);
+	$manifest = json_decode(is_string($json) ? $json : '', TRUE);
 	if (!isset($manifest['feeds'], $manifest['config'])) {
 		return FALSE;
 	}
@@ -19696,11 +19751,7 @@ function pfb_unbound_python_sources_patch($key, $values, array $publication_ops=
 function pfb_unbound_python_sources_patch_locked($key, $values) {
 	global $pfb;
 
-	if (!file_exists($pfb['unbound_py_sources'])) {
-		return FALSE;
-	}
-
-	$json = @file_get_contents($pfb['unbound_py_sources']);
+	$json = pfb_own_content($pfb['unbound_py_sources']);
 	if ($json === FALSE) {
 		return FALSE;
 	}
@@ -21542,8 +21593,9 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		// absent/stale/junk marker = drift, unreadable shipped file = no signal. Only while Unbound hosts the module:
 		// the proxy's decider record (pfb_dns_proxy_decider_changed()) judges its code, so one restart is not asked twice.
 		$pfb_py_module_fp = pfb_unbound_py_module_fingerprint($pfb['unbound_py_module_src']);
+		$applied = pfb_read_small($pfb['unbound_py_module_applied'], 1024);
 		if ($module && $pfb_py_module_fp !== FALSE &&
-			trim((string) @file_get_contents($pfb['unbound_py_module_applied'])) !== $pfb_py_module_fp) {
+			(is_string($applied) ? trim($applied) : '') !== $pfb_py_module_fp) {
 			$pfbpython = TRUE;
 			pfb_logger("\nDNSBL Unbound python module changed -- Resolver restart required", 1);
 		}
@@ -21781,7 +21833,7 @@ function pfb_stop_start_unbound($type) {
 	// The hook file stays staged while DNSBL is off. Include it only while the Resolver names our script,
 	// so a pass with DNSBL off does not run it.
 	$unbound_script = (string) config_get_path('unbound/python_script', '');
-	if (file_exists(PFB_UNBOUND_INCLUDE_FILE) && config_path_enabled('unbound', 'python')
+	if (pfb_own_file(PFB_UNBOUND_INCLUDE_FILE) && config_path_enabled('unbound', 'python')
 	    && in_array($unbound_script, array('pfb_unbound', PFB_DNS_PROXY_OBSERVER), TRUE)) {
 		$g['pfblockerng_include_verbose'] = TRUE;
 		pfb_logger("\nAdditional mounts{$type}:", 1);
@@ -22216,18 +22268,14 @@ function pfb_unbound_py_ccache_flush($names) {
 }
 
 
-// A regular file that is no link, first line digits, not above PFB_UNBOUND_PY_APPLIED_MAX. Anything else is 0.
+// First line digits, not above PFB_UNBOUND_PY_APPLIED_MAX. Anything else is 0.
 // $too_high is TRUE only when those digits are above the limit, so that is not the same as no number.
 function pfb_unbound_py_marker_generation(string $path, ?bool &$too_high = NULL): int {
 	$too_high = FALSE;
 	if ($path === '') {
 		return 0;
 	}
-	clearstatcache(TRUE, $path);
-	if (is_link($path) || !is_file($path)) {
-		return 0;
-	}
-	$raw = @file_get_contents($path);
+	$raw = pfb_read_small($path, 64);
 	if (!is_string($raw) || $raw === '') {
 		return 0;
 	}
@@ -22766,7 +22814,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	// feed line count. The old subtract-and-compare sync-check (which assumed the
 	// count meant 'entries removed by subdomain collapse') no longer applies; just
 	// report both numbers for visibility.
-	$loaded_cnt = trim((string) @file_get_contents($pfb['unbound_py_count']));
+	$loaded_cnt = pfb_unbound_py_emitted_count($pfb['unbound_py_count']);
 	// issue #2607: no emitted count means nothing is loaded -- Python writes it only for a
 	// build that produced a snapshot, and the teardown removes it with its manifest.
 	if ($loaded_cnt === '') {

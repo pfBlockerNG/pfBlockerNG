@@ -307,6 +307,48 @@ final class DnsblBlockPageRowTest extends TestCase
 		$this->assertStringNotContainsString('http-equiv="refresh"', $second['out']);
 	}
 
+	/** @return array<string, array{callable(string, string):mixed}> */
+	public static function settingsThatAreNoOwnFile(): array
+	{
+		return [
+			'a link'        => [static fn (string $file, string $name) => symlink($file, $name)],
+			'a second name' => [static fn (string $file, string $name) => link($file, $name)],
+			'a pipe'        => [static fn (string $file, string $name) => posix_mkfifo($name, 0600)],
+		];
+	}
+
+	/** The page then waits for its row, as it does without the settings. */
+	#[DataProvider('settingsThatAreNoOwnFile')]
+	public function testSettingsThatAreNoOwnFileAreNotRead(callable $make): void
+	{
+		$this->resolverLogs(FALSE);
+		$this->assertSame([], $this->request()['waits'], 'before: the web server logs, so the page does not wait');
+		$name = "{$this->dir}/pfb_unbound.ini";
+		rename($name, "{$this->dir}/other.ini");
+		$this->assertTrue($make("{$this->dir}/other.ini", $name));
+		$pid = pcntl_fork();
+		if ($pid === 0) {
+			while (TRUE) {	// a helper holds the pipe open; the page is not expected to read it
+				$fh = is_link($name) || is_file($name) ? FALSE : @fopen($name, 'w');
+				if ($fh !== FALSE) {
+					@fwrite($fh, "[MAIN]\npython_nolog = on\n");
+					fclose($fh);
+				}
+				usleep(1000);
+			}
+		}
+
+		try {
+			$result = $this->request();
+		} finally {
+			posix_kill($pid, SIGKILL);
+			pcntl_waitpid($pid, $status);
+		}
+
+		$this->assertNoDetails($result);
+		$this->assertCount(4, $result['waits']);
+	}
+
 	public function testACommentedSettingDoesNotCount(): void
 	{
 		file_put_contents("{$this->dir}/pfb_unbound.ini", "[MAIN]\n; python_nolog = on\npython_nolog = off\n");
