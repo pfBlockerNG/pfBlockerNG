@@ -928,7 +928,13 @@ downloaded all the same, and the next Update that can save applies them. Only a 
 database and the journal are kept and a new database is made, and a read-only open leaves both as they are. SQLite does not read a journal under that name. The lock is
 `/var/run/pfb_stats_db.lock`. The installed files, `unbound.conf`, the files it includes by name and `leases/` are
 root's. `dnsbl_cache stage`, `own` (RAM-disk boot) and `teardown` (DNSBL and pfB-DNS off) see to that; pfSense sets the owner of the
-folder only when it creates it. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes
+folder only when it creates it. The folders the nullfs and devfs mounts go on (`lib`, `dev`, and the ones below `usr` and `var`) are root's real folders:
+the stage, and an Update before it mounts (`dnsbl_cache mounts`), make the missing ones, replace a link or a file there and take over a
+folder with another owner where it is. A link or a file at `lib` or on the way to the Python folders is replaced only by `mounts`: Unbound may
+use a mount behind the link, so the new mounts have to follow at once, and the Update makes those three itself. The stage leaves it and logs it. None is moved or removed, because a mount can be below it. A mount of `dev`, the log folder or GeoIP
+that would land somewhere else is left out and logged; `lib` and the two Python folders are mounted in every case, because Unbound with the
+DNSBL module does not start without them. A folder is mounted when its device is not the one of the folder it is in: the stage changes nothing in it or below it,
+and no recursive removal takes it. `rm -x` keeps such a removal out of a mount further down. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes
 the installed files with the package. A configuration file with another owner is written again with the same content. When one is missing
 (`dhcpleases_entries.conf` is only made empty), is no regular file or has a second name, or when `unbound.conf` is empty, all of them
 start over: `unbound.conf` then holds only an `include:` of a file that does not exist. Unbound does not start with that (with an empty

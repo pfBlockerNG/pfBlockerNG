@@ -43,7 +43,7 @@ final class DnsblHoldStampPassTest extends TestCase
 		$GLOBALS['g']['varrun_path'] = $this->dir;
 		$GLOBALS['g']['unbound_chroot_path'] = $this->dir;
 		$grep = "{$this->dir}/bin/mounted-grep.sh";
-		file_put_contents($grep, "#!/bin/sh\ncase \"\$1\" in {$this->dir}/usr/local/*) echo \"\$1\"; exit 0 ;; esac\nexec {$GLOBALS['pfb']['grep']} \"\$@\"\n");
+		file_put_contents($grep, "#!/bin/sh\ncase \"\$1\" in {$this->dir}/usr/local/*|{$this->dir}/lib) echo \"\$1\"; exit 0 ;; esac\nexec {$GLOBALS['pfb']['grep']} \"\$@\"\n");
 		chmod($grep, 0755);
 		$GLOBALS['pfb']['grep'] = $grep;
 		PfbConfig::write('dnsbl/pfb_dnsbl', 'on');
