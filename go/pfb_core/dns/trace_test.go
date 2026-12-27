@@ -420,6 +420,18 @@ func TestATraceIsBounded(t *testing.T) {
 	}
 }
 
+// Scenario (#6177): the decider panics during a trace. The trace is an error, not an answer, and the next one is answered.
+func TestATraceInWhichTheDeciderPanicsIsAnError(t *testing.T) {
+	r := newTraceRig(t, nil)
+	q := TraceQuery{Name: "free.example", Client: netip.MustParseAddr(tracedKid), Clients: func([]byte, netip.Addr) clientpolicy.Explanation { panic("no clients") }}
+	if tr, err := r.g.Trace(t.Context(), q); err == nil || len(tr.Segments) != 0 {
+		t.Errorf("the trace is %+v with error %v, want an error alone", tr, err)
+	}
+	if got := steps(r.trace(TraceQuery{Name: "free.example"})); !strings.HasSuffix(got, "answer pass answered") {
+		t.Errorf("the trace after it: %s", got)
+	}
+}
+
 // Scenario (#4299): a trace opens no pinhole and caches no reply, where a query does both.
 func TestATraceOpensAndCachesNothing(t *testing.T) {
 	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})

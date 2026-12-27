@@ -10,12 +10,16 @@ The trace runs the code that answers clients: it is not a second evaluator.
 
 | Part | Code | What the trace uses |
 | --- | --- | --- |
-| The composition | `Gateway.Trace` (`go/pfb_core/dns/trace.go`) | the Resolver ACL, DDR, the DNS name and the local records served now |
+| The composition | `Gateway.Trace` (`go/pfb_core/dns/trace.go`) | `gateway.judge` (the Resolver ACL, DDR, the DNS name and the local records served now) and `gateway.decided` (the decider within the time of a query), through which every client's query goes (issue #6177) |
 | The clients | `Generation.Explain` (`go/pfb_core/clientpolicy`), through `pfbDNS.tracer` | the function that `Resolve` uses, which also says why a policy does not apply |
 | The decider | `Frontend.Trace` (`go/pfb_core/dns/decider/trace.go`) | `Frontend.Resolve` on a module of its own, with the snapshot, the settings and the unlocks served now |
 | The forwarder | `Router.Tracer` (`go/pfb_core/dns/forward/trace.go`) | a router of its own, with copies of what the served one knows of its servers |
 
-A trace that its caller cancels, or that ends as pfB-DNS stops, is an error: it says nothing about the client's answer.
+What allowed or blocked a name, how strong that is and whether it is temporary is the decision's own record (`dnsblDecision`): the trace
+looks nothing up again.
+
+A trace that its caller cancels, or that ends as pfB-DNS stops, is an error: it says nothing about the client's answer. So is one in
+which the decider panics, where a client gets SERVFAIL; both write the same line to the log.
 
 One snapshot serves the whole trace, also when an Update ends meanwhile.
 
@@ -32,7 +36,9 @@ Nothing limits how many traces run at once: the caller has to.
 ## The query
 
 `TraceQuery`: the name (an IDN in its `xn--` form), the type (A by default), the client, the transport, the address asked (the listener) and
-`NoUpstream`. When DNSBL hides the addresses of the name, `Trace.Withheld` has them, which takes one upstream query that a client's would not when the
+`NoUpstream`. With `IgnoreTemporary` it says what the answer would be without anything temporary: the unlocks, the locks, and what DNSBL
+Control's commands changed (a bypass, or blocking switched off). `SimulateTraffic` asks that second question where a lock covers a blocked
+name, to know whether the lock alone blocks it. When DNSBL hides the addresses of the name, `Trace.Withheld` has them, which takes one upstream query that a client's would not when the
 name was not resolved; no step changes. `pfbDNS.tracer` takes the time, for all the queries of one call. The time applies to the Schedules of Group Policies alone: settings, temporary unlocks,
 DNSBL Control and the servers are those of now. Without a client, Baseline alone applies and Unbound is asked as 127.0.0.1.
 
@@ -49,7 +55,7 @@ The segments are in this order. A step that ends the query is followed by `answe
 | `access` | `allowed`; `denied` and `refused` (blocked) end the trace; `no_client` (skipped); `not_serving` (unknown, `state`) ends it | |
 | `own_answer` | `none`; `answered` (`by`: `ddr`, `dns_name`, `local_record`) ends the trace; `listener_needed` (unknown, `by`) ends it | |
 | `clients` | `policies`; `bypassed` (`by`: `list`, `control`); `blocking_off`; `no_client`, `dnsbl_off` (skipped); `mac_unknown`, `no_snapshot` (unknown) | `TracedClient`: the User, the User Groups, the policies in order, and each other policy with why it does not apply (`disabled`, `missing`, `not-in-group`, `outside-schedule`) |
-| `layers` | `no_match`; `listed` (`policy`, `rule`): a list holds the name, but an allow rule, an unlock or DNSBL Control lets it through; `idn_alert` (alert); `block`, `noaaaa` (blocked), `permit`, `safesearch`, `bypass` (each with `policy`, and with `rule` where one decided); `bypassed`, `blocking_off`, `dnsbl_off` (skipped); `no_snapshot` (unknown, `reason`); `control_command` (unknown): the deprecated DNS-TXT control command, which a trace does not run | a `decider.LayerTrace` for each layer asked; the one with an `action` decided. The entry that matched with its feed and group (with a leading dot for a policy's Deny of a subtree), what permits it, how strong its rule is without the administrator's temporary ones (`strength`: 1 a feed or TOP1M, 2 a setting, 3 the user; left out for what Baseline's feeds permit, and for every permit of a client without policies), a temporary unlock or lock that changed the verdict, the domain whose lock beats any allow of a blocked name, the setting (`feature`) of a SafeSearch redirect, the features that an earlier policy turned off |
+| `layers` | `no_match`; `listed` (`policy`, `rule`): a list holds the name, but an allow rule, an unlock or DNSBL Control lets it through; `idn_alert` (alert); `block`, `noaaaa` (blocked), `permit`, `safesearch`, `bypass` (each with `policy`, and with `rule` where one decided); `bypassed`, `blocking_off`, `dnsbl_off` (skipped); `no_snapshot` (unknown, `reason`); `control_command` (unknown): the deprecated DNS-TXT control command, which a trace does not run | a `decider.LayerTrace` for each layer asked; the one with an `action` decided. The entry that matched with its feed and group (with a leading dot for a policy's Deny of a subtree), what permits it, how strong the rule that decides is (`strength`: 1 a feed or TOP1M, 2 a setting, 3 the user, a temporary unlock included), `temporary` (`unlock`: a temporary unlock allows it; `lock`: a temporary lock took away what would), the domain whose lock beats any allow of a blocked name, the setting (`feature`) of a SafeSearch redirect, the features that an earlier policy turned off |
 | `resolution` | `answered` (`route`, `rcode`); `not_needed`, `resolve_off` (skipped); `no_answer`, `timeout`, `rcode` (error) | `Resolution`: each query sent, its route and the servers asked, the records, the chain of CNAMEs |
 | `cname` | as `layers`, for the CNAME targets, `dnsbl_off` and `no_snapshot` included; `not_resolved`, `no_cname`, `decided_before`, `validation_off`, `not_judged` (skipped); `loop`, `too_long` (alert) | a `decider.AliasTrace` for each target and layer |
 | `answer` | `answered`, `nodata`, `nxdomain`, `redirected`; `blocked`, `refused`, `no_reply` (blocked); `rcode` (error); `unknown` (`because`: the segments) | `Answer`: the RCODE, the records, the addresses, the policy, action and rule that decided, the generation of the DNSBL snapshot |

@@ -191,7 +191,7 @@ func (g *gateway) serveUDP(conn *net.UDPConn) {
 			}
 		}
 		src, dst := proxyEndpoints(from, local)
-		disp, reply := g.judge(src.Addr(), dst.Addr(), true, true, wire)
+		disp, reply, _ := g.judge(src.Addr(), dst.Addr(), true, true, wire)
 		reply, opened := g.replying(src.Addr(), true, wire, reply)
 		switch disp {
 		case replyNow:
