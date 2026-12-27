@@ -641,12 +641,13 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 			// a feed that holds the name of the selected category, which is not run then, but still asked for
 			"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound",
 				"feeds": []any{map[string]any{"header": "UT1_ads", "postScript": "post.sh", "state": "enabled", "url": "https://lists.example/d"}}}}},
-			"policy/clients": {"policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true}}},
+			"policy/clients": {"userGroups": []any{map[string]any{"id": "g", "name": "G", "networks": []any{map[string]any{"network": "192.0.2.0/24"}}}}, "policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true, "userGroups": []any{map[string]any{"group": "g"}}, "dnsblGroups": []any{map[string]any{"group": "Ads"}}}}},
 		}
 	}
-	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "scripts/ipv4:A_v4", "extra/top1m", "extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country.tar.gz",
-		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/blacklist:ut1:ads", "dnsbl/top1m", "policy/p1",
-		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "scripts/dnsbl:UT1_ads"}
+	a, category := "ipv4:"+feedID("ipv4", "A"), "dnsbl:category-ut1-ads"
+	all := []string{"feed/" + a, "reload/" + a, "scripts/" + a, "extra/top1m", "extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country.tar.gz",
+		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/" + category, "dnsbl/top1m", "policy/p1",
+		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "scripts/dnsbl:" + feedID("dnsbl", "UT1_ads")}
 	for name, tc := range map[string]struct {
 		off  func(s map[string]map[string]any)
 		gone []string
@@ -666,7 +667,8 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 	} {
 		s := settings()
 		tc.off(s)
-		configured := (&updater{snap: s}).configured()
+		s = stored(t, s)
+		configured := (&updater{snap: s, shared: readShared(s, t.TempDir())}).configured()
 		if configured("group/ipv4:Abuse") {
 			t.Errorf("%s: a failure an earlier version filed for a group's scripts stays open", name)
 		}

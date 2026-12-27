@@ -293,8 +293,7 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.setup(t, fx, k)
-			u.snap["feeds/ipv4"] = converted(t, fx.settings)["feeds/ipv4"]
-			u.shared = readShared(u.snap, fx.db)
+			u.snap["feeds/ipv4"] = stored(t, map[string]map[string]any{"feeds/ipv4": fx.settings["feeds/ipv4"]})["feeds/ipv4"]
 			var errorLog strings.Builder
 			u.sinks.Errors = &errorLog
 			done := make(chan error, 1)

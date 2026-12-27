@@ -374,7 +374,7 @@ func (u *updater) refusedListScripts(l *feedset.List) {
 			name, outcome = l.PostScript, "it was skipped"
 		}
 		issue := apply.Issue{Resource: u.listResource(l), Stage: "script", Code: "list_script_refused",
-			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s", l.Name, slot, name, outcome)}
+			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s", l.LogName(), slot, name, outcome)}
 		failure := listFailure(u.shared.set, l, issue)
 		failure.Params = map[string]any{"slot": slot, "script": name}
 		u.did(work, failure)
@@ -430,11 +430,7 @@ func (s *sharedLists) summary(dnsbl bool) []summaryFeed {
 		if (l.Kind == "dnsbl") != dnsbl {
 			continue
 		}
-		name := l.Name
-		if !dnsbl {
-			name += "_" + short(l.Kind)
-		}
-		out = append(out, summaryFeed{name, l.Stem})
+		out = append(out, summaryFeed{l.LogName(), l.Stem})
 	}
 	return out
 }

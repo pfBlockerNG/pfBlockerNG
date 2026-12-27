@@ -37,7 +37,7 @@ type Set struct {
 type List struct {
 	Kind   string // ipv4, ipv6 or dnsbl
 	Stem   string // names its files: a feed's id, or its data and scripts, with -v6 for ipv6, whose folder is that of ipv4
-	Name   string // what the log calls it: a feed's name, or that of its first use
+	Name   string // a feed's name, or that of its first use
 	Origin Origin
 	Base   string // the stem of the catalog feed that a variant was made from, "" for none
 	Ref    string // a feed's id, a country's code, an AS number, or <provider>/<category>
@@ -66,6 +66,11 @@ type List struct {
 
 // Keeps reports whether l is not downloaded again once it has a copy.
 func (l *List) Keeps() bool { return l.Never || l.State == "hold" }
+
+// LogName is what the logs call l: an IPv4 and an IPv6 feed can have one name.
+func (l *List) LogName() string {
+	return l.Name + map[string]string{"ipv4": "_v4", "ipv6": "_v6"}[l.Kind]
+}
 
 // ID names l beside the lists of the other types: <type>:<stem>, without the -v6 of an IPv6 list's files.
 func (l *List) ID() string { return l.Kind + ":" + strings.TrimSuffix(l.Stem, "-v6") }

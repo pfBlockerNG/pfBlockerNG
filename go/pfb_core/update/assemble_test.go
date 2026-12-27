@@ -735,7 +735,7 @@ func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
 
 // Ordering case: a narrower scope leaves other work pending.
 //
-// GIVEN the Updater's state with the DNSBL feed D left pending by an earlier Update
+// GIVEN the Updater's state with the DNSBL feed D left pending by an earlier Update, whose apply is owed
 // WHEN a manual Update of scope ip runs
 // THEN D stays pending, and the request has scope ip and no DNSBL data.
 func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
@@ -743,7 +743,7 @@ func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
-	touch(t, filepath.Join(fx.state, updaterStateName), `{"pendingFeeds":["`+feedID("dnsbl", "D")+`"]}`)
+	touch(t, filepath.Join(fx.state, updaterStateName), `{"applyOwed":true,"pendingFeeds":["`+feedID("dnsbl", "D")+`"]}`)
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "ip", Force: "none"}); err != nil {
 		t.Fatal(err)
 	}

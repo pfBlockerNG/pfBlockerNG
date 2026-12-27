@@ -1,0 +1,663 @@
+[
+ {
+  "deny/A_v4": "93.184.216.1\n",
+  "deny/B_v4": "93.184.217.1\n",
+  "deny/By_Alias_Deny_custom_v4": "93.184.218.11\n",
+  "deny/By_Deny_Both_custom_v4": "93.184.218.4\n",
+  "deny/By_Deny_Inbound_custom_v4": "93.184.218.2\n",
+  "deny/By_Deny_Outbound_custom_v4": "93.184.218.3\n",
+  "deny/DNSBLIP_v4": "151.101.1.7\n",
+  "deny/DNSBLIP_v6": "",
+  "deny/Deny_Aggregated_custom_v4": "93.184.219.2\n",
+  "deny/Example_v4": "93.184.230.7\n",
+  "deny/Leaves_custom_v4": "23.1.1.1\n",
+  "deny/Lost_v4": "",
+  "deny/NL_v4": "93.0.0.0/9\n",
+  "deny/Six_custom_v6": "2606:4700::1\n",
+  "deny/W_v4": "20.0.0.0\n93.184.216.1\n",
+  "deny/Who_v4": "93.184.223.1\n",
+  "deny/Wide_custom_v4": "22.0.0.0/8\n93.184.216.1\n",
+  "deny/pfB_Africa_v4": "93.184.220.0/24\n",
+  "deny/pfB_Africa_v6": "2606:4700:1::/48\n",
+  "deny/toclean_custom_v4": "93.184.219.5\n",
+  "dnsbl/feed-D": [
+   "ads.example"
+  ],
+  "dnsbl/feed-P": [
+   "ads.example"
+  ],
+  "dnsbl/feed-Pass_custom": [
+   "typed.example",
+   "||abp.example^"
+  ],
+  "dnsbl/feed-UT1_games": [
+   "games.example",
+   "more.games.example"
+  ],
+  "dnsbl/feed-UT1_mixed_adult": [
+   "adult.example"
+  ],
+  "dnsbl/psl": [
+   "{\"section\":\"icann\",\"rule\":\"com\"}",
+   "{\"section\":\"private\",\"rule\":\"blogspot.com\"}"
+  ],
+  "failure feed_fetch_failed of LostWide": "download the feed failed at its fetch stage; its last list stays map[]",
+  "failure set_id_taken of Africa": "apply a set the Core Updater builds itself takes this id; the group is not published map[]",
+  "failure set_id_taken of DNSBLIP": "apply a set the Core Updater builds itself takes this id; the group is not published map[]",
+  "failure set_unpublishable of Deny_Aggregated": "apply the group's name maps to no alias the Outpost can load map[]",
+  "feed DNSBL_Ads D": {
+   "entries": 1,
+   "feed": "D",
+   "group": "DNSBL_Ads",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 3,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-D",
+   "top1m": false
+  },
+  "feed DNSBL_Pass P": {
+   "entries": 1,
+   "feed": "P",
+   "group": "DNSBL_Pass",
+   "logFlag": "0",
+   "mode": "permit",
+   "position": 4,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-P",
+   "top1m": false
+  },
+  "feed DNSBL_Pass Pass_custom": {
+   "entries": 2,
+   "feed": "Pass_custom",
+   "group": "DNSBL_Pass",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 5,
+   "provenance": "user",
+   "resource": "dnsbl/feed-Pass_custom",
+   "top1m": false
+  },
+  "feed DNSBL_UT1 UT1_games": {
+   "entries": 2,
+   "feed": "UT1_games",
+   "group": "DNSBL_UT1",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 1,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-UT1_games",
+   "top1m": false
+  },
+  "feed DNSBL_UT1 UT1_mixed_adult": {
+   "entries": 1,
+   "feed": "UT1_mixed_adult",
+   "group": "DNSBL_UT1",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 2,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-UT1_mixed_adult",
+   "top1m": false
+  },
+  "ip-aggregate/deny/ipv4": [
+   "151.101.1.7",
+   "20.0.0.0",
+   "22.0.0.0/8",
+   "23.1.1.1",
+   "93.0.0.0/9",
+   "93.184.216.1",
+   "93.184.217.1",
+   "93.184.218.11",
+   "93.184.218.2/31",
+   "93.184.218.4",
+   "93.184.219.2",
+   "93.184.219.5",
+   "93.184.220.0/24",
+   "93.184.223.1",
+   "93.184.230.7"
+  ],
+  "ip-aggregate/deny/ipv6": [
+   "2606:4700:1::/48",
+   "2606:4700::1"
+  ],
+  "ip-aggregate/permit/ipv4": [
+   "93.184.218.12",
+   "93.184.218.5",
+   "93.184.218.6/31",
+   "93.184.219.3",
+   "93.184.219.4"
+  ],
+  "ip-aggregate/permit/ipv6": [
+   "2606:4700::2"
+  ],
+  "ip-set/Abuse/ipv4": [
+   "93.184.216.1",
+   "93.184.217.1"
+  ],
+  "ip-set/Abuse/ipv6": [
+   "2606:4700::2"
+  ],
+  "ip-set/Africa/ipv4": [
+   "93.184.220.0/24"
+  ],
+  "ip-set/Africa/ipv6": [
+   "2606:4700:1::/48"
+  ],
+  "ip-set/By_Alias_Deny/ipv4": [
+   "93.184.218.11"
+  ],
+  "ip-set/By_Alias_Match/ipv4": [
+   "93.184.218.13"
+  ],
+  "ip-set/By_Alias_Native/ipv4": [
+   "93.184.218.14"
+  ],
+  "ip-set/By_Alias_Permit/ipv4": [
+   "93.184.218.12"
+  ],
+  "ip-set/By_Deny_Both/ipv4": [
+   "93.184.218.4"
+  ],
+  "ip-set/By_Deny_Inbound/ipv4": [
+   "93.184.218.2"
+  ],
+  "ip-set/By_Deny_Outbound/ipv4": [
+   "93.184.218.3"
+  ],
+  "ip-set/By_Match_Both/ipv4": [
+   "93.184.218.10"
+  ],
+  "ip-set/By_Match_Inbound/ipv4": [
+   "93.184.218.8"
+  ],
+  "ip-set/By_Match_Outbound/ipv4": [
+   "93.184.218.9"
+  ],
+  "ip-set/By_Permit_Both/ipv4": [
+   "93.184.218.7"
+  ],
+  "ip-set/By_Permit_Inbound/ipv4": [
+   "93.184.218.5"
+  ],
+  "ip-set/By_Permit_Outbound/ipv4": [
+   "93.184.218.6"
+  ],
+  "ip-set/DNSBLIP/ipv4": [
+   "151.101.1.7"
+  ],
+  "ip-set/DNSBLIP/ipv6": [],
+  "ip-set/Europe/ipv4": [
+   "93.184.221.0/24"
+  ],
+  "ip-set/Leaves/ipv4": [
+   "23.1.1.1"
+  ],
+  "ip-set/Six/ipv6": [
+   "2606:4700::1"
+  ],
+  "ip-set/Wide/ipv4": [
+   "20.0.0.0",
+   "22.0.0.0/8",
+   "93.0.0.0/9",
+   "93.184.216.1",
+   "93.184.223.1",
+   "93.184.230.7"
+  ],
+  "ip-set/toclean/ipv4": [
+   "93.184.219.5"
+  ],
+  "match/By_Alias_Match_custom_v4": "93.184.218.13\n",
+  "match/By_Match_Both_custom_v4": "93.184.218.10\n",
+  "match/By_Match_Inbound_custom_v4": "93.184.218.8\n",
+  "match/By_Match_Outbound_custom_v4": "93.184.218.9\n",
+  "match/pfB_Europe_v4": "93.184.221.0/24\n",
+  "native/By_Alias_Native_custom_v4": "93.184.218.14\n",
+  "permit/Abuse_custom_v6": "2606:4700::2\n",
+  "permit/Africa_custom_v4": "93.184.219.3\n",
+  "permit/By_Alias_Permit_custom_v4": "93.184.218.12\n",
+  "permit/By_Permit_Both_custom_v4": "93.184.218.7\n",
+  "permit/By_Permit_Inbound_custom_v4": "93.184.218.5\n",
+  "permit/By_Permit_Outbound_custom_v4": "93.184.218.6\n",
+  "permit/DNSBLIP_custom_v4": "93.184.219.4\n"
+ },
+ {
+  "deny/A_v4": "93.184.216.1\n",
+  "deny/B_v4": "93.184.217.1\n",
+  "deny/By_Alias_Deny_custom_v4": "93.184.218.11\n",
+  "deny/By_Deny_Both_custom_v4": "93.184.218.4\n",
+  "deny/By_Deny_Inbound_custom_v4": "93.184.218.2\n",
+  "deny/By_Deny_Outbound_custom_v4": "93.184.218.3\n",
+  "deny/DNSBLIP_v4": "151.101.1.7\n",
+  "deny/DNSBLIP_v6": "",
+  "deny/Deny_Aggregated_custom_v4": "93.184.219.2\n",
+  "deny/Example_v4": "93.184.230.7\n",
+  "deny/Leaves_custom_v4": "23.1.1.1\n",
+  "deny/Lost_v4": "",
+  "deny/NL_v4": "93.0.0.0/9\n",
+  "deny/Six_custom_v6": "2606:4700::1\n",
+  "deny/W_v4": "20.0.0.0\n93.184.216.1\n",
+  "deny/Who_v4": "93.184.223.1\n",
+  "deny/Wide_custom_v4": "22.0.0.0/8\n93.184.216.1\n",
+  "deny/pfB_Africa_v4": "93.184.220.0/24\n",
+  "deny/pfB_Africa_v6": "2606:4700:1::/48\n",
+  "deny/toclean_custom_v4": "93.184.219.5\n",
+  "dnsbl/feed-D": [
+   "ads.example"
+  ],
+  "dnsbl/feed-P": [
+   "ads.example"
+  ],
+  "dnsbl/feed-Pass_custom": [
+   "typed.example",
+   "||abp.example^"
+  ],
+  "dnsbl/feed-UT1_games": [
+   "games.example",
+   "more.games.example"
+  ],
+  "dnsbl/feed-UT1_mixed_adult": [
+   "adult.example"
+  ],
+  "dnsbl/psl": [
+   "{\"section\":\"icann\",\"rule\":\"com\"}",
+   "{\"section\":\"private\",\"rule\":\"blogspot.com\"}"
+  ],
+  "failure feed_fetch_failed of LostWide": "download the feed failed at its fetch stage; its last list stays map[]",
+  "failure set_id_taken of Africa": "apply a set the Core Updater builds itself takes this id; the group is not published map[]",
+  "failure set_id_taken of DNSBLIP": "apply a set the Core Updater builds itself takes this id; the group is not published map[]",
+  "failure set_unpublishable of Deny_Aggregated": "apply the group's name maps to no alias the Outpost can load map[]",
+  "feed DNSBL_Ads D": {
+   "entries": 1,
+   "feed": "D",
+   "group": "DNSBL_Ads",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 3,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-D",
+   "top1m": false
+  },
+  "feed DNSBL_Pass P": {
+   "entries": 1,
+   "feed": "P",
+   "group": "DNSBL_Pass",
+   "logFlag": "0",
+   "mode": "permit",
+   "position": 4,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-P",
+   "top1m": false
+  },
+  "feed DNSBL_Pass Pass_custom": {
+   "entries": 2,
+   "feed": "Pass_custom",
+   "group": "DNSBL_Pass",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 5,
+   "provenance": "user",
+   "resource": "dnsbl/feed-Pass_custom",
+   "top1m": false
+  },
+  "feed DNSBL_UT1 UT1_games": {
+   "entries": 2,
+   "feed": "UT1_games",
+   "group": "DNSBL_UT1",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 1,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-UT1_games",
+   "top1m": false
+  },
+  "feed DNSBL_UT1 UT1_mixed_adult": {
+   "entries": 1,
+   "feed": "UT1_mixed_adult",
+   "group": "DNSBL_UT1",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 2,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-UT1_mixed_adult",
+   "top1m": false
+  },
+  "ip-aggregate/deny/ipv4": [
+   "151.101.1.7",
+   "20.0.0.0",
+   "22.0.0.0/8",
+   "23.1.1.1",
+   "93.0.0.0/9",
+   "93.184.216.1",
+   "93.184.217.1",
+   "93.184.218.11",
+   "93.184.218.2/31",
+   "93.184.218.4",
+   "93.184.219.2",
+   "93.184.219.5",
+   "93.184.220.0/24",
+   "93.184.223.1",
+   "93.184.230.7"
+  ],
+  "ip-aggregate/deny/ipv6": [
+   "2606:4700:1::/48",
+   "2606:4700::1"
+  ],
+  "ip-aggregate/permit/ipv4": [
+   "93.184.218.12",
+   "93.184.218.5",
+   "93.184.218.6/31",
+   "93.184.219.3",
+   "93.184.219.4"
+  ],
+  "ip-aggregate/permit/ipv6": [
+   "2606:4700::2"
+  ],
+  "ip-set/Abuse/ipv4": [
+   "93.184.216.1",
+   "93.184.217.1"
+  ],
+  "ip-set/Abuse/ipv6": [
+   "2606:4700::2"
+  ],
+  "ip-set/Africa/ipv4": [
+   "93.184.220.0/24"
+  ],
+  "ip-set/Africa/ipv6": [
+   "2606:4700:1::/48"
+  ],
+  "ip-set/By_Alias_Deny/ipv4": [
+   "93.184.218.11"
+  ],
+  "ip-set/By_Alias_Match/ipv4": [
+   "93.184.218.13"
+  ],
+  "ip-set/By_Alias_Native/ipv4": [
+   "93.184.218.14"
+  ],
+  "ip-set/By_Alias_Permit/ipv4": [
+   "93.184.218.12"
+  ],
+  "ip-set/By_Deny_Both/ipv4": [
+   "93.184.218.4"
+  ],
+  "ip-set/By_Deny_Inbound/ipv4": [
+   "93.184.218.2"
+  ],
+  "ip-set/By_Deny_Outbound/ipv4": [
+   "93.184.218.3"
+  ],
+  "ip-set/By_Match_Both/ipv4": [
+   "93.184.218.10"
+  ],
+  "ip-set/By_Match_Inbound/ipv4": [
+   "93.184.218.8"
+  ],
+  "ip-set/By_Match_Outbound/ipv4": [
+   "93.184.218.9"
+  ],
+  "ip-set/By_Permit_Both/ipv4": [
+   "93.184.218.7"
+  ],
+  "ip-set/By_Permit_Inbound/ipv4": [
+   "93.184.218.5"
+  ],
+  "ip-set/By_Permit_Outbound/ipv4": [
+   "93.184.218.6"
+  ],
+  "ip-set/DNSBLIP/ipv4": [
+   "151.101.1.7"
+  ],
+  "ip-set/DNSBLIP/ipv6": [],
+  "ip-set/Europe/ipv4": [
+   "93.184.221.0/24"
+  ],
+  "ip-set/Leaves/ipv4": [
+   "23.1.1.1"
+  ],
+  "ip-set/Six/ipv6": [
+   "2606:4700::1"
+  ],
+  "ip-set/Wide/ipv4": [
+   "20.0.0.0",
+   "22.0.0.0/8",
+   "93.0.0.0/9",
+   "93.184.216.1",
+   "93.184.223.1",
+   "93.184.230.7"
+  ],
+  "ip-set/toclean/ipv4": [
+   "93.184.219.5"
+  ],
+  "match/By_Alias_Match_custom_v4": "93.184.218.13\n",
+  "match/By_Match_Both_custom_v4": "93.184.218.10\n",
+  "match/By_Match_Inbound_custom_v4": "93.184.218.8\n",
+  "match/By_Match_Outbound_custom_v4": "93.184.218.9\n",
+  "match/pfB_Europe_v4": "93.184.221.0/24\n",
+  "native/By_Alias_Native_custom_v4": "93.184.218.14\n",
+  "permit/Abuse_custom_v6": "2606:4700::2\n",
+  "permit/Africa_custom_v4": "93.184.219.3\n",
+  "permit/By_Alias_Permit_custom_v4": "93.184.218.12\n",
+  "permit/By_Permit_Both_custom_v4": "93.184.218.7\n",
+  "permit/By_Permit_Inbound_custom_v4": "93.184.218.5\n",
+  "permit/By_Permit_Outbound_custom_v4": "93.184.218.6\n",
+  "permit/DNSBLIP_custom_v4": "93.184.219.4\n"
+ },
+ {
+  "deny/A_v4": "93.184.216.1\n",
+  "deny/B_v4": "93.184.217.1\n",
+  "deny/By_Alias_Deny_custom_v4": "93.184.218.11\n",
+  "deny/By_Deny_Both_custom_v4": "93.184.218.4\n",
+  "deny/By_Deny_Inbound_custom_v4": "93.184.218.2\n",
+  "deny/By_Deny_Outbound_custom_v4": "93.184.218.3\n",
+  "deny/DNSBLIP_v4": "151.101.1.7\n",
+  "deny/DNSBLIP_v6": "",
+  "deny/Deny_Aggregated_custom_v4": "93.184.219.2\n",
+  "deny/Example_v4": "93.184.230.7\n",
+  "deny/Lost_v4": "",
+  "deny/NL_v4": "93.0.0.0/9\n",
+  "deny/Six_custom_v6": "2606:4700::1\n",
+  "deny/W_v4": "20.0.0.0\n93.184.216.1\n",
+  "deny/Who_v4": "93.184.223.1\n",
+  "deny/Wide_custom_v4": "22.0.0.0/8\n93.184.216.1\n",
+  "deny/pfB_Africa_v4": "93.184.220.0/24\n",
+  "deny/pfB_Africa_v6": "2606:4700:1::/48\n",
+  "deny/toclean_custom_v4": "93.184.219.5\n",
+  "dnsbl/feed-D": [
+   "ads.example"
+  ],
+  "dnsbl/feed-P": [
+   "ads.example"
+  ],
+  "dnsbl/feed-Pass_custom": [
+   "typed.example",
+   "||abp.example^"
+  ],
+  "dnsbl/feed-UT1_games": [
+   "games.example",
+   "more.games.example"
+  ],
+  "dnsbl/feed-UT1_mixed_adult": [
+   "adult.example"
+  ],
+  "dnsbl/psl": [
+   "{\"section\":\"icann\",\"rule\":\"com\"}",
+   "{\"section\":\"private\",\"rule\":\"blogspot.com\"}"
+  ],
+  "failure feed_fetch_failed of LostWide": "download the feed failed at its fetch stage; its last list stays map[]",
+  "failure set_id_taken of Africa": "apply a set the Core Updater builds itself takes this id; the group is not published map[]",
+  "failure set_id_taken of DNSBLIP": "apply a set the Core Updater builds itself takes this id; the group is not published map[]",
+  "failure set_unpublishable of Deny_Aggregated": "apply the group's name maps to no alias the Outpost can load map[]",
+  "feed DNSBL_Ads D": {
+   "entries": 1,
+   "feed": "D",
+   "group": "DNSBL_Ads",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 3,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-D",
+   "top1m": false
+  },
+  "feed DNSBL_Pass P": {
+   "entries": 1,
+   "feed": "P",
+   "group": "DNSBL_Pass",
+   "logFlag": "0",
+   "mode": "permit",
+   "position": 4,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-P",
+   "top1m": false
+  },
+  "feed DNSBL_Pass Pass_custom": {
+   "entries": 2,
+   "feed": "Pass_custom",
+   "group": "DNSBL_Pass",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 5,
+   "provenance": "user",
+   "resource": "dnsbl/feed-Pass_custom",
+   "top1m": false
+  },
+  "feed DNSBL_UT1 UT1_games": {
+   "entries": 2,
+   "feed": "UT1_games",
+   "group": "DNSBL_UT1",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 1,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-UT1_games",
+   "top1m": false
+  },
+  "feed DNSBL_UT1 UT1_mixed_adult": {
+   "entries": 1,
+   "feed": "UT1_mixed_adult",
+   "group": "DNSBL_UT1",
+   "logFlag": "0",
+   "mode": "deny",
+   "position": 2,
+   "provenance": "feed",
+   "resource": "dnsbl/feed-UT1_mixed_adult",
+   "top1m": false
+  },
+  "ip-aggregate/deny/ipv4": [
+   "151.101.1.7",
+   "20.0.0.0",
+   "22.0.0.0/8",
+   "93.0.0.0/9",
+   "93.184.216.1",
+   "93.184.217.1",
+   "93.184.218.11",
+   "93.184.218.2/31",
+   "93.184.218.4",
+   "93.184.219.2",
+   "93.184.219.5",
+   "93.184.220.0/24",
+   "93.184.223.1",
+   "93.184.230.7"
+  ],
+  "ip-aggregate/deny/ipv6": [
+   "2606:4700:1::/48",
+   "2606:4700::1"
+  ],
+  "ip-aggregate/permit/ipv4": [
+   "93.184.218.12",
+   "93.184.218.5",
+   "93.184.218.6/31",
+   "93.184.219.3",
+   "93.184.219.4"
+  ],
+  "ip-aggregate/permit/ipv6": [
+   "2606:4700::2"
+  ],
+  "ip-set/Abuse/ipv4": [
+   "93.184.216.1",
+   "93.184.217.1"
+  ],
+  "ip-set/Abuse/ipv6": [
+   "2606:4700::2"
+  ],
+  "ip-set/Africa/ipv4": [
+   "93.184.220.0/24"
+  ],
+  "ip-set/Africa/ipv6": [
+   "2606:4700:1::/48"
+  ],
+  "ip-set/By_Alias_Deny/ipv4": [
+   "93.184.218.11"
+  ],
+  "ip-set/By_Alias_Match/ipv4": [
+   "93.184.218.13"
+  ],
+  "ip-set/By_Alias_Native/ipv4": [
+   "93.184.218.14"
+  ],
+  "ip-set/By_Alias_Permit/ipv4": [
+   "93.184.218.12"
+  ],
+  "ip-set/By_Deny_Both/ipv4": [
+   "93.184.218.4"
+  ],
+  "ip-set/By_Deny_Inbound/ipv4": [
+   "93.184.218.2"
+  ],
+  "ip-set/By_Deny_Outbound/ipv4": [
+   "93.184.218.3"
+  ],
+  "ip-set/By_Match_Both/ipv4": [
+   "93.184.218.10"
+  ],
+  "ip-set/By_Match_Inbound/ipv4": [
+   "93.184.218.8"
+  ],
+  "ip-set/By_Match_Outbound/ipv4": [
+   "93.184.218.9"
+  ],
+  "ip-set/By_Permit_Both/ipv4": [
+   "93.184.218.7"
+  ],
+  "ip-set/By_Permit_Inbound/ipv4": [
+   "93.184.218.5"
+  ],
+  "ip-set/By_Permit_Outbound/ipv4": [
+   "93.184.218.6"
+  ],
+  "ip-set/DNSBLIP/ipv4": [
+   "151.101.1.7"
+  ],
+  "ip-set/DNSBLIP/ipv6": [],
+  "ip-set/Europe/ipv4": [
+   "93.184.221.0/24"
+  ],
+  "ip-set/Six/ipv6": [
+   "2606:4700::1"
+  ],
+  "ip-set/Wide/ipv4": [
+   "20.0.0.0",
+   "22.0.0.0/8",
+   "93.0.0.0/9",
+   "93.184.216.1",
+   "93.184.223.1",
+   "93.184.230.7"
+  ],
+  "ip-set/toclean/ipv4": [
+   "93.184.219.5"
+  ],
+  "match/By_Alias_Match_custom_v4": "93.184.218.13\n",
+  "match/By_Match_Both_custom_v4": "93.184.218.10\n",
+  "match/By_Match_Inbound_custom_v4": "93.184.218.8\n",
+  "match/By_Match_Outbound_custom_v4": "93.184.218.9\n",
+  "match/pfB_Europe_v4": "93.184.221.0/24\n",
+  "native/By_Alias_Native_custom_v4": "93.184.218.14\n",
+  "permit/Abuse_custom_v6": "2606:4700::2\n",
+  "permit/Africa_custom_v4": "93.184.219.3\n",
+  "permit/By_Alias_Permit_custom_v4": "93.184.218.12\n",
+  "permit/By_Permit_Both_custom_v4": "93.184.218.7\n",
+  "permit/By_Permit_Inbound_custom_v4": "93.184.218.5\n",
+  "permit/By_Permit_Outbound_custom_v4": "93.184.218.6\n",
+  "permit/DNSBLIP_custom_v4": "93.184.219.4\n"
+ }
+]

@@ -86,7 +86,7 @@ func (r *run) parse() Result {
 		return failed("parse", "normalized_feed_unavailable")
 	}
 	defer content.Close()
-	script := feedparse.PostScript{Name: l.PostScript, Dirs: r.ScriptDirs, Header: l.Name, Log: r.Log, Errors: r.Errors, Transcript: r.Transcript}
+	script := feedparse.PostScript{Name: l.PostScript, Dirs: r.ScriptDirs, Header: l.LogName(), Log: r.Log, Errors: r.Errors, Transcript: r.Transcript}
 	if post == "" { // it logs that it is skipped, and runs nothing
 		script.Dirs = nil
 	}
@@ -133,7 +133,7 @@ func (r *run) sink() feedparse.Sink {
 	return feedparse.Sink{
 		Message: func(message string) {
 			if r.Log != nil {
-				fmt.Fprintf(r.Log, "feed %s: %s\n", r.list.Name, message)
+				fmt.Fprintf(r.Log, "feed %s: %s\n", r.list.LogName(), message)
 			}
 		},
 		Fail: func(record feedparse.FailRecord) {
@@ -142,7 +142,7 @@ func (r *run) sink() feedparse.Sink {
 				if r.Redact != nil && r.Redact(record.Raw) != record.Raw {
 					record.Line = "[redacted]"
 				}
-				fmt.Fprintf(w, "%s,%s,%s,%s,%d\n", time.Now().Format(time.DateTime), r.list.Name, record.Line, record.Raw, record.LineNo)
+				fmt.Fprintf(w, "%s,%s,%s,%s,%d\n", time.Now().Format(time.DateTime), r.list.LogName(), record.Line, record.Raw, record.LineNo)
 			}
 		},
 	}
@@ -178,7 +178,7 @@ func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feed
 		return failed("parse", "ip_parse_failed")
 	}
 	if parsed.ParseFail > 0 { // one line per list: the records went to ParseErrors
-		r.sinks().Line(true, "\n[!] Parse Errors [ %s ]: %d\n", l.Name, parsed.ParseFail)
+		r.sinks().Line(true, "\n[!] Parse Errors [ %s ]: %d\n", l.LogName(), parsed.ParseFail)
 	}
 
 	// The post-script runs on a copy of the content, which the run folder then drops: the script's output never becomes the content. The
@@ -331,7 +331,7 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	// ADR-22: one summary per list, to the main log only; the lines are the parse-error log's
 	if parsed.SchemeSkipped > 0 {
 		r.sinks().Line(false, "\n[ DNSBL ] %s: %d line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n",
-			l.Name, parsed.SchemeSkipped)
+			l.LogName(), parsed.SchemeSkipped)
 	}
 	result := Result{Outcome: r.made(), PostScriptFailed: ran.Reason != ""}
 	if parsed.Rows == 0 {

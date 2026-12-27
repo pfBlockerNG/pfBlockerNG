@@ -1363,7 +1363,8 @@ func (u *updater) settle() error {
 		}
 		errs = append(errs, u.store.Sweep())
 	}
-	if u.applied != nil && u.owe(*u.applied) {
+	// what the store could not record stays owed, with the pending feeds
+	if u.applied != nil && (u.shared == nil || errors.Join(errs...) == nil) && u.owe(*u.applied) {
 		errs = append(errs, u.saveState())
 	}
 	if err := errors.Join(append(errs, u.applyErr)...); err != nil {

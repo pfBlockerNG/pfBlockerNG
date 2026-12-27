@@ -50,6 +50,8 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 		{"the apply fails", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "1") },
 			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false},
 		{"the build fails", func(t *testing.T, fx *loopFixture) {
+			groupOf(fx, "feeds/ipv4")["customList"] = "198.51.100.1" // a set to publish, beside what the deferred Update published
+			fx.reply(t)
 			prev := boundary
 			t.Cleanup(func() { boundary = prev })
 			boundary = func(name string) {
@@ -62,6 +64,8 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
 				t.Fatal(err)
 			}
+			delete(groupOf(fx, "feeds/ipv4"), "customList")
+			fx.reply(t)
 		}, false},
 		{"the settle fails", func(t *testing.T, fx *loopFixture) {
 			prev := boundary

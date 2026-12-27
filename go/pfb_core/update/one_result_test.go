@@ -31,7 +31,7 @@ func TestAFeedWhoseSettingChangedHasOneFailureAtMost(t *testing.T) {
 			fx.reply(t)
 			must(t, fx, manual(), 500, false)
 			fx.settings["ingest"]["requireConverterScripts"] = true
-			groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+			fx.settings["ingest"]["suppression"] = false // on by default
 			fx.reply(t)
 			if touch(t, file, tc.source); tc.source == "" {
 				lose(t, file)
@@ -57,7 +57,7 @@ func TestTheCopyThatAChangedSettingReadsClosesItsFailure(t *testing.T) {
 	require(true)
 	must(t, fx, reload(), 600, false)
 	wantOpen(t, fx, "after the Reload", "feed/ipv4:A_v4 parse converter_script_needed 600")
-	groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+	fx.settings["ingest"]["suppression"] = false // on by default
 	require(false)
 	lose(t, file)
 	must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "download"}, 1000, false)
@@ -98,7 +98,7 @@ func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
 	fx.reply(t)
 	must(t, fx, reload(), 600, false)
 	wantOpen(t, fx, "after the Reload", refused)
-	groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+	fx.settings["ingest"]["suppression"] = false // on by default
 	fx.reply(t)
 	touch(t, file, "0.0.0.0\n")
 	result, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
@@ -124,7 +124,7 @@ func TestAFailureSaysWhatBecameOfTheList(t *testing.T) {
 				fx.reply(t)
 				must(t, fx, manual(), 500, false)
 				if changed {
-					groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+					fx.settings["ingest"]["suppression"] = false // on by default
 				}
 				fx.reply(t)
 				if touch(t, file, page); page == "" {
