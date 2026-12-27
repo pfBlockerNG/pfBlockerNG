@@ -6121,7 +6121,7 @@ class BlockDomainRule:
     depth -- no registrable-parent reduction, #718) or the exact domain for DATA
     (an exact fold, or a TLD-exclusion carve-out). ``apex`` False (a ZONE from
     ``.host^``, issue #4284) leaves the key itself unblocked. ``regex`` True: folded
-    from a regex line, which keeps blocking DS and DNSKEY (issue #4606).
+    from a regex line, which keeps blocking DS and DNSKEY (issue #4606) and TOP1M names.
     """
 
     cls: str
@@ -7145,7 +7145,8 @@ def build(
             idx = index_for(b.feed or "DNSBL", b.group or "DNSBL")
             # issue #3539: an unset ABP log is Null Blocking ("0"), never VIP.
             payload = {"log": b.log or "0", "index": idx, "important": b.important, "band": b.band}
-            top1m_row = bool(top1m_rows) and (b.feed, b.group) in top1m_rows
+            # issue #4660: TOP1M filters domain entries, never a regex, folded or not.
+            top1m_row = not b.regex and (b.feed, b.group) in top1m_rows
             if cls == DNSBL_CLASS_ZONE:
                 if not b.apex:
                     payload["apex"] = False
