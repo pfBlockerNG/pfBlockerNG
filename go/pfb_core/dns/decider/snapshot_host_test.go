@@ -201,8 +201,8 @@ func TestAnExactAllowKeepsAWeakerAllowOfTheNamesBelow(t *testing.T) {
 					"i.x.example": true, // an $important block beats a feed's allow
 					"c.x.example": true, // so does the user's own block
 				} {
-					if got := blockedBy(t, f, name); got != blocked {
-						t.Errorf("%s blocked %t, want %t", name, got, blocked)
+					if gotBlocked, resolves := blockedBy(t, f, name), forwards(t, f, name); gotBlocked != blocked || resolves == blocked {
+						t.Errorf("%s: blocked %t, resolves %t; want blocked %t", name, gotBlocked, resolves, blocked)
 					}
 				}
 			})

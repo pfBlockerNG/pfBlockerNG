@@ -546,9 +546,7 @@ def test_custom_list_block_beats_feed_important_allow(
         assert h.is_null_ip(ans), f"Custom_List block must beat feed @@$important (band 4): {name} -> {ans}"
 
 
-def test_exact_whitelist_entry_keeps_the_feed_exception_below_it(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
+def test_exact_whitelist_entry_keeps_the_feed_exception_below_it(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
     """Issue #4107: with ``t`` whitelisted, a feed's ``@@||t^`` still opens ``b.t``, but not the user's own block."""
     t = h.unique_domain("abpwlexact")
     below, own = f"b.{t}", f"c.{t}"
@@ -560,7 +558,7 @@ def test_exact_whitelist_entry_keeps_the_feed_exception_below_it(
         feed_url=feed_url,
         header="smokeabpwlexact",
         whitelist=[t],
-        custom_domains=[own],
+        custom_domains=[t, own],  # only the whitelist beats the block of t itself
     )
     with h.CaseContext(deployed_vm, spec):
         h.unblock_egress()
