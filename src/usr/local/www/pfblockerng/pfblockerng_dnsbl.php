@@ -159,6 +159,14 @@ $options_dnsbl_redir_int	= $options_dnsbl_interface;
 // [ ADR-37 ] DoT/DoQ Block: WAN-excluded interface list.
 $options_dnsbl_dot_block_int	= $options_dnsbl_interface;
 
+// issues #5744, #6100: pfB-ZTA's settings of Baseline; its Protected interfaces are on DNS > General
+$pconfig['pfb_zta_mode']		= (string) PfbConfig::read('dns/pfb_zta_mode');
+$pfb_zta_stored_mode = $pconfig['pfb_zta_mode'];	// a refused save leaves the posted one in memory
+$pconfig['pfb_zta_exempt']		= (string) PfbConfig::read('dns/pfb_zta_exempt');
+$pfb_zta_aliases = pfb_policy_alias_names();
+$options_zta_exempt = ['' => gettext('None')] + array_combine($pfb_zta_aliases, $pfb_zta_aliases);
+$options_zta_exempt[$pconfig['pfb_zta_exempt']] ??= "{$pconfig['pfb_zta_exempt']} (not currently available)";
+
 // [ ADR-37 ] DoT/DoQ Block: rule action selector (mirrors the IP-settings Rule Action).
 $options_dnsbl_dot_block_action	= [ 'block' => 'Block', 'reject' => 'Reject' ];
 
@@ -175,7 +183,7 @@ $options_global_log_mode_txt = 'Choose how <strong>Global Logging/Blocking Mode<
 			. '<li><strong>Default</strong>: each group uses its own setting. Groups set to <strong>Default</strong> inherit <strong>Global Logging/Blocking Mode</strong> without being edited individually.</li>'
 			. '<li><strong>Override</strong>: every group uses <strong>Global Logging/Blocking Mode</strong>; its saved choice is kept for when you return to <strong>Default</strong>.</li>'
 			. '</ul>'
-			. '<p>Saved changes take effect at an automatic apply or when you use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
+			. '<p>Saved changes take effect with the next Update, or when you use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
 			. '</div>';
 
 $options_global_log_mode	= [	'default'	=> 'Default',
@@ -2082,7 +2090,7 @@ if ($_POST) {
 
 		// issue #1723: sanitize at ingestion -- first step, before any evaluation.
 		foreach (array('dnsbl_redir_exclude', 'dnsbl_dot_block_exclude',
-				'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
+				'pfb_zta_mode', 'pfb_zta_exempt', 'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
 			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 		}
 		foreach (array('pfb_regex_list', 'pfb_noaaaa_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist') as $pfb_text_area_field) {
@@ -2319,6 +2327,7 @@ if ($_POST) {
 			$dot_block_action_raw
 		);
 		$input_errors = array_merge($input_errors, $dot_block_errors);
+		$input_errors = array_merge($input_errors, pfb_validate_zta_baseline_post($_POST, array_map('strval', array_keys($options_zta_exempt))));
 
 		if (!$input_errors) {
 			// issue #3288: facade runs BEFORE persisting the submitted policy choice.
@@ -2430,6 +2439,10 @@ if ($_POST) {
 			PfbConfig::write('dnsbl/dnsbl_dot_block_action', pfb_dot_block_action($dot_block_action_raw));
 			PfbConfig::write('dnsbl/dnsbl_dot_block_floating', pfb_filter($_POST['dnsbl_dot_block_floating'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '');
 
+			// Baseline's Zero Trust settings, which work while DNSBL is off too
+			PfbConfig::write('dns/pfb_zta_mode', $_POST['pfb_zta_mode']);
+			PfbConfig::write('dns/pfb_zta_exempt', $_POST['pfb_zta_exempt']);
+
 			// Core's dry run judges the settings as this save leaves them in memory; a refusal saves nothing
 			$input_errors = pfb_core_settings_validate();
 			$pfb_written = $input_errors ? FALSE : write_config('[pfBlockerNG] save DNSBL settings');
@@ -2440,6 +2453,7 @@ if ($_POST) {
 				exit;
 			}
 			if (!$input_errors) {
+				pfb_dns_config_write_failed($pfb_written);
 				$input_errors[] = 'DNSBL: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 			}
 		}
@@ -3065,6 +3079,56 @@ $section->addInput(new Form_Select(
   ->setAttribute('style', 'width: auto')
   ->setAttribute('size', '20');
 
+$form->add($section);
+
+$section = new Form_Section('Baseline Zero Trust (pfB-ZTA)', 'dnsbl_zta', COLLAPSIBLE | ($pfb_zta_stored_mode === 'off' ? SEC_CLOSED : SEC_OPEN));	// open shows its Status
+$section->addInput(new Form_Select(
+	'pfb_zta_mode',
+	gettext('Mode'),
+	$pconfig['pfb_zta_mode'],
+	pfb_zta_modes()
+))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
+  ->setHelp(gettext('Baseline\'s mode, for every client without a <a href="/pfblockerng/pfblockerng_group_policies.php">Group Policy</a> that sets one. Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Works while <strong>DNSBL</strong> is off too, on the <strong>Protected interfaces</strong> of <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a>. Default: <strong>Disabled</strong>.')
+		. '<div class="infoblock"><ul>'
+		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
+		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>. Blocks nothing.') . '</li>'
+		. '<li>' . gettext('<strong>Enforce</strong>: also rejects them. They are <strong>Block</strong> entries there. Before that, exempt what <strong>Monitor</strong> shows that your devices need.') . '</li>'
+		. '</ul>'
+		. '<p>' . gettext('Your own firewall rules can match the tags. Enter one in <strong>Tagged</strong>, under the rule\'s <strong>Advanced Options</strong>:') . '</p>'
+		. '<ul>'
+		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this device this address, or the connection is exempt.') . '</li>'
+		. '<li>' . gettext('<code>pfb_zta_denied</code>: all other addresses.') . '</li>'
+		. '</ul>'
+		. '<p>' . gettext('Exempt are connections:') . '</p>'
+		. '<ul>'
+		. '<li>' . gettext('To the firewall itself and to the networks of interfaces without a gateway, also through a port forward, 1:1 NAT or NAT reflection.') . '</li>'
+		. '<li>' . gettext('To the addresses in <strong>Exempt destinations</strong>, here or in a Group Policy of the client. Use it for networks behind another router or a VPN, and for addresses that a device connects to without a DNS lookup.') . '</li>'
+		. '<li>' . gettext('From clients whose Group Policy sets the mode <strong>Off</strong>.') . '</li>'
+		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, unless a policy before it sets a mode, and from clients that have a temporary bypass.') . '</li>'
+		. '</ul>'
+		. '<p>' . gettext('Group Policies and temporary bypasses need <strong>DNSBL</strong> to be enabled.') . '</p>'
+		. '<p>' . gettext('These connections count as denied too:') . '</p>'
+		. '<ul>'
+		. '<li>' . gettext('A device connects from a new address, for example a temporary IPv6 address, before its next DNS lookup. With <strong>Monitor</strong> or <strong>Enforce</strong>, usually only its first connections count as denied.') . '</li>'
+		. '<li>' . gettext('A device behind another router asks from one address and connects from another.') . '</li>'
+		. '<li>' . gettext('A device changed its MAC address since its last DNS lookup. To avoid that, turn off <strong>rotating MAC addresses</strong> for this network on the device.') . '</li>'
+		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on or the firewall restarted.') . '</li>'
+		. '</ul>'
+		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it has started after a boot, connections have neither tag, and <strong>Enforce</strong> blocks nothing. If <strong>pfB-DNS</strong> cannot start, every connection counts as denied that is not exempt. If the pfBlockerNG Core service was restarted too, no Group Policy applies until <strong>pfB-DNS</strong> starts.') . '</p>'
+		. '<p>' . gettext('<strong>Enforce</strong> keeps blocking while the pfBlockerNG Core service restarts after a crash. It is suspended, and blocks nothing, while the service is stopped, also for a restart by hand, or cannot run in safe mode. Connections that are already open stay open.') . '</p></div>');
+// The stored Mode, not a refused save's: the rules follow what is stored. Group Policies apply while DNSBL is on
+$pfb_zta_status = pfb_zta_status($pfb_zta_stored_mode, pfb_dns_core_status(),
+    PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? pfb_core_policy_clients_settings()['policies'] : []);
+if ($pfb_zta_status !== '') {
+	$section->addInput(new Form_StaticText(gettext('Status'), "<span id=\"pfb_zta_status\">{$pfb_zta_status}</span>"));
+}
+$section->addInput(new Form_Select(
+	'pfb_zta_exempt',
+	gettext('Exempt destinations'),
+	$pconfig['pfb_zta_exempt'],
+	$options_zta_exempt
+))->setAttribute('aria-label', gettext('Exempt destinations'))
+  ->setHelp(gettext('For every client: connections to the addresses in this Host or Network alias never count as denied. Default: <strong>None</strong>.'));
 $form->add($section);
 
 $regex_text = pfb_dnsbl_regex_help_render();

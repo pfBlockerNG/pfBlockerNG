@@ -157,19 +157,18 @@ the result to pfSense. What changes for you:
 - **Hooks** keep the variables listed under [Update Hooks](#update-hooks),
   `PFB_TRIGGER` included, with the same values. Their output now
   appears in the Update log while they run.
-- **Saving CrowdSec** asks Core for an Update that applies it, and so does
-  saving General when you change pfBlockerNG's enable, Keep Settings or the
-  metrics export, or a setting that a manual XMLRPC sync sends to other nodes.
-  Other General changes need no Update. If one is already running, the page
+- **A saved change waits for an Update.** A message on the settings pages
+  names the pages the waiting changes are from, and **Run Now** on **Update**
+  applies them at once. With a manual XMLRPC sync, the other nodes get them with
+  that Update too.
+- **Turning pfBlockerNG or pfB-DNS on or off** asks Core for an Update when you
+  save, which applies the waiting changes too. If one is already running, the page
   says so and the change stays pending until a later Update applies it.
-- **Saving DNS > General** applies the pfB-DNS settings at once. A change of the
-  pfB-DNS switch, its Mode, its plain DNS interfaces or the Resolver addresses
-  also asks Core for an Update, for DNSBL and the DNS redirect and block rules.
-  With a manual XMLRPC sync, so does a change of the IPv4 VIP (scope "Policy" or
-  "All settings") or of the DoT, DoH, DoQ and DDR settings (scope "All settings").
-- **A DNSBL page save, and an Alerts suppression, Permit, DNSBL whitelist, TLD
-  Exclusion or Custom List change** is stored and marked pending; the next
-  Update applies it.
+- **How a service runs applies when you save:** the ports, certificate, addresses,
+  DNS servers and limits of pfB-DNS, DNS Reply Logging, DNSBL Control and SPOA.
+- **CrowdSec** is independent of Updates. Its page applies a change when you save
+  and, with a manual XMLRPC sync of scope "Policy", sends the whole policy to the
+  other nodes, with the changes that still wait here.
 - **Temporary DNSBL unlocks** from the Alerts page are held by Core and take
   effect within about 10 seconds, when pfB-DNS next reads them.
 - **Removed command-line verbs:** `pfblockerng.php dc`, `dcc`, `bu`, `al`,

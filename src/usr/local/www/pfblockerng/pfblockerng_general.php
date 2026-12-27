@@ -292,11 +292,14 @@ if ($_POST) {
 			if ($privacy_error !== NULL) {
 				$input_errors[] = $privacy_error . ' ' . gettext('No General settings were saved.');
 			} elseif (!$pfb_core_errors) {
-				// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the saved settings; issue #4800: only when
-				// the save changed one the apply reads or sends to the HA peers; the settings notice above already gave Core the others
+				// issue #6100: the master enable starts the apply Update now (#3977); any other setting the apply reads or sends to the HA
+				// peers (#4800) waits for one. The settings notice above already gave Core the rest
 				$savemsg = NULL;
-				if (pfb_general_apply_settings() !== $pfb_apply_before) {
+				$pfb_apply_after = pfb_general_apply_settings();
+				if ($pfb_apply_after['gen/enable_cb'] !== $pfb_apply_before['gen/enable_cb']) {
 					$savemsg = pfb_apply_update_start('pfb_core_call');
+				} elseif ($pfb_apply_after !== $pfb_apply_before) {
+					pfb_mark_pending_changes();
 				}
 				// issue #4139: the CrowdSec bouncer follows the master enable at once; the apply never applies it. It reads the
 				// master enable the page loaded before the save, which the update pass's pfb_global() used to refresh (#3977)
@@ -371,7 +374,7 @@ $section->addInput(new Form_Checkbox(
 	gettext('Enable'),
 	pfb_cfg_toggle_read($pconfig['enable_cb']) === PfbToggle::On,
 	'on'
-))->setHelp('Turn pfBlockerNG on. Blue (i) icons open more help.');
+))->setHelp('Turn pfBlockerNG on. A change starts an <strong>Update</strong> when saved, which also applies your other saved changes that wait. Blue (i) icons open more help.');
 
 $section->addInput(new Form_Checkbox(
 	'pfb_keep',
@@ -663,7 +666,15 @@ $section->addInput(new Form_StaticText(
 
 $form->add($section);
 print($form);
-print_callout('<p><strong>General</strong> settings take effect when saved. Apply pending list and rule changes from other pages using <strong>Run Now</strong> on <strong>Update</strong>.</p>');
+print_callout('<p>A saved change waits for an <strong>Update</strong>. While any wait, a message on the settings pages names the pages they are from. To apply them at once, use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
+	. '<p>These take effect when saved:</p>'
+	. '<ul>'
+	. '<li>Turning <strong>pfBlockerNG</strong> or <strong>pfB-DNS</strong> on or off. It starts an Update, which applies the waiting changes too.</li>'
+	. '<li>How a service runs: the ports, certificate, addresses, DNS servers, limits and cache sizes of <strong>pfB-DNS</strong>, <strong>DNS Reply Logging</strong>, <strong>DNSBL Control</strong>, and <strong>SPOA</strong>.</li>'
+	. '<li><strong>CrowdSec</strong>.</li>'
+	. '<li>The other settings on this page, except <strong>Keep Settings</strong> and turning on <strong>Metrics export</strong>. With a manual XMLRPC sync, the peers get them with the next Update.</li>'
+	. '<li>Temporary unlocks and locks.</li>'
+	. '</ul>');
 ?>
 <?=$pfb_general_editor['asset']?>
 

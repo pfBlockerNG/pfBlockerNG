@@ -17,7 +17,8 @@ declare(strict_types=1);
  * the plain DNS interface options (value => label).
  * `core.socket` is the Core API socket the page's validation and notice talk to (default: none listens, so Core is down); the result's
  * "settingsFailed" is the record of a failed notice to Core the save left (the reason), or NULL. `config` maps a config.xml path to the
- * value it holds before the save (`{"unbound/enable": ""}`), and `coreRuns` has Core's pidfile name a live process.
+ * value it holds before the save (`{"unbound/enable": ""}`), `held` is the Mode and interface list an earlier save left served (issue
+ * #6100; the result's "held" is the one this save leaves, "served" what Core is told to serve with after it, and "servedAtWrite" while config.xml is being written), and `coreRuns` has Core's pidfile name a live process.
  *
  * Scenarios: `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `advert_write_fails` (DNS General selects a
  * listener VIP whose advertisement write_config answers FALSE while every other write succeeds), `page_write_refused_with_vip` and
@@ -62,6 +63,9 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 		'headers'       => $GLOBALS['pfb_test_headers'] ?? [],
 		'rcfiles'       => array_keys($GLOBALS['pfb_test_rcfile_writes'] ?? []),
 		'savemsg'       => $GLOBALS['savemsg'] ?? NULL,
+		'held'          => is_file(pfb_dns_held_file()) ? json_decode((string) file_get_contents(pfb_dns_held_file()), TRUE) : NULL,
+		'served'        => ['pfb_dns_mode' => pfb_core_pfbdns_settings()['mode'], 'pfb_dns_interface' => pfb_core_pfbdns_settings()['interfaces']],
+		'servedAtWrite' => $GLOBALS['pfb_test_served_at_write'] ?? NULL,
 	], JSON_THROW_ON_ERROR));
 });
 
@@ -118,6 +122,10 @@ global $pfb;
 pfb_global();
 $tmp = $GLOBALS['pfb_test_tmp'];
 $pfb['pending_marker'] = "{$tmp}/pending";
+$pfb['outpostdir'] = $tmp;
+if (isset($case['held'])) {
+	file_put_contents(pfb_dns_held_file(), json_encode($case['held'], JSON_THROW_ON_ERROR));
+}
 // Core: the case's socket, else one nothing listens on (Core down); the failure record stays in the sandbox either way
 $pfb['core_socket'] = $case['core']['socket'] ?? "{$tmp}/core.sock";
 $pfb['core_settings_failed'] = "{$tmp}/core_settings_failed";
@@ -133,7 +141,6 @@ $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 $options_dns_interface = $case['interfaceOptions'] ?? ['lo0' => 'Localhost'];
 $options_dns_cert = ['cert1' => 'Certificate'];
 $options_zta_interfaces = ['lan' => 'LAN', 'opt1' => 'GUEST'];
-eval(dns_save_worker_region((string) file_get_contents($page), "\$pconfig['pfb_zta_exempt']\t", "\$pconfig['pfb_py_reply'] = PfbConfig"));	// the aliases on offer, by the page's own code
 $options_dns_listen_vip4 = $options_dns_listen_vip6 = ['none' => '', 'auto' => 'Create VIP automatically'];
 $options_dns_listen_interface = ['lo0' => 'Localhost'];
 $_POST = [
@@ -151,7 +158,6 @@ $_POST = [
 	'pfb_dns_max_udp_queries' => '512', 'pfb_dns_max_tcp_queries' => '512', 'pfb_dns_max_doh_doq_queries' => '512',
 	'pfb_dns_max_tcp_conns' => '128', 'pfb_dns_max_doh_conns' => '128', 'pfb_dns_max_doq_conns' => '128',
 	'pfb_dns_max_conn_queries' => '32', 'pfb_dns_idle_timeout' => '30',
-	'pfb_zta_exempt' => '', 'pfb_zta_mode' => 'off',	// issue #5744: a browser posts no field for a list with nothing selected
 	// the DNS General settings: DNS Reply Logging unticked, no Resolver addresses
 	'pfb_dns_listen_vip4' => 'none', 'pfb_dns_listen_vip6' => 'none', 'pfb_dns_listen_interface' => 'lo0',
 ];
@@ -180,6 +186,7 @@ $GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {
 	$GLOBALS['config'] = $disk;
 };
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
+	$GLOBALS['pfb_test_served_at_write'] ??= pfb_dns_served();
 	if ($scenario === 'advert_write_fails') {
 		$refused = str_contains($description, 'DNS listener advertisements');
 		$GLOBALS['pfb_test_write_config_result'] = !$refused;

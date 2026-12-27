@@ -87,7 +87,7 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 		$this->assertStringContainsString('an Update is running', (string) $error);
 		$this->assertFileExists($this->record());
 		$this->assertSame(['lifecycle' => 'install', 'pkgOp' => 'upgrade'], $this->lifecycle());
-		$this->assertSame(['pfb_pending_changes', 'pfb_resync_lifecycle.json'], $this->files(), 'no temporary file is left beside the record');
+		$this->assertSame(['pfb_pending_changes', 'pfb_pending_changes.pages', 'pfb_resync_lifecycle.json'], $this->files(), 'no temporary file is left beside the record');
 	}
 
 	public function testAnInstallWithNoPackageOperationRecordsTheLifecycleAlone(): void
@@ -122,7 +122,7 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 
 		$this->assertFileExists($this->record());
 		$this->assertSame($newer, file_get_contents($this->record()));
-		$this->assertSame(['pfb_pending_changes', 'pfb_resync_lifecycle.json'], $this->files(), 'no claimed copy is left beside the record');
+		$this->assertSame(['pfb_pending_changes', 'pfb_pending_changes.pages', 'pfb_resync_lifecycle.json'], $this->files(), 'no claimed copy is left beside the record');
 	}
 
 	/** #3977: the record holds the lifecycle and the package operation, and nothing else: it waits for the apply that carries it. */

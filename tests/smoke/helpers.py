@@ -4002,7 +4002,9 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
             cleared = vm.ssh(PHP_BIN, PFB_CLI, verb, timeout=120.0)
             if cleared.returncode != 0:
                 raise RuntimeError(
-                    f"restore_pfb_config_baseline {verb} failed: rc={cleared.returncode} stderr={cleared.stderr!r}"
+                    f"restore_pfb_config_baseline {verb} failed: rc={cleared.returncode} "
+                    f"{cleared.stdout!r} {cleared.stderr!r}\n"
+                    f"{vm.ssh('tail -n 15 /var/log/pfblockerng/pfblockerng.log').stdout}"
                 )
     apply_filter_sync(vm)
 

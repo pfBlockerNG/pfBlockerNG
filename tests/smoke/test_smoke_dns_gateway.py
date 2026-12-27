@@ -2386,6 +2386,49 @@ def test_an_apply_that_changes_the_listeners_returns_once_core_serves_them(
 
 
 @pytest.mark.timeout(900)
+def test_the_dns_interfaces_a_page_saves_wait_for_the_update(gw: Gateway, gateway_on: State, gui: WebUI) -> None:
+    """Issue #6100: a save of DNS Interface(s) starts no Update and leaves pfB-DNS on the interfaces it serves.
+
+    Given the gateway serving plain DNS on the LAN,
+    When DNS General is saved with Localhost alone and the DoT port moved,
+    Then the DoT port moves at once, and plain DNS stays on the LAN until an Update ran.
+    """
+    vm = gw.vm
+
+    def on_lan() -> bool:
+        status = h.dns_status(vm)
+        rows = status["status"]["listeners"] if status else []
+        return any(row["address"] == f"{PFSENSE_LAN_IP}:53" and row["state"] == "listening" for row in rows)
+
+    _seed_listener_settings(gui)
+    prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LISTENER_CHANGE}
+    try:
+        _set_lists(vm, LAN_ONLY_LISTS)
+        _apply(vm)
+        h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
+        assert on_lan(), f"premise: {h.dns_status(vm)}"
+        update = h.core_update_view(vm)["update"]
+
+        gui.post(DNS_GENERAL_PAGE, {"pfb_dns_interface[]": "lo0", "pfb_dns_dot_port": "8853"}, timeout=300.0)
+
+        assert h.config_get(vm, h.dns_config_path("pfb_dns_interface")) == "lo0", "the save was not written"
+        h.await_pfb_dns_settings(vm)
+        status = h.dns_status(vm)
+        assert status and any(at.endswith(":8853") for at in _dot_listening(status)), f"the DoT port waits: {status}"
+        assert on_lan(), f"the saved interface did not wait for the Update: {status}"
+        assert h.core_update_view(vm)["update"] == update, "the save started an Update"
+
+        h.apply_update(vm)
+        h.await_pfb_dns_settings(vm)
+        assert not on_lan(), f"the Update did not apply the saved interface: {h.dns_status(vm)}"
+    finally:
+        _set_lists(vm, prior)
+        _apply(vm)
+        with contextlib.suppress(RuntimeError):
+            h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
+
+
+@pytest.mark.timeout(900)
 def test_an_apply_that_core_restarts_during_returns_once_the_new_core_serves_its_settings(
     gw: Gateway, gateway_on: State, gui: WebUI
 ) -> None:

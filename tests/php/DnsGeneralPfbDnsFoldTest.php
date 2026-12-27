@@ -423,53 +423,33 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		}
 	}
 
-	/** Issue #5744: pfB-ZTA's Mode and interfaces are stored, and a Mode that is off keeps the interfaces for the next time. */
-	public function testTheZtaSettingsAreStored(): void
+	/** Issues #5744, #6100: the Protected interfaces of pfB-ZTA are stored here; its Mode and exempt destinations are the DNSBL page's and stay as they are. */
+	public function testTheProtectedInterfacesAreStored(): void
 	{
-		foreach ([['enforce', ['lan'], 'lan'], ['monitor', ['lan', 'opt1'], 'lan,opt1'], ['tag', ['opt1'], 'opt1'], ['off', ['lan'], 'lan'], ['off', NULL, '']] as [$mode, $interfaces, $stored]) {
-			$result = $this->runSave(['stored' => ['dns/pfb_zta_mode' => 'tag', 'dns/pfb_zta_interfaces' => 'lan,opt9'],
-				'post' => ['pfb_zta_mode' => $mode, 'pfb_zta_interfaces' => $interfaces]]);
+		foreach ([['enforce', ['lan'], 'lan'], ['monitor', ['lan', 'opt1'], 'lan,opt1'], ['off', ['opt1'], 'opt1'], ['off', NULL, '']] as [$mode, $interfaces, $stored]) {
+			$result = $this->runSave(['stored' => ['dns/pfb_zta_mode' => $mode, 'dns/pfb_zta_interfaces' => 'lan,opt9', 'dns/pfb_zta_exempt' => 'Cameras'],
+				'post' => ['pfb_zta_interfaces' => $interfaces, 'pfb_zta_mode' => 'tag', 'pfb_zta_exempt' => '']]);
 
 			$this->assertSame([], $result['inputErrors'], $mode);
-			$this->assertSame([$mode, $stored], [self::at($result['disk'], self::path('dns/pfb_zta_mode')), self::at($result['disk'], self::path('dns/pfb_zta_interfaces'))]);
+			$this->assertSame([$mode, $stored, 'Cameras'], array_map(static fn (string $key): mixed => self::at($result['disk'], self::path("dns/pfb_zta_{$key}")),
+				['mode', 'interfaces', 'exempt']));
 		}
 	}
 
-	/** Issue #5744: the alias of exempt destinations is one of the firewall's Host and Network aliases, the stored one, or none. */
-	public function testTheZtaAliasOfExemptDestinationsIsStoredWhenItIsOnOffer(): void
-	{
-		$aliases = [['name' => 'Cameras', 'type' => 'host'], ['name' => 'Site2', 'type' => 'network'], ['name' => 'Web', 'type' => 'port'], ['name' => 'pfB_Top', 'type' => 'network']];
-		$key = 'dns/pfb_zta_exempt';
-		foreach (['a host alias' => ['', 'Cameras'], 'a network alias' => ['Cameras', 'Site2'], 'none' => ['Cameras', ''], 'the stored one, gone now' => ['Gone', 'Gone']] as $case => [$stored, $posted]) {
-			$result = $this->runSave(['stored' => [$key => $stored], 'config' => ['aliases/alias' => $aliases], 'post' => ['pfb_zta_exempt' => $posted]]);
-			$this->assertSame([], $result['inputErrors'], $case);
-			$this->assertSame($posted, self::at($result['disk'], self::path($key)) ?? '', $case);
-		}
-		foreach (['an unknown alias' => 'Gone', 'a port alias' => 'Web', 'an alias of pfBlockerNG' => 'pfB_Top'] as $case => $posted) {
-			$result = $this->runSave(['config' => ['aliases/alias' => $aliases], 'post' => ['pfb_zta_exempt' => $posted]]);
-			$this->assertCount(1, $result['inputErrors'], $case);
-			$this->assertStringContainsString('Zero Trust: select an alias from the list', $result['inputErrors'][0], $case);
-			$this->assertNothingSaved($result);
-		}
-	}
-
-	public function testAZtaModeWithoutInterfacesAndValuesThePageDoesNotOfferAreRefused(): void
+	public function testProtectedInterfacesTheModeNeedsOrThePageDoesNotOfferAreRefused(): void
 	{
 		foreach ([
-			'no interface' => [['pfb_zta_mode' => 'monitor'], 'select at least one interface'],
-			'no such mode' => [['pfb_zta_mode' => 'block', 'pfb_zta_interfaces' => ['lan']], 'select a Mode'],
-			'a mode that is no text' => [['pfb_zta_mode' => ['tag'], 'pfb_zta_interfaces' => ['lan']], 'select a Mode'],
-			'an unknown interface' => [['pfb_zta_mode' => 'tag', 'pfb_zta_interfaces' => ['lan', 'opt9']], 'select interfaces from the list'],
-			'an interface that is no text' => [['pfb_zta_mode' => 'tag', 'pfb_zta_interfaces' => [['lan']]], 'select interfaces from the list'],
-			'interfaces that are no list' => [['pfb_zta_mode' => 'tag', 'pfb_zta_interfaces' => 'lan'], 'select interfaces from the list'],
-		] as $case => [$post, $error]) {
-			$result = $this->runSave(['post' => $post]);
+			'none with a Mode'              => ['monitor', NULL, 'select at least one protected interface'],
+			'an unknown interface'          => ['off', ['lan', 'opt9'], 'select interfaces from the list'],
+			'an interface that is no text'  => ['off', [['lan']], 'select interfaces from the list'],
+			'interfaces that are no list'   => ['off', 'lan', 'select interfaces from the list'],
+		] as $case => [$mode, $interfaces, $error]) {
+			$result = $this->runSave(['stored' => ['dns/pfb_zta_mode' => $mode, 'dns/pfb_zta_interfaces' => 'lan'], 'post' => ['pfb_zta_interfaces' => $interfaces]]);
 
 			$this->assertCount(1, $result['inputErrors'], $case);
 			$this->assertStringContainsString($error, $result['inputErrors'][0], $case);
 			$this->assertNothingSaved($result);
-			$shown = [is_string($post['pfb_zta_mode']) ? $post['pfb_zta_mode'] : '', array_filter((array) ($post['pfb_zta_interfaces'] ?? []), 'is_string')];
-			$this->assertSame($shown, [$result['pconfig']['pfb_zta_mode'], $result['pconfig']['pfb_zta_interfaces']], "{$case}: the form shows what was posted");
+			$this->assertSame(array_filter((array) $interfaces, 'is_string'), $result['pconfig']['pfb_zta_interfaces'], "{$case}: the form shows what was posted");
 		}
 	}
 

@@ -297,14 +297,15 @@ Authorization = property of **write**, not call site (generalises
     `resolver.arpa.`). Written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`) and read by Core's configuration
     (`dnsConfigOf()`) for `DDR`, which needs a DNS Name.
   - **`dns/pfb_zta_mode`** (issue #5744, plain string): `off`, `tag` (tag each new connection), `monitor` (also log the denied ones) or `enforce` (reject and log them); default
-    `off`, and anything else reads as `off` in Core. Sync `local`, as the interfaces below. New key, no grandfather. Written by DNS > General, read by Core's
+    `off`, and anything else reads as `off` in Core. Sync `local`, as the interfaces below. New key, no grandfather. Written by DNS > DNSBL, which
+    refuses one other than `off` without a Protected interface (`pfb_validate_zta_baseline_post()`), read by Core's
     configuration. It is the mode of the clients without a Group Policy that sets one (`ztaMode` in `dnsbl/pfb_client_policies`).
   - **`dns/pfb_zta_interfaces`** (issue #5744, plain string): the interface tokens whose clients pfB-ZTA protects, comma-joined; default `''` =
     none, sync `local` (per node: only the node that answered a client knows its pinholes). New key, no grandfather. Written by DNS > General, which
-    refuses a mode other than `off` without one (`pfb_validate_zta_post()`). Read by Core's configuration (`dnsFacts.protection()`).
+    refuses to leave none under a mode other than `off` (`pfb_validate_zta_interfaces_post()`). Read by Core's configuration (`dnsFacts.protection()`).
   - **`dns/pfb_zta_exempt`** (issue #5744, plain string): the Host or Network alias whose addresses are never tagged as denied; default `''` =
-    none, sync `local`, as the interfaces it goes with. New key, no grandfather. Written by DNS > General, which takes an alias it offers, or the
-    stored one when that is gone (`pfb_validate_zta_post()`). Read by Core's configuration (`dnsFacts.protection()`), with the members from
+    none, sync `local`, as the interfaces it goes with. New key, no grandfather. Written by DNS > DNSBL, which takes an alias it offers, or the
+    stored one when that is gone (`pfb_validate_zta_baseline_post()`). Read by Core's configuration (`dnsFacts.protection()`), with the members from
     the platform document; an alias that is gone exempts nothing.
   - **`dns/pfb_dns_ddr_doh_443_interfaces`** (issue #3694, plain string): the interface tokens (and Resolver VIP ids the operator chose)
     DDR advertises DoH on port 443 for, comma-joined; default `''` = nothing advertised, sync `local` (per node, beside the DoH interface list

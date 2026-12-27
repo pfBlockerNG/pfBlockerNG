@@ -2561,7 +2561,7 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; \'\' = nothing advertised on 443 by choice; per node like the DoH interface list it is drawn from; the retired Nightly toggles are not carried over',
 		],
-		// issue #5744: pfB-ZTA (DNS > General): off, tag, monitor or enforce, the interfaces whose clients it protects, and the alias of what is never
+		// issue #5744: pfB-ZTA (Mode and alias on DNS > DNSBL, interfaces on DNS > General): off, tag, monitor or enforce, the interfaces whose clients it protects, and the alias of what is never
 		// denied: a connection is tagged by whether pfB-DNS gave the client's device that address
 		'dns/pfb_zta_mode' => [
 			'default'       => 'off',
@@ -6667,6 +6667,7 @@ function pfb_core_update_v2_result(array $report): string
 // The apply runs as root and Core does not, so the settings carry a proof, made with root's key, that they are the export's.
 const PFB_UPDATE_SETTINGS_KEYS = [
 	'gen/enable_cb', 'gen/pfb_agg_types', 'gen/pfb_alias_delta_mode', 'gen/pfb_alias_delta_batch', 'gen/pfb_metrics_export', 'dns/pfb_dns',
+	'dns/pfb_dns_mode', 'dns/pfb_dns_interface',
 	'ip/inbound_deny_action', 'ip/outbound_deny_action', 'ip/enable_float', 'ip/fw_self_outbound', 'ip/pass_order', 'ip/enable_log',
 	'ip/autorule_suffix', 'ip/killstates', 'ip/ip_placeholder', 'ip/inbound_interface', 'ip/outbound_interface',
 	'ip/enable_dup', 'ip/enable_agg', 'rep/enable_rep', 'rep/enable_pdup', 'rep/enable_dedup',

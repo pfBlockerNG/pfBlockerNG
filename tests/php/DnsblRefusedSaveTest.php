@@ -30,6 +30,7 @@ final class DnsblRefusedSaveTest extends TestCase
 			$this->assertSame('7777', $result['postedCacheMax'], 'the form re-displays the submitted decision cache cap');
 			$this->assertSame('10000', $result['disk']['installedpackages']['pfblockerngdnsblsettings']['config'][0]['pfb_py_cache_max'],
 				'config.xml retains the original cap');
+			$this->assertSame($result['disk'], $result['copy'], 'the rest of the page reads what is stored');
 			$this->assertFalse($result['pendingMarked'], 'a refused save marks no pending changes');
 		} finally {
 			@unlink($resultFile);

@@ -120,6 +120,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_dnsbl.php",
         (
             "Clients That Bypass DNSBL",
+            "Baseline Zero Trust (pfB-ZTA)",  # issue #6100: Baseline's Mode and exempt destinations
             "Decision cache max entries",
             "Public-suffix handling",
             "TLD Allow list",
@@ -1482,6 +1483,9 @@ def _seeded_dnsbl_stat_row(vm: SmokeVM, group: str, timestamp: str, counter: int
             "  echo 'PFB_SAVED[' . base64_encode($enc) . ']';"
             "}"
             "$db->close();"
+            # Core opens it as its own user: a file that this seed created must not stay root's.
+            f"chown('{_DNSBL_STAT_DB}', fileowner(dirname('{_DNSBL_STAT_DB}')));"
+            f"chgrp('{_DNSBL_STAT_DB}', filegroup(dirname('{_DNSBL_STAT_DB}')));"
         )
         seed = helpers.php_eval(vm, seed_snippet)
         # php_eval runs through pfSsh.php, whose banner precedes the snippet's own output.

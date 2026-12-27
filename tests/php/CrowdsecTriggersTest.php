@@ -21,8 +21,8 @@ use PHPUnit\Framework\TestCase;
  * registration. Each trigger but boot also writes that registration (pfSense's install loses it) and reloads the filter when it wrote
  * it while the bouncer should run.
  *
- * A CrowdSec save marks no pending changes: its page ends like the General save, with a save-mode pass that sends the change to the
- * peers (manual XMLRPC sync) and a write_config() whose HA sync carries it in the automatic mode.
+ * A CrowdSec save starts no Update and marks no pending changes (issue #6100): it sends the change to the peers of a manual XMLRPC sync
+ * itself, and its write_config() has pfSense's HA sync carry it in the automatic mode.
  *
  * The pass, the pages, the wizard and the installer cannot run off-appliance, so their wiring is read from source. The receive and
  * pfb_crowdsec_resync() run for real; the bouncer's state is its rules mark, which exists exactly while the bouncer is applied on, and
@@ -42,6 +42,8 @@ final class CrowdsecTriggersTest extends TestCase
 	private string $dir = '';
 	/** @var list<string> the Core methods called */
 	private array $core = [];
+	/** How often Core was told of a pending change, which has it start an Update. */
+	private int $updates = 0;
 	private mixed $savedConfig;
 	private mixed $savedPfb;
 
@@ -62,6 +64,8 @@ final class CrowdsecTriggersTest extends TestCase
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			if ($params !== ['pendingApply' => TRUE]) {	// issue #4599: a changed receive tells Core of its pending change, bouncer or not
 				$this->core[] = $method;
+			} else {
+				$this->updates++;
 			}
 			return ['status' => 200, 'body' => ['initialized' => TRUE, 'revision' => 1, 'projections' => []], 'error' => NULL];
 		};
@@ -78,7 +82,7 @@ final class CrowdsecTriggersTest extends TestCase
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb'] = $this->savedPfb;
 		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_filter_configure_calls'], $GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_mwexec_bg'],
-			$GLOBALS['pfb_test_logger_calls']);
+			$GLOBALS['pfb_test_logger_calls'], $GLOBALS['pfb_test_xmlrpc_calls']);
 		pfb_sync_receive_changed(FALSE);
 	}
 
@@ -176,17 +180,59 @@ final class CrowdsecTriggersTest extends TestCase
 		$this->assertGreaterThan(strpos($text, $after), strpos($text, $call), "{$file}: {$call} comes after {$after}");
 	}
 
-	public function testTheCrowdsecSaveAsksCoreForAnApplyUpdateLikeTheGeneralSave(): void
+	/** @return iterable<string, array{array<string, string>, bool}> what else of the General settings is received, whether it needs an Update */
+	public static function crowdsecReceives(): iterable
 	{
-		$page = self::source('www/pfblockerng/pfblockerng_crowdsec.php');
+		yield 'the CrowdSec settings alone' => [[], FALSE];
+		yield 'the CrowdSec settings and another one' => [['skipfeed' => '5'], TRUE];
+	}
 
-		// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the new rule settings
-		$this->assertMatchesRegularExpression(
-			'~pfb_crowdsec_save\(\$checked\[\'values\'\]\).*?\$savemsg = pfb_apply_update_start\(\'pfb_core_call\'\);\s*if \(\$savemsg === NULL\) \{\s*header\(~s',
-			$page,
-			'after its own apply, the save asks Core for an apply Update, and redirects once Core started it'
-		);
-		$this->assertStringNotContainsString('sync_package_pfblockerng()', $page);
+	/** Issue #6100: a received CrowdSec change is applied in the receive, and only another change beside it starts an Update. */
+	#[DataProvider('crowdsecReceives')]
+	public function testAReceivedCrowdsecChangeAloneStartsNoUpdate(array $general, bool $update): void
+	{
+		$this->settle(self::node('on', ''));
+		$after = self::node('on', 'on');
+		$after['installedpackages']['pfblockerng']['config'][0] += $general;
+
+		$this->receive(self::node('on', ''), $after);
+
+		$this->assertTrue($this->bouncerApplied(), 'the receive applies the CrowdSec settings');
+		$this->assertSame($update, pfb_pending_changes());
+		$this->assertSame((int) $update, $this->updates);
+		$this->assertSame($update ? 'waiting' : NULL, pfb_sync_receive_state_read($this->dir)['apply']['outcome'] ?? NULL);
+	}
+
+	/** @return iterable<string, array{array<string, string>, bool}> the Sync section, whether the save sends to the peer */
+	public static function syncs(): iterable
+	{
+		yield 'manual, scope policy' => [['varsynconchanges' => 'manual', 'syncscope' => 'policy'], TRUE];
+		yield 'manual, scope all, which carries no CrowdSec setting'   => [['varsynconchanges' => 'manual', 'syncscope' => 'all'], FALSE];
+		yield 'manual, scope lists, which carries none either' => [['varsynconchanges' => 'manual', 'syncscope' => 'lists'], FALSE];
+		yield 'auto, which pfSense sends itself' => [['varsynconchanges' => 'auto', 'syncscope' => 'policy'], FALSE];
+		yield 'off'                  => [['varsynconchanges' => 'disabled', 'syncscope' => 'policy'], FALSE];
+	}
+
+	/** Issue #6100: no Update carries the CrowdSec settings to the peers of a manual sync, so the save sends them. */
+	#[DataProvider('syncs')]
+	public function testTheCrowdsecSaveSendsItsSettingsToThePeersOfAManualSync(array $sync, bool $sent): void
+	{
+		$GLOBALS['config'] = self::node('on', 'on');
+		config_set_path('installedpackages/pfblockerngsync/config/0', $sync + ['row' => [['varsyncdestinenable' => 'on', 'varsyncprotocol' => 'https',
+			'varsyncipaddress' => '192.0.2.2', 'varsyncport' => '443', 'varsyncusername' => 'admin', 'varsyncpassword' => 'password']]]);
+		$GLOBALS['pfb_test_xmlrpc_calls'] = [];
+
+		$this->assertTrue(pfb_crowdsec_save(['lapi_url' => 'http://192.0.2.7:8080'] + self::crowdsec('on')));
+
+		$this->assertCount($sent ? 1 : 0, $GLOBALS['pfb_test_xmlrpc_calls']);
+		if ($sent) {
+			$payload = $GLOBALS['pfb_test_xmlrpc_calls'][0][1];
+			$this->assertSame('http://192.0.2.7:8080', $payload['installedpackages']['pfblockerngcrowdsec']['config'][0]['lapi_url']);
+
+			$GLOBALS['config'] = self::node('on', 'on');
+			$this->assertSame(['installedpackages/pfblockerngcrowdsec'], array_keys(pfblockerng_plugin_xmlrpc_recv($payload)),
+				'a peer keeps the rest of its policy: a section that the payload does not have would be emptied there');
+		}
 	}
 
 	public function testTheCrowdsecSaveMarksNoPendingChangesForAPolicySetting(): void

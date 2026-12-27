@@ -147,7 +147,7 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	exempt("but not with DNSBL off")
 }
 
-// Scenario (#5744): each client has the mode of its first Group Policy that sets one, and the mode of DNS > General without one: also when that is
+// Scenario (#5744): each client has the mode of its first Group Policy that sets one, and the mode of Baseline without one: also when that is
 // off. Bypass all is off at its place in the order, and ends what later policies say. Exempt destinations are those of the policy's own clients. A
 // policy that decides nothing of DNSBL applies too; its Schedule counts, and so does the Update that brings it.
 func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
@@ -237,7 +237,7 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	serve(nil, net)
-	is("Enforce on DNS > General, which a policy falls through to", "0.0.0.0/0 ::/0", "", "198.51.100.0/24 to 203.0.113.0/24")
+	is("Enforce in Baseline, which a policy falls through to", "0.0.0.0/0 ::/0", "", "198.51.100.0/24 to 203.0.113.0/24")
 	exempt := func(when, want string) {
 		t.Helper()
 		var last string
@@ -277,7 +277,7 @@ func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	exempt("no policy applies with DNSBL off", "")
-	is("so the mode is that of DNS > General", "0.0.0.0/0 ::/0", "")
+	is("so the mode is that of Baseline", "0.0.0.0/0 ::/0", "")
 }
 
 // replaces is a clientsPlatform that tells every replace.

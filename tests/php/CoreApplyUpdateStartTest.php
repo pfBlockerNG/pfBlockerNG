@@ -6,8 +6,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * #3977 (owner, 2026-11-27): a page save that changes what the Outpost applies (General, CrowdSec, the Alerts page's whitelist
- * and custom-list edits) asks Core for an `apply` Update instead of running a PHP pass. An Update already running answers
+ * #3977 (owner, 2026-11-27): a page save that changes what the Outpost applies at once (the switches of pfBlockerNG and pfB-DNS) asks Core for an `apply` Update instead of running a PHP pass. An Update already running answers
  * `conflict`: the change is then marked pending, which the next Update applies, and the person is told so. A Core that does
  * not answer is said too, and the change stays pending as well.
  */
