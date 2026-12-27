@@ -911,7 +911,18 @@ prints the daemon launch, the listening socket, Unbound's process start, the fir
 separate times; a launch is not an answer.
 
 **Who owns `/var/unbound`.** The folder is `root:unbound` with mode `1775`: Unbound, the DNSBL module and pfB-DNS run as `unbound` and
-keep `root.key`, counts, markers and databases there. The installed files, `unbound.conf`, the files it includes by name and `leases/` are
+keep `root.key`, counts, markers and databases there. PHP opens the statistics databases by ATTACH on a memory connection
+(schema `pfb`: a CREATE, a PRAGMA or the list of tables without that name works on the memory database, without an error).
+A new database is an empty file under another name that gets its name by `link()` and is unbound's before it is opened, one
+process at a time; an empty file of root's at the name is an interrupted creation and is replaced. A non-empty database of
+root's is kept as `.invalid` and a new one is made. SQLite reads a journal only when its first byte is not 0; beside any
+other, or an empty one, the database opens and nothing more is done about it. PHP never rolls such a journal back and never
+deletes it: it waits at most 5 seconds for one open, then fails as for a busy database, with nothing on disk changed, and the
+module undoes the transaction at its next access. While the database of the groups cannot be opened an Update cannot save
+the statistics, so it holds the new lists back and stays pending, as for every accounting failure; a list that is due is
+downloaded all the same, and the next Update that can save applies them. Only a journal that nobody has touched for an hour is a leftover: the
+database and the journal are kept and a new database is made, and a read-only open leaves both as they are. SQLite does not read a journal under that name. The lock is
+`/var/run/pfb_stats_db.lock`. The installed files, `unbound.conf`, the files it includes by name and `leases/` are
 root's. `dnsbl_cache stage`, `own` (RAM-disk boot) and `teardown` (DNSBL and pfB-DNS off) see to that; pfSense sets the owner of the
 folder only when it creates it. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes
 the installed files with the package. A configuration file with another owner is written again with the same content. When one is missing

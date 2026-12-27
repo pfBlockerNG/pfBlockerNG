@@ -2662,6 +2662,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb['dnsbl_publish_failed']	= FALSE;	// Fixed TOP1M/manifest publication failed; suppress reload
 	$pfb['dnsbl_publish_refused']	= FALSE;	// The new lists do not fit in RAM alone: they wait, and if built in this pass so do whitelist and ini
 	$pfb['dnsbl_accounting_failed']	= FALSE;
+	$pfb['dnsbl_stats_unread']	= FALSE;
 	$pfb['dnsbl_data_failed']	= FALSE;
 	$pfb_accounting_reconciled	= FALSE;
 	$pfb_dnsbl_published		= FALSE;	// issue #3539: this pass published a new DNSBL manifest
@@ -2772,8 +2773,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}
 				else {
 					pfb_logger(" FAILED", 1);
-					unlink_if_exists("{$pfb['dnsbl_info']}");
-					$dnsbl_missing = TRUE;
+					// A plain file stays: it is busy, or a transaction in it was cut off.
+					// Missing would rebuild from the last download and use up a due list's .update.
+					if (!pfb_stats_db_is_plain($pfb['dnsbl_info'])) {
+						pfb_stats_db_remove($pfb['dnsbl_info']);
+						$dnsbl_missing = TRUE;
+					} else {
+						$pfb['dnsbl_stats_unread'] = TRUE;
+					}
 				}
 
 				pfb_close_sqlite($db_handle);
