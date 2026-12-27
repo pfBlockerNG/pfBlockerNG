@@ -567,6 +567,19 @@ def test_a_cached_safesearch_redirect_answers_no_other_type_of_the_name(dnsbl: D
 
 
 @pytest.mark.parametrize("rtype", [HTTPS, 64], ids=["HTTPS", "SVCB"])
+def test_a_safesearch_name_with_a_fixed_address_gets_no_service_binding(dnsbl: DnsblUnbound, rtype: int) -> None:
+    """Issue #4682: the same for a row that holds the safe address itself."""
+    fixed = "fixed.example."
+    sent = len(dnsbl.upstream.queries)
+    before = dnsbl.ask(FILTERED_CLIENT, fixed, rtype)
+    assert dnsbl.ask(FILTERED_CLIENT, fixed, A) == _records(_rr(fixed, A, "198.51.100.20")), "the safe address"
+    after = dnsbl.ask(FILTERED_CLIENT, fixed, rtype)
+    assert (before, after) == ([], []), f"before and after the address: {(before, after)!r}"
+    asked = [(q.name, q.qtype) for wire in dnsbl.upstream.queries[sent:] for q in dnswire.parse(wire).questions]
+    assert (fixed, rtype) not in asked, f"asked the upstream: {asked!r}"
+
+
+@pytest.mark.parametrize("rtype", [HTTPS, 64], ids=["HTTPS", "SVCB"])
 def test_a_safesearch_redirect_name_gets_no_service_binding(dnsbl: DnsblUnbound, rtype: int) -> None:
     """Issue #4686: an HTTPS or SVCB record carries the name's real addresses as hints, so the question gets an empty
     answer, before and after the redirect is cached, and never goes to the upstream."""
