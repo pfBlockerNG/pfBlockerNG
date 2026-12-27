@@ -286,6 +286,24 @@ func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
 	if fx.missing(t) {
 		t.Error("the quarter hour tries it again")
 	}
+	data := filepath.Join(fx.geoip, "cc", "ZZ_v4.txt")
+	mkdirs(t, filepath.Dir(data))
+	for i, text := range []string{"# none\n", "# none yet\n"} { // data that makes no list
+		touch(t, data, text)
+		if !fx.missing(t) {
+			t.Fatalf("data %d: it is not tried", i)
+		}
+		fx.mustRun(t, scheduled())
+		if fx.missing(t) {
+			t.Errorf("data %d: the quarter hour tries it again", i)
+		}
+		if tried := readUpdaterState(fx.state).Unmade; len(tried) != 1 {
+			t.Errorf("data %d: tried = %q, want the last try alone", i, tried)
+		}
+	}
+	touch(t, data, "93.184.222.1\n")
+	fx.mustRun(t, scheduled())
+	fx.wantMembers(t, "with data", "ip-set/Abuse/ipv4", "93.184.222.1")
 }
 
 // Scenario: the lists of a restart come back without an answer of the source
@@ -704,6 +722,11 @@ func TestTheNamesOfAllDueSourcesAreLookedUpTogether(t *testing.T) {
 		t.Errorf("looked up %v, want each once", asked)
 	}
 	fx.wantMembers(t, "after the lookup", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1", "93.184.220.2")
+	clear(asked)
+	fx.mustRun(t, Request{Trigger: "apply"})
+	if len(asked) != 0 {
+		t.Errorf("an apply looked up %v, whose addresses are known", asked)
+	}
 }
 
 // GIVEN a change that waits WHEN a quarter hour starts an Update for something else THEN the lists follow the change.
@@ -716,4 +739,63 @@ func TestAScheduledUpdateFollowsAChangeThatWaits(t *testing.T) {
 	fx.replyPending(t, true)
 	fx.mustRun(t, scheduled("ipv4:"+feedID("ipv4", "A")))
 	fx.wantMembers(t, "after the change", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1", "93.184.219.2")
+}
+
+// GIVEN the run folder that a killed run of a shared DNSBL feed left WHEN the next Update comes THEN it removes it and runs.
+func TestTheRunFolderOfASharedDNSBLFeedStopsNoUpdate(t *testing.T) {
+	fx := sharedFixture(t)
+	left := filepath.Join(fx.db, "dnsbl", ".pfbrun-"+feedID("dnsbl", "D"))
+	mkdirs(t, left)
+	fx.mustRun(t, scheduled())
+	fx.mustRun(t, manual())
+	if exists(left) {
+		t.Error("the run folder is still there")
+	}
+}
+
+// GIVEN a variant on Hold that is switched off in its group WHEN the group takes it in place of its feed later THEN it has that feed's list of
+// before, though the files of that feed are gone by then.
+func TestAVariantOnHoldGetsItsFilesBeforeItIsUsed(t *testing.T) {
+	fx := sharedFixture(t)
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.250.1\n")
+	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
+	variant := copied(t, feeds[0].(map[string]any))
+	variant["id"], variant["catalogFeed"], variant["name"], variant["state"] = feedID("ipv4", "variant"), feedID("ipv4", "A"), "A2", "hold"
+	fx.settings["feeds/ipv4"]["feeds"] = append(feeds, variant)
+	entry := rows(fx.group("ipv4")["entries"])[0]
+	entry["ref"], entry["enabled"] = variant["id"], false
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "apply"})
+	entry["enabled"] = true
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "apply"})
+	fx.wantMembers(t, "with the variant", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
+}
+
+// GIVEN a variant with a source of its own, a restart, and that source gone WHEN the feed it was made from has its copy again
+// THEN the variant keeps its own list and does not take that copy.
+func TestAVariantWithAKeptListTakesNoFilesOfItsFeed(t *testing.T) {
+	fx := sharedFixture(t)
+	touch(t, filepath.Join(fx.src, "V.txt"), "93.184.230.1\n")
+	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
+	variant := copied(t, feeds[0].(map[string]any))
+	variant["id"], variant["catalogFeed"], variant["name"], variant["url"] = feedID("ipv4", "variant"), feedID("ipv4", "A"), "V", "file://"+filepath.Join(fx.src, "V.txt")
+	fx.settings["feeds/ipv4"]["feeds"] = append(feeds, variant)
+	fx.group("ipv4")["entries"] = append(fx.group("ipv4")["entries"].([]any), map[string]any{"ref": variant["id"]})
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "download"})
+	want := []string{"93.184.216.1", "93.184.217.1", "93.184.230.1"}
+	fx.wantMembers(t, "at first", "ip-set/Abuse/ipv4", want...)
+	original := filepath.Join(fx.db, "original")
+	if err := os.RemoveAll(original); err != nil {
+		t.Fatal(err)
+	}
+	lose(t, filepath.Join(fx.src, "V.txt"))
+	for range 2 {
+		fx.mustRun(t, manual())
+	}
+	fx.wantMembers(t, "after the restart", "ip-set/Abuse/ipv4", want...)
+	if exists(filepath.Join(original, variant["id"].(string)+".orig")) {
+		t.Error("the variant took the copy of the feed it was made from")
+	}
 }

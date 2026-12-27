@@ -442,7 +442,7 @@ func (r *run) safeReason(reason, fallback string) string {
 		secrets = append(secrets, set.Username, set.Password)
 		for _, header := range set.Headers {
 			_, value, _ := strings.Cut(header, ":")
-			secrets = append(secrets, strings.TrimSpace(value))
+			secrets = append(secrets, strings.Fields(value)...) // a token may follow the name of its scheme
 		}
 	}
 	if proxy := r.Fetcher.Proxy; proxy != nil && proxy.User != nil {

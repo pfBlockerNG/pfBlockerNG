@@ -69,3 +69,17 @@ func TestAFeedFolderThatCannotBeRecoveredStopsTheMoveAndTheUpdate(t *testing.T) 
 		t.Errorf("dnsblorig/Z.orig = %v, want it in place: nothing moves into a folder that was not recovered", err)
 	}
 }
+
+// An Update that a failed move ends is recorded as one that ran, and its failure stays open (issue #4038's record).
+func TestAFailedMoveLeavesARecordOfTheUpdate(t *testing.T) {
+	fx := newLoopFixture(t)
+	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), filepath.Join(fx.db, "dnsbl", "Z.orig.etag"))
+	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
+	touch(t, filepath.Join(fx.db, "dnsbl", "Z.orig.etag", "x"), "")
+	if _, err := fx.run(t, manual()); err == nil {
+		t.Fatal("the Update did not fail: this test shows nothing")
+	}
+	if st := readUpdaterState(fx.state); st.LastEnd == 0 {
+		t.Error("its end is not recorded")
+	}
+}

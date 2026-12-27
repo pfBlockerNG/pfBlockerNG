@@ -129,8 +129,8 @@ func TestFailureReasonsNameNoPathOrCredential(t *testing.T) {
 	}
 
 	set := testFeed("ipv4", "enabled", "auto", "http://feed.example/list")
-	set.Request = &feedcred.Request{URL: "http://feed.example/list?k=setkey99", Username: "setuser", Password: "setpass", Headers: []string{"X-Key: setheader"}}
-	for _, secret := range []string{"setuser", "setpass", "setheader"} {
+	set.Request = &feedcred.Request{Username: "setuser", Password: "setpass", Headers: []string{"X-Key: setheader", "Authorization: Bearer settoken"}}
+	for _, secret := range []string{"setuser", "setpass", "setheader", "settoken"} {
 		if got := (&run{Stage: stage, list: &set}).safeReason("denied: "+secret, "feed_fetch_failed"); got != "feed_fetch_failed" {
 			t.Errorf("the reason with a value of a credential set = %q", got)
 		}

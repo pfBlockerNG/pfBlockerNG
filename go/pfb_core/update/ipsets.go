@@ -660,7 +660,7 @@ func (s IPSets) pruneOriginals(final map[string]map[string]string, shared feedse
 			name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5"), ".parsed.ip")
 			// a name that is no feed name is never joined into a glob
 			if !feedstage.ValidName(name) && !feedset.ValidStem(name) || otherStages(name, dnsblip) ||
-				slices.Contains(shared.Held, name) || slices.ContainsFunc(shared.Lists, func(l *feedset.List) bool { return l.Stem == name }) ||
+				slices.ContainsFunc(slices.Concat(shared.Lists, shared.Held), func(l *feedset.List) bool { return l.Stem == name }) ||
 				slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {
 				continue
 			}

@@ -212,8 +212,8 @@ func TestReadNamesTheHeldFeedsWithoutAUse(t *testing.T) {
 	feeds := fmt.Sprintf(`{"feeds": [%s, %s, %s], "groups": [{"name": "G", "action": "%%s", "entries": [{"ref": %q}, {"ref": %q}, {"ref": %q, "enabled": false}]}]}`,
 		feed(idA, "A", `, "state": "hold"`), feed(idB, "B", `, "updateFrequency": "EveryDay"`), feed(idC, "C", ""), idA, idB, idC)
 	set := Read(snapshot(t, fmt.Sprintf(`{"feeds/ipv4": %s, "feeds/ipv6": %s}`, fmt.Sprintf(feeds, "Deny_Both"), fmt.Sprintf(feeds, "Disabled")), nil), "")
-	if want := []string{idC, idA + "-v6", idC + "-v6"}; !reflect.DeepEqual(set.Held, want) {
-		t.Errorf("held = %q, want %q", set.Held, want)
+	if got, want := stems(Set{Lists: set.Held}), []string{"ipv4:" + idC, "ipv6:" + idA + "-v6", "ipv6:" + idC + "-v6"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("held = %q, want %q", got, want)
 	}
 }
 

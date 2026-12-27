@@ -29,6 +29,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
@@ -219,13 +220,8 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
-	if err := u.moveDNSBLOrig(); err != nil {
-		return err
-	}
 	if u.shared = readShared(u.snap, u.loop.DBDir); u.shared != nil {
-		if err := u.moveLists(); err != nil {
-			return err
-		}
+		u.shared.moves = feedset.Moves(u.settings.FeedIDs(), u.snap)
 	}
 	u.did("bypass-list")
 	switch clients, _, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
@@ -260,6 +256,14 @@ func (u *updater) workList() error {
 		extrasErrors = u.service.Entries("extras", true)
 	}
 	u.sinks.Errors = u.errors
+	if err := u.moveDNSBLOrig(); err != nil {
+		return err
+	}
+	if u.shared != nil { // PHP's copies are in by now, by their names of before
+		if err := u.moveLists(); err != nil {
+			return err
+		}
+	}
 	fetcher, err := u.fetcher()
 	if err != nil {
 		return err

@@ -480,8 +480,8 @@ func sharedDNSBLFeeds(settings map[string]map[string]any, policy map[string]map[
 // to find; the names of the feeds removed whole are returned. Its resource left the store with the publication.
 // Departure: a stored row the settings do not project (a header repeated in an earlier group, a hidden group) is still
 // configured today and keeps its files; Core cannot see it, so it counts as removed, and the caller raises an issue for it.
-// The files of the stems held stay too.
-func (s DNSBLSet) cleanup(feeds []dnsblSource, held []string) ([]string, error) {
+// The files of the feeds held stay too.
+func (s DNSBLSet) cleanup(feeds []dnsblSource, held []*feedset.List) ([]string, error) {
 	parsed, err := filepath.Glob(filepath.Join(s.FeedDir, "*.parsed.ndjson"))
 	if err != nil {
 		return nil, err
@@ -489,7 +489,7 @@ func (s DNSBLSet) cleanup(feeds []dnsblSource, held []string) ([]string, error) 
 	var removed []string
 	for _, p := range parsed {
 		name := strings.TrimSuffix(filepath.Base(p), ".parsed.ndjson")
-		if !feedset.ValidStem(name) || slices.Contains(held, name) || slices.ContainsFunc(feeds, func(f dnsblSource) bool { return f.stem == name }) {
+		if !feedset.ValidStem(name) || slices.ContainsFunc(held, func(l *feedset.List) bool { return l.Stem == name }) || slices.ContainsFunc(feeds, func(f dnsblSource) bool { return f.stem == name }) {
 			continue
 		}
 		files, err := filepath.Glob(filepath.Join(s.FeedDir, name+".*"))

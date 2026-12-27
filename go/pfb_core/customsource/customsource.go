@@ -35,9 +35,11 @@ var asNumber = regexp.MustCompile(`^(?i:AS)?[0-9]+$`)
 func Read(text, kind string) []Line {
 	var out []Line
 	number := 0
-	rules := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
+	// Under an Adblock header the parser takes a hostname by the public suffix list, which a run has: such a line is known by the plain rules.
+	plain := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
+	adblock := plain
 	if kind == "dnsbl" {
-		rules.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)
+		adblock.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)
 	}
 	for raw := range strings.SplitSeq(text, "\n") {
 		number++
@@ -50,8 +52,7 @@ func Read(text, kind string) []Line {
 		}
 		l := Line{Number: number, Value: value}
 		if kind == "dnsbl" {
-			read := feedparse.NewDNSBLParser(rules).Line(value + "\n")
-			if !read.Unread {
+			if !feedparse.NewDNSBLParser(plain).Line(value+"\n").Unread || !feedparse.NewDNSBLParser(adblock).Line(value+"\n").Unread {
 				l.Kind = Rule
 			}
 		} else {

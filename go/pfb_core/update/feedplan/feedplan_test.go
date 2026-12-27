@@ -367,6 +367,8 @@ func TestNewDataIsTriedThoughTheListFailedToday(t *testing.T) {
 	if Owed(in) {
 		t.Error("the category is owed though its data was tried")
 	}
+	in.Follow = true
+	wantAsks(t, "the data that was tried, with a change that waits", build(t, in))
 }
 
 // WHEN scheduled updates are off THEN no quarter hour downloads a feed that lacks its copy or failed; new data of a country, which asks no

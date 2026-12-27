@@ -57,7 +57,6 @@ func scheduledOff(snap map[string]map[string]any) bool {
 // downloads start anew. A new variant of a catalog feed starts with the files of that feed, for the same reason.
 func (u *updater) moveLists() error {
 	s := u.shared
-	s.moves = feedset.Moves(u.settings.FeedIDs(), u.snap)
 	dirs := func(kind string) []string {
 		return []string{u.loop.listDirs()[kind], filepath.Join(u.stateDir, KeptListsDir, map[bool]string{true: "dnsbl", false: "ip"}[kind == "dnsbl"])}
 	}
@@ -71,7 +70,7 @@ func (u *updater) moveLists() error {
 			}
 		}
 	}
-	for _, l := range s.set.Lists {
+	for _, l := range slices.Concat(s.set.Lists, s.set.Held) { // the files of its feed may be gone by the time a group uses a held one
 		folders := dirs(l.Kind)
 		// its saved copy says that it has all files, and its kept list that it had them before a restart; a list alone was cut off here
 		if l.Base == "" || exists(filepath.Join(folders[0], l.Stem+".orig")) || exists(filepath.Join(folders[1], feedrun.ListFiles(l)[0])) {

@@ -30,7 +30,7 @@ const (
 type Set struct {
 	Lists  []*List // each once, by its first use
 	Groups []Group
-	Held   []string // the stems of the feeds that are not downloaded again once they have a copy, and that no group uses: their files stay
+	Held   []*List // the feeds that are not downloaded again once they have a copy, and that no group uses: their files stay
 }
 
 // List is one parsed list, and what it is made from.
@@ -138,7 +138,7 @@ func Read(settings map[string]map[string]any, blacklistDir string) Set {
 		}
 		for _, f := range list(values, "feeds") {
 			if l := feedList(kind, f, settings["credentials"]); l.Keeps() && byID[l.ID()] == nil {
-				set.Held = append(set.Held, l.Stem)
+				set.Held = append(set.Held, l)
 			}
 		}
 	}
