@@ -3,73 +3,34 @@ package geoip
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
-// The PHP comparisons the port reproduces, against the table the retired PHP answered (testdata/php_semantics.json).
-func TestPHPSemanticsMatchTheTable(t *testing.T) {
-	raw, err := os.ReadFile("testdata/php_semantics.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var table struct {
-		NatCmp [][3]any `json:"natcmp"`
-		Equal  [][3]any `json:"equal"`
-		IsOne  [][2]any `json:"is_one"`
-	}
-	if err := json.Unmarshal(raw, &table); err != nil {
-		t.Fatal(err)
-	}
-	if len(table.NatCmp) == 0 || len(table.Equal) == 0 || len(table.IsOne) == 0 {
-		t.Fatal("empty table")
-	}
-	for _, r := range table.NatCmp {
-		a, b, want := r[0].(string), r[1].(string), int(r[2].(float64))
-		if got := natCompare(a, b); got != want {
-			t.Errorf("natCompare(%q, %q) = %d, PHP %d", a, b, got, want)
-		}
-	}
-	for _, r := range table.Equal {
-		a, b, want := r[0].(string), r[1].(string), r[2].(bool)
-		if got := equal(a, b); got != want {
-			t.Errorf("equal(%q, %q) = %v, PHP %v", a, b, got, want)
-		}
-	}
-	for _, r := range table.IsOne {
-		s, want := r[0].(string), r[1].(bool)
-		if got := isOne(s); got != want {
-			t.Errorf("isOne(%q) = %v, PHP %v", s, got, want)
-		}
-	}
-}
-
-const (
-	testLocations = "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n" +
-		"6252001,en,NA,\"North America\",US,\"United States\",0\n1814991,en,AS,Asia,CN,China,0\n"
-	blocksHeader = "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n"
-	testBlocks   = blocksHeader + "3.0.0.0/15,6252001,6252001,,0,0,\n"
-)
+// testNetworks are the rows of a small database (geoiptest.WriteCountries).
+const testNetworks = "3.0.0.0/15,US,US\n1.0.1.0/24,CN,CN\n2600::/12,US,US\n"
 
 // previousGeneration is the generation conversionRoot publishes before the run, as a conversion names it.
 const previousGeneration = ".cc.1.00000000"
 
-// conversionRoot is a share with the given IPv4 Blocks file and a previous generation the country folder links to.
-func conversionRoot(t *testing.T, blocksV4 string) (Conversion, *bytes.Buffer) {
+// conversionRoot is a share whose database has the given networks, and a previous generation the country folder links to.
+func conversionRoot(t *testing.T, networks string) (Conversion, *bytes.Buffer) {
 	t.Helper()
 	root := t.TempDir()
-	share := filepath.Join(root, "share")
+	if err := os.Mkdir(filepath.Join(root, "share"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(root, "share", "GeoLite2-Country.mmdb")
+	geoiptest.WriteCountries(t, db, networks)
 	for name, content := range map[string]string{
-		"share/GeoLite2-Country-Locations-en.csv": testLocations,
-		"share/GeoLite2-Country-Blocks-IPv4.csv":  blocksV4,
-		"share/GeoLite2-Country-Blocks-IPv6.csv":  testBlocks,
-		previousGeneration + "/US_v4.txt":         "192.0.2.0/24\n",
-		previousGeneration + "/.geoip_isos":       "previous\n",
+		previousGeneration + "/US_v4.txt":   "192.0.2.0/24\n",
+		previousGeneration + "/.geoip_isos": "previous\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -86,7 +47,7 @@ func conversionRoot(t *testing.T, blocksV4 string) (Conversion, *bytes.Buffer) {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	return Conversion{Share: share, CCDir: filepath.Join(root, "cc"), LogDir: filepath.Join(root, "log"), Locale: "en",
+	return Conversion{DB: db, CCDir: filepath.Join(root, "cc"), LogDir: filepath.Join(root, "log"), Locale: "en",
 		Now: time.Date(2026, 11, 20, 9, 15, 0, 0, time.FixedZone("x", 3600)), Log: &log}, &log
 }
 
@@ -128,7 +89,7 @@ func assertBeside(t *testing.T, c Conversion, generations ...string) {
 }
 
 func TestARunWhoseContextEndedPublishesNothing(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks)
+	c, _ := conversionRoot(t, testNetworks)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if c.Run(ctx) {
@@ -137,18 +98,8 @@ func TestARunWhoseContextEndedPublishesNothing(t *testing.T) {
 	assertPrevious(t, c)
 }
 
-// Where today's PHP dies with an Error (a Blocks row naming a Top Spammers key as its country: PHP's in_array() on its
-// string ISO), the conversion stops and the previous generation stays.
-func TestATopSpammersKeyAsACountryStopsTheConversion(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks+"4.0.0.0/8,A00000,A00000,,0,0,\n")
-	if c.Run(context.Background()) {
-		t.Fatal("the conversion went on past PHP's fatal error")
-	}
-	assertPrevious(t, c)
-}
-
 func TestTheContinentFilesCarryTheRunsLocalTime(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	if !c.Run(context.Background()) {
 		t.Fatalf("conversion failed:\n%s", log)
 	}
@@ -166,7 +117,7 @@ func TestTheContinentFilesCarryTheRunsLocalTime(t *testing.T) {
 
 // The log lines the former PHP pfblockerng_uc_countries() wrote, as it wrote them.
 func TestTheLogIsTodays(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	if !c.Run(context.Background()) {
 		t.Fatalf("conversion failed:\n%s", log)
 	}
@@ -174,45 +125,45 @@ func TestTheLogIsTodays(t *testing.T) {
 		t.Errorf("log = %q, want %q", log, want)
 	}
 
-	c, log = conversionRoot(t, testBlocks)
-	c.Locale = "fr"
+	c, log = conversionRoot(t, testNetworks)
+	c.Locale = "xx"
 	if c.Run(context.Background()) {
-		t.Fatal("a missing Locations file converted")
+		t.Fatal("a database without the names of the locale converted")
 	}
-	if want := "Country code update Start\n [ MAXMIND UPDATE FAIL, Language File Missing, using previous Country code database ]\n"; log.String() != want {
+	if want := "Country code update Start\n [ MAXMIND UPDATE FAIL, no names in the language xx, using previous Country code database ]\n"; log.String() != want {
 		t.Errorf("log = %q, want %q", log, want)
-	}
-
-	c, log = conversionRoot(t, testBlocks)
-	os.Remove(filepath.Join(c.Share, "GeoLite2-Country-Blocks-IPv6.csv"))
-	if c.Run(context.Background()) {
-		t.Fatal("a missing Blocks file converted")
-	}
-	if want := " Processing ISO IPv6 Continent/Country Data\n\n Failed to load file: " + filepath.Join(c.Share, "GeoLite2-Country-Blocks-IPv6.csv") + "\n"; !strings.HasSuffix(log.String(), want) {
-		t.Errorf("log = %q, want it to end %q", log, want)
 	}
 }
 
-// Under a locale other than English, PHP passes the continent code to escapeshellarg(), which throws on a NUL: the
-// conversion dies and publishes nothing.
-func TestANULInTheContinentCodeStopsTheConversion(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks)
-	c.Locale = "fr"
-	fr := "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n" +
-		"6252001,fr,\"N\x00A\",\"Amérique du Nord\",US,\"États-Unis\",0\n"
-	if err := os.WriteFile(filepath.Join(c.Share, "GeoLite2-Country-Locations-fr.csv"), []byte(fr), 0o600); err != nil {
-		t.Fatal(err)
+// A database that cannot be read whole converts nothing, and the previous generation stays: missing, a folder, cut short, or with a damaged
+// tree, which would lose the networks after the damage.
+func TestADatabaseThatCannotBeReadKeepsThePreviousGeneration(t *testing.T) {
+	for name, damage := range map[string]func(t *testing.T, db string){
+		"missing": func(t *testing.T, db string) { os.Remove(db) },
+		"a folder": func(t *testing.T, db string) {
+			os.Remove(db)
+			os.Mkdir(db, 0o700)
+		},
+		"cut short":    func(t *testing.T, db string) { os.Truncate(db, 100) },
+		"damaged tree": func(t *testing.T, db string) { geoiptest.DamageTree(t, db) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, log := conversionRoot(t, testNetworks)
+			damage(t, c.DB)
+			if c.Run(context.Background()) {
+				t.Fatalf("converted:\n%s", log)
+			}
+			assertPrevious(t, c)
+			if want := " [ MAXMIND UPDATE FAIL, the database cannot be read, using previous Country code database ]\n"; !strings.HasSuffix(log.String(), want) {
+				t.Errorf("log = %q, want it to end %q", log, want)
+			}
+		})
 	}
-	if c.Run(context.Background()) {
-		t.Fatal("the conversion went on past PHP's fatal error")
-	}
-	assertPrevious(t, c)
 }
 
 // "Continent data [ X ] not found" is logged as pfblockerng_get_countries() logs it: once the continent's name has been
 // read from either family's file, a missing file of the other family is not reported. A forged header in Africa's IPv6
-// file removes Asia_v6.txt before its pass (the conversion refuses a share that could forge one, #4127; the split keeps
-// today's answer).
+// file removes Asia_v6.txt before its pass (the conversion refuses names that could forge one, #4127).
 func TestAMissingContinentFileIsLoggedAsToday(t *testing.T) {
 	var log bytes.Buffer
 	Conversion{Log: &log}.split(stage{

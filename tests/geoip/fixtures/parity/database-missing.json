@@ -1,0 +1,21 @@
+{
+	"schema": 2,
+	"description": "There is no database: nothing is converted and the previous generation stays.",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"seed": {
+		"cc/US_v4.txt": "192.0.2.0/24\n",
+		"cc/North_America_v4.txt": "# previous\n",
+		"db/geoip.txt": "previous\n"
+	},
+	"expect": {
+		"ok": false,
+		"files": {
+			"cc/US_v4.txt": "192.0.2.0/24\n",
+			"cc/North_America_v4.txt": "# previous\n",
+			"db/geoip.txt": "previous\n",
+			"log/maxmind_ver": null
+		},
+		"tree": "09c43ee5157f7be4bf4c03b73a79cc530c54c3becc79774b5eb03527805f0801",
+		"catalog": null
+	}
+}

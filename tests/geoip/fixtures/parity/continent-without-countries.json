@@ -1,11 +1,19 @@
 {
-	"schema": 1,
-	"description": "A Locations file that moves every Antarctic country to another continent: no Antarctica file is built, so the generation is incomplete and the previous one stays.",
-	"share_mtime": "2026-11-17T08:30:00Z",
-	"share": {
-		"GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n6252001,en,NA,\"North America\",US,\"United States\",0\n1835841,en,AS,Asia,KR,\"Korea, Republic of\",0\n6697173,en,XX,Elsewhere,AQ,\"Antarctica\",0\n3371123,en,XX,Elsewhere,BV,\"Bouvet Island\",0\n3474415,en,XX,Elsewhere,GS,\"South Georgia and the South Sandwich Islands\",0\n1547314,en,XX,Elsewhere,HM,\"Heard Island and McDonald Islands\",0\n1546748,en,XX,Elsewhere,TF,\"French Southern Territories\",0\n",
-		"GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n3.0.0.0/15,6252001,6252001,,0,0,\n",
-		"GeoLite2-Country-Blocks-IPv6.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n2600::/12,6252001,6252001,,0,0,\n"
+	"schema": 2,
+	"description": "A database that moves every Antarctic country to another continent: no Antarctica file is built, so the generation is incomplete and the previous one stays.",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "198.18.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"en": "Asia"}}, "country": {"geoname_id": 1835841, "names": {"en": "Korea, Republic of"}, "iso_code": "KR"}, "registered_country": {"geoname_id": 1835841, "iso_code": "KR", "names": {"en": "Korea, Republic of"}}}},
+			{"network": "198.18.2.0/24", "record": {"continent": {"code": "XX", "geoname_id": 1, "names": {"en": "Elsewhere"}}, "country": {"geoname_id": 6697173, "names": {"en": "Antarctica"}, "iso_code": "AQ"}, "registered_country": {"geoname_id": 6697173, "iso_code": "AQ", "names": {"en": "Antarctica"}}}},
+			{"network": "198.18.3.0/24", "record": {"continent": {"code": "XX", "geoname_id": 1, "names": {"en": "Elsewhere"}}, "country": {"geoname_id": 3371123, "names": {"en": "Bouvet Island"}, "iso_code": "BV"}, "registered_country": {"geoname_id": 3371123, "iso_code": "BV", "names": {"en": "Bouvet Island"}}}},
+			{"network": "198.18.4.0/24", "record": {"continent": {"code": "XX", "geoname_id": 1, "names": {"en": "Elsewhere"}}, "country": {"geoname_id": 3474415, "names": {"en": "South Georgia and the South Sandwich Islands"}, "iso_code": "GS"}, "registered_country": {"geoname_id": 3474415, "iso_code": "GS", "names": {"en": "South Georgia and the South Sandwich Islands"}}}},
+			{"network": "198.18.5.0/24", "record": {"continent": {"code": "XX", "geoname_id": 1, "names": {"en": "Elsewhere"}}, "country": {"geoname_id": 1547314, "names": {"en": "Heard Island and McDonald Islands"}, "iso_code": "HM"}, "registered_country": {"geoname_id": 1547314, "iso_code": "HM", "names": {"en": "Heard Island and McDonald Islands"}}}},
+			{"network": "198.18.6.0/24", "record": {"continent": {"code": "XX", "geoname_id": 1, "names": {"en": "Elsewhere"}}, "country": {"geoname_id": 1546748, "names": {"en": "French Southern Territories"}, "iso_code": "TF"}, "registered_country": {"geoname_id": 1546748, "iso_code": "TF", "names": {"en": "French Southern Territories"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
 	},
 	"seed": {
 		"cc/US_v4.txt": "192.0.2.0/24\n",

@@ -1,34 +1,28 @@
 {
-	"schema": 1,
-	"description": "A proxy or satellite network located by one of MaxMind's continent-only ids (6255147 Asia, 6255148 Europe) goes to A1_<id> or A2_<id> under Proxy and Satellite, as a network located there without a flag goes to <id> (#4126). Today's PHP stages it as A1_A1 or A2_A2 and drops it (old_expect).",
-	"share_mtime": "2026-11-17T08:30:00Z",
-	"share": {
-		"GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n6252001,en,NA,\"North America\",US,\"United States\",0\n1814991,en,AS,Asia,CN,China,0\n2921044,en,EU,Europe,DE,Germany,1\n",
-		"GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n3.0.0.0/15,6252001,6252001,,0,0,\n1.0.1.0/24,1814991,1814991,,0,0,\n31.0.0.0/8,6255148,6255148,,1,0,\n32.0.0.0/8,6255147,6255147,,0,1,\n33.0.0.0/8,6255148,6255148,,0,0,\n",
-		"GeoLite2-Country-Blocks-IPv6.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n2600::/12,6252001,6252001,,0,0,\n"
+	"schema": 2,
+	"description": "A proxy or satellite network located by one of MaxMind's continent-only ids (6255147 Asia, 6255148 Europe) goes to A1_<id> or A2_<id> under Proxy and Satellite, as a network located there without a flag goes to <id> (#4126).",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "1.0.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"en": "Asia"}}, "country": {"geoname_id": 1814991, "names": {"en": "China"}, "iso_code": "CN"}, "registered_country": {"geoname_id": 1814991, "iso_code": "CN", "names": {"en": "China"}}}},
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "31.0.0.0/8", "record": {"continent": {"code": "EU", "geoname_id": 6255148, "names": {"en": "Europe"}}, "traits": {"is_anonymous_proxy": true}}},
+			{"network": "32.0.0.0/8", "record": {"continent": {"code": "AS", "geoname_id": 6255147, "names": {"en": "Asia"}}, "traits": {"is_satellite_provider": true}}},
+			{"network": "33.0.0.0/8", "record": {"continent": {"code": "EU", "geoname_id": 6255148, "names": {"en": "Europe"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
 	},
 	"expect": {
 		"ok": true,
 		"files": {
+			"cc/6255148_v4.txt": "33.0.0.0/8\n",
 			"cc/A1_6255148_v4.txt": "31.0.0.0/8\n",
+			"cc/A1_A1_v4.txt": null,
 			"cc/A2_6255147_v4.txt": "32.0.0.0/8\n",
-			"cc/6255148_v4.txt": "33.0.0.0/8\n",
-			"cc/A1_A1_v4.txt": null,
 			"cc/A2_A2_v4.txt": null
 		},
-		"tree": "ef902511b84fbbb0118d17cd636243a37ecb8b0abd94cc8cd9d063169eae5d06",
-		"catalog": "c2d7ec50c0ff73bedf1e9ac4e05448eda9902e3f169bc8a3a286edd3f65c3b78"
-	},
-	"old_expect": {
-		"ok": true,
-		"files": {
-			"cc/A1_6255148_v4.txt": null,
-			"cc/A2_6255147_v4.txt": null,
-			"cc/6255148_v4.txt": "33.0.0.0/8\n",
-			"cc/A1_A1_v4.txt": null,
-			"cc/A2_A2_v4.txt": null
-		},
-		"tree": "18f1c042ad421ed2675d22277e253ec38cd5bde822d7c8740dae1c351cef52e7",
-		"catalog": "43a511331d264461ae10593d92b5ad9d2483d1d03abb6b20e8e6c99beabca221"
+		"tree": "78b0190c4d4ad340d84f3d0c1f4cb04d387e5d999d489fa1eafdf92f69240913",
+		"catalog": "b4ff009570335b041389b7740036f80c88bf9b8b07bd94a6f2250014215f1223"
 	}
 }

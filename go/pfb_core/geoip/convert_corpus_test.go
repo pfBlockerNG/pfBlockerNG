@@ -1,20 +1,19 @@
 package geoip_test
 
-// The GeoIP conversion corpus (#4034), schema 1: JSON scenarios in tests/geoip/fixtures/parity frozen against the retired PHP
-// the former PHP pfblockerng_uc_countries() and passed by this package. A scenario (unknown keys are refused):
+// The GeoIP conversion corpus, schema 2: JSON scenarios in tests/geoip/fixtures/parity. Their expected lists are what the conversion made of
+// MaxMind's CSVs with the same data, before it read the database (issue #291). Unknown keys are refused:
 //
-//	schema       1.
-//	description  what the scenario pins.
-//	locale       the MaxMind locale (default "en").
-//	share_mtime  the Locations file's modification time (RFC 3339), which maxmind_ver reports.
-//	share        {name: content}: the MaxMind CSVs in the share folder.
-//	seed         {path: content}: files under the root before the run (a previous generation).
-//	expect       ok (the conversion's answer), files ({path: content, or null when absent}: only the paths named),
-//	             tree (sha256 over every file the run leaves at the root outside share/, as sorted "<path>\0<sha256>\n"
-//	             lines, the catalog file cc/.geo_catalog left out) and catalog (the geo-catalog's digest, or null when the
-//	             published generation has none; see catalogDigest).
-//	old_expect   the retired PHP path's answer where Core deliberately differs (an owner decision): no runner asserts it; this
-//	             runner asserts expect and refuses an old_expect equal to it.
+//	schema          2.
+//	description     what the scenario pins.
+//	locale          the MaxMind locale (default "en").
+//	database        {languages, networks: [{network, record}]}: the MaxMind database, each record as MaxMind spells it. None: there is no
+//	                database.
+//	database_mtime  the database's modification time (RFC 3339), which maxmind_ver reports.
+//	seed            {path: content}: files under the root before the run (a previous generation).
+//	expect          ok (the conversion's answer), files ({path: content, or null when absent}: only the paths named),
+//	                tree (sha256 over every file the run leaves at the root outside share/, as sorted "<path>\0<sha256>\n"
+//	                lines, the catalog file cc/.geo_catalog left out) and catalog (the geo-catalog's digest, or null when the
+//	                published generation has none; see catalogDigest).
 //
 // Content is a string, {"b64": bytes}, or {"prefix", "repeat", "times", "suffix"} for a long line; a file that is not
 // UTF-8 reads as {"b64": bytes}. The root holds share/, cc/ (the country folder), db/geoip.txt (the ISO list) and log/
@@ -26,6 +25,7 @@ package geoip_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -35,6 +35,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -47,6 +48,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 const conversionCorpusDir = "../../../tests/geoip/fixtures/parity"
@@ -92,14 +94,19 @@ type conversionExpect struct {
 }
 
 type conversionCase struct {
-	Schema      int                      `json:"schema"`
-	Description string                   `json:"description"`
-	Locale      string                   `json:"locale"`
-	ShareMtime  string                   `json:"share_mtime"`
-	Share       map[string]corpusContent `json:"share"`
-	Seed        map[string]corpusContent `json:"seed"`
-	Expect      conversionExpect         `json:"expect"`
-	OldExpect   *conversionExpect        `json:"old_expect"`
+	Schema      int    `json:"schema"`
+	Description string `json:"description"`
+	Locale      string `json:"locale"`
+	Database    *struct {
+		Languages []any `json:"languages"`
+		Networks  []struct {
+			Network netip.Prefix `json:"network"`
+			Record  any          `json:"record"`
+		} `json:"networks"`
+	} `json:"database"`
+	DatabaseMtime time.Time                `json:"database_mtime"`
+	Seed          map[string]corpusContent `json:"seed"`
+	Expect        conversionExpect         `json:"expect"`
 }
 
 var generatedLine = regexp.MustCompile(`(?m)^# Generated from MaxMind Inc\. on: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$`)
@@ -133,11 +140,8 @@ func TestConversionCorpus(t *testing.T) {
 			if err := d.Decode(&c); err != nil {
 				t.Fatalf("%s: %v", file, err)
 			}
-			if c.Schema != 1 {
+			if c.Schema != 2 {
 				t.Fatalf("schema %d", c.Schema)
-			}
-			if c.OldExpect != nil && reflect.DeepEqual(*c.OldExpect, c.Expect) {
-				t.Fatalf("%s: old_expect equals expect; drop it", file)
 			}
 			root := t.TempDir()
 			if err := os.Mkdir(filepath.Join(root, "share"), 0o700); err != nil {
@@ -158,31 +162,24 @@ func TestConversionCorpus(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for name, content := range c.Share {
-				write("share/"+name, content.bytes(t))
-			}
-			locale := c.Locale
-			if locale == "" {
-				locale = "en"
-			}
-			if c.ShareMtime != "" {
-				mtime, err := time.Parse(time.RFC3339, c.ShareMtime)
-				if err != nil {
+			database := filepath.Join(root, "share", "GeoLite2-Country.mmdb")
+			if c.Database != nil {
+				var networks []geoiptest.Network
+				for _, n := range c.Database.Networks {
+					networks = append(networks, geoiptest.Network{Prefix: n.Network, Record: n.Record})
+				}
+				geoiptest.Write(t, database, c.Database.Languages, networks)
+				if err := os.Chtimes(database, c.DatabaseMtime, c.DatabaseMtime); err != nil {
 					t.Fatal(err)
 				}
-				locations := filepath.Join(root, "share", "GeoLite2-Country-Locations-"+locale+".csv")
-				if _, err := os.Stat(locations); err == nil {
-					if err := os.Chtimes(locations, mtime, mtime); err != nil {
-						t.Fatal(err)
-					}
-				}
 			}
+			locale := cmp.Or(c.Locale, "en")
 			for rel, content := range c.Seed {
 				write(seeded(rel), content.bytes(t))
 			}
 
 			conv := geoip.Conversion{
-				Share:  filepath.Join(root, "share"),
+				DB:     database,
 				CCDir:  filepath.Join(root, "cc"),
 				LogDir: filepath.Join(root, "log"),
 				Locale: locale,

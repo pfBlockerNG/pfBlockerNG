@@ -1,0 +1,24 @@
+{
+	"schema": 2,
+	"description": "MaxMind's records with a continent alone (6255147 Asia, 6255148 Europe) carry networks of their own.",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "1.0.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"en": "Asia"}}, "country": {"geoname_id": 1814991, "names": {"en": "China"}, "iso_code": "CN"}, "registered_country": {"geoname_id": 1814991, "iso_code": "CN", "names": {"en": "China"}}}},
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "20.0.0.0/8", "record": {"continent": {"code": "AS", "geoname_id": 6255147, "names": {"en": "Asia"}}}},
+			{"network": "21.0.0.0/8", "record": {"continent": {"code": "EU", "geoname_id": 6255148, "names": {"en": "Europe"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
+	},
+	"expect": {
+		"ok": true,
+		"files": {
+			"cc/6255147_v4.txt": "20.0.0.0/8\n",
+			"cc/6255148_v4.txt": "21.0.0.0/8\n"
+		},
+		"tree": "7ae24855c9da0bed04a3d7f480c321b15af62b4a0435200b603524de4f082d53",
+		"catalog": "040197c98c8f80605bb28c823a0a4fb3c8c3fc355a68b268aeafa578f3f54505"
+	}
+}

@@ -1,38 +1,34 @@
 {
-	"schema": 1,
-	"description": "Proxy and satellite networks: one registered elsewhere goes to A1_<registered>_rep or A2_<registered>_rep, one with neither id to A1 or A2, and one with a country of its own to A1_<country> or A2_<country>, listed under Proxy and Satellite (#4126). Today's PHP stages that one as A1_A1 or A2_A2, which no continent file lists, and drops it (old_expect).",
-	"share_mtime": "2026-11-17T08:30:00Z",
-	"share": {
-		"GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n6252001,en,NA,\"North America\",US,\"United States\",0\n1814991,en,AS,Asia,CN,China,0\n2921044,en,EU,Europe,DE,Germany,1\n",
-		"GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n3.0.0.0/15,6252001,6252001,,0,0,\n1.0.1.0/24,1814991,1814991,,0,0,\n11.0.0.0/8,6252001,6252001,,1,0,\n12.0.0.0/8,6252001,2921044,,1,0,\n13.0.0.0/8,,,,1,0,\n14.0.0.0/8,2921044,2921044,,0,1,\n15.0.0.0/8,,6252001,,0,1,\n16.0.0.0/8,,,,0,1,\n",
-		"GeoLite2-Country-Blocks-IPv6.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n2600::/12,6252001,6252001,,0,0,\n"
+	"schema": 2,
+	"description": "Proxy and satellite networks: one registered elsewhere goes to A1_<registered>_rep or A2_<registered>_rep, one with neither id to A1 or A2, and one with a country of its own to A1_<country> or A2_<country>, listed under Proxy and Satellite (#4126).",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "1.0.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"en": "Asia"}}, "country": {"geoname_id": 1814991, "names": {"en": "China"}, "iso_code": "CN"}, "registered_country": {"geoname_id": 1814991, "iso_code": "CN", "names": {"en": "China"}}}},
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "11.0.0.0/8", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}, "traits": {"is_anonymous_proxy": true}}},
+			{"network": "12.0.0.0/8", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 2921044, "iso_code": "DE", "names": {"en": "Germany"}}, "traits": {"is_anonymous_proxy": true}}},
+			{"network": "13.0.0.0/8", "record": {"traits": {"is_anonymous_proxy": true}}},
+			{"network": "14.0.0.0/8", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"en": "Europe"}}, "country": {"geoname_id": 2921044, "names": {"en": "Germany"}, "iso_code": "DE"}, "registered_country": {"geoname_id": 2921044, "iso_code": "DE", "names": {"en": "Germany"}}, "traits": {"is_satellite_provider": true}}},
+			{"network": "15.0.0.0/8", "record": {"registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}, "traits": {"is_satellite_provider": true}}},
+			{"network": "16.0.0.0/8", "record": {"traits": {"is_satellite_provider": true}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
 	},
 	"expect": {
 		"ok": true,
 		"files": {
-			"cc/A1_v4.txt": "13.0.0.0/8\n",
 			"cc/A1_A1_v4.txt": null,
 			"cc/A1_DE_rep_v4.txt": "12.0.0.0/8\n",
-			"cc/A2_v4.txt": "16.0.0.0/8\n",
-			"cc/A2_US_rep_v4.txt": "15.0.0.0/8\n",
 			"cc/A1_US_rep_v4.txt": "",
 			"cc/A1_US_v4.txt": "11.0.0.0/8\n12.0.0.0/8\n",
-			"cc/A2_DE_v4.txt": "14.0.0.0/8\n"
-		},
-		"tree": "ce6217e4019a638d337011b5a181470c0a6da3c836988a12d14a2b144f17be2d",
-		"catalog": "6c7a475216c673325090c00164a6fef0961304298bf5030980a8edc724e24d1f"
-	},
-	"old_expect": {
-		"ok": true,
-		"files": {
 			"cc/A1_v4.txt": "13.0.0.0/8\n",
-			"cc/A1_A1_v4.txt": null,
-			"cc/A1_DE_rep_v4.txt": "12.0.0.0/8\n",
-			"cc/A2_v4.txt": "16.0.0.0/8\n",
+			"cc/A2_DE_v4.txt": "14.0.0.0/8\n",
 			"cc/A2_US_rep_v4.txt": "15.0.0.0/8\n",
-			"cc/A1_US_rep_v4.txt": ""
+			"cc/A2_v4.txt": "16.0.0.0/8\n"
 		},
-		"tree": "7b03acf82db1468cbbed6ce63687c7e23b8eb06a7a8b7a593d4156e97a8b36f5",
-		"catalog": "6188f4f7db116742daeabbb159cb1415945f3e7116f1ef42dc28da689fab52bf"
+		"tree": "edd43b091f3e87c1207be13e007c2b007b1b3b7b215d1329cfeb14ff684bd816",
+		"catalog": "6c7a475216c673325090c00164a6fef0961304298bf5030980a8edc724e24d1f"
 	}
 }

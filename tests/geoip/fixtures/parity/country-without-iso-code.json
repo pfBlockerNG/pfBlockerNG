@@ -1,0 +1,22 @@
+{
+	"schema": 2,
+	"description": "A record whose country has no ISO code is no country; its networks go nowhere.",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "1.0.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"en": "Asia"}}, "country": {"geoname_id": 1814991, "names": {"en": "China"}, "iso_code": "CN"}, "registered_country": {"geoname_id": 1814991, "iso_code": "CN", "names": {"en": "China"}}}},
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "6.0.0.0/8", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"en": "Europe"}}, "country": {"geoname_id": 1111111, "names": {"en": "Nowhere"}}, "registered_country": {"geoname_id": 1111111, "iso_code": "", "names": {"en": "Nowhere"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
+	},
+	"expect": {
+		"ok": true,
+		"files": {
+			"cc/US_v4.txt": "3.0.0.0/15\n"
+		},
+		"tree": "bc6509a8fae568568c9b12278e26c73d873d2f12204d561dd9ff8ba5303292cf",
+		"catalog": "b246a5e8ab64235927feca0036d70addeb5dd242ab0bf3a85baf001370930966"
+	}
+}

@@ -1,11 +1,14 @@
 {
-	"schema": 1,
+	"schema": 2,
 	"description": "A swap marker an interrupted publication left: a complete new generation clears it.",
-	"share_mtime": "2026-11-17T08:30:00Z",
-	"share": {
-		"GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n6252001,en,NA,\"North America\",US,\"United States\",0\n1814991,en,AS,Asia,CN,China,0\n2921044,en,EU,Europe,DE,Germany,1\n",
-		"GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n3.0.0.0/15,6252001,6252001,,0,0,\n1.0.1.0/24,1814991,1814991,,0,0,\n",
-		"GeoLite2-Country-Blocks-IPv6.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n2600::/12,6252001,6252001,,0,0,\n"
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "1.0.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"en": "Asia"}}, "country": {"geoname_id": 1814991, "names": {"en": "China"}, "iso_code": "CN"}, "registered_country": {"geoname_id": 1814991, "iso_code": "CN", "names": {"en": "China"}}}},
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
 	},
 	"seed": {
 		"cc/.pfb_generation_swapping": "1234.abcd"
@@ -15,15 +18,7 @@
 		"files": {
 			"cc/.pfb_generation_swapping": null
 		},
-		"tree": "367194008114000d648026c2e0421ea626602c93594048a58001044770417368",
-		"catalog": "01f23c9231145b89084a29fe52609de65e82c6dcada89a36a3cf33c0d6677461"
-	},
-	"old_expect": {
-		"ok": true,
-		"files": {
-			"cc/.pfb_generation_swapping": null
-		},
-		"tree": "5249b30c17c902684eb810696ebd3879e6d579fd208ed51105e82c3a049dc158",
-		"catalog": "5ba17f527f6a98761d2a9dfb8216966ebb1b55df7eabccf7de2ab1185fa45f40"
+		"tree": "bc6509a8fae568568c9b12278e26c73d873d2f12204d561dd9ff8ba5303292cf",
+		"catalog": "b246a5e8ab64235927feca0036d70addeb5dd242ab0bf3a85baf001370930966"
 	}
 }

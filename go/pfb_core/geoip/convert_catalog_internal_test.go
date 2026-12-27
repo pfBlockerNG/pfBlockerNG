@@ -33,11 +33,7 @@ func catalogRows(t *testing.T, c Conversion) []map[string]any {
 // A name is data in the catalog: a quote or a "|" in it, which today's PHP writes into the generated page's source (where
 // a quote ends the string and a "|" cuts the sort key it is split back from), is carried as it is.
 func TestTheCatalogCarriesANameAsData(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks)
-	locations := strings.Replace(testLocations, `"United States"`, `"Uni""ted | States"`, 1)
-	if err := os.WriteFile(filepath.Join(c.Share, "GeoLite2-Country-Locations-en.csv"), []byte(locations), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	c, _ := recordRoot(t, us(6252001, "NA", "North America", `Uni"ted | States`))
 	if !c.Run(context.Background()) {
 		t.Fatal("the conversion failed")
 	}
@@ -62,7 +58,7 @@ func TestTheCatalogCarriesANameAsData(t *testing.T) {
 // The catalog is part of the generation: a conversion whose generation cannot be linked into place, its last step, leaves
 // the previous catalog live.
 func TestAFailedConversionKeepsThePreviousCatalog(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks)
+	c, _ := conversionRoot(t, testNetworks)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(c.CCDir), previousGeneration, ".geo_catalog"), []byte("previous\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +75,7 @@ func TestAFailedConversionKeepsThePreviousCatalog(t *testing.T) {
 // Every catalog line is a member the resource store takes (docs/misc/core-api-protocol.md, "Body and digest"): a control
 // character in a name, which JSON may carry as it is (DEL, the C1 controls), is escaped.
 func TestACatalogLineIsAResourceMember(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks)
-	locations := strings.Replace(testLocations, `"United States"`, "\"Uni\x7fted\u0085 States\"", 1)
-	if err := os.WriteFile(filepath.Join(c.Share, "GeoLite2-Country-Locations-en.csv"), []byte(locations), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	c, _ := recordRoot(t, us(6252001, "NA", "North America", "Uni\x7fted\u0085 States"))
 	if !c.Run(context.Background()) {
 		t.Fatal("the conversion failed")
 	}

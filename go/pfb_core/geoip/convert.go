@@ -1,4 +1,4 @@
-// Package geoip converts the MaxMind GeoLite2 Country CSVs into the country and continent lists pfBlockerNG's GeoIP
+// Package geoip converts the MaxMind GeoLite2 Country database into the country and continent lists pfBlockerNG's GeoIP
 // aliases read (#4034): what the former PHP pfblockerng_uc_countries() wrote, and the per-country lists pfblockerng_get_countries()
 // splits out of the continent files, and the geo-catalog, the data that pfblockerng_get_countries() writes into the pages
 // (slice 5b). Nothing calls it yet (slice 9, #4038).
@@ -13,7 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/netip"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,12 +25,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/oschwald/maxminddb-golang/v2"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 )
 
 // Conversion is the former PHP pfblockerng_uc_countries() as the extra:dcc Extra runs it, without the pages.
 type Conversion struct {
-	Share  string    // the MaxMind CSVs ($pfb['geoipshare'])
+	DB     string    // the MaxMind database (GeoLite2-Country.mmdb)
 	CCDir  string    // the country folder ($pfb['ccdir']): a link to the generation published last
 	LogDir string    // where maxmind_ver goes ($pfb['logdir'])
 	Locale string    // the MaxMind locale (extras.maxmindLocale)
@@ -42,122 +44,164 @@ type Conversion struct {
 //go:embed countries.json
 var countriesJSON []byte
 
-// known is $pfb_geoip_all, every country Geonames.org lists, in its order: [geoname_id, iso, name, continent].
-var known = func() [][4]string {
+// known is every country Geonames.org lists, in its order.
+var known = func() (list []knownCountry) {
 	var rows [][4]string
 	if err := json.Unmarshal(countriesJSON, &rows); err != nil {
 		panic(err)
 	}
-	return rows
+	for _, r := range rows {
+		id, err := strconv.ParseUint(r[0], 10, 32)
+		if err != nil {
+			panic(err)
+		}
+		list = append(list, knownCountry{uint32(id), r[1], r[2], r[3]})
+	}
+	return list
 }()
+
+type knownCountry struct {
+	id                   uint32
+	iso, name, continent string
+}
 
 // topSpammers is the fixed Top Spammers group, in its order.
 var topSpammers = []string{"CN", "RU", "JP", "UA", "GB", "DE", "BR", "FR", "IN", "TR",
 	"IT", "KR", "PL", "ES", "VN", "AR", "CO", "TW", "MX", "CL"}
 
 var continentStems = []string{"Africa", "Antarctica", "Asia", "Europe", "North_America", "Oceania", "South_America",
-	"Proxy_and_Satellite"}
+	proxyStem}
 
-// errFatal is where today's PHP dies with an Error: a list operation on a Top Spammers entry (whose ISO is a string), or
-// escapeshellarg() refusing a continent code. The conversion stops and publishes nothing.
-var errFatal = errors.New("today's conversion dies here with a PHP Error")
+const proxyStem = "Proxy_and_Satellite"
 
-var errMalformed = errors.New("malformed row")
+// stemOf is the continent file of a continent code.
+var stemOf = map[string]string{"AF": "Africa", "AN": "Antarctica", "AS": "Asia", "EU": "Europe", "NA": "North_America", "OC": "Oceania",
+	"SA": "South_America"}
 
-// logValueMax is how much of a value read from the download the log holds.
-const logValueMax = 64
+// logValueMax bounds a name of the database in a log line.
+const logValueMax = 128
 
-// maxISOCodes is how many distinct country codes a Locations file may name, and maxISOLen how long one may be, before the
-// conversion is refused: each code is a file in every continent and a line of the catalog, so what a file can name is
-// bounded here, not by its size. MaxMind's has about 250 codes of two letters.
+// place is a country or a continent of a record: a country has an ISO code, a continent a code.
+type place struct {
+	ID    uint32            `maxminddb:"geoname_id"`
+	Code  string            `maxminddb:"code"`
+	ISO   string            `maxminddb:"iso_code"`
+	Names map[string]string `maxminddb:"names"` // by locale
+}
+
+// iso is the place's ISO code, "" when it is no country: a code goes into file names, so only two capital letters are one.
+func (p place) iso() string {
+	if p.ID == 0 || !isoCode(p.ISO) {
+		return ""
+	}
+	return p.ISO
+}
+
+var isoCode = regexp.MustCompile(`^[A-Z]{2}$`).MatchString
+
+// record is what the conversion reads of a record of the database.
+type record struct {
+	Continent  place `maxminddb:"continent"`
+	Country    place `maxminddb:"country"`
+	Registered place `maxminddb:"registered_country"`
+	Traits     struct {
+		Proxy     bool `maxminddb:"is_anonymous_proxy"`
+		Satellite bool `maxminddb:"is_satellite_provider"`
+	} `maxminddb:"traits"`
+}
+
+// located is a record with the lists that its networks go to.
+type located struct {
+	gid        uint64   // the country, or the continent of a network that has none
+	iso        string   // the country's ISO code, or that continent's id
+	owner      uint64   // proxy or satellite for such a network, else the registered country
+	names      []string // the lists of an IPv4 network: of its country, and of the other country it is registered in
+	registered bool     // it is registered in another country
+	networks   int      // how many IPv4 networks have it
+}
+
+// The entries that are no country of the database: no geoname id is this large.
 const (
-	maxISOCodes = 1024
-	maxISOLen   = 32
+	proxy = 1<<32 + iota
+	satellite
+	asia   = 6255147 // MaxMind's ids of the networks that it locates in a continent alone
+	europe = 6255148
 )
 
-var errTooMany = errors.New("too many country codes")
-
-// maxFailedLogged is how many countries without a continent file the log names; it counts the rest.
-const maxFailedLogged = 20
-
-// malformed refuses a row the continent files could not carry: split() reads them line by line, so a field written into
-// them that spans lines forges headers, and a network that is not one breaks the list it lands in (#4127). The
-// conversion stops and the previous generation stays; today's PHP writes the row as it was read.
-func (c Conversion) malformed(path string) error {
-	c.fail(" [ MAXMIND UPDATE FAIL, malformed row in %s, using previous Country code database ]\n", filepath.Base(path))
-	return errMalformed
-}
-
-// country is an entry of $pfb_geoip['country']. A field PHP leaves unset reads as "".
-type country struct {
-	id, continent, name, continentEn string
-	iso                              []string
-	isoText                          *string         // a Top Spammers entry's ISO, a string where a country has a list
-	listed                           map[string]bool // the entries of iso, for addISOOnce; nil until it is first asked
-}
-
-func (c *country) firstISO() string {
+func locate(r record) *located {
+	l := &located{gid: uint64(r.Country.ID), iso: r.Country.iso(), owner: uint64(r.Registered.ID)}
+	if l.gid == 0 && (r.Continent.ID == asia || r.Continent.ID == europe) {
+		l.gid, l.iso = uint64(r.Continent.ID), strconv.Itoa(int(r.Continent.ID))
+	}
+	prefix := ""
 	switch {
-	case c == nil:
-		return ""
-	case c.isoText != nil:
-		return (*c.isoText)[:1] // a string read at offset 0; a Locations ISO is never empty
-	case len(c.iso) > 0:
-		return c.iso[0]
+	case r.Traits.Proxy:
+		prefix, l.owner = "A1", proxy
+	case r.Traits.Satellite:
+		prefix, l.owner = "A2", satellite
 	}
-	return ""
-}
-
-// countries is $pfb_geoip['country']: its entries in PHP's array order.
-type countries struct {
-	keys  []string
-	byKey map[string]*country
-}
-
-func (cs *countries) set(key string, c *country) {
-	if _, ok := cs.byKey[key]; !ok {
-		cs.keys = append(cs.keys, key)
+	reg := r.Registered.iso()
+	switch {
+	case prefix != "" && l.iso == "" && reg == "":
+		l.names = append(l.names, prefix)
+	case l.iso != "" && prefix != "":
+		l.names = append(l.names, prefix+"_"+l.iso) // listed under Proxy and Satellite (#4126)
+	case l.iso != "":
+		l.names = append(l.names, l.iso)
 	}
-	cs.byKey[key] = c
+	if l.registered = reg != "" && r.Registered.ID != r.Country.ID; l.registered {
+		if prefix != "" {
+			reg = prefix + "_" + reg
+		}
+		l.names = append(l.names, reg+"_rep")
+	}
+	return l
 }
 
-// addISO is $pfb_geoip['country'][$key]['iso'][] = $iso, which creates the entry when there is none. Its callers have
-// ruled out a Top Spammers entry (addISOOnce), or name proxy or satellite.
-func (cs *countries) addISO(key, iso string) {
-	c := cs.byKey[key]
+// country is an entry of the continent files.
+type country struct {
+	id                           uint32 // 0: it has none to show
+	iso                          []string
+	continent, name, continentEn string
+	listed                       map[string]bool // the entries of iso, for addISO
+}
+
+// countries are the entries by geoname id, or by one of the constants above.
+type countries map[uint64]*country
+
+// addISO lists iso under the entry key once. An entry that is not there has no continent file.
+func (cs countries) addISO(key uint64, iso string) {
+	c := cs[key]
 	if c == nil {
-		c = &country{}
-		cs.set(key, c)
+		return
 	}
-	c.iso = append(c.iso, iso)
-	if c.listed != nil {
+	if c.listed == nil {
+		c.listed = map[string]bool{}
+		for _, have := range c.iso {
+			c.listed[have] = true
+		}
+	}
+	if !c.listed[iso] {
 		c.listed[iso] = true
+		c.iso = append(c.iso, iso)
 	}
 }
 
-// costProbe reports the work of a scan the conversion bounds: what it scanned (kind) and how much (n). It does nothing
-// outside the tests that pin those bounds.
-var costProbe = func(kind string, n int) {}
-
-// addISOOnce adds iso unless the entry already lists it.
-func (cs *countries) addISOOnce(key, iso string) error {
-	if c := cs.byKey[key]; c != nil {
-		if c.isoText != nil {
-			return errFatal
-		}
-		if c.listed == nil {
-			costProbe("iso-scan", len(c.iso))
-			c.listed = make(map[string]bool, len(c.iso))
-			for _, have := range c.iso {
-				c.listed[have] = true
-			}
-		}
-		if c.listed[iso] {
-			return nil
+// add makes the entry of the record's country, unless it is there or a name is missing. False refuses a name that the continent files, which
+// split() reads line by line, or the geo-catalog, which is JSON, could not carry (#4127).
+func (cs countries) add(r record, locale string) bool {
+	id := uint64(r.Country.ID)
+	name, continent := r.Country.Names[locale], r.Continent.Names[locale]
+	if r.Country.iso() == "" || cs[id] != nil || name == "" || continent == "" {
+		return true
+	}
+	for _, s := range []string{name, continent} {
+		if strings.ContainsAny(s, "\r\n") || !utf8.ValidString(s) {
+			return false
 		}
 	}
-	cs.addISO(key, iso)
-	return nil
+	cs[id] = &country{id: r.Country.ID, continent: continent, name: name, iso: []string{r.Country.ISO}, continentEn: stemOf[r.Continent.Code]}
+	return true
 }
 
 // stage is the generation being built, file by file, before it is written to the staged folder.
@@ -181,42 +225,12 @@ func (c Conversion) fail(format string, args ...any) {
 	c.log(format, args...)
 }
 
-// eachRow calls row for every record of path, read as fgetcsv() reads it; false when the file cannot be opened or read
-// to its end.
-func eachRow(ctx context.Context, path string, row func([]string) error) (bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return false, nil
-	}
-	defer f.Close()
-	cr := newCSVReader(f)
-	for n := 0; ; n++ {
-		if n%4096 == 0 {
-			if err := ctx.Err(); err != nil {
-				return false, err
-			}
-		}
-		rec, err := cr.Read()
-		switch {
-		case errors.Is(err, io.EOF):
-			return true, nil
-		case err != nil:
-			return false, nil // a read that fails part-way converts nothing rather than half a file
-		}
-		if err := row(rec); err != nil {
-			return false, err
-		}
-	}
+// refuse logs why the conversion publishes nothing.
+func (c Conversion) refuse(why string) {
+	c.fail(" [ MAXMIND UPDATE FAIL, %s, using previous Country code database ]\n", why)
 }
 
-func field(rec []string, i int) string {
-	if i < len(rec) {
-		return rec[i]
-	}
-	return ""
-}
-
-// Run converts the CSVs and publishes the new generation whole: the continent files, the per-country lists, Top
+// Run converts the database and publishes the new generation whole: the continent files, the per-country lists, Top
 // Spammers, the ISO list (.geoip_isos), the geo-catalog (.geo_catalog) and the locale (.geoip_locale). False leaves the previous generation in place; maxmind_ver is written as the
 // conversion goes, as today.
 func (c Conversion) Run(ctx context.Context) bool {
@@ -225,17 +239,8 @@ func (c Conversion) Run(ctx context.Context) bool {
 		os.MkdirAll(dir, 0o755)
 	}
 	c.log("Country code update Start\n")
-	locations := filepath.Join(c.Share, "GeoLite2-Country-Locations-"+c.Locale+".csv")
-	info, err := os.Stat(locations)
-	if err != nil {
-		c.fail(" [ MAXMIND UPDATE FAIL, Language File Missing, using previous Country code database ]\n")
-		return false
-	}
-	maxmindVer := filepath.Join(c.LogDir, "maxmind_ver")
-	os.WriteFile(maxmindVer, []byte("MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: "+
-		info.ModTime().UTC().Format(time.DateTime)+"\n"), 0o644)
-	built, ok, err := c.build(ctx, locations, maxmindVer)
-	if err != nil || !ok || ctx.Err() != nil {
+	built, ok := c.build(ctx)
+	if !ok || ctx.Err() != nil {
 		return false
 	}
 	return c.publish(ctx, built)
@@ -249,267 +254,182 @@ func (c Conversion) generationDir() string {
 		fmt.Sprintf(".%s.%d.%s", filepath.Base(c.CCDir), os.Getpid(), hex.EncodeToString(id[:])))
 }
 
-// continentFile is the str_replace() that makes a continent name a file name.
-var continentFile = strings.NewReplacer(" ", "_", `"`, "")
+// read reads the whole database once: its countries, the records of the IPv4 networks in address order, and the networks of each list,
+// one a line, by "<list>_v<family>". False logs why it cannot be used.
+func (c Conversion) read(ctx context.Context) (cs countries, records []*located, lists map[string][]byte, ok bool) {
+	const unreadable = "the database cannot be read"
+	info, err := os.Stat(c.DB)
+	if err != nil || !info.Mode().IsRegular() {
+		c.refuse(unreadable)
+		return
+	}
+	reader, err := maxminddb.Open(c.DB)
+	if err != nil {
+		c.refuse(unreadable)
+		return
+	}
+	defer reader.Close()
+	if !slices.Contains(reader.Metadata.Languages, c.Locale) {
+		c.refuse("no names in the language " + c.Locale)
+		return
+	}
+	os.WriteFile(c.maxmindVer(), []byte("MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: "+
+		info.ModTime().UTC().Format(time.DateTime)+"\n"), 0o644)
+
+	cs, lists = countries{}, map[string][]byte{}
+	seen := map[uintptr]*located{} // networks share records: each is decoded once
+	n := 0
+	for res := range reader.Networks() {
+		if n++; n%4096 == 0 && ctx.Err() != nil {
+			return
+		}
+		if res.Err() != nil { // a damaged tree: such a result has offset 0, which is a record's too
+			c.refuse(unreadable)
+			return
+		}
+		l := seen[res.Offset()]
+		if l == nil {
+			var r record
+			if res.Decode(&r) != nil {
+				c.refuse(unreadable)
+				return
+			}
+			if !cs.add(r, c.Locale) {
+				c.refuse("malformed name in " + filepath.Base(c.DB))
+				return
+			}
+			l = locate(r)
+			seen[res.Offset()] = l
+		}
+		network := res.Prefix()
+		if network.Addr().Is4() {
+			if l.networks == 0 {
+				records = append(records, l)
+			}
+			l.networks++
+			for _, name := range l.names {
+				lists[name+"_v4"] = append(network.AppendTo(lists[name+"_v4"]), '\n')
+			}
+		} else if l.iso != "" {
+			lists[l.iso+"_v6"] = append(network.AppendTo(lists[l.iso+"_v6"]), '\n')
+		}
+	}
+	return cs, records, lists, true
+}
+
+// maxmindVer is the file that shows which data the lists were made of.
+func (c Conversion) maxmindVer() string { return filepath.Join(c.LogDir, "maxmind_ver") }
 
 // build is the conversion in memory: the generation's files (the ISO list as .geoip_isos, the geo-catalog as
 // .geo_catalog), and whether every required file is there.
-func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (stage, bool, error) {
-	cs := &countries{byKey: map[string]*country{}}
-	var english map[string]string // the English continent names by continent code, read once when a row needs them
-	isoCodes := map[string]bool{}
-	read, err := eachRow(ctx, locations, func(cc []string) error {
-		if field(cc, 0) == "geoname_id" {
-			return nil
-		}
-		for i := 0; i <= 5; i++ {
-			if empty(field(cc, i)) {
-				return nil
-			}
-		}
-		// A field that is not UTF-8 is refused too: the geo-catalog carries the names as JSON text (#4034 slice 5b).
-		if slices.ContainsFunc(cc[:6], func(f string) bool { return strings.ContainsAny(f, "\r\n") || !utf8.ValidString(f) }) {
-			return c.malformed(locations)
-		}
-		if len(cc[4]) > maxISOLen {
-			return c.malformed(locations)
-		}
-		if !isoCodes[cc[4]] {
-			if len(isoCodes) >= maxISOCodes {
-				c.fail(" [ MAXMIND UPDATE FAIL, more than %d country codes in %s, using previous Country code database ]\n",
-					maxISOCodes, filepath.Base(locations))
-				return errTooMany
-			}
-			isoCodes[cc[4]] = true
-		}
-		entry := &country{id: cc[0], continent: cc[3], name: cc[5], iso: []string{cc[4]}}
-		continentEn := cc[3]
-		if cc[1] != "en" {
-			if strings.IndexByte(cc[2], 0) >= 0 {
-				// escapeshellarg() throws on a NUL.
-				// shortcut: near the platform's argument-length limit (ARG_MAX) PHP also fails, by escapeshellarg()
-				// throwing or by exec() getting E2BIG (no English name); no continent code comes near it. Upgrade if a
-				// corpus row needs one.
-				return errFatal
-			}
-			if english == nil {
-				english = c.englishContinents(locations)
-			}
-			v := english[cc[2]]
-			continentEn = v
-		}
-		entry.continentEn = continentFile.Replace(continentEn)
-		cs.set(cc[0], entry)
-		if i := slices.Index(topSpammers, cc[4]); i >= 0 {
-			iso := cc[4]
-			cs.set(fmt.Sprintf("A%05d", i), &country{name: cc[5], isoText: &iso, id: cc[0]})
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, false, err
+func (c Conversion) build(ctx context.Context) (stage, bool) {
+	cs, records, lists, ok := c.read(ctx)
+	if !ok {
+		return nil, false
 	}
-	generationOK := read
+	placed := false
+	top := make([]*country, len(topSpammers))
+	for _, g := range cs {
+		placed = placed || g.continentEn != ""
+		if i := slices.Index(topSpammers, g.iso[0]); i >= 0 {
+			top[i] = g
+		}
+	}
+	if !placed { // the lists would be published without MaxMind's networks (#4125)
+		c.refuse("no MaxMind country has a continent file")
+		return nil, false
+	}
 
-	cs.set("proxy", &country{continent: "Proxy and Satellite", name: "Proxy", iso: []string{"A1"}, continentEn: "Proxy_and_Satellite"})
-	cs.set("satellite", &country{continent: "Proxy and Satellite", name: "Satellite", iso: []string{"A2"}, continentEn: "Proxy_and_Satellite"})
-	cs.set("6255147", &country{continent: "Asia", name: "AA ASIA UNDEFINED", iso: []string{"6255147"}, continentEn: "Asia"})
-	cs.set("6255148", &country{continent: "Europe", name: "AA EUROPE UNDEFINED", iso: []string{"6255148"}, continentEn: "Europe"})
-
-	// A MaxMind country is one the Locations file still holds (no built-in entry replaced it) that continents() takes
-	// for a country, not for a Top Spammers entry. It is placed when its list lands in a continent file split() reads.
-	maxmind := func(key string) bool { return cs.byKey[key].id == key && !strings.Contains(key, "A000") }
-	placed := func(key string) bool {
-		g := cs.byKey[key]
-		return maxmind(key) && slices.Contains(continentStems, g.continentEn) && len(g.iso) > 0 && word(g.iso[0])
-	}
-	if slices.ContainsFunc(cs.keys, maxmind) && !slices.ContainsFunc(cs.keys, placed) {
-		// Today's PHP publishes the generation without MaxMind's countries, deleting their previous lists (#4125).
-		c.fail(" [ MAXMIND UPDATE FAIL, no MaxMind country has a continent file, using previous Country code database ]\n")
-		return nil, false, nil
-	}
+	cs[proxy] = &country{continent: "Proxy and Satellite", name: "Proxy", iso: []string{"A1"}, continentEn: proxyStem}
+	cs[satellite] = &country{continent: "Proxy and Satellite", name: "Satellite", iso: []string{"A2"}, continentEn: proxyStem}
+	cs[asia] = &country{continent: "Asia", name: "AA ASIA UNDEFINED", iso: []string{"6255147"}, continentEn: "Asia"}
+	cs[europe] = &country{continent: "Europe", name: "AA EUROPE UNDEFINED", iso: []string{"6255148"}, continentEn: "Europe"}
 
 	s := stage{}
 	var isoList strings.Builder
-	unlisted := map[string]bool{} // $pfb_geoip_all's countries MaxMind has not listed in IPv4 yet
+	addProxies := func(list string) {
+		cs.addISO(proxy, "A1_"+list)
+		cs.addISO(satellite, "A2_"+list)
+	}
 	for _, k := range known {
-		unlisted[k[0]] = true
-		isoList.WriteString(k[1] + " [ " + k[2] + " ]," + k[1] + "_rep [ " + k[2] + " ],")
-		if cs.byKey[k[0]] == nil {
-			cs.set(k[0], &country{id: k[0], name: k[2], iso: []string{k[1], k[1] + "_rep"}, continent: k[3],
-				continentEn: continentFile.Replace(k[3])})
-			cs.addISO("proxy", "A1_"+k[1]+"_rep")
-			cs.addISO("satellite", "A2_"+k[1]+"_rep")
+		isoList.WriteString(k.iso + " [ " + k.name + " ]," + k.iso + "_rep [ " + k.name + " ],")
+		if cs[uint64(k.id)] == nil {
+			cs[uint64(k.id)] = &country{id: k.id, name: k.name, iso: []string{k.iso, k.iso + "_rep"}, continent: k.continent,
+				continentEn: strings.ReplaceAll(k.continent, " ", "_")}
+			addProxies(k.iso + "_rep")
 		}
 	}
 	isoList.WriteString("Africa [Continent],Antarctica [Continent],Asia [Continent],Europe [Continent],North_America [Continent],Oceania [Continent]")
 	isoList.WriteString(",South_America [Continent],Proxy_and_Satellite [GeoIP]")
 
-	// ksort(SORT_NATURAL), stable since PHP 8.0.
-	slices.SortStableFunc(cs.keys, natCompare)
+	duplicates := 0
+	inIPv4 := map[uint64]bool{}
+	for _, l := range records {
+		inIPv4[l.gid] = true
+		if l.owner == proxy || l.owner == satellite {
+			for _, name := range l.names {
+				cs.addISO(l.owner, name)
+			}
+		}
+		if l.registered {
+			duplicates += l.networks
+			cs.addISO(l.owner, l.names[len(l.names)-1])
+		}
+		if l.iso != "" {
+			cs.addISO(l.gid, l.iso+"_rep")
+			addProxies(l.iso + "_rep")
+		}
+	}
+	for _, k := range known {
+		if !inIPv4[uint64(k.id)] {
+			addProxies(k.iso + "_rep")
+		}
+	}
+	if duplicates != 0 {
+		appendFile(c.maxmindVer(), fmt.Sprintf("Duplicate Represented IP4 Networks: %d\n", duplicates))
+	}
 
-	failedFiles := 0           // countries without a continent file, over both families
-	tmp := map[string][]byte{} // $pfb['ccdir_tmp']: each ISO's networks, "<iso>_v<type>"
 	stamp := c.Now.Format(time.DateTime)
 	for _, family := range []string{"4", "6"} {
 		c.log(" Processing ISO IPv%s Continent/Country Data\n", family)
-		dup := 0
-		blocks := filepath.Join(c.Share, "GeoLite2-Country-Blocks-IPv"+family+".csv")
-		// The first record that is not a blank line is the header; a second one is a share put together from two files.
-		header := true
-		read, err := eachRow(ctx, blocks, func(cc []string) error {
-			network, gid, reg := field(cc, 0), field(cc, 1), field(cc, 2)
-			blank := !slices.ContainsFunc(cc, func(f string) bool { return trim(f) != "" })
-			// The network is read as split() reads a line, trimmed; "0" is checked too, though PHP's empty() would skip it.
-			switch n := trim(network); {
-			case header && n == "network":
-				header = false
-				return nil
-			case n == "":
-				header = header && blank
-				network = "" // white space alone is no network, skipped as an empty one is
-			default:
-				header = false
-				if _, err := netip.ParsePrefix(n); err != nil {
-					return c.malformed(blocks)
-				}
-			}
-			iso, isoRep := "", ""
-			if family == "4" {
-				delete(unlisted, gid)
-				prefix, owner := "", reg
-				switch {
-				case isOne(field(cc, 4)):
-					prefix, owner = "A1_", "proxy"
-				case isOne(field(cc, 5)):
-					prefix, owner = "A2_", "satellite"
-				}
-				if prefix != "" {
-					// A network located in a country (an entry of the Locations file or the built-in table, or one of
-					// MaxMind's continent-only ids) goes to A1_<country> or A2_<country>, listed under Proxy and Satellite
-					// (#4126); today's PHP stages it as A1_A1 or A2_A2, which no continent file lists. An id that names no
-					// such entry stays dropped.
-					if g := cs.byKey[gid]; g != nil && (!empty(g.id) || gid == "6255147" || gid == "6255148") {
-						iso = prefix + g.firstISO()
-						if err := cs.addISOOnce(owner, iso); err != nil {
-							return err
-						}
-					}
-					if !empty(reg) && !equal(gid, reg) {
-						dup++
-						isoRep = prefix + cs.byKey[reg].firstISO() + "_rep"
-					}
-					if empty(gid) && empty(reg) {
-						iso = strings.TrimSuffix(prefix, "_")
-					}
-				} else {
-					if !empty(gid) {
-						iso = cs.byKey[gid].firstISO()
-					}
-					if !empty(reg) && !equal(gid, reg) {
-						dup++
-						isoRep = cs.byKey[reg].firstISO() + "_rep"
-					}
-				}
-				if !empty(isoRep) && !empty(owner) {
-					if err := cs.addISOOnce(owner, isoRep); err != nil {
-						return err
-					}
-				}
-				if !empty(gid) {
-					// The country's first ISO is read again for each one: the first may just have created its entry.
-					for _, p := range [][2]string{{"", gid}, {"A1_", "proxy"}, {"A2_", "satellite"}} {
-						if err := cs.addISOOnce(p[1], p[0]+cs.byKey[gid].firstISO()+"_rep"); err != nil {
-							return err
-						}
-					}
-				}
-				if !empty(isoRep) && !empty(network) && word(isoRep) {
-					tmp[isoRep+"_v4"] = append(tmp[isoRep+"_v4"], network+"\n"...)
-				}
-			} else if !empty(gid) {
-				iso = cs.byKey[gid].firstISO()
-			}
-			if !empty(iso) && !empty(network) && word(iso) {
-				tmp[iso+"_v"+family] = append(tmp[iso+"_v"+family], network+"\n"...)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, false, err
-		}
-		if !read {
-			c.fail("\n Failed to load file: %s\n", blocks)
-			generationOK = false
-			continue
-		}
-		if family == "4" {
-			for _, k := range known {
-				if unlisted[k[0]] {
-					cs.addISO("proxy", "A1_"+k[1]+"_rep")
-					cs.addISO("satellite", "A2_"+k[1]+"_rep")
-				}
-			}
-		}
-		if dup != 0 {
-			appendFile(maxmindVer, fmt.Sprintf("Duplicate Represented IP%s Networks: %d\n", family, dup))
-		}
-		c.continents(cs, s, tmp, family, stamp, &failedFiles)
-	}
-	if failedFiles > maxFailedLogged {
-		c.fail("\n %d more countries without a Continent file not listed", failedFiles-maxFailedLogged)
-	}
-
-	if ctx.Err() != nil {
-		return nil, false, ctx.Err()
+		c.continents(cs, top, s, lists, family, stamp)
 	}
 	for _, family := range []string{"4", "6"} {
 		for _, stem := range continentStems {
 			if !s.has(stem + "_v" + family + ".txt") {
-				generationOK = false
+				return nil, false
 			}
 		}
-	}
-	if !generationOK {
-		return nil, false, nil
 	}
 	s[".geo_catalog"] = c.split(s)
 	s[".geoip_isos"] = []byte(isoList.String())
 	s[".geoip_locale"] = []byte(c.Locale + "\n") // #3977: the locale the lists were built with; a changed one converts again
-	return s, true, nil
+	return s, true
 }
 
-// continents writes one family's continent files and Top Spammers from the countries, in their order.
-func (c Conversion) continents(cs *countries, s stage, tmp map[string][]byte, family, stamp string, failed *int) {
-	// "<continent file>\x00<iso>" is set once written: a country the Locations file lists under many geoname ids, or a
-	// placeholder the Blocks file names again, is written once.
-	written := map[string]bool{}
-	for _, key := range cs.keys {
-		g := cs.byKey[key]
-		if strings.Contains(key, "A000") {
-			name := "Top_Spammers_v" + family + ".info"
-			if !s.has(name) {
-				s.append(name, []byte("# Generated from MaxMind Inc. on: "+stamp+"\n# Continent IPv"+family+
-					": Top_Spammers\n# Continent en: Top_Spammers\n"))
-			}
-			iso := ""
-			switch {
-			case g.isoText != nil:
-				iso = *g.isoText
-			case g.iso != nil:
-				iso = "Array" // a list where the entry is a Top Spammers one: PHP's array-to-string conversion
-			}
-			entry := "# Country: " + g.name + " (" + g.id + ")\n# ISO Code: " + iso + "\n# Total Networks: Top20\nTop20\n"
-			if _, ok := tmp[iso+"_rep_v"+family]; ok {
-				entry += "# Country: " + g.name + " (" + g.id + ")\n# ISO Code: " + iso + "_rep\n# Total Networks: Top20\nTop20\n"
-			}
-			s.append(name, []byte(entry))
+// continents writes one family's continent files, their countries in the order of their ids, and Top Spammers.
+func (c Conversion) continents(cs countries, top []*country, s stage, lists map[string][]byte, family, stamp string) {
+	for _, g := range top {
+		if g == nil {
 			continue
 		}
-		if !slices.Contains(continentStems, g.continentEn) {
-			if *failed++; *failed <= maxFailedLogged {
-				c.fail("\n Failed to create Continent file: %s", output.OneLine(g.continent, logValueMax))
+		name := "Top_Spammers_v" + family + ".info"
+		if !s.has(name) {
+			s.append(name, []byte("# Generated from MaxMind Inc. on: "+stamp+"\n# Continent IPv"+family+
+				": Top_Spammers\n# Continent en: Top_Spammers\n"))
+		}
+		for _, iso := range []string{g.iso[0], g.iso[0] + "_rep"} {
+			if _, ok := lists[iso+"_v"+family]; ok || iso == g.iso[0] {
+				s.append(name, fmt.Appendf(nil, "# Country: %s (%d)\n# ISO Code: %s\n# Total Networks: Top20\nTop20\n", g.name, g.id, iso))
 			}
+		}
+	}
+	// "<continent file>\x00<iso>" is set once written: a country under many geoname ids is written once.
+	written := map[string]bool{}
+	for _, key := range slices.Sorted(maps.Keys(cs)) {
+		g := cs[key]
+		if g.continentEn == "" {
+			c.fail("\n Failed to create Continent file: %s", output.OneLine(g.continent, logValueMax))
 			continue
 		}
 		name := g.continentEn + "_v" + family + ".txt"
@@ -517,30 +437,25 @@ func (c Conversion) continents(cs *countries, s stage, tmp map[string][]byte, fa
 			s.append(name, []byte("# Generated from MaxMind Inc. on: "+stamp+"\n# Continent IPv"+family+": "+
 				g.continent+"\n# Continent en: "+g.continentEn+"\n"))
 		}
-		if len(g.iso) == 0 {
-			c.log("\n Missing ISO data: %s", g.continent)
-			continue
-		}
 		geoID := ""
-		if !empty(g.id) {
-			geoID = " [" + g.id + "]"
+		if g.id != 0 {
+			geoID = fmt.Sprintf(" [%d]", g.id)
 		}
 		for _, iso := range g.iso {
 			seenKey := name + "\x00" + iso
-			if !word(iso) || written[seenKey] {
+			if written[seenKey] {
 				continue
 			}
 			written[seenKey] = true
-			networks, ok := tmp[iso+"_v"+family]
-			if !ok {
-				s.append(name, []byte("# Country: "+g.name+geoID+"\n# ISO Code: "+iso+"\n# Total Networks: NA\n"))
-				continue
+			networks, ok := lists[iso+"_v"+family]
+			total := "NA"
+			if ok {
+				total = strconv.Itoa(countLines(networks))
 			}
-			s.append(name, []byte(fmt.Sprintf("# Country: %s%s\n# ISO Code: %s\n# Total Networks: %d\n", g.name, geoID, iso,
-				countLines(networks))))
+			s.append(name, []byte("# Country: "+g.name+geoID+"\n# ISO Code: "+iso+"\n# Total Networks: "+total+"\n"))
 			s.append(name, networks)
 		}
-		g.iso, g.listed = g.iso[:1], nil // the represented ISOs are listed once, with IPv4
+		g.iso = g.iso[:1] // the represented ISOs are listed once, with IPv4
 	}
 }
 
@@ -597,7 +512,6 @@ func (c Conversion) split(s stage) []byte {
 							if sf.cont == "Top Spammers" {
 								n, ok := counted[list]
 								if !ok {
-									costProbe("top-spammers-count", len(s[list]))
 									n = countLines(s[list])
 									counted[list] = n
 								}
@@ -741,30 +655,6 @@ func JSONMember(row any) string {
 		}
 	}
 	return line.String()
-}
-
-// englishContinents is the continent names `grep -m1 ",en,<code>" <English Locations> | cut -d, -f4` returns to exec(),
-// by continent code: the fourth comma-separated field of the first line holding ",en,<code>", its trailing white space
-// stripped. The file is read once for all the codes; a code with no line, or an English file that cannot be read, has none.
-// shortcut: the code is matched as the third comma-separated field, not as text in grep's basic regular expression, and
-// a file grep would call binary is read as text; MaxMind's codes are two letters.
-func (c Conversion) englishContinents(locations string) map[string]string {
-	names := map[string]string{}
-	path := strings.ReplaceAll(locations, "Locations-"+c.Locale, "Locations-en")
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return names
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		fields := strings.SplitN(line, ",", 5)
-		if len(fields) < 4 || fields[1] != "en" {
-			continue
-		}
-		if _, seen := names[fields[2]]; !seen {
-			names[fields[2]] = strings.TrimRight(fields[3], " \t\n\v\f\r")
-		}
-	}
-	return names
 }
 
 func appendFile(path, s string) {

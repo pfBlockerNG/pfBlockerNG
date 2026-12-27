@@ -1,24 +1,21 @@
 {
-	"schema": 1,
-	"description": "A country name holding \"# Country: \" and a localized continent name holding \":\": the continent page lists the name with every \"# Country: \" removed and shows the continent without its colons, as today's PHP reads its continent files (#4034 slice 5b).",
+	"schema": 2,
+	"description": "A country name holding \"# Country: \" and a localized continent name holding \":\": the continent page lists the name with every \"# Country: \" removed and shows the continent without its colons (#4034 slice 5b).",
 	"locale": "fr",
-	"share_mtime": "2026-11-17T08:30:00Z",
-	"share": {
-		"GeoLite2-Country-Locations-fr.csv": "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n6252001,fr,NA,\"Amérique: du Nord\",US,\"États # Country: Unis\",0\n1814991,fr,AS,Asie,CN,Chine,0\n2921044,fr,EU,Europe,DE,Allemagne,1\n",
-		"GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n6252001,en,NA,\"North America\",US,\"United States\",0\n1814991,en,AS,Asia,CN,China,0\n2921044,en,EU,Europe,DE,Germany,1\n",
-		"GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n3.0.0.0/15,6252001,6252001,,0,0,\n1.0.1.0/24,1814991,1814991,,0,0,\n2.16.0.0/13,2921044,2921044,,0,0,\n",
-		"GeoLite2-Country-Blocks-IPv6.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n2600::/12,6252001,6252001,,0,0,\n"
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en", "fr"],
+		"networks": [
+			{"network": "1.0.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"fr": "Asie", "en": "Asia"}}, "country": {"geoname_id": 1814991, "names": {"fr": "Chine", "en": "China"}, "iso_code": "CN"}, "registered_country": {"geoname_id": 1814991, "iso_code": "CN", "names": {"fr": "Chine", "en": "China"}}}},
+			{"network": "2.16.0.0/13", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"fr": "Europe", "en": "Europe"}}, "country": {"geoname_id": 2921044, "names": {"fr": "Allemagne", "en": "Germany"}, "iso_code": "DE"}, "registered_country": {"geoname_id": 2921044, "iso_code": "DE", "names": {"fr": "Allemagne", "en": "Germany"}}}},
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"fr": "Amérique: du Nord", "en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"fr": "États # Country: Unis", "en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"fr": "États # Country: Unis", "en": "United States"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"fr": "Amérique: du Nord", "en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"fr": "États # Country: Unis", "en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"fr": "États # Country: Unis", "en": "United States"}}}}
+		]
 	},
 	"expect": {
 		"ok": true,
 		"files": {},
-		"tree": "7c10efa0ef422b07bd8cd9f102d6511ea8cb58923a1fe811d947bb98cb59b60e",
+		"tree": "4a679c9fc0381e6699c588f9a6a70addf4bc9186c80566cadd374b9fddb9453a",
 		"catalog": "ca33ec6185e67d414347fcda790ef30afd2ad6a72dfe0b19ac0e9fe5050f0c3a"
-	},
-	"old_expect": {
-		"ok": true,
-		"files": {},
-		"tree": "28e3a8a07c1869cbc36466140449960d001d1a89df3b9ab1464a4cbbb06ea53c",
-		"catalog": "31772755bdea82e6007bdd9454ca9a873cdf9bacc4bb8c78db84a4567fcd1dad"
 	}
 }

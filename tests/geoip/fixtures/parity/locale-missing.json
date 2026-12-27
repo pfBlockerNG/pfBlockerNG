@@ -1,0 +1,30 @@
+{
+	"schema": 2,
+	"description": "The database has no names in the configured locale: nothing is converted and the previous generation stays.",
+	"locale": "fr",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "1.0.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"en": "Asia"}}, "country": {"geoname_id": 1814991, "names": {"en": "China"}, "iso_code": "CN"}, "registered_country": {"geoname_id": 1814991, "iso_code": "CN", "names": {"en": "China"}}}},
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
+	},
+	"seed": {
+		"cc/US_v4.txt": "192.0.2.0/24\n",
+		"cc/North_America_v4.txt": "# previous\n",
+		"db/geoip.txt": "previous\n"
+	},
+	"expect": {
+		"ok": false,
+		"files": {
+			"cc/US_v4.txt": "192.0.2.0/24\n",
+			"cc/North_America_v4.txt": "# previous\n",
+			"db/geoip.txt": "previous\n",
+			"log/maxmind_ver": null
+		},
+		"tree": "09c43ee5157f7be4bf4c03b73a79cc530c54c3becc79774b5eb03527805f0801",
+		"catalog": null
+	}
+}

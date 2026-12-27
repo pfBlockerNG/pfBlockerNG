@@ -32,7 +32,7 @@ func current(t *testing.T, c Conversion) string {
 // A generation goes live in one step (#4140): the only rename is a link to it taking the country folder's name, so a
 // reader sees the previous generation or the new one whole, and a run killed at any point leaves one of them.
 func TestAGenerationIsPublishedByOneLinkRename(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	var renames []string
 	rename = func(from, to string) error {
 		renames = append(renames, to)
@@ -60,7 +60,7 @@ func TestAGenerationIsPublishedByOneLinkRename(t *testing.T) {
 
 // Only the current generation remains (#5907): the lists of older MaxMind data go once the new ones are live.
 func TestOnlyTheCurrentGenerationRemains(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	var gens []string
 	for range 3 {
 		if !c.Run(context.Background()) {
@@ -76,7 +76,7 @@ func TestOnlyTheCurrentGenerationRemains(t *testing.T) {
 
 // A failed link rename leaves the previous generation live and removes the new one.
 func TestAFailedLinkRenameKeepsThePreviousGeneration(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks)
+	c, _ := conversionRoot(t, testNetworks)
 	rename = func(string, string) error { return syscall.EIO }
 	defer func() { rename = os.Rename }()
 	if c.Run(context.Background()) {
@@ -89,7 +89,7 @@ func TestAFailedLinkRenameKeepsThePreviousGeneration(t *testing.T) {
 // its place, and removed then; a failed rename puts it back.
 func TestARealCountryFolderGivesWayToTheLink(t *testing.T) {
 	realFolder := func(t *testing.T) Conversion {
-		c, _ := conversionRoot(t, testBlocks)
+		c, _ := conversionRoot(t, testNetworks)
 		for _, step := range []error{os.Remove(c.CCDir), os.Mkdir(c.CCDir, 0o755),
 			os.WriteFile(filepath.Join(c.CCDir, "US_v4.txt"), []byte("198.51.100.0/24\n"), 0o644),
 			os.RemoveAll(filepath.Join(filepath.Dir(c.CCDir), previousGeneration))} {
@@ -129,7 +129,7 @@ func TestARealCountryFolderGivesWayToTheLink(t *testing.T) {
 // A publication removes what earlier interrupted ones left by the names they use: stale generations and their links,
 // and the cc.new.* and cc.old.* folders of today's PHP publication (#4131). Any other name stays.
 func TestStaleSiblingsAreRemovedByName(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	parent := filepath.Dir(c.CCDir)
 	stale := []string{".cc.7.0badcafe", "cc.new.7.0badcafe", "cc.old.7.0badcafe"}
 	kept := []string{"cc.backup", ".cc.notes", "cc.new.x", ".cc.7.0BADCAFE", "cc.old.7.0badcafe.d", "cc.old.x.0badcafe",
@@ -149,7 +149,7 @@ func TestStaleSiblingsAreRemovedByName(t *testing.T) {
 }
 
 // A forged "# ISO Code: *" header removes nothing: today's PHP hands it to unlink_if_exists(), which globs, and loses
-// almost every staged list while still succeeding. The conversion refuses a share that could forge one (#4127); the
+// almost every staged list while still succeeding. The conversion refuses names that could forge one (#4127); the
 // split stays safe on its own.
 func TestAForgedGlobHeaderRemovesNothing(t *testing.T) {
 	s := stage{
@@ -169,31 +169,10 @@ func TestAForgedGlobHeaderRemovesNothing(t *testing.T) {
 	}
 }
 
-// A MaxMind CSV path that is a directory reads as a failed read: nothing is converted. Today's PHP opens it, reads
-// nothing, and publishes a generation without MaxMind's data.
-func TestADirectoryForACSVConvertsNothing(t *testing.T) {
-	for _, name := range []string{"GeoLite2-Country-Locations-en.csv", "GeoLite2-Country-Blocks-IPv4.csv"} {
-		t.Run(name, func(t *testing.T) {
-			c, _ := conversionRoot(t, testBlocks)
-			path := filepath.Join(c.Share, name)
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(path, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if c.Run(context.Background()) {
-				t.Fatal("converted from a directory")
-			}
-			assertPrevious(t, c)
-		})
-	}
-}
-
 // A generation is created and filled only under the publication lock beside the link, so another publication's cleanup
 // never meets one half written: held there, a publication creates nothing and gives up when its context ends.
 func TestAGenerationIsWrittenUnderTheLockBesideTheLink(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks)
+	c, _ := conversionRoot(t, testNetworks)
 	held, err := os.OpenFile(filepath.Join(filepath.Dir(c.CCDir), ".cc.lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +192,7 @@ func TestAGenerationIsWrittenUnderTheLockBesideTheLink(t *testing.T) {
 // A country folder that is missing (a run killed while setting a real folder aside) may have left the only copy of
 // the old lists in a folder set aside: a publication removes it once the new lists are live.
 func TestAMissingCountryFolderLeavesNoOldGeneration(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	if err := os.Remove(c.CCDir); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +205,7 @@ func TestAMissingCountryFolderLeavesNoOldGeneration(t *testing.T) {
 // Concurrent conversions each link a whole generation: one publication's cleanup never removes part of another's
 // generation while it is being written.
 func TestConcurrentConversionsLinkWholeGenerations(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	if !c.Run(context.Background()) {
 		t.Fatalf("conversion failed:\n%s", log)
 	}
@@ -277,7 +256,7 @@ func TestConcurrentConversionsLinkWholeGenerations(t *testing.T) {
 // A country folder named with a trailing slash is the same folder: the generations and the lock go beside it, not into
 // the live generation.
 func TestATrailingSlashOnTheCountryFolderPublishesBesideIt(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	c.CCDir += "/"
 	if !c.Run(context.Background()) {
 		t.Fatalf("conversion failed:\n%s", log)
@@ -290,7 +269,7 @@ func TestATrailingSlashOnTheCountryFolderPublishesBesideIt(t *testing.T) {
 func TestAPreviousGenerationLinkedByPathIsRemoved(t *testing.T) {
 	for _, spelling := range []string{"abs", "./"} {
 		t.Run(spelling, func(t *testing.T) {
-			c, log := conversionRoot(t, testBlocks)
+			c, log := conversionRoot(t, testNetworks)
 			to := "./" + previousGeneration
 			if spelling == "abs" {
 				to = filepath.Join(filepath.Dir(c.CCDir), previousGeneration)
@@ -312,7 +291,7 @@ func TestAPreviousGenerationLinkedByPathIsRemoved(t *testing.T) {
 // A generation that cannot be written whole is removed: the previous generation stays live and nothing is left beside
 // it.
 func TestAGenerationThatCannotBeWrittenIsRemoved(t *testing.T) {
-	c, _ := conversionRoot(t, testBlocks)
+	c, _ := conversionRoot(t, testNetworks)
 	if c.publish(context.Background(), stage{"US_v4.txt": []byte("3.0.0.0/15\n"), "missing/US_v6.txt": nil}) {
 		t.Fatal("published a generation that could not be written")
 	}
@@ -322,7 +301,7 @@ func TestAGenerationThatCannotBeWrittenIsRemoved(t *testing.T) {
 // A generation records the MaxMind locale it was built with (#3977), so the next Update converts the lists again when the
 // configured locale differs.
 func TestAGenerationRecordsTheLocaleItWasBuiltWith(t *testing.T) {
-	c, log := conversionRoot(t, testBlocks)
+	c, log := conversionRoot(t, testNetworks)
 	if !c.Run(context.Background()) {
 		t.Fatalf("conversion failed:\n%s", log)
 	}

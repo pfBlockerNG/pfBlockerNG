@@ -1,0 +1,28 @@
+{
+	"schema": 2,
+	"description": "A folder stands at the ISO list's path. Core keeps the ISO list inside the generation it publishes by one link rename (#4140), so the folder blocks nothing.",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
+	},
+	"seed": {
+		"cc/US_v4.txt": "192.0.2.0/24\n",
+		"cc/ZZ_v4.txt": "198.51.100.0/24\n",
+		"db/geoip.txt/inside": "a folder\n"
+	},
+	"expect": {
+		"ok": true,
+		"files": {
+			"cc/.pfb_generation_swapping": null,
+			"cc/KR_v4.txt": "",
+			"cc/US_v4.txt": "3.0.0.0/15\n",
+			"cc/ZZ_v4.txt": null
+		},
+		"tree": "5b6ea51b820710fc491b5474c22ce7ee314dda00810d3a10c4c3b1b0f8778664",
+		"catalog": "4d46e6d80b175b054ad097d9c245d6d462bf534e69bf386e6084a6be8b7f26a2"
+	}
+}

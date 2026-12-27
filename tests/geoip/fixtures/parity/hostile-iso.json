@@ -1,32 +1,30 @@
 {
-	"schema": 1,
-	"description": "ISO codes that are not two ASCII letters never become a path outside the country folder.",
-	"share_mtime": "2026-11-17T08:30:00Z",
-	"share": {
-		"GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n6252001,en,NA,\"North America\",US,\"United States\",0\n1814991,en,AS,Asia,CN,China,0\n2921044,en,EU,Europe,DE,Germany,1\n1000001,en,EU,Europe,../x,Up,0\n1000002,en,EU,Europe,A/B,Slash,0\n1000003,en,EU,Europe,X Y,Space,0\n1000004,en,EU,Europe,ÄÖ,Umlaut,0\n1000005,en,EU,Europe,ABC,Three,0\n1000006,en,EU,Europe,a1,Lower,0\n",
-		"GeoLite2-Country-Blocks-IPv4.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n3.0.0.0/15,6252001,6252001,,0,0,\n1.0.1.0/24,1814991,1814991,,0,0,\n10.1.0.0/16,1000001,1000001,,0,0,\n10.2.0.0/16,1000002,1000002,,0,0,\n10.3.0.0/16,1000003,1000003,,0,0,\n10.4.0.0/16,1000004,1000004,,0,0,\n10.5.0.0/16,1000005,1000005,,0,0,\n10.6.0.0/16,1000006,1000006,,0,0,\n",
-		"GeoLite2-Country-Blocks-IPv6.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n2600::/12,6252001,6252001,,0,0,\n"
+	"schema": 2,
+	"description": "A country code that is not two capital letters names no country, and never becomes a path outside the country folder.",
+	"database_mtime": "2026-11-17T08:30:00Z",
+	"database": {
+		"languages": ["en"],
+		"networks": [
+			{"network": "1.0.1.0/24", "record": {"continent": {"code": "AS", "geoname_id": 1, "names": {"en": "Asia"}}, "country": {"geoname_id": 1814991, "names": {"en": "China"}, "iso_code": "CN"}, "registered_country": {"geoname_id": 1814991, "iso_code": "CN", "names": {"en": "China"}}}},
+			{"network": "3.0.0.0/15", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}},
+			{"network": "10.1.0.0/16", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"en": "Europe"}}, "country": {"geoname_id": 1000001, "names": {"en": "Up"}, "iso_code": "../x"}, "registered_country": {"geoname_id": 1000001, "iso_code": "../x", "names": {"en": "Up"}}}},
+			{"network": "10.2.0.0/16", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"en": "Europe"}}, "country": {"geoname_id": 1000002, "names": {"en": "Slash"}, "iso_code": "A/B"}, "registered_country": {"geoname_id": 1000002, "iso_code": "A/B", "names": {"en": "Slash"}}}},
+			{"network": "10.3.0.0/16", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"en": "Europe"}}, "country": {"geoname_id": 1000003, "names": {"en": "Space"}, "iso_code": "X Y"}, "registered_country": {"geoname_id": 1000003, "iso_code": "X Y", "names": {"en": "Space"}}}},
+			{"network": "10.4.0.0/16", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"en": "Europe"}}, "country": {"geoname_id": 1000004, "names": {"en": "Umlaut"}, "iso_code": "ÄÖ"}, "registered_country": {"geoname_id": 1000004, "iso_code": "ÄÖ", "names": {"en": "Umlaut"}}}},
+			{"network": "10.5.0.0/16", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"en": "Europe"}}, "country": {"geoname_id": 1000005, "names": {"en": "Three"}, "iso_code": "ABC"}, "registered_country": {"geoname_id": 1000005, "iso_code": "ABC", "names": {"en": "Three"}}}},
+			{"network": "10.6.0.0/16", "record": {"continent": {"code": "EU", "geoname_id": 1, "names": {"en": "Europe"}}, "country": {"geoname_id": 1000006, "names": {"en": "Lower"}, "iso_code": "a1"}, "registered_country": {"geoname_id": 1000006, "iso_code": "a1", "names": {"en": "Lower"}}}},
+			{"network": "2600::/12", "record": {"continent": {"code": "NA", "geoname_id": 1, "names": {"en": "North America"}}, "country": {"geoname_id": 6252001, "names": {"en": "United States"}, "iso_code": "US"}, "registered_country": {"geoname_id": 6252001, "iso_code": "US", "names": {"en": "United States"}}}}
+		]
 	},
 	"expect": {
 		"ok": true,
 		"files": {
-			"cc/ABC_v4.txt": "10.5.0.0/16\n",
-			"cc/a1_v4.txt": "10.6.0.0/16\n",
-			"x_v4.txt": null,
-			"cc/A/B_v4.txt": null
+			"cc/A/B_v4.txt": null,
+			"cc/ABC_v4.txt": null,
+			"cc/a1_v4.txt": null,
+			"x_v4.txt": null
 		},
-		"tree": "24e455965038e39b21672f0a0f4d052b8ffca1bc45c2d4b60b25fb96a1fa7a36",
-		"catalog": "e0759165074cae2202dfb6a67dd9fb653c67046bca829164973746a7d736dbdb"
-	},
-	"old_expect": {
-		"ok": true,
-		"files": {
-			"cc/ABC_v4.txt": "10.5.0.0/16\n",
-			"cc/a1_v4.txt": "10.6.0.0/16\n",
-			"x_v4.txt": null,
-			"cc/A/B_v4.txt": null
-		},
-		"tree": "693182518112eb40f5efc6cae8e25743f446c9482f2592aae40aa29df53d0c0b",
-		"catalog": "d83f1961d467244a9488d1c1b5645c17fa714a42d73a5b7616959016312f9a60"
+		"tree": "bc6509a8fae568568c9b12278e26c73d873d2f12204d561dd9ff8ba5303292cf",
+		"catalog": "b246a5e8ab64235927feca0036d70addeb5dd242ab0bf3a85baf001370930966"
 	}
 }
